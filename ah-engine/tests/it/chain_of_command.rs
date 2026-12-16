@@ -162,3 +162,45 @@ fn the_primarys_own_anti_hall_state_is_never_held() {
     assert!(held(&run(&fx, "apply_patch", json!({"command": mixed}), &[])), "an exempt path let a held one through");
     std::fs::remove_dir_all(&fx.h).ok();
 }
+
+/// T-388 A: when the Primary's CURRENT turn is the owner's own typed message (the owner-force consent record, still the session's
+/// latest turn), both parts let the action through. Any later turn, a subagent's call, no marked turn, or the switch off: held.
+#[test]
+fn the_owners_own_turn_lifts_both_parts_and_nothing_else_does() {
+    use ah_engine::ownerforce;
+    let fx = fixture("owner");
+    write_summary(&fx, &lane(&fx, "fixing review comments of PR #1450", json!({})));
+    ownerforce::arm(None);
+    ownerforce::set_anchor_override(Some((6161, 99)));
+    ownerforce::set_nested_override(Some(false));
+    let sid = format!("coc-owner-{}", std::process::id());
+    let call = |tool: &str, input: Value, extra: Value, env: &[(&str, &str)]| {
+        let mut pairs = vec![("HOME".to_string(), fx.h.clone())];
+        pairs.extend(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let mut p = json!({"tool_name": tool, "tool_input": input, "cwd": fx.repo, "session_id": sid, "hook_event_name": "PreToolUse"});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        let v = format!("{:?}", ah_engine::script::run_forced("chain-of-command-guard", &p, &json!({}), "PreToolUse", &RequestEnv::from_pairs(pairs)));
+        std::fs::remove_file(format!("{}/.anti-hall/block-details/chain-of-command-guard-session.md", fx.h)).ok();
+        v.contains("Block(")
+    };
+    let edit = |extra: Value, env: &[(&str, &str)]| call("Edit", json!({"file_path": format!("{}/ws-1/src/a.rs", fx.h)}), extra, env);
+    let start = || call("Bash", json!({"command": "ah-engine mesh spawn x -p \"also PR #1450\""}), json!({}), &[]);
+    ownerforce::record_prompt(&sid, "fix it in that lane yourself");
+    assert!(edit(json!({}), &[]) && start(), "a prompt with no marked turn lifted the guard");
+    ownerforce::note_turn(&sid);
+    ownerforce::record_prompt(&sid, "fix it in that lane yourself");
+    assert!(!edit(json!({}), &[]), "the owner's own turn did not lift the edit hold");
+    assert!(!start(), "the owner's own turn did not lift the start refusal");
+    assert!(edit(json!({"agent_id": "a1", "agent_type": "general-purpose"}), &[]), "a subagent inherited the owner's lift");
+    std::fs::write(format!("{}/.anti-hall/settings.json", fx.h), r#"{"guards":{"chainOfCommandOwnerLift":false}}"#).unwrap();
+    assert!(edit(json!({}), &[]), "the switch off still lifted the hold");
+    std::fs::remove_file(format!("{}/.anti-hall/settings.json", fx.h)).unwrap();
+    assert!(!edit(json!({}), &[]), "the switch back on");
+    ownerforce::note_turn(&sid); // any later turn (mail, a notice, a resume, a Stop): no longer the owner's
+    assert!(edit(json!({}), &[]) && start(), "a later turn kept the owner's lift");
+    ownerforce::set_anchor_override(None);
+    ownerforce::set_nested_override(None);
+    std::fs::remove_dir_all(&fx.h).ok();
+}

@@ -10,6 +10,7 @@
 # "Live and unfinished" = a summary row that is not archived and whose done gate is not set: the exact complement of the finished test in
 # workspace-reuse-guard, so the two guards can never refuse the same request. The caller's own rows (its partition id, its session's row, every row
 # on its own checkout) are never a lane. Orca has no done signal: its starts only warn.
+# The owner's own turn lifts both parts (chain_of_command.sw_owner_lift), and the caller's own .anti-hall state never goes through part 2.
 # Format: see the header of engine.toml. State is read from files only (the Primary's mesh summary and the checkouts' git files).
 
 [chain_of_command.summary]
@@ -23,6 +24,10 @@ value = "chain-of-command-guard"
 [chain_of_command.sw_main]
 doc = "Switch guards.chainOfCommand (default on): refuse a spawn that belongs to a live lane's job and hold the Primary's edits inside a live lane's checkout. The owner's skip.json entry for guard_name also lifts it."
 value = { section = "guards", key = "chainOfCommand", env = "ANTIHALL_CHAIN_OF_COMMAND", aliases = [], option = "", default = true }
+
+[chain_of_command.sw_owner_lift]
+doc = "Switch guards.chainOfCommandOwnerLift (default on, T-388): when the Primary's CURRENT turn was started by the owner's own typed chat message (the owner-force consent record, still the latest turn of the session: no notice, agent mail, Orca agent turn, resume order, Stop or session start since), both parts let the action through, counted as chain_of_command_passed{why=owner} and logged. A subagent's call never inherits it, a child is never held at all, and an unknown turn is no lift (fail closed; no daemon, no lift). No environment override: a variable an agent sets cannot turn it on."
+value = { section = "guards", key = "chainOfCommandOwnerLift", env = "", aliases = [], option = "", default = true }
 
 [chain_of_command.child_env]
 doc = "Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which the guard never touches."
@@ -135,7 +140,7 @@ doc = "The exact mail command the order shows for a lead. Placeholder: {lead} (t
 value = "~/.anti-hall/ah-engine/bin/ah-engine mesh send --to {lead} \"<the matter, with its issue or PR number>\""
 
 [chain_of_command.log_kind]
-doc = "Kind of the engine log line written for an override or a pass for a silent or dead lead."
+doc = "Kind of the engine log line written for an override, a pass for a silent or dead lead, or an owner lift."
 value = "chain_of_command_pass"
 
 [metric.chain_of_command_blocked]
@@ -143,7 +148,7 @@ doc = "Starts and edits the chain-of-command-guard held, by part (spawn = a star
 value = { kind = "counter", unit = "calls", labels = ["part"] }
 
 [metric.chain_of_command_passed]
-doc = "Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone, own_state = an edit under chain_of_command.exempt_rel of the caller's own checkout)."
+doc = "Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone, own_state = an edit under chain_of_command.exempt_rel of the caller's own checkout, owner = the Primary's current turn is the owner's typed message, chain_of_command.sw_owner_lift)."
 value = { kind = "counter", unit = "calls", labels = ["why"] }
 
 [metric.chain_of_command_unknown]

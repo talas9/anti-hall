@@ -14,6 +14,8 @@
 // mesh group is every row on one worktree, so the app's builder row of the Primary's checkout is the Primary itself).
 // An edit under one of the exempt folders of the caller's own checkout (chain_of_command.exempt_rel: its .anti-hall state) never goes
 // through this guard.
+// When the Primary's current turn was started by the owner's own typed message, both parts let the action through (recorded; T-388,
+// chain_of_command.sw_owner_lift); a subagent never inherits it.
 // Orca has no done signal: its starts only warn. A child session is never touched. It fails OPEN, counting
 // chain_of_command_unknown{why}, on every doubt. Known limits: a brief built from a variable or a file is not read; a write made through a
 // Bash command (sed -i, a redirect) is not read as an edit here. Every word, pattern, name, limit and text is in
@@ -128,6 +130,19 @@ function coSummary(p) {
   return sum;
 }
 
+// The owner lift (T-388): the Primary's CURRENT turn was started by the owner's own typed message (ahHost.ownerTurn: the owner-force
+// consent record, still the session's latest turn). Asked only when the guard is about to hold; counted and logged when it lifts.
+function coOwnerLift(p, what) {
+  if (!ah.settings.bool('chain_of_command.sw_owner_lift') || coordinator.subagentByPayload(p)) return false;
+  var sid = typeof p.session_id === 'string' ? p.session_id : '', t = null;
+  if (sid === '') return false;
+  try { t = JSON.parse(ahHost.ownerTurn(sid)); } catch (e) { t = null; }
+  if (typeof t !== 'string') return false;
+  ah.metric('chain_of_command_passed', ['why', 'owner']);
+  ah.log(coCfg('log_kind'), 'owner ' + what);
+  return true;
+}
+
 function coMail(lead) { return text.render(coCfg('mail_cmd'), { lead: lead }); }
 function coBlock(what, instead) { return { block: text.message('block', coCfg('guard_name'), { what: what, why: '', instead: instead }) }; }
 
@@ -163,6 +178,7 @@ function coSpawn(p, words, verb, warnOnly) {
     if (paths.some(function (x) { return says.indexOf(x) >= 0; })) shared.push(lane.id);
   }
   if (hit !== null && !warnOnly) {
+    if (coOwnerLift(p, hit.lane.id)) return null;
     if (ov !== null) {
       if (String(ov).trim() === '' || String(ov).charAt(0) === coCfg('flag_prefix')) {
         ah.metric('chain_of_command_blocked', ['part', 'override_no_reason']);
@@ -242,6 +258,7 @@ function coEdit(p) {
         ah.log(coCfg('log_kind'), why + ' ' + live[j].id);
         return null;
       }
+      if (coOwnerLift(p, live[j].id)) return null;
       ah.metric('chain_of_command_blocked', ['part', 'edit']);
       return coBlock(text.render(coCfg('msg_edit_what'), { path: f, lead: live[j].id }), text.render(coCfg('msg_edit_instead'), { cmd: coMail(live[j].id) }));
     }
