@@ -55,6 +55,7 @@ files = [
     "push_cadence.toml",
     "workspace_reuse.toml",
     "tab_close.toml",
+    "chain_of_command.toml",
     "advisory.toml",
     "inference.toml",
     "devswarm_role.toml",

@@ -575,6 +575,7 @@ mod tests {
                 "merge-side-pick",
                 "push-cadence",
                 "workspace-reuse-guard",
+                "chain-of-command-guard",
                 "merge-gate",
                 "scan-throttle",
                 "api-guard",

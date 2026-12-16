@@ -214,3 +214,4 @@ mod wakewatch_native;
 mod weekly_stop;
 mod workspace_close;
 mod workspace_reuse;
+mod chain_of_command;

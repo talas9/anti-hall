@@ -156,6 +156,7 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
         ("merge-side-pick.js", r"\bmp[TN]\('([a-z][a-z0-9_]*)'\)", "merge_side_pick"),
         ("push-cadence.js", r"\bpc(?:Cfg|Live|Fill|Metric|Proj)\('([a-z][a-z0-9_]*)'", "push_cadence"),
         ("workspace-reuse-guard.js", r"\bwrCfg\('([a-z][a-z0-9_]*)'", "workspace_reuse"),
+        ("chain-of-command-guard.js", r"\bcoCfg\('([a-z][a-z0-9_]*)'", "chain_of_command"),
         ("merge-gate.js", r"\bmg[TN]\('([a-z][a-z0-9_]*)'\)", "merge_gate"),
         ("coordinator-work-guard.js", r"\b(?:cw[TN]|cwNamed|g)\('([a-z][a-z0-9_]*)'\)", "coordinator_work"),
         ("codex-availability.js", r"\bcx[TN]\('([a-z][a-z0-9_]*)'\)", "codex_handover"),

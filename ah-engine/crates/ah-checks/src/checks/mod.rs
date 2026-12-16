@@ -103,6 +103,7 @@ pub fn registry() -> &'static [&'static dyn Check] {
         &scripted::CONTEXT_PCT_WRITER,
         &scripted::FRESH_PRETOOL,
         &scripted::WORKSPACE_REUSE_GUARD,
+        &scripted::CHAIN_OF_COMMAND_GUARD,
         &scripted::COMPACT_ADVICE_GUARD,
         &scripted::VERSION_ALERT,
         &scripted::DEVSWARM_VERSION,
