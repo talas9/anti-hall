@@ -1670,6 +1670,201 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
+tab_close.toml	10159	85e969388ee7245ac0aeeec0f785e28b71cc24169dc13195f571ea557e02af99
+# ah-engine shipped defaults for closing a terminal tab (build #1169, owner 2026-12-13): the host-command guard refuses `terminal close`
+# to every agent. The main session of a project may close (a) an idle tab it opened itself (a record made when it opened the tab) and
+# (b) a tab the owner named in chat together with an order to close it (the owner's recorded prompt, the same consent record owner force
+# reads). Everything else stays refused: the owner's tabs, other sessions' tabs, working tabs, child and subagent callers, any form but
+# one literal handle. Code: logic/command.js (the verdict) and logic/tab-open-record.js (the record, PostToolUse). Format: see the header
+# of engine.toml.
+
+[tab_close.summary]
+doc = "One-line description of the tab-open-record check in the generated reference."
+value = "Records the terminal tab the main session opens (`terminal create --json`, `agent launch --json`), so that session may close it later when it is idle."
+
+[tab_close.sw_main]
+doc = "Switch guards.closeOwnTabs (default on): the main session may close an idle tab it opened itself, and a tab the owner named in chat with an order to close it. Off: every `terminal close` stays refused, and no tab is recorded."
+value = { section = "guards", key = "closeOwnTabs", env = "ANTIHALL_CLOSE_OWN_TABS", aliases = [], option = "", default = true }
+
+[tab_close.entry]
+doc = "The [guards] destructive entry of the harness that this relaxation covers (one tab close). Every other entry stays refused."
+value = "terminal close"
+
+[tab_close.allowed_flags]
+doc = "The flags a close command may carry besides the handle flag: they only select the form (`--json` for the answer, `--tab` for the whole tab). Any other flag (--all, --worktree, --environment, --pairing-code, ...) makes the command no literal close."
+value = ["--json", "--tab"]
+
+[tab_close.handle_flag]
+doc = "The flag whose value is the tab's handle (`--terminal term_x` or `--terminal=term_x`)."
+value = "--terminal"
+
+[tab_close.handle_re]
+doc = "A literal terminal handle (JavaScript pattern, whole word). Anything else (a variable, a quoted or computed word, a title) is not a handle and is refused."
+value = '^term_[A-Za-z0-9_-]{1,80}$'
+
+[tab_close.simple_re]
+doc = "The characters a whole close command may hold (JavaScript pattern): words, spaces, dots, slashes, dashes, equals. No quote, variable, pipe, list, redirect or substitution, so one command is one literal close and the guard reads all of it."
+value = '^[A-Za-z0-9_ ./=:-]+$'
+
+[tab_close.program_re]
+doc = "The program word of the close command (JavaScript pattern on its base name): the harness CLI itself."
+value = '^orca$'
+
+[tab_close.create_entries]
+doc = "The verb words (each entry: the words after the program) of the commands that open a tab and print its handle with --json: their handle is recorded for the session that ran them."
+value = [["terminal", "create"], ["agent", "launch"]]
+
+[tab_close.create_json_flag]
+doc = "The flag a recorded open command must carry, so that its output is the CLI's own JSON answer."
+value = "--json"
+
+[tab_close.create_title_flag]
+doc = "The flag whose value is the title of the opened tab (`--title X` or `--title=X`); recorded, a tab renamed since is still matched by it."
+value = "--title"
+
+[tab_close.create_value_flags]
+doc = "Flags of the open commands that take a separate value (so the value is not read as another flag). The title flag is read from here too."
+value = ["--worktree", "--title", "--command", "--shell", "--agent", "--prompt", "--model", "--effort", "--surface", "--retry-launch", "--environment", "--pairing-code"]
+
+[tab_close.create_refused_flags]
+doc = "Flags that make an open command no record: the tab lives on a remote server or was not created by this call."
+value = ["--environment", "--pairing-code", "--retry-launch"]
+
+[tab_close.record_dir]
+doc = "Folder of the open records, under the engine state folder (one file per session: the file name is the sanitised session id)."
+value = "tab-open"
+
+[tab_close.record_max]
+doc = "Most open records one session keeps (the oldest leave first)."
+value = 200
+min = 1
+max = 5000
+
+[tab_close.record_ttl_ms]
+doc = "How long an open record counts (ms). A tab closed by hand long ago and a handle reused later cannot be matched: the close also re-reads the live tab list."
+value = 604800000
+min = 60000
+max = 31536000000
+
+[tab_close.session_chars]
+doc = "Most characters of a session id used for its record file name."
+value = 64
+min = 8
+max = 200
+
+[tab_close.session_re]
+doc = "Characters a session id must be made of to have a record file (JavaScript pattern, whole id). Any other id has no record and no tab to close."
+value = '^[A-Za-z0-9_-]+$'
+
+[tab_close.handle_paths]
+doc = "Where the opened tab's handle is in the CLI's JSON answer, tried in order (dotted paths). Not proven against a live answer: the first string at one of these paths that is a handle (handle_re) is recorded, else the first handle-shaped string found under `result`."
+value = ["result.terminal.handle", "result.handle", "result.terminal.terminalHandle", "result.terminalHandle"]
+
+[tab_close.scan_depth]
+doc = "How deep under `result` the handle scan looks when no handle_paths entry matched."
+value = 4
+min = 1
+max = 10
+
+[tab_close.op_terminal_list]
+doc = "The harness op that lists the live terminals (rows: handle, title, tab_id, last_output_at)."
+value = "terminal.list"
+
+[tab_close.op_agent_list]
+doc = "The harness op that lists agents with their state and pane key (the busy test of a tab)."
+value = "agent.list"
+
+[tab_close.op_timeout_ms]
+doc = "Time one of those two lookups may take (also cut to the hook's own clock). A lookup that does not answer leaves the tab's state unknown, and an unknown state is refused."
+value = 1500
+min = 100
+max = 10000
+
+[tab_close.busy_states]
+doc = "Agent states that make a tab busy (an agent of that tab in one of them): the tab is working and is not closed on the strength of an open record."
+value = ["working"]
+
+[tab_close.pane_sep]
+doc = "The word between the tab id and the pane id in an agent's pane key; an agent whose pane key starts with the tab id and this word is in that tab."
+value = ":"
+
+[tab_close.quiet_ms]
+doc = "How long a tab must have printed nothing (ms) before it counts as idle. A tab with no known last-output time is not idle."
+value = 30000
+min = 1000
+max = 3600000
+
+[tab_close.close_words]
+doc = "Words that make a sentence of the owner's message an order to close (JavaScript patterns, case-insensitive)."
+value = ['\bclose\b', '\bshut\s+(?:it\s+|them\s+)?down\b', '\bdismiss\b', '\bget\s+rid\s+of\b']
+
+[tab_close.question_starts]
+doc = "A sentence that starts with one of these words (JavaScript pattern, case-insensitive) is a question, not an order."
+value = '^\s*(?:can|could|why|what|how|did|do|does|is|are|should|would|will|shall|may|isn.?t|aren.?t|can.?t|couldn.?t|won.?t|wouldn.?t|shouldn.?t|don.?t|doesn.?t|didn.?t|where|when|which|who)\b'
+
+[tab_close.question_end]
+doc = "A sentence that ends with one of these characters (JavaScript pattern, after the sentence's own end mark) is a question, not an order."
+value = '[?]\s*$'
+
+[tab_close.negations]
+doc = "A sentence holding one of these (JavaScript pattern, case-insensitive) is not an order to close (a refusal, a complaint or a leave-it-alone)."
+value = '\b(?:can.?t|cannot|couldn.?t|won.?t|don.?t|do\s+not|doesn.?t|didn.?t|never|no\s+need|not|leave|keep|without|instead\s+of|stop)\b'
+
+[tab_close.sentence_re]
+doc = "How the owner's message is cut into sentences (JavaScript pattern, global): a run without a full stop, question mark, exclamation mark or new line, with the marks that end it."
+value = '[^.!?\n]+[.!?]*'
+
+[tab_close.title_min_chars]
+doc = "Shortest tab title that counts as naming a tab in the owner's message (a shorter title would match any text)."
+value = 3
+min = 1
+max = 40
+
+[tab_close.msg_what]
+doc = "Heading of the refusal of a tab close. {cmd} is the matched verb phrase."
+value = "`{cmd}` is blocked."
+
+[tab_close.msg_why_subagent]
+doc = "Why: the caller is a subagent."
+value = "A subagent may not close a tab; only the main session may."
+
+[tab_close.msg_why_not_main]
+doc = "Why: the caller is not proven to be the main session (a child workspace, or the role could not be resolved)."
+value = "Only the main session of a project may close a tab, and this caller is not proven to be it."
+
+[tab_close.msg_why_no_session]
+doc = "Why: the hook payload carries no usable session id."
+value = "The call names no session, so no tab can be shown to be this session's."
+
+[tab_close.msg_why_form]
+doc = "Why: the command is not exactly one literal close."
+value = "Only one literal close is allowed: `orca terminal close --terminal term_<id> [--tab]` alone in the command (no --all, --worktree, remote flags, quotes, variables, pipes or lists)."
+
+[tab_close.msg_why_no_proof]
+doc = "Why: neither proof holds. {handle} is the tab's handle."
+value = "No proof for {handle}: this session has no record of opening it, and the owner's recent message in this session names it with no order to close."
+
+[tab_close.msg_why_not_idle]
+doc = "Why: a tab this session opened is still working. {handle} is the tab's handle."
+value = "{handle} is still working or printed output a moment ago; only an idle tab is closed."
+
+[tab_close.msg_why_unknown]
+doc = "Why: the live state of a tab could not be read. {handle} is the tab's handle."
+value = "{handle} is not in the live tab list, or its state could not be read, so it is not shown to be idle."
+
+[tab_close.msg_why_ambiguous]
+doc = "Why: the owner named a title that more than one live tab carries."
+value = "The owner's message names a title that more than one tab carries; name the handle instead."
+
+[tab_close.msg_instead]
+doc = "What to do instead of a refused tab close."
+value = "to close a tab this session opened, open it with `orca terminal create --json` alone in its command so it is recorded, and close it once idle; for any other tab, ask the owner to name it with an order to close."
+
+[tab_close.msg_override]
+doc = "The override of the tab-close block."
+value = "skip the host-command guard only on the owner's explicit instruction"
+|AH-END
+|AH-ENTRY-0
 task_guards.toml	147351	aa9bfce5d91ca4b4f276b93694fd175036aafa7a75d6064ac2ce97a3fa3954dc
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
