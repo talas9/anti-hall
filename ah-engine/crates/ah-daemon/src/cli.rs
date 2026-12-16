@@ -302,8 +302,10 @@ pub fn run(args: &[String]) -> i32 {
         };
         // the lineage Primary proof (#1141): the daemon proves this process from the socket peer; no daemon, no proof
         let proven = |harness: &str| {
-            client::ctl_owner_within(&crate::primproof::ctl_request(harness), defaults::millis("primary_proof.ctl_timeout_ms"))
-                .is_some_and(|r| r.trim() == defaults::text("primary_proof.reply_ok"))
+            let reply = client::ctl_owner_within(&crate::primproof::ctl_request(harness), defaults::millis("primary_proof.ctl_timeout_ms"));
+            // kept for the role gate, which says why a refused standing yes did not apply
+            crate::primproof::note_ask(reply.as_deref());
+            reply.is_some_and(|r| r.trim() == defaults::text("primary_proof.reply_ok"))
         };
         if let Err((code, msg)) = crate::roles::gate(&p.command, &p.raw, &consume, &proven) {
             if p.json {

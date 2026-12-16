@@ -46,6 +46,10 @@ value = "proven"
 doc = "The daemon's answer when the proof failed or could not run (fail closed)."
 value = "refused"
 
+[primary_proof.reply_reason_sep]
+doc = "Between the daemon's refusing answer (primary_proof.reply_no) and the refusal's reason label (the label primary_proof_refused counts: root_unknown, not_live, bound_elsewhere, not_installed_root, ...), so a caller can say why the proof failed. The proving answer carries none."
+value = ":"
+
 [primary_proof.log_kind]
 doc = "Engine log kind of a Primary binding change."
 value = "primary_proof"
