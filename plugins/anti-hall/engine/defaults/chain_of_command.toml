@@ -120,6 +120,10 @@ value = "apply_patch"
 doc = "Pattern (flags g) for a file line of a patch; its first group is the path."
 value = '^\*\*\* (?:Update|Add|Delete) File: (.+)$'
 
+[chain_of_command.exempt_rel]
+doc = "Folders of the caller's OWN checkout (paths relative to its root, each ending in a slash) whose files never go through part 2: the Primary's own state (handovers, history, progress, tasks, the auto handover). A lane's own folders of the same name are not exempt. Counted as chain_of_command_passed{why=own_state}."
+value = [".anti-hall/"]
+
 [chain_of_command.lead_silent_ms]
 doc = "A live lane whose oldest unread direct mail has waited this long (milliseconds) is taken as not answering: the Primary may edit in its checkout, and the pass is recorded."
 value = 900000
@@ -139,7 +143,7 @@ doc = "Starts and edits the chain-of-command-guard held, by part (spawn = a star
 value = { kind = "counter", unit = "calls", labels = ["part"] }
 
 [metric.chain_of_command_passed]
-doc = "Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone)."
+doc = "Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone, own_state = an edit under chain_of_command.exempt_rel of the caller's own checkout)."
 value = { kind = "counter", unit = "calls", labels = ["why"] }
 
 [metric.chain_of_command_unknown]

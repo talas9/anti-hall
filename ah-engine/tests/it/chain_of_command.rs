@@ -139,3 +139,26 @@ fn the_primarys_own_checkout_and_session_rows_are_never_a_lane() {
     assert!(!refused(&spawn(&fx, "ah-engine mesh spawn x -p \"PR #7777\"")), "a start was refused against the Primary's own row");
     std::fs::remove_dir_all(&fx.h).ok();
 }
+
+/// T-388 C: an edit under the caller's own checkout's `.anti-hall/` (handovers, history, progress, tasks) never goes through the
+/// guard, even when a live lane's checkout encloses it; the rest of that lane and a lane's own `.anti-hall/` are still held.
+#[test]
+fn the_primarys_own_anti_hall_state_is_never_held() {
+    let fx = fixture("state");
+    let mut s = json!({"workspaces": {}});
+    s["workspaces"]["OUTER"] = json!({"id": "OUTER", "worktreePath": fx.h, "gates": {}});
+    s["workspaces"]["LEAD1"] = json!({"id": "LEAD1", "worktreePath": format!("{}/ws-1", fx.h), "gates": {}});
+    write_summary(&fx, &s);
+    let held = |v: &str| v.contains("live lane");
+    for f in [".anti-hall/handovers/2026-12-16/x/HANDOVER.md", ".anti-hall/history/INDEX.md", ".anti-hall/progress/a.md"] {
+        let v = run(&fx, "Write", json!({"file_path": format!("{}/{f}", fx.repo)}), &[]);
+        assert!(!held(&v), "{f}: {v}");
+    }
+    let patch = "*** Begin Patch\n*** Update File: .anti-hall/tasks/t.md\n*** End Patch";
+    assert!(!held(&run(&fx, "apply_patch", json!({"command": patch}), &[])), "a relative patch of own state was held");
+    assert!(held(&run(&fx, "Edit", json!({"file_path": format!("{}/src/a.rs", fx.repo)}), &[])), "outside .anti-hall is still a lane's");
+    assert!(held(&run(&fx, "Edit", json!({"file_path": format!("{}/ws-1/.anti-hall/x.md", fx.h)}), &[])), "a lane's own state was exempt");
+    let mixed = "*** Begin Patch\n*** Update File: .anti-hall/a.md\n*** Update File: src/b.rs\n*** End Patch";
+    assert!(held(&run(&fx, "apply_patch", json!({"command": mixed}), &[])), "an exempt path let a held one through");
+    std::fs::remove_dir_all(&fx.h).ok();
+}

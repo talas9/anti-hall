@@ -6619,6 +6619,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `chain_of_command.child_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which the guard never touches. |
 | `chain_of_command.edit_tools` | `Edit, Write, MultiEdit, NotebookEdit` |  |  | Tool names that edit a file by path (the path is in tool_input.file_path, or notebook_path for the notebook tool). |
+| `chain_of_command.exempt_rel` | `.anti-hall/` |  |  | Folders of the caller's OWN checkout (paths relative to its root, each ending in a slash) whose files never go through part 2: the Primary's own state (handovers, history, progress, tasks, the auto handover). A lane's own folders of the same name are not exempt. Counted as chain_of_command_passed{why=own_state}. |
 | `chain_of_command.flag_eq` | `=` |  |  | The character that joins a flag and its value in one word. |
 | `chain_of_command.flag_prefix` | `-` |  |  | The character every flag starts with. |
 | `chain_of_command.git_file` | `.git` |  |  | Name of a checkout's git entry (a file in a linked worktree, a directory otherwise). |
@@ -18644,7 +18645,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `workspace_reuse_reply_allowed` | counter | calls |  | Sends to a done workspace that were let through because they answer a question it asked. |
 | `workspace_reuse_unknown` | counter | calls | why | Sends to a workspace target whose done state could not be told (the guard failed open), by why (no_summary, no_row, not_merged, no_head, head_moved, branch_moved, main_checkout, submodule_open, no_state). |
 | `chain_of_command_blocked` | counter | calls | part | Starts and edits the chain-of-command-guard held, by part (spawn = a start for a live lane's job, edit = a Primary edit inside a live lane's checkout, override_no_reason = an override without a reason). |
-| `chain_of_command_passed` | counter | calls | why | Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone). |
+| `chain_of_command_passed` | counter | calls | why | Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone, own_state = an edit under chain_of_command.exempt_rel of the caller's own checkout). |
 | `chain_of_command_unknown` | counter | calls | why | Calls where the live lanes could not be told (the guard failed open), by why (no_summary, no_brief). |
 | `devswarm_parent_gate_count_mismatch` | counter | counts |  | Parent-gate mailbox counts where the old projection (messageCount - own cursor) was higher than the shared peek-primary count; the shared count was used (GH #384); also a child count the gate walk read above the shared count (defect 91ab5e1317e2). |
 | `devswarm_parent_gate_fired` | counter | blocks | kind | Stop blocks the DevSwarm parent gate answered, by kind (block, escalation). |

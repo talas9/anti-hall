@@ -12,6 +12,8 @@
 // finished test of workspace-reuse-guard (archived, or done and merged), so the two guards can never refuse the same request.
 // The caller's own rows are never a lane (T-388): its own partition id, its own session's row, and every row on its own checkout (a
 // mesh group is every row on one worktree, so the app's builder row of the Primary's checkout is the Primary itself).
+// An edit under one of the exempt folders of the caller's own checkout (chain_of_command.exempt_rel: its .anti-hall state) never goes
+// through this guard.
 // Orca has no done signal: its starts only warn. A child session is never touched. It fails OPEN, counting
 // chain_of_command_unknown{why}, on every doubt. Known limits: a brief built from a variable or a file is not read; a write made through a
 // Bash command (sed -i, a redirect) is not read as an edit here. Every word, pattern, name, limit and text is in
@@ -191,8 +193,38 @@ function coEditPaths(p) {
   return out;
 }
 
+// The caller's own checkout as its git top and as a real path (both, so a path given either way is matched).
+function coOwnRoots(cwd) {
+  if (typeof cwd !== 'string' || cwd === '' || !ah.path.isAbsolute(cwd)) return [];
+  var c = ah.repo.context(cwd), out = [];
+  if (!c || c.unsure || typeof c.toplevel !== 'string' || c.toplevel === '') return out;
+  [c.toplevel, ah.fs.realpath(c.toplevel)].forEach(function (r) {
+    if (typeof r === 'string' && r !== '') { r = r.replace(/\/+$/, ''); if (out.indexOf(r) < 0) out.push(r); }
+  });
+  return out;
+}
+// Whether an absolute path is under one of the exempt folders (chain_of_command.exempt_rel) of the caller's own checkout.
+function coExempt(f, roots) {
+  var rels = coCfg('exempt_rel');
+  for (var i = 0; i < roots.length; i++) {
+    if (f.indexOf(roots[i] + '/') !== 0) continue;
+    var rel = f.slice(roots[i].length + 1);
+    for (var j = 0; j < rels.length; j++) if (rel.indexOf(String(rels[j])) === 0) return true;
+  }
+  return false;
+}
+
 function coEdit(p) {
-  var paths = coEditPaths(p);
+  var cwd0 = typeof p.cwd === 'string' ? p.cwd : '', roots = null;
+  // the Primary's own state (handovers, history, progress, tasks, the auto handover) is never a lane's work: read before the summary
+  var paths = coEditPaths(p).filter(function (x) {
+    var f = ah.path.isAbsolute(x) ? x : (cwd0 !== '' && ah.path.isAbsolute(cwd0) ? ah.path.join(cwd0, x) : x);
+    if (!ah.path.isAbsolute(f) || f.indexOf('..') >= 0) return true;
+    if (roots === null) roots = coOwnRoots(cwd0);
+    if (!coExempt(f, roots)) return true;
+    ah.metric('chain_of_command_passed', ['why', 'own_state']);
+    return false;
+  });
   if (paths.length === 0) return null;
   var sum = coSummary(p);
   if (sum === null) return null;
