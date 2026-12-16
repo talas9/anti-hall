@@ -944,7 +944,7 @@ pub fn handle_request_with(req: &[u8], sh: &Shared, cfg: &crate::cfgstore::Snaps
         // the peer as it was when the request was accepted: its pid and start time (a pid reused since names another process)
         let peer = REQUEST_PEER.with(std::cell::Cell::get).zip(REQUEST_PEER_START.with(std::cell::Cell::get));
         let answer = crate::primproof::ctl_answer(args, peer);
-        return (Reply::Ok(answer.into()), After::Continue);
+        return (Reply::Ok(answer), After::Continue);
     }
     match ctl.map(|_| verb) {
         Some("metrics") => (Reply::Ok(sh.metrics_json(args).to_string()), After::Continue),

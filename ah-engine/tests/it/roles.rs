@@ -2476,6 +2476,7 @@ fn a_standing_form_not_lifted_reports_the_first_failing_reason() {
     assert_eq!(why(&deploy, &child, false, true).as_deref(), Some("child"));
     let mut lookup = h.clone();
     lookup.proof_active = false;
+    lookup.role_unresolved = true;
     assert_eq!(why(&deploy, &lookup, false, true).as_deref(), Some("unresolved"));
     assert_eq!(why(&args(&["--yes"]), &h, false, false), None, "not a standing form: nothing to explain");
     assert!(why(&deploy, &h, false, true).is_none() && roles::standing_check("update", &deploy, &e, &h, true, false, &|| true).is_ok(), "lifted: no reason");
