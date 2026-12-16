@@ -77,6 +77,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "static NESTED_OVERRIDE",
         "a test's stand-in for whether the request's harness process runs under another agent harness, empty at start: test plumbing, not a tunable",
     ),
+    (
+        "crates/ah-scan/src/primproof.rs",
+        "static LAST_ASK",
+        "a thread-local slot for the daemon's last primary-proof reply, empty (None) at start, so the role gate can say why a standing form did not apply: per-request state, not a tunable",
+    ),
     ("src/discard.rs", "static CAPTURED", "the thread-local list of logged discards a test process captures, empty at start: test state, not a tunable"),
     (
         "src/meshw/stages.rs",

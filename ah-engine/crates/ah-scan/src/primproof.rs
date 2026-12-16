@@ -197,7 +197,11 @@ pub fn ctl_answer(body: &str, peer: Option<Generation>) -> String {
 
 /// The refusing reply: `primary_proof.reply_no`, the separator and the reason label.
 fn refusal(label: &str) -> String {
-    format!("{}{}{label}", defaults::text("primary_proof.reply_no"), defaults::text("primary_proof.reply_reason_sep"))
+    // an older installed plugin has no separator key: the reply then carries no reason (the caller reads it as unspecified)
+    match defaults::text_if_shipped("primary_proof.reply_reason_sep") {
+        Some(sep) => format!("{}{sep}{label}", defaults::text("primary_proof.reply_no")),
+        None => defaults::text("primary_proof.reply_no").to_string(),
+    }
 }
 
 thread_local! {
@@ -219,10 +223,15 @@ pub fn last_ask() -> Option<Option<String>> {
 /// Why a daemon reply to a proof ask is not a proof: the label after `primary_proof.reply_no` + `primary_proof.reply_reason_sep`
 /// (`roles.standing_reason_no_label` when the reply names none), or the whole reply when it is something else.
 pub fn refusal_label(reply: &str) -> String {
-    let (no, sep) = (defaults::text("primary_proof.reply_no"), defaults::text("primary_proof.reply_reason_sep"));
+    let no = defaults::text("primary_proof.reply_no");
+    // an older installed plugin lacks the separator and the no-label text: no reason is then readable, and none is invented
+    let unspecified = || defaults::text_if_shipped("roles.standing_reason_no_label").unwrap_or_default().to_string();
     match reply.strip_prefix(no) {
-        Some("") => defaults::text("roles.standing_reason_no_label").to_string(),
-        Some(rest) => rest.strip_prefix(sep).unwrap_or(rest).to_string(),
+        Some("") => unspecified(),
+        Some(rest) => match defaults::text_if_shipped("primary_proof.reply_reason_sep") {
+            Some(sep) => rest.strip_prefix(sep).unwrap_or(rest).to_string(),
+            None => unspecified(),
+        },
         None => reply.to_string(),
     }
 }

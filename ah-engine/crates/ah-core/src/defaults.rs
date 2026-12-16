@@ -775,6 +775,11 @@ pub fn shipped_if_present(key: &str) -> Option<&'static V> {
     find(key).map(|e| &e.value)
 }
 
+/// [`shipped_if_present`] for a string key an OLDER plugin may not ship: `None` when the loaded files lack it (or it is not a string).
+pub fn text_if_shipped(key: &str) -> Option<&'static str> {
+    shipped_if_present(key).and_then(V::as_str)
+}
+
 /// A numeric setting, resolved in the documented order (`cfgstore`, D18): its `env` variable when that holds a number, else the
 /// owner's files ([`set_overlay`]), else the shipped default; then clamped to its `min`/`max`.
 pub fn num(key: &str) -> u64 {
