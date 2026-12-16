@@ -11,7 +11,7 @@ Budget: soft cap 30,000 B, hard Codex cap 32 KiB. Reference detail goes in `docs
 only behavioural rules stay inline. The catalog at the end is generated (`node tools/gen-agents-catalog.js`).
 
 **Session hygiene (v0.108.0, hooks shared with Codex).** When `auto-handover` says
-context crossed the threshold (default 85%; on Codex the real window comes from the
+context crossed the threshold (default 70%; on Codex the real window comes from the
 rollout's `model_context_window`), write the handover yourself right away (the
 `anti-hall-handover` skill; never delegate it), tell the user and list the saved paths,
 then suggest starting a fresh session. When `version-alert` says a newer anti-hall is

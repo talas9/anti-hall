@@ -321,15 +321,18 @@ Modes:
 
 Each Claude plugin update installs into a new versioned folder, so the engine's install record (the plugin root the role gate reads
 its harness files from) names a folder the host no longer runs. The gate then fails closed (agents are refused owner verbs) and
-`ah-engine doctor` shows an "install record is stale" warning. Nothing heals it automatically, and nothing an agent or a hook can run moves it: only an update the owner runs in a terminal (or
+`ah-engine doctor` shows an "install record is stale" warning. Nothing heals it automatically, and nothing an agent or a hook can run moves a stale record: only an update the owner runs in a terminal (or
 with owner force) records the new root and pins the plugin's manifest (`defaults.pristine/index.sha256`). A record with no manifest pin
 (one written before the pin existed), a pin that no longer matches the plugin on disk, and a missing record all fail closed the same
 way until then; `ah-engine doctor` says which. The owner runs `ah-engine update` from a terminal, which records the new root and
 prints `recorded root: X (was Y)`. A scheduled `--auto` update, a session start and an agent-run update never move it (they keep
-the root, write the version fields and print why). With two enabled `anti-hall@*` plugin entries naming two roots, an install refuses
+the root, write the version fields and print why), with one exception: on the owner's standing yes (`context.standingOwnerForms`,
+default on; `roles.standing_forms`) the Primary agent's `update --from-local` counts as an owner call and re-pins the record onto the
+host's live hook root. It applies only while the record is still trusted, so it keeps a current record current and never heals one that
+is already stale or failing closed; a subagent, a child workspace and a Code Mode worker stay refused. With two enabled `anti-hall@*` plugin entries naming two roots, an install refuses
 and prints both roots (a rollback only warns): disable the entry you do not run, then run it again.
-Who may move the record: only a positive signal, a consumed owner-force grant or a human at a terminal (no agent ancestor AND a
-controlling terminal). A caller with no agent ancestor but no terminal (the daemon, a scheduled job) is not the owner: the engine
+Who may move the record: only a positive signal, a consumed owner-force grant, a human at a terminal (no agent ancestor AND a
+controlling terminal) or the Primary's standing-yes `update --from-local` above. A caller with no agent ancestor but no terminal (the daemon, a scheduled job) is not the owner: the engine
 starts its daemon in its own session (`setsid`), so the daemon and its children never hold a controlling terminal.
 An `--auto` run that lands a new release keeps the old pin, so the record goes stale by Manifest until the owner runs
 the plain update (whether an auto run may re-pin an unchanged root is an open owner question, tracked on GitHub).

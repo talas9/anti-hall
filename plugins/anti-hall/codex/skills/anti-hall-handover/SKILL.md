@@ -15,7 +15,7 @@ and templates; only platform phrasing differs (no `/compact` references,
 
 **Triggered automatically, too.** `auto-handover` (UserPromptSubmit, shared
 verbatim with the Claude plugin) watches the main agent's estimated context usage and, at
-93% by default (`autoHandover` section of `~/.anti-hall/settings.json`, or
+its context point (70% of the window or 400000 tokens by default; `autoHandover` section of `~/.anti-hall/settings.json`, or
 `ANTIHALL_AUTO_HANDOVER_PCT`; `anti-hall-settings` skill to change it), injects
 a directive to run THIS skill's contract yourself, right now, without asking the user
 first — same self-write mandate as below. A long autonomous turn that never passes a
@@ -23,7 +23,7 @@ user prompt gets the same directive once at a `Stop` (`auto-handover-pause-nag`,
 shared latch, never while `stop_hook_active`). If you're reading this skill because that
 directive fired, follow it exactly as written; nothing else changes.
 
-**Recommended threshold.** Claude Code compacts at `CLAUDE_CODE_AUTO_COMPACT_WINDOW` minus about 32.5k tokens, not at the window (measured from session transcripts: a 300000 window compacts at a median 267,630 tokens, a 550000 window at 517,273). With that variable set, anti-hall fires the handover `ctxbudget.handover_gap_tokens` (45000, the measured p95 growth of one turn) before that point, about 222k on a 300000 window; `autoHandover.maxTokens` = 0 means exactly that point, and any absolute `autoHandover.maxTokens` or `autoRotate.maxTokens` above it is cut to it (one notice per session; your saved settings are never edited). Without the variable the compaction point is unknown and the percent trigger (`autoHandover.pct`, 93 by default) applies as before. See the `anti-hall-settings` skill, "Recommended setup". Codex: leave `model_auto_compact_token_limit` alone; if you set it, hand over a turn's growth (about 45000 tokens) before it.
+**Recommended threshold.** The handover order comes at the session's context point: the lowest of `autoHandover.pct` (70) percent of the real window, `autoHandover.maxTokens` (400000) and a gap below the host's compaction point, so a 200K model hands over at 140K and a 1M model at 400K. Claude Code compacts at `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (else the model window) minus about 33.5k tokens (measured from session transcripts: a 300000 window compacts at a median 267,630 tokens, a 550000 window at 517,273); the point stays `ctxbudget.handover_gap_tokens` (45000, the measured p95 growth of one turn) below a compaction point that variable states, about 221.5k on a 300000 window, and 20000 below one that follows from the model window alone. Your saved settings are never edited. The auto-compact itself is refused (`autoHandover.refuseAutoCompact`, default on): the handover and a clear replace it. See the `anti-hall-settings` skill, "How the context point is set". Codex: leave `model_auto_compact_token_limit` alone; if you set it, the context point stays a turn's growth (45000 tokens) below it by itself.
 
 Prepares a session handover: perishable job state (goal, current position,
 next executable step, decisions, dead ends, verification status) written to

@@ -66,7 +66,7 @@ same for each event:
 | Situation | What runs |
 |---|---|
 | Thin client installed | `ah-hook` takes the call (`exec`, so a block's exit code 2 reaches the host unchanged). It hands the event to the engine and returns the engine's answer. |
-| Engine busy, slow, restarting or broken | `ah-hook` lets the call through and prints one note per session; it never blocks because something failed. |
+| Engine busy, slow, restarting or broken | `ah-hook` lets most calls through and prints one note per session. Two cases are held on purpose (`dispatch.failure_mode`): a guard event the engine could not decide within its budget or could not read (`budget` and `infra` are `closed`), and, while the engine is loaded or paused after a crash loop, a risky call such as a push, merge, delete or deploy (`dispatch.capacity_hold`). |
 | Thin client not installed | `hooks/install.sh`, the plugin's only shell file: stdout stays empty, exit 0, one stderr notice per session. It downloads nothing unless you opted in. |
 | Node fallback switch on (`ah-engine fallback node`, a manual diagnostic) | `ah-hook` itself runs the original Node.js hooks from the separate `anti-hall-node` backup, directly and without a shell. It never switches on by itself. |
 

@@ -229,9 +229,15 @@ A question about ONE value ("what's the auto-handover threshold") is a single
 ## Auto-handover (`autoHandover` section)
 
 The auto-handover trigger (`auto-handover` + the Stop-time
-`auto-handover-pause-nag`) is **on by default at 93%** of this session's actual context window (plus an absolute `maxTokens` ceiling of 270000 that
-is cut to the handover point when the compaction point is known — see below). When the main agent first crosses it, it self-writes a handover, tells the user,
-and suggests `/compact` or `/clear`. Follow-up reminders fire every `nagStepPct`
+`auto-handover-pause-nag`, and mid-turn `fresh-pretool`) is **on by default**. Each session has one context point: the lowest of
+`autoHandover.pct` (70) percent of its real context window, `autoHandover.maxTokens` (400000), `autoHandover.workspaceMaxTokens`
+(0, the default: no separate point for child workspaces) and a gap below the host's compaction point (see below). So a 200K model
+hands over at 140K and a 1M model at 400K. When the agent first reaches the point it self-writes a handover and pauses all actions.
+A session the engine can clear (an Orca chat or a recorded worker, with `autoRotate` on) then stops its background work, runs the
+handover's done command and ends its turn; it is cleared and goes on from the handover by itself. Any other session ends its reply
+with one line telling the user to type `/clear` (the work goes on from the handover). The session is never compacted:
+`autoHandover.refuseAutoCompact` (default on) refuses every auto-compact, and a `/compact` the user types is never refused.
+Follow-up reminders fire every `nagStepPct`
 further points and at a quiet pause (at most once per `nagQuietMin` minutes, and
 never the same percentage twice within one step) unless `nag` is off.
 
@@ -240,78 +246,64 @@ usage is past the threshold AND this session's handover file has been written,
 each new request gets a short directive: the agent judges the request's size
 itself BEFORE starting it, and if it would need more than `gateBudgetPct` (default
 5) points of the context window it offers two choices — (a) add it to the task
-list and the handover and start it after `/compact` or `/clear`, or (b) proceed
+list and the handover and start it after `/clear`, or (b) proceed
 anyway if you insist (an explicit insistence always overrides the gate). Quick
 questions, finishing the in-flight task the handover names, and spawning a
 DevSwarm workspace pass straight through. A measured backstop sends ONE reminder
 per handover once usage grows more than `gateBudgetPct` points past where the
 handover was saved: refresh the handover and offer to park the rest.
+`gateBudgetPct` and `nagStepPct` are percents of the model's context window (the gate shows it as
+"~5% of the context window (~10K tokens)" on a 200K model).
 
-**Sized against the compaction point (Claude only).** `gateBudgetPct` and `nagStepPct` are percents of the MODEL window. When the hook's
-environment names an earlier compaction (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, clamped to the model window, and/or
-`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`), both are taken as percents of THAT compact window instead, and the backstop never fires later than
-`ctxbudget.compact_margin_pct` (3%) before it. On a 1M model with a 300000 compact window (compaction point 267.5K), the budget is 5% of that point = about 13K tokens
-(shown as "~5% of the 268K compact window (~13K tokens)"), the nag step is 13K tokens, and the backstop sits at about 259.5K, before the
-compaction, not at 320000. On a 200k model, or when neither variable is set, nothing changes (5% of the model window, about 10K on 200k
-and 50K on 1M). Codex has no such variable: it keeps the model-window percents.
-
-**Decisive compact/clear prompt (v0.109.5, `decisivePrompt`, on by default).** At a
-turn-ending Stop point (the fire-once or the natural-pause nag in
-`auto-handover-pause-nag`), once this session's `HANDOVER*.md` exists and
-is fresh (no counted file-changing action — including subagent edits and Bash
-writes — happened after it was written; the same shared detector
-`tasklist-guard` uses), the directive tells the agent to END its
-reply with one prominent, glyph-led line naming the exact command: `🟢 **GOOD POINT
-TO /compact NOW**: handover saved at <path>. /compact keeps working on the same
-task; /clear if the next task is different.` — or, when the handover's own "Open
-items"/"Next action" read as done, `🟢 **GOOD POINT TO /clear NOW**` instead. If the
-handover has gone STALE since it was written, the line becomes `⚠️ **Refresh the
-handover first**, then /compact` and never claims a "good point". If freshness cannot
-be determined (no readable transcript, e.g. a Codex rollout), the line is a neutral
-`📝 Handover saved at <path>. If you've continued working since, refresh it; then
-/compact.` — never 🟢. "Next action" counts as done only when it reads exactly
-none/done/complete/nothing. Codex sessions get
-`/new` in place of `/clear`. Off reverts to the plain (non-decisive) fire/pause-nag
-wording.
+**Decisive clear line (`decisivePrompt`, on by default).** Only for a session nothing else can clear (not an Orca chat or
+worker the engine clears, not a child workspace): at a turn-ending Stop point (the fire-once or the natural-pause nag in
+`auto-handover-pause-nag`), once this session's handover file exists, the reminder tells the agent to END its reply with exactly
+this line: `📝 Handover saved: <path>. Type /clear now: the work goes on from it.` If work continued after the handover (a
+counted file-changing action — including subagent edits and Bash writes — happened after it was written; the same shared
+detector `tasklist-guard` uses), the reminder says to refresh the handover first, then end with that line. Codex sessions get
+`/clear` too. Off reverts to the plain fire/pause-nag wording.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `autoHandover.enabled` | `true` | the whole trigger |
-| `autoHandover.pct` | `93` | threshold, 1-99 (env `ANTIHALL_AUTO_HANDOVER_PCT`; env `0` = off for that process) |
-| `autoHandover.maxTokens` | `270000` | absolute token ceiling (env `ANTIHALL_AUTO_HANDOVER_MAX_TOKENS`); a real token count, so it fires the full directive even when the window is unknown. With `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set, a value above (compaction point - 45000) is cut to it and `0` means exactly that point (the compaction point is the window minus about 32.5k); with no known compaction point `0` = no token ceiling. |
+| `autoHandover.pct` | `70` | context point as a percent of the real window, 1-99 (env `ANTIHALL_AUTO_HANDOVER_PCT`; env `0` = off for that process) |
+| `autoHandover.maxTokens` | `400000` | the context point in tokens on a large window (env `ANTIHALL_AUTO_HANDOVER_MAX_TOKENS`); the point is the lowest of this, `pct` and the compaction gap; `0` = only `pct` and the gap count |
 | `autoHandover.nag` | `true` | follow-up reminders |
 | `autoHandover.nagStepPct` | `5` | milestone step, in points |
 | `autoHandover.nagQuietMin` | `15` | minutes between pause reminders |
 | `autoHandover.gateNewWork` | `true` | post-handover new-work gate (size-first, park-or-proceed offer) |
 | `autoHandover.gateBudgetPct` | `5` | post-handover budget in context-window points, 1-50; also the one-shot backstop distance |
-| `autoHandover.decisivePrompt` | `true` | end-of-reply decisive `/compact`\|`/clear`\|`/new` line (or "refresh first" when stale) at a turn-ending Stop point |
+| `autoHandover.decisivePrompt` | `true` | end-of-reply `📝 Handover saved: <path>. Type /clear now` line (refresh first when stale) at a turn-ending Stop point, for a session nothing else can clear |
 
 "Turn off auto-handover" = `set autoHandover.enabled false`; "set auto-handover to
 80%" = `set autoHandover.pct 80`. The older one-purpose CLI still works as an alias
 over the same keys:
 `~/.anti-hall/ah-engine/bin/ah-engine auto-handover-config get [--json] | set <1-99> | off | on | max-tokens <n> | nag on|off | nag-step <n> | nag-quiet <n>`.
 
-### Recommended setup: hand over before auto-compact
+### How the context point is set
 
-The shipped defaults are `autoHandover.pct` = 93 and `autoHandover.maxTokens` = 270000. The token ceiling is sized against the real compaction point (below), not trusted as typed.
+The shipped defaults are `autoHandover.pct` = 70 and `autoHandover.maxTokens` = 400000 (`autoHandover.workspaceMaxTokens` = 0).
 
-The rule: Claude Code compacts at `CLAUDE_CODE_AUTO_COMPACT_WINDOW` minus about 32.5k tokens (`ctxbudget.compact_reserve_tokens`; measured from session transcripts: a 300000 window compacts at a median 267,630 tokens, a 550000 window at 517,273), and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` only counts when it gives a lower point. The handover fires `ctxbudget.handover_gap_tokens` before that point (45000: the measured p95 growth of one turn, because the trigger is only checked at the start and end of a turn), about 222k on a 300000 window. `autoHandover.maxTokens` = 0 means exactly that point; an absolute `autoHandover.maxTokens` or `autoRotate.maxTokens` above it is cut to it, with one notice per session, and the saved value is never edited.
+The point also stays below the host's compaction. Claude Code compacts at its window (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, clamped to the model window, else the model window) minus about 33.5k tokens (`ctxbudget.compact_reserve_tokens`; measured from session transcripts: a 300000 window compacts at a median 267,630 tokens, a 550000 window at 517,273), and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` only counts when it gives a lower point. The context point stays `ctxbudget.handover_gap_tokens` (45000, the measured p95 growth of one turn) below a compaction point such a variable states, `ctxbudget.handover_gap_default_tokens` (20000) below one that follows from the model window alone, and never below `ctxbudget.handover_min_point_pct` (50%) of it. The point is the lowest of all of these; your saved settings are never edited.
 
-| Model window | Auto-compact | anti-hall trigger |
+| Setup | Compaction point | Context point (shipped defaults) |
 |---|---|---|
-| any, with `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set | window minus about 32.5k (a 300000 window: 267.5k) | `autoHandover.maxTokens` capped at point minus 45000 (222.5k); 0 = that point |
-| no window variable | unknown | `autoHandover.pct` = 93 (shipped default) |
+| 200K model, no window variable | about 166.5k | 140k (`autoHandover.pct`) |
+| 1M model, no window variable | about 966.5k | 400k (`autoHandover.maxTokens`) |
+| 1M model, `CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000` | about 266.5k | 221.5k (the compaction point minus 45000) |
 
-`pct` and `maxTokens` fire on whichever comes first. To change them:
+After the point comes the hard stop, `autoHandover.preToolBlockPct` (105) percent of the point and at most half way to the latest rotation point (`ctxbudget.clear_margin_tokens`, 10000 below the compaction). Worked example from the shipped defaults, window 450000: compaction 416500, handover order 371500, hard stop 389000, latest rotation 406500. To change the point:
 
 ```
-ah-engine auto-handover-config set 93
-ah-engine auto-handover-config max-tokens 0
+ah-engine auto-handover-config set 70
+ah-engine auto-handover-config max-tokens 400000
 ```
 
-Why cap a 1M window: every turn re-reads the whole context, so cost grows with the context size. On one machine, sessions grew to about 517k tokens before compacting; a 300000 compact window (compaction near 267.5k) with the handover about 45k before it keeps each turn's re-read well below that. This is a measured example from one machine, not a guarantee.
+`max-tokens 0` leaves only the percent and the compaction gap.
 
-Codex: leave `model_auto_compact_token_limit` alone. If you do set it, the same rule applies: hand over before it, by at least one turn's growth (about 45000 tokens).
+Why cap a 1M window: every turn re-reads the whole context, so cost grows with the context size. On one machine, sessions grew to about 517k tokens before compacting; a context point of 400k (or 221.5k under a 300000 compact window) keeps each turn's re-read well below that. This is a measured example from one machine, not a guarantee.
+
+Codex: leave `model_auto_compact_token_limit` alone. If you do set it, the context point stays a turn's growth (45000 tokens) below it by itself.
 
 Context % comes from the best source available: the statusline's real
 `context_window` figure (Claude), the rollout's `model_context_window` (Codex), else
@@ -320,7 +312,7 @@ estimate with an unknown window gets only a soft advisory from the percent path 
 token ceiling still fires the directive). If a long autonomous turn never reaches a
 new prompt, the Stop hook delivers the directive once instead. Before every compaction
 `precompact-snapshot` writes a mechanical `PRECOMPACT-<n>.md` safety-net snapshot
-next to the handovers (it never blocks compaction). Planned, not shipped yet: the PreCompact snapshot will also write a "since the last handover" delta (all user messages since the handover, commits and files, task changes, agent final reports), built mechanically with no model call. Today it writes only what is described here.
+next to the handovers (the auto-compact itself is refused while `autoHandover.refuseAutoCompact` is on; a `/compact` the user types is not). Planned, not shipped yet: the PreCompact snapshot will also write a "since the last handover" delta (all user messages since the handover, commits and files, task changes, agent final reports), built mechanically with no model call. Today it writes only what is described here.
 
 ## Engine settings (`ah-engine`)
 

@@ -41,7 +41,7 @@ Anything you run by hand must never touch the real home directory or the real `~
 
 ### Fail-open
 
-Hooks fail open: a parse, read or state error exits 0 without blocking or wedging a turn ([AGENTS.md](AGENTS.md), `docs/GUIDE.md`). The docs define no separate fail-closed mode, so a guard should block only on a positive match of the dangerous form; if you think one needs different behaviour, discuss it in an issue first. Never widen a guard's allow path without tests showing the dangerous forms stay blocked.
+Most hooks fail open: a parse, read or state error inside a check exits 0 without blocking or wedging a turn ([AGENTS.md](AGENTS.md), `docs/GUIDE.md`). The fail-closed paths are deliberate and few: the security guards listed `closed` in `script.failure_mode_by_check`, a guard event the engine could not decide in its budget or read (`dispatch.failure_mode`: `budget` and `infra` are `closed`), and risky calls held while the engine is loaded or paused after a crash loop (`dispatch.capacity_hold`, `client.crashloop_hold_max_ms`). Outside those, a guard should block only on a positive match of the dangerous form; if you think one needs different behaviour, discuss it in an issue first. Never widen a guard's allow path without tests showing the dangerous forms stay blocked.
 
 ### Settings
 

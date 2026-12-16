@@ -51,7 +51,7 @@ Where the anti-hall Codex agents are installed (`ah-engine install-codex`), pick
    - `acknowledged: false` ("no heartbeat yet"): the worker has not reported ready. Do not send the task again; wait for its mail. "waiting for trust": the owner must accept the folder-trust prompt in the worker's tab.
 4. More work for the same job: `ah-engine agents send <id> --text '<message>'`. Progress: `--progress-request`; liveness only: `--ping`. A worker whose work is merged refuses new work: start a fresh one.
 5. Replies come as mesh mail to you. Read them with the `inbox read-primary` command the unread-mail notice gives, then run the `ackCommand` it returns. Verify a worker's "done" yourself, as for any agent.
-6. Ask it to stop: `ah-engine agents stop <id>` (an agent caller sends a stop request: it finishes the step, commits, answers, waits). Closing its terminal needs the owner.
+6. Ask it to stop: `ah-engine agents stop <id>`. From the owner it closes the worker's terminal. From the Primary or the agent of the workspace that spawned the worker (each proven by the engine daemon) it closes an idle worker's terminal and marks its record closed; a busy worker is refused until it is idle. Any other agent caller only sends a stop request (it finishes the step, commits, answers, waits), and closing its terminal then needs one of those three.
 7. Merge: review its commits in `path` (`git -C <path> log`), merge its branch (`git -C <path> branch --show-current`) by the project's usual flow.
 8. Close: `ah-engine workspace archive --id <id>`; it refuses until the checkout is clean, pushed, merged and idle, and names what is missing.
 
