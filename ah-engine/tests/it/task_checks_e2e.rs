@@ -141,6 +141,11 @@ fn stop_run(w: &World, only: &str, payload: &str) -> (i32, String) {
 
 /// [`stop_run`] with extra environment variables, returning stderr too.
 fn stop_run_env(w: &World, only: &str, payload: &str, env: &[(&str, &str)]) -> (i32, String, String) {
+    stop_run_root(w, only, payload, env, &crate::common::plugin_root_block())
+}
+
+/// [`stop_run_env`] with the plugin root given: the block copy of the hold tests, or the plugin exactly as shipped.
+fn stop_run_root(w: &World, only: &str, payload: &str, env: &[(&str, &str)], root: &std::path::Path) -> (i32, String, String) {
     let ids = ids_for("Stop", "");
     assert!(ids.iter().any(|i| i == only), "{ids:?}");
     let map: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), if id == only { "exit 99" } else { "true" }.into())).collect();
@@ -156,7 +161,7 @@ fn stop_run_env(w: &World, only: &str, payload: &str, env: &[(&str, &str)]) -> (
         .env("AH_ENGINE_VERSION", "task-e2e")
         .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
         .env("CLAUDE_PLUGIN_ROOT", &w.dir)
-        .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
+        .env("AH_ENGINE_PLUGIN_ROOT", root)
         .envs(env.iter().copied())
         .current_dir(&w.dir)
         .stdin(Stdio::piped())
@@ -668,6 +673,49 @@ fn idle_rule_idle_block_names_the_dispatchable_ids_and_the_step() {
     assert!(on.contains("blockedOn"), "the clearing step: {on}");
 }
 
+/// The text of the open-task check for `transcript` in the shape it is delivered: the block reason (block copy) or the system message
+/// (the plugin as shipped, note form); `heartbeat` writes one fresh agent heartbeat first. `None`: nothing was said.
+fn idle_text(name: &str, transcript: &str, on: bool, stock: bool, heartbeat: bool) -> Option<String> {
+    let w = World::new(name);
+    std::fs::create_dir_all(w.path("home/.anti-hall/agents")).unwrap();
+    if heartbeat {
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        std::fs::write(w.path("home/.anti-hall/agents/a1.json"), format!("{{\"ts\":{ms}}}")).unwrap();
+    }
+    std::fs::write(w.path("t.jsonl"), transcript).unwrap();
+    let p = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")});
+    let env: Vec<(&str, &str)> = if on { vec![("ANTIHALL_IDLE_RULE", "1")] } else { vec![] };
+    let root = if stock { crate::common::plugin_root() } else { crate::common::plugin_root_block() };
+    let (code, out, err) = stop_run_root(&w, "task-guard", &p.to_string(), &env, &root);
+    assert_eq!(code, 0, "{err}");
+    if out.trim().is_empty() {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    v["reason"].as_str().or_else(|| v["systemMessage"].as_str()).map(str::to_string)
+}
+
+/// Review P1 3: the text never says that no agent is live while a worker is known. An agent that names ANOTHER task, or a fresh
+/// heartbeat, leaves the task idle but is a live worker; with the idle rule on or off, as a note (shipped) and as a block.
+#[test]
+fn the_idle_text_never_claims_no_live_agent_while_a_worker_runs() {
+    let claims = |t: &str| t.contains("no live agent") || t.contains("none has a live agent") || t.contains("have no agent working");
+    let worker = idle_transcript(&[idle_task(363, "[P1] unattended", "in_progress")], &[("#364 something else", None)]);
+    let bare = idle_transcript(&[idle_task(21, "[P1] port the check", "pending")], &[]);
+    for stock in [false, true] {
+        for on in [false, true] {
+            let tag = format!("nolive-{stock}-{on}");
+            let said = idle_text(&format!("{tag}-agent"), &worker, on, stock, false).unwrap_or_else(|| panic!("{tag}: an unattended task is told about"));
+            assert!(!claims(&said), "{tag}: a transcript agent runs: {said}");
+            let said = idle_text(&format!("{tag}-hb"), &bare, on, stock, true).unwrap_or_else(|| panic!("{tag}: a task no agent names is told about"));
+            assert!(!claims(&said), "{tag}: a fresh heartbeat shows a worker: {said}");
+        }
+    }
+    // the control: with no worker at all the plain claim stays (rule on)
+    let said = idle_text("nolive-control", &bare, true, false, false).expect("no agent: the idle block");
+    assert!(said.contains("no live agent"), "{said}");
+}
+
 /// The reported false positive: an open task whose agent is attached (the agent's description names it, or it is the task's owner) is not idle.
 #[test]
 fn idle_rule_skips_a_task_with_a_live_agent_attached() {
@@ -683,7 +731,7 @@ fn idle_rule_skips_a_task_with_a_live_agent_attached() {
     // the twin: an agent that names ANOTHER task leaves #363 idle
     let other = idle_transcript(&[idle_task(363, "[P1] unattended", "in_progress")], &[("#364 something else", None)]);
     let still = idle_stop("ir-other-on", &other, true, None).expect("an agent naming another task does not attend #363");
-    assert!(still.contains("#363"), "{still}");
+    assert!(still.contains("#363") && !still.contains("no live agent"), "a worker runs, so the text must not deny it: {still}");
 }
 
 #[test]
