@@ -457,12 +457,18 @@ fn monitor_off(env: &Env, a: &Agent) -> Option<Raised> {
 
 /// The wake-watch switch that governs this session: a DevSwarm workspace follows devswarm.wakeWatch, a main session agents.wakeWatch.
 fn wake_switch(env: &Env, a: &Agent) -> bool {
-    env.switch(wake_switch_key(a))
+    env.switch_by_host(wake_switch_key(a))
 }
 
 /// The defaults key of the switch entry that governs this session's wake-watch.
 fn wake_switch_key(a: &Agent) -> &'static str {
     if a.kind == kind_name("workspace") { "agent_tracker.wake_setting_devswarm" } else { "agent_tracker.wake_setting" }
+}
+
+/// `section.key` of the switch that governs this session's wake-watch (named in its reminders).
+fn wake_setting_name(a: &Agent) -> String {
+    let e = defaults::raw(wake_switch_key(a));
+    format!("{}.{}", e.str_field("section"), e.str_field("key"))
 }
 
 /// A live session whose wake watcher is down. The harness starts the watcher once and a Monitor lives at most 30 minutes, so a dead one
@@ -1019,17 +1025,14 @@ fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64) -> String {
         "lead_waiting_on_done" => super::lead_wait::text(a, f.evidence, &f.text, a.seen.saturating_sub(a.last_output_ms)),
         "hold_expired" => compliance::hold_render(a, now).0,
         "watcher_missing" => watcher_text(a, f.evidence),
-        "monitor_off" => {
-            let e = defaults::raw(wake_switch_key(a));
-            defaults::render("msg.agent_monitor_off", &[("setting", &format!("{}.{}", e.str_field("section"), e.str_field("key")))])
-        }
+        "monitor_off" => defaults::render("msg.agent_monitor_off", &[("setting", &wake_setting_name(a))]),
         _ if a.ws.as_ref().is_some_and(|w| w.armed == Some(false)) => defaults::render(
             "msg.agent_monitor_unarmed_devswarm",
-            &[("command", &defaults::text("agent_tracker.wake_command")), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms"))],
+            &[("command", &defaults::text("agent_tracker.wake_command")), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms")), ("setting", &wake_setting_name(a))],
         ),
         _ => defaults::render(
             "msg.agent_monitor_unarmed",
-            &[("command", &defaults::text("agent_tracker.wake_command_agents")), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms"))],
+            &[("command", &defaults::text("agent_tracker.wake_command_agents")), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms")), ("setting", &wake_setting_name(a))],
         ),
     };
     capped(&t)

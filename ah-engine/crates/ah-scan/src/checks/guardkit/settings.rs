@@ -398,6 +398,11 @@ pub fn get_bool(st: &Settings, entry: &V) -> bool {
     resolve(st, entry).unwrap_or_else(|| entry.get("default").and_then(V::as_bool).unwrap_or(false))
 }
 
+/// [`get_bool`] with the value of an unset switch given by the caller (a per-host default): a source that sets the switch still wins.
+pub fn get_bool_or(st: &Settings, entry: &V, fallback: bool) -> bool {
+    resolve(st, entry).unwrap_or(fallback)
+}
+
 /// True when an unexpired skip is recorded for `guard` (a broad skip of everything also covers it unless the guard is
 /// one that must be named).
 ///

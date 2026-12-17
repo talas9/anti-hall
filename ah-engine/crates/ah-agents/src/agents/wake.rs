@@ -164,7 +164,7 @@ pub fn run(auto: bool) -> Option<i32> {
         }
         None
     };
-    if !env.switch("agent_tracker.setting") || !env.switch("agent_tracker.wake_setting") {
+    if !env.switch("agent_tracker.setting") || !env.switch_by_host("agent_tracker.wake_setting") {
         return refuse(defaults::text("msg.agent_wake_reason_off"));
     }
     let Some(sid) = session(&env) else { return refuse(defaults::text("msg.agent_wake_reason_no_session")) };

@@ -942,7 +942,7 @@ fn a_dead_watcher_with_a_live_child_gets_one_exact_rearm_line_and_is_then_rate_l
     let rows = arm_reminders(&h);
     assert_eq!(rows.len(), 1, "one prompt, then the cooldown holds: {rows:?}");
     let t = rows[0]["text"].as_str().unwrap();
-    assert!(t.contains("~/.anti-hall/ah-engine/bin/ah-engine agents wake-watch --auto 2>&1") && t.contains("1800000") && t.contains("re-arm"), "{t}");
+    assert!(t.contains("~/.anti-hall/ah-engine/bin/ah-engine agents wake-watch --auto 2>&1") && t.contains("1800000") && t.contains("wake-watch coverage") && t.contains("agents.wakeWatch=true governs it") && !t.contains("Re-arm") && !t.contains("Only re-arm"), "{t}");
     // once the cooldown has passed (and the first line was taken) it is asked again
     take_queue(&h, "s1");
     ticks_unarmed(&h, &mut st, &[n + 30 * MIN]);
@@ -1044,6 +1044,35 @@ fn a_switched_off_watcher_is_said_once_and_never_asked_for() {
     let off: Vec<Value> = queue(&h, "s1").into_iter().filter(|r| r["signal"] == "monitor_off").collect();
     assert_eq!(off.len(), 1, "{off:?}");
     assert!(off[0]["text"].as_str().unwrap().contains("agents.wakeWatch=false"));
+}
+
+/// Owner decision 2026-12-18 (defect eeec9f70024f): on Orca the wake-watch is off while the owner set no switch, so nothing asks the
+/// session to arm a Monitor; the owner's own value wins over the host default.
+#[test]
+fn on_orca_the_watcher_is_off_by_default_and_never_asked_for_but_an_owner_value_wins() {
+    let n = now0();
+    let h = idle_main("rearm-orca", n);
+    let mut st = State::default();
+    for t in [n, n + MIN, n + 2 * MIN, n + 40 * MIN, n + 90 * MIN] {
+        let mut e = env(&h, t);
+        e.settings.env.insert("ORCA_AGENT_SESSION_ID".into(), "orca-s".into());
+        tick(&e, &mut st);
+    }
+    assert!(arm_reminders(&h).is_empty(), "{:?}", queue(&h, "s1"));
+    let off: Vec<Value> = queue(&h, "s1").into_iter().filter(|r| r["signal"] == "monitor_off").collect();
+    assert_eq!(off.len(), 1, "{off:?}");
+    assert!(off[0]["text"].as_str().unwrap().contains("agents.wakeWatch=false"));
+    // the owner turned it on: the host default no longer applies
+    let h2 = idle_main("rearm-orca-on", n);
+    let mut st2 = State::default();
+    for t in [n, n + MIN, n + 2 * MIN, n + 40 * MIN, n + 90 * MIN] {
+        let mut e = env(&h2, t);
+        e.settings.env.insert("ORCA_AGENT_SESSION_ID".into(), "orca-s".into());
+        e.settings.env.insert("ANTIHALL_AGENT_WAKE_WATCH".into(), "true".into());
+        tick(&e, &mut st2);
+    }
+    assert!(queue(&h2, "s1").iter().all(|r| r["signal"] != "monitor_off"), "{:?}", queue(&h2, "s1"));
+    assert!(!arm_reminders(&h2).is_empty(), "an owner-enabled watcher is asked for again");
 }
 
 /// Switch the watcher off through the plugin option the DevSwarm setting reads (`devswarm.wakeWatch`).

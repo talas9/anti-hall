@@ -179,6 +179,19 @@ impl Env {
     pub fn switch(&self, key: &str) -> bool {
         crate::checks::guardkit::settings::get_bool(&self.settings, defaults::raw(key))
     }
+    /// [`Env::switch`] whose unset value follows the serving host: `agent_tracker.wake_host_default` names it per harness (`default` for
+    /// any other). A setting the owner wrote still wins.
+    pub fn switch_by_host(&self, key: &str) -> bool {
+        let table = defaults::raw("agent_tracker.wake_host_default");
+        let host = crate::harness::detect::resolve(&crate::harness::load::current_readonly(), &self.settings.env);
+        let by_host = match host {
+            crate::harness::detect::Resolution::Use(n) => table.get(n.as_str()).and_then(V::as_bool),
+            _ => None,
+        };
+        let entry = defaults::raw(key);
+        let fallback = by_host.or_else(|| table.get("default").and_then(V::as_bool)).or_else(|| entry.get("default").and_then(V::as_bool)).unwrap_or(false);
+        crate::checks::guardkit::settings::get_bool_or(&self.settings, entry, fallback)
+    }
 }
 
 // ---- persisted state ----------------------------------------------------------------------------------------
