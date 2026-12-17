@@ -151,6 +151,16 @@ pub struct Env {
     pub settings: Settings,
     /// Queue reminders and write telemetry (false for a read-only `status`).
     pub act: bool,
+    /// One variable of the environment a session's process was started with (the host of a TARGET session; tests give their own).
+    pub spawn_env: SpawnEnv,
+}
+
+/// [`Env::spawn_env`]: the reader of a process's spawn environment.
+pub type SpawnEnv = std::sync::Arc<dyn Fn(u32, &str) -> Option<String> + std::marker::Send + std::marker::Sync>;
+
+/// The reader of the real process table.
+pub fn real_spawn_env() -> SpawnEnv {
+    std::sync::Arc::new(|pid, name| crate::procid::spawn_env(pid, name))
 }
 
 impl Env {
@@ -165,6 +175,7 @@ impl Env {
             use_cli: true,
             settings,
             act: true,
+            spawn_env: real_spawn_env(),
         })
     }
     /// The tracker's own directory.
@@ -192,7 +203,7 @@ impl Env {
     /// started with; `None` when no harness serves it.
     pub fn host_of(&self, pid: u32) -> Option<String> {
         let reg = crate::harness::load::current_readonly();
-        match crate::harness::detect::resolve_for_process(&reg, &self.settings.env, pid, &|p, n| crate::procid::spawn_env(p, n)) {
+        match crate::harness::detect::resolve_for_process(&reg, &self.settings.env, pid, &*self.spawn_env) {
             crate::harness::detect::Resolution::Use(n) => Some(n),
             _ => None,
         }

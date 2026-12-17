@@ -39,6 +39,7 @@ fn env(h: &Path, now: u64) -> Env {
             ]),
         },
         act: true,
+        spawn_env: std::sync::Arc::new(|_, _| None), // hermetic: a session's host is whatever a test sets, never the test runner's own environment
     }
 }
 
@@ -1046,6 +1047,98 @@ fn a_switched_off_watcher_is_said_once_and_never_asked_for() {
     assert!(off[0]["text"].as_str().unwrap().contains("agents.wakeWatch=false"));
 }
 
+/// The spawn-environment reader of a host where exactly the processes `pids` run under Orca (they carry its session marker) and every
+/// other process runs under no harness at all.
+fn orca_for(pids: &[u32]) -> crate::agents::SpawnEnv {
+    let pids = pids.to_vec();
+    std::sync::Arc::new(move |pid, name| (pids.contains(&pid) && name == "ORCA_AGENT_SESSION_ID").then(|| "orca-s".to_string()))
+}
+
+/// A second main session `sid` of process `pid`, with one running subagent: the same shape as `idle_main`.
+fn idle_main_of(h: &Path, sid: &str, pid: u32, n: u64) {
+    register(h, pid, sid, "busy", n);
+    write(&sess(h, sid), &[prompt(n - 5 * MIN, "/w"), asst(n - MIN, "m1", 5, 5, json!([{"type": "text", "text": "done"}]), Some("end_turn"))]);
+    write(
+        &h.join(format!(".claude/projects/p/{sid}/subagents/agent-bg-{sid}.jsonl")),
+        &[prompt(n - 5 * MIN, "/w"), asst(n - MIN, "b1", 5, 5, json!([{"type": "text", "text": "running"}]), None)],
+    );
+}
+
+/// The wake-watch switch follows the host of the session a reminder is about, not the host that runs the tick (defect eeec9f70024f, P1 2):
+/// one tick over an Orca session and a plain one speaks for each by its own host, whichever host the observer is.
+#[test]
+fn one_tick_over_two_hosts_follows_each_target_sessions_own_host() {
+    let n = now0();
+    let (orca_pid, plain_pid) = (std::process::id(), std::os::unix::process::parent_id());
+    for observer_on_orca in [false, true] {
+        let h = home(if observer_on_orca { "two-hosts-orca-observer" } else { "two-hosts-plain-observer" });
+        idle_main_of(&h, "s1", orca_pid, n);
+        idle_main_of(&h, "s2", plain_pid, n);
+        let mut st = State::default();
+        for t in [n, n + MIN, n + 2 * MIN, n + 40 * MIN] {
+            let mut e = env(&h, t);
+            e.spawn_env = orca_for(&[orca_pid]);
+            if observer_on_orca {
+                e.settings.env.insert("ORCA_AGENT_SESSION_ID".into(), "observer-orca".into());
+            }
+            tick(&e, &mut st);
+        }
+        let sig = |sid: &str, name: &str| queue(&h, sid).into_iter().filter(|r| r["signal"] == name).count();
+        assert_eq!((sig("s1", "monitor_unarmed"), sig("s1", "monitor_off")), (0, 1), "orca session, observer_on_orca={observer_on_orca}: {:?}", queue(&h, "s1"));
+        assert_eq!((sig("s2", "monitor_off"), sig("s2", "monitor_unarmed") > 0), (0, true), "plain session, observer_on_orca={observer_on_orca}: {:?}", queue(&h, "s2"));
+    }
+}
+
+/// Orca delivers its own idle reminders: the tracker raises neither idle_open_task nor idle_no_agents for a session on Orca, while the
+/// same sessions elsewhere still get them and the parallel-dispatch reminder is untouched.
+#[test]
+fn on_orca_the_idle_task_reminders_are_silent_and_parallel_dispatch_still_speaks() {
+    let n = now0();
+    for on_orca in [false, true] {
+        let tag = format!("idle-silent-{on_orca}");
+        let pids: &[u32] = if on_orca { &[std::process::id()] } else { &[] };
+        // idle_open_task: an idle subagent with an open task
+        let h = home(&tag);
+        idle_subagent(&h, n, 30);
+        let mut st = State::default();
+        for t in [n, n + MIN] {
+            let mut e = env(&h, t);
+            e.spawn_env = orca_for(pids);
+            arm_all(&e);
+            tick(&e, &mut st);
+        }
+        let open_rows = queue(&h, "parent").iter().filter(|r| r["signal"] == "idle_open_task").count() + wake_rows(&h, "parent").iter().filter(|r| r["text"].as_str().is_some_and(|t| t.contains("gauge worker"))).count();
+        assert_eq!(open_rows > 0, !on_orca, "idle_open_task, on_orca={on_orca}: {:?}", queue(&h, "parent"));
+        assert_eq!(agent(&st, "w1").flags.contains_key("idle_open_task"), !on_orca, "idle_open_task flag, on_orca={on_orca}");
+        // idle_no_agents: an idle main with a dispatchable task and nothing running; underparallel: gaps in the reply under the cap
+        let h2 = home(&format!("{tag}-main"));
+        let task = json!({"id": "1", "subject": "Orphaned work", "status": "in_progress", "owner": "ghost", "blockedBy": []});
+        task_file(&h2, SID, task);
+        main_session(&h2, SID, n, 15, "done for now");
+        let mut st2 = State::default();
+        for t in [n, n + MIN] {
+            let mut e = env(&h2, t);
+            e.spawn_env = orca_for(pids);
+            arm_all(&e);
+            tick(&e, &mut st2);
+        }
+        let idle = queue(&h2, SID).iter().filter(|r| r["signal"] == "idle_no_agents").count();
+        assert_eq!(idle > 0, !on_orca, "idle_no_agents, on_orca={on_orca}: {:?}", queue(&h2, SID));
+        let h3 = home(&format!("{tag}-parallel"));
+        main_session(&h3, "s1", n, 5, "Status.\nKnown gaps:\n- wire the codex port\n- add the docs page\nThat is all.");
+        task_file(&h3, "s1", json!({"id": "1", "subject": "Add the docs page", "status": "in_progress", "owner": "w1", "blockedBy": []}));
+        running_sub(&h3, "s1", n, 1);
+        let mut st3 = State::default();
+        for t in [n, n + MIN] {
+            let mut e = env(&h3, t);
+            e.spawn_env = orca_for(pids);
+            arm_all(&e);
+            tick(&e, &mut st3);
+        }
+        assert_eq!(queue(&h3, "s1").iter().filter(|r| r["signal"] == "underparallel").count(), 1, "parallel dispatch is never silenced, on_orca={on_orca}: {:?}", queue(&h3, "s1"));
+    }
+}
+
 /// Owner decision 2026-12-18 (defect eeec9f70024f): on Orca the wake-watch is off while the owner set no switch, so nothing asks the
 /// session to arm a Monitor; the owner's own value wins over the host default.
 #[test]
@@ -1055,7 +1148,7 @@ fn on_orca_the_watcher_is_off_by_default_and_never_asked_for_but_an_owner_value_
     let mut st = State::default();
     for t in [n, n + MIN, n + 2 * MIN, n + 40 * MIN, n + 90 * MIN] {
         let mut e = env(&h, t);
-        e.settings.env.insert("ORCA_AGENT_SESSION_ID".into(), "orca-s".into());
+        e.spawn_env = orca_for(&[std::process::id()]);
         tick(&e, &mut st);
     }
     assert!(arm_reminders(&h).is_empty(), "{:?}", queue(&h, "s1"));
@@ -1067,7 +1160,7 @@ fn on_orca_the_watcher_is_off_by_default_and_never_asked_for_but_an_owner_value_
     let mut st2 = State::default();
     for t in [n, n + MIN, n + 2 * MIN, n + 40 * MIN, n + 90 * MIN] {
         let mut e = env(&h2, t);
-        e.settings.env.insert("ORCA_AGENT_SESSION_ID".into(), "orca-s".into());
+        e.spawn_env = orca_for(&[std::process::id()]);
         e.settings.env.insert("ANTIHALL_AGENT_WAKE_WATCH".into(), "true".into());
         tick(&e, &mut st2);
     }

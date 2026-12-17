@@ -82,6 +82,7 @@ fn tracked_agents_json(settings: &checks::git::util::Settings, session: &str, tr
         use_cli: false,
         settings: settings.clone(),
         act: false,
+        spawn_env: agents::real_spawn_env(),
     };
     serde_json::to_string(&agents::guard_rows(&env, session, transcript, cwd)).unwrap_or_default()
 }
