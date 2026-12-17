@@ -194,6 +194,7 @@ mod push_cadence;
 mod refresh_cli;
 mod regex_latch;
 mod relayed_text_guards;
+mod slim_defaults;
 mod rule_digest_drift;
 mod rule_enforced_label;
 mod runtime_config;
