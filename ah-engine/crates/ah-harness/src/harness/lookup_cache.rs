@@ -245,8 +245,11 @@ pub(super) fn peek(h: &Harness, env: &EnvMap, cwd: Option<&str>, table: &safety:
 /// One background refresh in flight per session and directory; dropping it lets the next one start.
 pub struct Refreshing(Session, Option<String>);
 
-fn refreshing() -> &'static Mutex<Vec<(Session, Option<String>)>> {
-    static REFRESHING: OnceLock<Mutex<Vec<(Session, Option<String>)>>> = OnceLock::new();
+/// The refreshes in flight: a session and the directory it asked about.
+type InFlight = Vec<(Session, Option<String>)>;
+
+fn refreshing() -> &'static Mutex<InFlight> {
+    static REFRESHING: OnceLock<Mutex<InFlight>> = OnceLock::new();
     REFRESHING.get_or_init(Mutex::default)
 }
 
