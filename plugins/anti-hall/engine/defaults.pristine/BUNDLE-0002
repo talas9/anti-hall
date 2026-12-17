@@ -2055,7 +2055,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	63298	08e3c01091ad5adb28fb33f0e4eb5e2bc9eedf2d5762beb17a6fe04bd415d36a
+command.toml	65130	87987e5fa50d97867fdf1f79d7f1eca3a0a9df495f0cc1a5493ccd58a8d4ee55
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2990,6 +2990,26 @@ value = []
 [command.msg_hostcmd_consuming_instead]
 doc = "What to do instead of a blocked consuming read of the host's queue."
 value = "read the inbox through the mesh CLI, or add the host's peek flag (a bare flag, placed before any `--`)."
+
+[command.msg_hostcmd_consuming_instead_peek]
+doc = "msg_hostcmd_consuming_instead on a host with a command.hostcmd_peek_hint: names the safe form. {peek} is that command."
+value = "read the inbox through the mesh CLI, or peek without consuming: `{peek}`."
+
+[command.msg_hostcmd_flagged_instead_peek]
+doc = "msg_hostcmd_flagged_instead on a host with a command.hostcmd_peek_hint. {peek} is that command."
+value = "drop the flag that marks messages handled and read the inbox through the mesh CLI, or peek without consuming: `{peek}`."
+
+[command.hostcmd_peek_hint]
+doc = "Per serving harness (ah.harness.name()): the safe, non-consuming read of its queue shown in a consuming-read block (defect 9be3c57d6d39). {target} is the mailbox the blocked command named (command.hostcmd_peek_target; nothing when it named none, so the hint never reads another mailbox than the one asked for), {timeout_ms} is the wait bound read from the harness op named by command.hostcmd_peek_timeout."
+value = { orca = "orca orchestration check{target} --peek --wait --timeout-ms {timeout_ms} --json" }
+
+[command.hostcmd_peek_target]
+doc = "Per serving harness: the flag by which a consuming read names the mailbox it reads, `bare` the shape of a value that needs no shell quoting (any other value is not carried over), and `format` how the peek hint (command.hostcmd_peek_hint {target}) states it, `{value}` the value."
+value = { orca = { flag = "--terminal", bare = "^[A-Za-z0-9_.:-]+$", format = " --terminal {value}" } }
+
+[command.hostcmd_peek_timeout]
+doc = "Where {timeout_ms} of command.hostcmd_peek_hint comes from: the serving harness op `op` and its `defaults` entry `arg` (Orca: harness/orca.toml [ops.\"msg.watch\"] defaults.timeout_ms), so the hint and the watcher share one configured value."
+value = { op = "msg.watch", arg = "timeout_ms" }
 
 [command.msg_hostcmd_flagged_instead]
 doc = "What to do instead of a blocked consuming read whose matched entry names a flag (such as --ack): a peek flag does not lift it."
