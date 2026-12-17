@@ -334,6 +334,30 @@ mod tests {
         assert!(resolve_identity_for(&p, &h).unwrap().is_none());
     }
 
+    /// The mesh half's arming gate follows the serving host like the session watcher's: on Orca the unset switch is off, a stored
+    /// `devswarm_wake_watch=true` option (the entry's own default value, but the owner's choice) turns it on, and off stays off.
+    #[test]
+    fn on_orca_the_mesh_half_is_off_until_the_owner_sets_devswarm_wake_watch() {
+        if !crate::harness_fixture::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-who-orca-switch-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let key = format!("{}{}", defaults::text("guardkit.plugin_option_prefix"), "devswarm_wake_watch".to_ascii_uppercase());
+        let proc_of = |markers: &[(&str, &str)], extra: &[(&str, &str)]| {
+            let mut env: Env = markers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let st_env: Env = env.iter().map(|(k, v)| (k.clone(), v.clone())).chain(extra.iter().map(|(k, v)| (k.to_string(), v.to_string()))).collect();
+            env.extend(st_env.clone());
+            Proc { home: home.clone(), cwd: crate::repo::root().display().to_string(), env, st: Settings { home: home.display().to_string(), env: st_env }, root: String::new() }
+        };
+        let orca = [("ORCA_AGENT_SESSION_ID", "orca-s")];
+        assert!(proc_of(&orca, &[]).switched_off_by_host("wake_watch.set_enabled"), "unset on Orca is off");
+        assert!(!proc_of(&orca, &[(key.as_str(), "true")]).switched_off_by_host("wake_watch.set_enabled"), "an explicit true enables Orca");
+        assert!(proc_of(&orca, &[(key.as_str(), "false")]).switched_off_by_host("wake_watch.set_enabled"), "an explicit false stays off");
+        assert!(!proc_of(&[], &[]).switched_off_by_host("wake_watch.set_enabled"), "unset elsewhere is on");
+    }
+
     #[test]
     fn an_orca_child_with_no_mapped_id_ignores_a_matching_primary_descriptor() {
         crate::defaults::init().unwrap();
