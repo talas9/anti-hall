@@ -1241,6 +1241,18 @@ function hostGuardArg(toks, own) {
   return new RegExp(own.arg_bare).test(v) ? v : "'" + v + "'";
 }
 
+// The mailbox a consuming read names (command.hostcmd_peek_target: the serving harness's flag and the shape of a value that needs no
+// quoting), as the text the peek hint carries; '' when none is named or the value is not that shape.
+function hostPeekTarget(toks, valueFlags) {
+  return guarded(() => {
+    const name = ah.harness.name(), rows = ah.cfg('command.hostcmd_peek_target');
+    if (!name || !rows || typeof rows[name] !== 'object') return '';
+    const own = rows[name];
+    const v = hostGuardArg(toks, { arg_flags: [own.flag], arg_map: [], arg_bare: own.bare });
+    return v !== '' && v[0] !== "'" ? own.format.replace('{value}', v) : '';
+  }) || '';
+}
+
 function detectHostCommandGuard(command, rules, depth, harness, opts) {
   if (typeof command !== 'string' || !command.trim() || !rules || typeof rules !== 'object') return null;
   const cli = Array.isArray(rules.cli_verbs) ? rules.cli_verbs : [];
@@ -1271,6 +1283,7 @@ function detectHostCommandGuard(command, rules, depth, harness, opts) {
             if (kind === 'typed_send') return { kind, entry, flagged: false, send: hostGuardSend(toks, m.pos.length, valueFlags) };
             const own = ah.cfg('command.hostcmd_entry_msgs')[entry];
             const hit = { kind, entry, flagged: m.flags.length > 0 };
+            if (kind === 'consuming_read') hit.target = hostPeekTarget(toks, valueFlags);
             return own && own.arg_flags ? Object.assign(hit, { arg: hostGuardArg(toks, own) }) : hit;
           }
         }
@@ -1457,17 +1470,17 @@ function hostGuardMailOrder(send) {
 
 // The safe form of a consumed read on the serving host (command.hostcmd_peek_hint), its wait bound read from the harness op's own default
 // (command.hostcmd_peek_timeout): null when this host has none, or the bound cannot be read.
-function hostPeekHint() {
+function hostPeekHint(target) {
   return guarded(() => {
     const name = ah.harness.name(), hints = ah.cfg('command.hostcmd_peek_hint');
     if (!name || typeof hints[name] !== 'string') return null;
     const src = ah.cfg('command.hostcmd_peek_timeout'), ms = ah.harness.opDefault(src.op, src.arg);
-    return ms === null ? null : hints[name].replace('{timeout_ms}', ms);
+    return ms === null ? null : hints[name].replace('{target}', () => target || '').replace('{timeout_ms}', ms);
   }) || null;
 }
 
 function buildHostCommandReason(hit) {
-  const peek = hit.kind === 'consuming_read' ? hostPeekHint() : null;
+  const peek = hit.kind === 'consuming_read' ? hostPeekHint(hit.target) : null;
   const consumingInstead = peek === null ? ah.cfg('command.msg_hostcmd_consuming_instead') : ah.cfg('command.msg_hostcmd_consuming_instead_peek').replace('{peek}', peek);
   const flaggedInstead = peek === null ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_flagged_instead_peek').replace('{peek}', peek);
   const t = hit.kind === 'consuming_read'
