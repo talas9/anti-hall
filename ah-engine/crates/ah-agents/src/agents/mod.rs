@@ -160,7 +160,7 @@ pub type SpawnEnv = std::sync::Arc<dyn Fn(u32, &str) -> Option<String> + std::ma
 
 /// The reader of the real process table.
 pub fn real_spawn_env() -> SpawnEnv {
-    std::sync::Arc::new(|pid, name| crate::procid::spawn_env(pid, name))
+    std::sync::Arc::new(crate::procid::spawn_env)
 }
 
 impl Env {
