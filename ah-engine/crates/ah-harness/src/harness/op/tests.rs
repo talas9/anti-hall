@@ -607,3 +607,97 @@ fn orca_poke_resolves_one_chat_session_and_refuses_incomplete_or_ambiguous_reads
     assert!(!out.ok);
     assert_eq!(runner.seen.lock().unwrap().len(), 1, "--now is refused before sending even in an edited adapter");
 }
+
+/// A runner that answers the role lookup after `delay` (or never, until `release` is sent), counting every launch.
+struct Delayed {
+    delay: std::time::Duration,
+    release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    launches: std::sync::atomic::AtomicUsize,
+}
+
+impl Runner for Delayed {
+    fn run(&self, _spec: &RunSpec) -> RunResult {
+        self.launches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(rx) = self.release.lock().unwrap().take() {
+            crate::discard::harmless(rx.recv()); // keep: a sender dropped by a finished test also releases it
+        } else {
+            std::thread::sleep(self.delay);
+        }
+        let doc = r#"{"ok":true,"result":{"worktree":{"id":"w","isMainWorktree":true,"parentWorktreeId":null}}}"#;
+        RunResult { ok: true, status: Some(0), stdout: doc.into(), ..RunResult::default() }
+    }
+}
+
+/// The role on the check path (`for_request_cached`) never launches the CLI and never waits: a cold cache answers at once ("cold") and
+/// asks for ONE background lookup however many calls arrive, whatever that lookup's delay (237/265/765 ms from the profile, 5 s, or
+/// stuck until released); once it lands, the same calls are warm and still launch nothing.
+#[test]
+fn the_cached_role_never_waits_on_a_slow_or_stuck_lookup() {
+    use crate::harness::detect::{for_request_cached, refresh_in_background};
+    use crate::harness::lookup_cache::with_hook;
+    use std::sync::{Arc, atomic::Ordering};
+    use std::time::{Duration, Instant};
+    crate::defaults::init().unwrap();
+    // none: a lookup stuck until the test releases it
+    for (n, delay_ms) in [Some(237_u64), Some(265), Some(765), Some(5000), None].into_iter().enumerate() {
+        let mut reg = crate::harness::load::load_from(&crate::harness_fixture::owner_activated_root(), None);
+        let cwd = crate::testtmp::path(format!("cached-role-{n}"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join(".git"), "gitdir: ../linked-worktree").unwrap();
+        let bin = cwd.join("host");
+        std::fs::write(&bin, "").unwrap();
+        reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations = vec![bin.display().to_string()];
+        let env: EnvMap = [("ORCA_AGENT_SESSION_ID".to_string(), format!("cached-role-{n}-{}", std::process::id()))].into();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let slow = Arc::new(Delayed {
+            delay: Duration::from_millis(delay_ms.unwrap_or(0)),
+            release: Mutex::new(delay_ms.is_none().then_some(rx)),
+            launches: Default::default(),
+        });
+        let check_path = scripted(true, "{}"); // what the check path would launch if it ever did
+        let sink = Arc::new(MemSink::default());
+        let reg = Arc::new(reg);
+        let cwd_s = cwd.to_str().unwrap().to_string();
+        let cached = || {
+            let t = Instant::now();
+            let c = with_hook(Some(&cwd_s), || for_request_cached(&reg, &env, Some(&cwd_s), &check_path, &*sink, &|| false));
+            (c, t.elapsed())
+        };
+        // 32 calls on a cold cache: all answer cold and at once; the check path launched nothing
+        let (first, took) = cached();
+        assert!(first.cold && first.refresh, "delay {delay_ms:?}: {first:?}");
+        assert!(took < Duration::from_millis(100), "delay {delay_ms:?}: a cold read took {took:?}");
+        // the background lookup starts once for the whole burst, even from 32 threads at once
+        let started: usize = std::thread::scope(|s| {
+            let all: Vec<_> = (0..32)
+                .map(|_| s.spawn(|| refresh_in_background(reg.clone(), env.clone(), Some(cwd_s.clone()), slow.clone(), sink.clone()) as usize))
+                .collect();
+            all.into_iter().map(|t| t.join().unwrap()).sum()
+        });
+        assert_eq!(started, 1, "delay {delay_ms:?}: one coalesced lookup per session and folder");
+        // while it runs (or is stuck), every call is still instant and cold
+        for _ in 0..32 {
+            let (c, took) = cached();
+            assert!(took < Duration::from_millis(100), "delay {delay_ms:?}: in flight, a read took {took:?}");
+            assert!(slow.launches.load(Ordering::SeqCst) <= 1, "delay {delay_ms:?}: the burst launched more than one lookup");
+            let _ = c;
+        }
+        if delay_ms.is_none() {
+            assert!(cached().0.cold, "a stuck lookup keeps the role cold");
+            tx.send(()).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let warm = loop {
+            let (c, took) = cached();
+            if !c.cold {
+                assert!(took < Duration::from_millis(100));
+                break c;
+            }
+            assert!(Instant::now() < deadline, "delay {delay_ms:?}: the lookup never landed");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(!warm.refresh && warm.harness.is_primary(), "delay {delay_ms:?}: {warm:?}");
+        assert_eq!(slow.launches.load(Ordering::SeqCst), 1, "delay {delay_ms:?}: exactly one CLI launch in all");
+        assert!(check_path.seen.lock().unwrap().is_empty(), "delay {delay_ms:?}: the check path launched the CLI");
+    }
+}
