@@ -516,15 +516,21 @@ var cb = {
     }
     return v ? v.split(new RegExp('[' + cb.c('ctxbudget.ah_marker_seps').join('') + ']')).map(function (s) { return s.trim(); }).filter(Boolean) : [];
   },
-  resolveEffective: function () {
-    var off = { enabled: false, pct: 0, maxTokens: 0, workspaceMaxTokens: 0, nag: false, nagStepPct: 0, nagQuietMin: 0, gateNewWork: false, gateBudgetPct: 0, decisivePrompt: false, gateHousekeepingMarkers: [] };
+  // Whether the handover is on at all: the environment switch and the setting only (no role, no lookup).
+  enabled: function () {
     var envRaw = ah.env.get(cb.c('ctxbudget.env_pct_off'));
-    if (envRaw !== null && String(envRaw).trim() !== '' && parseInt(envRaw, 10) === 0) return off;
-    if (!ah.settings.bool('ctxbudget.set_ah_enabled')) return off;
+    if (envRaw !== null && String(envRaw).trim() !== '' && parseInt(envRaw, 10) === 0) return false;
+    return ah.settings.bool('ctxbudget.set_ah_enabled');
+  },
+  // The effective settings. `child` (a boolean) is the caller's role when it already knows it; omitted, the role is resolved here.
+  resolveEffective: function (child) {
+    var off = { enabled: false, pct: 0, maxTokens: 0, workspaceMaxTokens: 0, nag: false, nagStepPct: 0, nagQuietMin: 0, gateNewWork: false, gateBudgetPct: 0, decisivePrompt: false, gateHousekeepingMarkers: [] };
+    if (!cb.enabled()) return off;
+    var ws = typeof child === 'boolean' ? child : cb.childWorkspace();
     return {
       enabled: true, pct: ah.settings.num('ctxbudget.set_ah_pct'), maxTokens: Math.floor(ah.settings.num('ctxbudget.set_ah_max_tokens')),
       // GH #884: a DevSwarm workspace (child) session has its own, lower context ceiling
-      workspaceMaxTokens: cb.childWorkspace() ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0,
+      workspaceMaxTokens: ws ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0,
       nag: ah.settings.bool('ctxbudget.set_ah_nag'), nagStepPct: ah.settings.num('ctxbudget.set_ah_nag_step'), nagQuietMin: ah.settings.num('ctxbudget.set_ah_nag_quiet'),
       gateNewWork: ah.settings.bool('ctxbudget.set_ah_gate'), gateBudgetPct: ah.settings.num('ctxbudget.set_ah_gate_budget'),
       decisivePrompt: ah.settings.bool('ctxbudget.set_ah_decisive'), gateHousekeepingMarkers: cb.markers(),

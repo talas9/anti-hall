@@ -400,17 +400,21 @@ function decide(p, opts, event) {
   if (p === null || typeof p !== 'object') return 'allow';
   if (!ah.settings.bool('ctxbudget.set_ah_pretool') || spawn.osHome() === null) return 'allow';
   if (ah.settings.skipped(ah.cfg('ctxbudget.skip_auto_handover'))) return 'allow';
-  var cfg = cb.resolveEffective();
-  if (!cfg.enabled) return 'allow';
-  if (ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return fpAgent(p, cfg, event);
+  // the cheap switch first: no role is resolved before a call needs one
+  if (!cb.enabled()) return 'allow';
+  // a subagent is never a child workspace's own session: its ceiling has no workspace part, so no role is resolved for it
+  if (ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return fpAgent(p, cb.resolveEffective(false), event);
   var tag = cb.sessionTag(p);
   if (!tag) return 'allow';
   var latch = cb.readLatch(tag), now = ah.clock.now();
-  if (latch.fired === true) return fpBlock(p, cfg, tag, latch);
-  if (cb.childWorkspace()) { var rt = fpRuntime(p, tag, event, now); if (rt !== null) return rt; }
+  // ONE role decision per call: the hard stop, the runtime tiers and the evaluation share it
+  var child = cb.childWorkspace();
+  if (latch.fired === true) return fpBlock(p, cb.resolveEffective(child), tag, latch);
+  if (child) { var rt = fpRuntime(p, tag, event, now); if (rt !== null) return rt; }
   var last = fpStamp(tag);
   if (now - last >= 0 && now - last < cb.n('ctxbudget.fresh_pretool_interval_ms')) return 'allow';
   try { ah.state.writeAtomic(fpStampRel(tag), String(now)); } catch (e) { /* best effort: the next call evaluates again */ }
+  var cfg = cb.resolveEffective(child);
   var result = fpReading(p);
   var fr = result ? cb.freshness(p, result, cfg) : null;
   var vias = [cb.c('ctxbudget.ah_via_pct'), cb.c('ctxbudget.ah_via_tokens'), cb.c('ctxbudget.ah_via_workspace')];
