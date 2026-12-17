@@ -398,6 +398,16 @@ pub fn lookup_rows(h: &Harness, table: &Table, op: &str, target: Option<&str>, r
     out.ok.then_some(out.rows)
 }
 
+thread_local! {
+    static SYNC_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many synchronous op lookups (a role or identity question the CALLING thread had to ask the CLI) this thread started: what a hot
+/// path that must never wait asserts stays still. Background refreshes run on their own thread and are not counted here.
+pub(super) fn sync_lookups() -> u64 {
+    SYNC_LOOKUPS.get()
+}
+
 /// A hook supplies its payload cwd to checks that omit one so the CLI resolves the caller's workspace.
 pub(super) fn lookup_fields<'a>(
     h: &'a Harness,
@@ -416,6 +426,7 @@ pub(super) fn lookup_fields<'a>(
             .borrow_mut()
             .entry(op.to_string())
             .or_insert_with(|| {
+                SYNC_LOOKUPS.set(SYNC_LOOKUPS.get() + 1);
                 let session = caller.and_then(|env| lookup_cache::session_key(h, env));
                 let read = |cache: &str| {
                     let req = Request {
@@ -476,6 +487,10 @@ pub(super) fn peek_fields<'a>(
                 lookup_cache::Peek::Known { answer, refresh } => {
                     state.refresh.set(state.refresh.get() || refresh);
                     answer
+                }
+                lookup_cache::Peek::Retry => {
+                    state.cold.set(true);
+                    None
                 }
                 lookup_cache::Peek::Cold { refresh } => {
                     state.cold.set(true);

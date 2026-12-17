@@ -9,7 +9,7 @@
 //! | `meshAdoptSeat(cwd, session, now, realDevswarm)` | `{verdict, adopted}`: the seat taken over from a closed holder (or registered for the first time under real DevSwarm) through `register-primary` |
 //! | `fileExec(rel)` | marks a file under the script write root executable (a stable launcher) |
 //! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, workspaceId, ownerAgentLock, agentOwnerAllow, requireResolvedLookup, guards}`: one resolve per script call, its read-only lookup ops (trust-gated) run at most once (#1106) |
-//! | `harnessInfoCached()` | `harnessInfo` from the workspace rows the daemon already holds, plus `cold`: no lookup op waits or starts on this call (a missing or aged row is refreshed in the background); `role` is `harness.role_cold` while none is held |
+//! | `harnessInfoCached()` | `harnessInfo` from the workspace rows the daemon already holds, plus `cold`, `refresh` (an answer is missing or aged) and `uncacheable` (no held row could ever answer): no lookup op waits or starts on this call (a missing or aged row is refreshed in the background); `role` is `harness.role_cold` while none is held |
 //! | `harnessGuards()` | the `[guards]` verb lists of the serving harness: no op lookup |
 //! | `harnessName()` | the serving harness's name (JSON text, `null` when none): static detection only, no process |
 //! | `cmWorkerRole(cwd)` | the instructions of the Code Mode worker at `cwd` (JSON text, `null` for any other session) |
@@ -130,6 +130,8 @@ fn cached_json(c: &crate::harness::detect::Cached) -> String {
         v["role"] = json!(defaults::text("harness.role_cold"));
     }
     v["cold"] = json!(c.cold);
+    v["refresh"] = json!(c.refresh);
+    v["uncacheable"] = json!(c.uncacheable);
     v.to_string()
 }
 
