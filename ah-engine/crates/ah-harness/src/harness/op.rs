@@ -287,6 +287,7 @@ pub(super) fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &
             stdin: rendered.stdin.clone(),
             cap_bytes: op.cap_bytes.unwrap_or(0),
             scrub_env: op.scrub_env.clone(),
+            lookup: matches!(req.caller, Caller::Lookup),
         },
         req.env,
     );

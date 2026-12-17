@@ -773,6 +773,8 @@ fn a_failed_refresh_leaves_the_role_unknown() {
     assert!(!warm.cold && warm.harness.is_primary(), "{warm:?}");
     // past the reuse window the held primary asks for a refresh (and is still served); the refresh fails
     std::thread::sleep(std::time::Duration::from_millis(crate::defaults::num("harness.lookup_cache_ttl_ms") + 100));
+    let held = crate::harness::lookup_cache::with_hook(Some(&cwd), || for_request_cached(&reg, &env, Some(&cwd), &|| false));
+    assert!(!held.cold && held.refresh && held.harness.is_primary(), "an aged primary is still reported, flagged for refresh (the script treats it as unknown): {held:?}");
     let aged = warm_up(&reg, &env, &cwd, &runner, &sink);
     assert!(aged.cold && !aged.refresh && !aged.uncacheable, "a failed refresh keeps the role unknown and does not retry at once: {aged:?}");
     assert_eq!(runner.launches.load(SeqCst), 2);

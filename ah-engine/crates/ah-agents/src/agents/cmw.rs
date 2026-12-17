@@ -157,6 +157,7 @@ fn engine(ctx: &Ctx, args: &[&str], stdin: &str) -> Result<(i32, String, String)
         cap_bytes: 0,
         scrub_env: vec![],
         stdin: Some(stdin.to_string()),
+        lookup: false,
     };
     let o = System::configured().run_env(&spec, &ctx.map);
     Ok((o.status.unwrap_or(-1), o.stdout, o.stderr))

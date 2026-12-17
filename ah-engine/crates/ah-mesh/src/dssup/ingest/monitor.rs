@@ -343,6 +343,7 @@ mod tests {
             cap_bytes: 67_108_864,
             scrub_env: vec!["DEVSWARM_".into()],
             stdin: None,
+            lookup: false,
         };
         assert_eq!(seen, vec![want]);
     }
