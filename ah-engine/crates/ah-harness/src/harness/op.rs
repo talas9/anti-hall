@@ -441,5 +441,56 @@ pub(super) fn lookup_fields<'a>(
     }
 }
 
+/// What [`peek_fields`] met while answering: an op that had no held answer (`cold`), one whose answer is due for a background
+/// refresh (`refresh`), and one only the waiting path can answer (`wait`).
+#[derive(Debug, Default)]
+pub struct PeekState {
+    /// An op had no held answer.
+    pub cold: std::cell::Cell<bool>,
+    /// A held answer is past its reuse window, or missing: a background lookup should run.
+    pub refresh: std::cell::Cell<bool>,
+    /// An op cannot be answered from held rows at all.
+    pub wait: std::cell::Cell<bool>,
+}
+
+/// [`lookup_fields`] answered only from the rows the daemon already holds ([`lookup_cache::peek`]): never waits on a lookup in
+/// flight and never starts one. What it met is noted in `state`.
+pub(super) fn peek_fields<'a>(
+    h: &'a Harness,
+    table: &'a Table,
+    cwd: Option<&str>,
+    caller: &'a EnvMap,
+    state: &'a PeekState,
+) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+    let cwd = cwd.map(str::to_string).or_else(super::lookup_cache::hook_cwd);
+    let session = lookup_cache::session_key(h, caller);
+    let own = lookup_env();
+    let rows: RefCell<BTreeMap<String, Option<Value>>> = RefCell::new(BTreeMap::new());
+    move |op: &str, field: &str| {
+        // no lookup environment: the waiting path answers nothing either
+        own.as_ref()?;
+        let row = rows
+            .borrow_mut()
+            .entry(op.to_string())
+            .or_insert_with(|| match lookup_cache::peek(h, caller, cwd.as_deref(), table, op, session.as_ref()) {
+                lookup_cache::Peek::Known { answer, refresh } => {
+                    state.refresh.set(state.refresh.get() || refresh);
+                    answer
+                }
+                lookup_cache::Peek::Cold { refresh } => {
+                    state.cold.set(true);
+                    if refresh {
+                        state.refresh.set(true);
+                    } else {
+                        state.wait.set(true);
+                    }
+                    None
+                }
+            })
+            .clone();
+        row.and_then(|r| parse::first(&r, field))
+    }
+}
+
 #[cfg(test)]
 mod tests;

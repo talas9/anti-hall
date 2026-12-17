@@ -433,7 +433,7 @@ pub fn for_named_with_ancestry(
 }
 
 fn with_role(
-    mut r: RequestHarness,
+    r: RequestHarness,
     h: &super::Harness,
     env: &EnvMap,
     cwd: Option<&str>,
@@ -443,7 +443,12 @@ fn with_role(
 ) -> RequestHarness {
     let table = super::safety::Table::current();
     let lookup = super::op::lookup_fields(h, &table, cwd, Some(env), runner, sink);
-    r.is_child = is_child_with(&h.file, env, &lookup, ancestor);
+    role_by(r, h, env, &lookup, ancestor)
+}
+
+/// Role and identity of harness `h` from the answers of `lookup`.
+fn role_by(mut r: RequestHarness, h: &super::Harness, env: &EnvMap, lookup: Lookup<'_>, ancestor: &dyn Fn() -> bool) -> RequestHarness {
+    r.is_child = is_child_with(&h.file, env, lookup, ancestor);
     r.role_unresolved = h.file.role.require_resolved_lookup
         && !r.is_child
         && h.file.role.child_when_any.iter().any(|c| match (&c.op, &c.field) {
@@ -451,8 +456,76 @@ fn with_role(
             _ => false,
         });
     r.child_identity_field = h.file.role.child_identity_field.clone();
-    r.identity = identity(&h.file, env, &lookup);
+    r.identity = identity(&h.file, env, lookup);
     r
+}
+
+/// The request harness as the daemon already knows it ([`for_request_cached`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Cached {
+    /// Role and identity from the held rows (a field with no held answer is absent).
+    pub harness: RequestHarness,
+    /// A field the role needs has no held answer yet and no condition proved a child: the role is not known on this call.
+    pub cold: bool,
+    /// A held answer is missing or past `harness.lookup_cache_ttl_ms`: a background lookup should run ([`refresh_in_background`]).
+    pub refresh: bool,
+}
+
+/// [`for_request_with_ancestry`] answered from the workspace rows the daemon already holds: a check on the hot path never waits
+/// on a lookup in flight and never starts one. A question no held row could ever answer (no daemon dispatch, no session, no
+/// directory, reuse switched off) is still answered by the waiting path with `runner`, as before.
+pub fn for_request_cached(
+    reg: &Registry,
+    env: &EnvMap,
+    cwd: Option<&str>,
+    runner: &dyn super::runner::Runner,
+    sink: &dyn super::tele::Sink,
+    ancestor: &dyn Fn() -> bool,
+) -> Cached {
+    let r = for_request_static(reg, env);
+    let Some(h) = r.name.as_deref().and_then(|n| reg.get(n)) else { return Cached { harness: r, ..Cached::default() } };
+    let table = super::safety::Table::current();
+    let state = super::op::PeekState::default();
+    let held = {
+        let lookup = super::op::peek_fields(h, &table, cwd, env, &state);
+        role_by(r.clone(), h, env, &lookup, ancestor)
+    };
+    if state.wait.get() {
+        return Cached { harness: with_role(r, h, env, cwd, runner, sink, ancestor), cold: false, refresh: false };
+    }
+    let cold = state.cold.get() && !held.is_child;
+    Cached { harness: held, cold, refresh: state.refresh.get() }
+}
+
+/// Run the request's role and identity lookups on a thread of their own, so the rows they leave answer the next
+/// [`for_request_cached`]. At most one runs per session and directory (later requests coalesce into it); `false` when none started.
+pub fn refresh_in_background<R: super::runner::Runner + Send + Sync + 'static>(
+    reg: std::sync::Arc<Registry>,
+    env: EnvMap,
+    cwd: Option<String>,
+    runner: std::sync::Arc<R>,
+    sink: std::sync::Arc<dyn super::tele::Sink>,
+) -> bool {
+    let Resolution::Use(name) = resolve(&reg, &env) else { return false };
+    let Some(session) = reg.get(&name).and_then(|h| super::lookup_cache::session_key(h, &env)) else { return false };
+    let Some(claim) = super::lookup_cache::begin_refresh(session, cwd.clone()) else { return false };
+    crate::threads::spawn_named(defaults::text("harness.refresh_thread_name").to_string(), move || {
+        let _claim = claim;
+        super::lookup_cache::with_hook(cwd.as_deref(), || for_request_with_cwd(&reg, &env, cwd.as_deref(), &*runner, &*sink));
+    })
+    .is_ok()
+}
+
+/// [`for_request_cached`] on the running plugin's harnesses with the request's working directory; a refresh it asks for starts
+/// in the background on the real runner.
+pub fn for_request_cached_current(env: &EnvMap, cwd: Option<&str>) -> Cached {
+    let reg = super::load::current_readonly();
+    let cwd = cwd.map(str::to_owned).or_else(super::lookup_cache::hook_cwd);
+    let out = for_request_cached(&reg, env, cwd.as_deref(), &super::runner::System::configured(), &super::tele::FileSink, &|| request_ancestor(env));
+    if out.refresh {
+        refresh_in_background(reg, env.clone(), cwd, std::sync::Arc::new(super::runner::System::configured()), std::sync::Arc::new(super::tele::FileSink));
+    }
+    out
 }
 
 /// [`for_request`] without the op lookup: which harness serves the call, its `[guards]` and its workspace paths. Role and identity

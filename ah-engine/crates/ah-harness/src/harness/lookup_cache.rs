@@ -6,6 +6,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -66,6 +67,9 @@ pub fn with_hook<T>(cwd: Option<&str>, checks: impl FnOnce() -> T) -> T {
 
 struct Sessions {
     rows: BoundedCache<Session, (Context, Instant, Value)>,
+    // The last answer a lookup gave that was not kept as a row (a failure, incomplete evidence): what the non-waiting read
+    // ([`peek`]) reports until a later lookup replaces it. Never consulted by the waiting path, which retries such answers.
+    unkept: Mutex<HashMap<Session, (Context, Instant, Answer)>>,
     flights: Mutex<Flights>,
     available: Condvar,
 }
@@ -90,7 +94,7 @@ impl Sessions {
     fn new(reg: &Registry) -> Self {
         let spec = Spec::new("lookup_cache", "mem.lookup_cache_soft_bytes", "mem.lookup_cache_hard_bytes", "mem.lookup_cache_low_water_pct")
             .with_entries("harness.lookup_cache_max_entries");
-        Self { rows: BoundedCache::new(reg, spec), flights: Mutex::default(), available: Condvar::new() }
+        Self { rows: BoundedCache::new(reg, spec), unkept: Mutex::default(), flights: Mutex::default(), available: Condvar::new() }
     }
 
     // Evicting a completed row cannot remove the lock for a lookup still in progress.
@@ -114,18 +118,46 @@ impl Sessions {
             crate::metrics::bump("harness_lookup_cache", &[("result", "hit")]);
             return Some(answer);
         }
-        self.rows.remove(&session);
-        let answer = read()?;
-        if context.directory.is_some() && context.binary.is_some() && !ttl.is_zero() && complete(&answer) {
-            let key_bytes = session.0.len() + session.1.len() + session.2.len();
-            let bytes = key_bytes * 2
-                + context.hash.len()
-                + context.cwd.as_ref().map_or(0, String::len)
-                + context.worktree.as_ref().map_or(0, String::len)
-                + answer.to_string().len();
-            self.rows.insert(session.clone(), (context.clone(), Instant::now(), answer.clone()), bytes);
+        // the expired row stays readable to the non-waiting read until this lookup replaces it
+        let answer = read();
+        let kept = match &answer {
+            Some(answer) if context.directory.is_some() && context.binary.is_some() && !ttl.is_zero() && complete(answer) => {
+                let key_bytes = session.0.len() + session.1.len() + session.2.len();
+                let bytes = key_bytes * 2
+                    + context.hash.len()
+                    + context.cwd.as_ref().map_or(0, String::len)
+                    + context.worktree.as_ref().map_or(0, String::len)
+                    + answer.to_string().len();
+                self.rows.insert(session.clone(), (context.clone(), Instant::now(), answer.clone()), bytes)
+            }
+            _ => false,
+        };
+        let mut unkept = self.unkept.lock().unwrap_or_else(|e| e.into_inner());
+        if kept {
+            unkept.remove(&session);
+        } else {
+            self.rows.remove(&session);
+            let cap = self.rows.budget().max_entries().max(1);
+            if unkept.len() >= cap && !unkept.contains_key(&session) {
+                // bounded like the rows: the oldest unkept answer goes first
+                if let Some(oldest) = unkept.iter().min_by_key(|(_, (_, at, _))| *at).map(|(k, _)| k.clone()) {
+                    unkept.remove(&oldest);
+                }
+            }
+            unkept.insert(session.clone(), (context.clone(), Instant::now(), answer.clone()));
         }
-        Some(answer)
+        answer
+    }
+
+    /// The answer this session's last lookup left for `context`, without waiting on a lookup in flight: `(age, answer)`.
+    fn last(&self, session: &Session, context: &Context) -> Option<(Duration, Answer)> {
+        if let Some((key, at, answer)) = self.rows.get(session)
+            && key == *context
+        {
+            return Some((at.elapsed(), Some(answer)));
+        }
+        let unkept = self.unkept.lock().unwrap_or_else(|e| e.into_inner());
+        unkept.get(session).filter(|(key, _, _)| key == context).map(|(_, at, answer)| (at.elapsed(), answer.clone()))
     }
 }
 
@@ -140,6 +172,105 @@ pub(super) fn session_key(h: &Harness, env: &EnvMap) -> Option<Session> {
         .find_map(|name| super::detect::env_identity(&h.file, env, name).map(|id| (h.name.clone(), name.to_string(), id)))
 }
 
+/// What a lookup's answer depends on besides the session: a change to any of it is a different question.
+fn context_of(h: &Harness, env: &EnvMap, cwd: Option<&str>) -> Context {
+    let directory = cwd.map(Path::new).filter(|p| p.is_absolute());
+    Context {
+        cwd: cwd.map(str::to_owned),
+        directory: directory.and_then(|p| p.metadata().ok()).map(|m| (m.dev(), m.ino())),
+        worktree: super::detect::env_identity(&h.file, env, "worktree_id"),
+        checkout: directory.and_then(|p| p.ancestors().find_map(|d| d.join(defaults::text("gitcache.dot_git")).metadata().ok().map(stamp))),
+        binary: super::op::lookup_env().and_then(|own| super::detect::resolve_known_bin(&h.file.harness.bin, &own)).and_then(|p| p.metadata().ok()).map(stamp),
+        hash: h.sha256.clone(),
+        pristine: h.pristine_identical,
+        trust: safety::trust_path().and_then(|p| p.metadata().ok()).map(stamp),
+        generation: defaults::generation(),
+    }
+}
+
+/// Whether a daemon dispatch shares workspace rows on this thread ([`with_hook`]): only then can a row outlive the call.
+pub fn hook_active() -> bool {
+    HOOK.with_borrow(Option::is_some)
+}
+
+/// What the non-waiting read ([`peek`]) found for one op.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Peek {
+    /// The answer the daemon already holds; `refresh`: it is older than `harness.lookup_cache_ttl_ms`, so a background lookup
+    /// should replace it.
+    Known { answer: Answer, refresh: bool },
+    /// No answer is held yet. `refresh`: a background lookup can supply one; false when nothing could ever be held for this
+    /// question (no dispatch, session or directory, no reuse configured, an op the cache does not keep): only the waiting path
+    /// answers it.
+    Cold { refresh: bool },
+}
+
+/// The workspace row the daemon already holds for this session and context, read without waiting on a lookup in flight and
+/// without starting one. The last answer is served for up to `harness.lookup_cache_stale_ms` while its context (directory,
+/// checkout, binary, trust file, harness file) is unchanged; past `harness.lookup_cache_ttl_ms` it asks for a background refresh.
+pub(super) fn peek(h: &Harness, env: &EnvMap, cwd: Option<&str>, table: &safety::Table, op: &str, session: Option<&Session>) -> Peek {
+    if op != "self.workspace" || !hook_active() {
+        return Peek::Cold { refresh: false };
+    }
+    if safety::admit(table, h, op, &safety::Caller::Lookup).is_err() {
+        // the waiting path refuses it without a process too
+        return Peek::Known { answer: None, refresh: false };
+    }
+    let context = context_of(h, env, cwd);
+    if let Some(hit) =
+        HOOK.with_borrow(|hook| hook.as_ref()?.row.as_ref().filter(|r| r.session.as_ref() == session && r.context == context).map(|r| r.answer.clone()))
+    {
+        crate::metrics::bump("harness_lookup_cache", &[("result", "hit")]);
+        return Peek::Known { answer: hit, refresh: false };
+    }
+    let ttl = Duration::from_millis(defaults::num("harness.lookup_cache_ttl_ms"));
+    let (Some(session), Some(_)) = (session, context.directory) else { return Peek::Cold { refresh: false } };
+    if ttl.is_zero() {
+        return Peek::Cold { refresh: false };
+    }
+    let stale = Duration::from_millis(defaults::num("harness.lookup_cache_stale_ms")).max(ttl);
+    match sessions().last(session, &context) {
+        Some((age, answer)) if age < stale => {
+            let refresh = age >= ttl;
+            crate::metrics::bump("harness_lookup_cache", &[("result", if refresh { "stale" } else { "hit" })]);
+            Peek::Known { answer, refresh }
+        }
+        _ => {
+            crate::metrics::bump("harness_lookup_cache", &[("result", "cold")]);
+            Peek::Cold { refresh: true }
+        }
+    }
+}
+
+/// One background refresh in flight per session and directory; dropping it lets the next one start.
+pub struct Refreshing(Session, Option<String>);
+
+fn refreshing() -> &'static Mutex<Vec<(Session, Option<String>)>> {
+    static REFRESHING: OnceLock<Mutex<Vec<(Session, Option<String>)>>> = OnceLock::new();
+    REFRESHING.get_or_init(Mutex::default)
+}
+
+impl Drop for Refreshing {
+    fn drop(&mut self) {
+        let mut all = refreshing().lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|(s, c)| !(*s == self.0 && *c == self.1));
+    }
+}
+
+/// Claim the background refresh of `session` at `cwd`: `None` when one is already in flight (the requests coalesce) or as many
+/// as `harness.lookup_cache_max_entries` are.
+pub(super) fn begin_refresh(session: Session, cwd: Option<String>) -> Option<Refreshing> {
+    let mut all = refreshing().lock().unwrap_or_else(|e| e.into_inner());
+    let cap = (defaults::num("harness.lookup_cache_max_entries") as usize).max(1);
+    if all.len() >= cap || all.iter().any(|(s, c)| *s == session && *c == cwd) {
+        crate::metrics::bump("harness_lookup_refresh", &[("result", "coalesced")]);
+        return None;
+    }
+    all.push((session.clone(), cwd.clone()));
+    crate::metrics::bump("harness_lookup_refresh", &[("result", "started")]);
+    Some(Refreshing(session, cwd))
+}
+
 pub(super) fn workspace_row(
     h: &Harness,
     env: &EnvMap,
@@ -152,18 +283,7 @@ pub(super) fn workspace_row(
     if op != "self.workspace" || !HOOK.with_borrow(Option::is_some) {
         return read("bypass");
     }
-    let directory = cwd.map(Path::new).filter(|p| p.is_absolute());
-    let context = Context {
-        cwd: cwd.map(str::to_owned),
-        directory: directory.and_then(|p| p.metadata().ok()).map(|m| (m.dev(), m.ino())),
-        worktree: super::detect::env_identity(&h.file, env, "worktree_id"),
-        checkout: directory.and_then(|p| p.ancestors().find_map(|d| d.join(defaults::text("gitcache.dot_git")).metadata().ok().map(stamp))),
-        binary: super::op::lookup_env().and_then(|own| super::detect::resolve_known_bin(&h.file.harness.bin, &own)).and_then(|p| p.metadata().ok()).map(stamp),
-        hash: h.sha256.clone(),
-        pristine: h.pristine_identical,
-        trust: safety::trust_path().and_then(|p| p.metadata().ok()).map(stamp),
-        generation: defaults::generation(),
-    };
+    let context = context_of(h, env, cwd);
     if safety::admit(table, h, op, &safety::Caller::Lookup).is_err() {
         if let Some(key) = session {
             let sessions = sessions();

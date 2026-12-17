@@ -1,8 +1,11 @@
 // check = "fresh-pretool" (PreToolUse, Claude and Codex; engine-only; GH #1356 slice 2, GH #1442). The mid-turn side of the one context
 // point (cb.fit, cb.freshness): a long turn would otherwise run far past it before its next prompt or Stop. It runs on EVERY tool call, so
 // its call path is cheap by construction:
+//   0. no role lookup ever waits or starts here: a subagent needs no role, a lead's role is the workspace answer the daemon already holds
+//      (cb.childCached; while it is cold a background lookup supplies it, and nothing is evaluated, stamped or spent meanwhile);
 //   1. the latch (one small file) decides first: once the order has fired, only the hard stop below remains; before that, a call within
-//      ctxbudget.fresh_pretool_interval_ms of the last evaluation (the stamp file, ctxbudget.fresh_pretool_at_ext) stops here;
+//      ctxbudget.fresh_pretool_interval_ms of the last evaluation (the stamp file, ctxbudget.fresh_pretool_at_ext) stops here, and of the
+//      calls that find it due exactly one reserves the evaluation (fpDue) and the others stop here too;
 //   2. the context reading is the session's small context file only (cb.cheapReading: the statusline's or context-pct-writer's record),
 //      NEVER the transcript; a stale or missing file says nothing (the next prompt or Stop decides from the transcript);
 //   3. at the point the SAME fire as auto-handover and auto-handover-pause-nag (cb.fire) is added to the call as context, and the SAME
@@ -293,8 +296,8 @@ function fpBlock(p, cfg, tag, latch) {
   if (used === null || !(fit.hardTokens > 0) || used < fit.hardTokens) return 'allow';
   var late = cb.past(result, fit, 'clearTokens');
   if (fpAllowed(p, late)) return 'allow';
-  var child = cb.finishes(p), chat = cb.canClear(p), wt = cb.c('ctxbudget.fresh_block_write_tools');
-  if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now()); cb.writeLatch(tag, latch); }
+  var child = cb.finishes(p, cfg.child === true), chat = cb.canClear(p), wt = cb.c('ctxbudget.fresh_block_write_tools');
+  if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now(), cfg.child); cb.writeLatch(tag, latch); }
   if (fpReport(p, tag, latch.firedAt)) return 'allow';
   var hp = cb.orderPath(p), saved = cb.savedHandover(p, latch), line = cb.clearLine(p, saved !== null ? saved.filePath : hp);
   var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(saved !== null ? saved.filePath : hp, p) }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
@@ -319,9 +322,10 @@ function fpRefuse(p, reason) {
 }
 
 // The latch of a fire from this side.
-function fpLatch(result, via, now) {
+// `child`: the role the order fired under, kept so a hard stop while the role is cold applies the same ceiling.
+function fpLatch(result, via, now, child) {
   var pct = isFinite(result.pct) ? result.pct : 0;
-  return { fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_pretool_prefix') + via, lastNagPct: pct, lastNagAt: now, softFired: false };
+  return { fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_pretool_prefix') + via, lastNagPct: pct, lastNagAt: now, softFired: false, child: child === true };
 }
 
 // A subagent's own side. Its state is one small file per agent ({at, used, order}); between two measures the last one decides, so a batch of
@@ -329,12 +333,13 @@ function fpLatch(result, via, now) {
 function fpAgent(p, cfg, event) {
   if (typeof p.agent_id !== 'string' || p.agent_id === '') return 'allow';
   var rel = cb.rel(cb.c('ctxbudget.latch_dir'), cb.sanitizeTag(p.agent_id) + cb.c('ctxbudget.agent_state_ext')), st = cb.readObj(rel) || {}, now = ah.clock.now(), told = st.order === true;
-  if (!(now - st.at >= 0 && now - st.at < cb.n('ctxbudget.fresh_pretool_interval_ms'))) {
+  // one measure per interval: the call that reserves it (fpDue, keyed by the last measure) reads the transcript, the others keep the last state
+  if (!(now - st.at >= 0 && now - st.at < cb.n('ctxbudget.fresh_pretool_interval_ms')) && fpDue(cb.sanitizeTag(p.agent_id), isFinite(st.at) ? st.at : 0)) {
     var tp = advisorKit.transcript(p), result = tp === '' ? null : cb.estimate(tp, null, null, true);
     var fit = result === null ? null : cb.fit(Object.assign({}, cfg, { workspaceMaxTokens: 0 }), result, p), used = result === null ? null : cb.usedOf(result);
     var point = fit !== null && fit.pointTokens > 0 ? fit.pointTokens : null;
     st = { at: now, used: used, point: point, order: told || (point !== null && used !== null && used >= Math.floor((point * ah.settings.num('ctxbudget.set_agent_pct')) / 100)) };
-    cb.atomic(rel, st);
+    fpStampWrite(rel, JSON.stringify(st));
   }
   if (st.order !== true) return 'allow';
   var facts = { usedK: Math.round(st.used / 1000), k: Math.round(st.point / 1000), tool: text.clean(fpStr(p.tool_name)) };
@@ -354,16 +359,26 @@ function fpAgent(p, cfg, event) {
 // The fire claim of one evaluation: every call of a batch read the same stamp, so they name the same claim (the last evaluation time,
 // `last`); the one call that creates it (created only when absent) fires, the others stay silent. Claims older than the rate
 // limit are swept first (a later evaluation names a new one).
-function fpClaim(tag, last) {
+// `suffix` (a key): the name part of the claim, ctxbudget.fresh_pretool_claim_suffix for a fire, ctxbudget.fresh_pretool_due_suffix for the
+// evaluation itself (fpDue).
+function fpClaim(tag, last, suffix) {
   var home = ah.home();
   if (!home) return false;
-  var dir = cb.c('ctxbudget.state_root') + '/' + cb.c('ctxbudget.latch_dir'), prefix = tag + cb.c('ctxbudget.fresh_pretool_claim_suffix');
+  var dir = cb.c('ctxbudget.state_root') + '/' + cb.c('ctxbudget.latch_dir'), prefix = tag + cb.c(suffix || 'ctxbudget.fresh_pretool_claim_suffix');
   ah.state.sweep(dir, prefix, cb.n('ctxbudget.fresh_pretool_interval_ms'), cb.n('ctxbudget.fresh_pretool_claim_sweep'));
   return ah.state.op(home, 'create', dir + '/' + prefix + String(last) + cb.c('ctxbudget.fresh_pretool_claim_ext'), String(ah.clock.now()));
 }
 
 // The rate-limit stamp of a session (when fresh-pretool last evaluated, ms): its own small file beside the latch, so a call that
 // does not fire never writes the latch and can never overwrite one another call armed.
+// The evaluation of the interval after `last` (the stamp every concurrent call of a batch read): one atomic reservation, created only when
+// absent, so exactly one of them measures and the others allow at once (no read-then-write race). Its stamp write may fail: the reservation
+// still holds the others off until the sweep frees it one interval later (counted: fresh_pretool_stamp_failed).
+function fpDue(tag, last) { return fpClaim(tag, last, 'ctxbudget.fresh_pretool_due_suffix'); }
+function fpStampWrite(rel, value) {
+  try { ah.state.writeAtomic(rel, value); } catch (e) { ah.metric('fresh_pretool_stamp_failed', []); }
+}
+
 function fpStampRel(tag) { return cb.rel(cb.c('ctxbudget.latch_dir'), tag + cb.c('ctxbudget.fresh_pretool_at_ext')); }
 function fpStamp(tag) { var n = Number(ah.state.readText(fpStampRel(tag))); return isFinite(n) && n > 0 ? n : 0; }
 
@@ -407,13 +422,18 @@ function decide(p, opts, event) {
   var tag = cb.sessionTag(p);
   if (!tag) return 'allow';
   var latch = cb.readLatch(tag), now = ah.clock.now();
-  // ONE role decision per call: the hard stop, the runtime tiers and the evaluation share it
-  var child = cb.childWorkspace();
-  if (latch.fired === true) return fpBlock(p, cb.resolveEffective(child), tag, latch);
-  if (child) { var rt = fpRuntime(p, tag, event, now); if (rt !== null) return rt; }
+  // ONE role decision per call, the hard stop, the runtime tiers and the evaluation share it: the workspace answer the daemon already
+  // holds, never a lookup on this path (cb.childCached). null while the role is cold: a background lookup answers a later call.
+  var child = cb.childCached();
+  // a cold hard stop keeps the role its order fired under (the latch), so a child's lower ceiling holds every call
+  if (latch.fired === true) return fpBlock(p, cb.resolveEffective(child === null ? latch.child === true : child), tag, latch);
+  if (child === true) { var rt = fpRuntime(p, tag, event, now); if (rt !== null) return rt; }
   var last = fpStamp(tag);
   if (now - last >= 0 && now - last < cb.n('ctxbudget.fresh_pretool_interval_ms')) return 'allow';
-  try { ah.state.writeAtomic(fpStampRel(tag), String(now)); } catch (e) { /* best effort: the next call evaluates again */ }
+  // cold: nothing is stamped, reserved or spent; the first call that knows the role evaluates
+  if (child === null) return 'allow';
+  if (!fpDue(tag, last)) return 'allow';
+  fpStampWrite(fpStampRel(tag), String(now));
   var cfg = cb.resolveEffective(child);
   var result = fpReading(p);
   var fr = result ? cb.freshness(p, result, cfg) : null;
@@ -427,7 +447,7 @@ function decide(p, opts, event) {
   if (!fpClaim(tag, last)) return 'allow';
   var hp = cb.orderPath(p);
   var out = cb.fire(result, fr.via, p, fr.cfg, hp);
-  var w = fpLatch(result, fr.via, now);
+  var w = fpLatch(result, fr.via, now, child);
   cb.writeLatch(tag, w);
   ah.metric('auto_handover_fired', ['via', w.firedVia]);
   return refuse ? fpRefuse(p, out) : { advisory: text.advisoryJson(event, out) };

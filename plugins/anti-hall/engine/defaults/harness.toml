@@ -176,9 +176,24 @@ min = 0
 max = 60000
 unit = "ms"
 
+[harness.lookup_cache_stale_ms]
+doc = "Milliseconds the non-waiting read (a check on the hot path, such as fresh-pretool) keeps serving a session's last self.workspace answer while its context is unchanged (directory, checkout, binary, trust file and harness file); past harness.lookup_cache_ttl_ms it also starts one background lookup to replace it. Past this age, or with no answer yet, the role is cold: that read reports it and does not wait. Values below harness.lookup_cache_ttl_ms act as it."
+value = 3600000
+min = 0
+max = 86400000
+unit = "ms"
+
+[harness.refresh_thread_name]
+doc = "The name of the thread that runs one background self.workspace refresh for the non-waiting read (what `status --threads` and a stack sample call it)."
+value = "ah-lookup-refresh"
+
 [metric.harness_lookup_cache]
-doc = "Admitted self.workspace cache requests by result. A hit reuses a hook or session row. A miss invokes the lookup."
+doc = "Admitted self.workspace cache requests by result. A hit reuses a hook or session row. A miss invokes the lookup. The non-waiting read reports stale (an aged answer served while a background lookup replaces it) and cold (no answer held yet)."
 value = { kind = "counter", unit = "lookups", labels = ["result"] }
+
+[metric.harness_lookup_refresh]
+doc = "Background self.workspace refreshes the non-waiting read asked for, by result: started, or coalesced into one already in flight for the same session and directory (or past harness.lookup_cache_max_entries in flight)."
+value = { kind = "counter", unit = "refreshes", labels = ["result"] }
 
 [harness.lookup_cache_max_entries]
 doc = "Maximum number of completed workspace lookups retained across sessions. At capacity the least recently used row is evicted."
@@ -197,6 +212,10 @@ value = "child"
 [harness.role_unresolved]
 doc = "The role name when a harness requires lookup evidence that is unavailable."
 value = "unresolved"
+
+[harness.role_cold]
+doc = "The role the non-waiting read (ah.harness.cached) reports while the daemon holds no workspace answer for the caller yet: neither child nor Primary. A background lookup supplies it for a later call."
+value = "cold"
 
 [harness.role_primary]
 doc = "The role name the Primary (and any caller no harness serves) reports (ah.harness.role)."

@@ -9,6 +9,7 @@
 //! | `meshAdoptSeat(cwd, session, now, realDevswarm)` | `{verdict, adopted}`: the seat taken over from a closed holder (or registered for the first time under real DevSwarm) through `register-primary` |
 //! | `fileExec(rel)` | marks a file under the script write root executable (a stable launcher) |
 //! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, workspaceId, ownerAgentLock, agentOwnerAllow, requireResolvedLookup, guards}`: one resolve per script call, its read-only lookup ops (trust-gated) run at most once (#1106) |
+//! | `harnessInfoCached()` | `harnessInfo` from the workspace rows the daemon already holds, plus `cold`: no lookup op waits or starts on this call (a missing or aged row is refreshed in the background); `role` is `harness.role_cold` while none is held |
 //! | `harnessGuards()` | the `[guards]` verb lists of the serving harness: no op lookup |
 //! | `harnessName()` | the serving harness's name (JSON text, `null` when none): static detection only, no process |
 //! | `cmWorkerRole(cwd)` | the instructions of the Code Mode worker at `cwd` (JSON text, `null` for any other session) |
@@ -114,8 +115,28 @@ pub fn reset_call() {
     INFO.with(|i| *i.borrow_mut() = None);
 }
 
+fn info_value(r: &crate::harness::detect::RequestHarness) -> Value {
+    json!({"name": r.name, "tie": r.tie, "isChild": r.is_child, "role": r.role(), "identity": r.identity, "workspaceId": r.workspace_id(), "ownerAgentLock": r.owner_agent_lock, "agentOwnerAllow": if r.proof_active { &r.proven_primary_verbs } else { &r.agent_owner_allow }, "proofActive": r.proof_active, "requireResolvedLookup": r.require_resolved_lookup, "guards": r.guards})
+}
+
 fn info_json(r: &crate::harness::detect::RequestHarness) -> String {
-    json!({"name": r.name, "tie": r.tie, "isChild": r.is_child, "role": r.role(), "identity": r.identity, "workspaceId": r.workspace_id(), "ownerAgentLock": r.owner_agent_lock, "agentOwnerAllow": if r.proof_active { &r.proven_primary_verbs } else { &r.agent_owner_allow }, "proofActive": r.proof_active, "requireResolvedLookup": r.require_resolved_lookup, "guards": r.guards}).to_string()
+    info_value(r).to_string()
+}
+
+/// The `harnessInfoCached` answer: [`info_value`] of the held rows, `role` = `harness.role_cold` while the role is not known yet.
+fn cached_json(c: &crate::harness::detect::Cached) -> String {
+    let mut v = info_value(&c.harness);
+    if c.cold {
+        v["role"] = json!(defaults::text("harness.role_cold"));
+    }
+    v["cold"] = json!(c.cold);
+    v.to_string()
+}
+
+/// `harnessInfoCached`: `harnessInfo` answered only from the workspace rows the daemon already holds (#fresh-pretool latency): no
+/// lookup op waits or starts on this call; a missing or aged row is refreshed on a background thread for a later call.
+fn harness_info_cached() -> rquickjs::Result<String> {
+    with_settings(|st| cached_json(&crate::harness::detect::for_request_cached_current(&st.env, crate::script::call_cwd().as_deref())))
 }
 
 /// The call's cached answer, computed by `resolve` on the first ask only.
@@ -253,6 +274,7 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
         })?,
     )?;
     h.set("harnessInfo", Function::new(c.clone(), harness_info)?)?;
+    h.set("harnessInfoCached", Function::new(c.clone(), harness_info_cached)?)?;
     h.set("harnessGuards", Function::new(c.clone(), harness_guards)?)?;
     h.set("harnessName", Function::new(c.clone(), harness_name)?)?;
     h.set("harnessOmitsIdentity", Function::new(c.clone(), harness_omits_identity)?)?;

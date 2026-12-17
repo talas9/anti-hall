@@ -487,6 +487,25 @@ var spawn = {
       return { child: role === ah.cfg('harness.role_child'), primary: role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: ah.harness.ownerAgentLock(), agentOwnerAllow: ah.harness.agentOwnerAllow(), requireResolvedLookup: ah.harness.requireResolvedLookup(), proofActive: ah.harness.proofActive(), identity: id };
     } catch (e) { return null; }
   },
+  // spawn.harness() from the workspace rows the daemon already holds (ah.harness.cached): never waits on, or starts, a role lookup on this
+  // call; a missing or aged row is refreshed in the background. While the role is cold (no row held yet) `wait` decides: true answers
+  // spawn.harness() itself (it may run the lookup), false answers { cold: true } and the caller decides later. Null like spawn.harness().
+  harnessServed: function (wait) {
+    try {
+      var waited = function () { var h = spawn.harness(); if (h !== null) h.workspaceId = ah.harness.workspaceId(); return h; };
+      var i = typeof ah.harness === 'undefined' || ah.harness === null || typeof ah.harness.cached !== 'function' ? null : ah.harness.cached();
+      if (i === null || i.cold === true) return wait ? waited() : { cold: true };
+      var id = i.identity, unresolved = i.role === ah.cfg('harness.role_unresolved');
+      if (!unresolved && (id === null || typeof id !== 'object' || Object.keys(id).length === 0)) return null;
+      return { cold: false, child: i.role === ah.cfg('harness.role_child'), primary: i.role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: i.ownerAgentLock === true, agentOwnerAllow: Array.isArray(i.agentOwnerAllow) ? i.agentOwnerAllow : [], requireResolvedLookup: i.requireResolvedLookup === true, proofActive: i.proofActive === true, identity: id, workspaceId: i.workspaceId === undefined ? null : i.workspaceId };
+    } catch (e) { return null; }
+  },
+  // spawn.childWorkspace() through spawn.harnessServed(wait): true or false, or (only when `wait` is false) null while the role is cold.
+  childServed: function (legacyEnv, wait) {
+    var legacy = ah.env.get(legacyEnv), h = spawn.harnessServed(wait);
+    if (h === null) return legacy !== null && legacy.trim() !== '';
+    return h.cold === true ? null : h.child;
+  },
   // Whether the caller is positively the Primary: the serving harness's role, else (no harness) the legacy variable is not a child. An unresolved role is not the Primary.
   primary: function (legacyEnv) {
     var h = spawn.harness();
@@ -524,6 +543,11 @@ var spawn = {
   // when NO harness serves. null when there is none (never a blank or whitespace-only value).
   selfId: function (legacyEnv) {
     var v = spawn.harness() === null ? ah.env.get(legacyEnv) : ah.harness.workspaceId();
+    return typeof v === 'string' && v.trim() !== '' ? v : null;
+  },
+  // spawn.selfId() through spawn.harnessServed(true): the held workspace answer, the lookup only while the role is cold.
+  selfIdServed: function (legacyEnv) {
+    var h = spawn.harnessServed(true), v = h === null ? ah.env.get(legacyEnv) : h.workspaceId;
     return typeof v === 'string' && v.trim() !== '' ? v : null;
   },
   // `sanitizeSessionId`: only letters, digits, `_` and `-` survive; the unknown-session name when nothing is left.

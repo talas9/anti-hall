@@ -19,15 +19,16 @@
 'use strict';
 
 function dgNonEmpty(name) { var v = ah.env.get(name); return v !== null && v.trim() !== ''; }
-// The same child definition as the parent gate (spawn.childWorkspace), so exactly one of the two applies to a Stop event.
-function dgChild() { return spawn.childWorkspace(ah.cfg('devswarm_gates.source_branch_env')); }
+// The same child definition as the parent gate (spawn.childWorkspace), so exactly one of the two applies to a Stop event. Answered from the
+// workspace row the daemon already holds (spawn.childServed); only a cold role (none held yet) waits for the lookup.
+function dgChild() { return spawn.childServed(ah.cfg('devswarm_gates.source_branch_env'), true); }
 
 function dgActive(mailCheck) {
   if (ah.env.get(ah.cfg('devswarm_gates.kill_env')) === ah.cfg('devswarm_gates.kill_env_value')) return false;
   var mode = ah.settings.enum('devswarm_gates.supervisor_mode');
   if (mode === ah.cfg('devswarm_gates.mode_off')) return false;
   if (mode === ah.cfg('devswarm_gates.mode_on')) return true;
-  if (mailCheck && ah.harness.name() === ah.cfg('mesh_write.native_harness')) return ah.harness.workspaceId() !== null;
+  if (mailCheck && ah.harness.name() === ah.cfg('mesh_write.native_harness')) { var h = spawn.harnessServed(true); return h !== null && h.workspaceId != null; }
   return dgNonEmpty(ah.cfg('devswarm_gates.repo_id_env'));
 }
 
@@ -51,7 +52,7 @@ function cgFinite(v) { return typeof v === 'number' && isFinite(v); }
 // The child's own id: the one self-identity resolver the role guard and the mesh verbs share (#1270), so the id the gate asks for is the
 // id `mesh heartbeat` is allowed to name.
 function cgBuilder() {
-  return spawn.selfId(ah.cfg('devswarm_gates.readside_builder_env'));
+  return spawn.selfIdServed(ah.cfg('devswarm_gates.readside_builder_env'));
 }
 
 // JSON.parse(readFileSync(p)) inside Node's try/catch: undefined when it throws (absent, unreadable, not JSON), else the value. A file

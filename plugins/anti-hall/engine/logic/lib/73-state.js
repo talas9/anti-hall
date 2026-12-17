@@ -530,7 +530,7 @@ var cb = {
     return {
       enabled: true, pct: ah.settings.num('ctxbudget.set_ah_pct'), maxTokens: Math.floor(ah.settings.num('ctxbudget.set_ah_max_tokens')),
       // GH #884: a DevSwarm workspace (child) session has its own, lower context ceiling
-      workspaceMaxTokens: ws ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0,
+      workspaceMaxTokens: ws ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0, child: ws,
       nag: ah.settings.bool('ctxbudget.set_ah_nag'), nagStepPct: ah.settings.num('ctxbudget.set_ah_nag_step'), nagQuietMin: ah.settings.num('ctxbudget.set_ah_nag_quiet'),
       gateNewWork: ah.settings.bool('ctxbudget.set_ah_gate'), gateBudgetPct: ah.settings.num('ctxbudget.set_ah_gate_budget'),
       decisivePrompt: ah.settings.bool('ctxbudget.set_ah_decisive'), gateHousekeepingMarkers: cb.markers(),
@@ -600,7 +600,10 @@ var cb = {
   },
   // ---- workspace freshness (GH #1356): ONE decision for every surface ----
   // Whether the session is a child workspace: a DevSwarm or an Orca child (the serving harness's role, else the DevSwarm builder variable).
-  childWorkspace: function () { return spawn.childWorkspace(ah.cfg('devswarm_prompt.branch_env')); },
+  // The role comes from the workspace answer the daemon already holds (spawn.childServed); only a cold role (none held yet) waits for the lookup.
+  childWorkspace: function () { return spawn.childServed(ah.cfg('devswarm_prompt.branch_env'), true); },
+  // The same, never waiting: true, false, or null while the role is cold (a background lookup supplies it for a later call).
+  childCached: function () { return spawn.childServed(ah.cfg('devswarm_prompt.branch_env'), false); },
   // The chat id of the session's OWN Orca chat, or null when it is not on the chat surface (the harness is not Orca, no chat mark, no id).
   ownChat: function (p) {
     if (ah.harness.name() !== ah.cfg('auto_rotate.harness')) return null;
@@ -645,16 +648,17 @@ var cb = {
   // The session's surface (ctxbudget.fresh_surfaces): `chat` when the engine can clear it, main session or workspace lead alike (GH #1442),
   // or an Orca chat only its owner can move on; `child` for a child workspace nothing can clear (it finishes and a fresh one continues),
   // `other` for any other main session (for example, a plain terminal).
-  surface: function (p) {
+  // `child`: the caller's role when it already holds it (a boolean); omitted, cb.childWorkspace() decides.
+  surface: function (p, child) {
     var s = cb.c('ctxbudget.fresh_surfaces');
-    return cb.canClear(p) ? s.chat : cb.childWorkspace() ? s.child : cb.orcaChat(p) ? s.chat : s.other;
+    return cb.canClear(p) ? s.chat : (typeof child === 'boolean' ? child : cb.childWorkspace()) ? s.child : cb.orcaChat(p) ? s.chat : s.other;
   },
-  finishes: function (p) { return cb.surface(p) === cb.c('ctxbudget.fresh_surfaces').child; },
+  finishes: function (p, child) { return cb.surface(p, child) === cb.c('ctxbudget.fresh_surfaces').child; },
   // `freshness(p, result, cfg)`: the one decision every surface adapter calls: {surface, action, via, cfg}. Under the point the action is
   // none; from it on every surface gets the same sequence (handover first, then the context ends; never a compaction) and the action
   // differs only by what the surface can do: rotate (the engine clears), finish (a child reports DONE), advise (the owner clears).
   freshness: function (p, result, cfg) {
-    var a = cb.c('ctxbudget.fresh_actions'), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p);
+    var a = cb.c('ctxbudget.fresh_actions'), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg && typeof cfg.child === 'boolean' ? cfg.child : undefined);
     var fit = result ? cb.fit(cfg, result, p) : cfg, via = cb.overThreshold(result, fit);
     return { surface: surface, action: !via ? a.none : surface === s.child ? a.finish : surface === s.chat && cb.canClear(p) ? a.rotate : a.advise, via: via, cfg: fit };
   },
@@ -991,7 +995,7 @@ var cb = {
   },
   // ---- texts ----
   fire: function (result, via, p, cfg, hp) {
-    var codex = cb.codexPayload(p), w = cb.words(p), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p), used = cb.usedOf(result);
+    var codex = cb.codexPayload(p), w = cb.words(p), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg && typeof cfg.child === 'boolean' ? cfg.child : undefined), used = cb.usedOf(result);
     var k = function (n) { return Math.round((n || 0) / 1000); }, label = '';
     if (result.estimated) label = result.windowLabel === 'inferred-1m' ? cb.c('ctxbudget.ah_label_inferred') : cb.c('ctxbudget.ah_label_estimated');
     // the key that set the point is named, so a session (or its Primary) sees where to change it (GH #1427)
