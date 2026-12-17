@@ -601,9 +601,21 @@ var cb = {
   // ---- workspace freshness (GH #1356): ONE decision for every surface ----
   // Whether the session is a child workspace: a DevSwarm or an Orca child (the serving harness's role, else the DevSwarm builder variable).
   // The role comes from the workspace answer the daemon already holds (spawn.childServed); only a cold role (none held yet) waits for the lookup.
-  childWorkspace: function () { return spawn.childServed(ah.cfg('devswarm_prompt.branch_env'), true); },
-  // The same, never waiting: true, false, or null while the role is cold (a background lookup supplies it for a later call).
-  childCached: function () { return spawn.childServed(ah.cfg('devswarm_prompt.branch_env'), false); },
+  childWorkspace: function () { return typeof cb.pinned === 'boolean' ? cb.pinned : spawn.childServed(ah.cfg('devswarm_prompt.branch_env'), true); },
+  // Fixes the role every later cb.childWorkspace() of this call answers (a boolean), so a check that already decided the role renders its
+  // messages and tiers from that one decision and never asks the lookup again; undefined lifts it.
+  pinChild: function (child) { cb.pinned = typeof child === 'boolean' ? child : undefined; },
+  // The role without ever waiting on or starting a lookup: {child, permanent}. `child` is true or false only for a role the daemon holds
+  // fresh evidence for (a held answer aged past its reuse window counts for a child, never for a non-child: a checkout or role change
+  // cannot be seen from outside); null while it is not known: no answer held yet (a background lookup supplies one, `permanent` false), a
+  // failed or incomplete lookup, or a call no held row could ever answer (`permanent` true: only a waiting read could).
+  childRole: function () {
+    var h = spawn.harnessServed(false);
+    if (h === null) { var legacy = ah.env.get(ah.cfg('devswarm_prompt.branch_env')); return { child: legacy !== null && legacy.trim() !== '', permanent: false }; }
+    if (h.cold === true) return { child: null, permanent: h.uncacheable === true };
+    if (h.unresolved === true) return { child: null, permanent: true };
+    return { child: h.child === true, permanent: false };
+  },
   // The chat id of the session's OWN Orca chat, or null when it is not on the chat surface (the harness is not Orca, no chat mark, no id).
   ownChat: function (p) {
     if (ah.harness.name() !== ah.cfg('auto_rotate.harness')) return null;

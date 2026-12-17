@@ -494,7 +494,9 @@ var spawn = {
     try {
       var waited = function () { var h = spawn.harness(); if (h !== null) h.workspaceId = ah.harness.workspaceId(); return h; };
       var i = typeof ah.harness === 'undefined' || ah.harness === null || typeof ah.harness.cached !== 'function' ? null : ah.harness.cached();
-      if (i === null || i.cold === true) return wait ? waited() : { cold: true };
+      // an aged answer that does not name a child is not evidence of one: stale evidence never relaxes a decision
+      var stale = i !== null && i.cold !== true && i.refresh === true && i.role !== ah.cfg('harness.role_child');
+      if (i === null || i.cold === true || stale) return wait ? waited() : { cold: true, uncacheable: i !== null && i.uncacheable === true };
       var id = i.identity, unresolved = i.role === ah.cfg('harness.role_unresolved');
       if (!unresolved && (id === null || typeof id !== 'object' || Object.keys(id).length === 0)) return null;
       return { cold: false, child: i.role === ah.cfg('harness.role_child'), primary: i.role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: i.ownerAgentLock === true, agentOwnerAllow: Array.isArray(i.agentOwnerAllow) ? i.agentOwnerAllow : [], requireResolvedLookup: i.requireResolvedLookup === true, proofActive: i.proofActive === true, identity: id, workspaceId: i.workspaceId === undefined ? null : i.workspaceId };
