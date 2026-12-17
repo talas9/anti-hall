@@ -1455,9 +1455,23 @@ function hostGuardMailOrder(send) {
   return ah.cfg('command.msg_hostcmd_typed_instead').replace('{to}', () => send.to || ah.cfg('command.hostcmd_typed_to')).replace('{on}', () => on);
 }
 
+// The safe form of a consumed read on the serving host (command.hostcmd_peek_hint), its wait bound read from the harness op's own default
+// (command.hostcmd_peek_timeout): null when this host has none, or the bound cannot be read.
+function hostPeekHint() {
+  return guarded(() => {
+    const name = ah.harness.name(), hints = ah.cfg('command.hostcmd_peek_hint');
+    if (!name || typeof hints[name] !== 'string') return null;
+    const src = ah.cfg('command.hostcmd_peek_timeout'), ms = ah.harness.opDefault(src.op, src.arg);
+    return ms === null ? null : hints[name].replace('{timeout_ms}', ms);
+  }) || null;
+}
+
 function buildHostCommandReason(hit) {
+  const peek = hit.kind === 'consuming_read' ? hostPeekHint() : null;
+  const consumingInstead = peek === null ? ah.cfg('command.msg_hostcmd_consuming_instead') : ah.cfg('command.msg_hostcmd_consuming_instead_peek').replace('{peek}', peek);
+  const flaggedInstead = peek === null ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_flagged_instead_peek').replace('{peek}', peek);
   const t = hit.kind === 'consuming_read'
-    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_consuming_instead')]
+    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? flaggedInstead : consumingInstead]
     : hit.kind === 'destructive'
       ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why'), ah.cfg('command.msg_hostcmd_destructive_instead')]
       : hit.kind === 'interrupt'

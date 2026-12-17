@@ -933,6 +933,22 @@ value = []
 doc = "What to do instead of a blocked consuming read of the host's queue."
 value = "read the inbox through the mesh CLI, or add the host's peek flag (a bare flag, placed before any `--`)."
 
+[command.msg_hostcmd_consuming_instead_peek]
+doc = "msg_hostcmd_consuming_instead on a host with a command.hostcmd_peek_hint: names the safe form. {peek} is that command."
+value = "read the inbox through the mesh CLI, or peek without consuming: `{peek}`."
+
+[command.msg_hostcmd_flagged_instead_peek]
+doc = "msg_hostcmd_flagged_instead on a host with a command.hostcmd_peek_hint. {peek} is that command."
+value = "drop the flag that marks messages handled and read the inbox through the mesh CLI, or peek without consuming: `{peek}`."
+
+[command.hostcmd_peek_hint]
+doc = "Per serving harness (ah.harness.name()): the safe, non-consuming read of its queue shown in a consuming-read block (defect 9be3c57d6d39). {timeout_ms} is the wait bound read from the harness op named by command.hostcmd_peek_timeout."
+value = { orca = "orca orchestration check --peek --wait --timeout-ms {timeout_ms} --json" }
+
+[command.hostcmd_peek_timeout]
+doc = "Where {timeout_ms} of command.hostcmd_peek_hint comes from: the serving harness op `op` and its `defaults` entry `arg` (Orca: harness/orca.toml [ops.\"msg.watch\"] defaults.timeout_ms), so the hint and the watcher share one configured value."
+value = { op = "msg.watch", arg = "timeout_ms" }
+
 [command.msg_hostcmd_flagged_instead]
 doc = "What to do instead of a blocked consuming read whose matched entry names a flag (such as --ack): a peek flag does not lift it."
 value = "drop the flag that marks messages handled and read the inbox through the mesh CLI."

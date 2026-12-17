@@ -20,6 +20,7 @@
 //! | `ownerForceMintBatch(session, callsJson, cwd)` | owner force for one agent command: `callsJson` = `[[verb, [args]], ...]` (every forced call it carries, flag removed); mints a grant for each, all or none, spending ONE consent (`true` = minted); only the armed daemon mints |
 //! | `ownerPrompt(session)` | the owner's typed prompt of this session inside the owner-force consent window, from the same consent record a grant is minted from (JSON text; `null` when none, or when not the armed daemon): read-only, spends nothing |
 //! | `ownerTurn(session)` | `ownerPrompt`, only while that prompt started the session's CURRENT turn (no prompt of any kind, stop or session start since; JSON text, `null` otherwise): read-only, spends nothing |
+//! | `harnessOpDefault(op, arg)` | the value (as text) the serving harness's op `op` uses for placeholder `arg` when the caller gives none (JSON text, `null` when none): static, no process |
 //! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness: no op lookup |
 use super::host::with_settings;
 use crate::checks::guardkit::ojson::OVal;
@@ -188,6 +189,17 @@ fn harness_op_is(op: String, program: String, args_json: String) -> rquickjs::Re
     })
 }
 
+/// `harnessOpDefault`: the `[ops.<op>] defaults.<arg>` of the serving harness, as text (JSON text; `null` when none serves or it has none).
+fn harness_op_default(op: String, arg: String) -> rquickjs::Result<String> {
+    with_settings(|st| {
+        let reg = crate::harness::load::current_readonly();
+        let found = crate::harness::detect::for_request_static(&reg, &st.env)
+            .name
+            .and_then(|n| reg.get(&n).and_then(|h| h.file.ops.get(&op).and_then(|o| o.defaults.get(&arg)).and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_integer().map(|i| i.to_string())).or_else(|| v.as_bool().map(|b| b.to_string())))));
+        json!(found).to_string()
+    })
+}
+
 /// The script's `timeoutMs` as `scriptop::Call` takes it, the same rule as `ah.harness.run` (60-guards.js): ONLY the exact sentinel `-1`
 /// (what the script side sends for an absent or undefined value) is "no ask" (the op's own bound applies); every other value is an
 /// explicit ask, and one that is not a positive finite number (0, a negative, NaN, either infinity) asks for no time: nothing starts.
@@ -259,6 +271,7 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("harnessEnvIdentity", Function::new(c.clone(), harness_env_identity)?)?;
     h.set("harnessOpIs", Function::new(c.clone(), harness_op_is)?)?;
     h.set("cmWorkerRole", Function::new(c.clone(), cm_worker_role)?)?;
+    h.set("harnessOpDefault", Function::new(c.clone(), harness_op_default)?)?;
     h.set("harnessRun", Function::new(c.clone(), harness_run)?)?;
     h.set(
         "harnessInWorkspace",
