@@ -10,6 +10,14 @@
 // Keys and texts: task_guards.toml (task_guard.*, taskstate.*, taskkit.*), advisory.toml.
 'use strict';
 
+// task_guard.host_mode: what the open-task / idle-task check does on the serving host (off: silent, note: shown, never held, block: held).
+function tgMode() {
+  var hm = ah.cfg('task_guard.host_mode'), h = null;
+  try { h = ah.harness.name(); } catch (e) { h = null; }
+  var m = typeof h === 'string' && typeof hm[h] === 'string' ? hm[h] : hm.default;
+  return m === 'off' || m === 'block' ? m : 'note';
+}
+
 function tgRe(key, flags) { return jx.re(key, flags); }
 
 function tgCoordinator(owner) { return tgRe('task_guard.coordinator_owner_re', 'i').test(owner); }
@@ -180,7 +188,7 @@ function tgIdleLabel(t) {
 
 // {what, instead, extra} of the R-idle block for `tasks`: the exact ids first (the visible line is cut near 115 units), the one step that
 // clears each in the instead line, the full per-task list and the three clearing steps in the saved details.
-function tgIdleRuleText(kind, tasks, upd) {
+function tgIdleRuleText(kind, tasks, upd, agents) {
   var max = ah.cfgNum('idle_rule.ids_max');
   // a task whose blockedOn hold ran out has a reason that needs confirming; the others have none: two groups, each named alone
   var lapsed = tasks.filter(function (t) { return tgLapsed(t) && tk.blockedOnText(t) !== ''; });
@@ -191,7 +199,7 @@ function tgIdleRuleText(kind, tasks, upd) {
     return { n: group.length, ids: ids.join(ah.cfg('idle_rule.id_sep')), more: more, upd: upd, first: group[0] ? group[0].id : '' };
   }
   var parts = [], extra = [];
-  if (missing.length > 0) parts.push(text.render(kind === 'idle' ? ah.cfg('idle_rule.what_idle') : ah.cfg('idle_rule.what_open'), vars(missing)));
+  if (missing.length > 0) parts.push(text.render(kind === 'idle' ? ah.cfg(agents ? 'idle_rule.what_idle_agents' : 'idle_rule.what_idle') : ah.cfg('idle_rule.what_open'), vars(missing)));
   if (lapsed.length > 0) parts.push(text.render(ah.cfg('idle_rule.what_lapsed'), vars(lapsed)));
   var instead = text.render(ah.cfg(missing.length > 0 ? 'idle_rule.instead' : 'idle_rule.instead_lapsed'), vars(missing.length > 0 ? missing : lapsed));
   if (missing.length > 0 && lapsed.length > 0) extra.push(text.render(ah.cfg('idle_rule.instead_lapsed'), vars(lapsed)));
@@ -463,10 +471,10 @@ function tgMetrics(guard) {
   return { rel: rel, body: JSON.stringify(m) };
 }
 
-function tgBlockReason(p, idle, demand, nudge, home, rule) {
+function tgBlockReason(p, idle, demand, nudge, home, rule, agents) {
   var upd = ah.cfg(tgCodex(p) ? 'task_guard.update_codex' : 'task_guard.update_claude'), guard = ah.cfg('task_guard.guard_name');
   if (rule) {
-    var rt = tgIdleRuleText(idle ? 'idle' : 'open', idle ? demand.dispatch : nudge, upd);
+    var rt = tgIdleRuleText(idle ? 'idle' : 'open', idle ? demand.dispatch : nudge, upd, agents);
     return text.message('block', guard, { what: rt.what, why: ah.cfg(idle ? 'task_guard.idle_why' : 'task_guard.generic_why'), instead: rt.instead, allowed: '', extra: rt.extra });
   }
   if (idle) {
@@ -590,7 +598,7 @@ function tgDecideCore(p) {
   var guard = ah.homeGuard();
   if (guard.status === 'unknown') ah.unable('task-guard:home_unknown'); // no usable home: no budget or metrics state, the block itself stands
   var budget = tgBudget(guard, p, transcript, safeSession, now);
-  var reason = tgBlockReason(p, idle, demand, nudge, home, rule);
+  var reason = tgBlockReason(p, idle, demand, nudge, home, rule, haveAgents);
   var metrics = null;
   if (guard.status === 'ok' && idle) metrics = tgMetrics(guard);
   var plan = tk.unknownNote(tasks, home, sessionId, ah.cfg('task_guard.unknown_tag'));
@@ -603,6 +611,8 @@ function tgDecideCore(p) {
   if (rule) tgIdleRuleCount(idle, idle ? demand.dispatch : nudge, skips, now);
   var note = plan.write();
   if (note) reason += '\n' + note;
+  // task_guard.host_mode = note (default, owner 2026-12-18): the open-task / idle-task text is shown, the Stop is not held
+  if (tgMode() !== 'block') return tgExact(out, text.render(ah.cfg('task_guard.note_json'), { reason: JSON.stringify(reason) }));
   var blocked = tgExact(out, text.render(ah.cfg('task_guard.block_json'), { reason: JSON.stringify(reason) }));
   return idle ? stopReblock.finish(ah.cfg('task_guard.guard_name'), p, blocked, tasks.map(function (t) { return [t.id, t.status, t.owner, t.content, t.description, t.blockedBy]; }).sort()) : blocked;
 }
@@ -695,7 +705,7 @@ function tgEnforce(p, out) {
 
 function decide(p) {
   if (cb.clearing(p)) return 'allow'; // the handover is saved: the open tasks go on in the next context (GH #1442)
-  var r = tgDecideCore(p);
+  var r = tgMode() === 'off' ? 'allow' : tgDecideCore(p);
   if (r !== 'allow' && !(jx.isObj(r) && r.exact && !r.exact.out)) return r; // the open-task block stands first
   if (ah.env.get(ah.cfg('task_guard.judge_child_env')) === '1' || ah.settings.skipped(ah.cfg('task_guard.guard_name'))) return r;
   if (!ah.settings.bool('task_guard.setting')) return r;

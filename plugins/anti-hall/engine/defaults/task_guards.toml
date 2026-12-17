@@ -750,6 +750,14 @@ value = "finish the pending tasks before stopping."
 doc = "The allowed-here line of the generic block; `{upd}` is the task update tool."
 value = "a task that is truly blocked: mark it with {upd} (blockedBy an open task, or metadata.blockedOn 'owner'); it is then no longer listed."
 
+[task_guard.host_mode]
+doc = "What the open-task and idle-task Stop check (incl. the lapsed-hold re-confirm) does, per serving host (ah.harness.name()), `default` for any other (owner decision 2026-12-18). `off`: silent, no block and no text (Orca does not show the task list). `note`: the same text is shown as a system message (task_guard.note_json), never a Stop hold. `block`: the Stop is held (task_guard.block_json), the old behaviour."
+value = { default = "note", orca = "off" }
+
+[task_guard.note_json]
+doc = "The stdout line of the open-task or idle-task check in form note; `{reason}` is the text as a JSON string."
+value = "{\"systemMessage\":{reason}}\n"
+
 [task_guard.block_json]
 doc = "The stdout line of a block; `{reason}` is the reason as a JSON string."
 value = "{\"decision\":\"block\",\"reason\":{reason}}\n"
@@ -1981,6 +1989,10 @@ min = 1
 [idle_rule.what_idle]
 doc = "First line of the R-idle idle block; `{n}` tasks, `{ids}` the ids (#<id>), `{more}` the tail (idle_rule.what_lapsed replaces it when a listed task has a lapsed blockedOn). Kept short: the visible line is cut near 115 units."
 value = "{n} open tasks idle, no live agent, no blocked reason: {ids}{more}."
+
+[idle_rule.what_idle_agents]
+doc = "idle_rule.what_idle when a background agent of this session is running: the tasks match no running agent by owner, id or description, but agents are working, so it does not claim there is none. Same placeholders."
+value = "{n} open tasks match no running agent or blocked reason: {ids}{more}."
 
 [idle_rule.what_open]
 doc = "First line of the R-idle generic block; same placeholders as what_idle (idle_rule.what_lapsed replaces it when a listed task has a lapsed blockedOn)."

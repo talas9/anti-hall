@@ -37,7 +37,7 @@ impl World {
             .env("AH_ENGINE_VERSION", "task-e2e")
             .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
             .env("CLAUDE_PLUGIN_ROOT", &self.dir)
-            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -114,7 +114,7 @@ fn dispatch_tier_does_nothing_while_jev_is_off_answers_when_it_is_on_and_defers_
             .env("AH_ENGINE_VERSION", "task-e2e")
             .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
             .env("CLAUDE_PLUGIN_ROOT", &w.dir)
-            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
             .current_dir(&w.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -156,7 +156,7 @@ fn stop_run_env(w: &World, only: &str, payload: &str, env: &[(&str, &str)]) -> (
         .env("AH_ENGINE_VERSION", "task-e2e")
         .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
         .env("CLAUDE_PLUGIN_ROOT", &w.dir)
-        .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+        .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
         .envs(env.iter().copied())
         .current_dir(&w.dir)
         .stdin(Stdio::piped())
@@ -384,7 +384,7 @@ fn concurrent_cold_calls_on_guard_events_all_block() {
             .env("AH_ENGINE_VERSION", "task-e2e")
             .env("AH_ENGINE_SLOW_FALLBACK_MAX_MS", "15000")
             .env("CLAUDE_PLUGIN_ROOT", &w.dir)
-            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
             .current_dir(&w.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -425,7 +425,7 @@ fn a_cold_guard_call_with_spawning_disabled_fails_open_without_waiting_or_runnin
         .env("AH_ENGINE_VERSION", "task-e2e")
         .env("AH_ENGINE_NOSPAWN", "1")
         .env("CLAUDE_PLUGIN_ROOT", &w.dir)
-        .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+        .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
         .current_dir(&w.dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1025,7 +1025,7 @@ fn prompt_run_env(w: &World, payload: &str, env: &[(&str, &str)]) -> String {
         .env("AH_ENGINE_VERSION", "task-e2e")
         .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
         .env("CLAUDE_PLUGIN_ROOT", &w.dir)
-        .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+        .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
         .envs(env.iter().copied())
         .current_dir(&w.dir)
         .stdin(Stdio::piped())
@@ -1862,4 +1862,46 @@ fn a_progress_update_in_the_transcript_counts_only_while_the_file_exists_with_co
             assert!(out.contains(stale), "{tag}: a non-writing command shown after real work is no update even if the file exists: {out}");
         }
     }
+}
+
+/// Owner decision 2026-12-18: with the shipped defaults the open-task check never holds a Stop. Elsewhere it is a system message (never a
+/// `decision: block`); on Orca (host_mode orca = off, which does not show the task list) it is silent.
+#[test]
+fn task_checks_ship_note_by_default_and_off_on_orca() {
+    let run = |name: &str, env: &[(&str, &str)]| {
+        let w = World::new(name);
+        std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+        std::fs::write(w.path("t.jsonl"), task_lines("pending")).unwrap();
+        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+        std::fs::write(w.path("home/.anti-hall/last-stop-taskset-s1"), "{}").unwrap();
+        let ids = ids_for("Stop", "");
+        let map: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), if id == "task-guard" { "exit 99" } else { "true" }.into())).collect();
+        std::fs::write(w.path("stop-map.json"), serde_json::json!({ "Stop": map }).to_string()).unwrap();
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(["hook", "--event", "Stop", "--fallback-map"])
+            .arg(w.path("stop-map.json"))
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", w.path("home"))
+            .env("AH_ENGINE_DIR", w.path("state"))
+            .env("AH_ENGINE_VERSION", "task-e2e")
+            .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
+            .env("CLAUDE_PLUGIN_ROOT", &w.dir)
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+            .envs(env.iter().copied())
+            .current_dir(&w.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut ch = c.spawn().unwrap();
+        ch.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        let o = ch.wait_with_output().unwrap();
+        (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let (code, out) = run("task-note", &[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("systemMessage") && !out.contains("\"decision\":\"block\""), "non-Orca host: a note, never a hold: {out}");
+    let (code, out) = run("task-orca", &[("ORCA_AGENT_SESSION_ID", "orca-session")]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("systemMessage") && !out.contains("decision"), "Orca host: fully silent: {out}");
 }
