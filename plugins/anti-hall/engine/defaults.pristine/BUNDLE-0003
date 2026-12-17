@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-ctxbudget.toml	84544	654bbaff879c046ebb14610d4c4fecccbe81faa74cdfc729691ed1ea8262d7b0
+ctxbudget.toml	85334	aacd7e2500cb7265395dd42ece242420a98c21ca8f84c65660e671912536311e
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -1015,6 +1015,10 @@ value = ".pretool-claim-"
 doc = "GH #1356 slice 2: the name ending of fresh-pretool's fire claim (after the evaluation time). Claims the per-call sweep misses (a session that ended) are removed by the migrate.retention_sweeps row sweep-auto-handover-claims."
 value = ".pretool-claim"
 
+[ctxbudget.fresh_pretool_due_suffix]
+doc = "The name part (after the session or subagent tag, before the last evaluation time) of fresh-pretool's evaluation reservation in the latch folder, ending in ctxbudget.fresh_pretool_claim_ext. Concurrent tool calls that find an evaluation due all read the same last time; only the call that creates this file (created only when absent) measures and stamps, the others allow at once. Swept like the fire claims."
+value = ".pretool-due-"
+
 [ctxbudget.fresh_pretool_claim_sweep]
 doc = "GH #1356 slice 2: at most this many of a session's fire claims older than ctxbudget.fresh_pretool_interval_ms are removed per evaluation."
 value = 8
@@ -1230,6 +1234,10 @@ value = "Wrap up: finish and push the current PR, write a handover and report DO
 [ctxbudget.fresh_rt_why_warn]
 doc = "Why the runtime-cap warning is given (the why of rule ctxbudget.fresh_rt; the finish order uses the workspace finish order's why, ctxbudget.ah_why_workspace)."
 value = "a workspace past its runtime cap is closed and replaced by a fresh one, never extended (GH #1129)"
+
+[metric.fresh_pretool_stamp_failed]
+doc = "fresh-pretool rate-limit stamps (a session's evaluation time, a subagent's state) that could not be written. The evaluation reservation still holds concurrent calls off until it is swept one interval later."
+value = { kind = "counter", unit = "writes", labels = [] }
 
 [metric.fresh_rt_fired]
 doc = "Runtime-cap notices given to a child workspace session, by tier (warn, hard)."
