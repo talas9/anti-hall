@@ -43,10 +43,17 @@ fn a_consumed_orca_check_names_the_peek_form_with_the_configured_timeout() {
         let ms: String = line.split("timeout_ms = ").nth(1).unwrap().chars().take_while(char::is_ascii_digit).collect();
         format!("orca orchestration check --peek --wait --timeout-ms {ms} --json")
     };
+    // the hint keeps the mailbox the blocked command named, so following it reads the same inbox
+    let targeted = want.replace("check --peek", "check --terminal term_other --peek");
     let out = command_check("orca", &[("ORCA_AGENT_SESSION_ID", "orca-s")], "orca orchestration check --terminal term_other");
-    assert!(out.contains("consumes the host") && out.contains(&want), "the block names the safe form: {out}");
+    assert!(out.contains("consumes the host") && out.contains(&targeted), "the block names the safe form for the same mailbox: {out}");
+    let eq = command_check("orca-eq", &[("ORCA_AGENT_SESSION_ID", "orca-s")], "orca orchestration check --terminal=term_other");
+    assert!(eq.contains(&targeted), "the `--flag=value` form too: {eq}");
     let acked = command_check("orca-ack", &[("ORCA_AGENT_SESSION_ID", "orca-s")], "orca orchestration check --ack");
-    assert!(acked.contains("consumes the host") && acked.contains(&want), "the flagged block names it too: {acked}");
+    assert!(acked.contains("consumes the host") && acked.contains(&want), "the flagged block names it too, and no mailbox it never named: {acked}");
+    // a value that needs quoting is never put into the hint
+    let odd = command_check("orca-odd", &[("ORCA_AGENT_SESSION_ID", "orca-s")], "orca orchestration check --terminal 'a b'");
+    assert!(odd.contains(&want) && !odd.contains("a b --peek"), "{odd}");
     // a bare peek is allowed, and a host other than Orca never names an Orca command
     let peek = command_check("orca-peek", &[("ORCA_AGENT_SESSION_ID", "orca-s")], "orca orchestration check --terminal term_other --peek");
     assert!(!peek.contains("consumes the host"), "{peek}");
