@@ -197,7 +197,7 @@ fn start(p: &Proc, auto: bool) -> Start {
         }
     };
     // Node (devswarm-wake-watch.js main(), `wakeWatchOn`): an unreadable settings file is a caught throw, so the watcher arms.
-    if p.switched_off("wake_watch.set_enabled") {
+    if p.switched_off_by_host("wake_watch.set_enabled") {
         refuse_quietly(reason("wake_watch.reason_disabled"));
         return Start::Exit(0);
     }

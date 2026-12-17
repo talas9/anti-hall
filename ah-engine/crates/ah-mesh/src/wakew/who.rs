@@ -45,6 +45,15 @@ impl Proc {
         matches!(get_setting(&self.st, defaults::raw(key), None, &self.root), Ok(Some(Value::Bool(false))))
     }
 
+    /// [`Proc::switched_off`] whose unset switch follows the serving host: `agent_tracker.wake_host_default` names the value per harness
+    /// (`default` for any other), the same table the session tracker's reminders read. A value the owner set wins.
+    pub fn switched_off_by_host(&self, key: &str) -> bool {
+        let host = harness_of(self).name;
+        let entry = defaults::raw(key);
+        let fallback = crate::checks::guardkit::settings::host_switch_default(defaults::raw("agent_tracker.wake_host_default"), entry, host.as_deref());
+        matches!(get_setting(&self.st, entry, Some(Value::Bool(fallback)), &self.root), Ok(Some(Value::Bool(false))))
+    }
+
     /// Wake coalescing for a watcher of `role` (GH #884): `Some(rewake ms)` when `devswarm.wakeWatchCoalesce` is on and the role is
     /// one of `wake_watch.coalesce_roles`, else `None`.
     pub fn coalesce_ms(&self, role: &str) -> Option<f64> {

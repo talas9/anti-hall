@@ -199,7 +199,7 @@ function tgIdleRuleText(kind, tasks, upd, agents) {
     return { n: group.length, ids: ids.join(ah.cfg('idle_rule.id_sep')), more: more, upd: upd, first: group[0] ? group[0].id : '' };
   }
   var parts = [], extra = [];
-  if (missing.length > 0) parts.push(text.render(kind === 'idle' ? ah.cfg(agents ? 'idle_rule.what_idle_agents' : 'idle_rule.what_idle') : ah.cfg('idle_rule.what_open'), vars(missing)));
+  if (missing.length > 0) parts.push(text.render(kind === 'idle' ? ah.cfg(agents ? 'idle_rule.what_idle_agents' : 'idle_rule.what_idle') : ah.cfg(agents ? 'idle_rule.what_open_agents' : 'idle_rule.what_open'), vars(missing)));
   if (lapsed.length > 0) parts.push(text.render(ah.cfg('idle_rule.what_lapsed'), vars(lapsed)));
   var instead = text.render(ah.cfg(missing.length > 0 ? 'idle_rule.instead' : 'idle_rule.instead_lapsed'), vars(missing.length > 0 ? missing : lapsed));
   if (missing.length > 0 && lapsed.length > 0) extra.push(text.render(ah.cfg('idle_rule.instead_lapsed'), vars(lapsed)));
@@ -281,6 +281,14 @@ function tgAgentsRunning(home, now) {
 }
 
 
+
+// Whether a worker is running or known, or the liveness read is incomplete: only then the text must not say that no agent is live. A fresh
+// heartbeat, a running transcript agent or a tracked live one counts; so does a scan that could not read everything (unreadable, truncated).
+function tgWorkerKnown(haveAgents, rows, scan) {
+  if (haveAgents) return true;
+  if (rows !== null) return rows.scanUnknown === true || rows.some(function (r) { return r.live !== false; });
+  return scan === null || scan.unsure === true || scan.truncated === true || (Array.isArray(scan.rows) && scan.rows.length > 0);
+}
 
 // `evaluate`: the per-task cover from this session's running agents, the parallel cap and the proven count (lib/60-guards.js (69-tasks)).
 function tgEvaluate(actionable, tasks, open, running, now) { return tk.evaluate(actionable, tasks, open, running, now, true); }
@@ -483,7 +491,7 @@ function tgBlockReason(p, idle, demand, nudge, home, rule, agents) {
     var n = demand.dispatch.length;
     var more = n > max ? text.render(ah.cfg('task_guard.more'), { n: n - max }) : '';
     var cap = demand.cap !== null && demand.cap !== 0 ? String(demand.cap) : ah.cfg('task_guard.cap_formula');
-    var what = text.render(ah.cfg('task_guard.idle_what'), { n: n, list: labels.join(ah.cfg('task_guard.label_sep')), more: more });
+    var what = text.render(ah.cfg(agents ? 'task_guard.idle_what_agents' : 'task_guard.idle_what'), { n: n, list: labels.join(ah.cfg('task_guard.label_sep')), more: more });
     var instead = text.render(ah.cfg('task_guard.idle_instead'), { cap: cap, upd: upd, devswarm: tk.anyLiveChildren() ? text.render(ah.cfg('task_guard.devswarm_hint'), { upd: upd }) : '' });
     return text.message('block', guard, { what: what, why: ah.cfg('task_guard.idle_why'), instead: instead, allowed: ah.cfg('task_guard.idle_allowed') });
   }
@@ -598,7 +606,7 @@ function tgDecideCore(p) {
   var guard = ah.homeGuard();
   if (guard.status === 'unknown') ah.unable('task-guard:home_unknown'); // no usable home: no budget or metrics state, the block itself stands
   var budget = tgBudget(guard, p, transcript, safeSession, now);
-  var reason = tgBlockReason(p, idle, demand, nudge, home, rule, haveAgents);
+  var reason = tgBlockReason(p, idle, demand, nudge, home, rule, tgWorkerKnown(haveAgents, rows, tgAgents()));
   var metrics = null;
   if (guard.status === 'ok' && idle) metrics = tgMetrics(guard);
   var plan = tk.unknownNote(tasks, home, sessionId, ah.cfg('task_guard.unknown_tag'));

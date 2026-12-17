@@ -110,6 +110,28 @@ pub fn resolve(reg: &Registry, env: &EnvMap) -> Resolution {
     }
 }
 
+/// [`resolve`] for the session process `pid` instead of the caller: every variable any loaded harness reads for its detection or kill
+/// switch is taken from the environment `pid` was started with (`read`; unset there means unset), the rest of `base` stays (the
+/// owner's own `harness.active` choice, the home directory, the path). A `pid` of 0 (no live process known) resolves for `base` as it is.
+pub fn resolve_for_process(reg: &Registry, base: &EnvMap, pid: u32, read: &dyn Fn(u32, &str) -> Option<String>) -> Resolution {
+    if pid == 0 {
+        return resolve(reg, base);
+    }
+    let mut env = base.clone();
+    for f in reg.harnesses.iter().map(|h| &h.file) {
+        let d = &f.detect;
+        let names = d.env_nonblank.iter().map(String::as_str).chain(d.env_equals.iter().map(|e| e.var.as_str()));
+        let names = names.chain(d.env_set_unless.iter().map(|e| e.var.as_str())).chain(d.kill_env.as_deref());
+        for n in names {
+            match read(pid, n) {
+                Some(v) => env.insert(n.to_string(), v),
+                None => env.remove(n),
+            };
+        }
+    }
+    resolve(reg, &env)
+}
+
 fn on_path(env: &EnvMap, name: &str) -> Option<PathBuf> {
     let path = env.get(defaults::text("harness.path_env"))?;
     std::env::split_paths(path).map(|d| d.join(name)).find(|p| p.is_file())

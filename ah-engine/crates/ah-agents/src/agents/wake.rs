@@ -164,10 +164,13 @@ pub fn run(auto: bool) -> Option<i32> {
         }
         None
     };
-    if !env.switch("agent_tracker.setting") || !env.switch_by_host("agent_tracker.wake_setting") {
+    let sid = session(&env);
+    // the switch follows the host of the session this watcher serves (its own process's environment may carry no host marker)
+    let pid = sid.as_ref().and_then(|sid| super::live::registry(&env)?.into_iter().find(|s| s.id == *sid)).map_or(0, |s| s.pid);
+    if !env.switch("agent_tracker.setting") || !env.switch_by_host("agent_tracker.wake_setting", pid) {
         return refuse(defaults::text("msg.agent_wake_reason_off"));
     }
-    let Some(sid) = session(&env) else { return refuse(defaults::text("msg.agent_wake_reason_no_session")) };
+    let Some(sid) = sid else { return refuse(defaults::text("msg.agent_wake_reason_no_session")) };
     let armed = WakeFeed::stamp(&env, &sid);
     // Hold a kernel lock for the whole watcher lifetime: the old check-then-stamp race let two starters both enter pump.
     // The separate stable inode stays locked while the JSON stamp is atomically replaced by each renewal.

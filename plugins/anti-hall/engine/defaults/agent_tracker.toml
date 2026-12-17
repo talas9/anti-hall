@@ -41,11 +41,19 @@ value = { section = "agents", key = "wakeWatch", env = "ANTIHALL_AGENT_WAKE_WATC
 
 [agent_tracker.wake_setting_devswarm]
 doc = "Workspace wake-watch switch (default on): off never arms it, cron fallback stays. Off, a workspace is no longer reported as unarmed and is told once (signal monitor_off) that the watcher is switched off. A main session follows agent_tracker.wake_setting instead."
-value = { section = "devswarm", key = "wakeWatch", env = "", aliases = [], option = "devswarm_wake_watch", default = true }
+value = { section = "devswarm", key = "wakeWatch", env = "", aliases = [], option = "devswarm_wake_watch", option_explicit = true, default = true }
 
 [agent_tracker.wake_host_default]
 doc = "The value of agents.wakeWatch and devswarm.wakeWatch while the owner has set neither, per serving harness (ah.harness.name()), `default` for any other (owner decision 2026-12-18: Orca delivers its own wake, so no Monitor is asked for there). A setting or env value the owner writes always wins. Off, the tracker raises no monitor_unarmed or watcher_missing reminder and says so once (monitor_off)."
 value = { default = true, orca = false }
+
+[agent_tracker.host_silent]
+doc = "Tracker signals (names of agent_tracker.signals) that raise nothing on a session served by the named harness (owner decision 2026-12-18: on Orca the idle-task and idle-open-task reminders are fully silent; Orca delivers its own). The harness is the target session's own, read from the environment its process was started with, never the observer's. The parallel-dispatch signals are not listed: they keep running everywhere."
+value = { orca = ["idle_open_task", "idle_no_agents"] }
+
+[agent_tracker.host_silent_reason]
+doc = "The reason label of the agent_signal_exempt metric when agent_tracker.host_silent holds a signal back."
+value = "host_silent"
 
 [agent_tracker.wake_verb]
 doc = "The `ah-engine agents` subcommand that runs the session wake Monitor."

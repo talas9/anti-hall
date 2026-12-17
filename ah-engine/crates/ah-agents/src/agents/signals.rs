@@ -450,6 +450,24 @@ fn watcher_session(a: &Agent) -> bool {
     (a.kind == kind_name("main") || a.kind == kind_name("workspace")) && !a.gone
 }
 
+/// A signal the serving host of this agent's session never wants (`agent_tracker.host_silent`: signal names per harness): Orca delivers its
+/// own idle and task reminders, so the tracker raises none of them there. The host is the agent's own session's (a child's is its parent's),
+/// never the observer's; an agent with no live process known follows the caller's environment.
+fn host_silent(env: &Env, st: &State, a: &Agent, signal: &str) -> bool {
+    let table = defaults::raw("agent_tracker.host_silent");
+    let Some(rows) = table.as_table() else { return false };
+    if !rows.iter().any(|(_, l)| l.strings().contains(&signal)) {
+        return false;
+    }
+    let pid = if a.pid != 0 { a.pid } else { st.agents.get(&a.parent).map_or(0, |p| p.pid) };
+    let Some(host) = env.host_of(pid) else { return false };
+    let silent = rows.iter().any(|(h, l)| *h == host && l.strings().contains(&signal));
+    if silent {
+        crate::metrics::bump("agent_signal_exempt", &[("signal", signal), ("reason", defaults::text("agent_tracker.host_silent_reason"))]);
+    }
+    silent
+}
+
 /// The wake watcher is switched off (agents.wakeWatch=false): said once per session, never silently (signal `monitor_off`).
 fn monitor_off(env: &Env, a: &Agent) -> Option<Raised> {
     (watcher_session(a) && !wake_switch(env, a)).then(|| (0, String::new()))
@@ -457,7 +475,7 @@ fn monitor_off(env: &Env, a: &Agent) -> Option<Raised> {
 
 /// The wake-watch switch that governs this session: a DevSwarm workspace follows devswarm.wakeWatch, a main session agents.wakeWatch.
 fn wake_switch(env: &Env, a: &Agent) -> bool {
-    env.switch_by_host(wake_switch_key(a))
+    env.switch_by_host(wake_switch_key(a), a.pid)
 }
 
 /// The defaults key of the switch entry that governs this session's wake-watch.
@@ -850,6 +868,9 @@ fn underparallel(env: &Env, a: &Agent, st: &State, tasks: &[Task], now: u64) -> 
 fn raise(env: &Env, a: &Agent, st: &State, tasks: &[Task], all: &[Task], now: u64) -> BTreeMap<&'static str, Raised> {
     let mut out = BTreeMap::new();
     for s in defaults_signals() {
+        if host_silent(env, st, a, s) {
+            continue;
+        }
         let r = match s {
             "hung" => hung(a, now),
             "looping" => looping(a),

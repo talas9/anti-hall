@@ -714,6 +714,10 @@ value = "apply_patch"
 doc = "The first line of the idle-neglect block; `{n}` is how many tasks, `{list}` the listed ones, `{more}` the tail."
 value = "{n} open tasks have no agent working on them."
 
+[task_guard.idle_what_agents]
+doc = "task_guard.idle_what when a worker is running or known (a fresh heartbeat, a running transcript agent, a tracked agent) or the liveness read is incomplete: the tasks are not claimed to have no agent at all, only to match none of the running ones. Same placeholders."
+value = "{n} open tasks are matched by no running agent."
+
 [task_guard.idle_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
 value = "Never stop with tasks idle: assign each to an agent or say why."
@@ -1997,6 +2001,10 @@ value = "{n} open tasks match no running agent or blocked reason: {ids}{more}."
 [idle_rule.what_open]
 doc = "First line of the R-idle generic block; same placeholders as what_idle (idle_rule.what_lapsed replaces it when a listed task has a lapsed blockedOn)."
 value = "{n} open tasks unfinished, none has a live agent or a blocked reason: {ids}{more}."
+
+[idle_rule.what_open_agents]
+doc = "idle_rule.what_open when a worker is running or known, or the liveness read is incomplete (as idle_rule.what_idle_agents): it never says that no agent is live. Same placeholders."
+value = "{n} open tasks unfinished, none matches a running agent or a blocked reason: {ids}{more}."
 
 [idle_rule.instead]
 doc = "The step that clears the block, in the instead line (kept under 115 units so it stays visible); `{upd}` the task update tool, `{first}` the first listed id."

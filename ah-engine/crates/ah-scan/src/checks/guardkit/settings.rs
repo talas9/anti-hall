@@ -331,14 +331,26 @@ fn resolve_typed(st: &Settings, entry: &V, ty: Ty, clamped: &Cell<bool>) -> Opti
     let default = default_string(entry);
     let env_key = format!("{}{}", defaults::text("guardkit.plugin_option_prefix"), option.to_ascii_uppercase());
     if let Some(raw) = st.env.get(&env_key) {
-        return if *raw == default { None } else { coerce_str(ty, entry, raw, clamped) };
+        return if *raw == default && !option_explicit(entry) { None } else { coerce_str(ty, entry, raw, clamped) };
     }
     let stored = stored_options(st)?;
     let v = stored.get(option)?;
-    if js_string_of(v).is_some_and(|s| s == default) {
+    if !option_explicit(entry) && js_string_of(v).is_some_and(|s| s == default) {
         return None;
     }
     coerce_value(ty, entry, v, clamped)
+}
+
+/// Whether the plugin option of `entry` carries no host-injected default (`option_explicit = true` in the entry: the option is not in the
+/// plugin's `userConfig`, so a stored value, equal to the entry's default or not, is one the owner chose).
+fn option_explicit(entry: &V) -> bool {
+    entry.get("option_explicit").and_then(V::as_bool).unwrap_or(false)
+}
+
+/// The value a host-sensitive switch takes while nothing sets it: `table` (a defaults table of switch values per harness name, with a
+/// `default` row for any other) for the serving harness `host`, else its `default` row, else the entry's own default, else false.
+pub fn host_switch_default(table: &V, entry: &V, host: Option<&str>) -> bool {
+    host.and_then(|n| table.get(n)).and_then(V::as_bool).or_else(|| table.get("default").and_then(V::as_bool)).or_else(|| entry.get("default").and_then(V::as_bool)).unwrap_or(false)
 }
 
 /// `String(default)` of a setting entry.
@@ -532,11 +544,11 @@ fn plugin_option_typed(st: &Settings, entry: &V, root: &str) -> Option<Value> {
     })?;
     let env_key = format!("{}{}", defaults::text("guardkit.plugin_option_prefix"), option.to_ascii_uppercase());
     if let Some(raw) = st.env.get(&env_key) {
-        return if *raw == default { None } else { coerce_typed(entry, &Value::String(raw.clone())) };
+        return if *raw == default && !option_explicit(entry) { None } else { coerce_typed(entry, &Value::String(raw.clone())) };
     }
     let stored = stored_options_at(st, root)?;
     let v = stored.get(option)?;
-    if js_string_of(v).is_some_and(|s| s == default) {
+    if !option_explicit(entry) && js_string_of(v).is_some_and(|s| s == default) {
         return None;
     }
     coerce_typed(entry, v)
