@@ -376,7 +376,10 @@ function fpClaim(tag, last, suffix) {
 // still holds the others off until the sweep frees it one interval later (counted: fresh_pretool_stamp_failed).
 function fpDue(tag, last) { return fpClaim(tag, last, 'ctxbudget.fresh_pretool_due_suffix'); }
 function fpStampWrite(rel, value) {
-  try { ah.state.writeAtomic(rel, value); } catch (e) { ah.metric('fresh_pretool_stamp_failed', []); }
+  // the host answers false (it does not throw) for a write it refused or could not finish: both are counted
+  var ok = false;
+  try { ok = ah.state.writeAtomic(rel, value) === true; } catch (e) { ok = false; }
+  if (!ok) ah.metric('fresh_pretool_stamp_failed', []);
 }
 
 function fpStampRel(tag) { return cb.rel(cb.c('ctxbudget.latch_dir'), tag + cb.c('ctxbudget.fresh_pretool_at_ext')); }
