@@ -68,14 +68,15 @@ jobs:
             pull_request)
               [ "$BASE" = main ] && full=true
               # current labels, not the event payload: a re-run after adding `full-ci` sees it
-              gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name' > "$RUNNER_TEMP/labels"
-              if grep -qx 'full-ci' "$RUNNER_TEMP/labels"; then full=true; fi
+              gh api --paginate "repos/$REPO/issues/$PR/labels" --jq '.[].name' > "$RUNNER_TEMP/labels"
               # Compare the checked-out merge to its first parent. No file API truncation
               # or race with a newer push. Git quotes unusual names, which force tests.
               git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/paths"
               if grep -qxE 'docs/DEVELOPMENT.md|ah-engine/scripts/doc-check.sh' "$RUNNER_TEMP/paths"; then devdocs=true; fi
               selection=$(bash .github/scripts/quick-select.sh --merge)
               case "$selection" in run=false) code=false ;; run=true) ;; *) exit 1 ;; esac
+              # An explicit request overrides even the documentation shortcut.
+              if grep -qx 'full-ci' "$RUNNER_TEMP/labels"; then full=true; code=true; fi
               ;;
           esac
           echo "code=$code full=$full devdocs=$devdocs"
@@ -447,7 +448,7 @@ jobs:
           workspaces: ah-engine
           shared-key: engine-${{ runner.os }}
           save-if: false
-      - run: ah-engine/scripts/doc-check.sh ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '' || '--fast' }}
+      - run: ah-engine/scripts/doc-check.sh ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && '--fast' || '' }}
 
   # Supply chain (D84): known vulnerabilities (RustSec) and licence/source policy (ah-engine/deny.toml).
   supply-chain:
@@ -588,6 +589,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           CODE: ${{ needs.changes.outputs.code }}
           FULL: ${{ needs.changes.outputs.full }}
+          DEVDOCS: ${{ needs.changes.outputs.devdocs }}
         run: |
           set -eu
           r() { printf '%s' "$NEEDS" | jq -r --arg j "$1" '.[$j].result'; }
@@ -599,13 +601,15 @@ jobs:
           done
           # the schedules and a dispatch have their own jobs and reports; the pull-request / push contract is checked here
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
+            want=""
+            if [ "$FULL" = true ] || [ "$DEVDOCS" = true ]; then want="doc-check"; fi
             if [ "$CODE" = true ]; then
-              want="fmt"
+              want="$want fmt"
               if [ "$FULL" = true ]; then want="$want launcher rust no-node supply-chain"; else want="$want lint quick-build quick"; fi
-              for j in $want; do
-                [ "$(r "$j")" = success ] || { echo "$j should have run and succeeded: $(r "$j")"; bad=1; }
-              done
             fi
+            for j in $want; do
+              [ "$(r "$j")" = success ] || { echo "$j should have run and succeeded: $(r "$j")"; bad=1; }
+            done
           fi
           [ "$bad" = 0 ] && echo "all required jobs succeeded (code=$CODE full=$FULL)"
           exit "$bad"
