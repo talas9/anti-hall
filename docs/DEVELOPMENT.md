@@ -198,8 +198,9 @@ scripts/mutants.sh emit_dedupe --list
 <!-- doc-check: long -->
 ```sh
 cd ah-engine
-printf '%s\n' '{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/tmp","tool_input":{"command":"git status"}}' > "$HOME/payloads.jsonl"
-cargo run -q --locked --features diag -- diag heap "$HOME/payloads.jsonl"
+payloads=$(mktemp /tmp/ah-payloads.XXXXXX)
+printf '%s\n' '{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/tmp","tool_input":{"command":"git status"}}' > "$payloads"
+cargo run -q --locked --features diag -- diag heap "$payloads"
 ```
 
 `diagnostics.allocator` is the configured daemon allocator value (`jemalloc` by default, or `system`). The runtime switch is `AH_ENGINE_ALLOCATOR`: the engine reads that variable once with `getenv` before the first allocation; exactly `system` selects the system allocator, and unset or any other value selects jemalloc. The client passes the key through at daemon spawn: if `AH_ENGINE_ALLOCATOR` is not already set it reads `diagnostics.allocator` and sets the variable on the daemon (an invalid value is logged as `alloc_invalid` and falls back to jemalloc); set `AH_ENGINE_ALLOCATOR=system` directly to override for profiler runs. On macOS run the scratch daemon with `MallocStackLogging=1`, reproduce the hook, then inspect it with `malloc_history <pid> <address>`; on Linux run the same workload under `heaptrack -- ah-engine serve` (or start a scratch daemon through `heaptrack`) and open the resulting trace with `heaptrack_gui`. Under `system`, `status --memory` still reports the active allocator and counted Rust heap, while jemalloc stats are shown as `n/a`.
@@ -269,6 +270,8 @@ A green local build is not a green CI run. CI runs on macOS Apple silicon (Linux
 The plugin's hooks run the thin client `~/.anti-hall/ah-engine/bin/ah-hook`, which calls the engine installed at `~/.anti-hall/ah-engine/bin/ah-engine` (the installer installs the release pinned by `ah-engine.lock` and never overwrites a binary it did not install, so a local build copied there stays). To keep a test run off your real home, exercise the engine directly, in a throwaway state directory (keep its path short, because the daemon's socket lives there):
 
 ```sh
+(
+set -e
 E="$PWD/ah-engine/target/release/ah-engine"
 scratch=$(mktemp -d /tmp/ah-dev.XXXXXX)
 mkdir "$scratch/home" "$scratch/state"
@@ -278,16 +281,25 @@ export CLAUDE_PLUGIN_ROOT="$PWD/plugins/anti-hall" AH_ENGINE_PLUGIN_ROOT="$PWD/p
 export AH_ENGINE_RULES="$AH_ENGINE_PLUGIN_ROOT/engine/rules.json"
 PAYLOAD='{"session_id":"dev","cwd":"/tmp","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin main"}}'
 
-# one check, in-process, no daemon: exit 2 and the reason on stderr is a block
-echo "$PAYLOAD" | "$E" check git || test $? -eq 2
+# The command string is input data only. Check both the verdict and the reason.
+rc=0
+echo "$PAYLOAD" | "$E" check git 2>"$scratch/direct" || rc=$?
+test "$rc" -eq 2
+grep -i 'force push' "$scratch/direct"
 
-# the hook path: the client starts a daemon if none runs and prints the host's JSON answer (a block is exit 2); a check the
-# engine defers runs the hook's Node command from the fallback map, found through the plugin root
-echo "$PAYLOAD" | "$E" hook --event PreToolUse --tool Bash --host claude --fallback-map "$CLAUDE_PLUGIN_ROOT/../anti-hall-node/hooks/ah-fallback.map.json" || test $? -eq 2
-# the daemon starts in the background while the first call is answered, so give it a few seconds to bind its socket
-for _ in 1 2 3 4 5 6 7 8 9 10; do "$E" ctl ping >/dev/null 2>&1 && break; sleep 1; done
+"$E" serve >"$AH_ENGINE_DIR/serve.out" 2>&1 &
+DAEMON=$!
+trap 'kill "$DAEMON" 2>/dev/null || true; wait "$DAEMON" || true' EXIT
+for _ in 1 2 3 4 5 6 7 8 9 10; do "$E" ctl ping >/dev/null 2>&1 && break; sleep 0.5; done
 "$E" ctl ping
-"$E" stop
+rc=0
+echo "$PAYLOAD" | "$E" hook --event PreToolUse --tool Bash --host claude 2>"$scratch/hook" || rc=$?
+test "$rc" -eq 2
+cmp "$scratch/direct" "$scratch/hook"
+"$E" ctl stop
+wait "$DAEMON"
+trap - EXIT
+)
 ```
 
 ## Install for development
@@ -321,6 +333,8 @@ Check an install with `~/.anti-hall/ah-engine/bin/ah-engine doctor --check`, or 
 State lives in `~/.anti-hall/ah-engine/`, or in `AH_ENGINE_DIR` when set. The event log there is `ah-engine.log`: one line per start, crash, breaker change and failure, with secrets scrubbed. Every command accepts `--json`.
 
 ```sh
+(
+set -e
 E="$PWD/ah-engine/target/release/ah-engine"
 scratch=$(mktemp -d /tmp/ah-dev.XXXXXX)
 mkdir "$scratch/home" "$scratch/state"
@@ -330,14 +344,17 @@ export CLAUDE_PLUGIN_ROOT="$PWD/plugins/anti-hall" AH_ENGINE_PLUGIN_ROOT="$PWD/p
 export AH_ENGINE_RULES="$AH_ENGINE_PLUGIN_ROOT/engine/rules.json"
 "$E" serve >"$AH_ENGINE_DIR/serve.out" 2>&1 &
 DAEMON=$!
+trap 'kill "$DAEMON" 2>/dev/null || true; wait "$DAEMON" || true' EXIT
 for _ in 1 2 3 4 5 6 7 8 9 10; do "$E" ctl ping >/dev/null 2>&1 && break; sleep 0.5; done
 "$E" ctl ping                  # liveness: pong <version> <pid>
 "$E" status --json             # running, breaker, crashloop, rss, rules, counters
 "$E" metrics --json            # counters, gauges, latency percentiles
 "$E" config                    # effective config and where each value came from
 cat "$AH_ENGINE_DIR/ah-engine.log"
-"$E" ctl stop                  # also: reload (re-read rules and config)
-wait "$DAEMON" || true
+"$E" ctl stop
+wait "$DAEMON"
+trap - EXIT
+)
 ```
 
 If hooks seem slow or the engine seems absent, read `running`, `breaker` and `crashloop` in `status --json`; `ah-engine reset` clears a breaker or crash-loop stop. The troubleshooting table in [AH-ENGINE.md](AH-ENGINE.md) lists the rest. Run a daemon in the foreground with `ah-engine serve` to see it directly. To debug a check without a daemon, pipe a payload to `ah-engine check <name>`. Plugin hooks write under `~/.anti-hall/` and `<project>/.anti-hall/`; `~/.anti-hall/ah-engine/bin/ah-engine doctor` explains what is wrong.
