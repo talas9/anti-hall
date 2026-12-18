@@ -8189,7 +8189,7 @@ fn fresh_pretool_call_path_cost() {
     // the baseline: switch-notice, another check on every PreToolUse call (matcher ""), run the same way: what any check costs here
     // (name, check, files, tool, verdict, a child workspace)
     type Path6<'a> = (&'a str, &'a str, Vec<(String, String)>, &'a str, &'a str, bool);
-    let paths: [Path6; 6] = [
+    let paths: [Path6; 7] = [
         ("baseline switch-notice", "switch-notice", vec![latch("{}"), ctx(100_000)], "WebSearch", "advisory", true),
         (
             "rate-limited",
@@ -8200,7 +8200,10 @@ fn fresh_pretool_call_path_cost() {
             true,
         ),
         ("evaluate-under", "fresh-pretool", vec![latch("{}"), ctx(100_000)], "WebSearch", "allow", true),
-        ("fired-allowed", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "Read", "allow", true),
+        // In this 200k window the hard stop is at 151,500 and late rotation at 156,500.
+        // The same ordinary read is allowed between them and refused once rotation is due.
+        ("fired-allowed", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(155_000)], "Read", "allow", true),
+        ("late-read", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "Read", "exact", true),
         ("fired-blocked", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "exact", true),
         // a main session is held by the same hard stop (GH #1442)
         ("main-fired", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "exact", false),
@@ -8222,7 +8225,11 @@ fn fresh_pretool_call_path_cost() {
                 let t = std::time::Instant::now();
                 let got = golden::run_case(check, l, 1).expect("a shipped script");
                 let took = t.elapsed().as_micros();
-                assert_eq!(golden::verdict_json(&got, l)["v"], want, "{name}");
+                let verdict = golden::verdict_json(&got, l);
+                assert_eq!(verdict["v"], want, "{name}: {verdict}");
+                if want == "exact" {
+                    assert_eq!(verdict["code"], 2, "{name}: {verdict}");
+                }
                 took
             })
             .collect();
