@@ -864,11 +864,12 @@ pub(super) fn golden_report(check: &str, limit: usize) {
     golden::regen_defers_local(check);
     let cases = golden::load(check);
     let limit = if std::env::var("AH_GOLDEN_ALL").is_ok() { usize::MAX } else { limit };
-    let (mut bad, mut shown) = (0usize, 0usize);
+    let (mut bad, mut shown, mut compared) = (0usize, 0usize, 0usize);
     for c in &cases {
         if seeds_legacy_account_state(check, c) {
             continue;
         }
+        compared += 1;
         let l = golden::lay(c);
         if check == "task-tracker" {
             // The corpus was recorded on a 16-core machine, where the dispatch cap (cores - 2) is 14; the script reads the real core
@@ -908,8 +909,9 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         }
         crate::discard::harmless(std::fs::remove_dir_all(&l.home)); // keep: cleanup of a scratch directory
     }
-    eprintln!("GOLDEN {check}: {} cases, {bad} mismatches", cases.len());
-    assert_eq!(bad, 0, "{check}: {bad} of {} cases differ from the compiled port", cases.len());
+    eprintln!("GOLDEN {check}: {compared}/{} compared, {bad} mismatches", cases.len());
+    assert!(compared > 0, "{check}: no golden cases compared");
+    assert_eq!(bad, 0, "{check}: {bad} of {compared} cases differ from the compiled port");
 }
 
 #[test]
