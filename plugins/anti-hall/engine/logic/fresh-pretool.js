@@ -464,7 +464,9 @@ function fpDecide(p, opts, event) {
   if (ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return fpAgent(p, cb.resolveEffective(false), event);
   var tag = cb.sessionTag(p);
   if (!tag) return 'allow';
-  var latch = cb.readLatch(tag), now = ah.clock.now();
+  // The stamp is read BEFORE the latch: an evaluation publishes its order's latch first and its stamp last, so a call that finds the new stamp
+  // also finds that latch (read the other way round, it could hold the old latch and the new stamp and pass).
+  var last = fpStamp(tag), latch = cb.readLatch(tag), now = ah.clock.now();
   // ONE role decision per call: the workspace answer the daemon already holds, never a lookup on this path (cb.childRole). child is null
   // while it is not known; the hard stop, the runtime tiers, the evaluation and every message share it (cb.pinChild).
   var role = cb.childRole(), child = role.child;
@@ -483,7 +485,6 @@ function fpDecide(p, opts, event) {
     if (cb.readLatch(tag).fired === true) return 'allow';
   }
   if (child === true) { cb.pinChild(true); var rt = fpRuntime(p, tag, event, now); if (rt !== null) return rt; }
-  var last = fpStamp(tag);
   if (now - last >= 0 && now - last < cb.n('ctxbudget.fresh_pretool_interval_ms')) return 'allow';
   // cold for now: nothing is stamped, reserved or spent; the first call that knows the role evaluates. A call no held row could ever answer
   // evaluates as a non-child (its hard stop above is the child ceiling), so its advisory order is never lost.
