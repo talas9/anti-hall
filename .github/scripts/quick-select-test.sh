@@ -23,6 +23,8 @@ expect true unknown
 
 # Exercise the actual Git comparison independently of Actions and the owner's checkout.
 selector="$PWD/quick-select.sh"
+entry="$PWD/../../dev"
+lane="$PWD/../../ah-engine/scripts/lane-tests.sh"
 repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
@@ -47,3 +49,54 @@ mv docs/renamed.md .git/saved
 snapshot true deletion
 echo text > $'docs/odd\nname.md'
 snapshot true quoted
+
+# Exercise the local compile hint with real Git paths and a recording Cargo.
+# None of these calls compiles or executes product code.
+mkdir -p .git/bin ah-engine/scripts
+cp "$entry" dev
+cp "$lane" ah-engine/scripts/lane-tests.sh
+for member in ah-store ah-core ah-daemon; do
+  mkdir -p "ah-engine/crates/$member/src"
+  touch "ah-engine/crates/$member/Cargo.toml" "ah-engine/crates/$member/src/lib.rs"
+done
+cat > .git/bin/cargo <<'SH'
+#!/bin/sh
+echo "$*"
+case "$*" in
+  *missing*) exit 4 ;;
+  *broken*) exit 101 ;;
+esac
+SH
+chmod +x .git/bin/cargo
+export PATH="$PWD/.git/bin:$PATH" AH_DEV_BASE=HEAD
+checkpoint() {
+  git add -A
+  git commit -qm checkpoint
+}
+check_hint() {
+  local got
+  got=$(bash dev check --changed)
+  [ "$got" = "check --locked $1" ] || { echo "unexpected hint $got, expected $1" >&2; exit 1; }
+}
+checkpoint
+check_hint --workspace
+echo a > ah-engine/crates/ah-store/src/a.rs
+check_hint '-p ah-store'
+echo b > ah-engine/crates/ah-store/src/lib.rs
+git add ah-engine
+check_hint '-p ah-store'
+AH_DEV_BASE=missing-ref check_hint --workspace
+echo c > ah-engine/crates/ah-daemon/src/lib.rs
+check_hint '-p ah-daemon -p ah-store'
+echo d > ah-engine/crates/ah-core/src/lib.rs
+check_hint --workspace
+checkpoint
+mv ah-engine/crates/ah-store/src/lib.rs .git/lib.saved
+check_hint --workspace
+checkpoint
+echo config > ah-engine/Cargo.toml
+check_hint --workspace
+# One empty selector must not mask a broken build or skip policy.
+rc=0
+calls=$(bash dev lane missing broken budget) || rc=$?
+[ "$rc" = 101 ] && [ "$(echo "$calls" | wc -l)" -eq 4 ] && [[ $calls == *"--profile policy" ]] || exit 1

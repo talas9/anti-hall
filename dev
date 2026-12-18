@@ -15,7 +15,7 @@ scratch=$(mktemp -d /tmp/ahdev.XXXXXXXX)
 trap 'rm -rf "$scratch"' EXIT
 export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo} RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
 export HOME=$scratch
-unset CLAUDE_CONFIG_DIR CLAUDE_PLUGIN_ROOT CODEX_HOME AH_ENGINE_DIR
+unset CLAUDE_CONFIG_DIR CLAUDE_PLUGIN_ROOT CODEX_HOME AH_ENGINE_DIR GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 run_tests() {
   echo "nextest: $*" >&2
   cargo nextest run --locked --no-tests=fail --no-fail-fast "$@"
@@ -26,9 +26,13 @@ module_filter() {
 }
 # A fast compile hint only. Verification always includes consumers and the root.
 check_changed() {
-  local base file member
+  local base file member seen=" "
   local -a packages=()
-  base=$(git merge-base HEAD "${AH_DEV_BASE:-origin/dev}")
+  if ! base=$(git merge-base HEAD "${AH_DEV_BASE:-origin/dev}" 2>/dev/null); then
+    echo "No common base. Checking the engine workspace." >&2
+    cargo check --locked --workspace
+    return
+  fi
   git -C .. diff --no-renames --name-only -z "$base" -- > "$scratch/paths"
   git -C .. ls-files --others --exclude-standard -z -- >> "$scratch/paths"
   while IFS= read -r -d '' file; do
@@ -37,7 +41,13 @@ check_changed() {
         member=${file#ah-engine/crates/}
         member=${member%%/*}
         if [[ $member == ah-* && $file == "ah-engine/crates/$member/src/"* ]] && [ -f "crates/$member/Cargo.toml" ] && [ -f "../$file" ]; then
-          packages+=(-p "$member")
+          case "$member" in
+            ah-core|ah-installrec|ah-loadscale|ah-shellwords) packages=(); break ;;
+          esac
+          if [[ $seen != *" $member "* ]]; then
+            packages+=(-p "$member")
+            seen+="$member "
+          fi
           continue
         fi ;;
     esac
