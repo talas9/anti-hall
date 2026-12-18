@@ -239,7 +239,8 @@ labelled with how it was measured in the README of `ah-engine/`.
 |---|---|---|
 | Daemon and client, single instance, version handoff, resident by default | implemented | D5-D8 |
 | Never wedged: hard client budget, watchdog, breaker, crash-loop stop, bounded queue, per-request CPU budget | implemented | D9-D15 |
-| Node fallback on every failure, never a silent allow | implemented | D11 |
+| Dispatch combines hook answers in order. A missing guard answer blocks. Infrastructure faults follow the configured failure mode. The shipped dispatcher launches no Node fallback. | implemented | D74 |
+| `chain-of-command-guard` directs work on an unfinished task to its live lead and checks Primary edits in that checkout. `chain_of_command.toml` defines the rules. `chain_of_command_blocked` counts refusals, `chain_of_command_passed` records exceptions and `chain_of_command_unknown` counts missing summaries or briefs. | implemented | GH #1449 |
 | Failure classification, once-per-session advisory, secret-scrubbed diagnostics | implemented | D14 |
 | Socket 0600, private directory, peer uid check, no network in the daemon | implemented | D16 |
 | Shipped defaults for every tunable, table, message, path, env-var name, limit and timeout | implemented | D17 |
