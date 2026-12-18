@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
-# LANE test pack: the policy gates, then the tests of the touched module(s). Which tests count as "policy" and which are left out of a lane
-# (Node parity, benches, soak, wall-clock drills) is defined in .config/nextest.toml (profiles `policy` and `lane`), not here.
-# Usage: scripts/lane-tests.sh <module-substring>...   e.g. scripts/lane-tests.sh dswire mesh
-set -u
-cd "$(dirname "$0")/.." || exit 1
-[ "$#" -ge 1 ] || { echo "usage: $0 <module-substring>..." >&2; exit 2; }
-filter=""
-for m in "$@"; do filter="${filter:+$filter | }test(~$m)"; done
-rc=0
-nice -n 10 cargo nextest run -j 2 --profile policy --no-fail-fast || rc=1
-nice -n 10 cargo nextest run -j 2 --profile lane --no-fail-fast --no-tests=pass -E "$filter" || rc=1
-exit $rc
+# Policy gates plus each requested module. Profile definitions live in .config/nextest.toml.
+set -eu
+cd "$(dirname "$0")/.."
+[ "$#" -ge 1 ] || { echo "usage: $0 <module>..." >&2; exit 2; }
+for m in "$@"; do
+  [[ $m =~ ^[[:alnum:]_]+(::[[:alnum:]_]+)*$ ]] || { echo "invalid Rust module: $m" >&2; exit 2; }
+done
+run_pack() {
+  nice -n 10 cargo nextest run --locked --workspace -j 2 --no-tests=fail --no-fail-fast "$@"
+}
+echo "Lane excludes parity, benches, soak and timing drills (including schedule and spool)." >&2
+echo "For excluded unit tests use ./dev test <package> <module> from the repository root." >&2
+# Separate selections so a typo or excluded module cannot hide behind a real match.
+for m in "$@"; do
+  echo "lane: $m" >&2
+  run_pack --profile lane -E "test(/(^|::)$m::/)"
+done
+run_pack --profile policy
