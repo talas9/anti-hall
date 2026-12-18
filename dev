@@ -86,7 +86,7 @@ case "$action" in
     scripts/lane-tests.sh "$@" ;;
   verify)
     [ "$#" = 0 ] || usage
-    echo 'All workspace packages, including reverse dependencies. Quick exclusions in ah-engine/.config/nextest.toml.' >&2
-    run_tests -j 2 --workspace --profile quick ;;
+    echo 'Workspace and reverse dependencies, optimized test-fast. Quick exclusions in ah-engine/.config/nextest.toml.' >&2
+    run_tests -j 2 --workspace --cargo-profile test-fast --profile quick ;;
   *) usage ;;
 esac
