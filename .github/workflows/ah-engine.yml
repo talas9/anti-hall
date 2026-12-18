@@ -448,6 +448,9 @@ jobs:
           workspaces: ah-engine
           shared-key: engine-${{ runner.os }}
           save-if: false
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-nextest@0.9.146
       - run: ah-engine/scripts/doc-check.sh ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && '--fast' || '' }}
 
   # Supply chain (D84): known vulnerabilities (RustSec) and licence/source policy (ah-engine/deny.toml).

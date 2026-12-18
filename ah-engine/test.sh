@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # The full ah-engine test suite, plus the suite-level proof that no daemon survives it (D7): any `ah-engine serve`
 # process started from this build tree during the run and still alive afterwards fails the run, even when every test
-# passed. Extra arguments go to the runner: `cargo nextest run` when cargo-nextest is installed (per-test timeouts from
-# .config/nextest.toml, one process per test), else plain `cargo test` (print how to install nextest). Doctests always run
-# through `cargo test --doc` (nextest cannot run them).
+# passed. Extra arguments go to cargo-nextest. Process isolation is required for tests
+# that mutate their environment. Doctests still run through cargo test --doc.
 # Environment the suite needs: the thin client binary (`ah-hook`, crate ../ah-launcher) for crashloop_drill, engine_update, flip_parity and
 # tests/common: build it first (`cargo build --release` in ../ah-launcher) or point AH_HOOK_BIN at one; without it those tests panic with that
 # instruction. Unit tests keep their scratch state under this checkout's target/ (bootstrap::state_dir), whatever CARGO_TARGET_DIR is.
 set -u
 cd "$(dirname "$0")" || exit 1
+cargo nextest --version >/dev/null 2>&1 || {
+  echo "cargo-nextest is required for test isolation (cargo install --locked cargo-nextest)" >&2
+  exit 2
+}
 tree="$PWD/target"
 daemons() { ps -Ao pid,command | grep -F "$tree" | grep -F "ah-engine serve" | grep -v grep | awk '{print $1}' | sort; }
 before="$(daemons)"
@@ -18,7 +21,7 @@ sh tests/plugin-dir-limits.sh || checks_rc=1
 # Lint gate: clippy with the `[lints]` table of Cargo.toml (unwrap/expect, discarded results, unsafe comments, dbg/todo) and
 # every warning an error. --release shares its build products with the test run below.
 cargo clippy --workspace --release --all-targets -- -D warnings || exit 1
-if cargo nextest --version >/dev/null 2>&1; then
+run_suite() {
   # CI (GitHub Actions sets CI=true) runs the `ci` profile of .config/nextest.toml; anywhere else the default one
   profile=default
   [ "${CI:-}" = true ] && profile=ci
@@ -72,11 +75,8 @@ if cargo nextest --version >/dev/null 2>&1; then
     cargo test --release --workspace --doc
     rc=$?
   fi
-else
-  echo "note: cargo-nextest not found, falling back to cargo test (install: cargo install --locked cargo-nextest, or taiki-e/install-action in CI)" >&2
-  cargo test --release --workspace "$@"
-  rc=$?
-fi
+}
+run_suite "$@"
 # The reload-memory guard (tests/it/mem_reload.rs) has a release-build heap cap and is ignored in debug builds: run it here, in
 # release, with --include-ignored, print its figure, and fail the gate when it did not run, so it cannot drop out silently.
 if [ "$rc" -eq 0 ]; then
