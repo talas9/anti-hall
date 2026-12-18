@@ -73,6 +73,8 @@ fn the_pristine_copy_preserves_the_released_defaults() {
     let mut pinned_here: Vec<String> = Vec::new();
     for ((n, x), (_, y)) in a.iter().zip(&b) {
         let released_sha256 = match n.as_str() {
+            // Manifest::render pins the bootstrap index independently of doctor.pristine_pinned.
+            ah_engine::bootstrap::INDEX_FILE => Some("fa064c13060d5bb672bca964e6e258e5e5a87cec4ff42cfc849ed07d17e67302"),
             "flags.toml" => Some("9abf4808365204cfb9987d5650ad61af92d1c8391627bace7fc9f846261029c4"),
             "roles.toml" => Some("33c0f96414e5e87ffe0a63194fba41f6ffbf8aab301117b69061ab7ed88ddb33"),
             "script.toml" => Some("4ec63b3872d11b1e0aee30821aa272750d9b7a8bfac452f8bf749ba426e3eb85"),
@@ -80,7 +82,9 @@ fn the_pristine_copy_preserves_the_released_defaults() {
             _ => None,
         };
         if let Some(expected) = released_sha256 {
-            pinned_here.push(n.clone());
+            if n != ah_engine::bootstrap::INDEX_FILE {
+                pinned_here.push(n.clone());
+            }
             let digest = ring::digest::digest(&ring::digest::SHA256, y);
             let actual: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
             assert_eq!(actual, expected, "{n}: immutable pristine fallback changed");
@@ -88,7 +92,7 @@ fn the_pristine_copy_preserves_the_released_defaults() {
             assert_eq!(x, y, "{n}: unexpected divergence from the released fallback");
         }
     }
-    // doctor.pristine_pinned (the unknown-setting check's skip list) must name exactly the SHA-pinned files above.
+    // doctor.pristine_pinned (the unknown-setting check's skip list) covers settings pins only, excluding the bootstrap index.
     let doctor: toml::Value = toml::from_str(&std::fs::read_to_string(plugin_src().join("engine/defaults/doctor.toml")).unwrap()).unwrap();
     let mut listed: Vec<String> = doctor["doctor"]["pristine_pinned"]["value"]
         .as_array()
@@ -98,7 +102,7 @@ fn the_pristine_copy_preserves_the_released_defaults() {
         .collect();
     listed.sort();
     pinned_here.sort();
-    assert_eq!(listed, pinned_here, "doctor.pristine_pinned must list exactly the SHA-pinned pristine files");
+    assert_eq!(listed, pinned_here, "doctor.pristine_pinned must list exactly the SHA-pinned settings files");
 }
 
 /// The doctor's pinned list (`doctor.pristine_pinned`) of the repository's plugin.
