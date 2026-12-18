@@ -156,11 +156,13 @@ pub struct Env {
 }
 
 /// [`Env::spawn_env`]: the reader of a process's spawn environment.
-pub type SpawnEnv = std::sync::Arc<dyn Fn(u32, &str) -> Option<String> + std::marker::Send + std::marker::Sync>;
+pub type SpawnEnv = std::sync::Arc<dyn Fn(u32, &str) -> crate::procid::SpawnRead + std::marker::Send + std::marker::Sync>;
+
+pub use crate::harness::detect::TargetHost;
 
 /// The reader of the real process table.
 pub fn real_spawn_env() -> SpawnEnv {
-    std::sync::Arc::new(crate::procid::spawn_env)
+    std::sync::Arc::new(crate::procid::spawn_env_read)
 }
 
 impl Env {
@@ -190,23 +192,24 @@ impl Env {
     pub fn switch(&self, key: &str) -> bool {
         crate::checks::guardkit::settings::get_bool(&self.settings, defaults::raw(key))
     }
-    /// [`Env::switch`] whose unset value follows the host serving the session whose process is `pid` (0: none known, the caller's own
-    /// host): `agent_tracker.wake_host_default` names it per harness (`default` for any other). A setting the owner wrote still wins.
-    /// The host is the TARGET session's, read from the environment its process was started with, never the observer's.
+    /// [`Env::switch`] whose unset value follows the host serving the session whose process is `pid` (0: none known: no host, the
+    /// `default` row): `agent_tracker.wake_host_default` names it per harness (`default` for any other). A setting the owner wrote still
+    /// wins. The host is the TARGET session's ([`Env::host_of`]), never the observer's.
     pub fn switch_by_host(&self, key: &str, pid: u32) -> bool {
-        let host = self.host_of(pid);
+        self.switch_for_host(key, self.host_of(pid).name())
+    }
+    /// [`Env::switch_by_host`] for a host already resolved (the merged watcher resolves it once and gives both halves the same one).
+    pub fn switch_for_host(&self, key: &str, host: Option<&str>) -> bool {
         let entry = defaults::raw(key);
-        let fallback = crate::checks::guardkit::settings::host_switch_default(defaults::raw("agent_tracker.wake_host_default"), entry, host.as_deref());
+        let fallback = crate::checks::guardkit::settings::host_switch_default(defaults::raw("agent_tracker.wake_host_default"), entry, host);
         crate::checks::guardkit::settings::get_bool_or(&self.settings, entry, fallback)
     }
-    /// The harness serving the session whose process is `pid` (0: none known, the caller's own host), from the environment that process was
-    /// started with; `None` when no harness serves it.
-    pub fn host_of(&self, pid: u32) -> Option<String> {
+    /// The host of the session whose process is `pid`: the one shared resolver (`harness::detect::target_host`), from the environment
+    /// that process was started with. A missing process, an unreadable environment or `pid` 0 is [`TargetHost::Unknown`] (the `default`
+    /// row of every host table), and the observer's own markers and per-call override never decide for it.
+    pub fn host_of(&self, pid: u32) -> TargetHost {
         let reg = crate::harness::load::current_readonly();
-        match crate::harness::detect::resolve_for_process(&reg, &self.settings.env, pid, &*self.spawn_env) {
-            crate::harness::detect::Resolution::Use(n) => Some(n),
-            _ => None,
-        }
+        crate::harness::detect::target_host(&reg, &self.settings.env, pid, &*self.spawn_env)
     }
 }
 

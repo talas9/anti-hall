@@ -1,6 +1,7 @@
 //! Detection, CLI resolution, identity and role (plan §3, §5). Everything reads a REQUEST environment map (what the client
 //! forwarded for this call), never the daemon's own environment, and nothing here starts a process: detection is env reads and
 //! file metadata; a field that needs an op is asked of the caller's `lookup` (which may run the op, or answer from a cache).
+use ah_core::procid::SpawnRead;
 use super::load::Registry;
 use super::schema::{Bin, Cond, File, Paths, Source};
 use crate::{bootstrap, defaults};
@@ -110,12 +111,20 @@ pub fn resolve(reg: &Registry, env: &EnvMap) -> Resolution {
     }
 }
 
-/// [`resolve`] for the session process `pid` instead of the caller: every variable any loaded harness reads for its detection or kill
-/// switch is taken from the environment `pid` was started with (`read`; unset there means unset), the rest of `base` stays (the
-/// owner's own `harness.active` choice, the home directory, the path). A `pid` of 0 (no live process known) resolves for `base` as it is.
-pub fn resolve_for_process(reg: &Registry, base: &EnvMap, pid: u32, read: &dyn Fn(u32, &str) -> Option<String>) -> Resolution {
+/// The host of a TARGET session: which harness serves the session whose process is `pid`, decided from the environment that process was
+/// started with and from nothing the observer carries per call. One resolver for every gate that asks "whose host is this session"
+/// (the agent wake watcher, the mesh wake watcher, the tracker's reminders), so they cannot disagree.
+///
+/// Defined results:
+/// - the process environment is readable: every variable any loaded harness reads for detection or its kill switch, and the per-call
+///   `harness.active_env` choice, is taken from THAT environment (unset there means unset: the observer's own markers and its per-call
+///   choice never leak in). The owner's persistent `harness.active` and the files/paths of `base` still apply.
+/// - `pid` is 0, or the environment cannot be read (process gone, denied, unsupported system): [`TargetHost::Unknown`]. Nothing is
+///   inferred from the observer. Callers take the `default` row of their host table, which is the behaviour before hosts were told apart
+///   (conservative: nothing is silenced or switched off for a host that could not be verified).
+pub fn target_host(reg: &Registry, base: &EnvMap, pid: u32, read: &dyn Fn(u32, &str) -> SpawnRead) -> TargetHost {
     if pid == 0 {
-        return resolve(reg, base);
+        return TargetHost::Unknown;
     }
     let mut env = base.clone();
     for f in reg.harnesses.iter().map(|h| &h.file) {
@@ -124,12 +133,44 @@ pub fn resolve_for_process(reg: &Registry, base: &EnvMap, pid: u32, read: &dyn F
         let names = names.chain(d.env_set_unless.iter().map(|e| e.var.as_str())).chain(d.kill_env.as_deref());
         for n in names {
             match read(pid, n) {
-                Some(v) => env.insert(n.to_string(), v),
-                None => env.remove(n),
+                SpawnRead::Unreadable => return TargetHost::Unknown,
+                SpawnRead::Value(v) => env.insert(n.to_string(), v),
+                SpawnRead::Unset => env.remove(n),
             };
         }
     }
-    resolve(reg, &env)
+    // the per-call choice is the target's too: the observer's own value must not decide for another session
+    let choice = defaults::text("harness.active_env");
+    match read(pid, choice) {
+        SpawnRead::Unreadable => return TargetHost::Unknown,
+        SpawnRead::Value(v) => env.insert(choice.to_string(), v),
+        SpawnRead::Unset => env.remove(choice),
+    };
+    match resolve(reg, &env) {
+        Resolution::Use(n) => TargetHost::Host(n),
+        _ => TargetHost::Plain,
+    }
+}
+
+/// [`target_host`]'s answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TargetHost {
+    /// The session runs under this harness.
+    Host(String),
+    /// The session's environment was read and no harness serves it (or none could be picked).
+    Plain,
+    /// The session's host could not be determined.
+    Unknown,
+}
+
+impl TargetHost {
+    /// The harness name for a per-host table lookup: `None` for a plain or unknown session (the table's `default` row).
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            TargetHost::Host(n) => Some(n),
+            _ => None,
+        }
+    }
 }
 
 fn on_path(env: &EnvMap, name: &str) -> Option<PathBuf> {

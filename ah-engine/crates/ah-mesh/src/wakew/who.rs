@@ -46,11 +46,25 @@ impl Proc {
     }
 
     /// [`Proc::switched_off`] whose unset switch follows the serving host: `agent_tracker.wake_host_default` names the value per harness
-    /// (`default` for any other), the same table the session tracker's reminders read. A value the owner set wins.
+    /// (`default` for any other), the same table the session tracker's reminders read. A value the owner set wins. The host is the
+    /// watcher's own environment's.
     pub fn switched_off_by_host(&self, key: &str) -> bool {
-        let host = harness_of(self).name;
+        self.switched_off_for_host(key, None)
+    }
+
+    /// [`Proc::switched_off_by_host`] with the host of the watched session given when it was resolved for both halves (`Some(None)`: no
+    /// harness serves it); `None` reads it from this process's environment.
+    pub fn switched_off_for_host(&self, key: &str, host: Option<Option<&str>>) -> bool {
+        let own;
+        let host = match host {
+            Some(h) => h,
+            None => {
+                own = harness_of(self).name;
+                own.as_deref()
+            }
+        };
         let entry = defaults::raw(key);
-        let fallback = crate::checks::guardkit::settings::host_switch_default(defaults::raw("agent_tracker.wake_host_default"), entry, host.as_deref());
+        let fallback = crate::checks::guardkit::settings::host_switch_default(defaults::raw("agent_tracker.wake_host_default"), entry, host);
         matches!(get_setting(&self.st, entry, Some(Value::Bool(fallback)), &self.root), Ok(Some(Value::Bool(false))))
     }
 
@@ -356,6 +370,10 @@ mod tests {
         assert!(!proc_of(&orca, &[(key.as_str(), "true")]).switched_off_by_host("wake_watch.set_enabled"), "an explicit true enables Orca");
         assert!(proc_of(&orca, &[(key.as_str(), "false")]).switched_off_by_host("wake_watch.set_enabled"), "an explicit false stays off");
         assert!(!proc_of(&[], &[]).switched_off_by_host("wake_watch.set_enabled"), "unset elsewhere is on");
+        // the merged runner hands the watched session's host: it decides, not this process's own markers (review2 P1 2)
+        assert!(proc_of(&[], &[]).switched_off_for_host("wake_watch.set_enabled", Some(Some("orca"))), "a watched Orca session, a marker-free watcher: off");
+        assert!(!proc_of(&orca, &[]).switched_off_for_host("wake_watch.set_enabled", Some(None)), "a watched plain session, an Orca-marked watcher: on");
+        assert!(!proc_of(&orca, &[(key.as_str(), "true")]).switched_off_for_host("wake_watch.set_enabled", Some(Some("orca"))), "the owner's value still wins");
     }
 
     #[test]

@@ -190,14 +190,16 @@ fn reason(key: &str) -> &'static str {
 }
 
 /// `main()` up to the lock: the checks in Node's order. Every Node step that can throw falls through (see each step).
-fn start(p: &Proc, auto: bool) -> Start {
+/// `host`: the host of the session this watcher serves when the caller (the merged runner) already resolved it for both halves
+/// (`Some(None)`: resolved, no harness serves it); `None`: the watcher's own environment decides.
+fn start(p: &Proc, auto: bool, host: Option<Option<&str>>) -> Start {
     let refuse_quietly = |why: &str| {
         if !auto {
             emit(&edge::refusal_line(why));
         }
     };
     // Node (devswarm-wake-watch.js main(), `wakeWatchOn`): an unreadable settings file is a caught throw, so the watcher arms.
-    if p.switched_off_by_host("wake_watch.set_enabled") {
+    if p.switched_off_for_host("wake_watch.set_enabled", host) {
         refuse_quietly(reason("wake_watch.reason_disabled"));
         return Start::Exit(0);
     }
@@ -612,6 +614,12 @@ impl Run<'_> {
 
 /// The verb. `rest` is what follows `wake-watch` on the command line.
 pub fn run(rest: &[String]) -> i32 {
+    run_for_host(rest, None)
+}
+
+/// [`run`] for a watcher whose caller resolved the serving host of the session it watches (the merged runner, which gives the agent
+/// half the same answer): `Some(None)` is "resolved, no harness", `None` leaves the watcher's own environment to decide.
+pub fn run_for_host(rest: &[String], host: Option<Option<String>>) -> i32 {
     // SAFETY: getppid(2) takes no arguments and cannot fail.
     let start_ppid = unsafe { libc::getppid() };
     // `process_vars`: UTF-8 only (a non-UTF-8 entry is skipped, never a panic) and without the daemon's peer-pid stamp, so the
@@ -634,7 +642,7 @@ pub fn run(rest: &[String]) -> i32 {
     let root = crate::envsnap::plugin_root(&env.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
     let p = Proc { home: PathBuf::from(&st.home), cwd, env, st, root };
     let auto = rest.iter().any(|a| a == text("wake_watch.flag_auto"));
-    match start(&p, auto) {
+    match start(&p, auto, host.as_ref().map(Option::as_deref)) {
         Start::Exit(code) => code,
         Start::Go(armed) => run_armed(&p, *armed, start_ppid),
     }

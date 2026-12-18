@@ -39,7 +39,7 @@ fn env(h: &Path, now: u64) -> Env {
             ]),
         },
         act: true,
-        spawn_env: std::sync::Arc::new(|_, _| None), // hermetic: a session's host is whatever a test sets, never the test runner's own environment
+        spawn_env: std::sync::Arc::new(|_, _| crate::procid::SpawnRead::Unset), // hermetic: a session's host is whatever a test sets, never the test runner's own environment
     }
 }
 
@@ -1051,7 +1051,8 @@ fn a_switched_off_watcher_is_said_once_and_never_asked_for() {
 /// other process runs under no harness at all.
 fn orca_for(pids: &[u32]) -> crate::agents::SpawnEnv {
     let pids = pids.to_vec();
-    std::sync::Arc::new(move |pid, name| (pids.contains(&pid) && name == "ORCA_AGENT_SESSION_ID").then(|| "orca-s".to_string()))
+    use crate::procid::SpawnRead;
+    std::sync::Arc::new(move |pid, name| if pids.contains(&pid) && name == "ORCA_AGENT_SESSION_ID" { SpawnRead::Value("orca-s".to_string()) } else { SpawnRead::Unset })
 }
 
 /// A second main session `sid` of process `pid`, with one running subagent: the same shape as `idle_main`.
@@ -1137,6 +1138,70 @@ fn on_orca_the_idle_task_reminders_are_silent_and_parallel_dispatch_still_speaks
         }
         assert_eq!(queue(&h3, "s1").iter().filter(|r| r["signal"] == "underparallel").count(), 1, "parallel dispatch is never silenced, on_orca={on_orca}: {:?}", queue(&h3, "s1"));
     }
+}
+
+/// Review2 P1 2: both arming gates of the merged watcher (the agent half and the mesh half) take ONE host, the watched session's own, from
+/// its process, whatever markers the watcher process carries. The same resolved host gives the agent switch and the mesh switch.
+#[test]
+fn the_merged_watcher_resolves_one_host_from_the_watched_session_for_both_halves() {
+    let n = now0();
+    let pid = std::process::id();
+    for (tag, caller_orca, target_orca) in [("c-plain-t-orca", false, true), ("c-orca-t-plain", true, false)] {
+        let h = home(&format!("one-host-{tag}"));
+        register(&h, pid, "watched", "busy", n);
+        let mut e = env(&h, n);
+        let pids: Vec<u32> = if target_orca { vec![pid] } else { vec![] };
+        e.spawn_env = orca_for(&pids);
+        e.settings.env.insert("CLAUDE_SESSION_ID".into(), "watched".into());
+        if caller_orca {
+            e.settings.env.insert("ORCA_AGENT_SESSION_ID".into(), "caller-orca".into());
+        }
+        let host = wake::serving_host(&e);
+        assert_eq!(host.as_deref(), target_orca.then_some("orca"), "{tag}: the watched session's host, not the caller's");
+        // the agent half's switch from that host: off on Orca while unset, on elsewhere
+        assert_eq!(e.switch_for_host("agent_tracker.wake_setting", host.as_deref()), !target_orca, "{tag}: agent switch");
+        // and the same answer is what the mesh half is handed (see ah-mesh wakew::who: switched_off_for_host takes exactly this value)
+    }
+}
+
+/// Review2 P1 3: the host of a target session when its environment cannot be read. A missing process, an unreadable environment and pid 0
+/// resolve to no host (the `default` row: nothing silenced or switched off), never to the observer's own markers; a readable session
+/// without markers is plain; the observer's per-call override and markers never decide for another session.
+#[test]
+fn the_target_host_falls_back_to_unknown_and_never_takes_the_observers_overrides() {
+    use crate::procid::SpawnRead;
+    let h = home("target-host");
+    let n = now0();
+    let host_with = |reader: crate::agents::SpawnEnv, observer: &[(&str, &str)], pid: u32| {
+        let mut e = env(&h, n);
+        e.spawn_env = reader;
+        for (k, v) in observer {
+            e.settings.env.insert((*k).into(), (*v).into());
+        }
+        e.host_of(pid)
+    };
+    let observer_orca = [("ORCA_AGENT_SESSION_ID", "observer-orca")];
+    let gone: crate::agents::SpawnEnv = std::sync::Arc::new(|_, _| SpawnRead::Unreadable);
+    // missing / exited process and unreadable environment: Unknown, even when the observer itself is on Orca
+    assert_eq!(host_with(gone.clone(), &observer_orca, 4242), crate::agents::TargetHost::Unknown);
+    assert_eq!(host_with(gone, &[], 4242), crate::agents::TargetHost::Unknown);
+    // a pid of 0 names no target: Unknown, not the observer's environment
+    assert_eq!(host_with(orca_for(&[0]), &observer_orca, 0), crate::agents::TargetHost::Unknown);
+    // unreadable halfway (a variable of a later harness cannot be read): still Unknown, never a partial answer
+    let half: crate::agents::SpawnEnv = std::sync::Arc::new(|_, name| if name == "ORCA_AGENT_SESSION_ID" { SpawnRead::Value("o".into()) } else { SpawnRead::Unreadable });
+    assert_eq!(host_with(half, &[], 77), crate::agents::TargetHost::Unknown);
+    // a readable session with no marker is plain, whatever the observer carries
+    assert_eq!(host_with(orca_for(&[]), &observer_orca, 77), crate::agents::TargetHost::Plain);
+    // the observer's per-call override does not leak: "none" does not hide a readable Orca target, "orca" does not turn a plain one Orca
+    assert_eq!(host_with(orca_for(&[77]), &[("ANTIHALL_HARNESS", "none")], 77), crate::agents::TargetHost::Host("orca".into()));
+    assert_eq!(host_with(orca_for(&[]), &[("ANTIHALL_HARNESS", "orca")], 77), crate::agents::TargetHost::Plain);
+    // the target's own per-call choice applies to that target
+    let own_none: crate::agents::SpawnEnv = std::sync::Arc::new(|_, name| match name {
+        "ORCA_AGENT_SESSION_ID" => SpawnRead::Value("o".into()),
+        "ANTIHALL_HARNESS" => SpawnRead::Value("none".into()),
+        _ => SpawnRead::Unset,
+    });
+    assert_eq!(host_with(own_none, &[], 77), crate::agents::TargetHost::Plain);
 }
 
 /// Owner decision 2026-12-18 (defect eeec9f70024f): on Orca the wake-watch is off while the owner set no switch, so nothing asks the

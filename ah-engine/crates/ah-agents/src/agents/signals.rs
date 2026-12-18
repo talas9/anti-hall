@@ -460,7 +460,7 @@ fn host_silent(env: &Env, st: &State, a: &Agent, signal: &str) -> bool {
         return false;
     }
     let pid = if a.pid != 0 { a.pid } else { st.agents.get(&a.parent).map_or(0, |p| p.pid) };
-    let Some(host) = env.host_of(pid) else { return false };
+    let Some(host) = env.host_of(pid).name().map(str::to_string) else { return false }; // an unknown host is never silenced
     let silent = rows.iter().any(|(h, l)| *h == host && l.strings().contains(&signal));
     if silent {
         crate::metrics::bump("agent_signal_exempt", &[("signal", signal), ("reason", defaults::text("agent_tracker.host_silent_reason"))]);
