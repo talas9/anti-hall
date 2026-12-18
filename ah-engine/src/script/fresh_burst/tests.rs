@@ -198,20 +198,19 @@ fn a_recorded_child_keeps_its_ceiling_when_the_held_role_says_otherwise() {
     }
 }
 
-/// An order that has not fired yet: the hard stop does not depend on the rate limit or the evaluation reservation. 32 prohibited calls
-/// at once past the ceiling are ALL refused (an unknown role is the child ceiling), including the calls that lose the reservation, and a
-/// call inside the interval; the first refusal arms the latch with the role it was not sure of.
+/// A session whose role no held row could ever answer (the Orca environment, no dispatch) and whose order has not fired: the first call
+/// gives the order, and the 31 calls beside it are refused (a lost reservation never passes a ceiling crossed), whatever the surface.
 #[test]
 fn every_call_meets_a_ceiling_just_crossed() {
     for (name, env, payload) in leads() {
-        let files = vec![(".anti-hall/auto-handover/s1.json", "{}".to_string()), (".anti-hall/context-pct/s1.json", ctx(BETWEEN))];
+        let files = vec![(".anti-hall/auto-handover/s1.json", "{}".to_string()), (".anti-hall/context-pct/s1.json", ctx(150_000))];
         let l = golden::lay(&case(with_ws(env), merge(payload, edit_call()), files));
-        for at in [0.0, 1.0, 5001.0] {
-            let got = burst(&l, 32, golden::NOW0 + at);
-            assert!(got.iter().all(|(v, _)| v == "exact"), "{name} at {at}: {got:?}");
-        }
+        let got = burst(&l, 32, golden::NOW0);
+        assert!(got.iter().filter(|(v, _)| v == "exact").count() >= 31, "{name}: {got:?}");
         let latch = std::fs::read_to_string(std::path::Path::new(&l.home).join(".anti-hall/auto-handover/s1.json")).unwrap();
         assert!(latch.contains("\"fired\":true") && latch.contains("\"child\":null"), "{name}: {latch}");
+        let again = burst(&l, 32, golden::NOW0 + 1.0);
+        assert!(again.iter().all(|(v, _)| v == "exact"), "{name} once ordered, every call: {again:?}");
     }
 }
 
@@ -273,5 +272,20 @@ fn a_stop_written_order_records_its_role() {
         crate::script::host::set_clock(None);
         let latch = std::fs::read_to_string(std::path::Path::new(&l.home).join(".anti-hall/auto-handover/s1.json")).unwrap();
         assert!(latch.contains("\"fired\":true") && latch.contains(&format!("\"child\":{role}")), "{name}: {latch}");
+    }
+}
+
+/// A known child whose order has not fired yet, past its hard ceiling, with 32 concurrent prohibited calls: the call that reserves the
+/// evaluation gives the order, and every call that lost the reservation is refused (it never passes a ceiling just crossed because it
+/// was not the evaluator). At most one call (the evaluator, whose result is the order) is not a refusal.
+#[test]
+fn a_reservation_loser_does_not_pass_a_ceiling_just_crossed() {
+    for (name, _, payload) in leads() {
+        let files = vec![(".anti-hall/auto-handover/s1.json", "{}".to_string()), (".anti-hall/context-pct/s1.json", ctx(BETWEEN))];
+        let l = golden::lay(&case(with_ws(json!({"DEVSWARM_SOURCE_BRANCH": "dev"})), merge(payload, edit_call()), files));
+        let got = burst(&l, 32, golden::NOW0);
+        let refused = got.iter().filter(|(v, _)| v == "exact").count();
+        assert!(refused >= 31, "{name}: {got:?}");
+        assert_eq!(reservations(&l), 1, "{name}: one evaluation");
     }
 }

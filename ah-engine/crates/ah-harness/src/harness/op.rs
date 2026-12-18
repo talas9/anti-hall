@@ -400,13 +400,13 @@ pub fn lookup_rows(h: &Harness, table: &Table, op: &str, target: Option<&str>, r
 }
 
 thread_local! {
-    static SYNC_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static SYNC_LOOKUPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::default();
 }
 
 /// How many synchronous op lookups (a role or identity question the CALLING thread had to ask the CLI) this thread started: what a hot
 /// path that must never wait asserts stays still. Background refreshes run on their own thread and are not counted here.
 pub(super) fn sync_lookups() -> u64 {
-    SYNC_LOOKUPS.get()
+    SYNC_LOOKUPS.with(|n| n.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// A hook supplies its payload cwd to checks that omit one so the CLI resolves the caller's workspace.
@@ -427,7 +427,7 @@ pub(super) fn lookup_fields<'a>(
             .borrow_mut()
             .entry(op.to_string())
             .or_insert_with(|| {
-                SYNC_LOOKUPS.set(SYNC_LOOKUPS.get() + 1);
+                SYNC_LOOKUPS.with(|n| n.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
                 let session = caller.and_then(|env| lookup_cache::session_key(h, env));
                 let read = |cache: &str| {
                     let req = Request {

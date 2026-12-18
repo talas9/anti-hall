@@ -29,6 +29,20 @@
 
 function fpStr(v) { return typeof v === 'string' ? v : ''; }
 
+// Whether the role of this call is not known (it never waits for it): the done command it was told may carry either role word.
+var fpUnsure = false;
+// Whether `command` is the done command for `word`: rendered under the call's role, or under either role while the role is unknown (the
+// order may have named the other one: the engine records the role itself, the word only has to be one of its two).
+function fpDoneMatches(command, word) {
+  if (command === cb.handoverDoneCmd(word)) return true;
+  if (!fpUnsure || typeof cb.pinned !== 'boolean') return false;
+  var was = cb.pinned, same;
+  cb.pinChild(!was);
+  same = command === cb.handoverDoneCmd(word);
+  cb.pinChild(was);
+  return same;
+}
+
 // A shell command read as the shell (bash or zsh) splits it: {bare, words}. `bare` is the command with its quoted text taken out, for
 // the chain test and the allow-list match: a single-quoted string never expands, so it goes whole; a double-quoted one keeps only its
 // substitutions ($( ${ and `), so a substitution inside it is still seen; an escaped character goes. `words` are the words with their
@@ -244,7 +258,7 @@ function fpAllowed(p, late) {
     if (typeof command !== 'string' || !cb.cwdOf(p) || !ah.settings.bool('auto_rotate.set_done')) return false;
     var read = fpUnquote(command.trim());
     if (!read || !fpShellAllowed(command, true)) return false;
-    return read.words.some(function (word) { return ownNote(word, true) && command.trim() === cb.handoverDoneCmd(word); });
+    return read.words.some(function (word) { return ownNote(word, true) && fpDoneMatches(command.trim(), word); });
   }
   if (tool === wt.patch || wrapped) {
     var patch = ti.command || (cb.codexPayload(p) && (ti[protocol.input] || ti[protocol.patch] || (typeof p.tool_input === 'string' ? p.tool_input : '')));
@@ -436,7 +450,7 @@ function fpHardRole(child, recorded) {
 }
 
 function decide(p, opts, event) {
-  try { return fpDecide(p, opts, event); } finally { cb.pinChild(undefined); }
+  try { return fpDecide(p, opts, event); } finally { cb.pinChild(undefined); fpUnsure = false; }
 }
 
 function fpDecide(p, opts, event) {
@@ -454,14 +468,20 @@ function fpDecide(p, opts, event) {
   // ONE role decision per call: the workspace answer the daemon already holds, never a lookup on this path (cb.childRole). child is null
   // while it is not known; the hard stop, the runtime tiers, the evaluation and every message share it (cb.pinChild).
   var role = cb.childRole(), child = role.child;
-  // The hard stop runs on EVERY call, before and independent of the rate limit and the evaluation reservation: a call that lost either
-  // still meets a ceiling just crossed. An unknown role (or a legacy order that recorded none) takes the stricter, child ceiling.
+  // After the order has fired the hard stop runs on EVERY call, whatever the rate limit or the evaluation reservation said. An unknown role (or
+  // a legacy order that recorded none) takes the stricter, child ceiling.
   var hardChild = fpHardRole(child, fpLatchRole(latch));
+  fpUnsure = child === null;
   cb.pinChild(hardChild);
-  var verdict = fpBlock(p, cb.resolveEffective(hardChild), tag, latch, child);
-  if (verdict !== 'allow') return verdict;
-  if (latch.fired !== true) latch = cb.readLatch(tag); // the hard stop may have armed it on an allowed call
-  if (latch.fired === true) return 'allow';
+  var hard = function () { return fpBlock(p, cb.resolveEffective(hardChild), tag, latch, child); };
+  if (latch.fired === true) return hard();
+  // While the role is only not known YET (a lookup is on its way) nothing is evaluated or spent, but a session already past the stricter ceiling is
+  // not let through: the refusal carries the order and arms the latch (with the role it was not sure of).
+  if (child === null && !role.permanent) {
+    var unsure = hard();
+    if (unsure !== 'allow') return unsure;
+    if (cb.readLatch(tag).fired === true) return 'allow';
+  }
   if (child === true) { cb.pinChild(true); var rt = fpRuntime(p, tag, event, now); if (rt !== null) return rt; }
   var last = fpStamp(tag);
   if (now - last >= 0 && now - last < cb.n('ctxbudget.fresh_pretool_interval_ms')) return 'allow';
@@ -470,8 +490,16 @@ function fpDecide(p, opts, event) {
   if (child === null && !role.permanent) return 'allow';
   var evalChild = child === true;
   cb.pinChild(evalChild);
-  if (!fpDue(tag, last)) return 'allow';
-  fpStampWrite(fpStampRel(tag), String(now));
+  // the call that reserves the evaluation gives the order first; a call that lost the reservation runs beside it and still meets a
+  // ceiling already crossed (the order reaches the session in the refusal), never a reservation's outcome
+  if (!fpDue(tag, last)) { cb.pinChild(hardChild); return hard(); }
+  // The stamp that rate-limits the NEXT evaluation is written only after this one's outcome (the order, its latch) is published: a call that
+  // arrives meanwhile finds the reservation taken and the stamp old, so it meets the hard stop instead of passing in a gap between them.
+  try { return fpEvaluate(p, event, tag, now, last, child, evalChild); } finally { fpStampWrite(fpStampRel(tag), String(now)); }
+}
+
+function fpEvaluate(p, event, tag, now, last, child, evalChild) {
+  var latch = cb.readLatch(tag);
   var cfg = cb.resolveEffective(evalChild);
   var result = fpReading(p);
   var fr = result ? cb.freshness(p, result, cfg) : null;
