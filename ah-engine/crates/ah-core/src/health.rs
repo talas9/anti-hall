@@ -944,7 +944,7 @@ pub fn crashloop_tripped(cfg: &ClientConfig) -> bool {
     let (n, window) = if starts >= cfg.spawn_n && starts >= n { (starts, cfg.spawn_window) } else { (n, cfg.crash_window) };
     // A failed pause write can leave a binary fingerprint without a readable cooldown.
     // A replacement still gets a fresh start. Check only on a prospective trip.
-    if !state_file("crashloop_until").is_file() && binguard().is_some_and(|b| (b.cooldown_binary_replaced)()) {
+    if binguard().is_some_and(|b| (b.cooldown_binary_replaced)()) {
         clear_crashloop();
         return false;
     }

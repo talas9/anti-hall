@@ -1248,9 +1248,7 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
                 hold_tripping_call(cfg);
                 // Without a durable pause, a down marker or open breaker would
                 // pass the retry before it could reconsider the crash evidence.
-                if health::crashloop_remaining().is_none() {
-                    return None;
-                }
+                health::crashloop_remaining()?;
             }
             let down = mark_unusable(&sock, &why, "failed", spawn.is_some().then_some("no_lock_holder"));
             if let Some(_spawn_lock) = spawn
