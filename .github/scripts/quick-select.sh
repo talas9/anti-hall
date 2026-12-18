@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
 # One repo-relative path per line. Only a known, nonempty documentation diff
-# may skip Rust. The caller validates completeness and handles deletes/renames.
+# may skip Rust. In CI use the checked-out merge against its first parent.
 set -euo pipefail
-if [ "${1:--}" != - ]; then exec < "$1"; fi
+if [ "${1:-}" = --merge ]; then
+  # Use a file so Git errors cannot turn a partial path list into a docs skip.
+  paths=$(mktemp)
+  trap 'rm -f "$paths"' EXIT
+  git diff --no-renames --name-only HEAD^1 HEAD > "$paths"
+  if ! git diff --quiet --no-renames --diff-filter=D HEAD^1 HEAD; then
+    echo run=true
+    exit 0
+  fi
+  exec < "$paths"
+elif [ "${1:--}" != - ]; then
+  exec < "$1"
+fi
 run=true
 docs=0
 while IFS= read -r path || [ -n "$path" ]; do

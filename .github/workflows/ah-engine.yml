@@ -74,10 +74,8 @@ jobs:
               # or race with a newer push. Git quotes unusual names, which force tests.
               git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/paths"
               if grep -qxE 'docs/DEVELOPMENT.md|ah-engine/scripts/doc-check.sh' "$RUNNER_TEMP/paths"; then devdocs=true; fi
-              if git diff --quiet --no-renames --diff-filter=D HEAD^1 HEAD; then
-                selection=$(bash .github/scripts/quick-select.sh "$RUNNER_TEMP/paths")
-                case "$selection" in run=false) code=false ;; run=true) ;; *) exit 1 ;; esac
-              fi
+              selection=$(bash .github/scripts/quick-select.sh --merge)
+              case "$selection" in run=false) code=false ;; run=true) ;; *) exit 1 ;; esac
               ;;
           esac
           echo "code=$code full=$full devdocs=$devdocs"
@@ -161,7 +159,7 @@ jobs:
           mkdir "$RUNNER_TEMP/bundle"
           cp ../ah-launcher/target/release/ah-hook "$RUNNER_TEMP/bundle/"
           cargo nextest archive --locked --workspace --cargo-profile ci-test --profile quick --archive-file "$RUNNER_TEMP/bundle/tests.tar.zst"
-          (echo "$GITHUB_SHA $RUNNER_OS $RUNNER_ARCH"; rustc -vV; cargo nextest --version) > "$RUNNER_TEMP/bundle/identity"
+          (echo "$GITHUB_SHA $RUNNER_OS $RUNNER_ARCH $PWD"; rustc -vV; cargo nextest --version) > "$RUNNER_TEMP/bundle/identity"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ steps.identity.outputs.bundle }}
@@ -203,13 +201,15 @@ jobs:
           path: ${{ runner.temp }}/bundle
       - name: Verify build identity and restore launcher permissions
         run: |
-          (echo "$GITHUB_SHA $RUNNER_OS $RUNNER_ARCH"; rustc -vV; cargo nextest --version) > "$RUNNER_TEMP/identity"
+          (echo "$GITHUB_SHA $RUNNER_OS $RUNNER_ARCH $PWD"; rustc -vV; cargo nextest --version) > "$RUNNER_TEMP/identity"
           cmp "$RUNNER_TEMP/identity" "$RUNNER_TEMP/bundle/identity"
           mkdir -p "$(dirname "$AH_HOOK_BIN")"
           install -m 755 "$RUNNER_TEMP/bundle/ah-hook" "$AH_HOOK_BIN"
+      # env!("CARGO_BIN_EXE_ah-engine") embeds the producer's absolute path.
+      # Restore target/ at that exact location, checked above, in a fresh checkout.
       - name: Run the quick pack (partition ${{ matrix.part }})
         run: |
-          cargo nextest run --archive-file "$RUNNER_TEMP/bundle/tests.tar.zst" --workspace-remap "$PWD" \
+          cargo nextest run --archive-file "$RUNNER_TEMP/bundle/tests.tar.zst" --extract-to "$PWD" \
             --profile quick --no-tests=fail --partition hash:${{ matrix.part }}
       - name: Upload generated reference on mismatch
         if: failure()
