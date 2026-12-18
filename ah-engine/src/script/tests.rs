@@ -8134,6 +8134,26 @@ fn listed_missing_owner_libraries_are_reported() {
     assert!(missing.iter().any(|(name, path)| name == "99-missing.js" && path == &Path::new(&h).join(".anti-hall/logic/lib/99-missing.js")), "{missing:?}");
 }
 
+/// The cheap mid-turn reader must retain the source of a stored hook estimate.
+#[test]
+fn pretool_preserves_the_inferred_window_from_a_hook_record() {
+    for label in ["inferred-1m", "env"] {
+        let record =
+            format!(r#"{{"pct":90,"usedTokens":900000,"maxTokens":1000000,"ts":{{MS:0}},"source":"hook","windowKnown":true,"windowLabel":"{label}"}}"#);
+        let case = json!({
+            "env": {"HOME":"{HOME}"}, "event":"PreToolUse", "opts":{"plugin_root":"{PLUGIN}"},
+            "files":{".anti-hall/context-pct/s1.json":record},
+            "payload":{"hook_event_name":"PreToolUse","session_id":"s1","cwd":"{HOME}","tool_name":"Read","tool_input":{"file_path":"{HOME}/a"}}
+        });
+        let laid = golden::lay(&case);
+        let got = golden::run_case("fresh-pretool", &laid, 1).expect("shipped pretool script");
+        let notice = golden::verdict_json(&got, &laid).to_string();
+        assert!(notice.contains("900K") && !notice.contains("assuming a standard 200k"), "{notice}");
+        assert_eq!(notice.contains("inferred 1M"), label == "inferred-1m", "{notice}");
+        crate::discard::harmless(std::fs::remove_dir_all(&laid.home)); // keep: scratch fixture
+    }
+}
+
 /// Transcript token usage can be estimated even when the caller supplies an exact window.
 #[test]
 fn handover_distinguishes_declared_and_inferred_windows() {
@@ -8200,7 +8220,7 @@ fn fresh_pretool_call_path_cost() {
             true,
         ),
         ("evaluate-under", "fresh-pretool", vec![latch("{}"), ctx(100_000)], "WebSearch", "allow", true),
-        // In this 200k window the hard stop is at 151,500 and late rotation at 156,500.
+        // In this 200k window the hard stop is at 147,000 and late rotation at 156,500.
         // The same ordinary read is allowed between them and refused once rotation is due.
         ("fired-allowed", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(155_000)], "Read", "allow", true),
         ("late-read", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "Read", "exact", true),

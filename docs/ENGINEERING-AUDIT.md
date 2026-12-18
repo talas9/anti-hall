@@ -63,7 +63,7 @@ and hosted validation.
 | 21 Exit history · reproduced · P1/M | A contended writer can lose diagnostic rows when a sync exceeds health.exit_lock_wait_ms. No evidence of an unlocked overwrite. | Keep the blocking 16-PID test. Reproduce with `./dev test ah-core health::exits` and inspect elapsed append times and captured diagnostics. Individual sync timings require instrumentation. See below. | Open, durability and bounded exit constraints |
 | 22 Host CLI isolation · confirmed · P0/S | Selecting the original test-fast profile for local quick tests disabled ah-harness/src/hcguard.rs auto mode and omitted its four Unix tests. The profile inherits release. | Enable debug assertions just for ah-harness in test-fast. From ah-engine run `cargo nextest run --locked --cargo-profile test-fast -p ah-harness --lib -E 'test(/^hcguard::/)' --no-tests=fail`. Require all four cases. Revert the profile switch with the guard change if necessary. | Four tests passed in test-fast (0.695 s test time) |
 | 23 Seeded test script · reproduced · P0/S | Changing ah-engine/test.sh left its old digest in defaults/dispatch.toml. The script lost its trusted classification in the optimized run. | Review the runner, refresh only its exact pin and regenerate. Require capacity_hold_trusts_a_script_by_path_and_content_hash_only to accept the original and reject an edit or another path. Keep the script and pin together on rollback. | Pin restored in 75a569a71. Original path and edit regression passed. Regen check passed. |
-| 24 Context fixtures · reproduced · P1/S | The base expected an ordinary Read to pass at 190k in a 200k window. The script already limited late reads. Case 37 in the precompact corpus expected an automatic compact to pass despite the independent auto_rotate_e2e contract. | Check the Read both between the 151,500 hard stop and 156,500 latest rotation and beyond it. Require refusal code 2 and retain the 41-sample timing budget. Change only the automatic golden verdict. Run fresh_pretool_call_path_cost, handover_and_budget_scripts_match_their_compiled_ports and the auto-compact integration test. | Pretool passed. Precompact 90/90. Limit samples corrected. Group still red on auto-handover, see below |
+| 24 Context fixtures · reproduced · P1/S | The base expected an ordinary Read to pass at 190k in a 200k window. The script already limited late reads. Case 37 in the precompact corpus expected an automatic compact to pass despite the independent auto_rotate_e2e contract. | Check the Read both between the 147,000 hard stop and 156,500 latest rotation and beyond it. Require refusal code 2 and retain the 41-sample timing budget. Change only the automatic golden verdict. Run fresh_pretool_call_path_cost, handover_and_budget_scripts_match_their_compiled_ports and the auto-compact integration test. | Pretool passed. Precompact 90/90. Limit samples corrected. Group still red on auto-handover, see below |
 | 25 Legacy context contracts · reproduced · P1/M | Quick found 96/378 pause-nag and 186/518 compact-advice mismatches, including changes in decisions and files. See verification below. | Compare each changed decision, message and write to the approved behavior before updating any corpus. Require both scripts to agree with the reviewed cases. | Blocked on contract reconciliation |
 | 26 GitHub rule output · reproduced · P1/S | Commit f02bee609 added head to ghPulls. All 17 non-null recorded pulls lacked the field. | Add the missing empty head to those expected objects and a separate open-vs-closed head selection. Run gh_rt_rules_script_matches_the_compiled_rules. | All 2,173 rule cases passed |
 | 27 Readiness and caller identity · observed · P1/M | Fourteen daemon-related cases and three rotation tests failed in the partial optimized run. See evidence below. | Measure a single launch, status and first answer with the same profiles. Validate owner-only calls through the supported harness. Keep existing policy and deadlines. | Open |
@@ -397,7 +397,7 @@ runs cannot establish suite speedup or a green verification result.
 The 24 failures before interruption were the exit ring, seeded script,
 two context fixtures in 24, three additional script corpora (25 and 26),
 ten agent_cli cases, four allocator_and_orphans cases and three auto_rotate_e2e
-cases. The merge-side-pick timeout is separate. For reproduction with the
+cases. The merge-side-pick timeout is separate. For a subset covering daemon, rotation and selected script failures with the
 current local profile in ah-engine, use `cargo nextest run --locked --workspace --cargo-profile test-fast --profile quick --no-fail-fast --no-tests=fail -j 1 -E 'test(/^agent_cli::|^allocator_and_orphans::|^auto_rotate_e2e::|^(script::tests_golden_e::|script::tests::merge_side_pick_script)/)'`.
 Use a private HOME, scratch state and the host's build queue.
 
@@ -467,13 +467,17 @@ change if a crash loses previously committed records.
 
 ## Verification boundary
 
-The final source checks covered 65341237a. Workspace Clippy with all targets
+The first source checks covered 65341237a. The follow-up preserved the
+inferred label on stored hook readings. The new regression failed without
+the change, then both direct and stored window tests passed. Clippy, check
+and regeneration passed again on that change. Workspace Clippy with all targets
 and warnings denied passed. The regeneration check passed. Workspace testing
 was deliberately serialized through one build lock. During optimized builds
 the selected toolchain also warned that rust-objcopy could not load
 libLLVM.dylib for stripping. The tests executed, but those artifacts cannot
-be used as shipping evidence. Full engine and launcher formatting checks
-were red on existing drift. Check changed files separately with rustfmt.
+be used as shipping evidence. Full formatting from both the engine and launcher
+reported the same 27 unchanged engine files. All 12 changed Rust files passed
+the scoped check. Check changed files separately with rustfmt.
 No unrelated mass reformat was applied.
 
 Before integration resolve 21, 25, 27–29 and formatting. Run the full

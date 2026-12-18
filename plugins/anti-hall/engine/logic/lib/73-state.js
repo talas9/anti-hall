@@ -786,7 +786,8 @@ var cb = {
     var pct = num(raw.pct), used = num(raw.usedTokens), max = num(raw.maxTokens), hook = cb.isHookRecord(raw);
     if (pct === null && used === null) return null;
     var known = hook ? raw[cb.c('ctxbudget.pct_hook_known_key')] === true && pct !== null : pct !== null;
-    return { ts: raw.ts, pct: pct === null ? NaN : pct, used: used, max: max === null ? NaN : max, source: hook ? cb.c('ctxbudget.pct_source_hook') : 'statusline', estimated: hook, windowKnown: known, windowLabel: null };
+    var inferred = hook && known && raw[cb.c('ctxbudget.pct_hook_label_key')] === 'inferred-1m';
+    return { ts: raw.ts, pct: pct === null ? NaN : pct, used: used, max: max === null ? NaN : max, source: hook ? cb.c('ctxbudget.pct_source_hook') : 'statusline', estimated: hook, windowKnown: known, windowLabel: inferred ? 'inferred-1m' : null };
   },
   // Whether a stored reading stamped `ts` predates the session transcript's last write by more than auto_rotate.reading_slack_ms (the
   // statusline refreshes just after a write): such a reading may be a turn old, so it must not decide alone. True when the transcript
