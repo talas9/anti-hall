@@ -87,19 +87,24 @@ fn first_noted_cause_wins_and_one_exit_records_once() {
 #[test]
 fn concurrent_recorders_each_keep_their_row() {
     let d = scratch("exit-concurrent");
+    // This test races ring writers, not the first load of the full defaults
+    // bundle on sixteen threads. Keep the bounded flock and real synced writes.
+    defaults::init().expect("load exit ring configuration");
     let n = 16;
     let dir = d.0.clone();
     let handles: Vec<_> = (0..n)
         .map(|i| {
             let dir = dir.clone();
-            std::thread::spawn(move || append_in(&dir, "start_fail", "racing", i, 0, 100 + i as u32))
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                append_in(&dir, "start_fail", "racing", i, 0, 100 + i as u32);
+                (i, started.elapsed(), crate::discard::captured())
+            })
         })
         .collect();
-    for h in handles {
-        h.join().expect("recorder thread");
-    }
+    let attempts: Vec<_> = handles.into_iter().map(|h| h.join().expect("recorder thread")).collect();
     let r = read(&d.0);
-    assert_eq!(r.len(), n as usize, "every concurrent record survives: {r:?}");
+    assert_eq!(r.len(), n as usize, "every concurrent record survives: {attempts:?}");
     let mut pids: Vec<u64> = r.iter().filter_map(|row| row[field("pid")].as_u64()).collect();
     pids.sort_unstable();
     assert_eq!(pids, (0..n).map(|i| 100 + i).collect::<Vec<_>>());
