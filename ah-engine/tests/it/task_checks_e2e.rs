@@ -1953,3 +1953,58 @@ fn task_checks_ship_note_by_default_and_off_on_orca() {
     assert_eq!(code, 0, "{out}");
     assert!(!out.contains("systemMessage") && !out.contains("decision"), "Orca host: fully silent: {out}");
 }
+
+/// Review2 P1 1: the open-task / idle-task note (or its Orca silence) answers only the pair/open/idle verdict. The independent Stop steps
+/// (the priority-tag check, the capped prune block) still run after it and still hold the Stop, exactly as without the note.
+#[test]
+fn a_task_note_or_orca_silence_never_skips_the_priority_and_prune_blocks() {
+    let stock = crate::common::plugin_root();
+    for (tag, env) in [("plain", vec![]), ("orca", vec![("ORCA_AGENT_SESSION_ID", "orca-session")])] {
+        // priority: an open task with a non-P0-P3 slot (also the idle task the note speaks about)
+        let w = World::new(&format!("note-prio-{tag}"));
+        std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+        std::fs::write(w.path("t.jsonl"), task_list(&[("[P9] port the check", "pending")])).unwrap();
+        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+        let (code, out, err) = stop_run_root(&w, "task-guard", &payload, &env, &stock);
+        assert_eq!(code, 0, "{tag}: {err}");
+        let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap_or_else(|_| panic!("{tag}: one JSON object: {out}"));
+        assert!(v["decision"] == "block" && v["reason"].as_str().unwrap().contains("P0-P3"), "{tag}: the priority check still holds: {out}");
+        // prune: more completed tasks than the limit after the advisory was shown
+        let w = World::new(&format!("note-prune-{tag}"));
+        let done: Vec<(&str, &str)> = (0..12).map(|_| ("[P2] old", "completed")).collect();
+        std::fs::write(w.path("t.jsonl"), task_list(&done)).unwrap();
+        std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+        std::fs::write(w.path("home/.anti-hall/advisory-state-s1.json"), r#"{"kinds":{"task_guard_prune":{"n":1,"seen":0,"hash":"x","t":1,"fb":0}}}"#).unwrap();
+        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+        let (code, out, err) = stop_run_root(&w, "task-guard", &payload, &env, &stock);
+        assert_eq!(code, 0, "{tag}: {err}");
+        assert!(out.contains("\"decision\":\"block\"") && out.contains("12 completed tasks"), "{tag}: the prune block still holds: {out}");
+    }
+    // the twin: a clean tag set gets the note alone, never a hold, and a second identical Stop is quiet (the note is deduplicated)
+    let w = World::new("note-clean");
+    std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+    std::fs::write(w.path("t.jsonl"), task_list(&[("[P1] port the check", "pending")])).unwrap();
+    let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+    let (_, first, _) = stop_run_root(&w, "task-guard", &payload, &[], &stock);
+    assert!(first.contains("systemMessage") && !first.contains("\"decision\":\"block\""), "a note alone: {first}");
+    let (_, second, _) = stop_run_root(&w, "task-guard", &payload, &[], &stock);
+    assert!(!second.contains("systemMessage") && !second.contains("decision"), "the same set is not noted twice: {second}");
+}
+
+/// Review2 P2 2: showing a note spends no block state: no block count, cap stamp or per-prompt budget, and a later switch to block still
+/// holds the same task set (the note hash is kept apart from the block hash).
+#[test]
+fn a_shown_note_spends_no_block_state() {
+    let w = World::new("note-no-spend");
+    std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+    std::fs::write(w.path("t.jsonl"), task_list(&[("[P1] port the check", "pending")])).unwrap();
+    let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+    let (_, first, _) = stop_run_root(&w, "task-guard", &payload, &[], &crate::common::plugin_root());
+    assert!(first.contains("systemMessage"), "{first}");
+    let state = std::fs::read_to_string(w.path("home/.anti-hall/task-guard-state-s1")).or_else(|_| {
+        std::fs::read_dir(w.path("home/.anti-hall")).unwrap().filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().contains("s1") && e.file_name().to_string_lossy().contains("guard")).map(|e| std::fs::read_to_string(e.path())).next().unwrap_or(Ok(String::new()))
+    }).unwrap();
+    assert!(!state.contains("capBlockedAt") && !state.contains("\"blocks\":1") && !state.contains("\"hash\""), "a note is not a block: {state}");
+    let (_, held, _) = stop_run_root(&w, "task-guard", &payload, &[], &crate::common::plugin_root_block());
+    assert!(held.contains("\"decision\":\"block\""), "the same set still blocks once the host mode is block: {held}");
+}

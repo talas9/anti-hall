@@ -485,6 +485,10 @@ value = ["idle", "no-agents"]
 doc = "The loop state file's field for the hash of the last blocked set."
 value = "hash"
 
+[task_guard.state_note_hash_key]
+doc = "The loop state file's field for the hash of the last set shown as a note (host_mode note); kept apart from the block hash, count and cap so a note never spends a block."
+value = "noteHash"
+
 [task_guard.state_blocks_key]
 doc = "The loop state file's field for the number of blocks made in the current cap_scope window."
 value = "blocks"
