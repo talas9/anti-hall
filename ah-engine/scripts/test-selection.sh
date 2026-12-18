@@ -14,8 +14,10 @@ must_be_empty() {
   [ "$rc" = 4 ] || { echo "expected no tests (4), got $rc for $*" >&2; exit 1; }
 }
 must_be_empty ./dev test ah-store unknown_module_1441
-# Reaching the second selection proves the first one actually ran.
-result=$(must_be_empty ./dev lane budget unknown_module_1441 2>&1) || { echo "$result" >&2; exit 1; }
+# All selectors run independently. Check each result, including policy, so two
+# empty selections cannot pass as a positive member test followed by a typo.
+result=$(must_be_empty ./dev lane budget unknown_module_1441 schedule 2>&1) || { echo "$result" >&2; exit 1; }
 echo "$result"
-grep -qx 'lane: unknown_module_1441' <<< "$result"
-must_be_empty ./dev lane schedule
+for expected in 'pack result: lane/budget 0' 'pack result: lane/unknown_module_1441 4' 'pack result: lane/schedule 4' 'pack result: policy 0'; do
+  grep -Fqx "$expected" <<< "$result"
+done
