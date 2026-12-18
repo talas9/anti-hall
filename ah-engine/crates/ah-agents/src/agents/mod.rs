@@ -153,7 +153,13 @@ pub struct Env {
     pub act: bool,
     /// One variable of the environment a session's process was started with (the host of a TARGET session; tests give their own).
     pub spawn_env: SpawnEnv,
+    /// The hosts resolved so far, by process: a session's environment is read once per tick, however many signals ask.
+    pub hosts: HostCache,
 }
+
+/// [`Env::hosts`]: resolved target hosts by pid.
+#[derive(Default)]
+pub struct HostCache(std::sync::Mutex<BTreeMap<u32, TargetHost>>);
 
 /// [`Env::spawn_env`]: the reader of a process's spawn environment.
 pub type SpawnEnv = std::sync::Arc<dyn Fn(u32, &str) -> crate::procid::SpawnRead + std::marker::Send + std::marker::Sync>;
@@ -178,6 +184,7 @@ impl Env {
             settings,
             act: true,
             spawn_env: real_spawn_env(),
+            hosts: HostCache::default(),
         })
     }
     /// The tracker's own directory.
@@ -208,8 +215,13 @@ impl Env {
     /// that process was started with. A missing process, an unreadable environment or `pid` 0 is [`TargetHost::Unknown`] (the `default`
     /// row of every host table), and the observer's own markers and per-call override never decide for it.
     pub fn host_of(&self, pid: u32) -> TargetHost {
+        if let Some(h) = self.hosts.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&pid) {
+            return h.clone();
+        }
         let reg = crate::harness::load::current_readonly();
-        crate::harness::detect::target_host(&reg, &self.settings.env, pid, &*self.spawn_env)
+        let host = crate::harness::detect::target_host(&reg, &self.settings.env, pid, &*self.spawn_env);
+        self.hosts.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(pid, host.clone());
+        host
     }
 }
 

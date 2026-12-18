@@ -597,6 +597,7 @@ fn agent_recovery_then_expiry(sample_recovery: bool) {
                 settings: Settings { home: home.to_string_lossy().to_string(), env: HashMap::from([("ANTIHALL_AGENT_NUDGE".into(), "false".into())]) },
                 act: true,
                 spawn_env: std::sync::Arc::new(|_, _| ah_engine::procid::SpawnRead::Unset),
+                hosts: Default::default(),
             },
             state,
         )

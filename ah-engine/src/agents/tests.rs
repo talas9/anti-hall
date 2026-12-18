@@ -40,6 +40,7 @@ fn env(h: &Path, now: u64) -> Env {
         },
         act: true,
         spawn_env: std::sync::Arc::new(|_, _| crate::procid::SpawnRead::Unset), // hermetic: a session's host is whatever a test sets, never the test runner's own environment
+        hosts: Default::default(),
     }
 }
 
@@ -1138,6 +1139,29 @@ fn on_orca_the_idle_task_reminders_are_silent_and_parallel_dispatch_still_speaks
         }
         assert_eq!(queue(&h3, "s1").iter().filter(|r| r["signal"] == "underparallel").count(), 1, "parallel dispatch is never silenced, on_orca={on_orca}: {:?}", queue(&h3, "s1"));
     }
+}
+
+/// Review2 P2 1: a session's environment is read once per Env (one tick), however many signals and gates ask for its host.
+#[test]
+fn a_session_environment_is_read_once_per_tick() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let h = home("host-read-once");
+    let reads = std::sync::Arc::new(AtomicUsize::new(0));
+    let counter = reads.clone();
+    let mut e = env(&h, now0());
+    e.spawn_env = std::sync::Arc::new(move |_, _| {
+        counter.fetch_add(1, Ordering::Relaxed);
+        crate::procid::SpawnRead::Unset
+    });
+    let first = e.host_of(77);
+    let after_first = reads.load(Ordering::Relaxed);
+    assert!(after_first > 0, "the first resolution reads the process");
+    for _ in 0..5 {
+        assert_eq!(e.host_of(77), first);
+    }
+    assert_eq!(reads.load(Ordering::Relaxed), after_first, "later asks for the same process read nothing");
+    e.host_of(78);
+    assert!(reads.load(Ordering::Relaxed) > after_first, "another process is read on its own");
 }
 
 /// Review2 P1 2: both arming gates of the merged watcher (the agent half and the mesh half) take ONE host, the watched session's own, from
