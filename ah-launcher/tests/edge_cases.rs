@@ -128,7 +128,11 @@ fn a_slow_marker_beside_a_crash_loop_pause_still_asks_the_engine() {
         std::fs::write(env.state.join(marker), until.to_string()).unwrap();
     }
     let o = env.run("PreToolUse", PAYLOAD, Some(&p), &[]);
-    assert!(env.path("args").exists(), "the engine must decide: {}", o.err);
+    assert!(
+        env.path("args").exists(),
+        "the engine must decide: {}",
+        o.err
+    );
     assert_eq!(o.code, 2, "{}", o.err);
 }
 

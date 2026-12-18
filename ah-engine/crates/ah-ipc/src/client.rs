@@ -1178,7 +1178,7 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
     // held below; it passes everything only once the daemon is provably gone (a broken install must not block every push)
     let breaker_load = health::breaker_remaining().is_some() && breaker_daemon_there();
     // R0 (#969 hardening review): a crash-loop cooldown used to pass every call for client.crash_cooldown_s, so a latch was a silent
-    // guard outage. For client.crashloop_hold_max_ms (shipped: the whole cooldown, never shorter) it is treated as load: a guard call
+    // guard outage. Any nonzero client.crashloop_hold_max_ms holds for the entire cooldown: a guard call
     // in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. A replaced engine binary or an
     // operator reset ends the cooldown at once, so a broken install never blocks pushes for longer than that.
     let latch_left = if breaker_load { None } else { crashloop_left(cfg.crash_cooldown) };
@@ -1246,6 +1246,11 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             // the call that trips the latch is held as the later ones are, whether or not the daemon is provably gone
             if tripped {
                 hold_tripping_call(cfg);
+                // Without a durable pause, a down marker or open breaker would
+                // pass the retry before it could reconsider the crash evidence.
+                if health::crashloop_remaining().is_none() {
+                    return None;
+                }
             }
             let down = mark_unusable(&sock, &why, "failed", spawn.is_some().then_some("no_lock_holder"));
             if let Some(_spawn_lock) = spawn
@@ -1294,7 +1299,12 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             match confirmed.then(|| replace_hung_daemon(cfg, &why)) {
                 Some(Some(true)) => clear_daemon_down_marker(),
                 // the replacement tripped (or met) the crash-loop latch: this call is held as the later ones are, not passed
-                Some(None) => hold_tripping_call(cfg),
+                Some(None) => {
+                    hold_tripping_call(cfg);
+                    if health::crashloop_remaining().is_none() {
+                        clear_daemon_down_marker();
+                    }
+                }
                 _ => {}
             }
             wait_marker(false);

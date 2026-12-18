@@ -78,6 +78,10 @@ pub fn on_crashloop_trip() -> bool {
     if healthy_sha().as_deref() == Some(sha.as_str()) {
         return false; // this binary has run healthy: the loop is not its fault, so it stays
     }
+    // Retrying a failed pause write must not launch the same pending rollback again.
+    if !state_file("crashloop_until").is_file() && std::fs::read_to_string(state_file("rollback_request")).is_ok_and(|s| s.trim() == sha) {
+        return false;
+    }
     crate::discard::logged("rollback_request_write", crate::atomic::write(state_file("rollback_request"), format!("{sha}\n")));
     health::log_event("rollback_request", "crashloop", &defaults::render("msg.log_rollback_request", &[("sha", &sha)]));
     start_integrity_check();
