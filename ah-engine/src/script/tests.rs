@@ -8134,6 +8134,28 @@ fn listed_missing_owner_libraries_are_reported() {
     assert!(missing.iter().any(|(name, path)| name == "99-missing.js" && path == &Path::new(&h).join(".anti-hall/logic/lib/99-missing.js")), "{missing:?}");
 }
 
+/// Transcript token usage can be estimated even when the caller supplies an exact window.
+#[test]
+fn handover_distinguishes_declared_and_inferred_windows() {
+    let check = "auto-handover-pause-nag";
+    let mut case = golden::load(check).into_iter().find(|c| c["n"] == "9").expect("900k transcript");
+    assert_eq!(case["env"]["ANTIHALL_CONTEXT_WINDOW_TOKENS"], "1000000");
+    for inferred in [false, true] {
+        if inferred {
+            case["env"].as_object_mut().unwrap().remove("ANTIHALL_CONTEXT_WINDOW_TOKENS");
+        }
+        let laid = golden::lay(&case);
+        let got = golden::run_case(check, &laid, 1).expect("shipped handover script");
+        let verdict = golden::verdict_json(&got, &laid);
+        let out: Value = serde_json::from_str(verdict["out"].as_str().expect("Stop output")).unwrap();
+        assert_eq!(out["decision"], "block");
+        let reason = out["reason"].as_str().expect("handover notice");
+        assert!(reason.contains("900K") && !reason.contains("assuming a standard 200k"), "{reason}");
+        assert_eq!(reason.contains("inferred 1M"), inferred, "{reason}");
+        crate::discard::harmless(std::fs::remove_dir_all(&laid.home)); // keep: scratch fixture
+    }
+}
+
 /// An old explicit owner allowlist remains effective when its file name was merged out of the release.
 #[test]
 fn an_explicit_legacy_owner_library_migrates_without_losing_its_behavior() {

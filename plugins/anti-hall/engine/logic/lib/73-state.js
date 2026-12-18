@@ -987,7 +987,9 @@ var cb = {
   fire: function (result, via, p, cfg, hp) {
     var codex = cb.codexPayload(p), w = cb.words(p), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p), used = cb.usedOf(result);
     var k = function (n) { return Math.round((n || 0) / 1000); }, label = '';
-    if (result.estimated) label = result.windowLabel === 'inferred-1m' ? cb.c('ctxbudget.ah_label_inferred') : cb.c('ctxbudget.ah_label_estimated');
+    // Transcript usage can be estimated even when the window is known.
+    if (result.estimated && result.windowLabel === 'inferred-1m') label = cb.c('ctxbudget.ah_label_inferred');
+    else if (result.estimated && result.windowKnown === false) label = cb.c('ctxbudget.ah_label_estimated');
     // the key that set the point is named, so a session (or its Primary) sees where to change it (GH #1427)
     var what = cfg && cfg.pointTokens > 0 && used !== null
       ? cb.r('ctxbudget.ah_what_point', { usedK: k(used), k: k(cfg.pointTokens), key: cfg.pointHost === true ? cb.c('ctxbudget.ah_point_host') : cb.c('ctxbudget.ah_point_keys')[via] || '', label: label })
