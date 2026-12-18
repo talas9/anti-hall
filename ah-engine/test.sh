@@ -3,9 +3,9 @@
 # process started from this build tree during the run and still alive afterwards fails the run, even when every test
 # passed. Extra arguments go to cargo-nextest. Process isolation is required for tests
 # that mutate their environment. Doctests still run through cargo test --doc.
-# Environment the suite needs: the thin client binary (`ah-hook`, crate ../ah-launcher) for crashloop_drill, engine_update, flip_parity and
-# tests/common: build it first (`cargo build --release` in ../ah-launcher) or point AH_HOOK_BIN at one; without it those tests panic with that
-# instruction. Unit tests keep their scratch state under this checkout's target/ (bootstrap::state_dir), whatever CARGO_TARGET_DIR is.
+# Set AH_HOOK_BIN to the launcher under test. tests/common can also find
+# ah-launcher/target/{release,debug}/ah-hook or build it on demand.
+# Unit tests keep their scratch state under this checkout's target/ (bootstrap::state_dir), whatever CARGO_TARGET_DIR is.
 set -u
 cd "$(dirname "$0")" || exit 1
 cargo nextest --version >/dev/null 2>&1 || {
