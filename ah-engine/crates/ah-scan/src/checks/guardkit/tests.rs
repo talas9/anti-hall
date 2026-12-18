@@ -1,6 +1,6 @@
 //! Unit tests of the shared guard helpers.
 use super::jsre;
-use super::settings::{get_bool, is_skipped};
+use super::settings::{get_bool, get_bool_or, host_switch_default, is_skipped};
 use super::state::{MemoryState, SessionState, session_key};
 use super::text::{collapse_ws, is_js_space, js_trim, slice_utf16};
 use crate::checks::git::util::Settings;
@@ -85,6 +85,33 @@ fn plugin_option_counts_only_when_it_differs_from_the_default() {
     std::fs::write(format!("{h}/.claude/settings.json"), r#"{"pluginConfigs":{"anti-hall@anti-hall":{"guards_shipit_gate":"false"}}}"#).unwrap();
     std::fs::write(format!("{h}/.anti-hall/settings.json"), r#"{"guards":{"shipitGate":true}}"#).unwrap();
     assert!(get_bool(&st(&h, &[]), e), "settings.json outranks the plugin option");
+}
+
+/// An entry marked `option_explicit` has no host-injected default, so a stored plugin option that equals the entry's default is the
+/// owner's choice: `devswarm_wake_watch=true` enables a host whose unset default is off (Orca). An entry without the mark still ignores it.
+#[test]
+fn an_explicit_plugin_option_equal_to_the_default_counts_where_the_entry_says_so() {
+    let h = home("opt-explicit");
+    let e = defaults::raw("wake_watch.set_enabled");
+    let key = "CLAUDE_PLUGIN_OPTION_DEVSWARM_WAKE_WATCH";
+    assert!(!get_bool_or(&st(&h, &[]), e, false), "unset takes the host's fallback (off)");
+    assert!(get_bool_or(&st(&h, &[(key, "true")]), e, false), "the env form of the stored option wins over the fallback");
+    assert!(!get_bool_or(&st(&h, &[(key, "false")]), e, true), "an explicit false wins over an on fallback");
+    std::fs::write(format!("{h}/.claude/settings.json"), r#"{"pluginConfigs":{"anti-hall":{"options":{"devswarm_wake_watch":true}}}}"#).unwrap();
+    assert!(get_bool_or(&st(&h, &[]), e, false), "the host settings file's stored option wins over the fallback");
+    // the twin: an entry that does not carry the mark treats a value equal to its default as the injected one
+    let plain = defaults::raw("ship_it.setting");
+    assert!(plain.get("option_explicit").is_none());
+    assert!(get_bool_or(&st(&h, &[("CLAUDE_PLUGIN_OPTION_GUARDS_SHIPIT_GATE", "false")]), plain, true), "equal to the default (off): ignored, the fallback shows");
+}
+
+#[test]
+fn the_host_switch_default_reads_the_host_then_default_then_the_entry() {
+    let table = defaults::raw("agent_tracker.wake_host_default");
+    let entry = defaults::raw("agent_tracker.wake_setting");
+    assert!(!host_switch_default(table, entry, Some("orca")));
+    assert!(host_switch_default(table, entry, Some("claude")), "any other host: the default row");
+    assert!(host_switch_default(table, entry, None), "no host: the default row");
 }
 
 #[test]
