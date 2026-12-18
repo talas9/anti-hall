@@ -945,6 +945,10 @@ value = "drop the flag that marks messages handled and read the inbox through th
 doc = "Per serving harness (ah.harness.name()): the safe, non-consuming read of its queue shown in a consuming-read block (defect 9be3c57d6d39). {target} is the mailbox the blocked command named (command.hostcmd_peek_target; nothing when it named none, so the hint never reads another mailbox than the one asked for), {timeout_ms} is the wait bound read from the harness op named by command.hostcmd_peek_timeout."
 value = { orca = "orca orchestration check{target} --peek --wait --timeout-ms {timeout_ms} --json" }
 
+[command.hostcmd_peek_hint_named]
+doc = "Per serving harness: the peek guidance when the blocked command named a mailbox that command.hostcmd_peek_hint cannot restate (a variable, a value needing quoting): the same peek, told to keep that mailbox option, never the default inbox. {flag} is the flag of command.hostcmd_peek_target, {timeout_ms} as in command.hostcmd_peek_hint."
+value = { orca = "orca orchestration check <your original {flag} option> --peek --wait --timeout-ms {timeout_ms} --json" }
+
 [command.hostcmd_peek_target]
 doc = "Per serving harness: the flag by which a consuming read names the mailbox it reads, `bare` the shape of a value that needs no shell quoting (any other value is not carried over), and `format` how the peek hint (command.hostcmd_peek_hint {target}) states it, `{value}` the value."
 value = { orca = { flag = "--terminal", bare = "^[A-Za-z0-9_.:-]+$", format = " --terminal {value}" } }

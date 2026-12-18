@@ -53,7 +53,12 @@ fn a_consumed_orca_check_names_the_peek_form_with_the_configured_timeout() {
     assert!(acked.contains("consumes the host") && acked.contains(&want), "the flagged block names it too, and no mailbox it never named: {acked}");
     // a value that needs quoting is never put into the hint
     let odd = command_check("orca-odd", &[("ORCA_AGENT_SESSION_ID", "orca-s")], "orca orchestration check --terminal 'a b'");
-    assert!(odd.contains(&want) && !odd.contains("a b --peek"), "{odd}");
+    assert!(!odd.contains(&want) && !odd.contains("a b --peek"), "{odd}");
+    // a mailbox named by a variable cannot be restated: the hint says to keep that option, never the default inbox (review2 P2 3)
+    let var = command_check("orca-var", &[("ORCA_AGENT_SESSION_ID", "orca-s")], "orca orchestration check --terminal \"$T\"");
+    assert!(var.contains("<your original --terminal option> --peek") && !var.contains(&want), "{var}");
+    let spaced = command_check("orca-spaced", &[("ORCA_AGENT_SESSION_ID", "orca-s")], "orca orchestration check --terminal 'a b'");
+    assert!(spaced.contains("<your original --terminal option> --peek") && !spaced.contains(&want), "{spaced}");
     // a bare peek is allowed, and a host other than Orca never names an Orca command
     let peek = command_check("orca-peek", &[("ORCA_AGENT_SESSION_ID", "orca-s")], "orca orchestration check --terminal term_other --peek");
     assert!(!peek.contains("consumes the host"), "{peek}");

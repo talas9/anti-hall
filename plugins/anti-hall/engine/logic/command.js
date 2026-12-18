@@ -1242,15 +1242,19 @@ function hostGuardArg(toks, own) {
 }
 
 // The mailbox a consuming read names (command.hostcmd_peek_target: the serving harness's flag and the shape of a value that needs no
-// quoting), as the text the peek hint carries; '' when none is named or the value is not that shape.
+// quoting), as the text the peek hint carries; '' when none is named, null when one is named but cannot be carried over.
 function hostPeekTarget(toks, valueFlags) {
   return guarded(() => {
     const name = ah.harness.name(), rows = ah.cfg('command.hostcmd_peek_target');
     if (!name || !rows || typeof rows[name] !== 'object') return '';
     const own = rows[name];
     const v = hostGuardArg(toks, { arg_flags: [own.flag], arg_map: [], arg_bare: own.bare });
-    return v !== '' && v[0] !== "'" ? own.format.replace('{value}', v) : '';
-  }) || '';
+    if (v !== '' && v[0] !== "'") return own.format.replace('{value}', v);
+    // the command names a mailbox but not in a shape that can be carried over (a variable, a value that needs quoting): the hint must not
+    // fall back to the default inbox, which is a different mailbox than the one it asked for
+    const named = toks.some((t) => t === own.flag || t.startsWith(own.flag + '='));
+    return named ? null : '';
+  });
 }
 
 function detectHostCommandGuard(command, rules, depth, harness, opts) {
@@ -1475,7 +1479,12 @@ function hostPeekHint(target) {
     const name = ah.harness.name(), hints = ah.cfg('command.hostcmd_peek_hint');
     if (!name || typeof hints[name] !== 'string') return null;
     const src = ah.cfg('command.hostcmd_peek_timeout'), ms = ah.harness.opDefault(src.op, src.arg);
-    return ms === null ? null : hints[name].replace('{target}', () => target || '').replace('{timeout_ms}', ms);
+    if (ms === null) return null;
+    if (target === null) { // a mailbox was named that the hint cannot restate: generic guidance that keeps it
+      const gen = ah.cfg('command.hostcmd_peek_hint_named'), own = ah.cfg('command.hostcmd_peek_target')[name];
+      return typeof gen[name] === 'string' && own ? gen[name].replace('{flag}', () => own.flag).replace('{timeout_ms}', ms) : null;
+    }
+    return hints[name].replace('{target}', () => target || '').replace('{timeout_ms}', ms);
   }) || null;
 }
 
