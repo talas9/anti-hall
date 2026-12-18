@@ -2762,8 +2762,10 @@ fn a_failed_crash_loop_stamp_retries_an_expired_rollback_request() {
     std::fs::write(e.eng().join("crashloop.bin"), format!("1 1 {}\n", "0".repeat(64))).unwrap();
     // With spawning disabled and no daemon, the ordinary capacity guard still
     // holds this risky call. It must no longer be a crash-loop hold.
+    let holds = e.health_log().matches("\tdispatch_capacity_hold\t").count();
     let (_, err, code) = e.dispatch("PreToolUse", DENY_IN);
     assert_eq!(code, 2, "{err} {}", e.health_log());
+    assert_eq!(e.health_log().matches("\tdispatch_capacity_hold\t").count(), holds + 1, "{}", e.health_log());
     assert!(!err.contains("paused after repeated restarts"), "{err}");
     assert!(e.health_log().contains("crashloop_reset"), "{}", e.health_log());
     assert!(!request.exists() && !e.eng().join("crashloop.until").exists());
