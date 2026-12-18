@@ -489,6 +489,8 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
         }
     }
 
+    // rows are kept per session AND folder: the failure cases below start from a session with no row of the Primary above
+    let session: EnvMap = [("ORCA_AGENT_SESSION_ID".into(), "cache-fail".into())].into();
     let fail = || resolve(&reg, &session, &other, &failed);
     with_hook(cwd.to_str(), || {
         assert!(fail().role_unresolved);

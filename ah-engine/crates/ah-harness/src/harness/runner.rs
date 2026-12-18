@@ -470,9 +470,9 @@ mod tests {
     }
 
     fn gone_soon(pid: i32) -> bool {
-        // SAFETY: signal 0 only checks that the process exists.
         (0..100).any(|_| {
             std::thread::sleep(Duration::from_millis(20));
+            // SAFETY: signal 0 only checks that the process exists.
             unsafe { libc::kill(pid, 0) != 0 }
         })
     }
