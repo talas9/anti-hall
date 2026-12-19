@@ -85,13 +85,15 @@ files. A local base omits earlier committed changes, so leave it unset for PRs.
   from Cargo metadata, including optional, build and test dependencies.
   The engine package includes its integration binaries. A widely used crate
   can still select almost the entire suite.
-- A registered `tests/it/<module>.rs` selects that entire module, including
-  tests normally excluded by quick. Each module runs separately.
+- A registered `tests/it/<module>.rs` with test cases selects that entire
+  module, including cases normally excluded by quick. Each module runs
+  separately, even with shared edits. Quick omits these already selected
+  modules. An integration helper without direct cases selects the workspace.
 - Shared inputs, manifests, plugin and workflow edits, deletions, renames,
   an empty diff or a missing base select workspace quick. Git and metadata
   errors fail the command. Check independent launcher and web consumers too.
-- Each path includes the policy tests in `it` and `no_node`. Keep these
-  targets aligned with the policy profile. An empty selection fails.
+- Each path includes policy. Narrow runs use `it` and `no_node`. Keep these
+  targets aligned with the workspace policy profile. An empty selection fails.
   The full workspace quick command remains `./dev verify`. Both commands
   disable retries. To vary test concurrency independently of compilation,
   set `NEXTEST_TEST_THREADS` (two by default).

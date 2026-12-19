@@ -25,7 +25,8 @@ class Selection(unittest.TestCase):
         self.it = "ah-engine/tests/it/reliability.rs"
         for name in [self.leaf, self.shared, self.it]:
             self.write(name)
-        self.write("ah-engine/tests/it/main.rs", "mod task_window;\nmod reliability;\n")
+        self.write(self.it, "#[test]\nfn initial() {}")
+        self.write("ah-engine/tests/it/main.rs", "mod task_window;\nmod reliability;\nmod fake_orca_runtime;\n")
         self.git("add", ".")
         self.git("-c", "user.name=fixture", "-c", "user.email=test@example.org",
                  "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
@@ -55,11 +56,24 @@ class Selection(unittest.TestCase):
         self.assertIn("ah-store", self.select()[0])
 
     def test_modules_deletion_and_rename(self):
-        self.write(self.it, "unstaged")
-        self.write("ah-engine/tests/it/task_window.rs")
+        self.write(self.it, "#[test]\nfn unstaged() {}")
+        self.write("ah-engine/tests/it/task_window.rs", "#[test]\nfn added() {}")
         self.assertEqual(self.select(), ([], ["reliability", "task_window"], ""))
         self.git("mv", self.leaf, self.leaf + ".rs")
         self.assertIn("deleted", self.select()[2])
+
+    def test_broad_changes_preserve_excluded_modules(self):
+        self.write(self.it, "#[test]\nfn changed() {}")
+        self.write("ah-engine/tests/it/fake_orca_runtime.rs", "pub fn shared() {}")
+        packages, modules, reason = self.select()
+        self.assertIn("fake_orca_runtime", reason)
+        self.assertEqual(modules, ["reliability"])
+        module, quick, policy = affected.packs(packages, modules, reason)
+        self.assertIn("--ignore-default-filter", module)
+        self.assertIn("test(/^reliability::/)", module)
+        self.assertIn("quick", quick)
+        self.assertEqual(policy, ["--workspace", "--profile", "policy"])
+        self.assertIn(self.it, affected.changed("missing")[0])
 
     def test_unknown_and_shared_inputs(self):
         self.assertIn("empty", affected.changed("HEAD")[1])

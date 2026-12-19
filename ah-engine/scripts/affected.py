@@ -11,18 +11,20 @@ def changed(base):
     def git(*args):
         return subprocess.check_output(["git", "-C", "..", *args])
 
+    reason = ""
     try:
-        ancestor = git("merge-base", "HEAD", base).strip().decode()
+        revision = [git("merge-base", "HEAD", base).strip().decode()]
     except subprocess.CalledProcessError:
-        return set(), "no merge base with " + base
+        revision = []
+        reason = "no merge base with " + base
     # Keep both sides of a rename and the staged version even if a worktree
     # edit cancels it. Path names are data, never shell or nextest syntax.
     paths = set()
-    for args in (["diff", "--cached", "--no-renames", "--name-only", "-z", ancestor, "--"],
+    for args in (["diff", "--cached", "--no-renames", "--name-only", "-z", *revision, "--"],
                  ["diff", "--no-renames", "--name-only", "-z", "--"],
                  ["ls-files", "--others", "--exclude-standard", "-z", "--"]):
         paths.update(os.fsdecode(p) for p in git(*args).split(b"\0") if p)
-    return paths, "empty change set" if not paths else ""
+    return paths, reason or ("empty change set" if not paths else "")
 
 
 def scope(paths, metadata):
@@ -31,18 +33,30 @@ def scope(paths, metadata):
     owners = {Path(p["manifest_path"]).parent.relative_to(root).as_posix(): name
               for name, p in packages.items()}
     affected, modules = set(), set()
+    reason = ""
+    registry = Path("tests/it/main.rs")
+    declarations = registry.read_text().splitlines() if registry.is_file() else []
     for path in sorted(paths):
         file = Path("..") / path
         if not file.is_file() or file.is_symlink():
-            return [], [], "deleted or indirect path " + repr(path)
+            reason = reason or "deleted or indirect path " + repr(path)
+            continue
         it = re.fullmatch(r"ah-engine/tests/it/([a-zA-Z_][a-zA-Z_0-9]*)\.rs", path)
-        if it and f"mod {it[1]};" in Path("tests/it/main.rs").read_text().splitlines():
+        # Registered helpers such as fake_orca_runtime provide fixtures to
+        # other modules. They have no cases of their own to select.
+        if (it and f"mod {it[1]};" in declarations
+                and re.search(r"(?m)^\s*#\[test\]", file.read_text(errors="replace"))):
             modules.add(it[1])
             continue
         member = re.fullmatch(r"ah-engine/(crates/[^/]+)/src/.+\.rs", path)
         if not member or member[1] not in owners:
-            return [], [], "shared or unknown input " + repr(path)
+            reason = reason or "shared or unknown input " + repr(path)
+            continue
         affected.add(owners[member[1]])
+    if reason:
+        # A broad edit must not drop an explicitly changed module that
+        # quick normally excludes (for example reliability).
+        return [], sorted(modules), reason
     # Include build, development and optional consumers too. Never assume
     # a package is a leaf because no current feature enables its caller.
     while True:
@@ -54,28 +68,38 @@ def scope(paths, metadata):
     return sorted(affected), sorted(modules), ""
 
 
+def packs(packages, modules, reason):
+    # Select modules independently, then leave those cases out of quick.
+    # Keep one workspace build graph across a broad run and its policy pass.
+    commands = []
+    engine = ["--workspace"] if reason else ["-p", "ah-engine"]
+    for module in modules:
+        commands.append([*engine, "--test", "it", "--ignore-default-filter",
+                         "-E", f"test(/^{module}::/)"])
+    omit = ["-E", f"not (binary(=it) & test(/^({'|'.join(modules)})::/))"] if modules else []
+    if reason:
+        commands.append(["--workspace", "--profile", "quick", *omit])
+    for package in packages:
+        commands.append(["-p", package, "--profile", "quick", *(omit if package == "ah-engine" else [])])
+    policy = engine if reason else [*engine, "--test", "it", "--test", "no_node"]
+    return [*commands, [*policy, "--profile", "policy"]]
+
+
 def main():
     paths, reason = changed(os.environ.get("AH_DEV_BASE", "origin/dev"))
     packages, modules = [], []
-    if not reason:
+    if paths:
         metadata = json.loads(subprocess.check_output(
             ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"]))
-        packages, modules, reason = scope(paths, metadata)
+        packages, modules, fallback = scope(paths, metadata)
+        reason = reason or fallback
+        if reason:
+            packages = []
     print(f"Changed paths ({len(paths)}): {sorted(paths)!r}", file=sys.stderr)
-    print("Scope:", reason or f"members and consumers {packages}, integration modules {modules}",
-          "+ policy", file=sys.stderr)
-    # Each selector is checked separately so policy cannot mask an empty pack.
-    commands = []
-    if reason:
-        commands.append(["--workspace", "--profile", "quick"])
-    for package in packages:
-        commands.append(["-p", package, "--profile", "quick"])
-    for module in modules:
-        commands.append(["-p", "ah-engine", "--test", "it", "--ignore-default-filter",
-                         "-E", f"test(/^{module}::/)"])
-    commands.append(["-p", "ah-engine", "--test", "it", "--test", "no_node", "--profile", "policy"])
+    print("Scope:", reason or f"members and consumers {packages}",
+          f"+ integration modules {modules} + policy", file=sys.stderr)
     result = 0
-    for args in commands:
+    for args in packs(packages, modules, reason):
         print("nextest:", *args, file=sys.stderr)
         command = ["cargo", "nextest", "run", "--locked", "--no-tests=fail",
                    "--no-fail-fast", "--retries", "0", "--cargo-profile", "test-fast", "-j", os.getenv("NEXTEST_TEST_THREADS") or "2", *args]
