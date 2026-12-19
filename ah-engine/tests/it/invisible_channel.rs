@@ -133,8 +133,7 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
 }
 
-/// The Primary's project is a repository whose mesh summary lists workspace W1 as archived: a send to W1 is held (GH #1129).
-fn archived_workspace(home: &Path) {
+fn workspace_summary(home: &Path, summary: &Value) {
     let proj = home.join("proj");
     git(&proj, &["init", "-q"]);
     std::fs::write(proj.join("f.txt"), "base\n").unwrap();
@@ -143,12 +142,33 @@ fn archived_workspace(home: &Path) {
     let key = ah_engine::meshw::ident::repo_key_for_worktree(&proj.to_string_lossy()).unwrap().unwrap();
     let dir = home.join(".anti-hall/devswarm/summaries");
     std::fs::create_dir_all(&dir).unwrap();
-    let summary = json!({"workspaces": {}, "archivedRegistryRows": [{"id": "W1", "worktreePath": null, "sessionId": null}]});
     std::fs::write(dir.join(format!("{key}.json")), summary.to_string()).unwrap();
+}
+
+fn archived_workspace(home: &Path) {
+    workspace_summary(home, &json!({"workspaces": {}, "archivedRegistryRows": [{"id": "W1", "worktreePath": null, "sessionId": null}]}));
+}
+
+fn live_workspace(home: &Path) {
+    let tree = home.join("ws-1");
+    std::fs::create_dir_all(&tree).unwrap();
+    let lead = json!({"id":"LEAD1", "worktreePath":tree, "gates":{}, "working_on":"reviewing PR #1450"});
+    workspace_summary(home, &json!({"workspaces":{"LEAD1":lead}}));
 }
 
 fn scenarios() -> Vec<Scenario> {
     vec![
+        // A duplicate task on an active lead's PR must deliver its block reason.
+        Scenario {
+            check: "chain-of-command-guard",
+            event: "PreToolUse",
+            files: vec![],
+            env: vec![],
+            runs: 1,
+            speaks: 1,
+            command: Some("ah-engine mesh spawn fix/other -p \"also review PR #1450\""),
+            prep: Some(live_workspace),
+        },
         // a DevSwarm child workspace with nothing reported: two blocks (devswarm_gates.cg_max_blocks), then the cap notice
         Scenario {
             check: "devswarm-child-gate",
@@ -191,6 +211,21 @@ fn golden_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
 }
 
+/// Claude uses exit 2 to prevent compaction. The stock refusal is a host
+/// control response, not feedback for the model. Keep every other byte under
+/// the advisory ratchet, including extra text appended to a refusal.
+/// https://code.claude.com/docs/en/hooks#precompact
+fn compaction_control(check: &str, case: &Value, w: &Wire) -> bool {
+    check == defaults::text("codex_handover.precompact_guard")
+        && case["event"] == "PreCompact"
+        && case["payload"]["hook_event_name"] == "PreCompact"
+        && case["payload"]["trigger"] == defaults::text("codex_handover.trigger_auto")
+        && case["expect"]["v"] == "exact"
+        && w.code == 2
+        && w.out.is_empty()
+        && w.err.strip_suffix('\n') == Some(defaults::text("codex_handover.refuse_claude"))
+}
+
 /// Every offender and every check/event pair with a recorded advisory.
 fn observe() -> (BTreeSet<Key>, BTreeSet<(String, String)>) {
     let (mut offenders, mut seen) = (BTreeSet::new(), BTreeSet::new());
@@ -224,6 +259,9 @@ fn observe() -> (BTreeSet<Key>, BTreeSet<(String, String)>) {
                 continue;
             }
             let w = wire(r);
+            if compaction_control(&check, &case, &w) {
+                continue;
+            }
             let said = !w.out.trim().is_empty() || !w.err.trim().is_empty();
             note(&check, event, &w, said);
         }
@@ -357,6 +395,38 @@ fn no_advisory_leaves_on_a_channel_the_model_cannot_read_beyond_the_ratchet() {
         "the corpus has no recorded advisory for these table pairs, so the test cannot see them (check, event): {hidden:?}. Add a golden case that makes the check speak, or list them in channel_ratchet.unexercised"
     );
     assert!(stale.is_empty(), "these channel_ratchet.unexercised rows now have a recorded advisory: remove them: {stale:?}");
+}
+
+#[test]
+fn only_the_exact_automatic_compaction_refusal_is_a_control_response() {
+    let check = "precompact-snapshot";
+    let case = json!({"event":"PreCompact", "payload":{"hook_event_name":"PreCompact","trigger":"auto"}, "expect":{"v":"exact"}});
+    let reason = format!("{}\n", defaults::text("codex_handover.refuse_claude"));
+    let refusal = || Wire { code: 2, out: String::new(), err: reason.clone() };
+    assert!(invisible("PreCompact", &refusal()).contains("stderr"));
+    assert!(compaction_control(check, &case, &refusal()));
+    assert!(!compaction_control("other", &case, &refusal()));
+    for (path, replacement) in [
+        ("/event", json!("Stop")),
+        ("/payload/hook_event_name", json!("Stop")),
+        ("/payload/trigger", json!("manual")),
+        ("/payload/trigger", Value::Null),
+        ("/expect/v", json!("block")),
+    ] {
+        let mut other = case.clone();
+        *other.pointer_mut(path).unwrap() = replacement;
+        assert!(!compaction_control(check, &other, &refusal()), "{other}");
+    }
+    for w in [
+        Wire { code: 0, ..refusal() },
+        Wire { out: "advice".into(), ..refusal() },
+        Wire { err: "advice\n".into(), ..refusal() },
+        Wire { err: format!("{}\n", defaults::text("codex_handover.refuse_agent")), ..refusal() },
+        Wire { err: format!("{reason}advice\n"), ..refusal() },
+    ] {
+        assert!(!compaction_control(check, &case, &w));
+        assert!(invisible("PreCompact", &w).contains("stderr"));
+    }
 }
 
 #[test]
