@@ -2217,7 +2217,11 @@ mod tests {
         let spawn = || {
             spawned.set(spawned.get() + 1);
             serve_stub(&sock2);
-            std::process::Command::new("sleep").arg("30").stdin(Stdio::null()).stdout(Stdio::null()).spawn().ok()
+            // The socket is served by the thread above. Model a starter that
+            // exits after handing off, and reap it before passing on the handle.
+            let mut starter = std::process::Command::new("true").spawn().unwrap();
+            assert!(starter.wait().unwrap().success());
+            Some(starter)
         };
         let t = Instant::now();
         let r = absent_guarded(&sock, b"E {}\n", &ClientConfig::from_env(), false, &Starter { ask: &ask, spawn: &spawn });
