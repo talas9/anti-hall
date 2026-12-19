@@ -353,7 +353,9 @@ fn the_post_handover_gate_is_sent_on_a_state_change_not_on_every_prompt() {
 fn a_workspace_has_the_same_point_unless_its_own_setting_lowers_it() {
     let child = ("DEVSWARM_SOURCE_BRANCH", "main");
     let lower = ("ANTIHALL_AUTO_HANDOVER_WORKSPACE_MAX_TOKENS", "150000");
-    for (name, extra, fires) in [("ws-same", vec![BIG_WINDOW, child], false), ("ws-lower", vec![BIG_WINDOW, child, lower], true), ("ws-main", vec![BIG_WINDOW, lower], false)] {
+    for (name, extra, fires) in
+        [("ws-same", vec![BIG_WINDOW, child], false), ("ws-lower", vec![BIG_WINDOW, child, lower], true), ("ws-main", vec![BIG_WINDOW, lower], false)]
+    {
         let e = Env::new(name);
         let map = e.map("UserPromptSubmit", &["auto-handover"], "echo NODE-{id}");
         let tr = e.transcript(160_000);

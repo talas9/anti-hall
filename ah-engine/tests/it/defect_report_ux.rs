@@ -69,7 +69,10 @@ fn help_lists_classes_and_severities() {
 fn dogfood_appends_one_line_to_the_inbox() {
     let tag = "dogfood";
     let inbox = crate::common::testtmp::path(format!("ah-defect-ux-{}-{tag}", std::process::id())).join(".anti-hall").join("dogfood-inbox.ndjson");
-    let (out, err, code) = run(tag, &["dogfood", "--check", "ctxbudget.ah_block", "--text", "refused `ListAgents` past the stop", "--context", "Primary", "--count", "2", "--json"]);
+    let (out, err, code) = run(
+        tag,
+        &["dogfood", "--check", "ctxbudget.ah_block", "--text", "refused `ListAgents` past the stop", "--context", "Primary", "--count", "2", "--json"],
+    );
     assert_eq!(code, 0, "{out}{err}");
     assert!(out.contains("\"queued\""), "{out}");
     let (_, _, code) = run(tag, &["dogfood", "second", "report"]);

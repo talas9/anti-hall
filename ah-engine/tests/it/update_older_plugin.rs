@@ -543,7 +543,10 @@ fn an_install_never_aborts_on_a_key_the_installed_plugin_lacks() {
         let r = rig_without(tag, dropped);
         for (extra, env) in [(&["--owner-force"][..], &[][..]), (&[][..], &[][..]), (&["--owner-force"][..], &CHILD[..])] {
             let (code, out, err) = update(&r, &r.tree.root, extra, env);
-            assert!(!err.contains("is not shipped") && !out.contains("is not shipped"), "aborted on a key the installed plugin lacks ({extra:?}, {env:?}): {out} {err}");
+            assert!(
+                !err.contains("is not shipped") && !out.contains("is not shipped"),
+                "aborted on a key the installed plugin lacks ({extra:?}, {env:?}): {out} {err}"
+            );
             assert!(code != 134 && code != 70, "exit {code} ({extra:?}, {env:?}): {out} {err}");
         }
     }

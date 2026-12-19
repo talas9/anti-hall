@@ -1318,13 +1318,9 @@ fn child_gate_native_count_skips_a_non_executable_first_hivecontrol_as_dev_did()
 #[test]
 fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
     use std::os::unix::fs::PermissionsExt;
-    for (mode, fallback, verdict) in [
-        ("unread", false, "unread"),
-        ("empty", false, "none"),
-        ("chat", false, "unknown"),
-        ("read", true, "none"),
-        ("failed", true, "none"),
-    ] {
+    for (mode, fallback, verdict) in
+        [("unread", false, "unread"), ("empty", false, "none"), ("chat", false, "unknown"), ("read", true, "none"), ("failed", true, "none")]
+    {
         let w = World::new(&format!("orca-inbox-{mode}"));
         w.fixture("spawn.harness = function () { return {child:true, identity:{}}; }; ah.harness.workspaceId = function () { return 'child'; };");
         w.write(".anti-hall/devswarm/workspaces/child.json", json!({}));

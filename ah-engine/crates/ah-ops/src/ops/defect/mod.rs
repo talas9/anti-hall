@@ -536,7 +536,12 @@ fn cmd_dogfood(run: &Run, a: &Args) -> Result<i32, Defer> {
     let line = json::stringify(&J::Obj(names.iter().map(|n| n.to_string()).zip(values).collect()));
     let file = std::path::Path::new(&run.home).join(defaults::text("paths.base_dir")).join(defaults::text("defect.dogfood_file"));
     let written = file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
-        && std::fs::OpenOptions::new().append(true).create(true).open(&file).and_then(|mut f| std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes())).is_ok();
+        && std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&file)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes()))
+            .is_ok();
     let outcome = if written { defaults::text("defect.out_queued") } else { defaults::text("defect.out_write_unverified") };
     let result = J::Obj(vec![
         (defaults::text("defect.key_outcome").into(), J::Str(outcome.into())),
