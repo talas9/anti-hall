@@ -464,8 +464,24 @@ fn a_storm_of_real_changes_costs_at_most_one_reconcile_per_gap() {
     let wire = Arc::new(wire(&w, &Arc::new(Stub::default()), Executor::Off));
     let stop = Arc::new(AtomicBool::new(false));
     let (wr, st) = (wire.clone(), stop.clone());
-    let h = std::thread::spawn(move || watching::run(&wr, &|| st.load(Ordering::SeqCst)));
-    std::thread::sleep(Duration::from_millis(1500));
+    // Startup increments reconciles before installing any watches. The next
+    // loop boundary proves that subscriptions for this Wire are in place.
+    let (ready, started) = std::sync::mpsc::channel();
+    let h = std::thread::spawn(move || {
+        let once = std::sync::Once::new();
+        watching::run(&wr, &|| {
+            if wr.reconciles() > 0 {
+                once.call_once(|| ready.send(()).unwrap());
+            }
+            st.load(Ordering::SeqCst)
+        });
+    });
+    let startup = started.recv_timeout(Duration::from_secs(10));
+    if startup.is_err() {
+        stop.store(true, Ordering::SeqCst);
+        h.join().unwrap();
+        panic!("watcher did not finish startup: {startup:?}");
+    }
     let gap = ah_engine::defaults::num("devswarm_wire.reconcile_min_gap_ms");
     let before = wire.reconciles();
     let t0 = Instant::now();
@@ -479,7 +495,7 @@ fn a_storm_of_real_changes_costs_at_most_one_reconcile_per_gap() {
     let window = t0.elapsed().as_millis() as u64;
     stop.store(true, Ordering::SeqCst);
     h.join().unwrap();
-    assert!(ran >= 1, "the changes were reconciled");
+    assert!(ran >= 1, "no reconcile after {window} ms, work={:?}", watching::work::snapshot());
     assert!(ran <= window / gap + 1, "{ran} reconciles in {window} ms with a {gap} ms gap");
 }
 
