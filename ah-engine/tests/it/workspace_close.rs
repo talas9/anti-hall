@@ -29,6 +29,7 @@ esac
 
 struct World {
     dir: PathBuf,
+    plugin_root: PathBuf,
     env: Vec<(String, String)>,
 }
 
@@ -74,7 +75,6 @@ impl World {
             ("TMPDIR", dir.display().to_string()),
             ("AH_ENGINE_DIR", state.display().to_string()),
             ("AH_ENGINE_NOSPAWN", "1".into()),
-            ("AH_ENGINE_PLUGIN_ROOT", plugin.display().to_string()),
             ("ORCA_AGENT_SESSION_ID", "primary-chat".into()),
             ("ORCA_CLI_COMMAND", orca.display().to_string()),
             ("GIT_CONFIG_NOSYSTEM", "1".into()),
@@ -91,7 +91,7 @@ impl World {
         ]
         .map(|(k, v)| (k.to_string(), v))
         .to_vec();
-        let w = World { dir, env };
+        let w = World { dir, env, plugin_root: plugin };
         for bare in ["remote.git", "sub.git"] {
             w.git("", &["init", "-q", "--bare", bare]);
         }
@@ -117,15 +117,19 @@ impl World {
         w
     }
 
+    fn isolated<'a>(&self, cmd: &'a mut Command) -> &'a mut Command {
+        cmd.env_clear().envs(self.env.iter().cloned()).env("AH_ENGINE_PLUGIN_ROOT", &self.plugin_root)
+    }
+
     fn git(&self, cwd: &str, args: &[&str]) {
-        let o = Command::new("git").current_dir(self.dir.join(cwd)).env_clear().envs(self.env.iter().cloned()).args(args).output().unwrap();
+        let o = self.isolated(Command::new("git").current_dir(self.dir.join(cwd))).args(args).output().unwrap();
         assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
     }
 
     /// The engine, run in the Primary's checkout.
     fn engine(&self, words: &[&str], stdin: &str) -> (i32, String) {
         let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
-        c.args(words).env_clear().envs(self.env.iter().cloned()).env("ANTIHALL_DEVSWARM_NAG_EVERY_MS", "1000").current_dir(self.dir.join("main"));
+        self.isolated(&mut c).args(words).env("ANTIHALL_DEVSWARM_NAG_EVERY_MS", "1000").current_dir(self.dir.join("main"));
         let mut ch = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
         let o = ch.wait_with_output().unwrap();

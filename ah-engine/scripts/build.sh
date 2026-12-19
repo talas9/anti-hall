@@ -26,11 +26,19 @@ if [ -z "$target" ]; then
 fi
 
 if [ "$checks" = 1 ]; then
+  cargo nextest --version >/dev/null || { echo "install cargo-nextest before --checks" >&2; exit 2; }
   cargo fmt --all --check
   cargo clippy --workspace --all-targets --locked -- -D warnings
   RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
   # The tests build their own binary: keep it out of the release target directory.
-  CARGO_TARGET_DIR="$(cargo_target_dir "$root")/checks" cargo test --workspace --locked
+  # Several integration modules change process-global state. Select all non-ignored
+  # tests with nextest's release filter, keeping the original debug Cargo profile.
+  checks_dir=$(cargo_target_dir "$root")
+  (
+    export CARGO_TARGET_DIR="$checks_dir/checks"
+    cargo nextest run --workspace --locked --profile release --no-tests=fail -j 1
+    cargo test --workspace --locked --doc
+  )
 fi
 
 # Build-path independence: strip the checkout and cargo home from embedded paths.

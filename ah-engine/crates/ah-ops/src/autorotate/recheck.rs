@@ -105,7 +105,8 @@ enum Answer {
 
 fn ask_script(id: &str, cwd: &str) -> Answer {
     // the marker field says the scheduler job calls it: the command line builds its own payload and never holds it
-    let payload = json!({"cwd": cwd, "args": [defaults::text("auto_rotate.recheck_verb"), id], "json": true, defaults::text("auto_rotate.recheck_caller_field"): true});
+    let payload =
+        json!({"cwd": cwd, "args": [defaults::text("auto_rotate.recheck_verb"), id], "json": true, defaults::text("auto_rotate.recheck_caller_field"): true});
     let event = defaults::text("handovers.cli_event");
     let got = crate::script::run_forced(defaults::text("handovers.guard_name"), &payload, &Value::Null, event, &crate::reqenv::RequestEnv::capture());
     let Some(Some(crate::checks::Verdict::Exact(x))) = got else { return Answer::Wait };

@@ -1,11 +1,11 @@
 //! Bounded daemon-exit provenance: one row per daemon exit (kind, detail, uptime, footprint), kept in a small file that survives
 //! log rotation. Limits, field names, the kind allowlist and texts live in the plugin defaults (`health.exit_*`).
-use crate::{defaults, health, paths};
+use crate::{atomic, defaults, health, paths};
 use serde_json::{Map, Value};
 use std::io::Read;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 static RECORDED: AtomicBool = AtomicBool::new(false);
@@ -54,19 +54,34 @@ pub fn record_unclean() {
     append_in(&paths::dir(), "unclean", defaults::text("health.exit_detail_unclean"), 0, 0, 0);
 }
 
-fn rows(dir: &std::path::Path) -> Vec<Value> {
+// A rename publishes a complete snapshot. Distinguish a missing ring from an I/O
+// failure so a transient read error cannot replace good history with one row.
+fn snapshot(dir: &std::path::Path) -> std::io::Result<Vec<u8>> {
     let cap = defaults::num("health.exit_ring_bytes");
-    let Ok(f) = std::fs::File::open(file(dir)) else { return Vec::new() };
+    let f = match std::fs::File::open(file(dir)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
     let mut bytes = Vec::new();
-    if f.take(cap.saturating_add(1)).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > cap {
+    f.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn decode(bytes: &[u8]) -> Vec<Value> {
+    if bytes.len() as u64 > defaults::num("health.exit_ring_bytes") {
         return Vec::new();
     }
-    serde_json::from_slice::<Vec<Value>>(&bytes).unwrap_or_default()
+    serde_json::from_slice(bytes).unwrap_or_default()
+}
+
+fn rows(dir: &std::path::Path) -> Vec<Value> {
+    snapshot(dir).map(|bytes| decode(&bytes)).unwrap_or_default()
 }
 
 /// Take the ring's exclusive flock, bounded by `health.exit_lock_wait_ms`. On a timeout or an unopenable lock file the caller skips its
 /// record (fail open: an exit must never hang behind a stuck holder) and the cause is logged under `health.exit_ring_lock_kind`.
-fn lock_ring(dir: &std::path::Path) -> Option<std::fs::File> {
+fn lock_ring(dir: &std::path::Path, wait: Duration) -> Option<std::fs::File> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
     let kind = defaults::text("health.exit_ring_lock_kind");
@@ -77,7 +92,7 @@ fn lock_ring(dir: &std::path::Path) -> Option<std::fs::File> {
             return None;
         }
     };
-    let until = Instant::now() + defaults::millis("health.exit_lock_wait_ms");
+    let until = Instant::now() + wait;
     loop {
         // SAFETY: `f` is an open file owned by this scope, so its descriptor is valid; `flock` takes only the descriptor and a flag.
         if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
@@ -88,16 +103,12 @@ fn lock_ring(dir: &std::path::Path) -> Option<std::fs::File> {
             crate::discard::note(kind, &e.to_string());
             return None;
         }
-        std::thread::sleep(defaults::millis("health.exit_lock_poll_ms"));
+        std::thread::sleep(defaults::millis("health.exit_lock_poll_ms").min(until.saturating_duration_since(Instant::now())));
     }
 }
 
 /// Append one row and trim the ring to its row and byte bounds (oldest rows first).
 pub fn append_in(dir: &std::path::Path, kind_name: &str, detail: &str, uptime_s: u64, rss_kb: u64, pid: u32) {
-    // The read-modify-write below is one critical section: concurrent starts (several clients, a supervisor start) would otherwise
-    // each read the same ring and the last rename would drop the others' rows. The lock is a sibling file, held until this returns.
-    let Some(_guard) = lock_ring(dir) else { return };
-    let mut ring = rows(dir);
     let max = defaults::num("health.exit_detail_max") as usize;
     let detail: String = detail.chars().take(max).collect();
     let mut row = Map::new();
@@ -107,18 +118,72 @@ pub fn append_in(dir: &std::path::Path, kind_name: &str, detail: &str, uptime_s:
     row.insert(field("rss").into(), Value::from(rss_kb));
     row.insert(field("kind").into(), Value::from(kind(kind_name)));
     row.insert(field("detail").into(), Value::from(detail));
-    ring.push(Value::Object(row));
+    let started = Instant::now();
+    let result = publish(dir, Value::Object(row), |tmp, bytes| atomic::stage(tmp, bytes, atomic::Style::default()));
+    let bytes = match &result {
+        Ok(None) => return, // Lock contention was already reported.
+        Ok(Some(bytes)) => *bytes,
+        Err(_) => 0,
+    };
+    crate::web::io::path_op(&file(dir), bytes, result.is_ok(), true, Some(started.elapsed().as_micros() as u64));
+    crate::discard::logged(defaults::text("health.exit_ring_write_kind"), result);
+}
+
+fn encode(mut ring: Vec<Value>, row: &Value) -> std::io::Result<Vec<u8>> {
+    ring.push(row.clone());
     let keep = defaults::num("health.exit_ring_rows") as usize;
     if ring.len() > keep {
         ring.drain(..ring.len() - keep);
     }
     let cap = defaults::num("health.exit_ring_bytes") as usize;
-    let mut bytes = serde_json::to_vec(&ring).unwrap_or_default();
+    let mut bytes = serde_json::to_vec(&ring)?;
     while bytes.len() > cap && !ring.is_empty() {
         ring.remove(0);
-        bytes = serde_json::to_vec(&ring).unwrap_or_default();
+        bytes = serde_json::to_vec(&ring)?;
     }
-    crate::discard::logged(defaults::text("health.exit_ring_write_kind"), crate::atomic::write(file(dir), bytes));
+    Ok(bytes)
+}
+
+// Never hold the flock across sync_all. Older engines also publish by rename
+// under this same lock, so compare the snapshot while locked before replacing.
+// Losing a race costs another sync, but never overwrites the winning append.
+fn publish(dir: &std::path::Path, row: Value, mut stage: impl FnMut(&std::path::Path, &[u8]) -> std::io::Result<()>) -> std::io::Result<Option<u64>> {
+    enum Attempt {
+        Published,
+        Retry(Vec<u8>),
+        Busy,
+    }
+    let path = file(dir);
+    let style = atomic::Style::default();
+    let mut wait = defaults::millis("health.exit_lock_wait_ms");
+    let mut prior = snapshot(dir)?;
+    // Stop after one ring's worth of conflicts even if the lock is always free.
+    for _ in 0..=defaults::num("health.exit_ring_rows") {
+        let bytes = encode(decode(&prior), &row)?;
+        let tmp = atomic::tmp_path(&path, style);
+        let attempt = (|| -> std::io::Result<Attempt> {
+            stage(&tmp, &bytes)?;
+            let start = Instant::now();
+            let Some(_guard) = lock_ring(dir, wait) else { return Ok(Attempt::Busy) };
+            wait = wait.saturating_sub(start.elapsed());
+            let current = snapshot(dir)?;
+            if current != prior {
+                return Ok(Attempt::Retry(current));
+            }
+            atomic::replace(&tmp, &path, style)?;
+            Ok(Attempt::Published)
+        })();
+        if !matches!(attempt, Ok(Attempt::Published)) {
+            crate::discard::harmless(std::fs::remove_file(tmp)); // An unpublished candidate, possibly never created.
+        }
+        match attempt? {
+            Attempt::Published => return Ok(Some(bytes.len() as u64)),
+            Attempt::Busy => return Ok(None),
+            Attempt::Retry(current) => prior = current,
+        }
+    }
+    crate::discard::note(defaults::text("health.exit_ring_lock_kind"), &std::io::ErrorKind::WouldBlock.to_string());
+    Ok(None)
 }
 
 /// Counts per kind over the retained ring, the last N rows (`health.exit_status_rows`), oldest first.

@@ -530,19 +530,24 @@ struct Running {
 fn running(tg: &Target, scratch: &Path) -> Running {
     let rec = read_record();
     let sha = sha_of(&tg.engine);
-    let same_as_record = sha.is_some() && rec["sha"].as_str() == sha.as_deref();
+    let same_as_record = sha.is_some() && rec.get("sha").and_then(Value::as_str) == sha.as_deref();
     let status = client::status_value();
-    let version = status["version"]
-        .as_str()
+    let version = status
+        .get("version")
+        .and_then(Value::as_str)
         .map(str::to_string)
-        .filter(|_| status["running"] == json!(true))
-        .or_else(|| rec["version"].as_str().map(str::to_string).filter(|_| same_as_record))
+        .filter(|_| status.get("running").and_then(Value::as_bool) == Some(true))
+        .or_else(|| rec.get("version").and_then(Value::as_str).map(str::to_string).filter(|_| same_as_record))
         .unwrap_or_else(|| {
             let envs = scratch_env(scratch, tg.roots.first().map(PathBuf::as_path));
             first_line(&run(&tg.engine, &["version"], &envs, defaults::secs("routine.call_timeout_s"), scratch, None).out)
         });
-    let built = if same_as_record { rec["built_at"].as_u64().unwrap_or_else(|| mtime_s(&tg.engine)) } else { mtime_s(&tg.engine) };
-    let source = if same_as_record { rec["source"].as_str().unwrap_or(t("routine.source_manual")).to_string() } else { t("routine.source_manual").to_string() };
+    let built = if same_as_record { rec.get("built_at").and_then(Value::as_u64).unwrap_or_else(|| mtime_s(&tg.engine)) } else { mtime_s(&tg.engine) };
+    let source = if same_as_record {
+        rec.get("source").and_then(Value::as_str).unwrap_or(t("routine.source_manual")).to_string()
+    } else {
+        t("routine.source_manual").to_string()
+    };
     Running { version, sha, built, source }
 }
 
@@ -958,7 +963,7 @@ impl Drop for Hold {
 
 fn daemon_pid() -> Option<u32> {
     let s = client::status_value();
-    (s["running"] == json!(true)).then(|| s["pid"].as_u64().and_then(|p| u32::try_from(p).ok())).flatten()
+    (s.get("running").and_then(Value::as_bool) == Some(true)).then(|| s.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok())).flatten()
 }
 
 fn alive(pid: u32) -> bool {
@@ -1199,8 +1204,8 @@ fn precheck(o: &Opts, src: &Source, tg: &Target, scratch: &Path, log: &mut Log) 
     log.say(defaults::render("routine.line_new_binary", &[("path", &src.engine.display()), ("version", &pre.version), ("sha", &short(&pre.sha))]));
     let facts = run(&src.engine, &["version", "--json"], &envs, limit, scratch, None);
     if let Ok(j) = serde_json::from_str::<Value>(facts.out.trim()) {
-        pre.hook_min = j["compat"]["hook_min"].as_str().unwrap_or_default().to_string();
-        pre.web_min = j["compat"]["web_min"].as_str().unwrap_or_default().to_string();
+        pre.hook_min = j.pointer("/compat/hook_min").and_then(Value::as_str).unwrap_or_default().to_string();
+        pre.web_min = j.pointer("/compat/web_min").and_then(Value::as_str).unwrap_or_default().to_string();
     }
     if let Some(h) = &src.hook {
         let args: Vec<&str> = defaults::list("routine.hook_version_args");
@@ -1437,9 +1442,16 @@ struct Restored {
 fn restore_files(dir: &Path, manifest: &Value) -> Result<usize, String> {
     let mut n = 0;
     let aside = dir.join(t("routine.added_dir"));
-    for e in manifest["entries"].as_array().into_iter().flatten().rev().chain(manifest["bins"].as_array().into_iter().flatten()) {
-        let Some(dst) = e["dst"].as_str().map(PathBuf::from) else { continue };
-        match e["backup"].as_str().map(PathBuf::from) {
+    for e in manifest
+        .get("entries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .rev()
+        .chain(manifest.get("bins").and_then(Value::as_array).into_iter().flatten())
+    {
+        let Some(dst) = e.get("dst").and_then(Value::as_str).map(PathBuf::from) else { continue };
+        match e.get("backup").and_then(Value::as_str).map(PathBuf::from) {
             Some(b) if std::fs::symlink_metadata(&b).is_ok() => {
                 if std::fs::symlink_metadata(&dst).is_ok_and(|m| m.is_dir()) || b.is_dir() && std::fs::symlink_metadata(&dst).is_ok() {
                     let to = aside.join(format!("{}-{}", n, dst.file_name().unwrap_or_default().to_string_lossy()));
@@ -1943,7 +1955,7 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
         let manifest = dir.join(t("routine.manifest_file"));
         let unprepared = match std::fs::read_to_string(&manifest) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir.is_dir(),
-            Ok(text) => serde_json::from_str::<Value>(&text).is_ok_and(|m| m["prepared"] == false),
+            Ok(text) => serde_json::from_str::<Value>(&text).is_ok_and(|m| m.get("prepared").and_then(Value::as_bool) == Some(false)),
             _ => false,
         };
         if unprepared {
@@ -1975,11 +1987,11 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
                 let from = std::fs::read_to_string(dir.join(t("routine.manifest_file")))
                     .ok()
                     .and_then(|m| serde_json::from_str::<Value>(&m).ok())
-                    .map(|m| m["from"].clone())
+                    .and_then(|m| m.get("from").cloned())
                     .unwrap_or(Value::Null);
                 let record = with_recorded_root(
                     json!({
-                        "version": from["version"], "sha": sha, "source": from["source"].as_str().unwrap_or(t("routine.source_manual")),
+                        "version": from.get("version"), "sha": sha, "source": from.get("source").and_then(Value::as_str).unwrap_or(t("routine.source_manual")),
                         "time": now_s(), "built_at": mtime_s(&tg.engine), "rolled_back_from": dir.display().to_string(),
                     }),
                     o.auto,
@@ -2131,7 +2143,7 @@ fn install_from(o: &Opts, src: &Source, tg: Target, scratch: &Path, log: &mut Lo
         sweep::run(src.tree.as_deref(), &tg.roots, true, true, &mut |l| log.say(l));
         return (
             Done::Ok,
-            json!({"action": "install", "dry_run": true, "plan": {"roots": tg.roots.len(), "same_binary": same}, "from": head["from"], "to": head["to"]}),
+            json!({"action": "install", "dry_run": true, "plan": {"roots": tg.roots.len(), "same_binary": same}, "from": head.get("from"), "to": head.get("to")}),
         );
     }
     do_install(o, src, &tg, &pre, &cur, same, new_built, scratch, log, head)
@@ -2341,7 +2353,7 @@ fn fail_and_restore(jdir: &Path, tg: &Target, pre: &Pre, cur: &Running, scratch:
     log.say(defaults::render("routine.line_auto_rollback", &[("sha", &short(&pre.sha))]));
     let hold = Hold::take(tg);
     let mut out = json!({
-        "action": "install", "rolled_back": true, "problems": problems, "from": head["from"], "to": head["to"],
+        "action": "install", "rolled_back": true, "problems": problems, "from": head.get("from"), "to": head.get("to"),
         "daemon": head.get("daemon"), "unit_refresh": head.get("unit_refresh"), "not_validated": head.get("not_validated"),
     });
     match restore(jdir, tg, scratch, head.get("unit_refresh").is_some_and(refresh_left_unloaded), log) {

@@ -122,10 +122,9 @@ fn a_primary_edit_inside_a_live_lane_is_held_unless_the_lead_is_silent() {
 fn an_anti_hall_report_is_never_held_by_a_live_lane() {
     let fx = fixture("dogfood");
     write_summary(&fx, &lane(&fx, "fix #12 on branch fix/x", json!({"branch": "fix/x"})));
-    for cmd in [
-        "ah-engine defect dogfood --check chain-of-command-guard --text 'held: fix #12 on fix/x'",
-        "ah-engine defect report --sym 'fix #12' --repro 'fix/x'",
-    ] {
+    for cmd in
+        ["ah-engine defect dogfood --check chain-of-command-guard --text 'held: fix #12 on fix/x'", "ah-engine defect report --sym 'fix #12' --repro 'fix/x'"]
+    {
         let v = spawn(&fx, cmd);
         assert!(!refused(&v) && !v.contains("live lane"), "{cmd}: {v}");
     }

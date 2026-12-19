@@ -2,14 +2,15 @@
 
 How to build, test, run and release anti-hall from a fresh checkout on macOS on Apple silicon (Linux, Apple Intel and native Windows are coming soon, not supported yet). It covers the plugin (skills, TOML defaults, engine rule logic) and the `ah-engine/` Rust engine. Anything not built yet is marked **planned (D-n)**, where `D-n` is an entry in [`ah-engine/DECISIONS.md`](../ah-engine/DECISIONS.md).
 
-Every shell command in this guide is run by `ah-engine/scripts/doc-check.sh` in a fresh clone (see [Keeping this guide true](#keeping-this-guide-true)). A command that needs credentials, installs something globally or writes outside the clone is marked as skipped there.
+The fenced shell examples in this guide are exercised by `ah-engine/scripts/doc-check.sh` in a fresh clone (see [Keeping this guide true](#keeping-this-guide-true)). A command that needs credentials, installs something globally or writes outside the clone is marked as skipped there.
 
 ## Prerequisites
 
 | Tool | Version | Used for |
 |---|---|---|
 | Rust | `1.99.0`, pinned in [`ah-engine/rust-toolchain.toml`](../ah-engine/rust-toolchain.toml) with `rustfmt` and `clippy` | building and testing `ah-engine/` |
-| Node.js | 22 or newer, optional | only the repo tools (`tools/`, `evals/`, the parity harnesses against the Node backup in `plugins/anti-hall-node`); anti-hall itself needs no Node |
+| cargo-nextest | 0.9.146 in quick CI | process isolation for the full and focused test gates |
+| Node.js | 22 or newer | repository tools and live parity against the Node backup in `plugins/anti-hall-node` |
 | git | any recent | everything |
 | `actionlint` | tested with 1.7.12 | linting `.github/workflows/*.yml` |
 | `shellcheck` | tested with 0.11.0 | linting the shell scripts |
@@ -50,9 +51,70 @@ cd anti-hall
 git switch dev
 ```
 
-Work happens on `dev`; the engine work is on `engine-proto` until it merges ([Branches and pull requests](#branches-and-pull-requests)). Run everything below from the repository root unless a block says otherwise.
+Use a work branch based on `dev` ([Branches and pull requests](#branches-and-pull-requests)). Run everything below from the repository root unless a block says otherwise.
 
-## Build the engine
+## Choose the smallest useful check
+
+Use the pinned Rust toolchain and cargo-nextest. Affected verification also needs Python 3.9 or later. The repository-root `./dev` entry point
+keeps Cargo caches, uses a temporary HOME, removes inherited agent profile paths and
+sets two build jobs by default. Keep the worktree target warm. On a shared Mac
+also use the host build lock and `nice -n 19` outside the command. Run one suite at a time.
+For integration and policy checks build the launcher from `ah-launcher/` with
+`cargo build --release --locked` and export AH_HOOK_BIN and AH_LAUNCHER_BIN
+as the absolute path to its target/release/ah-hook. For parity use the repository Node version.
+
+| Tier | Scope and proof |
+|---|---|
+| 0 · Inspect | Find the owning Cargo.toml, callers and tests. Documentation prose alone needs link and command checks. |
+| 1 · Compile | `./dev check ah-store` checks one package. `./dev check --changed` uses the merge base with origin/dev (override AH_DEV_BASE), including local and untracked paths. Only existing member Rust sources can narrow it. Missing merge bases, foundations (ah-core, ah-loadscale, ah-shellwords, ah-installrec), empty, deleted, shared and unknown changes check the workspace. This is a compile hint only. |
+| 2 · Focus | `./dev test ah-store budget` selects that library module. Omit the module for the library. `./dev test ah-daemon schedule` runs the timed module alone. `./dev it reference` selects an integration module. The default profile excludes soak. Ignored tests need an explicit run. |
+| 3 · Integrate | `./dev verify --changed` chooses the affected tests and policy. For a known library use `./dev lane -p ah-store budget` for the module and policy. `./dev lane budget` retains cross-package discovery. For core, shared configuration, cross-package or selection changes include `./dev verify` for workspace quick coverage plus relevant excluded tests. This builds the optimized test-fast profile on first use. It keeps debug assertions in ah-harness and ah-scan so the host CLI guard stays active and test commands use the fixture’s identity. Explicit chain detection still exercises process ancestry. Budget for a separate build when switching from debug. Check separate launcher and web consumers when their inputs change. |
+| 4 · Dev PR | Review the diff, run formatting, lint and applicable local gates. See CI below. |
+| 5 · Main and release | Follow the full test, production smoke, packaging, install and rollback checks in `RELEASING.md`. Keep shipping release profiles intact. |
+| 6 · Extended | Run soak, memory, stress, performance, parity and extended property tests on a quiet host on an authorized train or dispatch. No automatic engine schedule. |
+
+### Affected verification
+
+Use `./dev verify --changed` from the repository root. It prints the paths,
+packages and integration modules before executing. The base is the merge base
+of HEAD and origin/dev. To review only edits since a known revision, set
+`AH_DEV_BASE` to that revision. This includes staged, unstaged and untracked
+files. A local base omits earlier committed changes, so leave it unset for PRs.
+
+- Member Rust sources select that package and transitive workspace consumers
+  from Cargo metadata, including optional, build and test dependencies.
+  The engine package includes its integration binaries. A widely used crate
+  can still select almost the entire suite.
+- A registered `tests/it/<module>.rs` with test cases selects that entire
+  module, including cases normally excluded by quick. Each module runs
+  separately, even with shared edits. Quick omits these already selected
+  modules. Helpers without direct cases and modules with public items or
+  exported macros also select workspace quick to cover fixture consumers.
+- Shared inputs, manifests, plugin and workflow edits, deletions, renames,
+  an empty diff or a missing base select workspace quick. Git and metadata
+  errors fail the command. Check independent launcher and web consumers too.
+- Each path includes policy. Narrow runs use `it` and `no_node`. Keep these
+  targets aligned with the workspace policy profile. An empty selection fails.
+  The full workspace quick command remains `./dev verify`. Both commands
+  disable retries. To vary test concurrency independently of compilation,
+  set `NEXTEST_TEST_THREADS` (two by default).
+- From ah-engine run `python3 -B scripts/test_affected.py` for the Git and
+  metadata cases. Run the full gate after changing selection itself.
+
+Read the nextest binary and executed count. An unknown module, a missing member and a
+profile selecting zero tests must fail. Run `ah-engine/scripts/test-selection.sh` to test
+selection itself. Preserve stderr and exit status. A Cargo failure before the test banner
+is a build or discovery failure. For machine-readable discovery use
+`cargo nextest list --workspace --lib --message-format json` in ah-engine.
+Inspect the first error. If it recurs, compare the base with the same toolchain, HOME,
+profile, load and fixtures. Minimize after two failed corrections. Record new instability
+with a reproducer and responsible component. Keep critical cases blocking.
+
+For the dependency map, current measurements, CI evidence and incident procedure see
+[the engineering audit](ENGINEERING-AUDIT.md). For agent workflow use the project
+engine-lane and engine-debug skills under `.claude/skills` and `.agents/skills`.
+
+## Build the shipping engine
 
 ```sh
 cd ah-engine
@@ -71,28 +133,28 @@ ah-engine/scripts/build.sh --checks
 
 ### Faster local builds
 
-Measured on one Apple-silicon machine (16 cores, `-j4`, single runs, so read differences under about 5 s as noise). Build times of the `ah-engine` crate with its 36 test executables:
+Historical measurements recorded 2026-10-25 (0a03cb37b) on one Apple-silicon machine (16 cores, `-j4`, single runs, so read differences under about 5 s as noise). Build times of the `ah-engine` crate with its 36 test executables:
 
 | Build | Wall-clock |
 |---|---|
 | `cargo test --no-run`, dev profile, empty target dir | 57-68 s |
 | the same after a one-line edit | 26-30 s |
 | `cargo test --profile ci-test --no-run`, empty target dir | 104 s |
-| `cargo test --release --no-run`, empty target dir (what the ubuntu gate builds) | 388 s |
+| `cargo test --release --no-run`, empty target dir | 388 s |
 
 - **Use the dev profile while you iterate.** It already sets `debug = "line-tables-only"`; setting `debug = false` or full debuginfo instead measured the same (57 s each, cold). Do not expect a gain from tuning it further.
 - **`CARGO_INCREMENTAL=0`** did not make the local dev build faster or slower here (53 s cold and 26 s after an edit, against 57 s and 26-30 s with incremental on). It matters for a compiler cache: the sccache documentation says incrementally compiled crates cannot be cached, so set it when you use sccache. I did not measure sccache.
 - **One target directory per clone.** Cargo locks the whole build directory: two builds in one `CARGO_TARGET_DIR` run one after the other (the second prints `Blocking waiting for file lock on build directory`), while two builds in separate target dirs ran in parallel (6.4 s each against 6.5 s plus 4.5 s of waiting, in a small test crate). So do not point several clones or agents at one shared `CARGO_TARGET_DIR`; keep the default `ah-engine/target` in each clone. Give it room: a dev test build is about 3 GB.
 - **`SCCACHE_BASEDIRS`** (sccache documentation, not measured here): sccache keys include absolute paths, so clones in different directories only share cache hits when `SCCACHE_BASEDIRS` names their common parent. Set `RUSTC_WRAPPER=sccache` and `SCCACHE_BASEDIRS=<parent of your clones>` in your shell, never in a committed `.cargo/config.toml`. The crate you are editing is rebuilt either way; the cache saves the dependencies.
-- **Release builds are the slow ones.** The `ci-test` profile builds the same test binaries 3.7 times faster than `--release`. Tests that need a release build (`mem_reload`, the latency budgets) still need `--release`.
+- **Release builds are the slow ones.** In the historical sample the release test build took 3.7 times as long as `ci-test`. The reload memory guard still requires release. The timed profile is configurable.
 - **Regenerate the generated files with one command**, `cargo run -q --bin ah-regen` (from `ah-engine/`): it rewrites `REFERENCE.md`, the hook files and the engine skills, and lists what changed. `--check` only lists them and exits 1 when a file is stale.
 
 ## Run the tests
 
 | Suite | Command | Where |
 |---|---|---|
-| Engine, everything | `./test.sh` | `ah-engine/` |
-| Engine, one former file (now a module of the single `it` test binary) | `cargo test --locked --test it -- <name>::` or `cargo nextest run -E 'test(/^<name>::/)'` | `ah-engine/tests/it/<name>.rs` |
+| Engine, full local gate | `./test.sh` | `ah-engine/` |
+| Engine, one former file (now a module of the single `it` test binary) | `./dev it <name>` | Repository root, for `ah-engine/tests/it/<name>.rs` |
 | Engine, lint and docs | `cargo fmt --check`, clippy, `cargo doc` | `ah-engine/` |
 
 All engine integration tests are ONE binary (`ah-engine/tests/it/main.rs`, one `mod` per former `tests/<name>.rs`), so the
@@ -105,7 +167,7 @@ plus the `no_node` harness (`tests/no_node/`). Some modules `set_var` process-gl
 Under plain `cargo test`, run such a module on its own (`cargo test --test it -- <name>::`), never the whole `it` binary at
 once. Add a new test as a module of `tests/it/` (declare it in `main.rs`), not as a new file in `tests/`.
 
-**Engine.** `./test.sh` runs the whole suite, then fails if any `ah-engine serve` daemon from this build tree is still alive (tests reap their own daemons and use their own `HOME`). Run one test runner at a time.
+**Engine.** `./test.sh` runs the selected full profile, then fails if any `ah-engine serve` daemon from this build tree is still alive (tests reap their own daemons and use their own `HOME`). Run one test runner at a time.
 
 <!-- doc-check: long -->
 ```sh
@@ -115,34 +177,48 @@ cd ah-engine
 
 ```sh
 cd ah-engine
-cargo test --locked --test it -- no_hardcoded_tunables::
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
+cargo nextest run --locked --test it --no-tests=fail -E 'test(/^no_hardcoded_tunables::/)'
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 ```
 
-**Engine test runner.** `./test.sh` uses [cargo-nextest](https://nexte.st) when it is installed (`cargo install --locked cargo-nextest`): one process per test, a per-test timeout from `ah-engine/.config/nextest.toml` (a hung test is killed and named instead of stalling the run), and the doctests through `cargo test --doc`. Without it, `./test.sh` prints how to install it and falls back to plain `cargo test`. Extra arguments go to the runner, so `./test.sh --no-fail-fast` works either way.
+**Engine test runner.** Install [cargo-nextest](https://nexte.st) with
+`cargo install --locked cargo-nextest --version 0.9.146`. Both `./test.sh` and
+`scripts/build.sh --checks` require process isolation and stop if nextest is missing.
+The latter uses the all-tests nextest filter with the debug Cargo profile for its checks.
+Both run doctests separately through Cargo. The full runner accepts nextest flags
+such as `--no-fail-fast`. Keep the full gate unfiltered for integration.
 
-**Test packs (which tests when).** Three tiers, defined in one place, `ah-engine/.config/nextest.toml` (profiles `policy`, `lane`, `dev`, `release`; every name list lives there, none in code). Run them from `ah-engine/` with `nice -n 10`, `-j 2`:
-
-| Pack | Command | What runs | Count / time |
-|---|---|---|---|
-| LANE | `scripts/lane-tests.sh <module>...` (= `cargo nextest run -j 2 --profile policy`, then `cargo nextest run -j 2 --profile lane -E 'test(~<module>)'`) | the touched module's tests (never the Node parity lanes, benches, soak or wall-clock drills) plus the policy gates: `no_hardcoded_tunables`, `no_compiled_config`, `compiled_logic_gate`, `process_env_reads`, `temp_leaks`, `defaults_keys`, `docs_coverage`, `reference`, `hooks_files`, `no_node` and the ratchets | seconds to a few minutes |
-| DEV | `cargo nextest run -j 2 --profile dev` (before each live deploy) | policy gates; one recorded-golden replay per guard that BLOCKS (command and git for force push and destructive git, edit, merge, api, ask, broad-kill, ship-it, task, tasklist, speculation, verify-first), the dispatcher's block and fail-closed path, launcher and wrapper fail-open drills, crash-loop breaker and rollback, config load and hot swap, ack protocol basics, memory / CPU budget reporting. No live Node | 256 tests, about 5 min at `-j 2` |
-| RELEASE | `AH_LIVE_NODE=1 cargo nextest run --profile release` (`AH_TEST_PROFILE=release ./test.sh` adds the clippy gate and the timed pass) | everything: goldens, replay, live-Node parity, soak, benches and heavy sweeps. Node parity runs only here and in the nightly | whole suite |
-
-Other profiles: `default` (a local full run without the soak), `quick` (the PR-into-`dev` gate: the `lane` base minus the daemon-heavy e2e groups, `reliability`, the memory tests and the no-Node harness; the full pack runs them on PRs into `main`, pushes to `main`, the nightly, a dispatch, or a `dev` PR labelled `full-ci`), `ci` (the full pack's gate), `nightly` (the schedule and a version tag; `test.sh` sets `AH_LIVE_NODE=1` for `nightly` and `release`), `soak`, `record`. To change what a pack runs, edit its `default-filter` in `nextest.toml`; `cargo nextest list --profile dev` shows the result. Every Node parity lane gets a 300 s timeout (heavy sweeps 1800 s) in every profile.
+**Test packs.** The filters live in `ah-engine/.config/nextest.toml`. From ah-engine use
+`scripts/lane-tests.sh <module>...` for policy and module checks, and
+`cargo nextest run --workspace -j 2 --profile dev` before a live deploy.
+The lane excludes parity, benches, soak and wall-clock drills. Use a module path
+such as `schedule` with the explicit focused command above for excluded unit tests.
+For an authorized full train use `AH_LIVE_NODE=1 AH_TEST_PROFILE=release ./test.sh`.
+The standalone default excludes soak. The ci profile excludes heavy sweeps and
+some performance tests. The nightly profile is available for dispatch and tags.
+`./test.sh` remains a deliberate release-cost gate, including release memory validation.
+For the bulk suite `AH_TEST_CARGO_PROFILE=ci-test` avoids fat LTO. The timed pass
+inherits that profile unless AH_TEST_TIMED_PROFILE is explicitly set.
+Use nextest for isolation. Plain cargo test runs a binary's tests in one process and
+can leak environment mutations between cases.
 
 **Engine-vs-Node replays start the daemon first.** A replay that compares the engine with the Node hooks event by event (the frozen-sample replay of a release train) starts the engine daemon and waits until `ah-engine ctl ping` answers before it sends the first event. Events sent while no daemon listens measure the daemon's start-up window, not the engine's verdicts: before the cold-start fix every such call answered nothing, which showed up as the engine being weaker than Node on the first rows of a run, at a different row each run.
 
-**Wall-clock assertions.** A test that asserts "took under N" stretches its upper bound with `common::scaled(Duration)` / `scaled_ms(u64)` (`ah-engine/tests/common/scale.rs`): the factor is `AH_TEST_TIME_SCALE` when set, else `ceil(load1 / (cores * load_per_core))` (both thresholds in `ah-engine/tests/budgets.toml`, `[time_scale]`), so it is 1 on a quiet machine and a bound is then exactly as written. Scale only an upper bound, never a "waited at least" lower bound. Set `AH_TEST_TIME_SCALE=1` to force the strict bound when checking the product's real contract.
+**Wall-clock assertions.** `common::scaled` in `ah-engine/tests/common/scale.rs`
+scales upper bounds only. `AH_TEST_TIME_SCALE` overrides the load factor. Debug
+builds still multiply by `time_scale.debug_factor` (5 in `tests/budgets.toml`).
+For strict timing use an optimized build without debug assertions and
+`AH_TEST_TIME_SCALE=1`. Never scale a lower bound.
 
-**Mutation testing.** `ah-engine/scripts/mutants.sh <module>` runs [cargo-mutants](https://mutants.rs) on one `src/checks/` module (`cargo install --locked cargo-mutants`): it changes the code (flips a comparison, replaces a function body) and expects a test to fail; a surviving mutant is behaviour no test pins, or an equivalent mutant (a change with no observable effect, to be ignored). It is not part of the default gate: a run builds once per mutant, so scope it to one module. Config: `ah-engine/.cargo/mutants.toml`; survivors are listed in `target/mutants.out/missed.txt`.
+**Mutation testing.** `ah-engine/scripts/mutants.sh <module>` runs [cargo-mutants](https://mutants.rs) on one member’s `src/checks/` module (`cargo install --locked cargo-mutants`): it changes the code (flips a comparison, replaces a function body) and expects a test to fail; a surviving mutant is behaviour no test pins, or an equivalent mutant (a change with no observable effect, to be ignored). It is not part of the default gate: a run builds once per mutant, so scope it to one module. The `git` target covers Rust helpers in ah-scan. The guard decision also depends on plugin logic. The `emit_dedupe` target belongs to ah-checks. Configuration lives in `ah-engine/.cargo/mutants.toml`; survivors are listed in `target/mutants.out/missed.txt`.
 
 <!-- doc-check: skip (a mutation run takes minutes; install cargo-mutants first) -->
 ```sh
 cd ah-engine
 scripts/mutants.sh git --list
+scripts/mutants.sh emit_dedupe --list
 ```
 
 **Heap diagnostics.** `ah-engine diag heap <payloads>` replays hook payloads (a JSON file, a JSON-lines file, or a directory of them) through every built-in check in one process and prints, per check, the heap peak, the bytes still allocated afterwards and the total allocated, measured with [dhat](https://docs.rs/dhat). It exists only in a build with `--features diag` (the release binary does not contain it), and it runs against a scratch `HOME`, never the real one. Use it to find which check holds memory on real payloads; RSS cannot, because macOS keeps freed pages. Read `current` with care: the first evaluation of a check includes one-time lazy state (compiled regexes), so a non-zero `current` is often a cache, not a leak; compare `peak` and `total` across checks.
@@ -150,8 +226,9 @@ scripts/mutants.sh git --list
 <!-- doc-check: long -->
 ```sh
 cd ah-engine
-printf '%s\n' '{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/tmp","tool_input":{"command":"git status"}}' > "$HOME/payloads.jsonl"
-cargo run -q --locked --features diag -- diag heap "$HOME/payloads.jsonl"
+payloads=$(mktemp /tmp/ah-payloads.XXXXXX)
+printf '%s\n' '{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/tmp","tool_input":{"command":"git status"}}' > "$payloads"
+cargo run -q --locked --features diag -- diag heap "$payloads"
 ```
 
 `diagnostics.allocator` is the configured daemon allocator value (`jemalloc` by default, or `system`). The runtime switch is `AH_ENGINE_ALLOCATOR`: the engine reads that variable once with `getenv` before the first allocation; exactly `system` selects the system allocator, and unset or any other value selects jemalloc. The client passes the key through at daemon spawn: if `AH_ENGINE_ALLOCATOR` is not already set it reads `diagnostics.allocator` and sets the variable on the daemon (an invalid value is logged as `alloc_invalid` and falls back to jemalloc); set `AH_ENGINE_ALLOCATOR=system` directly to override for profiler runs. On macOS run the scratch daemon with `MallocStackLogging=1`, reproduce the hook, then inspect it with `malloc_history <pid> <address>`; on Linux run the same workload under `heaptrack -- ah-engine serve` (or start a scratch daemon through `heaptrack`) and open the resulting trace with `heaptrack_gui`. Under `system`, `status --memory` still reports the active allocator and counted Rust heap, while jemalloc stats are shown as `n/a`.
@@ -162,16 +239,18 @@ cargo run -q --locked --features diag -- diag heap "$HOME/payloads.jsonl"
 ```sh
 cd ah-engine
 cargo build --locked --profile profiling --features jemalloc-prof --bin ah-engine
-_RJEM_MALLOC_CONF=prof:true,lg_prof_sample:19,lg_prof_interval:30,prof_final:true,prof_prefix:/tmp/ahprof/jeprof \
-  HOME=/tmp/ahprof/home AH_ENGINE_DIR=/tmp/ahprof/state target/profiling/ah-engine hook --event SessionStart < payload.json
-jeprof --text --base /tmp/ahprof/jeprof.<pid>.0.i0.heap target/profiling/ah-engine /tmp/ahprof/jeprof.<pid>.9.i9.heap
 ```
+
+For a manual profile, use the scratch daemon example below with the profiling
+binary, set `_RJEM_MALLOC_CONF` to include a unique `prof_prefix` inside the
+scratch directory, and supply the input that reproduced the incident. Compare
+two actual dumps with `jeprof --text --base "$FIRST" "$E" "$LAST"`.
 
 After you change a command, setting, metric, impact kind or check, regenerate the reference. A test fails when `REFERENCE.md` differs from the generated text.
 
 ```sh
 cd ah-engine
-cargo run -q --locked -- docs --format md > REFERENCE.md
+cargo run -q --locked -- docs --format md --out REFERENCE.md
 git diff --stat -- REFERENCE.md
 ```
 
@@ -187,7 +266,7 @@ A property or fuzz failure is a real bug: fix it at the root, check what the Nod
 
 ```sh
 cd ah-engine
-PROPTEST_CASES=20000 cargo test --locked --test it -- prop_parsers::
+PROPTEST_CASES=20000 cargo nextest run --locked --test it --no-tests=fail -E 'test(/^prop_parsers::/)'
 ```
 
 <!-- doc-check: skip (needs the nightly toolchain and cargo-fuzz, and runs for a bounded time) -->
@@ -212,29 +291,50 @@ cargo bench --locked --bench parsers
 ~/.anti-hall/ah-engine/bin/ah-hook doctor --check
 ```
 
-A green local build is not a green CI run. CI runs on macOS Apple silicon (Linux is paused until release, #708), slower, with a real `HOME` and a detached `HEAD`; read the Actions result on your pull request. Never point anything you run at the real home: see "Isolation" in [CONTRIBUTING.md](../CONTRIBUTING.md).
+Check the hosted result separately. The engine workflow is currently disabled.
+When active it runs on macOS Apple silicon with a real `HOME` and a detached
+`HEAD` (Linux is paused until release, #708). Use a scratch home for local
+tests as described in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Run the plugin against a local engine
 
 The plugin's hooks run the thin client `~/.anti-hall/ah-engine/bin/ah-hook`, which calls the engine installed at `~/.anti-hall/ah-engine/bin/ah-engine` (the installer installs the release pinned by `ah-engine.lock` and never overwrites a binary it did not install, so a local build copied there stays). To keep a test run off your real home, exercise the engine directly, in a throwaway state directory (keep its path short, because the daemon's socket lives there):
 
 ```sh
+(
+set -e
 E="$PWD/ah-engine/target/release/ah-engine"
-export AH_ENGINE_DIR="$(mktemp -d /tmp/ah-dev.XXXXXX)"
-export AH_ENGINE_RULES="$PWD/plugins/anti-hall/engine/rules.json"
+scratch=$(mktemp -d /tmp/ah-dev.XXXXXX)
+mkdir "$scratch/home" "$scratch/state"
+unset CLAUDE_CONFIG_DIR CODEX_HOME
+export HOME="$scratch/home" AH_ENGINE_DIR="$scratch/state"
+export CLAUDE_PLUGIN_ROOT="$PWD/plugins/anti-hall" AH_ENGINE_PLUGIN_ROOT="$PWD/plugins/anti-hall"
+export AH_ENGINE_RULES="$AH_ENGINE_PLUGIN_ROOT/engine/rules.json"
 PAYLOAD='{"session_id":"dev","cwd":"/tmp","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin main"}}'
 
-# one check, in-process, no daemon: exit 2 and the reason on stderr is a block
-echo "$PAYLOAD" | "$E" check git || test $? -eq 2
+# Remain in the worktree for caller resolution. Only the daemon moves to HOME.
+# The command string is input data only. Check both the verdict and the reason.
+rc=0
+echo "$PAYLOAD" | "$E" check git 2>"$scratch/direct" || rc=$?
+test "$rc" -eq 2
+grep -i 'force push' "$scratch/direct"
 
-# the hook path: the client starts a daemon if none runs and prints the host's JSON answer (a block is exit 2); a check the
-# engine defers runs the hook's Node command from the fallback map, found through the plugin root
-export CLAUDE_PLUGIN_ROOT="$PWD/plugins/anti-hall" AH_ENGINE_PLUGIN_ROOT="$PWD/plugins/anti-hall"
-echo "$PAYLOAD" | "$E" hook --event PreToolUse --tool Bash --host claude --fallback-map "$CLAUDE_PLUGIN_ROOT/../anti-hall-node/hooks/ah-fallback.map.json" || test $? -eq 2
-# the daemon starts in the background while the first call is answered, so give it a few seconds to bind its socket
-for _ in 1 2 3 4 5 6 7 8 9 10; do "$E" ctl ping >/dev/null 2>&1 && break; sleep 1; done
-"$E" ctl ping
-"$E" stop
+AH_ENGINE_IDLE_EXIT_S=12 "$E" serve >"$AH_ENGINE_DIR/serve.out" 2>&1 &
+DAEMON=$!
+trap 'kill "$DAEMON" 2>/dev/null || true; wait "$DAEMON" || true' EXIT
+# Workspace callers can read status. Control verbs require a different role.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  test -s "$AH_ENGINE_DIR/daemon.run" && break
+  sleep 0.5
+done
+"$E" status --json | python3 -c 'import json,sys; s=json.load(sys.stdin); sys.exit(0 if s.get("running") and s.get("pid")==int(sys.argv[1]) else 1)' "$DAEMON"
+rc=0
+echo "$PAYLOAD" | "$E" hook --event PreToolUse --tool Bash --host claude 2>"$scratch/hook" || rc=$?
+test "$rc" -eq 2
+cmp "$scratch/direct" "$scratch/hook"
+wait "$DAEMON"  # scratch daemon drains on idle
+trap - EXIT
+)
 ```
 
 ## Install for development
@@ -268,19 +368,28 @@ Check an install with `~/.anti-hall/ah-engine/bin/ah-engine doctor --check`, or 
 State lives in `~/.anti-hall/ah-engine/`, or in `AH_ENGINE_DIR` when set. The event log there is `ah-engine.log`: one line per start, crash, breaker change and failure, with secrets scrubbed. Every command accepts `--json`.
 
 ```sh
+(
+set -e
 E="$PWD/ah-engine/target/release/ah-engine"
-export AH_ENGINE_DIR="$(mktemp -d /tmp/ah-dev.XXXXXX)"
-export AH_ENGINE_RULES="$PWD/plugins/anti-hall/engine/rules.json"
+scratch=$(mktemp -d /tmp/ah-dev.XXXXXX)
+mkdir "$scratch/home" "$scratch/state"
+unset CLAUDE_CONFIG_DIR CODEX_HOME
+export HOME="$scratch/home" AH_ENGINE_DIR="$scratch/state"
+export CLAUDE_PLUGIN_ROOT="$PWD/plugins/anti-hall" AH_ENGINE_PLUGIN_ROOT="$PWD/plugins/anti-hall"
+export AH_ENGINE_RULES="$AH_ENGINE_PLUGIN_ROOT/engine/rules.json"
 "$E" serve >"$AH_ENGINE_DIR/serve.out" 2>&1 &
 DAEMON=$!
+trap 'kill "$DAEMON" 2>/dev/null || true; wait "$DAEMON" || true' EXIT
 for _ in 1 2 3 4 5 6 7 8 9 10; do "$E" ctl ping >/dev/null 2>&1 && break; sleep 0.5; done
 "$E" ctl ping                  # liveness: pong <version> <pid>
 "$E" status --json             # running, breaker, crashloop, rss, rules, counters
 "$E" metrics --json            # counters, gauges, latency percentiles
 "$E" config                    # effective config and where each value came from
 cat "$AH_ENGINE_DIR/ah-engine.log"
-"$E" ctl stop                  # also: reload (re-read rules and config)
-wait "$DAEMON" || true
+"$E" ctl stop
+wait "$DAEMON"
+trap - EXIT
+)
 ```
 
 If hooks seem slow or the engine seems absent, read `running`, `breaker` and `crashloop` in `status --json`; `ah-engine reset` clears a breaker or crash-loop stop. The troubleshooting table in [AH-ENGINE.md](AH-ENGINE.md) lists the rest. Run a daemon in the foreground with `ah-engine serve` to see it directly. To debug a check without a daemon, pipe a payload to `ah-engine check <name>`. Plugin hooks write under `~/.anti-hall/` and `<project>/.anti-hall/`; `~/.anti-hall/ah-engine/bin/ah-engine doctor` explains what is wrong.
@@ -327,23 +436,10 @@ roll back the engine on a hunch: roll back only when hooks exceed their timeout 
    `diagnostics.allocator` to `system` (or run one daemon with `AH_ENGINE_ALLOCATOR=system`) and attach the platform's tools
    (`MallocStackLogging` and `leaks` on macOS, `heaptrack` on Linux); the details are under "Heap diagnostics" above. Switch back
    to the default afterwards; the daemon must restart for either change.
-7. **Reproduce in a scratch home.** Never point an experiment at the live state. Copy what you need, read-only, into a scratch
-   directory and run a second daemon there:
-
-   ```text
-   SCRATCH=$(mktemp -d /tmp/ah-debug.XXXXXX)
-   ah-engine backup --to "$SCRATCH/snapshot"             # a consistent copy of the databases; the live ones are only read
-   cp ~/.anti-hall/ah-engine/ah-engine.log "$SCRATCH/"    # logs are plain files
-   export HOME="$SCRATCH/home" AH_ENGINE_DIR="$SCRATCH/state"
-   mkdir -p "$HOME" "$AH_ENGINE_DIR"
-   ah-engine serve >"$SCRATCH/serve.out" 2>&1 &           # its socket lives under AH_ENGINE_DIR, not next to the live one
-   DAEMON=$!
-   ah-engine ctl ping && ah-engine status --threads
-   kill "$DAEMON"                                          # by PID, never by name
-   ```
-
-   Run the block in a subshell so that `HOME` and `AH_ENGINE_DIR` change nothing in your own shell, and remove the scratch
-   directory when you are done.
+7. **Reproduce in a scratch home.** Run the isolated server block above in a subshell.
+   Start from empty state. For a state-dependent failure, use only an approved,
+   sanitized fixture with a documented restore path. Check `ctl ping` before replay.
+   Record the exact executable, configuration and fixture. Stop only the scratch daemon.
 
 **Worked example: a daemon at 55 to 60 % CPU with nothing to do.** `status` showed a healthy daemon (no restarts, no breaker). `status
 --threads` named one thread: `ah-dswire`, the DevSwarm wire, at 55 to 60 % of a core while every hook worker was idle. The work
@@ -356,29 +452,28 @@ open store. The proof is the same counters: a failing-first test saw 20 idle rec
 benchmark with live-like data went from 22.0 % to 1.23 % of a core. The lesson for your own session: name the thread first
 (`status --threads`), read the counters behind it, and only then read code.
 
-## Porting a guard to the engine
+## Changing a guard
 
-The workflow is the one in D31 and D57: port check by check, each through parity, shadow and review. (Historical: every guard has been ported; the engine decides every hook and the Node hooks are a backup outside the published plugin. New guards are written for the engine only, see CONTRIBUTING.md.)
-
-1. **Read the Node guard** and its tests under `plugins/anti-hall/hooks/` and `tests/hooks/`. The guard's `evaluate(payload, env)` is the authority; a mismatch is a Rust bug, never a reason to change the Node guard.
-2. **Implement `Check`** in its own module under `ah-engine/src/checks/`, and list it in the registry. Put every table, limit and message in `plugins/anti-hall/engine/defaults/*.toml` (the `no_hardcoded_tunables` test fails otherwise) and cite the Node function each Rust function mirrors. Where the engine cannot decide exactly, return a deferral so Node decides; never guess.
-3. **Parity.** Add `ah-engine/parity/run-<name>.js`, modelled on `run-git.js`. Its corpus is the guard's own Node test cases, real recorded commands and adversarial and fuzz cases. It must reach 100 percent in oneshot and daemon mode, and `run-git.js` must stay at 100 percent.
-4. **Gates.** Format, clippy, docs and `./test.sh` green, then regenerate `REFERENCE.md` ([Run the tests](#run-the-tests)).
-5. **Shadow** period (the engine runs beside Node and the two are compared on live traffic, before cutover): per entry with `mode = "shadow"` (the check runs beside the Node hook, which still decides, and `dispatch_shadow` logs whether they agree); before a release the whole dispatcher is also replayed against Node on a frozen payload sample. See "Install, go-live and rollback" in [AH-ENGINE.md](AH-ENGINE.md).
-6. **Review**, then cutover per guard, then the Node guard is deleted (D31).
-
-New capability goes into the engine, not into new Node code in the plugin (D80). Details of the extension points are in "How to extend it" in [AH-ENGINE.md](AH-ENGINE.md).
+The historical Node port is complete. For new behavior start with the owning
+member in `ah-engine/crates/` and the matching logic and defaults under
+`plugins/anti-hall/engine/`. For example, the Git parser helpers live in ah-scan
+and the decision scripts live under `engine/logic/`. Add an isolated regression
+for both the risky and permitted cases. Verify the launcher and dispatcher
+when changing failure handling. Run the relevant golden replays and both host
+variants, regenerate the references, then follow the integration and release
+gates. Keep the backup in `plugins/anti-hall-node` separate from shipped hooks.
+See [AH-ENGINE.md](AH-ENGINE.md) for the historical design.
 
 ## Branches and pull requests
 
-- `dev` is the working branch. Pushes to `dev` run only the path-filtered `ah-engine` workflow and `privacy-scan`, so run `cargo check` and a release build of what you touched before pushing.
+- Use the local checks above. The engine workflow has no push trigger for dev.
 - `main` is what users and the plugin directory install from. It changes only through a pull request from `dev`; a ruleset blocks direct pushes. A pull request to `main` from any other branch fails the required `dev-only` check.
-- **Contributors open pull requests against `dev`.** The engine prototype lives on `engine-proto` and goes to `dev` by pull request when a phase is done and tested (D55).
+- **Contributors open pull requests against `dev`.**
 - Never force-push. Commit messages are conventional (`fix(area): ...`, `feat(area): ...`, `docs: ...`) with no AI-credit lines ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 
 <!-- doc-check: skip (pushes and opens a pull request; needs gh auth) -->
 ```sh
-git push origin dev
+git push -u origin HEAD
 gh pr create --base dev --fill
 gh pr checks
 ```
@@ -387,51 +482,32 @@ gh pr checks
 
 How parallel contributors or agents work on `dev` without blocking each other. Later changes add their own subsections here.
 
-### Merge model
+### Merge model and CI
 
-| Branch | Required to merge | Source |
-|---|---|---|
-| `dev` | `tests-passed`, `privacy-scan` | ruleset "dev: required checks" |
-| `main` | `dev-only`, `tests-passed`, `privacy-scan`, plus a pull request (merge commits only) | ruleset "main protection" |
+At the 2026-12-19 audit the dev ruleset required privacy-scan. Main required
+dev-only, privacy-scan and a PR with a merge commit. Verify the current rules
+before integration. No squash or force push. Owner review precedes merge.
 
-- Every job outside the `tests-passed` contract (`ah-hook`, `plugin-validate`, `pr-title`, and so on) is **informational**: read it, but it does not block the merge. `doc-check` is only held to "not failed or cancelled".
-- `tests-passed` is the always-running aggregator job of `.github/workflows/ah-engine.yml`: it fails when any job failed or was cancelled, or when a job that this run should have executed did not succeed. On the quick tier (a pull request into `dev`) it requires `fmt`, `lint` and `quick`; on the full tier (a pull request into `main` or one labelled `full-ci`, a push to `main` or `dev`) it requires `fmt`, `launcher`, `rust`, `no-node` and `supply-chain`. A docs-only pull request passes with every Rust job skipped.
-- Merge as soon as the required checks pass. Open a follow-up only when an informational job points at the pull request's own code.
-- Merge commits, never squash. `dev` reaches `main` by pull request only.
-
-### Workflow rules
-
-1. Before a batch, read once: the required checks (above), the CI timings of the last runs (`gh run list`) and local capacity (cores, free disk).
-2. At most 2-3 concurrent builders, on disjoint files. A builder never edits files another builder owns.
-3. Generated files are regenerated once, by one integrator, after the merges. Never hand-merge them; take either side and regenerate:
-
-   | Generated | Regenerate (from `ah-engine/`) |
-   |---|---|
-   | `REFERENCE.md` | `cargo run -q --locked -- docs --format md > REFERENCE.md` |
-   | Hook files per host (`hooks.json`, `hooks.registry.json`, fallback list) | `cargo run --bin ah-gen-fallback-list -- --repo ..` |
-   | `anti-hall:engine*` skills (Claude and Codex) | `scripts/gen-engine-skills.sh` |
-
-4. Before the first push run `cargo fmt`, `cargo check --tests --locked` and the fast drift tests (see "Local pre-push gate").
-5. Commit early. Push as soon as it builds. Do not wait on CI; read it when it finishes.
-6. Verify a delegated worker's "done" yourself, from the API or the test output, not from its report.
-7. Put only verified facts in a task brief. An unchecked claim in a brief is copied as truth.
-8. A timing-flaky test is fixed or quarantined through an issue, not re-run in a loop until it passes.
+The engine workflow was manually disabled at inspection. A green privacy scan
+does not establish an engine result. When enabled, the workflow checks the actual
+PR merge diff against its first parent. A narrow docs allowlist skips Rust.
+All other changes select the whole workspace. The quick path builds one
+ci-test archive and launcher per run attempt. Three hash partitions consume
+the same artifact on matching hosts. All expected jobs must succeed for
+tests-passed. A PR into main, main push, tag, manual dispatch or dev PR with
+`full-ci` uses the full path. Rerun the workflow after adding that label. It overrides the documentation shortcut. No cross-run artifact reuse. See
+`.github/workflows/ah-engine.yml` and `.github/scripts/quick-select-test.sh`.
 
 ### Local pre-push gate
 
-Run from `ah-engine/`, one test runner at a time, `nice -n 10`, `-j 2` where a command takes it.
-
-| Step | Command |
-|---|---|
-| Format | `cargo fmt` (CI runs `cargo fmt --check`) |
-| Compiles, tests included | `cargo check --tests --locked` |
-| Fast drift tests (generated files, docs, policy) | `cargo test --locked --test it -- reference:: hooks_files:: roles:: docs_coverage:: no_hardcoded_tunables:: defaults_keys::` |
-| Touched module plus policy gates | `scripts/lane-tests.sh <module>` |
-| Lint | `cargo clippy --all-targets --locked -- -D warnings` |
-| Before a live deploy | `cargo nextest run -j 2 --profile dev` |
-| Everything CI runs on the engine | `./test.sh` |
-
-The CI quick profile and change-detection job are described in their own subsection once merged.
+Use the tiers above. From ah-engine run `cargo fmt --all --check`,
+`cargo check --workspace --tests --locked` and
+`cargo clippy --workspace --all-targets --locked -- -D warnings` for integration.
+For generated plugin changes run `cargo run --locked --bin ah-regen`, inspect
+the diff, then run it with `-- --check`. Include the reference, hooks_files,
+roles, defaults_failover and docs_coverage modules as appropriate. The repository
+entry index has a separate check, `node tools/gen-agents-catalog.js --check`
+from the root. See the audit for the local validation limits.
 
 ## Releases
 
@@ -444,20 +520,19 @@ The plugin and the engine have separate versions and separate release procedures
 
 | Path | What |
 |---|---|
-| `plugins/anti-hall/hooks/` | Claude hooks, `hooks.json`, `doctor.js`, `lib/` (including `settings-schema.js`) |
-| `plugins/anti-hall/codex/` | the Codex port: its `hooks.json`, skills, scripts and `install-codex.js` |
-| `plugins/anti-hall/skills/`, `agents/`, `scripts/`, `companion/`, `monitors/`, `statusline/` | skills, agents, CLIs, opt-in companions, monitors, statusline |
+| `plugins/anti-hall/hooks/` | Claude hook manifest, registry and install script |
+| `plugins/anti-hall/codex/` | Codex hook manifest and skills. The engine provides `install-codex` |
+| `plugins/anti-hall/skills/` | shipped Claude skills |
 | `ah-engine/` | the Rust engine: its own Cargo workspace, docs, tests and CI. Layout in [`ah-engine/README.md`](../ah-engine/README.md) |
-| `ah-engine/src/`, `parity/`, `tests/`, `scripts/` | engine source, parity harnesses, tests, build and release scripts |
+| `ah-engine/src/`, `crates/`, `tests/`, `scripts/` | root engine, member crates, tests, build and release scripts |
 | `plugins/anti-hall/engine/` | the engine's configuration, which ships with the plugin: `defaults/*.toml` (every setting, table, message and the dispatch table, listed by `defaults/index.toml`) and `rules.json`. **Tune in these files; the engine only runs them.** It reads them at run time (start-up, plugin update, file change), never from `ah-engine/` and never from the binary |
-| `tests/` | the plugin suite: `hooks/`, `hygiene/`, `codex/`, `scripts/`, `skills/`, `e2e/`, `helpers/`, `fixtures/` |
-| `evals/anti-hall/`, `tools/eval/` | the benchmark suite (`claude plugin eval`) and the older fabrication A/B harness |
-| `tools/` | generators and the docs-site builder (`gen-protocol.js`, `gen-agents-catalog.js`, `gen-kb-counts.js`, `build-site.js`) |
+| `tests/` | hook and installation fixtures |
+| `tools/` | repository generators and site tooling |
 | `docs/` | the guide, the engine overview and the knowledge-base files |
 
 ## Coding standards
 
-- **Plugin:** Node built-ins only, no dependencies, cross-platform. Hooks fail open: a parse, read or state error exits 0 and never blocks a turn. A guard blocks only on a positive match of the dangerous form. Large hook JSON goes out with `fs.writeSync(1, ...)`, not `process.stdout.write`.
+- **Plugin:** keep the shipped hooks independent of Node. Preserve each guard’s failure policy and verify its behavior with an actual payload.
 - **Both ports:** a change to a hook, skill or model-routing doc lands on the Claude side and the Codex mirror, or the pull request says why one side does not apply ([AGENTS.md](../AGENTS.md)).
 - **Settings:** every feature has a key in `plugins/anti-hall/engine/defaults/settings_cli.toml`; change settings through `/anti-hall:settings`, never by hand.
 - **Engine:** no hardcoded tunables, tables or messages (D17): they live in the plugin's `engine/defaults/*.toml` with a `doc`, read at run time, never compiled in. Every public item has `//!` or `///` docs, errors are typed, and `rustfmt.toml` sets the width. Clippy and `cargo doc` run with warnings denied. Tests take no timing dependence (CI runners are slower), never touch the real home, and reap every daemon they start.

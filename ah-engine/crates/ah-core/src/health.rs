@@ -875,11 +875,13 @@ fn halted(key: &str) -> Option<Duration> {
     (until > now).then(|| Duration::from_millis(until - now))
 }
 
-fn halt(key: &str, cooldown: Duration) {
+fn halt(key: &str, cooldown: Duration) -> bool {
     if let Err(e) = write_halt(key, cooldown) {
         // a cooldown that was not written does not hold: the loop it was meant to stop would go on
         log_event_or_stderr("health", "halt_write_failed", &format!("{key}: {e}"));
+        return false;
     }
+    true
 }
 
 fn write_halt(key: &str, cooldown: Duration) -> std::io::Result<()> {
@@ -940,15 +942,25 @@ pub fn crashloop_tripped(cfg: &ClientConfig) -> bool {
     }
     // say which rule fired: the crashes within their window, or the starts within theirs
     let (n, window) = if starts >= cfg.spawn_n && starts >= n { (starts, cfg.spawn_window) } else { (n, cfg.crash_window) };
-    halt("crashloop_until", cfg.crash_cooldown);
+    // A failed pause write can leave a binary fingerprint without a readable cooldown.
+    // A replacement still gets a fresh start. Check only on a prospective trip.
+    if binguard().is_some_and(|b| (b.cooldown_binary_replaced)()) {
+        clear_crashloop();
+        return false;
+    }
+    let stamped = halt("crashloop_until", cfg.crash_cooldown);
     let rolled = binguard().is_some_and(|b| (b.on_crashloop_trip)());
     // a crash loop caused by the environment keeps that cause; otherwise it is a permanent failure
     let env_code = events().into_iter().rev().find(|e| crashy().contains(&e.kind.as_str())).filter(|e| classify(&e.code).0 == Class::Env).map(|e| e.code);
     let reason = defaults::render("msg.reason_crashloop", &[("n", &n.to_string()), ("secs", &window.as_secs().to_string())]);
     let (kind, code) = ("crashloop".to_string(), env_code.unwrap_or_else(|| "crashloop".to_string()));
-    log_event("crashloop", &code, &reason);
+    // count_recent_after_trip treats every crashloop event as a completed judgement.
+    // A failed write already has a health event. Keep the failure record and rollback.
+    if stamped {
+        log_event("crashloop", &code, &reason);
+    }
     record_failure(&kind, &code, &reason);
-    if rolled {
+    if stamped && rolled {
         log_event("crashloop", "rollback_requested", defaults::text("msg.log_crashloop_rollback"));
     }
     true

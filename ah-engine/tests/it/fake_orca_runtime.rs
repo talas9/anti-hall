@@ -35,7 +35,8 @@ impl FakeRuntime {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         let (socket, store) = (dir.join("s"), dir.join("agent-session-domain.db"));
-        let meta = json!({"runtimeId": "rt1", "authToken": KEY, "transports": [{"kind": "websocket", "endpoint": "ws://x"}, {"kind": "unix", "endpoint": socket}]});
+        let meta =
+            json!({"runtimeId": "rt1", "authToken": KEY, "transports": [{"kind": "websocket", "endpoint": "ws://x"}, {"kind": "unix", "endpoint": socket}]});
         std::fs::write(dir.join("orca-runtime.json"), meta.to_string()).unwrap();
         let db = rusqlite::Connection::open(&store).unwrap();
         db.execute_batch("CREATE TABLE agent_session_records (session_id TEXT PRIMARY KEY, record_json TEXT NOT NULL, adopted_native_id TEXT)").unwrap();

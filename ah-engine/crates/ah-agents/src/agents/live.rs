@@ -36,7 +36,7 @@ fn reused(pid: u32, started_ms: u64) -> bool {
 fn registry_dirs(env: &Env) -> Vec<PathBuf> {
     let d = defaults::raw("agent_tracker.registry_dirs");
     let mut dirs = vec![env.home.join(pth("sessions"))];
-    if let Some(config) = std::env::var_os(d.str_field("config_env")).map(PathBuf::from).filter(|p| p.is_absolute()) {
+    if let Some(config) = env.settings.env.get(d.str_field("config_env")).map(PathBuf::from).filter(|p| p.is_absolute()) {
         dirs.push(config.join(d.str_field("config_sessions")));
     }
     for pattern in d.get("patterns").map(V::strings).unwrap_or_default() {

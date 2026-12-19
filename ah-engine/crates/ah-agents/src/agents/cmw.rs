@@ -1064,7 +1064,8 @@ fn proven(ctx: &Ctx, worktree: Option<&str>) -> bool {
         None => crate::primproof::ctl_request(&h.name),
         Some(w) => crate::primproof::ctl_request_for(&h.name, w),
     };
-    crate::client::ctl_owner_within(&ask, defaults::millis("primary_proof.ctl_timeout_ms")).is_some_and(|r| r.trim() == defaults::text("primary_proof.reply_ok"))
+    crate::client::ctl_owner_within(&ask, defaults::millis("primary_proof.ctl_timeout_ms"))
+        .is_some_and(|r| r.trim() == defaults::text("primary_proof.reply_ok"))
 }
 
 /// The host workspace id of the worker's recorded parent: its mesh descriptor names a checkout, and the host must say that checkout IS

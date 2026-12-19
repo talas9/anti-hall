@@ -1070,12 +1070,10 @@ pub fn spawn_daemon_capture(
         }
     };
     let mut cmd = Command::new(exe);
-    // A daemon serves every later session, so it starts from the allowlisted part of this environment and from the home
-    // directory, never the starting hook's own (the daemon drops the rest itself too, see `daemonenv`; doing it here as well
-    // keeps the process image, as `ps` shows it, free of the session's values).
-    cmd.env_clear()
-        .envs(ah_core::envsnap::process_vars().filter(|(k, _)| crate::daemonenv::kept(k)))
-        .current_dir(crate::daemonenv::cwd(defaults::env_var("home").map(PathBuf::from)));
+    // Keep session variables out of the process image. The serve role gate
+    // needs the caller's actual directory for workspace lookup. Only after
+    // authorization does cmd_serve switch to HOME, before any daemon work.
+    cmd.env_clear().envs(ah_core::envsnap::process_vars().filter(|(k, _)| crate::daemonenv::kept(k)));
     if let Some(root) = plugin_root {
         cmd.env(defaults::env_name("plugin_root"), root);
     }
@@ -1178,7 +1176,7 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
     // held below; it passes everything only once the daemon is provably gone (a broken install must not block every push)
     let breaker_load = health::breaker_remaining().is_some() && breaker_daemon_there();
     // R0 (#969 hardening review): a crash-loop cooldown used to pass every call for client.crash_cooldown_s, so a latch was a silent
-    // guard outage. For client.crashloop_hold_max_ms (shipped: the whole cooldown, never shorter) it is treated as load: a guard call
+    // guard outage. Any nonzero client.crashloop_hold_max_ms holds for the entire cooldown: a guard call
     // in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. A replaced engine binary or an
     // operator reset ends the cooldown at once, so a broken install never blocks pushes for longer than that.
     let latch_left = if breaker_load { None } else { crashloop_left(cfg.crash_cooldown) };
@@ -1246,6 +1244,9 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             // the call that trips the latch is held as the later ones are, whether or not the daemon is provably gone
             if tripped {
                 hold_tripping_call(cfg);
+                // Without a durable pause, a down marker or open breaker would
+                // pass the retry before it could reconsider the crash evidence.
+                health::crashloop_remaining()?;
             }
             let down = mark_unusable(&sock, &why, "failed", spawn.is_some().then_some("no_lock_holder"));
             if let Some(_spawn_lock) = spawn
@@ -1294,7 +1295,12 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             match confirmed.then(|| replace_hung_daemon(cfg, &why)) {
                 Some(Some(true)) => clear_daemon_down_marker(),
                 // the replacement tripped (or met) the crash-loop latch: this call is held as the later ones are, not passed
-                Some(None) => hold_tripping_call(cfg),
+                Some(None) => {
+                    hold_tripping_call(cfg);
+                    if health::crashloop_remaining().is_none() {
+                        clear_daemon_down_marker();
+                    }
+                }
                 _ => {}
             }
             wait_marker(false);
@@ -1858,7 +1864,7 @@ mod tests {
         let dir = crate::testtmp::path(format!("ah-client-capture-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("dies");
-        std::fs::write(&exe, "#!/bin/sh\necho \"boom: $*\" >&2\nexit 3\n").unwrap();
+        std::fs::write(&exe, "#!/bin/sh\necho \"boom: $*\" >&2\npwd -P >&2\nexit 3\n").unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         let log = dir.join("stderr.log");
         let file = std::fs::File::create(&log).unwrap();
@@ -1871,6 +1877,10 @@ mod tests {
         assert_eq!(status.code(), Some(3));
         let text = std::fs::read_to_string(&log).unwrap();
         assert!(text.contains("boom:") && text.contains(defaults::text("health.serve_arg")) && text.contains("routine"), "{text}");
+        // This stand-in sees the pre-gate cwd. schedule.rs checks that the
+        // authorized daemon subsequently runs in its own home.
+        let caller = std::env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(text.lines().last(), caller.to_str(), "serve must resolve the initiating workspace");
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
     }
 
@@ -2209,7 +2219,11 @@ mod tests {
         let spawn = || {
             spawned.set(spawned.get() + 1);
             serve_stub(&sock2);
-            std::process::Command::new("sleep").arg("30").stdin(Stdio::null()).stdout(Stdio::null()).spawn().ok()
+            // The socket is served by the thread above. Model a starter that
+            // exits after handing off, and reap it before passing on the handle.
+            let mut starter = std::process::Command::new("true").spawn().unwrap();
+            assert!(starter.wait().unwrap().success());
+            Some(starter)
         };
         let t = Instant::now();
         let r = absent_guarded(&sock, b"E {}\n", &ClientConfig::from_env(), false, &Starter { ask: &ask, spawn: &spawn });

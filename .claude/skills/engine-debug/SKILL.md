@@ -11,22 +11,18 @@ session" section of `docs/DEVELOPMENT.md` (and "CPU and memory profiling" in
 `docs/AH-ENGINE.md`). This skill is the checklist for an agent. Every flag, environment variable
 and key named here is listed in `ah-engine/REFERENCE.md`.
 
-## Safety rules (they win over speed)
+## Isolate and capture evidence
 
-- Never touch the live daemon's state. Read its logs; reproduce in a scratch home
-  (`AH_ENGINE_DIR` and `HOME` in a fresh temp directory, which also gives the scratch daemon its
-  own socket). Copy databases with `ah-engine backup --to <scratch>`, never with a bare `cp` of
-  a live database.
-- Kill by PID only (`kill <pid>`). No `pkill`, no `killall`: they stop the daemons of other
-  sessions. Track every PID you start and stop exactly those.
-- No rollback of the engine during a live test, and no "restart it and see". Roll back only when
-  hooks exceed their timeout or the guards stop blocking; otherwise fix forward.
-- A debugger or sampler stays attached only as long as its command runs (`--batch`, then
-  detach). Never leave one on the live daemon.
-- Debug mode is off in normal use. Turn it on for the shortest time that answers the question,
-  then back off (`--debug`, `AH_ENGINE_DEBUG`, `diagnostics.debug_mode`).
-- Bound everything: a build only when load is under 14, `nice -n 19`, `-j 2`; delete `target/`
-  of a scratch clone when done (move to the Trash, no `rm -rf`).
+- Reproduce only under a fresh short HOME and AH_ENGINE_DIR. Unset CLAUDE_CONFIG_DIR
+  and CODEX_HOME. Point AH_ENGINE_PLUGIN_ROOT at the checkout. Record the exact
+  binary and plugin revisions, flags, request, CPU load, wall and CPU time, signal
+  or exit status. Redact payloads and personal paths in shared evidence.
+- Never reset, sample or stop a live installation. Track only your scratch PIDs.
+  Save the socket and lock observations, crash-loop stamps and failure.json
+  before any reset. Compare a quiet run with the same request under load.
+- Observe script execution at shipped limits too. Cargo lifts script budgets.
+  Run the built binary directly outside Cargo without the test overrides.
+  A fallback or skipped guard is not proof that a guard executed.
 
 ## Steps
 
