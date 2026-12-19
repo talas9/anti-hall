@@ -1,10 +1,10 @@
 # Engineering audit and stabilization plan · 2026-12-19
 
-**Draft for review. Release blocked.** This branch fixes silent selection,
-pause recovery and test isolation defects. The local quick run is incomplete,
-three policy tests still fail, and the hosted archive workflow has not run.
-The register distinguishes measured results from open work. See also the
-[development guide](DEVELOPMENT.md).
+**Review scope and release status.** [PR 1478](https://github.com/talas9/anti-hall/pull/1478)
+fixes silent selection, pause recovery, exit recording and test isolation.
+The final local quick run completed with 5,149 passes and 15 failures.
+All 15 also failed on the pinned dev revision. Release remains blocked.
+See [final comparison](#final-comparison) and the [development guide](DEVELOPMENT.md).
 
 ## Independent observations
 
@@ -60,15 +60,15 @@ and hosted validation.
 | 18 CI contract · confirmed · P1/S | A late-page full-ci label or docs skip could bypass an explicit full request. Skipping doc-check could satisfy the aggregate. | Paginate labels, prioritize full-ci, require expected guide checks. Exercise selection and the tests-passed shell with mocked needs. | Five result combinations verified locally. Hosted run pending |
 | 19 Workspace reminders · confirmed · P1/S | dsact/tests.rs expected a destructive-checkout host’s command on an ordinary workspace. The action script checks removesCheckout. | Exercise mesh and workspace command suffixes separately, preserving cadence and no action. Run `./dev test ah-engine dsact::tests::dsx`. | Both branches passed |
 | 20 Timing and metrics · confirmed · P1/S | Unoptimized quick failed on grace, AFK lock time, the handover metric and Stop latency. See below for evidence and uncertainty. | Keep original budgets. Measure the request separately from setup. Assert the earliest configured handover threshold. | Four isolated cases passed |
-| 21 Exit history · reproduced · P1/M | A contended writer can lose diagnostic rows when a sync exceeds health.exit_lock_wait_ms. No evidence of an unlocked overwrite. | Keep the blocking 16-PID test. Reproduce with `./dev test ah-core health::exits` and inspect elapsed append times and captured diagnostics. Individual sync timings require instrumentation. See below. | Open, durability and bounded exit constraints |
-| 22 Host CLI isolation · confirmed · P0/S | Selecting the original test-fast profile for local quick tests disabled ah-harness/src/hcguard.rs auto mode and omitted its four Unix tests. The profile inherits release. | Keep debug assertions in ah-harness and ah-scan in test-fast. From ah-engine run `cargo nextest run --locked --cargo-profile test-fast -p ah-harness --lib -E 'test(/^hcguard::/)' --no-tests=fail`. Require all four cases. Revert the profile switch with the guard change if necessary. | Four tests passed in test-fast (0.695 s test time) |
+| 21 Exit history · reproduced · P1/M | A contended writer can lose diagnostic rows when a sync exceeds health.exit_lock_wait_ms. No evidence of an unlocked overwrite. | Keep the blocking 16-PID test. Reproduce with `./dev test ah-core health::exits` and inspect elapsed append times and captured diagnostics. Individual sync timings require instrumentation. See below. | Sync moved outside the lock, guarded publication and conflict tests passed. See final comparison |
+| 22 Host CLI isolation · confirmed · P0/S | Selecting the original test-fast profile for local quick tests disabled ah-harness/src/hcguard.rs auto mode and omitted its four Unix tests. The profile inherits release. | Keep debug assertions in ah-harness and ah-scan in test-fast. From ah-engine run `cargo nextest run --locked --cargo-profile test-fast -p ah-harness --lib -E 'test(/^hcguard::/)' --no-tests=fail`. Require all four cases. Verify fixture identity with advisor_mode and agent_cli too. | Four tests passed in test-fast (0.695 s test time) |
 | 23 Seeded test script · reproduced · P0/S | Changing ah-engine/test.sh left its old digest in defaults/dispatch.toml. The script lost its trusted classification in the optimized run. | Review the runner, refresh only its exact pin and regenerate. Require capacity_hold_trusts_a_script_by_path_and_content_hash_only to accept the original and reject an edit or another path. Keep the script and pin together on rollback. | Pin restored in 75a569a71. Original path and edit regression passed. Regen check passed. |
 | 24 Context fixtures · reproduced · P1/S | The base expected an ordinary Read to pass at 190k in a 200k window. The script already limited late reads. Case 37 in the precompact corpus expected an automatic compact to pass despite the independent auto_rotate_e2e contract. | Check the Read both between the 147,000 hard stop and 156,500 latest rotation and beyond it. Require refusal code 2 and retain the 41-sample timing budget. Change only the automatic golden verdict. Run fresh_pretool_call_path_cost, handover_and_budget_scripts_match_their_compiled_ports and the auto-compact integration test. | Pretool passed. Precompact 90/90. Limit samples corrected. Group still red on auto-handover, see below |
 | 25 Legacy context contracts · reproduced · P1/M | Quick found 96/378 pause-nag and 186/518 compact-advice mismatches, including changes in decisions and files. See verification below. | Compare each changed decision, message and write to the approved behavior before updating any corpus. Require both scripts to agree with the reviewed cases. | Blocked on contract reconciliation |
 | 26 GitHub rule output · reproduced · P1/S | Commit f02bee609 added head to ghPulls. All 17 non-null recorded pulls lacked the field. | Add the missing empty head to those expected objects and a separate open-vs-closed head selection. Run gh_rt_rules_script_matches_the_compiled_rules. | All 2,173 rule cases passed |
-| 27 Readiness and caller identity · observed · P1/M | Fourteen daemon-related cases and three rotation tests failed in the partial optimized run. See evidence below. | Measure a single launch, status and first answer with the same profiles. Validate owner-only calls through the supported harness. Keep existing policy and deadlines. | Open |
-| 28 Script corpus latency · measured · P1/M | One merge-side-pick test timed out after 300 s for 4,751 cases. | Record per-case progress and setup vs execution costs. Require the same complete corpus within the existing budget. | Open, coverage incomplete |
-| 29 Policy suite · reproduced · P1/M | Real selection smoke surfaced failures in offline dependency discovery, manual docs, three source rules and seven no_node runs. | Fix docs, prepare the locked Linux graph and isolate readiness. Preserve error, memory and environment checks. Reproduce with ah-engine/scripts/test-selection.sh. | 67/70 on rerun. Three source checks remain blocking |
+| 27 Readiness and caller identity · observed · P1/M | Fourteen daemon-related cases and three rotation tests failed in the partial optimized run. See evidence below. | Measure a single launch, status and first answer with the same profiles. Validate owner-only calls through the supported harness. Keep existing policy and deadlines. | The listed groups passed with fixture identity in the final run |
+| 28 Script corpus latency · measured · P1/M | One merge-side-pick test timed out after 300 s for 4,751 cases. | Record per-case progress and setup vs execution costs. Require the same complete corpus within the existing budget. | Completed in 58.442 s in the final run, with the original time limit |
+| 29 Policy suite · reproduced · P1/M | Real selection smoke surfaced failures in offline dependency discovery, manual docs, three source rules and seven no_node runs. | Fix docs, prepare the locked Linux graph and isolate readiness. Preserve error, memory and environment checks. Reproduce with ah-engine/scripts/test-selection.sh. | 67/70 on rerun. The same three source checks failed on dev |
 | 30 Window notice · reproduced · P1/S | 73-state.js marked all estimated token usage as a guessed 200k window except inferred 1M. An explicit 1M window got the wrong explanation. | Label only guessed or inferred windows. Keep thresholds untouched. Test the same 900k input with and without an explicit window. | Explicit and inferred notice regression passed |
 
 ### Dependency boundaries and build paths
@@ -116,8 +116,8 @@ It retains debug assertions in ah-harness for the host CLI guard and in
 ah-scan for the fixture identity specified in primary_proof.chain_detect.
 The intermediate profile protected the CLI but still asked the real agent’s
 harness for its workspace, which the guard refused. A failing advisor fixture
-recorded an unavailable lookup and exit 77. With only the ah-scan assertion
-setting changed, both advisor cases, agent CLI metrics, the Git block and
+recorded an unavailable lookup and exit 77. In a focused rerun with the ah-scan assertion
+override, both advisor cases, agent CLI metrics, the Git block and
 all four host guard tests passed (8/8). Explicit chain detection remains
 available. The release and ci-test profiles are unchanged. Do not infer guard activation from an optimized
 profile's name. Use isolated homes and stub CLIs for tests.
@@ -429,8 +429,8 @@ insufficient.
 
 For 25, compare tests/golden/auto-handover-pause-nag.jsonl and
 compact-advice-guard.jsonl with ctxbudget.toml and the shipped scripts.
-The two corpora and the scripts were unchanged from the launch base. This
-is source comparison, not a matched execution on dev. Case 8 changed from
+The initial comparison examined source only. For the final matched runs and
+the effect of the window-label change see below. Case 8 changed from
 allow to block. Case 9 supplied a million-token window but the diagnostic
 estimated 200k. The expression in cb.fire confused estimating usage with
 guessing the window (30). This explains the label only. Case 53 retained a latch despite the matching allow verdict.
@@ -444,11 +444,10 @@ For 27, short_idle_exit_stops_scratch_daemon logged start about 2.42 s after
 the spawn attempt, following a 2 s cold-start mark, then late replies.
 A readiness timeout does not prove process death. Four allocator tests
 reported missing readiness. Three auto-rotate calls failed with exit 77
-(owner request or unresolved caller). Preserve those restrictions. Establish
-the intended fixture identity before changing the tests. No matched dev
-run proves whether these failures predate this branch.
+(owner request or unresolved caller). The optimized profile now uses the documented fixture identity and keeps
+the host CLI guard enabled. See the final comparison for the rerun.
 
-**Open diagnostic loss (21).** The first 36/36 health result did not generalize.
+**Exit-history diagnosis before 3a6cc29d0 (21).** The first 36/36 health result did not generalize.
 A later debug run retained only 3 of 16 exit rows. Per-thread diagnostics
 captured a WouldBlock on daemon_exit_ring_lock. Preloading defaults removed
 concurrent configuration initialization from the test but did not fix the loss.
@@ -462,14 +461,25 @@ an empty per-thread error list cannot prove a write succeeded. The trace
 identifies the immediate cause of those missed records. It cannot attribute
 slow syncs to a specific disk or competing process, or explain daemon deaths.
 
-The current contract bounds time spent waiting behind a stuck writer. Removing
-the sync would weaken durability. Keep both, report the failing check and
-repeat on a quiet host with the same 16 writers. Before changing persistence,
-the health owner should compare a batched write against the current ring with
-concurrent processes, interruption during publication and a permanently held
-lock. Require all 16 PIDs, bounded waiting, a readable prior ring on write
-failure and the existing byte and row caps. Roll back any proposed storage
-change if a crash loses previously committed records.
+In `3a6cc29d0`, each writer stages and syncs a complete candidate outside
+the flock. It holds the original sibling lock while comparing the prior
+snapshot and renaming the candidate. A changed snapshot forces a fresh
+candidate containing the winning append. A failed stage leaves existing
+history intact. Retention and the status tail follow publication order.
+An event timestamp is captured before staging and can precede an earlier
+publication. The 500 ms default bounds cumulative lock waiting only. Each
+conflict costs another sync, with up to 129 attempts at the default capacity.
+A stuck holder, sustained conflicts or filesystem errors can still lose a
+record with a diagnostic. No upper bound on disk latency was established.
+
+The 19 atomic and exit tests passed, including an interleaved winning append,
+an injected interruption after staging, a stuck lock and the 16-thread race.
+An independent scratch probe linked the debug ah-core library with test-hooks,
+initialized the test defaults, then released 16 separate processes together via
+their stdin pipes. All three trials retained exactly the 16 process IDs and
+left no candidate files. The slowest append per trial took 378.646, 366.542
+and 402.359 ms. The single-process control took 5.675 ms. These are observed
+latencies on one host. The probe did not simulate power loss.
 
 ## Verification boundary
 
@@ -481,18 +491,91 @@ and warnings denied passed. The regeneration check passed. Workspace testing
 was deliberately serialized through one build lock. During optimized builds
 the selected toolchain also warned that rust-objcopy could not load
 libLLVM.dylib for stripping. The tests executed, but those artifacts cannot
-be used as shipping evidence. Full formatting from both the engine and launcher
-reported the same 27 unchanged engine files. All 12 changed Rust files passed
-the scoped check. Check changed files separately with rustfmt.
-No unrelated mass reformat was applied.
+be used as shipping evidence. The initial formatting pass
+covered 12 changed Rust files. See below for the final set.
 
-Before integration resolve 21, 25, 27–29 and formatting. Run the full
-`./dev verify`, the selection smoke, both launcher marker regressions,
-failed-stamp integration tests and the documented release checks in their
-appropriate environments. Compare first failures with the same toolchain,
-load and base. Require independent review of runtime and workflow changes.
-Keep the PR in draft until the open gates are resolved. No deploy, merge,
-live restart or production install test was performed.
+## Final comparison
+
+The last code revision was `367cb1c5b`. On the same Mac, with the shared
+lock, Rust 1.99, two jobs, an isolated HOME, TMPDIR=/tmp and a launcher built
+from the corresponding revision, `./dev verify` ran all 5,164 selected tests
+across 31 binaries. The run took 2,145.46 s including 48.47 s of build time.
+Nextest reported 5,149 passed, 15 failed, one slow, zero timeouts and zero
+leak warnings. It skipped 362 under the existing selection. No selected test
+remained unstarted. The command exited 100.
+
+For the control, use a detached worktree at `2409d1fcc` and separate artifact
+paths for each checkout. A discarded attempt reused a compiled ah-core whose
+manifest path still pointed at the other tree. The checkout-root tests exposed
+it. After clearing affected package artifacts the branch built in the native
+target tree and the base used the explicit aarch64-apple-darwin target subdirectory.
+Both checkout tests and the new exit regressions ran and passed on the branch.
+
+The first complete run at `7b7aa7ca8` reported 16 failures and two leaky
+passes. On the clean base the same 18 test names plus four host guard controls
+ran with nextest quick, test-fast, two jobs and command-local Cargo overrides
+`profile.test-fast.package.ah-harness.debug-assertions=true` and
+`profile.test-fast.package.ah-scan.debug-assertions=true` to match the branch.
+The base reproduced both leak warnings and all 16 failing names, with two
+different first assertions. A second replay of those 22 selectors from an
+unmodified base using Cargo's standard test profile, without the two profile
+overrides, also returned 16 failures and six passes including two leak warnings.
+All 15 final failing names appear in both replays. The base comparison was
+targeted. A complete baseline quick suite was not run.
+
+- The handover group stopped at the stale PreCompact expectation on dev.
+  After that unmodified run, selecting only auto-handover in the base test's
+  corpus loop reproduced all 114 mismatching IDs out of 231. The temporary
+  selection was restored. The branch compared PreCompact 90/90 and limit
+  conservation 94/102 without mismatches, then reached that same failure.
+- The channel test on dev lacked a chain-of-command case. The branch first
+  flagged an automatic refusal in the corrected PreCompact fixture.
+  [Claude's PreCompact contract](https://code.claude.com/docs/en/hooks#precompact)
+  uses exit 2 for control. It does not promise model delivery of that text.
+  `367cb1c5b` distinguishes the exact automatic refusal after combination,
+  keeps arbitrary stderr under the ratchet, and exercises the live lead's
+  block in a scratch workspace. No offender or unexercised entry was added.
+  All four channel tests and eight chain-of-command tests passed.
+- Both leaky passes came from fixture child processes. `f3ddbf39e` reaps the
+  IPC starter and uses pipe-owned shell readers in the doctor test. Both
+  passed without leaks in focused and complete runs.
+- The two local profile settings in `5d60211d7` and `7b7aa7ca8` work together.
+  A focused base run with only the host guard override passed four guard
+  checks but failed both advisor cases, CLI metrics and the Git block. Normal
+  base debug passed 8/8. Final branch counts were advisor 97/97, agent CLI
+  11/11, allocator 4/4, auto-rotate 83/83, Git checks 68/68 and host guard 4/4.
+  The earlier green advisor run with the guard inactive had logged a real
+  host workspace lookup. It is unsuitable as evidence of test isolation.
+
+### Remaining quick failures
+
+Each row below reproduces on dev. The three policy failures are included
+in the 15, and the corresponding checks remain enforced. To repeat from
+ah-engine, run `cargo nextest run --locked --workspace --profile policy --no-tests=fail --no-fail-fast -j2`
+and use the quick command above. Use `AH_GOLDEN_ALL=1` for all mismatch IDs.
+
+| Count | Test group | Evidence |
+|---:|---|---|
+| 3 | Handover and context scripts | Auto-handover 114/231, pause-nag 96/378, compact advice 186/518. All three failing ID sets match. In 26 pause-nag outputs the reason changed with the window label. All 26 retained the block decision, empty stderr and exit 0. Existing parsing accepts numeric prefixes. |
+| 3 | Policy | Indexing 2,163 above 2,108, unregistered LAST_ASK in primproof.rs, environment read in src/agents/live.rs. Both full branch policy runs passed 67/70. The three exact policy selectors also failed together in the base debug run. |
+| 1 | daemon_leak_guard | No daemon started before the ceiling in the slash/home temporary-root case. The log does not establish a bind failure. |
+| 1 | home_isolation | Cleared environments omit the plugin root in orca_cm_worker.rs and workspace_close.rs. |
+| 1 | logic_charwise_concat | Per-character string concatenation in fresh-pretool.js. |
+| 2 | task_window | Expected task numbering guidance and owner requirement disagree with output. |
+| 1 | workspace_reuse | Worktree-removal fixture returned Allow. |
+| 1 | hookcfg | Bash hook order expectation lacks swarm-guard-create. |
+| 1 | primproof | Received `refused:not_installed_root` where the fixture expected `refused`. |
+| 1 | tests_home_unset | The passwd-home refusal test reported an abandoned script. |
+
+Workspace Clippy with warnings denied passed. Scoped rustfmt passed all 16
+changed Rust files. Workspace formatting failed on 27 unchanged files.
+All 66 diff locations and contents matched dev after normalizing checkout
+paths. No unrelated mass formatting was applied.
+
+Review can proceed with this baseline comparison. Keep release blocked until
+the failing contracts, policy, formatting, hosted archive compatibility and
+shipping checks are resolved. No deploy, merge, live restart or production
+installation test was performed.
 
 ## Delivery cost and next decisions
 
@@ -519,7 +602,7 @@ the same commands and evidence. No shipped end-user skill or runtime setting
 was changed to alter agent behavior. The short instructions cannot override
 a host that still requires delegation or injects a longer global prompt.
 
-Next priorities follow the register. Investigate the exit-history loss, finish macOS archive validation when the
+Next priorities follow the register. Reconcile the remaining script contracts and baseline gates, finish macOS archive validation when the
 owner enables the gate, resolve the remaining #1386 event with a matched trace,
 then compare repeat edits against a matched baseline before changing crate boundaries. See
 [Development](DEVELOPMENT.md) for the permanent commands and escalation rules.
