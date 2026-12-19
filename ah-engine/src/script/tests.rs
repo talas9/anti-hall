@@ -864,11 +864,12 @@ pub(super) fn golden_report(check: &str, limit: usize) {
     golden::regen_defers_local(check);
     let cases = golden::load(check);
     let limit = if std::env::var("AH_GOLDEN_ALL").is_ok() { usize::MAX } else { limit };
-    let (mut bad, mut shown) = (0usize, 0usize);
+    let (mut bad, mut shown, mut compared) = (0usize, 0usize, 0usize);
     for c in &cases {
         if seeds_legacy_account_state(check, c) {
             continue;
         }
+        compared += 1;
         let l = golden::lay(c);
         if check == "task-tracker" {
             // The corpus was recorded on a 16-core machine, where the dispatch cap (cores - 2) is 14; the script reads the real core
@@ -883,11 +884,11 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         let policy = c["expect"] == json!({"v": "defer"}) && (got == json!({"v": "allow"}) || got["v"] == "block");
         let expect = golden::intended(&c["expect"]);
         let mut ok = golden::intended(&got) == expect || policy;
-        if ok && c.get("watch").is_some() {
+        if c.get("watch").is_some() {
             let w = golden::watched_all_pub(c, &l);
             let want = recorded_writes(check, &l.home, &c["writes"], &w);
-            ok = w == want;
-            if !ok {
+            ok &= w == want;
+            if w != want && shown < limit {
                 eprintln!("FILES differ on {check} n={}\n  expect={}\n  got   ={}", c["n"], want, w);
             }
         }
@@ -908,8 +909,9 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         }
         crate::discard::harmless(std::fs::remove_dir_all(&l.home)); // keep: cleanup of a scratch directory
     }
-    eprintln!("GOLDEN {check}: {} cases, {bad} mismatches", cases.len());
-    assert_eq!(bad, 0, "{check}: {bad} of {} cases differ from the compiled port", cases.len());
+    eprintln!("GOLDEN {check}: {compared}/{} compared, {bad} mismatches", cases.len());
+    assert!(compared > 0, "{check}: no golden cases compared");
+    assert_eq!(bad, 0, "{check}: {bad} of {compared} cases differ from the compiled port");
 }
 
 #[test]
@@ -4789,11 +4791,25 @@ pub(in crate::script) mod claim_evidence_guard {
         let lines = [json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("m1", reply, &["sed -i x y"])];
         // the shared side is taken before the clock starts: time spent waiting for a counting test is not the Stop's latency
         let _shared = COUNTS.read().unwrap_or_else(|e| e.into_inner());
-        let _ = stop_unlocked("ce-lat-warm", &lines, reply, &[], json!({}));
+        // Warm the same script home, but use independent transcripts and sessions.
+        // Fixture creation and filesystem writes are not part of a Stop request.
+        let h = home("ce-lat");
+        let request = |tag: &str| {
+            let t = format!("{h}/{tag}.jsonl");
+            let body: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            std::fs::write(&t, body).unwrap();
+            json!({"transcript_path": t, "session_id": tag, "cwd": h, "last_assistant_message": reply})
+        };
+        let warm = request("ce-lat-warm");
+        let measured = request("ce-lat");
+        let env = RequestEnv::from_pairs([("HOME", h.as_str())]);
+        let check = |p| crate::script::run_forced("claim-evidence-guard", p, &Value::Null, "Stop", &env);
+        assert_eq!(check(&warm), ALLOW);
         let started = std::time::Instant::now();
-        let (v, _) = stop_unlocked("ce-lat", &lines, reply, &[], json!({}));
+        let v = check(&measured);
+        let elapsed = started.elapsed();
         assert_eq!(v, ALLOW);
-        assert!(started.elapsed() < std::time::Duration::from_millis(20), "{:?}", started.elapsed());
+        assert!(elapsed < std::time::Duration::from_millis(20), "{elapsed:?}");
     }
 }
 
@@ -5354,7 +5370,11 @@ mod afk_mode {
         assert!(again.contains("never compacted"), "one refresh order while no handover is saved: {again}");
         let again = ups();
         assert!(!again.contains("Do now"), "not repeated on the next prompt: {again}");
-        assert_eq!(drained().counter("auto_handover_fired", &[("via", "pct")]), 1);
+        // The host reserve and handover gap make the token point (146500)
+        // earlier than 85% of this window (170000).
+        let counts = drained();
+        assert_eq!(counts.counter("auto_handover_fired", &[("via", "tokens")]), 1);
+        assert_eq!(counts.counter("auto_handover_fired", &[("via", "pct")]), 0);
     }
 
     #[test]
@@ -5614,6 +5634,9 @@ mod afk_mode {
     fn a_contended_hook_call_returns_within_one_lock_budget_writing_nothing() {
         let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
         let h = home("afk-budget");
+        // Initialize the interpreter before taking the fixture lock and timing
+        // the one contended call. No wait budget changes for the measured call.
+        run(&h, "PostToolUse", json!({"tool_name": "Bash"}), &[]);
         drained();
         let fp = format!("{h}/.anti-hall/afk.json");
         let body = json!({"on": false, "how": "manual", "since": 1, "epoch": "1", "counted": true, "ended": 2, "pending_digest": 3}).to_string();
@@ -8111,6 +8134,70 @@ fn listed_missing_owner_libraries_are_reported() {
     assert!(missing.iter().any(|(name, path)| name == "99-missing.js" && path == &Path::new(&h).join(".anti-hall/logic/lib/99-missing.js")), "{missing:?}");
 }
 
+/// The cheap mid-turn reader must retain the source of a stored hook estimate.
+#[test]
+fn pretool_preserves_the_inferred_window_from_a_hook_record() {
+    for label in ["inferred-1m", "env"] {
+        let record =
+            format!(r#"{{"pct":90,"usedTokens":900000,"maxTokens":1000000,"ts":{{MS:0}},"source":"hook","windowKnown":true,"windowLabel":"{label}"}}"#);
+        let case = json!({
+            "env": {"HOME":"{HOME}"}, "event":"PreToolUse", "opts":{"plugin_root":"{PLUGIN}"},
+            "files":{".anti-hall/context-pct/s1.json":record},
+            "payload":{"hook_event_name":"PreToolUse","session_id":"s1","cwd":"{HOME}","tool_name":"Read","tool_input":{"file_path":"{HOME}/a"}}
+        });
+        let laid = golden::lay(&case);
+        let got = golden::run_case("fresh-pretool", &laid, 1).expect("shipped pretool script");
+        let notice = golden::verdict_json(&got, &laid).to_string();
+        assert!(notice.contains("900K") && !notice.contains("assuming a standard 200k"), "{notice}");
+        assert_eq!(notice.contains("inferred 1M"), label == "inferred-1m", "{notice}");
+        crate::discard::harmless(std::fs::remove_dir_all(&laid.home)); // keep: scratch fixture
+    }
+}
+
+#[test]
+fn explicit_capacity_overrides_an_old_statusline_window_on_all_hook_sides() {
+    for (event, guard) in [("PreToolUse", "fresh-pretool"), ("UserPromptSubmit", "auto-handover"), ("Stop", "auto-handover-pause-nag")] {
+        let case = json!({
+            "env":{"HOME":"{HOME}", "ANTIHALL_CONTEXT_WINDOW_TOKENS":"1000000"}, "event":event, "opts":{"plugin_root":"{PLUGIN}"},
+            "files":{".anti-hall/context-pct/s1.json":r#"{"pct":95,"usedTokens":190000,"maxTokens":200000,"ts":{MS:0}}"#},
+            "payload":{"hook_event_name":event,"session_id":"s1","cwd":"{HOME}","prompt":"continue","tool_name":"Read","tool_input":{"file_path":"{HOME}/a"}}
+        });
+        let laid = golden::lay(&case);
+        let got = golden::run_case(guard, &laid, 1).expect("shipped script");
+        let verdict = golden::verdict_json(&got, &laid);
+        if event == "UserPromptSubmit" {
+            let out: Value = serde_json::from_str(verdict["out"].as_str().unwrap()).unwrap();
+            assert_eq!(out["hookSpecificOutput"]["additionalContext"], "");
+        } else {
+            assert_eq!(verdict, json!({"v":"allow"}), "{guard}");
+        }
+        assert!(!Path::new(&laid.home).join(".anti-hall/auto-handover/s1.json").exists(), "{guard}");
+        crate::discard::harmless(std::fs::remove_dir_all(&laid.home)); // keep: scratch fixture
+    }
+}
+
+/// Transcript token usage can be estimated even when the caller supplies an exact window.
+#[test]
+fn handover_distinguishes_declared_and_inferred_windows() {
+    let check = "auto-handover-pause-nag";
+    let mut case = golden::load(check).into_iter().find(|c| c["n"] == "9").expect("900k transcript");
+    assert_eq!(case["env"]["ANTIHALL_CONTEXT_WINDOW_TOKENS"], "1000000");
+    for inferred in [false, true] {
+        if inferred {
+            case["env"].as_object_mut().unwrap().remove("ANTIHALL_CONTEXT_WINDOW_TOKENS");
+        }
+        let laid = golden::lay(&case);
+        let got = golden::run_case(check, &laid, 1).expect("shipped handover script");
+        let verdict = golden::verdict_json(&got, &laid);
+        let out: Value = serde_json::from_str(verdict["out"].as_str().expect("Stop output")).unwrap();
+        assert_eq!(out["decision"], "block");
+        let reason = out["reason"].as_str().expect("handover notice");
+        assert!(reason.contains("900K") && !reason.contains("assuming a standard 200k"), "{reason}");
+        assert_eq!(reason.contains("inferred 1M"), inferred, "{reason}");
+        crate::discard::harmless(std::fs::remove_dir_all(&laid.home)); // keep: scratch fixture
+    }
+}
+
 /// An old explicit owner allowlist remains effective when its file name was merged out of the release.
 #[test]
 fn an_explicit_legacy_owner_library_migrates_without_losing_its_behavior() {
@@ -8144,7 +8231,7 @@ fn fresh_pretool_call_path_cost() {
     // the baseline: switch-notice, another check on every PreToolUse call (matcher ""), run the same way: what any check costs here
     // (name, check, files, tool, verdict, a child workspace)
     type Path6<'a> = (&'a str, &'a str, Vec<(String, String)>, &'a str, &'a str, bool);
-    let paths: [Path6; 6] = [
+    let paths: [Path6; 7] = [
         ("baseline switch-notice", "switch-notice", vec![latch("{}"), ctx(100_000)], "WebSearch", "advisory", true),
         (
             "rate-limited",
@@ -8155,7 +8242,10 @@ fn fresh_pretool_call_path_cost() {
             true,
         ),
         ("evaluate-under", "fresh-pretool", vec![latch("{}"), ctx(100_000)], "WebSearch", "allow", true),
-        ("fired-allowed", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "Read", "allow", true),
+        // In this 200k window the hard stop is at 147,000 and late rotation at 156,500.
+        // The same ordinary read is allowed between them and refused once rotation is due.
+        ("fired-allowed", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(155_000)], "Read", "allow", true),
+        ("late-read", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "Read", "exact", true),
         ("fired-blocked", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "exact", true),
         // a main session is held by the same hard stop (GH #1442)
         ("main-fired", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "exact", false),
@@ -8177,7 +8267,11 @@ fn fresh_pretool_call_path_cost() {
                 let t = std::time::Instant::now();
                 let got = golden::run_case(check, l, 1).expect("a shipped script");
                 let took = t.elapsed().as_micros();
-                assert_eq!(golden::verdict_json(&got, l)["v"], want, "{name}");
+                let verdict = golden::verdict_json(&got, l);
+                assert_eq!(verdict["v"], want, "{name}: {verdict}");
+                if want == "exact" {
+                    assert_eq!(verdict["code"], 2, "{name}: {verdict}");
+                }
                 took
             })
             .collect();

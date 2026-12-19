@@ -317,10 +317,7 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
             }
         };
         let legacy = lkg.as_ref().map(|d| d.join(&file));
-        let versioned = lkg
-            .as_ref()
-            .filter(|_| retire_upgrade(name).is_some())
-            .map(|d| d.join(defaults::text("harness.retire_lkg_version")).join(&file));
+        let versioned = lkg.as_ref().filter(|_| retire_upgrade(name).is_some()).map(|d| d.join(defaults::text("harness.retire_lkg_version")).join(&file));
         let picked = tried(Layer::Edited, edited_bytes)
             .or_else(|| tried(Layer::Lkg, versioned.as_ref().and_then(|p| std::fs::read(p).ok())))
             .or_else(|| tried(Layer::Lkg, legacy.as_ref().and_then(|p| std::fs::read(p).ok())))

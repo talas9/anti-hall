@@ -127,7 +127,7 @@ split-debuginfo = "off"
 opt-level = 3
 
 # Lane and local test builds: release-speed code (the script time limits are sized for release, .cargo/config.toml) without the
-# shipped binary's fat LTO, single codegen unit and debug info, incremental where the machine allows it. Same code as `ci-test`,
+# shipped binary's fat LTO, single codegen unit and debug info, incremental where the machine allows it. Based on `ci-test`,
 # named for local use so a lane passes `--cargo-profile test-fast` instead of overriding the release profile through environment
 # variables (which also changes the compile-cache keys of every release build). Never shipped.
 [profile.test-fast]
@@ -138,6 +138,17 @@ incremental = true
 debug = false
 strip = false
 split-debuginfo = "off"
+
+# Keep the local host CLI guard and its Unix regression tests active in optimized runs.
+# hcguard's auto mode checks cfg!(debug_assertions) in ah-harness.
+[profile.test-fast.package.ah-harness]
+debug-assertions = true
+
+# Pair the host guard with the fixture identity used by cargo test. Otherwise
+# roles::chain_detect_active resolves the launching agent and asks the guarded
+# host CLI for its workspace. Explicit chain_detect=on still exercises ancestry.
+[profile.test-fast.package.ah-scan]
+debug-assertions = true
 
 [profile.test-fast.package.rquickjs-sys]
 opt-level = 3

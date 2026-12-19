@@ -32,7 +32,7 @@ pub struct Style {
 
 /// The temporary sibling of `path`. Unique per process and per call (pid + counter), so two threads, or two daemons, never
 /// share one.
-fn tmp_path(path: &Path, style: Style) -> PathBuf {
+pub(crate) fn tmp_path(path: &Path, style: Style) -> PathBuf {
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let mut name = path.as_os_str().to_os_string();
     let suffix = if style.bootstrap { crate::bootstrap::TMP_SUFFIX } else { defaults::text("atomic.tmp_suffix") };

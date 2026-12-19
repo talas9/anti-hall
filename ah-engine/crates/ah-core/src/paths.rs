@@ -50,7 +50,9 @@ pub fn socket_in(d: &std::path::Path) -> PathBuf {
     // stable hash (not DefaultHasher): two builds must agree on the path or a handoff would double-spawn
     let name = format!("{:012x}{}", crate::health::fnv(&d.to_string_lossy()) & 0xffff_ffff_ffff, defaults::text("paths.short_socket_ext"));
     let private = format!("{}{}", defaults::text("paths.private_dir_prefix"), uid());
-    if let Some(t) = defaults::env_var("tmpdir") {
+    // A filesystem root is not a temporary directory (read-only on macOS).
+    // Keep this decision identical to the launcher before deriving the lock.
+    if let Some(t) = defaults::env_var("tmpdir").filter(|t| std::path::Path::new(t) != std::path::Path::new("/")) {
         let p = PathBuf::from(t).join(&private).join(&name);
         if p.as_os_str().len() <= max {
             return p;

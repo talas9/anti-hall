@@ -358,7 +358,9 @@ fn run_recorded(p: &Parsed, h: Handler) -> i32 {
 
 fn cmd_serve(p: &Parsed) -> i32 {
     let reason = health::starts::requested(&p.rest);
-    crate::daemonenv::sanitize(); // before any thread: the daemon serves every session, so it keeps nothing of the one that started it
+    if let Err(error) = crate::daemonenv::sanitize() {
+        return report_result(p, Err(error.to_string()));
+    }
     daemon::serve(&reason)
 }
 

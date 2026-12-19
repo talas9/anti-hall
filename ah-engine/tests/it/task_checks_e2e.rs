@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 
 struct World {
     dir: PathBuf,
+    cold_start: bool,
 }
 
 impl World {
@@ -19,7 +20,7 @@ impl World {
         ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(dir.join("home")).unwrap();
         std::fs::create_dir_all(dir.join("proj/.git")).unwrap();
-        World { dir }
+        World { dir, cold_start: false }
     }
 
     /// Run `hook --event <event>` with the Node hooks of that event mapped to a command that exits 99.
@@ -55,7 +56,12 @@ impl World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        common::reap(&self.dir.join("state"), || {}); // a daemon a hook call started never outlives the test
+        // Only the cold-start race can have an asynchronous spawn pending.
+        // All other clients dispatch in-process or explicitly disable spawning.
+        let state = self.dir.join("state");
+        if self.cold_start || common::marker_pid(&state).is_some() || common::lock_pid(&state).is_some() {
+            common::reap(&state, || {});
+        }
         ah_engine::discard::harmless(std::fs::remove_dir_all(&self.dir));
     }
 }
@@ -346,7 +352,8 @@ fn tasklist_guard_advisories_never_share_stdout_with_the_answer() {
 /// every Node hook mapped to a non-blocking `exit 99`: every one must block, which only the daemon's answer can do.
 #[test]
 fn concurrent_cold_calls_on_guard_events_all_block() {
-    let w = World::new("cold-race");
+    let mut w = World::new("cold-race");
+    w.cold_start = true;
     std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
     std::fs::create_dir_all(w.path("state")).unwrap();
     // a debug daemon under a loaded test machine starts slower than the shipped wait (and this call has no launcher whose slow window

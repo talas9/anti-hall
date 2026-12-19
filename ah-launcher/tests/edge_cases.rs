@@ -113,6 +113,29 @@ fn a_down_marker_beside_a_crash_loop_pause_still_asks_the_engine() {
     assert!(env.path("args").exists(), "the engine ran: {}", o.err);
 }
 
+#[test]
+fn a_slow_marker_beside_a_crash_loop_pause_still_asks_the_engine() {
+    let env = Env::new("e-slow-crashloop");
+    env.set("client.risky_wait_ms", "0");
+    let p = engine(&env, "exit 2");
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        + 60_000;
+    std::fs::create_dir_all(&env.state).unwrap();
+    for marker in ["daemon.slow.until", "crashloop.until"] {
+        std::fs::write(env.state.join(marker), until.to_string()).unwrap();
+    }
+    let o = env.run("PreToolUse", PAYLOAD, Some(&p), &[]);
+    assert!(
+        env.path("args").exists(),
+        "the engine must decide: {}",
+        o.err
+    );
+    assert_eq!(o.code, 2, "{}", o.err);
+}
+
 /// #901: the slow-streak marker (a loaded daemon) skips the engine as the down marker does, but a force push is held with the
 /// reason and retry hint (dispatch.capacity_hold) and counted; a read passes. The down marker (really down) still passes the push.
 #[test]

@@ -1344,7 +1344,11 @@ mod not_typed_tests {
         let mail = json!({"prompt": "──── From: ORCA_SESSION_ID:A (orca_session_id:a) (status) ────\nSubject: x\nbody"});
         assert_eq!(not_typed(ev, &env("chat-b"), &mail, now), Some("owner_force.reason_notice_turn"), "mail is a notice turn");
         for order in ["Continue from the handover at /x/HANDOVER.md", "anti-hall: this session was cleared at its context point. Continue"] {
-            assert_eq!(not_typed(ev, &env("chat-b"), &json!({"prompt": order}), now), Some("owner_force.reason_notice_turn"), "the engine's own order: {order}");
+            assert_eq!(
+                not_typed(ev, &env("chat-b"), &json!({"prompt": order}), now),
+                Some("owner_force.reason_notice_turn"),
+                "the engine's own order: {order}"
+            );
         }
         let plain = crate::reqenv::RequestEnv::from_pairs([("HOME", "/nonexistent-home")]);
         assert_eq!(not_typed(ev, &plain, &typed, now), None, "outside Orca nothing changes");

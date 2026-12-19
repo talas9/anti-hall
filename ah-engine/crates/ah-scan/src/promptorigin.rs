@@ -172,7 +172,13 @@ mod tests {
         crate::defaults::init().unwrap();
         let dir = scratch("text");
         // live shape: the row has no provider item id yet (or a uuid unrelated to the hook's prompt id)
-        store(&dir, &[(SESSION, NOW - 900, 1, 1, Some("host"), "please update the engine", None), (SESSION, NOW - 800, 1, 1, Some("host"), "other", Some("claude:s:0b1c"))]);
+        store(
+            &dir,
+            &[
+                (SESSION, NOW - 900, 1, 1, Some("host"), "please update the engine", None),
+                (SESSION, NOW - 800, 1, 1, Some("host"), "other", Some("claude:s:0b1c")),
+            ],
+        );
         assert_eq!(judge(&dir, "please update the engine"), Verdict::Person);
         assert_eq!(judge(&dir, "  please update the engine\n"), Verdict::Person, "surrounding whitespace is not part of the text");
         assert_eq!(judge(&dir, "please update the engine now"), Verdict::Agent, "another text");
@@ -250,7 +256,10 @@ mod tests {
         let unverified = |why: &str| crate::metrics::bumped_on_this_thread(defaults::text("owner_force.origin_db_metric"), &[("reason", defaults::text(why))]);
         assert_eq!(unverified("owner_force.origin_db_why_no_row"), 0);
         // a hook without prompt text cannot be matched: unverified and counted
-        assert_eq!(verdict_for(true, Some(SESSION), dir.to_str(), &serde_json::json!({"prompt": "  "}), NOW), Verdict::Unverified("owner_force.origin_db_why_no_row"));
+        assert_eq!(
+            verdict_for(true, Some(SESSION), dir.to_str(), &serde_json::json!({"prompt": "  "}), NOW),
+            Verdict::Unverified("owner_force.origin_db_why_no_row")
+        );
         assert_eq!(verdict_for(true, Some(SESSION), dir.to_str(), &Value::Null, NOW), Verdict::Unverified("owner_force.origin_db_why_no_row"));
         done([dir]);
     }

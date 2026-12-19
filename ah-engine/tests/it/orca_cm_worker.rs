@@ -407,6 +407,7 @@ fn spawn_requires_a_separate_child_heartbeat() {
         .arg("-c")
         .arg(launch.split_once(" --model ").unwrap().0)
         .env_clear()
+        .env("AH_ENGINE_PLUGIN_ROOT", &w.root)
         .env("PATH", &stub)
         .env("CLAUDECODE", "1")
         .env("CLAUDE_CODE_TASK_LIST_ID", "primary")

@@ -43,7 +43,9 @@ LC_ALL = "C"
 
 [passthrough]
 # Variables of the test process handed on when set (CI gives the script CPU limit headroom on a loaded runner).
-names = ["AH_ENGINE_SCRIPT_TIME_MS"]
+# paths::socket_in checks raw TMPDIR, falling back to /tmp when absent.
+# Preserve absence too. On macOS temp_dir() may still return a user directory.
+names = ["AH_ENGINE_SCRIPT_TIME_MS", "TMPDIR"]
 
 [home]
 # Files the host itself creates in a HOME it is installed in (Claude Code writes its settings file); nothing of anti-hall.

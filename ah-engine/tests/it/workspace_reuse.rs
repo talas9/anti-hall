@@ -192,6 +192,8 @@ fn the_switch_turns_the_block_off() {
 /// A raw `worktree rm` stays blocked, but the block is an order: close it with the engine's workspace archive verb, never "ask the owner".
 #[test]
 fn the_raw_worktree_removal_block_orders_the_engine_close_and_never_asks_the_owner() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
     let fx = fixture("rawrm");
     let env = RequestEnv::from_pairs(vec![
         ("HOME".to_string(), fx.h.clone()),
@@ -206,7 +208,7 @@ fn the_raw_worktree_removal_block_orders_the_engine_close_and_never_asks_the_own
     assert!(v.contains("ah-engine workspace archive --id W1"), "{v}");
     assert!(!v.contains("ask the owner before removing"), "{v}");
     // another destructive verb keeps the generic block
-    let t = ask("orca terminal close --terminal x");
+    let t = ask("orca orchestration reset");
     assert!(t.contains("ask the owner before removing"), "{t}");
     std::fs::remove_dir_all(&fx.h).ok();
 }

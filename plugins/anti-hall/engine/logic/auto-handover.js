@@ -86,13 +86,22 @@ function decide(p) {
         out = cb.fire(result, over, p, cfg, hp);
         ah.metric('auto_handover_fired', ['via', over]);
         w.latch = { fired: true, firedAt: now, firedPct: result.pct, firedVia: over, lastNagPct: result.pct, lastNagAt: now, softFired: false };
+        if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) w.latch.chatNotice = cb.chatNotice(result, cfg, 'write');
       }
     } else if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) {
-      // ordered already: again until the handover is saved, then only what to do with this prompt (the clear follows the turn's end)
       var saved = cb.savedHandover(p, latch), mark = cb.readObj(cb.rotFile('auto_rotate.marker_prefix', cb.ownChat(p)));
-      if (saved === null) out = cb.fire(result, over, p, cfg, cb.orderPath(p));
-      else if (!cb.canClear(p)) out = cb.r('ctxbudget.ah_chat_owner', { line: cb.clearLine(p, saved.filePath) });
-      else out = mark && mark.gaveUpAt !== undefined && mark.gaveUpAt >= latch.firedAt ? cb.r('ctxbudget.ah_chat_gave_up', { line: cb.clearLine(p, saved.filePath) }) : cb.r('ctxbudget.ah_chat_saved', { stop: cb.stopOwn(p) });
+      var refresh = cb.chatNeedsRefresh(p, result, cfg, saved, function () {
+        return tp ? ah.fs.tailLines(hookProc.open(p, tp), cb.n('ctxbudget.tail_bytes'), false) : null;
+      });
+      var action = saved === null ? 'write' : refresh ? 'refresh' : !cb.canClear(p) ? 'owner' : mark && mark.gaveUpAt >= latch.firedAt ? 'gave-up' : 'saved';
+      var notice = cb.chatNotice(result, cfg, action);
+      if (notice !== latch.chatNotice) {
+        if (action === 'write') out = cb.fire(result, over, p, cfg, cb.orderPath(p));
+        else if (action === 'refresh') out = cb.fire(result, over, p, cfg, saved.filePath);
+        else if (action === 'owner') out = cb.r('ctxbudget.ah_chat_owner', { line: cb.clearLine(p, saved.filePath) });
+        else out = action === 'gave-up' ? cb.r('ctxbudget.ah_chat_gave_up', { line: cb.clearLine(p, saved.filePath) }) : cb.r('ctxbudget.ah_chat_saved', { stop: cb.stopOwn(p) });
+        w.latch = Object.assign({}, latch, { chatNotice: notice });
+      }
     } else if (fr.surface === cb.c('ctxbudget.fresh_surfaces').other && cb.quiet(p)) {
       // GH #958 (b): while the session must keep working, no repeated reminder after the order; only the handover refresh
       var rf = cb.refreshNudge(p, latch, result.pct, now);

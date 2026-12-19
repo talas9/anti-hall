@@ -2478,12 +2478,21 @@ fn the_standing_yes_lifts_only_the_local_install_routine_of_the_primary() {
     h.proof_active = true;
     h.role_unresolved = true; // the scratch-clone cwd: the lookup could not place the caller
     let deploy = args(&["--from-local", "/w/clone", "--yes"]);
-    let lift = |a: &[String], h: &ah_engine::harness::detect::RequestHarness, e: &RequestEnv, proven: bool| roles::standing_lift("update", a, e, h, true, false, &|| proven);
+    let lift = |a: &[String], h: &ah_engine::harness::detect::RequestHarness, e: &RequestEnv, proven: bool| {
+        roles::standing_lift("update", a, e, h, true, false, &|| proven)
+    };
     assert!(lift(&deploy, &h, &e, true), "proven Primary, unresolved cwd: lifted");
     assert!(!lift(&deploy, &h, &e, false), "unproven: refused");
     assert!(!roles::standing_lift("update", &deploy, &e, &h, false, false, &|| true), "a human is never lifted (not locked)");
     assert!(!roles::standing_lift("update", &deploy, &e, &h, true, true, &|| true), "a Code Mode worker");
-    for bad in [&["--from-local", "/w", "--yes", "--force"][..], &["--from-local", "/w", "--allow-entry-leftovers"], &["--rollback"], &["--from-local=/w", "--allow-downgrade=1.0"], &["--yes"], &[]] {
+    for bad in [
+        &["--from-local", "/w", "--yes", "--force"][..],
+        &["--from-local", "/w", "--allow-entry-leftovers"],
+        &["--rollback"],
+        &["--from-local=/w", "--allow-downgrade=1.0"],
+        &["--yes"],
+        &[],
+    ] {
         assert!(!lift(&args(bad), &h, &e, true), "{bad:?} is not the standing form");
     }
     assert!(lift(&args(&["--from-local=/w", "--check"]), &h, &e, true), "--flag=value and the pre-check only");
@@ -2516,7 +2525,9 @@ fn a_standing_form_not_lifted_reports_the_first_failing_reason() {
     h.require_resolved_lookup = true;
     h.proof_active = true;
     let deploy = args(&["--from-local", "/w/clone", "--check"]);
-    let why = |a: &[String], h: &ah_engine::harness::detect::RequestHarness, worker: bool, proven: bool| roles::standing_check("update", a, &e, h, true, worker, &|| proven).err().flatten();
+    let why = |a: &[String], h: &ah_engine::harness::detect::RequestHarness, worker: bool, proven: bool| {
+        roles::standing_check("update", a, &e, h, true, worker, &|| proven).err().flatten()
+    };
     // the daemon refused with its label (the reply a refusing daemon sends)
     ah_engine::primproof::note_ask(Some("refused:root_unknown"));
     assert_eq!(why(&deploy, &h, false, false).as_deref(), Some("proof_refused:root_unknown"));
