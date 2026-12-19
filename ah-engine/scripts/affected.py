@@ -42,11 +42,15 @@ def scope(paths, metadata):
             reason = reason or "deleted or indirect path " + repr(path)
             continue
         it = re.fullmatch(r"ah-engine/tests/it/([a-zA-Z_][a-zA-Z_0-9]*)\.rs", path)
-        # Registered helpers such as fake_orca_runtime provide fixtures to
-        # other modules. They have no cases of their own to select.
-        if (it and f"mod {it[1]};" in declarations
-                and re.search(r"(?m)^\s*#\[test\]", file.read_text(errors="replace"))):
-            modules.add(it[1])
+        if it and f"mod {it[1]};" in declarations:
+            source = file.read_text(errors="replace")
+            direct = re.search(r"(?m)^\s*#\[test\]", source)
+            if direct:
+                modules.add(it[1])
+            # A test module can also supply fixtures to its siblings.
+            # Prefer a false positive over guessing at Rust import paths.
+            if not direct or re.search(r"\b(pub|macro_export)\b", source):
+                reason = reason or "shared integration fixture " + repr(path)
             continue
         member = re.fullmatch(r"ah-engine/(crates/[^/]+)/src/.+\.rs", path)
         if not member or member[1] not in owners:

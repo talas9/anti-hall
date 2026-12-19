@@ -75,6 +75,18 @@ class Selection(unittest.TestCase):
         self.assertEqual(policy, ["--workspace", "--profile", "policy"])
         self.assertIn(self.it, affected.changed("missing")[0])
 
+    def test_exported_helper_also_with_direct_tests(self):
+        self.write(self.it, "pub(crate) fn fixture() {}\n#[test]\nfn direct() {}")
+        self.write("ah-engine/tests/it/task_window.rs",
+                   "use super::reliability::fixture;\n#[test]\nfn consumer() { fixture() }")
+        self.git("add", "ah-engine/tests/it/task_window.rs")
+        self.git("-c", "user.name=fixture", "-c", "user.email=test@example.org",
+                 "-c", "commit.gpgsign=false", "commit", "-qm", "consumer")
+        packages, modules, reason = self.select()
+        self.assertEqual(modules, ["reliability"])
+        self.assertIn("shared integration fixture", reason)
+        self.assertIn("--workspace", affected.packs(packages, modules, reason)[1])
+
     def test_unknown_and_shared_inputs(self):
         self.assertIn("empty", affected.changed("HEAD")[1])
         self.assertIn("merge base", affected.changed("missing")[1])
