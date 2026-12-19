@@ -976,6 +976,27 @@ fn every_surface_gets_the_same_freshness_decision_differing_only_where_it_cannot
 }
 
 #[test]
+fn unchanged_chat_prompts_and_stop_share_one_handover_order() {
+    let e = Env::on("chat-once", Surface::ChatPrimary);
+    std::fs::rename(e.repo.join(".anti-hall/handovers"), e.dir.join("previous")).unwrap();
+    e.unfire();
+    let order = "write the ah handover and pause all actions";
+    assert!(e.prompt().contains(order));
+    let path = e.home().join(format!(".anti-hall/auto-handover/{SID}.json"));
+    let fired = std::fs::read(&path).unwrap();
+    assert!(!e.prompt().contains(order));
+    assert!(!e.stop_out().contains(order));
+    assert_eq!(std::fs::read(path).unwrap(), fired);
+    assert!(!e.request_path().exists(), "no clear without a saved handover");
+
+    e.session(Break::StaleHandover);
+    assert!(e.prompt().contains(order));
+    assert!(!e.stop_out().contains(order));
+    assert!(!e.prompt().contains(order));
+    assert!(!e.request_path().exists(), "work after the handover needs a refresh");
+}
+
+#[test]
 fn every_surface_gets_its_order_even_when_afk_or_busy() {
     // GH #1442: the order withheld while a task was open or the owner away is why nothing was ever cleared
     for surface in [Surface::DevswarmChild, Surface::ChatPrimary] {

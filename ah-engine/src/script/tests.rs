@@ -884,11 +884,11 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         let policy = c["expect"] == json!({"v": "defer"}) && (got == json!({"v": "allow"}) || got["v"] == "block");
         let expect = golden::intended(&c["expect"]);
         let mut ok = golden::intended(&got) == expect || policy;
-        if ok && c.get("watch").is_some() {
+        if c.get("watch").is_some() {
             let w = golden::watched_all_pub(c, &l);
             let want = recorded_writes(check, &l.home, &c["writes"], &w);
-            ok = w == want;
-            if !ok {
+            ok &= w == want;
+            if w != want && shown < limit {
                 eprintln!("FILES differ on {check} n={}\n  expect={}\n  got   ={}", c["n"], want, w);
             }
         }
@@ -8150,6 +8150,28 @@ fn pretool_preserves_the_inferred_window_from_a_hook_record() {
         let notice = golden::verdict_json(&got, &laid).to_string();
         assert!(notice.contains("900K") && !notice.contains("assuming a standard 200k"), "{notice}");
         assert_eq!(notice.contains("inferred 1M"), label == "inferred-1m", "{notice}");
+        crate::discard::harmless(std::fs::remove_dir_all(&laid.home)); // keep: scratch fixture
+    }
+}
+
+#[test]
+fn explicit_capacity_overrides_an_old_statusline_window_on_all_hook_sides() {
+    for (event, guard) in [("PreToolUse", "fresh-pretool"), ("UserPromptSubmit", "auto-handover"), ("Stop", "auto-handover-pause-nag")] {
+        let case = json!({
+            "env":{"HOME":"{HOME}", "ANTIHALL_CONTEXT_WINDOW_TOKENS":"1000000"}, "event":event, "opts":{"plugin_root":"{PLUGIN}"},
+            "files":{".anti-hall/context-pct/s1.json":r#"{"pct":95,"usedTokens":190000,"maxTokens":200000,"ts":{MS:0}}"#},
+            "payload":{"hook_event_name":event,"session_id":"s1","cwd":"{HOME}","prompt":"continue","tool_name":"Read","tool_input":{"file_path":"{HOME}/a"}}
+        });
+        let laid = golden::lay(&case);
+        let got = golden::run_case(guard, &laid, 1).expect("shipped script");
+        let verdict = golden::verdict_json(&got, &laid);
+        if event == "UserPromptSubmit" {
+            let out: Value = serde_json::from_str(verdict["out"].as_str().unwrap()).unwrap();
+            assert_eq!(out["hookSpecificOutput"]["additionalContext"], "");
+        } else {
+            assert_eq!(verdict, json!({"v":"allow"}), "{guard}");
+        }
+        assert!(!Path::new(&laid.home).join(".anti-hall/auto-handover/s1.json").exists(), "{guard}");
         crate::discard::harmless(std::fs::remove_dir_all(&laid.home)); // keep: scratch fixture
     }
 }
