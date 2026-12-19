@@ -2,7 +2,8 @@
 
 **Review scope and release status.** [PR 1478](https://github.com/talas9/anti-hall/pull/1478)
 fixes silent selection, pause recovery, exit recording and test isolation.
-All 15 original failures now pass focused verification. Release remains blocked.
+All 15 original failures passed final integration. The final run passed
+5,340 executions (5,285 distinct tests). Hosted validation remains blocked.
 See [Phase 2 evidence](#phase-2-decisions-and-verification) for the current
 results and [development guide](DEVELOPMENT.md) for the commands.
 
@@ -935,11 +936,35 @@ the daemon and drained on idle. Some local test builds reported a nonfatal
 rust-objcopy warning locating libLLVM. The release build used the pinned
 toolchain library directory and completed without that warning.
 
+### Final integration at `e65b0de36`
+
+`./dev verify --changed` on the clean PR diff against `2409d1fcc` returned
+0 in 3,082s (51m22s), two compiler jobs and two test workers, no retries.
+All 20 selections passed. Comparing the actual binary and test names
+against quick confirmed full coverage of the 5,166 cases, including all
+15 original failures and the watcher. All 241 launcher tests also passed
+separately, including the historical operator bundle rollback (194.610s).
+
+| Selection | Executions passed | Test wall time |
+|---|---:|---:|
+| 18 changed integration modules | 725 | 1,073.420s |
+| Remaining workspace quick | 4,545 | 1,852.726s |
+| Workspace policy | 70 | 56.156s |
+| Total | 5,340 | 2,982.302s |
+
+The first two rows had no duplicate names. The independent policy pack
+repeated 55 cases, leaving 5,285 distinct tests. The 119 extras over
+quick were 103 reliability, one scale and 15 additional policy cases.
+Compilation, discovery and other command overhead added 99.7s. The
+comparison with Phase 1’s 2,145s quick run includes broader coverage
+and different load. The reliability module alone took 613.509s. Keep
+the short commands for iteration. The comprehensive path did not get
+faster. The remaining non-quick groups are listed in the nextest profile.
+This result does not include all ignored, parity, soak or release cases.
+
 ### Roadmap and decision
 
-- **Merge to dev — hold.** The original 15 are resolved and the one new
-  quick failure passed the controlled comparison and focused check.
-  Obtain a clean integrated result for the final code and verify the
+- **Merge to dev — hold.** Local integration is green. Verify the
   isolated hosted archive path before recommending merge. Do not enable
   unrelated triggers. Compare aggregate runner time and end-to-end latency.
 - **Local deployment — hold.** Keep using the scratch procedure in
