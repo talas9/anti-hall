@@ -350,7 +350,11 @@ fn option_explicit(entry: &V) -> bool {
 /// The value a host-sensitive switch takes while nothing sets it: `table` (a defaults table of switch values per harness name, with a
 /// `default` row for any other) for the serving harness `host`, else its `default` row, else the entry's own default, else false.
 pub fn host_switch_default(table: &V, entry: &V, host: Option<&str>) -> bool {
-    host.and_then(|n| table.get(n)).and_then(V::as_bool).or_else(|| table.get("default").and_then(V::as_bool)).or_else(|| entry.get("default").and_then(V::as_bool)).unwrap_or(false)
+    host.and_then(|n| table.get(n))
+        .and_then(V::as_bool)
+        .or_else(|| table.get("default").and_then(V::as_bool))
+        .or_else(|| entry.get("default").and_then(V::as_bool))
+        .unwrap_or(false)
 }
 
 /// `String(default)` of a setting entry.

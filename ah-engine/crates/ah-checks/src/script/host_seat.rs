@@ -193,9 +193,13 @@ fn harness_op_is(op: String, program: String, args_json: String) -> rquickjs::Re
 fn harness_op_default(op: String, arg: String) -> rquickjs::Result<String> {
     with_settings(|st| {
         let reg = crate::harness::load::current_readonly();
-        let found = crate::harness::detect::for_request_static(&reg, &st.env)
-            .name
-            .and_then(|n| reg.get(&n).and_then(|h| h.file.ops.get(&op).and_then(|o| o.defaults.get(&arg)).and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_integer().map(|i| i.to_string())).or_else(|| v.as_bool().map(|b| b.to_string())))));
+        let found = crate::harness::detect::for_request_static(&reg, &st.env).name.and_then(|n| {
+            reg.get(&n).and_then(|h| {
+                h.file.ops.get(&op).and_then(|o| o.defaults.get(&arg)).and_then(|v| {
+                    v.as_str().map(str::to_string).or_else(|| v.as_integer().map(|i| i.to_string())).or_else(|| v.as_bool().map(|b| b.to_string()))
+                })
+            })
+        });
         json!(found).to_string()
     })
 }

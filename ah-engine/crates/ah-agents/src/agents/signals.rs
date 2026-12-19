@@ -1049,11 +1049,19 @@ fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64) -> String {
         "monitor_off" => defaults::render("msg.agent_monitor_off", &[("setting", &wake_setting_name(a))]),
         _ if a.ws.as_ref().is_some_and(|w| w.armed == Some(false)) => defaults::render(
             "msg.agent_monitor_unarmed_devswarm",
-            &[("command", &defaults::text("agent_tracker.wake_command")), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms")), ("setting", &wake_setting_name(a))],
+            &[
+                ("command", &defaults::text("agent_tracker.wake_command")),
+                ("timeout", &defaults::num("agent_tracker.wake_timeout_ms")),
+                ("setting", &wake_setting_name(a)),
+            ],
         ),
         _ => defaults::render(
             "msg.agent_monitor_unarmed",
-            &[("command", &defaults::text("agent_tracker.wake_command_agents")), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms")), ("setting", &wake_setting_name(a))],
+            &[
+                ("command", &defaults::text("agent_tracker.wake_command_agents")),
+                ("timeout", &defaults::num("agent_tracker.wake_timeout_ms")),
+                ("setting", &wake_setting_name(a)),
+            ],
         ),
     };
     capped(&t)

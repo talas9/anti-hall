@@ -363,7 +363,13 @@ mod tests {
             let mut env: Env = markers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
             let st_env: Env = env.iter().map(|(k, v)| (k.clone(), v.clone())).chain(extra.iter().map(|(k, v)| (k.to_string(), v.to_string()))).collect();
             env.extend(st_env.clone());
-            Proc { home: home.clone(), cwd: crate::repo::root().display().to_string(), env, st: Settings { home: home.display().to_string(), env: st_env }, root: String::new() }
+            Proc {
+                home: home.clone(),
+                cwd: crate::repo::root().display().to_string(),
+                env,
+                st: Settings { home: home.display().to_string(), env: st_env },
+                root: String::new(),
+            }
         };
         let orca = [("ORCA_AGENT_SESSION_ID", "orca-s")];
         assert!(proc_of(&orca, &[]).switched_off_by_host("wake_watch.set_enabled"), "unset on Orca is off");

@@ -1,10 +1,10 @@
 //! Detection, CLI resolution, identity and role (plan §3, §5). Everything reads a REQUEST environment map (what the client
 //! forwarded for this call), never the daemon's own environment, and nothing here starts a process: detection is env reads and
 //! file metadata; a field that needs an op is asked of the caller's `lookup` (which may run the op, or answer from a cache).
-use ah_core::procid::SpawnRead;
 use super::load::Registry;
 use super::schema::{Bin, Cond, File, Paths, Source};
 use crate::{bootstrap, defaults};
+use ah_core::procid::SpawnRead;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

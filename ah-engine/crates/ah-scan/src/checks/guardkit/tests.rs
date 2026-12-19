@@ -102,7 +102,10 @@ fn an_explicit_plugin_option_equal_to_the_default_counts_where_the_entry_says_so
     // the twin: an entry that does not carry the mark treats a value equal to its default as the injected one
     let plain = defaults::raw("ship_it.setting");
     assert!(plain.get("option_explicit").is_none());
-    assert!(get_bool_or(&st(&h, &[("CLAUDE_PLUGIN_OPTION_GUARDS_SHIPIT_GATE", "false")]), plain, true), "equal to the default (off): ignored, the fallback shows");
+    assert!(
+        get_bool_or(&st(&h, &[("CLAUDE_PLUGIN_OPTION_GUARDS_SHIPIT_GATE", "false")]), plain, true),
+        "equal to the default (off): ignored, the fallback shows"
+    );
 }
 
 #[test]

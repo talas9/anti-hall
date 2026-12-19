@@ -944,7 +944,15 @@ fn a_dead_watcher_with_a_live_child_gets_one_exact_rearm_line_and_is_then_rate_l
     let rows = arm_reminders(&h);
     assert_eq!(rows.len(), 1, "one prompt, then the cooldown holds: {rows:?}");
     let t = rows[0]["text"].as_str().unwrap();
-    assert!(t.contains("~/.anti-hall/ah-engine/bin/ah-engine agents wake-watch --auto 2>&1") && t.contains("1800000") && t.contains("wake-watch coverage") && t.contains("agents.wakeWatch=true governs it") && !t.contains("Re-arm") && !t.contains("Only re-arm"), "{t}");
+    assert!(
+        t.contains("~/.anti-hall/ah-engine/bin/ah-engine agents wake-watch --auto 2>&1")
+            && t.contains("1800000")
+            && t.contains("wake-watch coverage")
+            && t.contains("agents.wakeWatch=true governs it")
+            && !t.contains("Re-arm")
+            && !t.contains("Only re-arm"),
+        "{t}"
+    );
     // once the cooldown has passed (and the first line was taken) it is asked again
     take_queue(&h, "s1");
     ticks_unarmed(&h, &mut st, &[n + 30 * MIN]);
@@ -1053,7 +1061,9 @@ fn a_switched_off_watcher_is_said_once_and_never_asked_for() {
 fn orca_for(pids: &[u32]) -> crate::agents::SpawnEnv {
     let pids = pids.to_vec();
     use crate::procid::SpawnRead;
-    std::sync::Arc::new(move |pid, name| if pids.contains(&pid) && name == "ORCA_AGENT_SESSION_ID" { SpawnRead::Value("orca-s".to_string()) } else { SpawnRead::Unset })
+    std::sync::Arc::new(
+        move |pid, name| if pids.contains(&pid) && name == "ORCA_AGENT_SESSION_ID" { SpawnRead::Value("orca-s".to_string()) } else { SpawnRead::Unset },
+    )
 }
 
 /// A second main session `sid` of process `pid`, with one running subagent: the same shape as `idle_main`.
@@ -1086,8 +1096,18 @@ fn one_tick_over_two_hosts_follows_each_target_sessions_own_host() {
             tick(&e, &mut st);
         }
         let sig = |sid: &str, name: &str| queue(&h, sid).into_iter().filter(|r| r["signal"] == name).count();
-        assert_eq!((sig("s1", "monitor_unarmed"), sig("s1", "monitor_off")), (0, 1), "orca session, observer_on_orca={observer_on_orca}: {:?}", queue(&h, "s1"));
-        assert_eq!((sig("s2", "monitor_off"), sig("s2", "monitor_unarmed") > 0), (0, true), "plain session, observer_on_orca={observer_on_orca}: {:?}", queue(&h, "s2"));
+        assert_eq!(
+            (sig("s1", "monitor_unarmed"), sig("s1", "monitor_off")),
+            (0, 1),
+            "orca session, observer_on_orca={observer_on_orca}: {:?}",
+            queue(&h, "s1")
+        );
+        assert_eq!(
+            (sig("s2", "monitor_off"), sig("s2", "monitor_unarmed") > 0),
+            (0, true),
+            "plain session, observer_on_orca={observer_on_orca}: {:?}",
+            queue(&h, "s2")
+        );
     }
 }
 
@@ -1109,7 +1129,8 @@ fn on_orca_the_idle_task_reminders_are_silent_and_parallel_dispatch_still_speaks
             arm_all(&e);
             tick(&e, &mut st);
         }
-        let open_rows = queue(&h, "parent").iter().filter(|r| r["signal"] == "idle_open_task").count() + wake_rows(&h, "parent").iter().filter(|r| r["text"].as_str().is_some_and(|t| t.contains("gauge worker"))).count();
+        let open_rows = queue(&h, "parent").iter().filter(|r| r["signal"] == "idle_open_task").count()
+            + wake_rows(&h, "parent").iter().filter(|r| r["text"].as_str().is_some_and(|t| t.contains("gauge worker"))).count();
         assert_eq!(open_rows > 0, !on_orca, "idle_open_task, on_orca={on_orca}: {:?}", queue(&h, "parent"));
         assert_eq!(agent(&st, "w1").flags.contains_key("idle_open_task"), !on_orca, "idle_open_task flag, on_orca={on_orca}");
         // idle_no_agents: an idle main with a dispatchable task and nothing running; underparallel: gaps in the reply under the cap
@@ -1137,7 +1158,12 @@ fn on_orca_the_idle_task_reminders_are_silent_and_parallel_dispatch_still_speaks
             arm_all(&e);
             tick(&e, &mut st3);
         }
-        assert_eq!(queue(&h3, "s1").iter().filter(|r| r["signal"] == "underparallel").count(), 1, "parallel dispatch is never silenced, on_orca={on_orca}: {:?}", queue(&h3, "s1"));
+        assert_eq!(
+            queue(&h3, "s1").iter().filter(|r| r["signal"] == "underparallel").count(),
+            1,
+            "parallel dispatch is never silenced, on_orca={on_orca}: {:?}",
+            queue(&h3, "s1")
+        );
     }
 }
 
@@ -1212,7 +1238,8 @@ fn the_target_host_falls_back_to_unknown_and_never_takes_the_observers_overrides
     // a pid of 0 names no target: Unknown, not the observer's environment
     assert_eq!(host_with(orca_for(&[0]), &observer_orca, 0), crate::agents::TargetHost::Unknown);
     // unreadable halfway (a variable of a later harness cannot be read): still Unknown, never a partial answer
-    let half: crate::agents::SpawnEnv = std::sync::Arc::new(|_, name| if name == "ORCA_AGENT_SESSION_ID" { SpawnRead::Value("o".into()) } else { SpawnRead::Unreadable });
+    let half: crate::agents::SpawnEnv =
+        std::sync::Arc::new(|_, name| if name == "ORCA_AGENT_SESSION_ID" { SpawnRead::Value("o".into()) } else { SpawnRead::Unreadable });
     assert_eq!(host_with(half, &[], 77), crate::agents::TargetHost::Unknown);
     // a readable session with no marker is plain, whatever the observer carries
     assert_eq!(host_with(orca_for(&[]), &observer_orca, 77), crate::agents::TargetHost::Plain);

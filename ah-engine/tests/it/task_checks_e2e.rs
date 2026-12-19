@@ -1927,10 +1927,12 @@ fn task_checks_ship_note_by_default_and_off_on_orca() {
         let w = World::new(name);
         std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
         std::fs::write(w.path("t.jsonl"), task_lines("pending")).unwrap();
-        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+        let payload =
+            serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
         std::fs::write(w.path("home/.anti-hall/last-stop-taskset-s1"), "{}").unwrap();
         let ids = ids_for("Stop", "");
-        let map: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), if id == "task-guard" { "exit 99" } else { "true" }.into())).collect();
+        let map: serde_json::Map<String, serde_json::Value> =
+            ids.iter().map(|id| (id.clone(), if id == "task-guard" { "exit 99" } else { "true" }.into())).collect();
         std::fs::write(w.path("stop-map.json"), serde_json::json!({ "Stop": map }).to_string()).unwrap();
         let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", "Stop", "--fallback-map"])
@@ -1971,7 +1973,8 @@ fn a_task_note_or_orca_silence_never_skips_the_priority_and_prune_blocks() {
         let w = World::new(&format!("note-prio-{tag}"));
         std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
         std::fs::write(w.path("t.jsonl"), task_list(&[("[P9] port the check", "pending")])).unwrap();
-        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+        let payload =
+            serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
         let (code, out, err) = stop_run_root(&w, "task-guard", &payload, &env, &stock);
         assert_eq!(code, 0, "{tag}: {err}");
         let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap_or_else(|_| panic!("{tag}: one JSON object: {out}"));
@@ -1982,7 +1985,8 @@ fn a_task_note_or_orca_silence_never_skips_the_priority_and_prune_blocks() {
         std::fs::write(w.path("t.jsonl"), task_list(&done)).unwrap();
         std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
         std::fs::write(w.path("home/.anti-hall/advisory-state-s1.json"), r#"{"kinds":{"task_guard_prune":{"n":1,"seen":0,"hash":"x","t":1,"fb":0}}}"#).unwrap();
-        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+        let payload =
+            serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
         let (code, out, err) = stop_run_root(&w, "task-guard", &payload, &env, &stock);
         assert_eq!(code, 0, "{tag}: {err}");
         assert!(out.contains("\"decision\":\"block\"") && out.contains("12 completed tasks"), "{tag}: the prune block still holds: {out}");
@@ -2008,9 +2012,17 @@ fn a_shown_note_spends_no_block_state() {
     let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
     let (_, first, _) = stop_run_root(&w, "task-guard", &payload, &[], &crate::common::plugin_root());
     assert!(first.contains("systemMessage"), "{first}");
-    let state = std::fs::read_to_string(w.path("home/.anti-hall/task-guard-state-s1")).or_else(|_| {
-        std::fs::read_dir(w.path("home/.anti-hall")).unwrap().filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().contains("s1") && e.file_name().to_string_lossy().contains("guard")).map(|e| std::fs::read_to_string(e.path())).next().unwrap_or(Ok(String::new()))
-    }).unwrap();
+    let state = std::fs::read_to_string(w.path("home/.anti-hall/task-guard-state-s1"))
+        .or_else(|_| {
+            std::fs::read_dir(w.path("home/.anti-hall"))
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|e| e.file_name().to_string_lossy().contains("s1") && e.file_name().to_string_lossy().contains("guard"))
+                .map(|e| std::fs::read_to_string(e.path()))
+                .next()
+                .unwrap_or(Ok(String::new()))
+        })
+        .unwrap();
     assert!(!state.contains("capBlockedAt") && !state.contains("\"blocks\":1") && !state.contains("\"hash\""), "a note is not a block: {state}");
     let (_, held, _) = stop_run_root(&w, "task-guard", &payload, &[], &crate::common::plugin_root_block());
     assert!(held.contains("\"decision\":\"block\""), "the same set still blocks once the host mode is block: {held}");
