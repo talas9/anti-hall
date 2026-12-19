@@ -144,6 +144,12 @@ split-debuginfo = "off"
 [profile.test-fast.package.ah-harness]
 debug-assertions = true
 
+# Pair the host guard with the fixture identity used by cargo test. Otherwise
+# roles::chain_detect_active resolves the launching agent and asks the guarded
+# host CLI for its workspace. Explicit chain_detect=on still exercises ancestry.
+[profile.test-fast.package.ah-scan]
+debug-assertions = true
+
 [profile.test-fast.package.rquickjs-sys]
 opt-level = 3
 
