@@ -55,7 +55,7 @@ Use a work branch based on `dev` ([Branches and pull requests](#branches-and-pul
 
 ## Choose the smallest useful check
 
-Use the pinned Rust toolchain and cargo-nextest. The repository-root `./dev` entry point
+Use the pinned Rust toolchain and cargo-nextest. Affected verification also needs Python 3.9 or later. The repository-root `./dev` entry point
 keeps Cargo caches, uses a temporary HOME, removes inherited agent profile paths and
 sets two build jobs by default. Keep the worktree target warm. On a shared Mac
 also use the host build lock and `nice -n 19` outside the command. Run one suite at a time.
@@ -68,10 +68,35 @@ as the absolute path to its target/release/ah-hook. For parity use the repositor
 | 0 · Inspect | Find the owning Cargo.toml, callers and tests. Documentation prose alone needs link and command checks. |
 | 1 · Compile | `./dev check ah-store` checks one package. `./dev check --changed` uses the merge base with origin/dev (override AH_DEV_BASE), including local and untracked paths. Only existing member Rust sources can narrow it. Missing merge bases, foundations (ah-core, ah-loadscale, ah-shellwords, ah-installrec), empty, deleted, shared and unknown changes check the workspace. This is a compile hint only. |
 | 2 · Focus | `./dev test ah-store budget` selects that library module. Omit the module for the library. `./dev test ah-daemon schedule` runs the timed module alone. `./dev it reference` selects an integration module. The default profile excludes soak. Ignored tests need an explicit run. |
-| 3 · Integrate | `./dev lane budget` runs named modules and policy. For core, shared configuration, cross-package or selection changes include `./dev verify` for workspace quick coverage plus relevant excluded tests. This builds the optimized test-fast profile on first use. It keeps debug assertions in ah-harness and ah-scan so the host CLI guard stays active and test commands use the fixture’s identity. Explicit chain detection still exercises process ancestry. Budget for a separate build when switching from debug. Check separate launcher and web consumers when their inputs change. |
+| 3 · Integrate | `./dev verify --changed` chooses the affected tests and policy. For a known library use `./dev lane -p ah-store budget` for the module and policy. `./dev lane budget` retains cross-package discovery. For core, shared configuration, cross-package or selection changes include `./dev verify` for workspace quick coverage plus relevant excluded tests. This builds the optimized test-fast profile on first use. It keeps debug assertions in ah-harness and ah-scan so the host CLI guard stays active and test commands use the fixture’s identity. Explicit chain detection still exercises process ancestry. Budget for a separate build when switching from debug. Check separate launcher and web consumers when their inputs change. |
 | 4 · Dev PR | Review the diff, run formatting, lint and applicable local gates. See CI below. |
 | 5 · Main and release | Follow the full test, production smoke, packaging, install and rollback checks in `RELEASING.md`. Keep shipping release profiles intact. |
 | 6 · Extended | Run soak, memory, stress, performance, parity and extended property tests on a quiet host on an authorized train or dispatch. No automatic engine schedule. |
+
+### Affected verification
+
+Use `./dev verify --changed` from the repository root. It prints the paths,
+packages and integration modules before executing. The base is the merge base
+of HEAD and origin/dev. To review only edits since a known revision, set
+`AH_DEV_BASE` to that revision. This includes staged, unstaged and untracked
+files. A local base omits earlier committed changes, so leave it unset for PRs.
+
+- Member Rust sources select that package and transitive workspace consumers
+  from Cargo metadata, including optional, build and test dependencies.
+  The engine package includes its integration binaries. A widely used crate
+  can still select almost the entire suite.
+- A registered `tests/it/<module>.rs` selects that entire module, including
+  tests normally excluded by quick. Each module runs separately.
+- Shared inputs, manifests, plugin and workflow edits, deletions, renames,
+  an empty diff or a missing base select workspace quick. Git and metadata
+  errors fail the command. Check independent launcher and web consumers too.
+- Each path includes the policy tests in `it` and `no_node`. Keep these
+  targets aligned with the policy profile. An empty selection fails.
+  The full workspace quick command remains `./dev verify`. Both commands
+  disable retries. To vary test concurrency independently of compilation,
+  set `NEXTEST_TEST_THREADS` (two by default).
+- From ah-engine run `python3 -B scripts/test_affected.py` for the Git and
+  metadata cases. Run the full gate after changing selection itself.
 
 Read the nextest binary and executed count. An unknown module, a missing member and a
 profile selecting zero tests must fail. Run `ah-engine/scripts/test-selection.sh` to test

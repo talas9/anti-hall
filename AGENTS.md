@@ -24,7 +24,7 @@ For the product protocol see `plugins/anti-hall/PROTOCOL.md` and `docs/GUIDE.md`
 - From the root use `./dev check ah-store`, `./dev test ah-store budget` or
   `./dev it reference`. Replace package and module with the actual owner. An empty selection
   is a failure. Broaden for callers, shared state, generated files, guards and release paths.
-  Use `./dev lane budget` for policy and module checks, `./dev verify` for workspace quick tests.
+  Use `./dev verify --changed` for affected tests and policy, `./dev verify` for workspace quick tests.
   Neither substitutes for the integration and release gates in `docs/DEVELOPMENT.md`.
 - Use one foreground test runner and one target per worktree. Respect host queues and
   resource limits. Isolate HOME, plugin and daemon state. Never experiment on a live install.

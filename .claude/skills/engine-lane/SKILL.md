@@ -13,7 +13,7 @@ For incidents start with engine-debug. For board work see gh-work.
    For a leaf fix use `./dev test ah-store budget` with the actual crate and module.
    Use `./dev it reference` for a module in the integration binary. Check the selected
    binary and nonzero counts. A profile exclusion needs a separate explicit run.
-2. Run `./dev lane budget` for module plus policy gates. For shared contracts,
+2. Run `./dev verify --changed` for affected tests and policy. For one library module use `./dev lane -p ah-store budget`. For shared contracts,
    infrastructure or uncertain consumers use `./dev verify` and the affected
    integration or timed tests. Run one suite at a time. Use an isolated HOME,
    a warm target per worktree and the host's build queue when configured.
