@@ -1070,12 +1070,10 @@ pub fn spawn_daemon_capture(
         }
     };
     let mut cmd = Command::new(exe);
-    // A daemon serves every later session, so it starts from the allowlisted part of this environment and from the home
-    // directory, never the starting hook's own (the daemon drops the rest itself too, see `daemonenv`; doing it here as well
-    // keeps the process image, as `ps` shows it, free of the session's values).
-    cmd.env_clear()
-        .envs(ah_core::envsnap::process_vars().filter(|(k, _)| crate::daemonenv::kept(k)))
-        .current_dir(crate::daemonenv::cwd(defaults::env_var("home").map(PathBuf::from)));
+    // Keep session variables out of the process image. The serve role gate
+    // needs the caller's actual directory for workspace lookup. Only after
+    // authorization does cmd_serve switch to HOME, before any daemon work.
+    cmd.env_clear().envs(ah_core::envsnap::process_vars().filter(|(k, _)| crate::daemonenv::kept(k)));
     if let Some(root) = plugin_root {
         cmd.env(defaults::env_name("plugin_root"), root);
     }
@@ -1866,7 +1864,7 @@ mod tests {
         let dir = crate::testtmp::path(format!("ah-client-capture-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("dies");
-        std::fs::write(&exe, "#!/bin/sh\necho \"boom: $*\" >&2\nexit 3\n").unwrap();
+        std::fs::write(&exe, "#!/bin/sh\necho \"boom: $*\" >&2\npwd -P >&2\nexit 3\n").unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         let log = dir.join("stderr.log");
         let file = std::fs::File::create(&log).unwrap();
@@ -1879,6 +1877,10 @@ mod tests {
         assert_eq!(status.code(), Some(3));
         let text = std::fs::read_to_string(&log).unwrap();
         assert!(text.contains("boom:") && text.contains(defaults::text("health.serve_arg")) && text.contains("routine"), "{text}");
+        // This stand-in sees the pre-gate cwd. schedule.rs checks that the
+        // authorized daemon subsequently runs in its own home.
+        let caller = std::env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(text.lines().last(), caller.to_str(), "serve must resolve the initiating workspace");
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
     }
 
