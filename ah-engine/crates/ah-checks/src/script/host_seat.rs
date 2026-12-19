@@ -612,10 +612,22 @@ mod tests {
         let table: Vec<(&str, serde_json::Value, Option<&str>)> = vec![
             // the two allowed cases
             ("(a) an idle tab this session opened", base(json!({"records": rec, "terminals": idle, "agents": none})), None),
-            ("(a) the whole-tab form with the json flags", base(json!({"command": "orca --json terminal close --terminal=term_a1 --tab", "records": rec, "terminals": idle, "agents": none})), None),
+            (
+                "(a) the whole-tab form with the json flags",
+                base(json!({"command": "orca --json terminal close --terminal=term_a1 --tab", "records": rec, "terminals": idle, "agents": none})),
+                None,
+            ),
             ("(b) the owner names the handle with an order", base(json!({"prompt": "please close term_a1 now"})), None),
-            ("(b) the owner names the recorded title of a renamed tab", base(json!({"prompt": "Close the Runner tab.", "records": rec, "terminals": idle, "agents": none})), None),
-            ("(b) the owner names the live title of a tab nobody recorded", base(json!({"prompt": "close the Runner now renamed tab", "terminals": idle})), None),
+            (
+                "(b) the owner names the recorded title of a renamed tab",
+                base(json!({"prompt": "Close the Runner tab.", "records": rec, "terminals": idle, "agents": none})),
+                None,
+            ),
+            (
+                "(b) the owner names the live title of a tab nobody recorded",
+                base(json!({"prompt": "close the Runner now renamed tab", "terminals": idle})),
+                None,
+            ),
             ("(b) an order covers a working tab: it needs no idle proof", base(json!({"prompt": "close term_a1", "agents": busy})), None),
             // not the main session
             ("a subagent", base(json!({"subagent": true, "records": rec, "terminals": idle, "agents": none})), Some("subagent")),
@@ -632,13 +644,21 @@ mod tests {
             ("a quoted handle", base(json!({"command": "orca terminal close --terminal \"term_a1\"", "records": rec})), Some("form")),
             ("a title as the handle", base(json!({"command": "orca terminal close --terminal Runner", "records": rec})), Some("form")),
             ("a second command", base(json!({"command": "orca terminal close --terminal term_a1; ls", "records": rec})), Some("form")),
-            ("a list of closes", base(json!({"command": "orca terminal close --terminal term_a1 && orca terminal close --terminal term_b2", "records": rec})), Some("form")),
+            (
+                "a list of closes",
+                base(json!({"command": "orca terminal close --terminal term_a1 && orca terminal close --terminal term_b2", "records": rec})),
+                Some("form"),
+            ),
             ("a remote server", base(json!({"command": "orca terminal close --terminal term_a1 --environment other", "records": rec})), Some("form")),
             ("two handles", base(json!({"command": "orca terminal close --terminal term_a1 --terminal term_b2", "records": rec})), Some("form")),
             ("another program", base(json!({"command": "rm terminal close --terminal term_a1", "records": rec})), Some("form")),
             // no proof
             ("no record and no order", base(json!({"terminals": idle, "agents": none})), Some("no_proof")),
-            ("a record of another tab (another session's tab has none here)", base(json!({"records": [{"handle": "term_zz", "title": "x", "at": NOW}], "terminals": idle, "agents": none})), Some("no_proof")),
+            (
+                "a record of another tab (another session's tab has none here)",
+                base(json!({"records": [{"handle": "term_zz", "title": "x", "at": NOW}], "terminals": idle, "agents": none})),
+                Some("no_proof"),
+            ),
             ("no order is recorded (stale or none)", base(json!({"prompt": null})), Some("no_proof")),
             ("an order that names no tab", base(json!({"prompt": "close the tabs"})), Some("no_proof")),
             ("a question", base(json!({"prompt": "can't you close them?"})), Some("no_proof")),
@@ -648,7 +668,13 @@ mod tests {
             ("a report of a close that was done", base(json!({"prompt": "I closed term_a1 already"})), Some("no_proof")),
             ("a name of another tab", base(json!({"prompt": "close term_b2"})), Some("no_proof")),
             ("a title too short to name a tab", base(json!({"prompt": "close it", "terminals": [tab("it", NOW - 120_000)]})), Some("no_proof")),
-            ("a title two live tabs carry", base(json!({"prompt": "close Runner", "terminals": [tab("Runner", NOW - 120_000), {"handle": "term_b2", "title": "runner", "tab_id": "T2", "last_output_at": NOW}]})), Some("ambiguous")),
+            (
+                "a title two live tabs carry",
+                base(
+                    json!({"prompt": "close Runner", "terminals": [tab("Runner", NOW - 120_000), {"handle": "term_b2", "title": "runner", "tab_id": "T2", "last_output_at": NOW}]}),
+                ),
+                Some("ambiguous"),
+            ),
             // a tab this session opened that is not idle (or not known to be)
             ("a working tab", base(json!({"records": rec, "terminals": idle, "agents": busy})), Some("not_idle")),
             ("a tab that printed a moment ago", base(json!({"records": rec, "terminals": [tab("Runner", NOW - 1000)], "agents": none})), Some("not_idle")),
@@ -668,7 +694,10 @@ mod tests {
                 }
             }
         }
-        assert!(got[table.iter().position(|(n, _, _)| *n == "no record and no order").unwrap()]["line"].as_str().unwrap().contains("term_a1"), "the line names the tab");
+        assert!(
+            got[table.iter().position(|(n, _, _)| *n == "no record and no order").unwrap()]["line"].as_str().unwrap().contains("term_a1"),
+            "the line names the tab"
+        );
     }
 
     #[test]

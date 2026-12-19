@@ -968,7 +968,7 @@ mod dsx {
         let n = rec();
         a.nag_tick(&n);
         assert_eq!(n.0.borrow().len(), 1);
-        assert!(n.0.borrow()[0].contains("nag-1") && n.0.borrow()[0].contains("--id nag-1"), "{:?}", n.0);
+        assert!(n.0.borrow()[0].ends_with("ah-engine mesh archive nag-1"), "{:?}", n.0);
         a.nag_tick(&n);
         assert_eq!(n.0.borrow().len(), 1, "not due yet");
         live.now.set(NOW + 61_000);
@@ -980,6 +980,23 @@ mod dsx {
         assert!(r.actions().is_empty(), "a nag acts on nothing");
         let ev = events(&d);
         assert_eq!(ev.iter().filter(|e| e["feature"] == "nag" && e["outcome"] == "ok").count(), 2);
+    }
+
+    #[test]
+    fn a_nag_on_a_host_that_removes_the_checkout_names_the_guarded_workspace_command() {
+        let d = scratch("dsx-nag-checkout");
+        settings(&d.join("home"), json!({"devswarm": {"nag.everyMs": 60000}}));
+        let mut f = good("nag-1");
+        f["lifecycle"] = json!("active");
+        f["removesCheckout"] = json!(true);
+        let mut live = Fixture::new().with("nag:nag-1", vec![f]);
+        live.candidates = vec!["nag-1".into()];
+        let r = Scripted::new();
+        let n = rec();
+        act(&d, &live, &r).nag_tick(&n);
+        assert_eq!(n.0.borrow().len(), 1);
+        assert!(n.0.borrow()[0].ends_with("ah-engine workspace archive --id nag-1"), "{:?}", n.0);
+        assert!(r.actions().is_empty(), "a nag acts on nothing");
     }
 
     #[test]

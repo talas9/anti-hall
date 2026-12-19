@@ -861,9 +861,25 @@ fn the_header_shows_the_plugin_version_from_a_root_found_by_the_host_variable() 
     d.has("ok", &["anti-hall plugin version 0."]);
 }
 
-/// A process that looks like an engine daemon to the pid check (`<name> serve` on its command line).
-fn fake_serve() -> std::process::Child {
-    Command::new("sh").args(["-c", "sleep 30; :", "ah-engine", "serve"]).stdin(Stdio::null()).spawn().unwrap()
+/// Wait in the shell's own read builtin. A separate sleep would outlive a killed
+/// shell and keep the test runner's output pipes open.
+struct DoctorProcess(std::process::Child);
+
+impl DoctorProcess {
+    fn start(args: &[&str]) -> Self {
+        Self(Command::new("sh").args(["-c", "read line"]).args(args).stdin(Stdio::piped()).spawn().unwrap())
+    }
+
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+}
+
+impl Drop for DoctorProcess {
+    fn drop(&mut self) {
+        // Child::wait closes the only writer to stdin, also on assertion failure.
+        ah_engine::discard::harmless(self.0.wait());
+    }
 }
 
 #[test]
@@ -872,7 +888,8 @@ fn dmn_10_two_daemons_in_one_state_directory() {
     sc.own_plugin();
     let state = sc.state();
     fs::create_dir_all(&state).unwrap();
-    let (mut a, mut b) = (fake_serve(), fake_serve());
+    let a = DoctorProcess::start(&["ah-engine", "serve"]);
+    let b = DoctorProcess::start(&["ah-engine", "serve"]);
     // the event log of this state directory says both started here
     let log: String = [&a, &b].iter().map(|c| format!("{}\tstart\t-\tv0.1.0 pid {} mem_limit 0\n", now_ms(), c.id())).collect();
     fs::write(state.join("ah-engine.log"), log).unwrap();
@@ -880,19 +897,15 @@ fn dmn_10_two_daemons_in_one_state_directory() {
     let d = sc.doctor(&[]);
     d.has("warn", &["engine daemons are running", &a.id().to_string(), &b.id().to_string(), "ah-engine stop"]);
     // a logged daemon that has exited, or a pid that is another program, is not a second daemon
-    a.kill().ok();
-    a.wait().ok();
-    b.kill().ok();
-    b.wait().ok();
-    let mut stranger = Command::new("sleep").arg("30").spawn().unwrap();
+    let exited = a.id();
+    drop((a, b));
+    let stranger = DoctorProcess::start(&["unrelated"]);
     fs::write(
         state.join("ah-engine.log"),
-        format!("{}\tstart\t-\tv0.1.0 pid {} mem_limit 0\n{}\tstart\t-\tv0.1.0 pid {} mem_limit 0\n", now_ms(), a.id(), now_ms(), stranger.id()),
+        format!("{}\tstart\t-\tv0.1.0 pid {} mem_limit 0\n{}\tstart\t-\tv0.1.0 pid {} mem_limit 0\n", now_ms(), exited, now_ms(), stranger.id()),
     )
     .unwrap();
     sc.doctor(&[]).lacks("engine daemons are running");
-    stranger.kill().ok();
-    stranger.wait().ok();
 }
 
 // ---- ST: the state directory ---------------------------------------------------------------------------------------------------

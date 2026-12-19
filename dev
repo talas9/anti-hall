@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Local feedback only. Shipping builds and full release checks stay in ah-engine.
+set -euo pipefail
+cd "$(dirname "$0")/ah-engine"
+usage() {
+  echo "usage: ./dev check [package|--changed] | test <package> [module] | it <module> | lane [-p package] <module>... | verify [--changed]" >&2
+  exit 2
+}
+[ "$#" -gt 0 ] || usage
+action=$1
+shift
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
+# A new HOME alone still leaks the invoking agent's profile and daemon directory.
+scratch=$(mktemp -d /tmp/ahdev.XXXXXXXX)
+trap 'rm -rf "$scratch"' EXIT
+export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo} RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
+export HOME=$scratch
+unset CLAUDE_CONFIG_DIR CLAUDE_PLUGIN_ROOT CODEX_HOME AH_ENGINE_DIR GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+run_tests() {
+  echo "nextest: $*" >&2
+  cargo nextest run --locked --no-tests=fail --no-fail-fast "$@"
+}
+module_filter() {
+  [[ $1 =~ ^[[:alnum:]_]+(::[[:alnum:]_]+)*$ ]] || usage
+  filter="test(/^$1::/)"
+}
+# A fast compile hint only. Verification always includes consumers and the root.
+check_changed() {
+  local base file member seen=" "
+  local -a packages=()
+  if ! base=$(git merge-base HEAD "${AH_DEV_BASE:-origin/dev}" 2>/dev/null); then
+    echo "No common base. Checking the engine workspace." >&2
+    cargo check --locked --workspace
+    return
+  fi
+  git -C .. diff --no-renames --name-only -z "$base" -- > "$scratch/paths"
+  git -C .. ls-files --others --exclude-standard -z -- >> "$scratch/paths"
+  while IFS= read -r -d '' file; do
+    case "$file" in
+      ah-engine/crates/*/src/*.rs)
+        member=${file#ah-engine/crates/}
+        member=${member%%/*}
+        if [[ $member == ah-* && $file == "ah-engine/crates/$member/src/"* ]] && [ -f "crates/$member/Cargo.toml" ] && [ -f "../$file" ]; then
+          case "$member" in
+            ah-core|ah-installrec|ah-loadscale|ah-shellwords) packages=(); break ;;
+          esac
+          if [[ $seen != *" $member "* ]]; then
+            packages+=(-p "$member")
+            seen+="$member "
+          fi
+          continue
+        fi ;;
+    esac
+    packages=()
+    break
+  done < "$scratch/paths"
+  if [ "${#packages[@]}" -gt 0 ]; then
+    echo "Checking changed members: ${packages[*]}" >&2
+    cargo check --locked "${packages[@]}"
+  else
+    echo "Shared, unknown or empty diff. Checking the engine workspace." >&2
+    cargo check --locked --workspace
+  fi
+}
+case "$action" in
+  check)
+    if [ "$#" = 0 ]; then
+      cargo check --locked --workspace
+    elif [ "$#" = 1 ] && [ "$1" = --changed ]; then
+      check_changed
+    elif [ "$#" = 1 ]; then
+      cargo check --locked -p "$1"
+    else usage
+    fi ;;
+  test)
+    case $# in
+      1) run_tests -j 2 -p "$1" --lib ;;
+      2) module_filter "$2"; run_tests -j 1 -p "$1" --lib -E "$filter" ;;
+      *) usage ;;
+    esac ;;
+  it)
+    [ "$#" = 1 ] || usage
+    module_filter "$1"
+    run_tests -j 1 -p ah-engine --test it -E "$filter" ;;
+  lane)
+    scripts/lane-tests.sh "$@" ;;
+  verify)
+    if [ "$#" = 1 ] && [ "$1" = --changed ]; then
+      python3 scripts/affected.py
+      exit 0
+    fi
+    [ "$#" = 0 ] || usage
+    echo 'Workspace and reverse dependencies, optimized test-fast. Quick exclusions in ah-engine/.config/nextest.toml.' >&2
+    run_tests -j "${NEXTEST_TEST_THREADS:-2}" --retries 0 --workspace --cargo-profile test-fast --profile quick ;;
+  *) usage ;;
+esac

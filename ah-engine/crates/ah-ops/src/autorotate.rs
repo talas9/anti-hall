@@ -450,9 +450,8 @@ fn stalls(dir: &Path, now: u64) -> Vec<Stall> {
             }
             let receipt = dir.join(file_name("auto_rotate.codex_told_prefix", &id));
             let marker = dir.join(file_name("auto_rotate.marker_prefix", &id));
-            if read_object(&receipt).is_some_and(|r| {
-                r.get("sessionId").and_then(Value::as_str) == Some(session) && r.get("since").and_then(Value::as_u64) == Some(since)
-            })
+            if read_object(&receipt)
+                .is_some_and(|r| r.get("sessionId").and_then(Value::as_str) == Some(session) && r.get("since").and_then(Value::as_u64) == Some(since))
                 || read_object(&marker).is_some_and(|m| m.get("sessionId").and_then(Value::as_str) == Some(session) && m.contains_key("clearedAt"))
             {
                 return None;
@@ -793,9 +792,10 @@ fn transcript_changed(req: &Map<String, Value>, at: f64, slack: f64) -> bool {
     let changed = |path: &str, size: Option<u64>| size.is_none_or(|n| std::fs::metadata(path).map_or(true, |m| m.len() != n));
     if req.get("codex") == Some(&Value::Bool(true))
         && (changed(path, req.get("rolloutBytes").and_then(Value::as_u64))
-            || req.get("helperFiles").and_then(Value::as_array).is_none_or(|files| {
-                files.iter().any(|f| f["path"].as_str().is_none_or(|p| changed(p, f["size"].as_u64())))
-            }))
+            || req
+                .get("helperFiles")
+                .and_then(Value::as_array)
+                .is_none_or(|files| files.iter().any(|f| f["path"].as_str().is_none_or(|p| changed(p, f["size"].as_u64())))))
     {
         return true;
     }

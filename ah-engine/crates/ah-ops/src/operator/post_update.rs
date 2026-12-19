@@ -222,18 +222,18 @@ fn verify(o: &Opts, bin: &Path, rep: &mut Report) -> Option<u32> {
     let mut status = Value::Null;
     for i in 0..tries {
         status = client::status_value();
-        if status["running"] == json!(true) {
+        if status.get("running").and_then(Value::as_bool) == Some(true) {
             break;
         }
         if i + 1 < tries {
             std::thread::sleep(defaults::millis("post_update.verify_pause_ms"));
         }
     }
-    if status["running"] != json!(true) {
+    if status.get("running").and_then(Value::as_bool) != Some(true) {
         rep.problems.push(t("post_update.problem_not_running").to_string());
         return None;
     }
-    let pid = status["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
+    let pid = status.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok());
     let sha = crate::doctor::facts::sha256_file(bin).ok();
     let expected = o.expect.clone().or_else(|| {
         let f = bin.with_file_name(format!("{}{}", base(&bin.to_string_lossy()), t("rollback.expected_suffix")));
@@ -272,8 +272,8 @@ fn verify(o: &Opts, bin: &Path, rep: &mut Report) -> Option<u32> {
     rep.daemon = json!({
         "pid": pid, "sha": sha, "expected_sha": expected, "sha_checked": expected.is_some(),
         "binary": bin.display().to_string(), "executable": exe.map(|e| e.display().to_string()),
-        "uptime_s": status["uptime_s"], "footprint_kb": status["footprint_kb"], "rss_kb": status["rss_kb"],
-        "version": status["version"], "ping_ms": pong.as_ref().map(|_| ping_ms),
+        "uptime_s": status.get("uptime_s"), "footprint_kb": status.get("footprint_kb"), "rss_kb": status.get("rss_kb"),
+        "version": status.get("version"), "ping_ms": pong.as_ref().map(|_| ping_ms),
     });
     pid
 }
@@ -327,7 +327,7 @@ fn sweep(o: &Opts, live: u32, bin: &Path, home: &str, rep: &mut Report) {
         }
     }
     // watchers on a replaced binary: a settle window for their own re-exec, then report with the re-arm command
-    let dup_pids: HashSet<u32> = rep.stopped.iter().filter_map(|s| s["pid"].as_u64().and_then(|p| u32::try_from(p).ok())).collect();
+    let dup_pids: HashSet<u32> = rep.stopped.iter().filter_map(|s| s.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok())).collect();
     let mut pending: Vec<&Proc> = all
         .iter()
         .filter(|p| p.kind == Kind::Watcher && !dup_pids.contains(&p.row.pid) && !own.contains(&p.row.pid))
@@ -467,7 +467,7 @@ fn human(rep: &Report, verified: bool, dry: bool) -> String {
             "post_update.line_verified",
             &[
                 ("pid", &d["pid"]),
-                ("sha", &d["sha"].as_str().map_or(String::new(), short)),
+                ("sha", &d.get("sha").and_then(Value::as_str).map_or(String::new(), short)),
                 ("uptime", &d["uptime_s"]),
                 ("kb", &d["footprint_kb"]),
                 ("ms", &d["ping_ms"]),

@@ -30,13 +30,13 @@ retries = 2
 
 # ---- Test packs (docs/DEVELOPMENT.md, "Test packs"; AGENTS.md, "Tests"). The names of what each pack runs live HERE and nowhere else. ----
 #
-# LANE   `cargo nextest run -j 2 --profile policy` + `cargo nextest run -j 2 --profile lane -E 'test(~<module>)'` (or `scripts/lane-tests.sh <module>...`):
+# LANE   `scripts/lane-tests.sh <module>...` (workspace, one required selection per module, then policy):
 #        the touched module's tests and the policy gates. `lane` is "everything except the Node parity lanes, the benches, the soak and the
 #        wall-clock drills"; a module filter (-E, ANDed with it) narrows it to the touched code.
-# DEV    `cargo nextest run -j 2 --profile dev` (run before each live deploy; target 5 min at -j 2): the policy gates, one or two recorded-golden
+# DEV    `cargo nextest run --workspace -j 2 --profile dev` (run before each live deploy; target 5 min at -j 2): the policy gates, one or two recorded-golden
 #        cases of every guard that BLOCKS (no live Node), the dispatcher's block / fail-closed path, the launcher / wrapper fail-open drills,
 #        the crash-loop breaker and rollback, config load, ack protocol basics and the memory / CPU budget reporting.
-# RELEASE `cargo nextest run --profile release`: everything, the goldens, replay, soak and benches.
+# RELEASE `cargo nextest run --workspace --profile release`: everything, the goldens, replay, soak and benches.
 
 # The policy gates: no hardcoded tunables, compiled config / logic, process environment reads, temp-dir leaks, defaults keys, docs
 # coverage and reference, the generated hook files, the Node-free `no_node` gate, the cut knob, the error-audit ratchet, the memory guard
@@ -55,7 +55,7 @@ test(/^(no_hardcoded_tunables|no_compiled_config|compiled_logic_gate|process_env
 # and its drills, the memory measurement tests, the soak, watch_bench, the DevSwarm scale budget test, the no_node harness, and the
 # heavy-sweeps tests the lane regexes do not name. All of it still runs in the full pack (a PR into main, a push to main, the nightly,
 # a manual dispatch, or a PR into dev labelled `full-ci`). The policy gates (mem_guard included), the deterministic unit and invariant
-# tests and the script goldens stay in. `cargo nextest list --profile quick` shows the result.
+# tests and the script goldens stay in. `cargo nextest list --workspace --profile quick` shows the result.
 # The three real-release rollback fixtures cold-build v0.308.0 in separate nextest processes.
 # Keep them in the full pack, with the historical-build timeout below, outside the quick gate.
 # #1180: load-sensitive; quarantined from the quick gate, still in the full pack

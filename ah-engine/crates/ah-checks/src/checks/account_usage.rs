@@ -45,15 +45,20 @@ pub fn reset_iso(value: &Value) -> Option<String> {
 pub fn keep_reset(snap: &mut Value, old: &Value) {
     let id = defaults::text("account_usage.account_field");
     let reset = defaults::text("account_usage.out_resets_field");
-    if snap["data"].get(reset).is_some() || snap[id].as_str().is_none() || snap[id] != old[id] {
+    let Some(account) = snap.get(id).and_then(Value::as_str) else { return };
+    if old.get(id).and_then(Value::as_str) != Some(account) {
         return;
     }
-    if let (Some(prev), Some(next), Some(at)) = (old["timestamp"].as_i64(), snap["timestamp"].as_i64(), reset_iso(&old["data"][reset]))
+    let timestamp = |v: &Value| v.get("timestamp").and_then(Value::as_i64);
+    if let (Some(prev), Some(next)) = (timestamp(old), timestamp(snap))
+        && let Some(at) = old.get("data").and_then(|d| d.get(reset)).and_then(reset_iso)
         && prev > 0
         && prev <= next
         && crate::isotime::iso_ms(&at).is_some_and(|ms| ms >= next as f64)
+        && let Some(data) = snap.get_mut("data").and_then(Value::as_object_mut)
+        && !data.contains_key(reset)
     {
-        snap["data"][reset] = json!(at);
+        data.insert(reset.to_owned(), json!(at));
     }
 }
 
@@ -120,7 +125,7 @@ pub fn sweep(home: Option<PathBuf>) -> (i32, Value) {
     if let Some(previous) = old.as_deref().and_then(|s| serde_json::from_str(s).ok()) {
         keep_reset(&mut snap, &previous);
     }
-    if snap["data"].get(defaults::text("account_usage.out_resets_field")).is_none() {
+    if snap.get("data").and_then(|data| data.get(defaults::text("account_usage.out_resets_field"))).is_none() {
         return unknown(defaults::text("account_usage.reason_missing"));
     }
     let body = snap.to_string();
@@ -133,7 +138,7 @@ pub fn sweep(home: Option<PathBuf>) -> (i32, Value) {
         return (1, json!({"written": false, "reason": defaults::text("account_usage.reason_write")}));
     }
     match crate::atomic::write(&path, body.as_bytes()) {
-        Ok(()) => (0, json!({"written": true, "timestamp": snap["timestamp"]})),
+        Ok(()) => (0, json!({"written": true, "timestamp": snap.get("timestamp")})),
         Err(_) => (1, json!({"written": false, "reason": defaults::text("account_usage.reason_write")})),
     }
 }

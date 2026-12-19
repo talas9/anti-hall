@@ -83,12 +83,12 @@ esac
         std::fs::create_dir_all(&dir).unwrap();
         let handover = self.dir.join("HANDOVER.md");
         // complete by the Stop check's rule and quiet for a minute: the job sends only from such a file
-        std::fs::write(&handover, format!("# handover\n{}\n## Next action\ngo on with the next step\n", "what was done and what is open\n".repeat(10))).unwrap();
+        std::fs::write(&handover, format!("# handover\n{}\n## Next action\ngo on with the next step\n", "what was done and what is open\n".repeat(10)))
+            .unwrap();
         age(&handover, 60_000);
         let transcript = self.dir.join("quiet.jsonl");
         std::fs::File::create(&transcript).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(requested_at)).unwrap();
-        let req =
-            json!({"chatId": ID, "sessionId": "s1", "handover": handover, "transcript": self.dir.join("quiet.jsonl"), "cwd": self.dir, "pct": 96, "requestedAt": requested_at, "notBefore": requested_at});
+        let req = json!({"chatId": ID, "sessionId": "s1", "handover": handover, "transcript": self.dir.join("quiet.jsonl"), "cwd": self.dir, "pct": 96, "requestedAt": requested_at, "notBefore": requested_at});
         std::fs::write(dir.join(file_name("auto_rotate.request_prefix", ID)), req.to_string()).unwrap();
     }
 

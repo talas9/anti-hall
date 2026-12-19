@@ -2542,6 +2542,7 @@ pub fn run() -> i32 {
     // client.risky_wait_ms 0 restores the pre-T-102 behaviour exactly: held on the marker alone, never asked
     if env_nonempty(&l.key("launcher.in_process_env")).is_none_or(|v| v != "1")
         && l.fresh_marker("daemon_slow_marker")
+        && !l.fresh_marker("crashloop_until")
         && !(l.s.num("client.risky_wait_ms") > 0 && l.capacity_risky())
     {
         if l.capacity_held() {

@@ -52,29 +52,37 @@ fn observe(a: &mut Agent, text: &str) {
     let mut wait = a.codex_wait.take();
     for line in text.lines() {
         let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
-        let p = &row[c.str_field("payload")];
-        let kind = p[c.str_field("ptype")].as_str().unwrap_or_default();
-        if row[c.str_field("type_key")] != c.str_field("item") {
-            let item = &p[r.str_field("item")][c.str_field("type_key")];
+        let Some(p) = row.get(c.str_field("payload")) else { continue };
+        let kind = p.get(c.str_field("ptype")).and_then(Value::as_str).unwrap_or_default();
+        if row.get(c.str_field("type_key")).and_then(Value::as_str) != Some(c.str_field("item")) {
+            let item = p.get(r.str_field("item")).and_then(|i| i.get(c.str_field("type_key"))).and_then(Value::as_str);
             if cx.get("start_types").is_some_and(|s| s.strings().contains(&kind))
                 || cx.get("terminal_types").is_some_and(|s| s.strings().contains(&kind))
-                || (kind == r.str_field("completed") && (item == r.str_field("change") || item == r.str_field("command")))
+                || (kind == r.str_field("completed") && (item == Some(r.str_field("change")) || item == Some(r.str_field("command"))))
             {
                 wait = None;
             }
             continue;
         }
-        let id = p[r.str_field("call_id")].as_str().unwrap_or_default();
-        let name = p[c.str_field("name")].as_str().unwrap_or_default();
+        let id = p.get(r.str_field("call_id")).and_then(Value::as_str).unwrap_or_default();
+        let name = p.get(c.str_field("name")).and_then(Value::as_str).unwrap_or_default();
         if kind == c.str_field("call") && !id.is_empty() && names.contains(&name) {
-            let Some(ts) = row[c.str_field("ts")].as_str().and_then(|s| crate::checks::agent_scan::date_parse(s).ok()).filter(|t| t.is_finite() && *t > 0.0)
+            let Some(ts) = row
+                .get(c.str_field("ts"))
+                .and_then(Value::as_str)
+                .and_then(|s| crate::checks::agent_scan::date_parse(s).ok())
+                .filter(|t| t.is_finite() && *t > 0.0)
             else {
                 continue;
             };
             let w = wait.get_or_insert_with(|| Wait { since: ts as u64, call: String::new(), accepted: None });
             w.call = id.into();
         } else if kind == r.str_field("output") && !id.is_empty() && wait.as_ref().is_some_and(|w| w.call == id) {
-            let timeout = p[r.str_field("result")].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).is_some_and(|v| v[r.str_field("timeout")] == true);
+            let timeout = p
+                .get(r.str_field("result"))
+                .and_then(Value::as_str)
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .is_some_and(|v| v.get(r.str_field("timeout")).and_then(Value::as_bool) == Some(true));
             if !timeout {
                 wait = None;
             }
@@ -88,12 +96,22 @@ fn observe(a: &mut Agent, text: &str) {
 fn due(a: &Agent, now: u64) -> Option<&Wait> {
     let w = a.codex_wait.as_ref()?;
     let min = cfg().get("min_ms")?.as_integer()?;
-    (min > 0 && !w.call.is_empty() && (a.codex_orca || a.codex_parented) && !a.codex_terminal && !a.dead && !a.gone && !a.finished && now.saturating_sub(w.since) >= min as u64)
+    (min > 0
+        && !w.call.is_empty()
+        && (a.codex_orca || a.codex_parented)
+        && !a.codex_terminal
+        && !a.dead
+        && !a.gone
+        && !a.finished
+        && now.saturating_sub(w.since) >= min as u64)
         .then_some(w)
 }
 
 fn order(a: &Agent, now: u64, w: &Wait) -> String {
-    defaults::render(if a.codex_parented { "msg.codex_parent_wait" } else { "msg.codex_helper_wait" }, &[("lead", &a.id), ("age", &super::sinks::age(now.saturating_sub(w.since)))])
+    defaults::render(
+        if a.codex_parented { "msg.codex_parent_wait" } else { "msg.codex_helper_wait" },
+        &[("lead", &a.id), ("age", &super::sinks::age(now.saturating_sub(w.since)))],
+    )
 }
 
 pub(super) fn flag(a: &Agent, now: u64) -> Option<Value> {
@@ -205,10 +223,15 @@ mod tests {
                 assert_eq!(a.codex_parented, origin == "Claude Code");
                 assert_eq!(a.codex_wait.as_ref().unwrap().since, start);
                 if origin == "Claude Code" {
-                    deliver(&env, &mut a, |_, _, _| panic!("worker used chat mail"), |_, _| {
-                        attempts += 1;
-                        Some("parent".into())
-                    });
+                    deliver(
+                        &env,
+                        &mut a,
+                        |_, _, _| panic!("worker used chat mail"),
+                        |_, _| {
+                            attempts += 1;
+                            Some("parent".into())
+                        },
+                    );
                 } else if let Some(w) = due(&a, ts).filter(|w| w.accepted.is_none()) {
                     assert!(order(&a, ts, w).contains("lead"));
                     a.codex_wait.as_mut().unwrap().accepted = Some(true);

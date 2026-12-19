@@ -269,9 +269,6 @@ impl World {
             .env("USER", "no-node")
             .env("LOGNAME", "no-node")
             .env("SHELL", "/bin/sh")
-            // the test's own temp dir: the daemon socket falls back under it when the state path is too long, and the test
-            // must compute the same socket path as the daemon
-            .env("TMPDIR", std::env::temp_dir())
             .env("CLAUDE_PLUGIN_ROOT", &self.plugin)
             .env("AH_NO_NODE_CASE", tag)
             // The no-node harness is a serial healthy-daemon contract test. Keep one worker so the readiness probe warms
@@ -283,12 +280,16 @@ impl World {
                 c.env(k, v.as_str().unwrap());
             }
         }
+        self.passthrough(&mut c);
+        c
+    }
+
+    fn passthrough(&self, c: &mut Command) {
         for name in cfg_list(&self.cfg, "passthrough", "names") {
             if let Some(v) = std::env::var_os(&name) {
                 c.env(name, v);
             }
         }
-        c
     }
 
     /// Start the engine daemon under the daemon tag, so the clients of every case use it (and none starts its own).
@@ -317,8 +318,15 @@ impl World {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        // Distinguish bind, startup and probe failures before the panic hook reaps the child.
+        let pid = self.daemon.as_deref().map(std::process::Child::id);
+        let socket = sock.try_exists();
+        let marker = fs::read_to_string(self.state.join("daemon.run"));
+        let holder = common::lock_pid(&self.state);
+        let tail = self.event_log_tail();
         panic!(
-            "the harness daemon did not answer dispatch within {ready:?} (socket_seen={saw_socket}, last_probe={last_probe:?}); stderr: {}",
+            "the harness daemon did not answer dispatch within {ready:?} (pid={pid:?}, socket={sock:?} {socket:?}, marker={marker:?}, \
+             holder={holder:?}, socket_and_marker_seen={saw_socket}, last_probe={last_probe:?}, recent events={tail:?}); stderr: {}",
             fs::read_to_string(self.dir.join("out").join("daemon.err")).unwrap_or_default()
         );
     }
@@ -472,15 +480,10 @@ impl World {
         }
         let (engine, home, state) = (self.engine.clone(), self.home.clone(), self.state.clone());
         common::reap(&state, || {
-            ah_engine::discard::harmless(
-                crate::common::engine_command(&engine)
-                    .arg("stop")
-                    .env_clear()
-                    .env("HOME", &home)
-                    .env("AH_ENGINE_PLUGIN_ROOT", common::plugin_root())
-                    .env("AH_ENGINE_DIR", &state)
-                    .output(),
-            );
+            let mut stop = crate::common::engine_command(&engine);
+            stop.arg("stop").env_clear().env("HOME", &home).env("AH_ENGINE_PLUGIN_ROOT", common::plugin_root()).env("AH_ENGINE_DIR", &state);
+            self.passthrough(&mut stop);
+            ah_engine::discard::harmless(stop.output());
         });
         self.current.replace(String::new());
         self.take_hits();

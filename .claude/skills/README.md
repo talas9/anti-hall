@@ -2,7 +2,9 @@
 
 Dev-only skills for working on anti-hall itself; not part of the shipped plugin. They live in
 the repo's `.claude/skills/`, outside `plugins/anti-hall/`, so no marketplace install ever
-copies them (like devDependencies). Claude Code loads them in sessions opened in this repo.
+copies them (like devDependencies). Claude Code loads them here. Codex uses the same engine-lane and engine-debug
+sources through repository-local links in `.agents/skills/`. OMC and OMX use the
+same commands and proof requirements. See `docs/DEVELOPMENT.md` for the verification tiers.
 
 - `dogfood`: judge every anti-hall signal in a dev session, log misfires, track work on GitHub.
 - `gh-work`: issue -> branch -> PR -> merge lifecycle, board fields and bot labels.
@@ -11,9 +13,9 @@ copies them (like devDependencies). Claude Code loads them in sessions opened in
 - `engine-debug`: find the cause of an engine problem (CPU, memory, frozen daemon, slow hooks) with evidence, safely.
 - `repo-hygiene`: branch/worktree sweep, stale index lock, agnostic scrub, hygiene tests.
 
-## Autonomous mode
+## Explicitly authorized board work
 
-All work lives on GitHub (issues + the "anti-hall roadmap" board). A session builds its task
+When the owner requests board automation, track that work on GitHub (issues + the "anti-hall roadmap" board). A session builds its task
 list from the board (Now, then Next by priority), opens and triages an issue before any new
 work, picks the next accepted item itself, moves it to In progress, comments approach and
 evidence, and closes it through a PR with `Closes #n`. It stops only at owner-only gates
@@ -23,8 +25,9 @@ line on each in-progress issue. Details: `gh-work`.
 
 ## Model routing
 
-Always set the model explicitly; the default inherits the strongest one. Cap concurrent agents
-at about 4-5, do P0 first, commit as you go, no polling loops.
+Keep small tasks local where permitted. Bound independent workers and their output.
+Use a flagship reviewer for high-risk changes. Respect the available model list and
+owner restrictions before using the historical examples below.
 
 | Work | Claude | Codex |
 |---|---|---|

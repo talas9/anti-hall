@@ -65,6 +65,10 @@ jobs:
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        if: steps.lock.outputs.changed == 'true'
+        with:
+          tool: cargo-nextest@0.9.146
       - name: Gates
         if: steps.lock.outputs.changed == 'true'
         env:
