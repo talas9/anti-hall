@@ -160,10 +160,19 @@ fn a_temp_root_of_slash_or_home_does_not_make_a_real_state_dir_scratch() {
     let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ah-leakguard-real-{}", std::process::id()));
     let home = ah_engine::checks::jsport::home::real_home().unwrap_or_else(|| "/".into());
     let root = common::TempDir::at(base);
-    for tmpdir in ["/", home.as_str()] {
-        let got = daemon_idle_exit(root.path(), Some(tmpdir));
-        assert!(got > Some(shipped_scratch_cap()), "TMPDIR={tmpdir} made a non-scratch state dir scratch: idle exit {got:?}");
-    }
+    // Force the hashed socket path even on a short checkout. A root TMPDIR
+    // must fall back, never attempt to create a directory under /.
+    let long = root.path().join("s".repeat(120));
+    let got = daemon_idle_exit(&long, Some("/"));
+    assert!(got > Some(shipped_scratch_cap()), "TMPDIR=/ made a non-scratch state dir scratch: idle exit {got:?}");
+
+    // Keep the socket inside the fixture, never under the passwd home.
+    // is_scratch resolves this alias to the non-temporary target directory.
+    let short = common::TempDir::at(crate::common::testtmp::path(format!("ah-lg-{}", std::process::id())));
+    let alias = short.path().join("r");
+    std::os::unix::fs::symlink(root.path(), &alias).unwrap();
+    let got = daemon_idle_exit(&alias, Some(&home));
+    assert!(got > Some(shipped_scratch_cap()), "TMPDIR=home made a non-scratch state dir scratch: idle exit {got:?}");
 }
 
 /// Starts a daemon through a client with a cleared env (scratch HOME, state under `root`, optional `TMPDIR`), reads its idle
@@ -186,10 +195,10 @@ fn daemon_idle_exit(root: &Path, tmpdir: Option<&str>) -> Option<u64> {
     };
     let mut ch = cmd().arg("hook").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     ch.stdin.take().unwrap().write_all(PAYLOAD.as_bytes()).unwrap();
-    ch.wait().unwrap();
+    let status = ch.wait().unwrap();
     let t = Instant::now();
     while !common::marker_pid(&state).is_some_and(common::is_daemon) {
-        assert!(t.elapsed() < common::READY_CEILING, "no daemon started");
+        assert!(t.elapsed() < common::READY_CEILING, "no daemon started {status:?} {state:?} {:?}", std::fs::read_to_string(state.join("ah-engine.log")));
         std::thread::sleep(Duration::from_millis(20));
     }
     // the marker shows before the socket listens: ask until the daemon itself answers (its status carries the key)
