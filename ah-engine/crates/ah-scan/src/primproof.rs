@@ -479,6 +479,9 @@ mod tests {
         let record = crate::bootstrap::owner_state_dir().unwrap().join(crate::bootstrap::INSTALL_FILE);
         assert!(!record.exists(), "the isolated state directory holds no install record: {}", record.display());
         let me = (std::process::id(), crate::procid::start(std::process::id()).unwrap_or(1));
-        assert_eq!(ctl_answer(r#"{"harness":"orca"}"#, Some(me)), defaults::text("primary_proof.reply_no"));
+        assert_eq!(
+            ctl_answer(r#"{"harness":"orca"}"#, Some(me)),
+            format!("{}{}not_installed_root", defaults::text("primary_proof.reply_no"), defaults::text("primary_proof.reply_reason_sep"))
+        );
     }
 }

@@ -360,7 +360,7 @@ fn a_fresh_rebuild_that_ignores_the_saved_store_is_blocked() {
     s.seed_store(OLD, &[(3, 0, "Owner ask: release notes", "window"), (7, 1, "Wire the reaper", "window"), (9, 2, "Old idea", "backlog")]);
     let out = s.create("Fix the login bug");
     assert!(blocked(&out), "unformatted create refused: {out}");
-    assert!(out.contains("T-10 [P<0-3>] Fix the login bug"), "names the expected form with the next free number: {out}");
+    assert!(out.contains("T-<n> [P<0-3>]") && out.contains("T-10 [P1] Fix the login bug"), "names the expected form with the next free number: {out}");
     let out = s.create("T-10 [P1] Fix the login bug");
     assert!(blocked(&out) && out.contains("T-3 [P0] Owner ask: release notes"), "drift: load the saved window first: {out}");
     let st = s.store();
@@ -726,12 +726,13 @@ fn a_backlog_task_of_higher_priority_is_pulled_first() {
 }
 
 #[test]
-fn an_in_progress_task_needs_an_owner() {
+fn an_in_progress_task_without_an_owner_gets_actionable_advice() {
     let s = Scratch::new("owner");
     s.live(&[("1", "T-1 [P1] One", "pending", "")]);
     let out = s.update(json!({"taskId": "1", "status": "in_progress"}));
-    assert!(blocked(&out) && out.contains("owner="), "{out}");
-    assert!(!blocked(&s.update(json!({"taskId": "1", "status": "in_progress", "owner": "lane-a"}))));
+    assert!(!blocked(&out) && out.contains("additionalContext") && out.contains("TaskUpdate taskId=1 status=in_progress owner="), "{out}");
+    let owned = s.update(json!({"taskId": "1", "status": "in_progress", "owner": "lane-a"}));
+    assert!(!blocked(&owned) && !owned.contains("no owner"), "{owned}");
 }
 
 #[test]

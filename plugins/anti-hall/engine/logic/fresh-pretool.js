@@ -180,18 +180,18 @@ function fpCodexLiteral(literal) {
   if (literal[0] === '"') {
     try { return JSON.parse(literal); } catch (e) { return null; }
   }
-  var at = literal.indexOf('\x60'), body = literal.slice(at + 1, -1), out = '';
+  var at = literal.indexOf('\x60'), body = literal.slice(at + 1, -1), out = [];
   var escapes = { '\\': '\\', '\x60': '\x60', '$': '$', n: '\n', r: '\r', t: '\t' };
   for (var i = 0; i < body.length; i++) {
     var ch = body[i];
     if (ch === '$' && body[i + 1] === '{') return null;
-    if (ch !== '\\') { out += ch; continue; }
+    if (ch !== '\\') { out.push(ch); continue; }
     var next = body[++i];
-    if (at > 0) out += ch + next; // String.raw
-    else if (escapes[next] !== undefined) out += escapes[next];
+    if (at > 0) out.push(ch + next); // String.raw
+    else if (escapes[next] !== undefined) out.push(escapes[next]);
     else return null;
   }
-  return out;
+  return out.join('');
 }
 
 // Whether the call is one a session past its hard stop may still make. `late`: past the latest rotation point, where reading is refused too
