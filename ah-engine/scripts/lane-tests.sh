@@ -2,7 +2,12 @@
 # Policy gates plus each requested module. Profile definitions live in .config/nextest.toml.
 set -eu
 cd "$(dirname "$0")/.."
-[ "$#" -ge 1 ] || { echo "usage: $0 <module>..." >&2; exit 2; }
+scope=(--workspace)
+if [ "${1:-}" = -p ] && [ "$#" -ge 3 ]; then
+  scope=(-p "$2" --lib)
+  shift 2
+fi
+[ "$#" -ge 1 ] || { echo "usage: $0 [-p package] <module>..." >&2; exit 2; }
 for m in "$@"; do
   [[ $m =~ ^[[:alnum:]_]+(::[[:alnum:]_]+)*$ ]] || { echo "invalid Rust module: $m" >&2; exit 2; }
 done
@@ -15,13 +20,14 @@ rc=0
 run_pack() {
   local name=$1 result=0
   shift
-  nice -n 10 cargo nextest run --locked --workspace -j 2 --no-tests=fail --no-fail-fast "$@" || result=$?
+  nice -n 10 cargo nextest run --locked -j 2 --no-tests=fail --no-fail-fast "$@" || result=$?
   echo "pack result: $name $result" >&2
   if [ "$result" != 0 ] && { [ "$rc" = 0 ] || [ "$rc" = 4 ]; }; then rc=$result; fi
 }
 for m in "$@"; do
   echo "lane: $m" >&2
-  run_pack "lane/$m" --profile lane -E "test(/(^|::)$m::/)"
+  run_pack "lane/$m" "${scope[@]}" --profile lane -E "test(/(^|::)$m::/)"
 done
-run_pack policy --profile policy
+# Policy modules live in it, plus the standalone no_node harness.
+run_pack policy -p ah-engine --test it --test no_node --profile policy
 exit "$rc"

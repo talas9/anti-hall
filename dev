@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/ah-engine"
 usage() {
-  echo "usage: ./dev check [package|--changed] | test <package> [module] | it <module> | lane <module>... | verify" >&2
+  echo "usage: ./dev check [package|--changed] | test <package> [module] | it <module> | lane [-p package] <module>... | verify [--changed]" >&2
   exit 2
 }
 [ "$#" -gt 0 ] || usage
@@ -85,8 +85,12 @@ case "$action" in
   lane)
     scripts/lane-tests.sh "$@" ;;
   verify)
+    if [ "$#" = 1 ] && [ "$1" = --changed ]; then
+      python3 scripts/affected.py
+      exit 0
+    fi
     [ "$#" = 0 ] || usage
     echo 'Workspace and reverse dependencies, optimized test-fast. Quick exclusions in ah-engine/.config/nextest.toml.' >&2
-    run_tests -j 2 --workspace --cargo-profile test-fast --profile quick ;;
+    run_tests -j "${NEXTEST_TEST_THREADS:-2}" --retries 0 --workspace --cargo-profile test-fast --profile quick ;;
   *) usage ;;
 esac
