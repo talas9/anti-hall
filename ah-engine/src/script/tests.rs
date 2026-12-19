@@ -6412,136 +6412,64 @@ mod idle_rule_counters {
             pairs.push(("ANTIHALL_IDLE_RULE".into(), "1".into()));
         }
         let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": tag, "cwd": h});
-        crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs))
+        in_hold_mode(|| crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)))
     }
 
     #[test]
     fn a_delivered_block_counts_fired_listed_suppressed_and_the_idle_slot_proxy_and_off_counts_nothing() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let body = lines(&[
-            (1, "[P1] idle one", "", "in_progress"),
-            (2, "[P1] idle two", "", "in_progress"),
-            (3, "[P1] parked", "PARKED: waiting for the owner", "in_progress"),
-        ]);
-        crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
-        let v = stop("ir-cnt-off", &body, false);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("\"decision\":\"block\"")), "{v:?}");
-        let mut m = crate::metrics::Metrics::default();
-        crate::metrics::drain_pending(&mut m);
-        for name in ["idle_rule_fired", "idle_rule_listed", "idle_rule_suppressed", "idle_slot_minutes", "idle_rule_age_unknown"] {
-            assert_eq!(m.counter(name, &[("kind", "open")]) + m.counter(name, &[("reason", "parked")]), 0, "off: {name} is not counted");
-        }
-        let v = stop("ir-cnt-on", &body, true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("\"decision\":\"block\"")), "{v:?}");
-        let mut m = crate::metrics::Metrics::default();
-        crate::metrics::drain_pending(&mut m);
-        assert_eq!(m.counter("idle_rule_fired", &[("kind", "open")]), 1, "one generic block delivered");
-        assert_eq!(m.counter("idle_rule_listed", &[("kind", "open")]), 2, "two idle tasks listed");
-        assert_eq!(m.counter("idle_rule_suppressed", &[("reason", "parked")]), 1, "the parked task was kept out");
-        // the tasks were created in 2026 (long ago): the proxy adds the cap, and no start time was missing
-        assert_eq!(m.counter("idle_slot_minutes", &[("kind", "open")]), defaults::num("idle_rule.minutes_cap"), "the proxy is capped");
-        assert_eq!(m.counter("idle_rule_age_unknown", &[("kind", "open")]), 0);
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let body = lines(&[
+                (1, "[P1] idle one", "", "in_progress"),
+                (2, "[P1] idle two", "", "in_progress"),
+                (3, "[P1] parked", "PARKED: waiting for the owner", "in_progress"),
+            ]);
+            crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
+            let v = stop("ir-cnt-off", &body, false);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("\"decision\":\"block\"")), "{v:?}");
+            let mut m = crate::metrics::Metrics::default();
+            crate::metrics::drain_pending(&mut m);
+            for name in ["idle_rule_fired", "idle_rule_listed", "idle_rule_suppressed", "idle_slot_minutes", "idle_rule_age_unknown"] {
+                assert_eq!(m.counter(name, &[("kind", "open")]) + m.counter(name, &[("reason", "parked")]), 0, "off: {name} is not counted");
+            }
+            let v = stop("ir-cnt-on", &body, true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("\"decision\":\"block\"")), "{v:?}");
+            let mut m = crate::metrics::Metrics::default();
+            crate::metrics::drain_pending(&mut m);
+            assert_eq!(m.counter("idle_rule_fired", &[("kind", "open")]), 1, "one generic block delivered");
+            assert_eq!(m.counter("idle_rule_listed", &[("kind", "open")]), 2, "two idle tasks listed");
+            assert_eq!(m.counter("idle_rule_suppressed", &[("reason", "parked")]), 1, "the parked task was kept out");
+            // the tasks were created in 2026 (long ago): the proxy adds the cap, and no start time was missing
+            assert_eq!(m.counter("idle_slot_minutes", &[("kind", "open")]), defaults::num("idle_rule.minutes_cap"), "the proxy is capped");
+            assert_eq!(m.counter("idle_rule_age_unknown", &[("kind", "open")]), 0);
+        })
     }
 
     /// A parked marker exempts a task only for nudges.hold.hold_max_ms from when the Stop first saw it; past it the exemption lapses, the
     /// task is listed again and the lapse is counted.
     #[test]
     fn a_parked_exemption_lapses_after_hold_max_and_the_task_is_listed_again() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let body = lines(&[(1, "[P1] idle one", "", "in_progress"), (2, "[P1] parked", "PARKED: waiting for the owner", "in_progress")]);
-        let h = home("ir-hold-lapse");
-        std::fs::write(format!("{h}/t.jsonl"), &body).unwrap();
-        let run = |sid: &str| {
-            let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": sid, "cwd": h});
-            let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_IDLE_RULE".to_string(), "1".to_string())];
-            crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs))
-        };
-        let reason = |v: Option<Option<Verdict>>| match v {
-            Some(Some(Verdict::Exact(x))) => x.out,
-            other => panic!("{other:?}"),
-        };
-        crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
-        let first = reason(run("hold-a"));
-        assert!(first.contains("#1") && !first.contains("#2"), "inside the hold the parked task is kept out: {first}");
-        let file = format!("{h}/.anti-hall/{}hold-a", defaults::text("task_guard.hold_state_prefix"));
-        let saved = std::fs::read_to_string(&file).expect("the first sight of the hold is saved");
-        // age every clock past hold_max_ms, then ask again as a new Stop
-        let max = defaults::raw("nudges.hold").get("hold_max_ms").and_then(crate::defaults::V::as_integer).unwrap() as u64;
-        let aged: serde_json::Map<String, Value> = serde_json::from_str::<serde_json::Map<String, Value>>(&saved)
-            .unwrap()
-            .into_iter()
-            .map(|(k, v)| (k, json!(v.as_u64().unwrap() - max - 1000)))
-            .collect();
-        std::fs::write(&file, Value::Object(aged).to_string()).unwrap();
-        for f in std::fs::read_dir(format!("{h}/.anti-hall")).unwrap().flatten() {
-            if f.file_name().to_string_lossy().starts_with(&defaults::text("task_guard.state_prefix").to_string()) {
-                std::fs::remove_file(f.path()).unwrap();
-            }
-        }
-        crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
-        let later = reason(run("hold-a"));
-        assert!(later.contains("#1") && later.contains("#2"), "past hold_max_ms the parked task is listed again: {later}");
-        let mut m = crate::metrics::Metrics::default();
-        crate::metrics::drain_pending(&mut m);
-        assert_eq!(m.counter("idle_rule_hold_lapsed", &[("reason", "parked")]), 1);
-    }
-
-    /// GH #959 item 3: the Stop idle-tasks check classes a blockedOn reason with the engine's ONE owner matcher (a word of
-    /// dispatch_tier.owner_values anywhere, the tracker's hold_owner test), not an exact compare against the bare value.
-    #[test]
-    fn n959_the_stop_check_classes_an_owner_word_anywhere_as_owner_held_with_the_trackers_matcher() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ts = "2026-11-01T00:00:00.000Z";
-        let reasons =
-            ["NEEDS OWNER: the release ruleset", "owner: deferred until the release", "owner", "waiting on the CI run of the PR", "ownership of the lane"];
-        let mut body = String::new();
-        for (i, r) in reasons.iter().enumerate() {
-            let n = i + 1;
-            let c = json!({"type": "assistant", "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("c{n}"), "name": "TaskCreate", "input": {"subject": format!("[P1] task {n}"), "description": "", "metadata": {"blockedOn": r}}}]}, "timestamp": ts});
-            let res = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("c{n}"), "content": format!("Task #{n} created successfully: [P1] task {n}")}]}, "timestamp": ts});
-            let u = json!({"type": "assistant", "message": {"id": format!("u{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "TaskUpdate", "input": {"taskId": n.to_string(), "status": "in_progress"}}]}, "timestamp": ts});
-            body.push_str(&format!("{c}\n{res}\n{u}\n"));
-        }
-        body.push_str(&lines(&[(9, "[P1] idle one", "", "in_progress")]));
-        crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
-        let v = stop("n959-owner", &body, true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("#9")), "{v:?}");
-        let mut m = crate::metrics::Metrics::default();
-        crate::metrics::drain_pending(&mut m);
-        let owner = defaults::text("idle_rule.reason_owner");
-        let blocked = defaults::text("idle_rule.reason_blocked_on");
-        assert_eq!(m.counter("idle_rule_suppressed", &[("reason", owner)]), 3, "the three owner-word reasons are owner-held");
-        assert_eq!(m.counter("idle_rule_suppressed", &[("reason", blocked)]), 2, "a plain reason and a partial word are not");
-        // the tracker's matcher agrees on every one of them
-        let tracker: Vec<bool> = reasons.iter().map(|r| crate::agents::owner_named(r)).collect();
-        assert_eq!(tracker, vec![true, true, true, false, false]);
-    }
-
-    /// GH #959 item 3, pinned as it stands (a policy question for the owner, not changed here): an owner-word hold lapses in the Stop
-    /// like every bounded hold; the task then falls to the blocked_on exemption with a fresh clock, and only after a second
-    /// nudges.hold.hold_max_ms is it listed as idle. (The tracker instead routes a confirmed owner hold to the owner.)
-    #[test]
-    fn n959_an_owner_word_hold_lapses_in_the_stop_after_two_hold_max_spans() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ts = "2026-11-01T00:00:00.000Z";
-        let c = json!({"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "TaskCreate", "input": {"subject": "[P1] ruleset", "description": "", "metadata": {"blockedOn": "NEEDS OWNER: the release ruleset"}}}]}, "timestamp": ts});
-        let r = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "Task #1 created successfully: [P1] ruleset"}]}, "timestamp": ts});
-        let u = json!({"type": "assistant", "message": {"id": "u1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "TaskUpdate", "input": {"taskId": "1", "status": "in_progress"}}]}, "timestamp": ts});
-        let body = format!("{c}\n{r}\n{u}\n{}", lines(&[(9, "[P1] idle one", "", "in_progress")]));
-        let h = home("n959-owner-lapse");
-        std::fs::write(format!("{h}/t.jsonl"), &body).unwrap();
-        let run = || {
-            let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": "lapse-a", "cwd": h});
-            let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_IDLE_RULE".to_string(), "1".to_string())];
-            match crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)) {
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let body = lines(&[(1, "[P1] idle one", "", "in_progress"), (2, "[P1] parked", "PARKED: waiting for the owner", "in_progress")]);
+            let h = home("ir-hold-lapse");
+            std::fs::write(format!("{h}/t.jsonl"), &body).unwrap();
+            let run = |sid: &str| {
+                let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": sid, "cwd": h});
+                let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_IDLE_RULE".to_string(), "1".to_string())];
+                in_hold_mode(|| crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)))
+            };
+            let reason = |v: Option<Option<Verdict>>| match v {
                 Some(Some(Verdict::Exact(x))) => x.out,
                 other => panic!("{other:?}"),
-            }
-        };
-        let file = format!("{h}/.anti-hall/{}lapse-a", defaults::text("task_guard.hold_state_prefix"));
-        let max = defaults::raw("nudges.hold").get("hold_max_ms").and_then(crate::defaults::V::as_integer).unwrap() as u64;
-        let age = || {
-            let saved = std::fs::read_to_string(&file).expect("the hold clocks are saved");
+            };
+            crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
+            let first = reason(run("hold-a"));
+            assert!(first.contains("#1") && !first.contains("#2"), "inside the hold the parked task is kept out: {first}");
+            let file = format!("{h}/.anti-hall/{}hold-a", defaults::text("task_guard.hold_state_prefix"));
+            let saved = std::fs::read_to_string(&file).expect("the first sight of the hold is saved");
+            // age every clock past hold_max_ms, then ask again as a new Stop
+            let max = defaults::raw("nudges.hold").get("hold_max_ms").and_then(crate::defaults::V::as_integer).unwrap() as u64;
             let aged: serde_json::Map<String, Value> = serde_json::from_str::<serde_json::Map<String, Value>>(&saved)
                 .unwrap()
                 .into_iter()
@@ -6553,24 +6481,104 @@ mod idle_rule_counters {
                     std::fs::remove_file(f.path()).unwrap();
                 }
             }
-        };
-        // Task #1 is "listed" when `#1` appears as its own id (`#1` followed by a digit is another task). The visible block line is cut
-        // near 115 units (idle_rule.what_lapsed), so with an idle task also listed the lapsed ids reach only the saved details file:
-        // the check reads the visible text and that file, which every block rewrites.
-        let lists_one = |out: &str| {
-            let dir = format!("{h}/.anti-hall/block-details");
-            let saved: String = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|f| std::fs::read_to_string(f.path()).ok()).collect();
-            let all = format!("{out}\n{saved}");
-            all.match_indices("#1").any(|(i, _)| !all[i + 2..].starts_with(|ch: char| ch.is_ascii_digit()))
-        };
-        let first = run();
-        assert!(first.contains("#9") && !lists_one(&first), "inside the owner hold: {first}");
-        age();
-        let second = run();
-        assert!(second.contains("#9") && !lists_one(&second), "the owner hold lapsed, the blocked_on hold starts fresh: {second}");
-        age();
-        let third = run();
-        assert!(lists_one(&third), "past both spans the task is listed: {third}");
+            crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
+            let later = reason(run("hold-a"));
+            assert!(later.contains("#1") && later.contains("#2"), "past hold_max_ms the parked task is listed again: {later}");
+            let mut m = crate::metrics::Metrics::default();
+            crate::metrics::drain_pending(&mut m);
+            assert_eq!(m.counter("idle_rule_hold_lapsed", &[("reason", "parked")]), 1);
+        })
+    }
+
+    /// GH #959 item 3: the Stop idle-tasks check classes a blockedOn reason with the engine's ONE owner matcher (a word of
+    /// dispatch_tier.owner_values anywhere, the tracker's hold_owner test), not an exact compare against the bare value.
+    #[test]
+    fn n959_the_stop_check_classes_an_owner_word_anywhere_as_owner_held_with_the_trackers_matcher() {
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ts = "2026-11-01T00:00:00.000Z";
+            let reasons =
+                ["NEEDS OWNER: the release ruleset", "owner: deferred until the release", "owner", "waiting on the CI run of the PR", "ownership of the lane"];
+            let mut body = String::new();
+            for (i, r) in reasons.iter().enumerate() {
+                let n = i + 1;
+                let c = json!({"type": "assistant", "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("c{n}"), "name": "TaskCreate", "input": {"subject": format!("[P1] task {n}"), "description": "", "metadata": {"blockedOn": r}}}]}, "timestamp": ts});
+                let res = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("c{n}"), "content": format!("Task #{n} created successfully: [P1] task {n}")}]}, "timestamp": ts});
+                let u = json!({"type": "assistant", "message": {"id": format!("u{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "TaskUpdate", "input": {"taskId": n.to_string(), "status": "in_progress"}}]}, "timestamp": ts});
+                body.push_str(&format!("{c}\n{res}\n{u}\n"));
+            }
+            body.push_str(&lines(&[(9, "[P1] idle one", "", "in_progress")]));
+            crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
+            let v = stop("n959-owner", &body, true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("#9")), "{v:?}");
+            let mut m = crate::metrics::Metrics::default();
+            crate::metrics::drain_pending(&mut m);
+            let owner = defaults::text("idle_rule.reason_owner");
+            let blocked = defaults::text("idle_rule.reason_blocked_on");
+            assert_eq!(m.counter("idle_rule_suppressed", &[("reason", owner)]), 3, "the three owner-word reasons are owner-held");
+            assert_eq!(m.counter("idle_rule_suppressed", &[("reason", blocked)]), 2, "a plain reason and a partial word are not");
+            // the tracker's matcher agrees on every one of them
+            let tracker: Vec<bool> = reasons.iter().map(|r| crate::agents::owner_named(r)).collect();
+            assert_eq!(tracker, vec![true, true, true, false, false]);
+        })
+    }
+
+    /// GH #959 item 3, pinned as it stands (a policy question for the owner, not changed here): an owner-word hold lapses in the Stop
+    /// like every bounded hold; the task then falls to the blocked_on exemption with a fresh clock, and only after a second
+    /// nudges.hold.hold_max_ms is it listed as idle. (The tracker instead routes a confirmed owner hold to the owner.)
+    #[test]
+    fn n959_an_owner_word_hold_lapses_in_the_stop_after_two_hold_max_spans() {
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ts = "2026-11-01T00:00:00.000Z";
+            let c = json!({"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "TaskCreate", "input": {"subject": "[P1] ruleset", "description": "", "metadata": {"blockedOn": "NEEDS OWNER: the release ruleset"}}}]}, "timestamp": ts});
+            let r = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "Task #1 created successfully: [P1] ruleset"}]}, "timestamp": ts});
+            let u = json!({"type": "assistant", "message": {"id": "u1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "TaskUpdate", "input": {"taskId": "1", "status": "in_progress"}}]}, "timestamp": ts});
+            let body = format!("{c}\n{r}\n{u}\n{}", lines(&[(9, "[P1] idle one", "", "in_progress")]));
+            let h = home("n959-owner-lapse");
+            std::fs::write(format!("{h}/t.jsonl"), &body).unwrap();
+            let run = || {
+                let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": "lapse-a", "cwd": h});
+                let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_IDLE_RULE".to_string(), "1".to_string())];
+                match in_hold_mode(|| crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs))) {
+                    Some(Some(Verdict::Exact(x))) => x.out,
+                    other => panic!("{other:?}"),
+                }
+            };
+            let file = format!("{h}/.anti-hall/{}lapse-a", defaults::text("task_guard.hold_state_prefix"));
+            let max = defaults::raw("nudges.hold").get("hold_max_ms").and_then(crate::defaults::V::as_integer).unwrap() as u64;
+            let age = || {
+                let saved = std::fs::read_to_string(&file).expect("the hold clocks are saved");
+                let aged: serde_json::Map<String, Value> = serde_json::from_str::<serde_json::Map<String, Value>>(&saved)
+                    .unwrap()
+                    .into_iter()
+                    .map(|(k, v)| (k, json!(v.as_u64().unwrap() - max - 1000)))
+                    .collect();
+                std::fs::write(&file, Value::Object(aged).to_string()).unwrap();
+                for f in std::fs::read_dir(format!("{h}/.anti-hall")).unwrap().flatten() {
+                    if f.file_name().to_string_lossy().starts_with(&defaults::text("task_guard.state_prefix").to_string()) {
+                        std::fs::remove_file(f.path()).unwrap();
+                    }
+                }
+            };
+            // Task #1 is "listed" when `#1` appears as its own id (`#1` followed by a digit is another task). The visible block line is cut
+            // near 115 units (idle_rule.what_lapsed), so with an idle task also listed the lapsed ids reach only the saved details file:
+            // the check reads the visible text and that file, which every block rewrites.
+            let lists_one = |out: &str| {
+                let dir = format!("{h}/.anti-hall/block-details");
+                let saved: String = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|f| std::fs::read_to_string(f.path()).ok()).collect();
+                let all = format!("{out}\n{saved}");
+                all.match_indices("#1").any(|(i, _)| !all[i + 2..].starts_with(|ch: char| ch.is_ascii_digit()))
+            };
+            let first = run();
+            assert!(first.contains("#9") && !lists_one(&first), "inside the owner hold: {first}");
+            age();
+            let second = run();
+            assert!(second.contains("#9") && !lists_one(&second), "the owner hold lapsed, the blocked_on hold starts fresh: {second}");
+            age();
+            let third = run();
+            assert!(lists_one(&third), "past both spans the task is listed: {third}");
+        })
     }
 }
 
@@ -7022,7 +7030,7 @@ mod pair_rule_counters {
         if p.get("transcript_path").is_none() {
             p["transcript_path"] = json!(format!("{h}/t.jsonl"));
         }
-        crate::script::run_forced("task-pair-guard", &p, &Value::Null, event, &RequestEnv::from_pairs(pairs))
+        in_hold_mode(|| crate::script::run_forced("task-pair-guard", &p, &Value::Null, event, &RequestEnv::from_pairs(pairs)))
     }
 
     fn drain() -> crate::metrics::Metrics {
@@ -7037,67 +7045,71 @@ mod pair_rule_counters {
 
     #[test]
     fn pre_switch_off_counts_unnamed_and_prints_nothing_and_on_counts_fired() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        drain();
-        let off_id = [("ANTIHALL_PAIR_RULE_BY_TASK_ID", "0")];
-        let v = run_with("pr-pre-off", "", "PreToolUse", unnamed_spawn(), false, &off_id);
-        assert!(matches!(v, Some(Some(Verdict::Allow))), "off: nothing printed: {v:?}");
-        let m = drain();
-        assert_eq!(m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "unnamed")]), 1);
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]), 0, "off: nothing fired");
-        let named = json!({"tool_name": "Agent", "tool_input": {"description": "d", "prompt": "p", "name": "wake-worker"}});
-        run("pr-pre-named", "", "PreToolUse", named, false);
-        assert_eq!(drain().counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "named")]), 1);
-        let v = run_with("pr-pre-on", "", "PreToolUse", unnamed_spawn(), true, &off_id);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("has no name")), "{v:?}");
-        let m = drain();
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]), 1);
-        assert_eq!(m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "unnamed")]), 1);
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            drain();
+            let off_id = [("ANTIHALL_PAIR_RULE_BY_TASK_ID", "0")];
+            let v = run_with("pr-pre-off", "", "PreToolUse", unnamed_spawn(), false, &off_id);
+            assert!(matches!(v, Some(Some(Verdict::Allow))), "off: nothing printed: {v:?}");
+            let m = drain();
+            assert_eq!(m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "unnamed")]), 1);
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]), 0, "off: nothing fired");
+            let named = json!({"tool_name": "Agent", "tool_input": {"description": "d", "prompt": "p", "name": "wake-worker"}});
+            run("pr-pre-named", "", "PreToolUse", named, false);
+            assert_eq!(drain().counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "named")]), 1);
+            let v = run_with("pr-pre-on", "", "PreToolUse", unnamed_spawn(), true, &off_id);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("has no name")), "{v:?}");
+            let m = drain();
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]), 1);
+            assert_eq!(m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "unnamed")]), 1);
+        })
     }
 
     #[test]
     fn stop_switch_off_counts_observed_and_on_counts_fired_and_a_step_aside_counts_its_reason() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let unpaired = transcript("someone-else", Some("wake-worker"));
-        drain();
-        let v = run("pr-stop-off", &unpaired, "Stop", json!({}), false);
-        assert!(matches!(v, Some(Some(Verdict::Allow))), "off: nothing printed: {v:?}");
-        let m = drain();
-        assert_eq!(
-            m.counter("pair_rule_observed", &[("event", "Stop"), ("result", "agent_without_task")]),
-            1,
-            "{:?}",
-            m.counter("pair_rule_suppressed", &[("reason", "liveness_unknown")])
-        );
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 0);
-        let v = run("pr-stop-on", &unpaired, "Stop", json!({}), true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("\"decision\":\"block\"") && x.out.contains("wake-worker")), "{v:?}");
-        let m = drain();
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 1);
-        // the loose owner: the task is owned by the agent's description, not its launch name
-        run("pr-stop-loose", &transcript("port the wake", Some("wake-worker")), "Stop", json!({}), true);
-        let m = drain();
-        assert_eq!(m.counter("pair_rule_observed", &[("event", "Stop"), ("result", "inexact_owner")]), 1);
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "inexact_owner")]), 1);
-        // paired
-        run("pr-stop-clean", &transcript("wake-worker", Some("wake-worker")), "Stop", json!({}), true);
-        assert_eq!(drain().counter("pair_rule_observed", &[("event", "Stop"), ("result", "clean")]), 1);
-        // liveness no source tells (no tracker row): never a block, counted per agent
-        let v = run("pr-unk-live", &unpaired, "Stop", json!({}), true);
-        assert!(matches!(v, Some(Some(Verdict::Allow))), "unknown liveness never blocks: {v:?}");
-        let m = drain();
-        assert_eq!(m.counter("pair_rule_suppressed", &[("reason", "liveness_unknown")]), 1);
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 0);
-        // steps aside, each counted under its reason
-        run("pr-sub", &unpaired, "Stop", json!({"agent_id": "ag-1"}), true);
-        run("pr-plan", &unpaired, "Stop", json!({"permission_mode": "plan"}), true);
-        run("pr-active", &unpaired, "Stop", json!({"stop_hook_active": true}), true);
-        run("pr-norows", &unpaired, "Stop", json!({"transcript_path": "/nonexistent/t.jsonl"}), true);
-        let m = drain();
-        for reason in ["subagent", "plan_mode", "stop_hook_active", "no_rows"] {
-            assert_eq!(m.counter("pair_rule_suppressed", &[("reason", reason)]), 1, "{reason}");
-        }
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 0, "a step aside fires nothing");
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let unpaired = transcript("someone-else", Some("wake-worker"));
+            drain();
+            let v = run("pr-stop-off", &unpaired, "Stop", json!({}), false);
+            assert!(matches!(v, Some(Some(Verdict::Allow))), "off: nothing printed: {v:?}");
+            let m = drain();
+            assert_eq!(
+                m.counter("pair_rule_observed", &[("event", "Stop"), ("result", "agent_without_task")]),
+                1,
+                "{:?}",
+                m.counter("pair_rule_suppressed", &[("reason", "liveness_unknown")])
+            );
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 0);
+            let v = run("pr-stop-on", &unpaired, "Stop", json!({}), true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("\"decision\":\"block\"") && x.out.contains("wake-worker")), "{v:?}");
+            let m = drain();
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 1);
+            // the loose owner: the task is owned by the agent's description, not its launch name
+            run("pr-stop-loose", &transcript("port the wake", Some("wake-worker")), "Stop", json!({}), true);
+            let m = drain();
+            assert_eq!(m.counter("pair_rule_observed", &[("event", "Stop"), ("result", "inexact_owner")]), 1);
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "inexact_owner")]), 1);
+            // paired
+            run("pr-stop-clean", &transcript("wake-worker", Some("wake-worker")), "Stop", json!({}), true);
+            assert_eq!(drain().counter("pair_rule_observed", &[("event", "Stop"), ("result", "clean")]), 1);
+            // liveness no source tells (no tracker row): never a block, counted per agent
+            let v = run("pr-unk-live", &unpaired, "Stop", json!({}), true);
+            assert!(matches!(v, Some(Some(Verdict::Allow))), "unknown liveness never blocks: {v:?}");
+            let m = drain();
+            assert_eq!(m.counter("pair_rule_suppressed", &[("reason", "liveness_unknown")]), 1);
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 0);
+            // steps aside, each counted under its reason
+            run("pr-sub", &unpaired, "Stop", json!({"agent_id": "ag-1"}), true);
+            run("pr-plan", &unpaired, "Stop", json!({"permission_mode": "plan"}), true);
+            run("pr-active", &unpaired, "Stop", json!({"stop_hook_active": true}), true);
+            run("pr-norows", &unpaired, "Stop", json!({"transcript_path": "/nonexistent/t.jsonl"}), true);
+            let m = drain();
+            for reason in ["subagent", "plan_mode", "stop_hook_active", "no_rows"] {
+                assert_eq!(m.counter("pair_rule_suppressed", &[("reason", reason)]), 1, "{reason}");
+            }
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 0, "a step aside fires nothing");
+        })
     }
 
     /// A transcript whose task list is #400 in progress and #401 completed (and no agent).
@@ -7121,81 +7133,85 @@ mod pair_rule_counters {
     /// try/catch of the shipped script runs) denies the spawn and is counted `by_id_failed`; it is never an accept.
     #[test]
     fn pre_by_task_id_failure_denies_and_counts_by_id_failed() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        crate::discard::harmless(std::fs::create_dir_all(crate::paths::dir())); // keep: the scratch state dir of this test run
-        let list = tasks_400_401();
-        let tag = "pr-id-throw";
-        let h = home(tag);
-        let shipped = std::fs::read_to_string(crate::repo::plugin().join("engine/logic/task-pair-guard.js")).unwrap();
-        std::fs::write(
-            format!("{h}/.anti-hall/logic/task-pair-guard.js"),
-            format!("{shipped}\ntk.tasksOf = function () {{ throw new Error('injected'); }};\n"),
-        )
-        .unwrap();
-        std::fs::write(format!("{h}/t.jsonl"), &list).unwrap();
-        let mut p = spawn_described("#400 gate");
-        p["hook_event_name"] = json!("PreToolUse");
-        p["session_id"] = json!(tag);
-        p["cwd"] = json!(h);
-        p["transcript_path"] = json!(format!("{h}/t.jsonl"));
-        let site = format!("{}task-pair-guard:by_id_failed", defaults::text("script.unable_prefix"));
-        let before = handbacks("stand_in", &site);
-        drain();
-        let e = RequestEnv::from_pairs([("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())]);
-        let v = crate::script::run_forced("task-pair-guard", &p, &Value::Null, "PreToolUse", &e);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("has no name")), "a throw denies: {v:?}");
-        assert_eq!(handbacks("stand_in", &site), before + 1, "by_id_failed is counted");
-        let m = drain();
-        assert_eq!(m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "unnamed_unverified")]), 1);
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]), 1);
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            crate::discard::harmless(std::fs::create_dir_all(crate::paths::dir())); // keep: the scratch state dir of this test run
+            let list = tasks_400_401();
+            let tag = "pr-id-throw";
+            let h = home(tag);
+            let shipped = std::fs::read_to_string(crate::repo::plugin().join("engine/logic/task-pair-guard.js")).unwrap();
+            std::fs::write(
+                format!("{h}/.anti-hall/logic/task-pair-guard.js"),
+                format!("{shipped}\ntk.tasksOf = function () {{ throw new Error('injected'); }};\n"),
+            )
+            .unwrap();
+            std::fs::write(format!("{h}/t.jsonl"), &list).unwrap();
+            let mut p = spawn_described("#400 gate");
+            p["hook_event_name"] = json!("PreToolUse");
+            p["session_id"] = json!(tag);
+            p["cwd"] = json!(h);
+            p["transcript_path"] = json!(format!("{h}/t.jsonl"));
+            let site = format!("{}task-pair-guard:by_id_failed", defaults::text("script.unable_prefix"));
+            let before = handbacks("stand_in", &site);
+            drain();
+            let e = RequestEnv::from_pairs([("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())]);
+            let v = in_hold_mode(|| crate::script::run_forced("task-pair-guard", &p, &Value::Null, "PreToolUse", &e));
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("has no name")), "a throw denies: {v:?}");
+            assert_eq!(handbacks("stand_in", &site), before + 1, "by_id_failed is counted");
+            let m = drain();
+            assert_eq!(m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "unnamed_unverified")]), 1);
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]), 1);
+        })
     }
 
     #[test]
     fn pre_by_task_id_counts_its_result_and_fires_only_on_a_denial() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let list = tasks_400_401();
-        let obs = |m: &crate::metrics::Metrics, r: &str| m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", r)]);
-        let fired = |m: &crate::metrics::Metrics| m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]);
-        drain();
-        let v = run("pr-id-ok", &list, "PreToolUse", spawn_described("#400 gate"), true);
-        assert!(matches!(v, Some(Some(Verdict::Allow))), "an open task id pairs the spawn: {v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "paired_by_task_id"), obs(&m, "unnamed"), fired(&m)), (1, 0, 0));
-        let v = run("pr-id-none", &list, "PreToolUse", spawn_described("gate"), true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("#<open task id>")), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed_no_task"), fired(&m)), (1, 1));
-        let v = run("pr-id-missing", &list, "PreToolUse", spawn_described("#999 gate"), true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed_no_task"), fired(&m)), (1, 1), "a missing task is no task");
-        let v = run("pr-id-closed", &list, "PreToolUse", spawn_described("#401 gate"), true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed_closed_task"), obs(&m, "unnamed_no_task"), fired(&m)), (1, 0, 1));
-        // unreadable evidence with a ref is no proof: denied and counted
-        let mut p = spawn_described("#400 gate");
-        p["transcript_path"] = json!("/nonexistent/t.jsonl");
-        let v = run("pr-id-unread", &list, "PreToolUse", p, true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed_unverified"), obs(&m, "paired_by_task_id"), fired(&m)), (1, 0, 1));
-        // an unclear reference (the digits touch the scan window) is denied and counted
-        let v = run("pr-id-unclear", &list, "PreToolUse", spawn_described(&format!("#{}", "4".repeat(600))), true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed_ref_unclear"), fired(&m)), (1, 1));
-        // pairRule off: the facts are counted, nothing is fired or printed
-        let v = run("pr-id-off", &list, "PreToolUse", spawn_described("#401 gate"), false);
-        assert!(matches!(v, Some(Some(Verdict::Allow))), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed_closed_task"), fired(&m)), (1, 0));
-        // by-id switch off: the base result label, whatever the description
-        let off_id = [("ANTIHALL_PAIR_RULE_BY_TASK_ID", "0")];
-        let v = run_with("pr-id-sw-off", &list, "PreToolUse", spawn_described("#400 gate"), true, &off_id);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && !x.out.contains("#<open task id>")), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed"), obs(&m, "paired_by_task_id"), fired(&m)), (1, 0, 1));
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let list = tasks_400_401();
+            let obs = |m: &crate::metrics::Metrics, r: &str| m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", r)]);
+            let fired = |m: &crate::metrics::Metrics| m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]);
+            drain();
+            let v = run("pr-id-ok", &list, "PreToolUse", spawn_described("#400 gate"), true);
+            assert!(matches!(v, Some(Some(Verdict::Allow))), "an open task id pairs the spawn: {v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "paired_by_task_id"), obs(&m, "unnamed"), fired(&m)), (1, 0, 0));
+            let v = run("pr-id-none", &list, "PreToolUse", spawn_described("gate"), true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("#<open task id>")), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed_no_task"), fired(&m)), (1, 1));
+            let v = run("pr-id-missing", &list, "PreToolUse", spawn_described("#999 gate"), true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed_no_task"), fired(&m)), (1, 1), "a missing task is no task");
+            let v = run("pr-id-closed", &list, "PreToolUse", spawn_described("#401 gate"), true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed_closed_task"), obs(&m, "unnamed_no_task"), fired(&m)), (1, 0, 1));
+            // unreadable evidence with a ref is no proof: denied and counted
+            let mut p = spawn_described("#400 gate");
+            p["transcript_path"] = json!("/nonexistent/t.jsonl");
+            let v = run("pr-id-unread", &list, "PreToolUse", p, true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed_unverified"), obs(&m, "paired_by_task_id"), fired(&m)), (1, 0, 1));
+            // an unclear reference (the digits touch the scan window) is denied and counted
+            let v = run("pr-id-unclear", &list, "PreToolUse", spawn_described(&format!("#{}", "4".repeat(600))), true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed_ref_unclear"), fired(&m)), (1, 1));
+            // pairRule off: the facts are counted, nothing is fired or printed
+            let v = run("pr-id-off", &list, "PreToolUse", spawn_described("#401 gate"), false);
+            assert!(matches!(v, Some(Some(Verdict::Allow))), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed_closed_task"), fired(&m)), (1, 0));
+            // by-id switch off: the base result label, whatever the description
+            let off_id = [("ANTIHALL_PAIR_RULE_BY_TASK_ID", "0")];
+            let v = run_with("pr-id-sw-off", &list, "PreToolUse", spawn_described("#400 gate"), true, &off_id);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && !x.out.contains("#<open task id>")), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed"), obs(&m, "paired_by_task_id"), fired(&m)), (1, 0, 1));
+        })
     }
 }
 
@@ -7289,7 +7305,7 @@ mod pair_rule_pairing {
         // this domain names its agents with one character, below pair_rule.name_min_chars: the by-task-id switch (which reads such a name as no
         // name) is pinned off so the multiset pairing itself is what is measured
         pairs.push(("ANTIHALL_PAIR_RULE_BY_TASK_ID".to_string(), "0".to_string()));
-        let v = crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
+        let v = in_hold_mode(|| crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)));
         // the saved details hold the whole list (the visible line may leave items out and says so)
         let saved = saved_details(&h);
         crate::discard::harmless(std::fs::remove_dir_all(&h));
@@ -7361,75 +7377,82 @@ mod pair_rule_pairing {
 
     #[test]
     fn the_pairing_is_by_name_as_a_multiset() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ip = "in_progress";
-        let two = [wk("first job", "worker"), wk("second job", "worker")];
-        let cases: Vec<Case> = vec![
-            // the reported finding: two tasks owned by 'worker', two live agents named 'worker'
-            ("two-two", owned(&[("worker", ip), ("worker", ip)]), two.to_vec(), clean()),
-            // siblings
-            ("two-agents-one-task", owned(&[("worker", ip)]), two.to_vec(), Out { f2: vec![("worker".into(), 1)], f3: vec![] }),
-            (
-                "three-agents-one-task",
-                owned(&[("worker", ip)]),
-                vec![wk("a job", "worker"), wk("b job", "worker"), wk("c job", "worker")],
-                Out { f2: vec![("worker".into(), 2)], f3: vec![] },
-            ),
-            ("one-agent-two-tasks", owned(&[("worker", ip), ("worker", ip)]), vec![wk("a job", "worker")], clean()),
-            ("case-and-space", owned(&[("Worker", ip), ("  worker ", ip)]), two.to_vec(), clean()),
-            ("inner-space-runs", owned(&[("wake worker", ip)]), vec![wk("job", "wake   worker")], clean()),
-            ("pending-pairs", owned(&[("worker", "pending"), ("worker", "pending")]), two.to_vec(), clean()),
-            ("two-names", owned(&[("worker", ip), ("other", ip)]), vec![wk("a job", "worker"), wk("b job", "other")], clean()),
-            (
-                "one-name-short",
-                owned(&[("worker", ip), ("worker", ip)]),
-                vec![wk("a job", "worker"), wk("b job", "worker"), wk("c job", "other")],
-                Out { f2: vec![("other".into(), 1)], f3: vec![] },
-            ),
-            ("coordinator-named-agents", owned(&[("main", ip), ("main", ip)]), vec![wk("a job", "main"), wk("b job", "main")], clean()),
-            ("no-owner-task-pairs-nobody", owned(&[("", ip), ("", ip)]), two.to_vec(), Out { f2: vec![("worker".into(), 2)], f3: vec![] }),
-            ("completed-task-pairs-nobody", owned(&[("worker", "completed")]), vec![wk("a job", "worker")], Out { f2: vec![("worker".into(), 1)], f3: vec![] }),
-            // the loose owners: never a bypass, never a false block
-            (
-                "loose-in-progress-attends-the-second-agent",
-                owned(&[("worker", ip), ("second job", ip)]),
-                two.to_vec(),
-                Out { f2: vec![], f3: vec![("2".into(), "worker".into())] },
-            ),
-            (
-                "loose-pending-is-no-bypass",
-                owned(&[("worker", ip), ("second job", "pending")]),
-                two.to_vec(),
-                Out { f2: vec![("worker".into(), 1)], f3: vec![] },
-            ),
-            (
-                "loose-attending-needs-a-maximum-matching",
-                // owner "beta" names both agents, owner "alpha" only the first: a greedy first-fit leaves the second agent unattended
-                owned(&[("beta", ip), ("alpha", ip)]),
-                vec![wk("alpha beta", "a-agent"), wk("beta gamma", "b-agent")],
-                Out { f2: vec![], f3: vec![("1".into(), "b-agent".into()), ("2".into(), "a-agent".into())] },
-            ),
-            (
-                "loose-owner-that-is-an-unknown-agents-name",
-                // "beta" is the launch name of an agent whose liveness is unknown: a name owner, not a description owner of the live one
-                owned(&[("beta", ip)]),
-                vec![wk("the beta port", "a-agent"), ("elsewhere", "beta", false)],
-                Out { f2: vec![("a-agent".into(), 1)], f3: vec![] },
-            ),
-            (
-                "loose-owner-already-paired-agent",
-                owned(&[("worker", ip), ("first job", ip)]),
-                vec![wk("first job", "worker")],
-                Out { f2: vec![], f3: vec![("2".into(), "worker".into())] },
-            ),
-            ("unknown-liveness-never-blocks", owned(&[("other", ip)]), vec![("a job", "worker", false)], clean()),
-        ];
-        for (tag, tasks, agents, want) in cases {
-            let got = stop(&format!("pp-{tag}"), &tasks, &agents);
-            assert_eq!(got, want, "{tag}");
-            let again = stop(&format!("pp-{tag}-fixed"), &apply(&tasks, &got), &agents);
-            assert_eq!(again, clean(), "{tag}: the stated steps must clear the block");
-        }
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ip = "in_progress";
+            let two = [wk("first job", "worker"), wk("second job", "worker")];
+            let cases: Vec<Case> = vec![
+                // the reported finding: two tasks owned by 'worker', two live agents named 'worker'
+                ("two-two", owned(&[("worker", ip), ("worker", ip)]), two.to_vec(), clean()),
+                // siblings
+                ("two-agents-one-task", owned(&[("worker", ip)]), two.to_vec(), Out { f2: vec![("worker".into(), 1)], f3: vec![] }),
+                (
+                    "three-agents-one-task",
+                    owned(&[("worker", ip)]),
+                    vec![wk("a job", "worker"), wk("b job", "worker"), wk("c job", "worker")],
+                    Out { f2: vec![("worker".into(), 2)], f3: vec![] },
+                ),
+                ("one-agent-two-tasks", owned(&[("worker", ip), ("worker", ip)]), vec![wk("a job", "worker")], clean()),
+                ("case-and-space", owned(&[("Worker", ip), ("  worker ", ip)]), two.to_vec(), clean()),
+                ("inner-space-runs", owned(&[("wake worker", ip)]), vec![wk("job", "wake   worker")], clean()),
+                ("pending-pairs", owned(&[("worker", "pending"), ("worker", "pending")]), two.to_vec(), clean()),
+                ("two-names", owned(&[("worker", ip), ("other", ip)]), vec![wk("a job", "worker"), wk("b job", "other")], clean()),
+                (
+                    "one-name-short",
+                    owned(&[("worker", ip), ("worker", ip)]),
+                    vec![wk("a job", "worker"), wk("b job", "worker"), wk("c job", "other")],
+                    Out { f2: vec![("other".into(), 1)], f3: vec![] },
+                ),
+                ("coordinator-named-agents", owned(&[("main", ip), ("main", ip)]), vec![wk("a job", "main"), wk("b job", "main")], clean()),
+                ("no-owner-task-pairs-nobody", owned(&[("", ip), ("", ip)]), two.to_vec(), Out { f2: vec![("worker".into(), 2)], f3: vec![] }),
+                (
+                    "completed-task-pairs-nobody",
+                    owned(&[("worker", "completed")]),
+                    vec![wk("a job", "worker")],
+                    Out { f2: vec![("worker".into(), 1)], f3: vec![] },
+                ),
+                // the loose owners: never a bypass, never a false block
+                (
+                    "loose-in-progress-attends-the-second-agent",
+                    owned(&[("worker", ip), ("second job", ip)]),
+                    two.to_vec(),
+                    Out { f2: vec![], f3: vec![("2".into(), "worker".into())] },
+                ),
+                (
+                    "loose-pending-is-no-bypass",
+                    owned(&[("worker", ip), ("second job", "pending")]),
+                    two.to_vec(),
+                    Out { f2: vec![("worker".into(), 1)], f3: vec![] },
+                ),
+                (
+                    "loose-attending-needs-a-maximum-matching",
+                    // owner "beta" names both agents, owner "alpha" only the first: a greedy first-fit leaves the second agent unattended
+                    owned(&[("beta", ip), ("alpha", ip)]),
+                    vec![wk("alpha beta", "a-agent"), wk("beta gamma", "b-agent")],
+                    Out { f2: vec![], f3: vec![("1".into(), "b-agent".into()), ("2".into(), "a-agent".into())] },
+                ),
+                (
+                    "loose-owner-that-is-an-unknown-agents-name",
+                    // "beta" is the launch name of an agent whose liveness is unknown: a name owner, not a description owner of the live one
+                    owned(&[("beta", ip)]),
+                    vec![wk("the beta port", "a-agent"), ("elsewhere", "beta", false)],
+                    Out { f2: vec![("a-agent".into(), 1)], f3: vec![] },
+                ),
+                (
+                    "loose-owner-already-paired-agent",
+                    owned(&[("worker", ip), ("first job", ip)]),
+                    vec![wk("first job", "worker")],
+                    Out { f2: vec![], f3: vec![("2".into(), "worker".into())] },
+                ),
+                ("unknown-liveness-never-blocks", owned(&[("other", ip)]), vec![("a job", "worker", false)], clean()),
+            ];
+            for (tag, tasks, agents, want) in cases {
+                let got = stop(&format!("pp-{tag}"), &tasks, &agents);
+                assert_eq!(got, want, "{tag}");
+                let again = stop(&format!("pp-{tag}-fixed"), &apply(&tasks, &got), &agents);
+                assert_eq!(again, clean(), "{tag}: the stated steps must clear the block");
+            }
+        })
     }
 
     /// A deterministic generator (an LCG): the cases below are a fixed sample of the whole input space, so a failure reproduces.
@@ -7443,46 +7466,48 @@ mod pair_rule_pairing {
 
     #[test]
     fn a_block_is_never_one_its_own_steps_cannot_clear_and_a_surplus_of_tasks_never_blocks() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let owners = ["worker", "Worker ", "other", "", "alpha job", "beta job", "ALPHA", "main", "a000000000000002", "__proto__", "constructor"];
-        let statuses = ["in_progress", "pending", "completed"];
-        let names = [
-            ("alpha job", "worker"),
-            ("beta job", "worker"),
-            ("beta job", "other"),
-            ("alpha job", "main"),
-            ("gamma", "other"),
-            ("gamma", "__proto__"),
-            ("gamma", "constructor"),
-        ];
-        let mut g = Lcg(0x5eed);
-        let mut blocked = 0;
-        for case in 0..160 {
-            let tasks: Vec<(String, &str)> = (0..g.pick(5)).map(|_| (owners[g.pick(owners.len())].to_string(), statuses[g.pick(statuses.len())])).collect();
-            let agents: Vec<Ag> = (0..1 + g.pick(4))
-                .map(|_| {
-                    let (d, n) = names[g.pick(names.len())];
-                    (d, n, g.pick(5) != 0)
-                })
-                .collect();
-            let got = stop(&format!("pp-rand-{case}"), &tasks, &agents);
-            // an agent name with at least as many open tasks of that name as live agents is never reported
-            let open = |o: &str| tasks.iter().filter(|(t, s)| *s != "completed" && t.trim().eq_ignore_ascii_case(o)).count();
-            for (name, _) in &got.f2 {
-                let live = agents.iter().filter(|(_, n, l)| *l && n == name).count();
-                assert!(
-                    open(name) < live,
-                    "case {case}: {name} has {} tasks for {live} live agents but was reported: {got:?} {tasks:?} {agents:?}",
-                    open(name)
-                );
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let owners = ["worker", "Worker ", "other", "", "alpha job", "beta job", "ALPHA", "main", "a000000000000002", "__proto__", "constructor"];
+            let statuses = ["in_progress", "pending", "completed"];
+            let names = [
+                ("alpha job", "worker"),
+                ("beta job", "worker"),
+                ("beta job", "other"),
+                ("alpha job", "main"),
+                ("gamma", "other"),
+                ("gamma", "__proto__"),
+                ("gamma", "constructor"),
+            ];
+            let mut g = Lcg(0x5eed);
+            let mut blocked = 0;
+            for case in 0..160 {
+                let tasks: Vec<(String, &str)> = (0..g.pick(5)).map(|_| (owners[g.pick(owners.len())].to_string(), statuses[g.pick(statuses.len())])).collect();
+                let agents: Vec<Ag> = (0..1 + g.pick(4))
+                    .map(|_| {
+                        let (d, n) = names[g.pick(names.len())];
+                        (d, n, g.pick(5) != 0)
+                    })
+                    .collect();
+                let got = stop(&format!("pp-rand-{case}"), &tasks, &agents);
+                // an agent name with at least as many open tasks of that name as live agents is never reported
+                let open = |o: &str| tasks.iter().filter(|(t, s)| *s != "completed" && t.trim().eq_ignore_ascii_case(o)).count();
+                for (name, _) in &got.f2 {
+                    let live = agents.iter().filter(|(_, n, l)| *l && n == name).count();
+                    assert!(
+                        open(name) < live,
+                        "case {case}: {name} has {} tasks for {live} live agents but was reported: {got:?} {tasks:?} {agents:?}",
+                        open(name)
+                    );
+                }
+                if got != clean() {
+                    blocked += 1;
+                }
+                let again = stop(&format!("pp-rand-{case}-fixed"), &apply(&tasks, &got), &agents);
+                assert_eq!(again, clean(), "case {case}: the stated steps must clear the block: {got:?} tasks={tasks:?} agents={agents:?}");
             }
-            if got != clean() {
-                blocked += 1;
-            }
-            let again = stop(&format!("pp-rand-{case}-fixed"), &apply(&tasks, &got), &agents);
-            assert_eq!(again, clean(), "case {case}: the stated steps must clear the block: {got:?} tasks={tasks:?} agents={agents:?}");
-        }
-        assert!(blocked > 20 && blocked < 150, "the sample exercises both sides: {blocked} blocked of 160");
+            assert!(blocked > 20 && blocked < 150, "the sample exercises both sides: {blocked} blocked of 160");
+        })
     }
 
     /// Names that are inherited keys of a plain object, and that case-folds onto one (`__PROTO__`): a name is data, never a key of the code.
@@ -7503,61 +7528,67 @@ mod pair_rule_pairing {
 
     #[test]
     fn an_agent_name_that_is_an_object_key_pairs_like_any_other_name() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ip = "in_progress";
-        for (i, name) in OBJECT_KEY_NAMES.iter().enumerate() {
-            let tag = |k: &str| format!("pp-key{i}-{k}");
-            let agent = |d: &'static str| (d, *name, true);
-            // the reviewed failing input: one live agent, no task (the guard used to throw, with the switch off too)
-            let (got, _) = stop_with(&tag("none"), &[], &[agent("a job")], true);
-            assert_eq!(got.f2, vec![(name.to_string(), 1)], "{name}: no task");
-            assert_eq!(stop_with(&tag("none-off"), &[], &[agent("a job")], false).0, clean(), "{name}: switch off prints nothing");
-            // the reviewed failing input: the task owner is that name
-            assert_eq!(stop(&tag("paired"), &owned(&[(name, ip)]), &[agent("a job")]), clean(), "{name}: paired");
-            assert_eq!(stop_with(&tag("paired-off"), &owned(&[(name, ip)]), &[agent("a job")], false).0, clean(), "{name}: paired, switch off");
-            // a multiset of that name: three agents, one task
-            let three = [agent("a job"), agent("b job"), agent("c job")];
-            assert_eq!(stop(&tag("three"), &owned(&[(name, ip)]), &three).f2, vec![(name.to_string(), 2)], "{name}: three agents, one task");
-            assert_eq!(stop(&tag("three-ok"), &owned(&[(name, ip), (name, ip), (name, "pending")]), &three), clean(), "{name}: three and three");
-            // a task of another name does not pair it, and the name does not pair another agent
-            let mixed = [agent("a job"), wk("b job", "worker")];
-            assert_eq!(stop(&tag("mixed"), &owned(&[("worker", ip)]), &mixed).f2, vec![(name.to_string(), 1)], "{name}: beside a plain name");
-            // a loose owner (the agent's description) is told the launch name, whatever the name is
-            let loose = stop(&tag("loose"), &owned(&[("the long job", ip)]), &[("the long job", *name, true)]);
-            assert_eq!(loose.f3, vec![("1".to_string(), name.to_string())], "{name}: loose owner");
-        }
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ip = "in_progress";
+            for (i, name) in OBJECT_KEY_NAMES.iter().enumerate() {
+                let tag = |k: &str| format!("pp-key{i}-{k}");
+                let agent = |d: &'static str| (d, *name, true);
+                // the reviewed failing input: one live agent, no task (the guard used to throw, with the switch off too)
+                let (got, _) = stop_with(&tag("none"), &[], &[agent("a job")], true);
+                assert_eq!(got.f2, vec![(name.to_string(), 1)], "{name}: no task");
+                assert_eq!(stop_with(&tag("none-off"), &[], &[agent("a job")], false).0, clean(), "{name}: switch off prints nothing");
+                // the reviewed failing input: the task owner is that name
+                assert_eq!(stop(&tag("paired"), &owned(&[(name, ip)]), &[agent("a job")]), clean(), "{name}: paired");
+                assert_eq!(stop_with(&tag("paired-off"), &owned(&[(name, ip)]), &[agent("a job")], false).0, clean(), "{name}: paired, switch off");
+                // a multiset of that name: three agents, one task
+                let three = [agent("a job"), agent("b job"), agent("c job")];
+                assert_eq!(stop(&tag("three"), &owned(&[(name, ip)]), &three).f2, vec![(name.to_string(), 2)], "{name}: three agents, one task");
+                assert_eq!(stop(&tag("three-ok"), &owned(&[(name, ip), (name, ip), (name, "pending")]), &three), clean(), "{name}: three and three");
+                // a task of another name does not pair it, and the name does not pair another agent
+                let mixed = [agent("a job"), wk("b job", "worker")];
+                assert_eq!(stop(&tag("mixed"), &owned(&[("worker", ip)]), &mixed).f2, vec![(name.to_string(), 1)], "{name}: beside a plain name");
+                // a loose owner (the agent's description) is told the launch name, whatever the name is
+                let loose = stop(&tag("loose"), &owned(&[("the long job", ip)]), &[("the long job", *name, true)]);
+                assert_eq!(loose.f3, vec![("1".to_string(), name.to_string())], "{name}: loose owner");
+            }
+        })
     }
 
     #[test]
     fn a_name_is_compared_the_way_it_is_shown_so_a_block_can_always_be_cleared() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ip = "in_progress";
-        // a name of nothing but control characters or white space is no name: it can never be set as an owner, so it is never a block
-        for (i, name) in ["\u{1}\u{1}", "\t\t", "  ", "\n\n", "\u{7f}\u{1b}", "\u{1}"].iter().enumerate() {
-            let got = stop_with(&format!("pp-ctl{i}-none"), &[], &[("a job", *name, true)], true);
-            assert_eq!(got.0, clean(), "{name:?}: an unnamed agent is not a pairing fact: {}", got.1);
-        }
-        // control characters and white space inside a name read as one space: the owner a block quotes is the owner that pairs
-        for (i, name) in ["wake\u{1}worker", "wake\tworker", "wake \n worker", " Wake  Worker ", "wake\u{7f}worker"].iter().enumerate() {
-            let none = stop_with(&format!("pp-ctl-in{i}-none"), &[], &[("a job", *name, true)], true);
-            assert_eq!(none.0.f2.len(), 1, "{name:?}: blocks: {}", none.1);
-            assert!(none.0.f2[0].0.eq_ignore_ascii_case("wake worker"), "{name:?}: the block quotes the name as it pairs: {:?}", none.0);
-            let fixed = stop(&format!("pp-ctl-in{i}-fixed"), &apply(&[], &none.0), &[("a job", *name, true)]);
-            assert_eq!(fixed, clean(), "{name:?}: the quoted owner clears it");
-            assert_eq!(stop(&format!("pp-ctl-in{i}-owned"), &owned(&[("wake worker", ip)]), &[("a job", *name, true)]), clean(), "{name:?}");
-        }
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ip = "in_progress";
+            // a name of nothing but control characters or white space is no name: it can never be set as an owner, so it is never a block
+            for (i, name) in ["\u{1}\u{1}", "\t\t", "  ", "\n\n", "\u{7f}\u{1b}", "\u{1}"].iter().enumerate() {
+                let got = stop_with(&format!("pp-ctl{i}-none"), &[], &[("a job", *name, true)], true);
+                assert_eq!(got.0, clean(), "{name:?}: an unnamed agent is not a pairing fact: {}", got.1);
+            }
+            // control characters and white space inside a name read as one space: the owner a block quotes is the owner that pairs
+            for (i, name) in ["wake\u{1}worker", "wake\tworker", "wake \n worker", " Wake  Worker ", "wake\u{7f}worker"].iter().enumerate() {
+                let none = stop_with(&format!("pp-ctl-in{i}-none"), &[], &[("a job", *name, true)], true);
+                assert_eq!(none.0.f2.len(), 1, "{name:?}: blocks: {}", none.1);
+                assert!(none.0.f2[0].0.eq_ignore_ascii_case("wake worker"), "{name:?}: the block quotes the name as it pairs: {:?}", none.0);
+                let fixed = stop(&format!("pp-ctl-in{i}-fixed"), &apply(&[], &none.0), &[("a job", *name, true)]);
+                assert_eq!(fixed, clean(), "{name:?}: the quoted owner clears it");
+                assert_eq!(stop(&format!("pp-ctl-in{i}-owned"), &owned(&[("wake worker", ip)]), &[("a job", *name, true)]), clean(), "{name:?}");
+            }
+        })
     }
 
     #[test]
     fn two_object_key_names_never_pair_each_other() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ip = "in_progress";
-        let agents = [wk("a job", "__proto__"), wk("b job", "constructor")];
-        assert_eq!(stop("pp-key-two-a", &owned(&[("__proto__", ip), ("constructor", ip)]), &agents), clean());
-        let got = stop("pp-key-two-b", &owned(&[("__proto__", ip)]), &agents);
-        assert_eq!(got.f2, vec![("constructor".to_string(), 1)]);
-        let got = stop("pp-key-two-c", &owned(&[("toString", ip)]), &agents);
-        assert_eq!(got.f2, vec![("__proto__".to_string(), 1), ("constructor".to_string(), 1)]);
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ip = "in_progress";
+            let agents = [wk("a job", "__proto__"), wk("b job", "constructor")];
+            assert_eq!(stop("pp-key-two-a", &owned(&[("__proto__", ip), ("constructor", ip)]), &agents), clean());
+            let got = stop("pp-key-two-b", &owned(&[("__proto__", ip)]), &agents);
+            assert_eq!(got.f2, vec![("constructor".to_string(), 1)]);
+            let got = stop("pp-key-two-c", &owned(&[("toString", ip)]), &agents);
+            assert_eq!(got.f2, vec![("__proto__".to_string(), 1), ("constructor".to_string(), 1)]);
+        })
     }
 
     /// One missing-slot case: (tag, tasks (owner, status), agents).
@@ -7565,118 +7596,126 @@ mod pair_rule_pairing {
 
     #[test]
     fn a_missing_task_slot_is_cleared_by_creating_a_task_and_the_block_says_so() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ip = "in_progress";
-        let two = [wk("job 1", "reviewer-2"), wk("job 2", "reviewer-2")];
-        // the reviewed failing inputs: the owner is already set on the one task (TaskUpdate owner cannot add a task), and no task at all
-        let cases: Vec<SlotCase> = vec![
-            ("owner-already-set", owned(&[("reviewer-2", ip)]), two.to_vec()),
-            ("no-task-at-all", vec![], vec![wk("a job", "fresh-worker")]),
-            ("two-agents-no-task", vec![], two.to_vec()),
-            ("other-owner-only", owned(&[("someone", ip)]), vec![wk("a job", "fresh-worker")]),
-            ("completed-task-only", owned(&[("fresh-worker", "completed")]), vec![wk("a job", "fresh-worker")]),
-            (
-                "three-agents-two-tasks",
-                owned(&[("reviewer-2", ip), ("reviewer-2", "pending")]),
-                vec![wk("a", "reviewer-2"), wk("b", "reviewer-2"), wk("c", "reviewer-2")],
-            ),
-        ];
-        for (tag, tasks, agents) in cases {
-            let (got, reason) = stop_with(&format!("pp-slot-{tag}"), &tasks, &agents, true);
-            assert!(!got.f2.is_empty(), "{tag}: blocks: {reason}");
-            assert!(
-                reason.contains("Create a task") && reason.contains("TaskUpdate"),
-                "{tag}: a missing task slot is cleared by creating a task and then setting its owner, so the block names both: {reason}"
-            );
-            let fixed = apply(&tasks, &got);
-            assert_eq!(fixed.len(), tasks.len() + got.f2.iter().map(|(_, n)| n).sum::<usize>(), "{tag}: the step adds one task per agent left");
-            assert_eq!(stop(&format!("pp-slot-{tag}-fixed"), &fixed, &agents), clean(), "{tag}: the stated step clears it");
-        }
-        // an owner fix alone never clears a missing slot: setting the owner of the one task again changes nothing
-        let tasks = owned(&[("reviewer-2", ip)]);
-        let again = stop("pp-slot-owner-only", &tasks, &two);
-        assert_eq!(again.f2, vec![("reviewer-2".to_string(), 1)], "the same owner again does not clear it");
-        // a task-owner step (f3 only) says TaskUpdate and no agent is named as task-less
-        let (got, reason) = stop_with("pp-slot-f3", &owned(&[("the long job", ip)]), &[("the long job", "worker", true)], true);
-        assert!(got.f2.is_empty() && !got.f3.is_empty() && reason.contains("TaskUpdate"), "{reason}");
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ip = "in_progress";
+            let two = [wk("job 1", "reviewer-2"), wk("job 2", "reviewer-2")];
+            // the reviewed failing inputs: the owner is already set on the one task (TaskUpdate owner cannot add a task), and no task at all
+            let cases: Vec<SlotCase> = vec![
+                ("owner-already-set", owned(&[("reviewer-2", ip)]), two.to_vec()),
+                ("no-task-at-all", vec![], vec![wk("a job", "fresh-worker")]),
+                ("two-agents-no-task", vec![], two.to_vec()),
+                ("other-owner-only", owned(&[("someone", ip)]), vec![wk("a job", "fresh-worker")]),
+                ("completed-task-only", owned(&[("fresh-worker", "completed")]), vec![wk("a job", "fresh-worker")]),
+                (
+                    "three-agents-two-tasks",
+                    owned(&[("reviewer-2", ip), ("reviewer-2", "pending")]),
+                    vec![wk("a", "reviewer-2"), wk("b", "reviewer-2"), wk("c", "reviewer-2")],
+                ),
+            ];
+            for (tag, tasks, agents) in cases {
+                let (got, reason) = stop_with(&format!("pp-slot-{tag}"), &tasks, &agents, true);
+                assert!(!got.f2.is_empty(), "{tag}: blocks: {reason}");
+                assert!(
+                    reason.contains("Create a task") && reason.contains("TaskUpdate"),
+                    "{tag}: a missing task slot is cleared by creating a task and then setting its owner, so the block names both: {reason}"
+                );
+                let fixed = apply(&tasks, &got);
+                assert_eq!(fixed.len(), tasks.len() + got.f2.iter().map(|(_, n)| n).sum::<usize>(), "{tag}: the step adds one task per agent left");
+                assert_eq!(stop(&format!("pp-slot-{tag}-fixed"), &fixed, &agents), clean(), "{tag}: the stated step clears it");
+            }
+            // an owner fix alone never clears a missing slot: setting the owner of the one task again changes nothing
+            let tasks = owned(&[("reviewer-2", ip)]);
+            let again = stop("pp-slot-owner-only", &tasks, &two);
+            assert_eq!(again.f2, vec![("reviewer-2".to_string(), 1)], "the same owner again does not clear it");
+            // a task-owner step (f3 only) says TaskUpdate and no agent is named as task-less
+            let (got, reason) = stop_with("pp-slot-f3", &owned(&[("the long job", ip)]), &[("the long job", "worker", true)], true);
+            assert!(got.f2.is_empty() && !got.f3.is_empty() && reason.contains("TaskUpdate"), "{reason}");
+        })
     }
 
     /// Every ordered list of up to 3 agents over two names and up to 3 open tasks over two owners and "no owner", checked against the multiset
     /// oracle: per name, the agents left over are `max(0, agents of the name - open tasks owned by it)`; nothing else is ever reported.
     #[test]
     fn the_whole_small_domain_agrees_with_the_multiset_oracle_and_every_block_clears() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let names = ["a", "__proto__"];
-        let owners = ["a", "__proto__", ""];
-        fn lists<T: Copy>(items: &[T], max: usize) -> Vec<Vec<T>> {
-            let mut all: Vec<Vec<T>> = vec![vec![]];
-            let mut layer: Vec<Vec<T>> = vec![vec![]];
-            for _ in 0..max {
-                layer = layer.iter().flat_map(|l| items.iter().map(move |i| l.iter().copied().chain([*i]).collect())).collect();
-                all.extend(layer.clone());
-            }
-            all
-        }
-        let mut checked = 0;
-        let mut blocked = 0;
-        for (ai, ag) in lists(&names, 3).iter().enumerate() {
-            let agents: Vec<Ag> = ag.iter().map(|n| ("a job", *n, true)).collect();
-            for (ti, tk) in lists(&owners, 3).iter().enumerate() {
-                let tasks: Vec<(String, &str)> = tk.iter().map(|o| (o.to_string(), "in_progress")).collect();
-                let mut want: Vec<(String, usize)> = names
-                    .iter()
-                    .filter_map(|n| {
-                        let live = ag.iter().filter(|x| *x == n).count();
-                        let open = tk.iter().filter(|o| *o == n).count();
-                        (live > open).then(|| (n.to_string(), live - open))
-                    })
-                    .collect();
-                want.sort();
-                let (got, reason) = stop_with(&format!("pp-dom-{ai}-{ti}"), &tasks, &agents, true);
-                assert_eq!(got, Out { f2: want.clone(), f3: vec![] }, "agents {ag:?} tasks {tk:?}: {reason}");
-                if !want.is_empty() {
-                    blocked += 1;
-                    assert!(reason.contains("Create a task"), "agents {ag:?} tasks {tk:?}: {reason}");
-                    assert_eq!(stop(&format!("pp-dom-{ai}-{ti}-fixed"), &apply(&tasks, &got), &agents), clean(), "agents {ag:?} tasks {tk:?} must clear");
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let names = ["a", "__proto__"];
+            let owners = ["a", "__proto__", ""];
+            fn lists<T: Copy>(items: &[T], max: usize) -> Vec<Vec<T>> {
+                let mut all: Vec<Vec<T>> = vec![vec![]];
+                let mut layer: Vec<Vec<T>> = vec![vec![]];
+                for _ in 0..max {
+                    layer = layer.iter().flat_map(|l| items.iter().map(move |i| l.iter().copied().chain([*i]).collect())).collect();
+                    all.extend(layer.clone());
                 }
-                checked += 1;
+                all
             }
-        }
-        assert_eq!(checked, 15 * 40, "the whole domain");
-        assert!(blocked > 100, "{blocked} blocked");
+            let mut checked = 0;
+            let mut blocked = 0;
+            for (ai, ag) in lists(&names, 3).iter().enumerate() {
+                let agents: Vec<Ag> = ag.iter().map(|n| ("a job", *n, true)).collect();
+                for (ti, tk) in lists(&owners, 3).iter().enumerate() {
+                    let tasks: Vec<(String, &str)> = tk.iter().map(|o| (o.to_string(), "in_progress")).collect();
+                    let mut want: Vec<(String, usize)> = names
+                        .iter()
+                        .filter_map(|n| {
+                            let live = ag.iter().filter(|x| *x == n).count();
+                            let open = tk.iter().filter(|o| *o == n).count();
+                            (live > open).then(|| (n.to_string(), live - open))
+                        })
+                        .collect();
+                    want.sort();
+                    let (got, reason) = stop_with(&format!("pp-dom-{ai}-{ti}"), &tasks, &agents, true);
+                    assert_eq!(got, Out { f2: want.clone(), f3: vec![] }, "agents {ag:?} tasks {tk:?}: {reason}");
+                    if !want.is_empty() {
+                        blocked += 1;
+                        assert!(reason.contains("Create a task"), "agents {ag:?} tasks {tk:?}: {reason}");
+                        assert_eq!(stop(&format!("pp-dom-{ai}-{ti}-fixed"), &apply(&tasks, &got), &agents), clean(), "agents {ag:?} tasks {tk:?} must clear");
+                    }
+                    checked += 1;
+                }
+            }
+            assert_eq!(checked, 15 * 40, "the whole domain");
+            assert!(blocked > 100, "{blocked} blocked");
+        })
     }
 
     #[test]
     fn every_visible_step_leaves_room_on_the_line_for_the_tail() {
-        // The block is cut at 250 units: icon and name (19), the saved-details link (66), the label "Do instead: " and its newline (13) leave
-        // 152 minus the step for the visible line. The shortest line that keeps the `(+n more)` tail (one item with a name cut at
-        // pair_rule.name_max) is 85 units, so a step used with an agent item (an agent short of a task) is at most 66.
-        for key in ["pair_rule.msg_stop_instead_create", "pair_rule.msg_stop_instead_create_full", "pair_rule.msg_stop_instead_mixed"] {
-            let step = crate::defaults::text(key);
-            assert!(step.encode_utf16().count() <= 66, "{key} is {} units, over 66: {step}", step.encode_utf16().count());
-        }
+        in_hold_mode(|| {
+            // The block is cut at 250 units: icon and name (19), the saved-details link (66), the label "Do instead: " and its newline (13) leave
+            // 152 minus the step for the visible line. The shortest line that keeps the `(+n more)` tail (one item with a name cut at
+            // pair_rule.name_max) is 85 units, so a step used with an agent item (an agent short of a task) is at most 66.
+            for key in ["pair_rule.msg_stop_instead_create", "pair_rule.msg_stop_instead_create_full", "pair_rule.msg_stop_instead_mixed"] {
+                let step = crate::defaults::text(key);
+                assert!(step.encode_utf16().count() <= 66, "{key} is {} units, over 66: {step}", step.encode_utf16().count());
+            }
+        })
     }
 
     #[test]
     fn a_long_list_never_hides_its_tail_and_links_the_whole_list() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let agents: Vec<Ag> =
-            ["alpha-worker", "beta-worker", "gamma-worker", "delta-worker", "epsilon-worker", "zeta-worker"].iter().map(|n| ("job", *n, true)).collect();
-        let h = home("pp-long");
-        std::fs::write(format!("{h}/t.jsonl"), transcript(&[], &agents)).unwrap();
-        track(&h, &agents);
-        let p = json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": h, "transcript_path": format!("{h}/t.jsonl")});
-        let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())];
-        let v = crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
-        let Some(Some(Verdict::Exact(x))) = v else { panic!("{v:?}") };
-        let reason = serde_json::from_str::<Value>(&x.out).unwrap()["reason"].as_str().unwrap().to_string();
-        let saved = saved_details(&h);
-        crate::discard::harmless(std::fs::remove_dir_all(&h));
-        assert!(reason.contains("6 agent/task pairs are off") && reason.contains("more)"), "the tail count is visible: {reason}");
-        assert!(reason.contains("details:"), "the whole list is linked: {reason}");
-        for n in ["alpha-worker", "zeta-worker"] {
-            assert!(saved.contains(&format!("agent \"{n}\" owns no open task")), "{n} is in the saved details: {saved}");
-        }
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let agents: Vec<Ag> =
+                ["alpha-worker", "beta-worker", "gamma-worker", "delta-worker", "epsilon-worker", "zeta-worker"].iter().map(|n| ("job", *n, true)).collect();
+            let h = home("pp-long");
+            std::fs::write(format!("{h}/t.jsonl"), transcript(&[], &agents)).unwrap();
+            track(&h, &agents);
+            let p = json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": h, "transcript_path": format!("{h}/t.jsonl")});
+            let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())];
+            let v = in_hold_mode(|| crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)));
+            let Some(Some(Verdict::Exact(x))) = v else { panic!("{v:?}") };
+            let reason = serde_json::from_str::<Value>(&x.out).unwrap()["reason"].as_str().unwrap().to_string();
+            let saved = saved_details(&h);
+            crate::discard::harmless(std::fs::remove_dir_all(&h));
+            assert!(reason.contains("6 agent/task pairs are off") && reason.contains("more)"), "the tail count is visible: {reason}");
+            assert!(reason.contains("details:"), "the whole list is linked: {reason}");
+            for n in ["alpha-worker", "zeta-worker"] {
+                assert!(saved.contains(&format!("agent \"{n}\" owns no open task")), "{n} is in the saved details: {saved}");
+            }
+        })
     }
     /// One Stop (switch on): the visible block (no saved details) and the saved details apart; `None` when it printed nothing.
     fn stop_split(tag: &str, tasks: &[(String, &str)], agents: &[Ag]) -> Option<(String, String)> {
@@ -7685,7 +7724,7 @@ mod pair_rule_pairing {
         track(&h, agents);
         let p = json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": h, "transcript_path": format!("{h}/t.jsonl")});
         let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())];
-        let v = crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
+        let v = in_hold_mode(|| crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)));
         let saved = saved_details(&h);
         crate::discard::harmless(std::fs::remove_dir_all(&h));
         match v {
@@ -7703,79 +7742,83 @@ mod pair_rule_pairing {
     /// exactly needs no pointer.
     #[test]
     fn a_step_never_asks_for_a_name_the_visible_line_shows_inexactly() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ip = "in_progress";
-        let exact24 = "abcdefghijklmnopqrstuvwx";
-        let exact25 = "abcdefghijklmnopqrstuvwxy";
-        // (tag, tasks, agents, the tasks the stated steps leave, the names that must be whole in the saved details, the line is exact)
-        type NameCase = (&'static str, Vec<(String, &'static str)>, Vec<Ag>, Vec<(String, &'static str)>, Vec<&'static str>, bool);
-        let two_long = vec![wk("first job", LONG), wk("second job", LONG)];
-        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-        let huge = leak("x".repeat(5000));
-        let pair_cut = leak(format!("{}\u{1F600}\u{1F600}tail", "a".repeat(23))); // the cut at 24 units falls inside a surrogate pair
-        let cases: Vec<NameCase> = vec![
-            // the reviewed failing input: a loose owner, a long launch name
-            ("f3-reviewed", owned(&[("inspect module", ip)]), vec![wk("inspect module delta-diagnostics", LONG)], owned(&[(LONG, ip)]), vec![LONG], false),
-            ("f2-long-none", vec![], vec![wk("a job", LONG)], owned(&[(LONG, ip)]), vec![LONG], false),
-            ("f2-25-chars", vec![], vec![wk("a job", exact25)], owned(&[(exact25, ip)]), vec![exact25], false),
-            ("f2-24-chars-is-exact", vec![], vec![wk("a job", exact24)], owned(&[(exact24, ip)]), vec![exact24], true),
-            ("f2-long-many", vec![], two_long.clone(), owned(&[(LONG, ip), (LONG, ip)]), vec![LONG], false),
-            ("f2-long-share", owned(&[(LONG, ip)]), two_long, owned(&[(LONG, ip), (LONG, ip)]), vec![LONG], false),
-            ("f2-backtick", vec![], vec![wk("a job", "wake`worker")], owned(&[("wake`worker", ip)]), vec!["wake`worker"], false),
-            ("f2-emoji", vec![], vec![wk("a job", "build\u{1F680}bot")], owned(&[("build\u{1F680}bot", ip)]), vec!["build\u{1F680}bot"], false),
-            ("f2-symbol", vec![], vec![wk("a job", "\u{2705}checker")], owned(&[("\u{2705}checker", ip)]), vec!["\u{2705}checker"], false),
-            ("f2-very-long", vec![], vec![wk("a job", huge)], owned(&[(huge, ip)]), vec![huge], false),
-            ("f2-cut-inside-a-surrogate-pair", vec![], vec![wk("a job", pair_cut)], owned(&[(pair_cut, ip)]), vec![pair_cut], false),
-            ("f2-plain-is-exact", vec![], vec![wk("a job", "wake-worker")], owned(&[("wake-worker", ip)]), vec!["wake-worker"], true),
-            (
-                "f3-long-owner-short-name",
-                owned(&[("implement the extremely long running migration job", ip)]),
-                vec![wk("implement the extremely long running migration job", "migrator")],
-                owned(&[("migrator", ip)]),
-                vec!["migrator", "implement the extremely long running migration job"],
-                false,
-            ),
-            (
-                "mixed-short-and-long",
-                vec![],
-                vec![wk("a job", "short-one"), wk("b job", LONG)],
-                owned(&[("short-one", ip), (LONG, ip)]),
-                vec!["short-one", LONG],
-                false,
-            ),
-        ];
-        for (tag, tasks, agents, fixed, names, exact) in cases {
-            let (vis, saved) = stop_split(&format!("pp-name-{tag}"), &tasks, &agents).unwrap_or_else(|| panic!("{tag}: no block"));
-            for n in &names {
-                assert!(saved.contains(&format!("\"{n}\"")), "{tag}: the saved details hold {n:?} whole: {saved}");
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ip = "in_progress";
+            let exact24 = "abcdefghijklmnopqrstuvwx";
+            let exact25 = "abcdefghijklmnopqrstuvwxy";
+            // (tag, tasks, agents, the tasks the stated steps leave, the names that must be whole in the saved details, the line is exact)
+            type NameCase = (&'static str, Vec<(String, &'static str)>, Vec<Ag>, Vec<(String, &'static str)>, Vec<&'static str>, bool);
+            let two_long = vec![wk("first job", LONG), wk("second job", LONG)];
+            let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+            let huge = leak("x".repeat(5000));
+            let pair_cut = leak(format!("{}\u{1F600}\u{1F600}tail", "a".repeat(23))); // the cut at 24 units falls inside a surrogate pair
+            let cases: Vec<NameCase> = vec![
+                // the reviewed failing input: a loose owner, a long launch name
+                ("f3-reviewed", owned(&[("inspect module", ip)]), vec![wk("inspect module delta-diagnostics", LONG)], owned(&[(LONG, ip)]), vec![LONG], false),
+                ("f2-long-none", vec![], vec![wk("a job", LONG)], owned(&[(LONG, ip)]), vec![LONG], false),
+                ("f2-25-chars", vec![], vec![wk("a job", exact25)], owned(&[(exact25, ip)]), vec![exact25], false),
+                ("f2-24-chars-is-exact", vec![], vec![wk("a job", exact24)], owned(&[(exact24, ip)]), vec![exact24], true),
+                ("f2-long-many", vec![], two_long.clone(), owned(&[(LONG, ip), (LONG, ip)]), vec![LONG], false),
+                ("f2-long-share", owned(&[(LONG, ip)]), two_long, owned(&[(LONG, ip), (LONG, ip)]), vec![LONG], false),
+                ("f2-backtick", vec![], vec![wk("a job", "wake`worker")], owned(&[("wake`worker", ip)]), vec!["wake`worker"], false),
+                ("f2-emoji", vec![], vec![wk("a job", "build\u{1F680}bot")], owned(&[("build\u{1F680}bot", ip)]), vec!["build\u{1F680}bot"], false),
+                ("f2-symbol", vec![], vec![wk("a job", "\u{2705}checker")], owned(&[("\u{2705}checker", ip)]), vec!["\u{2705}checker"], false),
+                ("f2-very-long", vec![], vec![wk("a job", huge)], owned(&[(huge, ip)]), vec![huge], false),
+                ("f2-cut-inside-a-surrogate-pair", vec![], vec![wk("a job", pair_cut)], owned(&[(pair_cut, ip)]), vec![pair_cut], false),
+                ("f2-plain-is-exact", vec![], vec![wk("a job", "wake-worker")], owned(&[("wake-worker", ip)]), vec!["wake-worker"], true),
+                (
+                    "f3-long-owner-short-name",
+                    owned(&[("implement the extremely long running migration job", ip)]),
+                    vec![wk("implement the extremely long running migration job", "migrator")],
+                    owned(&[("migrator", ip)]),
+                    vec!["migrator", "implement the extremely long running migration job"],
+                    false,
+                ),
+                (
+                    "mixed-short-and-long",
+                    vec![],
+                    vec![wk("a job", "short-one"), wk("b job", LONG)],
+                    owned(&[("short-one", ip), (LONG, ip)]),
+                    vec!["short-one", LONG],
+                    false,
+                ),
+            ];
+            for (tag, tasks, agents, fixed, names, exact) in cases {
+                let (vis, saved) = stop_split(&format!("pp-name-{tag}"), &tasks, &agents).unwrap_or_else(|| panic!("{tag}: no block"));
+                for n in &names {
+                    assert!(saved.contains(&format!("\"{n}\"")), "{tag}: the saved details hold {n:?} whole: {saved}");
+                }
+                let instead = vis.lines().find(|l| l.contains("Do instead:")).unwrap_or_else(|| panic!("{tag}: no step line: {vis}"));
+                assert!(!instead.contains('\u{2026}'), "{tag}: the step carries no cut name: {instead}");
+                if exact {
+                    assert!(vis.contains(&format!("\"{}\"", names[0])), "{tag}: an exact name is on the visible line whole: {vis}");
+                    assert!(!vis.contains("details:"), "{tag}: an exact name needs no pointer: {vis}");
+                } else {
+                    assert!(vis.contains("details:") && instead.contains("saved details"), "{tag}: the step points at the whole names: {vis}");
+                }
+                // the step, done with the whole names the saved details hold, clears the block
+                assert!(stop_split(&format!("pp-name-{tag}-fixed"), &fixed, &agents).is_none(), "{tag}: the stated step clears it");
+                // and the same input with the switch off prints nothing
+                assert_eq!(stop_with(&format!("pp-name-{tag}-off"), &tasks, &agents, false).1, "", "{tag}: switch off is silent");
             }
-            let instead = vis.lines().find(|l| l.contains("Do instead:")).unwrap_or_else(|| panic!("{tag}: no step line: {vis}"));
-            assert!(!instead.contains('\u{2026}'), "{tag}: the step carries no cut name: {instead}");
-            if exact {
-                assert!(vis.contains(&format!("\"{}\"", names[0])), "{tag}: an exact name is on the visible line whole: {vis}");
-                assert!(!vis.contains("details:"), "{tag}: an exact name needs no pointer: {vis}");
-            } else {
-                assert!(vis.contains("details:") && instead.contains("saved details"), "{tag}: the step points at the whole names: {vis}");
-            }
-            // the step, done with the whole names the saved details hold, clears the block
-            assert!(stop_split(&format!("pp-name-{tag}-fixed"), &fixed, &agents).is_none(), "{tag}: the stated step clears it");
-            // and the same input with the switch off prints nothing
-            assert_eq!(stop_with(&format!("pp-name-{tag}-off"), &tasks, &agents, false).1, "", "{tag}: switch off is silent");
-        }
+        })
     }
 
     #[test]
     fn a_long_list_of_long_names_is_linked_and_whole_in_the_details() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let names: Vec<String> = (0..9).map(|i| format!("long-launch-name-number-{i}-worker")).collect();
-        let agents: Vec<Ag> = names.iter().map(|n| ("job", Box::leak(n.clone().into_boxed_str()) as &'static str, true)).collect();
-        let (vis, saved) = stop_split("pp-name-nine", &[], &agents).unwrap();
-        assert!(vis.contains("9 agent/task pairs are off") && vis.contains("more)") && vis.contains("details:"), "{vis}");
-        for n in &names {
-            assert!(saved.contains(&format!("agent \"{n}\" owns no open task")), "{n}: {saved}");
-        }
-        let fixed: Vec<(String, &str)> = names.iter().map(|n| (n.clone(), "in_progress")).collect();
-        assert!(stop_split("pp-name-nine-fixed", &fixed, &agents).is_none(), "the whole list clears it");
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let names: Vec<String> = (0..9).map(|i| format!("long-launch-name-number-{i}-worker")).collect();
+            let agents: Vec<Ag> = names.iter().map(|n| ("job", Box::leak(n.clone().into_boxed_str()) as &'static str, true)).collect();
+            let (vis, saved) = stop_split("pp-name-nine", &[], &agents).unwrap();
+            assert!(vis.contains("9 agent/task pairs are off") && vis.contains("more)") && vis.contains("details:"), "{vis}");
+            for n in &names {
+                assert!(saved.contains(&format!("agent \"{n}\" owns no open task")), "{n}: {saved}");
+            }
+            let fixed: Vec<(String, &str)> = names.iter().map(|n| (n.clone(), "in_progress")).collect();
+            assert!(stop_split("pp-name-nine-fixed", &fixed, &agents).is_none(), "the whole list clears it");
+        })
     }
 }
 
@@ -7880,6 +7923,42 @@ impl Drop for Overlay {
     fn drop(&mut self) {
         defaults::set_overlay(&[]);
     }
+}
+
+/// This checkout's plugin with the task-pair and open/idle-task checks in hold mode, copied once per test process: the shipped defaults are
+/// advisory (`host_mode` `note`, `off` on Orca, and the `idle_open_tasks` ladder kind `advisory`; owner decision 2026-12-18), and these
+/// keys are tuned by editing the plugin's defaults files (`ah.cfg` reads the shipped files, not the owner's config layers). The same three
+/// edits as `tests/common/mod.rs` `plugin_root_block`; each asserts its source text so a changed default fails here, not as a wrong verdict.
+fn plugin_root_block() -> std::path::PathBuf {
+    use std::sync::LazyLock;
+    static ROOT: LazyLock<std::path::PathBuf> = LazyLock::new(|| {
+        let dst = crate::tmpsweep::scratch("ah-plugin-block-", "script");
+        std::fs::create_dir_all(&dst).unwrap();
+        let st = std::process::Command::new("cp").arg("-R").arg(format!("{}/.", crate::repo::plugin().display())).arg(&dst).status().unwrap();
+        assert!(st.success());
+        for (f, from, to) in [
+            ("nudges.toml", "idle_open_tasks = { class = \"advisory\"", "idle_open_tasks = { class = \"block\""),
+            ("task_guards.toml", "default = \"note\", orca = \"off\"", "default = \"block\", orca = \"off\""),
+            ("pair_rule.toml", "default = \"note\", orca = \"off\"", "default = \"block\", orca = \"off\""),
+        ] {
+            let p = dst.join("engine/defaults").join(f);
+            let t = std::fs::read_to_string(&p).unwrap();
+            assert!(t.contains(from), "{f}");
+            std::fs::write(&p, t.replace(from, to)).unwrap();
+        }
+        dst
+    });
+    ROOT.clone()
+}
+
+/// `f` with [`plugin_root_block`] as the active defaults snapshot (the previous one is restored after it, even on a panic).
+/// Already inside it (a test body wrapped whole, so its many calls share one load), `f` simply runs.
+fn in_hold_mode<T>(f: impl FnOnce() -> T) -> T {
+    let root = plugin_root_block();
+    if defaults::root().as_deref() == Some(root.as_path()) {
+        return f();
+    }
+    defaults::with_root(&root, None, f).expect("the hold-mode plugin copy loads")
 }
 
 /// What one steady-load run saw.
