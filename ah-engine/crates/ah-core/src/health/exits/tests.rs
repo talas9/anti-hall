@@ -104,16 +104,55 @@ fn concurrent_recorders_each_keep_their_row() {
         .collect();
     let attempts: Vec<_> = handles.into_iter().map(|h| h.join().expect("recorder thread")).collect();
     let r = read(&d.0);
-    assert_eq!(r.len(), n as usize, "every concurrent record survives: {attempts:?}");
+    assert_eq!(r.len(), n as usize, "every concurrent record survives: {r:?} {attempts:?}");
     let mut pids: Vec<u64> = r.iter().filter_map(|row| row[field("pid")].as_u64()).collect();
     pids.sort_unstable();
     assert_eq!(pids, (0..n).map(|i| 100 + i).collect::<Vec<_>>());
 }
 
 #[test]
+fn a_writer_can_finish_during_sync_and_its_row_is_preserved() {
+    let d = scratch("exit-rebase");
+    let mut stages = 0;
+    let row = json!({(field("pid")): 1});
+    let written = publish(&d.0, row, |tmp, bytes| {
+        stages += 1;
+        atomic::stage(tmp, bytes, atomic::Style::default())?;
+        if stages == 1 {
+            // Interleave another complete writer before the first candidate can
+            // be published. Holding the lock during staging loses this row.
+            append_in(&d.0, "idle", "winner", 0, 0, 2);
+            assert_eq!(read(&d.0).len(), 1);
+        }
+        Ok(())
+    })
+    .expect("publish");
+    assert!(written.is_some());
+    assert_eq!(stages, 2);
+    let pids: Vec<_> = read(&d.0).iter().map(|r| r[field("pid")].clone()).collect();
+    assert_eq!(pids, [json!(2), json!(1)]);
+}
+
+#[test]
+fn a_failed_stage_keeps_the_previous_ring_and_discards_the_candidate() {
+    let d = scratch("exit-failed-sync");
+    append_in(&d.0, "idle", "old", 0, 0, 1);
+    let old = std::fs::read(file(&d.0)).expect("original ring");
+    let mut candidate = None;
+    let result = publish(&d.0, json!({(field("pid")): 2}), |tmp, bytes| {
+        candidate = Some(tmp.to_owned());
+        atomic::stage(tmp, bytes, atomic::Style::default())?;
+        Err(std::io::Error::from(std::io::ErrorKind::Interrupted))
+    });
+    assert_eq!(result.expect_err("interrupted stage").kind(), std::io::ErrorKind::Interrupted);
+    assert!(!candidate.expect("staged file").exists());
+    assert_eq!(std::fs::read(file(&d.0)).expect("retained ring"), old);
+}
+
+#[test]
 fn a_stuck_lock_holder_skips_the_record_and_logs_instead_of_hanging() {
     let d = scratch("exit-stuck");
-    let held = lock_ring(&d.0).expect("first lock");
+    let held = lock_ring(&d.0, Duration::ZERO).expect("first lock");
     let t = Instant::now();
     append_in(&d.0, "idle", "blocked", 0, 0, 1);
     assert!(t.elapsed() < defaults::millis("health.exit_lock_wait_ms") * 20, "bounded wait");
