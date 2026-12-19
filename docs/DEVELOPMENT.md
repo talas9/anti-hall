@@ -88,7 +88,8 @@ files. A local base omits earlier committed changes, so leave it unset for PRs.
 - A registered `tests/it/<module>.rs` with test cases selects that entire
   module, including cases normally excluded by quick. Each module runs
   separately, even with shared edits. Quick omits these already selected
-  modules. An integration helper without direct cases selects the workspace.
+  modules. Helpers without direct cases and modules with public items or
+  exported macros also select workspace quick to cover fixture consumers.
 - Shared inputs, manifests, plugin and workflow edits, deletions, renames,
   an empty diff or a missing base select workspace quick. Git and metadata
   errors fail the command. Check independent launcher and web consumers too.
@@ -290,7 +291,10 @@ cargo bench --locked --bench parsers
 ~/.anti-hall/ah-engine/bin/ah-hook doctor --check
 ```
 
-A green local build is not a green CI run. CI runs on macOS Apple silicon (Linux is paused until release, #708), slower, with a real `HOME` and a detached `HEAD`; read the Actions result on your pull request. Never point anything you run at the real home: see "Isolation" in [CONTRIBUTING.md](../CONTRIBUTING.md).
+Check the hosted result separately. The engine workflow is currently disabled.
+When active it runs on macOS Apple silicon with a real `HOME` and a detached
+`HEAD` (Linux is paused until release, #708). Use a scratch home for local
+tests as described in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Run the plugin against a local engine
 
@@ -308,23 +312,27 @@ export CLAUDE_PLUGIN_ROOT="$PWD/plugins/anti-hall" AH_ENGINE_PLUGIN_ROOT="$PWD/p
 export AH_ENGINE_RULES="$AH_ENGINE_PLUGIN_ROOT/engine/rules.json"
 PAYLOAD='{"session_id":"dev","cwd":"/tmp","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin main"}}'
 
+# Remain in the worktree for caller resolution. Only the daemon moves to HOME.
 # The command string is input data only. Check both the verdict and the reason.
 rc=0
 echo "$PAYLOAD" | "$E" check git 2>"$scratch/direct" || rc=$?
 test "$rc" -eq 2
 grep -i 'force push' "$scratch/direct"
 
-"$E" serve >"$AH_ENGINE_DIR/serve.out" 2>&1 &
+AH_ENGINE_IDLE_EXIT_S=12 "$E" serve >"$AH_ENGINE_DIR/serve.out" 2>&1 &
 DAEMON=$!
 trap 'kill "$DAEMON" 2>/dev/null || true; wait "$DAEMON" || true' EXIT
-for _ in 1 2 3 4 5 6 7 8 9 10; do "$E" ctl ping >/dev/null 2>&1 && break; sleep 0.5; done
-"$E" ctl ping
+# Workspace callers can read status. Control verbs require a different role.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  test -s "$AH_ENGINE_DIR/daemon.run" && break
+  sleep 0.5
+done
+"$E" status --json | python3 -c 'import json,sys; s=json.load(sys.stdin); sys.exit(0 if s.get("running") and s.get("pid")==int(sys.argv[1]) else 1)' "$DAEMON"
 rc=0
 echo "$PAYLOAD" | "$E" hook --event PreToolUse --tool Bash --host claude 2>"$scratch/hook" || rc=$?
 test "$rc" -eq 2
 cmp "$scratch/direct" "$scratch/hook"
-"$E" ctl stop
-wait "$DAEMON"
+wait "$DAEMON"  # scratch daemon drains on idle
 trap - EXIT
 )
 ```

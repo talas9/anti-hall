@@ -2,9 +2,9 @@
 
 **Review scope and release status.** [PR 1478](https://github.com/talas9/anti-hall/pull/1478)
 fixes silent selection, pause recovery, exit recording and test isolation.
-The final local quick run completed with 5,149 passes and 15 failures.
-All 15 also failed on the pinned dev revision. Release remains blocked.
-See [final comparison](#final-comparison) and the [development guide](DEVELOPMENT.md).
+All 15 original failures now pass focused verification. Release remains blocked.
+See [Phase 2 evidence](#phase-2-decisions-and-verification) for the current
+results and [development guide](DEVELOPMENT.md) for the commands.
 
 ## Independent observations
 
@@ -40,14 +40,14 @@ and hosted validation.
 
 | ID · verdict · priority/effort | Evidence, cause and impact | Decision, dependency and acceptance check | Status |
 |---|---|---|---|
-| 01 Testing · confirmed · P0/M | Reproduced. Every root-only lane missed member binaries. A valid union arm also concealed empty requests. See discovery below. | Require nonempty nextest runs per module in scripts/lane-tests.sh. Use the owning library for immediate feedback. With nextest run `ah-engine/scripts/test-selection.sh`. All four store modules and explicit schedule must run and all three empty requests must fail. | Verified on macOS, 37 module tests and 3 empty requests |
+| 01 Testing · confirmed · P0/M | Reproduced. Every root-only lane missed member binaries. A valid union arm also concealed empty requests. See discovery below. | Require nonempty nextest runs per module in scripts/lane-tests.sh. Use the owning library for immediate feedback. With nextest run `ah-engine/scripts/test-selection.sh`. All four store modules and explicit schedule must run and all three empty requests must fail. | Original 37 module tests and 3 empty requests verified on macOS. Added affected verification and explicit package lanes below |
 | 13 Runtime · partially confirmed · P0/M | Reproduced launcher shortcut in ah-launcher/src/launcher.rs with simultaneous slow and pause markers. A call never reached the engine. #1441 also describes an unwritable pause stamp. No unexplained process death reproduced. | Test edge_cases and reliability independently with scratch state. Verify the client decides on pause and holds a retry after a failed write. Keep normal slow and down behavior. See incident record. | Implemented, see incident record |
-| 05 CI · confirmed · P1/M | High confidence from workflow and nine successful jobs. Each code PR compiled all test binaries and the launcher three times. Earlier path checks also disagreed on skips. | One archive and launcher per attempt, three test consumers. Require pinned nextest, matching identity and all partitions passing. Run `bash .github/scripts/quick-select-test.sh` and `actionlint .github/workflows/ah-engine.yml`. Compare run cost on reactivation. Roll back distribution if transfer or compatibility negates benefit. | Implemented, hosted verification blocked by disabled workflow |
+| 05 CI · confirmed · P1/M | High confidence from workflow and nine successful jobs. Each code PR compiled all test binaries and the launcher three times. Earlier path checks also disagreed on skips. | One archive and launcher per attempt, three test consumers. Require pinned nextest, matching identity and all partitions passing. Run `bash .github/scripts/quick-select-test.sh` and `actionlint .github/workflows/ah-engine.yml`. Compare run cost on reactivation. Roll back distribution if transfer or compatibility negates benefit. | Implemented. Dispatch forces full and enabling all PR and push events is outside the authorized scope |
 | 02 Builds · confirmed · P1/S | ah-engine/test.sh selects release by default. Even the fast bulk path runs release clippy, docs and the optimized reload probe. Every full invocation can pay for multiple profiles. | Route local edits to `./dev check ah-store`, `./dev test ah-store budget`. Keep release-only memory evidence and scripts/build.sh shipping checks. Accept only if focused runs avoid compiling the root and release targets. | Implemented, see timings |
-| 07 Reliability · partial · P1/M | #1386 records the same tree passing 48501427211 and failing 48514510168. Five items marked addressed, no_node UserPromptSubmit/devswarm-primary open. Frequency unknown. | Isolate no_node on matched macOS hardware with launcher and production budgets. Capture first failing event and process status. Reproduce before changing tests. Require an actual guard answer, see #1374. | Open, no current failure trace. No new retries |
+| 07 Reliability · partial · P1/M | #1386 records the same tree passing 48501427211 and failing 48514510168. Five items marked addressed, no_node UserPromptSubmit/devswarm-primary open. Frequency unknown. | Isolate no_node on matched macOS hardware with launcher and production budgets. Capture first failing event and process status. Reproduce before changing tests. Require an actual guard answer, see #1374. | The two hook surfaces passed locally. Intermittent cause still open. See the separate supervisor result below |
 | 08 Agent workflow · confirmed mechanism · P1/S | AGENTS required a worker even for a bounded operation. That adds a handoff for each such request. Cost per handoff unmeasured. | Proportional repository workflow, shared engine skills, compact generated index. Run `node tools/gen-agents-catalog.js --check`. Respect stronger host rules. | Verified catalog. CU benefit unknown |
 | 09 Context · default already fixed · P1/S | #1427 historical four replacements per hour. Runtime ctxbudget.toml set_ah_ws_max_tokens defaults to zero. Legacy settings-schema.js exported 150000 into AGENTS. | Link the runtime sources directly. Inspect explicit workspace overrides only with permission. Never infer installed settings from a checkout. | Verified source. Installed behavior unobserved |
-| 11 Isolation · confirmed · P1/S | .cargo/config.toml forces the checkout plugin, raises interpreter CPU budget to 500 ms and child multiplier to 5. Ambient CLAUDE_CONFIG_DIR can still select a host profile. | Preserve fixture limits. Use scratch HOME and unset inherited profile variables. Test the built binary outside Cargo with actual defaults before shipping. | Local isolation implemented. Release parity pending |
+| 11 Isolation · confirmed · P1/S | .cargo/config.toml forces the checkout plugin, raises interpreter CPU budget to 500 ms and child multiplier to 5. Ambient CLAUDE_CONFIG_DIR can still select a host profile. | Preserve fixture limits. Use scratch HOME and unset inherited profile variables. Test the built binary outside Cargo with actual defaults before shipping. | Verified release scratch hooks with no Cargo timing overrides. Installed parity pending |
 | 03 Generation · confirmed mechanism · P2/S | build.rs watches src roots, crates and build_support. keyscan derives global typed keys. buildver watches HEAD/ref and incorporates dirty state. required_keys.rs is rewritten. | Keep global compatibility checks. Compare fingerprint reasons and elapsed recompilation before narrowing watches. A content comparison alone cannot prevent Cargo invalidation. Require a new or removed key to change the schema. | Deferred, no isolated downstream saving demonstrated |
 | 04 Coupling · partially confirmed · P2/L | Metadata gives 17 packages including root, 15 direct internal root dependencies. Shared test-hooks and facade make broad invalidation possible. | Keep the split. Use `cargo tree --workspace -e features` and `cargo tree -i ah-store --workspace` in engine before moving APIs. Require faster repeated edits with identical coverage. | Graph verified. Further split optional |
 | 06 CI events · confirmed · P2/L | ah-engine.yml selects full on main PR and push. A matching source tree can still have a different toolchain, event, fixture or trust context. | Retain independent main validation. Reconsider only with trusted tree and environment attestation plus post-merge smoke. Verify both aggregate results on a real merge. | Deferred for integrity and disabled CI |
@@ -64,11 +64,11 @@ and hosted validation.
 | 22 Host CLI isolation · confirmed · P0/S | Selecting the original test-fast profile for local quick tests disabled ah-harness/src/hcguard.rs auto mode and omitted its four Unix tests. The profile inherits release. | Keep debug assertions in ah-harness and ah-scan in test-fast. From ah-engine run `cargo nextest run --locked --cargo-profile test-fast -p ah-harness --lib -E 'test(/^hcguard::/)' --no-tests=fail`. Require all four cases. Verify fixture identity with advisor_mode and agent_cli too. | Four tests passed in test-fast (0.695 s test time) |
 | 23 Seeded test script · reproduced · P0/S | Changing ah-engine/test.sh left its old digest in defaults/dispatch.toml. The script lost its trusted classification in the optimized run. | Review the runner, refresh only its exact pin and regenerate. Require capacity_hold_trusts_a_script_by_path_and_content_hash_only to accept the original and reject an edit or another path. Keep the script and pin together on rollback. | Pin restored in 75a569a71. Original path and edit regression passed. Regen check passed. |
 | 24 Context fixtures · reproduced · P1/S | The base expected an ordinary Read to pass at 190k in a 200k window. The script already limited late reads. Case 37 in the precompact corpus expected an automatic compact to pass despite the independent auto_rotate_e2e contract. | Check the Read both between the 147,000 hard stop and 156,500 latest rotation and beyond it. Require refusal code 2 and retain the 41-sample timing budget. Change only the automatic golden verdict. Run fresh_pretool_call_path_cost, handover_and_budget_scripts_match_their_compiled_ports and the auto-compact integration test. | Pretool passed. Precompact 90/90. Limit samples corrected. Group still red on auto-handover, see below |
-| 25 Legacy context contracts · reproduced · P1/M | Quick found 96/378 pause-nag and 186/518 compact-advice mismatches, including changes in decisions and files. See verification below. | Compare each changed decision, message and write to the approved behavior before updating any corpus. Require both scripts to agree with the reviewed cases. | Blocked on contract reconciliation |
+| 25 Legacy context contracts · reproduced · P1/M | Quick found 96/378 pause-nag and 186/518 compact-advice mismatches, including changes in decisions and files. See verification below. | Compare each changed decision, message and write to the approved behavior before updating any corpus. Require both scripts to agree with the reviewed cases. | Reconciled against approved policy. All three groups passed with four dedicated regressions |
 | 26 GitHub rule output · reproduced · P1/S | Commit f02bee609 added head to ghPulls. All 17 non-null recorded pulls lacked the field. | Add the missing empty head to those expected objects and a separate open-vs-closed head selection. Run gh_rt_rules_script_matches_the_compiled_rules. | All 2,173 rule cases passed |
-| 27 Readiness and caller identity · observed · P1/M | Fourteen daemon-related cases and three rotation tests failed in the partial optimized run. See evidence below. | Measure a single launch, status and first answer with the same profiles. Validate owner-only calls through the supported harness. Keep existing policy and deadlines. | The listed groups passed with fixture identity in the final run |
-| 28 Script corpus latency · measured · P1/M | One merge-side-pick test timed out after 300 s for 4,751 cases. | Record per-case progress and setup vs execution costs. Require the same complete corpus within the existing budget. | Completed in 58.442 s in the final run, with the original time limit |
-| 29 Policy suite · reproduced · P1/M | Real selection smoke surfaced failures in offline dependency discovery, manual docs, three source rules and seven no_node runs. | Fix docs, prepare the locked Linux graph and isolate readiness. Preserve error, memory and environment checks. Reproduce with ah-engine/scripts/test-selection.sh. | 67/70 on rerun. The same three source checks failed on dev |
+| 27 Readiness and caller identity · observed · P1/M | Fourteen daemon-related cases and three rotation tests failed in the partial optimized run. See evidence below. | Measure a single launch, status and first answer with the same profiles. Validate owner-only calls through the supported harness. Keep existing policy and deadlines. | Resolved one release cold-start failure. Workspace starts and unresolved refusals verified, see Phase 2 |
+| 28 Script corpus latency · measured · P1/M | One merge-side-pick test timed out after 300 s for 4,751 cases. | Record per-case progress and setup vs execution costs. Require the same complete corpus within the existing budget. | Completed in 58.442s and 152.237s in the two phases, original time limit |
+| 29 Policy suite · reproduced · P1/M | Real selection smoke surfaced failures in offline dependency discovery, manual docs, three source rules and seven no_node runs. | Fix docs, prepare the locked Linux graph and isolate readiness. Preserve error, memory and environment checks. Reproduce with ah-engine/scripts/test-selection.sh. | All three fixed with no cap increases. Optimized policy passed 70/70 |
 | 30 Window notice · reproduced · P1/S | 73-state.js marked all estimated token usage as a guessed 200k window except inferred 1M. An explicit 1M window got the wrong explanation. | Label only guessed or inferred windows. Keep thresholds untouched. Test the same 900k input with and without an explicit window. | Explicit and inferred notice regression passed |
 
 ### Dependency boundaries and build paths
@@ -494,7 +494,7 @@ libLLVM.dylib for stripping. The tests executed, but those artifacts cannot
 be used as shipping evidence. The initial formatting pass
 covered 12 changed Rust files. See below for the final set.
 
-## Final comparison
+## Phase 1 comparison
 
 The last code revision was `367cb1c5b`. On the same Mac, with the shared
 lock, Rust 1.99, two jobs, an isolated HOME, TMPDIR=/tmp and a launcher built
@@ -547,7 +547,7 @@ targeted. A complete baseline quick suite was not run.
   The earlier green advisor run with the guard inactive had logged a real
   host workspace lookup. It is unsuitable as evidence of test isolation.
 
-### Remaining quick failures
+### Original quick failures
 
 Each row below reproduces on dev. The three policy failures are included
 in the 15, and the corresponding checks remain enforced. To repeat from
@@ -577,7 +577,7 @@ the failing contracts, policy, formatting, hosted archive compatibility and
 shipping checks are resolved. No deploy, merge, live restart or production
 installation test was performed.
 
-## Delivery cost and next decisions
+## Phase 1 delivery cost
 
 The checked-in entry shrank from 31,876 to 4,311 bytes (86.5%). The former
 protocol and orchestration references measured 21,340 bytes and 36,936/10,706
@@ -602,7 +602,355 @@ the same commands and evidence. No shipped end-user skill or runtime setting
 was changed to alter agent behavior. The short instructions cannot override
 a host that still requires delegation or injects a longer global prompt.
 
-Next priorities follow the register. Reconcile the remaining script contracts and baseline gates, finish macOS archive validation when the
-owner enables the gate, resolve the remaining #1386 event with a matched trace,
-then compare repeat edits against a matched baseline before changing crate boundaries. See
-[Development](DEVELOPMENT.md) for the permanent commands and escalation rules.
+## Phase 2 decisions and verification
+
+The baseline above is historical. Follow the current entries below for #1478.
+Independent read-only review covered the 53 files from `2409d1fcc` through
+`482177534`, split between CI/tooling and runtime/tests/instructions. No
+additional confirmed regression in pause handling, rollback suppression,
+bounded exit publication, fixture identity, hook order or threshold assertions
+was found in that diff. The independent follow-up caught two context issues
+during development. Prompt and Stop must agree about stale handovers, and
+PreToolUse must normalize a stored window too. Both have sequence regressions.
+
+### Failure disposition
+
+The original list comes from the completed 5,164-test log, cross-checked
+against the two dev replays. The first Phase 2 replay overlapped edits to
+three source scanners' inputs, so its pass count is unsuitable as a baseline.
+Use the focused runs below for post-change evidence.
+
+| Original failure | Classification and correction |
+|---|---|
+| Indexing | Product debt. Replaying the lexical scanner over the diff from `1e35a032e` reproduced +55. Account usage contributed 14, Codex wait tracking 11 and retirement 12. Check ranges before moving or restoring data, require a JSON object before inserting the reset and use typed optional reads. The unchanged 2,108 cap now passes. |
+| Memory registry | Missing policy metadata. LAST_ASK is one optional daemon reply per CLI thread, overwritten on each ask. Registered that precise bound. |
+| Process environment | Product defect. Resolve profile registries from the captured request settings. A daemon's ambient profile must not influence a fixture or another request. |
+| Daemon leak guard | Product defect exposed by a long checkout. An overlong socket with TMPDIR=/ attempted /anti-hall-501 and failed with OS error 30. Engine and launcher now agree on fallback. Exercise a forced long socket and use a short scratch alias for the passwd-home case. |
+| Home isolation | Fixture defect. The workspace already supplied the root indirectly. Make it explicit in the shared command builder and root the fake terminal too. |
+| Character concatenation | Product defect. Build decoded literal fragments in an array and join once. |
+| Task window (2) | Outdated expectations. Check both the priority grammar and the concrete T-10 P1 example. An ownerless update gets actionable advice. A named owner passes without it. |
+| Workspace reuse | Fixture defect. Install the runtime layers before testing harness command guards. Retain the archive instruction and test generic refusal with orchestration reset. Tab closing has its own conditional policy. |
+| Hook order and proof (2) | Outdated expectations. Include the shipped Bash swarm guard in sequence. Check the precise refusal reason on an uninstalled root. |
+| HOME unset | Product defect. The clearing check read latch state before passwd-home adoption or refusal. Instrumentation captured a writeAtomic error on both task guards. Require the original positive refusal trace for all three guards. |
+| Three context groups | Mixed behavior and expectation defects. See the decision table. |
+
+The 85-test run included all 12 non-context failures, retirement, command
+fixtures, release routine and profile tests. All passed. The two launcher
+socket tests passed. The scanner delta across six changed production files
+was −66. This metric counts safe JSON reads too and truncates at the first
+test attribute. Treat it as a coarse source ratchet, not a proof of panic
+freedom. Keep the cap. An AST-based replacement needs a separately measured
+baseline and a review of previously invisible production code.
+
+### Context policy (#25)
+
+Use the [child-window decision](https://github.com/talas9/anti-hall/issues/1427),
+[rotation decision](https://github.com/talas9/anti-hall/issues/1442),
+`ctxbudget.toml` and the host's actual capabilities. The old recorded 93%
+messages and historical 270K ceiling predate those decisions.
+
+| Input or transition | Decision and observable effects |
+|---|---|
+| Explicit positive decimal Claude window | Use it for stored and transcript readings across prompt, tool and Stop. Recompute the fraction from used tokens. Discard a contradictory percentage without a numerator. Never parse only the numeric prefix of a malformed capacity. |
+| Codex rollout | Use the live token count and reported window. Respect its own compact limit and supported rotation surface. |
+| Estimated usage | Keep window confidence separate. An explicit 1M is known. Label inferred 1M only when inferred. A guessed 200K percentage alone gives one soft offer, no forced Stop. |
+| Crossing | Earliest applicable percentage, configured token cap, explicit child cap and host reserve wins. Defaults are 70%, 400K and no extra child cap. Before host constraints, 200K gives 140K and 1M gives 400K. Keep the configurable gap because a percentage alone cannot guarantee handover room. A large single event can still overshoot. |
+| Working or busy | Preserve tasks for continuation. Allow investigation until the late reserve, then keep handover reads and save operations available. A threshold alone never proves a handover exists. |
+| Same chat state | One prompt/Stop notice for the same action and urgency. Recompute stale vs current consistently. A changed action or urgency can notify again. Falling below the point re-arms the latch. |
+| Saved work | Require a complete handover for this session. Request refresh after subsequent work while space permits. Only a supported chat can rotate automatically. Respect child finish and owner-clear paths. |
+| Compact advice | Block premature advice with the configured threshold. Honor compact boundaries, active token triggers, duplicate suppression and OMC deferral. |
+
+The report now compares watched files even if the message differs. Reviewed
+changes covered 115 prompt cases (77 file differences), 95 pause cases (55
+file differences), and 186 advice cases (one file difference). In the latter
+group 185 were only the 93% to 70% substitution. Case 501 is at 70% and no
+longer writes a refusal hash. The ten pause blocks removed in the final
+comparison all supplied malformed capacity strings. Changes were restricted
+to reviewed answer and watched-state fields. The three groups and four
+explicit window/chat tests passed together (7/7). The three target corpora
+contain 231, 378 and 518 records. The separate limit-conservation corpus
+still skips eight legacy account seeds.
+
+### Where the time goes
+
+The 5,164 original nextest results sum to 4,190.57 test seconds over 2,096.05
+wall seconds, nearly two continuously occupied slots. The top 10, 50, 100
+and 500 tests contribute 9.8%, 24.1%, 33.6% and 66.5% respectively.
+The integration binary contributes 2,778.2 seconds, engine 792.4, mesh
+168.3, daemon 110.4, harness 93.7 and core 68.9. These are cumulative
+process durations, including setup and waiting.
+
+| Group | Seconds | Interpretation |
+|---|---:|---|
+| Engine script | 695.0 | Replay includes per-case scratch setup. Merge-side-pick took 58.4s and three shared-tree negation tests totaled 150.9s. Retain the real corpus and its deadline. |
+| Task hooks | 310.6 | Repeated CLI launches and an unconditional two-second search for a late daemon even for in-process dispatch. Keep that wait for the cold race and reaping for any marker or lock. |
+| Git checks | 242.1 | Includes real shell segmentation, 27.6s for one comparison. |
+| Doctor | 223.0 | Process and daemon scenarios. |
+| Deploy/install | 194.7 | Includes a 27.6s registry-root case. |
+| Pairing, rotation, Codex handover | 394.2 | Real end-to-end paths. |
+
+The longest single result was a 60.55s ingest cap drop. The worker queue
+has one locked receiver and a stop can reach another worker. The shutdown
+wait is 60 seconds. This is a diagnostic lead, not a confirmed trace of
+that occurrence. Keep the test blocking. No cases were retiered or deadlines
+increased. A debug crossover with five task hook cases, build jobs fixed
+at two, measured 18.959/11.167/11.580/20.661s at 2/4/4/2 test workers.
+This sample favors four for those cases only. Other host load was not
+controlled. Both verification commands accept NEXTEST_TEST_THREADS, default
+two. They run without retries.
+
+### AI and host overhead
+
+Through the first handover's reported token counter, the original rollout
+has 147 exec calls and 44 coordination calls (19 spawn requests, 15 messages,
+six waits, two follow-ups, one interrupt and one list). Recorded exec output
+totals 380,327 UTF-8 bytes. The 55 agent-message payloads serialize to about
+75,570 bytes including metadata. Instruction-bearing user text totals 42,042
+bytes and developer text 29,803. This is a size breakdown, not per-source
+token attribution. Cached input was 99.22% of cumulative input. The rollout
+does not isolate host injection, review model usage, handover cost or billed
+compute. No installed hook was changed. Account-level delegation and the
+host prompt still apply. Keep ordinary edits with one owner, retain focused
+review for independent risks, summarize logs locally and use one shared
+authoring skill across both ports.
+
+### Hosted gate
+
+Workflow 374795336 was disabled manually, with no running or queued jobs at
+inspection. PR #1478 had no labels. At initial inspection the merge candidate
+was `930fe52ee`, already superseded by these fixes. A dispatch always selects
+full. Activation affects all eligible PRs, main pushes and tags, including
+other revisions. No schedule or isolated quick-only dispatch exists. Do not
+enable it for this validation. A dedicated dispatch-only workflow on the
+default branch, or a separately authorized isolated repository, is needed.
+The [old run](https://github.com/talas9/anti-hall/actions/runs/48997793833)
+used 82m16s aggregate quick runner time and 61m11s workflow wall time. An
+estimated 55–60 quick runner minutes would use standard public-repository
+runners with [no expected compute charge](https://docs.github.com/en/actions/concepts/billing-and-usage).
+Storage charges are unassessed. New hosted duration, cache outcomes,
+artifact transfer, cross-runner compatibility and required-result propagation
+remain unmeasured. Leave release and repository protections unchanged.
+
+### Affected verification (#01)
+
+`./dev verify --changed` considers both the index relative to the merge
+base and worktree changes, including untracked files. A registered
+`it` module selects that module even if normally outside quick. Member
+sources select the package and all local consumers from Cargo metadata.
+Root, generated, shared, deleted, renamed-away, unknown and missing-base
+inputs take the workspace path. Every run adds policy. For example, changes
+to the operator routine reach ah-ops, ah-daemon and ah-engine. The health
+exit changes also reach ah-store. A private integration test edit avoids compiling
+unrelated test binaries. Each command must select tests. The 5 selector
+tests cover Git staging, reversal, untracked modules, renaming, missing
+bases and broad fallbacks. A mixed edit retains its direct modules and removes them from the
+subsequent quick run to avoid overlap. A shared fixture such as
+fake_orca_runtime triggers broad selection. Independent review identified
+three modules that contain tests and export sibling fixtures (spawn_budget,
+archived_children and lane_waste). Exports now trigger workspace coverage
+as well as direct module selection. The conservative text match can broaden
+a run for a comment or literal too. A missing merge base still
+retains identifiable local edits. The full PR exercises broad selection. A package
+lane selects the library explicitly. The existing unqualified lane retains
+cross-package discovery. Keep launcher, web, generated output, nightly and
+shipping checks separate as described in [Development](DEVELOPMENT.md).
+
+### Comprehensive run
+
+`NEXTEST_TEST_THREADS=4 ./dev verify --changed` selected workspace quick
+and policy over 103 paths. Tested sources were `ed05a481d` plus the three
+instruction edits committed as `2d630563f`. With two compiler jobs, the
+initial test-fast rebuild took 9m53s. Nextest quick took 2,189.969s for
+5,165 passes and one failure across 31 binaries without retries. All 15
+original failures passed. Comparing binary and test names to the 5,164
+baseline results found one renamed task-window test and two additions.
+The profile excluded 324 tests and seven binaries. Another 38 cases
+were skipped. See the quick filter in `ah-engine/.config/nextest.toml`
+for parity, no-Node, dependency, soak, timing, reliability, full release
+rollback and other exclusions. Policy exercises the no-Node harness and
+dependency check separately.
+
+Four slots consumed 8,735.6 cumulative test seconds. The top costs were
+integration 5,876.2s (Git 758.1, doctor 521.2, deploy 392.2), engine 1,950.0s
+(script 1,677.7), mesh 215.7 and daemon 181.7. Shell segmentation led at
+161.6s. The 72 task-hook cases took 301.4s vs 310.6s. One-minute host load
+sampled each minute over the last 30 minutes of quick ranged from 19.11
+to 114.96 (31 readings, median 46.84). Quick wall time grew by 4.5% vs
+the earlier two-slot run. Different host load prevents attribution. Keep
+two slots and the existing timeouts. Do not extrapolate the five-case
+speedup or count the fixture change as a measured suite saving.
+
+The broad command then spent 62s rebuilding a different target selection
+and 58.238s executing policy, 70/70 passed. Both no-Node hook surfaces and
+the supervisor passed in test-fast. The total including compilation and
+policy was 2,912.85s and the command correctly returned 100 for the quick
+failure. Subsequent selection changes keep one workspace graph for broad
+runs. A debug lane had passed all four store budget tests but failed one
+of 70 policy cases. That separate supervisor tick returned “no daemon”
+after readiness. This is a different observation from the Claude hook
+in [#1386](https://github.com/talas9/anti-hall/issues/1386).
+
+### Local archive and failure isolation
+
+With the workflow’s nextest 0.9.146, a local test-fast archive contained
+107 files (272 MiB compressed). Three separate extractions took 1.63,
+1.57 and 1.60s. Comparing runnable binary/test-name pairs from archived
+hash partitions 1/3, 2/3 and 3/3 against unarchived discovery yielded
+1,759 + 1,676 + 1,731 = 5,166, zero duplicates, misses or extras. This
+checks discovery only. It uses local test-fast and does not qualify
+ci-test, GitHub artifact transfer, launcher restoration or a second host.
+
+The single quick failure was the file watcher storm. The counter advances
+at the beginning of the startup reconcile, before directory subscriptions.
+Writing after 1.5s can race that setup. In a controlled four-second
+startup delay using the metrics sink, the original fixture saw no event
+(6.062s) and the revised one passed (9.142s). Wait for the first completed
+watcher loop before starting the 60 writes. Keep the original positive
+delivery check, observation interval and upper bound per gap. This
+reproduces the failure mechanism. The loaded run itself lacked a startup
+trace. The two-test debug supervisor diagnostic also captured a valid
+402.6ms control exchange and a running daemon. The earlier “no daemon”
+report alone cannot distinguish an unavailable process from a failed
+or late control reply. No deadline or expected failure was changed.
+
+Discovery at `2a7c76dc7` compared the 17 selected integration modules
+plus remaining quick against the unfiltered quick list. No cases were
+lost or duplicated. Reliability contributed 103 additional cases, all
+103 passed serially in 633.834s. Policy overlapped that union by 55
+cases. Keep an independent policy result even when cases overlap. The
+later watcher edit also selects devswarm_wire, which includes the timed
+scale check. It passed separately in 35.878s (0.45% of one CPU,
+46.2 MB RSS). A reversible bad section expectation with `AH_DEV_BASE=HEAD`
+selected only four character-concatenation tests (one failed) and policy
+(70 passed). The wrapper returned 100. The original file was restored
+byte for byte. Supervisor failures now report duration, CLI timeout,
+marker PID and socket presence before fixture teardown.
+
+### Real edit trials
+
+Each arm used the same reversible source edit, scratch HOME, debug profile,
+two compiler jobs, one test worker, no retries and the same exact test.
+Only target scope differed. The workspace arm discovered 38 binaries and
+the scoped arm requested the owning library or integration binary. The first arm
+alternated between tasks. Each time includes nextest startup, compilation,
+discovery and execution after the edit, excluding the prime. The regression
+times include seeding a wrong refusal, observing the failed assertion,
+restoring the correct code and verifying it. All other edits passed on the
+first attempt. Times in seconds, workspace / scoped.
+
+| Edit | Start from workspace cache | Warm each target first | Cargo build portion of warm pair |
+|---|---:|---:|---:|
+| Local operator assertion in ah-ops | 14.951 / 34.340 | 22.700 / 3.410 | 14.91 / 1.50 |
+| Shared ah-core empty exit input | 40.446 / 10.259 | 40.425 / 2.629 | 27.77 / 1.10 |
+| Fresh PreToolUse plugin input | 1.363 / 1.153 | 1.662 / 1.056 | 0.13 / 0.07 |
+| Integration assertion on fixture HOME | 5.805 / 19.638 | 6.111 / 8.617 | 4.37 / 6.77 |
+| Wrong ah-scan refusal and correction | 59.609 / 13.519 | 79.047 / 5.800 | 52.20 / 2.34 |
+| Five edits | 122.174 / 78.909 | 149.945 / 21.512 | |
+
+The first comparison shows target-switch costs. The second shows repeat
+edits after warming each target. The first useful regression diagnostic
+arrived by 28.696 / 10.870s and 39.980 / 2.877s respectively. Each arm
+used six nextest commands and executed six tests across the five tasks,
+with one planned correction and no failed corrections. Across this sample
+the elapsed reductions were 35.4% and 85.7%. The integration pair regressed
+in both trials. The JavaScript edit loads from disk. Its Cargo time is
+a cache check. The core owner test omits consumers, and the operator crate
+has both daemon and root consumers. These measurements cover focused
+iteration only. Always include affected verification before integration.
+The two series ran on either side of the startup change. Compare within
+pairs only. One script drove both arms of each series, with no model calls
+or agent launches inside a trial. No per-arm model token or compute-unit
+savings were measured.
+
+For a separate leaf check, Cargo metadata shows ah-installrec has no
+internal dependencies. Add an invalid root-field assertion to its empty
+names test after warming each arm. The workspace took 46.596s (30.22s
+build) and the library took 1.372s (0.37s build). Both ran one case
+successfully on the first attempt. This pair is outside the five-edit
+totals. As with ah-core, consumers still need verification.
+
+### Release startup and caller identity (#27)
+
+An isolated `cargo build --release --locked --bin ah-engine` (version
+0.3.60+engineering-optimization-stabilization.2d630563) exposed a startup
+failure invisible to test-fast. Four concurrent hooks returned zero with
+an unreachable daemon. The scratch log showed one spawn and four cold
+failures after about two seconds. The same release `serve --start-reason
+hook-client` exited 77 from scratch HOME but started normally from the
+Orca worktree. A hook from that worktree still failed open. A separate
+configuration validation also distinguished the two directories.
+
+The IPC spawner changed directory to HOME before the release CLI resolved
+the invoking workspace. Orca finds the workspace using its working
+directory. An unresolved caller cannot start a daemon. The original
+isolation change in `a47917bdd` protects later sessions from inheriting
+the starter’s environment and worktree. Retain the environment allowlist
+at spawn and the normal role gate. Resolve the caller in its actual
+directory and require the authorized daemon to move to HOME or its
+configured fallback before serving. A failed directory change must fail
+startup. This distinction received an independent review. This explains
+one cold-start failure under Orca. It does not establish the cause of an
+unobserved process death or the intermittent #1386 event.
+
+### Final targeted evidence
+
+At `d7ac5e522`, 53/53 targeted tests passed in 44.294s. This includes
+the watcher storm (5.003s), the four restored character-concatenation
+cases, pre-authorization working directory, daemon isolation, socket
+recovery, concurrent startup, rollback holds and the supervisor. These
+are focused checks following the first comprehensive run. The final
+integration result is recorded below.
+
+The rebuilt shipping profile in a private scratch HOME and state
+directory refused the same unresolved `serve` request with exit 77.
+From this Orca worktree four cold hooks took 722–725ms, with one spawn
+attempt, one start and no client warnings. The daemon reported its
+configured 12s idle period and active configuration. Its cwd was the
+scratch home at each start. A synthetic force-push string supplied to
+the hook via stdin received the guard’s exit 2 and refusal reason. It
+was never executed. The next 60 ordinary hook calls took 12.96ms median,
+15.84ms p95 and 16.79ms maximum. RSS after each 20 calls was 68,400,
+68,432 and 68,400 KiB. This short sample cannot rule out leaks.
+
+The daemon drained on idle. A new guard call started another daemon and
+blocked in 933ms. After deliberate SIGKILL of that verified scratch PID,
+the next call recovered and blocked in 1,402ms. The log recorded the
+unclean exit, followed by one start. The final idle exit left no running
+scratch daemon, marker or socket. The workspace role lacks control verbs,
+so the smoke used status and idle drain. No role override was used.
+The test used checkout plugin files, no script timing overrides, disabled
+host process watching and reaping, and dry-run ingestion. This validates
+engine/plugin behavior in isolation, without installing a bundle or
+qualifying a live upgrade, soak, platform matrix or release.
+
+### Verification gates
+
+Workspace check with tests, pinned formatting, Clippy with warnings denied,
+regeneration (0/69 stale), selector regressions (5/5), catalog check, CI
+classifier and actionlint passed. The selection smoke ran 37/37 module
+tests, rejected all three empty requests and passed debug policy 70/70
+in 107.454s. All 65 additional role tests passed. The documented scratch
+example returned the same guard decision and message directly and through
+the daemon and drained on idle. Some local test builds reported a nonfatal
+rust-objcopy warning locating libLLVM. The release build used the pinned
+toolchain library directory and completed without that warning.
+
+### Roadmap and decision
+
+- **Merge to dev — hold.** The original 15 are resolved and the one new
+  quick failure passed the controlled comparison and focused check.
+  Obtain a clean integrated result for the final code and verify the
+  isolated hosted archive path before recommending merge. Do not enable
+  unrelated triggers. Compare aggregate runner time and end-to-end latency.
+- **Local deployment — hold.** Keep using the scratch procedure in
+  [Development](DEVELOPMENT.md). Run the pre-deploy dev pack and installed
+  bundle compatibility checks under the Primary’s release process.
+- **Release — hold.** Complete the full release, platform, parity, soak
+  and rollback gates. Collect a first-failure trace for the open #1386
+  surface or the supervisor if it recurs. Preserve the original payload
+  with secrets removed, control latency, status, marker, socket and log
+  evidence before teardown. Keep existing timeouts and ratchets.
+- **Optimization.** Prefer the scoped commands for repeat edits. Revisit
+  compilation for shared changes and repeated corpus setup before changing
+  concurrency. Measure a matched integrated run at similar load before
+  claiming a suite improvement. Retain mandatory review and owner limits.
