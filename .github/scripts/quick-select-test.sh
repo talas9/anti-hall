@@ -16,6 +16,7 @@ expect true docs/fixture.json
 expect true docs/ordinary.md ah-engine/crates/ah-store/src/budget.rs
 expect true plugins/anti-hall/README.md
 expect true ah-engine/.cargo/config.toml
+expect true ah-launcher/src/gate.rs
 expect true .github/scripts/quick-select.sh
 expect true .github/workflows/ah-engine.yml
 expect true unknown

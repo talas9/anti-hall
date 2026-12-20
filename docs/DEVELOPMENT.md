@@ -73,6 +73,27 @@ as the absolute path to its target/release/ah-hook. For parity use the repositor
 | 5 · Main and release | Follow the full test, production smoke, packaging, install and rollback checks in `RELEASING.md`. Keep shipping release profiles intact. |
 | 6 · Extended | Run soak, memory, stress, performance, parity and extended property tests on a quiet host on an authorized train or dispatch. No automatic engine schedule. |
 
+### Iteration and production behavior
+
+Use one accountable developer for a localized change. Inspect the owner and
+a failing case, edit, compile the owner and run its regression. After a small
+correction repeat only the affected step. At completion run affected verification
+once against the whole diff. A workspace fallback already covers quick, including
+modules run separately. Reuse that evidence for the same tree and inputs.
+For cross-component work plan dependencies, failure modes and rollback first.
+Include independent review for high-risk changes and the integration gate at
+completion. Release-sensitive work also needs production-equivalent qualification.
+
+| Cargo profile | Host CLI guard in auto mode | Process-chain detection |
+|---|---|---|
+| dev and test-fast | Active in ah-harness | Opt in via primary_proof.chain_detect in ah-scan |
+| ci-test and release | Inactive | Active |
+
+An isolated test fixture can suppress the chain walk. The explicit host CLI
+guard setting still applies. Cargo also raises script budgets in this checkout.
+Use isolated shipping binaries outside Cargo for startup and role checks.
+Check behavior with a real verdict, including the reason for refusal.
+
 ### Affected verification
 
 Use `./dev verify --changed` from the repository root. It prints the paths,
@@ -92,7 +113,12 @@ files. A local base omits earlier committed changes, so leave it unset for PRs.
   exported macros also select workspace quick to cover fixture consumers.
 - Shared inputs, manifests, plugin and workflow edits, deletions, renames,
   an empty diff or a missing base select workspace quick. Git and metadata
-  errors fail the command. Check independent launcher and web consumers too.
+  errors fail the command. Check independent web consumers too.
+- Changes under ah-launcher, its path dependencies or an uncertain base require
+  the locked launcher suite. Workspace verification and both CI tiers run it
+  too. Use `ah-launcher/test.sh` for the launcher alone. Serial libtest avoids
+  overlap between child launches and assertions about the last open descriptor
+  (#1487). Keep the concurrency exercised inside each case.
 - Each path includes policy. Narrow runs use `it` and `no_node`. Keep these
   targets aligned with the workspace policy profile. An empty selection fails.
   The full workspace quick command remains `./dev verify`. Both commands
@@ -491,7 +517,7 @@ before integration. No squash or force push. Owner review precedes merge.
 The engine workflow was manually disabled at inspection. A green privacy scan
 does not establish an engine result. When enabled, the workflow checks the actual
 PR merge diff against its first parent. A narrow docs allowlist skips Rust.
-All other changes select the whole workspace. The quick path builds one
+All other changes select the whole workspace. The quick path tests the launcher and builds one
 ci-test archive and launcher per run attempt. Three hash partitions consume
 the same artifact on matching hosts. All expected jobs must succeed for
 tests-passed. A PR into main, main push, tag, manual dispatch or dev PR with

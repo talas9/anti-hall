@@ -89,8 +89,18 @@ def packs(packages, modules, reason):
     return [*commands, [*policy, "--profile", "policy"]]
 
 
+def needs_launcher(paths, reason):
+    # Outside the workspace. Include shared path dependencies and uncertain bases.
+    prefixes = ("ah-launcher/", "ah-engine/crates/ah-shellwords/", "ah-engine/crates/ah-loadscale/",
+                "ah-engine/crates/ah-installrec/", "ah-engine/crates/ah-core/")
+    return bool(reason) or any(path.startswith(prefixes) for path in paths)
+
+
 def main():
     paths, reason = changed(os.environ.get("AH_DEV_BASE", "origin/dev"))
+    if needs_launcher(paths, reason):
+        print("Testing ah-launcher", file=sys.stderr)
+        subprocess.run(["../ah-launcher/test.sh"], check=True)
     packages, modules = [], []
     if paths:
         metadata = json.loads(subprocess.check_output(

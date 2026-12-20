@@ -87,6 +87,12 @@ class Selection(unittest.TestCase):
         self.assertIn("shared integration fixture", reason)
         self.assertIn("--workspace", affected.packs(packages, modules, reason)[1])
 
+    def test_launcher_is_required_even_with_other_edits(self):
+        for path in ("ah-launcher/Cargo.lock", "ah-launcher/src/gate.rs", "ah-engine/crates/ah-installrec/src/lib.rs"):
+            self.assertTrue(affected.needs_launcher({path, self.it}, ""))
+        self.assertTrue(affected.needs_launcher(set(), "no merge base"))
+        self.assertFalse(affected.needs_launcher({self.leaf}, ""))
+
     def test_unknown_and_shared_inputs(self):
         self.assertIn("empty", affected.changed("HEAD")[1])
         self.assertIn("merge base", affected.changed("missing")[1])

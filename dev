@@ -90,6 +90,7 @@ case "$action" in
       exit 0
     fi
     [ "$#" = 0 ] || usage
+    ../ah-launcher/test.sh
     echo 'Workspace and reverse dependencies, optimized test-fast. Quick exclusions in ah-engine/.config/nextest.toml.' >&2
     run_tests -j "${NEXTEST_TEST_THREADS:-2}" --retries 0 --workspace --cargo-profile test-fast --profile quick ;;
   *) usage ;;
