@@ -180,7 +180,7 @@ pub enum DbError {
 impl From<rusqlite::Error> for DbError {
     fn from(e: rusqlite::Error) -> DbError {
         match e.sqlite_error() {
-            Some(s) => DbError::Sqlite { err: e.to_string(), rc: s.extended_code },
+            Some(s) => DbError::Sqlite { err: e.to_string(), rc: s.extended_code.get() },
             None => DbError::Sql(e.to_string()),
         }
     }
