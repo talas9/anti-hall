@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	110888	a5bd5adf9f1c18210a1c7467d71b4b91f29f7421d8f312074e86ae98c7712725
+dispatch.toml	110526	01b4d8a73a8df7b879a96f495e3566d18044fdb3f6fe2af46d7760667059c222
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -314,10 +314,6 @@ value = { tools = ["Bash"], field = "command", read_only = '\A[ \t]*(?:echo|prin
 [dispatch.msg_capacity_hold]
 doc = "Stderr of a guard call held because no check could decide it for lack of capacity and it falls in a hold class (dispatch.capacity_hold). Placeholders: {tool}, {rule}."
 value = "anti-hall: the engine was too busy to check this {tool} call, and it is too risky to let through unchecked (hold rule {rule}: an irreversible or shared-remote action). Nothing ran. Retry it in a few seconds; read-only and local calls still go through while the machine is loaded."
-
-[dispatch.msg_capacity_hold_cold]
-doc = "A risky guard call held when the launcher reached its cold start limit before the daemon was ready. Placeholders include {tool} and {rule}."
-value = "anti-hall: the engine did not start in time to check this {tool} call. It is too risky to let through unchecked (hold rule {rule}). Nothing ran. Retry in a few seconds."
 
 [dispatch.msg_capacity_hold_engine]
 doc = "#969: stderr of an engine call held because no check could decide it for lack of capacity and its verb is not one of the local, reversible ones (dispatch.capacity_hold parsed.verbs). Placeholders: {tool}, {rule}."
