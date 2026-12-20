@@ -749,6 +749,11 @@ fn a_force_push_with_no_engine_answer_under_load_is_held_and_a_read_passes() {
     );
     assert_eq!(o.code, 2, "cold: a force push is held: {}", o.err);
     assert!(
+        o.err.contains("did not start in time") && o.err.contains("Retry"),
+        "{}",
+        o.err
+    );
+    assert!(
         env.log().contains("cold_guard_gave_up event=PreToolUse"),
         "{}",
         env.log()

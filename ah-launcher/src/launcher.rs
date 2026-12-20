@@ -51,6 +51,13 @@ fn write_out(out: &[u8], err: &[u8]) {
     let _ = std::io::stderr().write_all(err);
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Capacity {
+    Peek,
+    Cold,
+    Loaded,
+}
+
 struct L {
     s: Settings,
     event: String,
@@ -574,7 +581,7 @@ impl L {
                         "cold_guard_gave_up event={} cap_ms={cap} kick_cut=1",
                         self.event
                     ));
-                    if self.capacity_held() {
+                    if self.capacity_decide(Capacity::Cold) {
                         return Some(2);
                     }
                     self.cold_notice();
@@ -601,7 +608,7 @@ impl L {
         if hashed {
             limits::bump(Ctr::ColdWaitHashedExpired);
         }
-        if self.capacity_held() {
+        if self.capacity_decide(Capacity::Cold) {
             return Some(2);
         }
         self.cold_notice();
@@ -613,20 +620,20 @@ impl L {
     /// reason and retry hint (`dispatch.msg_capacity_hold`), as the engine's client holds it (`dispatch::capacity_held`), never let
     /// through unchecked. Anything else, an unreadable payload or config, or `dispatch.failure_mode` `capacity` not open passes.
     fn capacity_held(&self) -> bool {
-        self.capacity_decide(false)
+        self.capacity_decide(Capacity::Loaded)
     }
 
     /// T-102: whether [`Self::capacity_held`] would hold this call, without holding it (no counter, no output).
     fn capacity_risky(&self) -> bool {
-        limits::muted(|| self.capacity_decide(true))
+        limits::muted(|| self.capacity_decide(Capacity::Peek))
     }
 
-    /// The hold decision of [`Self::capacity_held`]; `peek` answers it without the hold's counters, log line and output.
-    fn capacity_decide(&self, peek: bool) -> bool {
-        self.capacity_decide_with_wrappers(peek, true).is_some()
+    /// The hold decision of [`Self::capacity_held`]; `Peek` answers it without the hold's counters, log line and output.
+    fn capacity_decide(&self, mode: Capacity) -> bool {
+        self.capacity_decide_with_wrappers(mode, true).is_some()
     }
 
-    fn capacity_decide_with_wrappers(&self, peek: bool, owner: bool) -> Option<String> {
+    fn capacity_decide_with_wrappers(&self, mode: Capacity, owner: bool) -> Option<String> {
         let open = self
             .s
             .shipped("dispatch.failure_mode")
@@ -660,9 +667,12 @@ impl L {
         if owner
             && listed
             && self.s.wrapper_user_uncertain()
-            && limits::muted(|| self.capacity_decide_with_wrappers(true, false).is_some())
+            && limits::muted(|| {
+                self.capacity_decide_with_wrappers(Capacity::Peek, false)
+                    .is_some()
+            })
         {
-            return self.capacity_decide_with_wrappers(peek, false);
+            return self.capacity_decide_with_wrappers(mode, false);
         }
         // #907: the command read the way the shell reads it (in-word quotes and backslashes gone, only an unquoted separator splits,
         // the free text of a gh pr/issue/release command blanked), as dispatch::capacity_decide; a command it can not balance is held
@@ -908,7 +918,7 @@ impl L {
             limits::bump(Ctr::CapacityTextExempt);
         }
         let rule = rule?;
-        if peek {
+        if mode == Capacity::Peek {
             return Some(rule);
         }
         if via_norm {
@@ -919,7 +929,11 @@ impl L {
         }
         limits::bump(Ctr::CapacityHold);
         self.log_line(&format!("capacity_hold event={} rule={rule}", self.event));
-        let key = if engine_call {
+        let key = if mode == Capacity::Cold
+            && !self.s.text("dispatch.msg_capacity_hold_cold").is_empty()
+        {
+            "dispatch.msg_capacity_hold_cold"
+        } else if engine_call {
             "dispatch.msg_capacity_hold_engine"
         } else {
             "dispatch.msg_capacity_hold"
@@ -1979,7 +1993,9 @@ impl L {
                 .unwrap_or_else(|| std::process::id().to_string());
             let class = field("{command_class}")
                 .map(str::to_owned)
-                .or_else(|| limits::muted(|| self.capacity_decide_with_wrappers(true, true)))
+                .or_else(|| {
+                    limits::muted(|| self.capacity_decide_with_wrappers(Capacity::Peek, true))
+                })
                 .unwrap_or_else(|| self.s.text("fail_open.class_none"));
             let detail = crate::util::fill(
                 &template,

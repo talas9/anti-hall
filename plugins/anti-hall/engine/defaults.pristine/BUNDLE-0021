@@ -649,7 +649,7 @@ doc = "The environment variable naming who asked for a write (the web server set
 value = "AH_WEB_ACTOR"
 |AH-END
 |AH-ENTRY-0
-wire.toml	12143	6e10191972824ac984f09bce654c2775b8ed1f0e17ab5d5c9a91f9e791a6bcc5
+wire.toml	12098	09cb8a1c7f3dc57bcd4c1a817234f6d26bc48cc5d132b81bfc376b8f4d32bca9
 # The ack protocol between the hook client (the process the launcher starts) and the daemon, and the phase telemetry it carries.
 # A request that opts in sends its byte length in the head line's pre-release suffix (old daemons ignore everything after the first `-`
 # of the version, so they stay compatible); the daemon answers ACK(req) as soon as the request is read and parsed, the client answers
@@ -683,7 +683,7 @@ doc = "Second word of ACK(res): the client has the verdict and handed it to the 
 value = "RES"
 
 [wire.ack_timeout_ms]
-doc = "How long the client waits for ACK(req). No ack means the daemon has not started on the request (and, finding the connection closed when it does, will not judge it), so within the call's deadline the client retries; once acked it never retries and waits up to its hard deadline. A daemon that accepts and parses in well under a millisecond acks long before this."
+doc = "How long the client waits for ACK(req) before retrying an unanswered request within the deadline. Once any reply bytes arrive or no retry remains, the client keeps the connection open for the verdict within the original wait window. A daemon that accepts and parses in well under a millisecond acks long before this."
 value = 100
 unit = "ms"
 min = 5

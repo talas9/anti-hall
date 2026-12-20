@@ -402,6 +402,8 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
     if let Err(e) = io(set_read_timeout_if_open(&s, defaults::millis("wire.ack_timeout_ms").min(window)), defaults::text("msg.client_what_timeout")) {
         return Once::Done(e);
     }
+    let mut waiting = false;
+    let mut idle_seen = None;
     // ACK(req) first (the reply may follow in the same read, or an error frame may come instead of an ack)
     loop {
         match s.read(&mut chunk) {
@@ -413,7 +415,37 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
             }
             Ok(n) => buf.extend_from_slice(chunk.get(..n).unwrap_or_default()),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Once::NoAck,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                let elapsed = t0.elapsed();
+                let left = window.saturating_sub(elapsed);
+                if !waiting {
+                    health::log_event("client_ack_timeout", "daemon", defaults::text("msg.client_ack_timeout"));
+                }
+                if let Some((hung, confirmed)) = stale_heartbeat() {
+                    return Once::Done(Exch::Hung(hung, confirmed));
+                }
+                if left.is_zero() {
+                    return Once::Done(window_expired(defaults::text("msg.client_ack_timeout").into()));
+                }
+                if !waiting
+                    && buf.is_empty()
+                    && elapsed < deadline
+                    && retries < defaults::num("wire.max_retries")
+                    && left >= defaults::millis("wire.retry_min_ms")
+                {
+                    return Once::NoAck;
+                }
+                // No more retries. Keep the final request queued and readable. Dropping the
+                // socket here made the worker discard it while we polled only the heartbeat.
+                waiting = true;
+                if elapsed >= deadline
+                    && let Some(stall) = stalled(&mut idle_seen)
+                {
+                    return Once::Done(stall.into_exch());
+                }
+                rearm_read_timeout(&s, left.min(defaults::millis("client.heartbeat_poll_ms")));
+                continue;
+            }
             Err(e) => return Once::Done(Exch::Failed(defaults::render("msg.client_io", &[("what", &"read"), ("err", &e)]))),
         }
         match crate::wire::parse_ack_req(&buf) {
@@ -428,10 +460,16 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
     }
     let req_ack_us = acked.map_or(0, |a| a.duration_since(written).as_micros() as u64);
     // acked: never resend from here; wait for the reply up to the hard window (the original read loop's rules)
-    let (start, max_reply) = (Instant::now(), defaults::num("client.max_reply") as usize);
+    let max_reply = defaults::num("client.max_reply") as usize;
+    let left = window.saturating_sub(t0.elapsed());
+    if left.is_zero() {
+        return Once::Done(window_expired(defaults::text("msg.client_timeout").into()));
+    }
+    let remaining = deadline.saturating_sub(t0.elapsed());
+    let reply_timeout = if remaining.is_zero() { defaults::millis("client.heartbeat_poll_ms") } else { remaining };
     let mut late = false;
     let mut idle_seen = None;
-    if let Err(e) = io(set_read_timeout_if_open(&s, deadline), defaults::text("msg.client_what_timeout")) {
+    if let Err(e) = io(set_read_timeout_if_open(&s, reply_timeout.min(left)), defaults::text("msg.client_what_timeout")) {
         return Once::Done(e);
     }
     let mut fo_checked = false;
@@ -466,9 +504,14 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
                 if !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
                     return Once::Done(Exch::Failed(why));
                 }
-                let left = window.saturating_sub(start.elapsed());
+                let left = window.saturating_sub(t0.elapsed());
                 if left.is_zero() {
                     return Once::Done(window_expired(why));
+                }
+                let remaining = deadline.saturating_sub(t0.elapsed());
+                if !remaining.is_zero() {
+                    rearm_read_timeout(&s, remaining.min(left));
+                    continue;
                 }
                 if !late {
                     late = true;
@@ -513,29 +556,7 @@ fn exchange_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
         match once_ack(sock, payload, dl, win, retries) {
             Once::Done(e) => return e,
             Once::Legacy => return exchange_inner(sock, payload, deadline, window),
-            Once::NoAck => {
-                health::log_event("client_ack_timeout", "daemon", defaults::text("msg.client_ack_timeout"));
-                // a daemon that never acknowledges and has stopped beating is hung, not slow: the replacement path, as in the original exchange
-                if let Some((hung, confirmed)) = stale_heartbeat() {
-                    return Exch::Hung(hung, confirmed);
-                }
-                if retries >= defaults::num("wire.max_retries") || window.saturating_sub(began.elapsed()) < defaults::millis("wire.retry_min_ms") {
-                    // no more resends: like the original exchange, keep watching the daemon's heartbeat for the rest of the window, so a
-                    // daemon that went silent and stopped beating is reported hung (and replaced) instead of merely slow
-                    let mut idle_seen = None;
-                    while window.saturating_sub(began.elapsed()) > Duration::ZERO {
-                        if let Some((hung, confirmed)) = stale_heartbeat() {
-                            return Exch::Hung(hung, confirmed);
-                        }
-                        if let Some(stall) = stalled(&mut idle_seen) {
-                            return stall.into_exch();
-                        }
-                        std::thread::sleep(defaults::millis("client.heartbeat_poll_ms").min(window.saturating_sub(began.elapsed())));
-                    }
-                    return window_expired(defaults::text("msg.client_ack_timeout").into());
-                }
-                retries += 1;
-            }
+            Once::NoAck => retries += 1,
         }
     }
 }
@@ -1410,6 +1431,9 @@ fn absent_guarded(sock: &Path, payload: &[u8], cfg: &ClientConfig, hold_wait_on_
                 _ => {
                     wait_marker(false);
                     note_unavailable();
+                    // A successful readiness probe proves no guard decision. Keep the
+                    // capacity policy for a dropped or late first request too.
+                    LAST_SLOW.set(true);
                     health::log_event("client_down", "daemon", "cold_start");
                     None
                 }
@@ -2027,6 +2051,34 @@ mod tests {
     }
 
     #[test]
+    fn a_late_ack_on_the_final_connection_still_delivers_the_verdict() {
+        let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = scratch("late-ack");
+        let sock = dir.join("d.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let peer = std::thread::spawn(move || {
+            let (mut first, _) = listener.accept().unwrap();
+            read_tagged(&mut first);
+            let (mut last, _) = listener.accept().unwrap();
+            read_tagged(&mut last);
+            // Simulate a worker taking the queued request after both ACK timeouts.
+            std::thread::sleep(defaults::millis("wire.ack_timeout_ms") * 2);
+            last.write_all(&crate::wire::ack_req(1)).ok()?;
+            // The ACK arrived late, but the reply still has its normal deadline
+            // even without a heartbeat from this stand-in.
+            std::thread::sleep(defaults::millis("client.heartbeat_poll_ms") * 2);
+            last.write_all(&frame::encode(Kind::Ok, "guard verdict")).ok()?;
+            Some(read_res(&mut last))
+        });
+        let reply = exchange_ack(&sock, b"V 0.1.0\nE {}\n{}", Duration::from_secs(2), Duration::from_secs(3));
+        finish_ack();
+        let phases = peer.join().unwrap();
+        assert!(matches!(&reply, Exch::Reply(Kind::Ok, body) if body == "guard verdict"), "{reply:?}");
+        assert_eq!(phases.unwrap().retries, 1);
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent file is the goal state
+    }
+
+    #[test]
     fn an_acked_request_is_never_resent_however_long_the_judging_takes() {
         let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = scratch("noresend");
@@ -2207,6 +2259,30 @@ mod tests {
                 crate::discard::harmless(std::io::Write::write_all(&mut c, &frame::encode(Kind::Ok, reply))); // keep: the client may have gone
             }
         });
+    }
+
+    #[test]
+    fn a_cold_daemon_that_pongs_then_drops_the_guard_request_is_capacity_limited() {
+        let _st = KickState::new("drop-guard");
+        let sock = paths::socket();
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let peer = std::thread::spawn(move || {
+            let (mut ping, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            ping.read_to_end(&mut request).unwrap();
+            assert_eq!(request, b"CTL ping\n");
+            ping.write_all(&frame::encode(Kind::Ok, "pong 1 1")).unwrap();
+            drop(ping);
+            let (mut guard, _) = listener.accept().unwrap();
+            request.clear();
+            guard.read_to_end(&mut request).unwrap();
+            assert_eq!(request, b"E {}\n");
+        });
+        LAST_SLOW.set(false);
+        let starter = Starter { ask: &|_| true, spawn: &|| None };
+        assert!(absent_guarded(&sock, b"E {}\n", &ClientConfig::from_env(), false, &starter).is_none());
+        peer.join().unwrap();
+        assert!(take_slow(), "a pong is no verdict, so risky calls must still be held");
     }
 
     #[test]
