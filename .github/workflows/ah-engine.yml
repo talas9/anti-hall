@@ -152,6 +152,8 @@ jobs:
           tool: cargo-nextest@0.9.146
       - id: identity
         run: echo "bundle=quick-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Fetch the launcher rollback fixture
+        run: git fetch --no-tags --depth=1 origin tag v0.308.0
       - name: Test the thin client
         working-directory: ah-launcher
         run: ./test.sh
@@ -252,6 +254,8 @@ jobs:
           workspaces: ah-launcher
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/engine-proto' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
+      - name: Fetch the launcher rollback fixture
+        run: git fetch --no-tags --depth=1 origin tag v0.308.0
       - run: ./test.sh
       - run: cargo build --release --locked
 

@@ -118,7 +118,8 @@ files. A local base omits earlier committed changes, so leave it unset for PRs.
   the locked launcher suite. Workspace verification and both CI tiers run it
   too. Use `ah-launcher/test.sh` for the launcher alone. Serial libtest avoids
   overlap between child launches and assertions about the last open descriptor
-  (#1487). Keep the concurrency exercised inside each case.
+  (#1487). Keep the concurrency exercised inside each case. Shallow checkouts
+  need the v0.308.0 tag for the real rollback fixture, which builds the old engine.
 - Each path includes policy. Narrow runs use `it` and `no_node`. Keep these
   targets aligned with the workspace policy profile. Python 3.11+ reads the
   policy filter from nextest.toml to run overlapping quick cases only in policy.
