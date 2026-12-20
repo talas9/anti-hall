@@ -130,7 +130,8 @@ fn status_memory_reports_a_live_ledger_that_balances() {
 #[test]
 fn scratch_serve_exits_when_parent_process_dies() {
     let (root, state) = scratch("parent-death");
-    let mut parent = Command::new("sh")
+    // The shell passes its environment to serve. Isolate it just like the ping client.
+    let mut parent = common::engine_command("sh")
         .arg("-c")
         .arg("AH_ENGINE_NOSPAWN=1 \"$1\" serve & echo $!; wait")
         .arg("sh")
