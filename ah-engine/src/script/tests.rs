@@ -7925,36 +7925,34 @@ impl Drop for Overlay {
     }
 }
 
-/// This checkout's plugin with the task-pair and open/idle-task checks in hold mode, copied once per test process: the shipped defaults are
+/// This checkout's plugin with the task-pair and open/idle-task checks in hold mode: the shipped defaults are
 /// advisory (`host_mode` `note`, `off` on Orca, and the `idle_open_tasks` ladder kind `advisory`; owner decision 2026-12-18), and these
 /// keys are tuned by editing the plugin's defaults files (`ah.cfg` reads the shipped files, not the owner's config layers). The same three
 /// edits as `tests/common/mod.rs` `plugin_root_block`; each asserts its source text so a changed default fails here, not as a wrong verdict.
-fn plugin_root_block() -> std::path::PathBuf {
-    use std::sync::LazyLock;
-    static ROOT: LazyLock<std::path::PathBuf> = LazyLock::new(|| {
-        let dst = crate::tmpsweep::scratch("ah-plugin-block-", "script");
-        std::fs::create_dir_all(&dst).unwrap();
-        let st = std::process::Command::new("cp").arg("-R").arg(format!("{}/.", crate::repo::plugin().display())).arg(&dst).status().unwrap();
-        assert!(st.success());
-        for (f, from, to) in [
-            ("nudges.toml", "idle_open_tasks = { class = \"advisory\"", "idle_open_tasks = { class = \"block\""),
-            ("task_guards.toml", "default = \"note\", orca = \"off\"", "default = \"block\", orca = \"off\""),
-            ("pair_rule.toml", "default = \"note\", orca = \"off\"", "default = \"block\", orca = \"off\""),
-        ] {
-            let p = dst.join("engine/defaults").join(f);
-            let t = std::fs::read_to_string(&p).unwrap();
-            assert!(t.contains(from), "{f}");
-            std::fs::write(&p, t.replace(from, to)).unwrap();
-        }
-        dst
-    });
-    ROOT.clone()
+pub(super) fn plugin_root_block() -> std::path::PathBuf {
+    let dst = crate::tmpsweep::scratch("ah-plugin-block-", "script");
+    std::fs::create_dir_all(&dst).unwrap();
+    let st = std::process::Command::new("cp").arg("-R").arg(format!("{}/.", crate::repo::plugin().display())).arg(&dst).status().unwrap();
+    assert!(st.success());
+    for (f, from, to) in [
+        ("nudges.toml", "idle_open_tasks = { class = \"advisory\"", "idle_open_tasks = { class = \"block\""),
+        ("task_guards.toml", "default = \"note\", orca = \"off\"", "default = \"block\", orca = \"off\""),
+        ("pair_rule.toml", "default = \"note\", orca = \"off\"", "default = \"block\", orca = \"off\""),
+    ] {
+        let p = dst.join("engine/defaults").join(f);
+        let t = std::fs::read_to_string(&p).unwrap();
+        assert!(t.contains(from), "{f}");
+        std::fs::write(&p, t.replace(from, to)).unwrap();
+    }
+    dst
 }
 
 /// `f` with [`plugin_root_block`] as the active defaults snapshot (the previous one is restored after it, even on a panic).
 /// Already inside it (a test body wrapped whole, so its many calls share one load), `f` simply runs.
-fn in_hold_mode<T>(f: impl FnOnce() -> T) -> T {
-    let root = plugin_root_block();
+pub(super) fn in_hold_mode<T>(f: impl FnOnce() -> T) -> T {
+    use std::sync::LazyLock;
+    static ROOT: LazyLock<std::path::PathBuf> = LazyLock::new(plugin_root_block);
+    let root = ROOT.clone();
     if defaults::root().as_deref() == Some(root.as_path()) {
         return f();
     }
