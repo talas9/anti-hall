@@ -16542,7 +16542,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `wire.ack` | `1` | `AH_ENGINE_WIRE_ACK` | flag | 1 = the client asks the daemon for ACK(req)/ACK(res) (retry-safe requests, undelivered verdicts counted, per-phase latency); 0 = the original request/reply exchange, no acks. The client only opts in when the daemon has announced the protocol (wire.caps_file), so an older daemon is never sent an ack-mode request. |
 | `wire.ack_magic` | `AHK1` |  |  | First word of an ack line (ACK(req) from the daemon, ACK(res) from the client); the digit is the ack protocol version. |
-| `wire.ack_timeout_ms` | `100` |  | ms | How long the client waits for ACK(req). No ack means the daemon has not started on the request (and, finding the connection closed when it does, will not judge it), so within the call's deadline the client retries; once acked it never retries and waits up to its hard deadline. A daemon that accepts and parses in well under a millisecond acks long before this. |
+| `wire.ack_timeout_ms` | `100` |  | ms | How long the client waits for ACK(req) before retrying an unanswered request within the deadline. Once any reply bytes arrive or no retry remains, the client keeps the connection open for the verdict within the original wait window. A daemon that accepts and parses in well under a millisecond acks long before this. |
 | `wire.caps_file` | `wire-ack` |  |  | File in the state directory the daemon writes at start (and removes when it exits) to announce it speaks the ack protocol; the client checks for it before opting in. |
 | `wire.event_none` | `-` |  |  | Event label used for a request whose hook event is unknown. |
 | `wire.fo_word` | `FO` |  |  | Second word of the line that carries a fail-open to an ack-mode client: `AHK1 FO <reason> <check> <request_id> <command_class>`, sent just before the reply frame. |
@@ -17921,6 +17921,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.inv_violated` | Debug-log line for a violated runtime invariant (checked only in debug mode). Placeholder: {what}, the specific check that failed. |
 | `msg.jev_slow` | Log detail (code jev_slow, rate-limited) of a Jev call slower than its SOFT limit; its answer was still used. |
 | `msg.launcher_bad_host` | Printed when --host names a host the launcher does not serve; the default host is used. |
+| `msg.launcher_capacity_hold_cold` | A risky guard call held when the launcher reached its cold start limit before the daemon was ready. Placeholders include {tool} and {rule}. |
 | `msg.launcher_config_invalid` | Log line when a defaults file is missing or invalid and the built-in copy is used; {file} names it. |
 | `msg.launcher_cpu_hard` | Printed when the launcher passed its hard CPU limit and let the hook through. |
 | `msg.launcher_fail_closed` | Printed when a guard event is blocked because the launcher cannot run it safely; {event} is the event, {why} the reason. |
