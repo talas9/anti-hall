@@ -689,6 +689,7 @@ fn every_step_comes_before_the_real_compaction() {
     std::fs::write(e.home().join(".anti-hall/settings.json"), "{}").unwrap(); // as shipped
     let call = |tokens: u64, tool: &str, input: serde_json::Value| {
         std::fs::remove_file(e.home().join(format!(".anti-hall/auto-handover/{SID}.pretool-at"))).ok();
+        free_reservations(&e);
         let p = e.home().join(format!(".anti-hall/context-pct/{SID}.json"));
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, serde_json::json!({"pct": tokens as f64 / 10_000.0, "usedTokens": tokens, "maxTokens": 1_000_000, "ts": now_ms()}).to_string())
@@ -1183,6 +1184,7 @@ fn parallel_calls_of_one_batch_give_the_order_once() {
     // positive control: with the claim free (and the stamp the silent call wrote gone) the same call fires
     std::fs::remove_file(&claim).unwrap();
     std::fs::remove_file(e.home().join(format!(".anti-hall/auto-handover/{SID}.pretool-at"))).unwrap();
+    free_reservations(&e);
     let (_, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
     assert!(out.contains("report DONE to the Primary"), "{out}");
     e.assert_no_script_error();
@@ -1729,6 +1731,7 @@ fn a_subagent_hands_back_before_the_point() {
             let mut v: serde_json::Value = serde_json::from_str(&t).unwrap();
             v["at"] = 0.into(); // the interval has passed
             std::fs::write(&state, v.to_string()).unwrap();
+            free_reservations(&e);
         }
         e.hook("PreToolUse", serde_json::json!({"agent_id": "a1", "agent_type": "worker", "tool_name": tool, "tool_input": input}))
     };
@@ -2849,5 +2852,16 @@ fn orca_codex_only_an_open_turn_holds_an_exec_without_file_activity() {
         );
         e.codex_hook("Stop", SID, &path, json!({}));
         assert!(e.request_path().exists(), "{terminal}");
+    }
+}
+
+/// A test that rewinds the rate-limit stamp to simulate a passed interval also frees that interval's evaluation reservation (a real
+/// stamp moves on with every evaluation, so a later interval never names the same reservation again).
+fn free_reservations(e: &Env) {
+    let dir = e.home().join(".anti-hall/auto-handover");
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if f.file_name().to_string_lossy().contains(".pretool-due-") {
+            std::fs::remove_file(f.path()).ok();
+        }
     }
 }

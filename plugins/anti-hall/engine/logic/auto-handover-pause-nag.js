@@ -52,7 +52,7 @@ function decide(p) {
     if ((over === cb.c('ctxbudget.ah_via_pct') || over === cb.c('ctxbudget.ah_via_tokens') || over === cb.c('ctxbudget.ah_via_workspace'))) {
       var hp = cb.orderPath(p);
       var suffix = cb.decisiveSuffixFor(p, cfg, linesOf());
-      w.latch = Object.assign({ fired: true, firedAt: now, firedPct: result.pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: result.pct, lastNagAt: now, softFired: latch.softFired === true });
+      w.latch = Object.assign({ fired: true, firedAt: now, firedPct: result.pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: result.pct, lastNagAt: now, softFired: latch.softFired === true, child: cfg.child === true });
       if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) w.latch.chatNotice = cb.chatNotice(result, fr.cfg, 'write');
       reason = cb.fire(result, over, p, fr.cfg, hp) + suffix;
       ah.metric('auto_handover_fired', ['via', w.latch.firedVia]);

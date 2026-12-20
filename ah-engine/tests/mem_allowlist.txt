@@ -4,6 +4,8 @@
 # onto the memory registry (mem::BoundedCache / mem::Budget) so `status --memory` shows it. Verified against the code on 2026-10-10.
 
 # ---- bounded by a cap read from config, own eviction (registry follow-ups) -------------------------------------------------
+harness/lookup_cache.rs | REFRESHING | harness.lookup_cache_max_entries (minimum 1), released on Refreshing drop | coalesce in-flight refreshes by session and directory
+harness/lookup_cache.rs | Sessions.unkept | row budget max_entries from harness.lookup_cache_max_entries (minimum 1), oldest evicted first | let non-waiting readers observe failed or unadmitted lookups
 discard.rs | CAPTURED | one thread's logged discards, kept only in a test process (capture is off in production) and gone with the process | #848 the capture list of a test run
 daemon.rs | Shared.busy_peer | exactly one slot per worker thread, built once at start-up and never grown | #969 per-worker peer pid of the request in flight (load QoS)
 db.rs | Mem.kv | registered as mem.db_kv_* and also constrained by tier.budget_kb in Tiered | active key-value items; SQLite remains the source of truth

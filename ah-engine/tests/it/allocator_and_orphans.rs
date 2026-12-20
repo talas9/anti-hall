@@ -130,7 +130,7 @@ fn status_memory_reports_a_live_ledger_that_balances() {
 #[test]
 fn scratch_serve_exits_when_parent_process_dies() {
     let (root, state) = scratch("parent-death");
-    // The shell passes its environment to serve. Keep the caller's session markers out, as base_cmd does.
+    // The shell passes its environment to serve. Strip caller session markers as the ping client does.
     let mut parent = common::engine_command("sh")
         .arg("-c")
         .arg("AH_ENGINE_NOSPAWN=1 \"$1\" serve & echo $!; wait")

@@ -26,6 +26,9 @@ pub struct RunSpec {
     pub scrub_env: Vec<String>,
     /// A body written to the child's stdin, then closed (a message body never goes in argv). `None`: stdin is the null device.
     pub stdin: Option<String>,
+    /// A read-only lookup: the child runs as its own tracked process group (the daemon kills it at exit), and whatever still holds its
+    /// pipes once it ended or timed out is killed with it, so no reader outlives the call.
+    pub lookup: bool,
 }
 
 /// What came back.
@@ -234,6 +237,9 @@ impl System {
             Ok(c) => c,
             Err(refused) => return refused,
         };
+        if spec.lookup {
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        }
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -241,6 +247,7 @@ impl System {
                 return RunResult { missing, error: Some(e.to_string()), ..RunResult::default() };
             }
         };
+        let tracked = spec.lookup.then(|| crate::proc::track(child.id()));
         if let (Some(body), Some(mut pipe)) = (spec.stdin.clone(), child.stdin.take()) {
             // its own thread: a child that writes a full stdout pipe before reading stdin must not block this call; the pipe
             // closes when the thread drops it (end of input for the child)
@@ -268,6 +275,9 @@ impl System {
             }
             if started.elapsed() >= limit {
                 timed_out = true;
+                if let Some(group) = &tracked {
+                    group.kill(); // the whole group, before the leader is reaped
+                }
                 crate::discard::harmless(child.kill()); // keep: the child may have exited between the check and the kill
                 break child.wait().ok();
             }
@@ -279,6 +289,9 @@ impl System {
             rx.map(|r| r.finish(grace)).map(|(b, d, e)| (String::from_utf8_lossy(&b).into_owned(), d, e)).unwrap_or((String::new(), false, true))
         };
         let ((stdout, truncated, out_ended), (stderr, stderr_truncated, err_ended)) = (text(out_rx), text(err_rx));
+        if let (Some(group), false) = (&tracked, out_ended && err_ended) {
+            group.kill(); // a holder of the pipes outlived the child: it ends here, and with it the readers
+        }
         let code = status.and_then(|s| s.code());
         let signal = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
         RunResult {
@@ -329,7 +342,16 @@ mod tests {
     use super::*;
 
     fn sh(script: &str, timeout_ms: u64) -> RunSpec {
-        RunSpec { bin: Some("/bin/sh".into()), args: vec!["-c".into(), script.into()], cwd: None, timeout_ms, cap_bytes: 0, scrub_env: Vec::new(), stdin: None }
+        RunSpec {
+            bin: Some("/bin/sh".into()),
+            args: vec!["-c".into(), script.into()],
+            cwd: None,
+            timeout_ms,
+            cap_bytes: 0,
+            scrub_env: Vec::new(),
+            stdin: None,
+            lookup: false,
+        }
     }
 
     #[test]
@@ -454,5 +476,47 @@ mod tests {
             nap_for(Duration::from_millis(950), Duration::from_secs(1), Duration::from_millis(10), Duration::ZERO, Duration::from_millis(250)),
             Duration::from_millis(50)
         );
+    }
+
+    fn gone_soon(pid: i32) -> bool {
+        (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            // SAFETY: signal 0 only checks that the process exists.
+            unsafe { libc::kill(pid, 0) != 0 }
+        })
+    }
+
+    /// A lookup whose child leaves a descendant holding its pipes does not leave that descendant (and its reader thread) behind; one
+    /// that outlives its timeout is killed with everything it started; and while it runs the daemon tracks its group for shutdown.
+    #[test]
+    fn a_lookup_leaves_nothing_holding_its_pipes_and_is_tracked_for_shutdown() {
+        crate::defaults::init().unwrap();
+        let lookup = |script: &str, ms: u64| RunSpec { lookup: true, ..sh(script, ms) };
+        // a descendant keeps stdout open after the child ended
+        let r = System::configured().run(&lookup("sleep 60 & echo $!", 5_000));
+        let pid: i32 = r.stdout.trim().parse().expect("the descendant's pid was read");
+        assert!(gone_soon(pid), "the descendant holding the pipes was killed");
+        // a child past its timeout takes its descendants with it
+        let dir = crate::testtmp::path("lookup-timeout");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("pids");
+        let script = format!("sleep 60 & echo $! > {f}; echo $$ >> {f}; wait", f = file.display());
+        let r = System::configured().run(&lookup(&script, 600));
+        assert!(r.timed_out, "{r:?}");
+        let pids: Vec<i32> = std::fs::read_to_string(&file).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+        assert!(pids.iter().all(|p| gone_soon(*p)), "the whole group ended: {pids:?}");
+        // while it runs the group is tracked (kill_all at daemon exit reaches it); after, it is not
+        let file = dir.join("leader");
+        let script = format!("echo $$ > {}; sleep 2", file.display());
+        let runner = std::thread::spawn(move || System::configured().run(&lookup(&script, 10_000)));
+        let leader = (0..200)
+            .find_map(|_| {
+                std::thread::sleep(Duration::from_millis(20));
+                std::fs::read_to_string(&file).ok().and_then(|t| t.trim().parse::<u32>().ok())
+            })
+            .expect("the leader started");
+        assert!(crate::proc::is_tracked(leader), "a running lookup is tracked");
+        assert!(runner.join().unwrap().ok);
+        assert!(!crate::proc::is_tracked(leader), "a finished lookup is not");
     }
 }

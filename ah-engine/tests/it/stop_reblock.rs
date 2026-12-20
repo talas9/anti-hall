@@ -1342,7 +1342,7 @@ fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
         [("unread", false, "unread"), ("empty", false, "none"), ("chat", false, "unknown"), ("read", true, "none"), ("failed", true, "none")]
     {
         let w = World::new(&format!("orca-inbox-{mode}"));
-        w.fixture("spawn.harness = function () { return {child:true, identity:{}}; }; ah.harness.workspaceId = function () { return 'child'; };");
+        w.fixture("ah.harness.cached = function () { return {cold:false, role:'child', identity:{workspace_id:'child'}, workspaceId:'child'}; };");
         w.write(".anti-hall/devswarm/workspaces/child.json", json!({}));
         let bin = w.home.join("orca");
         let log = w.home.join("calls");

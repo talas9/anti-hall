@@ -287,6 +287,7 @@ pub(super) fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &
             stdin: rendered.stdin.clone(),
             cap_bytes: op.cap_bytes.unwrap_or(0),
             scrub_env: op.scrub_env.clone(),
+            lookup: matches!(req.caller, Caller::Lookup),
         },
         req.env,
     );
@@ -398,6 +399,16 @@ pub fn lookup_rows(h: &Harness, table: &Table, op: &str, target: Option<&str>, r
     out.ok.then_some(out.rows)
 }
 
+thread_local! {
+    static SYNC_LOOKUPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::default();
+}
+
+/// How many synchronous op lookups (a role or identity question the CALLING thread had to ask the CLI) this thread started: what a hot
+/// path that must never wait asserts stays still. Background refreshes run on their own thread and are not counted here.
+pub(super) fn sync_lookups() -> u64 {
+    SYNC_LOOKUPS.with(|n| n.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// A hook supplies its payload cwd to checks that omit one so the CLI resolves the caller's workspace.
 pub(super) fn lookup_fields<'a>(
     h: &'a Harness,
@@ -416,6 +427,7 @@ pub(super) fn lookup_fields<'a>(
             .borrow_mut()
             .entry(op.to_string())
             .or_insert_with(|| {
+                SYNC_LOOKUPS.with(|n| n.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
                 let session = caller.and_then(|env| lookup_cache::session_key(h, env));
                 let read = |cache: &str| {
                     let req = Request {
@@ -434,6 +446,61 @@ pub(super) fn lookup_fields<'a>(
                 match caller {
                     Some(caller) => super::lookup_cache::workspace_row(h, caller, cwd.as_deref(), table, op, session.as_ref(), read),
                     None => read("bypass"),
+                }
+            })
+            .clone();
+        row.and_then(|r| parse::first(&r, field))
+    }
+}
+
+/// What [`peek_fields`] met while answering: an op that had no held answer (`cold`), one whose answer is due for a background
+/// refresh (`refresh`), and one only the waiting path can answer (`wait`).
+#[derive(Debug, Default)]
+pub struct PeekState {
+    /// An op had no held answer.
+    pub cold: std::cell::Cell<bool>,
+    /// A held answer is past its reuse window, or missing: a background lookup should run.
+    pub refresh: std::cell::Cell<bool>,
+    /// An op cannot be answered from held rows at all.
+    pub wait: std::cell::Cell<bool>,
+}
+
+/// [`lookup_fields`] answered only from the rows the daemon already holds ([`lookup_cache::peek`]): never waits on a lookup in
+/// flight and never starts one. What it met is noted in `state`.
+pub(super) fn peek_fields<'a>(
+    h: &'a Harness,
+    table: &'a Table,
+    cwd: Option<&str>,
+    caller: &'a EnvMap,
+    state: &'a PeekState,
+) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+    let cwd = cwd.map(str::to_string).or_else(super::lookup_cache::hook_cwd);
+    let session = lookup_cache::session_key(h, caller);
+    let own = lookup_env();
+    let rows: RefCell<BTreeMap<String, Option<Value>>> = RefCell::new(BTreeMap::new());
+    move |op: &str, field: &str| {
+        // no lookup environment: the waiting path answers nothing either
+        own.as_ref()?;
+        let row = rows
+            .borrow_mut()
+            .entry(op.to_string())
+            .or_insert_with(|| match lookup_cache::peek(h, caller, cwd.as_deref(), table, op, session.as_ref()) {
+                lookup_cache::Peek::Known { answer, refresh } => {
+                    state.refresh.set(state.refresh.get() || refresh);
+                    answer
+                }
+                lookup_cache::Peek::Retry => {
+                    state.cold.set(true);
+                    None
+                }
+                lookup_cache::Peek::Cold { refresh } => {
+                    state.cold.set(true);
+                    if refresh {
+                        state.refresh.set(true);
+                    } else {
+                        state.wait.set(true);
+                    }
+                    None
                 }
             })
             .clone();

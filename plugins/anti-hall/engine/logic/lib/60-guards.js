@@ -572,6 +572,10 @@ ah.harness = {
   requireResolvedLookup: function () { return JSON.parse(ahHost.harnessInfo()).requireResolvedLookup === true; },
   // Whether the harness's lineage Primary proof is active on this system (#1141): agentOwnerAllow() then carries `[role] proven_primary_verbs`.
   proofActive: function () { return JSON.parse(ahHost.harnessInfo()).proofActive === true; },
+  // The same answer from the workspace rows the daemon already holds, plus `cold`: no lookup op waits or starts on this call (a missing
+  // or aged row is refreshed in the background). While none is held, `cold` is true and role() is harness.role_cold. Null on a host
+  // without it.
+  cached: function () { return typeof ahHost.harnessInfoCached === 'function' ? JSON.parse(ahHost.harnessInfoCached()) : null; },
   guards: function () { return JSON.parse(ahHost.harnessGuards()); },
   inWorkspace: function (path) { return ahHost.harnessInWorkspace(String(path)); },
   // The serving harness's name, null when none serves: static detection only (no op lookup, no process).

@@ -531,15 +531,21 @@ var cb = {
     }
     return v ? v.split(new RegExp('[' + cb.c('ctxbudget.ah_marker_seps').join('') + ']')).map(function (s) { return s.trim(); }).filter(Boolean) : [];
   },
-  resolveEffective: function () {
-    var off = { enabled: false, pct: 0, maxTokens: 0, workspaceMaxTokens: 0, nag: false, nagStepPct: 0, nagQuietMin: 0, gateNewWork: false, gateBudgetPct: 0, decisivePrompt: false, gateHousekeepingMarkers: [] };
+  // Whether the handover is on at all: the environment switch and the setting only (no role, no lookup).
+  enabled: function () {
     var envRaw = ah.env.get(cb.c('ctxbudget.env_pct_off'));
-    if (envRaw !== null && String(envRaw).trim() !== '' && parseInt(envRaw, 10) === 0) return off;
-    if (!ah.settings.bool('ctxbudget.set_ah_enabled')) return off;
+    if (envRaw !== null && String(envRaw).trim() !== '' && parseInt(envRaw, 10) === 0) return false;
+    return ah.settings.bool('ctxbudget.set_ah_enabled');
+  },
+  // The effective settings. `child` (a boolean) is the caller's role when it already knows it; omitted, the role is resolved here.
+  resolveEffective: function (child) {
+    var off = { enabled: false, pct: 0, maxTokens: 0, workspaceMaxTokens: 0, nag: false, nagStepPct: 0, nagQuietMin: 0, gateNewWork: false, gateBudgetPct: 0, decisivePrompt: false, gateHousekeepingMarkers: [] };
+    if (!cb.enabled()) return off;
+    var ws = typeof child === 'boolean' ? child : cb.childWorkspace();
     return {
       enabled: true, pct: ah.settings.num('ctxbudget.set_ah_pct'), maxTokens: Math.floor(ah.settings.num('ctxbudget.set_ah_max_tokens')),
       // GH #884: only an explicit owner preference adds a lower child ceiling
-      workspaceMaxTokens: cb.childWorkspace() ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0,
+      workspaceMaxTokens: ws ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0, child: ws,
       nag: ah.settings.bool('ctxbudget.set_ah_nag'), nagStepPct: ah.settings.num('ctxbudget.set_ah_nag_step'), nagQuietMin: ah.settings.num('ctxbudget.set_ah_nag_quiet'),
       gateNewWork: ah.settings.bool('ctxbudget.set_ah_gate'), gateBudgetPct: ah.settings.num('ctxbudget.set_ah_gate_budget'),
       decisivePrompt: ah.settings.bool('ctxbudget.set_ah_decisive'), gateHousekeepingMarkers: cb.markers(),
@@ -619,7 +625,20 @@ var cb = {
   },
   // ---- workspace freshness (GH #1356): ONE decision for every surface ----
   // Whether the session is a child workspace: a DevSwarm or an Orca child (the serving harness's role, else the DevSwarm builder variable).
-  childWorkspace: function () { return spawn.childWorkspace(ah.cfg('devswarm_prompt.branch_env')); },
+  // The role comes from the workspace answer the daemon already holds (spawn.childServed); only a cold role (none held yet) waits for the lookup.
+  childWorkspace: function () { return typeof cb.pinned === 'boolean' ? cb.pinned : spawn.childServed(ah.cfg('devswarm_prompt.branch_env'), true); },
+  // Fixes the role every later cb.childWorkspace() of this call answers (a boolean), so a check that already decided the role renders its
+  // messages and tiers from that one decision and never asks the lookup again; undefined lifts it.
+  pinChild: function (child) { cb.pinned = typeof child === 'boolean' ? child : undefined; },
+  // The last known role for advisory evaluation, without waiting. A stale lead cannot relax the hard stop.
+  // A null child defers evaluation until refresh unless no held row can answer (permanent).
+  childRole: function () {
+    var h = spawn.harnessServed(false);
+    if (h === null) { var legacy = ah.env.get(ah.cfg('devswarm_prompt.branch_env')); return { child: legacy !== null && legacy.trim() !== '', permanent: false }; }
+    if (h.cold === true) return { child: null, permanent: h.uncacheable === true };
+    if (h.unresolved === true) return { child: null, permanent: true };
+    return { child: h.child === true, permanent: false, staleLead: h.staleLead === true };
+  },
   // The chat id of the session's OWN Orca chat, or null when it is not on the chat surface (the harness is not Orca, no chat mark, no id).
   ownChat: function (p) {
     if (ah.harness.name() !== ah.cfg('auto_rotate.harness')) return null;
@@ -664,16 +683,17 @@ var cb = {
   // The session's surface (ctxbudget.fresh_surfaces): `chat` when the engine can clear it, main session or workspace lead alike (GH #1442),
   // or an Orca chat only its owner can move on; `child` for a child workspace nothing can clear (it finishes and a fresh one continues),
   // `other` for any other main session (for example, a plain terminal).
-  surface: function (p) {
+  // `child`: the caller's role when it already holds it (a boolean); omitted, cb.childWorkspace() decides.
+  surface: function (p, child) {
     var s = cb.c('ctxbudget.fresh_surfaces');
-    return cb.canClear(p) ? s.chat : cb.childWorkspace() ? s.child : cb.orcaChat(p) ? s.chat : s.other;
+    return cb.canClear(p) ? s.chat : (typeof child === 'boolean' ? child : cb.childWorkspace()) ? s.child : cb.orcaChat(p) ? s.chat : s.other;
   },
-  finishes: function (p) { return cb.surface(p) === cb.c('ctxbudget.fresh_surfaces').child; },
+  finishes: function (p, child) { return cb.surface(p, child) === cb.c('ctxbudget.fresh_surfaces').child; },
   // `freshness(p, result, cfg)`: the one decision every surface adapter calls: {surface, action, via, cfg}. Under the point the action is
   // none; from it on every surface gets the same sequence (handover first, then the context ends; never a compaction) and the action
   // differs only by what the surface can do: rotate (the engine clears), finish (a child reports DONE), advise (the owner clears).
   freshness: function (p, result, cfg) {
-    var a = cb.c('ctxbudget.fresh_actions'), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p);
+    var a = cb.c('ctxbudget.fresh_actions'), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg && typeof cfg.child === 'boolean' ? cfg.child : undefined);
     var fit = result ? cb.fit(cfg, result, p) : cfg, via = cb.overThreshold(result, fit);
     return { surface: surface, action: !via ? a.none : surface === s.child ? a.finish : surface === s.chat && cb.canClear(p) ? a.rotate : a.advise, via: via, cfg: fit };
   },
@@ -1013,7 +1033,7 @@ var cb = {
   },
   // ---- texts ----
   fire: function (result, via, p, cfg, hp) {
-    var codex = cb.codexPayload(p), w = cb.words(p), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p), used = cb.usedOf(result);
+    var codex = cb.codexPayload(p), w = cb.words(p), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg && typeof cfg.child === 'boolean' ? cfg.child : undefined), used = cb.usedOf(result);
     var k = function (n) { return Math.round((n || 0) / 1000); }, label = '';
     // Transcript usage can be estimated even when the window is known.
     if (result.estimated && result.windowLabel === 'inferred-1m') label = cb.c('ctxbudget.ah_label_inferred');

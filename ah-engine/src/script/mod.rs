@@ -18,6 +18,9 @@ use {
 };
 
 #[cfg(test)]
+#[path = "fresh_burst/tests.rs"]
+mod fresh_burst;
+#[cfg(test)]
 #[path = "ladder_kinds/tests.rs"]
 mod ladder_kinds;
 #[cfg(test)]

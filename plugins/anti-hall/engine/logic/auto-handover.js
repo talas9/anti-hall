@@ -85,7 +85,8 @@ function decide(p) {
         // open tasks and AFK never hold the order back (GH #1442): they go on in the next context
         out = cb.fire(result, over, p, cfg, hp);
         ah.metric('auto_handover_fired', ['via', over]);
-        w.latch = { fired: true, firedAt: now, firedPct: result.pct, firedVia: over, lastNagPct: result.pct, lastNagAt: now, softFired: false };
+        // the role it fired under: fresh-pretool's hard stop applies the same ceiling while the role is cold
+        w.latch = { fired: true, firedAt: now, firedPct: result.pct, firedVia: over, lastNagPct: result.pct, lastNagAt: now, softFired: false, child: cfg.child === true };
         if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) w.latch.chatNotice = cb.chatNotice(result, cfg, 'write');
       }
     } else if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) {
