@@ -759,7 +759,7 @@ doc = "The allowed-here line of the generic block; `{upd}` is the task update to
 value = "a task that is truly blocked: mark it with {upd} (blockedBy an open task, or metadata.blockedOn 'owner'); it is then no longer listed."
 
 [task_guard.host_mode]
-doc = "What the open-task and idle-task Stop check (incl. the lapsed-hold re-confirm) does, per serving host (ah.harness.name()), `default` for any other (owner decision 2026-12-18). `off`: silent, no block and no text (Orca does not show the task list). `note`: the same text is shown as a system message (task_guard.note_json), never a Stop hold. `block`: the Stop is held (task_guard.block_json), the old behaviour."
+doc = "What the open-task and idle-task Stop check (incl. the lapsed-hold re-confirm) does, per serving host. Only Orca chat uses the Orca mode. A TUI in an Orca pane uses `default`. `off`: silent, no block and no text (Orca chat does not show the task list). `note`: the same text is shown as a system message (task_guard.note_json), never a Stop hold. `block`: the Stop is held (task_guard.block_json), the old behaviour."
 value = { default = "note", orca = "off" }
 
 [task_guard.note_json]

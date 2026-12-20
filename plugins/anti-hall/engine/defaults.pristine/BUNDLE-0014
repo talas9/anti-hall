@@ -3848,7 +3848,7 @@ doc = "Owner-force mints or uses refused, by reason (owner_force.reason_*)."
 value = { kind = "counter", unit = "asks", labels = ["reason"] }
 |AH-END
 |AH-ENTRY-0
-pair_rule.toml	19257	a609a5d77aee248fcb686b1984ea0adb73d13ff2bbc129589cd48ce73cc74b3c
+pair_rule.toml	19262	b53a176bbda02c9ed6bad95b1403c4f6933020f5017c7061146f40fd5f9a641c
 # R-pair (plan v3 L11, GH #589; task-id pairing: task #401, issue #595): every task is paired with the agent working on it. Check `task-pair-guard`
 # (PreToolUse and PostToolUse on Agent and Task, Stop; Claude, engine-only, no Node twin). Logic: engine/logic/task-pair-guard.js. Every
 # switch, number, label and text is here (D88). The task keys it reuses (owner name key, OMC step-aside, open statuses, coordinator owner)
@@ -3859,7 +3859,7 @@ doc = "Switch guards.pairRule (default on). On: an Agent or Task spawn without a
 value = { section = "guards", key = "pairRule", type = "boolean", env = "ANTIHALL_PAIR_RULE", option = "", default = true }
 
 [pair_rule.host_mode]
-doc = "What the task-pair check does per serving host (ah.harness.name()), `default` for any other (owner decision 2026-12-18). `off`: silent, no denial, advisory or Stop text (Orca does not show the task list). `note`: an unnamed spawn goes ahead with the pairing step as a note, and an unpaired agent or task is noted once at Stop without holding the turn. `block`: the spawn is denied and the Stop is held (the old behaviour)."
+doc = "What the task-pair check does per serving host. Only Orca chat uses the Orca mode. A TUI in an Orca pane uses `default`. `off`: silent, no denial, advisory or Stop text (Orca chat does not show the task list). `note`: an unnamed spawn goes ahead with the pairing step as a note, and an unpaired agent or task is noted once at Stop without holding the turn. `block`: the spawn is denied and the Stop is held (the old behaviour)."
 value = { default = "note", orca = "off" }
 
 [pair_rule.sw_post_advisory]

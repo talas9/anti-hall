@@ -80,7 +80,7 @@ fn silent_agent_nudge_script_matches_the_compiled_port() {
 fn task_guard_script_matches_the_compiled_port() {
     // The compiled port held Stop and used one idle message, even with workers present. Pin both defaults
     // on a private copy. task_checks_e2e exercises the worker-aware text in both note and hold mode.
-    let root = super::tests::plugin_root_block();
+    let root = super::tests::plugin_root_block("golden");
     let path = root.join("engine/defaults/task_guards.toml");
     let config = std::fs::read_to_string(&path).unwrap();
     let worker = defaults::text("task_guard.idle_what_agents");

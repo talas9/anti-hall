@@ -1919,8 +1919,30 @@ fn a_progress_update_in_the_transcript_counts_only_while_the_file_exists_with_co
     }
 }
 
+/// The real hook must see the owner's partial host table, including the
+/// higher-priority settings.json layer, without editing the plugin snapshot.
+#[test]
+fn task_guard_host_mode_uses_owner_layers() {
+    for (tag, settings, block) in [("toml", None, true), ("settings", Some(r#"{"task_guard":{"host_mode":{"default":"off"}}}"#), false)] {
+        let w = World::new(&format!("host-mode-{tag}"));
+        std::fs::create_dir_all(w.path("state")).unwrap();
+        std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+        std::fs::write(w.path("state/config.toml"), "[task_guard.host_mode]\ndefault = \"block\"\n").unwrap();
+        if let Some(body) = settings {
+            settings_json(&w, body);
+        }
+        std::fs::write(w.path("t.jsonl"), task_lines("pending")).unwrap();
+        std::fs::write(w.path("home/.anti-hall/last-stop-taskset-s1"), "{}").unwrap();
+        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")});
+        let (code, out, err) = stop_run_root(&w, "task-guard", &payload.to_string(), &[], &crate::common::plugin_root());
+        assert_eq!(code, 0, "{tag}: {out} {err}");
+        assert!(!out.contains("systemMessage"), "{tag}: shipped note leaked through: {out}");
+        assert_eq!(out.contains("\"decision\":\"block\""), block, "{tag}: {out} {err}");
+    }
+}
+
 /// Owner decision 2026-12-18: with the shipped defaults the open-task check never holds a Stop. Elsewhere it is a system message (never a
-/// `decision: block`); on Orca (host_mode orca = off, which does not show the task list) it is silent.
+/// `decision: block`); in Orca chat (host_mode orca = off, which does not show the task list) it is silent.
 #[test]
 fn task_checks_ship_note_by_default_and_off_on_orca() {
     let run = |name: &str, env: &[(&str, &str)]| {
@@ -1958,6 +1980,15 @@ fn task_checks_ship_note_by_default_and_off_on_orca() {
     let (code, out) = run("task-note", &[]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("systemMessage") && !out.contains("\"decision\":\"block\""), "non-Orca host: a note, never a hold: {out}");
+    for (tag, env) in [
+        ("task-pane", vec![("ORCA_TERMINAL_HANDLE", "pane")]),
+        ("task-inherited", vec![("ORCA_TERMINAL_HANDLE", "pane"), ("ORCA_AGENT_SESSION_ID", "orca-session")]),
+        ("task-worker", vec![("ORCA_STRUCTURED_SESSION", "1")]),
+    ] {
+        let (code, out) = run(tag, &env);
+        assert_eq!(code, 0, "{tag}: {out}");
+        assert!(out.contains("systemMessage") && !out.contains("decision"), "{tag}: the TUI still gets its note: {out}");
+    }
     let (code, out) = run("task-orca", &[("ORCA_AGENT_SESSION_ID", "orca-session")]);
     assert_eq!(code, 0, "{out}");
     assert!(!out.contains("systemMessage") && !out.contains("decision"), "Orca host: fully silent: {out}");
@@ -1979,6 +2010,16 @@ fn a_task_note_or_orca_silence_never_skips_the_priority_and_prune_blocks() {
         assert_eq!(code, 0, "{tag}: {err}");
         let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap_or_else(|_| panic!("{tag}: one JSON object: {out}"));
         assert!(v["decision"] == "block" && v["reason"].as_str().unwrap().contains("P0-P3"), "{tag}: the priority check still holds: {out}");
+        let state = w.path("home/.anti-hall/last-stop-taskset-s1");
+        assert!(!std::fs::read_to_string(&state).unwrap_or_default().contains("noteHash"), "{tag}: no note was delivered");
+        if tag == "plain" {
+            // The priority cap lets a later Stop through. Its first visible note must still be due.
+            let out = stop_run_root(&w, "task-guard", &payload, &[("ANTIHALL_PRIORITY_TAG_BLOCK_MAX", "1")], &stock).1;
+            assert!(out.contains("systemMessage"), "a replaced note must be offered again: {out}");
+            assert!(std::fs::read_to_string(&state).unwrap().contains("noteHash"));
+            let again = stop_run_root(&w, "task-guard", &payload, &[("ANTIHALL_PRIORITY_TAG_BLOCK_MAX", "1")], &stock).1;
+            assert!(!again.contains("systemMessage") && !again.contains("decision"), "one note per task set: {again}");
+        }
         // prune: more completed tasks than the limit after the advisory was shown
         let w = World::new(&format!("note-prune-{tag}"));
         let done: Vec<(&str, &str)> = (0..12).map(|_| ("[P2] old", "completed")).collect();

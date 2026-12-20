@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-task_guards.toml	149263	63ac4218659317df1e69b90d3fa6f06ed78ace7d7bed1d81228699259f321fc1
+task_guards.toml	149268	381346a44c9f92e684e9f2a7ee0641151c49757e9f5f51ce6132ce1926183114
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -763,7 +763,7 @@ doc = "The allowed-here line of the generic block; `{upd}` is the task update to
 value = "a task that is truly blocked: mark it with {upd} (blockedBy an open task, or metadata.blockedOn 'owner'); it is then no longer listed."
 
 [task_guard.host_mode]
-doc = "What the open-task and idle-task Stop check (incl. the lapsed-hold re-confirm) does, per serving host (ah.harness.name()), `default` for any other (owner decision 2026-12-18). `off`: silent, no block and no text (Orca does not show the task list). `note`: the same text is shown as a system message (task_guard.note_json), never a Stop hold. `block`: the Stop is held (task_guard.block_json), the old behaviour."
+doc = "What the open-task and idle-task Stop check (incl. the lapsed-hold re-confirm) does, per serving host. Only Orca chat uses the Orca mode. A TUI in an Orca pane uses `default`. `off`: silent, no block and no text (Orca chat does not show the task list). `note`: the same text is shown as a system message (task_guard.note_json), never a Stop hold. `block`: the Stop is held (task_guard.block_json), the old behaviour."
 value = { default = "note", orca = "off" }
 
 [task_guard.note_json]

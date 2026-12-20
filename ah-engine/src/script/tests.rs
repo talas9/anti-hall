@@ -7927,10 +7927,10 @@ impl Drop for Overlay {
 
 /// This checkout's plugin with the task-pair and open/idle-task checks in hold mode: the shipped defaults are
 /// advisory (`host_mode` `note`, `off` on Orca, and the `idle_open_tasks` ladder kind `advisory`; owner decision 2026-12-18), and these
-/// keys are tuned by editing the plugin's defaults files (`ah.cfg` reads the shipped files, not the owner's config layers). The same three
+/// fixtures pin the plugin files so each isolated request home starts in hold mode. The same three
 /// edits as `tests/common/mod.rs` `plugin_root_block`; each asserts its source text so a changed default fails here, not as a wrong verdict.
-pub(super) fn plugin_root_block() -> std::path::PathBuf {
-    let dst = crate::tmpsweep::scratch("ah-plugin-block-", "script");
+pub(super) fn plugin_root_block(tag: &str) -> std::path::PathBuf {
+    let dst = crate::tmpsweep::scratch("ah-plugin-block-", tag);
     std::fs::create_dir_all(&dst).unwrap();
     let st = std::process::Command::new("cp").arg("-R").arg(format!("{}/.", crate::repo::plugin().display())).arg(&dst).status().unwrap();
     assert!(st.success());
@@ -7951,7 +7951,7 @@ pub(super) fn plugin_root_block() -> std::path::PathBuf {
 /// Already inside it (a test body wrapped whole, so its many calls share one load), `f` simply runs.
 pub(super) fn in_hold_mode<T>(f: impl FnOnce() -> T) -> T {
     use std::sync::LazyLock;
-    static ROOT: LazyLock<std::path::PathBuf> = LazyLock::new(plugin_root_block);
+    static ROOT: LazyLock<std::path::PathBuf> = LazyLock::new(|| plugin_root_block("script"));
     let root = ROOT.clone();
     if defaults::root().as_deref() == Some(root.as_path()) {
         return f();

@@ -750,6 +750,19 @@ var rp = {
 // unknown-state note and the DevSwarm app database test. Keys: task_guards.toml (taskstate.*, taskkit.*, task_guard.*).
 'use strict';
 var tk = {
+  // A TUI in an Orca pane has its own task list. Only apply the Orca mode to
+  // chat, even when the pane inherited its parent chat's session id.
+  hostMode: function (hm) {
+    var h = null;
+    try {
+      h = ah.harness.name();
+      if (h === ah.cfg('auto_rotate.harness') &&
+          (!ah.harness.envIdentity(ah.cfg('harness.field_session_id')) ||
+           ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle')))) h = null;
+    } catch (e) { h = null; }
+    var m = typeof h === 'string' && typeof hm[h] === 'string' ? hm[h] : hm.default;
+    return m === 'off' || m === 'block' ? m : 'note';
+  },
   // `String(x).replace(/[^A-Za-z0-9_.-]/g, '_')`, one underscore per UTF-16 unit.
   safeKey: function (s) { return String(s).replace(/[^A-Za-z0-9_.-]/g, '_'); },
   // The tasks of a transcript tail ('guard' variant): an array of the engine's task records; a tail the engine cannot read exactly
