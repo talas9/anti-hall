@@ -109,17 +109,23 @@ files. A local base omits earlier committed changes, so leave it unset for PRs.
 - A registered `tests/it/<module>.rs` with test cases selects that entire
   module, including cases normally excluded by quick. Each module runs
   separately, even with shared edits. Quick omits these already selected
-  modules. Helpers without direct cases and modules with public items or
+  modules. An explicitly selected module runs under the default 180-second
+  per-test timeout, including cases that otherwise use the 300-second policy
+  timeout. Helpers without direct cases and modules with public items or
   exported macros also select workspace quick to cover fixture consumers.
 - Shared inputs, manifests, plugin and workflow edits, deletions, renames,
   an empty diff or a missing base select workspace quick. Git and metadata
   errors fail the command. Check independent web consumers too.
-- Changes under ah-launcher, its path dependencies or an uncertain base require
-  the locked launcher suite. Workspace verification and both CI tiers run it
-  too. Use `ah-launcher/test.sh` for the launcher alone. Serial libtest avoids
-  overlap between child launches and assertions about the last open descriptor
-  (#1487). Keep the concurrency exercised inside each case. Shallow checkouts
-  need the v0.308.0 tag for the real rollback fixture, which builds the old engine.
+- Every workspace fallback above runs the launcher suite, including documentation,
+  plugin, TOML and workflow edits. Launcher changes and edits to its path
+  dependencies also run it. A launcher failure leaves the gate red while engine
+  tests continue. The unfiltered `./dev verify` and quick CI run the same
+  `ah-launcher/test.sh`. Serial libtest keeps child launches away from assertions
+  about the last open descriptor (#1487). Each test retains its internal concurrency.
+- Quick launcher runs keep archive-only rollback coverage. The full launcher CI job
+  uses `ah-launcher/test.sh --full` to include the real operator rollback test,
+  which builds a historical engine in a fresh target. Both modes require the
+  v0.308.0 tag in shallow checkouts.
 - Each path includes policy. Narrow runs use `it` and `no_node`. Keep these
   targets aligned with the workspace policy profile. Python 3.11+ reads the
   policy filter from nextest.toml to run overlapping quick cases only in policy.

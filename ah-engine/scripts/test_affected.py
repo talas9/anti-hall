@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import affected
 
@@ -100,6 +101,20 @@ class Selection(unittest.TestCase):
         self.assertNotIn("-E", leaf)
         self.assertIn("reference", policy[-1])
         self.assertEqual(affected.packs([], [], "shared")[0], ["--workspace", "--profile", "quick"])
+
+    def test_launcher_failure_does_not_hide_engine_results(self):
+        # Empty diff takes the workspace fallback without Cargo metadata.
+        with patch.object(affected, "changed", return_value=(set(), "empty change set")), \
+             patch.object(affected, "policy_filter", return_value=""), \
+             patch.object(affected.subprocess, "run") as run:
+            run.side_effect = [subprocess.CompletedProcess([], rc) for rc in (101, 100, 0)]
+            with self.assertRaises(SystemExit) as raised:
+                affected.main()
+            self.assertEqual(raised.exception.code, 101)
+            launcher, quick, policy = [c.args[0] for c in run.call_args_list]
+            self.assertEqual(launcher, ["../ah-launcher/test.sh"])
+            self.assertIn("quick", quick)
+            self.assertIn("policy", policy)
 
     def test_launcher_is_required_even_with_other_edits(self):
         for path in ("ah-launcher/Cargo.lock", "ah-launcher/src/gate.rs", "ah-engine/crates/ah-installrec/src/lib.rs"):

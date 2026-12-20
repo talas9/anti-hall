@@ -256,7 +256,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/engine-proto' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
       - name: Fetch the launcher rollback fixture
         run: git fetch --no-tags --depth=1 origin tag v0.308.0
-      - run: ./test.sh
+      - run: ./test.sh --full
       - run: cargo build --release --locked
 
   rust:

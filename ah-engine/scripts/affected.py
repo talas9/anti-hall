@@ -125,13 +125,13 @@ def main():
         reason = reason or fallback
         if reason:
             packages = []
+    result = 0
     if needs_launcher(paths, reason):
         print("Testing ah-launcher", file=sys.stderr)
-        subprocess.run(["../ah-launcher/test.sh"], check=True)
+        result = subprocess.run(["../ah-launcher/test.sh"]).returncode
     print(f"Changed paths ({len(paths)}): {sorted(paths)!r}", file=sys.stderr)
     print("Scope:", reason or f"members and consumers {packages}",
           f"+ integration modules {modules} + policy", file=sys.stderr)
-    result = 0
     for args in packs(packages, modules, reason, policy_filter()):
         print("nextest:", *args, file=sys.stderr)
         command = ["cargo", "nextest", "run", "--locked", "--no-tests=fail",
