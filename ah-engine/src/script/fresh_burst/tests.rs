@@ -154,6 +154,43 @@ fn edit_call() -> Value {
     json!({"tool_name": "Edit", "tool_input": {"file_path": "/elsewhere/file.rs", "old_string": "a", "new_string": "b"}})
 }
 
+fn stale_role(l: &golden::Laid, role: &str) {
+    let row = format!("{{cold:false, refresh:true, role:ah.cfg('harness.role_{role}'), identity:{{workspace_id:'ws'}}}}");
+    super::tests::put_lib_override(&l.home, &format!("ah.harness.cached = function () {{ return {row}; }};"));
+}
+
+/// Each call arrives after the previous background refresh has itself aged past the lookup TTL.
+/// TaskList passes the hard stop, so only the advisory can fire the order.
+#[test]
+fn stale_roles_still_evaluate_on_spaced_calls() {
+    let gap = defaults::num("harness.lookup_cache_ttl_ms").max(defaults::num("ctxbudget.fresh_pretool_interval_ms")) + 1;
+    for (role, used) in [("primary", 150_000), ("child", BETWEEN)] {
+        let payload = json!({"session_id":"s1","tool_name":"TaskList","tool_input":{}});
+        let files = vec![(".anti-hall/context-pct/s1.json", ctx(50_000))];
+        let l = golden::lay(&case(with_ws(json!({})), payload, files));
+        stale_role(&l, role);
+        assert_eq!(one(&l, golden::NOW0), ("allow".into(), 0));
+        assert_eq!(reservations(&l), 1, "stale {role} must evaluate below the threshold");
+        let now = golden::NOW0 + gap as f64;
+        let home = Path::new(&l.home).join(".anti-hall");
+        std::fs::write(home.join("context-pct/s1.json"), ctx(used).replace("{MS:0}", &now.to_string())).unwrap();
+        assert_eq!(one(&l, now), ("advisory".into(), 0), "stale {role}");
+        let latch: Value = serde_json::from_slice(&std::fs::read(home.join("auto-handover/s1.json")).unwrap()).unwrap();
+        assert_eq!(latch["child"], role == "child", "{role}: {latch}");
+    }
+}
+
+#[test]
+fn a_stale_lead_does_not_raise_the_hard_ceiling() {
+    for latch in ["{}", r#"{"fired":true,"firedAt":{MS:0},"child":null}"#] {
+        let files = vec![(".anti-hall/auto-handover/s1.json", latch.into()), (".anti-hall/context-pct/s1.json", ctx(BETWEEN))];
+        let l = golden::lay(&case(with_ws(json!({})), merge(json!({"session_id":"s1"}), edit_call()), files));
+        stale_role(&l, "primary");
+        assert_eq!(one(&l, golden::NOW0), ("exact".into(), 0), "latch {latch}");
+        assert_eq!(reservations(&l), 0);
+    }
+}
+
 fn merge(mut payload: Value, extra: Value) -> Value {
     for (k, v) in extra.as_object().cloned().unwrap_or_default() {
         payload[k] = v;

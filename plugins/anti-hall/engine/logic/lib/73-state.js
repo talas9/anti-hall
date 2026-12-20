@@ -630,16 +630,14 @@ var cb = {
   // Fixes the role every later cb.childWorkspace() of this call answers (a boolean), so a check that already decided the role renders its
   // messages and tiers from that one decision and never asks the lookup again; undefined lifts it.
   pinChild: function (child) { cb.pinned = typeof child === 'boolean' ? child : undefined; },
-  // The role without ever waiting on or starting a lookup: {child, permanent}. `child` is true or false only for a role the daemon holds
-  // fresh evidence for (a held answer aged past its reuse window counts for a child, never for a non-child: a checkout or role change
-  // cannot be seen from outside); null while it is not known: no answer held yet (a background lookup supplies one, `permanent` false), a
-  // failed or incomplete lookup, or a call no held row could ever answer (`permanent` true: only a waiting read could).
+  // The last known role for advisory evaluation, without waiting. A stale lead cannot relax the hard stop.
+  // A null child defers evaluation until refresh unless no held row can answer (permanent).
   childRole: function () {
     var h = spawn.harnessServed(false);
     if (h === null) { var legacy = ah.env.get(ah.cfg('devswarm_prompt.branch_env')); return { child: legacy !== null && legacy.trim() !== '', permanent: false }; }
     if (h.cold === true) return { child: null, permanent: h.uncacheable === true };
     if (h.unresolved === true) return { child: null, permanent: true };
-    return { child: h.child === true, permanent: false };
+    return { child: h.child === true, permanent: false, staleLead: h.staleLead === true };
   },
   // The chat id of the session's OWN Orca chat, or null when it is not on the chat surface (the harness is not Orca, no chat mark, no id).
   ownChat: function (p) {

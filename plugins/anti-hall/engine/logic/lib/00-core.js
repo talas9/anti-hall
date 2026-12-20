@@ -494,12 +494,14 @@ var spawn = {
     try {
       var waited = function () { var h = spawn.harness(); if (h !== null) h.workspaceId = ah.harness.workspaceId(); return h; };
       var i = typeof ah.harness === 'undefined' || ah.harness === null || typeof ah.harness.cached !== 'function' ? null : ah.harness.cached();
-      // an aged answer that does not name a child is not evidence of one: stale evidence never relaxes a decision
+      // Waiting callers still recheck an aged non-child. Non-waiting callers can use it for advice while it refreshes.
       var stale = i !== null && i.cold !== true && i.refresh === true && i.role !== ah.cfg('harness.role_child');
-      if (i === null || i.cold === true || stale) return wait ? waited() : { cold: true, uncacheable: i !== null && i.uncacheable === true };
+      if (i === null || i.cold === true || (stale && (wait || i.role !== ah.cfg('harness.role_primary')))) {
+        return wait ? waited() : { cold: true, uncacheable: i !== null && i.uncacheable === true };
+      }
       var id = i.identity, unresolved = i.role === ah.cfg('harness.role_unresolved');
       if (!unresolved && (id === null || typeof id !== 'object' || Object.keys(id).length === 0)) return null;
-      return { cold: false, child: i.role === ah.cfg('harness.role_child'), primary: i.role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: i.ownerAgentLock === true, agentOwnerAllow: Array.isArray(i.agentOwnerAllow) ? i.agentOwnerAllow : [], requireResolvedLookup: i.requireResolvedLookup === true, proofActive: i.proofActive === true, identity: id, workspaceId: i.workspaceId === undefined ? null : i.workspaceId };
+      return { cold: false, staleLead: stale, child: i.role === ah.cfg('harness.role_child'), primary: i.role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: i.ownerAgentLock === true, agentOwnerAllow: Array.isArray(i.agentOwnerAllow) ? i.agentOwnerAllow : [], requireResolvedLookup: i.requireResolvedLookup === true, proofActive: i.proofActive === true, identity: id, workspaceId: i.workspaceId === undefined ? null : i.workspaceId };
     } catch (e) { return null; }
   },
   // spawn.childWorkspace() through spawn.harnessServed(wait): true or false, or (only when `wait` is false) null while the role is cold.

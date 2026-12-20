@@ -467,27 +467,24 @@ function fpDecide(p, opts, event) {
   // The stamp is read BEFORE the latch: an evaluation publishes its order's latch first and its stamp last, so a call that finds the new stamp
   // also finds that latch (read the other way round, it could hold the old latch and the new stamp and pass).
   var last = fpStamp(tag), latch = cb.readLatch(tag), now = ah.clock.now();
-  // ONE role decision per call: the workspace answer the daemon already holds, never a lookup on this path (cb.childRole). child is null
-  // while it is not known; the hard stop, the runtime tiers, the evaluation and every message share it (cb.pinChild).
+  // Read the held role once. An aged lead can drive the advisory while it refreshes, but adds no evidence for the hard stop.
   var role = cb.childRole(), child = role.child;
-  // After the order has fired the hard stop runs on EVERY call, whatever the rate limit or the evaluation reservation said. An unknown role (or
-  // a legacy order that recorded none) takes the stricter, child ceiling.
-  var hardChild = fpHardRole(child, fpLatchRole(latch));
-  fpUnsure = child === null;
+  var hardRole = role.staleLead ? null : child;
+  var hardChild = fpHardRole(hardRole, fpLatchRole(latch));
+  fpUnsure = hardRole === null;
   cb.pinChild(hardChild);
-  var hard = function () { return fpBlock(p, cb.resolveEffective(hardChild), tag, latch, child); };
+  var hard = function () { return fpBlock(p, cb.resolveEffective(hardChild), tag, latch, hardRole); };
   if (latch.fired === true) return hard();
-  // While the role is only not known YET (a lookup is on its way) nothing is evaluated or spent, but a session already past the stricter ceiling is
-  // not let through: the refusal carries the order and arms the latch (with the role it was not sure of).
-  if (child === null && !role.permanent) {
+  // While a lookup is pending, enforce the conservative ceiling even before the order has fired.
+  if (hardRole === null && !role.permanent) {
     var unsure = hard();
     if (unsure !== 'allow') return unsure;
     if (cb.readLatch(tag).fired === true) return 'allow';
   }
   if (child === true) { cb.pinChild(true); var rt = fpRuntime(p, tag, event, now); if (rt !== null) return rt; }
   if (now - last >= 0 && now - last < cb.n('ctxbudget.fresh_pretool_interval_ms')) return 'allow';
-  // cold for now: nothing is stamped, reserved or spent; the first call that knows the role evaluates. A call no held row could ever answer
-  // evaluates as a non-child (its hard stop above is the child ceiling), so its advisory order is never lost.
+  // Only a pending lookup with no held role defers the advisory. A permanently unknown role skips the
+  // pre-latch check above and evaluates as a non-child.
   if (child === null && !role.permanent) return 'allow';
   var evalChild = child === true;
   cb.pinChild(evalChild);
