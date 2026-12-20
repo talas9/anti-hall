@@ -72,21 +72,40 @@ def scope(paths, metadata):
     return sorted(affected), sorted(modules), ""
 
 
-def packs(packages, modules, reason):
-    # Select modules independently, then leave those cases out of quick.
-    # Keep one workspace build graph across a broad run and its policy pass.
+def policy_filter():
+    # Python 3.9/3.10 still run both packs in full. Never copy the policy
+    # selector here or infer coverage from a module name.
+    try:
+        import tomllib
+    except ImportError:
+        return ""
+    with open(".config/nextest.toml", "rb") as config:
+        return tomllib.load(config)["profile"]["policy"]["default-filter"].strip()
+
+
+def packs(packages, modules, reason, policy_expr=""):
+    # Preserve a nonempty selection per module and package. Cargo can unify
+    # test-hooks differently if consumers are combined in one invocation.
     commands = []
     engine = ["--workspace"] if reason else ["-p", "ah-engine"]
     for module in modules:
         commands.append([*engine, "--test", "it", "--ignore-default-filter",
                          "-E", f"test(/^{module}::/)"])
-    omit = ["-E", f"not (binary(=it) & test(/^({'|'.join(modules)})::/))"] if modules else []
+    covered = [f"(binary(=it) & test(/^({'|'.join(modules)})::/))"] if modules else []
+    policy = engine if reason else [*engine, "--test", "it", "--test", "no_node"]
+    # A narrow policy pass covers only these two binaries. Exclude cases
+    # from quick only where the following pass will actually execute them.
+    skip = covered.copy()
+    if policy_expr:
+        targets = "" if reason else "(binary(=it) | binary(=no_node)) & "
+        skip.append(f"({targets}({policy_expr}))")
+    omit = ["-E", "not (" + " | ".join(skip) + ")"] if skip else []
     if reason:
         commands.append(["--workspace", "--profile", "quick", *omit])
     for package in packages:
         commands.append(["-p", package, "--profile", "quick", *(omit if package == "ah-engine" else [])])
-    policy = engine if reason else [*engine, "--test", "it", "--test", "no_node"]
-    return [*commands, [*policy, "--profile", "policy"]]
+    policy_omit = ["-E", "not " + covered[0]] if covered else []
+    return [*commands, [*policy, "--profile", "policy", *policy_omit]]
 
 
 def needs_launcher(paths, reason):
@@ -98,9 +117,6 @@ def needs_launcher(paths, reason):
 
 def main():
     paths, reason = changed(os.environ.get("AH_DEV_BASE", "origin/dev"))
-    if needs_launcher(paths, reason):
-        print("Testing ah-launcher", file=sys.stderr)
-        subprocess.run(["../ah-launcher/test.sh"], check=True)
     packages, modules = [], []
     if paths:
         metadata = json.loads(subprocess.check_output(
@@ -109,11 +125,14 @@ def main():
         reason = reason or fallback
         if reason:
             packages = []
+    if needs_launcher(paths, reason):
+        print("Testing ah-launcher", file=sys.stderr)
+        subprocess.run(["../ah-launcher/test.sh"], check=True)
     print(f"Changed paths ({len(paths)}): {sorted(paths)!r}", file=sys.stderr)
     print("Scope:", reason or f"members and consumers {packages}",
           f"+ integration modules {modules} + policy", file=sys.stderr)
     result = 0
-    for args in packs(packages, modules, reason):
+    for args in packs(packages, modules, reason, policy_filter()):
         print("nextest:", *args, file=sys.stderr)
         command = ["cargo", "nextest", "run", "--locked", "--no-tests=fail",
                    "--no-fail-fast", "--retries", "0", "--cargo-profile", "test-fast", "-j", os.getenv("NEXTEST_TEST_THREADS") or "2", *args]

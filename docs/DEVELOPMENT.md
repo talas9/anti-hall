@@ -120,7 +120,11 @@ files. A local base omits earlier committed changes, so leave it unset for PRs.
   overlap between child launches and assertions about the last open descriptor
   (#1487). Keep the concurrency exercised inside each case.
 - Each path includes policy. Narrow runs use `it` and `no_node`. Keep these
-  targets aligned with the workspace policy profile. An empty selection fails.
+  targets aligned with the workspace policy profile. Python 3.11+ reads the
+  policy filter from nextest.toml to run overlapping quick cases only in policy.
+  Older Python keeps both passes. Explicit integration modules take precedence.
+  Keep package invocations separate when combining their dependency graphs
+  changes test features or can hide an empty package. An empty selection fails.
   The full workspace quick command remains `./dev verify`. Both commands
   disable retries. To vary test concurrency independently of compilation,
   set `NEXTEST_TEST_THREADS` (two by default).
@@ -135,6 +139,13 @@ is a build or discovery failure. For machine-readable discovery use
 Inspect the first error. If it recurs, compare the base with the same toolchain, HOME,
 profile, load and fixtures. Minimize after two failed corrections. Record new instability
 with a reproducer and responsible component. Keep critical cases blocking.
+
+For a low-cost comparison, sample ordinary changes with the same scope, model,
+effort and cache state. Use per-turn usage deltas and separate cached input,
+uncached input, output and reported CU. Exclude inherited history records from
+child call counts. Record tool calls, launches, corrections, compiler attempts
+and elapsed time to acceptance if known. Keep hook latency and emitted text
+separate. Do not infer billed cost from context size or compiler time.
 
 For the dependency map, current measurements, CI evidence and incident procedure see
 [the engineering audit](ENGINEERING-AUDIT.md). For agent workflow use the project

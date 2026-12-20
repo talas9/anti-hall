@@ -72,7 +72,8 @@ class Selection(unittest.TestCase):
         self.assertIn("--ignore-default-filter", module)
         self.assertIn("test(/^reliability::/)", module)
         self.assertIn("quick", quick)
-        self.assertEqual(policy, ["--workspace", "--profile", "policy"])
+        self.assertEqual(policy[:3], ["--workspace", "--profile", "policy"])
+        self.assertIn("reliability", policy[-1])
         self.assertIn(self.it, affected.changed("missing")[0])
 
     def test_exported_helper_also_with_direct_tests(self):
@@ -86,6 +87,19 @@ class Selection(unittest.TestCase):
         self.assertEqual(modules, ["reliability"])
         self.assertIn("shared integration fixture", reason)
         self.assertIn("--workspace", affected.packs(packages, modules, reason)[1])
+
+    def test_policy_uses_its_own_profile_once(self):
+        expr = "test(/^reference::/) | binary(no_node)"
+        quick, policy = affected.packs([], [], "shared", expr)
+        self.assertIn(expr, quick[-1])
+        self.assertEqual(policy, ["--workspace", "--profile", "policy"])
+        module, engine, leaf, policy = affected.packs(["ah-engine", "ah-ops"], ["reference"], "", expr)
+        self.assertIn("--ignore-default-filter", module)
+        self.assertIn("(binary(=it) | binary(=no_node))", engine[-1])
+        self.assertIn(expr, engine[-1])
+        self.assertNotIn("-E", leaf)
+        self.assertIn("reference", policy[-1])
+        self.assertEqual(affected.packs([], [], "shared")[0], ["--workspace", "--profile", "quick"])
 
     def test_launcher_is_required_even_with_other_edits(self):
         for path in ("ah-launcher/Cargo.lock", "ah-launcher/src/gate.rs", "ah-engine/crates/ah-installrec/src/lib.rs"):
@@ -101,7 +115,9 @@ class Selection(unittest.TestCase):
                      "ah-engine/crates/ah-ops/build.rs", "ah-engine/tests/it/main.rs",
                      "ah-engine/tests/it/foo bar\n.rs", "ah-engine/.config/nextest.toml"):
             self.write(path)
-            self.assertIn("unknown", affected.scope({path}, self.meta)[2])
+            reason = affected.scope({path}, self.meta)[2]
+            self.assertIn("unknown", reason)
+            self.assertTrue(affected.needs_launcher({path}, reason))
 
 
 if __name__ == "__main__":
