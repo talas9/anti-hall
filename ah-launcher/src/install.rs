@@ -1296,9 +1296,7 @@ mod tests {
     /// engine's `bootstrap::owner_state_dir`): the user database's home, never `HOME` or `AH_ENGINE_DIR`.
     #[test]
     fn the_record_directory_is_the_engines_owner_state_directory() {
-        let _guard = crate::CHILD_SPAWN
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = crate::spawn_guard();
         assert!(
             std::env::var_os("AH_ENGINE_TEST_HOOKS").is_none(),
             "the test-hooks variable redirects the resolver; unset it to run this test"

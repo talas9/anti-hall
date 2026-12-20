@@ -32,9 +32,11 @@ dependencies = [
  "ah-loadscale",
  "ah-shellwords",
  "libc",
+ "quote",
  "regex",
  "serde_json",
  "sha2",
+ "syn",
  "toml",
 ]
 
