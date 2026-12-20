@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-task_guards.toml	149259	b29dc020a1e8fc6d5c74ea521081e92fa7e334ae1a7c57dc0dbab19e36f4ac07
+task_guards.toml	149263	63ac4218659317df1e69b90d3fa6f06ed78ace7d7bed1d81228699259f321fc1
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2441,7 +2441,7 @@ doc = "Advisory accompanying priority selection of a saved backlog task."
 value = "The higher-priority task enters the window automatically."
 
 [task_window.what_owner]
-doc = "Block: an in-progress task with no owner; `{id}` the task id."
+doc = "Advice for an in-progress task with no owner; `{id}` the task id."
 value = "task {id} goes in progress with no owner."
 
 [task_window.instead_owner]

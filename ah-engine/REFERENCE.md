@@ -1120,6 +1120,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `rollback.log_keep_lines` | `200` |  |  | Lines the integrity log keeps when it is cut back. |
 | `rollback.log_max_bytes` | `65536` |  | bytes | The integrity log (files.integrity_log) is cut back to its last rollback.log_keep_lines lines once it is larger than this. |
 | `rollback.on_mismatch` | `1` | `AH_ENGINE_ROLLBACK_ON_MISMATCH` |  | 1 = a binary whose sha256 differs from the one the installer recorded (swapped by hand) and that has never run healthy is rolled back to the known-good binary at the next check. 0 = never roll back on a mismatch alone (a local build you are developing). `accept` records the installed binary as the expected one. |
+| `rollback.request_ttl_ms` | `3000` |  | ms | How long to coalesce repeated rollback requests for the same binary if the crash-loop pause could not be recorded. After this interval another caller can retry the integrity check. |
 | `rollback.sha_suffix` | `.sha256` |  |  | Suffix of the file holding the sha256 of the known-good copy (bin/ah-engine.good.sha256). |
 
 ### engine.toml / store
@@ -6012,7 +6013,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `task_window.what_import` | `resumed list not imported from {path}.` |  |  | Block: a resumed session has only a markdown task snapshot; `{path}` the handover state file. |
 | `task_window.what_live_as` | `T-{n} is live as T-{m}.` |  |  | Refusal (T-331) when a create names a saved task whose native id is live under another number: the create would make a second native task of the live one. `{n}` the created number, `{m}` the live task's number (its native id when its subject has none). |
 | `task_window.what_order` | `T-{bn} [P{bp}] in the backlog outranks T-{n} [P{p}].` |  |  | Advisory: a saved backlog task outranks the new one; `{n}`/`{p}` the new task, `{bn}`/`{bp}` the backlog one. |
-| `task_window.what_owner` | `task {id} goes in progress with no owner.` |  |  | Block: an in-progress task with no owner; `{id}` the task id. |
+| `task_window.what_owner` | `task {id} goes in progress with no owner.` |  |  | Advice for an in-progress task with no owner; `{id}` the task id. |
 | `task_window.what_projection_failed` | `Task store saved; native window update is pending. Run {skill} to retry.` |  |  | Advisory fallback when projection fails or protected native tasks exceed the cap. All native records remain recoverable and the native list may exceed taskWindowSize until reconciliation succeeds. `{skill}` is the reconciliation skill. |
 | `task_window.what_projection_foreign` | `Task saved locally; the native backlog belongs to another project store. Keep...` |  |  | Notice when a shared native backlog index belongs to another project's durable store. Local task persistence succeeds, but native projection preserves the other project's records. |
 | `task_window.what_ranked` | `T-{n} is active; {k} task(s) saved in backlog after priority ranking.` |  |  | Advisory when a higher-priority create takes a window slot and another task moves to backlog; `{n}` the new task, `{k}` the backlog count. |

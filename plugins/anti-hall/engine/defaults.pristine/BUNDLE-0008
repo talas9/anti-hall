@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	180027	daba9486ca5a4c9e3391f67ee5d931f2bc7bfee5ef6bc9b807918535a51e0fc2
+engine.toml	180268	c93eb249b0fb9f12fcd2a7601dc6236c0e4e9e50f4e947dd78c45a0fc5107eb3
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -1534,6 +1534,11 @@ value = "nothing to heal: the edited defaults have every setting of the pristine
 
 # ---- binary integrity and roll-back (`ah-hook integrity`, ah-launcher/src/integrity.rs) ---------------------------------------------------------
 # The thin client (ah-hook) reads these keys itself, so a broken engine binary cannot stop it.
+
+[rollback.request_ttl_ms]
+doc = "How long to coalesce repeated rollback requests for the same binary if the crash-loop pause could not be recorded. After this interval another caller can retry the integrity check."
+value = 3000
+unit = "ms"
 
 [rollback.hash_chunk]
 doc = "Bytes read at a time when the engine hashes its own binary (sha256)."
