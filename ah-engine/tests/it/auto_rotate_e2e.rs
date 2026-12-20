@@ -2865,4 +2865,3 @@ fn free_reservations(e: &Env) {
         }
     }
 }
-

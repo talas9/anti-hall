@@ -342,7 +342,16 @@ mod tests {
     use super::*;
 
     fn sh(script: &str, timeout_ms: u64) -> RunSpec {
-        RunSpec { bin: Some("/bin/sh".into()), args: vec!["-c".into(), script.into()], cwd: None, timeout_ms, cap_bytes: 0, scrub_env: Vec::new(), stdin: None, lookup: false }
+        RunSpec {
+            bin: Some("/bin/sh".into()),
+            args: vec!["-c".into(), script.into()],
+            cwd: None,
+            timeout_ms,
+            cap_bytes: 0,
+            scrub_env: Vec::new(),
+            stdin: None,
+            lookup: false,
+        }
     }
 
     #[test]

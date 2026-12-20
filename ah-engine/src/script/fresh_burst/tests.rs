@@ -218,7 +218,11 @@ fn every_call_meets_a_ceiling_just_crossed() {
 /// as well (the order itself is given by the reserving call only).
 #[test]
 fn an_agent_past_its_point_refuses_every_due_call() {
-    let usage = |n: u64| format!("{{\"type\":\"assistant\",\"message\":{{\"model\":\"claude-opus-4-5\",\"usage\":{{\"input_tokens\":{n},\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}}}\n");
+    let usage = |n: u64| {
+        format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"model\":\"claude-opus-4-5\",\"usage\":{{\"input_tokens\":{n},\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}}}\n"
+        )
+    };
     let state = "{\"at\":{MS:-60000},\"used\":10000,\"point\":100000,\"order\":true}".to_string();
     let l = golden::lay(&case(
         json!({"ANTIHALL_AUTO_HANDOVER_MAX_TOKENS": "100000"}),
@@ -242,7 +246,12 @@ fn no_fresh_pretool_path_runs_a_synchronous_lookup() {
             ("evaluate", "{}", 105_000, json!({"tool_name": "WebSearch", "tool_input": {"query": "x"}})),
             ("refuse unlatched", "{}", 150_000, edit_call()),
             ("refuse fired", "{\"fired\":true,\"firedAt\":{MS:0}}", 150_000, edit_call()),
-            ("refuse fired chat", "{\"fired\":true,\"firedAt\":{MS:0},\"child\":true}", 150_000, json!({"tool_name": "Bash", "tool_input": {"command": "rm -rf x"}})),
+            (
+                "refuse fired chat",
+                "{\"fired\":true,\"firedAt\":{MS:0},\"child\":true}",
+                150_000,
+                json!({"tool_name": "Bash", "tool_input": {"command": "rm -rf x"}}),
+            ),
         ] {
             let files = vec![(".anti-hall/auto-handover/s1.json", latch.to_string()), (".anti-hall/context-pct/s1.json", ctx(used))];
             let l = golden::lay(&case(with_ws(env.clone()), merge(payload.clone(), call), files));

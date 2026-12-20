@@ -18,13 +18,13 @@ use {
 };
 
 #[cfg(test)]
+#[path = "fresh_burst/tests.rs"]
+mod fresh_burst;
+#[cfg(test)]
 #[path = "ladder_kinds/tests.rs"]
 mod ladder_kinds;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-#[path = "fresh_burst/tests.rs"]
-mod fresh_burst;
 #[cfg(test)]
 #[path = "golden_d6/tests.rs"]
 mod tests_golden_d6;
