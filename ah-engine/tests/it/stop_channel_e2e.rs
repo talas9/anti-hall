@@ -454,7 +454,8 @@ fn a_blocker_beside_the_note_still_blocks_and_the_note_stays_put() {
         let result = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "Task #1 created successfully: one"}]}}).to_string();
         r.transcript(&[human(), create, result, reply()]);
         r.no_advisory_layer();
-        let out = r.run("Stop", &r.stop());
+        let plugin = crate::common::plugin_root_block();
+        let out = r.run_host("claude", "Stop", &r.stop(), &[("AH_ENGINE_PLUGIN_ROOT", plugin.to_str().unwrap())]);
         (out, r.counters())
     };
     let (off, _) = run("blocker-off", false);

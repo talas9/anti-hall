@@ -1181,7 +1181,16 @@ fn wake_warning(inv: &Inv, now: i64) -> Option<String> {
     if age.is_some_and(|a| a <= warn) {
         return None;
     }
-    let wanted = crate::dsact::settings::resolve(&inv.settings(), defaults::raw("wake_watch.set_enabled")).as_bool() != Some(false);
+    // the watcher is wanted unless the switch is off: a value the owner set wins, else the serving host's default
+    let wanted = {
+        let entry = defaults::raw("wake_watch.set_enabled");
+        let host = ah_harness::harness::detect::for_request_current_in(&inv.env, Some(&inv.cwd)).name;
+        let fallback = crate::checks::guardkit::settings::host_switch_default(defaults::raw("agent_tracker.wake_host_default"), entry, host.as_deref());
+        !matches!(
+            crate::checks::guardkit::settings::get_setting(&inv.settings(), entry, Some(serde_json::Value::Bool(fallback)), ""),
+            Ok(Some(serde_json::Value::Bool(false)))
+        )
+    };
     let lock_live = |wid: &str| -> bool {
         let p = dir.join(defaults::text("devswarm_parent.dir_locks")).join(format!(
             "{}{wid}{}",

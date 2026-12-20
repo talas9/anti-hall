@@ -151,7 +151,8 @@ impl Scratch {
     }
 
     fn run_check(&self, check: &str, payload: &Value, env: &[(&str, &str)]) -> String {
-        let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
+        // The pairing loops exercise a Stop hold until the task is paired.
+        let plugin = if check == "task-pair-guard" { crate::common::plugin_root_block() } else { crate::common::plugin_root() };
         let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", check])
             .env_clear()

@@ -23,6 +23,8 @@ struct World {
     post_adv: std::cell::Cell<Option<bool>>,
     /// Extra environment variables of the hook call (a test turning one switch off).
     extra_env: std::cell::RefCell<Vec<(String, String)>>,
+    /// Run with the plugin exactly as shipped (host mode `note`, off on Orca) instead of the block copy the hold tests use.
+    stock: std::cell::Cell<bool>,
 }
 
 impl World {
@@ -37,6 +39,7 @@ impl World {
             list_id: std::cell::RefCell::new(None),
             post_adv: std::cell::Cell::new(Some(true)),
             extra_env: std::cell::RefCell::new(Vec::new()),
+            stock: std::cell::Cell::new(false),
         }
     }
 
@@ -67,7 +70,7 @@ impl World {
             .env("AH_ENGINE_VERSION", "rpair-e2e")
             .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
             .env("CLAUDE_PLUGIN_ROOT", &self.dir)
-            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+            .env("AH_ENGINE_PLUGIN_ROOT", if self.stock.get() { crate::common::plugin_root() } else { crate::common::plugin_root_block() })
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1072,6 +1075,54 @@ fn by_id_and_post_follow_the_session_list_pointer() {
     let t = transcript(&[task(405, "in_progress", None)], &[("port the wake", Some("wake-worker"))]);
     assert!(!pair_text(&w.post("wake-worker", &t, true)), "the pointed-to list's owner pairs the agent");
     assert!(pair_text(&w.post("other-worker", &t, true)), "an agent that owns nothing there still speaks");
+}
+
+/// Owner decision 2026-12-18, with the plugin as SHIPPED (not the block copy of the hold tests): off Orca the pair check warns and never
+/// holds (an unnamed spawn goes ahead with the note; an unpaired agent's Stop is a system message, no `decision: block`); on Orca it is
+/// silent at both events.
+#[test]
+fn stock_pair_check_warns_off_orca_never_blocks_and_is_silent_on_orca() {
+    for orca in [false, true] {
+        let tag = if orca { "stock-orca" } else { "stock-plain" };
+        let w = World::new(tag);
+        w.stock.set(true);
+        if orca {
+            w.extra_env.borrow_mut().push(("ORCA_AGENT_SESSION_ID".into(), "orca-session".into()));
+        }
+        // PreToolUse: an unnamed spawn
+        let o = w.pre(None, true);
+        assert!(!denied(&o) && o.0 != 2, "{tag}: the unnamed spawn is never denied: {o:?}");
+        assert_eq!(pair_text(&o), !orca, "{tag}: the note is shown off Orca and absent on it: {o:?}");
+        // Stop: a named agent that owns no task
+        let t = transcript(&[task(1, "in_progress", None)], &[("port the wake", Some("wake-worker"))]);
+        w.track(&["port the wake"]);
+        let s = w.stop(&t, true, serde_json::json!({}));
+        assert!(!s.1.contains("\"decision\":\"block\"") && s.0 != 2, "{tag}: the Stop is never held: {s:?}");
+        assert_eq!(pair_text(&s), !orca, "{tag}: the unpaired-agent text is shown off Orca and absent on it: {s:?}");
+    }
+}
+
+/// Review2 P2 5: with the plugin as SHIPPED, Codex stays silent for the pair check on both hosts (plain and Orca), through the same Stop payload
+/// that makes the Claude twin speak off Orca.
+#[test]
+fn stock_pair_check_is_silent_for_codex_on_both_hosts() {
+    for orca in [false, true] {
+        let tag = if orca { "stock-codex-orca" } else { "stock-codex-plain" };
+        let w = World::new(tag);
+        w.stock.set(true);
+        if orca {
+            w.extra_env.borrow_mut().push(("ORCA_AGENT_SESSION_ID".into(), "orca-session".into()));
+        }
+        w.track(&["port the wake"]);
+        let t = transcript(&[task(1, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake-worker"))]);
+        std::fs::write(w.path("t.jsonl"), &t).unwrap();
+        let p = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl"), "turn_id": "t-1", "model": "gpt-5"});
+        let o = w.hook("Stop", "", "codex", &p, true);
+        assert!(!pair_text(&o) && !o.1.contains("\"decision\":\"block\"") && o.0 != 2, "{tag}: Codex has no owner field, silent: {o:?}");
+        // the twin: Claude with the same list is told about the unpaired agent off Orca
+        let c = w.stop(&transcript(&[task(1, "in_progress", None)], &[("port the wake", Some("wake-worker"))]), true, serde_json::json!({}));
+        assert_eq!(pair_text(&c), !orca, "{tag}: the Claude control: {c:?}");
+    }
 }
 
 /// GH #794: the PostToolUse advisory fires before a TaskUpdate of the same batch can pair the agent, so it is off by default; the Stop block

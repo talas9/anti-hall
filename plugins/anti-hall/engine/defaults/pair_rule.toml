@@ -7,6 +7,10 @@
 doc = "Switch guards.pairRule (default on). On: an Agent or Task spawn without a name is denied, a named agent no open task names as owner gets an advisory, and a Stop with a live named agent that owns no open task (or an in-progress task owned by the agent's id or description instead of its launch name) is blocked. Off: the facts are only counted."
 value = { section = "guards", key = "pairRule", type = "boolean", env = "ANTIHALL_PAIR_RULE", option = "", default = true }
 
+[pair_rule.host_mode]
+doc = "What the task-pair check does per serving host (ah.harness.name()), `default` for any other (owner decision 2026-12-18). `off`: silent, no denial, advisory or Stop text (Orca does not show the task list). `note`: an unnamed spawn goes ahead with the pairing step as a note, and an unpaired agent or task is noted once at Stop without holding the turn. `block`: the spawn is denied and the Stop is held (the old behaviour)."
+value = { default = "note", orca = "off" }
+
 [pair_rule.sw_post_advisory]
 doc = "Switch guards.pairRulePostAdvisory (default off, GH #794). On: the PostToolUse advisory (\"agent X is running but no open task names it as owner\") is printed right after a named spawn. Off: that fact is only counted, because the agent cannot be paired before the TaskUpdate of the same batch has run (it fired on every spawn, about 15 times a day in one session); the Stop block (an agent with no task of its name) is the check that speaks, once the turn ends with the agent still unpaired."
 value = { section = "guards", key = "pairRulePostAdvisory", type = "boolean", env = "ANTIHALL_PAIR_RULE_POST_ADVISORY", option = "", default = false }

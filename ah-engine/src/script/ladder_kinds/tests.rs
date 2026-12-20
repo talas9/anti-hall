@@ -132,8 +132,9 @@ fn defaults_text(k: &str) -> String {
 fn idle_open_tasks_counts_the_real_task_guard_stop_block() {
     let c = golden_case("task-guard", &|c| text_has(c, "open tasks have no agent working on them"));
     let l = golden::lay(&c);
-    let (b, _) = drive("idle_open_tasks", "task-guard", "task-guard", &l, 1, &|_| {});
-    assert!(b.is_some_and(|(_, r)| r.contains("open tasks have no agent")), "counted and blocked at the next Stop");
+    let (b, fires) = drive("idle_open_tasks", "task-guard", "task-guard", &l, 1, &|_| {});
+    // owner decision 2026-12-18: the idle-task check is advisory, so the ladder counts it and never adds a block
+    assert!(b.is_none() && fires >= 1, "counted, no block: {b:?} ({fires} fires)");
 }
 
 fn swarm_files(n: usize) -> Value {
@@ -193,7 +194,8 @@ fn agent_reminder_kind(kind: &str, sig: &str, text: String) {
         }
     };
     let (b, fires) = drive(kind, "agent-reminders", "agent-reminders", &l, 6, &add);
-    assert!(b.is_some(), "{kind}: never blocked ({fires} fires)");
+    // idle_open_tasks is advisory (owner decision 2026-12-18): counted, never blocked; the others escalate to a block
+    assert!(b.is_some() != (kind == "idle_open_tasks"), "{kind}: block expectation ({fires} fires)");
     assert!(fires >= 1, "{kind}: the delivered reminder is a fire");
 }
 

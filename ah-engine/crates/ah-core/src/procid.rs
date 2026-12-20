@@ -259,6 +259,34 @@ pub fn spawn_env(pid: u32, name: &str) -> Option<String> {
     parse_procargs2_env(&procargs2(pid)?, name)
 }
 
+/// What reading one variable of a process's spawn environment found. `Unreadable` is NOT `Unset`: a process that is gone, another
+/// user's, or read on a system without the call says nothing about its host, while a readable block without the variable is a session
+/// that really carries no marker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpawnRead {
+    /// The environment block could not be read (no such process, denied, unsupported system).
+    Unreadable,
+    /// The block was read and the variable is not in it.
+    Unset,
+    /// The block was read and holds the variable.
+    Value(String),
+}
+
+/// [`spawn_env`] that tells an unreadable environment from an unset variable.
+#[cfg(target_os = "macos")]
+pub fn spawn_env_read(pid: u32, name: &str) -> SpawnRead {
+    match procargs2(pid) {
+        None => SpawnRead::Unreadable,
+        Some(buf) => parse_procargs2_env(&buf, name).map_or(SpawnRead::Unset, SpawnRead::Value),
+    }
+}
+
+/// No spawn environment outside macOS: always unreadable.
+#[cfg(not(target_os = "macos"))]
+pub fn spawn_env_read(_pid: u32, _name: &str) -> SpawnRead {
+    SpawnRead::Unreadable
+}
+
 /// How a process was launched, read from ONE `KERN_PROCARGS2` block: the exec path the kernel recorded, EVERY argument (`argv[0]`
 /// first, an empty argument kept), and which of the asked environment names were present at spawn (presence only, even with an empty
 /// value; no value is kept). What a process later wrote over its own argument memory is what is read: a check on it hardens, it
