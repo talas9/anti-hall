@@ -126,6 +126,19 @@ pub fn discover(home: &Path, state_dir: &Path, explicit: &str, now: i64) -> Vec<
     discover_with(home, state_dir, explicit, now, true)
 }
 
+/// [`discover`] without remembering anything (the status verb writes nothing).
+fn discover_readonly(home: &Path, state_dir: &Path, explicit: &str, now: i64) -> Vec<Project> {
+    let scratch: PathBuf = std::env::temp_dir().join(format!("{}{}", defaults::text("devswarm_ingest.status_scratch"), std::process::id()));
+    let remembered = state_dir.join(defaults::text("devswarm_ingest.remembered"));
+    crate::discard::harmless(std::fs::create_dir_all(&scratch)); // keep: our own scratch
+    if let Ok(t) = std::fs::read(&remembered) {
+        crate::discard::harmless(crate::atomic::write(scratch.join(defaults::text("devswarm_ingest.remembered")), t)); // keep: a read-only copy
+    }
+    let out = discover_with(home, &scratch, explicit, now, false);
+    crate::discard::harmless(std::fs::remove_dir_all(&scratch)); // keep: our own scratch
+    out
+}
+
 /// [`discover`]; `log` writes the drop lines (the read-only status verb, a separate process each time, does not).
 fn discover_with(home: &Path, state_dir: &Path, explicit: &str, now: i64, log: bool) -> Vec<Project> {
     let mut paths: BTreeSet<String> = BTreeSet::new();
@@ -313,9 +326,17 @@ struct Jobs {
 }
 
 impl Jobs {
-    fn push(&self, job: Job) {
-        self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(job);
+    fn try_push(&self, job: Job, cap: usize) -> bool {
+        let mut pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Cancelled assignments no longer count as live but may still be queued.
+        // After a cap drop, drain those first and leave new projects for a later tick.
+        if pending.len() >= cap {
+            return false;
+        }
+        pending.push_back(job);
+        drop(pending);
         self.ready.notify_one();
+        true
     }
 
     fn retire(&self, workers: &[PoolWorker]) {
@@ -670,7 +691,9 @@ impl Manager {
             let key = p.repo_key.clone();
             let (local_stop, draining) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
             let job = Job { project: p, st: st.clone(), stop: local_stop.clone(), draining: draining.clone(), run: self.drain.clone() };
-            self.jobs.push(job);
+            if !self.jobs.try_push(job, max_worker_threads) {
+                break;
+            }
             self.running.insert(key, Assignment { stop: local_stop, draining, last_seen_ms: now });
         }
         if !projects.is_empty() && max_worker_threads > 0 {
@@ -809,19 +832,6 @@ pub fn status(home: &Path, state_dir: &Path, now: i64) -> Value {
         })
         .collect();
     json!({"mode": if owner() == Owner::Engine { words.get(1) } else { words.first() }, "projects": projects})
-}
-
-/// [`discover`] without remembering anything (the status verb writes nothing).
-fn discover_readonly(home: &Path, state_dir: &Path, explicit: &str, now: i64) -> Vec<Project> {
-    let scratch: PathBuf = std::env::temp_dir().join(format!("{}{}", defaults::text("devswarm_ingest.status_scratch"), std::process::id()));
-    let remembered = state_dir.join(defaults::text("devswarm_ingest.remembered"));
-    crate::discard::harmless(std::fs::create_dir_all(&scratch)); // keep: our own scratch
-    if let Ok(t) = std::fs::read(&remembered) {
-        crate::discard::harmless(crate::atomic::write(scratch.join(defaults::text("devswarm_ingest.remembered")), t)); // keep: a read-only copy
-    }
-    let out = discover_with(home, &scratch, explicit, now, false);
-    crate::discard::harmless(std::fs::remove_dir_all(&scratch)); // keep: our own scratch
-    out
 }
 
 #[cfg(test)]
@@ -1068,13 +1078,15 @@ mod tests {
     #[test]
     fn a_retired_worker_leaves_a_pending_job_for_a_survivor() {
         let jobs = Jobs::default();
-        jobs.push(Job {
+        let job = || Job {
             project: project("pending"),
             st: Settings::from_env(&crate::reqenv::RequestEnv::capture()),
             stop: AtomicBool::new(false).into(),
             draining: AtomicBool::new(false).into(),
             run: Arc::new(|_, _, _, _, _| {}),
-        });
+        };
+        assert!(jobs.try_push(job(), 1));
+        assert!(!jobs.try_push(job(), 1), "the pending queue is bounded by the worker cap");
         assert!(jobs.next(&AtomicBool::new(true)).is_none());
         assert_eq!(jobs.next(&AtomicBool::new(false)).unwrap().project.repo_key, "pending");
     }
@@ -1102,7 +1114,7 @@ mod tests {
             draining: Arc::new(AtomicBool::new(false)),
             run,
         };
-        jobs.push(job);
+        assert!(jobs.try_push(job, workers.len()));
         assert!(entered_rx.recv().is_ok(), "the worker is inside the active job"); // the job's own stop flag stays off
         let (joined_tx, joined_rx) = mpsc::channel();
         let dropper = std::thread::spawn(move || {
