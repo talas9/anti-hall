@@ -639,11 +639,14 @@ fn the_cached_role_never_waits_on_a_slow_or_stuck_lookup() {
     use crate::harness::lookup_cache::with_hook;
     use std::sync::{Arc, atomic::Ordering};
     use std::time::{Duration, Instant};
-    crate::defaults::init().unwrap();
+    // The trust file is part of the cache key. Keep other test processes from replacing it during the lookup.
+    if !crate::harness_fixture::activate_orca() {
+        return;
+    }
     // none: a lookup stuck until the test releases it
     for (n, delay_ms) in [Some(237_u64), Some(265), Some(765), Some(5000), None].into_iter().enumerate() {
-        let mut reg = crate::harness::load::load_from(&crate::harness_fixture::owner_activated_root(), None);
-        let cwd = crate::testtmp::path(format!("cached-role-{n}"));
+        let mut reg = (*crate::harness::load::current()).clone();
+        let cwd = crate::testtmp::path(format!("cached-role-{n}-{}", std::process::id()));
         std::fs::create_dir_all(&cwd).unwrap();
         std::fs::write(cwd.join(".git"), "gitdir: ../linked-worktree").unwrap();
         let bin = cwd.join("host");
@@ -717,7 +720,11 @@ impl Runner for Sequence {
         let mut all = self.answers.lock().unwrap();
         let good = if all.len() > 1 { all.remove(0) } else { all[0] };
         let doc = r#"{"ok":true,"result":{"worktree":{"id":"w","isMainWorktree":true,"parentWorktreeId":null}}}"#;
-        if good { RunResult { ok: true, status: Some(0), stdout: doc.into(), ..RunResult::default() } } else { RunResult { timed_out: true, ..RunResult::default() } }
+        if good {
+            RunResult { ok: true, status: Some(0), stdout: doc.into(), ..RunResult::default() }
+        } else {
+            RunResult { timed_out: true, ..RunResult::default() }
+        }
     }
 }
 
@@ -725,7 +732,7 @@ impl Runner for Sequence {
 fn cached_fixture(name: &str) -> (std::sync::Arc<crate::harness::load::Registry>, std::path::PathBuf, EnvMap) {
     crate::defaults::init().unwrap();
     let mut reg = crate::harness::load::load_from(&crate::harness_fixture::owner_activated_root(), None);
-    let root = crate::testtmp::path(format!("cached-{name}"));
+    let root = crate::testtmp::path(format!("cached-{name}-{}", std::process::id()));
     let linked = root.join("linked-worktree");
     std::fs::create_dir_all(&linked).unwrap();
     std::fs::write(linked.join("HEAD"), "ref: refs/heads/one\n").unwrap();
@@ -744,7 +751,13 @@ fn linked_folder(root: &std::path::Path, name: &str) -> String {
     dir.to_str().unwrap().to_string()
 }
 
-fn warm_up(reg: &std::sync::Arc<crate::harness::load::Registry>, env: &EnvMap, cwd: &str, runner: &std::sync::Arc<Sequence>, sink: &std::sync::Arc<MemSink>) -> crate::harness::detect::Cached {
+fn warm_up(
+    reg: &std::sync::Arc<crate::harness::load::Registry>,
+    env: &EnvMap,
+    cwd: &str,
+    runner: &std::sync::Arc<Sequence>,
+    sink: &std::sync::Arc<MemSink>,
+) -> crate::harness::detect::Cached {
     use crate::harness::detect::{for_request_cached, refresh_in_background};
     let at = || crate::harness::lookup_cache::with_hook(Some(cwd), || for_request_cached(reg, env, Some(cwd), &|| false));
     let first = at();
@@ -767,6 +780,10 @@ fn warm_up(reg: &std::sync::Arc<crate::harness::load::Registry>, env: &EnvMap, c
 fn a_failed_refresh_leaves_the_role_unknown() {
     use crate::harness::detect::for_request_cached;
     use std::sync::atomic::Ordering::SeqCst;
+    // Age the row under the same trust record, isolated from concurrent fixture writes.
+    if !crate::harness_fixture::activate_orca() {
+        return;
+    }
     let (reg, root, env) = cached_fixture("failed");
     let cwd = linked_folder(&root, "work");
     let sink = std::sync::Arc::new(MemSink::default());
@@ -776,7 +793,10 @@ fn a_failed_refresh_leaves_the_role_unknown() {
     // past the reuse window the held primary asks for a refresh (and is still served); the refresh fails
     std::thread::sleep(std::time::Duration::from_millis(crate::defaults::num("harness.lookup_cache_ttl_ms") + 100));
     let held = crate::harness::lookup_cache::with_hook(Some(&cwd), || for_request_cached(&reg, &env, Some(&cwd), &|| false));
-    assert!(!held.cold && held.refresh && held.harness.is_primary(), "an aged primary is still reported, flagged for refresh (the script treats it as unknown): {held:?}");
+    assert!(
+        !held.cold && held.refresh && held.harness.is_primary(),
+        "an aged primary is still reported, flagged for refresh (the script treats it as unknown): {held:?}"
+    );
     let aged = warm_up(&reg, &env, &cwd, &runner, &sink);
     assert!(aged.cold && !aged.refresh && !aged.uncacheable, "a failed refresh keeps the role unknown and does not retry at once: {aged:?}");
     assert_eq!(runner.launches.load(SeqCst), 2);
