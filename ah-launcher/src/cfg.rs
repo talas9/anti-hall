@@ -831,6 +831,9 @@ mod tests {
 
     #[test]
     fn missing_install_contract_rejects_unreadable_inventory_entries() {
+        let _guard = crate::CHILD_SPAWN
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for kind in ["directory", "fifo", "dangling", "fifo-link", "regular-link"] {
             let root = tempdir(&format!("inventory-{kind}"));
             let file = root.join(builtin::RELEASE_INVENTORY_FILE);
@@ -873,6 +876,9 @@ mod tests {
 
     #[test]
     fn install_contract_rejects_dangling_links_and_special_files() {
+        let _guard = crate::CHILD_SPAWN
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for kind in ["dangling", "directory", "fifo", "regular-link"] {
             let root = tempdir(kind);
             let file = root.join(builtin::INSTALL_CHECK_FILE);
