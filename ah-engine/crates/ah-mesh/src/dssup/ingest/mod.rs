@@ -31,10 +31,10 @@ use crate::mem::{Owner as MemOwner, Spec};
 use crate::meshw::idlock::devswarm_root;
 use drain::{Drainer, DropReason, Project, Start};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 
 /// Who owns the drain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,40 +302,61 @@ struct Job {
     run: DrainFn,
 }
 
-enum Msg {
-    Run(Job),
-    Stop,
+/// Workers release the queue lock while asleep. Retirement is a predicate on
+/// each worker, never a message a surviving worker could consume in its place.
+#[derive(Default)]
+struct Jobs {
+    pending: Mutex<VecDeque<Job>>,
+    ready: Condvar,
+    #[cfg(test)]
+    waiting: Option<mpsc::Sender<std::thread::ThreadId>>,
 }
 
-fn spawn_pool_worker(home: PathBuf, stop: Arc<dyn Fn() -> bool + Send + Sync>, rx: Arc<Mutex<mpsc::Receiver<Msg>>>, done: mpsc::Sender<String>) -> PoolWorker {
+impl Jobs {
+    fn push(&self, job: Job) {
+        self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(job);
+        self.ready.notify_one();
+    }
+
+    fn retire(&self, workers: &[PoolWorker]) {
+        if workers.is_empty() {
+            return;
+        }
+        // Synchronize the flag change with the predicate check before sleeping.
+        let _guard = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for w in workers {
+            w.stop.store(true, Ordering::Relaxed);
+        }
+        self.ready.notify_all();
+    }
+
+    fn next(&self, retired: &AtomicBool) -> Option<Job> {
+        let idle = defaults::millis("devswarm_ingest.worker_idle_wait_ms");
+        let pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        #[cfg(test)]
+        if let Some(waiting) = &self.waiting {
+            // Still under the queue lock, so retirement cannot race ahead of wait.
+            let _sent = waiting.send(std::thread::current().id());
+        }
+        let (mut pending, _) = self
+            .ready
+            .wait_timeout_while(pending, idle, |q| q.is_empty() && !retired.load(Ordering::Relaxed))
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if retired.load(Ordering::Relaxed) { None } else { pending.pop_front() }
+    }
+}
+
+fn spawn_pool_worker(home: PathBuf, stop: Arc<dyn Fn() -> bool + Send + Sync>, jobs: Arc<Jobs>, done: mpsc::Sender<String>) -> PoolWorker {
     let worker_stop = Arc::new(AtomicBool::new(false));
     let worker_stop2 = worker_stop.clone();
-    // An idle worker blocks on the queue: a job, a `Stop` or the queue closing wakes it. A `Stop` goes to whichever idle worker takes it, so
-    // the worker told to retire may only learn it from its own flag at the end of the wait: that wait is `worker_idle_wait_ms`, not the
-    // 200 ms of the stop-side joins (five wake-ups a second per worker was a steady cost of an idle daemon).
     let spawned = std::thread::Builder::new().name(defaults::text("devswarm_ingest.worker_thread_name").to_string()).spawn(move || {
         while !stop() && !worker_stop2.load(Ordering::Relaxed) {
-            let msg = {
-                let rx = rx.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                rx.recv_timeout(std::time::Duration::from_millis(defaults::num("devswarm_ingest.worker_idle_wait_ms").max(1)))
-            };
-            match msg {
-                Ok(Msg::Run(job)) => {
-                    let key = job.project.repo_key.clone();
-                    // The worker's own flag too: a lowered cap retires this worker while its job runs.
-                    let should_stop = || stop() || worker_stop2.load(Ordering::Relaxed) || job.stop.load(Ordering::Relaxed);
-                    let _boundary = crate::crash::enter("thread", "", "", "", "devswarm_ingest_project");
-                    (job.run)(&home, &job.st, job.project, &should_stop, &job.draining);
-                    let _sent = done.send(key); // keep: the manager may already be stopping
-                }
-                Ok(Msg::Stop) => {
-                    if stop() || worker_stop2.load(Ordering::Relaxed) {
-                        break;
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
+            let Some(job) = jobs.next(&worker_stop2) else { continue };
+            let key = job.project.repo_key.clone();
+            let should_stop = || stop() || worker_stop2.load(Ordering::Relaxed) || job.stop.load(Ordering::Relaxed);
+            let _boundary = crate::crash::enter("thread", "", "", "", "devswarm_ingest_project");
+            (job.run)(&home, &job.st, job.project, &should_stop, &job.draining);
+            let _sent = done.send(key); // keep: the manager may already be stopping
         }
     });
     let handle = spawned.unwrap_or_else(|e| {
@@ -351,23 +372,16 @@ fn reconcile_worker_count(
     max_worker_threads: usize,
     home: &Path,
     stop: Arc<dyn Fn() -> bool + Send + Sync>,
-    rx: &Arc<Mutex<mpsc::Receiver<Msg>>>,
-    tx: &mpsc::Sender<Msg>,
+    jobs: &Arc<Jobs>,
     done: &mpsc::Sender<String>,
 ) -> usize {
     join_finished_workers(workers);
     let excess = workers.len().saturating_sub(max_worker_threads);
-    let mut signaled = 0usize;
-    for w in workers.iter().rev().take(excess) {
-        w.stop.store(true, Ordering::Relaxed);
-        if tx.send(Msg::Stop).is_ok() {
-            signaled += 1;
-        }
-    }
+    jobs.retire(&workers[workers.len() - excess..]);
     while workers.len() < max_worker_threads {
-        workers.push(spawn_pool_worker(home.to_path_buf(), stop.clone(), rx.clone(), done.clone()));
+        workers.push(spawn_pool_worker(home.to_path_buf(), stop.clone(), jobs.clone(), done.clone()));
     }
-    signaled
+    excess
 }
 
 /// Join the workers that already ended, counting consecutive panics (an orderly end resets the count). True when the count passed
@@ -407,23 +421,24 @@ fn join_finished_workers(workers: &mut Vec<PoolWorker>) {
 
 /// Retire workers above the cap: signal each, then wait at most `devswarm_ingest.shutdown_wait_ms` for it to finish its iteration.
 /// One still running then moves to `retiring` (its flag stays set; the manager joins it once it ends) so the manager never hangs.
-fn enforce_worker_cap_drop(workers: &mut Vec<PoolWorker>, max_worker_threads: usize, tx: &mpsc::Sender<Msg>, retiring: &mut Vec<PoolWorker>) -> usize {
-    let mut signaled = 0usize;
-    while workers.len() > max_worker_threads {
-        let Some(w) = workers.pop() else { break };
-        w.stop.store(true, Ordering::Relaxed);
-        if tx.send(Msg::Stop).is_ok() {
-            signaled += 1;
-        }
-        if wait_finished(&w.handle, defaults::millis("devswarm_ingest.shutdown_wait_ms")) {
+fn enforce_worker_cap_drop(workers: &mut Vec<PoolWorker>, max_worker_threads: usize, jobs: &Jobs, retiring: &mut Vec<PoolWorker>) -> usize {
+    let excess = workers.len().saturating_sub(max_worker_threads);
+    if excess == 0 {
+        return 0;
+    }
+    let removed = workers.split_off(max_worker_threads);
+    jobs.retire(&removed);
+    let start = std::time::Instant::now();
+    let limit = defaults::millis("devswarm_ingest.shutdown_wait_ms");
+    for w in removed {
+        if wait_finished(&w.handle, limit.saturating_sub(start.elapsed())) {
             crate::discard::logged("ingest_worker_join", w.handle.join().map_err(|_| "panic"));
         } else {
             crate::discard::note("ingest_worker_join", "running");
             retiring.push(w);
         }
-        join_finished_workers(workers);
     }
-    signaled
+    excess
 }
 
 /// Wait at most `limit` for a thread to end, polling every `devswarm_ingest.stop_poll_ms`. True when it ended.
@@ -590,8 +605,7 @@ struct Manager {
     home: PathBuf,
     stop: Arc<dyn Fn() -> bool + Send + Sync>,
     drain: DrainFn,
-    tx: mpsc::Sender<Msg>,
-    rx: Arc<Mutex<mpsc::Receiver<Msg>>>,
+    jobs: Arc<Jobs>,
     done_tx: mpsc::Sender<String>,
     done_rx: mpsc::Receiver<String>,
     workers: Vec<PoolWorker>,
@@ -603,16 +617,22 @@ struct Manager {
     short: BTreeSet<String>,
 }
 
+// A supervised manager can also unwind or return early for a restart. Wake
+// its workers then too, as disconnecting the old channel did.
+impl Drop for Manager {
+    fn drop(&mut self) {
+        self.jobs.retire(&self.workers);
+    }
+}
+
 impl Manager {
     fn new(home: &Path, stop: Arc<dyn Fn() -> bool + Send + Sync>, drain: DrainFn) -> Manager {
-        let (tx, rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
         Manager {
             home: home.to_path_buf(),
             stop,
             drain,
-            tx,
-            rx: Arc::new(Mutex::new(rx)),
+            jobs: Arc::default(),
             done_tx,
             done_rx,
             workers: Vec::new(),
@@ -644,15 +664,14 @@ impl Manager {
             }
         }
         join_finished_workers(&mut self.retiring);
-        let _joined = enforce_worker_cap_drop(&mut self.workers, max_worker_threads, &self.tx, &mut self.retiring);
-        let _signaled = reconcile_worker_count(&mut self.workers, max_worker_threads, &self.home, self.stop.clone(), &self.rx, &self.tx, &self.done_tx);
+        let _joined = enforce_worker_cap_drop(&mut self.workers, max_worker_threads, &self.jobs, &mut self.retiring);
+        let _signaled = reconcile_worker_count(&mut self.workers, max_worker_threads, &self.home, self.stop.clone(), &self.jobs, &self.done_tx);
         for p in startable_projects(&ordered, &self.running, max_worker_threads) {
             let key = p.repo_key.clone();
             let (local_stop, draining) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
             let job = Job { project: p, st: st.clone(), stop: local_stop.clone(), draining: draining.clone(), run: self.drain.clone() };
-            if self.tx.send(Msg::Run(job)).is_ok() {
-                self.running.insert(key, Assignment { stop: local_stop, draining, last_seen_ms: now });
-            }
+            self.jobs.push(job);
+            self.running.insert(key, Assignment { stop: local_stop, draining, last_seen_ms: now });
         }
         if !projects.is_empty() && max_worker_threads > 0 {
             self.cursor = (self.cursor + max_worker_threads) % projects.len();
@@ -686,15 +705,12 @@ impl Manager {
     }
 
     /// Stop every drain and join every worker.
-    fn shutdown(self) {
+    fn shutdown(mut self) {
         for (key, w) in &self.running {
             request_stop(&self.home, key, w, "devswarm_ingest.reason_shutdown");
         }
-        for w in &self.workers {
-            w.stop.store(true, Ordering::Relaxed);
-            let _sent = self.tx.send(Msg::Stop); // keep: workers also see the global stop
-        }
-        for w in self.workers.into_iter().chain(self.retiring) {
+        self.jobs.retire(&self.workers);
+        for w in self.workers.drain(..).chain(self.retiring.drain(..)) {
             crate::discard::logged("ingest_worker_join", w.handle.join().map_err(|_| "panic"));
         }
     }
@@ -981,8 +997,7 @@ mod tests {
 
     #[test]
     fn worker_pool_stays_at_or_under_the_configured_cap() {
-        let (tx, rx) = mpsc::channel();
-        let rx = Arc::new(Mutex::new(rx));
+        let jobs = Arc::new(Jobs::default());
         let (done_tx, _done_rx) = mpsc::channel();
         let stopped = Arc::new(AtomicBool::new(false));
         let stopped2 = stopped.clone();
@@ -990,14 +1005,12 @@ mod tests {
         let mut workers = Vec::new();
         let cap = 2usize;
         let worker_cap = worker_threads_for_cap(cap);
-        let _signaled = reconcile_worker_count(&mut workers, worker_cap, &std::env::temp_dir(), stop.clone(), &rx, &tx, &done_tx);
+        let _signaled = reconcile_worker_count(&mut workers, worker_cap, &std::env::temp_dir(), stop.clone(), &jobs, &done_tx);
         assert!(workers.len() < cap);
-        let _signaled = reconcile_worker_count(&mut workers, worker_cap, &std::env::temp_dir(), stop.clone(), &rx, &tx, &done_tx);
+        let _signaled = reconcile_worker_count(&mut workers, worker_cap, &std::env::temp_dir(), stop.clone(), &jobs, &done_tx);
         assert!(workers.len() < cap);
         stopped.store(true, Ordering::Relaxed);
-        for _ in 0..workers.len() {
-            let _sent = tx.send(Msg::Stop);
-        }
+        jobs.retire(&workers);
         for w in workers {
             crate::discard::harmless(w.handle.join());
         }
@@ -1005,57 +1018,76 @@ mod tests {
 
     #[test]
     fn worker_pool_cap_drop_signals_every_excess_thread() {
-        let (tx, rx) = mpsc::channel();
-        let rx = Arc::new(Mutex::new(rx));
+        let jobs = Arc::new(Jobs::default());
         let (done_tx, _done_rx) = mpsc::channel();
         let stopped = Arc::new(AtomicBool::new(false));
         let stopped2 = stopped.clone();
         let stop: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || stopped2.load(Ordering::Relaxed));
         let mut workers = Vec::new();
-        let _signaled = reconcile_worker_count(&mut workers, 3, &std::env::temp_dir(), stop.clone(), &rx, &tx, &done_tx);
-        let stop_msgs = reconcile_worker_count(&mut workers, 1, &std::env::temp_dir(), stop.clone(), &rx, &tx, &done_tx);
+        let _signaled = reconcile_worker_count(&mut workers, 3, &std::env::temp_dir(), stop.clone(), &jobs, &done_tx);
+        let signaled = reconcile_worker_count(&mut workers, 1, &std::env::temp_dir(), stop.clone(), &jobs, &done_tx);
         stopped.store(true, Ordering::Relaxed);
+        jobs.retire(&workers);
         for w in workers {
             crate::discard::harmless(w.handle.join());
         }
-        assert!(stop_msgs >= 2);
+        assert_eq!(signaled, 2);
     }
 
     #[test]
     fn worker_pool_cap_drop_joins_to_the_lowered_cap() {
-        let (tx, rx) = mpsc::channel();
-        let rx = Arc::new(Mutex::new(rx));
+        let (waiting, entered) = mpsc::channel();
+        let jobs = Arc::new(Jobs { waiting: Some(waiting), ..Jobs::default() });
         let (done_tx, _done_rx) = mpsc::channel();
         let stopped = Arc::new(AtomicBool::new(false));
         let stopped2 = stopped.clone();
         let stop: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || stopped2.load(Ordering::Relaxed));
         let mut workers = Vec::new();
-        let _signaled = reconcile_worker_count(&mut workers, 3, &std::env::temp_dir(), stop.clone(), &rx, &tx, &done_tx);
-        let signaled = enforce_worker_cap_drop(&mut workers, 1, &tx, &mut Vec::new());
+        let _signaled = reconcile_worker_count(&mut workers, 3, &std::env::temp_dir(), stop.clone(), &jobs, &done_tx);
+        let mut idle = std::collections::HashSet::new();
+        let began = std::time::Instant::now();
+        let limit = defaults::millis("devswarm_ingest.shutdown_wait_ms");
+        while idle.len() < workers.len() {
+            idle.insert(entered.recv_timeout(limit.saturating_sub(began.elapsed())).expect("each worker reached the queue"));
+        }
+        let mut retiring = Vec::new();
+        let start = std::time::Instant::now();
+        let signaled = enforce_worker_cap_drop(&mut workers, 1, &jobs, &mut retiring);
         assert_eq!(workers.len(), 1);
         assert_eq!(signaled, 2);
-        let _sent = tx.send(Msg::Stop);
-        std::thread::sleep(std::time::Duration::from_millis(defaults::num("devswarm_ingest.stop_poll_ms").max(1)));
-        join_finished_workers(&mut workers);
-        assert_eq!(workers.len(), 1);
+        assert!(retiring.is_empty(), "both idle workers joined instead of being deferred");
+        assert!(start.elapsed() < defaults::millis("devswarm_ingest.shutdown_wait_ms"), "no retirement timeout");
         assert!(!workers[0].handle.is_finished());
         stopped.store(true, Ordering::Relaxed);
-        let _sent = tx.send(Msg::Stop);
+        jobs.retire(&workers);
         for w in workers {
             crate::discard::harmless(w.handle.join());
         }
     }
 
     #[test]
+    fn a_retired_worker_leaves_a_pending_job_for_a_survivor() {
+        let jobs = Jobs::default();
+        jobs.push(Job {
+            project: project("pending"),
+            st: Settings::from_env(&crate::reqenv::RequestEnv::capture()),
+            stop: AtomicBool::new(false).into(),
+            draining: AtomicBool::new(false).into(),
+            run: Arc::new(|_, _, _, _, _| {}),
+        });
+        assert!(jobs.next(&AtomicBool::new(true)).is_none());
+        assert_eq!(jobs.next(&AtomicBool::new(false)).unwrap().project.repo_key, "pending");
+    }
+
+    #[test]
     fn lowering_the_cap_ends_an_active_job_on_a_removed_worker() {
-        let (tx, rx) = mpsc::channel();
-        let rx = Arc::new(Mutex::new(rx));
+        let jobs = Arc::new(Jobs::default());
         let (done_tx, done_rx) = mpsc::channel();
         let released = Arc::new(AtomicBool::new(false)); // the global stop: only the failure path turns it on
         let released2 = released.clone();
         let stop: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || released2.load(Ordering::Relaxed));
         let mut workers = Vec::new();
-        let _signaled = reconcile_worker_count(&mut workers, 1, &std::env::temp_dir(), stop.clone(), &rx, &tx, &done_tx);
+        let _signaled = reconcile_worker_count(&mut workers, 1, &std::env::temp_dir(), stop.clone(), &jobs, &done_tx);
         let (entered_tx, entered_rx) = mpsc::channel();
         let run: DrainFn = Arc::new(move |_, _, _, should_stop, _| {
             let _sent = entered_tx.send(());
@@ -1070,11 +1102,11 @@ mod tests {
             draining: Arc::new(AtomicBool::new(false)),
             run,
         };
-        assert!(tx.send(Msg::Run(job)).is_ok());
+        jobs.push(job);
         assert!(entered_rx.recv().is_ok(), "the worker is inside the active job"); // the job's own stop flag stays off
         let (joined_tx, joined_rx) = mpsc::channel();
         let dropper = std::thread::spawn(move || {
-            let _signaled = enforce_worker_cap_drop(&mut workers, 0, &tx, &mut Vec::new());
+            let _signaled = enforce_worker_cap_drop(&mut workers, 0, &jobs, &mut Vec::new());
             let _sent = joined_tx.send(workers.len());
         });
         let deadline = defaults::millis("devswarm_ingest.shutdown_wait_ms");
@@ -1098,12 +1130,11 @@ mod tests {
     #[test]
     fn configured_total_cap_of_one_starts_no_worker_threads() {
         assert_eq!(worker_threads_for_cap(1), 0);
-        let (tx, rx) = mpsc::channel();
-        let rx = Arc::new(Mutex::new(rx));
+        let jobs = Arc::new(Jobs::default());
         let (done_tx, _done_rx) = mpsc::channel();
         let stop: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(|| false);
         let mut workers = Vec::new();
-        let _signaled = reconcile_worker_count(&mut workers, worker_threads_for_cap(1), &std::env::temp_dir(), stop, &rx, &tx, &done_tx);
+        let _signaled = reconcile_worker_count(&mut workers, worker_threads_for_cap(1), &std::env::temp_dir(), stop, &jobs, &done_tx);
         assert!(workers.is_empty());
     }
 

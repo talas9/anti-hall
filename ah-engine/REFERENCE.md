@@ -14128,7 +14128,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.wal_prefix_wal` | `WAL ` |  |  | The text before the reason when the WAL itself cannot be written. |
 | `devswarm_ingest.wal_rotate_bytes` | `1048576` |  |  | A WAL at least this big with nothing pending is renamed into the archive. |
 | `devswarm_ingest.wal_suffix` | `.ndjson` |  |  | The suffix of a WAL file. |
-| `devswarm_ingest.worker_idle_wait_ms` | `1000` |  | ms | How long an idle drain worker blocks on the job queue before it looks at its own stop flag again. A job, a stop message or the queue closing wakes it at once; but a stop message goes to whichever idle worker takes it first, so the worker that was told to retire (a lowered cap) can only learn it by this timeout. Longer means fewer idle wake-ups and a slower retirement. |
+| `devswarm_ingest.worker_idle_wait_ms` | `1000` |  | ms | How long an idle drain worker waits before rechecking the global stop flag. A queued job wakes one worker. A cap reduction or manager shutdown wakes all workers to check their individual retirement flags immediately. |
 | `devswarm_ingest.worker_thread_name` | `ah-ingest-worker` |  |  | The name of a drain worker thread (what `status --threads` and a stack sample call it). |
 
 ### devswarm_recon.toml / devswarm_recon
