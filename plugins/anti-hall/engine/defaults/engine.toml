@@ -1529,7 +1529,13 @@ doc = "Printed by `config heal` when no edited defaults file lacks a setting of 
 value = "nothing to heal: the edited defaults have every setting of the pristine copy"
 
 # ---- binary integrity and roll-back (`ah-hook integrity`, ah-launcher/src/integrity.rs) ---------------------------------------------------------
-# The thin client (ah-hook) reads these keys itself, so a broken engine binary cannot stop it.
+# The thin client reads its integrity settings directly. Only the engine coalesces requests.
+
+[rollback.request_ttl_ms]
+doc = "Engine only. How long to coalesce repeated rollback requests for the same binary if the crash-loop pause could not be recorded. After this interval another caller can retry the integrity check."
+value = 3000
+env = "AH_ENGINE_ROLLBACK_REQUEST_TTL_MS"
+unit = "ms"
 
 [rollback.hash_chunk]
 doc = "Bytes read at a time when the engine hashes its own binary (sha256)."

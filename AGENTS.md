@@ -9,12 +9,17 @@ For the product protocol see `plugins/anti-hall/PROTOCOL.md` and `docs/GUIDE.md`
 - Check branch, base SHA, working changes and the requested outcome. Preserve other work.
   Track requests and interruptions by priority, deduplicate and record done, active and next
   work in `.anti-hall/progress/<date>/<session>.md`. For board work see `docs/TASK-WORK.md`.
+- Keep one accountable developer for localized work. Investigate directly, compile the
+  owner and run the regression. After a small correction repeat only invalidated checks.
+  Run affected verification once at completion. Reuse an equivalent workspace pass.
 - Open only the relevant code and its tests. Start with `docs/DEVELOPMENT.md` for build,
   verification and PR rules. Read `ah-engine/DECISIONS.md` for design constraints as needed.
   See `docs/ENGINEERING-AUDIT.md` for evidence, trade-offs and remaining work.
 - Use the project skills `engine-lane` for changes and `engine-debug` for incidents.
   A small fix needs a clear expected behavior and a focused check. Write a plan for
-  cross-component or high-risk changes, including failure modes, rollback and independent review.
+  cross-component or high-risk changes, including dependencies, failure modes and rollback.
+  Integrate at completion. Require independent review for high risk and explicit
+  production-equivalent qualification for release-sensitive work.
 - Establish cause before patching. Inspect the first failure and isolate it against the base.
   On recurrence revisit the assumption. After two failed corrections stop editing, minimize
   the reproduction, instrument and seek independent review if necessary. Never retry to green.

@@ -85,6 +85,7 @@ impl World {
             .env("AH_HOOK_TIMEOUT_MS", "20000")
             .env("AH_ENGINE_SPAWN_N", "3")
             .env("AH_ENGINE_DOWN_MARKER_TTL_MS", "1")
+            .env("AH_ENGINE_ROLLBACK_REQUEST_TTL_MS", "1")
             .env("AH_ENGINE_SPAWN_LOCK_TTL_MS", "1")
             .stdin(Stdio::null());
         c

@@ -79,10 +79,10 @@ pub fn on_crashloop_trip() -> bool {
         return false; // this binary has run healthy: the loop is not its fault, so it stays
     }
     // A failed pause write can bring every caller back here. Coalesce retries for the
-    // restart interval only: the launcher may have failed to spawn after we wrote the request.
+    // rollback request interval only: the launcher may have failed to spawn after we wrote the request.
     let request = state_file("rollback_request");
     let age = std::fs::metadata(&request).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-    if age.is_some_and(|d| d < defaults::millis("client.down_marker_ttl_ms"))
+    if age.is_some_and(|d| d < defaults::millis("rollback.request_ttl_ms"))
         && std::fs::read_to_string(&request).is_ok_and(|s| s.trim() == sha)
         && health::crashloop_remaining().is_none()
     {

@@ -73,6 +73,27 @@ as the absolute path to its target/release/ah-hook. For parity use the repositor
 | 5 · Main and release | Follow the full test, production smoke, packaging, install and rollback checks in `RELEASING.md`. Keep shipping release profiles intact. |
 | 6 · Extended | Run soak, memory, stress, performance, parity and extended property tests on a quiet host on an authorized train or dispatch. No automatic engine schedule. |
 
+### Iteration and production behavior
+
+Use one accountable developer for a localized change. Inspect the owner and
+a failing case, edit, compile the owner and run its regression. After a small
+correction repeat only the affected step. At completion run affected verification
+once against the whole diff. A workspace fallback already covers quick, including
+modules run separately. Reuse that evidence for the same tree and inputs.
+For cross-component work plan dependencies, failure modes and rollback first.
+Include independent review for high-risk changes and the integration gate at
+completion. Release-sensitive work also needs production-equivalent qualification.
+
+| Cargo profile | Host CLI guard in auto mode | Process-chain detection |
+|---|---|---|
+| dev and test-fast | Active in ah-harness | Opt in via primary_proof.chain_detect in ah-scan |
+| ci-test and release | Inactive | Active |
+
+An isolated test fixture can suppress the chain walk. The explicit host CLI
+guard setting still applies. Cargo also raises script budgets in this checkout.
+Use isolated shipping binaries outside Cargo for startup and role checks.
+Check behavior with a real verdict, including the reason for refusal.
+
 ### Affected verification
 
 Use `./dev verify --changed` from the repository root. It prints the paths,
@@ -88,13 +109,29 @@ files. A local base omits earlier committed changes, so leave it unset for PRs.
 - A registered `tests/it/<module>.rs` with test cases selects that entire
   module, including cases normally excluded by quick. Each module runs
   separately, even with shared edits. Quick omits these already selected
-  modules. Helpers without direct cases and modules with public items or
+  modules. An explicitly selected module runs under the default 180-second
+  per-test timeout, including cases that otherwise use the 300-second policy
+  timeout. Helpers without direct cases and modules with public items or
   exported macros also select workspace quick to cover fixture consumers.
 - Shared inputs, manifests, plugin and workflow edits, deletions, renames,
   an empty diff or a missing base select workspace quick. Git and metadata
-  errors fail the command. Check independent launcher and web consumers too.
+  errors fail the command. Check independent web consumers too.
+- Every workspace fallback above runs the launcher suite, including documentation,
+  plugin, TOML and workflow edits. Launcher changes and edits to its path
+  dependencies also run it. A launcher failure leaves the gate red while engine
+  tests continue. The unfiltered `./dev verify` and quick CI run the same
+  `ah-launcher/test.sh`. Serial libtest keeps child launches away from assertions
+  about the last open descriptor (#1487). Each test retains its internal concurrency.
+- Quick launcher runs keep archive-only rollback coverage. The full launcher CI job
+  uses `ah-launcher/test.sh --full` to include the real operator rollback test,
+  which builds a historical engine in a fresh target. Both modes require the
+  v0.308.0 tag in shallow checkouts.
 - Each path includes policy. Narrow runs use `it` and `no_node`. Keep these
-  targets aligned with the workspace policy profile. An empty selection fails.
+  targets aligned with the workspace policy profile. Python 3.11+ reads the
+  policy filter from nextest.toml to run overlapping quick cases only in policy.
+  Older Python keeps both passes. Explicit integration modules take precedence.
+  Keep package invocations separate when combining their dependency graphs
+  changes test features or can hide an empty package. An empty selection fails.
   The full workspace quick command remains `./dev verify`. Both commands
   disable retries. To vary test concurrency independently of compilation,
   set `NEXTEST_TEST_THREADS` (two by default).
@@ -109,6 +146,13 @@ is a build or discovery failure. For machine-readable discovery use
 Inspect the first error. If it recurs, compare the base with the same toolchain, HOME,
 profile, load and fixtures. Minimize after two failed corrections. Record new instability
 with a reproducer and responsible component. Keep critical cases blocking.
+
+For a low-cost comparison, sample ordinary changes with the same scope, model,
+effort and cache state. Use per-turn usage deltas and separate cached input,
+uncached input, output and reported CU. Exclude inherited history records from
+child call counts. Record tool calls, launches, corrections, compiler attempts
+and elapsed time to acceptance if known. Keep hook latency and emitted text
+separate. Do not infer billed cost from context size or compiler time.
 
 For the dependency map, current measurements, CI evidence and incident procedure see
 [the engineering audit](ENGINEERING-AUDIT.md). For agent workflow use the project
@@ -491,7 +535,7 @@ before integration. No squash or force push. Owner review precedes merge.
 The engine workflow was manually disabled at inspection. A green privacy scan
 does not establish an engine result. When enabled, the workflow checks the actual
 PR merge diff against its first parent. A narrow docs allowlist skips Rust.
-All other changes select the whole workspace. The quick path builds one
+All other changes select the whole workspace. The quick path tests the launcher and builds one
 ci-test archive and launcher per run attempt. Three hash partitions consume
 the same artifact on matching hosts. All expected jobs must succeed for
 tests-passed. A PR into main, main push, tag, manual dispatch or dev PR with

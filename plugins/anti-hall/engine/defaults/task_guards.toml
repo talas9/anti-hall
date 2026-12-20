@@ -2437,7 +2437,7 @@ doc = "Advisory accompanying priority selection of a saved backlog task."
 value = "The higher-priority task enters the window automatically."
 
 [task_window.what_owner]
-doc = "Block: an in-progress task with no owner; `{id}` the task id."
+doc = "Advice for an in-progress task with no owner; `{id}` the task id."
 value = "task {id} goes in progress with no owner."
 
 [task_window.instead_owner]

@@ -16,6 +16,7 @@ expect true docs/fixture.json
 expect true docs/ordinary.md ah-engine/crates/ah-store/src/budget.rs
 expect true plugins/anti-hall/README.md
 expect true ah-engine/.cargo/config.toml
+expect true ah-launcher/src/gate.rs
 expect true .github/scripts/quick-select.sh
 expect true .github/workflows/ah-engine.yml
 expect true unknown
@@ -24,6 +25,7 @@ expect true unknown
 # Exercise the actual Git comparison independently of Actions and the owner's checkout.
 selector="$PWD/quick-select.sh"
 entry="$PWD/../../dev"
+launcher="$PWD/../../ah-launcher/test.sh"
 lane="$PWD/../../ah-engine/scripts/lane-tests.sh"
 repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
@@ -62,6 +64,10 @@ done
 cat > .git/bin/cargo <<'SH'
 #!/bin/sh
 echo "$*"
+if [ "$1" = test ]; then
+  echo "test result: ok. 1 passed"
+  exit "${LAUNCHER_STATUS:-0}"
+fi
 case "$*" in
   *missing*) exit 4 ;;
   *broken*) exit 101 ;;
@@ -100,3 +106,14 @@ check_hint --workspace
 rc=0
 calls=$(bash dev lane missing broken budget) || rc=$?
 [ "$rc" = 101 ] && [ "$(echo "$calls" | wc -l)" -eq 4 ] && [[ $calls == *"--profile policy" ]] || exit 1
+
+# Quick skips only the fresh historical build. Launcher errors still run quick.
+mkdir ah-launcher
+cp "$launcher" ah-launcher/test.sh
+quick=$(ah-launcher/test.sh)
+full=$(ah-launcher/test.sh --full)
+[[ $quick == *"--skip live_rollback_preserves_the_real_old_operator_bundle"* ]] || exit 1
+[[ $full == *"--test-threads=1"* && $full != *--skip* ]] || exit 1
+rc=0
+calls=$(LAUNCHER_STATUS=101 bash dev verify) || rc=$?
+[ "$rc" = 101 ] && [[ $calls == *"--profile quick"* ]] || exit 1
