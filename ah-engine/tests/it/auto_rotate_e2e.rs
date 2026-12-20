@@ -999,6 +999,24 @@ fn unchanged_chat_prompts_and_stop_share_one_handover_order() {
 }
 
 #[test]
+fn chat_orders_repeat_once_per_urgency_zone_across_hook_sides() {
+    let e = Env::on("chat-zones", Surface::ChatPrimary);
+    std::fs::rename(e.repo.join(".anti-hall/handovers"), e.dir.join("previous")).unwrap();
+    e.unfire();
+    let order = "write the ah handover and pause all actions";
+    // Same unsaved handover throughout. Alternate which hook observes each crossing first.
+    for (tokens, stop_first) in [(149_000, false), (153_000, true), (160_000, false)] {
+        e.ctx(tokens);
+        let first = if stop_first { e.stop_out() } else { e.prompt() };
+        assert!(first.contains(order), "missing order at {tokens}: {first}");
+        assert!(!e.prompt().contains(order), "duplicate prompt at {tokens}");
+        assert!(!e.stop_out().contains(order), "duplicate Stop at {tokens}");
+        assert!(!e.request_path().exists(), "no clear without a saved handover");
+    }
+    e.assert_no_script_error();
+}
+
+#[test]
 fn every_surface_gets_its_order_even_when_afk_or_busy() {
     // GH #1442: the order withheld while a task was open or the owner away is why nothing was ever cleared
     for surface in [Surface::DevswarmChild, Surface::ChatPrimary] {
