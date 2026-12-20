@@ -10,14 +10,6 @@
 // Keys and texts: task_guards.toml (task_guard.*, taskstate.*, taskkit.*), advisory.toml.
 'use strict';
 
-// task_guard.host_mode: what the open-task / idle-task check does on the serving host (off: silent, note: shown, never held, block: held).
-function tgMode() {
-  var hm = ah.cfg('task_guard.host_mode'), h = null;
-  try { h = ah.harness.name(); } catch (e) { h = null; }
-  var m = typeof h === 'string' && typeof hm[h] === 'string' ? hm[h] : hm.default;
-  return m === 'off' || m === 'block' ? m : 'note';
-}
-
 function tgRe(key, flags) { return jx.re(key, flags); }
 
 function tgCoordinator(owner) { return tgRe('task_guard.coordinator_owner_re', 'i').test(owner); }
@@ -518,13 +510,8 @@ function tgQuiet(out, tasks, home, sessionId) {
   return tgExact(out);
 }
 
-// true when the last tgDecideCore answered with a note (shown, never a hold): the other Stop steps still run after it
-var tgNoted = false;
-
-function tgDecideCore(p) {
-  tgHolds = null; tgNoted = false;
-  if (ah.env.get(ah.cfg('task_guard.judge_child_env')) === '1') return 'allow';
-  if (!ah.settings.bool('task_guard.setting') || ah.settings.skipped(ah.cfg('task_guard.guard_name'))) return 'allow';
+function tgDecideCore(p, mode, pending) {
+  tgHolds = null;
   if (p === null || typeof p !== 'object') p = {};
   var transcript = p.transcript_path;
   if (!transcript || typeof transcript !== 'string') return 'allow';
@@ -599,7 +586,7 @@ function tgDecideCore(p) {
   var cap = blockCap.open(prior, transcript, 'task_guard.cap_scope', home, stateRel);
   prior = cap.state;
   // a note is deduplicated on its own hash and never touches the block count, cap or per-prompt budget: those account for delivered blocks only
-  var noting = tgMode() !== 'block', noteKey = ah.cfg('task_guard.state_note_hash_key');
+  var noting = mode !== 'block', noteKey = ah.cfg('task_guard.state_note_hash_key');
   if (noting ? hash === prior[noteKey] : (hash === prior.hash || prior.blocks >= ah.cfgNum('task_guard.max_blocks'))) return tgQuiet(out, tasks, home, sessionId);
   var cwd = typeof p.cwd === 'string' ? p.cwd : null;
   var sid = p.session_id ? String(p.session_id) : null;
@@ -621,13 +608,16 @@ function tgDecideCore(p) {
   var state;
   if (noting) { state = Object.assign({}, cap.state); state[noteKey] = hash; }
   else { state = cap.blocked(); state[ah.cfg('task_guard.state_hash_key')] = hash; state[ah.cfg('task_guard.state_blocks_key')] = prior.blocks + 1; }
-  if (!ah.state.op(home, 'after_reply', stateRel, JSON.stringify(state))) return tgExact(out);
+  // A priority, prune or order hold can replace a note. Persist its hash
+  // only if this Stop actually returns the note.
+  if (noting) pending.save = function () { return ah.state.op(home, 'after_reply', stateRel, JSON.stringify(state)); };
+  else if (!ah.state.op(home, 'after_reply', stateRel, JSON.stringify(state))) return tgExact(out);
   if (metrics !== null) { try { ah.state.writeAtomic(metrics.rel, metrics.body); } catch (e) { /* fail-open, as Node's writeMetrics */ } }
   if (rule && !noting) tgIdleRuleCount(idle, idle ? demand.dispatch : nudge, skips, now);
   var note = plan.write();
   if (note) reason += '\n' + note;
   // task_guard.host_mode = note (default, owner 2026-12-18): the open-task / idle-task text is shown, the Stop is not held
-  if (noting) { tgNoted = true; return tgExact(out, text.render(ah.cfg('task_guard.note_json'), { reason: JSON.stringify(reason) })); }
+  if (noting) return tgExact(out, text.render(ah.cfg('task_guard.note_json'), { reason: JSON.stringify(reason) }));
   var blocked = tgExact(out, text.render(ah.cfg('task_guard.block_json'), { reason: JSON.stringify(reason) }));
   return idle ? stopReblock.finish(ah.cfg('task_guard.guard_name'), p, blocked, tasks.map(function (t) { return [t.id, t.status, t.owner, t.content, t.description, t.blockedBy]; }).sort()) : blocked;
 }
@@ -720,10 +710,14 @@ function tgEnforce(p, out) {
 
 function decide(p) {
   if (cb.clearing(p)) return 'allow'; // the handover is saved: the open tasks go on in the next context (GH #1442)
-  var r = tgMode() === 'off' ? 'allow' : tgDecideCore(p);
-  if (r !== 'allow' && !tgNoted && !(jx.isObj(r) && r.exact && !r.exact.out)) return r; // the open-task block stands first; a note does not
-  if (ah.env.get(ah.cfg('task_guard.judge_child_env')) === '1' || ah.settings.skipped(ah.cfg('task_guard.guard_name'))) return r;
-  if (!ah.settings.bool('task_guard.setting')) return r;
+  if (ah.env.get(ah.cfg('task_guard.judge_child_env')) === '1') return 'allow';
+  if (!ah.settings.bool('task_guard.setting') || ah.settings.skipped(ah.cfg('task_guard.guard_name'))) return 'allow';
+  var mode = tk.hostMode(ah.cfgLive('task_guard.host_mode'));
+  var pending = {};
+  var r = mode === 'off' ? 'allow' : tgDecideCore(p, mode, pending);
+  if (r !== 'allow' && !pending.save && !(jx.isObj(r) && r.exact && !r.exact.out)) return r; // the open-task block stands first; a note does not
   var e = tgEnforce(jx.isObj(p) ? p : {}, r === 'allow' ? '' : r.exact.err);
-  return e === null ? r : e; // an enforcement block replaces a note: a Stop is held once, with its own reason
+  if (e !== null) return e;
+  if (pending.save && !pending.save()) return tgExact(r.exact.err);
+  return r;
 }

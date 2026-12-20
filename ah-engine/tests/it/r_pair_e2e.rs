@@ -1077,28 +1077,41 @@ fn by_id_and_post_follow_the_session_list_pointer() {
     assert!(pair_text(&w.post("other-worker", &t, true)), "an agent that owns nothing there still speaks");
 }
 
+#[test]
+fn pair_host_mode_uses_owner_settings() {
+    let w = World::new("pair-mode");
+    w.stock.set(true);
+    std::fs::write(w.path("home/.anti-hall/settings.json"), r#"{"pair_rule":{"host_mode":{"default":"block"}}}"#).unwrap();
+    let o = w.pre(None, true);
+    assert!(denied(&o), "owner opted into denial: {o:?}");
+}
+
 /// Owner decision 2026-12-18, with the plugin as SHIPPED (not the block copy of the hold tests): off Orca the pair check warns and never
-/// holds (an unnamed spawn goes ahead with the note; an unpaired agent's Stop is a system message, no `decision: block`); on Orca it is
+/// holds (an unnamed spawn goes ahead with the note; an unpaired agent's Stop is a system message, no `decision: block`); only Orca chat is
 /// silent at both events.
 #[test]
 fn stock_pair_check_warns_off_orca_never_blocks_and_is_silent_on_orca() {
-    for orca in [false, true] {
-        let tag = if orca { "stock-orca" } else { "stock-plain" };
+    for (tag, marker, silent) in [
+        ("stock-plain", None, false),
+        ("stock-orca", Some("ORCA_AGENT_SESSION_ID"), true),
+        ("stock-pane", Some("ORCA_TERMINAL_HANDLE"), false),
+        ("stock-worker", Some("ORCA_STRUCTURED_SESSION"), false),
+    ] {
         let w = World::new(tag);
         w.stock.set(true);
-        if orca {
-            w.extra_env.borrow_mut().push(("ORCA_AGENT_SESSION_ID".into(), "orca-session".into()));
+        if let Some(key) = marker {
+            w.extra_env.borrow_mut().push((key.into(), if silent { "orca-session" } else { "1" }.into()));
         }
         // PreToolUse: an unnamed spawn
         let o = w.pre(None, true);
         assert!(!denied(&o) && o.0 != 2, "{tag}: the unnamed spawn is never denied: {o:?}");
-        assert_eq!(pair_text(&o), !orca, "{tag}: the note is shown off Orca and absent on it: {o:?}");
+        assert_eq!(pair_text(&o), !silent, "{tag}: only chat is silent: {o:?}");
         // Stop: a named agent that owns no task
         let t = transcript(&[task(1, "in_progress", None)], &[("port the wake", Some("wake-worker"))]);
         w.track(&["port the wake"]);
         let s = w.stop(&t, true, serde_json::json!({}));
         assert!(!s.1.contains("\"decision\":\"block\"") && s.0 != 2, "{tag}: the Stop is never held: {s:?}");
-        assert_eq!(pair_text(&s), !orca, "{tag}: the unpaired-agent text is shown off Orca and absent on it: {s:?}");
+        assert_eq!(pair_text(&s), !silent, "{tag}: only chat is silent: {s:?}");
     }
 }
 

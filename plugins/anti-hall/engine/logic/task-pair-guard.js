@@ -235,7 +235,7 @@ function prgByIdTasks(p, home) {
   return prgAllTasks(p, home);
 }
 
-function prgPre(p, on, home) {
+function prgPre(p, on, home, mode) {
   var event = ah.cfg('pair_rule.event_pre'), name = prgInputName(p.tool_input);
   var unnamed = name.length < ah.cfgNum('pair_rule.name_min_chars');
   var byId = unnamed && ah.settings.bool('pair_rule.sw_by_id'), verdict = { result: 'unnamed' };
@@ -257,18 +257,9 @@ function prgPre(p, on, home) {
     instead: other ? text.render(ah.cfg('pair_rule.msg_pre_instead_owner'), { id: t.id, owner: tk.oneLine(t.owner, ah.cfgNum('pair_rule.name_max')) })
       : ah.cfg(byId ? 'pair_rule.msg_pre_instead_id' : 'pair_rule.msg_pre_instead'),
   });
-  if (prgNote()) return { advisory: text.advisoryJson(event, reason) }; // pair_rule.form = note: the spawn goes ahead with the note
+  if (mode === 'note') return { advisory: text.advisoryJson(event, reason) }; // pair_rule.form = note: the spawn goes ahead with the note
   return { exact: { code: 2, out: text.blockJson(reason), err: '' } };
 }
-
-// pair_rule.host_mode per serving host (default note): `off` silent, `note` tells, `block` holds the spawn / the Stop.
-function prgMode() {
-  var hm = ah.cfg('pair_rule.host_mode'), h = null;
-  try { h = ah.harness.name(); } catch (e) { h = null; }
-  var m = typeof h === 'string' && typeof hm[h] === 'string' ? hm[h] : hm.default;
-  return m === 'off' || m === 'block' ? m : 'note';
-}
-function prgNote() { return prgMode() !== 'block'; }
 
 // ---- PostToolUse ----
 function prgErrorResponse(tr) {
@@ -312,7 +303,7 @@ function prgPost(p, on, home) {
 }
 
 // ---- Stop ----
-function prgStop(p, on, home) {
+function prgStop(p, on, home, mode) {
   var event = ah.cfg('pair_rule.event_stop');
   // GH #1331: the agent whose latest TaskCreate the task window refused because the task could not be saved (read once, then cleared: the
   // exemption covers the next Stop only)
@@ -371,7 +362,7 @@ function prgStop(p, on, home) {
     what: whatOf(k), why: ah.cfg('pair_rule.msg_stop_why'), instead: ah.cfg(insteadKey),
     extra: full, details: linked(k),
   });
-  if (prgNote()) return { exact: { code: 0, out: JSON.stringify({ systemMessage: reason }) + '\n', err: '' } }; // pair_rule.form = note
+  if (mode === 'note') return { exact: { code: 0, out: JSON.stringify({ systemMessage: reason }) + '\n', err: '' } }; // pair_rule.form = note
   return { exact: { code: 0, out: text.blockJson(reason), err: '' } };
 }
 
@@ -379,7 +370,8 @@ function decide(p) {
   if (ah.env.get(ah.cfg('task_guard.judge_child_env')) === '1') return 'allow';
   if (p === null || typeof p !== 'object') return 'allow';
   if (ah.settings.skipped(ah.cfg('pair_rule.guard_name'))) return 'allow';
-  if (prgMode() === 'off') return 'allow';
+  var mode = tk.hostMode(ah.cfgLive('pair_rule.host_mode'));
+  if (mode === 'off') return 'allow';
   var event = prgEvent(p);
   if (event !== ah.cfg('pair_rule.event_pre') && event !== ah.cfg('pair_rule.event_post') && event !== ah.cfg('pair_rule.event_stop')) return 'allow';
   var tool = typeof p.tool_name === 'string' ? p.tool_name : '';
@@ -395,7 +387,7 @@ function decide(p) {
   var why = prgScope(p, home, event);
   if (why !== null) { prgSuppressed(why); return 'allow'; }
   var on = ah.settings.bool('pair_rule.sw');
-  if (event === ah.cfg('pair_rule.event_pre')) return prgPre(p, on, home);
+  if (event === ah.cfg('pair_rule.event_pre')) return prgPre(p, on, home, mode);
   if (!home) { prgSuppressed('no_rows'); return 'allow'; }
-  return event === ah.cfg('pair_rule.event_post') ? prgPost(p, on, home) : prgStop(p, on, home);
+  return event === ah.cfg('pair_rule.event_post') ? prgPost(p, on, home) : prgStop(p, on, home, mode);
 }
