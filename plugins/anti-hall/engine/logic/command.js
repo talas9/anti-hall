@@ -1241,6 +1241,22 @@ function hostGuardArg(toks, own) {
   return new RegExp(own.arg_bare).test(v) ? v : "'" + v + "'";
 }
 
+// The mailbox a consuming read names (command.hostcmd_peek_target: the serving harness's flag and the shape of a value that needs no
+// quoting), as the text the peek hint carries; '' when none is named, null when one is named but cannot be carried over.
+function hostPeekTarget(toks, valueFlags) {
+  return guarded(() => {
+    const name = ah.harness.name(), rows = ah.cfg('command.hostcmd_peek_target');
+    if (!name || !rows || typeof rows[name] !== 'object') return '';
+    const own = rows[name];
+    const v = hostGuardArg(toks, { arg_flags: [own.flag], arg_map: [], arg_bare: own.bare });
+    if (v !== '' && v[0] !== "'") return own.format.replace('{value}', v);
+    // the command names a mailbox but not in a shape that can be carried over (a variable, a value that needs quoting): the hint must not
+    // fall back to the default inbox, which is a different mailbox than the one it asked for
+    const named = toks.some((t) => t === own.flag || t.startsWith(own.flag + '='));
+    return named ? null : '';
+  });
+}
+
 function detectHostCommandGuard(command, rules, depth, harness, opts) {
   if (typeof command !== 'string' || !command.trim() || !rules || typeof rules !== 'object') return null;
   const cli = Array.isArray(rules.cli_verbs) ? rules.cli_verbs : [];
@@ -1271,6 +1287,7 @@ function detectHostCommandGuard(command, rules, depth, harness, opts) {
             if (kind === 'typed_send') return { kind, entry, flagged: false, send: hostGuardSend(toks, m.pos.length, valueFlags) };
             const own = ah.cfg('command.hostcmd_entry_msgs')[entry];
             const hit = { kind, entry, flagged: m.flags.length > 0 };
+            if (kind === 'consuming_read') hit.target = hostPeekTarget(toks, valueFlags);
             return own && own.arg_flags ? Object.assign(hit, { arg: hostGuardArg(toks, own) }) : hit;
           }
         }
@@ -1455,9 +1472,28 @@ function hostGuardMailOrder(send) {
   return ah.cfg('command.msg_hostcmd_typed_instead').replace('{to}', () => send.to || ah.cfg('command.hostcmd_typed_to')).replace('{on}', () => on);
 }
 
+// The safe form of a consumed read on the serving host (command.hostcmd_peek_hint), its wait bound read from the harness op's own default
+// (command.hostcmd_peek_timeout): null when this host has none, or the bound cannot be read.
+function hostPeekHint(target) {
+  return guarded(() => {
+    const name = ah.harness.name(), hints = ah.cfg('command.hostcmd_peek_hint');
+    if (!name || typeof hints[name] !== 'string') return null;
+    const src = ah.cfg('command.hostcmd_peek_timeout'), ms = ah.harness.opDefault(src.op, src.arg);
+    if (ms === null) return null;
+    if (target === null) { // a mailbox was named that the hint cannot restate: generic guidance that keeps it
+      const gen = ah.cfg('command.hostcmd_peek_hint_named'), own = ah.cfg('command.hostcmd_peek_target')[name];
+      return typeof gen[name] === 'string' && own ? gen[name].replace('{flag}', () => own.flag).replace('{timeout_ms}', ms) : null;
+    }
+    return hints[name].replace('{target}', () => target || '').replace('{timeout_ms}', ms);
+  }) || null;
+}
+
 function buildHostCommandReason(hit) {
+  const peek = hit.kind === 'consuming_read' ? hostPeekHint(hit.target) : null;
+  const consumingInstead = peek === null ? ah.cfg('command.msg_hostcmd_consuming_instead') : ah.cfg('command.msg_hostcmd_consuming_instead_peek').replace('{peek}', peek);
+  const flaggedInstead = peek === null ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_flagged_instead_peek').replace('{peek}', peek);
   const t = hit.kind === 'consuming_read'
-    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_consuming_instead')]
+    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? flaggedInstead : consumingInstead]
     : hit.kind === 'destructive'
       ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why'), ah.cfg('command.msg_hostcmd_destructive_instead')]
       : hit.kind === 'interrupt'

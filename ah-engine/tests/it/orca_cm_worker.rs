@@ -707,6 +707,12 @@ fn worker_stop_uses_its_own_tasks_even_with_a_primary_list_in_the_environment() 
     use std::io::Write;
     use std::process::Stdio;
     let w = World::new("worker-stop");
+    // Exercise task-list isolation with the idle check holding Stop even on Orca, where it normally stays silent.
+    let guards = w.root.join("engine/defaults/task_guards.toml");
+    let config = std::fs::read_to_string(&guards).unwrap();
+    let shipped = "default = \"note\", orca = \"off\"";
+    assert!(config.contains(shipped));
+    std::fs::write(guards, config.replace(shipped, "default = \"block\", orca = \"block\"")).unwrap();
     start(&w);
     let sid = w.record().unwrap()["session_uuid"].as_str().unwrap().to_owned();
     let wt = w.dir.join("wt");

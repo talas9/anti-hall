@@ -133,8 +133,11 @@ pub fn run_merged(p: &Parsed, alias: bool) -> i32 {
         dev_rest.push(flag.to_string());
     }
     let quiet = auto || alias; // the old verb never printed the agent half's refusals
-    let agent = std::thread::spawn(move || guarded(move || run(quiet), &mut |l| emit(l)));
-    let dev_code = crate::wakew::run(&dev_rest);
+    // ONE host for both halves: the host of the session this watcher serves, from that session's process (never the watcher's own markers)
+    let host = Env::current().map(|env| serving_host(&env));
+    let pin = host.clone();
+    let agent = std::thread::spawn(move || guarded(move || run_for_host(quiet, pin), &mut |l| emit(l)));
+    let dev_code = crate::wakew::run_for_host(&dev_rest, host);
     // `None`: the agent half never armed (switched off, no session, held elsewhere), so the exit code follows the DevSwarm half
     if agent.join().ok().flatten().is_some() { 0 } else { dev_code }
 }
@@ -157,6 +160,19 @@ fn diag(line: &str) {
 
 /// Run the agent half until the process that started it is gone. Returns `Some(0)`, or `None` when it never armed.
 pub fn run(auto: bool) -> Option<i32> {
+    run_for_host(auto, None)
+}
+
+/// The host of the session this watcher serves, for both arming gates: the registered process of the session [`session`] names, resolved
+/// by the shared target resolver. `None`: no resolved host (no such session, its process or environment unreadable): the host tables'
+/// `default` row, the same answer for both halves.
+pub fn serving_host(env: &Env) -> Option<String> {
+    let pid = session(env).and_then(|sid| super::live::registry(env)?.into_iter().find(|s| s.id == sid)).map_or(0, |s| s.pid);
+    env.host_of(pid).name().map(str::to_string)
+}
+
+/// [`run`] with the serving host already resolved (`Some`, by [`serving_host`]) or left to be resolved here (`None`).
+pub fn run_for_host(auto: bool, host: Option<Option<String>>) -> Option<i32> {
     let env = Env::current()?;
     let refuse = |why: &str| {
         if !auto {
@@ -164,10 +180,13 @@ pub fn run(auto: bool) -> Option<i32> {
         }
         None
     };
-    if !env.switch("agent_tracker.setting") || !env.switch("agent_tracker.wake_setting") {
+    let sid = session(&env);
+    // the switch follows the host of the session this watcher serves (its own process's environment may carry no host marker)
+    let host = host.unwrap_or_else(|| serving_host(&env));
+    if !env.switch("agent_tracker.setting") || !env.switch_for_host("agent_tracker.wake_setting", host.as_deref()) {
         return refuse(defaults::text("msg.agent_wake_reason_off"));
     }
-    let Some(sid) = session(&env) else { return refuse(defaults::text("msg.agent_wake_reason_no_session")) };
+    let Some(sid) = sid else { return refuse(defaults::text("msg.agent_wake_reason_no_session")) };
     let armed = WakeFeed::stamp(&env, &sid);
     // Hold a kernel lock for the whole watcher lifetime: the old check-then-stamp race let two starters both enter pump.
     // The separate stable inode stays locked while the JSON stamp is atomically replaced by each renewal.

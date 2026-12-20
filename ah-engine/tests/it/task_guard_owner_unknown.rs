@@ -49,7 +49,7 @@ fn stop_blocks_with(tag: &str, pre: &[String], pad_bytes: usize, post: &[String]
     let v = ah_engine::script::run_forced("task-guard", &payload, &json!({}), "Stop", &env);
     let s = format!("{v:?}");
     std::fs::remove_dir_all(&real).ok();
-    (s.contains("block"), s)
+    (s.contains("block") || s.contains("systemMessage"), s)
 }
 
 #[test]

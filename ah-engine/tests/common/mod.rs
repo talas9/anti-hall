@@ -30,6 +30,31 @@ pub fn plugin_root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("plugins/anti-hall")
 }
 
+/// A scratch copy of the plugin whose open-task and task-pair checks hold (host mode `block`): for tests of the hold mechanics, which
+/// the shipped default (note, off on Orca) no longer exercises. One copy per test process.
+#[allow(dead_code)] // not every test binary uses it
+pub fn plugin_root_block() -> std::path::PathBuf {
+    use std::sync::LazyLock;
+    static ROOT: LazyLock<std::path::PathBuf> = LazyLock::new(|| {
+        let dst = testtmp::path(format!("ah-plugin-block-{}", std::process::id()));
+        std::fs::create_dir_all(&dst).unwrap();
+        let st = std::process::Command::new("cp").arg("-R").arg(format!("{}/.", plugin_root().display())).arg(&dst).status().unwrap();
+        assert!(st.success());
+        let nd = dst.join("engine/defaults/nudges.toml");
+        let t = std::fs::read_to_string(&nd).unwrap();
+        assert!(t.contains("idle_open_tasks = { class = \"advisory\""));
+        std::fs::write(&nd, t.replace("idle_open_tasks = { class = \"advisory\"", "idle_open_tasks = { class = \"block\"")).unwrap();
+        for (f, from) in [("task_guards.toml", "default = \"note\", orca = \"off\""), ("pair_rule.toml", "default = \"note\", orca = \"off\"")] {
+            let p = dst.join("engine/defaults").join(f);
+            let t = std::fs::read_to_string(&p).unwrap();
+            assert!(t.contains(from), "{f}");
+            std::fs::write(&p, t.replace(from, "default = \"block\", orca = \"off\"")).unwrap();
+        }
+        dst
+    });
+    ROOT.clone()
+}
+
 /// Fake host hook settings under the scratch home `home` (#1282): the host's global hooks file (`bootstrap::LIVE_HOOKS`), whose
 /// command names `root`'s hook wrapper: the one source of the plugin root an install record may name.
 #[allow(dead_code)] // not every test binary that includes this module records an install root

@@ -10,6 +10,14 @@
 // Keys and texts: task_guards.toml (task_guard.*, taskstate.*, taskkit.*), advisory.toml.
 'use strict';
 
+// task_guard.host_mode: what the open-task / idle-task check does on the serving host (off: silent, note: shown, never held, block: held).
+function tgMode() {
+  var hm = ah.cfg('task_guard.host_mode'), h = null;
+  try { h = ah.harness.name(); } catch (e) { h = null; }
+  var m = typeof h === 'string' && typeof hm[h] === 'string' ? hm[h] : hm.default;
+  return m === 'off' || m === 'block' ? m : 'note';
+}
+
 function tgRe(key, flags) { return jx.re(key, flags); }
 
 function tgCoordinator(owner) { return tgRe('task_guard.coordinator_owner_re', 'i').test(owner); }
@@ -180,7 +188,7 @@ function tgIdleLabel(t) {
 
 // {what, instead, extra} of the R-idle block for `tasks`: the exact ids first (the visible line is cut near 115 units), the one step that
 // clears each in the instead line, the full per-task list and the three clearing steps in the saved details.
-function tgIdleRuleText(kind, tasks, upd) {
+function tgIdleRuleText(kind, tasks, upd, agents) {
   var max = ah.cfgNum('idle_rule.ids_max');
   // a task whose blockedOn hold ran out has a reason that needs confirming; the others have none: two groups, each named alone
   var lapsed = tasks.filter(function (t) { return tgLapsed(t) && tk.blockedOnText(t) !== ''; });
@@ -191,7 +199,7 @@ function tgIdleRuleText(kind, tasks, upd) {
     return { n: group.length, ids: ids.join(ah.cfg('idle_rule.id_sep')), more: more, upd: upd, first: group[0] ? group[0].id : '' };
   }
   var parts = [], extra = [];
-  if (missing.length > 0) parts.push(text.render(kind === 'idle' ? ah.cfg('idle_rule.what_idle') : ah.cfg('idle_rule.what_open'), vars(missing)));
+  if (missing.length > 0) parts.push(text.render(kind === 'idle' ? ah.cfg(agents ? 'idle_rule.what_idle_agents' : 'idle_rule.what_idle') : ah.cfg(agents ? 'idle_rule.what_open_agents' : 'idle_rule.what_open'), vars(missing)));
   if (lapsed.length > 0) parts.push(text.render(ah.cfg('idle_rule.what_lapsed'), vars(lapsed)));
   var instead = text.render(ah.cfg(missing.length > 0 ? 'idle_rule.instead' : 'idle_rule.instead_lapsed'), vars(missing.length > 0 ? missing : lapsed));
   if (missing.length > 0 && lapsed.length > 0) extra.push(text.render(ah.cfg('idle_rule.instead_lapsed'), vars(lapsed)));
@@ -273,6 +281,14 @@ function tgAgentsRunning(home, now) {
 }
 
 
+
+// Whether a worker is running or known, or the liveness read is incomplete: only then the text must not say that no agent is live. A fresh
+// heartbeat, a running transcript agent or a tracked live one counts; so does a scan that could not read everything (unreadable, truncated).
+function tgWorkerKnown(haveAgents, rows, scan) {
+  if (haveAgents) return true;
+  if (rows !== null) return rows.scanUnknown === true || rows.some(function (r) { return r.live !== false; });
+  return scan === null || scan.unsure === true || scan.truncated === true || (Array.isArray(scan.rows) && scan.rows.length > 0);
+}
 
 // `evaluate`: the per-task cover from this session's running agents, the parallel cap and the proven count (lib/60-guards.js (69-tasks)).
 function tgEvaluate(actionable, tasks, open, running, now) { return tk.evaluate(actionable, tasks, open, running, now, true); }
@@ -463,10 +479,10 @@ function tgMetrics(guard) {
   return { rel: rel, body: JSON.stringify(m) };
 }
 
-function tgBlockReason(p, idle, demand, nudge, home, rule) {
+function tgBlockReason(p, idle, demand, nudge, home, rule, agents) {
   var upd = ah.cfg(tgCodex(p) ? 'task_guard.update_codex' : 'task_guard.update_claude'), guard = ah.cfg('task_guard.guard_name');
   if (rule) {
-    var rt = tgIdleRuleText(idle ? 'idle' : 'open', idle ? demand.dispatch : nudge, upd);
+    var rt = tgIdleRuleText(idle ? 'idle' : 'open', idle ? demand.dispatch : nudge, upd, agents);
     return text.message('block', guard, { what: rt.what, why: ah.cfg(idle ? 'task_guard.idle_why' : 'task_guard.generic_why'), instead: rt.instead, allowed: '', extra: rt.extra });
   }
   if (idle) {
@@ -475,7 +491,7 @@ function tgBlockReason(p, idle, demand, nudge, home, rule) {
     var n = demand.dispatch.length;
     var more = n > max ? text.render(ah.cfg('task_guard.more'), { n: n - max }) : '';
     var cap = demand.cap !== null && demand.cap !== 0 ? String(demand.cap) : ah.cfg('task_guard.cap_formula');
-    var what = text.render(ah.cfg('task_guard.idle_what'), { n: n, list: labels.join(ah.cfg('task_guard.label_sep')), more: more });
+    var what = text.render(ah.cfg(agents ? 'task_guard.idle_what_agents' : 'task_guard.idle_what'), { n: n, list: labels.join(ah.cfg('task_guard.label_sep')), more: more });
     var instead = text.render(ah.cfg('task_guard.idle_instead'), { cap: cap, upd: upd, devswarm: tk.anyLiveChildren() ? text.render(ah.cfg('task_guard.devswarm_hint'), { upd: upd }) : '' });
     return text.message('block', guard, { what: what, why: ah.cfg('task_guard.idle_why'), instead: instead, allowed: ah.cfg('task_guard.idle_allowed') });
   }
@@ -502,8 +518,11 @@ function tgQuiet(out, tasks, home, sessionId) {
   return tgExact(out);
 }
 
+// true when the last tgDecideCore answered with a note (shown, never a hold): the other Stop steps still run after it
+var tgNoted = false;
+
 function tgDecideCore(p) {
-  tgHolds = null;
+  tgHolds = null; tgNoted = false;
   if (ah.env.get(ah.cfg('task_guard.judge_child_env')) === '1') return 'allow';
   if (!ah.settings.bool('task_guard.setting') || ah.settings.skipped(ah.cfg('task_guard.guard_name'))) return 'allow';
   if (p === null || typeof p !== 'object') p = {};
@@ -579,7 +598,9 @@ function tgDecideCore(p) {
   var prior = tgReadState(home + '/' + stateRel);
   var cap = blockCap.open(prior, transcript, 'task_guard.cap_scope', home, stateRel);
   prior = cap.state;
-  if (hash === prior.hash || prior.blocks >= ah.cfgNum('task_guard.max_blocks')) return tgQuiet(out, tasks, home, sessionId);
+  // a note is deduplicated on its own hash and never touches the block count, cap or per-prompt budget: those account for delivered blocks only
+  var noting = tgMode() !== 'block', noteKey = ah.cfg('task_guard.state_note_hash_key');
+  if (noting ? hash === prior[noteKey] : (hash === prior.hash || prior.blocks >= ah.cfgNum('task_guard.max_blocks'))) return tgQuiet(out, tasks, home, sessionId);
   var cwd = typeof p.cwd === 'string' ? p.cwd : null;
   var sid = p.session_id ? String(p.session_id) : null;
   var omc = tgOmcActive(home, cwd, sid || null, now);
@@ -589,20 +610,24 @@ function tgDecideCore(p) {
   // from here the Stop blocks unless the budget is spent; everything that can defer is settled before the first write
   var guard = ah.homeGuard();
   if (guard.status === 'unknown') ah.unable('task-guard:home_unknown'); // no usable home: no budget or metrics state, the block itself stands
-  var budget = tgBudget(guard, p, transcript, safeSession, now);
-  var reason = tgBlockReason(p, idle, demand, nudge, home, rule);
+  var budget = noting ? {} : tgBudget(guard, p, transcript, safeSession, now);
+  var reason = tgBlockReason(p, idle, demand, nudge, home, rule, tgWorkerKnown(haveAgents, rows, tgAgents()));
   var metrics = null;
-  if (guard.status === 'ok' && idle) metrics = tgMetrics(guard);
+  if (!noting && guard.status === 'ok' && idle) metrics = tgMetrics(guard);
   var plan = tk.unknownNote(tasks, home, sessionId, ah.cfg('task_guard.unknown_tag'));
   if (budget.spent) return tgExact(out);
   if (!cap.backup()) return tgExact(out);
   if (budget.rel !== undefined && !ah.state.op(guard.home, 'after_reply', budget.rel, budget.body)) return tgExact(out);
-  var state = cap.blocked(); state[ah.cfg('task_guard.state_hash_key')] = hash; state[ah.cfg('task_guard.state_blocks_key')] = prior.blocks + 1;
+  var state;
+  if (noting) { state = Object.assign({}, cap.state); state[noteKey] = hash; }
+  else { state = cap.blocked(); state[ah.cfg('task_guard.state_hash_key')] = hash; state[ah.cfg('task_guard.state_blocks_key')] = prior.blocks + 1; }
   if (!ah.state.op(home, 'after_reply', stateRel, JSON.stringify(state))) return tgExact(out);
   if (metrics !== null) { try { ah.state.writeAtomic(metrics.rel, metrics.body); } catch (e) { /* fail-open, as Node's writeMetrics */ } }
-  if (rule) tgIdleRuleCount(idle, idle ? demand.dispatch : nudge, skips, now);
+  if (rule && !noting) tgIdleRuleCount(idle, idle ? demand.dispatch : nudge, skips, now);
   var note = plan.write();
   if (note) reason += '\n' + note;
+  // task_guard.host_mode = note (default, owner 2026-12-18): the open-task / idle-task text is shown, the Stop is not held
+  if (noting) { tgNoted = true; return tgExact(out, text.render(ah.cfg('task_guard.note_json'), { reason: JSON.stringify(reason) })); }
   var blocked = tgExact(out, text.render(ah.cfg('task_guard.block_json'), { reason: JSON.stringify(reason) }));
   return idle ? stopReblock.finish(ah.cfg('task_guard.guard_name'), p, blocked, tasks.map(function (t) { return [t.id, t.status, t.owner, t.content, t.description, t.blockedBy]; }).sort()) : blocked;
 }
@@ -695,10 +720,10 @@ function tgEnforce(p, out) {
 
 function decide(p) {
   if (cb.clearing(p)) return 'allow'; // the handover is saved: the open tasks go on in the next context (GH #1442)
-  var r = tgDecideCore(p);
-  if (r !== 'allow' && !(jx.isObj(r) && r.exact && !r.exact.out)) return r; // the open-task block stands first
+  var r = tgMode() === 'off' ? 'allow' : tgDecideCore(p);
+  if (r !== 'allow' && !tgNoted && !(jx.isObj(r) && r.exact && !r.exact.out)) return r; // the open-task block stands first; a note does not
   if (ah.env.get(ah.cfg('task_guard.judge_child_env')) === '1' || ah.settings.skipped(ah.cfg('task_guard.guard_name'))) return r;
   if (!ah.settings.bool('task_guard.setting')) return r;
   var e = tgEnforce(jx.isObj(p) ? p : {}, r === 'allow' ? '' : r.exact.err);
-  return e === null ? r : e;
+  return e === null ? r : e; // an enforcement block replaces a note: a Stop is held once, with its own reason
 }

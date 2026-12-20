@@ -100,7 +100,7 @@ impl World {
         c.args(["check", "silent-agent-nudge"])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("AH_ENGINE_PLUGIN_ROOT", PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
             .env("AH_ENGINE_SCRIPT_TIME_MS", "500")
             .env("HOME", &self.home)
             .env("AH_ENGINE_DIR", self.home.join(".anti-hall/ah-engine"))
@@ -210,6 +210,26 @@ impl World {
         let env = RequestEnv::from_pairs(pairs);
         format!("{:?}", ah_engine::script::run_forced(check, &p, &json!({}), "Stop", &env))
     }
+    /// [`World::check`] through `ah-engine check` under the hold-mode plugin copy (the in-process runner reads the shipped defaults).
+    fn check_held(&self, check: &str, p: &Value, extra: &[(&str, &str)]) -> String {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(["check", check])
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
+            .env("HOME", &self.home)
+            .env("AH_ENGINE_DIR", self.home.join(".anti-hall/ah-engine"))
+            .envs(extra.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = c.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(p.to_string().as_bytes()).unwrap();
+        let o = child.wait_with_output().unwrap();
+        format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    }
 }
 #[test]
 fn actual_child_workspace_check_bounds_unchanged_bookkeeping_retries_on_both_hosts() {
@@ -243,12 +263,12 @@ fn actual_idle_task_check_bounds_unchanged_bookkeeping_retries() {
     let p = json!({"hook_event_name":"Stop","session_id":"parent","cwd":w.home,"transcript_path":tp});
     for _ in 0..3 {
         w.write(".anti-hall/last-stop-taskset-parent", json!({}));
-        let out = w.check("task-guard", p.clone(), &[("ANTIHALL_IDLE_RULE", "1")]);
-        assert!(out.contains("decision\\\":\\\"block"), "{out}");
+        let out = w.check_held("task-guard", &p, &[("ANTIHALL_IDLE_RULE", "1")]);
+        assert!(out.contains("\"decision\":\"block\""), "{out}");
     }
     w.write(".anti-hall/last-stop-taskset-parent", json!({}));
-    let out = w.check("task-guard", p, &[("ANTIHALL_IDLE_RULE", "1")]);
-    assert!(!out.contains("decision\\\":\\\"block"), "{out}");
+    let out = w.check_held("task-guard", &p, &[("ANTIHALL_IDLE_RULE", "1")]);
+    assert!(!out.contains("\"decision\":\"block\""), "{out}");
     assert!(out.contains("Unchanged Stop block released"), "{out}");
 }
 #[test]
@@ -408,7 +428,7 @@ fn issue_430_first_stop_after_a_cli_hold_uses_the_send_time_in_main_and_workspac
             cmd.env_clear()
                 .env("HOME", &w.home)
                 .env("PATH", std::env::var_os("PATH").unwrap())
-                .env("AH_ENGINE_PLUGIN_ROOT", PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+                .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
                 .args(["agents", "nudge", "worker"]);
             // GH #1323: a snooze or `other` that states a reason is never refused for want of progress, so the refused control states none
             match (workspace, reason) {
@@ -550,7 +570,7 @@ impl World {
             .env("HOME", &self.home)
             .env("AH_ENGINE_DIR", self.home.join(".anti-hall/ah-engine"))
             .env("AH_ENGINE_CONFIG", self.home.join("config.toml"))
-            .env("AH_ENGINE_PLUGIN_ROOT", PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
             .env("AH_ENGINE_NOSPAWN", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

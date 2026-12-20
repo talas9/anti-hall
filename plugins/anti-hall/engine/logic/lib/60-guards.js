@@ -583,6 +583,8 @@ ah.harness = {
   omitsIdentity: function (field) { return typeof ahHost.harnessOmitsIdentity === 'function' && ahHost.harnessOmitsIdentity(String(field)); },
   // Whether the serving harness's op IS this CLI run with exactly these literal args (static, no process): false when a configured probe differs.
   opIs: function (op, program, args) { return JSON.parse(ahHost.harnessOpIs(String(op), String(program), JSON.stringify(args))) === true; },
+  // The value (text) the serving harness's op `op` uses for placeholder `arg` when the caller gives none (null when none serves or it has none): static, no process.
+  opDefault: function (op, arg) { var v = JSON.parse(ahHost.harnessOpDefault(String(op), String(arg))); return typeof v === 'string' && v !== '' ? v : null; },
   // One identity field the serving harness's file takes from the request environment (null when none serves, the field has no environment
   // source or the variable is blank). No lookup op runs and the other fields stay unresolved (identity() resolves them all).
   envIdentity: function (field) { var v = JSON.parse(ahHost.harnessEnvIdentity(String(field))); return typeof v === 'string' && v !== '' ? v : null; },

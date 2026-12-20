@@ -36,12 +36,24 @@ doc = "Send owner-channel notices. Where the owner-notification switch is read f
 value = { section = "agents", key = "ownerNotify", env = "ANTIHALL_AGENT_OWNER_NOTIFY", aliases = [], option = "", default = false }
 
 [agent_tracker.wake_setting]
-doc = "Arm the session wake watcher. Where the off switch of the session wake-watch is read from (agents.wakeWatch, default on): off, `agents wake-watch` arms nothing (the cron and ScheduleWakeup fallbacks are unaffected), a main session is no longer reported as unarmed, and it is told once that the watcher is switched off (signal monitor_off)."
+doc = "Arm the session wake watcher. Where the off switch of the session wake-watch is read from (agents.wakeWatch, default on, off on the hosts agent_tracker.wake_host_default turns off; a value the owner sets wins): off, `agents wake-watch` arms nothing (the cron and ScheduleWakeup fallbacks are unaffected), a main session is no longer reported as unarmed, and it is told once that the watcher is switched off (signal monitor_off)."
 value = { section = "agents", key = "wakeWatch", env = "ANTIHALL_AGENT_WAKE_WATCH", aliases = [], option = "", default = true }
 
 [agent_tracker.wake_setting_devswarm]
 doc = "Workspace wake-watch switch (default on): off never arms it, cron fallback stays. Off, a workspace is no longer reported as unarmed and is told once (signal monitor_off) that the watcher is switched off. A main session follows agent_tracker.wake_setting instead."
-value = { section = "devswarm", key = "wakeWatch", env = "", aliases = [], option = "devswarm_wake_watch", default = true }
+value = { section = "devswarm", key = "wakeWatch", env = "", aliases = [], option = "devswarm_wake_watch", option_explicit = true, default = true }
+
+[agent_tracker.wake_host_default]
+doc = "The value of agents.wakeWatch and devswarm.wakeWatch while the owner has set neither, per serving harness (ah.harness.name()), `default` for any other (owner decision 2026-12-18: Orca delivers its own wake, so no Monitor is asked for there). A setting or env value the owner writes always wins. Off, the tracker raises no monitor_unarmed or watcher_missing reminder and says so once (monitor_off)."
+value = { default = true, orca = false }
+
+[agent_tracker.host_silent]
+doc = "Tracker signals (names of agent_tracker.signals) that raise nothing on a session served by the named harness (owner decision 2026-12-18: on Orca the idle-task and idle-open-task reminders are fully silent; Orca delivers its own). The harness is the target session's own, read from the environment its process was started with, never the observer's. The parallel-dispatch signals are not listed: they keep running everywhere."
+value = { orca = ["idle_open_task", "idle_no_agents"] }
+
+[agent_tracker.host_silent_reason]
+doc = "The reason label of the agent_signal_exempt metric when agent_tracker.host_silent holds a signal back."
+value = "host_silent"
 
 [agent_tracker.wake_verb]
 doc = "The `ah-engine agents` subcommand that runs the session wake Monitor."
@@ -305,16 +317,16 @@ doc = "Reminder: a heartbeat file went stale. Placeholders: {agent}, {age}, {ste
 value = "agent tracker: agent {agent} has not updated its heartbeat for {age} (its last step: {step}). It may be hung or finished without saying so."
 
 [msg.agent_monitor_unarmed]
-doc = "Reminder to re-arm the session wake-watch (generic sessions), one short line. Placeholders: {command}, {timeout}. At most once per configured cooldown, including after recovery and a later expiry; a live plugin-owned or model-owned agent watcher suppresses the reminder."
-value = "agent tracker: no live wake-watch covers this session. Only re-arm while uncovered: call `Monitor` with command `{command}` and timeout_ms {timeout}. Keep the plugin watcher live; `CronCreate` stays the fallback."
+doc = "Coverage status of the session wake-watch (generic sessions), one short line, not an order. Placeholders: {command}, {timeout}, {setting} (the governing setting). At most once per configured cooldown, including after recovery and a later expiry; a live plugin-owned or model-owned agent watcher suppresses the reminder."
+value = "agent tracker: wake-watch coverage: none live for this session ({setting}=true governs it). To cover it, call `Monitor` with command `{command}` and timeout_ms {timeout}; `CronCreate` stays the fallback."
 
 [msg.agent_monitor_off]
 doc = "One-time notice that the wake watcher is switched off (agents.wakeWatch=false for a main session, devswarm.wakeWatch=false for a DevSwarm workspace), so the session is never told to re-arm it. Placeholders: setting."
 value = "agent tracker: wake watcher switched off: {setting}=false. No wake-watch Monitor is armed or re-armed for this session; set it true to turn it back on."
 
 [msg.agent_monitor_unarmed_devswarm]
-doc = "Reminder to arm the wake-watch (DevSwarm workspaces). Placeholders: {command}, {timeout} (agent_tracker.wake_timeout_ms)."
-value = "agent tracker: no live wake-watch covers this workspace (its lock is missing, stale or its process is gone). Re-arm it now: call `Monitor` with command `{command}` and timeout_ms {timeout} (without it the Monitor expires after the 5-minute default; add persistent: true if your Monitor tool supports it). The cron tick stays your fallback wake path."
+doc = "Coverage status of the wake-watch (DevSwarm workspaces). Placeholders: {command}, {timeout} (agent_tracker.wake_timeout_ms), {setting}."
+value = "agent tracker: wake-watch coverage: none live for this workspace (its lock is missing, stale or its process is gone; {setting}=true governs it). To cover it, call `Monitor` with command `{command}` and timeout_ms {timeout} (without it the Monitor expires after the 5-minute default; add persistent: true if your Monitor tool supports it). The cron tick stays your fallback wake path."
 
 [msg.agent_idle_open_task]
 doc = "Wake advisory: an agent finished its turn with a task open and went quiet. Placeholders: {agent}, {kind}, {idle}, {task}."
