@@ -1,6 +1,6 @@
 //! The injected directive text of a DevSwarm child workspace and the source of the stable launchers it names.
 //!
-//! The wording lives in `defaults/devswarm_role.toml` as templates; this file only fills in the run-time values, in one
+//! The wording lives in `defaults/workspace_role.toml` as templates; this file only fills in the run-time values, in one
 //! pass, so a value that itself contains `{name}` is never filled a second time.
 //!
 //! Mirrors `hooks/devswarm-child-role.js` `buildAdditionalContext` (child branch), `hooks/lib/devswarm-wake.js`

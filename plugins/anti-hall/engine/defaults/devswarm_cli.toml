@@ -1,7 +1,7 @@
 # ah-engine shipped defaults for the DevSwarm CLI verbs (lane l8): `help` (and the unknown-verb
 # answer), `skip`, `archive-ignore`, `archive-unignore`, `gate-intent` and `notice --list`. Format: see the header of engine.toml.
 # They run as `ah-engine mesh <mesh verb argv>` (the launcher's route) or `ah-engine devswarm <verb> <args>` (under the role
-# matrix of devswarm_wire.toml). Every verb name, flag, path, limit and message text lives here; the values are Node's own
+# matrix of workspace_wire.toml). Every verb name, flag, path, limit and message text lives here; the values are Node's own
 #, and the
 # parity test (tests/devswarm_cli_parity.rs) compares them with the Node CLI, including the help table below.
 

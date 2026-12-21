@@ -15,7 +15,7 @@
 // escalation notices, stale/escalated liveness verdicts, the owner's held partitions and the supervisor's active-list cache. Mirrors hooks/devswarm-parent-gate.js (`main`, `readOwnUnread`, `buildReason` and helpers), the companion's
 // inbox cursor, reader cursors, identity family, row eligibility, archived and live-children readers, hooks/lib/devswarm-wake.js
 // `wakeReassert`, hooks/lib/block-message.js `frame`, hooks/lib/skip-cmd.js and hooks/lib/stop-version-gate.js. Builds on
-// devswarm-child-role.js (script.includes). Keys and texts: devswarm_role.toml (devswarm_role.pg_*, sw_*), devswarm_cli.toml (rr_tr_*).
+// devswarm-child-role.js (script.includes). Keys and texts: workspace_role.toml (devswarm_role.pg_*, sw_*), devswarm_cli.toml (rr_tr_*).
 'use strict';
 
 function pgDir(home) { return home + '/' + ah.cfg('devswarm_role.pg_devswarm_dir'); }

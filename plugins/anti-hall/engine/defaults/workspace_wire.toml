@@ -354,6 +354,10 @@ value = ["create", "help", "skip", "archive-ignore", "archive-unignore", "gate-i
 doc = "The registered name of the command (`ah-engine devswarm ...`), used to find the verb's own arguments on the process command line."
 value = "devswarm"
 
+[devswarm_wire.alias_command_word]
+doc = "The other registered name under which the generic verbs run (`ah-engine workspace <verb>`, workspace.forward_verbs): it too is skipped to find the verb's own arguments on the process command line."
+value = "workspace"
+
 [devswarm_wire.role_words]
 doc = "The roles a caller can have, in this order: main (the interactive main session), child (a DevSwarm workspace child), subagent (a spawned agent or any automated caller), codex (a Codex session)."
 value = ["main", "child", "subagent", "codex"]

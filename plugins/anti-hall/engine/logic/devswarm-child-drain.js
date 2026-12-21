@@ -7,7 +7,7 @@
 // settle exactly is decided natively and counted (native_unable): no usable home or plugin root, a payload that is not an object or a
 // path that is not a string say nothing; a relative path resolves against the stand-in directory; a project or store the host cannot read exactly
 // gets the nudge with an unknown count. Mirrors hooks/devswarm-child-drain.js `main`. This script builds on devswarm-child-gate.js and
-// devswarm-child-role.js (script.includes). Keys: devswarm_gates.toml (devswarm_gates.*) and devswarm_role.toml (the launchers).
+// devswarm-child-role.js (script.includes). Keys: workspace_gates.toml (devswarm_gates.*) and workspace_role.toml (the launchers).
 'use strict';
 
 // `shouldInject(home, id, count, now)`: whether the nudge is shown, and the throttle state it then records.
