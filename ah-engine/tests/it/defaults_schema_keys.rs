@@ -109,3 +109,34 @@ fn an_owner_edited_file_kept_under_its_old_name_is_read_as_the_renamed_file() {
     assert_eq!(clean(&root), Some(newer), "an edited new file is not replaced");
     ah_engine::discard::harmless(std::fs::remove_dir_all(root.parent().unwrap()));
 }
+
+/// [`plugin_copy`] with the pristine directory and its manifest, so the shipped bytes of every file are known.
+fn plugin_copy_with_pristine(tag: &str) -> PathBuf {
+    let root = plugin_copy(tag);
+    let src = ah_engine::repo::root().join("../plugins/anti-hall").join(bootstrap::PRISTINE_DIR);
+    let to = root.join(bootstrap::PRISTINE_DIR);
+    std::fs::create_dir_all(&to).unwrap();
+    for e in std::fs::read_dir(&src).unwrap().flatten() {
+        assert!(e.path().is_file(), "the pristine directory is flat: {}", e.path().display());
+        std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+    }
+    root
+}
+
+/// The main case after an update: the new file is the shipped copy (the manifest says so) and the owner's edits sit under the old
+/// name. The load reads the old-name text as the new file.
+#[test]
+fn the_shipped_new_file_gives_way_to_the_owner_edited_old_name_copy() {
+    let root = plugin_copy_with_pristine("renamed-shipped");
+    let base = root.join(bootstrap::DEFAULTS_DIR);
+    let (new, old) = (base.join("workspace_gates.toml"), base.join("devswarm_gates.toml"));
+    let shipped = std::fs::read_to_string(&new).unwrap();
+    assert!(ah_engine::defaults::Manifest::load(&root).unwrap().matches("workspace_gates.toml", shipped.as_bytes()), "the new file is the shipped copy");
+    let edited = shipped.replacen("One-line description of the devswarm-child-gate check", "Owner wording of the devswarm-child-gate check", 1);
+    assert_ne!(edited, shipped);
+    std::fs::write(&old, &edited).unwrap();
+    let d = load_from(&root, None, None).unwrap();
+    let clean = d.report().clean.iter().find(|(f, _)| f == "workspace_gates.toml").map(|(_, t)| t.clone());
+    assert_eq!(clean.as_deref(), Some(edited.as_str()), "the owner's old-name copy is read, not the shipped new file");
+    ah_engine::discard::harmless(std::fs::remove_dir_all(root.parent().unwrap()));
+}
