@@ -6,6 +6,17 @@ use serde_json::Value;
 use std::io::BufRead;
 use std::os::unix::fs::FileExt;
 
+/// Whether a transcript row is part of the conversation a scan may read. Only the row types listed in
+/// `taskstate.skipped_row_types` (request replays, which carry copies of tool uses and tool results of tasks the conversation has long
+/// settled) are skipped. Any other type (unknown, empty, missing, null, numeric) is read: a wrongly skipped row can drop a real open task
+/// and let a Stop through, a wrongly read one at worst keeps a task visible.
+pub fn is_conversation_row(entry: &Value) -> bool {
+    match entry.get("type").and_then(Value::as_str) {
+        Some(t) => !defaults::list("taskstate.skipped_row_types").contains(&t),
+        None => true,
+    }
+}
+
 /// The Node hook must decide: this port cannot reproduce JavaScript's answer exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unsupported;

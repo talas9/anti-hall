@@ -77,3 +77,25 @@ fn replay_rows_advance_the_range_cursor_without_taking_a_slot() {
     assert_eq!(page["lines"], serde_json::json!([]));
     assert_eq!(page["next"], page["size"].as_u64().unwrap() - 1, "leave the partial row for the next read");
 }
+
+#[test]
+fn oversized_replay_rows_stream_past_line_max_without_losing_the_next_row() {
+    use serde_json::{Value, json};
+    let big = "z".repeat(crate::defaults::num("script.tail_buf_bytes") as usize * 2);
+    let replay = format!("{{\"message\":\"{big}\",\"type\":\"api-request-blob\"}}\n");
+    let real = "{\"id\":3}\n";
+    let malformed = format!("{{broken{big}\n");
+    let prefix = format!("{malformed}{replay}{real}{replay}");
+    let p = file("replay-over", &format!("{prefix}{}", replay.trim_end()));
+    let keep = r#"[["id"]]"#;
+    let range: Value = serde_json::from_str(&crate::script::host::range_entries(&p, 0.0, 0.0, 16.0, keep, 3.0).unwrap()).unwrap();
+    assert_eq!(range["lines"], json!([[0,null],[malformed.len() + replay.len(),{"id":3}]]));
+    assert_eq!(range["next"], prefix.len(), "the oversized unfinished row is still pending");
+    assert!(range["peak"].as_u64().unwrap() < big.len() as u64);
+    let tail: Value = serde_json::from_str(&crate::script::host::tail_entries(&p, 0.0, 16.0, keep, 1.0).unwrap()).unwrap();
+    assert_eq!(tail["lines"], json!([[malformed.len() + replay.len(),{"id":3}]]));
+    assert_eq!(tail["dropped"], 1);
+    assert_eq!(tail["droppedUnread"], 1);
+    let raw: Value = serde_json::from_str(&crate::script::host::tail_lines(&p, 0.0, 16.0).unwrap()).unwrap();
+    assert_eq!(raw["lines"].as_array().unwrap().len(), 5, "raw file lines remain physical");
+}

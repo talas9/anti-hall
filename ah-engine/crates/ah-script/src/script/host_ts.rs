@@ -291,8 +291,9 @@ pub fn features(path: &str, window: f64, spec: &str) -> rquickjs::Result<String>
         res.push(super::recache::get(src, if flags.contains('i') { "i" } else { "" })?);
     }
     let n = if window.is_finite() && window > 0.0 { window as u64 } else { defaults::num("script.tail_max_bytes") };
+    let replays = super::host::ReplayRows::new();
     let digest = |line: &str| -> Option<Option<(crate::transcript::view::Item, usize)>> {
-        if !needles.iter().any(|x| line.contains(x.as_str())) || (line_max > 0 && line.encode_utf16().count() > line_max) {
+        if !needles.iter().any(|x| line.contains(x.as_str())) || (line_max > 0 && line.encode_utf16().count() > line_max) || replays.contains(line) {
             return Some(None);
         }
         let m: Vec<bool> = marks.iter().map(|x| line.contains(x.as_str())).collect();

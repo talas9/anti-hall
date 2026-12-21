@@ -1005,7 +1005,7 @@ pub fn tail_lines(path: &str, window: f64, line_max: f64) -> Option<String> {
     // the answer is written as the lines are read: no list of values beside the text (the window was held three times over)
     let mut out: Vec<u8> = br#"{"lines":["#.to_vec();
     let mut first = true;
-    tail_scan(path, window, line_max, |at, text| {
+    range_scan(path, None, window, line_max, ReadMode::RawTail, usize::MAX, |at, text| {
         if !std::mem::take(&mut first) {
             out.push(b',');
         }
@@ -1015,7 +1015,7 @@ pub fn tail_lines(path: &str, window: f64, line_max: f64) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// `tailEntries(path, windowBytes, lineMax, keep, maxLines)`: the newest `maxLines` lines of [`tail_lines`], each parsed as JSON by the engine and cut down
+/// `tailEntries(path, windowBytes, lineMax, keep, maxLines)`: the newest `maxLines` conversation rows of [`tail_lines`], each parsed as JSON by the engine and cut down
 /// to the parts `keep` names, so a script reads a large transcript window without parsing (or even receiving) the tool output
 /// it never looks at. `keep` is JSON text: a list of paths, each a list of object keys, `"*"` standing for every element of an
 /// array; a value at the end of a path is kept whole when it is not an object or an array (an object or array there keeps only
@@ -1028,12 +1028,12 @@ pub fn tail_lines(path: &str, window: f64, line_max: f64) -> Option<String> {
 pub fn tail_entries(path: &str, window: f64, line_max: f64, keep: &str, max_lines: f64) -> Option<String> {
     let trie = KeepNode::parse(keep)?;
     let max_lines = if max_lines.is_finite() && max_lines >= 1.0 { max_lines as usize } else { usize::MAX };
-    // only the newest `max_lines` lines are parsed and returned; the older ones are counted (`dropped`, and `droppedUnread`
+    // Keep only the newest `max_lines` conversation rows and count older ones (`dropped`, and `droppedUnread`
     // for those that were over `lineMax` or not UTF-8)
     let mut ring: std::collections::VecDeque<(u64, serde_json::Value, bool)> = std::collections::VecDeque::new();
     let (mut dropped, mut dropped_unread) = (0u64, 0u64);
     // each line is cut down to `keep` as it is read (never parsed into a tree, never kept as text), so the window is not held
-    tail_scan(path, window, line_max, |at, text| {
+    range_scan(path, None, window, line_max, ReadMode::TailEntries, usize::MAX, |at, text| {
         let unread = text.is_none();
         let v = project_line(&trie, text);
         if ring.len() == max_lines
@@ -1090,6 +1090,29 @@ impl KeepNode {
             },
             other => other.clone(),
         }
+    }
+}
+
+/// Raw-line readers only need the outer type. Outside a candidate row keep the
+/// existing raw fast path, including the caller's parser fallback. A JSON escape
+/// can hide part of the type, and a nested type or literal mention is not enough.
+pub(super) struct ReplayRows {
+    types: Vec<&'static str>,
+    projection: KeepNode,
+}
+
+impl ReplayRows {
+    pub(super) fn new() -> Self {
+        let mut projection = KeepNode::default();
+        projection.kids.insert("type".into(), KeepNode::default());
+        Self { types: defaults::list("taskstate.skipped_row_types"), projection }
+    }
+
+    pub(super) fn contains(&self, line: &str) -> bool {
+        if !line.contains('\\') && !self.types.iter().any(|ty| line.contains(ty)) {
+            return false;
+        }
+        self.projection.project_str(line).is_ok_and(|row| row.is_some_and(|v| !crate::transcript::jsonl::is_conversation_row(&v)))
     }
 }
 
@@ -1213,7 +1236,7 @@ pub fn range_entries(path: &str, from: f64, window: f64, line_max: f64, keep: &s
     let max_lines = if max_lines.is_finite() && max_lines >= 1.0 { max_lines as usize } else { usize::MAX };
     let from = if from.is_finite() && from >= 0.0 { Some(from as u64) } else { None };
     let mut lines: Vec<serde_json::Value> = Vec::new();
-    let info = range_scan(path, from, window, line_max, false, max_lines, |at, text| {
+    let info = range_scan(path, from, window, line_max, ReadMode::RangeEntries, max_lines, |at, text| {
         let v = project_line(&trie, text);
         lines.push(serde_json::json!([at, v]));
     })?;
@@ -1235,10 +1258,51 @@ struct ScanInfo {
     peak: usize,
 }
 
-/// The line reader of [`tail_lines`] and [`tail_entries`]: `each(offset, text)` for every whole line of the window, `text`
-/// `None` for a line over `line_max` bytes or not UTF-8. `None` when the file cannot be read.
-fn tail_scan(path: &str, window: f64, line_max: f64, each: impl FnMut(u64, Option<String>)) -> Option<()> {
-    range_scan(path, None, window, line_max, true, usize::MAX, each).map(|_| ())
+enum ReadMode {
+    RawTail,
+    TailEntries,
+    RangeEntries,
+}
+
+/// A streaming view of the rest of one oversized row. Never let the JSON
+/// reader consume a byte of the next row, including on malformed input.
+struct RowTail<'a, R> {
+    reader: &'a mut R,
+    bytes: usize,
+    ended: bool,
+}
+
+impl<R: std::io::BufRead> std::io::Read for RowTail<'_, R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.ended {
+            return Ok(0);
+        }
+        let chunk = self.reader.fill_buf()?;
+        let available = &chunk[..chunk.len().min(out.len())];
+        let n = available.iter().position(|&b| b == b'\n').map_or(available.len(), |i| i + 1);
+        out[..n].copy_from_slice(&available[..n]);
+        self.ended = available[..n].last() == Some(&b'\n');
+        self.reader.consume(n);
+        self.bytes += n;
+        Ok(n)
+    }
+}
+
+impl ReplayRows {
+    /// Detect even a trailing type without buffering the message array. Feed
+    /// the prefix we already have to the same projection as a short line.
+    fn oversized(&self, prefix: &[u8], tail: &mut impl std::io::Read) -> Option<bool> {
+        use serde::Deserializer;
+        use std::io::Read;
+        let mut de = serde_json::Deserializer::from_reader(prefix.chain(&mut *tail));
+        let skip = match de.deserialize_map(Cut { node: &self.projection }).and_then(|row| de.end().map(|()| row)) {
+            Ok(row) => !crate::transcript::jsonl::is_conversation_row(&row),
+            Err(e) if e.is_io() => return None,
+            Err(_) => false,
+        };
+        std::io::copy(tail, &mut std::io::sink()).ok()?;
+        Some(skip)
+    }
 }
 
 /// The bounded line reader: from `from` (else the last window), at most `window` bytes and `max_lines` lines; a line over
@@ -1249,7 +1313,7 @@ fn range_scan(
     from: Option<u64>,
     window: f64,
     line_max: f64,
-    partial_last: bool,
+    mode: ReadMode,
     max_lines: usize,
     mut each: impl FnMut(u64, Option<String>),
 ) -> Option<ScanInfo> {
@@ -1286,6 +1350,8 @@ fn range_scan(
     let mut r = std::io::BufReader::with_capacity(defaults::num("script.tail_buf_bytes") as usize, f.take(size - start));
     let mut offset = start;
     let mut buf: Vec<u8> = Vec::new();
+    let partial_last = !matches!(mode, ReadMode::RangeEntries);
+    let replays = (!matches!(mode, ReadMode::RawTail)).then(ReplayRows::new);
     let (mut peak, mut emitted) = (0usize, 0usize);
     loop {
         if emitted >= max_lines {
@@ -1293,7 +1359,7 @@ fn range_scan(
         }
         buf.clear();
         let mut total = 0usize;
-        let mut over = false;
+        let (mut over, mut replay, mut ended) = (false, false, false);
         loop {
             let chunk = std::io::BufRead::fill_buf(&mut r).ok()?;
             if chunk.is_empty() {
@@ -1303,15 +1369,22 @@ fn range_scan(
                 Some(i) => (i + 1, true),
                 None => (chunk.len(), false),
             };
-            total += take;
-            if !over {
-                if buf.len() + take > line_max + 1 {
-                    over = true;
-                    buf.clear();
-                } else {
-                    buf.extend_from_slice(chunk.get(..take).unwrap_or_default());
-                    peak = peak.max(buf.capacity());
+            if !over && buf.len() + take > line_max.saturating_add(1) {
+                over = true;
+                if !first && let Some(filter) = &replays {
+                    let mut tail = RowTail { reader: &mut r, bytes: 0, ended: false };
+                    replay = filter.oversized(&buf, &mut tail)?;
+                    total += tail.bytes;
+                    ended = tail.ended;
+                    break;
                 }
+                buf.clear();
+            }
+            total += take;
+            ended = found;
+            if !over {
+                buf.extend_from_slice(chunk.get(..take).unwrap_or_default());
+                peak = peak.max(buf.capacity());
             }
             std::io::BufRead::consume(&mut r, take);
             if found {
@@ -1322,11 +1395,13 @@ fn range_scan(
             break;
         }
         let at = offset;
-        let ended = over || buf.last() == Some(&b'\n');
         if !partial_last && !ended && at + total as u64 >= size {
             break; // a line still being written: the next read starts at it
         }
         offset += total as u64;
+        if replay {
+            continue;
+        }
         if first {
             first = false; // the window starts inside a line: that partial line is not a line
             continue;
@@ -1335,6 +1410,13 @@ fn range_scan(
             buf.pop();
         }
         let text = if over { None } else { String::from_utf8(std::mem::take(&mut buf)).ok() };
+        // Advance the physical cursor even for a replay, but spend no output
+        // slot and never evict a real entry from the tail ring.
+        if let (Some(filter), Some(line)) = (&replays, &text)
+            && filter.contains(line)
+        {
+            continue;
+        }
         emitted += 1;
         each(at, text);
     }
