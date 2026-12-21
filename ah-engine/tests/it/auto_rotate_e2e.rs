@@ -3062,6 +3062,7 @@ fn orca_command_lookup_cost() {
     let cwd = repo.to_str().unwrap();
     let calls = Path::new(cwd).parent().unwrap().join("calls");
     let runs = || std::fs::read_to_string(&calls).unwrap_or_default().lines().filter(|l| l.starts_with("worktree current")).count();
+    let close = "orca terminal close --terminal term_a1";
     let check = |session: &str, command: &str| {
         let mut pairs = std::env::vars().filter(|(k, _)| k != "ORCA_AGENT_SESSION_ID").collect::<Vec<_>>();
         pairs.push(("ORCA_AGENT_SESSION_ID".into(), session.to_owned()));
@@ -3079,6 +3080,13 @@ fn orca_command_lookup_cost() {
         }
         let blocked = matches!(result, Verdict::Block(_)) || matches!(result,Verdict::Exact(x) if x.code == 2);
 
+        // A different guard blocking later must not mask a missing tab-close refusal.
+        if command == close || command == "orca terminal close foo" {
+            let Verdict::Exact(reply) = result else { panic!("expected a tab-close refusal for {command}") };
+            // The short form strips markup and moves the longer explanation to the details file.
+            let heading = ah_engine::defaults::render("tab_close.msg_what", &[("cmd", &ah_engine::defaults::text("tab_close.entry"))]).replace('`', "");
+            assert!(reply.err.contains(&heading), "expected {heading:?} for {command}, got {}", reply.err);
+        }
         let sync = sync_lookups_on_this_thread() - before;
         let ops = runs() - calls_before;
         eprintln!("measure {session} {command} {elapsed:?} sync={sync} cli={ops} blocked={blocked}");
@@ -3093,7 +3101,6 @@ fn orca_command_lookup_cost() {
     }
     // Only literal close requests need the role. A second hook shares the fresh answer.
     // A new session in the same directory must establish its own role.
-    let close = "orca terminal close --terminal term_a1";
     for id in ["close-a", "close-b"] {
         assert_eq!(check(id, close), (true, 1, 1));
         let (blocked, _, cli) = check(id, close);
