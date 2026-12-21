@@ -551,3 +551,85 @@ fn an_install_never_aborts_on_a_key_the_installed_plugin_lacks() {
         }
     }
 }
+
+/// The deploy wrapper exports the NEW plugin, but the lineage proof must run on the trusted OLD one.
+/// Exercise a connected daemon: no socket would return before the first request write.
+#[test]
+fn deploy_check_proves_the_primary_without_new_hook_client_settings() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixListener;
+    use std::time::Duration;
+
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let r = rig_without(
+        "proof",
+        &[("messages.toml", "msg.client_what_write"), ("limits.toml", "msg.client_what_timeout"), ("engine.toml", "client.heartbeat_poll_ms")],
+    );
+    let l = &r.installed;
+    // Role lookup must never contact the host app. An unresolved scratch checkout still needs the daemon proof.
+    let stub = l.top.join("orca");
+    std::fs::copy("/usr/bin/false", &stub).unwrap();
+    let file = ah_engine::harness::load::dirs(&l.root).0.join("orca.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let known = text.lines().find(|line| line.starts_with("known_locations =")).unwrap();
+    let bytes = text.replace(known, &format!("known_locations = [{}]", serde_json::json!(stub)));
+    std::fs::write(&file, &bytes).unwrap();
+    let manifest = ah_engine::defaults::Manifest::path(&l.root);
+    let lines = std::fs::read_to_string(&manifest).unwrap();
+    let sha = ah_engine::hex::sha256_hex(bytes.as_bytes());
+    let rewritten: String =
+        lines.lines().map(|line| if line.ends_with("  harness/orca.toml") { format!("{sha}  harness/orca.toml\n") } else { format!("{line}\n") }).collect();
+    assert_ne!(rewritten, lines);
+    std::fs::write(&manifest, rewritten).unwrap();
+    let mut rec: serde_json::Value = serde_json::from_slice(&record(&r)).unwrap();
+    rec[ah_engine::bootstrap::INSTALL_MANIFEST_FIELD] = serde_json::json!(ah_engine::bootstrap::manifest_pin(&l.root));
+    std::fs::write(l.state.join(ah_engine::bootstrap::INSTALL_FILE), rec.to_string()).unwrap();
+
+    let before = record(&r);
+    let sock = ah_engine::paths::socket_in(&l.state);
+    std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+    let listener = UnixListener::bind(&sock).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    for (reply, expected) in [("refused", 77), ("proven", 0)] {
+        let mut cmd = crate::common::engine_command("sh");
+        cmd.current_dir(&l.top)
+            .env("HOME", l.top.join("home"))
+            .env("TMPDIR", std::env::temp_dir())
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("AH_ENGINE_DIR", &l.state)
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .env("AH_DEPLOY_ROOTS", &l.root)
+            .env("ORCA_AGENT_SESSION_ID", "scratch")
+            .env("ORCA_CLI_COMMAND", &stub)
+            .env("CLAUDECODE", "1")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/engine-deploy.sh"))
+            .args(["--check", BIN])
+            .arg(&r.tree.root)
+            .arg("--dir")
+            .arg(l.top.join("from"));
+        if let Some(hook) = std::env::var_os("AH_HOOK_BIN") {
+            cmd.arg("--hook").arg(hook);
+        }
+        let mut child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let mut request = String::new();
+        while child.try_wait().unwrap().is_none() {
+            match listener.accept() {
+                Ok((mut s, _)) => {
+                    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    s.read_to_string(&mut request).unwrap();
+                    if !request.is_empty() {
+                        s.write_all(&ah_engine::frame::encode(ah_engine::frame::Kind::Ok, reply)).unwrap();
+                    }
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                Err(e) => panic!("{e}"),
+            }
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(request.starts_with("CTL primary-proof "), "{request:?} {output:?}");
+        assert_eq!(output.status.code(), Some(expected), "{output:?}");
+        assert_eq!(record(&r), before);
+    }
+}

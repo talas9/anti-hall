@@ -257,21 +257,37 @@ fn stalled(idle_seen: &mut Option<u128>) -> Option<Stall> {
     Some(Stall::Idle(defaults::render("msg.client_no_progress", &[("age", &shown), ("limit", &limit.as_millis())])))
 }
 
-/// Open the daemon socket after checking it is a socket of ours: `Err` carries the exchange result to return.
-fn connect_checked(sock: &Path) -> Result<UnixStream, Exch> {
+enum ConnectError {
+    Absent,
+    Stat(std::io::Error),
+    BadSocket,
+    Connect(std::io::Error),
+}
+
+/// Shared with the owner proof. Keep transport errors independent of hook diagnostics.
+fn open_socket(sock: &Path) -> Result<UnixStream, ConnectError> {
     match std::fs::symlink_metadata(sock) {
         // only a missing socket means "no daemon"; any other error (EACCES, ENOTDIR, ELOOP, EIO) is a failed exchange the
         // breaker counts and the log names, never a reason to start a second daemon (review finding 18)
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Exch::Absent),
-        Err(e) => return Err(Exch::Failed(defaults::render("msg.client_io", &[("what", &defaults::text("msg.client_what_stat")), ("err", &e)]))),
-        Ok(m) if !m.file_type().is_socket() || m.uid() != crate::limits::uid() => return Err(Exch::Failed(defaults::text("msg.client_bad_socket").into())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(ConnectError::Absent),
+        Err(e) => return Err(ConnectError::Stat(e)),
+        Ok(m) if !m.file_type().is_socket() || m.uid() != crate::limits::uid() => return Err(ConnectError::BadSocket),
         Ok(_) => {}
     }
     match UnixStream::connect(sock) {
         Ok(s) => Ok(s),
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => Err(Exch::Absent),
-        Err(e) => Err(Exch::Failed(defaults::render("msg.client_connect", &[("err", &e)]))),
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => Err(ConnectError::Absent),
+        Err(e) => Err(ConnectError::Connect(e)),
     }
+}
+
+fn connect_checked(sock: &Path) -> Result<UnixStream, Exch> {
+    open_socket(sock).map_err(|err| match err {
+        ConnectError::Absent => Exch::Absent,
+        ConnectError::Stat(e) => Exch::Failed(defaults::render("msg.client_io", &[("what", &defaults::text("msg.client_what_stat")), ("err", &e)])),
+        ConnectError::BadSocket => Exch::Failed(defaults::text("msg.client_bad_socket").into()),
+        ConnectError::Connect(e) => Exch::Failed(defaults::render("msg.client_connect", &[("err", &e)])),
+    })
 }
 
 /// Arm the read timeout. macOS refuses `SO_RCVTIMEO` with EINVAL on a socket whose peer has already closed (the daemon's BUSY
@@ -297,26 +313,41 @@ fn window_expired(why: String) -> Exch {
     if health::heartbeat_of_lock_holder().is_some_and(|h| h.queued && (stale.is_zero() || h.age <= stale)) { Exch::QueueIdle(why) } else { Exch::Slow(why) }
 }
 
+enum SendError {
+    Expired,
+    TimeoutOption(std::io::Error),
+    Write(std::io::Error),
+}
+
+fn write_request(s: &mut UnixStream, bytes: &[u8], start: Instant, deadline: Duration) -> Result<(), Exch> {
+    send_until(s, bytes, start, deadline, defaults::millis("client.heartbeat_poll_ms")).map_err(|err| {
+        let what = defaults::text("msg.client_what_write");
+        match err {
+            SendError::Expired => window_expired(defaults::render("msg.client_io", &[("what", &what), ("err", &defaults::text("msg.client_timeout"))])),
+            SendError::TimeoutOption(e) => {
+                Exch::Failed(defaults::render("msg.client_io", &[("what", &defaults::text("msg.client_what_timeout")), ("err", &e)]))
+            }
+            SendError::Write(e) => Exch::Failed(defaults::render("msg.client_io", &[("what", &what), ("err", &e)])),
+        }
+    })
+}
+
 /// The client connects in blocking mode. A full send buffer can return EAGAIN
 /// (or TimedOut) after SO_SNDTIMEO. Keep the offset and let the kernel wait
 /// again, bounded by the original connect/write budget. Only an already sent
 /// request may use the longer late-reply window.
-fn write_request(s: &mut UnixStream, mut bytes: &[u8], start: Instant, deadline: Duration) -> Result<(), Exch> {
-    let poll = defaults::millis("client.heartbeat_poll_ms");
-    let what = defaults::text("msg.client_what_write");
+fn send_until(s: &mut UnixStream, mut bytes: &[u8], start: Instant, deadline: Duration, poll: Duration) -> Result<(), SendError> {
     while !bytes.is_empty() {
         let left = deadline.saturating_sub(start.elapsed());
         if left.is_zero() {
-            return Err(window_expired(defaults::render("msg.client_io", &[("what", &what), ("err", &defaults::text("msg.client_timeout"))])));
+            return Err(SendError::Expired);
         }
-        s.set_write_timeout(Some(left.min(poll))).map_err(|e| {
-            Exch::Failed(defaults::render("msg.client_io", &[("what", &defaults::text("msg.client_what_timeout")), ("err", &e)]))
-        })?;
+        s.set_write_timeout(Some(left.min(poll))).map_err(SendError::TimeoutOption)?;
         match s.write(bytes) {
-            Ok(0) => return Err(Exch::Failed(defaults::render("msg.client_io", &[("what", &what), ("err", &std::io::ErrorKind::WriteZero)]))),
+            Ok(0) => return Err(SendError::Write(std::io::ErrorKind::WriteZero.into())),
             Ok(n) => bytes = &bytes[n..],
             Err(e) if matches!(e.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
-            Err(e) => return Err(Exch::Failed(defaults::render("msg.client_io", &[("what", &what), ("err", &e)]))),
+            Err(e) => return Err(SendError::Write(e)),
         }
     }
     Ok(())
@@ -989,15 +1020,39 @@ pub fn ctl(verb: &str) -> Option<String> {
 
 /// Send a control verb to the daemon of the account's own state directory only ([`paths::owner_socket`]), never one an override names.
 pub fn ctl_owner(verb: &str) -> Option<String> {
-    ctl_body(&paths::owner_socket()?, &format!("CTL {verb}\n"))
+    ctl_owner_within(verb, defaults::millis("client.ctl_timeout_ms"))
 }
 
-/// [`ctl_owner`] with its own deadline (`timeout`): a control verb whose answer runs host CLIs (the lineage Primary proof).
-pub fn ctl_owner_within(verb: &str, timeout: std::time::Duration) -> Option<String> {
-    match exchange(&paths::owner_socket()?, format!("CTL {verb}\n").as_bytes(), timeout) {
-        Exch::Reply(Kind::Ok, b) => Some(b),
-        _ => None,
+/// The role gate runs on the trusted installed plugin, even when the caller names a new tree. That plugin
+/// can predate any hook client diagnostic, heartbeat or retry setting. Resolve only the established
+/// control limits here. The worker must never read defaults, even if connect outlives the gate's root swap.
+pub fn ctl_owner_within(verb: &str, timeout: Duration) -> Option<String> {
+    let sock = paths::owner_socket()?;
+    let request = format!("CTL {verb}\n");
+    let max = defaults::num("client.max_reply");
+    let wait = timeout.saturating_add(defaults::millis("client.deadline_slack_ms"));
+    let (tx, rx) = mpsc::channel();
+    let start = Instant::now();
+    std::thread::spawn(move || {
+        let reply = owner_reply(&sock, request.as_bytes(), start, timeout, max);
+        crate::discard::harmless(tx.send(reply)); // keep: the caller may already have timed out
+    });
+    rx.recv_timeout(wait.saturating_sub(start.elapsed())).ok().flatten()
+}
+
+fn owner_reply(sock: &Path, request: &[u8], start: Instant, timeout: Duration, max: u64) -> Option<String> {
+    let mut s = open_socket(sock).ok()?;
+    send_until(&mut s, request, start, timeout, timeout).ok()?;
+    s.shutdown(std::net::Shutdown::Write).ok()?;
+    let left = timeout.checked_sub(start.elapsed()).filter(|d| !d.is_zero())?;
+    set_read_timeout_if_open(&s, left).ok()?;
+    let mut buf = Vec::new();
+    s.take(max.saturating_add(1)).read_to_end(&mut buf).ok()?;
+    if buf.len() as u64 > max {
+        return None;
     }
+    let (Kind::Ok, body) = frame::decode(&buf).ok()? else { return None };
+    Some(body)
 }
 
 /// The daemon's own status JSON, or what the state dir says when it is down.
