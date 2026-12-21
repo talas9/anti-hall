@@ -594,7 +594,7 @@ var cb = {
     if (limit === null && result && result.source === 'codex-transcript' && codex) {
       limit = cb.n('ctxbudget.codex_fallback_limit');
       limitSource = 'base';
-      if ((cfg.child || cfg.pendingLane) && max !== null) {
+      if (cfg.child && max !== null) {
         var scaled = Math.floor(max * cb.n('ctxbudget.codex_lane_fallback_pct') / 100);
         if (scaled > limit) { limit = scaled; limitSource = 'scaled'; }
       }

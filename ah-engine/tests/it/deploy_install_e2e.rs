@@ -908,7 +908,7 @@ mv "$bin.restored" "$bin"
     assert!(output.status.success(), "{text}");
     let proof = std::fs::read_to_string(lab.state.join("native-proof")).unwrap();
     assert!(proof.contains(&super::routine_handoff::legacy_scratch_proof(&lab.state)), "{proof}");
-    assert!(!lab.state.join("update.lock").exists(), "the shell must release its lock");
+    assert!(!lab.state.join("update.lock").exists(), "no update lock should remain after rollback exits");
     assert!(!lab.root.join("engine/install-check.toml").exists(), "{text}");
     assert_eq!(std::fs::read(lab.state.join("bin/ah-engine")).unwrap(), previous_binary);
     assert_eq!(

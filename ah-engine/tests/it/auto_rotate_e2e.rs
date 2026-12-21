@@ -2727,8 +2727,10 @@ fn lane_window_pending_lookup_keeps_the_child_window_until_the_role_resolves() {
     use serde_json::json;
     for (tag, lookup, recorded_lead, used, expected) in [
         ("pending", "{cold:true}", false, 165_000, 0),
-        ("refresh", "{child:false,staleLead:true}", false, 165_000, 0),
-        ("order", "{child:false,staleLead:true}", false, 400_000, 2),
+        ("refresh", "{child:false,staleLead:true}", false, 165_000, 2),
+        ("resolved", "{child:false}", false, 165_000, 2),
+        ("uncacheable", "{cold:true,uncacheable:true}", false, 165_000, 2),
+        ("order", "{child:false,staleLead:true}", false, 155_000, 2),
         ("explicit", "{child:false,staleLead:true}", false, 160_000, 2),
         ("disabled", "{child:false,staleLead:true}", false, 160_000, 2),
         ("lead", "{cold:true}", true, 165_000, 2),
