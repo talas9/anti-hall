@@ -475,6 +475,49 @@ fn a_test_run_in_flight_holds_off_the_pause_like_a_build_1531() {
     assert!(marker.exists(), "a command that is no test runner holds nothing off");
 }
 
+/// PR #1533 review (P3): a test run is matched per top-level segment with its quoted strings blanked, at the program the segment runs
+/// (agent_tracker.patterns.test), like a check: a word in an argument (`echo jest`, `rg 'cargo test' src`) is no test run and holds
+/// nothing off, while a runner behind a `cd`, an assignment or a lock/nice wrapper still does.
+#[test]
+fn a_test_word_in_an_argument_holds_nothing_off_1533() {
+    let h = home("burn1533-test");
+    let n = now0();
+    let p = sess(&h, "s1");
+    let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("s1.json");
+    write(&p, &[prompt(n - 7 * MIN, "/w"), asst(n - 6 * MIN, "m0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+    let mut st = State::default();
+    ticks(&h, &mut st, &[n - 5 * MIN]);
+    append(&p, &[asst(n + MIN, "m1", 3_500_000, 10, json!([{"type": "text", "text": "planning"}]), None)]);
+    ticks(&h, &mut st, &[n + 2 * MIN]);
+    assert!(marker.exists(), "no call in flight: the pause stands");
+    let mut t = n + 3 * MIN;
+    for (k, (cmd, holds)) in [
+        ("sleep 600 && echo jest", false),
+        ("long_job && echo jest", false),
+        ("rg 'cargo test' src", false),
+        ("echo \"npm test\"", false),
+        ("grep -rn pytest docs", false),
+        ("cat notes/go test.md", false),
+        ("HOME=/x lockf -k /tmp/l cargo test -j 4", true),
+        ("cd w && cargo test", true),
+        ("npx jest --ci", true),
+        ("python3 -m pytest -x", true),
+        ("timeout 600 go test ./...", true),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let id = format!("u{k}");
+        append(&p, &[tool(t, &format!("mu{k}"), 10, &id, "Bash", json!({"command": cmd}))]);
+        ticks(&h, &mut st, &[t + MIN / 2]);
+        assert_eq!(!marker.exists(), *holds, "`{cmd}` in flight holds the pause off: {holds}");
+        append(&p, &[result(t + MIN, &id, "error: aborted", false)]);
+        ticks(&h, &mut st, &[t + MIN + MIN / 2]);
+        assert!(marker.exists(), "`{cmd}` ended with no outcome: the pause stands");
+        t += 2 * MIN;
+    }
+}
+
 /// Issue #1531: `cd ~`, `cd ~/dir`, `cd $HOME/dir` and `cd ${HOME}/dir` are followed to the account's home directory, so repo state is
 /// read from the clone the agent changed into; any other expansion stays unresolved.
 #[test]

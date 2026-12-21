@@ -600,7 +600,8 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
             class = "merge".into();
         } else if ran_hit("deploy") {
             class = "deploy".into();
-        } else if pat("test").is_some_and(|r| r.is_match(arg)) {
+        } else if seg_hit("test") {
+            // per segment at the program it runs, like check (PR #1533): `long_job && echo jest` runs no test
             class = "test".into();
         } else if pat("build").is_some_and(|r| r.is_match(arg)) {
             class = "build".into();
