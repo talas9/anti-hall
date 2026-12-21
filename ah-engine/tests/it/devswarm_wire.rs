@@ -504,17 +504,28 @@ fn an_edge_inside_the_sweep_gap_is_not_lost() {
     let w = world("gap");
     let stub = Arc::new(Stub::default());
     // the event path owns a plain edge's archive; with it off the edge's sweep is the one the gap holds back
-    let wire = wire_with(&w, &stub, Executor::Engine, &[("ANTIHALL_DEVSWARM_AUTO_ARCHIVE_EVENT_TRIGGER", "false")]).with_act_gap(400);
+    let gap = 400;
+    let mut wire = wire_with(&w, &stub, Executor::Engine, &[("ANTIHALL_DEVSWARM_AUTO_ARCHIVE_EVENT_TRIGGER", "false")]).with_act_gap(gap);
+    // Startup records the sweep time before doing its work. Keep that work and
+    // the database rewrite from spending the gap under load.
+    let start = now();
+    wire.set_sweep_time_for_test(start);
     stub.git_fail.lock().unwrap().push("status".into());
     wire.reconcile(Cause::Startup);
     stub.git_fail.lock().unwrap().clear();
     app_db(&w, "merged");
+    let due = start + gap;
+    wire.set_sweep_time_for_test(due - 1);
     wire.reconcile(Cause::Event);
+    assert_eq!(wire.act_due_in(due - 1), Some(1), "the edge queued a sweep");
     assert!(archives(&stub).is_empty(), "the gap is still open: the sweep waits");
     wire.act_if_pending();
     assert!(archives(&stub).is_empty(), "and is not run early");
-    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(wire.act_due_in(due - 1), Some(1), "an early poll keeps the pending sweep");
+    wire.set_sweep_time_for_test(due);
+    assert_eq!(wire.act_due_in(due), Some(0));
     wire.act_if_pending();
+    assert_eq!(wire.act_due_in(due), None);
     assert_eq!(archives(&stub).len(), 1, "the edge's sweep ran once the gap passed");
     wire.act_if_pending();
     assert_eq!(archives(&stub).len(), 1);
