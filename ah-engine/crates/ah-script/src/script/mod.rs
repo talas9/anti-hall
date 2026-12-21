@@ -57,6 +57,7 @@ pub mod host_transcript;
 pub mod host_ts;
 pub mod hostlib;
 pub mod recache;
+mod replay;
 pub mod sysmem;
 pub use ah_tasks::script::tasks_cache;
 pub mod tool_use_scan;

@@ -1109,7 +1109,7 @@ impl ReplayRows {
     }
 
     pub(super) fn contains(&self, line: &str) -> bool {
-        if !line.contains('\\') && !self.types.iter().any(|ty| line.contains(ty)) {
+        if !line.contains(r"\u") && !self.types.iter().any(|ty| line.contains(ty) || ty.contains(|c: char| c.is_control() || matches!(c, '\\' | '"' | '/'))) {
             return false;
         }
         self.projection.project_str(line).is_ok_and(|row| row.is_some_and(|v| !crate::transcript::jsonl::is_conversation_row(&v)))
@@ -1264,50 +1264,9 @@ enum ReadMode {
     RangeEntries,
 }
 
-/// A streaming view of the rest of one oversized row. Never let the JSON
-/// reader consume a byte of the next row, including on malformed input.
-struct RowTail<'a, R> {
-    reader: &'a mut R,
-    bytes: usize,
-    ended: bool,
-}
-
-impl<R: std::io::BufRead> std::io::Read for RowTail<'_, R> {
-    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        if self.ended {
-            return Ok(0);
-        }
-        let chunk = self.reader.fill_buf()?;
-        let available = &chunk[..chunk.len().min(out.len())];
-        let n = available.iter().position(|&b| b == b'\n').map_or(available.len(), |i| i + 1);
-        out[..n].copy_from_slice(&available[..n]);
-        self.ended = available[..n].last() == Some(&b'\n');
-        self.reader.consume(n);
-        self.bytes += n;
-        Ok(n)
-    }
-}
-
-impl ReplayRows {
-    /// Detect even a trailing type without buffering the message array. Feed
-    /// the prefix we already have to the same projection as a short line.
-    fn oversized(&self, prefix: &[u8], tail: &mut impl std::io::Read) -> Option<bool> {
-        use serde::Deserializer;
-        use std::io::Read;
-        let mut de = serde_json::Deserializer::from_reader(prefix.chain(&mut *tail));
-        let skip = match de.deserialize_map(Cut { node: &self.projection }).and_then(|row| de.end().map(|()| row)) {
-            Ok(row) => !crate::transcript::jsonl::is_conversation_row(&row),
-            Err(e) if e.is_io() => return None,
-            Err(_) => false,
-        };
-        std::io::copy(tail, &mut std::io::sink()).ok()?;
-        Some(skip)
-    }
-}
-
 /// The bounded line reader: from `from` (else the last window), at most `window` bytes and `max_lines` lines; a line over
-/// `line_max` is skipped without being buffered. `partial_last`: hand a last line with no newline to `each` too (a tail read);
-/// else it is left unread (`next` stops before it).
+/// `line_max` is never buffered in full. Entry reads skip configured replays, raw reads keep all lines.
+/// Tail reads include the last line without a newline. A forward read leaves it for the next call.
 fn range_scan(
     path: &str,
     from: Option<u64>,
@@ -1372,8 +1331,8 @@ fn range_scan(
             if !over && buf.len() + take > line_max.saturating_add(1) {
                 over = true;
                 if !first && let Some(filter) = &replays {
-                    let mut tail = RowTail { reader: &mut r, bytes: 0, ended: false };
-                    replay = filter.oversized(&buf, &mut tail)?;
+                    let mut tail = super::replay::RowTail { reader: &mut r, bytes: 0, ended: false };
+                    replay = super::replay::oversized(&filter.types, &buf, &mut tail, line_max)?;
                     total += tail.bytes;
                     ended = tail.ended;
                     break;
