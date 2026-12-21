@@ -4586,8 +4586,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `speculation_guard.outcome_override` | `user-override` |  |  | Outcome recorded for the previous block when the user skipped the guard. |
 | `speculation_guard.outcome_repeat` | `repeat-speculation` |  |  | Outcome recorded for the previous block when this reply hedges again. |
 | `speculation_guard.prune_prefix` | `speculation-guard-state` |  |  | Prefix of the stale-file sweep of the per-session state files. |
-| `speculation_guard.question_after_re` | `^[^.!?;:,\n]*\?` |  |  | A question mark ending the hedge clause, without crossing a sentence, line or clause boundary. |
-| `speculation_guard.question_before_re` | `\bwhat[ \t]+$\|(?:\bwhether\|(?:^\|[.!?:;\n]\s*\|\b(?:ask\|asked\|check\|decide\|dete...` |  |  | An interrogative immediately before a hedge, or an indirect question with a subject. Keep relative clauses and following assertions in scope for the claim check. |
+| `speculation_guard.question_boundary_re` | `[.!?:;,\n—]\|--\|\b(?:so\|and)\b` |  |  | Where a possible question clause ends. A separate offer to check a claim does not cover the claim. |
+| `speculation_guard.question_indirect_re` | `\bwhether\b\|\b(?:ask\|asked\|check\|decide\|determine\|explain\|identify\|find out)\...` |  |  | An embedded question before a hedge. Restrict tell to an imperative, leaving assertions of knowledge subject to the claim check. |
+| `speculation_guard.question_start_re` | `^\s*(?:who\|whom\|whose\|what\|when\|where\|which\|why\|how\|am\|is\|are\|was\|were\|do\|doe...` |  |  | Auxiliaries and question words at the start of a clause that also ends in a question mark. |
 | `speculation_guard.quote_char` | `"` |  |  | The straight double quote that pairs within one line. |
 | `speculation_guard.quote_line_re` | `^[ \t]{0,3}>` |  |  | Regex source of a blockquote line (up to three spaces of indent, then a greater-than sign). |
 | `speculation_guard.quote_separators` | `2 entries, 2 entries, 2 entries, 2 entries` |  |  | Where a blockquote line turns from the quoted material to the session's own words (an em dash, a double hyphen between spaces, a semicolon or comma then so); the earliest wins. |
@@ -17808,6 +17809,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm_proof.session_flags` | `--session-id, --resume` |  |  | Claude launch flags whose following argument names the recorded launch session. |
 | `cm_proof.terminal_env` | `ORCA_TERMINAL_HANDLE` |  |  | Spawn environment field binding a Claude process to its Orca terminal. |
 | `cm_proof.uuid_re` | `^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$` |  |  | Canonical Claude session UUID, also used after terminal clear. |
+
+### response_guards.toml / speculation_guard
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `speculation_guard.question_after_re` | `^[^.!?;:,\n]*\?` |  |  | A question mark ending the hedge clause, without crossing a sentence, line or clause boundary. |
+| `speculation_guard.question_before_re` | `\bwhat[ \t]+$\|(?:\bwhether\|(?:^\|[.!?:;\n]\s*\|\b(?:ask\|asked\|check\|decide\|dete...` |  |  | An interrogative immediately before a hedge, or an indirect question with a subject. Keep relative clauses and following assertions in scope for the claim check. |
 
 ## Messages
 

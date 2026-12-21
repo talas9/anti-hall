@@ -88,6 +88,18 @@ function sgClaim(text) {
   return false;
 }
 
+// A direct question needs both interrogative form and a question mark in
+// the same clause. An embedded question can end in a full stop.
+function sgQuestion(text, start, end) {
+  var boundary = ah.cfg('speculation_guard.question_boundary_re');
+  var cuts = ah.re.findAll(boundary, 'i', text.slice(0, start));
+  var before = text.slice(cuts.length ? cuts[cuts.length - 1][1] : 0, start);
+  if (sgT('speculation_guard.question_indirect_re', 'i', before)) return true;
+  if (!sgT('speculation_guard.question_start_re', 'i', before)) return false;
+  var stop = ah.re.find(boundary, 'i', text.slice(end));
+  return stop !== null && text.charAt(end + stop[0]) === '?';
+}
+
 // The first hedge, in pattern order, that is not exempt: {text, at} or null.
 function sgHit(text) {
   var markers = ah.cfg('speculation_guard.markers'), modal = ah.cfg('speculation_guard.modal_markers');
@@ -97,8 +109,7 @@ function sgHit(text) {
     var first = text.slice(all[0][0], all[0][1]), isModal = modal.indexOf(first.toLowerCase()) >= 0;
     for (var j = 0; j < all.length; j++) {
       // A question exempts only this occurrence. A later assertion can use the same words.
-      if (sgT('speculation_guard.question_after_re', '', text.slice(all[j][1])) ||
-          sgT('speculation_guard.question_before_re', 'i', text.slice(0, all[j][0]))) continue;
+      if (sgQuestion(text, all[j][0], all[j][1])) continue;
       if (isModal && sgObligation(text, all[j][0], all[j][1])) continue;
       if (sgLocalAck(text, all[j][1])) continue; // a hedge its own sentence labels honest, after it, is not a guess
       return { text: text.slice(all[j][0], all[j][1]), at: all[j][0] };

@@ -1960,7 +1960,7 @@ doc = "The whole in a percentage."
 value = 100
 |AH-END
 |AH-ENTRY-0
-response_guards.toml	32322	47aa6cc327799cbad305cf61319559909631e4455be67f1d67c1afab19963ab0
+response_guards.toml	32574	a1b25817febd762820d5ed3438678d7d50ddaaf0df8265a1713051f729638fdd
 # ah-engine shipped defaults for the response-correctness checks ported from Node: speculation-guard, speculation-judge,
 # claim-ledger and output-verify-guard, and the helpers they share (checks::replykit). Format: see the header of
 # engine.toml. Regex sources use JavaScript syntax (the Node hooks are the authority) and are translated by
@@ -2145,13 +2145,17 @@ value = '[.!?]+(?:\s|[*_)\]]*[A-Z(])|\n+'
 doc = "Regex sources (case-sensitive) of the acknowledgments that make hedging honest: a file:line citation such as main.js:42."
 value = ['\b\w+\.\w+:\d+\b']
 
-[speculation_guard.question_before_re]
-doc = "An interrogative immediately before a hedge, or an indirect question with a subject. Keep relative clauses and following assertions in scope for the claim check."
-value = '\bwhat[ \t]+$|(?:\bwhether|(?:^|[.!?:;\n]\s*|\b(?:ask|asked|check|decide|determine|explain|identify|say|tell|know|find out)\s+)(?:what|which))\b[^.!?:;,\n]*[ \t]$'
+[speculation_guard.question_boundary_re]
+doc = "Where a possible question clause ends. A separate offer to check a claim does not cover the claim."
+value = '[.!?:;,\n—]|--|\b(?:so|and)\b'
 
-[speculation_guard.question_after_re]
-doc = "A question mark ending the hedge clause, without crossing a sentence, line or clause boundary."
-value = '^[^.!?;:,\n]*\?'
+[speculation_guard.question_start_re]
+doc = "Auxiliaries and question words at the start of a clause that also ends in a question mark."
+value = '^\s*(?:who|whom|whose|what|when|where|which|why|how|am|is|are|was|were|do|does|did|have|has|had|can|could|will|would|shall|should|may|might|must)\b'
+
+[speculation_guard.question_indirect_re]
+doc = "An embedded question before a hedge. Restrict tell to an imperative, leaving assertions of knowledge subject to the claim check."
+value = '\bwhether\b|\b(?:ask|asked|check|decide|determine|explain|identify|find out)\s+(?:what|which)\b|^\s*tell\b.*\b(?:what|which)\b'
 
 [speculation_guard.obligation_re]
 doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess."
