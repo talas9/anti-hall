@@ -2211,6 +2211,68 @@ mod tests {
     }
 
     #[test]
+    fn the_last_unacked_socket_stays_open_until_the_no_heartbeat_hold() {
+        let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _st = KickState::new("no-beat");
+        let sock = paths::socket();
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let deadline = defaults::millis("wire.ack_timeout_ms") * 3;
+        let window = deadline * 10;
+        let peer = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            c.set_read_timeout(Some(window)).unwrap();
+            read_tagged(&mut c);
+            assert_eq!(c.read(&mut [0]).unwrap(), 0, "the client closed without resending");
+            Instant::now()
+        });
+        assert!(health::heartbeat_of_lock_holder().is_none());
+        let start = Instant::now();
+        let result = once_ack(&sock, b"V 0.1.0\nE {}\n{}", deadline, window, defaults::num("wire.max_retries"));
+        let closed = peer.join().unwrap();
+        assert!(closed.duration_since(start) >= deadline, "the final request was dropped before the stall gate");
+        let Once::Done(Exch::Slow(reason)) = result else { panic!("missing heartbeat must yield a capacity hold") };
+        assert!(reason.contains("unknown"), "the progress gate, not the outer window, ended the wait: {reason}");
+    }
+
+    #[test]
+    fn an_ack_past_the_deadline_can_still_deliver_a_progressing_reply() {
+        let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let st = KickState::new("past-deadline");
+        let sock = paths::socket();
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let deadline = defaults::millis("wire.ack_timeout_ms");
+        let poll = defaults::millis("client.heartbeat_poll_ms");
+        let window = defaults::millis("client.progress_stale_ms") * 2;
+        let pid = std::process::id();
+        std::fs::write(paths::lock_for(&sock), pid.to_string()).unwrap();
+        let beat = |progress: &str| crate::atomic::write(state_file("heartbeat"), format!("{pid}\nstart\nexe\ndir\n{progress}\n")).unwrap();
+        beat("iiiiiiiiii");
+        assert!(health::heartbeat_of_lock_holder().unwrap().idle);
+        let phases = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let (mut c, _) = listener.accept().unwrap();
+                c.set_read_timeout(Some(window)).unwrap();
+                read_tagged(&mut c);
+                std::thread::sleep(deadline + poll);
+                c.write_all(&crate::wire::ack_req(1)).unwrap();
+                // The first idle sample can predate the worker taking this call.
+                // Publish progress while the client waits for the late verdict.
+                std::thread::sleep(poll * 2);
+                beat("0000000000");
+                std::thread::sleep(poll * 2);
+                c.write_all(&frame::encode(Kind::Ok, "guard verdict")).unwrap();
+                read_res(&mut c)
+            });
+            let result = once_ack(&sock, b"V 0.1.0\nE {}\n{}", deadline, window, defaults::num("wire.max_retries"));
+            finish_ack();
+            assert!(matches!(result, Once::Done(Exch::Reply(Kind::Ok, body)) if body == "guard verdict"));
+            peer.join().unwrap()
+        });
+        assert!(u128::from(phases.req_ack_us) >= deadline.as_micros());
+        assert_eq!(st.count("client_late", None), 1, "the reply crossed the original deadline");
+    }
+
+    #[test]
     fn a_late_ack_on_the_final_connection_still_delivers_the_verdict() {
         let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = scratch("late-ack");
