@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	110526	01b4d8a73a8df7b879a96f495e3566d18044fdb3f6fe2af46d7760667059c222
+dispatch.toml	110907	e0cb56d4da43c5501b65d5f389ecebca4e431a182bd329cc17fe3ecb936d7e13
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -139,6 +139,10 @@ value = { claude = 10000, codex = 10000 }
 [dispatch.msg_context_over_cap]
 doc = "Event-log detail when the joined additionalContext of an event is over the host's inline cap."
 value = "joined context is {len} characters, over the {cap} the host delivers inline"
+
+[dispatch.cold_wait_events]
+doc = "Additional events that wait for a starting daemon before sending their checks once. SessionStart resets prompt deduplication after context loss. The wait shares client.cold_guard_wait_ms within the normal client window. These events keep their own failure policy. An empty list restores immediate return on cold start."
+value = ["SessionStart"]
 
 [dispatch.guard_events]
 doc = "Events whose hooks can block (guards): PreToolUse and PermissionRequest decide a tool call (Claude ignores exit 2 on PermissionRequest, so a fail-closed exit 2 there is harmless, and the event stays listed so a hook registered on it later is guarded from the start), Stop and SubagentStop can refuse to let the agent finish. When the dispatcher cannot run the Node hook of such an event it fails CLOSED (exit 2 with dispatch.msg_fail_closed): a deferral there must never read as an allow (D74)."

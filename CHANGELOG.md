@@ -8,6 +8,10 @@ the update.
 
 ## Unreleased
 
+- Claude and Codex now wait for a cold daemon on `SessionStart` so the first
+  request can reset prompt deduplication after compaction or resume. The wait
+  is bounded and can be disabled with an empty `dispatch.cold_wait_events` list.
+
 - The transcript reader `rangeEntries` now leaves an oversized final row pending
   until its newline arrives. Previously it advanced the cursor and returned
   `null` before the writer finished. Completed oversized conversation rows

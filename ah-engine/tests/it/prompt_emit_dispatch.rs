@@ -139,38 +139,28 @@ fn session_start_marks_the_context_loss_through_the_dispatcher() {
         let p = serde_json::json!({"session_id": "rs", "cwd": "/tmp", "hook_event_name": "SessionStart", "source": "compact"}).to_string();
         let file = e.home().join(".anti-hall/emit-dedupe/dedupe-rs.json");
         let start = std::time::Instant::now();
-        // A cold SessionStart starts the daemon and returns without queuing the
-        // request. Only the first call can warn, so silence is not readiness.
-        let dispatch = |cold: bool| {
-            let (code, out, err) = e.run(&args, in_process, &p, &[]);
-            assert!(
-                code == 0 && (err.is_empty() || (cold && err.starts_with("anti-hall: the engine did not answer this SessionStart call"))),
-                "{code} {err} {out}"
-            );
-            !err.is_empty()
-        };
-        let warned = dispatch(!in_process);
-        let mut attempts = 1;
-        if !in_process && !file.exists() {
-            let socket = ah_engine::paths::socket_in(&e.state());
-            while ah_engine::client::ping(&socket).is_none() {
-                assert!(start.elapsed() < common::READY_CEILING, "SessionStart daemon never answered ping after {:?}", start.elapsed());
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            // The first call may have finished while we waited for the ping.
-            if !file.exists() {
-                dispatch(false);
-                attempts += 1;
-            }
-        }
-        // Preserve a missing file or read error separately from an empty or incomplete record.
-        let read = std::fs::read_to_string(&file);
+        // The host sends this once. There is no later request to replay a lost reset.
+        let (code, out, err) = e.run(&args, in_process, &p, &[]);
         let elapsed = start.elapsed();
-        eprintln!("SessionStart in_process={in_process} attempts={attempts} cold_warning={warned} elapsed={elapsed:?} reset={read:?}");
+        let read = std::fs::read_to_string(&file);
+        eprintln!("SessionStart in_process={in_process} elapsed={elapsed:?} reset={read:?}");
+        assert!(code == 0 && err.is_empty(), "{code} {err} {out}");
         let text = read.unwrap();
         assert!(text.starts_with("{\"__reset\":{\"resetAt\":") && text.contains("\"lastSeenAt\":"), "{text:?}");
         e.stop();
     }
+}
+
+#[test]
+fn session_start_warns_when_no_daemon_can_start() {
+    let e = Env::new("reset-nospawn");
+    let map = e.map("SessionStart", "none");
+    let args = ["hook", "--event", "SessionStart", "--fallback-map", map.to_str().unwrap()];
+    let p = r#"{"session_id":"rs","cwd":"/tmp","hook_event_name":"SessionStart","source":"compact"}"#;
+    let (code, out, err) = e.run(&args, false, p, &[("AH_ENGINE_NOSPAWN", "1")]);
+    assert_eq!(code, 0, "{err} {out}");
+    assert!(err.starts_with("anti-hall: the engine did not answer this SessionStart call"), "{err:?}");
+    assert!(!e.home().join(".anti-hall/emit-dedupe/dedupe-rs.json").exists());
 }
 
 #[test]

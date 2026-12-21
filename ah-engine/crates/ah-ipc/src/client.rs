@@ -74,7 +74,7 @@ pub fn arm_risky_call(event: Option<&str>, raw: &str) {
 }
 
 /// Mark the calls this thread makes next as a guard event's (or not): a guard call that finds no daemon waits for one to start
-/// (`client.cold_guard_wait_ms`) instead of answering nothing; prompts and advisories never wait.
+/// (`client.cold_guard_wait_ms`). The dispatcher can also request this wait without marking a call as a guard.
 pub fn set_guard_call(on: bool) {
     GUARD_CALL.set(on);
 }
@@ -1245,17 +1245,24 @@ fn engine_attempt(raw: &str, cfg: &ClientConfig) -> Option<String> {
     attempt(payload.as_bytes(), cfg, false)
 }
 
+enum ColdStart {
+    Immediate,
+    Brief,
+    WaitForReady,
+}
+
 /// Send one request (a hook `V` or a dispatch `D` request) to the daemon, starting it when none answers. `None` =
-/// fail open for hook callers; with `answer_now` a cold start does not wait (the dispatcher's own callers).
+/// fail open for hook callers. Outside guard calls, wait briefly for our own spawn unless `answer_now`.
 pub fn attempt(payload: &[u8], cfg: &ClientConfig, answer_now: bool) -> Option<String> {
-    attempt_with(payload, cfg, answer_now, false)
+    attempt_with(payload, cfg, if answer_now { ColdStart::Immediate } else { ColdStart::Brief }, false)
 }
 
 /// [`attempt`] for a caller that may still run Node hooks after an OK reply (its answers can contain a deferral): the wait marker
 /// stays in place after the reply, so the wrapper's watchdog keeps its extended window while that work is unresolved. The caller
-/// ends it with [`release_wait_marker`] once its final result is ready.
+/// ends it with [`release_wait_marker`] once its final result is ready. With `answer_now` false, wait for readiness
+/// even when another client started the daemon. Poll only the control socket so a stateful request is sent once.
 pub fn attempt_holding_wait(payload: &[u8], cfg: &ClientConfig, answer_now: bool) -> Option<String> {
-    attempt_with(payload, cfg, answer_now, true)
+    attempt_with(payload, cfg, if answer_now { ColdStart::Immediate } else { ColdStart::WaitForReady }, true)
 }
 
 /// Remove the wait marker: the call's final result is ready.
@@ -1263,11 +1270,11 @@ pub fn release_wait_marker() {
     wait_marker(false);
 }
 
-fn attempt_with(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_on_ok: bool) -> Option<String> {
+fn attempt_with(payload: &[u8], cfg: &ClientConfig, cold: ColdStart, hold_wait_on_ok: bool) -> Option<String> {
     // T-102: a RISKY call is not held on the slow marker alone (the marker is a machine-wide streak any session can trip): it asks
     // the daemon and waits `client.risky_wait_ms` for a real verdict. Every other branch keeps its own outcome (the down marker, the
     // #910 hold cap, the crash-loop backstop, an absent daemon with spawning off); a daemon that is late again ends as load (held).
-    attempt_core(payload, cfg, answer_now, hold_wait_on_ok, RISKY_CALL.get() && daemon_slow_marked())
+    attempt_core(payload, cfg, cold, hold_wait_on_ok, RISKY_CALL.get() && daemon_slow_marked())
 }
 
 /// [`wait_window`] for a risky call: the event's `client.risky_wait_ms` (stretched by the load factor, less the same margin).
@@ -1277,7 +1284,7 @@ fn risky_window(deadline: Duration) -> Duration {
     deadline.max(ends)
 }
 
-fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_on_ok: bool, bypass: bool) -> Option<String> {
+fn attempt_core(payload: &[u8], cfg: &ClientConfig, cold: ColdStart, hold_wait_on_ok: bool, bypass: bool) -> Option<String> {
     LAST_NON_OK_REPLY.set(false);
     LAST_BUSY_REPLY.set(false);
     LAST_SLOW.set(false);
@@ -1426,8 +1433,9 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             }
             // a guard call waits only for a daemon that is really starting; with spawning disabled (no daemon will come) it keeps
             // the unavailable contract: fail open, run no hooks
-            if !GUARD_CALL.get() || defaults::env_var("nospawn").is_some() {
-                let r = absent_unguarded(&sock, payload, cfg, answer_now);
+            let wait = GUARD_CALL.get() || matches!(cold, ColdStart::WaitForReady);
+            if !wait || defaults::env_var("nospawn").is_some() {
+                let r = absent_unguarded(&sock, payload, cfg, !matches!(cold, ColdStart::Brief));
                 // no daemon will come for a guard call: the engine cannot answer, so a hold-class call is held, the rest pass (#885)
                 if r.is_none() && GUARD_CALL.get() {
                     LAST_SLOW.set(true);
@@ -1439,7 +1447,8 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
     }
 }
 
-/// No daemon listens, spawning is allowed, and this is a guard event's call: a daemon is really starting. The call that takes the
+/// A guard or a dispatch.cold_wait_events call found no listener and spawning is allowed. Only the transport is shared:
+/// dispatch still applies the event's own failure policy. The call that takes the
 /// spawn lock starts it; a call that finds the lock held finds it being started by another call. Both wait for it to answer within
 /// `client.cold_guard_wait_ms` (the wait marker stays, so the wrapper's watchdog grants the slow window), then send the request once,
 /// on one connection, for what is left of the slow window (`wait_window`): one absolute budget, so the call never outlives the
