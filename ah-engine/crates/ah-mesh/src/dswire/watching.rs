@@ -254,6 +254,15 @@ fn until(at: Instant, now: Instant, cap: Duration) -> Duration {
     at.saturating_duration_since(now).min(cap)
 }
 
+/// Bound the watcher's next wait by the earliest pending action, respecting the busy-loop floor.
+pub fn action_wait(w: &Wire, mut sleep: Duration, min_sleep: Duration) -> Duration {
+    let now = w.now_ms();
+    for ms in [w.act_due_in(now), w.events_due_in(now), w.stall_due_in(now)].into_iter().flatten() {
+        sleep = sleep.min(Duration::from_millis(ms.max(0) as u64));
+    }
+    sleep.max(min_sleep)
+}
+
 /// The thread body: reconcile at start, then one reconcile per hint (a state file event, a commit seen in a held SQLite file) at
 /// most once per `devswarm_wire.reconcile_min_gap_ms` (a hint inside the gap is folded into the reconcile at its end, never
 /// dropped), until `stop` says the daemon is draining. The thread sleeps until the next thing is due, never longer than
@@ -323,11 +332,7 @@ pub fn run(w: &Wire, stop: &dyn Fn() -> bool) {
         if w.jev.unsaved() {
             sleep = sleep.min(until(l.next_flush, now, tun.wait));
         }
-        let now_ms = w.now_ms();
-        for ms in [w.act_due_in(now_ms), w.events_due_in(now_ms), w.stall_due_in(now_ms)].into_iter().flatten() {
-            sleep = sleep.min(Duration::from_millis(ms.max(0) as u64));
-        }
-        if let Some(batch) = l.watcher.next(sleep.max(tun.min_sleep)) {
+        if let Some(batch) = l.watcher.next(action_wait(w, sleep, tun.min_sleep)) {
             work::add(&work::BATCHES, 1);
             work::add(&work::PATHS, batch.paths.len() as u64);
             crate::threads::tally(&format!("dswire_batches.{}", batch_role(&batch.paths)), 1);

@@ -500,6 +500,26 @@ fn a_storm_of_real_changes_costs_at_most_one_reconcile_per_gap() {
 }
 
 #[test]
+fn watcher_wakes_for_a_pending_sweep_without_another_event() {
+    let w = world("watch-sweep");
+    let mut wire = wire(&w, &Arc::new(Stub::default()), Executor::Node).with_act_gap(400);
+    let start = now();
+    let floor = Duration::from_millis(10);
+    let idle = Duration::from_secs(1);
+    wire.set_time_for_test(start);
+    wire.act_sweeps(true);
+    assert_eq!(watching::action_wait(&wire, idle, floor), idle);
+    wire.act_sweeps(false); // a request inside the gap queues a sweep
+    wire.set_time_for_test(start + 300);
+    assert_eq!(watching::action_wait(&wire, idle, floor), Duration::from_millis(100));
+    assert_eq!(watching::action_wait(&wire, Duration::from_millis(50), floor), Duration::from_millis(50));
+    wire.set_time_for_test(start + 400);
+    assert_eq!(watching::action_wait(&wire, idle, floor), floor);
+    wire.act_if_pending();
+    assert_eq!(watching::action_wait(&wire, idle, floor), idle);
+}
+
+#[test]
 fn an_edge_inside_the_sweep_gap_is_not_lost() {
     let w = world("gap");
     let stub = Arc::new(Stub::default());
@@ -1575,6 +1595,7 @@ fn the_silence_clock_reaching_stall_ms_re_reads_the_state_without_an_event() {
     assert_eq!(pokes(&stub), 0, "the clock has not reached stall_ms yet");
     // The timer is due at 600 ms. Silence requires an age strictly greater than stall_ms.
     assert_eq!(wire.stall_due_in(beat + 600), Some(0));
+    assert_eq!(ah_engine::devswarm_rt::state::silence(wire.rt.cfg(), Some(beat), &[], beat + 600), Some((false, beat)));
     wire.set_time_for_test(beat + 601);
     wire.stall_tick(); // no file event, no periodic tick: the deadline itself triggers the read
     assert_eq!(wire.rt.current().workspaces["ws-1"].activity.value, ah_engine::devswarm_rt::state::Activity::Stuck);
