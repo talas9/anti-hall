@@ -134,8 +134,7 @@ const RESET_PAYLOAD: &str = r#"{"session_id":"rs","cwd":"/tmp","hook_event_name"
 
 fn reset_plugin(e: &Env) -> PathBuf {
     let root = e.dir.join("plugin");
-    std::fs::create_dir_all(&root).unwrap();
-    assert!(std::process::Command::new("cp").arg("-R").arg(common::plugin_root().join("engine")).arg(&root).status().unwrap().success());
+    super::deploy_defaults_gate::copy_dir(&common::plugin_root().join("engine"), &root.join("engine"));
     // As in reliability's cold-wrapper test, a debug daemon can take longer to bind than the release budget.
     let file = root.join("engine/defaults/engine.toml");
     let text = std::fs::read_to_string(&file).unwrap();
@@ -201,14 +200,53 @@ fn session_start_returns_immediately_with_an_empty_wait_list() {
 
 #[test]
 fn session_start_returns_immediately_with_an_older_plugin() {
+    use ah_engine::{defaults, dispatch};
+    // The normal hook CLI rejects a mismatched schema before dispatch. Use the older-tree reader in a
+    // private process so swapping defaults, HOME and the state directory cannot affect other tests.
+    if let Some(root) = std::env::var_os("RESET_OLDER_FIXTURE") {
+        defaults::with_root_older(Path::new(&root), None, || {
+            assert!(!defaults::has("dispatch.cold_wait_events"));
+            let state = ah_engine::paths::dir();
+            std::fs::create_dir_all(&state).unwrap();
+            // Another client is starting the daemon. Waiting for it would spend the whole cold budget.
+            std::fs::write(state.join(defaults::text("files.spawn_lock")), "").unwrap();
+            let args = dispatch::Args { host: "claude".into(), event: "SessionStart".into(), tool: None, map: None };
+            let start = std::time::Instant::now();
+            let result = dispatch::run(RESET_PAYLOAD, &args);
+            assert_eq!(result.code, 0);
+            assert!(result.err.starts_with("anti-hall: the engine did not answer this SessionStart call"), "{:?}", result.err);
+            assert!(start.elapsed() < common::READY_CEILING / 2);
+            println!("older dispatch returned without waiting");
+        })
+        .unwrap();
+        return;
+    }
     let e = Env::new("reset-older");
     let root = reset_plugin(&e);
+    // Remove both copies. A key missing only from the edited file is restored from pristine.
+    common::remove_pristine_bundles(&root);
     let file = root.join("engine/defaults/dispatch.toml");
     let text = std::fs::read_to_string(&file).unwrap();
     let (before, rest) = text.split_once("[dispatch.cold_wait_events]").unwrap();
     let (_, after) = rest.split_once("\n[").unwrap();
-    std::fs::write(file, format!("{before}[{after}")).unwrap();
-    expect_unanswered_reset(&e, &reset_env(&root));
+    let older = format!("{before}[{after}");
+    std::fs::write(file, &older).unwrap();
+    std::fs::write(root.join("engine/defaults.pristine/dispatch.toml"), older).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "prompt_emit_dispatch::session_start_returns_immediately_with_an_older_plugin", "--nocapture"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", e.home())
+        .env("AH_ENGINE_DIR", e.state())
+        .env("RESET_OLDER_FIXTURE", &root)
+        .env("AH_ENGINE_PLUGIN_ROOT", &root)
+        .env("CLAUDE_PLUGIN_ROOT", &root)
+        .env("AH_ENGINE_SLOW_FALLBACK_MAX_MS", "30000")
+        .current_dir(&e.dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("older dispatch returned without waiting"), "{out:?}");
+    assert!(!e.home().join(".anti-hall/emit-dedupe/dedupe-rs.json").exists());
 }
 
 #[test]
