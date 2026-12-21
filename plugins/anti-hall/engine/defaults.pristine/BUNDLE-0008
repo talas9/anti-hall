@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	180416	94413f51d6c53962446d88a1bb30de2f857c41c8638ecd5fd73df7fafa901a4b
+engine.toml	180775	4fd297bbe37d46c61f68a85af6128e2b232dccc0397812b28a8d880393711645
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -1087,9 +1087,16 @@ doc = "Largest stored value."
 value = 65536
 unit = "bytes"
 [health.log_cap]
-doc = "Event log size above which it is trimmed to its last log_keep_lines lines."
+doc = "Trim the event log above this size. Keep the newest whole lines that fit both log_low_water_pct of this cap and log_keep_lines."
 value = 65536
 unit = "bytes"
+
+[health.log_low_water_pct]
+doc = "After a size-triggered trim, keep at most this percentage of health.log_cap for the event log and of agent_tracker.limits.series_max_bytes for the agent series. Each file reserves the remaining space for new rows."
+value = 75
+unit = "%"
+min = 1
+max = 99
 
 [health.log_queue]
 doc = "Lines the daemon's log thread can hold before a worker appends its line itself. The daemon queues every event-log line to one thread that writes them in batches (the per-line stat, lock, open and write were where the four workers waited under load); other processes still append directly."
@@ -1118,7 +1125,7 @@ doc = "Event-log detail when the exit flush gave up: the log queue stayed full o
 value = "event log not flushed at exit: its queue was full or its writer gone"
 
 [health.log_keep_lines]
-doc = "Lines kept when the event log is trimmed."
+doc = "Maximum number of lines retained during an event log trim."
 value = 200
 
 [health.event_text_max]
