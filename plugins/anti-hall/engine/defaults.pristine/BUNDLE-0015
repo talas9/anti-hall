@@ -1960,7 +1960,7 @@ doc = "The whole in a percentage."
 value = 100
 |AH-END
 |AH-ENTRY-0
-response_guards.toml	33628	f1463f3a32682055607112c987346fdc9d3fe0dc95026d7d6b85e581c9233331
+response_guards.toml	33836	8d37450a657cbccea7fcb0fc52ac1724abedb5644f19fe3c0360c41638ab4bb9
 # ah-engine shipped defaults for the response-correctness checks ported from Node: speculation-guard, speculation-judge,
 # claim-ledger and output-verify-guard, and the helpers they share (checks::replykit). Format: see the header of
 # engine.toml. Regex sources use JavaScript syntax (the Node hooks are the authority) and are translated by
@@ -2158,6 +2158,10 @@ value = '[.!?:;,\n—]|--|\b(?:so|and)\b'
 [speculation_guard.question_auxiliary_re]
 doc = "Require a subject after the auxiliary before the hedge. A bare will or have can instead introduce a statement with an implied subject."
 value = '^\s*(?:am|is|are|was|were|do|does|did|have|has|had|can|could|will|would|shall|should|may|might|must)\s+\w'
+
+[speculation_guard.question_adverb_re]
+doc = "An adverb immediately after the opening auxiliary does not supply the missing subject of a question."
+value = '^\s*\w+\s+(?:now|already|then|also|just|still)\b'
 
 [speculation_guard.question_start_re]
 doc = "Question words at the start of a clause that also ends in a question mark."

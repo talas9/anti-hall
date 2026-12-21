@@ -4587,6 +4587,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `speculation_guard.outcome_override` | `user-override` |  |  | Outcome recorded for the previous block when the user skipped the guard. |
 | `speculation_guard.outcome_repeat` | `repeat-speculation` |  |  | Outcome recorded for the previous block when this reply hedges again. |
 | `speculation_guard.prune_prefix` | `speculation-guard-state` |  |  | Prefix of the stale-file sweep of the per-session state files. |
+| `speculation_guard.question_adverb_re` | `^\s*\w+\s+(?:now\|already\|then\|also\|just\|still)\b` |  |  | An adverb immediately after the opening auxiliary does not supply the missing subject of a question. |
 | `speculation_guard.question_auxiliary_re` | `^\s*(?:am\|is\|are\|was\|were\|do\|does\|did\|have\|has\|had\|can\|could\|will\|would\|shall...` |  |  | Require a subject after the auxiliary before the hedge. A bare will or have can instead introduce a statement with an implied subject. |
 | `speculation_guard.question_boundary_re` | `[.!?:;,\n—]\|--\|\b(?:so\|and\|but\|or\|because\|though\|although)\b\|\bright\s*\?` |  |  | Clause boundaries before a hedge and after a hedge in a question-word clause. A trailing tag cannot turn a statement into a question. |
 | `speculation_guard.question_coordinated_re` | `^\s*(?:what\|which)\s+(?:must\|should\|could\|can)\s+be\s+[a-z]+ed\s+and\s+[a-z]+...` |  |  | A direct question joining two regular past participles under one modal. An offer with its own subject still ends the first clause. |
@@ -17934,7 +17935,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.inv_violated` | Debug-log line for a violated runtime invariant (checked only in debug mode). Placeholder: {what}, the specific check that failed. |
 | `msg.jev_slow` | Log detail (code jev_slow, rate-limited) of a Jev call slower than its SOFT limit; its answer was still used. |
 | `msg.launcher_bad_host` | Printed when --host names a host the launcher does not serve; the default host is used. |
-| `msg.launcher_capacity_hold_cold` | A risky guard call held when the launcher reached its cold start limit before the daemon was ready. Placeholders include {tool} and {rule}. |
+| `msg.launcher_capacity_hold_cold` | A risky guard call held when the launcher reached its cold start limit before the daemon was ready. Emptying this message no longer silences engine commands, which use msg.launcher_capacity_hold_cold_engine independently. Placeholders include {tool} and {rule}. |
 | `msg.launcher_capacity_hold_cold_engine` | An engine command held at the cold start limit. Include the read-only advice. Placeholders include {tool} and {rule}. |
 | `msg.launcher_config_invalid` | Log line when a defaults file is missing or invalid and the built-in copy is used; {file} names it. |
 | `msg.launcher_cpu_hard` | Printed when the launcher passed its hard CPU limit and let the hook through. |

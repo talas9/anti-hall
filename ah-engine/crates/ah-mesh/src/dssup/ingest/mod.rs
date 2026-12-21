@@ -1107,6 +1107,31 @@ mod tests {
     }
 
     #[test]
+    fn a_partly_full_cancelled_queue_advances_only_past_the_accepted_job() {
+        let home = scratch_home("ingest-partial");
+        let st = Settings::from_env(&crate::reqenv::RequestEnv::capture());
+        let mut m = Manager::new(&home.0, Arc::new(|| true), Arc::new(|_, _, _, _, _| {}));
+        // Three worker slots plus the manager. Hold the workers at entry as in the full-queue case.
+        let slots = 3;
+        for old in ["old-a", "old-b"] {
+            let job = Job {
+                project: project(old),
+                st: st.clone(),
+                stop: AtomicBool::new(true).into(),
+                draining: AtomicBool::new(false).into(),
+                run: m.drain.clone(),
+            };
+            assert!(m.jobs.try_push(job, slots));
+        }
+        let projects = [project("first"), project("second"), project("third")];
+        assert!(!m.tick(&projects, &BTreeSet::new(), &st, 0, Cap { max_threads: slots + 1, idle_ttl: i64::MAX }));
+        assert_eq!(m.running.len(), 1);
+        assert!(m.running.contains_key("first"));
+        assert_eq!(m.cursor, 1, "the next tick must retry the second assignment");
+        m.shutdown();
+    }
+
+    #[test]
     fn a_retired_worker_leaves_a_pending_job_for_a_survivor() {
         let jobs = Jobs::default();
         let job = || Job {

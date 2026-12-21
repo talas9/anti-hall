@@ -3823,6 +3823,28 @@ fn the_parent_gate_counts_the_shared_peek_count_when_on_and_the_old_projection_w
 pub(in crate::script) mod claim_evidence_guard {
     use super::*;
 
+    #[test]
+    fn command_fallback_ignores_unresolved_rows_and_keeps_the_last_real_use() {
+        let h = home("ce-unsure");
+        let path = format!("{h}/t.jsonl");
+        let depth = defaults::num("taskstate.js_parse_max_depth") as usize + 1;
+        let unsure = format!("{}\"tool_use\"{}", "[".repeat(depth), "]".repeat(depth));
+        std::fs::write(&path, format!("{}\n{unsure}\n", assistant("a", "", &["first", "last"]))).unwrap();
+        // Exercise the fallback directly because the normal Stop path joins calls to results first.
+        let script = defaults::root().unwrap().join(defaults::text("script.logic_dir")).join("claim-evidence-guard.js");
+        let mut body = std::fs::read_to_string(script).unwrap();
+        // The Stop path defers on an uncertain evidence walk before it can attribute an earlier command.
+        body.push_str(
+            r#"
+            decide = function(p) {
+              var walk = ah.transcript.evidenceWalk(p.path, ah.cfgNum('claim_ledger.window_bytes'), 'Done');
+              return {block: JSON.stringify([walk.unsure, ceCommands(p.path, 1)])};
+            };"#,
+        );
+        put_override(&h, "claim-evidence-guard", &body);
+        assert_eq!(run_forced("claim-evidence-guard", &json!({"path": path}), &env(&h)), Some(Some(Verdict::Block(r#"[true,["last"]]"#.into()))));
+    }
+
     fn assistant(id: &str, text: &str, cmds: &[&str]) -> Value {
         let mut blocks: Vec<Value> =
             cmds.iter().enumerate().map(|(i, c)| json!({"type": "tool_use", "id": format!("u{id}{i}"), "name": "Bash", "input": {"command": c}})).collect();

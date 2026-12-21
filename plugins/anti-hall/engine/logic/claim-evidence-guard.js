@@ -29,6 +29,7 @@ function ceCommands(tp, n) {
   if (items === null) return null;
   var uses = [];
   for (var i = 0; i < items.length; i++) {
+    if (items[i].length < 2) continue; // Unresolved and null rows carry only a sentinel.
     var u = items[i][1];
     for (var j = 0; j < u.length; j++) uses.push(typeof u[j][2] === 'string' ? u[j][2] : '');
   }

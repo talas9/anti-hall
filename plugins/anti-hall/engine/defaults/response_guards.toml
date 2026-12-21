@@ -196,6 +196,10 @@ value = '[.!?:;,\n—]|--|\b(?:so|and)\b'
 doc = "Require a subject after the auxiliary before the hedge. A bare will or have can instead introduce a statement with an implied subject."
 value = '^\s*(?:am|is|are|was|were|do|does|did|have|has|had|can|could|will|would|shall|should|may|might|must)\s+\w'
 
+[speculation_guard.question_adverb_re]
+doc = "An adverb immediately after the opening auxiliary does not supply the missing subject of a question."
+value = '^\s*\w+\s+(?:now|already|then|also|just|still)\b'
+
 [speculation_guard.question_start_re]
 doc = "Question words at the start of a clause that also ends in a question mark."
 value = '^\s*(?:who|whom|whose|what|when|where|which|why|how)\b'
