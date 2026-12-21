@@ -130,17 +130,39 @@ fn check_form(name: &str, check: &str, payload: &str, extra: &[(&str, &str)]) ->
     String::from_utf8_lossy(&ch.wait_with_output().unwrap().stdout).to_string()
 }
 
+const RESET_PAYLOAD: &str = r#"{"session_id":"rs","cwd":"/tmp","hook_event_name":"SessionStart","source":"compact"}"#;
+
+fn reset_plugin(e: &Env) -> PathBuf {
+    let root = e.dir.join("plugin");
+    std::fs::create_dir_all(&root).unwrap();
+    assert!(std::process::Command::new("cp").arg("-R").arg(common::plugin_root().join("engine")).arg(&root).status().unwrap().success());
+    // As in reliability's cold-wrapper test, a debug daemon can take longer to bind than the release budget.
+    let file = root.join("engine/defaults/engine.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let (before, rest) = text.split_once("[client.cold_guard_wait_ms]").unwrap();
+    let (doc, value) = rest.split_once("\nvalue = ").unwrap();
+    let (_, after) = value.split_once('\n').unwrap();
+    std::fs::write(file, format!("{before}[client.cold_guard_wait_ms]{doc}\nvalue = {}\n{after}", common::READY_CEILING.as_millis())).unwrap();
+    root
+}
+
+fn reset_env(root: &Path) -> [(&'static str, &str); 3] {
+    let path = root.to_str().unwrap();
+    // The readiness budget is also capped by the overall late-reply window minus its margin.
+    [("AH_ENGINE_PLUGIN_ROOT", path), ("CLAUDE_PLUGIN_ROOT", path), ("AH_ENGINE_SLOW_FALLBACK_MAX_MS", "30000")]
+}
+
 #[test]
 fn session_start_marks_the_context_loss_through_the_dispatcher() {
     for in_process in [true, false] {
         let e = Env::new(if in_process { "reset-inproc" } else { "reset-daemon" });
         let map = e.map("SessionStart", "none");
         let args = ["hook", "--event", "SessionStart", "--fallback-map", map.to_str().unwrap()];
-        let p = serde_json::json!({"session_id": "rs", "cwd": "/tmp", "hook_event_name": "SessionStart", "source": "compact"}).to_string();
         let file = e.home().join(".anti-hall/emit-dedupe/dedupe-rs.json");
+        let root = if in_process { common::plugin_root() } else { reset_plugin(&e) };
         let start = std::time::Instant::now();
         // The host sends this once. There is no later request to replay a lost reset.
-        let (code, out, err) = e.run(&args, in_process, &p, &[]);
+        let (code, out, err) = e.run(&args, in_process, RESET_PAYLOAD, &reset_env(&root));
         let elapsed = start.elapsed();
         let read = std::fs::read_to_string(&file);
         eprintln!("SessionStart in_process={in_process} elapsed={elapsed:?} reset={read:?}");
@@ -151,16 +173,42 @@ fn session_start_marks_the_context_loss_through_the_dispatcher() {
     }
 }
 
-#[test]
-fn session_start_warns_when_no_daemon_can_start() {
-    let e = Env::new("reset-nospawn");
+fn expect_unanswered_reset(e: &Env, extra: &[(&str, &str)]) {
     let map = e.map("SessionStart", "none");
     let args = ["hook", "--event", "SessionStart", "--fallback-map", map.to_str().unwrap()];
-    let p = r#"{"session_id":"rs","cwd":"/tmp","hook_event_name":"SessionStart","source":"compact"}"#;
-    let (code, out, err) = e.run(&args, false, p, &[("AH_ENGINE_NOSPAWN", "1")]);
+    let start = std::time::Instant::now();
+    let (code, out, err) = e.run(&args, false, RESET_PAYLOAD, extra);
+    let elapsed = start.elapsed();
     assert_eq!(code, 0, "{err} {out}");
     assert!(err.starts_with("anti-hall: the engine did not answer this SessionStart call"), "{err:?}");
     assert!(!e.home().join(".anti-hall/emit-dedupe/dedupe-rs.json").exists());
+    assert!(elapsed < common::READY_CEILING / 2, "unexpected cold wait of {elapsed:?}");
+}
+
+#[test]
+fn session_start_warns_when_no_daemon_can_start() {
+    expect_unanswered_reset(&Env::new("reset-nospawn"), &[("AH_ENGINE_NOSPAWN", "1")]);
+}
+
+#[test]
+fn session_start_returns_immediately_with_an_empty_wait_list() {
+    let e = Env::new("reset-empty");
+    let root = reset_plugin(&e);
+    std::fs::create_dir_all(e.state()).unwrap();
+    std::fs::write(e.state().join("config.toml"), "[dispatch]\ncold_wait_events = []\n").unwrap();
+    expect_unanswered_reset(&e, &reset_env(&root));
+}
+
+#[test]
+fn session_start_returns_immediately_with_an_older_plugin() {
+    let e = Env::new("reset-older");
+    let root = reset_plugin(&e);
+    let file = root.join("engine/defaults/dispatch.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let (before, rest) = text.split_once("[dispatch.cold_wait_events]").unwrap();
+    let (_, after) = rest.split_once("\n[").unwrap();
+    std::fs::write(file, format!("{before}[{after}")).unwrap();
+    expect_unanswered_reset(&e, &reset_env(&root));
 }
 
 #[test]
