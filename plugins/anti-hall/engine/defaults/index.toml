@@ -147,3 +147,12 @@ files = [
     "cm_proof.toml",
 ]
 extra_dir = "hooks.d"
+
+# `[renamed_files]`: `<new name> = "<old name>"` for a defaults file a release renamed. An update keeps an owner-edited file, so
+# an edited copy left under the old name is read as the new file while the new file is still the shipped one.
+[renamed_files]
+"workspace_gates.toml" = "devswarm_gates.toml"
+"workspace_parent.toml" = "devswarm_parent.toml"
+"workspace_role.toml" = "devswarm_role.toml"
+"workspace_wire.toml" = "devswarm_wire.toml"
+"workspace_sup.toml" = "devswarm_sup.toml"

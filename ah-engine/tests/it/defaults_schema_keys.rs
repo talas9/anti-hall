@@ -87,3 +87,25 @@ fn a_newer_plugin_with_extra_keys_loads() {
     }
     ah_engine::discard::harmless(std::fs::remove_dir_all(root.parent().unwrap()));
 }
+
+/// An update keeps an owner-edited defaults file, so a file a release renamed (`[renamed_files]` in the index) can sit under its
+/// old name beside the new, shipped one: the load reads the edited old copy as the new file. A new file the owner edited wins.
+#[test]
+fn an_owner_edited_file_kept_under_its_old_name_is_read_as_the_renamed_file() {
+    let root = plugin_copy("renamed");
+    let base = root.join(bootstrap::DEFAULTS_DIR);
+    let (new, old) = (base.join("workspace_gates.toml"), base.join("devswarm_gates.toml"));
+    let shipped = std::fs::read_to_string(&new).unwrap();
+    let edited = shipped.replacen("One-line description of the devswarm-child-gate check", "Owner wording of the devswarm-child-gate check", 1);
+    assert_ne!(edited, shipped);
+    std::fs::write(&old, &edited).unwrap();
+    let clean = |root: &Path| load_from(root, None, None).unwrap().report().clean.iter().find(|(f, _)| f == "workspace_gates.toml").map(|(_, t)| t.clone());
+    // no pristine copy in this tree: the new file is absent, so the old one stands in for it
+    std::fs::remove_file(&new).unwrap();
+    assert_eq!(clean(&root).as_deref(), Some(edited.as_str()), "the old-name copy is the new file's text");
+    // the new file present and edited by the owner: it wins over the old name
+    let newer = shipped.replacen("One-line description", "Newest wording", 1);
+    std::fs::write(&new, &newer).unwrap();
+    assert_eq!(clean(&root), Some(newer), "an edited new file is not replaced");
+    ah_engine::discard::harmless(std::fs::remove_dir_all(root.parent().unwrap()));
+}

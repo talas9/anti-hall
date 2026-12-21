@@ -308,6 +308,8 @@ struct Dirs {
     pristine: Option<PathBuf>,
     stamp: String,
     manifest: Option<super::Manifest>,
+    /// `(new, old)` file names from the index's `[renamed_files]`: an owner-edited file kept under its old name after an update.
+    renamed: Vec<(String, String)>,
 }
 
 impl Dirs {
@@ -315,7 +317,13 @@ impl Dirs {
         let pristine = Some(root.join(bootstrap::PRISTINE_DIR)).filter(|d| d.is_dir());
         let stamp = stamp(root);
         let lkg = lkg_base.map(|b| b.join(stamp_dir(&stamp))).filter(|d| std::fs::read_to_string(d.join(bootstrap::LKG_STAMP)).is_ok_and(|s| s == stamp));
-        Dirs { edited: root.join(bootstrap::DEFAULTS_DIR), lkg, pristine, stamp, manifest: super::Manifest::load(root) }
+        let edited = root.join(bootstrap::DEFAULTS_DIR);
+        let renamed = std::fs::read_to_string(edited.join(bootstrap::INDEX_FILE))
+            .ok()
+            .and_then(|t| t.parse::<toml::Table>().ok())
+            .and_then(|t| t.get("renamed_files").and_then(toml::Value::as_table).map(|r| r.iter().filter_map(|(n, o)| Some((n.clone(), o.as_str()?.to_string()))).collect()))
+            .unwrap_or_default();
+        Dirs { edited, lkg, pristine, stamp, manifest: super::Manifest::load(root), renamed }
     }
 
     fn dir(&self, l: Layer) -> Option<&Path> {
@@ -328,6 +336,17 @@ impl Dirs {
 
     fn text(&self, layer: Layer, dir: &Path, file: &str) -> Result<String, DefaultsError> {
         if layer != Layer::Pristine {
+            // a file renamed by a release: the owner's edited copy under the old name still counts while the new file is untouched
+            if layer == Layer::Edited
+                && let Some((_, old)) = self.renamed.iter().find(|(n, _)| n == file)
+                && let Ok(owner) = std::fs::read_to_string(dir.join(old))
+            {
+                let new = std::fs::read_to_string(dir.join(file)).ok();
+                let shipped = self.manifest.as_ref().and_then(|m| m.read_fallback(file)).and_then(|b| String::from_utf8(b).ok());
+                if new.is_none() || new == shipped {
+                    return Ok(owner);
+                }
+            }
             return read(&dir.join(file), file);
         }
         self.manifest
