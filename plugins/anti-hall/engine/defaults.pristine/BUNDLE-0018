@@ -3125,7 +3125,7 @@ doc = "Use authoritative tasks for post-tool pairing. Switch guards.pairPostAuth
 value = { section = "guards", key = "pairPostAuthoritativeTasks", env = "ANTIHALL_PAIR_POST_AUTHORITATIVE_TASKS", default = true }
 |AH-END
 |AH-ENTRY-0
-transcript.toml	21328	058ba9e031807e816f8c1003d3f11984e0ad1bfd858e56ab42e1dd214dead366
+transcript.toml	21327	464c4179dd315d6f963399b85d11a1d2e08ee34cf93d1b0a890a504051662886
 # ah-engine transcript index defaults (X1, D22). Format: see the header of engine.toml.
 #
 # The index reads a session transcript (JSONL) incrementally and keeps a bounded set of facts the hooks ask for.
@@ -3407,7 +3407,7 @@ unit = "bytes"
 
 [transcript.global_budget_bytes]
 doc = "Bytes all session stores may hold together; over it the least recently used sessions are evicted (their snapshot is written first)."
-value = 25165824
+value = 8388608
 min = 65536
 unit = "bytes"
 

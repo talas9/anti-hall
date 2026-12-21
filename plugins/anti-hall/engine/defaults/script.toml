@@ -139,7 +139,7 @@ unit = "bytes"
 
 [script.regex_dfa_size_limit]
 doc = "Lazy-DFA scratch space one thread may grow per compiled `ah.re.*` pattern (regex builder dfa_size_limit); at the limit the engine falls back to a slower matcher instead of growing. This is the worst-case ceiling per pattern and thread (about patterns x daemon.workers x this x 2 for the forward and reverse DFAs); the typical use is script.regex_scratch_bytes."
-value = 262144
+value = 131072
 min = 32768
 unit = "bytes"
 
@@ -156,7 +156,7 @@ min = 1
 
 [script.gc_every_calls]
 doc = "Calls after which a worker collects its script interpreter's garbage and reports the size to the memory registry (between requests, after the reply went out; also once when the worker goes idle). QuickJS frees most garbage at once but leaves cycles (closures, objects that point at each other) to its own collector, which runs only at 1.5 times the size after its last run: about 2.8 MB of waiting garbage per worker with every check loaded. The registry then unloads cold checks if the interpreter grew past mem.quickjs_soft_bytes."
-value = 1000
+value = 128
 min = 1
 
 [script.idle_free_ms]

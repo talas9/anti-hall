@@ -279,7 +279,7 @@ unit = "bytes"
 
 [transcript.global_budget_bytes]
 doc = "Bytes all session stores may hold together; over it the least recently used sessions are evicted (their snapshot is written first)."
-value = 25165824
+value = 8388608
 min = 65536
 unit = "bytes"
 
