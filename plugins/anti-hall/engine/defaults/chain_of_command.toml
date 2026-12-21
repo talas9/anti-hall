@@ -34,7 +34,7 @@ doc = "Environment variable the host sets only inside a child workspace; non-emp
 value = "DEVSWARM_SOURCE_BRANCH"
 
 [chain_of_command.spawn_sets]
-doc = "Word sets that make a Bash command a DevSwarm workspace start (every word of a set, ASCII case-insensitive). The branch is the first non-flag word after the set's last word. Same-job starts are refused."
+doc = "Word sets that make a Bash command a workspace start (every word of a set, ASCII case-insensitive). The branch is the first non-flag word after the set's last word. Same-job starts are refused."
 value = [["mesh", "spawn"], ["devswarm", "create"], ["devswarm", "spawn"]]
 
 [chain_of_command.warn_sets]
