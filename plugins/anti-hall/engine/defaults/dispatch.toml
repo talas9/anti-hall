@@ -702,6 +702,7 @@ doc = "The claude PostToolUse hook entries, in dispatch order."
 value = [
   { id = "merge-side-pick:post", matcher = "Bash", timeout = 10, check = "merge-side-pick" },
   { id = "git-guard:audit", matcher = "Bash", timeout = 10, check = "git-audit" },
+  { id = "burn-breaker:post", matcher = "Bash", timeout = 10, check = "burn-breaker" },
   { id = "output-verify-guard", matcher = "Bash", timeout = 10, check = "output-verify-guard" },
   { id = "devswarm-parent-reply-tracker", matcher = "Bash", timeout = 10, check = "devswarm-parent-reply-tracker" },
   { id = "devswarm-child-drain", matcher = "Bash", timeout = 10, check = "devswarm-child-drain" },
@@ -868,6 +869,7 @@ doc = "The codex PostToolUse hook entries, in dispatch order."
 value = [
   { id = "merge-side-pick:post", matcher = "Bash", timeout = 10, check = "merge-side-pick" },
   { id = "git-guard:audit", matcher = "Bash", timeout = 10, check = "git-audit" },
+  { id = "burn-breaker:post", matcher = "Bash", timeout = 10, check = "burn-breaker" },
   { id = "devswarm-parent-reply-tracker", matcher = "Bash", timeout = 10, check = "devswarm-parent-reply-tracker" },
   { id = "devswarm-child-drain", matcher = "Bash", timeout = 10, check = "devswarm-child-drain" },
   { id = "tab-open-record", matcher = "Bash", timeout = 10, check = "tab-open-record" },

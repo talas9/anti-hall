@@ -2,7 +2,7 @@
 // (ah-engine, src/agents/signals.rs) keeps the hard burn flag of an agent that spent burn.hard_tokens_no_outcome tokens since its last
 // commit, finished step, passing check or new file, and mirrors it in <state>/agent-tracker/breaker/<agent key>.json. While that marker
 // is fresh this check blocks the SUBAGENT's tool calls except a lone commit or restore (burn.exempt, any message form), push, status and read-only inspection commands (grep, rg, ls, cat, head, tail, wc, git log/diff/show) and SendMessage (its report); the main
-// session is never blocked (no agent_id in its payload). An anti-hall report (burn.dogfood_bash_re, burn.dogfood_path) always passes and never lifts it. The marker is removed by the tracker when the agent produces an outcome, and at once by this check only for a report write; a commit passes per call and never lifts it (PR #472).
+// session is never blocked (no agent_id in its payload). An anti-hall report (burn.dogfood_bash_re, burn.dogfood_path) always passes and never lifts it. The marker is removed by the tracker when the agent produces an outcome, and at once by this check for a report write and for the PostToolUse result of a successful commit (burn.post, #1531); a commit passes per call before it lands (PR #472).
 // Every name, number, pattern and text is in burn.toml. A Bash judge says yes only to a shape it fully parsed; an error while judging is
 // classification doubt and allows the call (GH #458), as a crash of the script itself does (script.failure_mode_by_check). A commit in any
 // form (the heredoc message too) and the restore class (burn.restore_bash_res) are never paused.
@@ -16,9 +16,19 @@ function bbScreen(cmd) {
   if (cmd === '' || cmd.length > ah.cfg('burn.max_cmd_chars')) return false;
   if (!ah.re.test(ah.cfg('burn.charset_re'), 'r', cmd)) return false;
   if (ah.re.test(ah.cfg('burn.reject_re'), 'r', cmd)) return false;
-  var deny = ah.cfg('burn.deny_res');
-  for (var i = 0; i < deny.length; i++) if (ah.re.test(deny[i], 'r', cmd)) return false;
-  return true;
+  return !bbDenied(cmd);
+}
+
+// True when burn.deny_res matches `text`, after the one `git -c` form that is allowed (burn.git_c_safe: identity options before `commit`) is cut out.
+function bbDenied(text) {
+  var g = ah.cfg('burn.git_c_safe'), spans = ah.re.findAll(g.re, 'r', text), out = '', at = 0, deny = ah.cfg('burn.deny_res');
+  for (var s = 0; s < spans.length; s++) {
+    out += text.slice(at, spans[s][0]) + g.keep;
+    at = spans[s][1];
+  }
+  out += text.slice(at);
+  for (var i = 0; i < deny.length; i++) if (ah.re.test(deny[i], 'r', out)) return true;
+  return false;
 }
 
 // The command with each quoted string (quotes included) blanked to `x`, same length, or null when a stray quote is left (an unbalanced quote is not judged).
@@ -173,11 +183,12 @@ function bbExemptSeg(seg) {
   var words = ahHost.shellTokenize(seg), out = [];
   for (var w = 0; w < words.length; w++) {
     var msg = w > 0 && x.message_flags.indexOf(words[w - 1]) >= 0;
-    out.push(msg || !ah.re.test(x.word_re, 'r', words[w]) ? x.placeholder : words[w]);
+    // an identity option after `-c` (burn.git_c_safe) keeps its key and loses its value, so a name with spaces keeps the commit shape
+    var ident = !msg && w > 0 && words[w - 1] === x.config_flag && ah.re.test(x.config_re, 'r', words[w]);
+    out.push(msg ? x.placeholder : ident ? words[w].slice(0, words[w].indexOf('=') + 1) + x.config_value : !ah.re.test(x.word_re, 'r', words[w]) ? x.placeholder : words[w]);
   }
   var line = out.join(' ');
-  var deny = ah.cfg('burn.deny_res');
-  for (var d = 0; d < deny.length; d++) if (ah.re.test(deny[d], 'r', line)) return null;
+  if (bbDenied(line)) return null;
   // a commit may carry leading environment assignments (`FOO=1 git commit ...`, `FOO='a b' git commit ...`, burn.exempt.assign_re),
   // never one that names a command or changes what git runs (burn.exempt.assign_deny_re: an editor, pager, ssh command, config, exec
   // path, loader or shell variable). They are read from the splitter's own words (ahHost.shellTokenize, quotes already resolved), before
@@ -215,6 +226,42 @@ function bbExempt(cmd) {
   return kind;
 }
 
+// The Post lift (burn.post, #1531): whether `cmd` is a commit whose success proves it landed. It is judged by the same rules as the
+// per-call exemption (bbExempt kind commit), and every delimiter between its commands must be one of burn.post.lift_delims (`&&`), so
+// the call's success covers the commit: after `;` or a newline a failed commit could still end in success.
+function bbLandedCommit(cmd) {
+  if (bbExempt(cmd) !== 'commit') return false;
+  var r = ahHost.shellSplit(cmd), ok = ah.cfg('burn.post').lift_delims;
+  for (var i = 0; i < r[0].length - 1; i++) if (ok.indexOf(r[1][i]) < 0) return false;
+  return true;
+}
+
+// Whether a Bash call's result says it succeeded: an object result without a non-zero exit code (output_verify.exit_fields) and
+// without one of burn.post.fail_flags set; a string result unless it matches burn.post.fail_re. Anything else is not known to be one.
+function bbSucceeded(tr) {
+  var post = ah.cfg('burn.post');
+  if (typeof tr === 'string') return !ah.re.test(post.fail_re, 'r', tr);
+  if (tr === null || typeof tr !== 'object') return false;
+  var f = post.fail_flags, e = ah.cfg('output_verify.exit_fields');
+  for (var i = 0; i < f.length; i++) if (tr[f[i]] === true) return false;
+  for (var j = 0; j < e.length; j++) if (typeof tr[e[j]] === 'number' && tr[e[j]] !== 0) return false;
+  return true;
+}
+
+// PostToolUse of a Bash call: the commit that landed lifts the pause now, not at the tracker's next tick. Never blocks.
+function bbPostLift(p, held) {
+  var ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
+  if (ah.cfg('burn.bash_tools').indexOf(p.tool_name) < 0 || typeof ti.command !== 'string') return 'allow';
+  try {
+    if (!bbSucceeded(p.tool_response) || !bbLandedCommit(ti.command)) return 'allow';
+  } catch (e) {
+    return 'allow'; // doubt keeps the pause until the tracker's tick; it never blocks a result
+  }
+  ah.state.remove(held.rel);
+  bbCount('burn_breaker_bypass', 'kind', ah.cfg('burn.post').kind);
+  return 'allow';
+}
+
 // One count per pass or pause (metrics burn_breaker_bypass by kind, burn_breaker_paused by reason); a lost count never changes a decision.
 function bbCount(name, label, value) {
   try { ah.metric(name, [label, value]); } catch (e) { /* counting never fails a hook */ }
@@ -225,10 +272,11 @@ function bbPass(kind) {
   return 'allow';
 }
 
-function decide(p) {
+function decide(p, opts, event) {
   if (p === null || typeof p !== 'object') return 'allow';
   var held = bbMarker(p);
   if (held === null) return 'allow';
+  if (event === 'PostToolUse' || p.hook_event_name === 'PostToolUse') return bbPostLift(p, held);
   var m = held.marker, rel = held.rel;
   var tool = typeof p.tool_name === 'string' ? p.tool_name : '';
   if (ah.cfg('burn.allowed_tools').indexOf(tool) >= 0) return bbPass('tool');
@@ -250,7 +298,7 @@ function decide(p) {
     // one (not a no) is doubt, and doubt never pauses the call.
     try {
       if (bbSend(cmd) === true) return bbPass('send'); // escalation and mesh sends always get through
-      var ex = bbExempt(cmd); // a lone commit or restore: per call, no lift (PR #472)
+      var ex = bbExempt(cmd); // a lone commit or restore: per call; a commit lifts at its PostToolUse result (bbPostLift)
       if (ex !== null) return bbPass(ex);
       if (bbRestore(cmd)) return bbPass('restore'); // putting earlier state back is never paused
       if (bbReportWrite(cmd) === true) {
@@ -260,7 +308,7 @@ function decide(p) {
       var one = bbHeredoc(cmd);
       var ok = bbAllowedBash(one !== null ? one : cmd);
       if (ok !== null && ok !== undefined) {
-        // a commit passes but never lifts the block (PR #472: per call, no credit); the tracker clears the marker once it sees the commit land
+        // a commit passes per call (PR #472: no credit); it lifts the block when its PostToolUse result lands (bbPostLift), else the tracker clears the marker once it sees the commit
         return bbPass(ok.commits ? 'commit' : 'inspect');
       }
     } catch (e) {

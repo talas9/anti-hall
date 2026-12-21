@@ -442,6 +442,70 @@ fn soft_outcomes_never_reset_burn_hold_off_the_pause_up_to_the_cap_and_a_build_i
     assert!(marker.exists(), "a polling loop is paused once it passes the soft cap");
 }
 
+/// Issue #1531: a long-running TEST command in flight holds off the pause the way a build does (burn.doubt.classes holds `test`; the runners
+/// are agent_tracker.patterns.test). A call that ends (here: failed) holds nothing, and a polling chain of test launches spends the
+/// burn episode's cap like a chain of builds, so it is still paused.
+#[test]
+fn a_test_run_in_flight_holds_off_the_pause_like_a_build_1531() {
+    let h = home("burn1531");
+    let n = now0();
+    let p = sess(&h, "s1");
+    let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("s1.json");
+    write(&p, &[prompt(n - 7 * MIN, "/w"), asst(n - 6 * MIN, "m0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+    let mut st = State::default();
+    ticks(&h, &mut st, &[n - 5 * MIN]);
+    append(&p, &[asst(n + MIN, "m1", 3_500_000, 10, json!([{"type": "text", "text": "planning"}]), None)]);
+    ticks(&h, &mut st, &[n + 2 * MIN]);
+    assert!(agent(&st, "s1").flags.contains_key("burn_hard"));
+    assert!(marker.exists(), "no call in flight: the pause stands");
+    for (k, cmd) in ["lockf -t 3600 /x/cargo-heavy.lock nice -n 10 cargo test -j4", "cargo nextest run", "node --test", "pytest -x", "npm test"].iter().enumerate() {
+        let t = n + (3 + 2 * k as u64) * MIN;
+        let id = format!("t{k}");
+        append(&p, &[tool(t, &format!("mt{k}"), 10, &id, "Bash", json!({"command": cmd}))]);
+        ticks(&h, &mut st, &[t + MIN / 2]);
+        assert!(!marker.exists(), "a running `{cmd}` holds off the pause");
+        append(&p, &[result(t + MIN, &id, "error: test run aborted", false)]);
+        ticks(&h, &mut st, &[t + MIN + MIN / 2]);
+        assert!(marker.exists(), "`{cmd}` ended with no outcome: the pause stands");
+    }
+    // a command that is no test runner holds nothing
+    let t = n + 20 * MIN;
+    append(&p, &[tool(t, "mx", 10, "x1", "Bash", json!({"command": "ls tests/"}))]);
+    ticks(&h, &mut st, &[t + MIN]);
+    assert!(marker.exists(), "a command that is no test runner holds nothing off");
+}
+
+/// Issue #1531: `cd ~`, `cd ~/dir`, `cd $HOME/dir` and `cd ${HOME}/dir` are followed to the account's home directory, so repo state is
+/// read from the clone the agent changed into; any other expansion stays unresolved.
+#[test]
+fn cd_follow_expands_the_home_forms_and_nothing_else_1531() {
+    use crate::defaults::V;
+    let cf = crate::defaults::raw("agent_tracker.cd_follow");
+    let (deny, homes) = (cf.str_field("non_literal"), cf.get("home").map(V::strings).unwrap_or_default());
+    assert_eq!(homes, ["~", "$HOME", "${HOME}"], "the home words are configuration");
+    let home = Path::new("/h/u");
+    let go = |c: &str, dir: Option<&str>, home: Option<&Path>| {
+        let toks: Vec<String> = c.split(' ').map(String::from).collect();
+        facts::follow_cd(&toks, dir.map(PathBuf::from), deny, &homes, home).map(|d| d.to_string_lossy().into_owned())
+    };
+    let at = |c: &str| go(c, Some("/w"), Some(home));
+    assert_eq!(at("cd ~/work/clone").as_deref(), Some("/h/u/work/clone"));
+    assert_eq!(at("cd ~").as_deref(), Some("/h/u"));
+    assert_eq!(at("cd ~/").as_deref(), Some("/h/u"));
+    assert_eq!(at("cd $HOME/x").as_deref(), Some("/h/u/x"));
+    assert_eq!(at("cd ${HOME}/x").as_deref(), Some("/h/u/x"));
+    assert_eq!(at("pushd ~/a/b").as_deref(), Some("/h/u/a/b"));
+    // what stays as before
+    assert_eq!(at("cd sub").as_deref(), Some("/w/sub"));
+    assert_eq!(at("cd /abs/x").as_deref(), Some("/abs/x"));
+    for unresolved in ["cd ~other/x", "cd $X/x", "cd $HOMEX", "cd ~/a*", "cd ~/$X", "cd ~/a${B}", "cd -x", "cd", "cd a b", "cd `pwd`", "cd a*"] {
+        assert_eq!(at(unresolved), None, "{unresolved} is not literal");
+    }
+    assert_eq!(go("cd ~/x", Some("/w"), None), None, "no known home: unresolved");
+    assert_eq!(go("cd ~/x", Some("/w"), Some(Path::new("rel"))), None, "a relative home is no home");
+    assert_eq!(go("cd sub", None, Some(home)), None, "a relative directory with no known base is unresolved");
+}
+
 /// GH #458 review: the soft hold-off is bounded per burn episode, not per sliding window. A polling loop every 6 minutes for 2 hours (each
 /// poll a soft outcome, each spending tokens) is paused once the episode's budget (burn.soft_hold cap / episode_ms) is spent.
 #[test]

@@ -619,6 +619,8 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
             cf.get("delims").map(V::strings).unwrap_or_default(),
         );
         let deny = cf.str_field("non_literal");
+        let homes = cf.get("home").map(V::strings).unwrap_or_default();
+        let home = crate::bootstrap::owner_home();
         let base = if cwd.is_empty() { a.cwd.as_str() } else { cwd };
         let mut dir = (!base.is_empty()).then(|| std::path::PathBuf::from(base));
         for (i, s) in segs.iter().enumerate() {
@@ -626,17 +628,7 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
             let head = toks.first().map_or("", String::as_str);
             if cds.contains(&head) {
                 let d = delims.get(i).copied().unwrap_or("");
-                let lit = toks.get(1).filter(|t| toks.len() == 2 && !t.is_empty() && !t.starts_with('-') && !t.chars().any(|c| deny.contains(c)));
-                dir = match lit {
-                    Some(t) if dls.contains(&d) => {
-                        if std::path::Path::new(t).is_absolute() {
-                            Some(std::path::PathBuf::from(t))
-                        } else {
-                            dir.map(|b| b.join(t))
-                        }
-                    }
-                    _ => None,
-                };
+                dir = if dls.contains(&d) { follow_cd(&toks, dir, deny, &homes, home.as_deref()) } else { None };
                 continue;
             }
             if lost.contains(&head) {
@@ -912,6 +904,26 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
             }
         }
     }
+}
+
+/// The directory a `cd`/`pushd` segment (`toks`: its words) moves a shell call to, given the directory `dir` it ran in (None: not known):
+/// exactly one literal directory, no option, none of the `non_literal` characters, absolute or relative to `dir`. A word that stands
+/// for the home directory (`homes`: `~`, `$HOME`, `${HOME}`, alone or as the first path component, agent_tracker.cd_follow.home) is
+/// expanded to `home` first and only the rest is checked, so `cd ~/work/clone` is followed (issue #1531). Anything else, or a home
+/// word with no known home, leaves the directory unknown (None).
+pub fn follow_cd(toks: &[String], dir: Option<std::path::PathBuf>, non_literal: &str, homes: &[&str], home: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    let t = toks.get(1).filter(|t| toks.len() == 2 && !t.is_empty() && !t.starts_with('-'))?;
+    let literal = |rest: &str| !rest.chars().any(|c| non_literal.contains(c));
+    let by_home = homes.iter().find_map(|h| t.strip_prefix(h).filter(|rest| rest.is_empty() || rest.starts_with('/')));
+    if let Some(rest) = by_home {
+        let home = home.filter(|h| h.is_absolute())?;
+        let rest = rest.trim_start_matches('/');
+        return literal(rest).then(|| if rest.is_empty() { home.to_path_buf() } else { home.join(rest) });
+    }
+    if !literal(t) {
+        return None;
+    }
+    if std::path::Path::new(t.as_str()).is_absolute() { Some(std::path::PathBuf::from(t)) } else { dir.map(|b| b.join(t.as_str())) }
 }
 
 /// One event of the current burn episode (a soft outcome or a build launch, PR #472): a hard outcome since the episode began (progress

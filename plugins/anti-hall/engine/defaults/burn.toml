@@ -15,7 +15,7 @@ value = "burn-breaker"
 
 [burn.summary]
 doc = "One-line description of the burn-breaker check in the generated reference."
-value = "Hold wasteful subagents at the hard burn limit. PreToolUse on every tool, subagents only: while the agent tracker holds the hard burn flag (tokens spent since the last commit, finished step, passing check or new file past burn.hard_tokens_no_outcome) blocks every call except commit (any message form, burn.heredoc), push, status, the restore class (burn.restore_bash_res), read-only inspection commands (grep, rg, ls, cat, head, tail, wc, git log/diff/show) and SendMessage (the report); an error while judging allows (GH #458)."
+value = "Hold wasteful subagents at the hard burn limit. PreToolUse on every tool, subagents only: while the agent tracker holds the hard burn flag (tokens spent since the last commit, finished step, passing check or new file past burn.hard_tokens_no_outcome) blocks every call except commit (any message form, burn.heredoc), push, status, the restore class (burn.restore_bash_res), read-only inspection commands (grep, rg, ls, cat, head, tail, wc, git log/diff/show, bare or by absolute path), the Read and Skill tools and SendMessage (the report); a successful commit lifts the pause at once (PostToolUse, burn.post); an error while judging allows (GH #458)."
 
 [burn.soft_tokens_no_outcome]
 doc = "Soft line: tokens (cache reads weighted by agent_tracker.limits.cache_read_pct) spent since the last outcome, within agent_tracker.limits.waste_window_ms, at which the agent is warned and the coordinator notified. 0 = no soft line. Chosen from the 2026-10-23 incident (alerts of 1.5M to 7.7M per 30 minutes with no commit)."
@@ -26,8 +26,8 @@ doc = "Hard line: tokens spent since the last outcome, within the waste window, 
 value = 3000000
 
 [burn.doubt]
-doc = "Classification doubt (GH #458): while a tool call of one of these classes (agent_tracker.patterns: a build waiting on or holding the build lock) is still in flight the agent waits on work, so the tracker withholds the pause marker; the hard flag and its nudge stay. max_ms: a call (or a background build task with no end notice yet) older than this no longer counts, so an interrupted call cannot withhold the pause for ever. metric/label/building: the counter, its label and the reason value it is counted under. In the breaker check an error while judging a call allows it (counted as burn_breaker_bypass kind=doubt)."
-value = { classes = ["build"], metric = "burn_pause_withheld", label = "reason", building = "building", soft = "soft", max_ms = 2700000 }
+doc = "Classification doubt (GH #458): while a tool call of one of these classes (agent_tracker.patterns: a build waiting on or holding the build lock, or a test run, which is class `test` and spends minutes in a compile and a suite) is still in flight the agent waits on work, so the tracker withholds the pause marker; the hard flag and its nudge stay. max_ms: a call (or a background build task with no end notice yet) older than this no longer counts, so an interrupted call cannot withhold the pause for ever. metric/label/building: the counter, its label and the reason value it is counted under. In the breaker check an error while judging a call allows it (counted as burn_breaker_bypass kind=doubt)."
+value = { classes = ["build", "test"], metric = "burn_pause_withheld", label = "reason", building = "building", soft = "soft", max_ms = 2700000 }
 
 [burn.soft_hold]
 doc = "The burn episode (PR #472): it starts at the last hard outcome (progress: a commit, push, passing test or check, finished step, new file, a file the shell wrote for the first time) or when the agent is first seen. Inside a live episode a build still in flight (burn.doubt) or a soft outcome within hold_ms (a completed live probe, a shell write to a file already written; agent_tracker.patterns probe, shell_write) holds off the pause (the hard flag and its nudge stay). Every soft outcome and every build launch is one event of the episode; once it has had more than cap events or lasted episode_ms the pause fires whatever follows, until a hard outcome starts a new episode (a polling loop or an endless chain of builds of any pace is paused)."
@@ -42,7 +42,7 @@ doc = "Tool calls the burn-breaker check paused, by reason (burn: the token line
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
 
 [metric.burn_breaker_bypass]
-doc = "Tool calls the burn-breaker check let through while the breaker held, by kind (commit: a commit or push, per call, never a lift (PR #472); restore: the restore class; report: a report write; send: a mesh send; dogfood: an anti-hall report (burn.dogfood_bash_re, burn.dogfood_path), never a lift; tool: an always-allowed tool; inspect: another allowed command; doubt: an error while judging, allowed) (GH #458)."
+doc = "Tool calls the burn-breaker check let through while the breaker held, by kind (commit: a commit or push, per call, never a lift (PR #472); restore: the restore class; lift: a successful commit's PostToolUse result removed the marker (issue #1531); report: a report write; send: a mesh send; dogfood: an anti-hall report (burn.dogfood_bash_re, burn.dogfood_path), never a lift; tool: an always-allowed tool; inspect: another allowed command; doubt: an error while judging, allowed) (GH #458)."
 value = { kind = "counter", unit = "calls", labels = ["kind"] }
 
 [burn.marker_dir]
@@ -62,8 +62,8 @@ doc = "Hook payload field that names a subagent; a call without it is the main s
 value = "agent_id"
 
 [burn.allowed_tools]
-doc = "Tools a blocked subagent may still call: SendMessage carries its final report."
-value = ["SendMessage"]
+doc = "Tools a blocked subagent may still call: SendMessage carries its final report; Read and Skill only look (the block message offers read-only inspection, and a paused worker needs to read a file or a skill to finish its report) and write nothing."
+value = ["SendMessage", "Read", "Skill"]
 
 [burn.report_tools]
 doc = "Tools whose write into a report path (burn.report_path_res) passes while the breaker blocks, and lifts it: writing the report is the outcome the block asks for."
@@ -114,16 +114,20 @@ doc = "The one removal a blocked subagent may run: its own build output, `rm -rf
 value = '''^\s*rm\s+-[rf]+\s+(?:/?\.?[A-Za-z0-9_+-][A-Za-z0-9_.+-]*/)+target/?\s*$'''
 
 [burn.allowed_readonly_re]
-doc = "A read-only inspection command a blocked subagent may still run, so it can look at its state before committing: grep, egrep, fgrep, rg, ls, cat, head, tail, wc, pwd, stat (judged like burn.allowed_bash_re: one segment, no pipe or redirect except burn.allowed_suffix_re, no command substitution). `file` is not listed: `file -C` writes a compiled magic file. Regular expression (Rust syntax)."
-value = '''^\s*(?:grep|egrep|fgrep|rg|ls|cat|head|tail|wc|pwd|stat)(?:\s|$)'''
+doc = "A read-only inspection command a blocked subagent may still run, so it can look at its state before committing: grep, egrep, fgrep, rg, ls, cat, head, tail, wc, pwd, stat, by bare name or by the absolute path of a standard system or package-manager bin directory (/usr/bin/grep, /bin/ls, /usr/local/bin/rg, /opt/homebrew/bin/rg; any other path stays refused) (judged like burn.allowed_bash_re: one segment, no pipe or redirect except burn.allowed_suffix_re, no command substitution). `file` is not listed: `file -C` writes a compiled magic file. Regular expression (Rust syntax)."
+value = '''^\s*(?:/(?:usr/(?:local/)?|opt/homebrew/)?bin/)?(?:grep|egrep|fgrep|rg|ls|cat|head|tail|wc|pwd|stat)(?:\s|$)'''
 
 [burn.deny_res]
-doc = "Options and settings that make an otherwise allowed command run another program or write a file. Each is a regular expression (Rust syntax, case-insensitive unless it says otherwise) tested on the RAW command text before any quote handling, so a quoted option is caught too. Any match blocks the whole command: ripgrep --pre and --hostname-bin; git --output, --ext-diff, --textconv, --upload-pack, --receive-pack, --exec, --exec-path, --config-env, --open-files-in-pager and their abbreviations; git `-c` (case-sensitive; among git's own options before the subcommand, so `git log -c` and text inside a quoted message pass); the `ext::` transport."
+doc = "Options and settings that make an otherwise allowed command run another program or write a file. Each is a regular expression (Rust syntax, case-insensitive unless it says otherwise) tested on the RAW command text before any quote handling, so a quoted option is caught too. Any match blocks the whole command: ripgrep --pre and --hostname-bin; git --output, --ext-diff, --textconv, --upload-pack, --receive-pack, --exec, --exec-path, --config-env, --open-files-in-pager and their abbreviations; git `-c` (case-sensitive; among git's own options before the subcommand, so `git log -c` and text inside a quoted message pass), except the one form burn.git_c_safe names, which is removed from the text before these are tested; the `ext::` transport."
 value = [
   '''(?i)--(?:pre|pr|hostname[a-z-]*|ho|output|ext|ext-[a-z-]*|ex|exe|exec[a-z-]*|textconv|textc[a-z]*|upload[a-z-]*|up|upl[a-z]*|receive[a-z-]*|rec|rece[a-z]*|conf[a-z-]*|open-files-in-pager|op|ope[a-z-]*)(?:[=\s]|$)''',
   '''(?-i)(?:^|&&|;)\s*git(?:\s+(?:-C\s+\S+|--?[A-Za-z][A-Za-z-]*(?:=\S+)?))*\s+-c''',
   '''(?i)\b(?:ext|fd)::''',
 ]
+
+[burn.git_c_safe]
+doc = "The one `git -c` use that is not refused (burn.deny_res): `git [-C <dir>] -c user.name=<v> [-c user.email=<v>] commit`, so a worker that has no git identity configured can still commit. Only the two identity keys are accepted (a key that names a program or hook path, such as core.hooksPath, core.fsmonitor, core.sshCommand, gpg.program or an alias, is never safe), each value one plain word or one quoted string, and the options must be followed by `commit`. re (Rust syntax) matches the `-c` options and the word `commit` after them; the check replaces each match with keep before it tests burn.deny_res on the command, so `git -c core.pager=x commit`, `git -c user.name=a -c alias.commit=!x commit` and `git -c user.name=a log` stay refused."
+value = { re = '''(?:\s+-c\s+(?:user\.name|user\.email)=(?:[A-Za-z0-9_.@+-]+|\x27[^\x27]*\x27|\x22[^\x22]*\x22))+\s+commit\b''', keep = " commit" }
 
 [burn.quote_char_re]
 doc = "A quote character left in a command after its balanced quoted strings are blanked: the quotes are unbalanced, so the command is not judged and not allowed. Regular expression (Rust syntax)."
@@ -138,8 +142,8 @@ doc = "What splits a command into segments that are judged one by one: `&&` and 
 value = '''&&|;'''
 
 [burn.allowed_suffix_re]
-doc = "A harmless tail of a segment, removed before the segment is judged: optionally `2>&1`, optionally piped into tail, head or wc with a line count or -l. Any other pipe or redirect stays forbidden. Regular expression (Rust syntax)."
-value = '''(?:\s+2>&1)?(?:\s*\|\s*(?:tail|head|wc)(?:\s+-[nl]?\s*\d*)?)?\s*$'''
+doc = "A harmless tail of a segment, removed before the segment is judged: optionally `2>&1` or `2>/dev/null` (the one redirect target that writes nothing), optionally piped into tail, head or wc with a line count or -l, or into cut with its -d, -f or -c options. Any other pipe or redirect stays forbidden. Regular expression (Rust syntax)."
+value = '''(?:\s+2>(?:&1|/dev/null))?(?:\s*\|\s*(?:(?:tail|head|wc)(?:\s+-[nl]?\s*\d*)?|cut(?:\s+-[dfc]\s*\S+)+))?\s*$'''
 
 [burn.forbidden_bash_re]
 doc = "What makes an otherwise allowed segment a hidden command: a pipe, lone `&` (background), redirect, backtick, `#` (comment), newline, CR or dollar-paren outside quoted text. (`&&` and `;` are separators, see burn.separator_re.) Regular expression (Rust syntax), tested on each segment with its quoted strings blanked."
@@ -163,11 +167,11 @@ value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {
 
 [burn.msg_hard_withheld_readonly]
 doc = "Hard advisory of a read-only role while the pause is withheld because a build is still in flight (burn.doubt): the read-only twin of burn.msg_hard_withheld. Placeholders: {agent}, {kind}, {tokens}, {window}."
-value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build is still in flight or it just produced output, so its tool calls are not paused yet; report findings soon."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build or test run is still in flight or it just produced output, so its tool calls are not paused yet; report findings soon."
 
 [burn.msg_hard_withheld]
 doc = "Hard advisory while the pause is withheld because a build is still in flight (burn.doubt): delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
-value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. A build is still in flight or it just produced output, so its tool calls are not paused yet; commit what works soon."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. A build or test run is still in flight or it just produced output, so its tool calls are not paused yet; commit what works soon."
 
 [burn.msg_what]
 doc = "Heading of the block. Placeholders: {tokens} the tokens spent since the last outcome."
@@ -187,11 +191,11 @@ value = "Tokens spent with nothing to show are wasted; parallel agents are fine.
 
 [burn.msg_instead]
 doc = "What to do instead: the exact actions that lift the block, with the allowed command forms."
-value = "save a report of the outcome and stop."
+value = "commit what works (a successful commit lifts the pause at once), or save a report of the outcome and stop."
 
 [burn.msg_allowed]
 doc = "Allowed line of the block: what stays possible while the breaker holds."
-value = "git commit/add/push/status/log/diff (any `git commit -m` message, the heredoc form too, or `-F <file>`), restore/rollback/revert/cleanup commands, read-only grep/rg/ls/cat/head/tail/wc, read-only gh checks, cargo build/check/clippy, report writes, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
+value = "git commit/add/push/status/log/diff (any `git commit -m` message, the heredoc form too, `-F <file>`, or `git -c user.name=<v> -c user.email=<v> commit`; no other `git -c`), restore/rollback/revert/cleanup commands, the Read and Skill tools, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd (bare or by absolute path such as /usr/bin/grep, with `2>/dev/null` or a `| head`/`| cut` tail), read-only gh checks, cargo build/check/clippy, report writes, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
 
 [burn.msg_override]
 doc = "How the user can lift the block (shown on the last line)."
@@ -199,16 +203,20 @@ value = "tell the agent \"skip burn-breaker\" (or turn off agents.burnBreaker)."
 
 
 [burn.commit_re]
-doc = "The commit a blocked subagent may always run (GH #458: an allowed way out is never paused): `git [-C <dir>] commit [options] -m '<text>' [-m '<text>']...` (or `-am`, or double quotes), the same with `-F <path>` (a plain file path), or `--amend --no-edit`. Options: -a/--all, --allow-empty, -q/--quiet, -s/--signoff, -n/--no-verify, --amend, -v/--verbose. A single-quoted <text> holds any printable character but the single quote; a double-quoted one any printable character but the double quote (a `$`, backtick and backslash never reach here: burn.reject_re), so nothing in it expands or chains. The heredoc message form is rewritten to this one first (burn.heredoc). Tested on the RAW segment. Regular expression (Rust syntax)."
-value = '''^\s*git(?:\s+-C\s+[A-Za-z0-9_./~+-]+)?\s+commit(?:\s+(?:-a|--all|--allow-empty|-q|--quiet|-s|--signoff|-n|--no-verify|--amend|-v|--verbose))*\s+(?:(?:-m|-am)\s+(?:\x27[\x20-\x26\x28-\x7e]*\x27|\x22[\x20\x21\x23-\x7e]*\x22)(?:\s+-m\s+(?:\x27[\x20-\x26\x28-\x7e]*\x27|\x22[\x20\x21\x23-\x7e]*\x22))*|-F\s+[A-Za-z0-9_./~+-]+|--no-edit)\s*$'''
+doc = "The commit a blocked subagent may always run (GH #458: an allowed way out is never paused): `git [-C <dir>] [-c user.name=<v>] [-c user.email=<v>] commit [options] -m '<text>' [-m '<text>']...` (or `-am`, or double quotes), the same with `-F <path>` (a plain file path), or `--amend --no-edit`. Options: -a/--all, --allow-empty, -q/--quiet, -s/--signoff, -n/--no-verify, --amend, -v/--verbose. A single-quoted <text> holds any printable character but the single quote; a double-quoted one any printable character but the double quote (a `$`, backtick and backslash never reach here: burn.reject_re), so nothing in it expands or chains. The heredoc message form is rewritten to this one first (burn.heredoc). Tested on the RAW segment. Regular expression (Rust syntax)."
+value = '''^\s*git(?:\s+-C\s+[A-Za-z0-9_./~+-]+)?(?:\s+-c\s+(?:user\.name|user\.email)=(?:[A-Za-z0-9_.@+-]+|\x27[^\x27]*\x27|\x22[^\x22]*\x22))*\s+commit(?:\s+(?:-a|--all|--allow-empty|-q|--quiet|-s|--signoff|-n|--no-verify|--amend|-v|--verbose))*\s+(?:(?:-m|-am)\s+(?:\x27[\x20-\x26\x28-\x7e]*\x27|\x22[\x20\x21\x23-\x7e]*\x22)(?:\s+-m\s+(?:\x27[\x20-\x26\x28-\x7e]*\x27|\x22[\x20\x21\x23-\x7e]*\x22))*|-F\s+[A-Za-z0-9_./~+-]+|--no-edit)\s*$'''
+
+[burn.post]
+doc = "The commit that lifts the pause at once (issue #1531): the `burn-breaker` check also runs on PostToolUse of a Bash call (dispatch.hooks_*_PostToolUse). When a flagged subagent's call was a commit (judged by the same rules as burn.exempt, kind commit) whose result is a success, the check removes the pause marker right then, so the calls after the commit are not paused until the tracker's next tick (every 60 s). The tracker counts the commit on its next tick and raises the flag again only if the condition still holds. lift_delims: the only delimiters allowed between the commands of a lifting call (`&&`: with any other, a failed commit could still end in success); fail_flags: boolean fields of the result that mean the call did not succeed; fail_re: for a result that is a plain string, the text that means the commit did not land (case-insensitive, Rust syntax); kind: the burn_breaker_bypass label value counted for a lift. The exit code of an object result is read from the fields of output_verify.exit_fields."
+value = { lift_delims = ["&&"], fail_flags = ["interrupted", "is_error", "isError"], fail_re = '''(?i)(?:nothing (?:added )?to commit|nothing added|^\s*(?:error|fatal):|\bexit code:? ?[1-9]|\bexited with [1-9])''', kind = "lift" }
 
 [burn.heredoc]
 doc = "The heredoc commit message (`git commit -m \"$(cat <<'EOF'` newline, body lines, `EOF`, `)\"`), the form Claude workers write: open_re ends the first line (a QUOTED delimiter, so the body never expands; `<<-` allowed), close_re starts the last line (the rest of that line joins the command), the line before the last is the delimiter, no body line equals the delimiter once trimmed (an early end), and bad_re (a control character other than tab and newline, so no CR trick) appears nowhere. The command is then judged with the whole message replaced by placeholder, so the commit, the chain around it and the lift follow the one-line rules. Regular expressions (Rust syntax)."
 value = { open_re = '''-m\s+\x22\$\(cat\s+<<-?\s*\x27[A-Za-z_][A-Za-z0-9_]*\x27\s*$''', close_re = '''^\)\x22''', bad_re = '''[\x00-\x08\x0b-\x1f\x7f]''', placeholder = "-m 'msg'", quote = "'" }
 
 [burn.exempt]
-doc = "The commit/restore exemption (PR #472): a lone `git commit` (burn.commit_re) or restore-class command (burn.restore_bash_res) is never paused, per call and with no credit (the pause marker stays; the tracker clears it once it sees a real outcome). Burn is counted in model tokens, so a wrong exemption costs at most that one call; the raw `$`/`<<`/newline screen (burn.reject_re) does NOT apply here. The command is judged by the engine's quote- and heredoc-aware shell splitter: it must be commands joined only by chain_delims (`&&`, `;`, newline; never `||`, `|` or `&`), the last ended by one of end_delims, each a commit/restore or a command the usual rules allow on its own (git add/push/status, cd, read-only inspection), at least one a commit or restore, and every command substitution outside quotes and heredoc bodies must be the heredoc message idiom (subst_re: `cat <<'DELIM'` with a quoted delimiter, itself one command with no substitution). Its words are then rebuilt, a word after one of message_flags or any word not matching word_re replaced by placeholder, and the line is judged by burn.commit_re, else burn.restore_bash_res, with burn.deny_res and burn.restore_deny_res disqualifying. A commit (never a restore) may carry leading environment assignments (assign_re), none matching assign_deny_re (a variable that names a command or changes what git or the shell runs: GIT_*, EDITOR, PAGER, PATH, loader and shell start-up variables). Regular expressions (Rust syntax). Counted as burn_breaker_bypass kind=commit or kind=restore."
-value = { end_delims = ["end", "\n", "heredoc"], chain_delims = ["&&", ";", "\n"], subst_re = '''^\s*cat\s+<<-?\s*(?:'[A-Za-z_][A-Za-z0-9_]*'|"[A-Za-z_][A-Za-z0-9_]*")[ \t]*\n''', message_flags = ["-m", "-am"], word_re = '''^[A-Za-z0-9_./~+@:,=%^-]+$''', placeholder = "'m'", assign_re = '''^[A-Za-z_][A-Za-z0-9_]*=''', assign_deny_re = '''^(?:GIT_[A-Z0-9_]*|EDITOR|VISUAL|PAGER|LESS|LESSOPEN|PATH|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|IFS|LD_[A-Z_]*|DYLD_[A-Z_]*|NODE_OPTIONS|PYTHONSTARTUP|PERL5OPT)=''' }
+doc = "The commit/restore exemption (PR #472): a lone `git commit` (burn.commit_re) or restore-class command (burn.restore_bash_res) is never paused, per call and with no credit (the pause marker stays; the tracker clears it once it sees a real outcome). Burn is counted in model tokens, so a wrong exemption costs at most that one call; the raw `$`/`<<`/newline screen (burn.reject_re) does NOT apply here. The command is judged by the engine's quote- and heredoc-aware shell splitter: it must be commands joined only by chain_delims (`&&`, `;`, newline; never `||`, `|` or `&`), the last ended by one of end_delims, each a commit/restore or a command the usual rules allow on its own (git add/push/status, cd, read-only inspection), at least one a commit or restore, and every command substitution outside quotes and heredoc bodies must be the heredoc message idiom (subst_re: `cat <<'DELIM'` with a quoted delimiter, itself one command with no substitution). Its words are then rebuilt, a word after one of message_flags or any word not matching word_re replaced by placeholder, and the line is judged by burn.commit_re, else burn.restore_bash_res, with burn.deny_res and burn.restore_deny_res disqualifying. The value of an identity option (the word after config_flag that matches config_re, burn.git_c_safe) is replaced by config_value, so a name with spaces keeps the `git -c user.name=<v> commit` shape. A commit (never a restore) may carry leading environment assignments (assign_re), none matching assign_deny_re (a variable that names a command or changes what git or the shell runs: GIT_*, EDITOR, PAGER, PATH, loader and shell start-up variables). Regular expressions (Rust syntax). Counted as burn_breaker_bypass kind=commit or kind=restore."
+value = { end_delims = ["end", "\n", "heredoc"], chain_delims = ["&&", ";", "\n"], subst_re = '''^\s*cat\s+<<-?\s*(?:'[A-Za-z_][A-Za-z0-9_]*'|"[A-Za-z_][A-Za-z0-9_]*")[ \t]*\n''', message_flags = ["-m", "-am"], word_re = '''^[A-Za-z0-9_./~+@:,=%^-]+$''', placeholder = "'m'", config_flag = "-c", config_re = '''^(?:user\.name|user\.email)=''', config_value = "v", assign_re = '''^[A-Za-z_][A-Za-z0-9_]*=''', assign_deny_re = '''^(?:GIT_[A-Z0-9_]*|EDITOR|VISUAL|PAGER|LESS|LESSOPEN|PATH|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|IFS|LD_[A-Z_]*|DYLD_[A-Z_]*|NODE_OPTIONS|PYTHONSTARTUP|PERL5OPT)=''' }
 
 [burn.restore_deny_res]
 doc = "Options that disqualify a restore-class segment (it then has to pass the usual rules): an evaluate, command, file or directory option (-c, -e, -f, -C, --eval, --exec, --command, --file, --directory, --makefile), or an assignment. Regular expressions (Rust syntax) tested on the segment with quoted strings blanked."

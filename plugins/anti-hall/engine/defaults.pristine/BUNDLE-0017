@@ -2252,7 +2252,7 @@ doc = "The largest distance from the epoch a JavaScript date can hold (TimeClip)
 value = "8.64e15"
 |AH-END
 |AH-ENTRY-0
-small_guards.toml	153544	881d5ddcf9a78fab949481b541abf8698c0243813cb184ca4e8389ec3b16ef87
+small_guards.toml	153574	400bda6878047296b56995eb565f7ada47f2c180fe4a0b4ce3bb55adbd2fe241
 # ah-engine shipped defaults for the small Bash guards ported from Node (merge-side-pick, ship-it-guard,
 # scan-throttle, coordinator-work-guard, compact-declaration-guard) and the helpers they share (D17, D30).
 #
@@ -4643,7 +4643,7 @@ value = { "burn-breaker" = "Further work needs a saved outcome.", "edit-guard" =
 
 [guardkit.brief_instead]
 doc = "Short actions; full instructions are saved in the details file."
-value = { "burn-breaker" = "Save working changes in a commit, or write your report and stop.", "edit-guard" = "Hand the edit to a helper agent.", "command-guard" = "hand the command to a helper agent." }
+value = { "burn-breaker" = "Commit your working changes (a commit lifts the pause at once), or write your report and stop.", "edit-guard" = "Hand the edit to a helper agent.", "command-guard" = "hand the command to a helper agent." }
 
 [guardkit.long_instructions]
 doc = "Full instructions retained when visible guard text is shortened; placeholders describe the original command fields. Saved only in details files."
