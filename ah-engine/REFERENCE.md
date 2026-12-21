@@ -17810,13 +17810,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm_proof.terminal_env` | `ORCA_TERMINAL_HANDLE` |  |  | Spawn environment field binding a Claude process to its Orca terminal. |
 | `cm_proof.uuid_re` | `^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$` |  |  | Canonical Claude session UUID, also used after terminal clear. |
 
-### response_guards.toml / speculation_guard
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `speculation_guard.question_after_re` | `^[^.!?;:,\n]*\?` |  |  | A question mark ending the hedge clause, without crossing a sentence, line or clause boundary. |
-| `speculation_guard.question_before_re` | `\bwhat[ \t]+$\|(?:\bwhether\|(?:^\|[.!?:;\n]\s*\|\b(?:ask\|asked\|check\|decide\|dete...` |  |  | An interrogative immediately before a hedge, or an indirect question with a subject. Keep relative clauses and following assertions in scope for the claim check. |
-
 ## Messages
 
 Text lives in `messages.toml` (and `git.toml` for the git check's block messages); keys and what they are for:
