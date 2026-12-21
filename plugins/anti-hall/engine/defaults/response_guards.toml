@@ -159,14 +159,16 @@ value = [
   '\bnot verified\b',
   '\bunverified\b',
   '\blet me verify\b',
-  '''i'?ll check\b''',
-  '\bi will check\b',
   '\bneed to confirm\b',
   '\bper the data\b',
   '\bthe data shows\b',
   '\b(?:rules?|ruled|ruling)\s+out\b[^\n]{0,160}?\bas\s+(?:the|a|an)\s+(?:(?:most|more)\s+)?likely\b',
   '\b(?:will|would|to)\s+report\b[^\n]{0,200}?\b(?:the|a)\s+(?:most\s+)?likely\s+(?:code|cause|culprit|source|file|line|reason|suspect)\b',
 ]
+
+[speculation_guard.check_promise_re]
+doc = "A promise to check can qualify an earlier hedge. A promise before the hedge may refer to another question and cannot excuse a subsequent assertion."
+value = '\bi(?:\x27?ll| will) check\b'
 
 [speculation_guard.ack_local_ci]
 doc = "Regex sources (case-insensitive) matched against the text AFTER a hedge word (GH #486): a label attached to the hedged phrase. After the hedge word come at most 3 plain words (the hedged phrase), then a comma, semicolon, dash or opening bracket (spaces and tabs only, never a line break), then the label, and the label must END the clause (full stop, closing bracket, ! or ?, or the end of the text). 'probably DNS (unverified)', 'probably DNS - not yet proven.', 'likely the cache, my inference.', 'my guess, not a checked fact.' (a self-labelled guess) A label later in the sentence, after other words ('probably DNS, but the ticket is unconfirmed'), before the hedge, or in another sentence covers nothing. Also 'likely the cache, to confirm' and 'probably flaky - verified by rerunning `cargo test x`: 3/3 pass' (a bare 'verified' or 'running ...' is NOT a label: it asserts without evidence, GH rules-r1; 'verified' counts only as 'verified by|with|via' plus a backticked command, file:line or n/m result in the same clause). Unlike ack_ci, which covers the whole reply."
@@ -184,15 +186,19 @@ value = ['\b\w+\.\w+:\d+\b']
 
 [speculation_guard.question_boundary_re]
 doc = "Where a possible question clause ends. A separate offer to check a claim does not cover the claim."
-value = '[.!?:;,\n—]|--|\b(?:so|and)\b'
+value = '[.!?:;,\n—]|--|\b(?:so|and|but|or|because|though|although)\b|\bright\s*\?'
 
 [speculation_guard.question_start_re]
 doc = "Auxiliaries and question words at the start of a clause that also ends in a question mark."
 value = '^\s*(?:who|whom|whose|what|when|where|which|why|how|am|is|are|was|were|do|does|did|have|has|had|can|could|will|would|shall|should|may|might|must)\b'
 
 [speculation_guard.question_indirect_re]
-doc = "An embedded question before a hedge. Restrict tell to an imperative, leaving assertions of knowledge subject to the claim check."
-value = '\bwhether\b|\b(?:ask|asked|check|decide|determine|explain|identify|find out)\s+(?:what|which)\b|^\s*tell\b.*\b(?:what|which)\b'
+doc = "An embedded question needs a reporting verb, including before whether. Restrict tell to an imperative."
+value = '\b(?:ask|asked|check|decide|determine|explain|identify|find out)\s+(?:what|which|whether)\b|^\s*tell\b.*\b(?:what|which|whether)\b'
+
+[speculation_guard.question_coordinated_re]
+doc = "A direct question joining two regular past participles under one modal. An offer with its own subject still ends the first clause."
+value = '^\s*(?:what|which)\s+(?:must|should|could|can)\s+be\s+[a-z]+ed\s+and\s+[a-z]+ed\s*\?'
 
 [speculation_guard.obligation_re]
 doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess."
