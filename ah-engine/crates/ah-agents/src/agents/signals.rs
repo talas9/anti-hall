@@ -947,17 +947,47 @@ fn series(env: &Env, a: &mut Agent) {
 
 fn trim_series(env: &Env) {
     let path = env.dir().join(pth("series"));
-    let Ok(t) = std::fs::read_to_string(&path) else { return };
-    if t.len() as u64 <= lim("series_max_bytes") {
+    trim_series_file(&path, lim("series_max_bytes"), env.now_ms.saturating_sub(lim("series_retention_ms")));
+}
+
+fn trim_series_file(path: &std::path::Path, cap: u64, cutoff: u64) {
+    if !std::fs::metadata(path).is_ok_and(|m| m.len() > cap) {
         return;
     }
-    let cutoff = env.now_ms.saturating_sub(lim("series_retention_ms"));
-    let mut keep: Vec<&str> =
-        t.lines().filter(|l| serde_json::from_str::<serde_json::Value>(l).ok().and_then(|v| v["t"].as_u64()).is_some_and(|x| x >= cutoff)).collect();
-    if keep.iter().map(|l| l.len() as u64 + 1).sum::<u64>() > lim("series_max_bytes") {
-        keep.drain(..keep.len() / 2);
+    let Ok(t) = std::fs::read_to_string(path) else { return };
+    if t.len() as u64 <= cap {
+        return;
     }
-    crate::discard::harmless(crate::atomic::write(&path, keep.join("\n") + "\n")); // keep: the next tick trims again
+    let recent = t.lines().rev().filter(|l| serde_json::from_str::<serde_json::Value>(l).ok().and_then(|v| v["t"].as_u64()).is_some_and(|x| x >= cutoff));
+    crate::discard::harmless(crate::atomic::write(path, crate::health::retained_log(recent, cap))); // keep: the next tick trims again
+}
+
+#[test]
+fn series_trim_reserves_space_even_if_expiry_alone_would_clear_the_trigger() {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+    let path = crate::testtmp::path(format!("agent-series-{}.jsonl", std::process::id()));
+    let row = |n| format!("{{\"t\":{n}}}\n");
+    let cap = 100 * row(100).len();
+    // Discarding one expired and one malformed row would leave 99% of the cap.
+    let recent = (100..199).map(row).collect::<Vec<_>>();
+    crate::atomic::write(&path, format!("{}bad\n{}", recent.concat(), row(99))).unwrap();
+    trim_series_file(&path, cap as u64, 100);
+    let count = defaults::num("health.log_low_water_pct") as usize;
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), recent[recent.len() - count..].concat());
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    let inode = file.metadata().unwrap().ino();
+    for i in count..100 {
+        file.write_all(row(i + 200).as_bytes()).unwrap();
+        trim_series_file(&path, cap as u64, 100);
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode);
+    }
+    file.write_all(row(300).as_bytes()).unwrap();
+    trim_series_file(&path, cap as u64, 100);
+    assert_ne!(std::fs::metadata(&path).unwrap().ino(), inode);
+    let kept = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(kept.len(), count * row(100).len());
+    assert!(kept.ends_with(&row(300)));
 }
 
 // ---- reminders ----------------------------------------------------------------------------------------------

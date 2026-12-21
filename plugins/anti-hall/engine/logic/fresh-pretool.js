@@ -304,13 +304,13 @@ function fpReading(p) {
   return cb.cheapReading(p.session_id);
 }
 
-function fpBlock(p, cfg, tag, latch, role) {
+function fpBlock(p, cfg, tag, latch, role, pending) {
   if (!ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
   var result = fpReading(p);
   if (!result) return 'allow';
   // A child can have both a lower workspace cap and a higher Codex fallback.
-  // Keep the cap but use the lead fallback when the role is uncertain or changed.
-  var conservative = cfg.child && (role !== true || fpLatchRole(latch) === false);
+  // A pending lookup is not evidence of a lead. Stale leads, failed lookups, conflicts and recorded leads keep the lower fallback.
+  var conservative = cfg.child && ((role !== true && !pending) || fpLatchRole(latch) === false);
   var fit = cb.fit(conservative ? Object.assign({}, cfg, { child: false }) : cfg, result, p), used = cb.usedOf(result);
   if (used === null || !(fit.hardTokens > 0) || used < fit.hardTokens) return 'allow';
   var late = cb.past(result, fit, 'clearTokens');
@@ -470,13 +470,14 @@ function fpDecide(p, opts, event) {
   // The stamp is read BEFORE the latch: an evaluation publishes its order's latch first and its stamp last, so a call that finds the new stamp
   // also finds that latch (read the other way round, it could hold the old latch and the new stamp and pass).
   var last = fpStamp(tag), latch = cb.readLatch(tag), now = ah.clock.now();
-  // Read the held role once. An aged lead can drive the advisory while it refreshes, but adds no evidence for the hard stop.
+  // Read the held role once. An aged lead keeps the lower fallback while refreshing. A potential child still gets its workspace cap.
   var role = cb.childRole(), child = role.child;
   var hardRole = role.staleLead ? null : child;
   var hardChild = fpHardRole(hardRole, fpLatchRole(latch));
   fpUnsure = hardRole === null;
   cb.pinChild(hardChild);
-  var hard = function () { return fpBlock(p, cb.resolveEffective(hardChild), tag, latch, hardRole); };
+  var pending = hardRole === null && role.defer;
+  var hard = function () { return fpBlock(p, cb.resolveEffective(hardChild), tag, latch, hardRole, pending); };
   if (latch.fired === true) return hard();
   // Check the workspace ceiling before the interval or the reservation can
   // let a lone caller or the reservation winner pass a limit its peers meet.

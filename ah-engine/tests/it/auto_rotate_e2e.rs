@@ -2690,6 +2690,81 @@ fn lane_window_large_defaults_do_not_finish_at_the_old_ceiling() {
     }
 }
 
+fn disable_lane_scaling(e: &Env) {
+    let cfg = e.root.join("engine/defaults/ctxbudget.toml");
+    let src = std::fs::read_to_string(&cfg).unwrap();
+    let (head, section) = src.split_once("[ctxbudget.codex_lane_fallback_pct]").unwrap();
+    let value = section.lines().find(|l| l.starts_with("value = ")).unwrap();
+    std::fs::write(cfg, format!("{head}[ctxbudget.codex_lane_fallback_pct]{}", section.replacen(value, "value = 0", 1))).unwrap();
+}
+
+#[test]
+fn lane_window_missing_or_disabled_does_not_invent_a_large_limit() {
+    use serde_json::json;
+    let e = Env::on("cx-no-window", Surface::OrcaChild);
+    e.unfire();
+    let path = e.rollout_window(SID, "orca_desktop", "vscode".into(), 430_000, 1_000_000);
+    let rows = std::fs::read_to_string(&path).unwrap();
+    let mut usage: serde_json::Value = serde_json::from_str(rows.lines().nth(1).unwrap()).unwrap();
+    usage["payload"]["info"].as_object_mut().unwrap().remove("model_context_window").unwrap();
+    std::fs::write(&path, format!("{}\n{usage}\n", rows.lines().next().unwrap())).unwrap();
+    e.codex_hook("UserPromptSubmit", SID, &path, json!({}));
+    assert_ne!(e.latch()["fired"], true, "the incomplete usage row is not a reading");
+    e.rollout_window(SID, "orca_desktop", "vscode".into(), 430_000, 1_000_000);
+    e.codex_hook("UserPromptSubmit", SID, &path, json!({}));
+    assert_eq!(e.latch()["fired"], true);
+
+    let e = Env::on("cx-disabled", Surface::OrcaChild);
+    e.unfire();
+    disable_lane_scaling(&e);
+    let path = e.rollout_window(SID, "orca_desktop", "vscode".into(), 165_000, 1_000_000);
+    let out = e.codex_hook("UserPromptSubmit", SID, &path, json!({}));
+    assert!(out.contains("155K point") && out.contains("codex_fallback_limit"), "{out}");
+}
+
+#[test]
+fn lane_window_pending_lookup_keeps_the_child_window_until_the_role_resolves() {
+    use serde_json::json;
+    for (tag, lookup, recorded_lead, used, expected) in [
+        ("pending", "{cold:true}", false, 165_000, 0),
+        ("refresh", "{child:false,staleLead:true}", false, 165_000, 2),
+        ("resolved", "{child:false}", false, 165_000, 2),
+        ("uncacheable", "{cold:true,uncacheable:true}", false, 165_000, 2),
+        ("order", "{child:false,staleLead:true}", false, 155_000, 2),
+        ("explicit", "{child:false,staleLead:true}", false, 160_000, 2),
+        ("disabled", "{child:false,staleLead:true}", false, 160_000, 2),
+        ("lead", "{cold:true}", true, 165_000, 2),
+        ("failed", "{cold:true,failed:true}", false, 165_000, 2),
+        ("hard", "{cold:true}", false, 420_000, 2),
+    ] {
+        let e = Env::on(&format!("cx-{tag}"), Surface::OrcaChild);
+        e.unfire();
+        // Pin only the nonblocking peek in this private plugin. Other checks can warm the real cache in any order.
+        let lib = e.root.join("engine/logic/lib/73-state.js");
+        let src = std::fs::read_to_string(&lib).unwrap();
+        let patched = src.replace("var h = spawn.harnessServed(false);", &format!("var h = {lookup};"));
+        assert_ne!(src, patched);
+        std::fs::write(lib, patched).unwrap();
+        if tag == "explicit" {
+            std::fs::create_dir_all(e.home().join(".codex")).unwrap();
+            std::fs::write(e.home().join(".codex/config.toml"), "model_auto_compact_token_limit = 200000\n").unwrap();
+        } else if tag == "disabled" {
+            disable_lane_scaling(&e);
+        }
+        if recorded_lead {
+            let latch = e.home().join(format!(".anti-hall/auto-handover/{SID}.json"));
+            std::fs::write(latch, json!({"fired":true,"firedAt":now_ms(),"child":false}).to_string()).unwrap();
+        }
+        let path = e.rollout_window(SID, "orca_desktop", "vscode".into(), used, 1_000_000);
+        let out = e.codex_result("PreToolUse", SID, &path, json!({"tool_name":"Bash","turn_id":"turn","tool_input":{"command":"echo work"}}), expected);
+        if expected == 2 {
+            assert!(out.contains("auto handover"), "{tag}: {out}");
+        } else {
+            assert_ne!(e.latch()["fired"], true, "{tag}: {out}");
+        }
+    }
+}
+
 #[test]
 fn lane_window_conflicting_roles_keep_the_lower_codex_hard_stop() {
     use serde_json::json;
@@ -2955,5 +3030,97 @@ fn free_reservations(e: &Env) {
         if f.file_name().to_string_lossy().contains(".pretool-due-") {
             std::fs::remove_file(f.path()).ok();
         }
+    }
+}
+
+/// Measure the command script itself, inside the same hook cache scope the daemon uses. A fresh
+/// process gives the trusted fake Orca its own registry and cache without mutating the test runner.
+#[test]
+fn orca_command_lookup_cost() {
+    use ah_engine::checks::Verdict;
+    use ah_engine::harness::{detect::sync_lookups_on_this_thread, lookup_cache::with_hook};
+    let Some(repo) = std::env::var_os("AH_TEST_COMMAND_LOOKUP") else {
+        let e = Env::on("cmd-lookup", Surface::OrcaChild);
+        let bin = e.dir.join("tmp/orca");
+        let src = std::fs::read_to_string(&bin).unwrap();
+        std::fs::write(&bin, src.replace("'worktree current')", "'worktree current') sleep 0.15;")).unwrap();
+        let out = Command::new(std::env::current_exe().unwrap())
+            .env_clear()
+            .envs(e.cmd(&[], Break::None).get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
+            .env("AH_ENGINE_PLUGIN_ROOT", &e.root)
+            .env("AH_TEST_COMMAND_LOOKUP", &e.repo)
+            .args(["--exact", "auto_rotate_e2e::orca_command_lookup_cost", "--nocapture"])
+            .output()
+            .unwrap();
+        let lines = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        eprintln!("{lines}");
+        assert!(out.status.success() && lines.contains("1 passed"), "{lines}");
+        return;
+    };
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let cwd = repo.to_str().unwrap();
+    let calls = Path::new(cwd).parent().unwrap().join("calls");
+    let runs = || std::fs::read_to_string(&calls).unwrap_or_default().lines().filter(|l| l.starts_with("worktree current")).count();
+    use ah_engine::defaults::text;
+    let close = "orca terminal close --terminal term_a1";
+    // The block-message adapter uses the default session suffix even for a payload with a session id.
+    let details = Path::new(cwd).parent().unwrap().join("home").join(text("paths.base_dir")).join(text("guardkit.details_dir")).join(format!(
+        "{}-{}{}",
+        text("command.hostcmd_guard"),
+        text("guardkit.details_session_default"),
+        text("guardkit.details_ext")
+    ));
+    let check = |session: &str, command: &str| {
+        let mut pairs = std::env::vars().filter(|(k, _)| k != "ORCA_AGENT_SESSION_ID").collect::<Vec<_>>();
+        pairs.push(("ORCA_AGENT_SESSION_ID".into(), session.to_owned()));
+        let env = ah_engine::reqenv::RequestEnv::from_pairs(pairs);
+        let payload = serde_json::json!({"tool_name":"Bash","tool_input":{"command":command},"session_id":SID,"hook_event_name":"PreToolUse","cwd":cwd});
+        let is_close = command == close || command == "orca terminal close foo";
+        if is_close && details.exists() {
+            // A cached call has to save its own reason, even if it matches the previous one.
+            std::fs::write(&details, "").unwrap();
+        }
+        let calls_before = runs();
+        let before = sync_lookups_on_this_thread();
+        let start = std::time::Instant::now();
+        let v =
+            with_hook(Some(cwd), || ah_engine::script::run_forced("command", &payload, &serde_json::json!({}), "PreToolUse", &env)).expect("script answered");
+        let elapsed = start.elapsed();
+        let mut result = v.as_ref().unwrap();
+        while let Verdict::Routed(inner, _) = result {
+            result = inner;
+        }
+        let blocked = matches!(result, Verdict::Block(_)) || matches!(result,Verdict::Exact(x) if x.code == 2);
+
+        // A different guard blocking later must not mask a missing tab-close refusal.
+        if is_close {
+            let Verdict::Exact(reply) = result else { panic!("expected a tab-close refusal for {command}") };
+            // The short form strips markup and moves the longer explanation to the details file.
+            let heading = ah_engine::defaults::render("tab_close.msg_what", &[("cmd", &ah_engine::defaults::text("tab_close.entry"))]).replace('`', "");
+            assert!(reply.err.contains(&heading), "expected {heading:?} for {command}, got {}", reply.err);
+            let saved = std::fs::read_to_string(&details).unwrap();
+            let why = if command == close { text("tab_close.msg_why_not_main") } else { text("tab_close.msg_why_form") };
+            assert!(saved.lines().any(|line| line == why), "expected {why:?} for {command}, got {saved}");
+        }
+        let sync = sync_lookups_on_this_thread() - before;
+        let ops = runs() - calls_before;
+        eprintln!("measure {session} {command} {elapsed:?} sync={sync} cli={ops} blocked={blocked}");
+        (blocked, sync, ops)
+    };
+    assert_eq!(check("chat", "git status"), (false, 0, 0));
+    for cmd in ["orca agent send --now", "orca terminal close foo"] {
+        assert_eq!(check("chat", cmd), (true, 0, 0));
+    }
+    for id in ["chat-a", "chat-b", "chat-c", "chat-d", "chat-e"] {
+        assert_eq!(check(id, "orca orchestration send --interrupt"), (true, 0, 0));
+    }
+    // Only literal close requests need the role. A second hook shares the fresh answer.
+    // A new session in the same directory must establish its own role.
+    for id in ["close-a", "close-b"] {
+        assert_eq!(check(id, close), (true, 1, 1));
+        let (blocked, _, cli) = check(id, close);
+        assert!(blocked);
+        assert_eq!(cli, 0);
     }
 }

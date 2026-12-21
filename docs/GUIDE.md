@@ -1320,6 +1320,8 @@ Claude and Codex child workspaces use the same 140K point on a 200K window and 4
 
 When Codex reports a rollout window but no explicit compaction limit, a child estimates compaction at the larger of 200K and 80% of that window, capped at the real window. The handover gap still applies. Set `ctxbudget.codex_lane_fallback_pct` to zero in the engine defaults to restore the fixed fallback. An explicit `model_auto_compact_token_limit` takes precedence.
 
+While Orca waits for the first cacheable workspace lookup, the Codex tool check uses the child estimate unless the handover already recorded a lead. A stale lead, failed or uncacheable lookup, or conflicting role evidence keeps the lower lead estimate and any workspace cap. The next tool call uses the resolved role.
+
 The point also stays below the host's compaction. Claude Code compacts at its window (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, clamped to the model window, else the model window) minus about 33.5k tokens (`ctxbudget.compact_reserve_tokens`; measured from session transcripts: a 300000 window compacts at a median 267,630 tokens, a 550000 window at 517,273), and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` only counts when it gives a lower point. The context point stays `ctxbudget.handover_gap_tokens` (45000, the measured p95 growth of one turn) below a compaction point such a variable states, `ctxbudget.handover_gap_default_tokens` (20000) below one that follows from the model window alone, and never below `ctxbudget.handover_min_point_pct` (50%) of it. The point is the lowest of all of these; your saved settings are never edited.
 
 | Setup | Compaction point | Context point (shipped defaults) |
