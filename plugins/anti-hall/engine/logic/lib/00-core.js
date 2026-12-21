@@ -1109,9 +1109,8 @@ var roles = {
     if (/[|<>`]|\$\(/.test(bare.replace(/\|\|/g, '').replace(/[0-9]*[<>]&(?:[0-9]+|-)(?=[\s;&|)]|$)/g, ''))) return false;
     if (spans.some(function (x) { return x.kind === '"' && /\$\(|`/.test(cmd.slice(x.s + 1, x.e)); })) return false;
     var progs = ah.cfg('roles.text_programs'), chain = ah.cfg('roles.text_chain_programs'), flags = ah.cfg('roles.text_flags');
-    var paths = ah.cfg('roles.text_program_paths');
     var has = function (obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); };
-    var program = function (w) { return has(paths, w[0]) ? paths[w[0]] : w[0]; };
+    var program = function (w) { return progs.indexOf(w[0]) >= 0 ? shellScan.basename(w[0]) : w[0]; };
     var subs = function (w) {
       var prog = program(w);
       if (!has(flags, prog)) return [];
@@ -1121,7 +1120,7 @@ var roles = {
     };
     var plain = function (seg) {
       var r = seg.raws[0], w = seg.words, prog = program(w);
-      if (has(paths, w[0])) {
+      if (prog !== w[0]) {
         if (r !== w[0] && r !== "'" + w[0] + "'" && r !== '"' + w[0] + '"') return false;
       } else if (roles.dynamicWord(r) || /['"\\]/.test(r)) return false;
       return chain.indexOf(prog) >= 0 || (progs.indexOf(prog) >= 0 && subs(w) !== null);
