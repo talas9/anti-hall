@@ -1045,6 +1045,12 @@ fn owner_reply(sock: &Path, request: &[u8], start: Instant, timeout: Duration, m
     send_until(&mut s, request, start, timeout, timeout).ok()?;
     s.shutdown(std::net::Shutdown::Write).ok()?;
     let left = timeout.checked_sub(start.elapsed()).filter(|d| !d.is_zero())?;
+    read_owner_reply(s, left, max)
+}
+
+/// SO_RCVTIMEO bounds each read. The caller's recv_timeout bounds the entire exchange
+/// even when a peer trickles bytes, and no late reply can authorize the caller.
+fn read_owner_reply(s: UnixStream, left: Duration, max: u64) -> Option<String> {
     set_read_timeout_if_open(&s, left).ok()?;
     let mut buf = Vec::new();
     s.take(max.saturating_add(1)).read_to_end(&mut buf).ok()?;
@@ -2173,6 +2179,35 @@ mod tests {
         assert_eq!(res.retries, 1, "the resend is reported");
         assert!(rest.is_empty());
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent file is the goal state
+    }
+
+    #[test]
+    fn owner_control_requires_a_complete_ok_frame_inside_the_limit() {
+        let ok = frame::encode(Kind::Ok, "answer");
+        let max = ok.len() as u64;
+        let read = |bytes: &[u8]| {
+            let (client, mut peer) = UnixStream::pair().unwrap();
+            peer.write_all(bytes).unwrap();
+            drop(peer);
+            read_owner_reply(client, Duration::from_secs(1), max)
+        };
+        assert_eq!(read(&ok).as_deref(), Some("answer"));
+        assert_eq!(read(&[]), None);
+        assert_eq!(read(&frame::encode(Kind::Busy, "")), None);
+        assert_eq!(read(&frame::encode(Kind::Err, "")), None);
+        assert_eq!(read(&frame::encode(Kind::Ok, "answer!")), None);
+        let mut trailing = ok;
+        trailing.push(0);
+        assert_eq!(read(&trailing), None);
+    }
+
+    #[test]
+    fn a_silent_owner_socket_never_supplies_a_grant() {
+        let (client, _peer) = UnixStream::pair().unwrap();
+        let start = Instant::now();
+        let timeout = Duration::from_millis(100);
+        assert_eq!(read_owner_reply(client, timeout, 1024), None);
+        assert!(start.elapsed() >= timeout);
     }
 
     #[test]

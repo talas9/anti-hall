@@ -552,20 +552,57 @@ fn an_install_never_aborts_on_a_key_the_installed_plugin_lacks() {
     }
 }
 
-/// The deploy wrapper exports the NEW plugin, but the lineage proof must run on the trusted OLD one.
-/// Exercise a connected daemon: no socket would return before the first request write.
+/// v0.315.0 is the last release before this change. Drop every later setting, including
+/// future additions to the client. The standing approval that *triggers* a proof came
+/// after the release, so retain its policy for that case only.
+fn owner_rig(grant: bool) -> Rig {
+    const RELEASE: &str = "ea0d2eee71a605babe4b98cd8d07a169a6d6d103";
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut dropped = vec![("limits.toml", "msg.client_what_timeout"), ("engine.toml", "client.heartbeat_poll_ms")];
+    let git = || {
+        let mut git = std::process::Command::new("git");
+        git.current_dir(repo);
+        git
+    };
+    if git().args(["cat-file", "-e", RELEASE]).output().unwrap().status.success() {
+        let out =
+            git().args(["grep", "--threads=1", "-hE", r"^\[[[:alnum:]_.-]+\]$", RELEASE, "--", "plugins/anti-hall/engine/defaults/*.toml"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        let released: std::collections::HashSet<_> = text.lines().map(|h| &h[1..h.len() - 1]).collect();
+        assert!(released.contains("owner_force.reply_ok") && !released.contains("msg.client_what_write"));
+        for e in ah_engine::defaults::all().iter() {
+            if !released.contains(e.key) && (grant || !matches!(e.key, "roles.standing_forms" | "roles.sw_standing" | "roles.event_standing")) {
+                dropped.push((e.file, e.key));
+            }
+        }
+    } else {
+        // Shallow checkouts and source archives still exercise the failing request path.
+        dropped.push(("messages.toml", "msg.client_what_write"));
+    }
+    rig_without(if grant { "grant" } else { "proof" }, &dropped)
+}
+
 #[test]
 fn deploy_check_proves_the_primary_without_new_hook_client_settings() {
+    check_owner_request(false);
+}
+
+#[test]
+fn deploy_check_consumes_a_grant_without_new_hook_client_settings() {
+    check_owner_request(true);
+}
+
+/// The deploy wrapper exports the NEW plugin, but the gate must run on the trusted OLD one.
+/// Exercise a connected daemon: no socket would return before the first request write.
+fn check_owner_request(grant: bool) {
     use std::io::{Read, Write};
     use std::os::unix::net::UnixListener;
     use std::time::Duration;
 
     ah_engine::init();
     ah_engine::defaults::init().unwrap();
-    let r = rig_without(
-        "proof",
-        &[("messages.toml", "msg.client_what_write"), ("limits.toml", "msg.client_what_timeout"), ("engine.toml", "client.heartbeat_poll_ms")],
-    );
+    let r = owner_rig(grant);
     let l = &r.installed;
     // Role lookup must never contact the host app. An unresolved scratch checkout still needs the daemon proof.
     let stub = l.top.join("orca");
@@ -591,8 +628,33 @@ fn deploy_check_proves_the_primary_without_new_hook_client_settings() {
     std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
     let listener = UnixListener::bind(&sock).unwrap();
     listener.set_nonblocking(true).unwrap();
-    for (reply, expected) in [("refused", 77), ("proven", 0)] {
-        let mut cmd = crate::common::engine_command("sh");
+    let (prefix, yes, no) = if grant {
+        ("CTL owner-force ", "owner_force.reply_ok", "owner_force.reply_no")
+    } else {
+        ("CTL primary-proof ", "primary_proof.reply_ok", "primary_proof.reply_no")
+    };
+    for (reply, expected) in [(ah_engine::defaults::text(no), 77), (ah_engine::defaults::text(yes), 0)] {
+        // The wrapper has no --owner-force. Use the equivalent command directly and request an
+        // override of the dirty-build refusal, which always requires the separate one-shot grant.
+        let mut cmd = if grant {
+            let mut cmd = crate::common::engine_command(BIN);
+            cmd.env("AH_ENGINE_PLUGIN_ROOT", &r.tree.root).args(["update", "--from-local"]).arg(l.top.join("from")).arg("--tree").arg(&r.tree.root).args([
+                "--engine-bin",
+                BIN,
+                "--check",
+                "--force",
+                "--owner-force",
+            ]);
+            cmd
+        } else {
+            let mut cmd = crate::common::engine_command("sh");
+            cmd.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/engine-deploy.sh"))
+                .args(["--check", BIN])
+                .arg(&r.tree.root)
+                .arg("--dir")
+                .arg(l.top.join("from"));
+            cmd
+        };
         cmd.current_dir(&l.top)
             .env("HOME", l.top.join("home"))
             .env("TMPDIR", std::env::temp_dir())
@@ -602,20 +664,14 @@ fn deploy_check_proves_the_primary_without_new_hook_client_settings() {
             .env("AH_DEPLOY_ROOTS", &l.root)
             .env("ORCA_AGENT_SESSION_ID", "scratch")
             .env("ORCA_CLI_COMMAND", &stub)
-            .env("CLAUDECODE", "1")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/engine-deploy.sh"))
-            .args(["--check", BIN])
-            .arg(&r.tree.root)
-            .arg("--dir")
-            .arg(l.top.join("from"));
-        if let Some(hook) = std::env::var_os("AH_HOOK_BIN") {
-            cmd.arg("--hook").arg(hook);
-        }
+            .env("CLAUDECODE", "1");
+        // Leave the optional hook out: AH_HOOK_BIN may name an unrelated dirty launcher from another branch.
         let mut child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
         let mut request = String::new();
         while child.try_wait().unwrap().is_none() {
             match listener.accept() {
                 Ok((mut s, _)) => {
+                    s.set_nonblocking(false).unwrap();
                     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                     s.read_to_string(&mut request).unwrap();
                     if !request.is_empty() {
@@ -628,8 +684,15 @@ fn deploy_check_proves_the_primary_without_new_hook_client_settings() {
             }
         }
         let output = child.wait_with_output().unwrap();
-        assert!(request.starts_with("CTL primary-proof "), "{request:?} {output:?}");
-        assert_eq!(output.status.code(), Some(expected), "{output:?}");
+        assert!(request.starts_with(prefix), "{request:?} {output:?}");
+        if !grant && expected == 0 && env!("AH_BUILD_VERSION").ends_with(ah_engine::defaults::text("routine.dirty_suffix")) {
+            // The proof must still reach the install routine on a dirty developer build. Its own refusal is intentional.
+            assert_eq!(output.status.code(), Some(3), "{output:?}");
+            let refusal = ah_engine::defaults::text("routine.msg_dirty").split_once("{which}").unwrap().0;
+            assert!(String::from_utf8_lossy(&output.stdout).contains(refusal), "{output:?}");
+        } else {
+            assert_eq!(output.status.code(), Some(expected), "{output:?}");
+        }
         assert_eq!(record(&r), before);
     }
 }
