@@ -5,7 +5,7 @@
 //!
 //! | raw function | what it does |
 //! |---|---|
-//! | `meshIdent(cwd)` | `{top, own, key}`: the work tree around `cwd`, this Primary's partition id and its project key (each `null` when there is none) |
+//! | `meshIdent(cwd)` | `{top, main, own, key}`: the current and main work trees, this Primary's partition id and its project key (each `null` when there is none) |
 //! | `meshRepoKey(worktree)` | `{key}`: the project key of a work tree, `null` when it has none |
 //! | `meshCanonicalId(worktree)` | `{id}`: the canonical mesh id of a work tree, `null` when it has none |
 //! | `meshRegisteredKey(descriptorJson, id)` | `{key}`: the project an id is registered under |
@@ -128,13 +128,14 @@ pub fn repo_key_of(cwd: &str) -> Result<Option<String>, ident::Defer> {
 
 /// The identity of the working directory `cwd`.
 pub fn ident_of(cwd: &str) -> Result<Value, No> {
-    let top = context_of(cwd, true).map_err(|_| No)?.worktree_root;
+    let ctx = context_of(cwd, true).map_err(|_| No)?;
+    let top = ctx.worktree_root;
     let own = match &top {
         Some(top) => Some(ident::primary_workspace_id(top).map_err(|_| No)?),
         None => None,
     };
     let key = repo_key_of(cwd).map_err(|_| No)?;
-    Ok(json!({"top": top, "own": own, "key": key}))
+    Ok(json!({"top": top, "main": ctx.main_worktree, "own": own, "key": key}))
 }
 
 /// The store a partition's reads go through (`openStoreForUnread` with a repo key): `Ok(None)` is Node's null (no database

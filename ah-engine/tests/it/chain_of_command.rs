@@ -1,6 +1,6 @@
 //! chain-of-command-guard (GH #1449): a workspace start that is part of a live lane's own job is refused (naming the lead and the mail
 //! command), a fresh task or an override with a reason goes through, and the Primary's edits inside a live lane's checkout are held
-//! unless the lead is silent. A summary under a scratch home; no git needed (the lane's branch is only read when it has git files).
+//! unless the lead is silent. A summary under a scratch home with local Git checkouts.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)]
 
 use crate::common::testtmp;
@@ -43,9 +43,13 @@ fn lane(fx: &Fx, working_on: &str, extra: Value) -> Value {
 }
 
 fn run(fx: &Fx, tool: &str, input: Value, env: &[(&str, &str)]) -> String {
+    run_from(fx, &fx.repo, tool, input, env)
+}
+
+fn run_from(fx: &Fx, cwd: &str, tool: &str, input: Value, env: &[(&str, &str)]) -> String {
     let mut pairs = vec![("HOME".to_string(), fx.h.clone())];
     pairs.extend(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
-    let p = json!({"tool_name": tool, "tool_input": input, "cwd": fx.repo, "session_id": "s1", "hook_event_name": "PreToolUse"});
+    let p = json!({"tool_name": tool, "tool_input": input, "cwd": cwd, "session_id": "s1", "hook_event_name": "PreToolUse"});
     let v = format!("{:?}", ah_engine::script::run_forced("chain-of-command-guard", &p, &json!({}), "PreToolUse", &RequestEnv::from_pairs(pairs)));
     // a long order is cut on the block line and saved whole in the details file under the scratch home: read it with the verdict
     let details = format!("{}/.anti-hall/block-details/chain-of-command-guard-session.md", fx.h);
@@ -160,6 +164,58 @@ fn the_primarys_own_checkout_and_session_rows_are_never_a_lane() {
     std::fs::remove_dir_all(&fx.h).ok();
 }
 
+/// A cd into a real linked worktree must not exchange the Primary's identity with that lane.
+#[test]
+fn cd_into_a_nested_worktree_keeps_the_primary_at_the_main_checkout() {
+    let fx = fixture("cd");
+    let wt = format!("{}/.wt/lane", fx.repo);
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-C", &fx.repo, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    git(&["worktree", "add", "-q", "-b", "lane", &wt]);
+    assert!(std::path::Path::new(&wt).join(".git").is_file());
+    let clone = format!("{}/.wt/clone", fx.repo);
+    git(&["clone", "-q", "--no-hardlinks", &fx.repo, &clone]);
+    let vendor = format!("{wt}/vendor");
+    git(&["init", "-q", &vendor]);
+    let own = ah_engine::meshw::ident::primary_workspace_id(&wt).unwrap();
+    write_summary(
+        &fx,
+        &json!({"workspaces":{
+            "MAIN":{"worktreePath":fx.repo, "working_on":"PR #7777", "gates":{}},
+            "CLONE":{"worktreePath":clone, "working_on":"PR #9999", "gates":{}},
+            (own.clone()):{"worktreePath":wt,"working_on":"PR #8888","gates":{}}
+        }}),
+    );
+    let vendored_clone = format!("{clone}/vendor");
+    git(&["init", "-q", &vendored_clone]);
+    for cwd in [&clone, &vendored_clone] {
+        let main = run_from(&fx, cwd, "Write", json!({"file_path":format!("{}/.anti-hall/progress/day/new.md", fx.repo)}), &[]);
+        assert!(!main.contains("live lane"), "{main}");
+        let edit = run_from(&fx, cwd, "Edit", json!({"file_path":"src/lib.rs"}), &[]);
+        assert!(edit.contains("live lane") && edit.contains("CLONE"), "{cwd}: {edit}");
+    }
+    for (cwd, env) in [(&wt, vec![]), (&vendor, vec![]), (&vendor, vec![("CLAUDE_PROJECT_DIR", fx.repo.as_str())])] {
+        for rel in [".anti-hall/progress/day/new.md", "src/main.rs"] {
+            let v = run_from(&fx, cwd, "Write", json!({"file_path":format!("{}/{rel}", fx.repo)}), &env);
+            assert!(!v.contains("live lane"), "main checkout was taken for a lane from {cwd}: {v}");
+        }
+        let v = run_from(&fx, cwd, "Edit", json!({"file_path":"src/lib.rs"}), &env);
+        assert!(v.contains("live lane") && v.contains(&own), "lane edit from {cwd} must go to its own lead: {v}");
+        let start = |issue| run_from(&fx, cwd, "Bash", json!({"command":format!("ah-engine mesh spawn x -p \"PR #{issue}\"")}), &env);
+        assert!(!refused(&start(7777)));
+        assert!(refused(&start(8888)));
+    }
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
 /// #1490: an outer lane must not claim a write to the Primary's checkout
 /// via a symlink, even when no component under the checkout exists yet.
 #[test]
@@ -189,7 +245,7 @@ fn a_primary_owns_its_canonical_checkout_but_not_a_nested_lane() {
 }
 
 /// T-388 C: an edit under the caller's own checkout's `.anti-hall/` (handovers, history, progress, tasks) never goes through the
-/// guard, even when a live lane's checkout encloses it; the rest of that lane and a lane's own `.anti-hall/` are still held.
+/// guard. An enclosing row cannot claim any of the Primary's files. The lane retains its own state.
 #[test]
 fn the_primarys_own_anti_hall_state_is_never_held() {
     let fx = fixture("state");
