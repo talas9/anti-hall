@@ -1109,10 +1109,22 @@ var roles = {
     if (/[|<>`]|\$\(/.test(bare.replace(/\|\|/g, '').replace(/[0-9]*[<>]&(?:[0-9]+|-)(?=[\s;&|)]|$)/g, ''))) return false;
     if (spans.some(function (x) { return x.kind === '"' && /\$\(|`/.test(cmd.slice(x.s + 1, x.e)); })) return false;
     var progs = ah.cfg('roles.text_programs'), chain = ah.cfg('roles.text_chain_programs'), flags = ah.cfg('roles.text_flags');
-    var subs = function (w) { return Object.prototype.hasOwnProperty.call(flags, w[0]) ? (Object.prototype.hasOwnProperty.call(flags[w[0]], w[1]) ? flags[w[0]][w[1]] : null) : []; };
+    var paths = ah.cfg('roles.text_program_paths');
+    var has = function (obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); };
+    var program = function (w) { return has(paths, w[0]) ? paths[w[0]] : w[0]; };
+    var subs = function (w) {
+      var prog = program(w);
+      if (!has(flags, prog)) return [];
+      var byName = flags[prog], pair = w.slice(1, 3).join(' ');
+      if (has(byName, pair)) return byName[pair];
+      return has(byName, w[1]) ? byName[w[1]] : null;
+    };
     var plain = function (seg) {
-      var r = seg.raws[0];
-      return !roles.dynamicWord(r) && !/['"\\]/.test(r) && (chain.indexOf(seg.words[0]) >= 0 || (progs.indexOf(seg.words[0]) >= 0 && subs(seg.words) !== null));
+      var r = seg.raws[0], w = seg.words, prog = program(w);
+      if (has(paths, w[0])) {
+        if (r !== w[0] && r !== "'" + w[0] + "'" && r !== '"' + w[0] + '"') return false;
+      } else if (roles.dynamicWord(r) || /['"\\]/.test(r)) return false;
+      return chain.indexOf(prog) >= 0 || (progs.indexOf(prog) >= 0 && subs(w) !== null);
     };
     if (!laneWaste.split(cmd).every(plain)) return false;
     // the quote's own simple command: the word it sits in (glued to the word before it, `'it'\\''s ...` or `--body="..."`, or a new word)
@@ -1120,9 +1132,10 @@ var roles = {
     if (/(?:^|[;&(\n])\s*$/.test(head)) return false;
     var segs = laneWaste.split(cmd.slice(0, q.s)), seg = segs[segs.length - 1], glued = !/\s$/.test(head);
     var w = seg ? seg.words : [], at = glued ? w.length - 1 : w.length;
-    if (!seg || at < 1 || progs.indexOf(w[0]) < 0) return false;
+    if (!seg || at < 1 || progs.indexOf(program(w)) < 0) return false;
     var allowed = subs(w);
-    if (!Object.prototype.hasOwnProperty.call(flags, w[0])) return true;
+    if (!has(flags, program(w))) return true;
+    if (allowed === null) return false;
     // a text flag, or a bundle of single-letter flags ending in a listed one (`-am`, `-qm`: the last letter takes the value)
     var textFlag = function (f) {
       return allowed.indexOf(f) >= 0 || (/^-[A-Za-z]+$/.test(f) && f.length > 2 && allowed.indexOf('-' + f.slice(-1)) >= 0);

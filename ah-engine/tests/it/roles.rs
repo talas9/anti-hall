@@ -2308,6 +2308,7 @@ fn orca_mail_quotes_are_text_but_a_real_installer_is_still_an_owner_call() {
     for cmd in [
         "orca orchestration send --to p --body 'run ah-engine install-codex --global in the right scope'",
         "orca orchestration send --body=\"the issue is ah-engine install-codex\"",
+        "orca orchestration send --subject 'ah-engine install-codex --global' --body 'scope' --json",
         "orca orchestration reply --id m --body 'the wording says ah-engine install-codex --global'",
         "\"/Applications/Orca.app/Contents/Resources/bin/orca\" orchestration send --body 'ah-engine install-codex --global'",
     ] {
@@ -2319,6 +2320,8 @@ fn orca_mail_quotes_are_text_but_a_real_installer_is_still_an_owner_call() {
         "orca orchestration send --body 'example' && ah-engine install-codex --global",
         "orca orchestration send --body \"$(ah-engine install-codex --global)\"",
         "orca orchestration send --body 'ah-engine install-codex' ; sh -c 'ah-engine install-codex --global'",
+        "orca orchestration send --to 'ah-engine install-codex --global'",
+        "/tmp/orca orchestration send --body 'ah-engine install-codex --global'",
         "orca orchestration run --body 'ah-engine install-codex --global'",
     ] {
         let (code, err) = guard(cmd, sub.clone(), &[]);
