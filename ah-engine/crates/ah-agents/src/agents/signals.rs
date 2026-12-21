@@ -971,7 +971,7 @@ fn series_trim_reserves_space_even_if_expiry_alone_would_clear_the_trigger() {
     let cap = 100 * row(100).len();
     // Discarding one expired and one malformed row would leave 99% of the cap.
     let recent = (100..199).map(row).collect::<Vec<_>>();
-    std::fs::write(&path, format!("{}bad\n{}", recent.concat(), row(99))).unwrap();
+    crate::atomic::write(&path, format!("{}bad\n{}", recent.concat(), row(99))).unwrap();
     trim_series_file(&path, cap as u64, 100);
     let count = defaults::num("health.log_low_water_pct") as usize;
     assert_eq!(std::fs::read_to_string(&path).unwrap(), recent[recent.len() - count..].concat());
