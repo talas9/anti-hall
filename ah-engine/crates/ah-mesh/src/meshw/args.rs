@@ -23,30 +23,16 @@ pub struct Args {
     pub raw: Vec<String>,
 }
 
-/// `parseArgs(argv)`.
+/// `parseArgs(argv)`: the flag split is the role check's own ([`ah_scan::roles::mesh_tokens`]), so the verb the role check judges is the
+/// verb this front runs.
 pub fn parse(argv: &[String]) -> Args {
-    let value_required = defaults::list("mesh_write.value_required_flags");
-    let boolean_only = defaults::list("mesh_write.boolean_only_flags");
+    use ah_scan::roles::MeshTok;
     let mut a = Args { raw: argv.to_vec(), ..Args::default() };
-    let mut i = 0;
-    while i < argv.len() {
-        let tok = &argv[i];
-        if let Some(name) = tok.strip_prefix("--") {
-            let (name, val) = if let Some(eq) = name.find('=') {
-                (name[..eq].to_string(), FlagVal::S(name[eq + 1..].to_string()))
-            } else if boolean_only.contains(&name) {
-                (name.to_string(), FlagVal::True)
-            } else if i + 1 < argv.len() && (value_required.contains(&name) || !argv[i + 1].starts_with("--")) {
-                i += 1;
-                (name.to_string(), FlagVal::S(argv[i].clone()))
-            } else {
-                (name.to_string(), FlagVal::True)
-            };
-            a.flags.entry(name).or_default().push(val);
-        } else {
-            a.positionals.push(tok.clone());
+    for t in ah_scan::roles::mesh_tokens(argv) {
+        match t {
+            MeshTok::Word(w) => a.positionals.push(w.to_string()),
+            MeshTok::Flag(name, val) => a.flags.entry(name.to_string()).or_default().push(val.map_or(FlagVal::True, |v| FlagVal::S(v.to_string()))),
         }
-        i += 1;
     }
     a
 }

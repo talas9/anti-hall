@@ -224,12 +224,25 @@ pub fn help_only(args: &[String]) -> bool {
     !args.is_empty() && args.iter().all(|a| help.contains(&a.as_str()))
 }
 
+/// The words an `owner_first_word` row judges as the verb. Two executors read the line: the store reader (`mesh dump`) and the
+/// workspace front take the first word once the JSON flag is set aside (`clidata` strips it), and the mesh front takes the first word
+/// of [`bare_words`] (a flag there takes the next word as its value). A bare `--` is set aside too. Each reading's first word counts,
+/// and so does the word after a help verb (`help skip`), so no flag and no help word in front can hide the verb from either executor.
+pub fn verb_candidates(args: &[String]) -> Vec<&str> {
+    let json = defaults::text("mesh_write.roles_json_flag");
+    let help = defaults::text("mesh_write.verb_help");
+    let stripped: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != json && *a != "--").collect();
+    let mut out = Vec::new();
+    for words in [stripped, bare_words(args)] {
+        let n = if words.first() == Some(&help) { 2 } else { 1 };
+        out.extend(words.into_iter().take(n));
+    }
+    out
+}
+
 fn has_owner_argument(r: &Row, args: &[String]) -> bool {
     let is_owner_arg = |a: &str| r.owner_args.contains(&a);
-    // `owner_first_word`: the verb is the first word once the JSON flag (which `mesh` strips before it picks its verb) and a bare `--` are
-    // set aside; a word after a flag (`mesh --id x dump`) is not the verb the mesh command runs
-    let json = defaults::text("mesh_write.roles_json_flag");
-    if r.owner_first_word { args.iter().find(|a| *a != json && *a != "--").is_some_and(|w| is_owner_arg(w)) } else { args.iter().any(|a| is_owner_arg(a)) }
+    if r.owner_first_word { verb_candidates(args).into_iter().any(is_owner_arg) } else { args.iter().any(|a| is_owner_arg(a)) }
 }
 
 fn owner_level(r: &Row, args: &[String]) -> bool {
@@ -310,27 +323,44 @@ fn check_role(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &Req
     Ok(())
 }
 
-/// The words of `args` that are not flags, split as the mesh command line splits them (`mesh_write.value_required_flags` and
-/// `boolean_only_flags`: a flag takes the next word unless that one is itself a flag).
-fn bare_words(args: &[String]) -> Vec<&str> {
+/// One word of a mesh command line as the mesh front reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeshTok<'a> {
+    /// A word that is not a flag (a positional).
+    Word(&'a str),
+    /// `--name`, `--name value` or `--name=value`: the name and its value (`None` for a bare flag).
+    Flag(&'a str, Option<&'a str>),
+}
+
+/// `args` split the way the mesh front splits them (`mesh_write.value_required_flags` always take the next word,
+/// `mesh_write.boolean_only_flags` never do, any other flag takes the next word unless that one is itself a flag). The one splitter
+/// both the mesh front's parser (`meshw::args::parse`) and this module's role check use, so the two never disagree on the verb.
+pub fn mesh_tokens(args: &[String]) -> Vec<MeshTok<'_>> {
     let required = defaults::list("mesh_write.value_required_flags");
     let boolean = defaults::list("mesh_write.boolean_only_flags");
-    let (mut words, mut rest) = (Vec::new(), args.iter());
+    let (mut out, mut rest) = (Vec::new(), args.iter());
     while let Some(arg) = rest.next() {
         match arg.strip_prefix("--") {
-            Some(name) => {
-                if !name.contains('=')
-                    && !boolean.contains(&name)
-                    && let Some(next) = rest.as_slice().first()
-                    && (required.contains(&name) || !next.starts_with("--"))
-                {
-                    rest.next();
+            Some(name) => match name.split_once('=') {
+                Some((k, v)) => out.push(MeshTok::Flag(k, Some(v))),
+                None if boolean.contains(&name) => out.push(MeshTok::Flag(name, None)),
+                None => {
+                    let takes = rest.as_slice().first().filter(|next| required.contains(&name) || !next.starts_with("--"));
+                    if takes.is_some() {
+                        rest.next();
+                    }
+                    out.push(MeshTok::Flag(name, takes.map(String::as_str)));
                 }
-            }
-            None => words.push(arg.as_str()),
+            },
+            None => out.push(MeshTok::Word(arg.as_str())),
         }
     }
-    words
+    out
+}
+
+/// The words of `args` that are not flags, split as the mesh front splits them ([`mesh_tokens`]).
+pub fn bare_words(args: &[String]) -> Vec<&str> {
+    mesh_tokens(args).into_iter().filter_map(|t| if let MeshTok::Word(w) = t { Some(w) } else { None }).collect()
 }
 
 /// The workspace ids `args` name as a bare word for `verb` (`mesh_write.roles_self_positional`). The store reader's words

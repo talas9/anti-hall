@@ -917,9 +917,8 @@ var roles = {
     var ownerRoles = ah.cfg('roles.owner_roles');
     var ownerArgs = r.owner_args || [];
     var owner;
-    if (r.owner_first_word === true) { // the verb is the first word once --json (mesh strips it before picking its verb) and a bare `--` are set aside
-      var jsonFlag = ah.cfg('mesh_write.roles_json_flag'), verbWord = args.filter(function (a) { return a !== jsonFlag && a !== '--'; })[0];
-      owner = verbWord !== undefined && ownerArgs.indexOf(verbWord) >= 0;
+    if (r.owner_first_word === true) { // the verb as each executor reads it (roles.verbCandidates, the twin of roles::verb_candidates)
+      owner = roles.verbCandidates(args).some(function (w) { return ownerArgs.indexOf(w) >= 0; });
     } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
     // a harness that locks owner-level verbs against agents (Orca: only the daemon's hardened process proof lifts it, for listed forms): every hook caller is an agent
     var h = spawn.harness();
@@ -1001,7 +1000,19 @@ var roles = {
     var flags = forms[verb];
     return args.some(function (a) { return flags.some(function (f) { return a === f || a.indexOf(f + '=') === 0; }); });
   },
-  // The words that are not flags, split as the mesh command line splits them (mesh_write.value_required_flags / boolean_only_flags).
+  // The words an owner_first_word row judges as the verb (mirrors roles::verb_candidates in roles.rs): the store reader and the workspace
+  // front take the first word once --json and a bare `--` are set aside, the mesh front the first word once every flag has taken its
+  // value (bareWords); each reading's first word counts, and the word after a help verb too.
+  verbCandidates: function (args) {
+    var json = ah.cfg('mesh_write.roles_json_flag'), help = ah.cfg('mesh_write.verb_help');
+    var out = [];
+    [args.filter(function (a) { return a !== json && a !== '--'; }), roles.bareWords(args)].forEach(function (words) {
+      out = out.concat(words.slice(0, words[0] === help ? 2 : 1));
+    });
+    return out;
+  },
+  // The words that are not flags, split as the mesh command line splits them (mesh_write.value_required_flags / boolean_only_flags;
+  // mirrors roles::mesh_tokens, the splitter the mesh front's parser uses).
   bareWords: function (args) {
     var required = ah.cfg('mesh_write.value_required_flags'), boolean = ah.cfg('mesh_write.boolean_only_flags');
     var words = [];

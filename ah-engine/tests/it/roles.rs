@@ -979,11 +979,12 @@ fn mesh_dump_is_owner_level_only_as_the_verb_never_as_a_word_in_another_verbs_ar
         assert!(roles::check(role, "mesh", &args(&["dump"]), &e).is_ok(), "{role}");
     }
     // the word `dump` as a message or any other argument is plain text
-    for a in [&["send", "--to", "admin", "--message", "dump"][..], &["send", "--to", "dump", "--message", "hi"], &["read", "dump"], &["--id", "x", "dump"]] {
+    for a in [&["send", "--to", "admin", "--message", "dump"][..], &["send", "--to", "dump", "--message", "hi"], &["read", "dump"]] {
         assert!(roles::check("subagent", "mesh", &args(a), &e).is_ok(), "{a:?}");
     }
-    // the mesh command strips --json before it picks the verb, so the flag in any place (and a bare `--`) cannot hide it
-    for a in [&["--json", "dump"][..], &["dump", "--json"], &["--", "dump"], &["--json", "--", "dump"]] {
+    // the verb as each executor reads it: --json (a bare flag), a bare `--` and a flag that takes a value cannot hide it (`--id x dump`
+    // is `dump` to the mesh front, which answers it as unsupported: refusing it costs nothing and keeps one rule for every verb)
+    for a in [&["--json", "dump"][..], &["dump", "--json"], &["--", "dump"], &["--json", "--", "dump"], &["--id", "x", "dump"]] {
         assert!(roles::check("subagent", "mesh", &args(a), &e).is_err(), "{a:?}");
         assert!(roles::check("main", "mesh", &args(a), &e).is_ok(), "main {a:?}");
     }
@@ -2625,4 +2626,69 @@ fn a_forwarded_verb_is_refused_to_a_subagent_and_a_non_owner_under_both_spelling
         // the main session runs it under both
         assert!(roles::check("main", "devswarm", &a, &plain).is_ok() && roles::check("main", "workspace", &a, &plain).is_ok(), "{verb}: main");
     }
+}
+
+/// T-1141 phase 1, review round 1: the role check picks the verb the way the executor does. A flag that takes a value (the JSON flag
+/// included) must never hide an owner-level verb from the check while the mesh front, which lets a flag swallow its neighbour, still
+/// runs it. Every spelling that reaches the mesh front (`devswarm`, `workspace`, `mesh`) refuses a subagent and a workspace child and
+/// lets main run it; a non-owner verb with an owner word as a flag value stays open.
+#[test]
+fn a_value_taking_flag_never_hides_an_owner_verb_from_the_role_check() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let e = env(&[("HOME", "/nonexistent")]);
+    let cases: [&[&str]; 8] = [
+        &["skip"],
+        &["--json", "skip"],
+        &["--json", "help", "skip"],
+        &["--message", "x", "skip"],
+        &["--id", "x", "skip"],
+        &["--", "skip"],
+        &["--builder", "x", "skip"],
+        &["--message-file", "--json", "skip"],
+    ];
+    for spelling in ["devswarm", "workspace", "mesh"] {
+        for a in cases {
+            for role in ["subagent", "workspace"] {
+                assert!(roles::check(role, spelling, &args(a), &e).is_err(), "{spelling} {a:?}: a {role} is refused");
+            }
+            assert!(roles::check("main", spelling, &args(a), &e).is_ok(), "{spelling} {a:?}: main runs it");
+        }
+    }
+    // the executor half: the mesh front reads `--json` as a bare flag, so `--json help skip` is a help request, never `skip`
+    let parsed = ah_engine::meshw::args::parse(&args(&["--json", "help", "skip"]));
+    assert_eq!(parsed.positionals, args(&["help", "skip"]), "--json takes no value");
+    // the role check's splitter and the mesh front's parser agree word for word (one splitter, roles::mesh_tokens)
+    let table: [&[&str]; 8] = [
+        &["--json", "help", "skip"],
+        &["--", "skip"],
+        &["--message", "x", "skip"],
+        &["--message", "--json", "skip"],
+        &["--id", "x", "skip"],
+        &["--id=x", "skip"],
+        &["--id", "--force", "skip"],
+        &["relay", "--message", "skip", "--quiet", "ws-2"],
+    ];
+    for a in table {
+        let words: Vec<String> = roles::bare_words(&args(a)).into_iter().map(str::to_string).collect();
+        assert_eq!(ah_engine::meshw::args::parse(&args(a)).positionals, words, "{a:?}");
+    }
+    // a non-owner verb whose flag value is an owner word stays open wherever it was open
+    for spelling in ["workspace", "mesh"] {
+        assert!(roles::check("subagent", spelling, &args(&["relay", "--message", "skip"]), &e).is_ok(), "{spelling} relay");
+    }
+    // the pretooluse guard (the hook judge) picks the verb the same way
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for c in [
+        "ah-engine workspace --json help skip",
+        "ah-engine workspace --message x skip",
+        "ah-engine mesh --json help skip",
+        "ah-engine mesh --id x skip",
+        "ah-engine mesh skip",
+        "ah-engine mesh --builder x dump",
+    ] {
+        assert_eq!(guard(c, sub.clone(), &[]).0, 2, "{c}");
+        assert_eq!(guard(c, json!({}), &[]).0, 0, "main: {c}");
+    }
+    assert_eq!(guard("ah-engine mesh relay --message skip", sub, &[]).0, 0);
 }
