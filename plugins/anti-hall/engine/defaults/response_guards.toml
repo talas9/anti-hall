@@ -185,24 +185,24 @@ doc = "Regex sources (case-sensitive) of the acknowledgments that make hedging h
 value = ['\b\w+\.\w+:\d+\b']
 
 [speculation_guard.question_boundary_re]
-doc = "Cuts before a hedge that keep a previous question from qualifying a new assertion."
-value = '[.!?:;,\n—]|--|\b(?:so|and|but|or|because|though|although)\b'
+doc = "Clause boundaries before a hedge and after a hedge in a question-word clause. A trailing tag cannot turn a statement into a question."
+value = '[.!?:;,\n—]|--|\b(?:so|and|but|or|because|though|although)\b|\bright\s*\?'
 
 [speculation_guard.question_forward_re]
-doc = "After the hedge, allow alternatives and explanations inside a question. A separate offer or a trailing tag does not turn a claim into a question."
-value = '[.!?:;,\n—]|--|\b(?:so|and)\b|\b(?:right|but\s+who\s+knows)\s*\?'
+doc = "An auxiliary followed by a subject allows alternatives and explanations after the hedge within the same question. A separate offer still ends the clause."
+value = '[.!?:;,\n—]|--|\b(?:so|and)\b'
 
 [speculation_guard.question_auxiliary_re]
-doc = "A clause starting with an auxiliary can ask whether something is right. A statement starting with what or which can instead end in a question tag."
-value = '^\s*(?:am|is|are|was|were|do|does|did|have|has|had|can|could|will|would|shall|should|may|might|must)\b'
+doc = "Require a subject after the auxiliary before the hedge. A bare will or have can instead introduce a statement with an implied subject."
+value = '^\s*(?:am|is|are|was|were|do|does|did|have|has|had|can|could|will|would|shall|should|may|might|must)\s+\w'
 
 [speculation_guard.question_start_re]
 doc = "Question words at the start of a clause that also ends in a question mark."
 value = '^\s*(?:who|whom|whose|what|when|where|which|why|how)\b'
 
 [speculation_guard.question_indirect_re]
-doc = "An embedded question needs a reporting verb, including before whether. Restrict tell to an imperative."
-value = '\b(?:ask|asked|check|decide|determine|explain|identify|find out)\s+(?:what|which|whether)\b|\b(?:verify|confirm|test|see|not\s+sure|unclear|wonder)\s+whether\b|^\s*tell\b.*\b(?:what|which|whether)\b'
+doc = "An embedded question needs a reporting verb, or uncertainty before whether or if. Restrict tell to an imperative."
+value = '\b(?:ask|asked|check|decide|determine|explain|identify|find out)\s+(?:what|which|whether|if)\b|\b(?:verify|confirm|test|see|not\s+sure|unclear|wonder)\s+(?:whether|if)\b|^\s*tell\b.*\b(?:what|which|whether|if)\b'
 
 [speculation_guard.question_coordinated_re]
 doc = "A direct question joining two regular past participles under one modal. An offer with its own subject still ends the first clause."

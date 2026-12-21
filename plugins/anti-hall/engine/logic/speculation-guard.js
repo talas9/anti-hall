@@ -100,8 +100,8 @@ function sgQuestion(text, start, end) {
   // A single question may coordinate two actions ("fixed and released").
   // Keep the exception anchored to this hedge so it cannot cover a later claim.
   if (sgT('speculation_guard.question_coordinated_re', 'i', text.slice(clause))) return true;
-  var stop = ah.re.find(ah.cfg('speculation_guard.question_forward_re'), 'i', text.slice(end));
-  return stop !== null && text.charAt(end + (auxiliary ? stop[1] - 1 : stop[0])) === '?';
+  var stop = ah.re.find(auxiliary ? ah.cfg('speculation_guard.question_forward_re') : boundary, 'i', text.slice(end));
+  return stop !== null && text.charAt(end + stop[0]) === '?';
 }
 
 // Prefer the first unqualified hedge in pattern order. A later promise covers
