@@ -323,6 +323,8 @@ struct Jobs {
     ready: Condvar,
     #[cfg(test)]
     waiting: Option<mpsc::Sender<std::thread::ThreadId>>,
+    #[cfg(test)]
+    idle_override: Option<std::time::Duration>,
 }
 
 impl Jobs {
@@ -353,6 +355,8 @@ impl Jobs {
 
     fn next(&self, retired: &AtomicBool) -> Option<Job> {
         let idle = defaults::millis("devswarm_ingest.worker_idle_wait_ms");
+        #[cfg(test)]
+        let idle = self.idle_override.unwrap_or(idle);
         let pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         #[cfg(test)]
         if let Some(waiting) = &self.waiting {
@@ -638,8 +642,8 @@ struct Manager {
     short: BTreeSet<String>,
 }
 
-// A supervised manager can also unwind or return early for a restart. Wake
-// its workers then too, as disconnecting the old channel did.
+// On an unwind or supervised restart, wake idle workers and ask running
+// drains to stop at their next should_stop check, even mid-job.
 impl Drop for Manager {
     fn drop(&mut self) {
         self.jobs.retire(&self.workers);
@@ -687,17 +691,21 @@ impl Manager {
         join_finished_workers(&mut self.retiring);
         let _joined = enforce_worker_cap_drop(&mut self.workers, max_worker_threads, &self.jobs, &mut self.retiring);
         let _signaled = reconcile_worker_count(&mut self.workers, max_worker_threads, &self.home, self.stop.clone(), &self.jobs, &self.done_tx);
-        for p in startable_projects(&ordered, &self.running, max_worker_threads) {
+        // Preserve rotation when every slot is waiting for a Node lock. If
+        // cancelled jobs fill the queue, advance only by accepted assignments.
+        let mut advance = max_worker_threads;
+        for (queued, p) in startable_projects(&ordered, &self.running, max_worker_threads).into_iter().enumerate() {
             let key = p.repo_key.clone();
             let (local_stop, draining) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
             let job = Job { project: p, st: st.clone(), stop: local_stop.clone(), draining: draining.clone(), run: self.drain.clone() };
             if !self.jobs.try_push(job, max_worker_threads) {
+                advance = queued;
                 break;
             }
             self.running.insert(key, Assignment { stop: local_stop, draining, last_seen_ms: now });
         }
         if !projects.is_empty() && max_worker_threads > 0 {
-            self.cursor = (self.cursor + max_worker_threads) % projects.len();
+            self.cursor = (self.cursor + advance) % projects.len();
         }
         self.note_short(projects, max_worker_threads);
         false
@@ -1036,18 +1044,25 @@ mod tests {
         let mut workers = Vec::new();
         let _signaled = reconcile_worker_count(&mut workers, 3, &std::env::temp_dir(), stop.clone(), &jobs, &done_tx);
         let signaled = reconcile_worker_count(&mut workers, 1, &std::env::temp_dir(), stop.clone(), &jobs, &done_tx);
+        let limit = defaults::millis("devswarm_ingest.shutdown_wait_ms");
+        let retired = workers.iter().skip(1).all(|w| wait_finished(&w.handle, limit));
+        let survivor = !workers[0].handle.is_finished();
         stopped.store(true, Ordering::Relaxed);
         jobs.retire(&workers);
         for w in workers {
             crate::discard::harmless(w.handle.join());
         }
         assert_eq!(signaled, 2);
+        assert!(retired && survivor, "only the two excess workers should finish before global stop");
     }
 
     #[test]
     fn worker_pool_cap_drop_joins_to_the_lowered_cap() {
         let (waiting, entered) = mpsc::channel();
-        let jobs = Arc::new(Jobs { waiting: Some(waiting), ..Jobs::default() });
+        // Without notify_all a retired worker would sleep past the entire join
+        // budget. The ordinary idle timeout must not be able to pass this test.
+        let idle_override = Some(defaults::millis("devswarm_ingest.shutdown_wait_ms") * 2);
+        let jobs = Arc::new(Jobs { waiting: Some(waiting), idle_override, ..Jobs::default() });
         let (done_tx, _done_rx) = mpsc::channel();
         let stopped = Arc::new(AtomicBool::new(false));
         let stopped2 = stopped.clone();
@@ -1073,6 +1088,22 @@ mod tests {
         for w in workers {
             crate::discard::harmless(w.handle.join());
         }
+    }
+
+    #[test]
+    fn a_full_cancelled_queue_does_not_skip_a_startable_project() {
+        let home = scratch_home("ingest-full");
+        let st = Settings::from_env(&crate::reqenv::RequestEnv::capture());
+        // Stop the worker at entry so it cannot race the test for the queue.
+        let mut m = Manager::new(&home.0, Arc::new(|| true), Arc::new(|_, _, _, _, _| {}));
+        let cancelled =
+            Job { project: project("old"), st: st.clone(), stop: AtomicBool::new(true).into(), draining: AtomicBool::new(false).into(), run: m.drain.clone() };
+        assert!(m.jobs.try_push(cancelled, 1));
+        let projects = [project("next"), project("later")];
+        assert!(!m.tick(&projects, &BTreeSet::new(), &st, 0, Cap { max_threads: 2, idle_ttl: i64::MAX }));
+        assert!(m.running.is_empty());
+        assert_eq!(m.cursor, 0, "retry the unqueued project on the next tick");
+        m.shutdown();
     }
 
     #[test]

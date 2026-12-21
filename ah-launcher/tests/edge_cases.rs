@@ -771,6 +771,19 @@ fn a_force_push_with_no_engine_answer_under_load_is_held_and_a_read_passes() {
     );
     assert_eq!(o.code, 0, "cold: a read passes: {}", o.err);
     assert!(o.err.contains("was not checked"), "{}", o.err);
+    let change = br#"{"session_id":"s-3","tool_name":"Bash","tool_input":{"command":"ah-engine config set some.key value"}}"#;
+    let o = env.run(
+        "PreToolUse",
+        change,
+        Some(&e),
+        &[("AH_HOOK_TIMEOUT_MS", "1000")],
+    );
+    assert_eq!(o.code, 2, "{}", o.err);
+    assert!(
+        o.err.contains("did not start in time") && o.err.contains("read-only"),
+        "{}",
+        o.err
+    );
     // a live daemon socket, an engine that never answers in time
     let env = Env::new("cap-late");
     quick_cold(&env);

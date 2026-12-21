@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-messages.toml	106725	15b819d5f5b9703c8ff5766d4246d9dfd4b2648cc8d3f58dc318ae3473c44b3f
+messages.toml	107200	fb1561d566d125abdbe02d010abe726e20206af626938d167245a473ab1d0705
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -384,6 +384,10 @@ value = "anti-hall: the engine is not installed or not runnable, so `{what}` did
 [msg.engine_unreachable_notice]
 doc = "Printed once per session on stderr by the thin client when the engine is unreachable (not installed, crashed, did not answer in time, marked down): the call passes through unchecked because no fallback hooks exist. Placeholders: {event}, {why}."
 value = "anti-hall: the engine did not answer this {event} call ({why}); it went through unchecked. Run `ah-engine doctor` if it keeps happening."
+
+[msg.launcher_capacity_hold_cold_engine]
+doc = "An engine command held at the cold start limit. Include the read-only advice. Placeholders include {tool} and {rule}."
+value = "anti-hall: the engine did not start in time to check this {tool} call, which may write settings or stop agents (hold rule {rule}). Nothing ran. Retry in a few seconds. The engine's read-only and local verbs (status, version, mesh send/read, inbox, heartbeat, config set --check) still go through."
 
 [msg.launcher_capacity_hold_cold]
 doc = "A risky guard call held when the launcher reached its cold start limit before the daemon was ready. Placeholders include {tool} and {rule}."
