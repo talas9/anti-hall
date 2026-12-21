@@ -24,3 +24,56 @@ fn a_valid_pattern_reports_its_captures() {
     let spec = r#"{"needles":["x"],"res":[{"src":"x(\\d+)","flags":""},{"src":"nomatch","flags":""}]}"#;
     assert_eq!(features(&p, 1e6, spec).unwrap(), r#"[{"m":[],"p":{},"r":[["x12","12"],null]}]"#);
 }
+
+/// A nested type, a missing or non-string type, and a literal mention in a real row all remain visible.
+const REAL: &str = r#"{"type":null,"id":1,"message":{"type":"api-request-blob","content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}"#;
+const REPLAY: &str = r#"{"id":2,"message":{"content":[{"type":"tool_use","name":"Edit"}]},"type":"api-request-\u0062lob"}"#;
+
+#[test]
+fn replay_rows_do_not_contribute_tool_uses() {
+    let p = file("replay-tools", &format!("{REAL}\n{REPLAY}\n"));
+    let uses = crate::script::tool_use_scan::tool_use_scan(&p, 1e6, &["tool_use".into()], &["message".into(), "content".into()]);
+    assert_eq!(uses, r#"[[null,[["Bash",null,"ls"]]]]"#);
+}
+
+#[test]
+fn replay_rows_do_not_match_grep() {
+    let p = file("replay-grep", &format!("{REAL}\n{REPLAY}\n"));
+    let lines = crate::script::host_transcript::grep(&p, 1e6, r#"["tool_use"]"#, "", "").unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&lines).unwrap()["lines"], serde_json::json!([REAL]));
+}
+
+#[test]
+fn replay_rows_do_not_produce_features_even_without_parse_if() {
+    let p = file("replay-features", &format!("{REAL}\n{REPLAY}\n"));
+    let spec = r#"{"needles":["tool_use"],"marks":["Bash","Edit"]}"#;
+    assert_eq!(features(&p, 1e6, spec).unwrap(), r#"[{"m":[1,0],"p":{},"r":[]}]"#);
+}
+
+#[test]
+fn replay_rows_never_enter_the_tail_ring_or_dropped_count() {
+    let p = file("replay-tail", &format!("{REPLAY}\n{REAL}\n{REPLAY}\n"));
+    let text = crate::script::host::tail_entries(&p, 1e6, 0.0, r#"[["id"]]"#, 1.0).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["lines"], serde_json::json!([[REPLAY.len() + 1, {"id":1}]]));
+    assert_eq!(v["dropped"], 0);
+    assert_eq!(v["droppedUnread"], 0);
+}
+
+#[test]
+fn replay_rows_advance_the_range_cursor_without_taking_a_slot() {
+    let first = format!("{REPLAY}\n{REAL}\n");
+    let p = file("replay-range", &format!("{first}{REPLAY}\n{{\"id\":3}}\n{REPLAY}\n{{"));
+    let read = |from| {
+        let text = crate::script::host::range_entries(&p, from, 1e6, 0.0, r#"[["id"]]"#, 1.0).unwrap();
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()
+    };
+    let page = read(0.0);
+    assert_eq!(page["lines"], serde_json::json!([[REPLAY.len() + 1, {"id":1}]]));
+    assert_eq!(page["next"], first.len());
+    let page = read(page["next"].as_f64().unwrap());
+    assert_eq!(page["lines"], serde_json::json!([[first.len() + REPLAY.len() + 1, {"id":3}]]));
+    let page = read(page["next"].as_f64().unwrap());
+    assert_eq!(page["lines"], serde_json::json!([]));
+    assert_eq!(page["next"], page["size"].as_u64().unwrap() - 1, "leave the partial row for the next read");
+}

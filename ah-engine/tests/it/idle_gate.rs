@@ -298,3 +298,13 @@ fn mixed_assistant_attachment_and_tick_call_stays_normal() {
     l.run(true, &[("QUIETTICK_TRANSCRIPT_PREFIX", &prefix)]);
     assert!(!l.run(true, &[("QUIETTICK_TRANSCRIPT_PREFIX", &prefix)]).contains("No change since last tick"));
 }
+
+#[test]
+fn replay_rows_after_the_anchor_leave_an_unchanged_tick_quiet() {
+    let l = Lab::new("replay");
+    let replay = r#"{"type":"api-request-blob","attachment":{"type":"old"}}"#;
+    let extra = [("QUIETTICK_TRANSCRIPT_PREFIX", replay)];
+    assert!(!l.run(true, &extra).contains("No change since last tick"));
+    let second = l.run(true, &extra);
+    assert!(second.contains("No change since last tick"), "{second}");
+}
