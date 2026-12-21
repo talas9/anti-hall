@@ -10,10 +10,8 @@
 //   session is gone or its oldest unread direct mail has waited chain_of_command.lead_silent_ms, so the Primary is never locked out.
 // "Live and unfinished" = a summary row that is not archived and whose done gate is not set. That is the exact complement of the
 // finished test of workspace-reuse-guard (archived, or done and merged), so the two guards can never refuse the same request.
-// The caller's own rows are never a lane (T-388): its own partition id, its own session's row, and every row on its own checkout (a
-// mesh group is every row on one worktree, so the app's builder row of the Primary's checkout is the Primary itself).
-// An edit under one of the exempt folders of the caller's own checkout (chain_of_command.exempt_rel: its .anti-hall state) never goes
-// through this guard.
+// Resolve the caller's checkout separately from the summary key. A registered worker retains its own checkout across cd.
+// A broader lane cannot claim the Primary's files. A distinct nested lane retains its own files, even when it becomes cwd.
 // When the Primary's current turn was started by the owner's own typed message, both parts let the action through (recorded; T-388,
 // chain_of_command.sw_owner_lift); a subagent never inherits it.
 // Orca has no done signal: its starts only warn. A child session is never touched. It fails OPEN, counting
@@ -92,11 +90,83 @@ function coTop(dir) {
   return (r === null ? t : r).replace(/\/+$/, '');
 }
 
-// The caller itself: its own partition id, its session and its own checkout. A summary row that is the caller is never a lane: the
-// Primary's own builder row, a re-registered row of its checkout (a mesh group is every row on one worktree) or its own session's row.
-function coSelf(p) {
-  var cwd = typeof p.cwd === 'string' ? p.cwd : '', idn = cwd !== '' && ah.path.isAbsolute(cwd) ? ah.mesh.ident(cwd) : null;
-  return { own: idn && typeof idn.own === 'string' ? idn.own : '', sid: typeof p.session_id === 'string' ? p.session_id : '', top: coTop(cwd) };
+// The common Git directory selects the summary. It does not identify the caller:
+// a registered worker can share that directory with the Primary.
+function coSummaryRoot(p, idn, cwd) {
+  if (!idn || !idn.main) return cwd;
+  // A nested repo may itself be inside a lane clone. Walk strictly outward
+  // through Git roots until a linked worktree or a registered clone identifies the project.
+  var inner = idn;
+  while (inner.top && inner.top === inner.main) {
+    var parent = inner.top.slice(0, inner.top.lastIndexOf('/'));
+    var outer = parent && ah.mesh.ident(parent);
+    if (!outer || !outer.main || !outer.top || !coUnder(parent, outer.top)) break;
+    if (outer.top !== outer.main) return outer.main;
+    var sum = coSummary(p, outer.main, true);
+    if (sum && coIsObj(sum.workspaces) && Object.keys(sum.workspaces).some(function (id) {
+      var row = sum.workspaces[id];
+      return coIsObj(row) && coTop(row.worktreePath) === inner.top;
+    })) return outer.main;
+    inner = outer;
+  }
+  return idn.main;
+}
+// A served workspace, stable project directory or matching session survives a cd.
+// Without one, an external linked checkout with its own registration is a worker.
+// A nested lane with no caller signal retains the enclosing project's anchor (#1490).
+function coCaller(rows, sessions, project, here, root) {
+  var workspace = spawn.selfIdServed(ah.cfg('devswarm_role.builder_env'));
+  if (workspace) {
+    for (var i = 0; i < rows.length; i++) if (rows[i].id === workspace) return coTop(rows[i].wt);
+  }
+  if (project && project.top) return project.top;
+  if (sessions.length > 1) {
+    // Multiple rows may share a session. Never treat every matching checkout as self.
+    if (here && here.top && sessions.some(function (lane) { return coTop(lane.wt) === here.top; })) return here.top;
+    return null;
+  }
+  if (sessions.length === 1) {
+    var registered = ah.mesh.ident(sessions[0].wt);
+    if (registered && registered.top) return registered.top;
+  }
+  if (!here || !here.top) return root;
+  var local = rows.filter(function (lane) { return coTop(lane.wt) === here.top; });
+  if (!local.length) return root;
+  // A UUID and a null session describe a registration, not the caller. A cd into a
+  // nested worktree cannot change the enclosing identity without a positive signal above.
+  if (here.top !== root) return coUnder(here.top, root) ? root : here.top;
+  // An external clone owns a distinct Git key. Its own summary may still
+  // register the main checkout. Require a unique, path-verified partition,
+  // not a guessed row name or the first entry in the summary.
+  if (!local.some(function (lane) { return lane.id === here.own; })) {
+    var mains = rows.filter(function (lane) {
+      if (lane.id.indexOf(ah.cfg('mesh_write.primary_prefix')) !== 0) return false;
+      var idn = ah.mesh.ident(lane.wt);
+      return idn && idn.top && idn.top === idn.main && !coUnder(idn.top, here.top) && lane.id === idn.own;
+    });
+    if (mains.length > 1) return null;
+    // Like a linked worker, a registered clone with no session keeps its own checkout.
+    if (mains.length === 1 && local.every(function (lane) { return !!lane.row.sessionId; })) return coTop(mains[0].wt);
+  }
+  return root;
+}
+function coContext(p) {
+  var cwd = typeof p.cwd === 'string' ? p.cwd : '';
+  if (!cwd || !ah.path.isAbsolute(cwd)) return null;
+  var dir = ah.env.get(ah.cfg('mesh_write.env_project_dir'));
+  var project = dir && ah.path.isAbsolute(dir) ? ah.mesh.ident(dir) : null;
+  var here = project && project.top ? project : ah.mesh.ident(cwd);
+  var root = coSummaryRoot(p, here, cwd), sum = coSummary(p, root);
+  if (!sum) return null;
+  var rows = coRows(sum), live = rows.filter(function (lane) { return lane.live; });
+  if (!live.length) return null;
+  var sid = typeof p.session_id === 'string' ? p.session_id : '';
+  var sessions = rows.filter(function (lane) { return sid !== '' && lane.row.sessionId === sid; });
+  var top = coCaller(rows, sessions, project, here, root);
+  if (!top) { coUnknown('ambiguous_identity'); return null; }
+  var idn = ah.mesh.ident(top);
+  var self = { own: idn && idn.own, sid: sessions.length === 1 ? sid : '', top: coTop(top) };
+  return { top: top, live: live.filter(function (lane) { return !coIsSelf(self, lane.id, lane.row); }) };
 }
 function coIsSelf(self, id, r) {
   if (self.own !== '' && id === self.own) return true;
@@ -104,29 +174,27 @@ function coIsSelf(self, id, r) {
   return self.top !== '' && coTop(r.worktreePath) === self.top;
 }
 
-// The live, unfinished lanes of the Primary's summary, the caller's own rows left out: [{ id, row, wt }].
-function coLive(sum, p) {
-  var ws = coIsObj(sum.workspaces) ? sum.workspaces : {}, arch = Array.isArray(sum.archivedRegistryRows) ? sum.archivedRegistryRows : [], out = [], self = null;
+// Completion changes which work is protected, never who is making the call.
+function coRows(sum) {
+  var ws = coIsObj(sum.workspaces) ? sum.workspaces : {}, arch = Array.isArray(sum.archivedRegistryRows) ? sum.archivedRegistryRows : [], out = [];
   Object.keys(ws).forEach(function (k) {
     var r = ws[k];
     if (!coIsObj(r) || typeof r.worktreePath !== 'string' || r.worktreePath === '') return;
     var id = String(r.id === undefined ? k : r.id);
-    if (arch.some(function (a) { return coIsObj(a) && (a.id === id || (r.sessionId && a.sessionId === r.sessionId)); })) return;
-    if (coIsObj(r.gates) && r.gates.done === true) return;
-    if (self === null) self = coSelf(p);
-    if (coIsSelf(self, id, r)) return;
-    out.push({ id: id, row: r, wt: r.worktreePath });
+    var archived = arch.some(function (a) { return coIsObj(a) && (a.id === id || (r.sessionId && a.sessionId === r.sessionId)); });
+    var done = coIsObj(r.gates) && r.gates.done === true;
+    out.push({ id: id, row: r, wt: r.worktreePath, live: !archived && !done });
   });
   return out;
 }
 
-function coSummary(p) {
-  var home = hookProc.home(p), cwd = typeof p.cwd === 'string' ? p.cwd : '';
+function coSummary(p, cwd, probe) {
+  var home = hookProc.home(p);
   if (home === null || cwd === '' || !ah.path.isAbsolute(cwd)) return null;
   var key = ah.mesh.contextKey(cwd);
-  if (!key) { coUnknown('no_summary'); return null; }
+  if (!key) { if (!probe) coUnknown('no_summary'); return null; }
   var sum = coJson(home + '/' + ah.cfg('devswarm_role.pg_devswarm_dir') + '/' + ah.cfg('devswarm_role.pg_dir_summaries') + '/' + key + coCfg('summary_ext'));
-  if (!coIsObj(sum)) { coUnknown('no_summary'); return null; }
+  if (!coIsObj(sum)) { if (!probe) coUnknown('no_summary'); return null; }
   return sum;
 }
 
@@ -159,10 +227,9 @@ function coSilent(lane) {
 function coSpawn(p, words, verb, warnOnly) {
   var brief = coFlag(words, coCfg('prompt_flags'));
   var ov = coFlag(words, [coCfg('override_flag')]);
-  var live = null, sum = coSummary(p);
-  if (sum === null) return null;
-  live = coLive(sum, p);
-  if (live.length === 0) return null;
+  var ctx = coContext(p);
+  if (!ctx || !ctx.live.length) return null;
+  var live = ctx.live;
   var last = verb[verb.length - 1].toLowerCase(), branch = '';
   for (var i = 0; i < words.length; i++) {
     if (coWord(words[i]) === last) { var n = words[i + 1]; if (typeof n === 'string' && n.charAt(0) !== coCfg('flag_prefix')) branch = n; break; }
@@ -209,6 +276,19 @@ function coEditPaths(p) {
   return out;
 }
 
+// New files often have no existing parent below the checkout. Resolve the
+// longest existing prefix so aliases compare in the same space as git tops.
+function coCanonical(f) {
+  var path = ah.path.resolveAbs(f), dir = path;
+  while (dir !== '') {
+    var real = ah.fs.realpath(dir);
+    if (real !== null) return real + path.slice(dir.length);
+    dir = dir.slice(0, dir.lastIndexOf('/'));
+  }
+  return path;
+}
+function coUnder(f, root) { return f === root || f.indexOf(root + '/') === 0; }
+
 // The caller's own checkout as its git top and as a real path (both, so a path given either way is matched).
 function coOwnRoots(cwd) {
   if (typeof cwd !== 'string' || cwd === '' || !ah.path.isAbsolute(cwd)) return [];
@@ -231,27 +311,31 @@ function coExempt(f, roots) {
 }
 
 function coEdit(p) {
-  var cwd0 = typeof p.cwd === 'string' ? p.cwd : '', roots = null;
-  // the Primary's own state (handovers, history, progress, tasks, the auto handover) is never a lane's work: read before the summary
-  var paths = coEditPaths(p).filter(function (x) {
+  var edits = coEditPaths(p);
+  if (!edits.length) return null;
+  var ctx = coContext(p);
+  if (!ctx || !ctx.live.length) return null;
+  var live = ctx.live, roots = coOwnRoots(ctx.top), cwd0 = p.cwd;
+  var paths = edits.map(function (x) {
     var f = ah.path.isAbsolute(x) ? x : (cwd0 !== '' && ah.path.isAbsolute(cwd0) ? ah.path.join(cwd0, x) : x);
-    if (!ah.path.isAbsolute(f) || f.indexOf('..') >= 0) return true;
-    if (roots === null) roots = coOwnRoots(cwd0);
-    if (!coExempt(f, roots)) return true;
+    if (!ah.path.isAbsolute(f) || f.indexOf('..') >= 0) return '';
+    f = coCanonical(f);
+    if (!coExempt(f, roots)) return f;
     ah.metric('chain_of_command_passed', ['why', 'own_state']);
-    return false;
-  });
+    return null;
+  }).filter(function (f) { return f !== null; });
   if (paths.length === 0) return null;
-  var sum = coSummary(p);
-  if (sum === null) return null;
-  var live = coLive(sum, p), cwd = p.cwd;
-  if (live.length === 0) return null;
+  // The nearest checkout wins. An enclosing summary row cannot own the
+  // Primary's files. A real lane nested inside the Primary stays protected.
+  live.forEach(function (l) { if (ah.path.isAbsolute(l.wt)) l.wt = coCanonical(l.wt); });
+  live.sort(function (a, b) { return b.wt.length - a.wt.length; });
   for (var i = 0; i < paths.length; i++) {
-    var f = ah.path.isAbsolute(paths[i]) ? paths[i] : ah.path.join(cwd, paths[i]);
-    if (f.indexOf('..') >= 0) { coUnknown('odd_path'); continue; }
+    var f = paths[i];
+    if (!f) { coUnknown('odd_path'); continue; }
     for (var j = 0; j < live.length; j++) {
-      var wt = live[j].wt.replace(/\/+$/, '');
-      if (f !== wt && f.indexOf(wt + '/') !== 0) continue;
+      var wt = live[j].wt;
+      if (!coUnder(f, wt)) continue;
+      if (roots.some(function (root) { return coUnder(f, root) && coUnder(root, wt); })) continue;
       var why = coSilent(live[j]);
       if (why !== '') {
         ah.metric('chain_of_command_passed', ['why', why]);

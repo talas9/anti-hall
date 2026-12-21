@@ -1,6 +1,6 @@
 //! chain-of-command-guard (GH #1449): a workspace start that is part of a live lane's own job is refused (naming the lead and the mail
 //! command), a fresh task or an override with a reason goes through, and the Primary's edits inside a live lane's checkout are held
-//! unless the lead is silent. A summary under a scratch home; no git needed (the lane's branch is only read when it has git files).
+//! unless the lead is silent. A summary under a scratch home with local Git checkouts.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)]
 
 use crate::common::testtmp;
@@ -43,9 +43,13 @@ fn lane(fx: &Fx, working_on: &str, extra: Value) -> Value {
 }
 
 fn run(fx: &Fx, tool: &str, input: Value, env: &[(&str, &str)]) -> String {
+    run_from(fx, &fx.repo, tool, input, env)
+}
+
+fn run_from(fx: &Fx, cwd: &str, tool: &str, input: Value, env: &[(&str, &str)]) -> String {
     let mut pairs = vec![("HOME".to_string(), fx.h.clone())];
     pairs.extend(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
-    let p = json!({"tool_name": tool, "tool_input": input, "cwd": fx.repo, "session_id": "s1", "hook_event_name": "PreToolUse"});
+    let p = json!({"tool_name": tool, "tool_input": input, "cwd": cwd, "session_id": "s1", "hook_event_name": "PreToolUse"});
     let v = format!("{:?}", ah_engine::script::run_forced("chain-of-command-guard", &p, &json!({}), "PreToolUse", &RequestEnv::from_pairs(pairs)));
     // a long order is cut on the block line and saved whole in the details file under the scratch home: read it with the verdict
     let details = format!("{}/.anti-hall/block-details/chain-of-command-guard-session.md", fx.h);
@@ -160,8 +164,218 @@ fn the_primarys_own_checkout_and_session_rows_are_never_a_lane() {
     std::fs::remove_dir_all(&fx.h).ok();
 }
 
+fn fixture_git(fx: &Fx, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(["-C", &fx.repo, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn linked_lane(fx: &Fx, wt: &str) {
+    fixture_git(fx, &["commit", "--allow-empty", "-qm", "base"]);
+    fixture_git(fx, &["worktree", "add", "-q", "-b", "lane", wt]);
+    assert!(std::path::Path::new(&wt).join(".git").is_file());
+}
+
+#[test]
+fn registered_linked_lane_with_no_session_keeps_its_own_checkout() {
+    let fx = fixture("linked-worker");
+    let wt = format!("{}/linked", fx.h);
+    linked_lane(&fx, &wt);
+    let mut sum = json!({"workspaces":{
+        "MAIN":{"worktreePath":fx.repo, "working_on":"PR #7777"},
+        "WORKER":{"worktreePath":wt, "sessionId":null, "working_on":"PR #8888"},
+        "OTHER":{"worktreePath":format!("{}/ws-1",fx.h)}
+    }});
+    write_summary(&fx, &sum);
+    let check = |cwd: &str, env: &[(&str, &str)]| {
+        for (root, lead) in [(&wt, None), (&fx.repo, Some("MAIN")), (&format!("{}/ws-1", fx.h), Some("OTHER"))] {
+            let v = run_from(&fx, cwd, "Edit", json!({"file_path":format!("{root}/src/x.rs")}), env);
+            assert_eq!(v.contains("live lane"), lead.is_some(), "{cwd} {root}: {v}");
+            if let Some(id) = lead {
+                assert!(v.contains(id), "{v}");
+            }
+        }
+        let start = |issue| run_from(&fx, cwd, "Bash", json!({"command":format!("ah-engine mesh spawn x -p \"PR #{issue}\"")}), env);
+        assert!(!refused(&start(8888)));
+        assert!(refused(&start(7777)));
+    };
+    check(&wt, &[("CLAUDE_PROJECT_DIR", &wt)]);
+    check(&wt, &[]);
+    check(&fx.repo, &[("CLAUDE_PROJECT_DIR", &wt)]);
+    sum["workspaces"]["WORKER"]["gates"] = json!({"done":true});
+    write_summary(&fx, &sum);
+    check(&wt, &[]);
+    sum["workspaces"]["WORKER"]["gates"] = json!({});
+    sum["workspaces"]["WORKER"]["sessionId"] = json!("s1");
+    write_summary(&fx, &sum);
+    check(&fx.repo, &[]);
+}
+
+#[test]
+fn codex_primary_in_an_external_clone_uses_the_clone_summary_for_identity() {
+    let fx = fixture("external-clone");
+    let clone = format!("{}/external", fx.h);
+    fixture_git(&fx, &["commit", "--allow-empty", "-qm", "base"]);
+    fixture_git(&fx, &["clone", "-q", "--no-hardlinks", &fx.repo, &clone]);
+    let own = ah_engine::meshw::ident::primary_workspace_id(&fx.repo).unwrap();
+    let context = Fx { h: fx.h.clone(), repo: clone.clone() };
+    let mut sum = json!({"workspaces":{
+        (own.clone()):{"worktreePath":fx.repo, "sessionId":"s1", "working_on":"PR #7777"},
+        "CLONE":{"worktreePath":clone, "sessionId":null, "working_on":"PR #8888"}
+    }});
+    write_summary(&context, &sum);
+    let main = run_from(&fx, &clone, "Write", json!({"file_path":format!("{}/.anti-hall/progress/new.md",fx.repo)}), &[]);
+    assert!(!main.contains("live lane"), "{main}");
+    let edit = run_from(&fx, &clone, "Edit", json!({"file_path":"src/x.rs"}), &[]);
+    assert!(edit.contains("live lane") && edit.contains("CLONE"), "{edit}");
+    let start = run_from(&fx, &clone, "Bash", json!({"command":"ah-engine mesh spawn x -p 'PR #8888'"}), &[]);
+    assert!(refused(&start), "{start}");
+
+    // The same cwd without the Primary's session match is the registered clone worker.
+    sum["workspaces"][&own]["sessionId"] = Value::Null;
+    write_summary(&context, &sum);
+    let worker = |path: &str| run_from(&fx, &clone, "Edit", json!({"file_path":path}), &[]);
+    assert!(!worker("src/lib.rs").contains("live lane"));
+    assert!(worker(&format!("{}/src/lib.rs", fx.repo)).contains("live lane"));
+}
+
+#[test]
+fn two_possible_primary_partitions_leave_the_external_clone_identity_unknown() {
+    let fx = fixture("ambiguous");
+    let clone = format!("{}/external", fx.h);
+    let other = format!("{}/other", fx.h);
+    fixture_git(&fx, &["init", "-q", &clone]);
+    fixture_git(&fx, &["init", "-q", &other]);
+    let context = Fx { h: fx.h.clone(), repo: clone.clone() };
+    let id = |dir| ah_engine::meshw::ident::primary_workspace_id(dir).unwrap();
+    write_summary(
+        &context,
+        &json!({"workspaces":{
+            (id(&fx.repo)):{"worktreePath":fx.repo, "sessionId":null},
+            (id(&other)):{"worktreePath":other, "sessionId":null},
+            "CLONE":{"worktreePath":clone, "sessionId":null}
+        }}),
+    );
+    for root in [&fx.repo, &other] {
+        let v = run_from(&fx, &clone, "Write", json!({"file_path":format!("{root}/.anti-hall/progress/new.md")}), &[]);
+        assert!(!v.contains("live lane"), "{v}");
+    }
+}
+
+#[test]
+fn duplicate_session_rows_prefer_the_checkout_containing_cwd() {
+    let fx = fixture("duplicate-session");
+    let wt = format!("{}/linked", fx.h);
+    linked_lane(&fx, &wt);
+    write_summary(
+        &fx,
+        &json!({"workspaces":{
+            "A":{"worktreePath":fx.repo, "sessionId":"s1", "working_on":"PR #7777"},
+            "Z":{"worktreePath":wt, "sessionId":"s1", "working_on":"PR #8888"}
+        }}),
+    );
+    let start = |issue| run_from(&fx, &wt, "Bash", json!({"command":format!("ah-engine mesh spawn x -p 'PR #{issue}'")}), &[]);
+    assert!(!refused(&start(8888)));
+    assert!(refused(&start(7777)));
+}
+
+#[test]
+fn nested_lane_uuid_without_a_session_is_not_the_codex_primary() {
+    let fx = fixture("nested-uuid");
+    let wt = format!("{}/.wt/lane", fx.repo);
+    linked_lane(&fx, &wt);
+    let id = "76cf862f-4dbd-4a14-904b-b84c8e255743";
+    write_summary(
+        &fx,
+        &json!({"workspaces":{
+            "MAIN":{"worktreePath":fx.repo,"sessionId":null,"working_on":"PR #7777"},
+            (id):{"worktreePath":wt,"sessionId":null,"working_on":"PR #8888"}
+        }}),
+    );
+    let edit = |path: &str, env: &[(&str, &str)]| run_from(&fx, &wt, "Edit", json!({"file_path":path}), env);
+    assert!(!edit(&format!("{}/src/lib.rs", fx.repo), &[]).contains("live lane"));
+    assert!(edit("src/lib.rs", &[]).contains(id));
+    let start = run_from(&fx, &wt, "Bash", json!({"command":"ah-engine mesh spawn x -p 'PR #8888'"}), &[]);
+    assert!(refused(&start));
+    assert!(!edit("src/lib.rs", &[("CLAUDE_PROJECT_DIR", &wt)]).contains("live lane"));
+    assert!(edit(&format!("{}/src/lib.rs", fx.repo), &[("CLAUDE_PROJECT_DIR", &wt)]).contains("live lane"));
+}
+
+/// A cd into a real linked worktree must not exchange the Primary's identity with that lane.
+#[test]
+fn cd_into_a_nested_worktree_keeps_the_primary_at_the_main_checkout() {
+    let fx = fixture("cd");
+    let wt = format!("{}/.wt/lane", fx.repo);
+    linked_lane(&fx, &wt);
+    let clone = format!("{}/.wt/clone", fx.repo);
+    fixture_git(&fx, &["clone", "-q", "--no-hardlinks", &fx.repo, &clone]);
+    let vendor = format!("{wt}/vendor");
+    fixture_git(&fx, &["init", "-q", &vendor]);
+    let own = ah_engine::meshw::ident::primary_workspace_id(&wt).unwrap();
+    write_summary(
+        &fx,
+        &json!({"workspaces":{
+            "MAIN":{"worktreePath":fx.repo, "working_on":"PR #7777", "gates":{}},
+            "CLONE":{"worktreePath":clone, "working_on":"PR #9999", "gates":{}},
+            (own.clone()):{"worktreePath":wt,"working_on":"PR #8888","gates":{}}
+        }}),
+    );
+    let vendored_clone = format!("{clone}/vendor");
+    fixture_git(&fx, &["init", "-q", &vendored_clone]);
+    for cwd in [&clone, &vendored_clone] {
+        let main = run_from(&fx, cwd, "Write", json!({"file_path":format!("{}/.anti-hall/progress/day/new.md", fx.repo)}), &[]);
+        assert!(!main.contains("live lane"), "{main}");
+        let edit = run_from(&fx, cwd, "Edit", json!({"file_path":"src/lib.rs"}), &[]);
+        assert!(edit.contains("live lane") && edit.contains("CLONE"), "{cwd}: {edit}");
+    }
+    for (cwd, env) in [(&wt, vec![]), (&vendor, vec![]), (&vendor, vec![("CLAUDE_PROJECT_DIR", fx.repo.as_str())])] {
+        for rel in [".anti-hall/progress/day/new.md", "src/main.rs"] {
+            let v = run_from(&fx, cwd, "Write", json!({"file_path":format!("{}/{rel}", fx.repo)}), &env);
+            assert!(!v.contains("live lane"), "main checkout was taken for a lane from {cwd}: {v}");
+        }
+        let v = run_from(&fx, cwd, "Edit", json!({"file_path":"src/lib.rs"}), &env);
+        assert!(v.contains("live lane") && v.contains(&own), "lane edit from {cwd} must go to its own lead: {v}");
+        let start = |issue| run_from(&fx, cwd, "Bash", json!({"command":format!("ah-engine mesh spawn x -p \"PR #{issue}\"")}), &env);
+        assert!(!refused(&start(7777)));
+        assert!(refused(&start(8888)));
+    }
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+/// #1490: an outer lane must not claim a write to the Primary's checkout
+/// via a symlink, even when no component under the checkout exists yet.
+#[test]
+fn a_primary_owns_its_canonical_checkout_but_not_a_nested_lane() {
+    let fx = fixture("canonical");
+    let alias = format!("{}/alias", fx.h);
+    std::os::unix::fs::symlink(&fx.repo, &alias).unwrap();
+    let nested = format!("{}/lane", fx.repo);
+    std::fs::create_dir_all(&nested).unwrap();
+    let status = std::process::Command::new("git").args(["-C", &nested, "init", "-q"]).env("GIT_CONFIG_GLOBAL", "/dev/null").status().unwrap();
+    assert!(status.success());
+    let summary = json!({"workspaces": {
+        "OUTER": {"worktreePath": fx.h, "gates": {}},
+        "SELF": {"worktreePath": alias, "gates": {}},
+        "NESTED": {"worktreePath": nested, "gates": {}}
+    }});
+    write_summary(&fx, &summary);
+    for path in [format!("{alias}/.anti-hall/progress/day/new.md"), format!("{alias}/src/new.rs"), format!("{}/src/new.rs", fx.repo)] {
+        let v = run(&fx, "Write", json!({"file_path": path}), &[]);
+        assert!(!v.contains("live lane"), "{path}: {v}");
+    }
+    let v = run(&fx, "Write", json!({"file_path": format!("{alias}/lane/.anti-hall/progress/new.md")}), &[]);
+    assert!(v.contains("live lane") && v.contains("NESTED"), "a distinct nested checkout must keep its lane: {v}");
+    let v = run(&fx, "Edit", json!({"file_path": format!("{}/other.txt", fx.h)}), &[]);
+    assert!(v.contains("live lane") && v.contains("OUTER"), "the enclosing lane must retain its own files: {v}");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
 /// T-388 C: an edit under the caller's own checkout's `.anti-hall/` (handovers, history, progress, tasks) never goes through the
-/// guard, even when a live lane's checkout encloses it; the rest of that lane and a lane's own `.anti-hall/` are still held.
+/// guard. An enclosing row cannot claim any of the Primary's files. The lane retains its own state.
 #[test]
 fn the_primarys_own_anti_hall_state_is_never_held() {
     let fx = fixture("state");
@@ -176,9 +390,9 @@ fn the_primarys_own_anti_hall_state_is_never_held() {
     }
     let patch = "*** Begin Patch\n*** Update File: .anti-hall/tasks/t.md\n*** End Patch";
     assert!(!held(&run(&fx, "apply_patch", json!({"command": patch}), &[])), "a relative patch of own state was held");
-    assert!(held(&run(&fx, "Edit", json!({"file_path": format!("{}/src/a.rs", fx.repo)}), &[])), "outside .anti-hall is still a lane's");
+    assert!(!held(&run(&fx, "Edit", json!({"file_path": format!("{}/src/a.rs", fx.repo)}), &[])), "an enclosing lane cannot claim the Primary's checkout");
     assert!(held(&run(&fx, "Edit", json!({"file_path": format!("{}/ws-1/.anti-hall/x.md", fx.h)}), &[])), "a lane's own state was exempt");
-    let mixed = "*** Begin Patch\n*** Update File: .anti-hall/a.md\n*** Update File: src/b.rs\n*** End Patch";
+    let mixed = format!("*** Begin Patch\n*** Update File: .anti-hall/a.md\n*** Update File: {}/ws-1/src/b.rs\n*** End Patch", fx.h);
     assert!(held(&run(&fx, "apply_patch", json!({"command": mixed}), &[])), "an exempt path let a held one through");
     std::fs::remove_dir_all(&fx.h).ok();
 }
