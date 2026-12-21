@@ -7876,6 +7876,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor.codex_hooks_enabled_re` | `(?m)\[features\][\s\S]*?^\s*hooks\s*=\s*true` |  |  | A Codex config.toml whose [features] table sets hooks = true. |
 | `doctor.codex_node_entries` | `1` |  |  | 1 (default): the engine doctor reports Codex hook commands that still run a Node-era anti-hall script (doctor.codex_node_entry_re) as a failure, with the command that replaces them. 0: only the old 'no anti-hall hooks found' check. |
 | `doctor.codex_node_entry_re` | `\bnode\b[^\|&;]*/anti-hall/[^\|&;]*\.js` |  |  | A Codex hooks.json command (backslashes already turned into slashes) that runs a Node-era anti-hall hook: `node` followed by a path under an anti-hall directory that ends in a .js file. The scripts no longer ship. |
+| `doctor.codex_thin_client_re` | `(?:^\|(?:&&\|\\|\\|)\s+)(?:exec\s+)?["\x27]?(?P<client>[^"\x27]*?/\.anti-hall/ah-...` |  |  | Match a direct or installer-generated Codex thin client. Capture the executable and event independently of the fallback installer path. |
 | `doctor.core_dirs` | `/usr/bin, /bin` |  |  | System directories a usable PATH has at least one of. |
 | `doctor.cpu_other` | `other` |  |  | The name shown for a CPU type that is not in the tables above. |
 | `doctor.cron_assign_re` | `^\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:'(?:[^'\\]\|\\.)*'\|[^\s']*)\s+)*` |  |  | The `NAME=value` assignments before the command of a managed crontab line. |
@@ -8159,7 +8160,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_l.msg_health_client_ok` | `the thin client {path} is installed and executable` |  |  | Placeholder: {path}. |
 | `doctor_l.msg_health_hooks_ok` | `{file}: every hook command is the direct form` |  |  | Placeholder: {file}. |
 | `doctor_l.msg_health_hooks_old` | `{file} still runs {n} hook command(s) through the retired shell wrapper (firs...` |  |  | Placeholders: {file}, {n}, {first}. |
-| `doctor_l.msg_health_node_entry` | `{file} runs Node on an entry path ({n} command(s), first: {first}) - Fix: in ...` |  |  | Placeholders: {file}, {n}, {first}. |
+| `doctor_l.msg_health_node_entry` | `{file} runs Node on an entry path ({n} command(s), first command {first}). {fix}` |  |  | Node entry in a launcher doctor scan. Placeholders are {file}, {n}, {first} and {fix}. |
 | `doctor_l.msg_health_other_cache` | `{n} older anti-hall copy(ies) in the host's plugin cache are not the register...` |  |  | Information line. Placeholders: {n}, {first}. |
 | `doctor_l.msg_health_other_cache_codex` | `{n} older anti-hall version dir(s) in the Codex plugin cache are not judged (...` |  |  | Information line for Codex cache version dirs older than the newest. Placeholders: {n}, {first}. |
 | `doctor_l.msg_health_other_cache_unmatched` | `{n} anti-hall copy(ies) in the host's plugin cache were not judged because no...` |  |  | Information line when the host's registry has no anti-hall entry and the run did not start from a cache copy, so no copy can be told apart as the install. Placeholders: {n}, {first}. |
@@ -8179,6 +8180,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_l.msg_repair_statusline_nobackup` | `the statusLine in {file} was not changed: no backup could be kept` |  |  | Placeholder: {file}. |
 | `doctor_l.msg_repair_statusline_nowrite` | `{file} could not be written; the statusLine there is unchanged and the backup...` |  |  | Placeholder: {file}. |
 | `doctor_l.msg_repair_statusline_would` | `would rewrite the statusLine in {file} to the thin client ({command}); the pr...` |  |  | Dry run. Placeholders: {file}, {command}. |
+| `doctor_l.node_install_fix` | `For a plugin hooks.json, update the plugin. For the global Codex hooks.json, ...` |  |  | Advice for absolute plugin and user hook paths in the launcher scan. |
 | `doctor_l.os_label_linux` | `linux` |  |  | The OS name printed for Linux. |
 | `doctor_l.os_label_macos` | `darwin` |  |  | The OS name printed for macOS. |
 | `doctor_l.other_arch_name` | `other` |  |  | Said of an architecture the doctor does not know. |
@@ -8226,14 +8228,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.claude_problem` | `claude doctor: {line} (see `claude doctor` for details)` |  |  | A problem line from `claude doctor`. Placeholder: {line}. |
 | `doctor_msg.claude_timeout` | ``claude doctor` (Claude Code {v}) did not finish in time; skipped` |  |  | Placeholder: {v}. |
 | `doctor_msg.claude_unsupported` | `Claude Code {v} has no usable `claude doctor`; skipped` |  |  | Placeholder: {v}. |
+| `doctor_msg.codex_duplicates` | `Codex registered the same anti-hall hooks in the project and global hooks.jso...` |  |  | The same engine client and matcher occur in both layers for {events}. |
+| `doctor_msg.codex_global_fix` | `Run ah-engine install-codex --global.` |  |  | Repair advice for the user hook file. |
 | `doctor_msg.codex_hooks_off` | `Codex config.toml ({label}) found but [features] hooks is not enabled` |  |  | The Codex config does not enable hooks. Placeholder: {label}. |
 | `doctor_msg.codex_hooks_on` | `Codex config.toml ({label}) has the hooks feature enabled` |  |  | The Codex config enables hooks. Placeholder: {label}. |
 | `doctor_msg.codex_label_global` | `global` |  |  | The label of the home directory's Codex directory. |
 | `doctor_msg.codex_label_project` | `project` |  |  | The label of the project's Codex directory. |
 | `doctor_msg.codex_launcher_missing` | `Codex hooks point at a missing launcher ({label}: {file}) — run `ah-engine do...` |  |  | A Codex registration still invokes the retired anti-hall shell launcher, and that launcher is missing. Placeholders: label, file. |
 | `doctor_msg.codex_missing` | `Codex hooks.json ({label}) missing — run `ah-engine install-codex`` |  |  | There is no Codex hooks file. Placeholder: {label}. |
-| `doctor_msg.codex_node_entries` | `Codex hooks.json ({label}: {file}) still runs {n} Node-era anti-hall hook(s) ...` |  |  | The Codex hooks file still runs Node-era anti-hall hooks (a `node` command per hook script), whose scripts no longer ship. Placeholders: {label}, {file}, {n} (how many), {first} (the first command). |
+| `doctor_msg.codex_node_entries` | `Codex hooks.json ({label}, {file}) still runs {n} Node-era anti-hall hook(s) ...` |  |  | Retired scripts in a Codex hook file. Placeholders are {label}, {file}, {n}, {first} and the scope-specific {fix}. |
 | `doctor_msg.codex_none` | `Codex / OMX not detected — no <cwd>/.codex or ~/.codex config.toml — skipped` |  |  | No Codex configuration was found. |
+| `doctor_msg.codex_project_fix` | `Run ah-engine install-codex from the project root.` |  |  | Repair advice for the project hook file. |
 | `doctor_msg.codex_unwired` | `Codex hooks.json ({label}) present but no anti-hall hooks found — run `ah-eng...` |  |  | The Codex hooks file lacks anti-hall's hooks. Placeholder: {label}. |
 | `doctor_msg.codex_wired` | `Codex hooks.json ({label}) has anti-hall hooks registered` |  |  | The Codex hooks file registers anti-hall's hooks. Placeholder: {label}. |
 | `doctor_msg.config_fell_back` | `{file}: {detail}; using the {layer} copy instead - Fix: correct the edit, or ...` |  |  | CF-02. Placeholders: {file}, {detail}, {layer}, {code}. |

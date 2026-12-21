@@ -1868,6 +1868,43 @@ fn fw3_codex_hooks_that_still_run_node_era_scripts_are_named_not_called_absent()
 }
 
 #[test]
+fn codex_project_node_entries_name_the_project_installer() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    fs::create_dir_all(sc.cwd.join(".codex")).unwrap();
+    let file = br#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node \"/repo/plugins/anti-hall/hooks/stop-guard.js\""}]}]}}"#;
+    fs::write(sc.cwd.join(".codex/hooks.json"), file).unwrap();
+    let d = sc.doctor(&[]);
+    d.has("bad", &["still runs 1 Node-era anti-hall hook", "ah-engine install-codex", "project root"]);
+    d.lacks("install-codex --global");
+}
+
+#[test]
+fn codex_duplicate_thin_hooks_warn_only_for_shared_registrations() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    let file = fs::read_to_string(sc.plugin.join("codex/hooks/hooks.json")).unwrap();
+    sc.put(".codex/hooks.json", file.replace("${PLUGIN_ROOT}", "/global").as_bytes());
+    fs::create_dir_all(sc.cwd.join(".codex")).unwrap();
+    let project = sc.cwd.join(".codex/hooks.json");
+    fs::write(&project, file.replace("${PLUGIN_ROOT}", "/project")).unwrap();
+    sc.doctor(&[]).has("warn", &["can run twice", "PreToolUse", "SessionStart"]);
+    fs::write(&project, br#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo other"}]}]}}"#).unwrap();
+    sc.doctor(&[]).lacks("can run twice");
+    let direct = |event: &str, matcher: &str| {
+        let cmd = format!("\"$HOME/.anti-hall/ah-engine/bin/ah-hook\" {event} --host codex");
+        serde_json::json!({"hooks":{(event):[{"matcher":matcher,"hooks":[{"type":"command","command":cmd}]}]}}).to_string()
+    };
+    sc.put(".codex/hooks.json", direct("PreToolUse", "Bash").as_bytes());
+    fs::write(&project, direct("PreToolUse", "Edit")).unwrap();
+    sc.doctor(&[]).lacks("can run twice");
+    fs::write(&project, direct("PostToolUse", "Bash")).unwrap();
+    sc.doctor(&[]).lacks("can run twice");
+    fs::write(&project, direct("PreToolUse", "Bash")).unwrap();
+    sc.doctor(&[]).has("warn", &["can run twice", "PreToolUse"]);
+}
+
+#[test]
 fn fw3_the_codex_installer_pattern_covers_both_node_era_command_shapes() {
     ah_engine::init();
     ah_engine::defaults::init().unwrap();

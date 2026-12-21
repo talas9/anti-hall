@@ -340,6 +340,29 @@ fn codex_events(root: Option<&Path>) -> Vec<String> {
     }
 }
 
+/// Identify the client that runs, independently of the fallback installer path.
+/// Matchers are compared literally. Different regular expressions may overlap.
+fn codex_clients(value: &serde_json::Value, home: &str) -> std::collections::BTreeSet<(String, String, String)> {
+    let mut clients = std::collections::BTreeSet::new();
+    let re = crate::checks::lit_re(defaults::text("doctor.codex_thin_client_re"));
+    let var = defaults::text("env.home");
+    for (event, groups) in value.get("hooks").and_then(|v| v.as_object()).into_iter().flatten() {
+        for group in groups.as_array().into_iter().flatten() {
+            let matcher = group.get("matcher").and_then(|v| v.as_str()).unwrap_or_default();
+            for h in group.get("hooks").and_then(|v| v.as_array()).into_iter().flatten() {
+                let Some(cmd) = h.get("command").and_then(|v| v.as_str()) else { continue };
+                let Some(caps) = re.captures(cmd.trim()) else { continue };
+                let (Some(client), Some(name)) = (caps.name("client"), caps.name("event")) else { continue };
+                if name.as_str() == event {
+                    let path = client.as_str().replace(&format!("${{{var}}}"), home).replace(&format!("${var}"), home);
+                    clients.insert((event.clone(), matcher.to_owned(), path));
+                }
+            }
+        }
+    }
+    clients
+}
+
 /// The Codex findings; a section of its own only when a Codex `config.toml` exists.
 /// Returns the "not detected" note when there is no Codex configuration.
 pub fn codex_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) -> Option<&'static str> {
@@ -347,7 +370,15 @@ pub fn codex_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) -> Option<&'
     let re = crate::checks::lit_re(defaults::text("doctor.codex_hooks_enabled_re"));
     let dir = defaults::text("codex_install.dir");
     let mut found = Vec::new();
-    for (label, base) in [(defaults::text("doctor_msg.codex_label_project"), &ctx.cwd), (defaults::text("doctor_msg.codex_label_global"), &ctx.home)] {
+    let mut project = std::collections::BTreeSet::<(String, String, String)>::new();
+    let mut duplicates = std::collections::BTreeSet::new();
+    for (label, base, fix, global) in [
+        (defaults::text("doctor_msg.codex_label_project"), &ctx.cwd, defaults::text("doctor_msg.codex_project_fix"), false),
+        (defaults::text("doctor_msg.codex_label_global"), &ctx.home, defaults::text("doctor_msg.codex_global_fix"), true),
+    ] {
+        if !global && ctx.cwd == ctx.home {
+            continue;
+        }
         let d = Path::new(base).join(dir);
         let cfg = d.join(defaults::text("codex_install.config_file"));
         let hooks = d.join(defaults::text("codex_install.hooks_file"));
@@ -355,18 +386,28 @@ pub fn codex_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) -> Option<&'
             continue;
         }
         let enabled = std::fs::read_to_string(&cfg).is_ok_and(|t| re.is_match(&t));
-        let missing = std::fs::read_to_string(&hooks)
-            .ok()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            .is_some_and(|value| crate::hooksgen::missing_launcher(&value, &ctx.home, root, &ctx.env));
+        let json = std::fs::read_to_string(&hooks).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        let missing = json.as_ref().is_some_and(|v| crate::hooksgen::missing_launcher(v, &ctx.home, root, &ctx.env));
+        if let Some(v) = json {
+            let clients = codex_clients(&v, &ctx.home);
+            if global {
+                duplicates.extend(project.intersection(&clients).map(|(event, _, _)| event.clone()));
+            } else {
+                project = clients;
+            }
+        }
         let node = if defaults::num("doctor.codex_node_entries") == 1 { codex_node_entries(&hooks) } else { (0, String::new()) };
-        found.push((label, enabled, codex_wired(&hooks, &expected), missing, node, hooks));
+        found.push((label, enabled, codex_wired(&hooks, &expected), missing, node, hooks, fix));
     }
     if found.is_empty() {
         return Some(defaults::text("doctor_msg.codex_none"));
     }
     doc.head(defaults::text("doctor_msg.head_codex"));
-    for (label, enabled, wired, missing, node, hooks) in found {
+    if !duplicates.is_empty() {
+        let events = duplicates.into_iter().collect::<Vec<_>>().join(", ");
+        doc.warnl(defaults::render("doctor_msg.codex_duplicates", &[("events", &events)]));
+    }
+    for (label, enabled, wired, missing, node, hooks, fix) in found {
         if enabled {
             doc.ok(defaults::render("doctor_msg.codex_hooks_on", &[("label", &label)]));
         } else {
@@ -377,9 +418,12 @@ pub fn codex_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) -> Option<&'
             continue;
         }
         if node.0 > 0 {
-            // Node-era hooks that cannot run: they fail on every call, so no Codex guard runs (and `install-codex` replaces them)
+            // This file needs migration even if another layer still runs the engine.
             crate::metrics::bump_shared("doctor_codex_node_entries", &[]);
-            doc.bad(defaults::render("doctor_msg.codex_node_entries", &[("label", &label), ("file", &hooks.display()), ("n", &node.0), ("first", &node.1)]));
+            doc.bad(defaults::render(
+                "doctor_msg.codex_node_entries",
+                &[("label", &label), ("file", &hooks.display()), ("n", &node.0), ("first", &node.1), ("fix", &fix)],
+            ));
             continue;
         }
         match wired {

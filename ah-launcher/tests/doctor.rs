@@ -47,6 +47,7 @@ impl Kit {
             .env("HOME", &self.e.home)
             .env("AH_ENGINE_TEST_HOOKS", "1")
             .env("AH_WRAPPER_TEST", "1")
+            .current_dir(&self.e.root)
             .arg("--plugin-root")
             .arg(&self.e.root)
             .arg("doctor")
@@ -158,6 +159,16 @@ fn old_form_hook_commands_are_flagged_and_repaired_with_a_backup() {
         .filter(|e| e.file_name().to_string_lossy().contains(".bak-antihall-"))
         .count();
     assert_eq!(backups2, 1);
+}
+
+#[test]
+fn project_node_hook_repair_targets_the_project() {
+    let k = Kit::new("dr-project-node");
+    k.engine(GOOD_ENGINE);
+    k.put(".codex/hooks.json", r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node \"/repo/plugins/anti-hall/hooks/x.js\""}]}]}}"#);
+    let (_, out) = k.doctor(&["--builtin"]);
+    assert!(out.contains("install-codex from the project root"), "{out}");
+    assert!(!out.contains("install-codex --global"), "{out}");
 }
 
 #[test]
