@@ -154,6 +154,11 @@ pub fn plan_with(have: &HashMap<PathBuf, Role>, rescan: bool, paths: &[PathBuf],
 /// commits seen and transcript events the gate held back (the `status --threads` work counters; reading them costs nothing).
 pub mod work {
     use std::sync::atomic::{AtomicU64, Ordering};
+    #[cfg(feature = "test-hooks")]
+    thread_local! {
+        /// The most recent action deadline selected on this watcher thread.
+        pub static ACTION_WAIT: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+    }
     /// Times the thread woke from its sleep.
     pub static WAKES: AtomicU64 = AtomicU64::new(0);
     /// Batches the watcher handed the thread.
@@ -260,7 +265,10 @@ pub fn action_wait(w: &Wire, mut sleep: Duration, min_sleep: Duration) -> Durati
     for ms in [w.act_due_in(now), w.events_due_in(now), w.stall_due_in(now)].into_iter().flatten() {
         sleep = sleep.min(Duration::from_millis(ms.max(0) as u64));
     }
-    sleep.max(min_sleep)
+    let wait = sleep.max(min_sleep);
+    #[cfg(feature = "test-hooks")]
+    work::ACTION_WAIT.set(Some(wait));
+    wait
 }
 
 /// The thread body: reconcile at start, then one reconcile per hint (a state file event, a commit seen in a held SQLite file) at

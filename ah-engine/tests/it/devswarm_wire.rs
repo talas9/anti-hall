@@ -520,6 +520,28 @@ fn watcher_wakes_for_a_pending_sweep_without_another_event() {
 }
 
 #[test]
+fn watcher_run_selects_the_pending_sweep_deadline() {
+    let w = world("watch-run-sweep");
+    let mut wire = wire(&w, &Arc::new(Stub::default()), Executor::Node).with_act_gap(1);
+    let start = now();
+    wire.set_time_for_test(start);
+    let iteration = std::cell::Cell::new(0);
+    watching::run(&wire, &|| match iteration.replace(iteration.get() + 1) {
+        0 => false, // let startup perform the first full sweep
+        1 => {
+            watching::work::ACTION_WAIT.set(None); // discard the startup wait
+            wire.act_sweeps(false);
+            assert_eq!(wire.act_due_in(start), Some(1));
+            false
+        }
+        _ => true,
+    });
+    // The pinned clock keeps the sweep one millisecond away, so even an
+    // earlier store poll or a real file event cannot change the sleep floor.
+    assert_eq!(watching::work::ACTION_WAIT.take(), Some(ah_engine::defaults::millis("devswarm_wire.min_sleep_ms")));
+}
+
+#[test]
 fn an_edge_inside_the_sweep_gap_is_not_lost() {
     let w = world("gap");
     let stub = Arc::new(Stub::default());
@@ -1589,19 +1611,28 @@ fn the_silence_clock_reaching_stall_ms_re_reads_the_state_without_an_event() {
     assert_eq!(wire.rt.current().workspaces["ws-1"].activity.observed_ms, beat);
     assert_eq!(wire.rt.current().workspaces["ws-1"].activity.value, ah_engine::devswarm_rt::state::Activity::Working);
     wire.set_time_for_test(beat + 599);
-    assert_eq!(wire.stall_due_in(beat + 599), Some(1));
+    assert_eq!(wire.stall_due_in(beat + 599), Some(2));
     wire.stall_tick();
     assert_eq!(wire.reconciles(), 1, "no early re-read");
     assert_eq!(pokes(&stub), 0, "the clock has not reached stall_ms yet");
-    // The timer is due at 600 ms. Silence requires an age strictly greater than stall_ms.
-    assert_eq!(wire.stall_due_in(beat + 600), Some(0));
+    // Equality is still working. A tick here must not spend the check gap.
+    wire.set_time_for_test(beat + 600);
+    wire.stall_tick();
+    assert_eq!(wire.reconciles(), 1, "no re-read at exactly stall_ms");
+    assert_eq!(pokes(&stub), 0);
+    assert_eq!(wire.stall_due_in(beat + 600), Some(1));
     assert_eq!(ah_engine::devswarm_rt::state::silence(wire.rt.cfg(), Some(beat), &[], beat + 600), Some((false, beat)));
     wire.set_time_for_test(beat + 601);
+    assert_eq!(wire.stall_due_in(beat + 601), Some(0));
     wire.stall_tick(); // no file event, no periodic tick: the deadline itself triggers the read
     assert_eq!(wire.rt.current().workspaces["ws-1"].activity.value, ah_engine::devswarm_rt::state::Activity::Stuck);
     assert_eq!(pokes(&stub), 1, "and the poke follows");
     assert_eq!(wire.reconciles(), 2);
+    let gap = ah_engine::defaults::num("devswarm_rt.stall_check_min_gap_ms") as i64;
+    wire.set_time_for_test(beat + 601 + gap + 1);
     wire.stall_tick();
+    assert_eq!(wire.reconciles(), 2, "already stuck, even after the check gap");
+    wire.act_sweeps(true); // exercise nudge dedup even without the stall trigger
     assert_eq!(pokes(&stub), 1, "no duplicate poke");
 }
 

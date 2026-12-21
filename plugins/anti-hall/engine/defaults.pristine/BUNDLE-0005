@@ -3811,7 +3811,7 @@ doc = "The child-mode suffix of the inbox tick command in live-watcher SessionSt
 value = " --child"
 |AH-END
 |AH-ENTRY-0
-devswarm_rt.toml	13901	5e8d1d8e9cd8d9564f0de044f493b10afbcaf644bbae44339f6de4f32a77d397
+devswarm_rt.toml	13901	01dccfb025ae80e8a5b7892dee067e7f138c9d22ec545aaac8650558b9b7bc29
 # ah-engine shipped DevSwarm realtime defaults (lane B1: workspace state and reconcile). Format: see the header of engine.toml.
 # DevSwarm realtime is inert unless DevSwarm is detected (the app database exists or a workspace descriptor exists).
 
@@ -3865,7 +3865,7 @@ doc = "The files of a worktree's git directory whose modification time counts as
 value = ["HEAD", "logs/HEAD"]
 
 [devswarm_rt.stall_check_min_gap_ms]
-doc = "The least time between two deadline checks for stalls: the engine re-reads the state when an active workspace's silence clock reaches stall_ms (it does not wait for the periodic reconcile), at most once per this gap."
+doc = "The least time between two deadline checks for stalls: the engine re-reads the state when an active workspace's silence clock exceeds stall_ms (it does not wait for the periodic reconcile), at most once per this gap."
 value = 15000
 unit = "ms"
 min = 1000
