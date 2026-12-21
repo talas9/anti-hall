@@ -15,11 +15,15 @@ impl<R: std::io::BufRead> std::io::Read for RowTail<'_, R> {
         if self.ended {
             return Ok(0);
         }
-        let chunk = self.reader.fill_buf()?;
-        let available = &chunk[..chunk.len().min(out.len())];
-        let n = available.iter().position(|&b| b == b'\n').map_or(available.len(), |i| i + 1);
-        out[..n].copy_from_slice(&available[..n]);
-        self.ended = available[..n].last() == Some(&b'\n');
+        let mut n = 0;
+        for (dest, &byte) in out.iter_mut().zip(self.reader.fill_buf()?) {
+            *dest = byte;
+            n += 1;
+            if byte == b'\n' {
+                self.ended = true;
+                break;
+            }
+        }
         self.reader.consume(n);
         self.bytes += n;
         Ok(n)
@@ -112,7 +116,7 @@ impl<'a, R> TypeProbe<'a, R> {
 impl<R: std::io::Read> std::io::Read for TypeProbe<'_, R> {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         let n = self.input.read(out)?;
-        for &b in &out[..n] {
+        for &b in out.iter().take(n) {
             self.observe(b);
             // IgnoredAny keeps one stack byte per nested array or object.
             // Stop validation at the line budget and drain the unread tail.
