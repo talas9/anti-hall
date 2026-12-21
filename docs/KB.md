@@ -398,6 +398,12 @@ UNVERIFIED in place. `MODEL-POLICY.md` (both variants) needed no change (tier-to
 `session.model_kb_audit_date` bumped `2026-09-03` -> `2026-11-04` (session.toml, defaults.pristine, the
 Node `repo-audit-baseline.js` mirror, REFERENCE.md).
 
+**[APPENDED 2026-12-22] Claude lineup 5.6:** Opus 5.6 (`claude-opus-5-6`, $4/$20), Sonnet 5.6
+(`claude-sonnet-5-6`, $2/$10) and Fable 5.2 (`claude-fable-5-2`, $8/$40) are current per the official models
+and pricing pages; stacked `[UPDATE 2026-12-22]` blocks were added to `KB-codex-vs-opus-coding.md`,
+`KB-sonnet-5.md`, `KB-token-usage-models.md` and `KB-model-modes.md`. Codex lineup not re-checked, so
+`session.model_kb_audit_date` stays `2026-11-04`.
+
 **Historical docs — pre-redesign claims (do NOT fix; they are frozen records):**
 These describe the plugin *before* the cadence redesign and are intentionally
 stale. Listed here so no one mistakes them for current spec.
