@@ -323,7 +323,7 @@ pub fn run(w: &Wire, stop: &dyn Fn() -> bool) {
         if w.jev.unsaved() {
             sleep = sleep.min(until(l.next_flush, now, tun.wait));
         }
-        let now_ms = super::now_ms();
+        let now_ms = w.now_ms();
         for ms in [w.act_due_in(now_ms), w.events_due_in(now_ms), w.stall_due_in(now_ms)].into_iter().flatten() {
             sleep = sleep.min(Duration::from_millis(ms.max(0) as u64));
         }

@@ -77,7 +77,7 @@ impl Wire {
         if self.rt.mode() != Mode::On {
             return;
         }
-        let now = super::now_ms();
+        let now = self.now_ms();
         let gap = defaults::num("devswarm_rt.stall_check_min_gap_ms") as i64;
         if now - self.last_stall.load(Ordering::SeqCst) >= gap {
             let stall = self.rt.cfg().stall_ms;

@@ -509,20 +509,20 @@ fn an_edge_inside_the_sweep_gap_is_not_lost() {
     // Startup records the sweep time before doing its work. Keep that work and
     // the database rewrite from spending the gap under load.
     let start = now();
-    wire.set_sweep_time_for_test(start);
+    wire.set_time_for_test(start);
     stub.git_fail.lock().unwrap().push("status".into());
     wire.reconcile(Cause::Startup);
     stub.git_fail.lock().unwrap().clear();
     app_db(&w, "merged");
     let due = start + gap;
-    wire.set_sweep_time_for_test(due - 1);
+    wire.set_time_for_test(due - 1);
     wire.reconcile(Cause::Event);
     assert_eq!(wire.act_due_in(due - 1), Some(1), "the edge queued a sweep");
     assert!(archives(&stub).is_empty(), "the gap is still open: the sweep waits");
     wire.act_if_pending();
     assert!(archives(&stub).is_empty(), "and is not run early");
     assert_eq!(wire.act_due_in(due - 1), Some(1), "an early poll keeps the pending sweep");
-    wire.set_sweep_time_for_test(due);
+    wire.set_time_for_test(due);
     assert_eq!(wire.act_due_in(due), Some(0));
     wire.act_if_pending();
     assert_eq!(wire.act_due_in(due), None);
@@ -1551,7 +1551,8 @@ fn the_live_recheck_refuses_a_poke_when_the_child_woke_up_after_the_decision() {
 fn the_silence_clock_reaching_stall_ms_re_reads_the_state_without_an_event() {
     let w = world("stall-deadline");
     pokable(&w);
-    write(&w.home.join(".anti-hall/devswarm/heartbeats/ws-1.json"), &json!({"ts": now() - 200}));
+    let beat = now() - 200;
+    write(&w.home.join(".anti-hall/devswarm/heartbeats/ws-1.json"), &json!({"ts": beat}));
     let stub = Arc::new(Stub::default());
     stub.git_fail.lock().unwrap().push("status".into());
     let sink: ah_engine::dswire::Sink = Arc::new(|_f| {});
@@ -1560,15 +1561,27 @@ fn the_silence_clock_reaching_stall_ms_re_reads_the_state_without_an_event() {
         Detection { app_db: Some(w.db.clone()), descriptors: true, mode: Mode::On, home: w.home.clone() },
     );
     let env = RequestEnv::from_pairs([("HOME", w.home.to_string_lossy().into_owned())]);
-    let wire = Wire::new(rt, &w.home, &w.state, None, sink, Box::new(Shared(stub.clone()))).with_executor(|_| Executor::Engine).with_env(env).with_act_gap(0);
+    let mut wire =
+        Wire::new(rt, &w.home, &w.state, None, sink, Box::new(Shared(stub.clone()))).with_executor(|_| Executor::Engine).with_env(env).with_act_gap(0);
+    // Startup and the live recheck can each take longer than the entire stall interval.
+    wire.set_time_for_test(beat + 200);
     wire.reconcile(Cause::Startup);
+    assert_eq!(wire.rt.current().workspaces["ws-1"].activity.observed_ms, beat);
     assert_eq!(wire.rt.current().workspaces["ws-1"].activity.value, ah_engine::devswarm_rt::state::Activity::Working);
+    wire.set_time_for_test(beat + 599);
+    assert_eq!(wire.stall_due_in(beat + 599), Some(1));
     wire.stall_tick();
+    assert_eq!(wire.reconciles(), 1, "no early re-read");
     assert_eq!(pokes(&stub), 0, "the clock has not reached stall_ms yet");
-    std::thread::sleep(Duration::from_millis(700));
+    // The timer is due at 600 ms. Silence requires an age strictly greater than stall_ms.
+    assert_eq!(wire.stall_due_in(beat + 600), Some(0));
+    wire.set_time_for_test(beat + 601);
     wire.stall_tick(); // no file event, no periodic tick: the deadline itself triggers the read
     assert_eq!(wire.rt.current().workspaces["ws-1"].activity.value, ah_engine::devswarm_rt::state::Activity::Stuck);
     assert_eq!(pokes(&stub), 1, "and the poke follows");
+    assert_eq!(wire.reconciles(), 2);
+    wire.stall_tick();
+    assert_eq!(pokes(&stub), 1, "no duplicate poke");
 }
 
 #[test]

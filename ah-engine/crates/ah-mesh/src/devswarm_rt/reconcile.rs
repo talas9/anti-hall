@@ -268,7 +268,10 @@ impl Rt {
 
     /// Read the sources from the real home and reconcile (the production path).
     pub fn run_live(&self, cause: Cause, gh: Option<&dyn GithubState>, db: Option<&Db>) -> Report {
-        let now = crate::health::now_ms() as i64;
+        self.run_live_at(cause, gh, db, crate::health::now_ms() as i64)
+    }
+
+    pub(crate) fn run_live_at(&self, cause: Cause, gh: Option<&dyn GithubState>, db: Option<&Db>, now: i64) -> Report {
         let (_c, _s) = (sources::for_cause(cause.label()), sources::at_site("reconcile"));
         self.cache.begin();
         let probe = FsProbe::new(&self.det.home, now).with_cache(self.cache.clone());
