@@ -64,6 +64,9 @@ fn items_of(text: &str, needles: &[String], keys: &[String]) -> String {
             Line::Skip => continue,
             Line::Parsed(e) => e,
         };
+        if !crate::transcript::jsonl::is_conversation_row(&e) {
+            continue;
+        }
         if e.is_null() {
             items.push(json!(["n"]));
             break;

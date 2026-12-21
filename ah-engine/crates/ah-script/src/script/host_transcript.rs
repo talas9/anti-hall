@@ -85,8 +85,9 @@ pub fn grep(path: &str, bytes: f64, needles: &str, re: &str, flags: &str) -> rqu
     let max = crate::defaults::num("script.grep_max_bytes") as usize;
     // the lines come from the shared incremental view (#953): a call reads only the bytes appended since the last one
     let failed: std::cell::RefCell<Option<rquickjs::Error>> = std::cell::RefCell::new(None);
+    let replays = super::host::ReplayRows::new();
     let wants = |line: &str| -> Option<bool> {
-        if !needles.iter().all(|nd| line.contains(nd.as_str())) {
+        if !needles.iter().all(|nd| line.contains(nd.as_str())) || replays.contains(line) {
             return Some(false);
         }
         if re.is_empty() {

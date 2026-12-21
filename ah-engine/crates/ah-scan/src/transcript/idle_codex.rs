@@ -86,7 +86,7 @@ pub fn finished<S: AsRef<str>>(lines: impl IntoIterator<Item = S>) -> Result<Vec
             continue;
         }
         let Some(e) = parse_line(raw) else { return Err(Defer) };
-        if !(e.is_object() || e.is_array()) {
+        if !super::jsonl::is_conversation_row(&e) || !(e.is_object() || e.is_array()) {
             continue;
         }
         let Some(p) = e.get("payload").filter(|p| p.is_object() || p.is_array()) else { continue };

@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-task_guards.toml	149268	381346a44c9f92e684e9f2a7ee0641151c49757e9f5f51ce6132ce1926183114
+task_guards.toml	149331	460be6959478ae79a1867be59d60e1ee993c021fd1245af688f1b6d5335e526d
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -250,7 +250,7 @@ doc = "The input fields a task tool call may name its task id in, in order: the 
 value = ["taskId", "id", "task_id"]
 
 [taskstate.skipped_row_types]
-doc = "The transcript row types the task model does not read: rows that replay a request's whole message array (the `api-request-blob` rows), which carry copies of task tool uses and of their results for tasks the conversation has long settled, so reading them makes ghost or stale tasks. Every other row type, an unknown, empty, missing or non-string one included, is read as conversation (a skipped real row could let a Stop through with a task open)."
+doc = "The task model and shared transcript readers skip these outer row types before counting tool calls or filling row windows. They replay a request's whole message array (the `api-request-blob` rows), which carry copies of task tool uses and of their results for tasks the conversation has long settled, so reading them makes ghost or stale tasks. Every other row type, an unknown, empty, missing or non-string one included, is read as conversation (a skipped real row could let a Stop through with a task open)."
 value = ["api-request-blob"]
 
 [taskstate.tools_collect_keys]

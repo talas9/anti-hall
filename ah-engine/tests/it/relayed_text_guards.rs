@@ -205,3 +205,56 @@ fn claim_evidence_accepts_an_engine_version_or_status_call_for_live() {
     assert!(!run("\"$HOME/.anti-hall/ah-engine/bin/ah-engine\" status --json", 2), "a status call backs 'is live'");
     assert!(run("ls -la", 3), "an unrelated command does not back 'is live' (true positive)");
 }
+
+#[test]
+fn replay_rows_do_not_displace_the_turns_deploy_check() {
+    for (n, (cmd, text, held)) in [
+        ("sh scripts/engine-deploy.sh --deploy x", "X is now live", false),
+        ("ls", "X is now live", true),
+        ("cat result.log", "57 tests passed.", false),
+        ("cat result.log", "58 tests passed.", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let home = testtmp::path(format!("ah-live-replay-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let tp = home.join("transcript.jsonl");
+        let output = if cmd == "cat result.log" { "57 passed" } else { "ok" };
+        let edit =
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"e","name":"Edit","input":{"file_path":"log"}}]}});
+        let mut replay = edit.clone();
+        replay["type"] = json!("api-request-blob");
+        if cmd == "cat result.log" {
+            // Replaying a result must not overwrite the real output of the same call.
+            replay["message"]["content"] = json!([{"type":"tool_result","tool_use_id":"b","content":"58 passed"}]);
+        }
+        let rows = [
+            json!({"type":"user","message":{"role":"user","content":"<task-notification>finished</task-notification>"}}),
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":cmd}}]}}),
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b","content":output}]}}),
+            edit,
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"e","content":"ok"}]}}),
+            replay,
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":text}]}}),
+        ];
+        std::fs::write(&tp, rows.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+        let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
+        let verdict = script::run_forced(
+            "claim-evidence-guard",
+            &json!({"session_id":"live-replay","last_assistant_message":text,"transcript_path":tp}),
+            &json!({}),
+            "Stop",
+            &env,
+        )
+        .expect("shipped script")
+        .expect("script verdict");
+        let blocked = match &verdict {
+            Verdict::Block(_) => true,
+            Verdict::Exact(e) => serde_json::from_str::<serde_json::Value>(&e.out).is_ok_and(|v| v["decision"] == "block"),
+            Verdict::Allow => false,
+            other => panic!("unexpected verdict {other:?}"),
+        };
+        assert_eq!(blocked, held, "{cmd}: {verdict:?}");
+    }
+}
