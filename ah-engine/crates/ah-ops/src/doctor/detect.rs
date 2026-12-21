@@ -383,16 +383,20 @@ pub fn codex_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) -> Option<&'
         let d = Path::new(base).join(dir);
         let cfg = d.join(defaults::text("codex_install.config_file"));
         let hooks = d.join(defaults::text("codex_install.hooks_file"));
-        // One physical file gets only the global finding, even via a symlink.
-        // Also collapse an aliased directory when hooks.json is absent.
-        if !global && (same_path(&hooks, &global_hooks) || same_path(&d, &global_dir)) {
+        // Shared hooks get global advice once. A separate project config can
+        // still enable or disable hooks independently of that registration.
+        if !global && same_path(&d, &global_dir) {
+            continue;
+        }
+        let shared = !global && same_path(&hooks, &global_hooks);
+        if shared && (!cfg.is_file() || same_path(&cfg, &global_dir.join(defaults::text("codex_install.config_file")))) {
             continue;
         }
         if !cfg.is_file() && !hooks.is_file() {
             continue;
         }
         let enabled = std::fs::read_to_string(&cfg).is_ok_and(|t| re.is_match(&t));
-        let text = std::fs::read_to_string(&hooks).ok();
+        let text = if shared { None } else { std::fs::read_to_string(&hooks).ok() };
         let json = text.as_deref().and_then(migrate::parse_json);
         let missing =
             text.as_deref().and_then(|s| serde_json::from_str(s).ok()).is_some_and(|v| crate::hooksgen::missing_launcher(&v, &ctx.home, root, &ctx.env));
@@ -405,7 +409,7 @@ pub fn codex_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) -> Option<&'
             }
         }
         let node = if defaults::num("doctor.codex_node_entries") == 1 { codex_node_entries(json.as_ref()) } else { (0, String::new()) };
-        found.push((label, enabled, codex_wired(json.as_ref(), &expected), missing, node, hooks, fix));
+        found.push((label, enabled, shared, codex_wired(json.as_ref(), &expected), missing, node, hooks, fix));
     }
     if found.is_empty() {
         return Some(defaults::text("doctor_msg.codex_none"));
@@ -415,11 +419,14 @@ pub fn codex_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) -> Option<&'
         let events = duplicates.into_iter().collect::<Vec<_>>().join(", ");
         doc.warnl(defaults::render("doctor_msg.codex_duplicates", &[("events", &events)]));
     }
-    for (label, enabled, wired, missing, node, hooks, fix) in found {
+    for (label, enabled, shared, wired, missing, node, hooks, fix) in found {
         if enabled {
             doc.ok(defaults::render("doctor_msg.codex_hooks_on", &[("label", &label)]));
         } else {
             doc.warnl(defaults::render("doctor_msg.codex_hooks_off", &[("label", &label)]));
+        }
+        if shared {
+            continue;
         }
         if missing {
             doc.bad(defaults::render("doctor_msg.codex_launcher_missing", &[("label", &label), ("file", &hooks.display())]));
