@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-mesh_write.toml	143242	b63663902d31b411d4097cd00040420ac5f2f4babda7b6cc53361cff3f1f7925
+mesh_write.toml	143349	5e33c9266e28f85bdaba98e78de1e899f9fa9293efa1c3f787be84069c20ad92
 # ah-engine shipped mesh-writer defaults (D45, stage 2): the mesh CLI verbs that WRITE the per-repo DevSwarm store
 # (`ah-engine mesh <mesh verb argv>`), with Node's schema, statements, locking and output. Format: see the header of
 # engine.toml. Every name, path, text and limit the mesh write verbs
@@ -462,8 +462,8 @@ doc = "Flags that always take the next word as their value (Node's VALUE_REQUIRE
 value = ["message", "message-file"]
 
 [mesh_write.boolean_only_flags]
-doc = "Flags that never take a value (Node's BOOLEAN_ONLY_FLAGS)."
-value = ["global", "force", "peek", "answers", "help", "ack-after-print", "quiet", "cc-primary", "short", "with-broadcasts", "ack-only", "allow-reuse", "full"]
+doc = "Flags that never take a value (Node's BOOLEAN_ONLY_FLAGS, plus `json`: every verb asks only whether `--json` is present, so it never swallows the next word)."
+value = ["global", "force", "peek", "answers", "help", "ack-after-print", "quiet", "cc-primary", "short", "with-broadcasts", "ack-only", "allow-reuse", "full", "json"]
 
 [mesh_write.verb_send]
 doc = "The send verb."
