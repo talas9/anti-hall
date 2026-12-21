@@ -96,6 +96,9 @@ function sgHit(text) {
     if (all.length === 0) continue;
     var first = text.slice(all[0][0], all[0][1]), isModal = modal.indexOf(first.toLowerCase()) >= 0;
     for (var j = 0; j < all.length; j++) {
+      // A question exempts only this occurrence. A later assertion can use the same words.
+      if (sgT('speculation_guard.question_after_re', '', text.slice(all[j][1])) ||
+          sgT('speculation_guard.question_before_re', 'i', text.slice(0, all[j][0]))) continue;
       if (isModal && sgObligation(text, all[j][0], all[j][1])) continue;
       if (sgLocalAck(text, all[j][1])) continue; // a hedge its own sentence labels honest, after it, is not a guess
       return { text: text.slice(all[j][0], all[j][1]), at: all[j][0] };

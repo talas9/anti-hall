@@ -1960,7 +1960,7 @@ doc = "The whole in a percentage."
 value = 100
 |AH-END
 |AH-ENTRY-0
-response_guards.toml	31771	be3466cb6d574fffe4a04338eca394d9f17d69687838007a6ac40bc11065f66d
+response_guards.toml	32322	47aa6cc327799cbad305cf61319559909631e4455be67f1d67c1afab19963ab0
 # ah-engine shipped defaults for the response-correctness checks ported from Node: speculation-guard, speculation-judge,
 # claim-ledger and output-verify-guard, and the helpers they share (checks::replykit). Format: see the header of
 # engine.toml. Regex sources use JavaScript syntax (the Node hooks are the authority) and are translated by
@@ -2144,6 +2144,14 @@ value = '[.!?]+(?:\s|[*_)\]]*[A-Z(])|\n+'
 [speculation_guard.ack_cs]
 doc = "Regex sources (case-sensitive) of the acknowledgments that make hedging honest: a file:line citation such as main.js:42."
 value = ['\b\w+\.\w+:\d+\b']
+
+[speculation_guard.question_before_re]
+doc = "An interrogative immediately before a hedge, or an indirect question with a subject. Keep relative clauses and following assertions in scope for the claim check."
+value = '\bwhat[ \t]+$|(?:\bwhether|(?:^|[.!?:;\n]\s*|\b(?:ask|asked|check|decide|determine|explain|identify|say|tell|know|find out)\s+)(?:what|which))\b[^.!?:;,\n]*[ \t]$'
+
+[speculation_guard.question_after_re]
+doc = "A question mark ending the hedge clause, without crossing a sentence, line or clause boundary."
+value = '^[^.!?;:,\n]*\?'
 
 [speculation_guard.obligation_re]
 doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess."

@@ -4586,6 +4586,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `speculation_guard.outcome_override` | `user-override` |  |  | Outcome recorded for the previous block when the user skipped the guard. |
 | `speculation_guard.outcome_repeat` | `repeat-speculation` |  |  | Outcome recorded for the previous block when this reply hedges again. |
 | `speculation_guard.prune_prefix` | `speculation-guard-state` |  |  | Prefix of the stale-file sweep of the per-session state files. |
+| `speculation_guard.question_after_re` | `^[^.!?;:,\n]*\?` |  |  | A question mark ending the hedge clause, without crossing a sentence, line or clause boundary. |
+| `speculation_guard.question_before_re` | `\bwhat[ \t]+$\|(?:\bwhether\|(?:^\|[.!?:;\n]\s*\|\b(?:ask\|asked\|check\|decide\|dete...` |  |  | An interrogative immediately before a hedge, or an indirect question with a subject. Keep relative clauses and following assertions in scope for the claim check. |
 | `speculation_guard.quote_char` | `"` |  |  | The straight double quote that pairs within one line. |
 | `speculation_guard.quote_line_re` | `^[ \t]{0,3}>` |  |  | Regex source of a blockquote line (up to three spaces of indent, then a greater-than sign). |
 | `speculation_guard.quote_separators` | `2 entries, 2 entries, 2 entries, 2 entries` |  |  | Where a blockquote line turns from the quoted material to the session's own words (an em dash, a double hyphen between spaces, a semicolon or comma then so); the earliest wins. |

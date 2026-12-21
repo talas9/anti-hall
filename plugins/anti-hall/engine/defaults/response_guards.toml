@@ -182,6 +182,14 @@ value = '[.!?]+(?:\s|[*_)\]]*[A-Z(])|\n+'
 doc = "Regex sources (case-sensitive) of the acknowledgments that make hedging honest: a file:line citation such as main.js:42."
 value = ['\b\w+\.\w+:\d+\b']
 
+[speculation_guard.question_before_re]
+doc = "An interrogative immediately before a hedge, or an indirect question with a subject. Keep relative clauses and following assertions in scope for the claim check."
+value = '\bwhat[ \t]+$|(?:\bwhether|(?:^|[.!?:;\n]\s*|\b(?:ask|asked|check|decide|determine|explain|identify|say|tell|know|find out)\s+)(?:what|which))\b[^.!?:;,\n]*[ \t]$'
+
+[speculation_guard.question_after_re]
+doc = "A question mark ending the hedge clause, without crossing a sentence, line or clause boundary."
+value = '^[^.!?;:,\n]*\?'
+
 [speculation_guard.obligation_re]
 doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess."
 value = '^\s+(?:(?:measured|verified|tested|checked|reviewed|documented|validated|approved|confirmed|updated|run|shown|proven|demonstrated)\b|(?:(?:under|exactly|no\s+(?:more|less|fewer)\s+than)\s+\d|at\s+(?:least|most)\s+\d|(?:zero|empty|none)\b|\d+(?:\.\d+)?\s*(?:[;)]|\.(?:\s|$)|$)))'
