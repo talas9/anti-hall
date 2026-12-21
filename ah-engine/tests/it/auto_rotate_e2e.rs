@@ -3047,6 +3047,7 @@ fn orca_command_lookup_cost() {
         let out = Command::new(std::env::current_exe().unwrap())
             .env_clear()
             .envs(e.cmd(&[], Break::None).get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
+            .env("AH_ENGINE_PLUGIN_ROOT", &e.root)
             .env("AH_TEST_COMMAND_LOOKUP", &e.repo)
             .args(["--exact", "auto_rotate_e2e::orca_command_lookup_cost", "--nocapture"])
             .output()
