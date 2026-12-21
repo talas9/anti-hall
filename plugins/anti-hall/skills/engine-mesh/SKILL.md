@@ -22,6 +22,9 @@ Read the workspace message store and mailboxes.
 - `devswarm.wakeWatchPollMs` = 2000: Poll interval (ms) for the wake-watch loop, clamped [250,60000]
 - `devswarm.wakeWatchRewakeMs` = 600000: How long after a wake held mail waits before a still-undrained child is woken again,...
 - `devswarm.wakeWatchWindowMs` = 4000: Coalesce window of a child workspace's wake-watch (GH #845), milliseconds: the first new-mail...
+- `devswarm.tokenFreshMs` = 1800000: Maximum age in milliseconds of a known roster token sample
 - `devswarm.wakeWatchRearmCooldownMs` = 1800000: Minimum gap between watcher arm orders, milliseconds
+- `devswarm.tokenUnknown` = true: Show tok ? when a roster token source cannot be verified
+- `devswarm.tokenOffsetToleranceBytes` = 4096: Maximum unsampled transcript bytes before roster tokens become unknown
 
 _Generated from the engine registry by `ah-engine docs --format skill`; do not edit by hand._
