@@ -2239,6 +2239,8 @@ mod tests {
     #[test]
     fn an_ack_past_the_deadline_can_still_deliver_a_progressing_reply() {
         let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        // The peer must refresh progress before client.heartbeat_stale_ms and
+        // client.progress_stale_ms expire, including any delay scheduling it.
         let st = KickState::new("past-deadline");
         let sock = paths::socket();
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();

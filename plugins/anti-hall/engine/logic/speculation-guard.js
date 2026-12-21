@@ -95,7 +95,8 @@ function sgQuestion(text, start, end) {
   var cuts = ah.re.findAll(boundary, 'i', text.slice(0, start));
   var clause = cuts.length ? cuts[cuts.length - 1][1] : 0, before = text.slice(clause, start);
   if (sgT('speculation_guard.question_indirect_re', 'i', before)) return true;
-  var auxiliary = sgT('speculation_guard.question_auxiliary_re', 'i', before);
+  var auxiliary = sgT('speculation_guard.question_auxiliary_re', 'i', before) &&
+    !sgT('speculation_guard.question_adverb_re', 'i', before);
   if (!auxiliary && !sgT('speculation_guard.question_start_re', 'i', before)) return false;
   // A single question may coordinate two actions ("fixed and released").
   // Keep the exception anchored to this hedge so it cannot cover a later claim.

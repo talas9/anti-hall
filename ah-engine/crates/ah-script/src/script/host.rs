@@ -1108,12 +1108,50 @@ impl ReplayRows {
         Self { types: defaults::list("taskstate.skipped_row_types"), projection }
     }
 
+    fn candidate(&self, line: &str) -> bool {
+        if self.types.iter().any(|ty| line.contains(ty)) {
+            return true;
+        }
+        // JSON also permits short escapes for these characters.
+        if self.types.iter().any(|ty| {
+            ty.chars().any(|c| match c {
+                '"' => line.contains(r#"\""#),
+                '\\' => line.contains(r"\\"),
+                '/' => line.contains(r"\/"),
+                '\n' => line.contains(r"\n"),
+                '\r' => line.contains(r"\r"),
+                '\t' => line.contains(r"\t"),
+                '\u{0008}' => line.contains(r"\b"),
+                '\u{000c}' => line.contains(r"\f"),
+                _ => false,
+            })
+        }) {
+            return true;
+        }
+        // A Unicode escape can hide a UTF-16 unit of a skipped type. ANSI
+        // output (\u001b) alone needs no second JSON pass.
+        line.split(r"\u")
+            .skip(1)
+            .filter_map(|rest| u16::from_str_radix(rest.get(..4)?, 16).ok())
+            .any(|unit| self.types.iter().any(|ty| ty.encode_utf16().any(|u| u == unit)))
+    }
+
     pub(super) fn contains(&self, line: &str) -> bool {
-        if !line.contains(r"\u") && !self.types.iter().any(|ty| line.contains(ty) || ty.contains(|c: char| c.is_control() || matches!(c, '\\' | '"' | '/'))) {
+        if !self.candidate(line) {
             return false;
         }
         self.projection.project_str(line).is_ok_and(|row| row.is_some_and(|v| !crate::transcript::jsonl::is_conversation_row(&v)))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn replay_rows_only_probe_escapes_that_can_spell_the_skipped_type() {
+    let rows = ReplayRows::new();
+    assert!(!rows.candidate(r#"{"type":"assistant","output":"\u001b[33mtext\u001B[0m"}"#));
+    assert!(rows.contains(r#"{"type":"api\u002Drequest-blob"}"#));
+    assert!(rows.contains(r#"{"\u0074ype":"\u0061pi-request-blob"}"#));
+    assert!(!rows.contains(r#"{"output":{"type":"\u0061pi-request-blob"}}"#));
 }
 
 /// One line of a `tailEntries` / `rangeEntries` answer: `null` for a line the reader skipped, `0` for a blank line or JSON that is not

@@ -6,6 +6,13 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## Unreleased
+
+- The transcript reader `rangeEntries` now leaves an oversized final row pending
+  until its newline arrives. Previously it advanced the cursor and returned
+  `null` before the writer finished. Completed oversized conversation rows
+  still return `null`.
+
 ## 0.315.0
 
 Ships engine 0.3.60.

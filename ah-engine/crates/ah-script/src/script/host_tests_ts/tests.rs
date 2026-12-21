@@ -91,6 +91,16 @@ fn oversized_replay_rows_stream_past_line_max_without_losing_the_next_row() {
     let range: Value = serde_json::from_str(&crate::script::host::range_entries(&p, 0.0, 0.0, 16.0, keep, 3.0).unwrap()).unwrap();
     assert_eq!(range["lines"], json!([[0,null],[malformed.len() + replay.len(),{"id":3}]]));
     assert_eq!(range["next"], prefix.len(), "the oversized unfinished row is still pending");
+    let unfinished = format!(r#"{{"type":"assistant","text":"{big}"}}"#);
+    let partial = file("real-partial", &format!("{real}{unfinished}"));
+    let read = |offset| -> Value { serde_json::from_str(&crate::script::host::range_entries(&partial, offset, 0.0, 16.0, keep, 3.0).unwrap()).unwrap() };
+    let page = read(0.0);
+    assert_eq!(page["lines"], json!([[0,{"id":3}]]));
+    assert_eq!(page["next"], real.len());
+    std::fs::write(&partial, format!("{real}{unfinished}\n")).unwrap();
+    let next = read(real.len() as f64);
+    assert_eq!(next["lines"], json!([[real.len(), null]]));
+    assert_eq!(next["next"], next["size"]);
     assert!(range["peak"].as_u64().unwrap() < big.len() as u64);
     let tail: Value = serde_json::from_str(&crate::script::host::tail_entries(&p, 0.0, 16.0, keep, 1.0).unwrap()).unwrap();
     assert_eq!(tail["lines"], json!([[malformed.len() + replay.len(),{"id":3}]]));
