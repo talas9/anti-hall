@@ -872,10 +872,21 @@ fn legacy_live_rollback_installs_a_tree_without_the_release_check_file() {
     std::fs::copy(BIN, lab.state.join("bin/ah-engine")).unwrap();
     std::fs::create_dir_all(kit.join("state")).unwrap();
     std::fs::write(kit.join("state/live.json"), "{}").unwrap();
+    // #1428: capture the real updater's bounded native call before its exit trap removes update.tmp.$PPID.
+    // Neither the rollback bundle nor its journal names the updater PID, so the scratch proof is required.
     std::fs::write(
         kit.join("go-live.sh"),
-        "#!/bin/sh\nkit=$(dirname \"$0\")\nbin=$HOME/.anti-hall/ah-engine/bin/ah-engine\ncp \"$kit/bundle/ah-engine\" \"$bin.restored\" && chmod +x \"$bin.restored\" && mv \"$bin.restored\" \"$bin\"\n",
-    ).unwrap();
+        r#"#!/bin/sh
+set -e
+kit=$(dirname "$0")
+cp "$AH_ENGINE_DIR/update.tmp.$PPID/native-deploy.out" "$AH_ENGINE_DIR/native-proof"
+bin=$HOME/.anti-hall/ah-engine/bin/ah-engine
+cp "$kit/bundle/ah-engine" "$bin.restored"
+chmod +x "$bin.restored"
+mv "$bin.restored" "$bin"
+"#,
+    )
+    .unwrap();
     let environment = lab.command();
     let mut command = crate::common::engine_command("sh");
     command
@@ -894,6 +905,9 @@ fn legacy_live_rollback_installs_a_tree_without_the_release_check_file() {
         .unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     assert!(output.status.success(), "{text}");
+    let proof = std::fs::read_to_string(lab.state.join("native-proof")).unwrap();
+    assert!(proof.contains("its scratch directory proves it"), "{proof}");
+    assert!(!lab.state.join("update.lock").exists(), "the shell must release its lock");
     assert!(!lab.root.join("engine/install-check.toml").exists(), "{text}");
     assert_eq!(std::fs::read(lab.state.join("bin/ah-engine")).unwrap(), previous_binary);
     assert_eq!(
