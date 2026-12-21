@@ -1185,7 +1185,7 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     assert_eq!(h.agent_owner_allow, ["devswarm archive", "workspace archive", "mesh archive"].map(String::from).to_vec());
     // #1141: where the shipped lineage proof is active (macOS), the lookup's Primary is not enough: the daemon's process proof lifts it
     assert_eq!(h.proof_active, cfg!(target_os = "macos"), "the shipped proof_chain names macOS only");
-    assert_eq!(h.proven_primary_verbs, h.agent_owner_allow, "the same forms");
+    assert_eq!(sorted(&h.proven_primary_verbs), sorted(&proven_primary_forms()), "the archive forms and a Primary's workspace work");
     let lifted = |verb: &str, a: &[String], h: &ah_engine::harness::detect::RequestHarness| {
         if h.proof_active {
             assert!(roles::check_agent_owner_lock(verb, a, h, true).is_err(), "{verb} {a:?}: unproven stays locked");
@@ -2735,4 +2735,210 @@ fn a_value_taking_flag_never_hides_an_owner_verb_from_the_role_check() {
     assert_eq!(guard("ah-engine mesh archive ws-2", json!({}), &ws).0, 2, "workspace child: a sibling's archive");
     assert_eq!(guard("ah-engine mesh archive ws-1", json!({}), &ws).0, 0, "workspace child: its own archive");
     assert_eq!(guard("ah-engine mesh done ws-1", json!({}), &ws).0, 0, "workspace child: marks itself done");
+}
+
+/// The three spellings of the workspace verbs.
+const SPELLINGS: [&str; 3] = ["mesh", "devswarm", "workspace"];
+
+/// Owner-level words of a spelling that `devswarm_wire.role_matrix` does not carry, each with its reason. Keep it short: a verb of the
+/// matrix never belongs here.
+const NOT_IN_THE_MATRIX: [(&str, &str); 1] = [
+    // the store reader's own word (`mesh.store_reader_verbs`): it prints every workspace's rows and has no `devswarm` spelling
+    ("mesh", "dump"),
+];
+
+/// The verbs `spelling` runs, read from the lists its executor reads.
+fn reaches(spelling: &str, verb: &str) -> bool {
+    use ah_engine::defaults;
+    match spelling {
+        "devswarm" => ["devswarm_wire.owner_verbs", "devswarm_wire.compat_verbs"].iter().any(|k| defaults::list(k).contains(&verb)),
+        "workspace" => defaults::list("workspace.forward_verbs").contains(&verb) || defaults::raw("workspace.verbs").get(verb).is_some(),
+        // the mesh front: a word it does not know is its `unknown verb` answer, not a verb it runs
+        _ => {
+            use ah_engine::meshw::{Verb, args::parse, simple::Simple, verb_of};
+            !matches!(verb_of(&parse(&[verb.to_string()])), None | Some(Verb::Simple(Simple::Unknown)))
+        }
+    }
+}
+
+/// The verbs `devswarm_wire.role_matrix` gives to the main session alone and `spelling` runs.
+fn main_only(spelling: &str) -> std::collections::BTreeSet<String> {
+    let matrix = ah_engine::defaults::raw("devswarm_wire.role_matrix");
+    let rows = matrix.as_table().unwrap();
+    rows.iter().filter(|(v, r)| r.strings() == ["main"] && reaches(spelling, v)).map(|(v, _)| v.to_string()).collect()
+}
+
+/// T-1141 phase 1, review round 3: one owner-verb truth. Each spelling's `roles.matrix` row gates exactly the main-only verbs of
+/// `devswarm_wire.role_matrix` that the spelling runs (plus [`NOT_IN_THE_MATRIX`]), so a verb added to the matrix and not to a row, or
+/// to a row and not to the matrix, fails here.
+#[test]
+fn every_spelling_gates_exactly_the_main_only_verbs_it_reaches() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    for spelling in SPELLINGS {
+        let mut want = main_only(spelling);
+        assert!(want.len() > 10, "{spelling}: the derived set is not empty: {want:?}");
+        want.extend(NOT_IN_THE_MATRIX.iter().filter(|(s, _)| *s == spelling).map(|(_, v)| v.to_string()));
+        let row = roles::row(spelling).unwrap();
+        let have: std::collections::BTreeSet<String> = row.owner_args.iter().map(|v| v.to_string()).collect();
+        let missing: Vec<_> = want.difference(&have).collect();
+        let extra: Vec<_> = have.difference(&want).collect();
+        assert!(missing.is_empty() && extra.is_empty(), "roles.matrix {spelling}: missing {missing:?}, not main-only in the matrix {extra:?}");
+        assert!(row.owner_first_word, "{spelling}: every owner argument is a verb, so the row matches the verb only");
+    }
+    let matrix = ah_engine::defaults::raw("devswarm_wire.role_matrix");
+    for (spelling, verb) in NOT_IN_THE_MATRIX {
+        assert!(matrix.get(verb).is_none(), "{spelling} {verb} is in the matrix now: drop the exception");
+    }
+}
+
+/// Every gated verb under every spelling, in every argument shape an executor reads as that verb: refused to a subagent and a
+/// workspace child, run by main; the PreToolUse guard agrees.
+#[test]
+fn every_gated_verb_is_refused_in_every_argument_shape_under_every_spelling() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let child = env(&[("HOME", "/nonexistent"), ("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_ID", "ws-1")]);
+    let none = ah_engine::harness::detect::RequestHarness::default();
+    // the PreToolUse guard for a subagent, in process (a spawned binary per verb would take minutes)
+    let home = crate::common::testtmp::path(format!("roles-gated-shapes-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let hook_env = env(&[("HOME", home.to_str().unwrap())]);
+    let opts = json!({"plugin_root": plugin()});
+    let guard_refuses = |cmd: &str| {
+        let p = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}, "session_id": "s", "cwd": home,
+                       "agent_id": "a1", "agent_type": "general-purpose"});
+        let out = ah_engine::script::run_forced("engine-role-guard", &p, &opts, "PreToolUse", &hook_env).unwrap().unwrap();
+        matches!(out, ah_engine::checks::Verdict::Exact(e) if e.code == 2)
+    };
+    for spelling in SPELLINGS {
+        let row = roles::row(spelling).unwrap();
+        for v in row.owner_args.iter().copied() {
+            let shapes: [&[&str]; 9] = [
+                &[v],
+                &[v, "ws-2"],
+                &["--json", v, "ws-2"],
+                &["--json", "help", v],
+                &["--message", "x", v, "ws-2"],
+                &["--id", "x", v, "ws-2"],
+                &["--", v, "ws-2"],
+                &["--builder", "x", v, "ws-2"],
+                &["--message-file", "--json", v, "ws-2"],
+            ];
+            for a in shapes.map(args) {
+                assert!(roles::check_for("subagent", spelling, &a, &child, &none).is_err(), "{spelling} {a:?}: a subagent");
+                assert!(roles::check_for("main", spelling, &a, &child, &none).is_ok(), "{spelling} {a:?}: main");
+                // a verb with a self form is held to the child's own id instead (the self-archive tests)
+                if !row.self_owner_args.contains(&v) {
+                    assert!(roles::check_for("workspace", spelling, &a, &child, &none).is_err(), "{spelling} {a:?}: a workspace child");
+                }
+            }
+            for shape in [format!("{v} ws-2"), format!("--id x {v} ws-2"), format!("--json {v}")] {
+                assert!(guard_refuses(&format!("ah-engine {spelling} {shape}")), "the guard: {spelling} {shape}");
+            }
+        }
+        assert!(!guard_refuses(&format!("ah-engine {spelling} logs --message skip")), "the guard: {spelling}, a flag value");
+        // an owner word that is not the verb leaves the call open
+        assert!(roles::check_for("subagent", spelling, &args(&["logs", "--message", "skip"]), &child, &none).is_ok(), "{spelling}: a flag value");
+        assert!(roles::check_for("subagent", spelling, &args(&["logs", "archive"]), &child, &none).is_ok(), "{spelling}: a later word");
+    }
+}
+
+/// `mesh migrate` runs the pass top-level `migrate` runs, and `mesh reconcile` writes for every worktree of the project: both are the
+/// main session's. A proven Orca Primary gets `mesh migrate` exactly as it gets `migrate` (the lock holds), and may reconcile.
+#[test]
+fn mesh_migrate_and_mesh_reconcile_belong_to_the_main_session() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let e = env(&[("HOME", "/nonexistent")]);
+    let mut h = ah_engine::harness::detect::RequestHarness::default();
+    for v in ["migrate", "reconcile"] {
+        for role in ["subagent", "workspace"] {
+            assert!(roles::check_for(role, "mesh", &args(&[v]), &e, &h).is_err(), "mesh {v}: {role}");
+        }
+        for role in ["main", "codex"] {
+            assert!(roles::check_for(role, "mesh", &args(&[v]), &e, &h).is_ok(), "mesh {v}: {role}");
+        }
+    }
+    h.name = Some("orca".to_string());
+    (h.owner_agent_lock, h.require_resolved_lookup, h.proof_active) = (true, true, true);
+    h.proven_primary_verbs = shipped_orca_role().proven_primary_verbs;
+    let run = |verb: &str, a: &[&str], proven: bool| roles::gate_for_proven(verb, &args(a), &e, &h, true, &|| proven).is_ok();
+    for proven in [true, false] {
+        assert_eq!(run("mesh", &["migrate"], proven), run("migrate", &[], proven), "proven {proven}: the same answer under both names");
+    }
+    assert!(run("mesh", &["reconcile"], true) && !run("mesh", &["reconcile"], false), "only a proven Primary reconciles");
+}
+
+fn sorted(forms: &[String]) -> Vec<String> {
+    let mut v = forms.to_vec();
+    v.sort();
+    v
+}
+
+/// The owner forms a proven Orca Primary runs without the owner: archiving, and the workspace work it does for its children under each
+/// spelling that runs the verb.
+fn proven_primary_forms() -> Vec<String> {
+    let both = [
+        "archive",
+        "unarchive",
+        "spawn",
+        "respawn",
+        "reap-orphans",
+        "reap-stale",
+        "reconcile-active",
+        "correct",
+        "nudge",
+        "archive-request",
+        "primary",
+        "register-primary",
+        "sync-ui",
+        "app-sync",
+        "retention",
+        "migrate-owner-keys",
+    ];
+    let workspace = ["archive", "primary", "archive-request", "retention", "migrate-owner-keys", "correct", "register-primary"];
+    let mut out: Vec<String> = ["mesh", "devswarm"].iter().flat_map(|s| both.iter().map(move |v| format!("{s} {v}"))).collect();
+    out.extend(workspace.iter().map(|v| format!("workspace {v}")));
+    out.push("mesh reconcile".to_string());
+    out
+}
+
+/// Every form of `[role] proven_primary_verbs` is an owner-level call its spelling runs, runs for a PROVEN Orca Primary, and stays
+/// refused to an unproven one, to an unresolved caller, to a child (proven or not) and to a subagent.
+#[test]
+fn only_a_proven_orca_primary_runs_the_listed_workspace_verbs() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let e = env(&[("HOME", "/nonexistent")]);
+    let role = shipped_orca_role();
+    assert_eq!(sorted(&role.proven_primary_verbs), sorted(&proven_primary_forms()));
+    let mut h = ah_engine::harness::detect::RequestHarness::default();
+    h.name = Some("orca".to_string());
+    h.identity.insert("workspace_id".to_string(), Some("ws-1".to_string()));
+    (h.owner_agent_lock, h.require_resolved_lookup, h.proof_active) = (true, true, true);
+    h.proven_primary_verbs = role.proven_primary_verbs.clone();
+    h.agent_owner_allow = role.agent_owner_allow;
+    let (mut child, mut unresolved) = (h.clone(), h.clone());
+    child.is_child = true;
+    unresolved.role_unresolved = true;
+    for form in &role.proven_primary_verbs {
+        let (spelling, verb) = form.split_once(' ').unwrap();
+        assert!(main_only(spelling).contains(verb), "{form}: an owner-level verb this spelling runs");
+        let a = args(&[verb, "ws-2"]);
+        let gate = |h: &ah_engine::harness::detect::RequestHarness, proven: bool| roles::gate_for_proven(spelling, &a, &e, h, true, &|| proven).is_ok();
+        assert!(gate(&h, true), "{form}: a proven Primary");
+        assert!(!gate(&h, false), "{form}: an unproven agent");
+        for proven in [true, false] {
+            assert!(!gate(&child, proven), "{form}: a child, proven {proven}");
+            assert!(!gate(&unresolved, proven), "{form}: an unresolved caller, proven {proven}");
+        }
+        assert!(roles::check_for("subagent", spelling, &a, &e, &h).is_err(), "{form}: a subagent");
+    }
+}
+
+/// The `[role]` table of the shipped Orca file.
+fn shipped_orca_role() -> ah_engine::harness::schema::Role {
+    let text = std::fs::read_to_string(plugin().join("engine/defaults/harness/orca.toml")).unwrap();
+    toml::from_str::<ah_engine::harness::schema::File>(&text).unwrap().role
 }
