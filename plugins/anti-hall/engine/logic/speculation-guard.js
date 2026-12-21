@@ -93,15 +93,22 @@ function sgClaim(text) {
 function sgQuestion(text, start, end) {
   var boundary = ah.cfg('speculation_guard.question_boundary_re');
   var cuts = ah.re.findAll(boundary, 'i', text.slice(0, start));
-  var before = text.slice(cuts.length ? cuts[cuts.length - 1][1] : 0, start);
+  var clause = cuts.length ? cuts[cuts.length - 1][1] : 0, before = text.slice(clause, start);
   if (sgT('speculation_guard.question_indirect_re', 'i', before)) return true;
-  if (!sgT('speculation_guard.question_start_re', 'i', before)) return false;
-  var stop = ah.re.find(boundary, 'i', text.slice(end));
+  var auxiliary = sgT('speculation_guard.question_auxiliary_re', 'i', before);
+  if (!auxiliary && !sgT('speculation_guard.question_start_re', 'i', before)) return false;
+  // A single question may coordinate two actions ("fixed and released").
+  // Keep the exception anchored to this hedge so it cannot cover a later claim.
+  if (sgT('speculation_guard.question_coordinated_re', 'i', text.slice(clause))) return true;
+  var stop = ah.re.find(auxiliary ? ah.cfg('speculation_guard.question_forward_re') : boundary, 'i', text.slice(end));
   return stop !== null && text.charAt(end + stop[0]) === '?';
 }
 
-// The first hedge, in pattern order, that is not exempt: {text, at} or null.
+// Prefer the first unqualified hedge in pattern order. A later promise covers
+// only preceding hits. Retain one covered hit for Jev when all are covered.
 function sgHit(text) {
+  var promises = ah.re.findAll(ah.cfg('speculation_guard.check_promise_re'), 'i', text);
+  var lastPromise = promises.length ? promises[promises.length - 1][0] : -1, covered = null;
   var markers = ah.cfg('speculation_guard.markers'), modal = ah.cfg('speculation_guard.modal_markers');
   for (var i = 0; i < markers.length; i++) {
     var all = rp.wordHits(markers[i], 'i', text);
@@ -112,10 +119,12 @@ function sgHit(text) {
       if (sgQuestion(text, all[j][0], all[j][1])) continue;
       if (isModal && sgObligation(text, all[j][0], all[j][1])) continue;
       if (sgLocalAck(text, all[j][1])) continue; // a hedge its own sentence labels honest, after it, is not a guess
-      return { text: text.slice(all[j][0], all[j][1]), at: all[j][0] };
+      var hit = { text: text.slice(all[j][0], all[j][1]), at: all[j][0], promised: all[j][1] <= lastPromise };
+      if (!hit.promised) return hit;
+      if (covered === null) covered = hit;
     }
   }
-  return null;
+  return covered;
 }
 
 // The hit sits on a line, or under a heading or labelled line of its section, that frames it as an expectation or a plan.
@@ -266,26 +275,30 @@ function decide(p) {
   }
   var jevId = ah.cfg('speculation_guard.jev_id');
 
+  // Use offsets only in the masked text that produced them. A promise to
+  // check an earlier question is not evidence for a later assertion.
+  var hit = skipped ? null : sgHit(markerText);
+  var acknowledged = !skipped && (sgHasAck(lastText) || (hit === null ? sgT('speculation_guard.check_promise_re', 'i', lastText) : hit.promised));
+
   // outcome capture: the previous Stop's block is classified against THIS reply (before the skip check: a skip is itself one of the
   // outcomes), reported to the Jev decision log, and cleared so it is evaluated once
   if (prior.pending !== null) {
     var outcome = null;
     if (skipped) outcome = ah.cfg('speculation_guard.outcome_override');
-    else if (sgHasAck(lastText)) outcome = ah.cfg('speculation_guard.outcome_evidence');
-    else if (sgHit(markerText) !== null) outcome = ah.cfg('speculation_guard.outcome_repeat');
+    else if (acknowledged) outcome = ah.cfg('speculation_guard.outcome_evidence');
+    else if (hit !== null) outcome = ah.cfg('speculation_guard.outcome_repeat');
     if (outcome !== null) ah.jev.recordOutcome(jevId, prior.pending.h, outcome, prior.pending.source, typeof p.cwd === 'string' ? p.cwd : null);
     if (!cap.backup()) return 'allow';
     ah.state.writeAtomic(stateRel, JSON.stringify(Object.assign({}, prior, { pending: null })));
   }
   if (skipped) return 'allow';
 
-  var hit = sgHit(markerText);
   var cited = false;
-  if (hit !== null && !sgHasAck(lastText)) {
+  if (hit !== null && !acknowledged) {
     if (tailLines === undefined) tailLines = readable ? rp.lines(transcript, ah.cfgNum('speculation_guard.window_bytes')) : null;
     cited = sgCites(lastText, tailLines);
   }
-  var wouldBlock = hit !== null && !sgHasAck(lastText) && !cited;
+  var wouldBlock = hit !== null && !acknowledged && !cited;
   // the Stop gate: Jev is waited for only when the rule layer flagged a likely unverified claim (the predicate is speculation_guard.jev_gate)
   var gateMode = ah.cfg('speculation_guard.jev_gate');
   var flagged;
@@ -296,7 +309,7 @@ function decide(p) {
     // `claim` (default; any other value too): a hedge hit, or an UNHEDGED completion claim ("all done", "fixed") that neither
     // acknowledges nor cites evidence (#310). Only the semantic judge can block the latter, so it is the one that must be asked.
     flagged = hit !== null;
-    if (!flagged && !sgHasAck(lastText) && sgClaim(markerText)) {
+    if (!flagged && !acknowledged && sgClaim(markerText)) {
       if (tailLines === undefined) tailLines = readable ? rp.lines(transcript, ah.cfgNum('speculation_guard.window_bytes')) : null;
       flagged = !sgCites(lastText, tailLines);
     }
@@ -329,7 +342,7 @@ function decide(p) {
 
   var marker = null, hitAt = 0, inference = null;
   if (!jevBlock) {
-    if (hit !== null && !sgHasAck(lastText) && !cited) { marker = hit.text; hitAt = hit.at; }
+    if (hit !== null && !acknowledged && !cited) { marker = hit.text; hitAt = hit.at; }
     else {
       // no hedge, or an honest one: the causal-claim scan (off unless guards.inferenceCheck is on) reads tool evidence
       if (!loopSafe && inferenceOn && inf.anyConnective(markerText)) {
