@@ -475,17 +475,16 @@ function fpDecide(p, opts, event) {
   cb.pinChild(hardChild);
   var hard = function () { return fpBlock(p, cb.resolveEffective(hardChild), tag, latch, hardRole); };
   if (latch.fired === true) return hard();
-  // While a lookup is pending, enforce the conservative ceiling even before the order has fired.
-  if (hardRole === null && !role.permanent) {
+  // Check the workspace ceiling before the interval or the reservation can
+  // let a lone caller or the reservation winner pass a limit its peers meet.
+  if (hardRole === null && (role.defer || role.staleLead || ah.settings.num('ctxbudget.set_ah_ws_max_tokens') > 0)) {
     var unsure = hard();
     if (unsure !== 'allow') return unsure;
     if (cb.readLatch(tag).fired === true) return 'allow';
   }
   if (child === true) { cb.pinChild(true); var rt = fpRuntime(p, tag, event, now); if (rt !== null) return rt; }
   if (now - last >= 0 && now - last < cb.n('ctxbudget.fresh_pretool_interval_ms')) return 'allow';
-  // Only a pending lookup with no held role defers the advisory. A permanently unknown role skips the
-  // pre-latch check above and evaluates as a non-child.
-  if (child === null && !role.permanent) return 'allow';
+  if (role.defer) return 'allow';
   var evalChild = child === true;
   cb.pinChild(evalChild);
   // the call that reserves the evaluation gives the order first; a call that lost the reservation runs beside it and still meets a
@@ -493,7 +492,7 @@ function fpDecide(p, opts, event) {
   if (!fpDue(tag, last)) { cb.pinChild(hardChild); return hard(); }
   // The stamp that rate-limits the NEXT evaluation is written only after this one's outcome (the order, its latch) is published: a call that
   // arrives meanwhile finds the reservation taken and the stamp old, so it meets the hard stop instead of passing in a gap between them.
-  try { return fpEvaluate(p, event, tag, now, last, child, evalChild); } finally { fpStampWrite(fpStampRel(tag), String(now)); }
+  try { return fpEvaluate(p, event, tag, now, last, hardRole, evalChild); } finally { fpStampWrite(fpStampRel(tag), String(now)); }
 }
 
 function fpEvaluate(p, event, tag, now, last, child, evalChild) {

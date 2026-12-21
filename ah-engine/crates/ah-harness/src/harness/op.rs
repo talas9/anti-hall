@@ -461,6 +461,8 @@ pub struct PeekState {
     pub cold: std::cell::Cell<bool>,
     /// A held answer is past its reuse window, or missing: a background lookup should run.
     pub refresh: std::cell::Cell<bool>,
+    /// The last lookup completed without usable evidence.
+    pub failed: std::cell::Cell<bool>,
     /// An op cannot be answered from held rows at all.
     pub wait: std::cell::Cell<bool>,
 }
@@ -489,7 +491,9 @@ pub(super) fn peek_fields<'a>(
                     state.refresh.set(state.refresh.get() || refresh);
                     answer
                 }
-                lookup_cache::Peek::Retry => {
+                lookup_cache::Peek::Retry { refresh } => {
+                    state.failed.set(true);
+                    state.refresh.set(state.refresh.get() || refresh);
                     state.cold.set(true);
                     None
                 }

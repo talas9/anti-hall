@@ -497,7 +497,7 @@ var spawn = {
       // Waiting callers still recheck an aged non-child. Non-waiting callers can use it for advice while it refreshes.
       var stale = i !== null && i.cold !== true && i.refresh === true && i.role !== ah.cfg('harness.role_child');
       if (i === null || i.cold === true || (stale && (wait || i.role !== ah.cfg('harness.role_primary')))) {
-        return wait ? waited() : { cold: true, uncacheable: i !== null && i.uncacheable === true };
+        return wait ? waited() : { cold: true, uncacheable: i !== null && i.uncacheable === true, failed: i !== null && i.failed === true };
       }
       var id = i.identity, unresolved = i.role === ah.cfg('harness.role_unresolved');
       if (!unresolved && (id === null || typeof id !== 'object' || Object.keys(id).length === 0)) return null;

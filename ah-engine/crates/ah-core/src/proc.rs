@@ -149,6 +149,12 @@ pub fn track(pid: u32) -> Tracked {
 }
 
 impl Tracked {
+    /// Observe completion without freeing the leader's PID. Drop this guard
+    /// before reaping the child, after the last possible group signal.
+    pub fn exited(&self) -> std::io::Result<bool> {
+        exited(self.pid)
+    }
+
     /// SIGKILL the whole group while it is still tracked (under the registry lock, as [`kill_all`]).
     pub fn kill(&self) {
         let all = running();
