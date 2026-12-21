@@ -1001,7 +1001,7 @@ fn gate_resolved(
     worker: bool,
 ) -> Result<(), (i32, String)> {
     let proven = proofs.primary;
-    let refuse =|m: String| (defaults::num("roles.refuse_exit") as i32, m);
+    let refuse = |m: String| (defaults::num("roles.refuse_exit") as i32, m);
     cm_worker_check(worker, verb, args).map_err(refuse)?;
     // the switch is the setting context.roleGuard; the command line reads it from the environment override only
     if let Some(sw) = defaults::get("roles.sw_guard")

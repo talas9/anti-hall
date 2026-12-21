@@ -175,7 +175,13 @@ fn a_heal_writes_into_the_old_name_copy_the_load_reads() {
 /// make the load read, or a heal write, a file outside the defaults directory.
 #[test]
 fn a_renamed_files_entry_outside_the_defaults_directory_is_refused() {
-    for bad in [r#""workspace_gates.toml" = "../outside.toml""#, r#""workspace_gates.toml" = "/etc/x.toml""#, r#""../x.toml" = "devswarm_gates.toml""#, r#""workspace_gates.toml" = "notes.txt""#, r#""workspace_gates.toml" = 3"#] {
+    for bad in [
+        r#""workspace_gates.toml" = "../outside.toml""#,
+        r#""workspace_gates.toml" = "/etc/x.toml""#,
+        r#""../x.toml" = "devswarm_gates.toml""#,
+        r#""workspace_gates.toml" = "notes.txt""#,
+        r#""workspace_gates.toml" = 3"#,
+    ] {
         let root = plugin_copy("renamed-bad");
         let index = root.join(bootstrap::DEFAULTS_DIR).join(bootstrap::INDEX_FILE);
         let text = std::fs::read_to_string(&index).unwrap();

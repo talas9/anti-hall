@@ -389,7 +389,11 @@ impl Dirs {
 /// The `[renamed_files]` pairs of the edited directory's index. An index whose entries fail the check is refused by the file list
 /// (`file_list_text`), so this reading of it never names a file outside the directory: a bad index renames nothing.
 fn renamed_files(edited: &Path) -> Vec<(String, String)> {
-    std::fs::read_to_string(edited.join(bootstrap::INDEX_FILE)).ok().and_then(|t| t.parse::<toml::Table>().ok()).and_then(|t| renamed_of(&t).ok()).unwrap_or_default()
+    std::fs::read_to_string(edited.join(bootstrap::INDEX_FILE))
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| renamed_of(&t).ok())
+        .unwrap_or_default()
 }
 
 /// The owner's copy of the renamed `file` kept under its old name in `dir`, as `(path, text)`, when the load reads it in place of
