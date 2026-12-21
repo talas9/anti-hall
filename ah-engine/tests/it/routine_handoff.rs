@@ -267,6 +267,11 @@ fn the_engine_advertises_the_routine_feature_words() {
     assert!(features.contains(&"routine_handoff") && features.contains(&"routine_allow_downgrade"), "{features:?}");
 }
 
+pub(super) fn legacy_scratch_proof(state: &Path) -> String {
+    let lock = state.join(setting("engine.toml", "updater.file_lock"));
+    setting("routine.toml", "routine.msg_lock_legacy_scratch").replace("{lock}", &lock.display().to_string())
+}
+
 /// The legacy shell updater (`ah-update.sh`) takes `<state>/update.lock` and makes `<state>/update.tmp.<its pid>` under it, then runs the
 /// routine as its child: that scratch directory (and only one made under the lock) is its proof of holding the lock (#1423, #1428).
 /// `legacy` is the shell steps before the engine call; `$1` is the state directory, `$2` the engine, `$3` an empty build dir.
@@ -304,7 +309,7 @@ fn a_legacy_shell_updater_holds_the_lock_only_with_a_scratch_directory_made_unde
     // the lock first, then the scratch directory: the script's own order
     let lab = ah_engine::testkit::TempDir::new("legacy-lock-ok");
     let (rc, out) = legacy_updater(&lab.0, &format!("mkdir \"$1/{lock}\" && sleep 0.05 && mkdir \"$1/{tmp}$$\""));
-    assert!(rc >= 0 && rc != 3 && out.contains("its scratch directory proves it"), "expected scratch proof: {out}");
+    assert!(rc >= 0 && rc != 3 && out.contains(&legacy_scratch_proof(&lab.0.join("state"))), "expected scratch proof: {out}");
     assert!(!out.contains("another update is running"), "{out}");
     // a second updater took the first one's lock as stale: the first one's scratch directory predates the new lock, and its late
     // writes into it move the directory's modification time past the lock's, which is no proof
@@ -315,5 +320,8 @@ fn a_legacy_shell_updater_holds_the_lock_only_with_a_scratch_directory_made_unde
     if born {
         assert_eq!(rc, 3, "a scratch directory made before the lock proves nothing: {out}");
         assert!(out.contains("another update is running"), "{out}");
+    } else {
+        // Without birth times the documented mtime fallback cannot distinguish a late write from a new scratch directory.
+        assert!(out.contains(&legacy_scratch_proof(&lab.0.join("state"))), "expected mtime fallback: {out}");
     }
 }
