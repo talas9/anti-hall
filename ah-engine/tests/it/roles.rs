@@ -2302,6 +2302,30 @@ fn an_agent_never_writes_the_host_files_that_name_the_live_root() {
     std::fs::remove_dir_all(&home).ok(); // keep: scratch test directory only
 }
 
+#[test]
+fn orca_mail_quotes_are_text_but_a_real_installer_is_still_an_owner_call() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for cmd in [
+        "orca orchestration send --to p --body 'run ah-engine install-codex --global in the right scope'",
+        "orca orchestration send --body=\"the issue is ah-engine install-codex\"",
+        "orca orchestration reply --id m --body 'the wording says ah-engine install-codex --global'",
+        "\"/Applications/Orca.app/Contents/Resources/bin/orca\" orchestration send --body 'ah-engine install-codex --global'",
+    ] {
+        let (code, err) = guard(cmd, sub.clone(), &[]);
+        assert_eq!(code, 0, "{cmd}: {err}");
+    }
+    for cmd in [
+        "ah-engine install-codex --global",
+        "orca orchestration send --body 'example' && ah-engine install-codex --global",
+        "orca orchestration send --body \"$(ah-engine install-codex --global)\"",
+        "orca orchestration send --body 'ah-engine install-codex' ; sh -c 'ah-engine install-codex --global'",
+        "orca orchestration run --body 'ah-engine install-codex --global'",
+    ] {
+        let (code, err) = guard(cmd, sub.clone(), &[]);
+        assert_eq!(code, 2, "{cmd}: {err}");
+    }
+}
+
 /// #1289 item 6: text naming an engine verb inside a quoted argument is text only by an allowlist that fails closed (roles.text_programs):
 /// a text flag value of a plain gh or git command, or an argument of a plain echo/printf/grep/rg, on a line with no pipe, redirect,
 /// heredoc, here-string, substitution or other program. Anything else is a candidate engine call.
