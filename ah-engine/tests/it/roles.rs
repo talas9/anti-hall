@@ -292,7 +292,7 @@ fn a_workspace_child_may_name_only_itself_as_a_bare_workspace_id_too() {
         &["read", "--last", "5", "ws-2"],
         &["read", "--db", "/x.db", "ws-2"],
         &["done", "ws-2"],
-        &["nudge", "ws-2", "--message", "hi"],
+        &["wake-directive", "ws-2", "--message", "hi"],
         &["inbox", "read", "ws-2"],
         &["plan", "show", "ws-2"],
     ] {
@@ -313,14 +313,15 @@ fn a_workspace_child_may_name_only_itself_as_a_bare_workspace_id_too() {
     }
     // the `--flag=value` forms name a workspace too
     for flag in ["--id", "--workspace", "--builder"] {
-        let m = roles::check("workspace", "mesh", &args(&["nudge", &format!("{flag}=ws-2")]), &e).unwrap_err();
+        // (`nudge` was the example here until it became owner-level under mesh like under devswarm: `done` is a child's own verb)
+        let m = roles::check("workspace", "mesh", &args(&["done", &format!("{flag}=ws-2")]), &e).unwrap_err();
         assert!(m.contains("ws-2"), "{flag}: {m}");
-        assert!(roles::check("workspace", "mesh", &args(&["nudge", &format!("{flag}=ws-1")]), &e).is_ok(), "{flag}");
+        assert!(roles::check("workspace", "mesh", &args(&["done", &format!("{flag}=ws-1")]), &e).is_ok(), "{flag}");
     }
     // the store reader drops --json before it takes its id word; mesh takes the whole line (--message swallows --json)
     assert!(roles::check("workspace", "mesh", &args(&["read", "--json", "ws-2"]), &e).is_err());
     assert!(roles::check("workspace", "mesh", &args(&["read", "--json", "ws-1"]), &e).is_ok());
-    assert!(roles::check("workspace", "mesh", &args(&["nudge", "--message", "--json", "ws-2"]), &e).is_err());
+    assert!(roles::check("workspace", "mesh", &args(&["done", "--message", "--json", "ws-2"]), &e).is_err());
     // `mesh dump` shows every workspace: owner-level
     let m = roles::check("workspace", "mesh", &args(&["dump"]), &e).unwrap_err();
     assert!(m.contains("reserved for the main session"), "{m}");
@@ -439,7 +440,7 @@ fn the_command_line_refuses_a_workspace_child_an_owner_verb_and_a_sibling() {
     assert_eq!(code, 77, "{err}");
     assert!(err.contains("may only act on itself"), "{err}");
     // mesh parses the whole line: here `--message` takes `--json` as its value and ws-2 is the target
-    let (code, out, err) = run(&["mesh", "nudge", "--message", "--json", "ws-2"], &ws, "");
+    let (code, out, err) = run(&["mesh", "done", "--message", "--json", "ws-2"], &ws, "");
     assert_eq!(code, 77, "{err}");
     assert!(out.contains("may only act on itself"), "--json prints the refusal as JSON: {out}");
     let (code, _, err) = run(&["mesh", "dump", "--db", "/nonexistent/x.db"], &ws, "");
@@ -548,9 +549,9 @@ fn the_pretooluse_guard_refuses_what_a_subagent_or_a_workspace_child_may_not_run
     assert_eq!(guard("sh -c \"ah-engine defect archive abc\"", json!({}), &ws).0, 2, "inside the quote it runs in");
     assert_eq!(guard("ah-engine mesh read --json ws-2", json!({}), &ws).0, 2, "the reader drops --json before its id word");
     assert_eq!(guard("ah-engine mesh read --json ws-1", json!({}), &ws).0, 0);
-    assert_eq!(guard("ah-engine mesh nudge --message --json ws-2", json!({}), &ws).0, 2, "--message takes --json, ws-2 is the target");
-    assert_eq!(guard("ah-engine mesh nudge --id=ws-2", json!({}), &ws).0, 2, "the = form");
-    assert_eq!(guard("ah-engine mesh nudge --workspace=ws-1", json!({}), &ws).0, 0);
+    assert_eq!(guard("ah-engine mesh done --message --json ws-2", json!({}), &ws).0, 2, "--message takes --json, ws-2 is the target");
+    assert_eq!(guard("ah-engine mesh done --id=ws-2", json!({}), &ws).0, 2, "the = form");
+    assert_eq!(guard("ah-engine mesh done --workspace=ws-1", json!({}), &ws).0, 0);
     assert_eq!(guard("ah-engine mesh dump --db x", json!({}), &ws).0, 2, "dump shows every workspace");
     assert_eq!(guard("ah-engine mesh dump --db x", json!({}), &[]).0, 0, "the main session may");
     // no engine call, no work
@@ -1181,7 +1182,7 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, true).is_err());
     // `[role] agent_owner_allow`: the resolved Primary agent may archive a mesh workspace (reversible) and close a finished checkout (the
     // engine's own checks refuse whatever would lose work), nothing else owner-level; `workspace unarchive` is unavailable (#1262, #1444)
-    assert_eq!(h.agent_owner_allow, ["devswarm archive", "workspace archive"].map(String::from).to_vec());
+    assert_eq!(h.agent_owner_allow, ["devswarm archive", "workspace archive", "mesh archive"].map(String::from).to_vec());
     // #1141: where the shipped lineage proof is active (macOS), the lookup's Primary is not enough: the daemon's process proof lifts it
     assert_eq!(h.proof_active, cfg!(target_os = "macos"), "the shipped proof_chain names macOS only");
     assert_eq!(h.proven_primary_verbs, h.agent_owner_allow, "the same forms");
@@ -2690,5 +2691,48 @@ fn a_value_taking_flag_never_hides_an_owner_verb_from_the_role_check() {
         assert_eq!(guard(c, sub.clone(), &[]).0, 2, "{c}");
         assert_eq!(guard(c, json!({}), &[]).0, 0, "main: {c}");
     }
-    assert_eq!(guard("ah-engine mesh relay --message skip", sub, &[]).0, 0);
+    assert_eq!(guard("ah-engine mesh relay --message skip", sub.clone(), &[]).0, 0);
+
+    // review round 2: every verb the mesh front runs that `ah-engine devswarm` keeps for the main session (`devswarm_wire.role_matrix`
+    // gives it only `main`) is owner-level under `mesh` too. The set is read from the shipped config, so a verb added there is covered.
+    // a word the mesh front does not know is its `unknown verb` answer (simple::Simple::Unknown), not a verb it runs
+    let runs = |v: &str| {
+        use ah_engine::meshw::{Verb, simple::Simple};
+        !matches!(ah_engine::meshw::verb_of(&ah_engine::meshw::args::parse(&args(&[v]))), None | Some(Verb::Simple(Simple::Unknown)))
+    };
+    let matrix = ah_engine::defaults::raw("devswarm_wire.role_matrix");
+    let main_only: Vec<&str> = matrix.as_table().unwrap().iter().filter(|(v, r)| r.strings() == ["main"] && runs(v)).map(|(v, _)| *v).collect();
+    for v in ["archive", "unarchive", "merge", "spawn", "create", "respawn", "reap-orphans", "reap-stale", "reconcile-active", "correct"] {
+        assert!(main_only.contains(&v), "{v} is a main-only devswarm verb: {main_only:?}");
+    }
+    let mesh = roles::row("mesh").unwrap();
+    let child = env(&[("HOME", "/nonexistent"), ("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_ID", "ws-1")]);
+    for v in &main_only {
+        assert!(mesh.owner_args.contains(v), "mesh must list {v} as owner-level like devswarm does");
+        for a in [vec![*v, "ws-2"], vec!["--json", v, "ws-2"], vec!["--id", "x", v, "ws-2"]] {
+            let a = args(&a);
+            assert!(roles::check("subagent", "mesh", &a, &e).is_err(), "mesh {a:?}: a subagent is refused");
+            assert!(roles::check("workspace", "mesh", &a, &child).is_err(), "mesh {a:?}: a workspace child is refused");
+            assert!(roles::check("main", "mesh", &a, &e).is_ok(), "mesh {a:?}: main runs it");
+        }
+    }
+    // the one child workflow among them: an archive request asks the child to archive ITSELF (`devswarm_cli.archive_tail`), so a
+    // workspace child may still run `mesh archive <its own id>`; a sibling's id and a subagent stay refused
+    assert!(ah_engine::defaults::text("devswarm_cli.archive_tail").contains("mesh archive <id>"));
+    assert!(roles::check("workspace", "mesh", &args(&["archive", "ws-1"]), &child).is_ok(), "a child archives itself");
+    assert!(roles::check("workspace", "mesh", &args(&["--json", "archive", "ws-1"]), &child).is_ok(), "a child archives itself (json)");
+    assert!(roles::check("workspace", "mesh", &args(&["archive", "ws-2"]), &child).is_err(), "never a sibling");
+    assert!(roles::check("workspace", "mesh", &args(&["archive", "ws-1", "--id", "ws-2"]), &child).is_err(), "never a sibling by flag");
+    assert!(roles::check("subagent", "mesh", &args(&["archive", "ws-1"]), &child).is_err(), "a subagent never archives");
+    assert!(roles::check("workspace", "mesh", &args(&["unarchive", "ws-1"]), &child).is_err(), "only archive is a self form");
+    // the hook judge agrees
+    for c in ["ah-engine mesh spawn feat/y", "ah-engine mesh --id x respawn ws-2", "ah-engine mesh --json reap-stale --yes", "ah-engine mesh archive ws-1"] {
+        assert_eq!(guard(c, sub.clone(), &[]).0, 2, "subagent: {c}");
+        assert_eq!(guard(c, json!({}), &[]).0, 0, "main: {c}");
+    }
+    let ws = [("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_ID", "ws-1")];
+    assert_eq!(guard("ah-engine mesh merge ws-1", json!({}), &ws).0, 2, "workspace child: merge");
+    assert_eq!(guard("ah-engine mesh archive ws-2", json!({}), &ws).0, 2, "workspace child: a sibling's archive");
+    assert_eq!(guard("ah-engine mesh archive ws-1", json!({}), &ws).0, 0, "workspace child: its own archive");
+    assert_eq!(guard("ah-engine mesh done ws-1", json!({}), &ws).0, 0, "workspace child: marks itself done");
 }

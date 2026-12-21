@@ -1389,7 +1389,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	30321	541cd6024c47b854d85e62b2938ad3f28424d1f303bff3b474811970bbb16b0a
+harness/orca.toml	30388	d534248a059ba5798e73b4f52573ae272e6162ea4cb0c395914b5a9c0c446c8a
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: the Primary proof (#1141) is hardened, not unforgeable (see [role]: the user-writable host script residual).
@@ -1448,9 +1448,9 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller; the daemon's hardened process proof lifts only proven_primary_verbs (a human in a plain terminal keeps them all).
 owner_agent_lock = true
-# `devswarm archive` (mesh) keeps its state. `workspace archive` removes a checkout: the Primary may run it because the engine's own checks
+# `devswarm archive` and `mesh archive` (the same mesh archive) keep its state. `workspace archive` removes a checkout: the Primary may run it because the engine's own checks
 # (harness/retire.rs) refuse whatever would lose work; `worktree rm` itself stays blocked.
-agent_owner_allow = ["devswarm archive", "workspace archive"]
+agent_owner_allow = ["devswarm archive", "workspace archive", "mesh archive"]
 # Process-based Primary proof (#1141). From the caller's REAL process chain (kernel reads; the environment plays no part):
 # nearest agent ancestor A -> parent P (Orca's per-session provider) -> parent H (the Orca app, or its headless agent host under
 # ~/Library/Application Support/orca/daemon-host, LIVE 1.4.291: chats run there, ppid 1) -> ppid(H) = proof_host_ppid.
@@ -1470,7 +1470,7 @@ primary_proof = "lineage"
 proof_host_ppid = 1
 proof_unique_sid = true
 proof_sid_env = "ORCA_AGENT_SESSION_ID"
-proven_primary_verbs = ["devswarm archive", "workspace archive"]
+proven_primary_verbs = ["devswarm archive", "workspace archive", "mesh archive"]
 # The session must be LIVE (`agent list --help`, 1.4.291: states working, blocked, waiting, done): a finished chat has no caller, so a
 # provider carrying its id was spawned by something else (P1-1). LIVE 2026-12-05: a chat mid tool call lists as working.
 # The proven chain's host must be a host process Orca itself reports (P1-1c, LIVE 1.4.291 read-only): `terminal-daemon status --json`

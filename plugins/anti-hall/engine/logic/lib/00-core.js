@@ -916,10 +916,15 @@ var roles = {
     if (roles.standingLift(role, verb, args, r, spawn.harness())) return { why: null, viaAllow: false };
     var ownerRoles = ah.cfg('roles.owner_roles');
     var ownerArgs = r.owner_args || [];
-    var owner;
-    if (r.owner_first_word === true) { // the verb as each executor reads it (roles.verbCandidates, the twin of roles::verb_candidates)
-      owner = roles.verbCandidates(args).some(function (w) { return ownerArgs.indexOf(w) >= 0; });
-    } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
+    // the verb as each executor reads it for an owner_first_word row (roles.verbCandidates, the twin of roles::verb_candidates)
+    var words = (r.owner_first_word === true ? roles.verbCandidates(args) : args).filter(function (w) { return ownerArgs.indexOf(w) >= 0; });
+    // a self form (`self_owner_args`) of a self-only role is not owner-level: the self check below holds it to the caller's own id
+    // (mirrors roles::self_owner_form)
+    var selfArgs = r.self_owner_args || [];
+    var selfForm = (r.self_only || []).indexOf(role) >= 0 && words.length > 0 && words.every(function (w) { return selfArgs.indexOf(w) >= 0; });
+    var owner = words.length > 0 && !selfForm;
+    // the owner-verb lock below judges the call itself, not the role (as roles::lock_applies): a self form is still owner-level there
+    var ownerCall = words.length > 0;
     // a harness that locks owner-level verbs against agents (Orca: only the daemon's hardened process proof lifts it, for listed forms): every hook caller is an agent
     var h = spawn.harness();
     // `agentOwnerAllow` lists the "verb arg" owner forms a Primary may still run (every owner argument present must be listed). Mirrors ah-engine
@@ -929,11 +934,11 @@ var roles = {
     // unresolved caller is never lifted: its forced call is a refused one and needs the owner's grant like any other
     var allowed = false;
     var mayLift = h !== null && (h.proofActive === true ? h.child !== true && h.unresolved !== true : h.primary === true && h.requireResolvedLookup === true);
-    if (mayLift && owner && ownerArgs.length > 0) {
+    if (mayLift && ownerCall && ownerArgs.length > 0) {
       var present = ownerArgs.filter(function (o) { return args.indexOf(o) >= 0; });
       allowed = present.length > 0 && present.every(function (o) { return h.agentOwnerAllow.indexOf(verb + ' ' + o) >= 0; });
     }
-    var lockable = h !== null && h.ownerAgentLock === true && (owner || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }));
+    var lockable = h !== null && h.ownerAgentLock === true && (ownerCall || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }));
     if (lockable && !allowed) return { why: text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb }), viaAllow: false };
     var lifted = lockable && allowed;
     // a listed read-only form (`form_roles`: form -> roles) is the call's one argument: it admits its extra roles and nothing else

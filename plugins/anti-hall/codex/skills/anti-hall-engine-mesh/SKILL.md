@@ -11,7 +11,7 @@ Read the workspace message store and mailboxes.
 
 | Verb | What it does | Roles |
 |---|---|---|
-| `ah-engine mesh` | `<unread\|dump\|read <id>> [--db <devswarm.db>] [--since <n>] [--last <n>] \| roster --db <devswarm.db> \| room <create\|join\|leave> <name> \| room list \| send --room <name> --message <text> \| send --to admin --message <text> \| send --reply-to <seq> --message <text> \| <mesh verb argv>` DevSwarm mesh store (D45) | main, codex, workspace*, subagent (owner args: dump, skip, archive-ignore, archive-unignore, gate-intent, notice) |
+| `ah-engine mesh` | `<unread\|dump\|read <id>> [--db <devswarm.db>] [--since <n>] [--last <n>] \| roster --db <devswarm.db> \| room <create\|join\|leave> <name> \| room list \| send --room <name> --message <text> \| send --to admin --message <text> \| send --reply-to <seq> --message <text> \| <mesh verb argv>` DevSwarm mesh store (D45) | main, codex, workspace*, subagent (owner args: dump, skip, archive-ignore, archive-unignore, gate-intent, notice, archive, unarchive, merge, spawn, create, respawn, reap-orphans, reap-stale, reconcile-active, correct, nudge, archive-request, primary, register-primary, sync-ui, app-sync, retention, migrate-owner-keys) |
 | `ah-engine proj` | `<cwd> <put\|take\|len\|set\|setex\|get> [args]` Per-project state in hot.db: a mailbox (put, take, len) and key-value pairs (set, setex with a... | main, codex, workspace* |
 
 ## Switches

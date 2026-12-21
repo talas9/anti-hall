@@ -23,6 +23,8 @@ pub struct Row {
     pub owner_args: Vec<&'static str>,
     /// Owner arguments count only as the first bare word (the verb), not anywhere in the command.
     pub owner_first_word: bool,
+    /// Owner arguments a role of `self_only` may still run on itself (the self check then holds it to its own id).
+    pub self_owner_args: Vec<&'static str>,
     /// Read-only forms a role outside `roles` may still run: per form (the call's one and only argument), the extra roles.
     pub form_roles: Vec<(&'static str, Vec<&'static str>)>,
     /// Subcommands a role outside `roles` may still run: per subcommand (the call's first argument), the extra roles; never with an owner argument.
@@ -39,6 +41,7 @@ pub fn row(verb: &str) -> Option<Row> {
         self_only: list("self_only"),
         owner_args: list("owner_args"),
         owner_first_word: r.get("owner_first_word").and_then(V::as_bool).unwrap_or(false),
+        self_owner_args: list("self_owner_args"),
         form_roles: r.get("form_roles").and_then(V::as_table).map(|t| t.iter().map(|(k, v)| (*k, v.strings())).collect()).unwrap_or_default(),
         sub_roles: r.get("sub_roles").and_then(V::as_table).map(|t| t.iter().map(|(k, v)| (*k, v.strings())).collect()).unwrap_or_default(),
     })
@@ -240,9 +243,21 @@ pub fn verb_candidates(args: &[String]) -> Vec<&str> {
     out
 }
 
+/// The owner arguments the call carries, read as the row reads them (only the verb for an `owner_first_word` row).
+fn owner_words<'a>(r: &Row, args: &'a [String]) -> Vec<&'a str> {
+    let words: Vec<&str> = if r.owner_first_word { verb_candidates(args) } else { args.iter().map(String::as_str).collect() };
+    words.into_iter().filter(|a| r.owner_args.contains(a)).collect()
+}
+
 fn has_owner_argument(r: &Row, args: &[String]) -> bool {
-    let is_owner_arg = |a: &str| r.owner_args.contains(&a);
-    if r.owner_first_word { verb_candidates(args).into_iter().any(is_owner_arg) } else { args.iter().any(|a| is_owner_arg(a)) }
+    !owner_words(r, args).is_empty()
+}
+
+/// Whether a `self_only` role runs an owner-level call that the row lets it run on itself (`self_owner_args`): every owner argument
+/// it carries is listed there. The self check that follows holds it to its own id.
+fn self_owner_form(r: &Row, role: &str, args: &[String]) -> bool {
+    let words = owner_words(r, args);
+    r.self_only.contains(&role) && !words.is_empty() && words.iter().all(|w| r.self_owner_args.contains(w))
 }
 
 fn owner_level(r: &Row, args: &[String]) -> bool {
@@ -277,13 +292,15 @@ fn check_role(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &Req
     if help_only(args) {
         return Ok(());
     }
-    let owner = has_owner_argument(&r, args);
+    // a self form (`self_owner_args`) is not owner-level for its self-only role: the self check below confines it to the caller's id
+    let self_form = self_owner_form(&r, role, args);
+    let owner = has_owner_argument(&r, args) && !self_form;
     let owner_roles = defaults::list("roles.owner_roles");
     let allowed_list = |owner_level: bool| {
         let pool: Vec<&str> = if owner_level { r.roles.iter().copied().filter(|x| owner_roles.contains(x)).collect() } else { r.roles.clone() };
         pool.join(", ")
     };
-    let owner_level = owner_level(&r, args);
+    let owner_level = owner_level(&r, args) && !self_form;
     // a listed read-only form (`form_roles`) is the call's one argument: it admits its extra roles and nothing else
     let form_ok = args.len() == 1 && r.form_roles.iter().any(|(f, rs)| *f == args[0] && rs.contains(&role));
     // a listed subcommand (`sub_roles`) is the call's first argument: it admits its extra roles for that subcommand only, never owner-level
