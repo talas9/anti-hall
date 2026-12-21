@@ -459,6 +459,32 @@ fn agent_owner_allowed(r: &Row, verb: &str, args: &[String], h: &RequestHarness,
     listed && if h.proof_active { !h.is_child && !h.role_unresolved && proven() } else { h.require_resolved_lookup && h.is_primary() }
 }
 
+/// The daemon's two process proofs of the calling session, each asked only when a call depends on it.
+pub struct Proofs<'a> {
+    /// The session is the Primary: its own checkout is the main one ([`crate::primproof::ctl_request`]).
+    pub primary: &'a dyn Fn() -> bool,
+    /// The session is the live agent of the workspace the role lookup placed the caller in ([`crate::primproof::ctl_request_for`] with
+    /// [`RequestHarness::workspace_address`]). The lookup answers for the caller's directory; this proof does not read it.
+    pub own_workspace: &'a dyn Fn() -> bool,
+}
+
+/// Whether the call is a harness child's self form: exactly a verb of `self_owner_args` and the caller's own id (the JSON flag aside),
+/// which is what an archive request asks for. No flag, no second word and no other spelling of the id counts. The proof must be able
+/// to run (active on this system, the workspace's address known): the id itself is the directory lookup's word only.
+/// `roles.selfFormOfChild` in `engine/logic/lib/00-core.js` is its twin at the hook.
+fn child_self_form(verb: &str, args: &[String], h: &RequestHarness) -> bool {
+    let json = defaults::text("mesh_write.roles_json_flag");
+    let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != json).collect();
+    let [word, id] = words[..] else { return false };
+    h.is_child
+        && !h.role_unresolved
+        && h.proof_active
+        && h.workspace_address().is_some()
+        && !id.trim().is_empty()
+        && h.workspace_id() == Some(id)
+        && row(verb).is_some_and(|r| r.self_owner_args.contains(&word))
+}
+
 /// Whether `args` carry `flag` (`--flag` or `--flag=value`).
 fn carries(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag || a.strip_prefix(flag).is_some_and(|rest| rest.starts_with('=')))
@@ -627,8 +653,9 @@ fn cwd_writes_owner_home(folder: &str) -> bool {
 /// The command-line gate: `Ok` to run, or the exit status and message to refuse with. The owner-force flag (`owner_force.flag`) is
 /// removed before anything is judged (`mesh --owner-force dump` is the owner-level `dump`, never a verb word of its own); when a role
 /// gate refuses a call that carried it, `consume` asks the daemon for the one-shot grant the PreToolUse guard minted for this exact
-/// call ([`crate::ownerforce`]), and the call runs only with one. `proven(harness)` asks the daemon's lineage Primary proof of this
-/// process ([`crate::primproof`]; no daemon = not proven). The caller runs the verb with the flag removed.
+/// call ([`crate::ownerforce`]), and the call runs only with one. `proven(harness, None)` asks the daemon's lineage Primary proof of
+/// this process, `proven(harness, Some(workspace))` whether it is that host workspace's agent ([`crate::primproof`]; no daemon = not
+/// proven). The caller runs the verb with the flag removed.
 ///
 /// Who is an agent never depends on the environment (#1141): the ancestry walk always runs, and when this process's real chain runs
 /// under a harness's signed lineage chain ([`ah_harness::harness::lineage::harness_of_chain`]) that harness's role rules apply even
@@ -644,7 +671,7 @@ fn cwd_writes_owner_home(folder: &str) -> bool {
 /// only ever written by an owner-run install or update (#1272), and a record with no manifest pin (an older one) or a pin that no
 /// longer matches the root's manifest is stale, so it fails closed as well. An install record whose plugin cannot
 /// be loaded fails closed too.
-pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, proven: &dyn Fn(&str) -> bool) -> Result<(), (i32, String)> {
+pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, proven: Ask<'_>) -> Result<(), (i32, String)> {
     let root = match crate::bootstrap::owner_installed() {
         crate::bootstrap::Installed::Trusted(root) => root,
         // a record naming a root that is no longer the host's live hook root, or whose manifest pin does not match (planted, edited,
@@ -727,6 +754,9 @@ pub fn fail_closed(mut h: RequestHarness) -> RequestHarness {
     h
 }
 
+/// Asks the daemon to prove the calling process under a harness: the Primary (`None`), or the live agent of the named host workspace.
+pub type Ask<'a> = &'a dyn Fn(&str, Option<&str>) -> bool;
+
 /// Which files [`gate`] judges a call with.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Trust {
@@ -737,7 +767,7 @@ enum Trust {
 }
 
 /// [`gate`] on the active snapshot, judged as `trust` says.
-fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, proven: &dyn Fn(&str) -> bool, trust: Trust) -> Result<(), (i32, String)> {
+fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, ask: Ask<'_>, trust: Trust) -> Result<(), (i32, String)> {
     let forced = crate::ownerforce::has_flag(args);
     let args = crate::ownerforce::strip_flag(args);
     let env = RequestEnv::capture();
@@ -766,7 +796,9 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     let name = h.name.clone().unwrap_or_default();
     // one daemon round trip at most per call (the switch path and the lock both ask)
     let asked = std::cell::OnceCell::new();
-    let proven = || *asked.get_or_init(|| !name.is_empty() && proven(&name));
+    let proven = || *asked.get_or_init(|| !name.is_empty() && ask(&name, None));
+    let own_workspace = || h.workspace_address().is_some_and(|w| !name.is_empty() && ask(&name, Some(w)));
+    let proofs = Proofs { primary: &proven, own_workspace: &own_workspace };
     // the every-harness owner forms (#1282 R7): judged on the walk alone (never `agent`, which also needs the harness lock) and
     // after the role guard's switch, which never lifts them
     // the owner's standing yes (roles.standing_forms): only on the installed plugin's files, never on a gate that failed closed
@@ -776,7 +808,7 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     if standing {
         crate::metrics::bump(defaults::text("roles.event_standing"), &[("verb", verb)]);
     }
-    let judged = if standing { Ok(()) } else { gate_resolved(verb, &args, &env, &h, agent, &proven, worker) }.and_then(|()| {
+    let judged = if standing { Ok(()) } else { gate_resolved(verb, &args, &env, &h, agent, &proofs, worker) }.and_then(|()| {
         check_agent_owner_form_in(verb, &args, walked, &cwd_writes_owner_home, trust != Trust::Untrusted)
             .map_err(|m| (defaults::num("roles.refuse_exit") as i32, m))
     });
@@ -951,7 +983,12 @@ pub fn gate_for(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarnes
 
 /// [`gate_for`] with the lineage Primary proof's answer (`proven`, asked only for a listed form under an active proof).
 pub fn gate_for_proven(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness, agent: bool, proven: &dyn Fn() -> bool) -> Result<(), (i32, String)> {
-    gate_resolved(verb, args, env, h, agent, proven, cm_worker_restricted(env))
+    gate_for_proofs(verb, args, env, h, agent, &Proofs { primary: proven, own_workspace: &|| false })
+}
+
+/// [`gate_for`] with both process proofs' answers.
+pub fn gate_for_proofs(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness, agent: bool, proofs: &Proofs<'_>) -> Result<(), (i32, String)> {
+    gate_resolved(verb, args, env, h, agent, proofs, cm_worker_restricted(env))
 }
 
 fn gate_resolved(
@@ -960,10 +997,11 @@ fn gate_resolved(
     env: &RequestEnv,
     h: &RequestHarness,
     agent: bool,
-    proven: &dyn Fn() -> bool,
+    proofs: &Proofs<'_>,
     worker: bool,
 ) -> Result<(), (i32, String)> {
-    let refuse = |m: String| (defaults::num("roles.refuse_exit") as i32, m);
+    let proven = proofs.primary;
+    let refuse =|m: String| (defaults::num("roles.refuse_exit") as i32, m);
     cm_worker_check(worker, verb, args).map_err(refuse)?;
     // the switch is the setting context.roleGuard; the command line reads it from the environment override only
     if let Some(sw) = defaults::get("roles.sw_guard")
@@ -975,6 +1013,10 @@ fn gate_resolved(
         return Ok(());
     }
     check_role(resolved_role(env, h, worker), verb, args, env, h).map_err(refuse)?;
+    // the role check above held the call to the caller's own id; the lock steps aside only for a session proven to be that workspace's
+    if child_self_form(verb, args, h) && (proofs.own_workspace)() {
+        return Ok(());
+    }
     check_agent_owner_lock_proven(verb, args, h, agent, proven).map_err(refuse)
 }
 

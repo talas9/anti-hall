@@ -939,6 +939,9 @@ var roles = {
       allowed = present.length > 0 && present.every(function (o) { return h.agentOwnerAllow.indexOf(verb + ' ' + o) >= 0; });
     }
     var lockable = h !== null && h.ownerAgentLock === true && (ownerCall || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }));
+    // a harness child's own archive (roles.selfFormOfChild): the hook cannot run the process proof, so the call goes on to the command
+    // line, which runs it only for a session proven to be that workspace's; it is no Primary lift, so it never mints a grant (viaAllow)
+    if (lockable && selfForm && roles.selfFormOfChild(args, selfArgs, h)) lockable = false;
     if (lockable && !allowed) return { why: text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb }), viaAllow: false };
     var lifted = lockable && allowed;
     // a listed read-only form (`form_roles`: form -> roles) is the call's one argument: it admits its extra roles and nothing else
@@ -975,6 +978,14 @@ var roles = {
       }
     }
     return { why: null, viaAllow: lifted };
+  },
+  // Whether the call is exactly a self verb and the child's own id (the JSON flag aside), under a harness whose process proof runs.
+  // Mirrors roles::child_self_form; `selfForm` in judge already held the role to a self-only one (never a subagent).
+  selfFormOfChild: function (args, selfArgs, h) {
+    if (h.child !== true || h.unresolved === true || h.proofActive !== true) return false;
+    var json = ah.cfg('mesh_write.roles_json_flag'), me = spawn.selfId(ah.cfg('roles.builder_env'));
+    var words = args.filter(function (a) { return a !== json; });
+    return me !== null && words.length === 2 && selfArgs.indexOf(words[0]) >= 0 && words[1] === me;
   },
   // Whether `args` carry `flag` (`--flag` or `--flag=value`).
   carries: function (args, flag) { return args.some(function (a) { return a === flag || a.indexOf(flag + '=') === 0; }); },

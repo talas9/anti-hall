@@ -13022,7 +13022,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.archive_marker` | `[[ANTIHALL_ARCHIVE_REQUEST]]` |  |  | The machine-readable marker that starts an archive request message. |
 | `devswarm_cli.archive_reminder` | `Ensure you have verified merged + tested + deployed per your repo policy befo...` |  |  | The reminder an archive-request result carries for the Primary. |
 | `devswarm_cli.archive_request_needs` | `NOT archived yet: the child must confirm with its user and run `archive {id}`...` |  |  | What an archive-request answer says it still needs: the request only posts a message, it archives nothing. Placeholder: {id} the workspace. |
-| `devswarm_cli.archive_tail` | `your parent asks you to archive this workspace; confirm with your user, then ...` |  |  | The closing words of an archive request message. |
+| `devswarm_cli.archive_tail` | `your parent asks you to archive this workspace; confirm with your user, then ...` |  |  | The closing words of an archive request message. A child whose harness locks owner verbs archives itself only when the daemon proves its session is that workspace's; one it cannot prove (another agent program, a terminal agent, a system without the proof) reports done and its parent archives it. |
 | `devswarm_cli.archive_urgency` | `high` |  |  | The urgency of an archive request message (fixed: it is a reminder, never an emergency). |
 | `devswarm_cli.archive_work_guard` | `true` |  |  | Whether `archive` (and the direct archive of `archive-request`) first checks the workspace's worktree and refuses when it holds uncommitted changes, commits no origin ref has, or a state git cannot read. Off lets an archive discard such work. A worktree that no longer exists is archived (nothing is lost). Respawn parks the work on a pushed branch first; its archive then refuses only a commit made after the park. |
 | `devswarm_cli.cause_caller_not_registered` | `caller-not-registered` |  |  | The refusal cause when the caller has no registry row. |
@@ -17826,12 +17826,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm_proof.session_flags` | `--session-id, --resume` |  |  | Claude launch flags whose following argument names the recorded launch session. |
 | `cm_proof.terminal_env` | `ORCA_TERMINAL_HANDLE` |  |  | Spawn environment field binding a Claude process to its Orca terminal. |
 | `cm_proof.uuid_re` | `^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$` |  |  | Canonical Claude session UUID, also used after terminal clear. |
-
-### roles.toml / roles
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `roles.engine_bin` | `ah-engine` |  |  | The engine's executable name, as an agent types it in a Bash command. |
 
 ## Messages
 

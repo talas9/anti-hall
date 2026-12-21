@@ -2937,6 +2937,79 @@ fn only_a_proven_orca_primary_runs_the_listed_workspace_verbs() {
     }
 }
 
+/// An archive request asks an Orca child to archive itself. Its own id comes from a lookup that answers for the caller's directory, so
+/// the owner lock steps aside only for the one form `mesh archive <own id>` AND the daemon's process proof that the calling session is
+/// the live agent of that workspace. Every other form, and every caller the proof does not name, stays refused.
+#[test]
+fn an_orca_child_archives_itself_only_when_its_session_is_proven_to_be_that_workspace() {
+    use roles::Proofs;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let e = env(&[("HOME", "/nonexistent")]);
+    let mut h = ah_engine::harness::detect::RequestHarness::default();
+    h.name = Some("orca".to_string());
+    h.is_child = true;
+    h.child_identity_field = Some("mesh_workspace_id".to_string());
+    h.workspace_address_field = Some("worktree_id".to_string());
+    h.identity.insert("mesh_workspace_id".to_string(), Some("own-id".to_string()));
+    h.identity.insert("worktree_id".to_string(), Some("repo::/child".to_string()));
+    (h.owner_agent_lock, h.require_resolved_lookup, h.proof_active) = (true, true, true);
+    h.proven_primary_verbs = shipped_orca_role().proven_primary_verbs;
+    assert_eq!(h.workspace_address(), Some("repo::/child"));
+    // the Primary proof never stands in for the workspace proof: it is a refusal here if it is ever asked
+    let gate = |a: &[&str], e: &RequestEnv, h: &ah_engine::harness::detect::RequestHarness, own: bool| {
+        let proofs = Proofs { primary: &|| panic!("a child is never asked for the Primary proof"), own_workspace: &|| own };
+        roles::gate_for_proofs("mesh", &args(a), e, h, true, &proofs).is_ok()
+    };
+    for a in [&["archive", "own-id"][..], &["--json", "archive", "own-id"], &["archive", "own-id", "--json"]] {
+        assert!(gate(a, &e, &h, true), "{a:?}: proven, its own id");
+        assert!(!gate(a, &e, &h, false), "{a:?}: the session is not proven to be this workspace's (a directory names nobody)");
+    }
+    for a in [
+        &["archive", "sibling"][..],
+        &["archive", "A title"],
+        &["archive", "/w/child"],
+        &["archive", "repo::/child"],
+        &["archive", "--id", "own-id"],
+        &["archive", "--id=own-id"],
+        &["archive", "own-id", "--id", "sibling"],
+        &["archive", "--message", "own-id", "sibling"],
+        &["archive", "--note", "own-id"],
+        &["--note", "own-id", "archive", "sibling"],
+        &["archive", "own-id", "sibling"],
+        &["archive", "own-id", "--force"],
+        &["archive"],
+        &["archive", ""],
+        &["unarchive", "own-id"],
+        &["--", "archive", "own-id"],
+    ] {
+        assert!(!gate(a, &e, &h, true), "{a:?}: only `archive <own id>`");
+    }
+    // a subagent of the child, and a caller whose own id or address the lookup could not give
+    let sub = env(&[("HOME", "/nonexistent"), ("ANTIHALL_ROLE", "subagent")]);
+    assert!(!gate(&["archive", "own-id"], &sub, &h, true), "a subagent of the child");
+    for field in ["mesh_workspace_id", "worktree_id"] {
+        let mut unknown = h.clone();
+        unknown.identity.insert(field.to_string(), None);
+        assert!(!gate(&["archive", "own-id"], &e, &unknown, true) && !gate(&["archive", ""], &e, &unknown, true), "no {field}");
+    }
+    // no proof on this system (or a gate that failed closed): nothing lifts it, and the role-guard switch does not either
+    let mut inactive = h.clone();
+    inactive.proof_active = false;
+    assert!(!gate(&["archive", "own-id"], &e, &inactive, true), "no active proof");
+    assert!(!gate(&["archive", "own-id"], &e, &roles::fail_closed(h.clone()), true), "a gate that failed closed");
+    let off = env(&[("HOME", "/nonexistent"), ("ANTIHALL_ROLE_GUARD", "0")]);
+    assert!(!gate(&["archive", "sibling"], &off, &h, true) && !gate(&["archive", "own-id"], &off, &h, false), "the switch opens nothing");
+    // the other spellings have no self form
+    for spelling in ["devswarm", "workspace"] {
+        let proofs = Proofs { primary: &|| true, own_workspace: &|| true };
+        assert!(roles::gate_for_proofs(spelling, &args(&["archive", "own-id"]), &e, &h, true, &proofs).is_err(), "{spelling}");
+    }
+    // the request names the way out for a child the proof cannot name
+    let tail = ah_engine::defaults::text("devswarm_cli.archive_tail");
+    assert!(tail.contains("mesh archive <id>") && tail.contains("mesh done"), "{tail}");
+}
+
 /// The `[role]` table of the shipped Orca file.
 fn shipped_orca_role() -> ah_engine::harness::schema::Role {
     let text = std::fs::read_to_string(plugin().join("engine/defaults/harness/orca.toml")).unwrap();

@@ -94,7 +94,8 @@ pub fn ctl_request(harness: &str) -> String {
 }
 
 /// The control request that asks whether this process is the live agent of host workspace `worktree` (not the main checkout): the
-/// same process proof, with the session's own checkout compared to `worktree` ([`lineage::session_check`]). Never lifts a role gate verb.
+/// same process proof, with the session's own checkout compared to `worktree` ([`lineage::session_check`]). At the role gate it lifts
+/// one form only: a harness child's `mesh archive <own id>` (`roles.matrix` `self_owner_args`); it never stands in for the Primary proof.
 pub fn ctl_request_for(harness: &str, worktree: &str) -> String {
     format!("{} {}", defaults::text("primary_proof.ctl_verb"), serde_json::json!({ "harness": harness, "worktree": worktree }))
 }
