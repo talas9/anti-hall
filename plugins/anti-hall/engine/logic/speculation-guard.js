@@ -95,16 +95,20 @@ function sgQuestion(text, start, end) {
   var cuts = ah.re.findAll(boundary, 'i', text.slice(0, start));
   var clause = cuts.length ? cuts[cuts.length - 1][1] : 0, before = text.slice(clause, start);
   if (sgT('speculation_guard.question_indirect_re', 'i', before)) return true;
-  if (!sgT('speculation_guard.question_start_re', 'i', before)) return false;
+  var auxiliary = sgT('speculation_guard.question_auxiliary_re', 'i', before);
+  if (!auxiliary && !sgT('speculation_guard.question_start_re', 'i', before)) return false;
   // A single question may coordinate two actions ("fixed and released").
   // Keep the exception anchored to this hedge so it cannot cover a later claim.
   if (sgT('speculation_guard.question_coordinated_re', 'i', text.slice(clause))) return true;
-  var stop = ah.re.find(boundary, 'i', text.slice(end));
-  return stop !== null && text.charAt(end + stop[0]) === '?';
+  var stop = ah.re.find(ah.cfg('speculation_guard.question_forward_re'), 'i', text.slice(end));
+  return stop !== null && text.charAt(end + (auxiliary ? stop[1] - 1 : stop[0])) === '?';
 }
 
-// The first hedge, in pattern order, that is not exempt: {text, at} or null.
+// Prefer the first unqualified hedge in pattern order. A later promise covers
+// only preceding hits. Retain one covered hit for Jev when all are covered.
 function sgHit(text) {
+  var promises = ah.re.findAll(ah.cfg('speculation_guard.check_promise_re'), 'i', text);
+  var lastPromise = promises.length ? promises[promises.length - 1][0] : -1, covered = null;
   var markers = ah.cfg('speculation_guard.markers'), modal = ah.cfg('speculation_guard.modal_markers');
   for (var i = 0; i < markers.length; i++) {
     var all = rp.wordHits(markers[i], 'i', text);
@@ -115,10 +119,12 @@ function sgHit(text) {
       if (sgQuestion(text, all[j][0], all[j][1])) continue;
       if (isModal && sgObligation(text, all[j][0], all[j][1])) continue;
       if (sgLocalAck(text, all[j][1])) continue; // a hedge its own sentence labels honest, after it, is not a guess
-      return { text: text.slice(all[j][0], all[j][1]), at: all[j][0] };
+      var hit = { text: text.slice(all[j][0], all[j][1]), at: all[j][0], promised: all[j][1] <= lastPromise };
+      if (!hit.promised) return hit;
+      if (covered === null) covered = hit;
     }
   }
-  return null;
+  return covered;
 }
 
 // The hit sits on a line, or under a heading or labelled line of its section, that frames it as an expectation or a plan.
@@ -272,8 +278,7 @@ function decide(p) {
   // Use offsets only in the masked text that produced them. A promise to
   // check an earlier question is not evidence for a later assertion.
   var hit = skipped ? null : sgHit(markerText);
-  var acknowledged = !skipped && (sgHasAck(lastText) || sgT('speculation_guard.check_promise_re', 'i',
-    hit === null ? lastText : markerText.slice(hit.at + hit.text.length)));
+  var acknowledged = !skipped && (sgHasAck(lastText) || (hit === null ? sgT('speculation_guard.check_promise_re', 'i', lastText) : hit.promised));
 
   // outcome capture: the previous Stop's block is classified against THIS reply (before the skip check: a skip is itself one of the
   // outcomes), reported to the Jev decision log, and cleared so it is evaluated once
