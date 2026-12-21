@@ -103,6 +103,8 @@ pub struct Wire {
     exec: Box<dyn Fn(&str) -> Executor + Send + Sync>,
     env: RequestEnv,
     act_gap_ms: i64,
+    #[cfg(feature = "test-hooks")]
+    sweep_time: Option<i64>,
     act_pending: AtomicBool,
     dirty: crate::dsact::events::Dirty,
     tele: crate::dsact::tele::Tele,
@@ -166,6 +168,8 @@ impl Wire {
             exec: Box::new(executor),
             env: RequestEnv::capture(),
             act_gap_ms: crate::defaults::num("devswarm_wire.act_min_gap_ms") as i64,
+            #[cfg(feature = "test-hooks")]
+            sweep_time: None,
             act_pending: AtomicBool::new(false),
             dirty: crate::dsact::events::Dirty::new(),
             tele: crate::dsact::tele::Tele::new(state_dir),
@@ -226,6 +230,12 @@ impl Wire {
     pub fn with_act_gap(mut self, ms: i64) -> Wire {
         self.act_gap_ms = ms;
         self
+    }
+
+    /// Pin this wire's action sweep time without changing other watchers or the process clock.
+    #[cfg(feature = "test-hooks")]
+    pub fn set_sweep_time_for_test(&mut self, now: i64) {
+        self.sweep_time = Some(now);
     }
 
     /// Resolve executors with `f` instead of the layered configuration (tests, which must not read the real home).
@@ -356,6 +366,9 @@ impl Wire {
     /// The automatic action sweeps, once per `act_min_gap_ms` unless `force`. Each action runs only when its executor is the engine.
     pub fn act_sweeps(&self, force: bool) -> Vec<serde_json::Value> {
         let _one = self.act_lock.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(feature = "test-hooks")]
+        let now = self.sweep_time.unwrap_or_else(now_ms);
+        #[cfg(not(feature = "test-hooks"))]
         let now = now_ms();
         if !force && now - self.last_act.load(Ordering::SeqCst) < self.act_gap_ms {
             self.act_pending.store(true, Ordering::SeqCst); // an edge inside the gap is not lost: the thread runs the sweep when the gap has passed

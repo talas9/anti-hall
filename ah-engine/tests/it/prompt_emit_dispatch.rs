@@ -139,6 +139,9 @@ fn session_start_marks_the_context_loss_through_the_dispatcher() {
         let p = serde_json::json!({"session_id": "rs", "cwd": "/tmp", "hook_event_name": "SessionStart", "source": "compact"}).to_string();
         let file = e.home().join(".anti-hall/emit-dedupe/dedupe-rs.json");
         // through the daemon the first calls can find no daemon yet (nothing written), later ones are the check's
+        let start = std::time::Instant::now();
+        let mut attempts = 0;
+        let mut unanswered = 0;
         for _ in 0..80 {
             let (code, out, err) = e.run(&args, in_process, &p, &[]);
             // the other SessionStart checks (verify-first-full, verify-first-orch, ...) answer with their own context: only the exit
@@ -148,13 +151,21 @@ fn session_start_marks_the_context_loss_through_the_dispatcher() {
                 code == 0 && (err.is_empty() || (!in_process && err.starts_with("anti-hall: the engine did not answer this SessionStart call"))),
                 "{code} {err} {out}"
             );
+            attempts += 1;
+            if !err.is_empty() {
+                unanswered += 1;
+            }
             if file.exists() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
-        assert!(text.starts_with("{\"__reset\":{\"resetAt\":") && text.contains("\"lastSeenAt\":"), "{text}");
+        // Preserve a missing file or read error separately from an empty or incomplete record.
+        let read = std::fs::read_to_string(&file);
+        let elapsed = start.elapsed();
+        eprintln!("SessionStart in_process={in_process} attempts={attempts} unanswered={unanswered} elapsed={elapsed:?} reset={read:?}");
+        let text = read.unwrap();
+        assert!(text.starts_with("{\"__reset\":{\"resetAt\":") && text.contains("\"lastSeenAt\":"), "{text:?}");
         e.stop();
     }
 }
