@@ -227,16 +227,82 @@ fn codex_primary_in_an_external_clone_uses_the_clone_summary_for_identity() {
         (own.clone()):{"worktreePath":fx.repo, "sessionId":"s1", "working_on":"PR #7777"},
         "CLONE":{"worktreePath":clone, "sessionId":null, "working_on":"PR #8888"}
     }});
-    for sid in [json!("s1"), Value::Null] {
-        sum["workspaces"][&own]["sessionId"] = sid;
-        write_summary(&context, &sum);
-        let main = run_from(&fx, &clone, "Write", json!({"file_path":format!("{}/.anti-hall/progress/new.md",fx.repo)}), &[]);
-        assert!(!main.contains("live lane"), "{main}");
-        let edit = run_from(&fx, &clone, "Edit", json!({"file_path":"src/x.rs"}), &[]);
-        assert!(edit.contains("live lane") && edit.contains("CLONE"), "{edit}");
-        let start = run_from(&fx, &clone, "Bash", json!({"command":"ah-engine mesh spawn x -p 'PR #8888'"}), &[]);
-        assert!(refused(&start), "{start}");
+    write_summary(&context, &sum);
+    let main = run_from(&fx, &clone, "Write", json!({"file_path":format!("{}/.anti-hall/progress/new.md",fx.repo)}), &[]);
+    assert!(!main.contains("live lane"), "{main}");
+    let edit = run_from(&fx, &clone, "Edit", json!({"file_path":"src/x.rs"}), &[]);
+    assert!(edit.contains("live lane") && edit.contains("CLONE"), "{edit}");
+    let start = run_from(&fx, &clone, "Bash", json!({"command":"ah-engine mesh spawn x -p 'PR #8888'"}), &[]);
+    assert!(refused(&start), "{start}");
+
+    // The same cwd without the Primary's session match is the registered clone worker.
+    sum["workspaces"][&own]["sessionId"] = Value::Null;
+    write_summary(&context, &sum);
+    let worker = |path: &str| run_from(&fx, &clone, "Edit", json!({"file_path":path}), &[]);
+    assert!(!worker("src/lib.rs").contains("live lane"));
+    assert!(worker(&format!("{}/src/lib.rs", fx.repo)).contains("live lane"));
+}
+
+#[test]
+fn two_possible_primary_partitions_leave_the_external_clone_identity_unknown() {
+    let fx = fixture("ambiguous");
+    let clone = format!("{}/external", fx.h);
+    let other = format!("{}/other", fx.h);
+    fixture_git(&fx, &["init", "-q", &clone]);
+    fixture_git(&fx, &["init", "-q", &other]);
+    let context = Fx { h: fx.h.clone(), repo: clone.clone() };
+    let id = |dir| ah_engine::meshw::ident::primary_workspace_id(dir).unwrap();
+    write_summary(
+        &context,
+        &json!({"workspaces":{
+            (id(&fx.repo)):{"worktreePath":fx.repo, "sessionId":null},
+            (id(&other)):{"worktreePath":other, "sessionId":null},
+            "CLONE":{"worktreePath":clone, "sessionId":null}
+        }}),
+    );
+    for root in [&fx.repo, &other] {
+        let v = run_from(&fx, &clone, "Write", json!({"file_path":format!("{root}/.anti-hall/progress/new.md")}), &[]);
+        assert!(!v.contains("live lane"), "{v}");
     }
+}
+
+#[test]
+fn duplicate_session_rows_prefer_the_checkout_containing_cwd() {
+    let fx = fixture("duplicate-session");
+    let wt = format!("{}/linked", fx.h);
+    linked_lane(&fx, &wt);
+    write_summary(
+        &fx,
+        &json!({"workspaces":{
+            "A":{"worktreePath":fx.repo, "sessionId":"s1", "working_on":"PR #7777"},
+            "Z":{"worktreePath":wt, "sessionId":"s1", "working_on":"PR #8888"}
+        }}),
+    );
+    let start = |issue| run_from(&fx, &wt, "Bash", json!({"command":format!("ah-engine mesh spawn x -p 'PR #{issue}'")}), &[]);
+    assert!(!refused(&start(8888)));
+    assert!(refused(&start(7777)));
+}
+
+#[test]
+fn nested_lane_uuid_without_a_session_is_not_the_codex_primary() {
+    let fx = fixture("nested-uuid");
+    let wt = format!("{}/.wt/lane", fx.repo);
+    linked_lane(&fx, &wt);
+    let id = "76cf862f-4dbd-4a14-904b-b84c8e255743";
+    write_summary(
+        &fx,
+        &json!({"workspaces":{
+            "MAIN":{"worktreePath":fx.repo,"sessionId":null,"working_on":"PR #7777"},
+            (id):{"worktreePath":wt,"sessionId":null,"working_on":"PR #8888"}
+        }}),
+    );
+    let edit = |path: &str, env: &[(&str, &str)]| run_from(&fx, &wt, "Edit", json!({"file_path":path}), env);
+    assert!(!edit(&format!("{}/src/lib.rs", fx.repo), &[]).contains("live lane"));
+    assert!(edit("src/lib.rs", &[]).contains(id));
+    let start = run_from(&fx, &wt, "Bash", json!({"command":"ah-engine mesh spawn x -p 'PR #8888'"}), &[]);
+    assert!(refused(&start));
+    assert!(!edit("src/lib.rs", &[("CLAUDE_PROJECT_DIR", &wt)]).contains("live lane"));
+    assert!(edit(&format!("{}/src/lib.rs", fx.repo), &[("CLAUDE_PROJECT_DIR", &wt)]).contains("live lane"));
 }
 
 /// A cd into a real linked worktree must not exchange the Primary's identity with that lane.

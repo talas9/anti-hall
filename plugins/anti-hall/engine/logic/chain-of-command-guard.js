@@ -114,37 +114,39 @@ function coSummaryRoot(p, idn, cwd) {
 // A served workspace, stable project directory or matching session survives a cd.
 // Without one, an external linked checkout with its own registration is a worker.
 // A nested lane with no caller signal retains the enclosing project's anchor (#1490).
-function coCaller(p, rows, project, here, root) {
+function coCaller(rows, sessions, project, here, root) {
   var workspace = spawn.selfIdServed(ah.cfg('devswarm_role.builder_env'));
-  var i, row;
   if (workspace) {
-    for (i = 0; i < rows.length; i++) if (rows[i].id === workspace) return coTop(rows[i].wt);
+    for (var i = 0; i < rows.length; i++) if (rows[i].id === workspace) return coTop(rows[i].wt);
   }
   if (project && project.top) return project.top;
-  if (p.session_id) {
-    for (i = 0; i < rows.length; i++) {
-      row = rows[i];
-      if (row.row.sessionId !== p.session_id) continue;
-      var registered = ah.mesh.ident(row.wt);
-      if (registered && registered.top) return registered.top;
-    }
+  if (sessions.length > 1) {
+    // Multiple rows may share a session. Never treat every matching checkout as self.
+    if (here && here.top && sessions.some(function (lane) { return coTop(lane.wt) === here.top; })) return here.top;
+    return null;
+  }
+  if (sessions.length === 1) {
+    var registered = ah.mesh.ident(sessions[0].wt);
+    if (registered && registered.top) return registered.top;
   }
   if (!here || !here.top) return root;
   var local = rows.filter(function (lane) { return coTop(lane.wt) === here.top; });
   if (!local.length) return root;
-  if (here.top !== root && (!coUnder(here.top, root) || local.some(function (lane) {
-    return lane.row.sessionId === null && lane.id !== here.own;
-  }))) return here.top;
+  // A UUID and a null session describe a registration, not the caller. A cd into a
+  // nested worktree cannot change the enclosing identity without a positive signal above.
+  if (here.top !== root) return coUnder(here.top, root) ? root : here.top;
   // An external clone owns a distinct Git key. Its own summary may still
   // register the main checkout. Require a unique, path-verified partition,
   // not a guessed row name or the first entry in the summary.
-  if (here.top === root && !local.some(function (lane) { return lane.id === here.own; })) {
+  if (!local.some(function (lane) { return lane.id === here.own; })) {
     var mains = rows.filter(function (lane) {
       if (lane.id.indexOf(ah.cfg('mesh_write.primary_prefix')) !== 0) return false;
       var idn = ah.mesh.ident(lane.wt);
       return idn && idn.top && idn.top === idn.main && !coUnder(idn.top, here.top) && lane.id === idn.own;
     });
-    if (mains.length === 1) return coTop(mains[0].wt);
+    if (mains.length > 1) return null;
+    // Like a linked worker, a registered clone with no session keeps its own checkout.
+    if (mains.length === 1 && local.every(function (lane) { return !!lane.row.sessionId; })) return coTop(mains[0].wt);
   }
   return root;
 }
@@ -158,8 +160,12 @@ function coContext(p) {
   if (!sum) return null;
   var rows = coRows(sum), live = rows.filter(function (lane) { return lane.live; });
   if (!live.length) return null;
-  var top = coCaller(p, rows, project, here, root), idn = ah.mesh.ident(top);
-  var self = { own: idn && idn.own, sid: typeof p.session_id === 'string' ? p.session_id : '', top: coTop(top) };
+  var sid = typeof p.session_id === 'string' ? p.session_id : '';
+  var sessions = rows.filter(function (lane) { return sid !== '' && lane.row.sessionId === sid; });
+  var top = coCaller(rows, sessions, project, here, root);
+  if (!top) { coUnknown('ambiguous_identity'); return null; }
+  var idn = ah.mesh.ident(top);
+  var self = { own: idn && idn.own, sid: sessions.length === 1 ? sid : '', top: coTop(top) };
   return { top: top, live: live.filter(function (lane) { return !coIsSelf(self, lane.id, lane.row); }) };
 }
 function coIsSelf(self, id, r) {
