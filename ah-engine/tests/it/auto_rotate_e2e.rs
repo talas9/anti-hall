@@ -2690,6 +2690,81 @@ fn lane_window_large_defaults_do_not_finish_at_the_old_ceiling() {
     }
 }
 
+fn disable_lane_scaling(e: &Env) {
+    let cfg = e.root.join("engine/defaults/ctxbudget.toml");
+    let src = std::fs::read_to_string(&cfg).unwrap();
+    let (head, section) = src.split_once("[ctxbudget.codex_lane_fallback_pct]").unwrap();
+    let value = section.lines().find(|l| l.starts_with("value = ")).unwrap();
+    std::fs::write(cfg, format!("{head}[ctxbudget.codex_lane_fallback_pct]{}", section.replacen(value, "value = 0", 1))).unwrap();
+}
+
+#[test]
+fn lane_window_missing_or_disabled_does_not_invent_a_large_limit() {
+    use serde_json::json;
+    let e = Env::on("cx-no-window", Surface::OrcaChild);
+    e.unfire();
+    let path = e.rollout_window(SID, "orca_desktop", "vscode".into(), 430_000, 1_000_000);
+    let rows = std::fs::read_to_string(&path).unwrap();
+    let mut usage: serde_json::Value = serde_json::from_str(rows.lines().nth(1).unwrap()).unwrap();
+    usage["payload"]["info"].as_object_mut().unwrap().remove("model_context_window").unwrap();
+    std::fs::write(&path, format!("{}\n{usage}\n", rows.lines().next().unwrap())).unwrap();
+    e.codex_hook("UserPromptSubmit", SID, &path, json!({}));
+    assert_ne!(e.latch()["fired"], true, "the incomplete usage row is not a reading");
+    e.rollout_window(SID, "orca_desktop", "vscode".into(), 430_000, 1_000_000);
+    e.codex_hook("UserPromptSubmit", SID, &path, json!({}));
+    assert_eq!(e.latch()["fired"], true);
+
+    let e = Env::on("cx-disabled", Surface::OrcaChild);
+    e.unfire();
+    disable_lane_scaling(&e);
+    let path = e.rollout_window(SID, "orca_desktop", "vscode".into(), 165_000, 1_000_000);
+    let out = e.codex_hook("UserPromptSubmit", SID, &path, json!({}));
+    assert!(out.contains("155K point") && out.contains("codex_fallback_limit"), "{out}");
+}
+
+#[test]
+fn lane_window_pending_lookup_keeps_the_child_window_until_the_role_resolves() {
+    use serde_json::json;
+    for (tag, lookup, recorded_lead, used, expected) in [
+        ("pending", "{cold:true}", false, 165_000, 0),
+        ("refresh", "{child:false,staleLead:true}", false, 165_000, 2),
+        ("resolved", "{child:false}", false, 165_000, 2),
+        ("uncacheable", "{cold:true,uncacheable:true}", false, 165_000, 2),
+        ("order", "{child:false,staleLead:true}", false, 155_000, 2),
+        ("explicit", "{child:false,staleLead:true}", false, 160_000, 2),
+        ("disabled", "{child:false,staleLead:true}", false, 160_000, 2),
+        ("lead", "{cold:true}", true, 165_000, 2),
+        ("failed", "{cold:true,failed:true}", false, 165_000, 2),
+        ("hard", "{cold:true}", false, 420_000, 2),
+    ] {
+        let e = Env::on(&format!("cx-{tag}"), Surface::OrcaChild);
+        e.unfire();
+        // Pin only the nonblocking peek in this private plugin. Other checks can warm the real cache in any order.
+        let lib = e.root.join("engine/logic/lib/73-state.js");
+        let src = std::fs::read_to_string(&lib).unwrap();
+        let patched = src.replace("var h = spawn.harnessServed(false);", &format!("var h = {lookup};"));
+        assert_ne!(src, patched);
+        std::fs::write(lib, patched).unwrap();
+        if tag == "explicit" {
+            std::fs::create_dir_all(e.home().join(".codex")).unwrap();
+            std::fs::write(e.home().join(".codex/config.toml"), "model_auto_compact_token_limit = 200000\n").unwrap();
+        } else if tag == "disabled" {
+            disable_lane_scaling(&e);
+        }
+        if recorded_lead {
+            let latch = e.home().join(format!(".anti-hall/auto-handover/{SID}.json"));
+            std::fs::write(latch, json!({"fired":true,"firedAt":now_ms(),"child":false}).to_string()).unwrap();
+        }
+        let path = e.rollout_window(SID, "orca_desktop", "vscode".into(), used, 1_000_000);
+        let out = e.codex_result("PreToolUse", SID, &path, json!({"tool_name":"Bash","turn_id":"turn","tool_input":{"command":"echo work"}}), expected);
+        if expected == 2 {
+            assert!(out.contains("auto handover"), "{tag}: {out}");
+        } else {
+            assert_ne!(e.latch()["fired"], true, "{tag}: {out}");
+        }
+    }
+}
+
 #[test]
 fn lane_window_conflicting_roles_keep_the_lower_codex_hard_stop() {
     use serde_json::json;

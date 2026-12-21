@@ -879,6 +879,7 @@ fn legacy_live_rollback_installs_a_tree_without_the_release_check_file() {
         r#"#!/bin/sh
 set -e
 kit=$(dirname "$0")
+test -d "$AH_ENGINE_DIR/update.lock"
 cp "$AH_ENGINE_DIR/update.tmp.$PPID/native-deploy.out" "$AH_ENGINE_DIR/native-proof"
 bin=$HOME/.anti-hall/ah-engine/bin/ah-engine
 cp "$kit/bundle/ah-engine" "$bin.restored"
@@ -906,8 +907,8 @@ mv "$bin.restored" "$bin"
     let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     assert!(output.status.success(), "{text}");
     let proof = std::fs::read_to_string(lab.state.join("native-proof")).unwrap();
-    assert!(proof.contains("its scratch directory proves it"), "{proof}");
-    assert!(!lab.state.join("update.lock").exists(), "the shell must release its lock");
+    assert!(proof.contains(&super::routine_handoff::legacy_scratch_proof(&lab.state)), "{proof}");
+    assert!(!lab.state.join("update.lock").exists(), "no update lock should remain after rollback exits");
     assert!(!lab.root.join("engine/install-check.toml").exists(), "{text}");
     assert_eq!(std::fs::read(lab.state.join("bin/ah-engine")).unwrap(), previous_binary);
     assert_eq!(

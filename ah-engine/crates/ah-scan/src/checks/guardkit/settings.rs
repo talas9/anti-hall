@@ -393,7 +393,8 @@ pub fn get_string(st: &Settings, entry: &V) -> String {
     }
 }
 
-/// Whether a valid numeric override won, even when it equals the shipped value.
+/// Whether numeric resolution chose an override. An explicit file value can equal the default.
+/// Host-injected plugin options equal to the default count as unset unless marked `option_explicit`.
 pub fn number_overridden(st: &Settings, entry: &V) -> bool {
     resolve_typed(st, entry, Ty::Num, &Cell::new(false)).is_some()
 }
