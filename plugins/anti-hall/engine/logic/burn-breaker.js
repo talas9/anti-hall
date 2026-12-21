@@ -236,16 +236,25 @@ function bbLandedCommit(cmd) {
   return true;
 }
 
-// Whether a Bash call's result says it succeeded: an object result without a non-zero exit code (output_verify.exit_fields) and
-// without one of burn.post.fail_flags set; a string result unless it matches burn.post.fail_re. Anything else is not known to be one.
+// Whether a Bash call's result shows positive evidence that it succeeded (PR #1533: a missing exit field is no evidence, and the
+// Codex PostToolUse result shape is unverified): none of burn.post.fail_flags set, and then an object with a numeric exit code
+// (output_verify.exit_fields) of 0, or with no exit field but every field of burn.post.ok_fields (Claude's Bash result, whose
+// PostToolUse runs only after a success); a string with the zero-exit line of burn.post.ok_re and nothing of burn.post.fail_re.
+// Anything else is not known to be one.
 function bbSucceeded(tr) {
   var post = ah.cfg('burn.post');
-  if (typeof tr === 'string') return !ah.re.test(post.fail_re, 'r', tr);
-  if (tr === null || typeof tr !== 'object') return false;
-  var f = post.fail_flags, e = ah.cfg('output_verify.exit_fields');
+  if (typeof tr === 'string') return ah.re.test(post.ok_re, 'r', tr) && !ah.re.test(post.fail_re, 'r', tr);
+  if (tr === null || typeof tr !== 'object' || Array.isArray(tr)) return false;
+  var f = post.fail_flags, e = ah.cfg('output_verify.exit_fields'), exit = false;
   for (var i = 0; i < f.length; i++) if (tr[f[i]] === true) return false;
-  for (var j = 0; j < e.length; j++) if (typeof tr[e[j]] === 'number' && tr[e[j]] !== 0) return false;
-  return true;
+  for (var j = 0; j < e.length; j++) {
+    if (tr[e[j]] === undefined || tr[e[j]] === null) continue;
+    if (tr[e[j]] !== 0) return false;
+    exit = true;
+  }
+  if (exit) return true;
+  for (var k = 0; k < post.ok_fields.length; k++) if (!Object.prototype.hasOwnProperty.call(tr, post.ok_fields[k])) return false;
+  return post.ok_fields.length > 0;
 }
 
 // PostToolUse of a Bash call: the commit that landed and changed HEAD's tree (ahHost.commitTreeChanged) lifts the pause now, not at

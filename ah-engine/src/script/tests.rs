@@ -3339,6 +3339,16 @@ fn burn_breaker_a_successful_commit_result_lifts_the_pause_at_once_1531() {
         ("git -c user.name=a -c core.pager=./e commit -m x", ok.clone()),
         ("git -c user.name=a -c alias.commit=!./e commit -m x", ok.clone()),
         ("git commit -m 'x' && touch /x || true", ok.clone()),
+        // PR #1533 (item 5): no positive evidence of success, no lift (a Codex PostToolUse result shape is unverified)
+        ("git commit -m 'work'", json!("Process exited with code 1\nOutput:\nerror: x")),
+        ("git commit -m 'work'", json!("Exit code: 128\nOutput:\nfatal: x")),
+        ("git commit -m 'work'", json!("[main 1a2b3c] work\n 1 file changed")),
+        ("git commit -m 'work'", json!({})),
+        ("git commit -m 'work'", json!({"output": "[main 1a2b3c] work"})),
+        ("git commit -m 'work'", json!({"stdout": "[main 1a2b3c] work"})),
+        ("git commit -m 'work'", json!({"output": "x", "exit_code": 2})),
+        ("git commit -m 'work'", json!({"stdout": "x", "interrupted": false, "exitCode": 1})),
+        ("git commit -m 'work'", json!(0)),
     ] {
         raise();
         k += 1;
@@ -3346,11 +3356,22 @@ fn burn_breaker_a_successful_commit_result_lifts_the_pause_at_once_1531() {
         post(c, resp.clone());
         assert!(std::path::Path::new(&marker).exists(), "must not lift: {c:?} with {resp}");
     }
-    // a string result of a landed commit (a host that returns plain text) lifts too
-    raise();
-    repo_change(&w, 200);
-    post("git commit -m 'work'", json!("[main 1a2b3c] work\n 1 file changed"));
-    assert!(!std::path::Path::new(&marker).exists());
+    // positive evidence of success lifts: an explicit zero exit (a field, or the exit line of a plain-text result) or Claude's success
+    // shape (its PostToolUse runs only after a success)
+    for (i, resp) in [
+        json!("Process exited with code 0\nOutput:\n[main 1a2b3c] work"),
+        json!("Exit code: 0\nWall time: 0.1 seconds\nOutput:\n[main 1a2b3c] work"),
+        json!({"output": "[main 1a2b3c] work", "exit_code": 0}),
+        json!({"stdout": "[main 1a2b3c] work", "stderr": "", "interrupted": false}),
+    ]
+    .iter()
+    .enumerate()
+    {
+        raise();
+        repo_change(&w, 200 + i);
+        post("git commit -m 'work'", resp.clone());
+        assert!(!std::path::Path::new(&marker).exists(), "lifts on {resp}");
+    }
     // the main session (no agent_id) and an agent with no marker are untouched
     raise();
     repo_change(&w, 300);
