@@ -954,10 +954,11 @@ fn trim_series_file(path: &std::path::Path, cap: u64, cutoff: u64) {
     if !std::fs::metadata(path).is_ok_and(|m| m.len() > cap) {
         return;
     }
-    let Ok(t) = std::fs::read_to_string(path) else { return };
-    if t.len() as u64 <= cap {
+    let Ok(bytes) = std::fs::read(path) else { return };
+    if bytes.len() as u64 <= cap {
         return;
     }
+    let t = String::from_utf8_lossy(&bytes);
     let recent = t.lines().rev().filter(|l| serde_json::from_str::<serde_json::Value>(l).ok().and_then(|v| v["t"].as_u64()).is_some_and(|x| x >= cutoff));
     crate::discard::harmless(crate::atomic::write(path, crate::health::retained_log(recent, cap))); // keep: the next tick trims again
 }
@@ -971,7 +972,9 @@ fn series_trim_reserves_space_even_if_expiry_alone_would_clear_the_trigger() {
     let cap = 100 * row(100).len();
     // Discarding one expired and one malformed row would leave 99% of the cap.
     let recent = (100..199).map(row).collect::<Vec<_>>();
-    crate::atomic::write(&path, format!("{}bad\n{}", recent.concat(), row(99))).unwrap();
+    let mut bytes = format!("{}{}", recent.concat(), row(99)).into_bytes();
+    bytes.extend_from_slice(b"{\"t\":199,\"name\":\"cut \xe2\x82");
+    crate::atomic::write(&path, bytes).unwrap();
     trim_series_file(&path, cap as u64, 100);
     let count = defaults::num("health.log_low_water_pct") as usize;
     assert_eq!(std::fs::read_to_string(&path).unwrap(), recent[recent.len() - count..].concat());

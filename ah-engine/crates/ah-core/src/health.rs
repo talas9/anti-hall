@@ -188,9 +188,11 @@ fn trim_log(p: &std::path::Path) {
     if !flock(&lock, libc::LOCK_EX | libc::LOCK_NB) {
         return;
     }
-    if let Ok(t) = std::fs::read_to_string(p)
-        && t.len() as u64 > cap
+    if let Ok(bytes) = std::fs::read(p)
+        && bytes.len() as u64 > cap
     {
+        // A torn UTF-8 append must not prevent future trims of the entire log.
+        let t = String::from_utf8_lossy(&bytes);
         let keep = retained_log(t.lines().rev().take(defaults::num("health.log_keep_lines") as usize), cap);
         if let Err(e) = crate::atomic::write(p, keep) {
             crate::discard::harmless(std::io::stderr().write_all(event_line("health", "log_trim_failed", &e.to_string()).as_bytes())); // keep: a closed pipe leaves nobody to tell
@@ -366,8 +368,13 @@ pub fn log_event_or_stderr(kind: &str, code: &str, detail: &str) {
 
 /// Every line of the event log, oldest first.
 pub fn events() -> Vec<Event> {
-    let Ok(t) = std::fs::read_to_string(file(log_name())) else { return vec![] };
-    t.lines()
+    events_from(&file(log_name()))
+}
+
+fn events_from(path: &std::path::Path) -> Vec<Event> {
+    let Ok(bytes) = std::fs::read(path) else { return vec![] };
+    String::from_utf8_lossy(&bytes)
+        .lines()
         .filter_map(|l| {
             let mut it = l.splitn(4, '\t');
             Some(Event { ts: it.next()?.parse().ok()?, kind: it.next()?.into(), code: it.next()?.into(), detail: it.next().unwrap_or("").into() })
@@ -1663,6 +1670,28 @@ mod tests {
         assert_ne!(std::fs::metadata(&log).unwrap().ino(), inode);
         assert_eq!(std::fs::read_to_string(&log).unwrap(), line.repeat(kept + 1));
         assert!(retained_log(["oversized"].into_iter(), 1).is_empty());
+    }
+
+    #[test]
+    fn a_torn_character_does_not_hide_crashes_or_stop_log_trimming() {
+        let dir = crate::testtmp::path(format!("ah-health-torn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("events.log");
+        let cap = defaults::num("health.log_cap") as usize;
+        let row = b"1\tk\tc\told\n";
+        let mut bytes = row.repeat(cap / row.len() + 1);
+        bytes.extend_from_slice(b"2\tcrash\t-\tbefore\n3\tcrash\t-\tcut \xe2\x82");
+        std::fs::write(&log, bytes).unwrap();
+        let check = || {
+            let events = events_from(&log);
+            let crashes: Vec<_> = events.iter().filter(|e| e.kind == "crash").map(|e| e.detail.as_str()).collect();
+            assert_eq!(crashes, ["before", "cut \u{fffd}"]);
+        };
+        check();
+        trim_log(&log);
+        let kept = std::fs::read_to_string(&log).unwrap();
+        assert!(kept.len() <= cap * defaults::num("health.log_low_water_pct") as usize / 100);
+        check();
     }
 
     #[test]
