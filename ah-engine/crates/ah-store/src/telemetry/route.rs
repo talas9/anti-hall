@@ -52,6 +52,10 @@ pub struct PriceTable {
     /// When they were taken.
     pub date: String,
     models: Vec<(String, Price)>,
+    /// `telemetry.price_version_row_re`: a table name it matches is a version row (`opus-5-6`), not a family word (`opus`).
+    version_row: Option<regex::Regex>,
+    /// `telemetry.price_version_tail_re`: what may follow a version row's name in a model name.
+    version_tail: Option<regex::Regex>,
 }
 
 impl PriceTable {
@@ -59,7 +63,19 @@ impl PriceTable {
     pub fn new(date: &str, source: &str, models: Vec<(String, Price)>) -> PriceTable {
         let mut models = models;
         models.sort_by_key(|(n, _)| std::cmp::Reverse(n.len())); // the longest, most specific name matches first
-        PriceTable { source: source.into(), date: date.into(), models }
+        // A bad pattern leaves the table on plain substring matching (the old behaviour) rather than pricing nothing.
+        let re = |key: &str| {
+            regex::Regex::new(defaults::text(key))
+                .map_err(|e| eprintln!("{}", defaults::render("telemetry.price_pattern_error", &[("key", &key), ("error", &e)])))
+                .ok()
+        };
+        PriceTable {
+            source: source.into(),
+            date: date.into(),
+            models,
+            version_row: re("telemetry.price_version_row_re"),
+            version_tail: re("telemetry.price_version_tail_re"),
+        }
     }
 
     /// The shipped table (`impact.price_table`).
@@ -79,11 +95,17 @@ impl PriceTable {
     }
 
     /// The price of `model`: an exact name, else the longest table name the model name contains (so a table entry
-    /// `opus` prices `claude-opus-4-5`). An `inherit:` prefix (the model was inherited, not named) is ignored. `None`
-    /// when the table does not know the model.
+    /// `opus` prices `claude-opus-4-5`). A version row (one `telemetry.price_version_row_re` matches, such as `opus-5`)
+    /// matches only where the name ends or is followed by a date, provider-version or bracket suffix
+    /// (`telemetry.price_version_tail_re`), so `opus-5` never prices `claude-opus-5-7`: that falls to the family row.
+    /// An `inherit:` prefix (the model was inherited, not named) is ignored. `None` when the table does not know the model.
     pub fn price(&self, model: &str) -> Option<Price> {
         let m = model.strip_prefix(defaults::text("telemetry.inherit_prefix")).unwrap_or(model);
-        self.models.iter().find(|(n, _)| n == m).or_else(|| self.models.iter().find(|(n, _)| m.contains(n.as_str()))).map(|(_, p)| *p)
+        let matches = |n: &str| match (&self.version_row, &self.version_tail) {
+            (Some(row), Some(tail)) if row.is_match(n) => m.match_indices(n).any(|(i, _)| tail.is_match(&m[i + n.len()..])),
+            _ => m.contains(n),
+        };
+        self.models.iter().find(|(n, _)| n == m).or_else(|| self.models.iter().find(|(n, _)| matches(n))).map(|(_, p)| *p)
     }
 }
 
@@ -442,6 +464,50 @@ mod tests {
         let none = PriceTable::default();
         let v = net(&NetInput { events: &ev, injected_bytes: 0, prices: &none, link_window_ms: 1000, bytes_per_token: 4 });
         assert!(v["net_usd"].is_null());
+    }
+
+    #[test]
+    fn opus_and_sonnet_5_6_are_priced_at_their_own_rows_not_the_older_version_row() {
+        let t = PriceTable::from_defaults();
+        let p = t.price("claude-opus-5-6").expect("opus 5.6 is priced");
+        assert_eq!((p.input, p.output, p.cache_read, p.cache_write), (4_000_000, 20_000_000, 200_000, 5_000_000));
+        let p = t.price("claude-sonnet-5-6").expect("sonnet 5.6 is priced");
+        assert_eq!((p.input, p.output, p.cache_read, p.cache_write), (2_000_000, 10_000_000, 100_000, 2_500_000));
+        let p = t.price("claude-fable-5-2").expect("fable 5.2 is priced");
+        assert_eq!((p.input, p.output, p.cache_read, p.cache_write), (8_000_000, 40_000_000, 200_000, 10_000_000));
+    }
+
+    #[test]
+    fn a_version_row_never_prices_another_minor_version_but_a_date_provider_or_bracket_suffix_still_matches() {
+        let v = |n: &str, i: u64| (n.to_string(), Price { input: i, output: 0, cache_read: 0, cache_write: 0 });
+        let t = PriceTable::new("f", "f", vec![v("opus-5", 5), v("opus-5-6", 4), v("opus", 9)]);
+        let input = |m: &str| t.price(m).map(|p| p.input);
+        assert_eq!(input("claude-opus-5-6"), Some(4));
+        assert_eq!(input("claude-opus-5"), Some(5));
+        // an unknown newer minor falls through to the family row, not to opus-5
+        assert_eq!(input("claude-opus-5-7"), Some(9));
+        assert_eq!(input("claude-opus-5-7-20270101"), Some(9));
+        // date, provider prefix, bedrock version and bracket suffixes keep their row
+        assert_eq!(input("claude-opus-5-6-20261221"), Some(4));
+        assert_eq!(input("global.anthropic.claude-opus-5-6"), Some(4));
+        assert_eq!(input("anthropic.claude-opus-5-6-20261221-v1:0"), Some(4));
+        assert_eq!(input("claude-opus-5-6[1m]"), Some(4));
+        assert_eq!(input("claude-opus-5@20261201"), Some(5));
+        // a family word still prices any version
+        assert_eq!(input("claude-opus-4-5"), Some(9));
+    }
+
+    #[test]
+    fn a_vertex_at_tag_or_a_bedrock_context_tail_keeps_its_own_version_row_and_a_newer_minor_still_does_not_match() {
+        let v = |n: &str, i: u64| (n.to_string(), Price { input: i, output: 0, cache_read: 0, cache_write: 0 });
+        let t = PriceTable::new("f", "f", vec![v("opus-5", 5), v("opus-4-8", 8), v("sonnet-4-5", 45), v("opus", 9), v("sonnet", 3)]);
+        let input = |m: &str| t.price(m).map(|p| p.input);
+        assert_eq!(input("claude-opus-4-8@default"), Some(8));
+        assert_eq!(input("claude-opus-4-8@20261201"), Some(8));
+        assert_eq!(input("anthropic.claude-sonnet-4-5-20250929-v1:0:200k"), Some(45));
+        assert_eq!(input("anthropic.claude-sonnet-4-5-20250929-v1:0:200k:extra"), Some(45));
+        assert_eq!(input("claude-opus-5-7"), Some(9));
+        assert_eq!(input("claude-opus-5-7@default"), Some(9));
     }
 
     #[test]
