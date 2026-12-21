@@ -89,7 +89,7 @@ fn handlers() -> &'static [(&'static str, Handler)] {
         ("codex-limit-status", crate::ops::cmd_codex_limit_status),
         ("codex-activate", crate::ops::cmd_codex_activate),
         ("handovers", crate::handovers::run_cmd),
-        ("devswarm", crate::dswire::cli::run),
+        ("devswarm", cmd_devswarm),
         ("web", crate::webcli::run_cmd),
         ("refresh", crate::refresh::run_cmd),
         ("auto-rotate", crate::autorotate::run_cmd),
@@ -107,11 +107,24 @@ fn handlers() -> &'static [(&'static str, Handler)] {
 
 /// `workspace <list|info|archive|unarchive|ps>`: the harness-neutral workspace ops (crate ah-harness).
 fn cmd_workspace(p: &Parsed) -> i32 {
+    // the generic mesh verbs of the old `devswarm` command (data: workspace.forward_verbs) run the same code under this name
+    if p.rest.first().is_some_and(|v| defaults::list("workspace.forward_verbs").contains(&v.as_str())) {
+        return crate::dswire::cli::run(p);
+    }
     if p.rest.first().map(String::as_str) == Some(defaults::text("workspace.orders_verb")) {
         return crate::agents::closing::run_cmd(p.json);
     }
     let func = defaults::text("harness.record_derive_fn");
     crate::harness::wscli::run(&p.rest, p.json, &|script, input| crate::scriptrun::call_fn(script, func, input), &crate::agents::closing::at_work)
+}
+
+/// `devswarm <verb>`: the DevSwarm realtime state and the hivecontrol verbs; a generic verb under this spelling still runs, with a
+/// one-line notice on stderr that it is now `workspace <verb>`.
+fn cmd_devswarm(p: &Parsed) -> i32 {
+    if let Some(verb) = p.rest.first().filter(|v| defaults::list("workspace.forward_verbs").contains(&v.as_str())) {
+        eprintln!("{}", defaults::render("workspace.msg_devswarm_deprecated", &[("verb", verb)]));
+    }
+    crate::dswire::cli::run(p)
 }
 
 /// `harness <status|ops|trust <name>>`: the host-orchestrator seam (crate ah-harness).

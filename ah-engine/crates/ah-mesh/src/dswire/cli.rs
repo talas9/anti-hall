@@ -151,7 +151,9 @@ pub fn run_with(p: &Parsed, env: &dyn Fn(&str) -> Option<String>) -> i32 {
 /// front as `ah-engine mesh <argv>` (which keeps `--json` and every word in place: `parseArgs` lets a flag swallow its neighbour).
 fn compat_run(p: &Parsed) -> i32 {
     let mut args = std::env::args_os();
-    let from_process = args.nth(1).is_some_and(|w| w.to_str() == Some(defaults::text("devswarm_wire.command_word")));
+    let from_process = args
+        .nth(1)
+        .is_some_and(|w| w.to_str().is_some_and(|w| w == defaults::text("devswarm_wire.command_word") || w == defaults::text("devswarm_wire.alias_command_word")));
     let raw: Vec<std::ffi::OsString> = if from_process {
         args.collect()
     } else {
