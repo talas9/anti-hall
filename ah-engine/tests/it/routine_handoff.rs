@@ -304,7 +304,7 @@ fn a_legacy_shell_updater_holds_the_lock_only_with_a_scratch_directory_made_unde
     // the lock first, then the scratch directory: the script's own order
     let lab = ah_engine::testkit::TempDir::new("legacy-lock-ok");
     let (rc, out) = legacy_updater(&lab.0, &format!("mkdir \"$1/{lock}\" && sleep 0.05 && mkdir \"$1/{tmp}$$\""));
-    assert_ne!(rc, 3, "a scratch directory made under the lock is its proof: {out}");
+    assert!(rc >= 0 && rc != 3 && out.contains("its scratch directory proves it"), "expected scratch proof: {out}");
     assert!(!out.contains("another update is running"), "{out}");
     // a second updater took the first one's lock as stale: the first one's scratch directory predates the new lock, and its late
     // writes into it move the directory's modification time past the lock's, which is no proof
