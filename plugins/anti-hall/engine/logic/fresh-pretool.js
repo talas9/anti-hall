@@ -309,7 +309,7 @@ function fpBlock(p, cfg, tag, latch, role, pending) {
   var result = fpReading(p);
   if (!result) return 'allow';
   // A child can have both a lower workspace cap and a higher Codex fallback.
-  // A pending lookup is not evidence of a lead. Failed lookups, conflicts and recorded leads keep the lower fallback.
+  // A pending lookup is not evidence of a lead. Stale leads, failed lookups, conflicts and recorded leads keep the lower fallback.
   var conservative = cfg.child && ((role !== true && !pending) || fpLatchRole(latch) === false);
   var fit = cb.fit(conservative ? Object.assign({}, cfg, { child: false }) : cfg, result, p), used = cb.usedOf(result);
   if (used === null || !(fit.hardTokens > 0) || used < fit.hardTokens) return 'allow';

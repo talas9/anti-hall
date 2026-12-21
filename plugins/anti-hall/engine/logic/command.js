@@ -1321,7 +1321,12 @@ function hostGuardOpts(harness) {
   let memo = null;
   return {
     interruptAllowed: () => {
-      if (memo === null) memo = !!guarded(() => ah.cfg('command.hostcmd_interrupt_roles').indexOf(harness.role()) >= 0);
+      // An empty allowlist refuses every interrupt without starting a workspace lookup.
+      // Role-dependent checks share the daemon's session and cwd cache (harness.lookup_cache_ttl_ms).
+      if (memo === null) memo = !!guarded(() => {
+        const roles = ah.cfg('command.hostcmd_interrupt_roles');
+        return roles.length > 0 && roles.indexOf(harness.role()) >= 0;
+      });
       return memo;
     },
   };
@@ -1395,11 +1400,12 @@ function tcLine(key, handle) {
 // null: the close may run. Else { why } (a key of tcLine) and the handle.
 function tcVerdict(command, p, env) {
   if (env.subagent(p)) return { why: 'subagent', handle: '' };
-  if (env.role() !== ah.cfg('harness.role_primary')) return { why: 'not_main', handle: '' };
   const raw = p && typeof p.session_id === 'string' ? p.session_id : '';
   if (raw === '' || !new RegExp(ah.cfg('tab_close.session_re')).test(raw)) return { why: 'no_session', handle: '' };
   const handle = tcCloseHandle(command);
   if (handle === '') return { why: 'form', handle: '' };
+  // Ask for current role evidence only when the command could be allowed. Never authorize a close from a stale row.
+  if (env.role() !== ah.cfg('harness.role_primary')) return { why: 'not_main', handle: '' };
   const rec = env.records(raw).filter(function (r) { return r && r.handle === handle; })[0];
   // (b) the owner's order
   let ambiguous = false;
@@ -3763,7 +3769,6 @@ function mainFlow(payload) {
   // a command over the classify cap is judged in parts by the Node hook (a head/tail scan the engine does not reproduce): defer it
   // before any parsing (the edit prefilter is false for it, so a gate behind that prefilter never fired)
   // a command over the classify cap is judged in parts (the edit gate below scans its head and tail); the heavy-command gates skip it, as in Node
-  const bm = LIB['./lib/block-message.js'];
   let hit;
   // GH #802: no agent writes a session transcript (every agent, inside or outside the session project, even when the command is otherwise allowed)
   hit = guarded(() => {
