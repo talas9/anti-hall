@@ -8,6 +8,10 @@ the update.
 
 ## Unreleased
 
+- The command guard now blocks refused Orca tab closes and explains why.
+  Previously a local variable hid the message function. The guard caught
+  the resulting error and let the command continue to later checks.
+
 - Claude and Codex now wait for a cold daemon on `SessionStart` so the first
   request can reset prompt deduplication after compaction or resume. The wait
   is bounded and can be disabled with an empty `dispatch.cold_wait_events` list.
