@@ -1,7 +1,7 @@
 //! Stuck / silent-child detection on events (feature 5), around the poke and escalate the action layer already runs.
 //!
 //! The silence clock of an active workspace is the newest of its sources (heartbeat, transcript, git directory,
-//! `devswarm_rt.stall_*`); an event on any of them re-reads the state at once, and the moment a Working workspace's clock reaches
+//! `devswarm_rt.stall_*`); an event on any of them re-reads the state at once, and the moment a Working workspace's clock exceeds
 //! `stall_ms` the state is re-read too (the deadline check), instead of waiting for the periodic reconcile. What is done about a
 //! stall is unchanged: the descriptor's own poke and escalate commands through `dsact`, with `nudgeMaxAttempts` and
 //! `nudgeCooldownSec`, keys `poke:<id>:<n>` and `escalate:<id>`, and the live re-check in `RtLive::nudge_facts` (active, not
@@ -81,12 +81,10 @@ impl Wire {
         let gap = defaults::num("devswarm_rt.stall_check_min_gap_ms") as i64;
         if now - self.last_stall.load(Ordering::SeqCst) >= gap {
             let stall = self.rt.cfg().stall_ms;
-            let reached = self
-                .rt
-                .current()
-                .workspaces
-                .values()
-                .any(|w| w.lifecycle.value == Lifecycle::Active && w.activity.value == Activity::Working && w.activity.observed_ms + stall <= now);
+            let reached =
+                self.rt.current().workspaces.values().any(|w| {
+                    w.lifecycle.value == Lifecycle::Active && w.activity.value == Activity::Working && w.activity.observed_ms.saturating_add(stall) < now
+                });
             if reached {
                 self.last_stall.store(now, Ordering::SeqCst);
                 self.reconcile(Cause::Event);
@@ -104,7 +102,7 @@ impl Wire {
     }
 
     /// Milliseconds until [`Wire::stall_tick`] has something to do: the soonest of a follow-up coming due and the silence clock of a
-    /// working workspace reaching `stall_ms` (never sooner than the check gap). `None` when nothing is waiting or the mode is not on.
+    /// working workspace exceeding `stall_ms` (never sooner than the check gap). `None` when nothing is waiting or the mode is not on.
     pub fn stall_due_in(&self, now: i64) -> Option<i64> {
         if self.rt.mode() != Mode::On {
             return None;
@@ -116,7 +114,8 @@ impl Wire {
             .workspaces
             .values()
             .filter(|w| w.lifecycle.value == Lifecycle::Active && w.activity.value == Activity::Working)
-            .map(|w| w.activity.observed_ms + stall)
+            // State counts a source as quiet only when its age is strictly greater than stall_ms.
+            .map(|w| w.activity.observed_ms.saturating_add(stall).saturating_add(1))
             .min()
             .map(|at| at.max(self.last_stall.load(Ordering::SeqCst) + defaults::num("devswarm_rt.stall_check_min_gap_ms") as i64));
         let follow = Some(self.followup_next.load(Ordering::SeqCst)).filter(|d| *d != i64::MAX);

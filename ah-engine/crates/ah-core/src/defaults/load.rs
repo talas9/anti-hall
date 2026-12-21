@@ -1366,6 +1366,34 @@ mod tests {
     }
 
     #[test]
+    fn a_wrong_type_in_last_known_good_is_skipped_per_setting() {
+        let root = plugin_with_pristine("lkg-type");
+        let lkg = root.join("state-lkg");
+        // Simulate an older saved file. Its queue is usable, but its workers
+        // value must pass the same shipped-type check as the edited value.
+        let saved = r#"[daemon.workers]
+doc = "Workers."
+value = "many"
+[daemon.queue]
+doc = "Queue."
+value = 33
+"#;
+        let report = Report { stamp: Dirs::new(&root, None).stamp, clean: vec![("engine.toml".into(), saved.into())], ..Report::default() };
+        write_lkg(&report, &lkg).unwrap();
+        for key in ["daemon.workers", "daemon.queue"] {
+            replace_table(&root, "engine.toml", key, &format!("[{key}]\ndoc = \"Wrong type.\"\nvalue = true\n"));
+        }
+        let d = load_from(&root, Some(&lkg), None).unwrap();
+        assert_eq!(int(&d, "daemon.queue"), 33);
+        assert_eq!(int(&d, "daemon.workers"), 4);
+        let notes = &d.report.notes;
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes.iter().any(|n| n.key == "daemon.queue" && n.layer == Layer::Lkg));
+        assert!(notes.iter().any(|n| n.key == "daemon.workers" && n.layer == Layer::Pristine && n.code == "type"));
+        crate::discard::harmless(std::fs::remove_dir_all(&root));
+    }
+
+    #[test]
     fn without_last_known_good_the_pristine_copy_answers_and_with_all_three_broken_the_load_fails() {
         let root = plugin_with_pristine("pristine");
         set_int(&root, "git.toml", "git.max_chain", 9);

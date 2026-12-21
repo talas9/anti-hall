@@ -33,6 +33,11 @@ use std::path::{Path, PathBuf};
 /// (file suffix, substring of the offending line, reason it is structural).
 const ALLOW: &[(&str, &str, &str)] = &[
     (
+        "crates/ah-mesh/src/dswire/watching.rs",
+        "static ACTION_WAIT: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };",
+        "the test-only observation of the watcher thread's last selected wait starts empty and supplies no timeout",
+    ),
+    (
         "dsact/runner.rs",
         "static TEST_REGISTRY",
         "a test build's per-thread harness registry override (an edited, untrusted harness file cannot otherwise be reached): test plumbing, absent from the release binary, not a tunable",
