@@ -121,9 +121,10 @@ function coCaller(rows, sessions, project, here, root) {
   }
   if (project && project.top) return project.top;
   if (sessions.length > 1) {
-    // Multiple rows may share a session. Never treat every matching checkout as self.
-    if (here && here.top && sessions.some(function (lane) { return coTop(lane.wt) === here.top; })) return here.top;
-    return null;
+    // Cwd can disambiguate external checkouts, but a shared session is not a
+    // positive signal for a nested lane. Apply the same enclosing-root rule below.
+    if (!here || !here.top || !sessions.some(function (lane) { return coTop(lane.wt) === here.top; })) return null;
+    return coUnder(here.top, root) ? root : here.top;
   }
   if (sessions.length === 1) {
     var registered = ah.mesh.ident(sessions[0].wt);
