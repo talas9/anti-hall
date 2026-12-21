@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-messages.toml	106585	7f1acb01d31d3991c4b2e6f7d02b9adfcd1bc640867d4ec0952fc9ead1d415db
+messages.toml	106725	15b819d5f5b9703c8ff5766d4246d9dfd4b2648cc8d3f58dc318ae3473c44b3f
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -500,6 +500,10 @@ value = "{what}: {err}"
 [msg.client_bad_frame]
 doc = "Exchange failure when the reply frame was damaged. Placeholder: {err}."
 value = "bad reply frame: {err}"
+
+[msg.client_what_write]
+doc = "The request write step named in msg.client_io on a socket error or exhausted write budget."
+value = "write"
 
 [msg.client_what_stat]
 doc = "The step named in msg.client_io when the socket path cannot be examined (a permission or path error, not a missing socket)."

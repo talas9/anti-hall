@@ -297,21 +297,48 @@ fn window_expired(why: String) -> Exch {
     if health::heartbeat_of_lock_holder().is_some_and(|h| h.queued && (stale.is_zero() || h.age <= stale)) { Exch::QueueIdle(why) } else { Exch::Slow(why) }
 }
 
+/// The client connects in blocking mode. A full send buffer can return EAGAIN
+/// (or TimedOut) after SO_SNDTIMEO. Keep the offset and let the kernel wait
+/// again, bounded by the original connect/write budget. Only an already sent
+/// request may use the longer late-reply window.
+fn write_request(s: &mut UnixStream, mut bytes: &[u8], start: Instant, deadline: Duration) -> Result<(), Exch> {
+    let poll = defaults::millis("client.heartbeat_poll_ms");
+    let what = defaults::text("msg.client_what_write");
+    while !bytes.is_empty() {
+        let left = deadline.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Err(window_expired(defaults::render("msg.client_io", &[("what", &what), ("err", &defaults::text("msg.client_timeout"))])));
+        }
+        s.set_write_timeout(Some(left.min(poll))).map_err(|e| {
+            Exch::Failed(defaults::render("msg.client_io", &[("what", &defaults::text("msg.client_what_timeout")), ("err", &e)]))
+        })?;
+        match s.write(bytes) {
+            Ok(0) => return Err(Exch::Failed(defaults::render("msg.client_io", &[("what", &what), ("err", &std::io::ErrorKind::WriteZero)]))),
+            Ok(n) => bytes = &bytes[n..],
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+            Err(e) => return Err(Exch::Failed(defaults::render("msg.client_io", &[("what", &what), ("err", &e)]))),
+        }
+    }
+    Ok(())
+}
+
 fn exchange_inner(sock: &Path, payload: &[u8], deadline: Duration, window: Duration) -> Exch {
+    // Resolve lazy defaults before measuring socket I/O, as tag_request does for ACK calls.
+    let timeout = defaults::text("msg.client_what_timeout");
+    let start = Instant::now();
     let mut s = match connect_checked(sock) {
         Ok(s) => s,
         Err(e) => return e,
     };
     let io = |r: std::io::Result<()>, what: &str| r.map_err(|e| Exch::Failed(defaults::render("msg.client_io", &[("what", &what), ("err", &e)])));
-    if let Err(e) = io(set_read_timeout_if_open(&s, deadline), defaults::text("msg.client_what_timeout"))
-        .and_then(|_| io(s.set_write_timeout(Some(deadline)), defaults::text("msg.client_what_timeout")))
-        .and_then(|_| io(s.write_all(payload), "write"))
+    if let Err(e) = io(set_read_timeout_if_open(&s, deadline), timeout)
+        .and_then(|_| write_request(&mut s, payload, start, deadline))
         .and_then(|_| io(s.shutdown(std::net::Shutdown::Write), "shutdown"))
     {
         return e;
     }
     let mut buf = Vec::new();
-    let (start, max_reply) = (Instant::now(), defaults::num("client.max_reply"));
+    let max_reply = defaults::num("client.max_reply");
     let mut late = false;
     let mut idle_seen = None;
     // read_to_end keeps the bytes read before an error, so a timeout resumes the same reply instead of restarting it
@@ -393,7 +420,7 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
     };
     let connect_us = t0.elapsed().as_micros() as u64;
     let io = |r: std::io::Result<()>, what: &str| r.map_err(|e| Exch::Failed(defaults::render("msg.client_io", &[("what", &what), ("err", &e)])));
-    if let Err(e) = io(s.set_write_timeout(Some(deadline)), defaults::text("msg.client_what_timeout")).and_then(|_| io(s.write_all(&tagged), "write")) {
+    if let Err(e) = write_request(&mut s, &tagged, t0, deadline) {
         return Once::Done(e);
     }
     let written = Instant::now();
@@ -587,7 +614,7 @@ fn exchange_for(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
 }
 
 /// The class of an exchange whose outer timer (`exchange_for`) ended the window. #1386: the thread's own window starts only after it
-/// was scheduled, connected and wrote, so under load this timer, not the thread's, usually ends the window. It ends it the same way the
+/// was scheduled, so under load this timer, not the thread's, usually ends the window. It ends it the same way the
 /// thread would (`window_expired`): a bare `Slow` here read a fresh queued beat as a dead daemon, so a call that only waited behind a
 /// busy queue marked the daemon down (the #1257 case).
 fn outer_window_end() -> Exch {
@@ -1956,6 +1983,49 @@ mod tests {
         h.join().unwrap();
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent file is the goal state
         assert!(matches!(&r, Exch::Reply(Kind::Ok, b) if b == "late-ok"), "{r:?}");
+    }
+
+    // A full request socket on a live connection is capacity pressure. It must not
+    // report a broken daemon, in either wire format, or restart the write budget.
+    #[test]
+    fn request_backpressure_expires_as_slow_in_both_protocols() {
+        let _st = KickState::new("pressure");
+        let dir = scratch("full");
+        let mut payload = b"V 0.1.0\nE {}\n".to_vec();
+        payload.resize(4 * 1024 * 1024, b'x');
+        for ack in [false, true] {
+            let sock = dir.join(format!("{ack}.sock"));
+            let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+            let limit = Duration::from_millis(250);
+            let start = Instant::now();
+            let window = Duration::from_secs(5);
+            let r = if ack { exchange_ack(&sock, &payload, limit, window) } else { exchange_inner(&sock, &payload, limit, window) };
+            assert!(matches!(r, Exch::Slow(_)), "ack={ack}: {r:?}");
+            assert!(start.elapsed() >= limit && start.elapsed() < Duration::from_secs(3));
+        }
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: scratch sockets
+    }
+
+    #[test]
+    fn request_backpressure_resumes_partial_writes_without_replaying_bytes() {
+        let dir = scratch("drain");
+        let sock = dir.join("d.sock");
+        let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let payload: Vec<_> = (0..=250u8).cycle().take(4 * 1024 * 1024).collect();
+        let h = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            // Keep the send buffer full for more than one write timeout.
+            std::thread::sleep(defaults::millis("client.heartbeat_poll_ms") * 3);
+            let mut req = Vec::new();
+            c.read_to_end(&mut req).unwrap();
+            c.write_all(&frame::encode(Kind::Ok, "received")).unwrap();
+            req
+        });
+        let limit = Duration::from_secs(5);
+        let r = exchange_inner(&sock, &payload, limit, limit);
+        assert!(matches!(&r, Exch::Reply(Kind::Ok, body) if body == "received"), "{r:?}");
+        assert!(h.join().unwrap() == payload, "request changed under backpressure");
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: scratch sockets
     }
 
     /// The tests below share the process-wide pending ack.

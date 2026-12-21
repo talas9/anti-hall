@@ -270,6 +270,7 @@ value = [
   "mesh_write.what_append",
   "mesh_write.what_messages",
   "msg.client_what_stat",
+  "msg.client_what_write",
   "msg.updater_unverifiable_what",
   "ops.trust_what_command",
   "ops.trust_what_edit",

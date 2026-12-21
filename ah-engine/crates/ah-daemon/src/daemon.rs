@@ -3340,6 +3340,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn answer_backpressure_waits_for_the_client_to_drain_the_socket() {
+        let (mut server, mut client) = UnixStream::pair().unwrap();
+        server.set_nonblocking(true).unwrap();
+        let mut filled = 0;
+        loop {
+            match server.write(&[0; 8192]) {
+                Ok(0) => panic!("closed socket"),
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        let mut cfg = Config::from_env();
+        cfg.write_deadline = Duration::from_secs(5);
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let mut buf = Vec::new();
+            client.read_to_end(&mut buf).unwrap();
+            buf
+        });
+        let reply = Reply::Ok("verdict".into());
+        assert!(write_reply_after(&mut server, b"prefix", &reply, &cfg));
+        drop(server);
+        let received = reader.join().unwrap();
+        assert_eq!(&received[filled..], [b"prefix".as_slice(), &reply.frame()].concat());
+    }
+
+    #[test]
     fn rollup_reply_is_cut_to_the_newest_buckets_that_fit() {
         let rows: Vec<_> = (0..40).map(|i| serde_json::json!({"bucket_ms": i, "pad": "x".repeat(1000)})).collect();
         let mut v = serde_json::json!({"running": true, "rollups": rows});

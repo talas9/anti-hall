@@ -497,6 +497,10 @@ value = "{what}: {err}"
 doc = "Exchange failure when the reply frame was damaged. Placeholder: {err}."
 value = "bad reply frame: {err}"
 
+[msg.client_what_write]
+doc = "The request write step named in msg.client_io on a socket error or exhausted write budget."
+value = "write"
+
 [msg.client_what_stat]
 doc = "The step named in msg.client_io when the socket path cannot be examined (a permission or path error, not a missing socket)."
 value = "stat"
