@@ -1880,6 +1880,40 @@ fn codex_project_node_entries_name_the_project_installer() {
 }
 
 #[test]
+fn codex_same_hooks_file_is_only_reported_as_global() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    let file = fs::read_to_string(sc.plugin.join("codex/hooks/hooks.json")).unwrap();
+    sc.put(".codex/hooks.json", file.replace("${PLUGIN_ROOT}", "/global").as_bytes());
+    let check = |sc: &Sc| {
+        let d = sc.doctor(&[]);
+        d.lacks("can run twice");
+        d.lacks("Codex config.toml (project)");
+        assert_eq!(d.text.matches("Codex config.toml (global)").count(), 1, "{}", d.text);
+    };
+    let project = sc.cwd.clone();
+    sc.cwd = sc.home.clone();
+    check(&sc);
+    let alias = sc.root.join("home-alias");
+    symlink(&sc.home, &alias).unwrap();
+    sc.home = alias;
+    check(&sc);
+    sc.cwd = project;
+    fs::create_dir_all(sc.cwd.join(".codex")).unwrap();
+    symlink(sc.home.join(".codex/hooks.json"), sc.cwd.join(".codex/hooks.json")).unwrap();
+    check(&sc);
+
+    // Sharing the hook file does not make separate feature settings identical.
+    sc.put(".codex/config.toml", b"[features]\nhooks = true\n");
+    fs::write(sc.cwd.join(".codex/config.toml"), b"[features]\nhooks = false\n").unwrap();
+    let d = sc.doctor(&[]);
+    d.lacks("can run twice");
+    d.has("warn", &["Codex config.toml (project)", "not enabled"]);
+    d.has("ok", &["Codex config.toml (global)", "has the hooks feature enabled"]);
+    d.lacks("Codex hooks.json (project)");
+}
+
+#[test]
 fn codex_duplicate_thin_hooks_warn_only_for_shared_registrations() {
     let mut sc = Sc::new();
     sc.own_plugin();

@@ -2064,7 +2064,7 @@ doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regul
 value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
 |AH-END
 |AH-ENTRY-0
-chain_of_command.toml	11046	841fa084e0e2f7f89ab5ef1b011ea8874357437ab09a1c81f87d6f4e4b652fca
+chain_of_command.toml	11076	79ecda0e2d87f6caa2d3b4e53c2bc62a801cf06ade4968eac8bd1b2afe0c9949
 # ah-engine shipped defaults for the "chain-of-command-guard" check (GH #1449, T-388): PreToolUse on Bash and on the file-edit tools.
 # Two parts, one switch (guards.chainOfCommand):
 #  1. Before a new workspace starts: if the new brief is part of the SAME unfinished job as a live workspace, the start is refused and
@@ -2219,7 +2219,7 @@ doc = "Starts and edits let through only by a recorded way, by why (override = a
 value = { kind = "counter", unit = "calls", labels = ["why"] }
 
 [metric.chain_of_command_unknown]
-doc = "Calls where the live lanes could not be told (the guard failed open), by why (no_summary, no_brief)."
+doc = "Calls where the live lanes could not be told (the guard failed open), by why (no_summary, no_brief, ambiguous_identity, odd_path)."
 value = { kind = "counter", unit = "calls", labels = ["why"] }
 
 [chain_of_command.msg_spawn_what]

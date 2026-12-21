@@ -152,7 +152,7 @@ doc = "Starts and edits let through only by a recorded way, by why (override = a
 value = { kind = "counter", unit = "calls", labels = ["why"] }
 
 [metric.chain_of_command_unknown]
-doc = "Calls where the live lanes could not be told (the guard failed open), by why (no_summary, no_brief)."
+doc = "Calls where the live lanes could not be told (the guard failed open), by why (no_summary, no_brief, ambiguous_identity, odd_path)."
 value = { kind = "counter", unit = "calls", labels = ["why"] }
 
 [chain_of_command.msg_spawn_what]
