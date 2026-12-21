@@ -216,8 +216,12 @@ doc = "A price-table name this pattern matches is a version row (such as opus-5-
 value = '[0-9]'
 
 [telemetry.price_version_tail_re]
-doc = "What may follow a version row's name in a model name: nothing, or a date (-20251101, @20251101, -2025-11-01), a Bedrock version (-v1:0), -latest, or a bracket suffix such as [1m], in that order. Anything else, such as -7 after opus-5, is a different version and falls through to the family row."
-value = '^(?:-[0-9]{8}|@[0-9]{8}|-[0-9]{4}-[0-9]{2}-[0-9]{2})?(?:-v[0-9]+(?::[0-9]+)?)?(?:-latest)?(?:\[[^\]]*\])?$'
+doc = "What may follow a version row's name in a model name: nothing, or a date (-20251101, -2025-11-01) or a Vertex @ tag (@20251101, @default), a Bedrock version with any number of :tags (-v1:0, -v1:0:200k), -latest, or a bracket suffix such as [1m], in that order. Anything else, such as -7 after opus-5, is a different version and falls through to the family row."
+value = '^(?:-[0-9]{8}|@[0-9a-z]+|-[0-9]{4}-[0-9]{2}-[0-9]{2})?(?:-v[0-9]+(?::[0-9a-z]+)*)?(?:-latest)?(?:\[[^\]]*\])?$'
+
+[telemetry.price_pattern_error]
+doc = "Printed to stderr when one of the two price-version patterns does not compile (the price table then falls back to plain substring matching). Placeholders: {key} the setting, {error} the compile error."
+value = "ah-engine: {key} does not compile ({error}); model prices fall back to plain name matching"
 
 [telemetry.hook_label]
 doc = "The `h` label of the whole-hook telemetry row (one per hook request, whatever checks ran inside it)."

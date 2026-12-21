@@ -64,7 +64,11 @@ impl PriceTable {
         let mut models = models;
         models.sort_by_key(|(n, _)| std::cmp::Reverse(n.len())); // the longest, most specific name matches first
         // A bad pattern leaves the table on plain substring matching (the old behaviour) rather than pricing nothing.
-        let re = |key| regex::Regex::new(defaults::text(key)).ok();
+        let re = |key: &str| {
+            regex::Regex::new(defaults::text(key))
+                .map_err(|e| eprintln!("{}", defaults::render("telemetry.price_pattern_error", &[("key", &key), ("error", &e)])))
+                .ok()
+        };
         PriceTable {
             source: source.into(),
             date: date.into(),
@@ -491,6 +495,19 @@ mod tests {
         assert_eq!(input("claude-opus-5@20261201"), Some(5));
         // a family word still prices any version
         assert_eq!(input("claude-opus-4-5"), Some(9));
+    }
+
+    #[test]
+    fn a_vertex_at_tag_or_a_bedrock_context_tail_keeps_its_own_version_row_and_a_newer_minor_still_does_not_match() {
+        let v = |n: &str, i: u64| (n.to_string(), Price { input: i, output: 0, cache_read: 0, cache_write: 0 });
+        let t = PriceTable::new("f", "f", vec![v("opus-5", 5), v("opus-4-8", 8), v("sonnet-4-5", 45), v("opus", 9), v("sonnet", 3)]);
+        let input = |m: &str| t.price(m).map(|p| p.input);
+        assert_eq!(input("claude-opus-4-8@default"), Some(8));
+        assert_eq!(input("claude-opus-4-8@20261201"), Some(8));
+        assert_eq!(input("anthropic.claude-sonnet-4-5-20250929-v1:0:200k"), Some(45));
+        assert_eq!(input("anthropic.claude-sonnet-4-5-20250929-v1:0:200k:extra"), Some(45));
+        assert_eq!(input("claude-opus-5-7"), Some(9));
+        assert_eq!(input("claude-opus-5-7@default"), Some(9));
     }
 
     #[test]

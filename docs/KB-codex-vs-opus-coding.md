@@ -47,7 +47,7 @@
 > (`fable`/`opus`/`sonnet`/`haiku`) resolve to the newest in-family model; never pin an id.
 > Any "Opus 5 / Sonnet 5 / Haiku 4.5 is current" line above is historical.
 
-> **[UPDATE 2026-12-22 - Claude lineup moved to 5.6; supersedes the 2026-11-04 block above for Opus and Sonnet.]**
+> **[UPDATE 2026-12-22 - Claude lineup moved to 5.6; supersedes the 2026-11-04 block above for Opus, Sonnet and Fable.]**
 > Verified against platform.claude.com/docs/en/about-claude/models/overview and
 > platform.claude.com/docs/en/about-claude/pricing (read 2026-12-22): **Opus 5.6** `claude-opus-5-6`
 > $4/$20 (5-minute cache write $5, cache read $0.20), 1M ctx / 128K out; **Sonnet 5.6**
