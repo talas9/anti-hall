@@ -155,24 +155,44 @@ fn file_list(dir: &Path) -> Result<Vec<String>, DefaultsError> {
     file_list_text(dir, &read(&dir.join(bootstrap::INDEX_FILE), bootstrap::INDEX_FILE)?, None)
 }
 
+/// Whether `n` is a relative path of plain names (no `..`, no root, no prefix).
+fn safe_name(n: &str) -> bool {
+    Path::new(n).components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+/// Whether `n` names a defaults file the index may list: a safe relative `.toml` path.
+fn safe_toml_name(n: &str) -> bool {
+    safe_name(n) && n.ends_with(".toml")
+}
+
+/// The `(new, old)` pairs of the index's `[renamed_files]` (an owner-edited file kept under its old name after an update), each name
+/// checked like a `files` entry: `Err` names the first bad entry.
+fn renamed_of(table: &toml::Table) -> Result<Vec<(String, String)>, String> {
+    let Some(r) = table.get("renamed_files") else { return Ok(Vec::new()) };
+    let r = r.as_table().ok_or("`renamed_files` must be a table of `<new name> = \"<old name>\"`")?;
+    r.iter()
+        .map(|(n, o)| match o.as_str() {
+            Some(o) if safe_toml_name(n) && safe_toml_name(o) => Ok((n.clone(), o.to_string())),
+            _ => Err(format!("bad file name {n:?} = {o:?}")),
+        })
+        .collect()
+}
+
 fn file_list_text(dir: &Path, text: &str, available: Option<&[&str]>) -> Result<Vec<String>, DefaultsError> {
     let index = bootstrap::INDEX_FILE;
     let table: toml::Table = text.parse().map_err(|e: toml::de::Error| DefaultsError::new("parse", index, "", e))?;
-    let safe = |n: &str| Path::new(n).components().all(|c| matches!(c, Component::Normal(_)));
     let mut files = Vec::new();
     for f in
         table.get("files").and_then(toml::Value::as_array).ok_or_else(|| DefaultsError::new("index", index, "files", "`files` must be a list of file names"))?
     {
-        let n = f
-            .as_str()
-            .filter(|n| safe(n) && n.ends_with(".toml"))
-            .ok_or_else(|| DefaultsError::new("index", index, "files", format!("bad file name {f:?}")))?;
+        let n = f.as_str().filter(|n| safe_toml_name(n)).ok_or_else(|| DefaultsError::new("index", index, "files", format!("bad file name {f:?}")))?;
         files.push(n.to_string());
     }
+    renamed_of(&table).map_err(|e| DefaultsError::new("index", index, "renamed_files", e))?;
     if let Some(extra) = table.get("extra_dir") {
         let d = extra
             .as_str()
-            .filter(|d| safe(d))
+            .filter(|d| safe_name(d))
             .ok_or_else(|| DefaultsError::new("index", index, "extra_dir", "`extra_dir` must be a relative directory name"))?;
         if let Some(available) = available {
             let prefix = format!("{d}/");
@@ -318,11 +338,7 @@ impl Dirs {
         let stamp = stamp(root);
         let lkg = lkg_base.map(|b| b.join(stamp_dir(&stamp))).filter(|d| std::fs::read_to_string(d.join(bootstrap::LKG_STAMP)).is_ok_and(|s| s == stamp));
         let edited = root.join(bootstrap::DEFAULTS_DIR);
-        let renamed = std::fs::read_to_string(edited.join(bootstrap::INDEX_FILE))
-            .ok()
-            .and_then(|t| t.parse::<toml::Table>().ok())
-            .and_then(|t| t.get("renamed_files").and_then(toml::Value::as_table).map(|r| r.iter().filter_map(|(n, o)| Some((n.clone(), o.as_str()?.to_string()))).collect()))
-            .unwrap_or_default();
+        let renamed = renamed_files(&edited);
         Dirs { edited, lkg, pristine, stamp, manifest: super::Manifest::load(root), renamed }
     }
 
@@ -338,14 +354,9 @@ impl Dirs {
         if layer != Layer::Pristine {
             // a file renamed by a release: the owner's edited copy under the old name still counts while the new file is untouched
             if layer == Layer::Edited
-                && let Some((_, old)) = self.renamed.iter().find(|(n, _)| n == file)
-                && let Ok(owner) = std::fs::read_to_string(dir.join(old))
+                && let Some((_, owner)) = old_name_copy(dir, file, &self.renamed, self.manifest.as_ref())
             {
-                let new = std::fs::read_to_string(dir.join(file)).ok();
-                let shipped = self.manifest.as_ref().and_then(|m| m.read_fallback(file)).and_then(|b| String::from_utf8(b).ok());
-                if new.is_none() || new == shipped {
-                    return Ok(owner);
-                }
+                return Ok(owner);
             }
             return read(&dir.join(file), file);
         }
@@ -373,6 +384,24 @@ impl Dirs {
     fn after(&self, base: Layer) -> Vec<(Layer, &Path)> {
         [Layer::Lkg, Layer::Pristine].into_iter().filter(|l| *l > base).filter_map(|l| self.dir(l).map(|d| (l, d))).collect()
     }
+}
+
+/// The `[renamed_files]` pairs of the edited directory's index. An index whose entries fail the check is refused by the file list
+/// (`file_list_text`), so this reading of it never names a file outside the directory: a bad index renames nothing.
+fn renamed_files(edited: &Path) -> Vec<(String, String)> {
+    std::fs::read_to_string(edited.join(bootstrap::INDEX_FILE)).ok().and_then(|t| t.parse::<toml::Table>().ok()).and_then(|t| renamed_of(&t).ok()).unwrap_or_default()
+}
+
+/// The owner's copy of the renamed `file` kept under its old name in `dir`, as `(path, text)`, when the load reads it in place of
+/// the new file: the old-name file exists and the new file is absent or still the shipped copy. The one rule the load and a heal
+/// share, so a heal writes where the load reads.
+fn old_name_copy(dir: &Path, file: &str, renamed: &[(String, String)], manifest: Option<&super::Manifest>) -> Option<(PathBuf, String)> {
+    let (_, old) = renamed.iter().find(|(n, _)| n == file)?;
+    let path = dir.join(old);
+    let owner = std::fs::read_to_string(&path).ok()?;
+    let new = std::fs::read_to_string(dir.join(file)).ok();
+    let shipped = manifest.and_then(|m| m.read_fallback(file)).and_then(|b| String::from_utf8(b).ok());
+    (new.is_none() || new == shipped).then_some((path, owner))
 }
 
 /// What makes a last-known-good copy usable: the same engine version, plugin root and plugin version (from the plugin's
@@ -760,7 +789,10 @@ pub fn heal_file(root: &Path, file: &str, keys: &[String]) -> Result<Option<Adde
 }
 
 fn heal_file_with(root: &Path, file: &str, keys: &[String], manifest: Option<&super::Manifest>) -> Result<Option<Added>, String> {
-    let path = root.join(bootstrap::DEFAULTS_DIR).join(file);
+    let dir = root.join(bootstrap::DEFAULTS_DIR);
+    // the file the load reads: the owner's old-name copy of a renamed file while the new one is absent or untouched (a block written
+    // into a new file instead would make that file win from then on and hide every edit of the old one)
+    let path = old_name_copy(&dir, file, &renamed_files(&dir), manifest).map_or_else(|| dir.join(file), |(p, _)| p);
     let pristine_text = manifest
         .and_then(|m| m.read_fallback(file))
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -801,7 +833,8 @@ fn heal_file_with(root: &Path, file: &str, keys: &[String], manifest: Option<&su
     }
     let backup = if existed && !has_backup(&path) {
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let b = path.with_file_name(format!("{}{}{now}", file.rsplit('/').next().unwrap_or(file), super::text("defaults_load.backup_infix")));
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or(file);
+        let b = path.with_file_name(format!("{name}{}{now}", super::text("defaults_load.backup_infix")));
         std::fs::write(&b, &old).map_err(|e| e.to_string())?;
         Some(b)
     } else {
