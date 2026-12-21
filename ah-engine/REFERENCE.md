@@ -17931,6 +17931,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.jev_slow` | Log detail (code jev_slow, rate-limited) of a Jev call slower than its SOFT limit; its answer was still used. |
 | `msg.launcher_bad_host` | Printed when --host names a host the launcher does not serve; the default host is used. |
 | `msg.launcher_capacity_hold_cold` | A risky guard call held when the launcher reached its cold start limit before the daemon was ready. Placeholders include {tool} and {rule}. |
+| `msg.launcher_capacity_hold_cold_engine` | An engine command held at the cold start limit. Include the read-only advice. Placeholders include {tool} and {rule}. |
 | `msg.launcher_config_invalid` | Log line when a defaults file is missing or invalid and the built-in copy is used; {file} names it. |
 | `msg.launcher_cpu_hard` | Printed when the launcher passed its hard CPU limit and let the hook through. |
 | `msg.launcher_fail_closed` | Printed when a guard event is blocked because the launcher cannot run it safely; {event} is the event, {why} the reason. |

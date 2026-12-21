@@ -381,6 +381,10 @@ value = "anti-hall: the engine is not installed or not runnable, so `{what}` did
 doc = "Printed once per session on stderr by the thin client when the engine is unreachable (not installed, crashed, did not answer in time, marked down): the call passes through unchecked because no fallback hooks exist. Placeholders: {event}, {why}."
 value = "anti-hall: the engine did not answer this {event} call ({why}); it went through unchecked. Run `ah-engine doctor` if it keeps happening."
 
+[msg.launcher_capacity_hold_cold_engine]
+doc = "An engine command held at the cold start limit. Include the read-only advice. Placeholders include {tool} and {rule}."
+value = "anti-hall: the engine did not start in time to check this {tool} call, which may write settings or stop agents (hold rule {rule}). Nothing ran. Retry in a few seconds. The engine's read-only and local verbs (status, version, mesh send/read, inbox, heartbeat, config set --check) still go through."
+
 [msg.launcher_capacity_hold_cold]
 doc = "A risky guard call held when the launcher reached its cold start limit before the daemon was ready. Placeholders include {tool} and {rule}."
 value = "anti-hall: the engine did not start in time to check this {tool} call. It is too risky to let through unchecked (hold rule {rule}). Nothing ran. Retry in a few seconds."

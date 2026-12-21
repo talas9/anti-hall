@@ -517,7 +517,9 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
         }
     }
     let req_ack_us = acked.map_or(0, |a| a.duration_since(written).as_micros() as u64);
-    // acked: never resend from here; wait for the reply up to the hard window (the original read loop's rules)
+    // ACK consumes the same attempt budget as the reply. A late ACK never
+    // restarts the deadline or triggers a resend. Poll for progress until
+    // the reply arrives, the stall gate trips or the hard window closes.
     let max_reply = defaults::num("client.max_reply") as usize;
     let left = window.saturating_sub(t0.elapsed());
     if left.is_zero() {
@@ -2286,8 +2288,8 @@ mod tests {
             // Simulate a worker taking the queued request after both ACK timeouts.
             std::thread::sleep(defaults::millis("wire.ack_timeout_ms") * 2);
             last.write_all(&crate::wire::ack_req(1)).ok()?;
-            // The ACK arrived late, but the reply still has its normal deadline
-            // even without a heartbeat from this stand-in.
+            // The ACK missed the retry timer, but the original attempt
+            // deadline still has room for the verdict without a heartbeat.
             std::thread::sleep(defaults::millis("client.heartbeat_poll_ms") * 2);
             last.write_all(&frame::encode(Kind::Ok, "guard verdict")).ok()?;
             Some(read_res(&mut last))

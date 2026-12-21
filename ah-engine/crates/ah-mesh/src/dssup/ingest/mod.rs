@@ -642,8 +642,8 @@ struct Manager {
     short: BTreeSet<String>,
 }
 
-// A supervised manager can also unwind or return early for a restart. Wake
-// its workers then too, as disconnecting the old channel did.
+// On an unwind or supervised restart, wake idle workers and ask running
+// drains to stop at their next should_stop check, even mid-job.
 impl Drop for Manager {
     fn drop(&mut self) {
         self.jobs.retire(&self.workers);
@@ -691,17 +691,21 @@ impl Manager {
         join_finished_workers(&mut self.retiring);
         let _joined = enforce_worker_cap_drop(&mut self.workers, max_worker_threads, &self.jobs, &mut self.retiring);
         let _signaled = reconcile_worker_count(&mut self.workers, max_worker_threads, &self.home, self.stop.clone(), &self.jobs, &self.done_tx);
-        for p in startable_projects(&ordered, &self.running, max_worker_threads) {
+        // Preserve rotation when every slot is waiting for a Node lock. If
+        // cancelled jobs fill the queue, advance only by accepted assignments.
+        let mut advance = max_worker_threads;
+        for (queued, p) in startable_projects(&ordered, &self.running, max_worker_threads).into_iter().enumerate() {
             let key = p.repo_key.clone();
             let (local_stop, draining) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
             let job = Job { project: p, st: st.clone(), stop: local_stop.clone(), draining: draining.clone(), run: self.drain.clone() };
             if !self.jobs.try_push(job, max_worker_threads) {
+                advance = queued;
                 break;
             }
             self.running.insert(key, Assignment { stop: local_stop, draining, last_seen_ms: now });
         }
         if !projects.is_empty() && max_worker_threads > 0 {
-            self.cursor = (self.cursor + max_worker_threads) % projects.len();
+            self.cursor = (self.cursor + advance) % projects.len();
         }
         self.note_short(projects, max_worker_threads);
         false

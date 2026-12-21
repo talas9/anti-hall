@@ -929,10 +929,13 @@ impl L {
         }
         limits::bump(Ctr::CapacityHold);
         self.log_line(&format!("capacity_hold event={} rule={rule}", self.event));
-        let key = if mode == Capacity::Cold
-            && !self.s.text("msg.launcher_capacity_hold_cold").is_empty()
-        {
+        let cold_key = if engine_call {
+            "msg.launcher_capacity_hold_cold_engine"
+        } else {
             "msg.launcher_capacity_hold_cold"
+        };
+        let key = if mode == Capacity::Cold && !self.s.text(cold_key).is_empty() {
+            cold_key
         } else if engine_call {
             "dispatch.msg_capacity_hold_engine"
         } else {
