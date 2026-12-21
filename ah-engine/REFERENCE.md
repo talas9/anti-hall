@@ -17842,6 +17842,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.client_timeout` | Exchange failure when the hard deadline passed. |
 | `msg.client_unavailable` | Printed on stderr when stdin cannot safely be sent to the engine (undecodable or oversized). Guard events exit 2; non-guard events exit 0 with this note. |
 | `msg.client_what_stat` | The step named in msg.client_io when the socket path cannot be examined (a permission or path error, not a missing socket). |
+| `msg.client_what_write` | The request write step named in msg.client_io on a socket error or exhausted write budget. |
 | `msg.cold_guard_notice` | Printed once per session on stderr when a guard event gave up waiting for a cold-starting daemon and was let through unchecked; {event} is the event name. |
 | `msg.crash_field_missing` | What a crash-summary field shows when the report has no value for it. |
 | `msg.crash_summary` | One-line summary of a crash report. Placeholders: {pid}, {ts} (ISO time), {kind}, {uptime_s}, {mem_mb}, {request} (the request type the daemon was in), {event} (the hook event), {check} (the check it was running), {path} (the full report). |
