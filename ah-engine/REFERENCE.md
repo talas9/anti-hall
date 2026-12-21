@@ -3984,6 +3984,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_jev_true` | `fits in the remaining budget` |  |  | The label of a Jev answer that the request fits. |
 | `ctxbudget.ah_label_estimated` | ` (ESTIMATED, assuming a standard 200k window; for a 1M-context session set AN...` |  |  | The estimate clause for any other estimated window. |
 | `ctxbudget.ah_label_inferred` | ` (inferred 1M window: observed usage already exceeded the standard 200k, so t...` |  |  | The estimate clause when the window was inferred to be one million tokens. |
+| `ctxbudget.ah_lane_origin` | `5 entries` |  |  | How a workspace handover names the winning setting and distinguishes an override from its default. |
 | `ctxbudget.ah_marker_seps` | `,, :` |  |  | The characters that separate the extra housekeeping markers of the setting (csvToMarkers splits on each). |
 | `ctxbudget.ah_mtime_slack_ms` | `2000` |  | ms | How much older than the fire a handover file may be and still count as this arm's handover. |
 | `ctxbudget.ah_nag_instead` | `remind the user to {reset}.` |  |  | The milestone nag's instructions; {bloat} the bloat sentence, {reset} the reset commands. |
@@ -4047,8 +4048,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.clear_margin_tokens` | `10000` |  | tokens | The latest rotation point lies this many tokens below the host's compaction: from it on nothing holds the rotation back and the hard stop also refuses reading. The hard stop itself is at most half way from the context point to it. |
 | `ctxbudget.codex_chat` | `3 entries` |  |  | The Orca Codex handover order. Use the Codex skill, patch and helper controls. Placeholders match ah_fire_step1 and ah_stop_own. |
 | `ctxbudget.codex_done_wrapper` | `^await\s+tools\.exec_command\(\s*\{\s*(?:"cmd"\|cmd)\s*:\s*("(?:[^"\\]\|\\.)*"\|...` |  |  | Only a literal command argument. The hard stop also checks it against the exact handover done command. |
-| `ctxbudget.codex_fallback_limit` | `200000` |  | tokens | When Codex gives no explicit compaction limit, cap the handover calculation at this many tokens or the real window if smaller, before subtracting handover_gap_tokens. |
+| `ctxbudget.codex_fallback_limit` | `200000` |  | tokens | Base compaction estimate when Codex gives no explicit limit. A child lane may raise this with codex_lane_fallback_pct. The real window caps the estimate before handover_gap_tokens is subtracted. |
 | `ctxbudget.codex_interrupt_tools` | `interrupt_agent, collaborationinterrupt_agent, collaboration.interrupt_agent` |  |  | Codex helper interruption as a plain, flattened or namespaced tool. |
+| `ctxbudget.codex_lane_fallback_pct` | `80` |  | percent | For a Codex child with a measured rollout window and no explicit compaction limit, use the larger of this percent of the window and codex_fallback_limit. Zero keeps the fixed fallback. The handover token and percent caps still apply. |
 | `ctxbudget.codex_limit` | `3 entries` |  |  | Where Codex keeps its own auto-compact limit (relative to the home directory), how to read it and how much of the file to read: the context point stays ctxbudget.handover_gap_tokens below it. |
 | `ctxbudget.codex_patch_wrapper` | `^await\s+tools\.apply_patch\(\s*("(?:[^"\\]\|\\.)*"\|(?:String\.raw)?\x60(?:[^\...` |  |  | A single literal apply_patch call inside exec. No code or interpolation is evaluated or allowed. |
 | `ctxbudget.codex_stale` | `Automatic clear paused. Work followed the handover. Update it with anti-hall-...` |  |  | A Codex handover must cover the last completed edit even at the hard stop. |

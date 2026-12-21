@@ -393,6 +393,11 @@ pub fn get_string(st: &Settings, entry: &V) -> String {
     }
 }
 
+/// Whether a valid numeric override won, even when it equals the shipped value.
+pub fn number_overridden(st: &Settings, entry: &V) -> bool {
+    resolve_typed(st, entry, Ty::Num, &Cell::new(false)).is_some()
+}
+
 /// A numeric setting: the first tier that holds a finite number (raised to the entry's `min`), else its `default`.
 pub fn get_number(st: &Settings, entry: &V) -> f64 {
     get_number_flagged(st, entry).0

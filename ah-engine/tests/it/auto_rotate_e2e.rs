@@ -960,7 +960,8 @@ fn every_surface_gets_the_same_freshness_decision_differing_only_where_it_cannot
         // the first crossing (UserPromptSubmit): every surface fires; a child gets the finish order, never compact advice
         e.unfire();
         let fire = e.prompt();
-        assert!(fire.contains("at the 146K point of this session (set by autoHandover.pct)"), "{surface:?}: no fire at the shared point: {fire}");
+        let key = if finish || surface == Surface::OrcaChild { "autoHandover.pct (overridden)" } else { "autoHandover.pct" };
+        assert!(fire.contains(&format!("at the 146K point of this session (set by {key})")), "{surface:?}: no fire at the shared point: {fire}");
         assert!(fire.contains("handover"), "{surface:?}: the fire does not order the handover first: {fire}");
         let is_finish = fire.contains("report DONE to the Primary") && fire.contains(" mesh done --summary");
         assert_eq!(is_finish, finish, "{surface:?} ({why}): {fire}");
@@ -2297,9 +2298,13 @@ fn monitors_before_an_agent_do_not_hide_it_from_the_idle_recheck() {
 // An Orca Codex chat has a chat id but neither the structured flag nor a shell thread variable.
 impl Env {
     fn rollout(&self, sid: &str, origin: &str, source: serde_json::Value, used: u64) -> PathBuf {
+        self.rollout_window(sid, origin, source, used, 237_500)
+    }
+
+    fn rollout_window(&self, sid: &str, origin: &str, source: serde_json::Value, used: u64, window: u64) -> PathBuf {
         let path = self.dir.join(format!("rollout-{sid}.jsonl"));
         let meta = serde_json::json!({"type":"session_meta","payload":{"id":sid,"source":source,"originator":origin,"cwd":self.repo}});
-        let usage = serde_json::json!({"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":used},"total_token_usage":{"total_tokens":9999999},"model_context_window":237500}}});
+        let usage = serde_json::json!({"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":used},"total_token_usage":{"total_tokens":9999999},"model_context_window":window}}});
         std::fs::write(&path, format!("{meta}\n{usage}\n")).unwrap();
         path
     }
@@ -2642,6 +2647,75 @@ fn orca_codex_hard_stop_allows_the_whole_own_handover_through_a_checkout_alias()
     let mut mixed = files;
     mixed[4] = foreign;
     check(patch(&mixed), 2);
+}
+
+// GH #1427: use actual rollout rows and the Codex dispatcher, not just a Claude payload with turn_id.
+fn lane_prompt(host: &str, window: u64, used: u64, settings: serde_json::Value, limit: Option<u64>) -> String {
+    use serde_json::json;
+    let codex = host == "codex";
+    let e = Env::on(&format!("lane-{host}-{window}-{used}"), if codex { Surface::CodexDevswarmChild } else { Surface::DevswarmChild });
+    e.unfire();
+    std::fs::write(e.home().join(".anti-hall/settings.json"), settings.to_string()).unwrap();
+    if let Some(n) = limit {
+        std::fs::create_dir_all(e.home().join(".codex")).unwrap();
+        std::fs::write(e.home().join(".codex/config.toml"), format!("model_auto_compact_token_limit = {n}\n")).unwrap();
+    }
+    let mut c = e.cmd(&["hook", "--host", host, "--event", "UserPromptSubmit"], Break::None);
+    let path = if codex {
+        c.env_remove("ANTIHALL_CONTEXT_WINDOW_TOKENS");
+        e.rollout_window(SID, "codex_cli_rs", "cli".into(), used, window)
+    } else {
+        c.env("ANTIHALL_CONTEXT_WINDOW_TOKENS", window.to_string());
+        let path = e.dir.join("tr.jsonl");
+        let row = json!({"type":"assistant","message":{"usage":{"input_tokens":used,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}});
+        std::fs::write(&path, format!("{row}\n")).unwrap();
+        path
+    };
+    let payload = json!({"session_id":SID,"cwd":e.repo,"transcript_path":path,"hook_event_name":"UserPromptSubmit","prompt":"continue"});
+    let (code, out, err) = e.run(c, &payload.to_string());
+    assert_eq!(code, 0, "{out} {err}");
+    e.assert_no_script_error();
+    out + &err + &walk(&e.home().join(".anti-hall/block-details")).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect::<String>()
+}
+
+#[test]
+fn lane_window_large_defaults_do_not_finish_at_the_old_ceiling() {
+    for host in ["codex", "claude"] {
+        for used in [160_000, 399_999] {
+            let out = lane_prompt(host, 1_000_000, used, serde_json::json!({}), None);
+            assert!(!out.contains("report DONE to the Primary"), "{host} {used}: {out}");
+        }
+        let out = lane_prompt(host, 1_000_000, 400_000, serde_json::json!({}), None);
+        assert!(out.contains("report DONE to the Primary") && out.contains("autoHandover.maxTokens (default)"), "{host}: {out}");
+    }
+}
+
+#[test]
+fn lane_window_conflicting_roles_keep_the_lower_codex_hard_stop() {
+    use serde_json::json;
+    for (surface, recorded) in [(Surface::ChatPrimary, true), (Surface::OrcaChild, false)] {
+        let e = Env::on(&format!("cx-roles-{surface:?}"), surface);
+        let path = e.rollout_window(SID, "orca_desktop", "vscode".into(), 180_000, 1_000_000);
+        let latch = e.home().join(format!(".anti-hall/auto-handover/{SID}.json"));
+        std::fs::write(latch, json!({"fired":true,"firedAt":now_ms(),"child":recorded}).to_string()).unwrap();
+        let out = e.codex_result("PreToolUse", SID, &path, json!({"tool_name":"Bash","turn_id":"turn","tool_input":{"command":"echo work"}}), 2);
+        assert!(out.contains("auto handover"), "{surface:?}: {out}");
+    }
+}
+
+#[test]
+fn lane_window_small_defaults_and_explicit_ceilings_still_win() {
+    use serde_json::json;
+    for host in ["claude", "codex"] {
+        let small = lane_prompt(host, 200_000, 140_000, json!({}), None);
+        assert!(small.contains("autoHandover.pct (default)") && small.contains("140K point"), "{host}: {small}");
+        let lower = lane_prompt(host, 1_000_000, 150_000, json!({"autoHandover":{"workspaceMaxTokens":150000}}), None);
+        assert!(lower.contains("autoHandover.workspaceMaxTokens (overridden)") && lower.contains("150K point"), "{host}: {lower}");
+        let same = lane_prompt(host, 1_000_000, 400_000, json!({"autoHandover":{"maxTokens":400000}}), None);
+        assert!(same.contains("autoHandover.maxTokens (overridden)"), "{host}: {same}");
+    }
+    let out = lane_prompt("codex", 1_000_000, 155_000, json!({}), Some(200_000));
+    assert!(out.contains("155K point") && out.contains("model_auto_compact_token_limit"), "{out}");
 }
 
 #[test]

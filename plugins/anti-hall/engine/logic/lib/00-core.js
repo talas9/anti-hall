@@ -141,6 +141,7 @@ var ah = {
     enum: function (key) { return ahSet('e', key, ahHost.settingEnum); },
     str: function (key) { return ahSet('s', key, ahHost.settingStr); },
     num: function (key) { return ahSet('n', key, ahHost.settingNum); },
+    numOverridden: function (key) { return ahSet('o', key, ahHost.settingNumOverridden); },
     // Like `num`, but a value below the entry's minimum is dropped (the next source is asked), the way the Node `settings.get` does.
     numStrict: function (key) { return ahSet('m', key, ahHost.settingNumStrict); },
     // The effective value of a free-text setting (its default when unset).

@@ -1292,9 +1292,20 @@ doc = "Codex helper interruption as a plain, flattened or namespaced tool."
 value = ["interrupt_agent", "collaborationinterrupt_agent", "collaboration.interrupt_agent"]
 
 [ctxbudget.codex_fallback_limit]
-doc = "When Codex gives no explicit compaction limit, cap the handover calculation at this many tokens or the real window if smaller, before subtracting handover_gap_tokens."
+doc = "Base compaction estimate when Codex gives no explicit limit. A child lane may raise this with codex_lane_fallback_pct. The real window caps the estimate before handover_gap_tokens is subtracted."
 value = 200000
 unit = "tokens"
+
+[ctxbudget.codex_lane_fallback_pct]
+doc = "For a Codex child with a measured rollout window and no explicit compaction limit, use the larger of this percent of the window and codex_fallback_limit. Zero keeps the fixed fallback. The handover token and percent caps still apply."
+value = 80
+unit = "percent"
+min = 0
+max = 100
+
+[ctxbudget.ah_lane_origin]
+doc = "How a workspace handover names the winning setting and distinguishes an override from its default."
+value = { default = "{key} (default)", overridden = "{key} (overridden)", codex = "model_auto_compact_token_limit", base = "ctxbudget.codex_fallback_limit", scaled = "ctxbudget.codex_lane_fallback_pct" }
 
 [ctxbudget.codex_usage_misses]
 doc = "One byte per Codex spawn checked without a current usage sample. Doctor reports the count without reading any session or usage data."
