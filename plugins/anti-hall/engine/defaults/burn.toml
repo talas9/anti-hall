@@ -142,8 +142,8 @@ doc = "What splits a command into segments that are judged one by one: `&&` and 
 value = '''&&|;'''
 
 [burn.allowed_suffix_re]
-doc = "A harmless tail of a segment, removed before the segment is judged: optionally `2>&1` or `2>/dev/null` (the one redirect target that writes nothing), optionally piped into tail, head or wc with a line count or -l, or into cut with its -d, -f or -c options. Any other pipe or redirect stays forbidden. Regular expression (Rust syntax)."
-value = '''(?:\s+2>(?:&1|/dev/null))?(?:\s*\|\s*(?:(?:tail|head|wc)(?:\s+-[nl]?\s*\d*)?|cut(?:\s+-[dfc]\s*\S+)+))?\s*$'''
+doc = "A harmless tail of a segment, removed before the segment is judged: optionally `2>&1` or `2>/dev/null` (the one redirect target that writes nothing), optionally piped into tail, head or wc with a line count or -l, or into cut with its -d, -f or -c options, each value letters, digits, `,`, `:` or `-` only (a quoted delimiter is blanked to letters first). No part of the tail can match a pipe, redirect, `;`, `&`, `$` or backtick: the tail is cut off before burn.forbidden_bash_re sees the segment (PR #1533), and the pattern is anchored at the end, so a tail with anything glued on after it is not cut at all. Any other pipe or redirect stays forbidden. Regular expression (Rust syntax)."
+value = '''(?:\s+2>(?:&1|/dev/null))?(?:\s*\|\s*(?:(?:tail|head|wc)(?:\s+-[nl]?\s*\d*)?|cut(?:\s+-[dfc]\s*[A-Za-z0-9,:-]+)+))?\s*$'''
 
 [burn.forbidden_bash_re]
 doc = "What makes an otherwise allowed segment a hidden command: a pipe, lone `&` (background), redirect, backtick, `#` (comment), newline, CR or dollar-paren outside quoted text. (`&&` and `;` are separators, see burn.separator_re.) Regular expression (Rust syntax), tested on each segment with its quoted strings blanked."

@@ -1813,7 +1813,7 @@ doc = "The step that clears an ambiguous wrapper parse block."
 value = "use explicit wrapper options and command arguments."
 |AH-END
 |AH-ENTRY-0
-burn.toml	30883	07befa57fc208685a208b514d65b9868cb047ee66cba369870798969a02994e8
+burn.toml	31249	11814631d76a7c6b44d737882ecc24e8f84ecb8fdbf0b780636d1335496318f7
 # Burn breaker (GH #270): tokens spent versus outcome. The agent tracker (src/agents/signals.rs) counts the tokens an agent spent since its
 # last outcome (a commit, a finished step, a passing check, a new file) inside the waste window. Soft line: warn the agent through its
 # next tool-call context and notify the coordinator's wake feed. Hard line: the `burn-breaker` check (engine/logic/burn-breaker.js,
@@ -1958,8 +1958,8 @@ doc = "What splits a command into segments that are judged one by one: `&&` and 
 value = '''&&|;'''
 
 [burn.allowed_suffix_re]
-doc = "A harmless tail of a segment, removed before the segment is judged: optionally `2>&1` or `2>/dev/null` (the one redirect target that writes nothing), optionally piped into tail, head or wc with a line count or -l, or into cut with its -d, -f or -c options. Any other pipe or redirect stays forbidden. Regular expression (Rust syntax)."
-value = '''(?:\s+2>(?:&1|/dev/null))?(?:\s*\|\s*(?:(?:tail|head|wc)(?:\s+-[nl]?\s*\d*)?|cut(?:\s+-[dfc]\s*\S+)+))?\s*$'''
+doc = "A harmless tail of a segment, removed before the segment is judged: optionally `2>&1` or `2>/dev/null` (the one redirect target that writes nothing), optionally piped into tail, head or wc with a line count or -l, or into cut with its -d, -f or -c options, each value letters, digits, `,`, `:` or `-` only (a quoted delimiter is blanked to letters first). No part of the tail can match a pipe, redirect, `;`, `&`, `$` or backtick: the tail is cut off before burn.forbidden_bash_re sees the segment (PR #1533), and the pattern is anchored at the end, so a tail with anything glued on after it is not cut at all. Any other pipe or redirect stays forbidden. Regular expression (Rust syntax)."
+value = '''(?:\s+2>(?:&1|/dev/null))?(?:\s*\|\s*(?:(?:tail|head|wc)(?:\s+-[nl]?\s*\d*)?|cut(?:\s+-[dfc]\s*[A-Za-z0-9,:-]+)+))?\s*$'''
 
 [burn.forbidden_bash_re]
 doc = "What makes an otherwise allowed segment a hidden command: a pipe, lone `&` (background), redirect, backtick, `#` (comment), newline, CR or dollar-paren outside quoted text. (`&&` and `;` are separators, see burn.separator_re.) Regular expression (Rust syntax), tested on each segment with its quoted strings blanked."

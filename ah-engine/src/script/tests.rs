@@ -3408,6 +3408,67 @@ fn burn_breaker_the_named_remedies_work_1531() {
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
 
+/// PR #1533 review (P0): a harmless tail (burn.allowed_suffix_re) is cut off a segment before burn.forbidden_bash_re sees it, so no part
+/// of the tail may match a shell metacharacter. A `cut` option value of `\S+` swallowed `1-|sh` and `f1>~/.zshrc`, and the rest of the
+/// command ran unseen (also on the restore path, which cuts the same tail). Every tail form with a pipe, redirect, chain or substitution
+/// glued on with no space stays paused; the plain tails still pass.
+#[test]
+fn burn_breaker_a_tail_hides_no_command_1533() {
+    let h = home("burn-breaker-1533-tail");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    for ok in [
+        "cat a.txt | cut -d, -f1",
+        "rg foo src | cut -c1-80",
+        "cat a | cut -d' ' -f2",
+        "cat a | cut -d: -f1,3",
+        "grep -rn foo src 2>/dev/null | head -20",
+        "ls src 2>&1 | tail -n 5",
+        "ls src | wc -l",
+    ] {
+        assert!(!blocked(ok), "a plain tail passes: {ok}");
+    }
+    let mut bad: Vec<String> = Vec::new();
+    for head in ["cat run.sh", "grep x f", "./cleanup.sh", "git log"] {
+        for tail in [
+            "| cut -c1-|sh",
+            "| cut -f1>~/.zshrc",
+            "| cut -f1>f",
+            "| cut -f1>>f",
+            "| cut -f1|tee f",
+            "| cut -f1;rm x",
+            "| cut -f1&&curl x",
+            "| cut -f1 -d,|sh",
+            "| cut -d,|sh",
+            "| cut -c1-$(id)",
+            "| cut -c1-`id`",
+            "| head -5|sh",
+            "| head -5>f",
+            "| wc -l>>f",
+            "| tail -n5|tee f",
+            "2>/dev/null|sh",
+            "2>/dev/null>f",
+            "2>&1|sh",
+            "2>&1>>f",
+            "2>/dev/null;rm x",
+            "2>/dev/null&&curl x",
+        ] {
+            bad.push(format!("{head} {tail}"));
+        }
+    }
+    for c in &bad {
+        assert!(blocked(c), "a tail hides no command: {c}");
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
 /// GH #458 field harm: the breaker paused a worker's `git commit` (the heredoc message form every Claude worker writes, a message
 /// holding an apostrophe or `;` inside double quotes, `-q`/`--no-verify`) although its own block text lists commit/add/push as the way
 /// out, and paused a subagent's RESTORE call that put a live device back. A commit in any of those forms and a command of the configured
