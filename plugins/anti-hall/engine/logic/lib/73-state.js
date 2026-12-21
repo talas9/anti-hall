@@ -590,8 +590,15 @@ var cb = {
     if (!cfg || !cfg.enabled) return cfg;
     var max = result && result.windowKnown !== false && result.max > 0 && isFinite(result.max) ? result.max : null, at = [];
     // Only a rollout supplies the live window. A stored child reading must not invent a late rotation that forbids reads.
-    var limit = cb.codexPayload(p) ? cb.codexLimit() : null;
-    if (limit === null && result && result.source === 'codex-transcript' && cb.codexPayload(p)) limit = cb.n('ctxbudget.codex_fallback_limit');
+    var codex = cb.codexPayload(p), limit = codex ? cb.codexLimit() : null, limitSource = 'codex';
+    if (limit === null && result && result.source === 'codex-transcript' && codex) {
+      limit = cb.n('ctxbudget.codex_fallback_limit');
+      limitSource = 'base';
+      if (cfg.child && max !== null) {
+        var scaled = Math.floor(max * cb.n('ctxbudget.codex_lane_fallback_pct') / 100);
+        if (scaled > limit) { limit = scaled; limitSource = 'scaled'; }
+      }
+    }
     var host = limit !== null ? { at: max === null ? limit : Math.min(limit, max), stated: true } : cb.compactPoint(result, p);
     if (cfg.workspaceMaxTokens > 0) at.push({ via: cb.c('ctxbudget.ah_via_workspace'), n: cfg.workspaceMaxTokens });
     if (max !== null) at.push({ via: cb.c('ctxbudget.ah_via_pct'), n: Math.floor((max * cfg.pct) / 100) });
@@ -602,7 +609,7 @@ var cb = {
     var clear = host === null ? 0 : Math.max(low.n, host.at - cb.n('ctxbudget.clear_margin_tokens'));
     var hard = Math.max(low.n, Math.floor((low.n * ah.settings.num('ctxbudget.set_ah_pretool_block_pct')) / 100));
     if (clear > 0) hard = Math.min(hard, Math.floor((low.n + clear) / 2));
-    return Object.assign({}, cfg, { pointTokens: low.n, pointVia: low.via, pointHost: low.host === true, hardTokens: hard, clearTokens: clear });
+    return Object.assign({}, cfg, { pointTokens: low.n, pointVia: low.via, pointHost: low.host === true, codexLimitSource: codex ? limitSource : null, hardTokens: hard, clearTokens: clear });
   },
   // Whether a reading stands at or past one mark of fit (`key`: hardTokens, clearTokens).
   past: function (result, fit, key) { var used = cb.usedOf(result); return used !== null && !!fit && fit[key] > 0 && used >= fit[key]; },
@@ -1032,6 +1039,21 @@ var cb = {
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.refresh_what', { pct: Math.round(pct) }), instead: instead });
   },
   // ---- texts ----
+  pointKey: function (cfg, via) {
+    var key = cfg.pointHost ? cb.c('ctxbudget.ah_point_host') : cb.c('ctxbudget.ah_point_keys')[via] || '';
+    if (!cfg.child) return key;
+    var labels = cb.c('ctxbudget.ah_lane_origin'), overridden;
+    if (cfg.pointHost) {
+      if (!cfg.codexLimitSource) return key;
+      key = labels[cfg.codexLimitSource];
+      overridden = cfg.codexLimitSource === 'codex';
+    } else {
+      var entry = via === cb.c('ctxbudget.ah_via_workspace') ? 'ctxbudget.set_ah_ws_max_tokens'
+        : via === cb.c('ctxbudget.ah_via_pct') ? 'ctxbudget.set_ah_pct' : 'ctxbudget.set_ah_max_tokens';
+      overridden = ah.settings.numOverridden(entry);
+    }
+    return text.render(overridden ? labels.overridden : labels.default, { key: key });
+  },
   fire: function (result, via, p, cfg, hp) {
     var codex = cb.codexPayload(p), w = cb.words(p), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg && typeof cfg.child === 'boolean' ? cfg.child : undefined), used = cb.usedOf(result);
     var k = function (n) { return Math.round((n || 0) / 1000); }, label = '';
@@ -1040,7 +1062,7 @@ var cb = {
     else if (result.estimated && result.windowKnown === false) label = cb.c('ctxbudget.ah_label_estimated');
     // the key that set the point is named, so a session (or its Primary) sees where to change it (GH #1427)
     var what = cfg && cfg.pointTokens > 0 && used !== null
-      ? cb.r('ctxbudget.ah_what_point', { usedK: k(used), k: k(cfg.pointTokens), key: cfg.pointHost === true ? cb.c('ctxbudget.ah_point_host') : cb.c('ctxbudget.ah_point_keys')[via] || '', label: label })
+      ? cb.r('ctxbudget.ah_what_point', { usedK: k(used), k: k(cfg.pointTokens), key: cb.pointKey(cfg, via), label: label })
       : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     if (surface === s.child) return cb.childFire(what, p, hp);
     var file = hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '';

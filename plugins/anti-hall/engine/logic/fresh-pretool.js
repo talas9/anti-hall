@@ -308,7 +308,10 @@ function fpBlock(p, cfg, tag, latch, role) {
   if (!ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
   var result = fpReading(p);
   if (!result) return 'allow';
-  var fit = cb.fit(cfg, result, p), used = cb.usedOf(result);
+  // A child can have both a lower workspace cap and a higher Codex fallback.
+  // Keep the cap but use the lead fallback when the role is uncertain or changed.
+  var conservative = cfg.child && (role !== true || fpLatchRole(latch) === false);
+  var fit = cb.fit(conservative ? Object.assign({}, cfg, { child: false }) : cfg, result, p), used = cb.usedOf(result);
   if (used === null || !(fit.hardTokens > 0) || used < fit.hardTokens) return 'allow';
   var late = cb.past(result, fit, 'clearTokens');
   if (fpAllowed(p, late)) return 'allow';

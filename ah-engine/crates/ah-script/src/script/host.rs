@@ -19,6 +19,7 @@
 //! | `reFind(src, flags, text)` / `reFindAll` | match positions in UTF-16 units: `[start, end]` / `[s0, e0, s1, e1, ...]` |
 //! | `env(name)` | a variable of the hook's own environment (the request's, never the daemon's), or `null` |
 //! | `settingEnum(key)` / `settingNum(key)` / `settingNumStrict(key)` / `settingStr(key)` | the effective value of the enum / numeric (clamped to the entry's range; strict: a value below its minimum is dropped, as `settings.get` does) / string setting described by defaults entry `key` |
+//! | `settingNumOverridden(key)` | whether the numeric setting came from a valid override, including an explicit value equal to its default |
 //! | `fileSize(path)` | the size in bytes of a regular file, or `null` |
 //! | `passwdHome()` | the user's home as the passwd database has it, or `null` |
 //! | `useHome(path)` | make the absolute `path` the home directory of the rest of the call (settings, skips, scoped state), as a Node hook whose `os.homedir()` fell back to the passwd home sees it; `false` (nothing changed) for a relative path |
@@ -1600,6 +1601,13 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
         Function::new(c.clone(), |key: String| -> rquickjs::Result<String> {
             let e = entry(&key)?;
             with_settings(|st| settings::get_string(st, &e.value))
+        })?,
+    )?;
+    h.set(
+        "settingNumOverridden",
+        Function::new(c.clone(), |key: String| -> rquickjs::Result<bool> {
+            let e = entry(&key)?;
+            with_settings(|st| settings::number_overridden(st, &e.value))
         })?,
     )?;
     h.set(
