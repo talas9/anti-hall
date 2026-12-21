@@ -120,8 +120,11 @@ files. A local base omits earlier committed changes, so leave it unset for PRs.
   plugin, TOML and workflow edits. Launcher changes and edits to its path
   dependencies also run it. A launcher failure leaves the gate red while engine
   tests continue. The unfiltered `./dev verify` and quick CI run the same
-  `ah-launcher/test.sh`. Serial libtest keeps child launches away from assertions
-  about the last open descriptor (#1487). Each test retains its internal concurrency.
+  `ah-launcher/test.sh`. Unit tests run with default threads. Start any unit test
+  that launches a child with `let _guard = crate::spawn_guard();`. The gate tests
+  share the read lock while checking that the last descriptor closed (#1487).
+  Integration binaries retain serial execution because several fixtures depend
+  on real subprocess deadlines under load.
 - Quick launcher runs keep archive-only rollback coverage. The full launcher CI job
   uses `ah-launcher/test.sh --full` to include the real operator rollback test,
   which builds a historical engine in a fresh target. Both modes require the

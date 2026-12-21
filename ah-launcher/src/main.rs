@@ -33,6 +33,19 @@ mod util;
 
 use std::io::Write;
 
+/// A child can keep a socket or flock alive between fork and exec even with
+/// CLOEXEC. Unit tests that start a child take the write guard. Tests that
+/// need immediate last-close semantics can share the read guard (#1487).
+#[cfg(test)]
+static CHILD_SPAWN: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+#[cfg(test)]
+fn spawn_guard() -> std::sync::RwLockWriteGuard<'static, ()> {
+    CHILD_SPAWN
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Unit tests: the load per core reads the thread-local stand-in (`set_test_load`, none by default), as the launcher's own copy
 /// did under `cfg(test)` before the shared crate. Runs before `main` of every test process.
 #[cfg(test)]

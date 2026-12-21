@@ -163,6 +163,9 @@ mod tests {
 
     #[test]
     fn an_ask_older_than_the_stale_socket_no_longer_means_still_coming_up() {
+        let _guard = crate::CHILD_SPAWN
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let d = dir("sk");
         let now = now_ms();
         std::fs::write(d.join("l.spawns"), format!("{}\n", now - 100)).unwrap();
@@ -185,6 +188,9 @@ mod tests {
 
     #[test]
     fn probe_tells_live_stale_absent() {
+        let _guard = crate::CHILD_SPAWN
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let d = dir("p");
         let s = d.join("s");
         assert_eq!(probe(&s, Duration::from_millis(50)), Sock::Absent);
@@ -218,6 +224,9 @@ mod tests {
 
     #[test]
     fn one_asker_then_wait_then_trip() {
+        let _guard = crate::CHILD_SPAWN
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let d = dir("g");
         let first = acquire(&d, "l.lock", "l.spawns", 10_000, None, 60, 3);
         assert!(matches!(first, Right::Kick(_)));
