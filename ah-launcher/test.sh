@@ -8,8 +8,14 @@ case "$#:${1:-}" in
   1:--full) set -- ;;
   *) echo "usage: ah-launcher/test.sh [--full]" >&2; exit 2 ;;
 esac
-cargo test --locked --quiet -- "$@" | awk '
+# Exercise the gate tests with default threads. The process-heavy integration
+# fixtures share wall-clock budgets with concurrent builds and need isolation.
+run_launcher_tests() {
+  cargo test --locked --quiet "$@" | awk '
   { print }
   /^test result: ok\. [1-9][0-9]* passed/ { ran = 1 }
   END { if (!ran) { print "No passing launcher tests" > "/dev/stderr"; exit 1 } }
 '
+}
+run_launcher_tests --bin ah-hook
+run_launcher_tests --test '*' -- --test-threads=1 "$@"
