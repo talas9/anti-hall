@@ -10345,7 +10345,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_rt.shadow_key_status` | `status` |  |  | The status field of a witness liveness file. |
 | `devswarm_rt.shadow_max_bytes` | `8388608` |  | bytes | The shadow log is not appended to once it is this large. |
 | `devswarm_rt.stale_ms` | `180000` |  | ms | A state field last observed longer ago than this is reported as stale. |
-| `devswarm_rt.stall_check_min_gap_ms` | `15000` |  | ms | The least time between two deadline checks for stalls: the engine re-reads the state when an active workspace's silence clock reaches stall_ms (it does not wait for the periodic reconcile), at most once per this gap. |
+| `devswarm_rt.stall_check_min_gap_ms` | `15000` |  | ms | The least time between two deadline checks for stalls: the engine re-reads the state when an active workspace's silence clock exceeds stall_ms (it does not wait for the periodic reconcile), at most once per this gap. |
 | `devswarm_rt.stall_followup_wait_ms` | `600000` |  | ms | How long after a poke or an escalation the engine checks whether it changed anything (the workspace showed new activity). No new activity after a poke is logged as a nudge_no_change mistake signal; new activity after an escalation as escalation_then_active. |
 | `devswarm_rt.stall_git_paths` | `HEAD, logs/HEAD` |  |  | The files of a worktree's git directory whose modification time counts as activity (a commit or a checkout). Not the index: git status refreshes it, so the engine's own checks would reset the clock. |
 | `devswarm_rt.stall_ms` | `900000` |  | ms | An active workspace whose last heartbeat is older than this is `stuck`. |
