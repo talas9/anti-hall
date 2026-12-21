@@ -393,7 +393,7 @@ fn rows_from_text(text: String, file: &str) -> Result<(String, Rows), DefaultsEr
 }
 
 /// Every check of one setting on its own: the fields, the value's type and range, and the type the shipped copy gives it.
-fn validate(file: &str, key: &str, e: &toml::Table, kinds: &HashMap<&str, Kind>, shipped: Option<&toml::Value>) -> Result<(), DefaultsError> {
+fn validate(file: &str, key: &str, e: &toml::Table, kinds: &HashMap<&str, Kind>, shipped_type: Option<&str>) -> Result<(), DefaultsError> {
     let doc = e.get("doc").and_then(toml::Value::as_str).ok_or_else(|| DefaultsError::new("doc", file, key, "no `doc`"))?;
     if !doc.trim().ends_with('.') {
         return Err(DefaultsError::new("doc", file, key, "doc must be a sentence ending in a period"));
@@ -406,10 +406,10 @@ fn validate(file: &str, key: &str, e: &toml::Table, kinds: &HashMap<&str, Kind>,
     if !supported(v) {
         return Err(DefaultsError::new("unsupported", file, key, "use integers, booleans, strings, arrays and tables"));
     }
-    if let Some(s) = shipped.and_then(|s| s.as_table()).and_then(|s| s.get("value"))
-        && s.type_str() != v.type_str()
+    if let Some(expected) = shipped_type
+        && expected != v.type_str()
     {
-        return Err(DefaultsError::new("type", file, key, format!("the shipped value is {}, this one is {}", s.type_str(), v.type_str())));
+        return Err(DefaultsError::new("type", file, key, format!("the shipped value is {expected}, this one is {}", v.type_str())));
     }
     let row_ok =
         |r: &toml::Value| r.as_table().is_some_and(|t| t.get("id").is_some_and(toml::Value::is_str) && t.get("command").is_none_or(toml::Value::is_str));
@@ -455,13 +455,14 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
     let base_dir = d.dir(base).ok_or_else(|| DefaultsError::new("io", "", "", format!("no {} layer", base.code())))?;
     let fallbacks = d.after(base);
     let mut cache = Files::default();
-    // what the shipped copy says about each setting: its type is the expected one
-    let mut shipped: HashMap<String, toml::Value> = HashMap::new();
+    // The cache holds the pristine rows for fallback. Validation only needs the type,
+    // so don't keep a second copy of every table alive while parsing the edited files.
+    let mut shipped: HashMap<String, Option<&'static str>> = HashMap::new();
     let pristine_files = d.pristine.as_deref().and_then(|p| d.files(Layer::Pristine, p).ok().map(|f| (p, f)));
     if let Some((p, files)) = &pristine_files {
         for f in files {
             if let Some(rows) = cache.rows(d, Layer::Pristine, p, f) {
-                shipped.extend(rows.iter().map(|(k, e)| (k.clone(), toml::Value::Table(e.clone()))));
+                shipped.extend(rows.iter().map(|(k, e)| (k.clone(), e.get("value").map(toml::Value::type_str))));
             }
         }
     }
@@ -499,14 +500,15 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
             if let Some(first) = seen.get(&key) {
                 return Err(DefaultsError::new("duplicate", file, &key, format!("also in {first}")));
             }
-            let e = match validate(file, &key, &e, kinds, shipped.get(&key)) {
+            let shipped_type = shipped.get(&key).copied().flatten();
+            let e = match validate(file, &key, &e, kinds, shipped_type) {
                 Ok(()) => e,
                 Err(err) => {
                     clean = false;
                     let later: Vec<(Layer, &Path)> = fallbacks.iter().copied().filter(|(l, _)| *l > from).collect();
                     let alt = later.iter().find_map(|(l, dir)| {
                         let alt = cache.setting(d, *l, dir, file, &key)?;
-                        validate(file, &key, &alt, kinds, shipped.get(&key)).ok().map(|()| (*l, alt))
+                        validate(file, &key, &alt, kinds, shipped_type).ok().map(|()| (*l, alt))
                     });
                     let (layer, alt) = alt.ok_or_else(|| err.clone())?;
                     report.notes.push(Note { code: err.code, file: file.clone(), key: key.clone(), layer, detail: err.detail.clone() });
@@ -528,9 +530,9 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
         && let Some((p, pfiles)) = &pristine_files
     {
         for file in pfiles {
-            let Some(rows) = cache.rows(d, Layer::Pristine, p, file).cloned() else { continue };
+            let Some(rows) = cache.rows(d, Layer::Pristine, p, file) else { continue };
             for (key, e) in rows {
-                if seen.contains_key(&key) || validate(file, &key, &e, kinds, None).is_err() {
+                if seen.contains_key(key) || validate(file, key, e, kinds, None).is_err() {
                     continue;
                 }
                 report.notes.push(Note { code: "missing_key", file: file.clone(), key: key.clone(), layer: Layer::Pristine, detail: String::new() });
@@ -538,7 +540,7 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
                     report.missing.entry(file.clone()).or_default().push(key.clone());
                 }
                 seen.insert(key.clone(), file.clone());
-                picks.push(Pick { file: file.clone(), key, e });
+                picks.push(Pick { file: file.clone(), key: key.clone(), e: e.clone() });
             }
         }
     }
@@ -1407,6 +1409,7 @@ mod tests {
         replace_table(&root, "engine.toml", "daemon.workers", "[daemon.workers]\ndoc = \"Workers.\"\nvalue = true\n");
         let d = load_from(&root, None, None).unwrap();
         assert_eq!((d.report.notes[0].code, d.report.notes[0].layer), ("type", Layer::Pristine));
+        assert_eq!(d.report.notes[0].detail, "the shipped value is integer, this one is boolean");
         assert_eq!(int(&d, "daemon.workers"), 4);
         crate::discard::harmless(std::fs::remove_dir_all(&root));
     }
