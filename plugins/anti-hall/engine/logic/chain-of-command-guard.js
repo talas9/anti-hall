@@ -209,6 +209,19 @@ function coEditPaths(p) {
   return out;
 }
 
+// New files often have no existing parent below the checkout. Resolve the
+// longest existing prefix so aliases compare in the same space as git tops.
+function coCanonical(f) {
+  var path = ah.path.resolveAbs(f), dir = path;
+  while (dir !== '') {
+    var real = ah.fs.realpath(dir);
+    if (real !== null) return real + path.slice(dir.length);
+    dir = dir.slice(0, dir.lastIndexOf('/'));
+  }
+  return path;
+}
+function coUnder(f, root) { return f === root || f.indexOf(root + '/') === 0; }
+
 // The caller's own checkout as its git top and as a real path (both, so a path given either way is matched).
 function coOwnRoots(cwd) {
   if (typeof cwd !== 'string' || cwd === '' || !ah.path.isAbsolute(cwd)) return [];
@@ -233,25 +246,30 @@ function coExempt(f, roots) {
 function coEdit(p) {
   var cwd0 = typeof p.cwd === 'string' ? p.cwd : '', roots = null;
   // the Primary's own state (handovers, history, progress, tasks, the auto handover) is never a lane's work: read before the summary
-  var paths = coEditPaths(p).filter(function (x) {
+  var paths = coEditPaths(p).map(function (x) {
     var f = ah.path.isAbsolute(x) ? x : (cwd0 !== '' && ah.path.isAbsolute(cwd0) ? ah.path.join(cwd0, x) : x);
-    if (!ah.path.isAbsolute(f) || f.indexOf('..') >= 0) return true;
+    if (!ah.path.isAbsolute(f) || f.indexOf('..') >= 0) { coUnknown('odd_path'); return null; }
+    f = coCanonical(f);
     if (roots === null) roots = coOwnRoots(cwd0);
-    if (!coExempt(f, roots)) return true;
+    if (!coExempt(f, roots)) return f;
     ah.metric('chain_of_command_passed', ['why', 'own_state']);
-    return false;
-  });
+    return null;
+  }).filter(function (f) { return f !== null; });
   if (paths.length === 0) return null;
   var sum = coSummary(p);
   if (sum === null) return null;
-  var live = coLive(sum, p), cwd = p.cwd;
+  var live = coLive(sum, p);
   if (live.length === 0) return null;
+  // The nearest checkout wins. An enclosing summary row cannot own the
+  // Primary's files. A real lane nested inside the Primary stays protected.
+  live.forEach(function (l) { if (ah.path.isAbsolute(l.wt)) l.wt = coCanonical(l.wt); });
+  live.sort(function (a, b) { return b.wt.length - a.wt.length; });
   for (var i = 0; i < paths.length; i++) {
-    var f = ah.path.isAbsolute(paths[i]) ? paths[i] : ah.path.join(cwd, paths[i]);
-    if (f.indexOf('..') >= 0) { coUnknown('odd_path'); continue; }
+    var f = paths[i];
     for (var j = 0; j < live.length; j++) {
-      var wt = live[j].wt.replace(/\/+$/, '');
-      if (f !== wt && f.indexOf(wt + '/') !== 0) continue;
+      var wt = live[j].wt;
+      if (!coUnder(f, wt)) continue;
+      if (roots.some(function (root) { return coUnder(f, root) && coUnder(root, wt); })) continue;
       var why = coSilent(live[j]);
       if (why !== '') {
         ah.metric('chain_of_command_passed', ['why', why]);
