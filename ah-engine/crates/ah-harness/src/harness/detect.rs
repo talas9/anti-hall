@@ -540,6 +540,8 @@ pub struct Cached {
     /// No held row could ever answer this call (no daemon dispatch, session or directory, reuse switched off, an op the cache does
     /// not keep): only a waiting read can. The role is not known here ([`Cached::cold`] is set) and no lookup was started or waited on.
     pub uncacheable: bool,
+    /// A previous lookup failed for this context. A retry may still succeed.
+    pub failed: bool,
 }
 
 /// [`for_request_with_ancestry`] answered from the workspace rows the daemon already holds: a check on the hot path never waits
@@ -556,7 +558,7 @@ pub fn for_request_cached(reg: &Registry, env: &EnvMap, cwd: Option<&str>, ances
         role_by(r.clone(), h, env, &lookup, ancestor)
     };
     let cold = (state.cold.get() || state.wait.get()) && !held.is_child;
-    Cached { harness: held, cold, refresh: state.refresh.get(), uncacheable: state.wait.get() }
+    Cached { harness: held, cold, refresh: state.refresh.get(), uncacheable: state.wait.get(), failed: state.failed.get() }
 }
 
 /// Run the request's role and identity lookups on a thread of their own, so the rows they leave answer the next

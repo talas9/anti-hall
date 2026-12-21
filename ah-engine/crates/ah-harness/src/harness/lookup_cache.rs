@@ -236,9 +236,9 @@ pub(super) enum Peek {
     /// question (no dispatch, session or directory, no reuse configured, an op the cache does not keep): only the waiting path
     /// answers it.
     Cold { refresh: bool },
-    /// The last lookup for this question failed (or lacked the evidence) less than `harness.lookup_cache_ttl_ms` ago: the role is
-    /// not known, no new lookup starts yet, and nothing waits. Never an answer.
-    Retry,
+    /// A completed lookup produced no usable row. Keep that evidence while
+    /// a replacement is due, even for callers spaced farther apart than the TTL.
+    Retry { refresh: bool },
 }
 
 /// The workspace row the daemon already holds for this session and context, read without waiting on a lookup in flight and
@@ -271,9 +271,9 @@ pub(super) fn peek(h: &Harness, env: &EnvMap, cwd: Option<&str>, table: &safety:
             crate::metrics::bump("harness_lookup_cache", &[("result", if refresh { "stale" } else { "hit" })]);
             Peek::Known { answer: Some(answer), refresh }
         }
-        Last::Failed(age) if age < ttl => {
+        Last::Failed(age) => {
             crate::metrics::bump("harness_lookup_cache", &[("result", "failed")]);
-            Peek::Retry
+            Peek::Retry { refresh: age >= ttl }
         }
         _ => {
             crate::metrics::bump("harness_lookup_cache", &[("result", "cold")]);

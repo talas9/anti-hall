@@ -176,7 +176,32 @@ fn stale_roles_still_evaluate_on_spaced_calls() {
         std::fs::write(home.join("context-pct/s1.json"), ctx(used).replace("{MS:0}", &now.to_string())).unwrap();
         assert_eq!(one(&l, now), ("advisory".into(), 0), "stale {role}");
         let latch: Value = serde_json::from_slice(&std::fs::read(home.join("auto-handover/s1.json")).unwrap()).unwrap();
-        assert_eq!(latch["child"], role == "child", "{role}: {latch}");
+        assert_eq!(latch.get("child"), Some(&if role == "child" { json!(true) } else { Value::Null }), "{role}: {latch}");
+    }
+}
+
+#[test]
+fn failed_lookups_allow_an_advisory_even_when_the_next_refresh_is_due() {
+    for refresh in [false, true] {
+        let files = vec![(".anti-hall/context-pct/s1.json", ctx(150_000))];
+        let l = golden::lay(&case(with_ws(json!({})), json!({"session_id":"s1","tool_name":"TaskList","tool_input":{}}), files));
+        super::tests::put_lib_override(&l.home, &format!("ah.harness.cached = function () {{ return {{cold:true, failed:true, refresh:{refresh}}}; }};"));
+        assert_eq!(one(&l, golden::NOW0), ("advisory".into(), 0), "refresh {refresh}");
+        let latch: Value = serde_json::from_slice(&std::fs::read(Path::new(&l.home).join(".anti-hall/auto-handover/s1.json")).unwrap()).unwrap();
+        assert_eq!(latch.get("child"), Some(&Value::Null));
+    }
+}
+
+#[test]
+fn the_same_workspace_ceiling_applies_alone_and_in_a_batch_without_a_role() {
+    for (name, env, payload) in leads() {
+        for count in [1, 32] {
+            let files = vec![(".anti-hall/context-pct/s1.json", ctx(BETWEEN))];
+            let l = golden::lay(&case(with_ws(env.clone()), merge(payload.clone(), edit_call()), files));
+            let got = burst(&l, count, golden::NOW0);
+            assert!(got.iter().all(|(v, _)| v == "exact"), "{name}, {count}: {got:?}");
+            assert_eq!(reservations(&l), 0, "enforce before the advisory reservation");
+        }
     }
 }
 

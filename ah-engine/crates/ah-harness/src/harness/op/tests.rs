@@ -798,13 +798,19 @@ fn a_failed_refresh_leaves_the_role_unknown() {
         "an aged primary is still reported, flagged for refresh (the script treats it as unknown): {held:?}"
     );
     let aged = warm_up(&reg, &env, &cwd, &runner, &sink);
-    assert!(aged.cold && !aged.refresh && !aged.uncacheable, "a failed refresh keeps the role unknown and does not retry at once: {aged:?}");
+    assert!(aged.cold && aged.failed && !aged.refresh && !aged.uncacheable, "a failed refresh keeps the role unknown and does not retry at once: {aged:?}");
     assert_eq!(runner.launches.load(SeqCst), 2);
     for _ in 0..8 {
         let c = crate::harness::lookup_cache::with_hook(Some(&cwd), || for_request_cached(&reg, &env, Some(&cwd), &|| false));
         assert!(c.cold && !c.refresh, "within the retry window every call stays cold and starts nothing: {c:?}");
     }
     assert_eq!(runner.launches.load(SeqCst), 2, "no lookup started inside the retry window");
+    std::thread::sleep(std::time::Duration::from_millis(crate::defaults::num("harness.lookup_cache_ttl_ms") + 100));
+    let retry = crate::harness::lookup_cache::with_hook(Some(&cwd), || for_request_cached(&reg, &env, Some(&cwd), &|| false));
+    assert!(retry.cold && retry.failed && retry.refresh, "spaced calls still see the failure: {retry:?}");
+    let failed = warm_up(&reg, &env, &cwd, &runner, &sink);
+    assert!(failed.cold && failed.failed && !failed.refresh);
+    assert_eq!(runner.launches.load(SeqCst), 3);
 }
 
 /// A session that alternates two folders keeps both answers (one lookup each), and a checkout switched under an unchanged folder is cold

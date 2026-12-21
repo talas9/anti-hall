@@ -247,7 +247,7 @@ impl System {
                 return RunResult { missing, error: Some(e.to_string()), ..RunResult::default() };
             }
         };
-        let tracked = spec.lookup.then(|| crate::proc::track(child.id()));
+        let mut tracked = spec.lookup.then(|| crate::proc::track(child.id()));
         if let (Some(body), Some(mut pipe)) = (spec.stdin.clone(), child.stdin.take()) {
             // its own thread: a child that writes a full stdout pipe before reading stdin must not block this call; the pipe
             // closes when the thread drops it (end of input for the child)
@@ -268,15 +268,32 @@ impl System {
             (Duration::from_millis(defaults::num("devswarm_act.poll_fast_ms")), Duration::from_millis(defaults::num("devswarm_act.poll_slow_ms")));
         let mut timed_out = false;
         let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break Some(s),
-                Ok(None) => {}
-                Err(_) => break None,
+            if let Some(group) = &tracked {
+                // try_wait reaps an exited child. Reserve its PID through the
+                // pipe grace period so neither shutdown nor a late pipe can
+                // signal an unrelated group that reused the number.
+                match group.exited() {
+                    Ok(true) => break None,
+                    Ok(false) => {}
+                    Err(_) => {
+                        // Unable to prove ownership. Stop targeting the group
+                        // before falling back to the ordinary child wait.
+                        drop(tracked.take());
+                        continue;
+                    }
+                }
+            } else {
+                match child.try_wait() {
+                    Ok(Some(s)) => break Some(s),
+                    Ok(None) => {}
+                    Err(_) => break None,
+                }
             }
             if started.elapsed() >= limit {
                 timed_out = true;
                 if let Some(group) = &tracked {
                     group.kill(); // the whole group, before the leader is reaped
+                    break None;
                 }
                 crate::discard::harmless(child.kill()); // keep: the child may have exited between the check and the kill
                 break child.wait().ok();
@@ -289,9 +306,15 @@ impl System {
             rx.map(|r| r.finish(grace)).map(|(b, d, e)| (String::from_utf8_lossy(&b).into_owned(), d, e)).unwrap_or((String::new(), false, true))
         };
         let ((stdout, truncated, out_ended), (stderr, stderr_truncated, err_ended)) = (text(out_rx), text(err_rx));
-        if let (Some(group), false) = (&tracked, out_ended && err_ended) {
-            group.kill(); // a holder of the pipes outlived the child: it ends here, and with it the readers
-        }
+        let status = if let Some(group) = tracked {
+            if !timed_out && !(out_ended && err_ended) {
+                group.kill();
+            }
+            drop(group); // unregister before releasing the PID
+            child.wait().ok()
+        } else {
+            status
+        };
         let code = status.and_then(|s| s.code());
         let signal = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
         RunResult {

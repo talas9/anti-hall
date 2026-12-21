@@ -631,13 +631,13 @@ var cb = {
   // messages and tiers from that one decision and never asks the lookup again; undefined lifts it.
   pinChild: function (child) { cb.pinned = typeof child === 'boolean' ? child : undefined; },
   // The last known role for advisory evaluation, without waiting. A stale lead cannot relax the hard stop.
-  // A null child defers evaluation until refresh unless no held row can answer (permanent).
+  // Defer advice only while the first lookup is pending. Failed lookups can retry independently.
   childRole: function () {
     var h = spawn.harnessServed(false);
-    if (h === null) { var legacy = ah.env.get(ah.cfg('devswarm_prompt.branch_env')); return { child: legacy !== null && legacy.trim() !== '', permanent: false }; }
-    if (h.cold === true) return { child: null, permanent: h.uncacheable === true };
-    if (h.unresolved === true) return { child: null, permanent: true };
-    return { child: h.child === true, permanent: false, staleLead: h.staleLead === true };
+    if (h === null) { var legacy = ah.env.get(ah.cfg('devswarm_prompt.branch_env')); return { child: legacy !== null && legacy.trim() !== '', defer: false }; }
+    if (h.cold === true) return { child: null, defer: h.uncacheable !== true && h.failed !== true };
+    if (h.unresolved === true) return { child: null, defer: false };
+    return { child: h.child === true, defer: false, staleLead: h.staleLead === true };
   },
   // The chat id of the session's OWN Orca chat, or null when it is not on the chat surface (the harness is not Orca, no chat mark, no id).
   ownChat: function (p) {

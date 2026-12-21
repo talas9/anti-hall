@@ -133,6 +133,7 @@ fn cached_json(c: &crate::harness::detect::Cached) -> String {
     v["cold"] = json!(c.cold);
     v["refresh"] = json!(c.refresh);
     v["uncacheable"] = json!(c.uncacheable);
+    v["failed"] = json!(c.failed);
     v.to_string()
 }
 
