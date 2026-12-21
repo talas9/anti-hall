@@ -1902,6 +1902,15 @@ fn codex_same_hooks_file_is_only_reported_as_global() {
     fs::create_dir_all(sc.cwd.join(".codex")).unwrap();
     symlink(sc.home.join(".codex/hooks.json"), sc.cwd.join(".codex/hooks.json")).unwrap();
     check(&sc);
+
+    // Sharing the hook file does not make separate feature settings identical.
+    sc.put(".codex/config.toml", b"[features]\nhooks = true\n");
+    fs::write(sc.cwd.join(".codex/config.toml"), b"[features]\nhooks = false\n").unwrap();
+    let d = sc.doctor(&[]);
+    d.lacks("can run twice");
+    d.has("warn", &["Codex config.toml (project)", "not enabled"]);
+    d.has("ok", &["Codex config.toml (global)", "has the hooks feature enabled"]);
+    d.lacks("Codex hooks.json (project)");
 }
 
 #[test]

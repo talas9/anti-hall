@@ -294,6 +294,10 @@ fn duplicate_session_rows_prefer_the_checkout_containing_cwd() {
 #[test]
 fn duplicate_sessions_cannot_turn_a_cd_into_a_nested_lane_identity() {
     let fx = fixture("nested-duplicate");
+    // A missing session record would let coSilent bypass the ownership check.
+    let sessions = std::path::Path::new(&fx.h).join(".claude/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(sessions.join("s1.json"), json!({"sessionId":"s1","pid":std::process::id()}).to_string()).unwrap();
     let wt = format!("{}/.wt/lane", fx.repo);
     linked_lane(&fx, &wt);
     write_summary(
