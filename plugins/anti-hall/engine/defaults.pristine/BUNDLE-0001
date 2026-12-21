@@ -1813,7 +1813,7 @@ doc = "The step that clears an ambiguous wrapper parse block."
 value = "use explicit wrapper options and command arguments."
 |AH-END
 |AH-ENTRY-0
-burn.toml	31249	11814631d76a7c6b44d737882ecc24e8f84ecb8fdbf0b780636d1335496318f7
+burn.toml	31383	0dd5bd968ae53f1f41452dc0f50d559fed572392936f0a4eb33f1927973fb7f4
 # Burn breaker (GH #270): tokens spent versus outcome. The agent tracker (src/agents/signals.rs) counts the tokens an agent spent since its
 # last outcome (a commit, a finished step, a passing check, a new file) inside the waste window. Soft line: warn the agent through its
 # next tool-call context and notify the coordinator's wake feed. Hard line: the `burn-breaker` check (engine/logic/burn-breaker.js,
@@ -1831,7 +1831,7 @@ value = "burn-breaker"
 
 [burn.summary]
 doc = "One-line description of the burn-breaker check in the generated reference."
-value = "Hold wasteful subagents at the hard burn limit. PreToolUse on every tool, subagents only: while the agent tracker holds the hard burn flag (tokens spent since the last commit, finished step, passing check or new file past burn.hard_tokens_no_outcome) blocks every call except commit (any message form, burn.heredoc), push, status, the restore class (burn.restore_bash_res), read-only inspection commands (grep, rg, ls, cat, head, tail, wc, git log/diff/show, bare or by absolute path), the Read and Skill tools and SendMessage (the report); a successful commit lifts the pause at once (PostToolUse, burn.post); an error while judging allows (GH #458)."
+value = "Hold wasteful subagents at the hard burn limit. PreToolUse on every tool, subagents only: while the agent tracker holds the hard burn flag (tokens spent since the last commit, finished step, passing check or new file past burn.hard_tokens_no_outcome) blocks every call except commit (any message form, burn.heredoc), push, status, the restore class (burn.restore_bash_res), read-only inspection commands (grep, rg, ls, cat, head, tail, wc, git log/diff/show, bare or by absolute path), the Read tool and SendMessage (the report); a successful commit lifts the pause at once (PostToolUse, burn.post); an error while judging allows (GH #458)."
 
 [burn.soft_tokens_no_outcome]
 doc = "Soft line: tokens (cache reads weighted by agent_tracker.limits.cache_read_pct) spent since the last outcome, within agent_tracker.limits.waste_window_ms, at which the agent is warned and the coordinator notified. 0 = no soft line. Chosen from the 2026-10-23 incident (alerts of 1.5M to 7.7M per 30 minutes with no commit)."
@@ -1878,8 +1878,8 @@ doc = "Hook payload field that names a subagent; a call without it is the main s
 value = "agent_id"
 
 [burn.allowed_tools]
-doc = "Tools a blocked subagent may still call: SendMessage carries its final report; Read and Skill only look (the block message offers read-only inspection, and a paused worker needs to read a file or a skill to finish its report) and write nothing."
-value = ["SendMessage", "Read", "Skill"]
+doc = "Tools a blocked subagent may still call: SendMessage carries its final report; Read only looks (the block message offers read-only inspection, and a paused worker needs to read a file to finish its report) and writes nothing. The Skill tool is not listed (PR #1533): a context:fork skill runs in a subagent the breaker has no marker for, and a skill's `!` command lines run shell, so a skill is not read-only."
+value = ["SendMessage", "Read"]
 
 [burn.report_tools]
 doc = "Tools whose write into a report path (burn.report_path_res) passes while the breaker blocks, and lifts it: writing the report is the outcome the block asks for."
@@ -2011,7 +2011,7 @@ value = "commit what works (a successful commit lifts the pause at once), or sav
 
 [burn.msg_allowed]
 doc = "Allowed line of the block: what stays possible while the breaker holds."
-value = "git commit/add/push/status/log/diff (any `git commit -m` message, the heredoc form too, `-F <file>`, or `git -c user.name=<v> -c user.email=<v> commit`; no other `git -c`), restore/rollback/revert/cleanup commands, the Read and Skill tools, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd (bare or by absolute path such as /usr/bin/grep, with `2>/dev/null` or a `| head`/`| cut` tail), read-only gh checks, cargo build/check/clippy, report writes, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
+value = "git commit/add/push/status/log/diff (any `git commit -m` message, the heredoc form too, `-F <file>`, or `git -c user.name=<v> -c user.email=<v> commit`; no other `git -c`), restore/rollback/revert/cleanup commands, the Read tool, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd (bare or by absolute path such as /usr/bin/grep, with `2>/dev/null` or a `| head`/`| cut` tail), read-only gh checks, cargo build/check/clippy, report writes, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
 
 [burn.msg_override]
 doc = "How the user can lift the block (shown on the last line)."

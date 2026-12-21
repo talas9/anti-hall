@@ -3317,7 +3317,7 @@ fn burn_breaker_a_successful_commit_result_lifts_the_pause_at_once_1531() {
 }
 
 /// Issue #1531 (2, 3, 6): the remedies the block message names work. `git -c user.name=.. -c user.email=.. commit` is accepted (and only
-/// that `git -c` form: any other key, a trailing other subcommand, or a program-naming value stays refused), Read and Skill pass,
+/// that `git -c` form: any other key, a trailing other subcommand, or a program-naming value stays refused), Read passes (Skill does not, PR #1533),
 /// read-only commands pass by absolute path and with a `2>/dev/null` or `| cut` tail, while a write, a network command, an unknown
 /// directory and a redirect to a file stay refused; and the block text names these ways out.
 #[test]
@@ -3331,10 +3331,11 @@ fn burn_breaker_the_named_remedies_work_1531() {
     let verdict = |p: Value| run_forced("burn-breaker", &p, &e);
     let blocked = |p: Value| matches!(verdict(p), Some(Some(Verdict::Exact(x))) if x.code == 2);
     let bash = |c: &str| json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
-    for tool in ["Read", "Skill", "SendMessage"] {
+    for tool in ["Read", "SendMessage"] {
         assert!(!blocked(json!({"tool_name": tool, "agent_id": "a1", "tool_input": {"file_path": "/x"}})), "{tool} passes");
     }
-    for tool in ["Write", "Edit", "Agent", "WebFetch", "NotebookEdit"] {
+    // PR #1533 review (P2): a Skill is not read-only (a context:fork skill runs a subagent with no marker, and its `!` lines run shell)
+    for tool in ["Skill", "Write", "Edit", "Agent", "WebFetch", "NotebookEdit"] {
         assert!(blocked(json!({"tool_name": tool, "agent_id": "a1", "tool_input": {"file_path": "/src/main.rs"}})), "{tool} stays paused");
     }
     for ok in [
@@ -3402,7 +3403,8 @@ fn burn_breaker_the_named_remedies_work_1531() {
     };
     assert!(reason.contains("commit") && reason.contains("lifts the pause at once"), "the short text offers the commit that works: {reason}");
     let allowed = crate::defaults::text("burn.msg_allowed");
-    for named in ["user.name", "Read and Skill", "/usr/bin/grep", "2>/dev/null"] {
+    assert!(!allowed.contains("Skill"), "the allowed line names no Skill tool: {allowed}");
+    for named in ["user.name", "the Read tool", "/usr/bin/grep", "2>/dev/null"] {
         assert!(allowed.contains(named), "the allowed line (saved in the details) names {named:?}: {allowed}");
     }
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
