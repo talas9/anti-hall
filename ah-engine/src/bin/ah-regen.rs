@@ -115,9 +115,14 @@ fn targets(repo: &Path) -> Vec<Target> {
 }
 
 fn main() {
+    let repo = arg("--repo").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+    // the files are generated from the checkout being regenerated, never from an installed plugin that may be an older release
+    // (a new defaults key would then be "missing"); an explicit AH_ENGINE_PLUGIN_ROOT still decides when it is set
+    if ah_engine::bootstrap::explicit_root().is_none() {
+        ah_engine::bootstrap::set_root_flag(repo.join("plugins/anti-hall"));
+    }
     ah_engine::init();
     let check = env::args().any(|a| a == "--check");
-    let repo = arg("--repo").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
     let (mut stale, mut total) = (0usize, 0usize);
     let mut obsolete = false;
     let generated = targets(&repo);
