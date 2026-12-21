@@ -1173,11 +1173,18 @@ impl Doc<'_> {
             }
             if !node.is_empty() {
                 let first: String = node[0].1.chars().take(self.cmd_chars()).collect();
+                // Relative hook_files entries are the project's Codex file.
+                let fix = if f.is_relative() {
+                    self.s.text("doctor_msg.codex_project_fix")
+                } else {
+                    self.s.text("doctor_l.node_install_fix")
+                };
                 self.health_fail(
                     "x.health_node_entry",
                     &[
                         ("file", &shown),
                         ("n", &node.len().to_string()),
+                        ("fix", &fix),
                         ("first", &first),
                     ],
                 );
