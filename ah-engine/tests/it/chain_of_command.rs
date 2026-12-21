@@ -235,8 +235,16 @@ fn codex_primary_in_an_external_clone_uses_the_clone_summary_for_identity() {
     let start = run_from(&fx, &clone, "Bash", json!({"command":"ah-engine mesh spawn x -p 'PR #8888'"}), &[]);
     assert!(refused(&start), "{start}");
 
-    // The same cwd without the Primary's session match is the registered clone worker.
+    // No matching session, but the clone is registered to a different session.
+    // Only the unique, path-verified main partition can identify the Primary.
     sum["workspaces"][&own]["sessionId"] = Value::Null;
+    sum["workspaces"]["CLONE"]["sessionId"] = json!("other");
+    write_summary(&context, &sum);
+    let start = run_from(&fx, &clone, "Bash", json!({"command":"ah-engine mesh spawn x -p 'PR #8888'"}), &[]);
+    assert!(refused(&start), "{start}");
+
+    // Without a session on either row the caller is the registered clone worker.
+    sum["workspaces"]["CLONE"]["sessionId"] = Value::Null;
     write_summary(&context, &sum);
     let worker = |path: &str| run_from(&fx, &clone, "Edit", json!({"file_path":path}), &[]);
     assert!(!worker("src/lib.rs").contains("live lane"));
@@ -281,6 +289,60 @@ fn duplicate_session_rows_prefer_the_checkout_containing_cwd() {
     let start = |issue| run_from(&fx, &wt, "Bash", json!({"command":format!("ah-engine mesh spawn x -p 'PR #{issue}'")}), &[]);
     assert!(!refused(&start(8888)));
     assert!(refused(&start(7777)));
+}
+
+#[test]
+fn duplicate_sessions_cannot_turn_a_cd_into_a_nested_lane_identity() {
+    let fx = fixture("nested-duplicate");
+    let wt = format!("{}/.wt/lane", fx.repo);
+    linked_lane(&fx, &wt);
+    write_summary(
+        &fx,
+        &json!({"workspaces":{
+            "MAIN":{"worktreePath":fx.repo,"sessionId":"s1","working_on":"PR #7777"},
+            "LANE":{"worktreePath":wt,"sessionId":"s1","working_on":"PR #8888"}
+        }}),
+    );
+    let main = run_from(&fx, &wt, "Write", json!({"file_path":format!("{}/.anti-hall/progress/new.md",fx.repo)}), &[]);
+    assert!(!main.contains("live lane"), "{main}");
+    let lane = run_from(&fx, &wt, "Edit", json!({"file_path":"src/lib.rs"}), &[]);
+    assert!(lane.contains("live lane") && lane.contains("LANE"), "{lane}");
+    let start = run_from(&fx, &wt, "Bash", json!({"command":"ah-engine mesh spawn x -p 'PR #8888'"}), &[]);
+    assert!(refused(&start), "{start}");
+}
+
+#[test]
+fn duplicate_sessions_without_a_matching_checkout_do_not_pick_a_caller() {
+    let fx = fixture("no-match");
+    write_summary(
+        &fx,
+        &json!({"workspaces":{
+            "A":{"worktreePath":format!("{}/ws-1", fx.h),"sessionId":"s1","working_on":"PR #7777"},
+            "B":{"worktreePath":format!("{}/ws-2", fx.h),"sessionId":"s1","working_on":"PR #8888"}
+        }}),
+    );
+    for issue in [7777, 8888] {
+        assert!(!refused(&spawn(&fx, &format!("ah-engine mesh spawn x -p 'PR #{issue}'"))));
+    }
+}
+
+#[test]
+fn nested_lane_with_a_served_workspace_id_keeps_its_checkout() {
+    let fx = fixture("nested-served");
+    let wt = format!("{}/.wt/lane", fx.repo);
+    linked_lane(&fx, &wt);
+    let id = "76cf862f-4dbd-4a14-904b-b84c8e255743";
+    write_summary(
+        &fx,
+        &json!({"workspaces":{
+            "MAIN":{"worktreePath":fx.repo,"sessionId":null,"working_on":"PR #7777"},
+            (id):{"worktreePath":wt,"sessionId":null,"working_on":"PR #8888"}
+        }}),
+    );
+    let env = [("DEVSWARM_BUILDER_ID", id)];
+    let edit = |path: &str| run_from(&fx, &wt, "Edit", json!({"file_path":path}), &env);
+    assert!(!edit("src/lib.rs").contains("live lane"));
+    assert!(edit(&format!("{}/src/lib.rs", fx.repo)).contains("live lane"));
 }
 
 #[test]
