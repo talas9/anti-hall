@@ -133,6 +133,8 @@ fn ticks_unarmed(h: &Path, st: &mut State, at: &[u64]) {
 #[test]
 fn a_normal_agent_is_counted_once_and_raises_nothing() {
     let h = home("normal");
+    let w = work_repo("normal");
+    let commit = landed_commit(&w, 1);
     let n = now0();
     let p = sess(&h, "s1");
     let dup = asst(n - 2 * MIN, "m3", 7, 3, json!([{"type": "text", "text": "done"}]), Some("end_turn"));
@@ -142,7 +144,7 @@ fn a_normal_agent_is_counted_once_and_raises_nothing() {
             prompt(n - 9 * MIN, "/w"),
             tool(n - 8 * MIN, "m1", 100, "u1", "Edit", json!({"file_path": "/w/a.rs"})),
             result(n - 7 * MIN, "u1", "ok", false),
-            tool(n - 6 * MIN, "m2", 200, "u2", "Bash", json!({"command": "git commit -m x"})),
+            tool(n - 6 * MIN, "m2", 200, "u2", "Bash", json!({"command": commit})),
             result(n - 5 * MIN, "u2", "ok", false),
             dup.clone(),
             dup,
@@ -157,6 +159,7 @@ fn a_normal_agent_is_counted_once_and_raises_nothing() {
     assert_eq!(state::of(a), state_name("waiting"));
     assert!(queue(&h, "s1").is_empty());
     assert_eq!(a.samples.len(), 2, "a series sample per tick");
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
 /// The cost report (GH #270): tokens, commits, pushes and guard fires per agent, and tokens per outcome.
@@ -379,10 +382,90 @@ fn burn_without_outcome_warns_at_the_soft_line_blocks_at_the_hard_line_and_a_com
     assert!(agent(&st, "s1").flags.contains_key("burn_hard"), "{:?}", agent(&st, "s1").flags.keys().collect::<Vec<_>>());
     assert!(marker.exists());
     // a commit is an outcome: the count restarts and the marker goes
-    append(&p, &[tool(n + 26 * MIN, "m3", 10, "u1", "Bash", json!({"command": "git commit -m done"})), result(n + 27 * MIN, "u1", "ok", false)]);
+    let w = work_repo("burn");
+    let commit = landed_commit(&w, 1);
+    append(&p, &[tool(n + 26 * MIN, "m3", 10, "u1", "Bash", json!({"command": commit})), result(n + 27 * MIN, "u1", "ok", false)]);
     ticks(&h, &mut st, &[n + 28 * MIN]);
     assert!(!agent(&st, "s1").flags.contains_key("burn_hard") && !agent(&st, "s1").flags.contains_key("burn_soft"));
     assert!(!marker.exists());
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+}
+
+/// A git work tree OUTSIDE every temp directory (a commit in a scratch repository under agent_tracker.repo_state.tmp_prefixes is no
+/// outcome, PR #1533): under this crate's target directory, one tracked file committed.
+fn work_repo(tag: &str) -> PathBuf {
+    let w = PathBuf::from(format!("{}/target/ah-test-repos/{tag}-{}", env!("CARGO_MANIFEST_DIR"), std::process::id()));
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: a leftover of an earlier run
+    std::fs::create_dir_all(&w).unwrap();
+    std::fs::write(w.join("tracked.txt"), "v0\n").unwrap();
+    git_in(&w, &["init", "-q"]);
+    git_in(&w, &["add", "-A"]);
+    git_in(&w, &["commit", "-qm", "init"]);
+    w
+}
+
+/// A real change committed in the work tree `w` (as the agent's call did), and the command the transcript shows for it: a commit
+/// earns credit only when it changed HEAD's tree (PR #1533).
+fn landed_commit(w: &Path, k: u64) -> String {
+    std::fs::write(w.join("tracked.txt"), format!("change {k}\n")).unwrap();
+    git_in(w, &["commit", "-qam", "step"]);
+    format!("git -C {} commit -am step", w.display())
+}
+
+/// PR #1533 review (P1): the tracker credits a commit only when it changed HEAD's tree in a real work tree outside the temp directories
+/// (script::host_git, the judge the burn-breaker PostToolUse lift shares). An empty commit, an amend that changes nothing and a commit
+/// in a scratch repository under a temp directory keep the burn count and the pause; a commit with a change resets both.
+#[test]
+fn a_commit_that_changes_nothing_earns_no_credit_1533() {
+    let w = work_repo("burn1533");
+    let run = |tag: &str, cwd: &Path, setup: &dyn Fn(), cmd: &str| -> bool {
+        let h = home(tag);
+        let n = now0();
+        let p = sess(&h, "s1");
+        let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("s1.json");
+        write(&p, &[prompt(n - 2 * MIN, &cwd.to_string_lossy()), asst(n - MIN, "m0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+        let mut st = State::default();
+        ticks(&h, &mut st, &[n]);
+        append(&p, &[asst(n + 19 * MIN, "m1", 3_500_000, 10, json!([{"type": "text", "text": "reading"}]), None)]);
+        ticks(&h, &mut st, &[n + 20 * MIN]);
+        assert!(marker.exists(), "{tag}: paused before the commit");
+        setup();
+        append(&p, &[tool(n + 26 * MIN, "m3", 10, "u1", "Bash", json!({"command": cmd})), result(n + 27 * MIN, "u1", "[main 1a2b3c] x", false)]);
+        ticks(&h, &mut st, &[n + 28 * MIN]);
+        !marker.exists()
+    };
+    let change = |k: usize| {
+        std::fs::write(w.join("tracked.txt"), format!("v{k}\n")).unwrap();
+        git_in(&w, &["commit", "-qam", "work"]);
+    };
+    assert!(run("c1533-real", &w, &|| change(1), "git commit -am 'work'"), "a commit with a change resets the burn and lifts the pause");
+    assert!(
+        !run("c1533-empty", &w, &|| git_in(&w, &["commit", "-q", "--allow-empty", "-m", "e"]), "git commit --allow-empty -m e"),
+        "an empty commit earns nothing"
+    );
+    assert!(
+        !run(
+            "c1533-amend",
+            &w,
+            &|| {
+                change(2);
+                git_in(&w, &["commit", "-q", "--amend", "--no-edit"])
+            },
+            "git commit --amend --no-edit"
+        ),
+        "an amend that changes nothing earns nothing"
+    );
+    assert!(run("c1533-cd", Path::new("/"), &|| change(3), &format!("cd {} && git commit -am 'work'", w.display())), "the `cd` is followed");
+    assert!(run("c1533-dash-c", Path::new("/"), &|| change(4), &format!("git -C {} commit -am 'work'", w.display())), "`git -C` is followed");
+    let t = home("c1533-scratch").join("x");
+    git_repo(&t);
+    let scratch_change = || {
+        std::fs::write(t.join("tracked.txt"), "v1\n").unwrap();
+        git_in(&t, &["commit", "-qam", "work"]);
+    };
+    assert!(!run("c1533-tmp", &t, &scratch_change, "git commit -am 'work'"), "a commit in a scratch repository under a temp directory earns nothing");
+    assert!(!run("c1533-nowhere", Path::new("/w"), &|| change(5), "git commit -am 'work'"), "no repository: nothing");
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
 /// GH #458 / PR #472 soft outcomes. Threat model: an ACCIDENTAL runaway (a loop, polling, waiting), not deliberate spoofing. A live probe
@@ -458,7 +541,9 @@ fn a_test_run_in_flight_holds_off_the_pause_like_a_build_1531() {
     ticks(&h, &mut st, &[n + 2 * MIN]);
     assert!(agent(&st, "s1").flags.contains_key("burn_hard"));
     assert!(marker.exists(), "no call in flight: the pause stands");
-    for (k, cmd) in ["lockf -t 3600 /x/cargo-heavy.lock nice -n 10 cargo test -j4", "cargo nextest run", "node --test", "pytest -x", "npm test"].iter().enumerate() {
+    for (k, cmd) in
+        ["lockf -t 3600 /x/cargo-heavy.lock nice -n 10 cargo test -j4", "cargo nextest run", "node --test", "pytest -x", "npm test"].iter().enumerate()
+    {
         let t = n + (3 + 2 * k as u64) * MIN;
         let id = format!("t{k}");
         append(&p, &[tool(t, &format!("mt{k}"), 10, &id, "Bash", json!({"command": cmd}))]);
@@ -791,7 +876,9 @@ fn a4_the_episode_clock_starts_at_the_last_hard_outcome_not_the_first_soft_one_p
     let mut st = State::default();
     ticks(&h, &mut st, &[n]);
     // the last hard outcome: a commit at n+1
-    append(&p, &[tool(n + MIN, "m1", 10, "u1", "Bash", json!({"command": "git commit -m done"})), result(n + MIN, "u1", "ok", false)]);
+    let w = work_repo("a4-472");
+    let commit = landed_commit(&w, 1);
+    append(&p, &[tool(n + MIN, "m1", 10, "u1", "Bash", json!({"command": commit})), result(n + MIN, "u1", "ok", false)]);
     ticks(&h, &mut st, &[n + 2 * MIN]);
     let base = agent(&st, "s1").progress;
     assert!(base > 0);
@@ -807,6 +894,7 @@ fn a4_the_episode_clock_starts_at_the_last_hard_outcome_not_the_first_soft_one_p
     ticks(&h, &mut st, &[n + 42 * MIN]);
     assert_eq!(agent(&st, "s1").progress, base, "a probe is no hard outcome");
     assert!(marker.exists(), "the episode began at the commit 40 minutes ago: its hold-off budget is spent");
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
 // ---- drift --------------------------------------------------------------------------------------------------
@@ -2591,6 +2679,15 @@ fn spend_cycle(child: &Path, k: u64, b: u64) -> (Vec<String>, Vec<String>) {
             tool(b, &format!("k{k}"), 10, &format!("g{k}"), "Bash", json!({"command": "git commit -m step"})),
             result(b + 1000, &format!("g{k}"), "ok", false),
         ],
+        vec![asst(b + 2 * MIN, &format!("w{k}"), 700_000, 10, json!([{"type": "text", "text": "reading"}]), None)],
+    )
+}
+
+/// [`spend_cycle`] whose commit lands a real change in the work tree `w` (a commit earns credit only when it changed HEAD's tree, PR #1533).
+fn spend_cycle_in(w: &Path, k: u64, b: u64) -> (Vec<String>, Vec<String>) {
+    let commit = landed_commit(w, k);
+    (
+        vec![tool(b, &format!("k{k}"), 10, &format!("g{k}"), "Bash", json!({"command": commit})), result(b + 1000, &format!("g{k}"), "ok", false)],
         vec![asst(b + 2 * MIN, &format!("w{k}"), 700_000, 10, json!([{"type": "text", "text": "reading"}]), None)],
     )
 }
@@ -4915,6 +5012,7 @@ fn a_build_exempts_only_while_its_background_task_is_outstanding() {
                     writes: Vec::new(),
                     amp: false,
                     cwd: String::new(),
+                    commit_dir: String::new(),
                     blocker_task: String::new(),
                 },
             );
@@ -8010,6 +8108,7 @@ fn n862_past_the_hard_token_budget_the_nudge_blocks_the_stop() {
     let (h, n, child) = nudge_home("n862-tokens");
     drained();
     let mut st = State::default();
+    let w = work_repo("n862");
     let b = defaults::raw("agent_nudge.budget");
     let (soft, hard) = (b.get("token_soft").and_then(V::as_integer).unwrap() as u64, b.get("token_hard").and_then(V::as_integer).unwrap() as u64);
     assert!(soft < hard);
@@ -8019,7 +8118,7 @@ fn n862_past_the_hard_token_budget_the_nudge_blocks_the_stop() {
     let mut spent = 0u64;
     rt_tick(&h, &child, &mut st, t + MIN, 0);
     while spent < soft - 700_000 {
-        let (commit, spend) = spend_cycle(&child, k, t);
+        let (commit, spend) = spend_cycle_in(&w, k, t);
         append(&child, &commit);
         append(&child, &spend);
         spent += 700_000;
@@ -8029,7 +8128,7 @@ fn n862_past_the_hard_token_budget_the_nudge_blocks_the_stop() {
     }
     assert!(!st.nudges.contains_key("abc"), "under soft nothing fires for a productive agent");
     while spent < hard {
-        let (commit, spend) = spend_cycle(&child, k, t);
+        let (commit, spend) = spend_cycle_in(&w, k, t);
         append(&child, &commit);
         append(&child, &spend);
         spent += 700_000;
@@ -8042,6 +8141,7 @@ fn n862_past_the_hard_token_budget_the_nudge_blocks_the_stop() {
     assert!(st.nudges.contains_key("abc"), "soft was passed: the advisory fired");
     let rows = rt_escalation_rows(&e);
     assert!(rows.iter().any(|r| r["child"] == "abc" && r["block"] == true && r["hard"] == true), "hard budget: block row: {rows:?}");
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
 // ---- slice B4: a lock-queued wait is not a stall and not waste ----------------------------------------------------------------

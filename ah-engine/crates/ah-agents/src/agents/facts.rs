@@ -537,6 +537,7 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
     let mut push = false;
     let mut amp = false;
     let mut call_dir = if cwd.is_empty() { a.cwd.clone() } else { cwd.to_string() };
+    let mut commit_dir = String::new();
     let mut blocker_task = String::new();
     if is_edit {
         a.edits += 1;
@@ -575,6 +576,7 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         // PR #472: the command is read by the engine shell splitter (host_shell::split_detailed, the scanner the `command` check and the
         // burn breaker's commit exemption use): its top-level segments hold no comment and no heredoc body, and its delimiters say
         // which segment runs in the background (agent_tracker.bg_delims). The class, the push and the written files come from them.
+        let raw_cmd = arg;
         let (segs, delims) = crate::script::host_shell::split_detailed(arg);
         let bgd = defaults::raw("agent_tracker.bg_delims").strings();
         amp = delims.iter().any(|d| bgd.iter().any(|b| b == d));
@@ -594,6 +596,10 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         push = seg_hit("push");
         if seg_hit("commit") {
             class = "commit".into();
+            // where the commit runs (its `cd`s and `git -C` followed): its HEAD tree decides the credit at the result (PR #1533)
+            let base = if cwd.is_empty() { a.cwd.as_str() } else { cwd };
+            let home = crate::bootstrap::owner_home();
+            commit_dir = crate::script::host_git::commit_dir(base, raw_cmd, home.as_deref()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
         } else if ran_hit("merge") {
             // per segment, like commit and push: the merge and deploy patterns are anchored at the program a segment runs, so matched
             // against the joined segments they saw only the first one (`cd repo && gh pr merge 840` was no merge, #972 class 3)
@@ -702,7 +708,7 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
     if !id.is_empty() {
         let bg = tools("shell").contains(&name) && input.get(tr("background")).and_then(Value::as_bool) == Some(true);
         let ack = tools("agent").contains(&name) && input.get(tr("background")).and_then(Value::as_bool) == Some(true);
-        a.pending.insert(id, Pending { name: name.to_string(), ts, label, class, bg, push, ack, writes, amp, cwd: call_dir, blocker_task });
+        a.pending.insert(id, Pending { name: name.to_string(), ts, label, class, bg, push, ack, writes, amp, cwd: call_dir, commit_dir, blocker_task });
         while a.pending.len() > lim("loop_window") as usize {
             let Some(k) = a.pending.iter().min_by_key(|(_, p)| p.ts).map(|(k, _)| k.clone()) else { break };
             a.pending.remove(&k);
@@ -883,10 +889,15 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
         a.progress += weight(&p.class);
     }
     if p.class == "commit" {
+        // counted as the agent's own commit either way (agent_waste's HEAD watch must not read it as someone else's); credited only
+        // when it changed HEAD's tree in a real work tree outside the temp directories (PR #1533: an empty commit, a no-op amend
+        // or a scratch repo's commit is no outcome)
         a.commits += 1;
-        a.changes += 1;
-        a.progress += weight("commit");
-        a.waste.reset_at = ts; // a commit in any repo the command ran git in starts the waste window afresh
+        if !p.commit_dir.is_empty() && crate::script::host_git::tree_changed(std::path::Path::new(&p.commit_dir)) {
+            a.changes += 1;
+            a.progress += weight("commit");
+            a.waste.reset_at = ts; // a commit in any repo the command ran git in starts the waste window afresh
+        }
     } else if p.class == "build" {
         if pat("build_pass").is_some_and(|r| r.is_match(&text)) && !pat("build_fail").is_some_and(|r| r.is_match(&text)) {
             a.builds_ok += 1;
@@ -907,25 +918,8 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
     }
 }
 
-/// The directory a `cd`/`pushd` segment (`toks`: its words) moves a shell call to, given the directory `dir` it ran in (None: not known):
-/// exactly one literal directory, no option, none of the `non_literal` characters, absolute or relative to `dir`. A word that stands
-/// for the home directory (`homes`: `~`, `$HOME`, `${HOME}`, alone or as the first path component, agent_tracker.cd_follow.home) is
-/// expanded to `home` first and only the rest is checked, so `cd ~/work/clone` is followed (issue #1531). Anything else, or a home
-/// word with no known home, leaves the directory unknown (None).
-pub fn follow_cd(toks: &[String], dir: Option<std::path::PathBuf>, non_literal: &str, homes: &[&str], home: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
-    let t = toks.get(1).filter(|t| toks.len() == 2 && !t.is_empty() && !t.starts_with('-'))?;
-    let literal = |rest: &str| !rest.chars().any(|c| non_literal.contains(c));
-    let by_home = homes.iter().find_map(|h| t.strip_prefix(h).filter(|rest| rest.is_empty() || rest.starts_with('/')));
-    if let Some(rest) = by_home {
-        let home = home.filter(|h| h.is_absolute())?;
-        let rest = rest.trim_start_matches('/');
-        return literal(rest).then(|| if rest.is_empty() { home.to_path_buf() } else { home.join(rest) });
-    }
-    if !literal(t) {
-        return None;
-    }
-    if std::path::Path::new(t.as_str()).is_absolute() { Some(std::path::PathBuf::from(t)) } else { dir.map(|b| b.join(t.as_str())) }
-}
+/// The `cd`/`pushd` follower the commit judge shares (moved to [`crate::script::host_git::follow_cd`], PR #1533).
+pub use crate::script::host_git::follow_cd;
 
 /// One event of the current burn episode (a soft outcome or a build launch, PR #472): a hard outcome since the episode began (progress
 /// moved) starts a new one at `ts`. burn.soft_hold caps the events and the length of an episode.

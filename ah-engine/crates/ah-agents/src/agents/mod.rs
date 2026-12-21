@@ -278,6 +278,10 @@ pub struct Pending {
     /// repository's state decides HARD credit).
     #[serde(default)]
     pub cwd: String,
+    /// A commit call: the directory its git commit runs in (its `cd`s and `git -C` followed, script::host_git), whose HEAD tree
+    /// must have changed for the commit to earn credit (PR #1533). Empty: not a commit, or the directory is unknown.
+    #[serde(default)]
+    pub commit_dir: String,
     /// A task update that writes this task's blocker fields: recorded in `Agent::blocker_writes` only when its result is no error.
     #[serde(default)]
     pub blocker_task: String,

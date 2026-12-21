@@ -248,12 +248,16 @@ function bbSucceeded(tr) {
   return true;
 }
 
-// PostToolUse of a Bash call: the commit that landed lifts the pause now, not at the tracker's next tick. Never blocks.
+// PostToolUse of a Bash call: the commit that landed and changed HEAD's tree (ahHost.commitTreeChanged) lifts the pause now, not at
+// the tracker's next tick. Never blocks.
 function bbPostLift(p, held) {
   var ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   if (ah.cfg('burn.bash_tools').indexOf(p.tool_name) < 0 || typeof ti.command !== 'string') return 'allow';
   try {
     if (!bbSucceeded(p.tool_response) || !bbLandedCommit(ti.command)) return 'allow';
+    // PR #1533: only a commit that changed HEAD's tree, in a real work tree outside the temp directories, is an outcome (an empty
+    // commit or an amend that changes nothing lifts nothing); the one judge the tracker's commit credit uses (agent_tracker.repo_state)
+    if (ahHost.commitTreeChanged(typeof p.cwd === 'string' ? p.cwd : '', ti.command, ah.home() || '') !== true) return 'allow';
   } catch (e) {
     return 'allow'; // doubt keeps the pause until the tracker's tick; it never blocks a result
   }
