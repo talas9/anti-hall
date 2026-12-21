@@ -565,13 +565,15 @@ fn owner_rig(grant: bool) -> Rig {
         git
     };
     if git().args(["cat-file", "-e", RELEASE]).output().unwrap().status.success() {
-        let out =
-            git().args(["grep", "--threads=1", "-hE", r"^\[[[:alnum:]_.-]+\]$", RELEASE, "--", "plugins/anti-hall/engine/defaults/*.toml"]).output().unwrap();
+        let out = git().args(["grep", "--threads=1", "-h", r"^\[", RELEASE, "--", "plugins/anti-hall/engine/defaults/*.toml"]).output().unwrap();
         assert!(out.status.success(), "{out:?}");
-        let text = String::from_utf8(out.stdout).unwrap();
-        let released: std::collections::HashSet<_> = text.lines().map(|h| &h[1..h.len() - 1]).collect();
+        // Match the loader's flattened keys, including quoted segments such as devswarm_rt."act.auto_archive.executor".
+        let text = String::from_utf8(out.stdout).unwrap().replace('"', "");
+        let released: std::collections::HashSet<_> = text.lines().filter_map(|h| h.strip_prefix('[')?.split_once(']').map(|(k, _)| k)).collect();
         assert!(released.contains("owner_force.reply_ok") && !released.contains("msg.client_what_write"));
-        for e in ah_engine::defaults::all().iter() {
+        // Read the full snapshot: a lazy cache has no source file names.
+        let entries = ah_engine::defaults::with_root(&crate::common::plugin_root(), None, ah_engine::defaults::all).unwrap();
+        for e in entries.iter() {
             if !released.contains(e.key) && (grant || !matches!(e.key, "roles.standing_forms" | "roles.sw_standing" | "roles.event_standing")) {
                 dropped.push((e.file, e.key));
             }
