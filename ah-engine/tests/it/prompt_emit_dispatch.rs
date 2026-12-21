@@ -130,44 +130,123 @@ fn check_form(name: &str, check: &str, payload: &str, extra: &[(&str, &str)]) ->
     String::from_utf8_lossy(&ch.wait_with_output().unwrap().stdout).to_string()
 }
 
+const RESET_PAYLOAD: &str = r#"{"session_id":"rs","cwd":"/tmp","hook_event_name":"SessionStart","source":"compact"}"#;
+
+fn reset_plugin(e: &Env) -> PathBuf {
+    let root = e.dir.join("plugin");
+    super::deploy_defaults_gate::copy_dir(&common::plugin_root().join("engine"), &root.join("engine"));
+    // As in reliability's cold-wrapper test, a debug daemon can take longer to bind than the release budget.
+    let file = root.join("engine/defaults/engine.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let (before, rest) = text.split_once("[client.cold_guard_wait_ms]").unwrap();
+    let (doc, value) = rest.split_once("\nvalue = ").unwrap();
+    let (_, after) = value.split_once('\n').unwrap();
+    std::fs::write(file, format!("{before}[client.cold_guard_wait_ms]{doc}\nvalue = {}\n{after}", common::READY_CEILING.as_millis())).unwrap();
+    root
+}
+
+fn reset_env(root: &Path) -> [(&'static str, &str); 3] {
+    let path = root.to_str().unwrap();
+    // The readiness budget is also capped by the overall late-reply window minus its margin.
+    [("AH_ENGINE_PLUGIN_ROOT", path), ("CLAUDE_PLUGIN_ROOT", path), ("AH_ENGINE_SLOW_FALLBACK_MAX_MS", "30000")]
+}
+
 #[test]
 fn session_start_marks_the_context_loss_through_the_dispatcher() {
     for in_process in [true, false] {
         let e = Env::new(if in_process { "reset-inproc" } else { "reset-daemon" });
         let map = e.map("SessionStart", "none");
         let args = ["hook", "--event", "SessionStart", "--fallback-map", map.to_str().unwrap()];
-        let p = serde_json::json!({"session_id": "rs", "cwd": "/tmp", "hook_event_name": "SessionStart", "source": "compact"}).to_string();
         let file = e.home().join(".anti-hall/emit-dedupe/dedupe-rs.json");
-        // through the daemon the first calls can find no daemon yet (nothing written), later ones are the check's
+        let root = if in_process { common::plugin_root() } else { reset_plugin(&e) };
         let start = std::time::Instant::now();
-        let mut attempts = 0;
-        let mut unanswered = 0;
-        for _ in 0..80 {
-            let (code, out, err) = e.run(&args, in_process, &p, &[]);
-            // the other SessionStart checks (verify-first-full, verify-first-orch, ...) answer with their own context: only the exit
-            // and stderr are asserted here, the reset is proven by the state file below
-            // through the daemon the first call can reach no daemon yet: the engine says so on stderr and lets the call through
-            assert!(
-                code == 0 && (err.is_empty() || (!in_process && err.starts_with("anti-hall: the engine did not answer this SessionStart call"))),
-                "{code} {err} {out}"
-            );
-            attempts += 1;
-            if !err.is_empty() {
-                unanswered += 1;
-            }
-            if file.exists() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        // Preserve a missing file or read error separately from an empty or incomplete record.
-        let read = std::fs::read_to_string(&file);
+        // The host sends this once. There is no later request to replay a lost reset.
+        let (code, out, err) = e.run(&args, in_process, RESET_PAYLOAD, &reset_env(&root));
         let elapsed = start.elapsed();
-        eprintln!("SessionStart in_process={in_process} attempts={attempts} unanswered={unanswered} elapsed={elapsed:?} reset={read:?}");
+        let read = std::fs::read_to_string(&file);
+        eprintln!("SessionStart in_process={in_process} elapsed={elapsed:?} reset={read:?}");
+        assert!(code == 0 && err.is_empty(), "{code} {err} {out}");
         let text = read.unwrap();
         assert!(text.starts_with("{\"__reset\":{\"resetAt\":") && text.contains("\"lastSeenAt\":"), "{text:?}");
         e.stop();
     }
+}
+
+fn expect_unanswered_reset(e: &Env, extra: &[(&str, &str)]) {
+    let map = e.map("SessionStart", "none");
+    let args = ["hook", "--event", "SessionStart", "--fallback-map", map.to_str().unwrap()];
+    let start = std::time::Instant::now();
+    let (code, out, err) = e.run(&args, false, RESET_PAYLOAD, extra);
+    let elapsed = start.elapsed();
+    assert_eq!(code, 0, "{err} {out}");
+    assert!(err.starts_with("anti-hall: the engine did not answer this SessionStart call"), "{err:?}");
+    assert!(!e.home().join(".anti-hall/emit-dedupe/dedupe-rs.json").exists());
+    assert!(elapsed < common::READY_CEILING / 2, "unexpected cold wait of {elapsed:?}");
+}
+
+#[test]
+fn session_start_warns_when_no_daemon_can_start() {
+    expect_unanswered_reset(&Env::new("reset-nospawn"), &[("AH_ENGINE_NOSPAWN", "1")]);
+}
+
+#[test]
+fn session_start_returns_immediately_with_an_empty_wait_list() {
+    let e = Env::new("reset-empty");
+    let root = reset_plugin(&e);
+    std::fs::create_dir_all(e.state()).unwrap();
+    std::fs::write(e.state().join("config.toml"), "[dispatch]\ncold_wait_events = []\n").unwrap();
+    expect_unanswered_reset(&e, &reset_env(&root));
+}
+
+#[test]
+fn session_start_returns_immediately_with_an_older_plugin() {
+    use ah_engine::{defaults, dispatch};
+    // The normal hook CLI rejects a mismatched schema before dispatch. Use the older-tree reader in a
+    // private process so swapping defaults, HOME and the state directory cannot affect other tests.
+    if let Some(root) = std::env::var_os("RESET_OLDER_FIXTURE") {
+        defaults::with_root_older(Path::new(&root), None, || {
+            assert!(!defaults::has("dispatch.cold_wait_events"));
+            let state = ah_engine::paths::dir();
+            std::fs::create_dir_all(&state).unwrap();
+            // Another client is starting the daemon. Waiting for it would spend the whole cold budget.
+            std::fs::write(state.join(defaults::text("files.spawn_lock")), "").unwrap();
+            let args = dispatch::Args { host: "claude".into(), event: "SessionStart".into(), tool: None, map: None };
+            let start = std::time::Instant::now();
+            let result = dispatch::run(RESET_PAYLOAD, &args);
+            assert_eq!(result.code, 0);
+            assert!(result.err.starts_with("anti-hall: the engine did not answer this SessionStart call"), "{:?}", result.err);
+            assert!(start.elapsed() < common::READY_CEILING / 2);
+            println!("older dispatch returned without waiting");
+        })
+        .unwrap();
+        return;
+    }
+    let e = Env::new("reset-older");
+    let root = reset_plugin(&e);
+    // Remove both copies. A key missing only from the edited file is restored from pristine.
+    common::remove_pristine_bundles(&root);
+    let file = root.join("engine/defaults/dispatch.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let (before, rest) = text.split_once("[dispatch.cold_wait_events]").unwrap();
+    let (_, after) = rest.split_once("\n[").unwrap();
+    let older = format!("{before}[{after}");
+    std::fs::write(file, &older).unwrap();
+    std::fs::write(root.join("engine/defaults.pristine/dispatch.toml"), older).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "prompt_emit_dispatch::session_start_returns_immediately_with_an_older_plugin", "--nocapture"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", e.home())
+        .env("AH_ENGINE_DIR", e.state())
+        .env("RESET_OLDER_FIXTURE", &root)
+        .env("AH_ENGINE_PLUGIN_ROOT", &root)
+        .env("CLAUDE_PLUGIN_ROOT", &root)
+        .env("AH_ENGINE_SLOW_FALLBACK_MAX_MS", "30000")
+        .current_dir(&e.dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("older dispatch returned without waiting"), "{out:?}");
+    assert!(!e.home().join(".anti-hall/emit-dedupe/dedupe-rs.json").exists());
 }
 
 #[test]

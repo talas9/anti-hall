@@ -136,6 +136,10 @@ value = { claude = 10000, codex = 10000 }
 doc = "Event-log detail when the joined additionalContext of an event is over the host's inline cap."
 value = "joined context is {len} characters, over the {cap} the host delivers inline"
 
+[dispatch.cold_wait_events]
+doc = "Additional events that wait for a starting daemon before sending their checks once. SessionStart resets prompt deduplication after context loss. The wait shares client.cold_guard_wait_ms within the normal client window. These events keep their own failure policy. An empty list restores immediate return on cold start."
+value = ["SessionStart"]
+
 [dispatch.guard_events]
 doc = "Events whose hooks can block (guards): PreToolUse and PermissionRequest decide a tool call (Claude ignores exit 2 on PermissionRequest, so a fail-closed exit 2 there is harmless, and the event stays listed so a hook registered on it later is guarded from the start), Stop and SubagentStop can refuse to let the agent finish. When the dispatcher cannot run the Node hook of such an event it fails CLOSED (exit 2 with dispatch.msg_fail_closed): a deferral there must never read as an allow (D74)."
 value = ["PreToolUse", "PermissionRequest", "Stop", "SubagentStop"]
