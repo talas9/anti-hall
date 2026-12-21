@@ -2580,3 +2580,49 @@ fn a_standing_form_not_lifted_reports_the_first_failing_reason() {
     let msg = ah_engine::defaults::render("roles.msg_standing_not_lifted", &[("reason", &"proof_refused:root_unknown")]);
     assert_eq!(msg, "The standing yes did not apply: proof_refused:root_unknown.");
 }
+
+/// T-1141 phase 1: a generic verb forwarded under `workspace` (`workspace.forward_verbs`) is gated exactly as under its old `devswarm`
+/// spelling. The `workspace` row used to list only `archive`/`unarchive`, so `workspace skip` ran for a subagent and a workspace
+/// child while `devswarm skip` was refused. Both lists are read from the shipped config, so a verb added to either is covered.
+#[test]
+fn a_forwarded_verb_is_refused_to_a_subagent_and_a_non_owner_under_both_spellings() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let old = roles::row("devswarm").unwrap();
+    let new = roles::row("workspace").unwrap();
+    let forwarded = ah_engine::defaults::list("workspace.forward_verbs");
+    let gated: Vec<&str> = old.owner_args.iter().copied().filter(|v| forwarded.contains(v)).collect();
+    assert!(gated.len() >= 5, "the owner-level devswarm verbs that are forwarded: {gated:?}");
+    let plain = env(&[("HOME", "/nonexistent")]);
+    let ws = env(&[("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_ID", "ws-1")]);
+    let unserved = ah_engine::harness::detect::RequestHarness::default();
+    let served = |f: &dyn Fn(&mut ah_engine::harness::detect::RequestHarness)| {
+        let mut h = ah_engine::harness::detect::RequestHarness::default();
+        h.name = Some("orca".to_string());
+        h.identity.insert("workspace_id".to_string(), Some("wt-1".to_string()));
+        h.require_resolved_lookup = true;
+        f(&mut h);
+        h
+    };
+    for verb in gated {
+        assert!(new.owner_args.contains(&verb), "workspace must list {verb} as owner-level like devswarm does");
+        let a = args(&[verb]);
+        for role in ["subagent", "workspace"] {
+            let (o, n) = (roles::check(role, "devswarm", &a, &plain), roles::check(role, "workspace", &a, &plain));
+            assert!(o.is_err() && n.is_err(), "{verb}: a {role} is refused under both spellings: {o:?} / {n:?}");
+        }
+        // non-owners by caller: a workspace child, an unresolved caller and a harness child
+        let cases = [
+            ("workspace child", &ws, unserved.clone(), false),
+            ("unresolved", &plain, served(&|h| h.role_unresolved = true), false),
+            ("harness child", &plain, served(&|h| h.is_child = true), false),
+        ];
+        for (who, e, h, agent) in cases {
+            let (o, n) = (roles::gate_for("devswarm", &a, e, &h, agent), roles::gate_for("workspace", &a, e, &h, agent));
+            assert!(o.is_err() && n.is_err(), "{verb}: {who} is refused under both spellings");
+            assert_eq!(o.map_err(|e| e.0), n.map_err(|e| e.0), "{verb}: {who}: same exit code");
+        }
+        // the main session runs it under both
+        assert!(roles::check("main", "devswarm", &a, &plain).is_ok() && roles::check("main", "workspace", &a, &plain).is_ok(), "{verb}: main");
+    }
+}
