@@ -3032,3 +3032,71 @@ fn free_reservations(e: &Env) {
         }
     }
 }
+
+/// Measure the command script itself, inside the same hook cache scope the daemon uses. A fresh
+/// process gives the trusted fake Orca its own registry and cache without mutating the test runner.
+#[test]
+fn orca_command_lookup_cost() {
+    use ah_engine::checks::Verdict;
+    use ah_engine::harness::{detect::sync_lookups_on_this_thread, lookup_cache::with_hook};
+    let Some(repo) = std::env::var_os("AH_TEST_COMMAND_LOOKUP") else {
+        let e = Env::on("cmd-lookup", Surface::OrcaChild);
+        let bin = e.dir.join("tmp/orca");
+        let src = std::fs::read_to_string(&bin).unwrap();
+        std::fs::write(&bin, src.replace("'worktree current')", "'worktree current') sleep 0.15;")).unwrap();
+        let out = Command::new(std::env::current_exe().unwrap())
+            .env_clear()
+            .envs(e.cmd(&[], Break::None).get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
+            .env("AH_TEST_COMMAND_LOOKUP", &e.repo)
+            .args(["--exact", "auto_rotate_e2e::orca_command_lookup_cost", "--nocapture"])
+            .output()
+            .unwrap();
+        let lines = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        eprintln!("{lines}");
+        assert!(out.status.success() && lines.contains("1 passed"), "{lines}");
+        return;
+    };
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let cwd = repo.to_str().unwrap();
+    let calls = Path::new(cwd).parent().unwrap().join("calls");
+    let runs = || std::fs::read_to_string(&calls).unwrap_or_default().lines().filter(|l| l.starts_with("worktree current")).count();
+    let check = |session: &str, command: &str| {
+        let mut pairs = std::env::vars().filter(|(k, _)| k != "ORCA_AGENT_SESSION_ID").collect::<Vec<_>>();
+        pairs.push(("ORCA_AGENT_SESSION_ID".into(), session.to_owned()));
+        let env = ah_engine::reqenv::RequestEnv::from_pairs(pairs);
+        let payload = serde_json::json!({"tool_name":"Bash","tool_input":{"command":command},"session_id":SID,"hook_event_name":"PreToolUse","cwd":cwd});
+        let calls_before = runs();
+        let before = sync_lookups_on_this_thread();
+        let start = std::time::Instant::now();
+        let v =
+            with_hook(Some(cwd), || ah_engine::script::run_forced("command", &payload, &serde_json::json!({}), "PreToolUse", &env)).expect("script answered");
+        let elapsed = start.elapsed();
+        let mut result = v.as_ref().unwrap();
+        while let Verdict::Routed(inner, _) = result {
+            result = inner;
+        }
+        let blocked = matches!(result, Verdict::Block(_)) || matches!(result,Verdict::Exact(x) if x.code == 2);
+
+        let sync = sync_lookups_on_this_thread() - before;
+        let ops = runs() - calls_before;
+        eprintln!("measure {session} {command} {elapsed:?} sync={sync} cli={ops} blocked={blocked}");
+        (blocked, sync, ops)
+    };
+    assert_eq!(check("chat", "git status"), (false, 0, 0));
+    for cmd in ["orca agent send --now", "orca terminal close foo"] {
+        assert_eq!(check("chat", cmd), (true, 0, 0));
+    }
+    for id in ["chat-a", "chat-b", "chat-c", "chat-d", "chat-e"] {
+        assert_eq!(check(id, "orca orchestration send --interrupt"), (true, 0, 0));
+    }
+    // Only literal close requests need the role. A second hook shares the fresh answer.
+    // A new session in the same directory must establish its own role.
+    let close = "orca terminal close --terminal term_a1";
+    for id in ["close-a", "close-b"] {
+        assert_eq!(check(id, close), (true, 1, 1));
+        let (blocked, _, cli) = check(id, close);
+        assert!(blocked);
+        assert_eq!(cli, 0);
+    }
+}
