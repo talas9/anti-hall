@@ -304,13 +304,13 @@ function fpReading(p) {
   return cb.cheapReading(p.session_id);
 }
 
-function fpBlock(p, cfg, tag, latch, role) {
+function fpBlock(p, cfg, tag, latch, role, pending) {
   if (!ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
   var result = fpReading(p);
   if (!result) return 'allow';
   // A child can have both a lower workspace cap and a higher Codex fallback.
-  // Keep the cap but use the lead fallback when the role is uncertain or changed.
-  var conservative = cfg.child && (role !== true || fpLatchRole(latch) === false);
+  // A pending lookup is not evidence of a lead. Failed lookups, conflicts and recorded leads keep the lower fallback.
+  var conservative = cfg.child && ((role !== true && !pending) || fpLatchRole(latch) === false);
   var fit = cb.fit(conservative ? Object.assign({}, cfg, { child: false }) : cfg, result, p), used = cb.usedOf(result);
   if (used === null || !(fit.hardTokens > 0) || used < fit.hardTokens) return 'allow';
   var late = cb.past(result, fit, 'clearTokens');
@@ -476,7 +476,8 @@ function fpDecide(p, opts, event) {
   var hardChild = fpHardRole(hardRole, fpLatchRole(latch));
   fpUnsure = hardRole === null;
   cb.pinChild(hardChild);
-  var hard = function () { return fpBlock(p, cb.resolveEffective(hardChild), tag, latch, hardRole); };
+  var pending = hardRole === null && (role.defer || role.staleLead);
+  var hard = function () { return fpBlock(p, cb.resolveEffective(hardChild), tag, latch, hardRole, pending); };
   if (latch.fired === true) return hard();
   // Check the workspace ceiling before the interval or the reservation can
   // let a lone caller or the reservation winner pass a limit its peers meet.
@@ -495,12 +496,14 @@ function fpDecide(p, opts, event) {
   if (!fpDue(tag, last)) { cb.pinChild(hardChild); return hard(); }
   // The stamp that rate-limits the NEXT evaluation is written only after this one's outcome (the order, its latch) is published: a call that
   // arrives meanwhile finds the reservation taken and the stamp old, so it meets the hard stop instead of passing in a gap between them.
-  try { return fpEvaluate(p, event, tag, now, last, hardRole, evalChild); } finally { fpStampWrite(fpStampRel(tag), String(now)); }
+  try { return fpEvaluate(p, event, tag, now, last, hardRole, evalChild, pending); } finally { fpStampWrite(fpStampRel(tag), String(now)); }
 }
 
-function fpEvaluate(p, event, tag, now, last, child, evalChild) {
+function fpEvaluate(p, event, tag, now, last, child, evalChild, pending) {
   var latch = cb.readLatch(tag);
   var cfg = cb.resolveEffective(evalChild);
+  // Keep the aged lead's advisory surface. Only the estimate changes while its role refreshes.
+  if (pending && fpLatchRole(latch) !== false) cfg = Object.assign({}, cfg, { pendingLane: true });
   var result = fpReading(p);
   var fr = result ? cb.freshness(p, result, cfg) : null;
   var vias = [cb.c('ctxbudget.ah_via_pct'), cb.c('ctxbudget.ah_via_tokens'), cb.c('ctxbudget.ah_via_workspace')];
