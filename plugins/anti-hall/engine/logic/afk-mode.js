@@ -272,11 +272,11 @@ function afkSessPresent(p, f, now) {
   afkWrite(se.rel, se.s);
 }
 
-// Whether a prompt is the owner typing: not a harness, teammate or hook text (afk.non_owner_prompt_res) and not a turn the host
+// Whether a prompt is the owner typing: not a harness, teammate or hook text (notice_turn.non_owner_prompt_res) and not a turn the host
 // scheduler delivered (a cron tick, any text; emit_dedupe.uncounted_origins).
 function afkOwnerPrompt(p) {
   var prompt = typeof p.prompt === 'string' ? p.prompt : '';
-  if (ah.cfg('afk.non_owner_prompt_res').some(function (r) { return ah.re.test(r, 'i', prompt); })) return false;
+  if (promptFrom.notOwner(prompt)) return false;
   return !dedupe.scheduledTurn(p.transcript_path, prompt);
 }
 

@@ -2119,6 +2119,12 @@ var laneWaste = {
 // scan saw is folded into the state (fold), so "advisor seen" and the newest offsets survive past the tail window. Every name,
 // size and pattern: advisor.* in advisor.toml. Reads fail open (null).
 'use strict';
+// Who sent a prompt: the one test for "this is not the owner typing" (notice_turn.non_owner_prompt_res, notice_turn.orca_mail_res).
+var promptFrom = {
+  orcaMail: function (t) { return typeof t === 'string' && ah.cfg('notice_turn.orca_mail_res').some(function (r) { return ah.re.test(r, 'i', t); }); },
+  notOwner: function (t) { return typeof t === 'string' && (promptFrom.orcaMail(t) || ah.cfg('notice_turn.non_owner_prompt_res').some(function (r) { return ah.re.test(r, 'i', t); })); },
+};
+
 var advisorKit = {
   // The tool names in `p`'s tool-list fields.
   payloadTools: function (p) {
@@ -2184,9 +2190,9 @@ var advisorKit = {
     if (e[ah.cfg('advisor.owner_skip_meta')] === true) return false;
     if (jx.isObj(e.origin) && typeof e.origin.kind === 'string' && ah.cfg('advisor.owner_origin_kinds').indexOf(e.origin.kind) < 0) return false;
     var c = e.message.content, skip = ah.cfg('advisor.non_owner_text_re');
-    if (typeof c === 'string') return c !== '' && !ah.re.test(skip, 'r', c);
+    if (typeof c === 'string') return c !== '' && !ah.re.test(skip, 'r', c) && !promptFrom.notOwner(c);
     if (!Array.isArray(c)) return false;
-    for (var k = 0; k < c.length; k++) if (jx.isObj(c[k]) && c[k].type === 'text' && typeof c[k].text === 'string' && !ah.re.test(skip, 'r', c[k].text)) return true;
+    for (var k = 0; k < c.length; k++) if (jx.isObj(c[k]) && c[k].type === 'text' && typeof c[k].text === 'string' && !ah.re.test(skip, 'r', c[k].text) && !promptFrom.notOwner(c[k].text)) return true;
     return false;
   },
   ts: function (e) { var t = typeof e.timestamp === 'string' ? Date.parse(e.timestamp) : NaN; return isFinite(t) ? t : -1; },

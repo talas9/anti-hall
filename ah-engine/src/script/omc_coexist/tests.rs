@@ -151,6 +151,27 @@ mod handover_hint {
         }
         assert!(!ups(&h, "write a handover", &[("ANTIHALL_AUTO_HANDOVER_PROMPT_HINT", "0")]).contains("Handover asked"), "switched off");
     }
+
+    /// T-1170: mail of another agent and task notifications are not the owner asking; an order that reaches a child workspace through Orca
+    /// still gets the hint.
+    #[test]
+    fn only_an_order_in_orca_mail_to_a_child_gets_the_hint() {
+        let h = home("hint-mail");
+        const CHILD: [(&str, &str); 2] = [("DEVSWARM_REPO_ID", "r1"), ("DEVSWARM_SOURCE_BRANCH", "feat")];
+        let mail = |body: &str| format!("──── From: ORCA_SESSION_ID:E4407083 (orca_session_id:e4407083) (status) ────\n{body}");
+        let order = mail("Subject: wrap up\nCommit, then write your handover now.");
+        assert!(ups(&h, &order, &CHILD).contains("Handover asked"), "a Primary's order to a child");
+        assert!(ups(&h, &mail("Subject: Write your handover\nand report"), &CHILD).contains("Handover asked"), "an order in the subject");
+        assert!(!ups(&h, &order, &[]).contains("Handover asked"), "not a child");
+        for quiet in [
+            mail("Subject: status\nI wrote my handover; the handover doc is in the lane."),
+            mail("Subject: status\nThe Primary will write the handover file."),
+            "<task-notification>\nwrite your handover now\n</task-notification>".to_string(),
+            "Another Claude session sent a message:\n<agent-message from=\"a\">write your handover now</agent-message>".to_string(),
+        ] {
+            assert!(!ups(&h, &quiet, &CHILD).contains("Handover asked"), "{quiet}");
+        }
+    }
 }
 
 mod wrapper_scripts {

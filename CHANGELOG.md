@@ -26,6 +26,12 @@ the update.
 - A shell comment is no longer read as a command: `# ... -> keep` was taken for a write to the file "keep" (T-1170).
 - Read-only roles may write temp and scratch files (test logs, reports, $TMPDIR) that lie in no git checkout, in Bash and with the edit tools; repositories, clones and worktrees under /tmp, links out of temp space and unknown targets stay blocked, and so does a clone inside a scratchpad, which Bash allowed before (T-1170).
 - The engine role guard reads a workspace id through a variable the same command assigns once to a plain literal, and a cat or python heredoc that no shell runs no longer counts as a call on another workspace; the owner-verb check is unchanged (T-1170).
+## Unreleased (plugin)
+
+- Engine: `worktreeConfig = true` in a repository's config was read as a `core.worktree` key, so in every linked worktree the handover path fell back to the current subfolder. Only `worktree = …` in `[core]` counts now (T-1170).
+- Messages of other agents (Orca mail and its announcement line, cross-session and agent messages, task notifications) are no longer read as the owner's: they arm no no-stop order, do not count as presence, are not the advisor guard's last owner message and get no task-capture directive. One rule now decides it (`notice_turn.non_owner_prompt_res`, `notice_turn.orca_mail_res`; `afk.non_owner_prompt_res` and `task_tracker.peer_prompt_re` are gone). "Handover asked" no longer fires on them, except for an order to write a handover in Orca mail to a child workspace (T-1170).
+- A "stop" with an object after it ("do not stop running work for it") no longer turns the no-stop state on (T-1170).
+- The no-stop hold leaves alone a task that states its wait (`blockedOn`, or a parked, blocked, waiting or `HELD` marker, for the same time limit as the idle-tasks check) and an in-progress task while a background Agent runs, and its message names the `owner` and `blockedOn` fields (T-1170).
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 

@@ -81,10 +81,6 @@ value = ".codex"
 doc = "What the quota advisory says when the outage has no end time."
 value = "(cooldown default)"
 
-[codex_handover.core_worktree_key]
-doc = "The key that, in a git directory's config, names a submodule checkout; a config holding it is left to the Node hook."
-value = "worktree"
-
 [codex_handover.date_max_ms]
 doc = "The largest time a JavaScript Date holds, in milliseconds either side of the epoch."
 value = 8640000000000000

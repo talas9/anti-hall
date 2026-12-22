@@ -28,11 +28,15 @@ function ahConsultJev(p, cfg, result) {
 
 // GH #981: a prompt that asks for a handover in plain words (ctxbudget.handover_hint_res) gets one line naming the anti-hall handover
 // skill and the exact path, so instruction text of another plugin (".omc/handoffs/") does not pick the place. '' when off or no match.
+// A prompt that is not the owner never asks, except an order in Orca mail to a child workspace (ctxbudget.handover_hint_order_res).
 function ahHandoverHint(p) {
   if (!ah.settings.bool('ctxbudget.handover_hint_setting') || typeof p.prompt !== 'string') return '';
   var prompt = p.prompt.slice(0, ah.cfgNum('ctxbudget.handover_hint_prompt_max'));
   var test = function (r) { return ah.re.test(r, 'i', prompt); };
-  if (!ah.cfg('ctxbudget.handover_hint_res').some(test) || ah.cfg('ctxbudget.handover_hint_skip_res').some(test)) return '';
+  var asked = promptFrom.notOwner(prompt)
+    ? promptFrom.orcaMail(prompt) && ah.cfg('ctxbudget.handover_hint_order_res').some(test) && cb.childWorkspace()
+    : ah.cfg('ctxbudget.handover_hint_res').some(test);
+  if (!asked || ah.cfg('ctxbudget.handover_hint_skip_res').some(test)) return '';
   var rel = null;
   try { rel = cb.orderPath(p); } catch (e) { rel = null; }
   if (rel === null) return '';
