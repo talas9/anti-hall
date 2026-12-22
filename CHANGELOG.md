@@ -12,6 +12,7 @@ the update.
 
 ## Unreleased (plugin)
 
+- The line that answers a handover request in a prompt now says it comes from the words of the message, not from a context limit (T-1170).
 - Two texts fit the Opus 5.6 prompting guide (T-1171): a new file the task needs no longer asks for a confirmation as "new scope", and the model policy no longer says that effort defaults to high (it differs per model; Opus 5.6 defaults to medium).
 - Four guard false positives (T-1168): "must be fixed before/first" is no longer flagged as a guess; "never contact or deploy" no longer steers to the deployer; a bare leading `P0` to `P3` in a task subject is kept as the priority of the suggested subject; the ship-it gate ignores scratch and temp files outside the repository on edit and patch calls, as it already did for shell writes.
 - The session-switch notice (T-1170) is for the main thread only, is told once per set of active switches (not again as a usage figure moves), no longer runs the agent-ceiling scan, and sessions that had used up its cap hear it again. A subagent's calls no longer use up the main thread's interval between notices.

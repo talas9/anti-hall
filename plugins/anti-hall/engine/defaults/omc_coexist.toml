@@ -98,7 +98,7 @@ unit = "chars"
 
 [ctxbudget.handover_hint_msg]
 doc = "The handover hint line. Placeholders: {skill} (how to load the skill on this host), {path} (the absolute path of this session's next handover)."
-value = "Handover asked: load {skill} and write the handover yourself at {path} (never under .omc/, .omx/ or another plugin's folder; resume reads only .anti-hall/handovers/)."
+value = "This message asks for a handover (its words, not a context limit): load {skill} and write the handover yourself at {path} (never under .omc/, .omx/ or another plugin's folder; resume reads only .anti-hall/handovers/)."
 
 [ctxbudget.handover_hint_skill_claude]
 doc = "How the handover hint names the handover skill on Claude Code."
