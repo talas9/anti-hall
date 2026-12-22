@@ -1,3 +1,6 @@
 /ah-core/src/bootstrap.rs install.json
 /ah-ops/src/operator/routine.rs update.lock
 /ah-agents/src/agents/cmw.rs workspace.create
+/ah-store/src/telemetry/route.rs telemetry.price_version_row_re
+/ah-store/src/telemetry/route.rs telemetry.price_version_tail_re
+/ah-store/src/telemetry/route.rs telemetry.price_pattern_error
