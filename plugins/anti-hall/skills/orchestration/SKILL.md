@@ -320,8 +320,9 @@ The plugin enforces a non-negotiable task-list protocol via two hooks:
 - `task-tracker` (`UserPromptSubmit`) — injects this discipline as `additionalContext`
   on every turn so it stays at top-of-context where it has the highest salience.
 - `task-guard` (`Stop`, loop-safe) — when the session is about to stop with open
-  tasks still in `pending` or `in_progress`, blocks once to prompt the model to
-  continue, defer, or explicitly tell the user what is pending. Defers to an active
+  tasks still in `pending` or `in_progress`, notes it by default (silent in Orca chat;
+  blocks once where `task_guard.host_mode` says `block`) so the model continues, defers,
+  or tells the user what is pending. Defers to an active
   OMC autonomous loop or a live background agent (checked via `~/.anti-hall/agents/*.json`
   fresh heartbeats) rather than blocking work already in flight, and exempts
   low-priority/P2/explicitly-deferred tasks from idle-neglect entirely. Loop-safety: if the

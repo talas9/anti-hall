@@ -133,7 +133,7 @@ and getting a yes); re-arming a guard never does. /config, env and a `settings.j
 | PostToolUse (TaskCreate\|TaskUpdate) | dispatch-tier | Jev dispatchTier: asks (detached) for a workspace / workflow / subagent recommendation when a task's text changes; task-tracker annotates the DISPATCH NOW line from the cache. Advisory only. | — | jevIntegrations.dispatchTier |
 | PostToolUse (Agent) | codex-quota-detect | Records a Codex quota/rate-limit exhaustion from a `codex:codex-rescue` result so other lanes reuse it. | — | guards.codexQuotaDetect |
 | PostToolUseFailure (Bash) | failure-root-cause-nudge | One-line pointer to `/anti-hall:root-cause` after a failed command. | — | `ANTIHALL_FAILURE_ROOT_CAUSE_NUDGE=off` |
-| Stop | task-guard | Ending with genuinely open tasks: a note by default, silent in Orca chat; blocks once when `task_guard.host_mode` says `block`. | ✓ | guards.taskGuard |
+| Stop | task-guard | Ending with genuinely open tasks: a note by default, silent in Orca chat; blocks once when `task_guard.host_mode` says `block`. Its prune and priority-tag holds still block. | ✓ | guards.taskGuard |
 | Stop | tasklist-guard | Requires a live task list + fresh progress file for non-trivial work. | ✓ | guards.tasklistGuard; `ANTIHALL_TASKLIST_WORK_THRESHOLD` |
 | Stop | speculation-guard | Tier 2: flags hedge-word speculation (optionally Jev-backed); opt-in `guards.inferenceCheck` also flags a confident causal claim no tool evidence mentions. | ✓ | guards.speculationGuard |
 | Stop | claim-ledger | Tier 2.5, ledger-only (never blocks): records confident claims with no supporting evidence in the turn. | ✓ | guards.claimLedger |
@@ -220,7 +220,8 @@ Shared libraries (historical, Node era; no Node hook ships and each is now an en
 | ah-engine mesh | The DevSwarm mesh CLI (JSON out): register/ensure, register-primary, primary status/takeover, heartbeat, send, inbox (incl. `inbox tick`, the mailbox-wake cron drain), roster, mesh, gate, spawn, merge, archive, reconcile, diagnose, healthcheck, app-state, app-sync, sync-ui, auto-archive, prune-archived, retention, … (`help` lists all). |
 | ah-engine jev-setup | `status \| enable \| disable \| set-key \| test \| mode` (`--transport vercel\|typesafe`). |
 | ah-engine jev-report | Per-integration calls, precision, cost/efficiency, budget status, credit balance; `--by project\|session`, `--project`, `--weekly`; `label`, `prune-audit`. |
-| ah-engine defect | `report \| list \| show \| rule \| archive` for the defect channel; `backfill \| recurring \| similar` for bug history (hotspots, likely regressions, similar past fixes). |
+| ah-engine workspace | The generic workspace verbs (plan, scope, gate, done, archive-request and the like). `ah-engine devswarm <verb>` still runs them and prints a deprecation notice; verbs that drive the DevSwarm app stay under `devswarm`. |
+| ah-engine defect | `report \| list \| show \| rule \| archive` for the defect channel; `dogfood` files an anti-hall report that no guard refuses; `backfill \| recurring \| similar` for bug history (hotspots, likely regressions, similar past fixes). |
 | ah-engine briefing | Backs system-briefing. |
 | ah-engine capability-scan | Harness capability scan (see the update skill). |
 | ah-engine harvest | Backs the debt skill. |
