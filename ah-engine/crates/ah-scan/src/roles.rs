@@ -664,8 +664,8 @@ fn cwd_writes_owner_home(folder: &str) -> bool {
 /// removed before anything is judged (`mesh --owner-force dump` is the owner-level `dump`, never a verb word of its own); when a role
 /// gate refuses a call that carried it, `consume` asks the daemon for the one-shot grant the PreToolUse guard minted for this exact
 /// call ([`crate::ownerforce`]), and the call runs only with one. `proven(harness, None)` asks the daemon's lineage Primary proof of
-/// this process, `proven(harness, Some(workspace))` whether it is that host workspace's agent ([`crate::primproof`]; no daemon = not
-/// proven). The caller runs the verb with the flag removed.
+/// this process, `proven(harness, Some((workspace, id)))` whether it is that host workspace's agent and `id` is that workspace's mesh
+/// id ([`crate::primproof`]; no daemon = not proven). The caller runs the verb with the flag removed.
 ///
 /// Who is an agent never depends on the environment (#1141): the ancestry walk always runs, and when this process's real chain runs
 /// under a harness's signed lineage chain ([`ah_harness::harness::lineage::harness_of_chain`]) that harness's role rules apply even

@@ -124,6 +124,19 @@ pub fn answer_with(
     book: &mut Book,
     alive: &dyn Fn(Generation) -> bool,
 ) -> Result<(lineage::Proof, Bind), Why> {
+    answer_core(peer, (harness, want, None), reg, view, rows, book, alive)
+}
+
+/// [`answer_with`] and, with `id`, [`answer_self`]'s id check: every check runs before the binding.
+fn answer_core(
+    peer: Option<Generation>,
+    (harness, want, id): (&str, Option<&str>, Option<&str>),
+    reg: &Registry,
+    view: &dyn View,
+    rows: &HarnessRows<'_>,
+    book: &mut Book,
+    alive: &dyn Fn(Generation) -> bool,
+) -> Result<(lineage::Proof, Bind), Why> {
     // the shipped file only: a trust record (a file any agent running as the owner's account can write) never selects the proof's
     // ops, known locations or keys
     let h = reg.get(harness).and_then(safety::proof_harness).ok_or(Why::Harness)?;
@@ -137,6 +150,13 @@ pub fn answer_with(
     let proof = lineage::prove(view, peer, &h.file.role).map_err(Why::Proof)?;
     let root = h.file.role.proof_root.as_ref().ok_or(Why::Proof(Refusal::Inactive))?;
     lineage::session_check(root, &proof.session, want, &|op, id| rows(h, op, id)).map_err(Why::Root)?;
+    if let Some(id) = id {
+        // `want` is now the proven session's own checkout: its row, read by the daemon, names the only id the self form may use
+        let row = rows(h, &root.root_op, want).and_then(|r| r.into_iter().next()).ok_or(Why::Root(RootFail::Unknown))?;
+        if detect::mesh_identity_of_row(&h.file, &row).is_none_or(|own| own != id) {
+            return Err(Why::SelfId);
+        }
+    }
     if !lineage::host_bound(&h.file.role.proof_host_pid, proof.chain.host.0, &|op, id| rows(h, op, id)) {
         return Err(Why::HostPid);
     }
@@ -165,11 +185,7 @@ pub fn answer_self(
     book: &mut Book,
     alive: &dyn Fn(Generation) -> bool,
 ) -> Result<(lineage::Proof, Bind), Why> {
-    let proven = answer_with(peer, (harness, Some(worktree)), reg, view, rows, book, alive)?;
-    let h = reg.get(harness).and_then(safety::proof_harness).ok_or(Why::Harness)?;
-    let root = h.file.role.proof_root.as_ref().ok_or(Why::Proof(Refusal::Inactive))?;
-    let row = rows(&h, &root.root_op, Some(worktree)).and_then(|r| r.into_iter().next()).ok_or(Why::Root(RootFail::Unknown))?;
-    if detect::mesh_identity_of_row(&h.file, &row).is_some_and(|own| own == id) { Ok(proven) } else { Err(Why::SelfId) }
+    answer_core(peer, (harness, Some(worktree), Some(id)), reg, view, rows, book, alive)
 }
 
 /// The daemon's answer to [`ctl_request`]'s body for the socket peer `peer` (its pid and its start time when the request was
@@ -511,8 +527,12 @@ mod tests {
             _ => rows(h, op, id),
         };
         let (t, alive) = (table(), |_: Generation| true);
+        // a refused id leaves no binding behind
         let ask = |reg: &Registry, id: &str| {
-            answer_self(Some((95, 95)), ("orca", "r::/ws", id), reg, &t, &shown, &mut Book::default(), &alive).map(|_| ())
+            let mut book = Book::default();
+            let out = answer_self(Some((95, 95)), ("orca", "r::/ws", id), reg, &t, &shown, &mut book, &alive).map(|_| ());
+            assert_eq!(book.bound.is_empty(), out.is_err());
+            out
         };
         let shipped = registry();
         assert_eq!(ask(&shipped, &own), Ok(()), "the child's own id");
