@@ -63,10 +63,18 @@ impl PriceTable {
     pub fn new(date: &str, source: &str, models: Vec<(String, Price)>) -> PriceTable {
         let mut models = models;
         models.sort_by_key(|(n, _)| std::cmp::Reverse(n.len())); // the longest, most specific name matches first
-        // A bad pattern leaves the table on plain substring matching (the old behaviour) rather than pricing nothing.
+        // An owner-edited pre-0.316 telemetry file and its pinned twin can both lack the patterns.
+        // These three optional literals are also excluded from keyscan's inferred startup requirements.
         let re = |key: &str| {
-            regex::Regex::new(defaults::text(key))
-                .map_err(|e| eprintln!("{}", defaults::render("telemetry.price_pattern_error", &[("key", &key), ("error", &e)])))
+            let pattern = defaults::text_if_shipped(key)?;
+            regex::Regex::new(pattern)
+                .map_err(|e| {
+                    if let Some(template) = defaults::text_if_shipped("telemetry.price_pattern_error") {
+                        eprintln!("{}", defaults::fill(template, &[("key", &key), ("error", &e)]));
+                    } else {
+                        eprintln!("{key}: {e}");
+                    }
+                })
                 .ok()
         };
         PriceTable {
