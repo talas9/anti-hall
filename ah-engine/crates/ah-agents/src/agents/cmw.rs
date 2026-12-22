@@ -1062,35 +1062,27 @@ fn worker_replied(pid: u32, session: &str, poked: u64) -> Option<bool> {
         if start > 0 {
             lines.next();
         }
-        let mut complete = start == 0;
-        let mut uncertain = false;
-        let mut rows = lines.filter(|line| !line.is_empty()).peekable();
-        while let Some(line) = rows.next() {
+        // A tail may prove activity, never its absence. Even an older timestamp
+        // can be replayed after the reply that fell out of this window.
+        let mut uncertain = start > 0;
+        for line in lines.filter(|line| !line.is_empty()) {
             let Ok(row) = serde_json::from_slice::<Value>(line) else {
-                // An append may still be in flight. A cut row cannot prove inactivity.
-                if rows.peek().is_none() && !tail.ends_with(b"\n") {
-                    return None;
-                }
-                uncertain = true;
+                uncertain = true; // including an append cut in the middle of the last row
                 continue;
             };
             if row[t.str_field("session_field")].as_str() != Some(session) {
                 continue;
             }
-            let ts = &row["timestamp"];
-            let time = ts.as_f64().or_else(|| ah_core::isotime::iso_ms(ts.as_str()?));
-            if time.is_some_and(|at| at <= poked as f64) {
-                complete = true;
-            }
             if row[t.str_field("type_field")].as_str() == Some(defaults::text("transcript.ev_role_assistant")) && row["isApiErrorMessage"] != true {
-                match time {
+                let ts = &row["timestamp"];
+                match ts.as_f64().or_else(|| ah_core::isotime::iso_ms(ts.as_str()?)) {
                     Some(at) if at > poked as f64 => return Some(true),
                     None => uncertain = true,
                     _ => {}
                 }
             }
         }
-        return (complete && !uncertain && file.metadata().ok()?.len() == len).then_some(false);
+        return (!uncertain && file.metadata().ok()?.len() == len).then_some(false);
     }
     Some(false)
 }

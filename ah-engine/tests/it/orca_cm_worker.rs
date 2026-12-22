@@ -218,6 +218,16 @@ fn check_rotation(case: &str) {
             assert!(retry["listFailedAt"].is_number());
             retry["listFailedAt"] = json!(0);
             write(&retry);
+            // An old metadata timestamp after an omitted reply is not evidence of idleness.
+            let cap = ah_engine::defaults::num("auto_rotate.terminal_reply_tail_bytes") as usize;
+            let early = json!({"type":"assistant","sessionId":next,"timestamp":poked + 1});
+            let blob = json!({"type":"api-request-blob","padding":"x".repeat(cap + 1)});
+            let meta = json!({"type":"system","sessionId":next,"timestamp":1});
+            std::fs::write(projects.join(format!("{next}.jsonl")), format!("{early}\n{blob}\n{meta}\n")).unwrap();
+            job();
+            assert_eq!(outcomes(), ["sent", "verified", "resume_sent"]);
+            assert!(read()["listFailedAt"].as_u64().unwrap() > 0);
+            write(&retry);
             let api_error = json!({"type":"assistant","sessionId":next,"timestamp":poked + 1,"isApiErrorMessage":true});
             std::fs::write(projects.join(format!("{next}.jsonl")), format!("{api_error}\n")).unwrap();
             job();
