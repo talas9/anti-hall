@@ -189,12 +189,14 @@ test('T-1170: a count of an earlier turn needs a runner line of the own run and 
   allows([go, ...bash('cargo test', run57), notice(ID, 'x', 'ok')], '57 tests passed.');
   allows([user('1'), ...tool('Edit', {}, 'ok'), ...bash('cargo test', run57), user('2')], '57 tests passed.', 'an Edit before the run');
   allows([...ran, ...tool('Edit', {}, 'no match', { error: true }), user('2')], '57 tests passed.', 'a failed Edit changed nothing');
-  for (const mid of [tool('Edit', {}, 'ok'), tool('Write', {}, 'ok'), bash("git -C /w/r commit -qm 'x'", 'ok'), bash('sed -i s/a/b/ x', ''), bash("sed -E -i '' s/a/b/ x", ''), bash('cargo test', fail)]) {
+  for (const mid of [tool('Edit', {}, 'ok'), tool('Write', {}, 'ok'), bash('sed -i s/a/b/ x', ''), bash("sed -E -i '' s/a/b/ x", ''), bash('cargo test', fail)]) {
     const cmd = mid[0].message.content[0].input.command || mid[0].message.content[0].name;
     holds([...ran, ...mid, user('2')], '57 tests passed.', cmd + ', recap');
     holds([...ran, user('2'), ...mid.slice(0, 0), ...mid, ...(cmd === 'cargo test' ? [user('3')] : [])], '57 tests passed.', cmd + ', next turn');
   }
-  for (const c of ['git log --grep commit', 'sed -n 1,5p x', 'git -C /w status']) allows([...ran, ...bash(c, 'x'), user('2')], '57 tests passed.', c);
+  for (const file of ['/w/r/.anti-hall/progress/d/s.md', '/tmp/notes.md', '/private/tmp/claude-501/x/scratchpad/n.md']) allows([...ran, ...tool('Write', { file_path: file }, 'ok'), user('2')], '57 tests passed.', file);
+  for (const file of ['/w/r/src/a.js', '/w/r/README.md', '/w/r/.anti-hall/config.toml']) holds([...ran, ...tool('Edit', { file_path: file }, 'ok'), user('2')], '57 tests passed.', file);
+  for (const c of ["git -C /w/r commit -qm 'x'", 'git log --grep commit', 'sed -n 1,5p x', 'git -C /w status']) allows([...ran, ...bash(c, 'x'), user('2')], '57 tests passed.', c);
   for (const rows of [[...ran, user('2')], [...ran, user('2'), ...bash('ls', 'a')], [go, ...bash('cargo test', run57), notice(ID, 'x', 'ok')]]) holds(rows, '9,999 passed.', 'a figure no run shows');
   holds([user('1'), ...tool('Read', { file_path: 'a' }, run57), user('2')], '57 tests passed.', 'a file is no run');
   holds([user('1'), ...bash('cat old.log', '57 passed'), user('2')], '57 tests passed.', 'no runner line');

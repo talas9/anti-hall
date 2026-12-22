@@ -415,8 +415,11 @@ function ceTurnCalls(st, n) {
 // before it says nothing about the work as it is now.
 function ceLastEdit(uses) {
   var tools = ah.cfg('claim_evidence.edit_tools'), cmds = ah.cfg('claim_evidence.edit_cmd_res'), last = -1;
+  var fields = ah.cfg('claim_evidence.edit_path_fields'), skip = ah.cfg('claim_evidence.edit_skip_path_res');
+  // a bookkeeping or temp file is no part of what a test run tested
+  var kept = function (input) { return fields.some(function (f) { return input && typeof input[f] === 'string' && ceAny(skip, input[f]) !== null; }); };
   for (var i = 0; i < uses.length; i++) {
-    if ((tools.indexOf(uses[i].name) >= 0 && !uses[i].err) || (uses[i].cmd !== '' && ceAny(cmds, uses[i].cmd) !== null)) last = uses[i].pos;
+    if ((tools.indexOf(uses[i].name) >= 0 && !uses[i].err && !kept(uses[i].input)) || (uses[i].cmd !== '' && ceAny(cmds, uses[i].cmd) !== null)) last = uses[i].pos;
   }
   return last;
 }

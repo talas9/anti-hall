@@ -503,8 +503,16 @@ doc = "Tools that change the work. A test run before a successful call of one no
 value = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 
 [claim_evidence.edit_cmd_res]
-doc = "Shell commands that change the work, as claim_evidence.edit_tools: a commit, an in-place sed. Rust syntax, case-insensitive."
-value = ['\bgit\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*commit\b', '\bsed\s+(?:-\S+\s+)*(?:-[a-z]*i|--in-place)']
+doc = "Shell commands that change the work, as claim_evidence.edit_tools: an in-place sed. A commit is not one: it records the files the run tested and changes none. Rust syntax, case-insensitive."
+value = ['\bsed\s+(?:-\S+\s+)*(?:-[a-z]*i|--in-place)']
+
+[claim_evidence.edit_path_fields]
+doc = "Input fields of claim_evidence.edit_tools that name the file."
+value = ["file_path", "notebook_path"]
+
+[claim_evidence.edit_skip_path_res]
+doc = "Files whose edit is no change to the work: anti-hall's own progress, history and handover files, and temp or scratchpad files. A call that names no file counts as a change. Rust syntax, case-insensitive."
+value = ['(?:^|/)\.anti-hall/(?:progress|history|handovers)/', '^/(?:private/)?tmp/', '^/(?:private/)?var/folders/', '/scratchpad/']
 
 [claim_evidence.note_origins]
 doc = "The origin kinds the host writes on a row another agent caused: notice = a task notice, mail = a message of a peer session or agent. Only the host's origin marks such a row; its text never does."
