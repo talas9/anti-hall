@@ -47,6 +47,12 @@ test('speculation_guard: a numeric or empty target after must-be is a requiremen
   for (const bad of ['the bug must be in the cache', 'it should be a race', 'this must be the config', 'it must be 2 hours', 'it must be 3 times the size', 'must be 2.5 hours', 'must be 0.1% of traffic', 'must be 10, probably']) assert.equal(after(bad), false, bad);
 });
 
+test('speculation_guard: must-be-fixed before or first states a priority; fixed alone is still a guess', () => {
+  const re = new RegExp(toml('response_guards.toml')['speculation_guard.obligation_re'], 'i');
+  for (const ok of [' fixed before 5.1.2', ' fixed first.']) assert.equal(re.test(ok), true, ok);
+  for (const bad of [' fixed', ' fixed now', ' fixed.', ' broken before 5.1.2', ' cached first', ' fixed beforehand']) assert.equal(re.test(bad), false, bad);
+});
+
 function boundedFixture(cfg) {
   const T = { controlPrefix: new RegExp(cfg['command.control_keyword_prefix']), timeoutPrefix: new RegExp(cfg['command.timeout_prefix']) };
   const split = (cmd) => {
