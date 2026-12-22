@@ -521,9 +521,7 @@ mod tests {
         let mesh_id = |key: &str| ah_harness::harness::load::sha256_hex(key.as_bytes());
         let (own, sibling) = (mesh_id("key-ws"), mesh_id("key-sibling"));
         let shown = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| match (op, id) {
-            ("proof.root", Some("r::/ws")) => {
-                Some(vec![serde_json::json!({ "id": "r::/ws", "identity": { "key": "key-ws" }, "isMainWorktree": false })])
-            }
+            ("proof.root", Some("r::/ws")) => Some(vec![serde_json::json!({ "id": "r::/ws", "identity": { "key": "key-ws" }, "isMainWorktree": false })]),
             _ => rows(h, op, id),
         };
         let (t, alive) = (table(), |_: Generation| true);
@@ -550,10 +548,7 @@ mod tests {
         let mut stray = registry();
         let h = stray.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
         (h.name, h.pristine_identical) = ("aaa-stray".into(), false);
-        assert_eq!(
-            answer_self(Some((95, 95)), ("aaa-stray", "r::/ws", &own), &stray, &t, &shown, &mut Book::default(), &alive).map(|_| ()),
-            Err(Why::Harness)
-        );
+        assert_eq!(answer_self(Some((95, 95)), ("aaa-stray", "r::/ws", &own), &stray, &t, &shown, &mut Book::default(), &alive).map(|_| ()), Err(Why::Harness));
     }
 
     #[test]

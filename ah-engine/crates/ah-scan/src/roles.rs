@@ -808,9 +808,7 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     // one daemon round trip at most per call (the switch path and the lock both ask)
     let asked = std::cell::OnceCell::new();
     let proven = || *asked.get_or_init(|| !name.is_empty() && ask(&name, None));
-    let own_workspace = || {
-        h.workspace_address().zip(self_form_words(&args)).is_some_and(|(w, (_, id))| !name.is_empty() && ask(&name, Some((w, id))))
-    };
+    let own_workspace = || h.workspace_address().zip(self_form_words(&args)).is_some_and(|(w, (_, id))| !name.is_empty() && ask(&name, Some((w, id))));
     let proofs = Proofs { primary: &proven, own_workspace: &own_workspace };
     // the every-harness owner forms (#1282 R7): judged on the walk alone (never `agent`, which also needs the harness lock) and
     // after the role guard's switch, which never lifts them
