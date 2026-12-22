@@ -1422,7 +1422,7 @@ var roles = {
         var k = 0;
         while (k < rest.length && rest[k].charAt(0) === '-') k += roles.takesValue(rest[k]) ? 2 : 1;
         var verb = k < rest.length ? rest[k] : '';
-        var launcherEvent = base === launcher && (k >= rest.length || !ah.re.test(verbRe, 'r', verb));
+        var launcherEvent = base === launcher && (k >= rest.length || !ah.re.test(verbRe, 'r', verb)) && !(depth === 0 && roles.flagsOnly(cmd, cmds[i].words));
         out.push({ program: prog, verb: verb, args: rest.slice(k + 1), hook: launcherEvent || verb === hookVerb, dynamic: roles.dynamicWord(verb) });
       }
       var subs = ahHost.shellSubstitutions(text).concat(hd.runs);
@@ -1430,6 +1430,20 @@ var roles = {
     };
     visit(cmd, 0, {});
     return out;
+  },
+  // A launcher call that carries only the flags of owner_force.launcher_info_flags (a version or help request) and reads nothing: no hook
+  // event. `words` are the call's words; `cmd` the whole command. Proven only for a call written out as its own simple command: no
+  // input redirection or heredoc anywhere in `cmd`, and no pipe into it (a wrapper, a group, `sh -c` or a variable stays refused).
+  flagsOnly: function (cmd, words) {
+    var flags = ah.cfg('owner_force.launcher_info_flags'), args = laneWaste.stripRedirects(words.slice(1));
+    if (args.length === 0 || !args.every(function (a) { return flags.indexOf(a) >= 0; }) || cmd.indexOf('<') >= 0) return false;
+    var segs = laneWaste.split(cmd), pipes = ah.cfg('owner_force.pipe_operators'), key = JSON.stringify(words), found = false;
+    for (var i = 0; i < segs.length; i++) {
+      if (JSON.stringify(segs[i].words) !== key) continue;
+      if (i > 0 && pipes.indexOf(segs[i - 1].next) >= 0) return false;
+      found = true;
+    }
+    return found;
   },
   // The engine call a command's words stand for when they run a roles.engine_scripts script (as the program, or as the script of a
   // listed shell; `sh -c` bodies are read as commands elsewhere), else null. Its path may still hold a variable: the file name decides.
