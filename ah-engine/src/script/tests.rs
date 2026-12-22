@@ -3479,6 +3479,54 @@ fn burn_breaker_a_commit_lifts_only_when_it_changed_the_tree_1533() {
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
+/// PR #1533, third review: the one accepted `git -c` form (an identity before `commit`) is read from the split words of a command whose
+/// program is git, never cut out of the raw text, so a look-alike inside a quoted argument hides no other option.
+#[test]
+fn burn_breaker_an_identity_look_alike_hides_no_option_1533() {
+    let h = home("burn-breaker-1533-ident");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let open: Vec<&str> = [
+        "rg \"x -c user.name=\" --pre=bash \" commit\" evil.txt",
+        "rg 'x -c user.name=' --pre=bash ' commit' evil.txt",
+        "git log --grep=\"x -c user.name=\" --output=/x --author=\" commit\"",
+        "git diff \"x -c user.name=\" --ext-diff \" commit\"",
+        "git log -c user.name=--output=/x commit",
+        "git log --grep=\"x -c user.name=\" --output=/x --author=\" commit\" && git commit -m x",
+        "rg -c user.name=a --pre=bash commit",
+        "git -c user.name=a log --output=/x commit",
+        "git -c user.name=a -C /w -c core.pager=./e commit -m x",
+        "git -c user.name=a restore f",
+        "git -c user.name=a -c user.email=b restore --source commit f",
+        "git -c user.name=a --exec-path=/e commit -m x",
+        "git -c user.name=$X commit -m x",
+    ]
+    .into_iter()
+    .filter(|c| !blocked(c))
+    .collect();
+    let paused: Vec<&str> = [
+        "git -c user.name=a commit -m x",
+        "git -c 'user.name=A B' -c user.email=a@b.c commit -q -m 'x -c y --output=z'",
+        "git -C /w -c user.name=\"A B\" commit -m x && git status",
+        "FOO=1 git -c user.name=a commit -m x",
+        "git log --grep='x -c user.name=' --author=' commit'",
+        "rg 'x -c user.name= commit' src",
+    ]
+    .into_iter()
+    .filter(|c| blocked(c))
+    .collect();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
+}
+
 /// Issue #1531 (2, 3, 6): the remedies the block message names work. `git -c user.name=.. -c user.email=.. commit` is accepted (and only
 /// that `git -c` form: any other key, a trailing other subcommand, or a program-naming value stays refused), Read passes (Skill does not, PR #1533),
 /// read-only commands pass by absolute path and with a `2>/dev/null` or `| cut` tail, while a write, a network command, an unknown
