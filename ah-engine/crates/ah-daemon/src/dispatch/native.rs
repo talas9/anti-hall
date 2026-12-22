@@ -1249,25 +1249,43 @@ mod tests {
     }
 
     #[test]
-    fn tiny_share_keeps_tasklist_guard_grace_before_the_stop_deadline() {
+    fn grace_keeps_both_stop_blocks_across_short_windows() {
         let stop = json!({"session_id":"s-1161","cwd":"/","hook_event_name":"Stop","transcript_path":"/nonexistent-1161.jsonl"});
         let entries = table::select("claude", "Stop", &stop, None);
         let first = entries.iter().position(|e| e.check.as_deref() == Some("tasklist-guard")).unwrap();
-        let ids = entries[first..].iter().map(|e| e.id.clone()).collect();
+        let later = entries[first + 1..].iter().find(|e| e.check.as_deref() == Some("compact-advice-guard")).unwrap();
+        // Pin the arithmetic against the entire real tail. Isolate just the two
+        // actual 50 ms calls in the wall-clock check from unrelated script and disk work.
+        let ids = vec![entries[first].id.clone(), later.id.clone()];
         let m = Meta { event: "Stop".into(), only: Some(ids), ..meta() };
-        let held = [("tasklist-guard", std::time::Duration::from_millis(50), Some(r#"{"block":"1161 grace"}"#))];
+        let held = [
+            ("tasklist-guard", std::time::Duration::from_millis(50), Some(r#"{"block":"1161 grace"}"#)),
+            ("compact-advice-guard", std::time::Duration::from_millis(50), Some(r#"{"block":"1161 later"}"#)),
+        ];
         crate::script::hold::set(&held);
         let warm = evaluate_checks(&m, &stop, &|_| false, &|_, _, _| {});
-        assert!(blocks(&warm, &entries[first].id), "{warm:?}");
+        assert!(blocks(&warm, &entries[first].id) && blocks(&warm, &later.id), "{warm:?}");
         let window = crate::deadline::ceiling_ms("Stop") - crate::defaults::num("daemon.reply_slack_ms");
-        crate::deadline::begin(std::time::Instant::now() - std::time::Duration::from_millis(window - 10));
-        crate::deadline::set_event("Stop");
-        let cap = budget(&entries[first + 1..], "tasklist-guard", "Stop");
-        let got = evaluate_checks(&m, &stop, &|_| false, &|_, _, _| {});
-        crate::deadline::end();
+        let windows = [10, 20, 100, 400, 800];
+        let caps = windows.map(|left| budget_with_clock(&entries[first + 1..], "tasklist-guard", "Stop", || Some(std::time::Duration::from_millis(left))));
+        assert!(caps.iter().all(|cap| cap.is_some_and(|c| c > held[0].1)), "full tail {windows:?} ms left: {caps:?}");
+        let mut lost = Vec::new();
+        let delivered = |got: &[(String, Answer)], id: &str, message: &str| {
+            got.iter().any(|(key, a)| key == id && matches!(a,Answer::Decided(r,_) if r.code==Some(2) && r.err.contains(message)))
+        };
+        for left in windows {
+            let start = std::time::Instant::now() - std::time::Duration::from_millis(window - left);
+            crate::deadline::begin(start);
+            crate::deadline::set_event("Stop");
+            let got = evaluate_checks(&m, &stop, &|_| false, &|_, _, _| {});
+            crate::deadline::end();
+            assert!(start.elapsed() < std::time::Duration::from_millis(8600));
+            if !delivered(&got, &entries[first].id, "1161 grace") || !delivered(&got, &later.id, "1161 later") {
+                lost.push((left, delivered(&got, &entries[first].id, "1161 grace"), delivered(&got, &later.id, "1161 later")));
+            }
+        }
         crate::script::hold::set(&[]);
-        assert!(blocks(&got, &entries[first].id), "10 ms left, cap {cap:?}, lost tasklist block: {:?}", got.first());
-        assert_eq!(cap, None);
+        assert!(lost.is_empty(), "left, first block, later block: {lost:?}");
     }
 
     #[test]
