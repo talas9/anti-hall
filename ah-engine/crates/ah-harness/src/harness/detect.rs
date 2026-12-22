@@ -281,6 +281,16 @@ fn encode_identity(value: String, encoding: Option<&super::schema::IdentityEncod
     }
 }
 
+/// The mesh identity (`[role] child_identity_field`) of the workspace whose host row is `row`, as `f` maps it: the daemon's self form
+/// derives it from the checkout it proved ([`super::safety::proof_harness`] supplies `f`). `None` when the field is not mapped from
+/// an op alone (a request variable never names it) or the row holds no value.
+pub fn mesh_identity_of_row(f: &File, row: &Value) -> Option<String> {
+    let field = f.role.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
+    let source = f.identity.get(field).filter(|s| s.env.is_none() && s.op.is_some())?;
+    let value = source_value(source, &EnvMap::default(), &[], &|_, path| super::parse::first(row, path))?;
+    Some(encode_identity(value, source.encoding.as_ref()))
+}
+
 /// The uniform identity fields of the caller.
 pub fn identity(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> std::collections::BTreeMap<String, Option<String>> {
     f.identity

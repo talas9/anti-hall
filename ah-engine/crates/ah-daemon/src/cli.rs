@@ -314,11 +314,11 @@ pub fn run(args: &[String]) -> i32 {
             client::ctl_owner(&crate::ownerforce::ctl_request(verb, args, &session, &cwd)).is_some_and(|r| r.trim() == defaults::text("owner_force.reply_ok"))
         };
         // the lineage Primary proof (#1141): the daemon proves this process from the socket peer; no daemon, no proof
-        // with a workspace named, whether this process is that workspace's own agent (a child's self form)
-        let proven = |harness: &str, workspace: Option<&str>| {
-            let ask = match workspace {
+        // with a workspace and id named, whether this process is that workspace's own agent and the id is its own (a child's self form)
+        let proven = |harness: &str, own: Option<(&str, &str)>| {
+            let ask = match own {
                 None => crate::primproof::ctl_request(harness),
-                Some(w) => crate::primproof::ctl_request_for(harness, w),
+                Some((w, id)) => crate::primproof::ctl_request_self(harness, w, id),
             };
             let reply = client::ctl_owner_within(&ask, defaults::millis("primary_proof.ctl_timeout_ms"));
             // kept for the role gate, which says why a refused standing yes did not apply

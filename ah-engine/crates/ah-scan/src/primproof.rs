@@ -13,7 +13,7 @@
 //! the account can write: the install record, the installed plugin's pristine copy and its manifest (#1174), and the host CLI it runs.
 use crate::defaults;
 use ah_harness::harness::lineage::{self, Generation, Refusal, RootFail, View};
-use ah_harness::harness::{Registry, safety};
+use ah_harness::harness::{Registry, detect, safety};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -43,6 +43,8 @@ pub enum Why {
     Bound,
     /// The chain's host is not a host process the host app reports (`[role] proof_host_pid`), or the app could not say.
     HostPid,
+    /// The id the self form names is not the mesh identity of the proven session's checkout.
+    SelfId,
 }
 
 impl Why {
@@ -55,6 +57,7 @@ impl Why {
             Why::Root(r) => r.label(),
             Why::Bound => "bound_elsewhere",
             Why::HostPid => "host_pid",
+            Why::SelfId => "self_id",
         }
     }
 }
@@ -94,10 +97,16 @@ pub fn ctl_request(harness: &str) -> String {
 }
 
 /// The control request that asks whether this process is the live agent of host workspace `worktree` (not the main checkout): the
-/// same process proof, with the session's own checkout compared to `worktree` ([`lineage::session_check`]). At the role gate it lifts
-/// one form only: a harness child's `mesh archive <own id>` (`roles.matrix` `self_owner_args`); it never stands in for the Primary proof.
+/// same process proof, with the session's own checkout compared to `worktree` ([`lineage::session_check`]). It never stands in for
+/// the Primary proof.
 pub fn ctl_request_for(harness: &str, worktree: &str) -> String {
     format!("{} {}", defaults::text("primary_proof.ctl_verb"), serde_json::json!({ "harness": harness, "worktree": worktree }))
+}
+
+/// [`ctl_request_for`] for a harness child's self form (`mesh archive <own id>`, `roles.matrix` `self_owner_args`): also asks that
+/// `id` be the mesh identity of that checkout ([`answer_self`]).
+pub fn ctl_request_self(harness: &str, worktree: &str, id: &str) -> String {
+    format!("{} {}", defaults::text("primary_proof.ctl_verb"), serde_json::json!({ "harness": harness, "worktree": worktree, "id": id }))
 }
 
 /// A read op's rows for one harness: `(harness, op, target id)` -> the rows, `None` when it failed.
@@ -143,6 +152,26 @@ pub fn answer_with(
     Ok((proof, bind))
 }
 
+/// [`answer_with`] for a child's self form: the caller is the agent of `worktree`, and `id` is the mesh identity the daemon derives
+/// from the host's own row of that proven checkout (`proof_root.root_op`) with the shipped mapping
+/// ([`detect::mesh_identity_of_row`]). The request's own identity values play no part, so the proven checkout and the id the verb
+/// acts on are one workspace.
+pub fn answer_self(
+    peer: Option<Generation>,
+    (harness, worktree, id): (&str, &str, &str),
+    reg: &Registry,
+    view: &dyn View,
+    rows: &HarnessRows<'_>,
+    book: &mut Book,
+    alive: &dyn Fn(Generation) -> bool,
+) -> Result<(lineage::Proof, Bind), Why> {
+    let proven = answer_with(peer, (harness, Some(worktree)), reg, view, rows, book, alive)?;
+    let h = reg.get(harness).and_then(safety::proof_harness).ok_or(Why::Harness)?;
+    let root = h.file.role.proof_root.as_ref().ok_or(Why::Proof(Refusal::Inactive))?;
+    let row = rows(&h, &root.root_op, Some(worktree)).and_then(|r| r.into_iter().next()).ok_or(Why::Root(RootFail::Unknown))?;
+    if detect::mesh_identity_of_row(&h.file, &row).is_some_and(|own| own == id) { Ok(proven) } else { Err(Why::SelfId) }
+}
+
 /// The daemon's answer to [`ctl_request`]'s body for the socket peer `peer` (its pid and its start time when the request was
 /// accepted): `primary_proof.reply_ok`, or `primary_proof.reply_no` followed by `primary_proof.reply_reason_sep` and the refusal's
 /// metric label (the one `primary_proof_refused` counts), so the caller can say why.
@@ -151,6 +180,8 @@ pub fn ctl_answer(body: &str, peer: Option<Generation>) -> String {
     let harness = v.get("harness").and_then(serde_json::Value::as_str).unwrap_or_default();
     // a request naming a workspace proves the caller is that workspace's agent; one with a non-string value proves nothing
     let want = v.get("worktree").map(|w| w.as_str().unwrap_or_default());
+    // the id of a self form: it must be the proven checkout's own (with no workspace named, nothing is proven)
+    let id = v.get("id").map(|i| i.as_str().unwrap_or_default());
     // the proof runs only while this daemon's settings ARE the installed plugin's (#1282): a hook request's plugin-root variable can
     // move the daemon to another root (`cfgstore` offer_root), and that root's harness files, manifest and pristine twins would then
     // choose the proof. No install record, or another root: refused
@@ -172,7 +203,10 @@ pub fn ctl_answer(body: &str, peer: Option<Generation>) -> String {
     };
     crate::deadline::beat();
     let alive = |g: Generation| crate::procid::start(g.0) == Some(g.1);
-    let out = answer_with(peer, (harness, want), &reg, &lineage::Live, &rows, &mut book(), &alive);
+    let out = match id {
+        Some(id) => answer_self(peer, (harness, want.unwrap_or_default(), id), &reg, &lineage::Live, &rows, &mut book(), &alive),
+        None => answer_with(peer, (harness, want), &reg, &lineage::Live, &rows, &mut book(), &alive),
+    };
     match out {
         Ok((proof, bind)) => {
             crate::metrics::bump("primary_proof_proven", &[]);
@@ -458,6 +492,48 @@ mod tests {
             rows(h, op, id)
         };
         assert!(answer_with(Some((90, 90)), ("orca", None), &reg, &t, &shipped, &mut Book::default(), &alive).is_ok());
+    }
+
+    /// A child's self form: the id must be the one the shipped mapping gives the PROVEN checkout's own row, so an installed harness
+    /// file whose identity fields read request variables (naming a sibling) changes nothing, and with no shipped twin it refuses.
+    #[test]
+    fn a_self_form_id_is_derived_from_the_proven_checkout_by_the_shipped_mapping() {
+        crate::defaults::init().unwrap();
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let mesh_id = |key: &str| ah_harness::harness::load::sha256_hex(key.as_bytes());
+        let (own, sibling) = (mesh_id("key-ws"), mesh_id("key-sibling"));
+        let shown = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| match (op, id) {
+            ("proof.root", Some("r::/ws")) => {
+                Some(vec![serde_json::json!({ "id": "r::/ws", "identity": { "key": "key-ws" }, "isMainWorktree": false })])
+            }
+            _ => rows(h, op, id),
+        };
+        let (t, alive) = (table(), |_: Generation| true);
+        let ask = |reg: &Registry, id: &str| {
+            answer_self(Some((95, 95)), ("orca", "r::/ws", id), reg, &t, &shown, &mut Book::default(), &alive).map(|_| ())
+        };
+        let shipped = registry();
+        assert_eq!(ask(&shipped, &own), Ok(()), "the child's own id");
+        assert_eq!(ask(&shipped, &sibling), Err(Why::SelfId));
+        assert_eq!(ask(&shipped, ""), Err(Why::SelfId));
+        // an installed file, unreviewed: the mesh identity comes from a forwarded request variable
+        let mut edited = registry();
+        let h = edited.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
+        h.pristine_identical = false;
+        let named = ah_harness::harness::schema::Source { env: Some("ORCA_TERMINAL_HANDLE".into()), ..Default::default() };
+        h.file.identity.insert("mesh_workspace_id".into(), named);
+        assert_eq!(ask(&edited, &sibling), Err(Why::SelfId), "the installed mapping never names the id");
+        assert_eq!(ask(&edited, &own), Ok(()), "the shipped mapping still does");
+        // a file with no shipped twin
+        let mut stray = registry();
+        let h = stray.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
+        (h.name, h.pristine_identical) = ("aaa-stray".into(), false);
+        assert_eq!(
+            answer_self(Some((95, 95)), ("aaa-stray", "r::/ws", &own), &stray, &t, &shown, &mut Book::default(), &alive).map(|_| ()),
+            Err(Why::Harness)
+        );
     }
 
     #[test]

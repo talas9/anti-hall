@@ -463,19 +463,29 @@ fn agent_owner_allowed(r: &Row, verb: &str, args: &[String], h: &RequestHarness,
 pub struct Proofs<'a> {
     /// The session is the Primary: its own checkout is the main one ([`crate::primproof::ctl_request`]).
     pub primary: &'a dyn Fn() -> bool,
-    /// The session is the live agent of the workspace the role lookup placed the caller in ([`crate::primproof::ctl_request_for`] with
-    /// [`RequestHarness::workspace_address`]). The lookup answers for the caller's directory; this proof does not read it.
+    /// The session is the live agent of the workspace the role lookup placed the caller in, and the id of the self form is that
+    /// workspace's ([`crate::primproof::ctl_request_self`] with [`RequestHarness::workspace_address`]). The lookup answers for the
+    /// caller's directory; this proof does not read it.
     pub own_workspace: &'a dyn Fn() -> bool,
+}
+
+/// The two words of a self form (`<owner arg> <id>`, the JSON flag aside); `None` for any other shape.
+fn self_form_words(args: &[String]) -> Option<(&str, &str)> {
+    let json = defaults::text("mesh_write.roles_json_flag");
+    let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != json).collect();
+    match words[..] {
+        [word, id] => Some((word, id)),
+        _ => None,
+    }
 }
 
 /// Whether the call is a harness child's self form: exactly a verb of `self_owner_args` and the caller's own id (the JSON flag aside),
 /// which is what an archive request asks for. No flag, no second word and no other spelling of the id counts. The proof must be able
-/// to run (active on this system, the workspace's address known): the id itself is the directory lookup's word only.
+/// to run (active on this system, the workspace's address known). The id here is the directory lookup's word only: the daemon's
+/// proof derives it again from the proven checkout ([`Proofs::own_workspace`]).
 /// `roles.selfFormOfChild` in `engine/logic/lib/00-core.js` is its twin at the hook.
 fn child_self_form(verb: &str, args: &[String], h: &RequestHarness) -> bool {
-    let json = defaults::text("mesh_write.roles_json_flag");
-    let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != json).collect();
-    let [word, id] = words[..] else { return false };
+    let Some((word, id)) = self_form_words(args) else { return false };
     h.is_child
         && !h.role_unresolved
         && h.proof_active
@@ -754,8 +764,9 @@ pub fn fail_closed(mut h: RequestHarness) -> RequestHarness {
     h
 }
 
-/// Asks the daemon to prove the calling process under a harness: the Primary (`None`), or the live agent of the named host workspace.
-pub type Ask<'a> = &'a dyn Fn(&str, Option<&str>) -> bool;
+/// Asks the daemon to prove the calling process under a harness: the Primary (`None`), or the live agent of a host workspace whose
+/// mesh id is the named one (`(workspace, id)`).
+pub type Ask<'a> = &'a dyn Fn(&str, Option<(&str, &str)>) -> bool;
 
 /// Which files [`gate`] judges a call with.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -797,7 +808,9 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     // one daemon round trip at most per call (the switch path and the lock both ask)
     let asked = std::cell::OnceCell::new();
     let proven = || *asked.get_or_init(|| !name.is_empty() && ask(&name, None));
-    let own_workspace = || h.workspace_address().is_some_and(|w| !name.is_empty() && ask(&name, Some(w)));
+    let own_workspace = || {
+        h.workspace_address().zip(self_form_words(&args)).is_some_and(|(w, (_, id))| !name.is_empty() && ask(&name, Some((w, id))))
+    };
     let proofs = Proofs { primary: &proven, own_workspace: &own_workspace };
     // the every-harness owner forms (#1282 R7): judged on the walk alone (never `agent`, which also needs the harness lock) and
     // after the role guard's switch, which never lifts them
