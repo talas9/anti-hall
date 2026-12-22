@@ -501,8 +501,8 @@ doc = "The hook events the agent-reminders check delivers on."
 value = ["UserPromptSubmit", "PostToolUse"]
 
 [agent_reminders.fields]
-doc = "Hook payload fields the check reads: the event name, the session id, the subagent id."
-value = { event = "hook_event_name", session = "session_id", agent = "agent_id" }
+doc = "Hook payload fields the check reads: the event name, the session id, the subagent id, the prompt text (UserPromptSubmit)."
+value = { event = "hook_event_name", session = "session_id", agent = "agent_id", prompt = "prompt" }
 
 [agent_reminders.key_max]
 doc = "Longest queue-file key kept (characters of the agent or session id)."
@@ -613,6 +613,10 @@ value = "\u0001"
 [agent_tracker.wake_scope]
 doc = "Wake rows scoped to the session that owns them (switch agent_nudge.scope_setting). The telemetry class and event of a dropped row and its reason values: foreign_agent (a heartbeat whose writer is no session the tracker follows), empty_step (a stale heartbeat that names no step), foreign_pid (a lock holder that no followed session started). walk_max: most parent processes walked up from a lock holder to find its session."
 value = { class = "wake_scope", dropped = "dropped", foreign_agent = "foreign_agent", empty_step = "empty_step", foreign_pid = "foreign_pid", walk_max = 64 }
+
+[agent_reminders.done_signals]
+doc = "Queued signals about a child that say it needs attention while it runs. One of them is not delivered in a prompt that opens with that child's own completion notice (transcript.terminal_statuses): the child has ended, so stopping, messaging or snoozing it is moot (T-1170). Any other signal is delivered."
+value = ["nudge", "hung", "looping", "token_waste", "agent_waste", "burn_soft", "burn_hard", "drift", "stalled", "idle_open_task"]
 
 [agent_reminders.monitor_signal]
 doc = "Queued signal suppressed at delivery when a live session heartbeat already covers wake-watch. Other agent events are delivered unchanged."

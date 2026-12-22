@@ -1951,6 +1951,27 @@ fn the_hook_check_delivers_queued_reminders_once_and_the_tick_sees_the_delivery(
     assert!(agent(&st, "s1").flags["hung"].delivered_at > 0);
 }
 
+/// T-1170: a nag about a child is dropped in the prompt that carries the child's completion notice; one about another child is delivered.
+#[test]
+fn t1170_a_nag_about_a_child_whose_completion_is_in_the_prompt_is_dropped() {
+    let h = home("done-child");
+    let e = env(&h, now0());
+    for (id, agent) in [("1", "abc"), ("2", "def")] {
+        let r = sinks::Reminder { id: id.into(), ts: e.now_ms, signal: "nudge".into(), agent: agent.into(), text: format!("{agent} looks unhealthy") };
+        sinks::Sink::deliver(&sinks::SessionQueue, &e, "s1", &r).unwrap();
+    }
+    let renv = RequestEnv::from_pairs([("HOME", h.to_str().unwrap())]);
+    let prompt = "<task-notification>\n<task-id>abc</task-id>\n<status>completed</status>\n<result>ok</result>\n</task-notification>";
+    let payload = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": prompt});
+    let ask = || crate::script::run_forced("agent-reminders", &payload, &Value::Null, "UserPromptSubmit", &renv).expect("a shipped script").expect("a verdict");
+    let first = ask();
+    let second = ask();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    let crate::checks::Verdict::Advisory(j) = first else { panic!("the other child's nag is delivered") };
+    assert!(j.contains("def looks unhealthy") && !j.contains("abc looks unhealthy"), "{j}");
+    assert!(matches!(second, crate::checks::Verdict::Allow), "the dropped nag does not come back");
+}
+
 #[test]
 fn state_round_trips_and_a_damaged_file_is_discarded() {
     let h = home("state");

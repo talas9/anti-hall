@@ -18,6 +18,7 @@ the update.
 
 - An in-progress task owned by `main` or `lead` (the session itself) is no longer reported as abandoned while the session has a running child.
 - An agent health message about a loop names the repeated call and how often it ran. A message with no reason to give is no longer sent; it is counted as `no_evidence` in `agent_nudge_suppressed`.
+- A health message about a helper is dropped when the same prompt already reports that the helper has ended.
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 
