@@ -29,7 +29,15 @@ fn list(v: &'static V, k: &str) -> Vec<&'static str> {
 /// expanded to `home` first and only the rest is checked, so `cd ~/work/clone` is followed (issue #1531). Anything else, or a home
 /// word with no known home, leaves the directory unknown (None).
 pub fn follow_cd(toks: &[String], dir: Option<PathBuf>, non_literal: &str, homes: &[&str], home: Option<&Path>) -> Option<PathBuf> {
-    let t = toks.get(1).filter(|t| toks.len() == 2 && !t.is_empty() && !t.starts_with('-'))?;
+    let t = toks.get(1).filter(|_| toks.len() == 2)?;
+    resolve_dir(t, dir, non_literal, homes, home)
+}
+
+/// The directory the word `t` names, with the rules of [`follow_cd`]: the operand of a `cd` and of `git -C` alike.
+fn resolve_dir(t: &str, dir: Option<PathBuf>, non_literal: &str, homes: &[&str], home: Option<&Path>) -> Option<PathBuf> {
+    if t.is_empty() || t.starts_with('-') {
+        return None;
+    }
     let literal = |rest: &str| !rest.chars().any(|c| non_literal.contains(c));
     let by_home = homes.iter().find_map(|h| t.strip_prefix(h).filter(|rest| rest.is_empty() || rest.starts_with('/')));
     if let Some(rest) = by_home {
@@ -40,7 +48,7 @@ pub fn follow_cd(toks: &[String], dir: Option<PathBuf>, non_literal: &str, homes
     if !literal(t) {
         return None;
     }
-    if Path::new(t.as_str()).is_absolute() { Some(PathBuf::from(t)) } else { dir.map(|b| b.join(t.as_str())) }
+    if Path::new(t).is_absolute() { Some(PathBuf::from(t)) } else { dir.map(|b| b.join(t)) }
 }
 
 /// The directory the git commit of `cmd` runs in, started in `cwd`: the `cd`s before it followed (agent_tracker.cd_follow, as the
@@ -73,12 +81,7 @@ pub fn commit_dir(cwd: &str, cmd: &str, home: Option<&Path>) -> Option<PathBuf> 
         let mut at = dir.clone();
         while let Some(t) = w.next() {
             if t == dir_flag {
-                let d = w.next()?;
-                at = Some(match at {
-                    _ if Path::new(d.as_str()).is_absolute() => PathBuf::from(d),
-                    Some(b) => b.join(d),
-                    None => return None,
-                });
+                at = resolve_dir(w.next()?, at, deny, &homes, home);
             } else if opt_args.contains(&t.as_str()) {
                 w.next()?;
             } else if t.starts_with('-') {
