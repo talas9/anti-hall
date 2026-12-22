@@ -4,7 +4,8 @@
 // in this turn, with no later look at CI or the merge state, is held once. Almost no reply makes such a claim, so the reply text is
 // tested first and the transcript is touched only for a hit: the engine's evidence walk (ah.transcript.evidenceWalk, shared with the
 // claim ledger) counts the tool calls of the turn, and the host's tool-use scan (ah.transcript.toolUseScan) names the commands of
-// the last N of them. The same reply is held once, at most max_blocks times per owner turn (blockCap, as the speculation guard); stop_hook_active, subagents, Codex
+// the last N of them. Every claim is judged (up to claim_evidence.max_claims), and a count may also be backed from outside the turn's own calls: a
+// runner line of an earlier run with no change after it, the last run in a helper's transcript, or the words of the agent the claim names. The same reply is held once, at most max_blocks times per owner turn (blockCap, as the speculation guard); stop_hook_active, subagents, Codex
 // payloads (the evidence walk reads Claude transcripts only) and a script failure allow. A claim is judged per sentence: one that
 // is negated, future/conditional, a rule or criterion statement, reported from someone else's words, or labelled honest is not a claim, but only
 // when the suppressor is local to the claim (claim_evidence.suppress reach, reach_label): a second predicate between them ends its reach,
@@ -249,11 +250,11 @@ function ceLineRelay(line, marks) {
   return false;
 }
 
-// The first claim of the reply that is stated as fact. EVERY match of every row is judged on its own clause (a skip never reaches the rest
+// The claims of the reply that are stated as fact, in text order, at most `max`. EVERY match of every row is judged on its own clause (a skip never reaches the rest
 // of the sentence); a hit whose clause is negated, future/conditional, reported speech or a rule/criterion statement is passed over and
 // pushed to `seen` as [reason, quote, claim id] for the log.
-function ceFindClaim(scan, seen) {
-  var rows = ah.cfg('claim_evidence.claims'), at = ceSentencesAt(scan), sents = at.map(function (x) { return x.s; });
+function ceFindClaims(scan, seen, max) {
+  var out = [], rows = ah.cfg('claim_evidence.claims'), at = ceSentencesAt(scan), sents = at.map(function (x) { return x.s; });
   for (var k = 0; k < sents.length; k++) {
     var scoped = null; // whether the sentence's paragraph or heading marks its results as another agent's, unverified (computed once, on a hit)
     // every hit of every row, in text order, so a consequent follows the condition it depends on
@@ -277,12 +278,18 @@ function ceFindClaim(scan, seen) {
         if (scoped) why = { reason: ah.cfg('claim_evidence.attributed_reason'), chain: false };
       }
       if (why === null && ceRelayed(sents[k], hits[h][0], scan, at[k].at)) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
-      if (why === null) return { row: row, quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]] };
+      if (why === null) {
+        // words two rows share ('the process is live') are one claim: the first row's
+        if (out.some(function (c) { return c.at === k && c.hit[1] > hits[h][0]; })) continue;
+        out.push({ row: row, quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k });
+        if (out.length >= max) return out;
+        continue;
+      }
       seen.push([why.reason, quote, row.id]);
       if (why.chain && (prev === null || hits[h][1] > prev.end)) prev = { end: hits[h][1], start: ceStart(sents[k], hits[h][0]), reason: why.reason };
     }
   }
-  return null;
+  return out;
 }
 
 // The reply with its quote marks (claim_evidence.quote_mark_re) blanked, so a claim in quotes is judged like any other; an apostrophe
@@ -490,13 +497,14 @@ function ceSource(claim) {
   return null;
 }
 
-// The pass counts another agent's words state, read line by line without markup: {full, clean (lines with no failure), part}.
-function ceNoteCounts(text0, row) {
+// The pass counts another agent's words state, read from the lines that hold the figure `n`, without markup: {full, clean (lines with no failure), part}.
+function ceNoteCounts(text0, row, n) {
   var full = {}, clean = {}, part = {}, k, fig = ah.cfg('claim_evidence.figure_re'), pass = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.note_count_res'), [row.re]);
   var spans = ah.re.findAll(ah.cfg('claim_evidence.note_markup_re'), '', text0), plain = [], at = 0;
   for (var s = 0; s < spans.length; s++) { plain.push(text0.slice(at, spans[s][0])); at = spans[s][1]; }
   plain.push(text0.slice(at));
   plain.join('').split('\n').forEach(function (line) {
+    if (line.replace(/,/g, '').indexOf(String(n)) < 0) return;
     var r = ceRatios(line), bad = ceNums(ah.cfg('claim_evidence.output_fail_res'), fig, line).map, ok = true, p = ceNums(pass, fig, r.rest, undefined, true).map;
     for (k in bad) if (Number(k) > 0) ok = false;
     for (k in r.part) part[k] = true;
@@ -523,7 +531,7 @@ function ceAttributedBacks(st, claim, want) {
   });
   if (!named.length && names.every(function (w) { return ah.re.test(ah.cfg('claim_evidence.attribution_role_part_re'), 'i', w); })) named = notes;
   return named.some(function (n) {
-    var c = ceNoteCounts(n.text, claim.row);
+    var c = ceNoteCounts(n.text, claim.row, want.n);
     if (want.of === null) return c.full[want.n] === true;
     return want.n === want.of ? c.clean[want.n] === true : c.part[want.n + '/' + want.of] === true || c.full[want.n] === true;
   });
@@ -578,11 +586,30 @@ function ceLogReadBacks(claim, st, tools) {
   if (!ah.settings.bool('claim_evidence.log_read_counts')) return false;
   var re = ah.cfg('claim_evidence.figure_re'), figs = ah.re.findAll(re, 'i', claim.quote);
   if (!figs.length) return false;
-  var calls = ceTurnCalls(st, tools), reads = ah.cfg('claim_evidence.log_read_res');
-  if (calls === null) return false;
+  if (st.log === undefined) st.log = ceLogCounts(st, tools);
+  if (st.log === null) return false;
+  var passHave = st.log.passed, clean = st.log.clean, part = st.log.part;
+  var want2 = claim.row.counts === true ? ceClaimCount(claim.quote) : null;
+  if (want2 !== null && want2.of !== null) {
+    // 'N of M': N === M is a full pass, so only an output with no failure shows it; else N is the count
+    return want2.n === want2.of ? clean[want2.n] === true : part[want2.n + '/' + want2.of] === true || passHave[want2.n] === true;
+  }
+  for (var q = 0; q < figs.length; q++) {
+    var want = Number(claim.quote.slice(figs[q][0], figs[q][1]).replace(/,/g, ''));
+    if (!isFinite(want)) return false;
+    if (passHave[want] !== true) return false;
+  }
+  return true;
+}
+
+// What the log reads and helper runs of the last `tools` calls show, read once per Stop: {passed: counts seen, clean: those of an output with no
+// failure, part: unequal ratios ('57/60')}, or null when the transcript cannot be read.
+function ceLogCounts(st, tools) {
+  var re = ah.cfg('claim_evidence.figure_re'), calls = ceTurnCalls(st, tools), reads = ah.cfg('claim_evidence.log_read_res');
+  if (calls === null) return null;
   var passRes = ah.cfg('claim_evidence.output_pass_res'), failRes = ah.cfg('claim_evidence.output_fail_res');
   var bareRes = ah.cfg('claim_evidence.output_bare_res'), listRes = ah.cfg('claim_evidence.output_listing_res');
-  var passHave = {}, clean = {}, part = {}; // passed counts seen, those of an output with no failure, and unequal ratios ('57/60')
+  var passHave = {}, clean = {}, part = {};
   var helpers = ah.cfg('claim_evidence.helper_result_tools');
   for (var i = 0; i < calls.length; i++) {
     if (helpers.indexOf(calls[i].name) >= 0) {
@@ -602,17 +629,7 @@ function ceLogReadBacks(claim, st, tools) {
     // a bare "N tests" count says nothing about pass or fail: it backs a pass claim only when this output shows no failure
     if (!failSeen) for (k in bare.map) passHave[k] = clean[k] = true;
   }
-  var want2 = claim.row.counts === true ? ceClaimCount(claim.quote) : null;
-  if (want2 !== null && want2.of !== null) {
-    // 'N of M': N === M is a full pass, so only an output with no failure shows it; else N is the count
-    return want2.n === want2.of ? clean[want2.n] === true : part[want2.n + '/' + want2.of] === true || passHave[want2.n] === true;
-  }
-  for (var q = 0; q < figs.length; q++) {
-    var want = Number(claim.quote.slice(figs[q][0], figs[q][1]).replace(/,/g, ''));
-    if (!isFinite(want)) return false;
-    if (passHave[want] !== true) return false;
-  }
-  return true;
+  return { passed: passHave, clean: clean, part: part };
 }
 
 // The tool uses since the last OWNER prompt of the transcript, plus those of the `back` owner turns before it (claim_evidence.prev_turn_window,
@@ -808,15 +825,43 @@ function ceOk(metric, label, value) {
   return true;
 }
 
-// True when the claim is backed: by the `tools` calls that count for this reply (cmds, as ceCommandsErr), or by what helpers and other agents
-// did and sent, whenever it came (ceHelperBacks, ceAttributedBacks, ceMergedBacks).
-function ceBacked(claim, st, tools, cmds) {
-  if (tools > 0) {
+// The count is on a strict runner line of the session's OWN shell results (the last claim_evidence.earlier_scan_calls calls, whatever the turn),
+// from a run no change to the work and no failed run came after.
+function ceEarlierBacks(st, want) {
+  if (st.runs === undefined) {
+    var uses = ceTurnCalls(st, ah.cfgNum('claim_evidence.earlier_scan_calls'));
+    if (uses === null) return false;
+    var edit = ceLastEdit(uses);
+    st.runs = ceRuns(uses).filter(function (x) { return x.pos >= edit; });
+  }
+  var runs = st.runs;
+  for (var i = runs.length - 1; i >= 0 && !(runs[i].run.failed && want.of === null); i--) {
+    if (ceRunShows(runs[i].run, want)) return true;
+  }
+  return false;
+}
+
+// A test result stated without a count by a recap: a command of its row that did not fail ran, and the work did not change after it.
+function ceEarlierCmd(claim, st, tools) {
+  var uses = ceTurnCalls(st, tools);
+  if (uses === null) return true;
+  var edit = ceLastEdit(uses);
+  return uses.some(function (u) { return u.pos >= edit && !u.err && u.cmd !== '' && ceAny(claim.row.needs, u.cmd) !== null; });
+}
+
+// True when the claim is backed: by the `tools` calls that count for this reply (cmds, as ceCommandsErr), or by a run of the session or a helper
+// and by what other agents sent, whenever it came (ceEarlierBacks, ceHelperBacks, ceAttributedBacks, ceMergedBacks). In a recap the calls are
+// earlier ones, so a test result (a `counts` row) needs the strict checks: a count its runner line, a bare one a run with no change after it.
+function ceBacked(claim, st, tools, cmds, recap) {
+  var strict = recap && claim.row.counts === true;
+  if (tools > 0 && strict && ceClaimCount(claim.quote) === null && ceEarlierCmd(claim, st, tools)) return true;
+  if (tools > 0 && !strict) {
     if (claim.row.needs.length === 0 || cmds === null || ceAnyCmd(claim.row.needs, ceEvidenceCmds(cmds))) return true;
     if (ceLogReadBacks(claim, st, tools)) return ceOk('claim_evidence_log_read_ok', 'claim', claim.row.id);
     if (ceToolBacks(claim, st, tools)) return ceOk('claim_evidence_tool_ok', 'claim', claim.row.id);
   }
   var want = claim.row.counts === true ? ceClaimCount(claim.quote) : null;
+  if (want !== null && ceEarlierBacks(st, want)) return ceOk('claim_evidence_source_ok', 'source', 'earlier_run');
   if (want !== null && ceHelperBacks(st, want)) return ceOk('claim_evidence_source_ok', 'source', 'helper_run');
   if (want !== null && ceAttributedBacks(st, claim, want)) return ceOk('claim_evidence_source_ok', 'source', 'attributed');
   if (ceMergedBacks(st, claim)) return ceOk('claim_evidence_source_ok', 'source', 'merged_line');
@@ -846,16 +891,16 @@ function decide(p) {
 
   // the cheap gate: the reply alone, with quoted text and code removed (and the table headers, which only label columns)
   var sreply = ceMaskTableHeader(reply);
-  var scan = ah.text.maskQuoted(sreply), claim = null, done = false;
+  var scan = ah.text.maskQuoted(sreply), claims = [], done = false;
   if (r1) {
     // rule 1 reads quoted text too (quote marks out, code, fences and blockquotes still masked): a quote is covered only by a
     // reporting verb that opens its clause, never by its quote marks alone
     var seen = [], scan1 = ah.text.maskQuoted(ceUnquote(ceMaskMentions(sreply)));
-    claim = ceFindClaim(scan1, seen);
+    claims = ceFindClaims(scan1, seen, ah.cfgNum('claim_evidence.max_claims'));
     // a claim that exists only inside code, a fence or a blockquote is suppressed (the masked scan cannot see it)
-    if (claim === null && scan1 !== sreply) {
-      var raw = [], rawClaim = ceFindClaim(sreply, raw);
-      if (rawClaim !== null) seen.push([ah.cfg('claim_evidence.quoted_reason'), rawClaim.quote, rawClaim.row.id]);
+    if (!claims.length && scan1 !== sreply) {
+      var raw = [], rawClaim = ceFindClaims(sreply, raw, 1)[0];
+      if (rawClaim) seen.push([ah.cfg('claim_evidence.quoted_reason'), rawClaim.quote, rawClaim.row.id]);
     }
     ceLogSuppressed(seen);
     ceCountSuppressed(seen);
@@ -867,7 +912,7 @@ function decide(p) {
     ackedState = ceAny(ah.cfg('claim_evidence.ack_pushed_res'), scan) !== null;
     ackedFailed = ceAny(ah.cfg('claim_evidence.ack_push_failed_res'), scan) !== null;
   }
-  if (claim === null && !done) return 'allow';
+  if (!claims.length && !done) return 'allow';
 
   // the transcript, for a hit only
   var tpOpen = hookProc.open(p, tp);
@@ -876,7 +921,8 @@ function decide(p) {
   var inLast = ev.lastText !== '' && ceCollapse(reply).indexOf(ceCollapse(ev.lastText)) >= 0;
   var tools = inLast ? ev.toolsThisTurn : ev.toolsAtEnd;
   var segs; // the owner turns' tool counts, read once (ceOwnerSegs)
-  if (claim !== null && tools === 0) { segs = ceOwnerSegs(tpOpen); var own = segs === null ? 0 : ceSumSegs(segs, 0); if (own > 0) tools = own; }
+  var recap = tools === 0, claim = null; // recap: this turn made no call since its last user row, so only earlier calls can back it
+  if (claims.length && recap) { segs = ceOwnerSegs(tpOpen); var own = segs === null ? 0 : ceSumSegs(segs, 0); if (own > 0) tools = own; }
   var cmds = null, what = null, pushKind = null, st = ceStore(tpOpen);
   if (done && tools > 0) {
     cmds = ceCommandsErr(st, tools);
@@ -884,15 +930,20 @@ function decide(p) {
     if (pushState === 'failed' && !ackedFailed) { what = ah.cfg('claim_evidence.msg_push_failed_what'); pushKind = 'failed'; }
     else if (pushState === 'unchecked' && !ackedState) { what = ah.cfg('claim_evidence.msg_pushed_what'); pushKind = 'unchecked'; }
   }
-  if (what === null && claim !== null) {
+  if (what === null && claims.length) {
     // GH #948: a pure recap (this turn made no tool call at all) may be backed by the previous owner turn(s)' checks (claim_evidence.prev_turn_window);
     // a turn that made tool calls is backed by its own, never by an earlier turn's (edits since then may have broken what that turn checked)
     if (tools === 0 && ah.cfgNum('claim_evidence.prev_turn_window') > 0) {
       var since = segs === undefined ? null : segs === null ? null : ceSumSegs(segs, ah.cfgNum('claim_evidence.prev_turn_window'));
       if (since !== null && since > 0) { tools = since; cmds = null; }
     }
-    if (tools > 0 && cmds === null && claim.row.needs.length > 0) cmds = ceCommandsErr(st, tools);
-    if (!ceBacked(claim, st, tools, cmds)) what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: claim.row.id, quote: text.clean(claim.quote) });
+    // every claim is judged, not only the first: a proven result does not carry an invented one behind it
+    for (var q = 0; q < claims.length && what === null; q++) {
+      if (tools > 0 && cmds === null && claims[q].row.needs.length > 0) cmds = ceCommandsErr(st, tools);
+      if (ceBacked(claims[q], st, tools, cmds, recap)) continue;
+      claim = claims[q];
+      what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: claim.row.id, quote: text.clean(claim.quote) });
+    }
   }
   if (what === null) return 'allow';
   var instead = pushKind === 'failed' ? ah.cfg('claim_evidence.msg_push_failed_instead') : pushKind === 'unchecked' ? ah.cfg('claim_evidence.msg_pushed_instead') : ah.cfg('claim_evidence.msg_claim_instead');

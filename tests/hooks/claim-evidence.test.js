@@ -180,3 +180,47 @@ test('T-1170: the block text offers to name who reported it and fits in the shor
   assert.match(reason, /a check that counts \(.*a log read showing it\), name who reported it/);
   assert.doesNotMatch(reason, /details:|saved instructions/);
 });
+
+test('T-1170: a count of an earlier turn needs a runner line of the own run and no change to the work after it', () => {
+  const ran = [user('1'), ...bash('cargo test', run57), say('noted')], fail = 'test result: FAILED. 55 passed; 2 failed';
+  allows([...ran, user('2'), ...bash('ls', 'a')], '57 tests passed.');
+  allows([...ran, user('2'), user('3'), ...bash('ls', 'a')], '57 tests passed.');
+  allows([go, ...bash('cargo test', run57), notice(ID, 'x', 'ok'), ...bash('ls', 'a')], '57 tests passed.', 'a notice reset the turn');
+  allows([go, ...bash('cargo test', run57), notice(ID, 'x', 'ok')], '57 tests passed.');
+  allows([user('1'), ...tool('Edit', {}, 'ok'), ...bash('cargo test', run57), user('2')], '57 tests passed.', 'an Edit before the run');
+  allows([...ran, ...tool('Edit', {}, 'no match', { error: true }), user('2')], '57 tests passed.', 'a failed Edit changed nothing');
+  for (const mid of [tool('Edit', {}, 'ok'), tool('Write', {}, 'ok'), bash("git -C /w/r commit -qm 'x'", 'ok'), bash('sed -i s/a/b/ x', ''), bash("sed -E -i '' s/a/b/ x", ''), bash('cargo test', fail)]) {
+    const cmd = mid[0].message.content[0].input.command || mid[0].message.content[0].name;
+    holds([...ran, ...mid, user('2')], '57 tests passed.', cmd + ', recap');
+    holds([...ran, user('2'), ...mid.slice(0, 0), ...mid, ...(cmd === 'cargo test' ? [user('3')] : [])], '57 tests passed.', cmd + ', next turn');
+  }
+  for (const c of ['git log --grep commit', 'sed -n 1,5p x', 'git -C /w status']) allows([...ran, ...bash(c, 'x'), user('2')], '57 tests passed.', c);
+  for (const rows of [[...ran, user('2')], [...ran, user('2'), ...bash('ls', 'a')], [go, ...bash('cargo test', run57), notice(ID, 'x', 'ok')]]) holds(rows, '9,999 passed.', 'a figure no run shows');
+  holds([user('1'), ...tool('Read', { file_path: 'a' }, run57), user('2')], '57 tests passed.', 'a file is no run');
+  holds([user('1'), ...bash('cat old.log', '57 passed'), user('2')], '57 tests passed.', 'no runner line');
+});
+
+test('T-1170: a recap of a test result with no count needs a run with no change after it', () => {
+  const ran = [user('1'), ...bash('npm test', 'Tests: 12 passed, 12 total')];
+  allows([...ran, user('2')], 'All tests pass.');
+  holds([...ran, ...tool('Edit', {}, 'ok'), user('2')], 'All tests pass.');
+  holds([user('1'), ...bash('npm test', 'x', { error: true }), user('2')], 'All tests pass.');
+  allows([user('1'), ...bash('gh pr view 5', 'MERGED'), ...tool('Edit', {}, 'ok'), user('2')], 'The branch is merged.', 'an edit does not undo a merge');
+});
+
+test('T-1170: a second invented figure behind a proven one is held, and named', () => {
+  const rows = [user('1'), ...bash('cargo test', run57), user('2')], at = (reply) => run([...rows, say(reply)], reply);
+  assert.equal(at('57 tests passed.').held, false);
+  for (const r of ['57 tests passed. 9,999 passed.', '57 tests passed and 9,999 passed.', '57 tests passed.\n\n- 9,999 passed']) { assert.equal(at(r).held, true, r); assert.match(at(r).reason, /9,999 passed/, r); }
+  assert.match(at('57 tests passed. PR #12 is merged.').reason, /is merged/);
+  const mixed = "The worker's run: 57 passed. 9,999 passed.";
+  holds([go, peer('p', '57 passed')], mixed);
+});
+
+test('T-1170: one Stop reads the transcript once per reader, however many claims it holds', () => {
+  const reply = Array.from({ length: 30 }, (_, i) => `The worker's run: ${i + 100} passed.`).join(' ');
+  const r = run([go, peer('p', Array.from({ length: 30 }, (_, i) => `${i + 100} passed`).join('\n')), say(reply)], reply);
+  assert.equal(r.held, false);
+  assert.ok(r.reads.length <= 2, JSON.stringify(r.reads));
+  assert.equal(r.metrics.filter((m) => m === 'claim_evidence_source_ok source attributed').length, base['claim_evidence.max_claims']);
+});

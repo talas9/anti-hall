@@ -45,7 +45,7 @@ doc = "Claims the claim-evidence guard let pass because a tool of this turn (cla
 value = { kind = "counter", unit = "claims", labels = ["claim"] }
 
 [metric.claim_evidence_source_ok]
-doc = "Claims the claim-evidence guard let pass because of a run or a message outside the turn's own commands, by source: helper_run (a runner line in the transcript of a helper that sent a notice), attributed (the named agent's notice or mail states the same count), merged_line (peer mail or a tool result calls every #N of the sentence merged)."
+doc = "Claims the claim-evidence guard let pass because of a run or a message outside the turn's own commands, by source: earlier_run (a runner line of the session's own earlier run, no change to the work after it), helper_run (a runner line in the transcript of a helper that sent a notice), attributed (the named agent's notice or mail states the same count), merged_line (peer mail or a tool result calls every #N of the sentence merged)."
 value = { kind = "counter", unit = "claims", labels = ["source"] }
 
 [metric.claim_evidence_suppressed]
@@ -309,7 +309,7 @@ doc = "Log reason for a claim covered by an honest label in its own sentence (ac
 value = "labelled"
 
 [claim_evidence.prev_turn_window]
-doc = "How many owner turns BEFORE the current one may hold the check that backs a claim (GH #948, #376): a recap that restates what an earlier turn verified ('is live', 'is merged', 'tests pass') is backed by a matching tool call of the previous turn(s), the same evidence rules as this turn's. 0 = this turn only. Used only when the current turn made no tool call (a pure recap): a turn that ran tools is backed by its own. Turns are counted at user prompts (a task notification or teammate message is no boundary; a compaction summary counts as one)."
+doc = "How many owner turns BEFORE the current one may hold the check that backs a claim (GH #948, #376): a recap that restates what an earlier turn verified ('is live', 'is merged', 'tests pass') is backed by a matching tool call of the previous turn(s), the same evidence rules as this turn's. 0 = this turn only. Used only when the current turn made no tool call (a pure recap): a turn that ran tools is backed by its own. A test result in such a recap needs more: a count must stand on a runner line of the earlier run, and the work must not have changed since (claim_evidence.earlier_scan_calls). Turns are counted at user prompts (a task notification or teammate message is no boundary; a compaction summary counts as one)."
 value = 1
 min = 0
 max = 5
@@ -397,7 +397,7 @@ value = "suppressed ({reason}): \"{quote}\" ({claim})"
 # ---- rule 1: claim needs evidence ---------------------------------------------------------------------------
 
 [claim_evidence.claims]
-doc = "The result claims rule 1 looks for, in order; not_after (optional): Rust regular expression, case-insensitive, matched against the sentence text before the hit, ending with $: a hit whose sentence opens with such a subject is no claim of that row ('the simulator session is released' is no shipped claim; logged as reason nonsoftware); not_before (optional): Rust regular expression, CASE-SENSITIVE, matched against the sentence text after the hit: a hit followed by such text is no claim of that row ('Live Activity' is a feature name, not 'is Live'; logged as reason featurename); not_before_hit (optional): Rust regular expression, case-sensitive, the hit itself must match for not_before to apply; not_after_hit (optional): Rust regular expression, case-insensitive, the hit itself must match for not_after to apply ('released', never 'deployed' or 'merged'); the first row that matches a reply decides. counts (optional, true on the test row): the number in the hit is a count of passed tests, so 'N of M' and 'N/M' are read as a ratio (N is the count; 'scenes 2 and 3 passed' and 'password check passed' are no counts, see its not_after). id: the label in the message and the log. re: Rust regular expression (case-insensitive) on the reply with quoted text and code removed. needs: command patterns (Rust syntax) of which at least one must match a command run this turn; empty means any tool call this turn is enough. check: short words naming a command that would satisfy the row, written into the block advice (msg_satisfy; at most 46 characters, so the advice fits). With no tool call at all this turn, every row fires."
+doc = "The result claims rule 1 looks for, in order; not_after (optional): Rust regular expression, case-insensitive, matched against the sentence text before the hit, ending with $: a hit whose sentence opens with such a subject is no claim of that row ('the simulator session is released' is no shipped claim; logged as reason nonsoftware); not_before (optional): Rust regular expression, CASE-SENSITIVE, matched against the sentence text after the hit: a hit followed by such text is no claim of that row ('Live Activity' is a feature name, not 'is Live'; logged as reason featurename); not_before_hit (optional): Rust regular expression, case-sensitive, the hit itself must match for not_before to apply; not_after_hit (optional): Rust regular expression, case-insensitive, the hit itself must match for not_after to apply ('released', never 'deployed' or 'merged'); every hit is judged in text order (claim_evidence.max_claims). counts (optional, true on the test row): the number in the hit is a count of passed tests, so 'N of M' and 'N/M' are read as a ratio (N is the count; 'scenes 2 and 3 passed' and 'password check passed' are no counts, see its not_after). id: the label in the message and the log. re: Rust regular expression (case-insensitive) on the reply with quoted text and code removed. needs: command patterns (Rust syntax) of which at least one must match a command run this turn; empty means any tool call this turn is enough. check: short words naming a command that would satisfy the row, written into the block advice (msg_satisfy; at most 46 characters, so the advice fits). With no tool call at all this turn, every row fires."
 value = [
   { id = "tests pass", re = '\b(?:all\s+)?(?:(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests\s+(?:(?:are|is|now|all|still)\s+)*(?:pass(?:es|ed|ing)?|green)\b|\btest\s+(?:(?:is|now|all|still)\s+)*(?:passes|passed|passing|green)\b|\b(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+(?:tests?\s+)?passed\b|\b(?:build|ci|suite|checks?|lint)\s+(?:(?:is|are|now|all)\s+)*(?:green|passing|passes|passed)\b', check = "a test run, gh checks or a log read showing it", counts = true, not_after = '\bscenes?\s+(?:\d+\s*(?:,|and|to|&|-)\s*(?:and\s+)?)*$|\bpassword\s+$', not_after_hit = '^\d[\d,]*(?:\s*(?:/|of)\s*\d+)?\s+passed$|^checks?\s', needs = ['\b(?:cargo\s+(?:test|nextest|check|clippy|build)|node\s+--test|npm\s+(?:run\s+)?(?:test|build|lint)|pnpm\s+(?:run\s+)?(?:test|build|lint)|yarn\s+(?:test|build|lint)|pytest|go\s+(?:test|build|vet)|jest|vitest|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|gradlew?\s+\S*(?:test|build)|make\s+(?:test|check|build)|tsc|eslint|clippy|dotnet\s+(?:test|build)|bun\s+(?:test|run)|deno\s+test|swift\s+(?:test|build)|xcodebuild|mvn|rspec|phpunit|mix\s+test|gh\s+run\s+(?:view|watch|list)|gh\s+pr\s+checks|gh\s+pr\s+(?:view|status)\s[^\n]*?statusCheckRollup|gh\s+api\s[^\n]*?check-(?:runs|suites)|\S*test\S*\.(?:sh|js|py))\b', '\bah-engine\s+(?:doctor\b|engine-update\b[^\n|;&]*--dry-run\b)'] },
   { id = "process live", re = '\b(?:process(?:es)?|daemon|server|service|engine|worker|watcher|pid)\s+(?:is|are|was|were|now)\s+(?:now\s+|still\s+)?(?:live|running|up|alive)\b', check = "pgrep, ps, launchctl list or curl of its port", needs = ['\b(?:pgrep|pidof|lsof|ps\s+(?:aux|ax|-[a-zA-Z]+)|launchctl\s+(?:list|print)|systemctl\s+(?:status|is-active)|curl|wget|http)\b', '\bgcloud\s+(?:--\S+\s+)*(?:(?:beta|alpha)\s+)?run\s+(?:services|revisions)\s+describe\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
@@ -468,6 +468,18 @@ value = '^[a-z0-9]{8,40}'
 [claim_evidence.helper_evidence_tools]
 doc = "Tool names whose results in a helper agent's own transcript count as evidence (the shell tool)."
 value = ["Bash"]
+
+[claim_evidence.max_claims]
+doc = "Most claims of one reply that are judged, in text order: after a backed claim the next one is judged, so an invented figure cannot hide behind a proven one."
+value = 12
+min = 1
+max = 50
+
+[claim_evidence.earlier_scan_calls]
+doc = "How many of the session's last tool calls are searched for a test run that backs a count stated in a later turn or after a task notice. The run needs a strict runner line with the same count (claim_evidence.helper_runner_res) and no change to the work (edit_tools, edit_cmd_res) or failed run after it."
+value = 200
+min = 0
+max = 1000
 
 [claim_evidence.max_helpers]
 doc = "Most helper agents whose own transcripts are read for one Stop (the newest notices first); a helper past it backs nothing."
