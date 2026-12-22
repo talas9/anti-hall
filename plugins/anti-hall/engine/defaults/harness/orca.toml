@@ -352,7 +352,12 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 
 [ops."msg.inbox"]
 target = "{mailbox}"
-argv = ["orchestration", "inbox", "--terminal", "{mailbox}", "--json"]
+argv = ["orchestration", "inbox", "--terminal", "{mailbox}", "--limit", "{limit}", "--json"]
+# Orca lists newest first and stops at 100 rows without --limit. Bodies are cut to 200 characters without --full: 585 rows were 281 KB, so
+# 1000 rows are about 0.5 MB. Output over the cap is no answer: raise the limit only together with cap_bytes and, for scripts,
+# script.exec_output_max_bytes (the same 4 MB).
+defaults = { limit = 1000 }
+cap_bytes = 4194304
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id|messageId", read = "handled", body = "body" } }
 
 [ops."msg.peek"]

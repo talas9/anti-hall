@@ -55,6 +55,7 @@ pub mod planverbs;
 pub mod pull;
 pub mod read;
 pub mod readprimary;
+mod rebind;
 pub mod reconcileverb;
 pub mod reportverbs;
 pub mod reuse;

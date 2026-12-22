@@ -1334,55 +1334,160 @@ fn child_gate_native_count_skips_a_non_executable_first_hivecontrol_as_dev_did()
     assert_eq!(native_verdict(&w, &out), "unread", "the later executable probe answered, as on dev: {out}");
 }
 
-/// The gate uses the real shipped adapter. Only the host role lookup is supplied by the fixture.
-#[test]
-fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
+/// The row limit the shipped Orca adapter sends with `msg.inbox`.
+fn orca_inbox_limit() -> usize {
+    let file = std::fs::read_to_string(crate::common::plugin_root().join("engine/defaults/harness/orca.toml")).unwrap();
+    let doc: toml::Table = toml::from_str(&file).unwrap();
+    usize::try_from(doc["ops"]["msg.inbox"]["defaults"]["limit"].as_integer().unwrap()).unwrap()
+}
+
+/// The child gate's Stop under the real shipped Orca adapter: the host role lookup is a fixture and the CLI a stub that serves the mailbox
+/// `address` in one `mode`. `identity` is the session's own variable. Returns the answer and the CLI calls made.
+fn orca_child_stop(w: &World, identity: (&str, &str), address: &str, mode: &str) -> (String, Vec<String>) {
     use std::os::unix::fs::PermissionsExt;
-    for (mode, fallback, verdict) in
-        [("unread", false, "unread"), ("empty", false, "none"), ("chat", false, "unknown"), ("read", true, "none"), ("failed", true, "none")]
-    {
-        let w = World::new(&format!("orca-inbox-{mode}"));
-        w.fixture("ah.harness.cached = function () { return {cold:false, role:'child', identity:{workspace_id:'child'}, workspaceId:'child'}; };");
+    w.fixture("ah.harness.cached = function () { return {cold:false, role:'child', identity:{workspace_id:'child'}, workspaceId:'child'}; };");
+    if !w.home.join(".anti-hall/devswarm/workspaces/child.json").exists() {
         w.write(".anti-hall/devswarm/workspaces/child.json", json!({}));
-        let bin = w.home.join("orca");
-        let log = w.home.join("calls");
-        std::fs::write(
-            &bin,
-            format!(
-                r#"#!/bin/sh
+    }
+    let (bin, log, page) = (w.home.join("orca"), w.home.join("calls"), w.home.join("page.json"));
+    let limit = orca_inbox_limit();
+    let rows = match mode {
+        "unread" => vec![json!({"handled": false})],
+        "read" => vec![json!({"handled": true})],
+        "many" | "old" => (0..150).map(|i| json!({"handled": !(mode == "old" && i == 149)})).collect(),
+        "full" => vec![json!({"handled": true}); limit],
+        "unmarked" => vec![json!({"id": "m1"})],
+        _ => vec![],
+    };
+    std::fs::write(&page, json!({"ok": true, "result": {"messages": rows}}).to_string()).unwrap();
+    ah_engine::discard::harmless(std::fs::remove_file(&log)); // keep: each Stop logs its own calls
+    std::fs::write(
+        &bin,
+        format!(
+            r#"#!/bin/sh
 echo "$*" >> '{}'
 case "$*" in
-  'orchestration inbox --terminal terminal --json')
-    case '{}' in
-      empty) echo '{{"ok":true,"result":{{"messages":[]}}}}';;
-      unread) echo '{{"ok":true,"result":{{"messages":[{{"handled":false}}]}}}}';;
-      read) echo '{{"ok":true,"result":{{"messages":[{{"handled":true}}]}}}}';;
-      *) exit 1;;
-    esac;;
-  'orchestration check --peek --terminal terminal --json')
-    [ '{mode}' = empty ] && exit 1
+  'orchestration inbox --terminal {address} --limit {limit} --json')
+    [ '{mode}' = failed ] && exit 1
+    /bin/cat '{}';;
+  'orchestration inbox --terminal '*)
+    echo '{{"ok":true,"result":{{"messages":[]}}}}';;
+  'orchestration check --peek --terminal {address} --json')
+    case '{mode}' in empty|read|many|full) exit 1;; esac
     echo '{{"ok":true,"result":{{"messages":[]}}}}';;
   *) exit 2;;
 esac
 "#,
-                log.display(),
-                mode
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let p = json!({"hook_event_name":"Stop","session_id":"parent","cwd":w.home});
-        let identity = if mode == "chat" { ("ORCA_AGENT_SESSION_ID", "child-chat") } else { ("ORCA_TERMINAL_HANDLE", "terminal") };
-        let out = w.check("devswarm-child-gate", p, &[identity, ("ORCA_CLI_COMMAND", bin.to_str().unwrap())]);
-        let mut expected = if mode == "chat" { vec![] } else { vec!["orchestration inbox --terminal terminal --json"] };
+            log.display(),
+            page.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let p = json!({"hook_event_name":"Stop","session_id":"parent","cwd":w.home});
+    let out = w.check("devswarm-child-gate", p, &[identity, ("ORCA_CLI_COMMAND", bin.to_str().unwrap())]);
+    let calls = std::fs::read_to_string(log).unwrap_or_default().lines().map(str::to_string).collect();
+    (out, calls)
+}
+
+/// A terminal is addressed by its handle, a chat by its prefixed session id: the stub answers any other address (a bare session id) with
+/// an empty listing, as Orca does, so an unread chat row passes only when the prefix is there. A chat's failed listing is unknown.
+/// A page shorter than the row limit with every row handled is the whole mailbox: no unread mail and no peek, which may be refused. A full
+/// page, or a row with no read mark, proves nothing and is peeked (the stub refuses the peek of the full page: unknown, never 0).
+#[test]
+fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
+    let terminal = (("ORCA_TERMINAL_HANDLE", "terminal"), "terminal");
+    let chat = (("ORCA_AGENT_SESSION_ID", "child-chat"), "orca_session_id:child-chat");
+    for ((identity, address), mode, fallback, verdict) in [
+        (terminal, "unread", false, "unread"),
+        (terminal, "empty", false, "none"),
+        (terminal, "read", false, "none"),
+        (terminal, "many", false, "none"),
+        (terminal, "old", false, "unread"),
+        (terminal, "full", true, "unknown"),
+        (terminal, "unmarked", true, "none"),
+        (terminal, "failed", true, "none"),
+        (chat, "unread", false, "unread"),
+        (chat, "empty", false, "none"),
+        (chat, "read", false, "none"),
+        (chat, "many", false, "none"),
+        (chat, "old", false, "unread"),
+        (chat, "full", true, "unknown"),
+        (chat, "failed", false, "unknown"),
+    ] {
+        let w = World::new(&format!("orca-inbox-{}-{mode}", identity.0));
+        let (out, calls) = orca_child_stop(&w, identity, address, mode);
+        let mut expected = vec![format!("orchestration inbox --terminal {address} --limit {} --json", orca_inbox_limit())];
         if fallback {
-            expected.push("orchestration check --peek --terminal terminal --json");
+            expected.push(format!("orchestration check --peek --terminal {address} --json"));
         }
-        assert_eq!(std::fs::read_to_string(log).unwrap_or_default().lines().collect::<Vec<_>>(), expected, "{mode}: {out}");
-        assert_eq!(native_verdict(&w, &out), verdict, "{mode}: {out}");
-        if mode == "chat" {
-            let details = std::fs::read_to_string(w.home.join(".anti-hall/block-details/devswarm-child-gate-parent.md")).unwrap();
-            assert!(details.contains("orca") && !details.contains("hivecontrol"), "{details}");
-        }
+        assert_eq!(calls, expected, "{address} {mode}: {out}");
+        assert_eq!(native_verdict(&w, &out), verdict, "{address} {mode}: {out}");
     }
+}
+
+/// An Orca session with neither a terminal handle nor a session id has no address: nothing is listed and the count is unknown, never 0.
+#[test]
+fn harness_orca_child_with_no_identity_stays_unknown() {
+    let w = World::new("orca-inbox-nobody");
+    let (out, calls) = orca_child_stop(&w, ("ORCA_STRUCTURED_SESSION", "1"), "nobody", "empty");
+    assert!(calls.is_empty(), "no address, no call: {calls:?}");
+    assert_eq!(native_verdict(&w, &out), "unknown", "{out}");
+    let details = std::fs::read_to_string(w.home.join(".anti-hall/block-details/devswarm-child-gate-parent.md")).unwrap();
+    assert!(details.contains("orca") && !details.contains("hivecontrol"), "{details}");
+}
+
+fn child_gate_details(w: &World) -> String {
+    std::fs::read_to_string(w.home.join(".anti-hall/block-details/devswarm-child-gate-parent.md")).unwrap()
+}
+
+/// T-1169: `mesh inbox pull` only copies native Orca mail, so the block names the one command that clears it, with the session's own
+/// address filled in (the bare form the host-command guard accepts). Mesh mail keeps the mesh commands beside it, and a session with no
+/// address keeps the mesh pull.
+#[test]
+fn harness_orca_child_block_names_the_check_that_clears_its_own_native_mail() {
+    let terminal = (("ORCA_TERMINAL_HANDLE", "terminal"), "terminal");
+    let chat = (("ORCA_AGENT_SESSION_ID", "child-chat"), "orca_session_id:child-chat");
+    let clear = |address: &str| format!("run `orca orchestration check --terminal {address} --json --full` by itself (no pipe, redirect or variable)");
+    for (identity, address) in [terminal, chat] {
+        let w = World::new(&format!("orca-remedy-{}", identity.0));
+        orca_child_stop(&w, identity, address, "unread");
+        let details = child_gate_details(&w);
+        assert!(details.contains(&clear(address)) && !details.contains("inbox pull"), "native mail only: {details}");
+    }
+    // mesh mail: its own commands stay, the native check beside them
+    let w = World::new("orca-remedy-mesh");
+    w.write("inbox.ndjson", json!({"id":"m1","text":"mesh mail"}));
+    w.write("cursor", json!(0));
+    w.write(".anti-hall/devswarm/workspaces/child.json", json!({"id":"child","inboxPath":w.home.join("inbox.ndjson"),"cursorPath":w.home.join("cursor")}));
+    orca_child_stop(&w, chat.0, chat.1, "empty");
+    let details = child_gate_details(&w);
+    assert!(details.contains("inbox pull child") && details.contains("inbox ack child") && details.contains(&clear(chat.1)), "mesh mail: {details}");
+    // the listing failed: the same command, not a pull that cannot clear anything
+    let w = World::new("orca-remedy-unknown");
+    orca_child_stop(&w, chat.0, chat.1, "failed");
+    let details = child_gate_details(&w);
+    assert!(details.contains("NATIVE unread count is UNKNOWN") && details.contains("--terminal orca_session_id:child-chat --json --full"), "{details}");
+    // no address: no check can be named
+    let w = World::new("orca-remedy-nobody");
+    orca_child_stop(&w, ("ORCA_STRUCTURED_SESSION", "1"), "nobody", "empty");
+    let details = child_gate_details(&w);
+    assert!(details.contains("inbox pull child") && !details.contains("orchestration check"), "{details}");
+}
+
+/// A failing inbox probe is said once, also beside a missing report: the second Stop names the report alone, in the headline and in the
+/// text, and the third is let through (devswarm_gates.cg_native_unknown_cap 1, cg_max_blocks 2).
+#[test]
+fn harness_orca_child_block_names_only_the_duties_with_budget_left() {
+    let w = World::new("orca-spent-duty");
+    let stop = || orca_child_stop(&w, ("ORCA_AGENT_SESSION_ID", "child-chat"), "orca_session_id:child-chat", "failed").0;
+    let first = stop();
+    assert!(first.contains("no heartbeat or report sent; inbox state unreadable"), "{first}");
+    assert!(child_gate_details(&w).contains("NATIVE unread count is UNKNOWN"));
+    let second = stop();
+    assert!(second.contains("no heartbeat or report sent") && !second.contains("inbox state unreadable"), "{second}");
+    let details = child_gate_details(&w);
+    assert!(details.contains("Heartbeat: before you stop") && !details.contains("NATIVE unread count is UNKNOWN"), "{details}");
+    let third = stop();
+    assert!(!third.contains("decision"), "both budgets are spent: {third}");
 }

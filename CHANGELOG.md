@@ -32,6 +32,15 @@ the update.
 - Messages of other agents (Orca mail and its announcement line, cross-session and agent messages, task notifications) are no longer read as the owner's: they arm no no-stop order, do not count as presence, are not the advisor guard's last owner message and get no task-capture directive. One rule now decides it (`notice_turn.non_owner_prompt_res`, `notice_turn.orca_mail_res`; `afk.non_owner_prompt_res` and `task_tracker.peer_prompt_re` are gone). "Handover asked" no longer fires on them, except for an order to write a handover in Orca mail to a child workspace (T-1170).
 - A "stop" with an object after it ("do not stop running work for it") no longer turns the no-stop state on (T-1170).
 - The no-stop hold leaves alone a task that states its wait (`blockedOn`, or a parked, blocked, waiting or `HELD` marker, for the same time limit as the idle-tasks check) and an in-progress task while a background Agent runs, and its message names the `owner` and `blockedOn` fields (T-1170).
+## Unreleased (plugin)
+
+### Workspace mail gate (T-1169)
+
+- The child Stop gate reads the Orca inbox of a chat, not only of a terminal: it addresses the chat by its prefixed session id. An empty inbox is no longer reported as "inbox state unreadable", unread mail holds the Stop, and a listing that fails stays unknown.
+- Under Orca, the child Stop gate and the host command guard name the command that clears native mail, `orca orchestration check ... --json --full` run by itself. The gate fills in the address of the session. `inbox pull` only copies that mail, so following the old text never ended the block.
+- The Orca inbox is listed with a row limit of 1000 (Orca's own default is 100), and a page below the limit whose mail is all handled counts as no unread mail. A busy workspace no longer falls back to a probe that may be refused.
+- The child Stop gate names only the duties whose reminder budget is left, in the headline and in the text. The warning about an inbox probe that fails is given once, also when the report turns stale later, and its text says so.
+- `mesh register` over an existing Orca workspace moves the recorded mailbox to the caller when the caller is in that workspace and the old terminal is closed. Otherwise the mailbox stays and the answer says why (`updated_mailbox_kept` with `live`, `foreign` or `unknown`). `mesh ensure --id <ws>` names the form that works.
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 

@@ -139,6 +139,10 @@ value = 16
 doc = "Intentional per-stable-kind, per-session budget before the child gate yields (MAX_BLOCKS), rather than an owner-turn cap: a kind re-opens only when its condition is observed cleared. New owner turns alone must not re-arm an unresolved mailbox or heartbeat condition."
 value = 2
 
+[devswarm_gates.cg_native_unknown_cap]
+doc = "How many Stops the child gate blocks for a native probe that fails or times out, whether or not a report is owed too (kind cg_kind_unknown): the session cannot repair the probe, so cg_inbox_native_only says the warning does not repeat while it keeps failing. The count starts anew after a Stop that finds the report sent and the mailbox empty. An unreadable mesh store keeps cg_max_blocks."
+value = 1
+
 [devswarm_gates.cg_reset_ms]
 doc = "The first Stop check's report window (RESET_MS): a report older than this before the session's first check does not satisfy it."
 value = 300000
@@ -232,11 +236,11 @@ doc = "Time limit of the native probe; a probe that runs past it is unknown in N
 value = 5000
 
 [devswarm_gates.cg_probe_harnesses]
-doc = "Harnesses whose message-count output the child Stop gate reads itself: the first number of the probe's stdout (cg_probe_count_re), the PATH search for cg_probe_program, 'absent' when the CLI is missing, and the wake-prompt subtraction. For any other harness the gate takes the op's normalized count, and a missing CLI or an op that cannot run (an Orca chat with no mailbox) is an unknown count (null), never 0."
+doc = "Harnesses whose message-count output the child Stop gate reads itself: the first number of the probe's stdout (cg_probe_count_re), the PATH search for cg_probe_program, 'absent' when the CLI is missing, and the wake-prompt subtraction. For any other harness the gate takes the op's normalized count, and a missing CLI or an op that cannot run (an Orca session with no mailbox address) is an unknown count (null), never 0."
 value = ["devswarm"]
 
 [devswarm_gates.cg_probe_mailbox_arg]
-doc = "The placeholder of the message-count op that names the mailbox to count (a harness whose count needs one: Orca). The gate binds it to the serving terminal's handle (harness.field_terminal_handle); with no handle the count is unknown."
+doc = "The placeholder of the message-count op that names the mailbox to count (a harness whose count needs one: Orca). The gate binds it to the serving terminal's handle (harness.field_terminal_handle); an Orca chat has none and is addressed by harness.mailbox_session_prefix and its session id; with neither the count is unknown."
 value = "mailbox"
 
 [devswarm_gates.cg_probe_count_re]
@@ -312,16 +316,36 @@ doc = "The outbound line that asks for a heartbeat report: {cli}, {id}."
 value = "Heartbeat: before you stop, emit a heartbeat / self-report to your parent orchestrator so you do not silently drop off its radar and later read as stale. Run `{cli} heartbeat {id} --summary \"<status>\"` with a one-line status (e.g. \"done — awaiting next task\", \"blocked on X\", or \"idle — reassign or archive me\"), THEN stop. This keeps the parent's task list honest instead of leaving you unnoticed."
 
 [devswarm_gates.cg_inbox_pending]
-doc = "The inbound line for known unread parent mail: {cli}, {id}."
+doc = "The inbound line for known unread parent mail in the mesh: {cli}, {id}. Also the line for native mail on a harness with no devswarm_gates.cg_native_read row of its own."
 value = "Inbox: you have unpulled/unread parent message(s): run `{cli} inbox pull {id}`, then ALWAYS run `{cli} inbox read {id}` even if pull imported zero. Address both `lines` and `meshMessages`, then run `{cli} inbox ack {id} --through '<ackThrough>'` using the exact token printed by read, never a mesh sequence number (add `--broadcast-to <broadcastAckTarget>` when read printed one). Repeat until unreadTotal is 0 BEFORE you stop. "
 
+[devswarm_gates.cg_native_read]
+doc = "Per serving harness: the command that reads and clears the session's own native mail, as the block texts name it ({read}). `default` is the mesh pull ({cli}, {id}). Under Orca the mesh pull only copies native mail, so the row is Orca's own check with the session's own address filled in ({address}); it is the bare form the host-command guard accepts, so keep it free of pipes, redirects and variables."
+value = { default = "`{cli} inbox pull {id}`", orca = "`orca orchestration check --terminal {address} --json --full`" }
+
+[devswarm_gates.cg_native_act]
+doc = "Per serving harness: what to do with the mail that devswarm_gates.cg_native_read returns, as the words after the command ({act}). Same keys as that row."
+value = { default = "and handle any mail", orca = "by itself (no pipe, redirect or variable) and act on every message it returns" }
+
+[devswarm_gates.cg_native_default]
+doc = "The row of devswarm_gates.cg_native_read and cg_native_act used for a harness without one, and for a session with no mailbox address."
+value = "default"
+
+[devswarm_gates.cg_inbox_native_lead]
+doc = "Opens the inbound line when only native mail is unread, on a harness whose native mail the mesh commands cannot clear; devswarm_gates.cg_inbox_native_clear follows."
+value = "Inbox: you have unpulled/unread parent message(s) in your native mailbox. "
+
+[devswarm_gates.cg_inbox_native_clear]
+doc = "How to clear native mail on a harness whose native mail the mesh commands cannot clear: {read}, {act} (devswarm_gates.cg_native_read, cg_native_act). Follows cg_inbox_native_lead, or cg_inbox_pending when mesh mail is unread too."
+value = "The mesh commands never clear native mail: run {read} {act}. Repeat until it returns no message BEFORE you stop. "
+
 [devswarm_gates.cg_inbox_native_only]
-doc = "The one-time inbound line when only the native probe is unknown and the report is satisfied: {cli}, {id}."
-value = "Inbox: the native `{probe}` probe failed or timed out, so this gate cannot prove your native queue is empty (your mesh inbox and report are fine). Try `{cli} inbox pull {id}` once and handle any mail; if it fails the same way the native channel is unreachable from here, so you may stop — this warning will not repeat."
+doc = "The one-time inbound line when only the native probe is unknown and the report is satisfied: {probe}, {read}, {act} (devswarm_gates.cg_native_read, cg_native_act)."
+value = "Inbox: the native `{probe}` probe failed or timed out, so this gate cannot prove your native queue is empty (your mesh inbox and report are fine). Try {read} once {act}; if it fails the same way the native channel is unreachable from here, so you may stop — this warning does not repeat while the probe keeps failing."
 
 [devswarm_gates.cg_inbox_native_unknown]
-doc = "The inbound line when the native probe is unknown: {cli}, {id}."
-value = "Inbox: your NATIVE unread count is UNKNOWN (the `{probe}` probe failed or timed out), so this gate cannot prove your native queue is empty. Run `{cli} inbox pull {id}` and handle any mail BEFORE you stop. "
+doc = "The inbound line when the native probe is unknown: {probe}, {read}, {act} (devswarm_gates.cg_native_read, cg_native_act)."
+value = "Inbox: your NATIVE unread count is UNKNOWN (the `{probe}` probe failed or timed out), so this gate cannot prove your native queue is empty. Run {read} {act} BEFORE you stop. "
 
 [devswarm_gates.cg_inbox_durable_unknown]
 doc = "The inbound line when the child's own durable unread count is unknown (its store could not be read): {cli}, {id}, {reason}."
@@ -464,8 +488,12 @@ doc = "The `source` label of waste_events_total (category forced_turn) for a Sto
 value = "cron_listed"
 
 [devswarm_gates.cg_inbox_op]
-doc = "Preferred scoped mailbox listing for a child gate on a harness that implements it. An empty successful listing is final. A nonempty page without a proven unread row falls back to msg.count."
+doc = "Preferred scoped mailbox listing for a child gate on a harness that implements it. An unread row is final, and so is a page shorter than the op's row limit (devswarm_gates.cg_inbox_limit_arg) whose rows are all handled: no unread mail. A page at the limit without an unread row falls back to msg.peek."
 value = "msg.inbox"
+
+[devswarm_gates.cg_inbox_limit_arg]
+doc = "The placeholder of devswarm_gates.cg_inbox_op that holds its row limit. The number itself is the op's own default in the harness file (harness/orca.toml, ops.\"msg.inbox\".defaults), so the gate compares the page with the limit that was really sent; an op with no such default proves an empty mailbox only by an empty page."
+value = "limit"
 
 [devswarm_gates.cg_inbox_read_field]
 doc = "Normalized read marker on a native inbox row. False or numeric zero means unread."
