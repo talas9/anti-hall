@@ -45,9 +45,8 @@ test('the measured case with the order already given: the hard stop does not ref
 
 test('a transcript past the hard stop still blocks', () => run({ used: 400000 }, (s) => {
   stored(s, 89);
-  const out = edit(s);
-  assert.notEqual(out, 'allow');
-  assert.match(edit(s), /400K/);
+  assert.match(edit(s), /400K/); // the first call carries the order, every later one is refused
+  assert.match(edit(s), /"decision\\*":\\*"block.*400K.*Edit is refused/);
 }));
 
 test('a transcript past the point still orders the handover on a prompt', () => run({ used: 375000 }, (s) => {
@@ -94,4 +93,13 @@ test('after a compaction the earlier usage and the older reading say nothing', (
   addRow(s, { type: 'system', subtype: 'compact_boundary' });
   s.advance(1000);
   quiet(s);
+}));
+
+test('a Codex reading is the rollout token count, whatever a stored record says', () => run({ used: null }, (s) => {
+  const rollout = path.join(s.home, 'rollout-x.jsonl');
+  const count = (n) => fs.writeFileSync(rollout, JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { total_tokens: n }, model_context_window: 1000000 } } }) + '\n');
+  stored(s, 90);
+  count(100000);
+  const r = s.reading(rollout);
+  assert.deepEqual([r.used, r.max, r.source], [100000, 1000000, 'codex-transcript']);
 }));

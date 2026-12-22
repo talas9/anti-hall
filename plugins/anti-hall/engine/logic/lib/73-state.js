@@ -499,17 +499,16 @@ var cb = {
     if (used === null || !(max > 0)) return cb.withExplicitWindow({ pct: stored.pct, used: used, max: stated, source: 'statusline', estimated: false, windowKnown: true, windowLabel: null });
     return { pct: Math.max(0, Math.min(100, (used / max) * 100)), used: used, max: max, source: 'statusline', estimated: false, windowKnown: true, windowLabel: explicit !== null ? 'env' : null };
   },
-  // The transcript's newest usage decides (on both hosts); the statusline's reading answers only when the transcript gives no figure of a
-  // known window and no compaction followed that reading.
+  // The transcript's newest usage decides (on both hosts); the statusline's reading answers only when the transcript gives no usage and no
+  // compaction followed that reading.
   getContextPct: function (tp, sessionId, writes) {
     var tag = cb.tagFromSessionId(sessionId);
     var codex = tp && cb.codexPayload({ transcript_path: tp });
     var measured = cb.estimate(tp, tag, writes);
     if (codex && (!measured || measured.source !== 'codex-transcript')) return null;
-    if (measured && isFinite(measured.pct) && measured.windowKnown !== false) return measured;
+    if (measured) return measured; // with a stored window size it is already measured against it (readSticky)
     var stored = tag ? cb.readStore(tag, cb.n('ctxbudget.pct_fresh_ms')) : null;
-    if (stored && !(cb.compactedAt !== null && stored.ts <= cb.compactedAt)) return cb.storedReading(stored) || measured;
-    return measured;
+    return stored && !(cb.compactedAt !== null && stored.ts <= cb.compactedAt) ? cb.storedReading(stored) : null;
   },
   // A statusline reading may state only a ceiling (a percent of the auto-compact window against the model window) or describe the previous
   // turn: before it orders a handover or refuses a tool, the session is measured (getContextPct). Any other reading is returned as it is.

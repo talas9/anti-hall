@@ -89,7 +89,7 @@ value = 30000
 unit = "ms"
 
 [ctxbudget.pct_fresh_ms]
-doc = "How old a statusline context reading may be and still be used before the transcript is consulted instead."
+doc = "How old a statusline context reading may be and still be used: when the transcript gives no usage, and by the context-pct writer to leave that reading in place."
 value = 600000
 unit = "ms"
 

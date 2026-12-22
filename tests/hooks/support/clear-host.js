@@ -82,6 +82,11 @@ function session(opts = {}) {
   const spawnStub = () => ({ childServed: () => !!opts.child, harnessServed: () => ({ child: !!opts.child }), osHome: () => env.HOME });
 
   function call(file, payload, event) {
+    const ctx = host_();
+    script(file).runInContext(ctx);
+    return ctx.decide(payload, {}, event);
+  }
+  function host_() {
     // the libs build `ah` over the host's primitives; the stand-ins then replace its members
     const ahHost = new Proxy({}, { get: (_t, k) => (k === 'transcriptTasks' ? () => '{"tasks":[]}' : () => null) });
     const ctx = vm.createContext({ ahHost, console });
@@ -90,8 +95,7 @@ function session(opts = {}) {
     Object.assign(ctx.spawn, spawnStub());
     ctx.cb.childWorkspace = () => !!opts.child;
     ctx.dedupe = { advisory: () => true };
-    script(file).runInContext(ctx);
-    return ctx.decide(payload, {}, event);
+    return ctx;
   }
 
   const s = {
@@ -102,6 +106,8 @@ function session(opts = {}) {
     put(name, obj) { writeAtomic(path.join('.anti-hall', 'auto-rotate', name), JSON.stringify(obj)); },
     pretool(tool, input) { const v = call('fresh-pretool.js', s.payload({ tool_name: tool, tool_input: input }), 'PreToolUse'); return v === 'allow' ? v : JSON.stringify(v); },
     now: () => now,
+    // the context reading the libs give for a transcript path
+    reading: (p) => host_().cb.getContextPct(p, sid, null),
     // time passes for the engine and for the files written afterwards
     advance(ms) { now += ms; },
     // a transcript row of real work: a write of a project file
