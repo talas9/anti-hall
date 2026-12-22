@@ -186,8 +186,8 @@ doc = "Why the breaker blocks."
 value = "Tokens spent with nothing to show are wasted; parallel agents are fine."
 
 [burn.msg_instead]
-doc = "What to do instead: the exact actions that lift the block, with the allowed command forms."
-value = "commit what works (a successful commit lifts the pause at once), or save a report of the outcome and stop."
+doc = "What to do instead: the exact actions that lift the block, with the allowed command forms. A commit whose directory is held in a variable earns no credit."
+value = "commit what works, naming its directory literally: `cd /path && git commit` or `git -C /path commit` (a successful commit lifts the pause at once), or save a report of the outcome and stop."
 
 [burn.msg_allowed]
 doc = "Allowed line of the block: what stays possible while the breaker holds."
