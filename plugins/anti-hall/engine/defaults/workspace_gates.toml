@@ -484,8 +484,12 @@ doc = "The `source` label of waste_events_total (category forced_turn) for a Sto
 value = "cron_listed"
 
 [devswarm_gates.cg_inbox_op]
-doc = "Preferred scoped mailbox listing for a child gate on a harness that implements it. An empty successful listing is final. A nonempty page without a proven unread row falls back to msg.count."
+doc = "Preferred scoped mailbox listing for a child gate on a harness that implements it. An unread row is final, and so is a page shorter than the op's row limit (devswarm_gates.cg_inbox_limit_arg) whose rows are all handled: no unread mail. A page at the limit without an unread row falls back to msg.peek."
 value = "msg.inbox"
+
+[devswarm_gates.cg_inbox_limit_arg]
+doc = "The placeholder of devswarm_gates.cg_inbox_op that holds its row limit. The number itself is the op's own default in the harness file (harness/orca.toml, ops.\"msg.inbox\".defaults), so the gate compares the page with the limit that was really sent; an op with no such default proves an empty mailbox only by an empty page."
+value = "limit"
 
 [devswarm_gates.cg_inbox_read_field]
 doc = "Normalized read marker on a native inbox row. False or numeric zero means unread."

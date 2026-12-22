@@ -463,14 +463,19 @@ function cgNativeOther(ctx) {
   if (own.address !== null && orca) {
     var inbox = ah.harness.run(ah.cfg('devswarm_gates.cg_inbox_op'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
     var field = ah.cfg('devswarm_gates.cg_inbox_read_field');
-    // An empty listing is conclusive. A nonempty page of handled rows may hide older unread mail.
-    if (inbox && inbox.ok && !inbox.truncated && inbox.rows.length === 0) {
-      ctx.native = 0;
-      return ctx.native;
-    }
-    if (inbox && inbox.ok && !inbox.truncated && inbox.rows.some(function (row) { return (row[field] === false || row[field] === 0) && !cgOrderCopy(row); })) {
-      ctx.native = 1; // cgHasUnread only needs evidence of one unread message
-      return ctx.native;
+    if (inbox && inbox.ok && !inbox.truncated) {
+      if (inbox.rows.some(function (row) { return (row[field] === false || row[field] === 0) && !cgOrderCopy(row); })) {
+        ctx.native = 1; // cgHasUnread only needs evidence of one unread message
+        return ctx.native;
+      }
+      // The whole mailbox was listed when the page is shorter than the row limit the op asked for: with every row handled that is a
+      // conclusive 0. A page at the limit may hide older unread mail, and a harness file that names no limit proves only an empty page.
+      var limit = parseInt(ah.harness.opDefault(ah.cfg('devswarm_gates.cg_inbox_op'), ah.cfg('devswarm_gates.cg_inbox_limit_arg')), 10);
+      var handled = inbox.rows.every(function (row) { return row[field] === true || cgFinite(row[field]) && row[field] !== 0 || cgOrderCopy(row); });
+      if (inbox.rows.length === 0 || handled && inbox.rows.length < limit) {
+        ctx.native = 0;
+        return ctx.native;
+      }
     }
     // a chat has no older reading to fall back to: a listing that failed or was cut short is unknown
     if (own.chat && !(inbox && inbox.ok && !inbox.truncated)) { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; return null; }

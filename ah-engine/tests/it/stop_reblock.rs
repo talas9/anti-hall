@@ -1334,6 +1334,13 @@ fn child_gate_native_count_skips_a_non_executable_first_hivecontrol_as_dev_did()
     assert_eq!(native_verdict(&w, &out), "unread", "the later executable probe answered, as on dev: {out}");
 }
 
+/// The row limit the shipped Orca adapter sends with `msg.inbox`.
+fn orca_inbox_limit() -> usize {
+    let file = std::fs::read_to_string(crate::common::plugin_root().join("engine/defaults/harness/orca.toml")).unwrap();
+    let doc: toml::Table = toml::from_str(&file).unwrap();
+    usize::try_from(doc["ops"]["msg.inbox"]["defaults"]["limit"].as_integer().unwrap()).unwrap()
+}
+
 /// The child gate's Stop under the real shipped Orca adapter: the host role lookup is a fixture and the CLI a stub that serves the mailbox
 /// `address` in one `mode`. `identity` is the session's own variable. Returns the answer and the CLI calls made.
 fn orca_child_stop(w: &World, identity: (&str, &str), address: &str, mode: &str) -> (String, Vec<String>) {
@@ -1342,7 +1349,17 @@ fn orca_child_stop(w: &World, identity: (&str, &str), address: &str, mode: &str)
     if !w.home.join(".anti-hall/devswarm/workspaces/child.json").exists() {
         w.write(".anti-hall/devswarm/workspaces/child.json", json!({}));
     }
-    let (bin, log) = (w.home.join("orca"), w.home.join("calls"));
+    let (bin, log, page) = (w.home.join("orca"), w.home.join("calls"), w.home.join("page.json"));
+    let limit = orca_inbox_limit();
+    let rows = match mode {
+        "unread" => vec![json!({"handled": false})],
+        "read" => vec![json!({"handled": true})],
+        "many" | "old" => (0..150).map(|i| json!({"handled": !(mode == "old" && i == 149)})).collect(),
+        "full" => vec![json!({"handled": true}); limit],
+        "unmarked" => vec![json!({"id": "m1"})],
+        _ => vec![],
+    };
+    std::fs::write(&page, json!({"ok": true, "result": {"messages": rows}}).to_string()).unwrap();
     ah_engine::discard::harmless(std::fs::remove_file(&log)); // keep: each Stop logs its own calls
     std::fs::write(
         &bin,
@@ -1350,22 +1367,19 @@ fn orca_child_stop(w: &World, identity: (&str, &str), address: &str, mode: &str)
             r#"#!/bin/sh
 echo "$*" >> '{}'
 case "$*" in
-  'orchestration inbox --terminal {address} --json')
-    case '{mode}' in
-      empty) echo '{{"ok":true,"result":{{"messages":[]}}}}';;
-      unread) echo '{{"ok":true,"result":{{"messages":[{{"handled":false}}]}}}}';;
-      read) echo '{{"ok":true,"result":{{"messages":[{{"handled":true}}]}}}}';;
-      *) exit 1;;
-    esac;;
+  'orchestration inbox --terminal {address} --limit {limit} --json')
+    [ '{mode}' = failed ] && exit 1
+    /bin/cat '{}';;
   'orchestration inbox --terminal '*)
     echo '{{"ok":true,"result":{{"messages":[]}}}}';;
   'orchestration check --peek --terminal {address} --json')
-    [ '{mode}' = empty ] && exit 1
+    case '{mode}' in empty|read|many|full) exit 1;; esac
     echo '{{"ok":true,"result":{{"messages":[]}}}}';;
   *) exit 2;;
 esac
 "#,
-            log.display()
+            log.display(),
+            page.display()
         ),
     )
     .unwrap();
@@ -1378,6 +1392,8 @@ esac
 
 /// A terminal is addressed by its handle, a chat by its prefixed session id: the stub answers any other address (a bare session id) with
 /// an empty listing, as Orca does, so an unread chat row passes only when the prefix is there. A chat's failed listing is unknown.
+/// A page shorter than the row limit with every row handled is the whole mailbox: no unread mail and no peek, which may be refused. A full
+/// page, or a row with no read mark, proves nothing and is peeked (the stub refuses the peek of the full page: unknown, never 0).
 #[test]
 fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
     let terminal = (("ORCA_TERMINAL_HANDLE", "terminal"), "terminal");
@@ -1385,16 +1401,23 @@ fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
     for ((identity, address), mode, fallback, verdict) in [
         (terminal, "unread", false, "unread"),
         (terminal, "empty", false, "none"),
-        (terminal, "read", true, "none"),
+        (terminal, "read", false, "none"),
+        (terminal, "many", false, "none"),
+        (terminal, "old", false, "unread"),
+        (terminal, "full", true, "unknown"),
+        (terminal, "unmarked", true, "none"),
         (terminal, "failed", true, "none"),
         (chat, "unread", false, "unread"),
         (chat, "empty", false, "none"),
-        (chat, "read", true, "none"),
+        (chat, "read", false, "none"),
+        (chat, "many", false, "none"),
+        (chat, "old", false, "unread"),
+        (chat, "full", true, "unknown"),
         (chat, "failed", false, "unknown"),
     ] {
         let w = World::new(&format!("orca-inbox-{}-{mode}", identity.0));
         let (out, calls) = orca_child_stop(&w, identity, address, mode);
-        let mut expected = vec![format!("orchestration inbox --terminal {address} --json")];
+        let mut expected = vec![format!("orchestration inbox --terminal {address} --limit {} --json", orca_inbox_limit())];
         if fallback {
             expected.push(format!("orchestration check --peek --terminal {address} --json"));
         }
