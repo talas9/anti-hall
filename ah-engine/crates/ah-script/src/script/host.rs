@@ -21,6 +21,7 @@
 //! | `settingEnum(key)` / `settingNum(key)` / `settingNumStrict(key)` / `settingStr(key)` | the effective value of the enum / numeric (clamped to the entry's range; strict: a value below its minimum is dropped, as `settings.get` does) / string setting described by defaults entry `key` |
 //! | `settingNumOverridden(key)` | whether the numeric setting came from a valid override, including an explicit value equal to its default |
 //! | `fileSize(path)` | the size in bytes of a regular file, or `null` |
+//! | `diskSpace(path)` | JSON `{free,total}` (bytes) of the volume `path` is on, read now, or `null`: see [`disk_space`] |
 //! | `passwdHome()` | the user's home as the passwd database has it, or `null` |
 //! | `useHome(path)` | make the absolute `path` the home directory of the rest of the call (settings, skips, scoped state), as a Node hook whose `os.homedir()` fell back to the passwd home sees it; `false` (nothing changed) for a relative path |
 //! | `realpath(path)` | the canonical path (links resolved), or `null` when it does not exist |
@@ -477,6 +478,12 @@ pub fn file_sha256(path: &str) -> Option<String> {
     let mut b = Vec::new();
     f.read_to_end(&mut b).ok()?;
     Some(ring::digest::digest(&ring::digest::SHA256, &b).as_ref().iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// `diskSpace(path)`: the free (available to this user) and total bytes of the volume `path` is on, as JSON, or `null`.
+pub fn disk_space(path: &str) -> String {
+    let space = ah_core::procwatch::host::space_of(Path::new(path));
+    space.map_or(serde_json::Value::Null, |s| serde_json::json!({"free": s.free, "total": s.total})).to_string()
 }
 
 /// `readHeadHex(path, n)`: the first `n` bytes (at most `script.read_max_bytes`) of a regular file as lowercase hex, or `null`.
@@ -1633,6 +1640,7 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
         with_settings(|st| settings::get_number(st, &e.value))
     })?;
     bind(c, &h, "fileSize", |p: String| std::fs::metadata(p).ok().filter(std::fs::Metadata::is_file).map(|m| m.len() as f64))?;
+    bind(c, &h, "diskSpace", |p: String| disk_space(&p))?;
     bind(c, &h, "passwdHome", passwd_home)?;
     bind(c, &h, "useHome", |home: String| -> rquickjs::Result<bool> {
         if !paths::is_absolute(&home) {

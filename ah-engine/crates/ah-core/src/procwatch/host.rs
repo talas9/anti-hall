@@ -66,6 +66,24 @@ pub struct Space {
     pub dev: u64,
 }
 
+/// The space of the volume `path` is on (`statvfs`), `None` when it cannot be read.
+pub fn space_of(path: &Path) -> Option<Space> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: a zeroed statvfs is a valid value of the plain C struct.
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is NUL-terminated and `s` is a live, writable statvfs.
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    // field widths differ by platform (u32 block counts on macOS, u64 on Linux): widen first
+    let fr = s.f_frsize as u64;
+    let unit = if fr != 0 { fr } else { s.f_bsize as u64 };
+    let dev = std::fs::metadata(path).ok()?.dev();
+    Some(Space { free: (s.f_bavail as u64).saturating_mul(unit), total: (s.f_blocks as u64).saturating_mul(unit), dev })
+}
+
 /// Everything the watch needs from the machine. Tests supply a fake.
 pub trait Host {
     /// The clock, seconds since the epoch.
@@ -199,20 +217,7 @@ impl Host for RealHost {
     }
 
     fn space(&self, path: &Path) -> Option<Space> {
-        use std::os::unix::ffi::OsStrExt;
-        use std::os::unix::fs::MetadataExt;
-        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-        // SAFETY: a zeroed statvfs is a valid value of the plain C struct.
-        let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-        // SAFETY: `c` is NUL-terminated and `s` is a live, writable statvfs.
-        if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
-            return None;
-        }
-        // field widths differ by platform (u32 block counts on macOS, u64 on Linux): widen first
-        let fr = s.f_frsize as u64;
-        let unit = if fr != 0 { fr } else { s.f_bsize as u64 };
-        let dev = std::fs::metadata(path).ok()?.dev();
-        Some(Space { free: (s.f_bavail as u64).saturating_mul(unit), total: (s.f_blocks as u64).saturating_mul(unit), dev })
+        space_of(path)
     }
 
     fn signal(&mut self, pid: u32, forced: bool) -> bool {
