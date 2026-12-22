@@ -41,6 +41,18 @@ fn queue_cap() -> Option<u64> {
     status()?["queue_cap"].as_u64()
 }
 
+// Exercise each reload once. Parsing defaults under background scheduling
+// can exceed the ordinary control timeout. Keep the usual wait for status,
+// ping and the concurrent request probes.
+fn reload() -> Option<String> {
+    ah_engine::defaults::set_overlay(&[("client.ctl_timeout_ms", json!(common::READY_CEILING.as_millis() as u64))]);
+    let started = Instant::now();
+    let response = client::ctl("reload");
+    eprintln!("one ctl reload took {:?}", started.elapsed());
+    ah_engine::defaults::set_overlay(&[]);
+    response
+}
+
 fn cli(root: &Path, args: &[&str]) -> (i32, String) {
     let o = crate::common::engine_command(BIN)
         .env("HOME", root.join("home"))
@@ -152,14 +164,10 @@ fn layered_config_hot_swaps_without_dropping_requests() {
     wait_for("the parse error", || status().is_some_and(|s| s["config"]["last_error"].as_str().is_some_and(|e| e.starts_with("parse"))));
     assert_eq!(queue_cap(), Some(q1));
 
-    // Exercise the reply text on a single reload, even when parsing all
-    // defaults under background priority exceeds the ordinary client wait.
-    ah_engine::defaults::set_overlay(&[("client.ctl_timeout_ms", json!(common::READY_CEILING.as_millis() as u64))]);
     put(&toml, "daemon.queue = -987654");
-    assert_eq!(client::ctl("reload").as_deref(), Some("range: daemon.queue"));
+    assert_eq!(reload().as_deref(), Some("range: daemon.queue"));
     put(&toml, "daemon.queue = 'private-source-line");
-    assert_eq!(client::ctl("reload").as_deref(), Some("parse"));
-    ah_engine::defaults::set_overlay(&[]);
+    assert_eq!(reload().as_deref(), Some("parse"));
     assert_eq!(queue_cap(), Some(q1));
 
     let invalid = ah_engine::health::events().into_iter().filter(|e| e.kind == "config_invalid").collect::<Vec<_>>();
@@ -193,7 +201,7 @@ fn layered_config_hot_swaps_without_dropping_requests() {
 
     // ---- `ctl reload` re-reads now; `config validate` ---------------------------------------------------------
     put(&toml, &format!("[daemon]\nqueue = {q1}\n"));
-    assert!(client::ctl("reload").is_some());
+    assert!(reload().is_some());
     assert_eq!(queue_cap(), Some(q1), "ctl reload applies at once, without waiting for the watcher");
     let good = root.join("good.toml");
     std::fs::write(&good, "[daemon]\nqueue = 20\n").unwrap();
@@ -210,7 +218,7 @@ fn layered_config_hot_swaps_without_dropping_requests() {
     put(&toml, &format!("[daemon]\nqueue = {q1}\nold_switch = 9\n"));
     let skipped = || ah_engine::health::events().iter().filter(|e| e.kind == "config_skipped" && e.detail.contains("daemon.old_switch")).count();
     for _ in 0..2 {
-        let response = client::ctl("reload").unwrap();
+        let response = reload().unwrap();
         assert!(response.contains("daemon.old_switch"), "{response}");
     }
     wait_for("a skip summary", || skipped() > 0);
