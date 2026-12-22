@@ -537,6 +537,7 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
     let mut push = false;
     let mut amp = false;
     let mut call_dir = if cwd.is_empty() { a.cwd.clone() } else { cwd.to_string() };
+    let mut commit_dir = String::new();
     let mut blocker_task = String::new();
     if is_edit {
         a.edits += 1;
@@ -575,6 +576,7 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         // PR #472: the command is read by the engine shell splitter (host_shell::split_detailed, the scanner the `command` check and the
         // burn breaker's commit exemption use): its top-level segments hold no comment and no heredoc body, and its delimiters say
         // which segment runs in the background (agent_tracker.bg_delims). The class, the push and the written files come from them.
+        let raw_cmd = arg;
         let (segs, delims) = crate::script::host_shell::split_detailed(arg);
         let bgd = defaults::raw("agent_tracker.bg_delims").strings();
         amp = delims.iter().any(|d| bgd.iter().any(|b| b == d));
@@ -592,15 +594,24 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
             |i: usize| delims.iter().take(i).all(|d| before.contains(d)) && delims.iter().take(segs.len().saturating_sub(1)).skip(i).all(|d| after.contains(d));
         let ran_hit = |k: &str| pat(k).is_some_and(|r| unq.iter().enumerate().any(|(i, s)| r.is_match(s) && ran(i)));
         push = seg_hit("push");
-        if seg_hit("commit") {
+        // the commands the call runs, each behind its keywords, assignments and wrappers (script::shell_runs, PR #1533): the one reading of
+        // the commit and the test class and of the directory a commit runs in
+        let base = if cwd.is_empty() { a.cwd.as_str() } else { cwd };
+        let home = crate::bootstrap::owner_home();
+        let runs: Vec<String> = crate::script::shell_runs::runs(raw_cmd, base, home.as_deref()).iter().map(crate::script::shell_runs::Run::line).collect();
+        let run_hit = |k: &str| pat(k).is_some_and(|r| runs.iter().any(|s| r.is_match(s)));
+        if run_hit("commit") {
             class = "commit".into();
+            // where the commit runs (its `cd`s and `git -C` followed): its HEAD tree decides the credit at the result (PR #1533)
+            commit_dir = crate::script::host_git::commit_dir(base, raw_cmd, home.as_deref()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
         } else if ran_hit("merge") {
             // per segment, like commit and push: the merge and deploy patterns are anchored at the program a segment runs, so matched
             // against the joined segments they saw only the first one (`cd repo && gh pr merge 840` was no merge, #972 class 3)
             class = "merge".into();
         } else if ran_hit("deploy") {
             class = "deploy".into();
-        } else if pat("test").is_some_and(|r| r.is_match(arg)) {
+        } else if run_hit("test") {
+            // at the program a command runs (PR #1533): `long_job && echo jest` runs no test
             class = "test".into();
         } else if pat("build").is_some_and(|r| r.is_match(arg)) {
             class = "build".into();
@@ -619,24 +630,14 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
             cf.get("delims").map(V::strings).unwrap_or_default(),
         );
         let deny = cf.str_field("non_literal");
-        let base = if cwd.is_empty() { a.cwd.as_str() } else { cwd };
+        let homes = cf.get("home").map(V::strings).unwrap_or_default();
         let mut dir = (!base.is_empty()).then(|| std::path::PathBuf::from(base));
         for (i, s) in segs.iter().enumerate() {
             let toks = crate::script::host_shell::tokenize(s);
             let head = toks.first().map_or("", String::as_str);
             if cds.contains(&head) {
                 let d = delims.get(i).copied().unwrap_or("");
-                let lit = toks.get(1).filter(|t| toks.len() == 2 && !t.is_empty() && !t.starts_with('-') && !t.chars().any(|c| deny.contains(c)));
-                dir = match lit {
-                    Some(t) if dls.contains(&d) => {
-                        if std::path::Path::new(t).is_absolute() {
-                            Some(std::path::PathBuf::from(t))
-                        } else {
-                            dir.map(|b| b.join(t))
-                        }
-                    }
-                    _ => None,
-                };
+                dir = if dls.contains(&d) { follow_cd(&toks, dir, deny, &homes, home.as_deref()) } else { None };
                 continue;
             }
             if lost.contains(&head) {
@@ -709,7 +710,7 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
     if !id.is_empty() {
         let bg = tools("shell").contains(&name) && input.get(tr("background")).and_then(Value::as_bool) == Some(true);
         let ack = tools("agent").contains(&name) && input.get(tr("background")).and_then(Value::as_bool) == Some(true);
-        a.pending.insert(id, Pending { name: name.to_string(), ts, label, class, bg, push, ack, writes, amp, cwd: call_dir, blocker_task });
+        a.pending.insert(id, Pending { name: name.to_string(), ts, label, class, bg, push, ack, writes, amp, cwd: call_dir, commit_dir, blocker_task });
         while a.pending.len() > lim("loop_window") as usize {
             let Some(k) = a.pending.iter().min_by_key(|(_, p)| p.ts).map(|(k, _)| k.clone()) else { break };
             a.pending.remove(&k);
@@ -877,7 +878,15 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
     if p.amp {
         return;
     }
-    if p.push || p.class == "commit" || p.class == "merge" || p.class == "deploy" {
+    // a commit call is judged by HEAD's tree over the call's own window (PR #1533, script::host_git): Some(true) a commit it made changed
+    // the tree in a real work tree outside the temp directories, Some(false) it made none that did (nothing staged, an empty commit, a
+    // no-op amend), None it cannot be judged (no repository, a scratch one). A background launch's result is only its acknowledgment,
+    // so its window has no end.
+    let landed = (p.class == "commit" && !p.commit_dir.is_empty())
+        .then(|| crate::script::host_git::commit_changed(std::path::Path::new(&p.commit_dir), p.ts, if p.bg { u64::MAX } else { ts }))
+        .flatten();
+    let commit = p.class == "commit" && landed != Some(false);
+    if p.push || commit || p.class == "merge" || p.class == "deploy" {
         a.last_ship_ms = ts;
     }
     if p.push {
@@ -889,11 +898,18 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
         a.shipped += 1;
         a.progress += weight(&p.class);
     }
-    if p.class == "commit" {
+    if commit {
+        // one that cannot be judged is counted, never credited; agent_waste's HEAD watch has the same judge, so a move of HEAD that is
+        // no commit here is none there either
         a.commits += 1;
-        a.changes += 1;
-        a.progress += weight("commit");
-        a.waste.reset_at = ts; // a commit in any repo the command ran git in starts the waste window afresh
+        if landed.is_none() {
+            a.waste.unjudged += 1; // the HEAD watch may still find it in the agent's own work tree
+        }
+        if landed == Some(true) {
+            a.changes += 1;
+            a.progress += weight("commit");
+            a.waste.reset_at = ts; // a commit in any repo the command ran git in starts the waste window afresh
+        }
     } else if p.class == "build" {
         if pat("build_pass").is_some_and(|r| r.is_match(&text)) && !pat("build_fail").is_some_and(|r| r.is_match(&text)) {
             a.builds_ok += 1;
@@ -913,6 +929,9 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
         }
     }
 }
+
+/// The `cd`/`pushd` follower the commit judge shares (moved to [`crate::script::host_git::follow_cd`], PR #1533).
+pub use crate::script::host_git::follow_cd;
 
 /// One event of the current burn episode (a soft outcome or a build launch, PR #472): a hard outcome since the episode began (progress
 /// moved) starts a new one at `ts`. burn.soft_hold caps the events and the length of an episode.

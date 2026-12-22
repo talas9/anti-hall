@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	110907	e0cb56d4da43c5501b65d5f389ecebca4e431a182bd329cc17fe3ecb936d7e13
+dispatch.toml	111083	a773d8ece2e19999cfd1352a3bdbf40df05b06bd161a06afe7eaad86144344fb
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -706,6 +706,7 @@ doc = "The claude PostToolUse hook entries, in dispatch order."
 value = [
   { id = "merge-side-pick:post", matcher = "Bash", timeout = 10, check = "merge-side-pick" },
   { id = "git-guard:audit", matcher = "Bash", timeout = 10, check = "git-audit" },
+  { id = "burn-breaker:post", matcher = "Bash", timeout = 10, check = "burn-breaker" },
   { id = "output-verify-guard", matcher = "Bash", timeout = 10, check = "output-verify-guard" },
   { id = "devswarm-parent-reply-tracker", matcher = "Bash", timeout = 10, check = "devswarm-parent-reply-tracker" },
   { id = "devswarm-child-drain", matcher = "Bash", timeout = 10, check = "devswarm-child-drain" },
@@ -872,6 +873,7 @@ doc = "The codex PostToolUse hook entries, in dispatch order."
 value = [
   { id = "merge-side-pick:post", matcher = "Bash", timeout = 10, check = "merge-side-pick" },
   { id = "git-guard:audit", matcher = "Bash", timeout = 10, check = "git-audit" },
+  { id = "burn-breaker:post", matcher = "Bash", timeout = 10, check = "burn-breaker" },
   { id = "devswarm-parent-reply-tracker", matcher = "Bash", timeout = 10, check = "devswarm-parent-reply-tracker" },
   { id = "devswarm-child-drain", matcher = "Bash", timeout = 10, check = "devswarm-child-drain" },
   { id = "tab-open-record", matcher = "Bash", timeout = 10, check = "tab-open-record" },

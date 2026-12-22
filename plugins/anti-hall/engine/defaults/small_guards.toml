@@ -2388,7 +2388,7 @@ value = { "burn-breaker" = "Further work needs a saved outcome.", "edit-guard" =
 
 [guardkit.brief_instead]
 doc = "Short actions; full instructions are saved in the details file."
-value = { "burn-breaker" = "Save working changes in a commit, or write your report and stop.", "edit-guard" = "Hand the edit to a helper agent.", "command-guard" = "hand the command to a helper agent." }
+value = { "burn-breaker" = "Commit your working changes (a commit lifts the pause at once), or write your report and stop.", "edit-guard" = "Hand the edit to a helper agent.", "command-guard" = "hand the command to a helper agent." }
 
 [guardkit.long_instructions]
 doc = "Full instructions retained when visible guard text is shortened; placeholders describe the original command fields. Saved only in details files."

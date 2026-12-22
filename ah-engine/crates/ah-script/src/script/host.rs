@@ -1828,6 +1828,7 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     super::host_io::install(c, &h)?;
     super::host_tasks::install(c, &h)?;
     super::host_shell::install(c, &h)?;
+    super::host_git::install(c, &h)?;
     super::host_proc::install(c, &h)?;
     super::host_spawn::install(c, &h)?;
     super::host_ts::install(c, &h)?;
