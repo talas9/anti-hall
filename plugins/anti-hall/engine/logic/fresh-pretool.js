@@ -136,7 +136,7 @@ function fpShellAllowed(command, late) {
   var starts = function (s, w) { return s === w || s.indexOf(w + ' ') === 0; };
   // the done command is matched on the command as written (its binary may be quoted); the list on the unquoted words
   var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
-  if (starts(raw, cb.r('ctxbudget.ah_child_done_prefix', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') }))) return true;
+  if (starts(raw, cb.r('ctxbudget.ah_child_done_prefix', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') })) || fpIsListed(read, 'ctxbudget.fresh_block_child_done_shell')) return true;
   // the handover's own done signal (GH #1442): its last step, so a session past its stop can still give it
   if (ah.settings.bool('auto_rotate.set_done') && (starts(raw, cb.r('ctxbudget.ah_handover_done_prefix', { bin: cb.shWord(bin) })) || fpIsListed(read, 'ctxbudget.fresh_block_done_shell'))) return true;
   if (fpIsListed(read, 'ctxbudget.fresh_block_mesh_shell') || fpIsListed(read, 'ctxbudget.fresh_block_dogfood_shell')) return true;

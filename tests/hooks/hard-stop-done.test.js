@@ -50,6 +50,15 @@ test('with the done signal off the command is refused', () => stopped({ off: ['a
   for (const bin of bins(s)) assert.notEqual(ask(s, bin + ' handovers done ' + file), 'allow', bin);
 }));
 
+test('a child past the hard stop may give its done command in every spelling, alone', () => stopped({ child: true }, (s) => {
+  for (const bin of bins(s)) assert.equal(ask(s, bin + " mesh done 'finished'"), 'allow', bin);
+  const done = "ah-engine mesh done 'finished'";
+  for (const command of [done + ' && make', done + '; make', done + ' | cat', done + ' > x', done + ' $(make)', 'make && ' + done,
+    'ah-engine mesh donex', 'ah-engine mesh spawn x', '/tmp/other/ah-engine mesh done x']) {
+    assert.notEqual(ask(s, command), 'allow', command);
+  }
+}));
+
 test('a Codex session still needs its own handover, in every spelling', () => stopped({ surface: 'terminal' }, (s) => {
   const own = s.handover();
   const codex = (command) => s.pretool('Bash', { command }, { turn_id: 't1', model: 'gpt-5-codex' });
