@@ -6,6 +6,13 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## Unreleased (plugin)
+
+### Runaway-work breaker (T-1170)
+
+- A paused agent can commit with harmless flags joined to `-m` (`-qm`, `-aqm`, `-sm`) and with a literal `-- paths` tail. `-n` in such a cluster stays refused because it skips the commit hooks.
+- TaskStop and ToolSearch stay callable, and `adb -s <serial> shell locksettings clear --old <pin>` counts as a restore. The short text now says: literal path, no variable, nothing chained.
+
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 
 ### Owner settings (#1552, #1554)

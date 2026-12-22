@@ -3603,6 +3603,55 @@ fn burn_breaker_an_option_split_by_a_backslash_newline_is_still_denied_t1148() {
     assert!(paused.is_empty(), "must pass: {paused:#?}");
 }
 
+/// T-1170: harmless flags joined to `-m`, a literal `-- paths` tail and taking a temporary PIN off a named emulator pass; hook skipping in
+/// a cluster, an expansion or a chain after the tail and any other device command stay refused.
+#[test]
+fn burn_breaker_way_out_t1170() {
+    let h = home("burn-breaker-t1170");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let tool = |name: &str, input: Value| {
+        let p = json!({"tool_name": name, "agent_id": "a1", "tool_input": input});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let blocked = |c: &str| tool("Bash", json!({"command": c}));
+    let paused: Vec<&str> = [
+        "git commit -qm 'x'",
+        "git commit -aqm 'x $5'",
+        "git commit -sm 'x'",
+        "git -C /w commit -vm 'x' -- src/a.rs docs/b.md",
+        "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\" -- a.rs",
+        "adb -s emulator-5554 shell locksettings clear --old 1234",
+    ]
+    .into_iter()
+    .filter(|c| blocked(c))
+    .collect();
+    let open: Vec<&str> = [
+        "git commit -nm 'x'",
+        "git commit -anm 'x'",
+        "git -c core.hooksPath=/t commit -qm 'x'",
+        "git commit -m 'x' -- $(x)",
+        "git commit -m 'x' -- $P",
+        "git commit -m 'x' -- a.rs; rm -rf y",
+        "adb shell locksettings clear --old 1234",
+        "adb -s e1 shell locksettings clear --old '1234; reboot'",
+        "adb -s e1 shell reboot",
+        "sleep 60",
+        "python3 x.py",
+    ]
+    .into_iter()
+    .filter(|c| !blocked(c))
+    .collect();
+    let (stop, search, edit) = (tool("TaskStop", json!({"task_id": "b1"})), tool("ToolSearch", json!({"query": "x"})), tool("Edit", json!({"file_path": "/s/a.rs"})));
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    assert!(!stop && !search && edit, "TaskStop and ToolSearch pass, an edit does not");
+}
+
 /// T-1148: a commit whose single-quoted message holds `$`, a backtick or a dashed word passes with a plain output tail too. An
 /// expansion, or such text in double quotes, stays refused with a tail.
 #[test]
