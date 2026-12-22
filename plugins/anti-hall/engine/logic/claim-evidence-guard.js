@@ -421,7 +421,7 @@ function ceLastEdit(uses) {
   return last;
 }
 
-// The test runs among the shell results of `uses`, in the order the results came: [{pos, run}] with run as ceRunCounts. A result is a run
+// The test runs among the shell results of `uses`, in the order the results came: [{pos, cmd, run}] with run as ceRunCounts. A result is a run
 // when it holds a strict runner line, a failure beside a pass count, or a failure or error of a test command (claim_evidence.test_cmd_res).
 function ceRuns(uses) {
   var tools = ah.cfg('claim_evidence.helper_evidence_tools'), runs = [];
@@ -430,7 +430,7 @@ function ceRuns(uses) {
     var r = ceRunCounts(u.out), lines = Object.keys(r.full).length + Object.keys(r.part).length > 0;
     r.failed = r.failed || u.err;
     if (!lines && !(r.failed && (ceAny(ah.cfg('claim_evidence.test_cmd_res'), u.cmd) !== null || ceSpans(ah.cfg('claim_evidence.output_pass_res'), u.out).length))) return;
-    runs.push({ pos: u.pos, run: r });
+    runs.push({ pos: u.pos, cmd: u.cmd, run: r });
   });
   return runs;
 }
@@ -443,10 +443,10 @@ function ceHelperRun(st, agentId) {
   if (Object.prototype.hasOwnProperty.call(st.helpers, agentId)) return st.helpers[agentId];
   var idm = ah.re.find(ah.cfg('claim_evidence.helper_agent_id_re'), 'i', agentId);
   if (!idm || idm[0] !== 0 || idm[1] !== agentId.length || st.left <= 0) return null;
-  st.left--;
   var tp = st.tp, sl = tp.lastIndexOf('/'), dir = sl >= 0 ? tp.slice(0, sl) : '.', file = sl >= 0 ? tp.slice(sl + 1) : tp;
   var path = String(ah.cfg('claim_evidence.helper_transcript_tpl')).replace('{dir}', dir).replace('{session}', file.replace(/\.jsonl$/, '')).replace('{agent}', agentId);
   var sub = ceRows(path, ah.cfgNum('claim_evidence.helper_window_bytes'), ['tool_use', 'tool_result']);
+  if (sub !== null) st.left--; // a background shell job sends a notice too, but has no transcript: it costs no read
   var runs = sub === null ? [] : ceRuns(sub.uses.slice(-ah.cfgNum('claim_evidence.helper_scan_calls')));
   st.helpers[agentId] = runs.length ? runs[runs.length - 1].run : null;
   return st.helpers[agentId];
@@ -611,7 +611,7 @@ function ceLogCounts(st, tools) {
   var bareRes = ah.cfg('claim_evidence.output_bare_res'), listRes = ah.cfg('claim_evidence.output_listing_res');
   var passHave = {}, clean = {}, part = {};
   var helpers = ah.cfg('claim_evidence.helper_result_tools');
-  for (var i = 0; i < calls.length; i++) {
+  for (var i = calls.length - 1; i >= 0; i--) { // newest first: the helper budget goes to the last ones
     if (helpers.indexOf(calls[i].name) >= 0) {
       // a helper agent's evidence is its OWN Bash output (the subagent transcript), never the prose it hands back; unreadable = no evidence
       if (calls[i].err || !ah.settings.bool('claim_evidence.helper_evidence')) continue;
@@ -826,17 +826,18 @@ function ceOk(metric, label, value) {
 }
 
 // The count is on a strict runner line of the session's OWN shell results (the last claim_evidence.earlier_scan_calls calls, whatever the turn),
-// from a run no change to the work and no failed run came after.
-function ceEarlierBacks(st, want) {
+// from a run no change to the work and no failed run came after. With claim_evidence.log_read_counts off a read of a log is no run: only a
+// command of the claim row's `needs` counts.
+function ceEarlierBacks(st, want, needs) {
   if (st.runs === undefined) {
     var uses = ceTurnCalls(st, ah.cfgNum('claim_evidence.earlier_scan_calls'));
     if (uses === null) return false;
     var edit = ceLastEdit(uses);
     st.runs = ceRuns(uses).filter(function (x) { return x.pos >= edit; });
   }
-  var runs = st.runs;
+  var runs = st.runs, reads = ah.settings.bool('claim_evidence.log_read_counts');
   for (var i = runs.length - 1; i >= 0 && !(runs[i].run.failed && want.of === null); i--) {
-    if (ceRunShows(runs[i].run, want)) return true;
+    if ((reads || ceAny(needs, runs[i].cmd) !== null) && ceRunShows(runs[i].run, want)) return true;
   }
   return false;
 }
@@ -861,7 +862,7 @@ function ceBacked(claim, st, tools, cmds, recap) {
     if (ceToolBacks(claim, st, tools)) return ceOk('claim_evidence_tool_ok', 'claim', claim.row.id);
   }
   var want = claim.row.counts === true ? ceClaimCount(claim.quote) : null;
-  if (want !== null && ceEarlierBacks(st, want)) return ceOk('claim_evidence_source_ok', 'source', 'earlier_run');
+  if (want !== null && ceEarlierBacks(st, want, claim.row.needs)) return ceOk('claim_evidence_source_ok', 'source', 'earlier_run');
   if (want !== null && ceHelperBacks(st, want)) return ceOk('claim_evidence_source_ok', 'source', 'helper_run');
   if (want !== null && ceAttributedBacks(st, claim, want)) return ceOk('claim_evidence_source_ok', 'source', 'attributed');
   if (ceMergedBacks(st, claim)) return ceOk('claim_evidence_source_ok', 'source', 'merged_line');

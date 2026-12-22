@@ -224,3 +224,27 @@ test('T-1170: one Stop reads the transcript once per reader, however many claims
   assert.ok(r.reads.length <= 2, JSON.stringify(r.reads));
   assert.equal(r.metrics.filter((m) => m === 'claim_evidence_source_ok source attributed').length, base['claim_evidence.max_claims']);
 });
+
+test('T-1170: with the log read switch off a runner line in a log read backs nothing, a real run still does', () => {
+  const off = { off: ['claim_evidence.log_read_counts'] };
+  holds(log(run57), '57 tests passed.', 'a log read', off);
+  allows([user('1'), ...bash('cargo test', run57), user('2')], '57 tests passed.', 'a run', off);
+});
+
+test('T-1170: notices of shell jobs cost no helper read, and the newest helpers of a turn are read', () => {
+  const ids = Array.from({ length: 6 }, (_, i) => 'a00000000000000' + i);
+  allows([go, notice(ID, 'x', 'done'), ...ids.map((i) => notice('b' + i.slice(8), 'job', 'done'))], '57 tests passed.', 'jobs', { helpers: { [ID]: bash('cargo test', run57) } });
+  const helpers = Object.fromEntries(ids.map((i, n) => [i, bash('cargo test', n === 5 ? run57 : 'test result: ok. 1 passed; 0 failed')]));
+  allows([go, ...ids.flatMap((i) => spawn(i, 'done'))], '57 tests passed.', 'the last of six', { helpers });
+});
+
+test('the replies the Rust tests pin (relayed_text_guards.rs, slim_defaults.rs) keep their verdict', () => {
+  for (const r of ['Codex reports: test passed.', 'Per Codex, unverified here: the test passed.', 'Per Codex, unverified here.\n\n- The engine-start test passed.', '## Codex reports\n\nThe engine-start test passed.',
+    'Rebase, then make sure that the tests pass.', 'Then verify that CI is green and report back.', 'It deploys the moment its tests pass.', 'unverified: tests passed.',
+    "Lane-reported results; I haven't re-run them yet.\n\n- tests pass: 410/410\n- gates 14/14", '## Lane-reported results; I have not re-run them yet\n\nAll 410 tests pass and clippy is clean.',
+    "The numbers above are lane-busy's report: tests passing 86/86 on the branch. I haven't verified them.", '**Lane results (I have not re-run them):**\n\ntests pass, 272/272.']) allows([go], r);
+  for (const r of ['The test passed.', 'The engine-start test passed only its narrow check.', 'Codex reports success, but I verified the test passed.', 'Per Codex, I confirmed the tests pass.', 'I made sure CI passes.',
+    'lane-busy is done: all tests pass and it is ready to merge.', 'Lane-reported results:\n\n- tests pass: 410/410', "I haven't re-run the lane's numbers.\n\nAll tests pass on the branch."]) holds([go], r);
+  allows([go, ...bash('~/.anti-hall/ah-engine/bin/ah-engine version', '0.3.31')], 'The new engine build is live.');
+  allows([go, ...bash('sh scripts/engine-deploy.sh --deploy x', 'ok')], 'X is now live');
+});
