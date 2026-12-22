@@ -197,14 +197,46 @@ impl DbError {
 
     /// Stable error code for logs and the health classifier.
     pub fn code(&self) -> &'static str {
+        self.kind().code()
+    }
+
+    pub(crate) fn kind(&self) -> DbKind {
         match self {
-            DbError::Sql(_) | DbError::Sqlite { .. } => "db_sql",
-            DbError::Schema { .. } => "db_schema",
-            DbError::JournalMode(_) => "db_journal",
-            DbError::Busy => "db_busy",
-            DbError::Unavailable => "db_unavailable",
-            DbError::Timeout => "db_timeout",
-            DbError::Rejected(_) => "db_rejected",
+            DbError::Sql(_) | DbError::Sqlite { .. } => DbKind::Sql,
+            DbError::Schema { .. } => DbKind::Schema,
+            DbError::JournalMode(_) => DbKind::Journal,
+            DbError::Busy => DbKind::Busy,
+            DbError::Unavailable => DbKind::Unavailable,
+            DbError::Timeout => DbKind::Timeout,
+            DbError::Rejected(_) => DbKind::Rejected,
+        }
+    }
+}
+
+/// The bounded set of database failure classes. No SQL or owner data enters the I/O registry.
+#[derive(Clone, Copy)]
+pub(crate) enum DbKind {
+    Sql,
+    Schema,
+    Journal,
+    Busy,
+    Unavailable,
+    Timeout,
+    Rejected,
+}
+
+impl DbKind {
+    pub(crate) const ALL: [Self; 7] = [Self::Sql, Self::Schema, Self::Journal, Self::Busy, Self::Unavailable, Self::Timeout, Self::Rejected];
+
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Sql => "db_sql",
+            Self::Schema => "db_schema",
+            Self::Journal => "db_journal",
+            Self::Busy => "db_busy",
+            Self::Unavailable => "db_unavailable",
+            Self::Timeout => "db_timeout",
+            Self::Rejected => "db_rejected",
         }
     }
 }

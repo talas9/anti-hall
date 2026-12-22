@@ -3,7 +3,7 @@
 //!
 //! * per store (`io.stores`: `id|needle` rows, matched against a file path; a store without a file, such as the database, is named
 //!   directly): `reads, writes, bytes_in, bytes_out, errors, last_ms`, and a 16-bucket log2 latency histogram for the operations that
-//!   are timed (the atomic file write);
+//!   are timed (the atomic file write). Database errors also retain a count and last timestamp per stable code;
 //! * per client (a hook session, `io.max_clients` rows, least-recently-used replacement): `calls, timeouts, fail_open, cold_starts,
 //!   last_ms` and the same histogram. A cold start is the first call the daemon sees from a client row (a new client, or one that
 //!   was evicted and came back).
@@ -12,6 +12,7 @@
 //! transcript scan counter); no call site changes. Budget (`io.toml`): memory at most `io.mem_hard_kb`, per-op cost at most
 //! `io.op_ns_hard` (measured by `CTL io bench=1`); above a hard limit the registry switches itself off for this daemon run.
 use crate::defaults;
+use crate::error::{DbError, DbKind};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -65,6 +66,12 @@ fn quantile_us(counts: &[u64], pct: u64) -> (u64, bool) {
 }
 
 #[derive(Default)]
+struct ErrorCount {
+    count: AtomicU64,
+    last_ms: AtomicU64,
+}
+
+#[derive(Default)]
 struct StoreRow {
     reads: AtomicU64,
     writes: AtomicU64,
@@ -86,7 +93,10 @@ struct ClientRow {
     hist: Hist,
 }
 
+type DbErrors = [ErrorCount; DbKind::ALL.len()];
+
 struct Reg {
+    db_errors: DbErrors,
     ids: Vec<&'static str>,
     needles: Vec<(usize, &'static str)>,
     stores: Vec<StoreRow>,
@@ -120,12 +130,15 @@ fn build() -> Option<Reg> {
     }
     ids.push(defaults::text("io.other_id"));
     let nclients = defaults::num("io.max_clients") as usize;
-    let mem_bytes = ids.len() * std::mem::size_of::<StoreRow>() + nclients * (std::mem::size_of::<ClientRow>() + defaults::num("io.client_name_max") as usize);
+    let mem_bytes = std::mem::size_of::<DbErrors>()
+        + ids.len() * std::mem::size_of::<StoreRow>()
+        + nclients * (std::mem::size_of::<ClientRow>() + defaults::num("io.client_name_max") as usize);
     if mem_bytes as u64 > defaults::num("io.mem_hard_kb") * 1024 {
         crate::health::log_event("io", "disabled", &defaults::render("io.msg_mem_hard", &[("bytes", &mem_bytes)]));
         return None;
     }
     Some(Reg {
+        db_errors: DbErrors::default(),
         stores: ids.iter().map(|_| StoreRow::default()).collect(),
         clients: (0..nclients).map(|_| ClientRow::default()).collect(),
         names: Mutex::new(vec![String::new(); nclients]),
@@ -167,6 +180,19 @@ impl Reg {
 pub fn store_op(id: &str, bytes: u64, ok: bool, write: bool) {
     if let Some(r) = reg() {
         r.store(r.by_id(id), bytes, ok, write, None);
+    }
+}
+
+/// A hot.db operation. Only a failure updates the per-kind timestamps, so subsequent
+/// successes cannot hide when the problem occurred. Async submission measures enqueue only.
+pub fn hot_db_op(error: Option<&DbError>, write: bool) {
+    let Some(r) = reg() else { return };
+    let i = r.by_id(defaults::text("io.id_hot_db"));
+    r.store(i, 0, error.is_none(), write, None);
+    if let Some(error) = error {
+        let row = &r.db_errors[error.kind() as usize];
+        row.last_ms.fetch_max(crate::health::now_ms(), Relaxed);
+        row.count.fetch_add(1, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -245,9 +271,15 @@ pub fn snapshot(args: &str) -> Value {
     let want = |k: &str| args.split_whitespace().find_map(|a| a.strip_prefix(k).map(str::to_string));
     let bench = want("bench=").is_some_and(|b| b != "0").then(bench);
     let Some(r) = reg() else { return json!({"enabled": false, "bench": bench}) };
+    let hot = r.by_id(defaults::text("io.id_hot_db"));
     let stores: Vec<Value> = r.stores.iter().enumerate().filter(|(i, _)| want("store=").is_none_or(|w| r.ids[*i] == w)).map(|(i, s)| {
         let h = s.hist.counts();
-        json!({"id": r.ids[i], "reads": s.reads.load(Relaxed), "writes": s.writes.load(Relaxed), "bytes_in": s.bytes_in.load(Relaxed), "bytes_out": s.bytes_out.load(Relaxed),
+        let by_kind: Vec<_> = DbKind::ALL.into_iter().filter(|_| i == hot).filter_map(|kind| {
+            let entry = &r.db_errors[kind as usize];
+            let count = entry.count.load(std::sync::atomic::Ordering::Acquire);
+            (count != 0).then(|| json!({"kind": kind.code(), "count": count, "last_ms": entry.last_ms.load(Relaxed)}))
+        }).collect();
+        json!({"id": r.ids[i], "errors_by_kind": by_kind, "reads": s.reads.load(Relaxed), "writes": s.writes.load(Relaxed), "bytes_in": s.bytes_in.load(Relaxed), "bytes_out": s.bytes_out.load(Relaxed),
             "errors": s.errors.load(Relaxed), "last_ms": s.last_ms.load(Relaxed), "p50_us": quantile_us(&h, 50).0, "p50_over": quantile_us(&h, 50).1, "p95_us": quantile_us(&h, 95).0, "p95_over": quantile_us(&h, 95).1})
     }).collect();
     let names = r.names.lock().map(|n| n.clone()).unwrap_or_default();

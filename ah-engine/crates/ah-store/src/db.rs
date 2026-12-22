@@ -489,14 +489,14 @@ impl Db {
         let _wait = crate::deadline::waiting(defaults::text("storage.wait_label"), op.kind());
         let queued = self.enqueue(Job { op, reply: Some(tx) });
         let done = queued.and_then(|()| rx.recv_timeout(defaults::millis("storage.ack_timeout_ms")).unwrap_or(Err(DbError::Timeout)));
-        crate::web::io::store_op(defaults::text("io.id_hot_db"), 0, done.is_ok(), true);
+        crate::web::io::hot_db_op(done.as_ref().err(), true);
         done
     }
 
     /// Queue `op` without waiting (telemetry from the hook path, which must never wait on storage, D9).
     pub fn submit(&self, op: Op) -> Result<(), DbError> {
         let r = self.enqueue(Job { op, reply: None });
-        crate::web::io::store_op(defaults::text("io.id_hot_db"), 0, r.is_ok(), true);
+        crate::web::io::hot_db_op(r.as_ref().err(), true);
         r
     }
 
@@ -531,8 +531,10 @@ impl Db {
     pub fn read<R>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Result<R, DbError> {
         let r = f(&lk(&self.read));
         // an empty answer (no row for the key) is a normal read, not a storage error
-        crate::web::io::store_op(defaults::text("io.id_hot_db"), 0, r.is_ok() || matches!(r, Err(rusqlite::Error::QueryReturnedNoRows)), false);
-        Ok(r?)
+        let empty = matches!(r, Err(rusqlite::Error::QueryReturnedNoRows));
+        let result = r.map_err(DbError::from);
+        crate::web::io::hot_db_op(result.as_ref().err().filter(|_| !empty), false);
+        result
     }
 
     /// Run `f` on archive.db, opening (and migrating) it on first use.
@@ -913,6 +915,39 @@ mod tests {
 
     fn ev(kind: &str) -> ImpactEvent {
         ImpactEvent { ts_ms: 7, kind: kind.into(), check: "git".into(), reason: "r".into(), project: "p".into() }
+    }
+
+    #[test]
+    fn hot_db_errors_retain_kind_count_and_time_across_successful_operations() {
+        let d = TempDir::new("io-errors");
+        let db = Db::open(&d.0).unwrap();
+        let snapshot = || crate::web::io::snapshot(&format!("store={}", defaults::text("io.id_hot_db")))["stores"][0].clone();
+        let before = snapshot();
+        let start = crate::health::now_ms();
+        let sql = db.read::<()>(|_| Err(rusqlite::Error::InvalidParameterName("private parameter".into()))).unwrap_err();
+        let failed = snapshot();
+        assert_eq!(failed["errors"].as_u64().unwrap(), before["errors"].as_u64().unwrap() + 1);
+        let row = &failed["errors_by_kind"][0];
+        assert_eq!(row["kind"], sql.code());
+        assert_eq!(row["count"], 1);
+        assert!((start..=crate::health::now_ms()).contains(&row["last_ms"].as_u64().unwrap()));
+        assert!(!failed.to_string().contains("private parameter"));
+
+        assert!(db.read::<()>(|_| Err(rusqlite::Error::QueryReturnedNoRows)).is_err());
+        db.read(|_| Ok(())).unwrap();
+        db.barrier().unwrap();
+        assert_eq!(snapshot()["errors_by_kind"], failed["errors_by_kind"]);
+        db.close();
+        assert_eq!(db.submit(Op::Barrier), Err(DbError::Unavailable));
+        assert_eq!(db.write(Op::Barrier), Err(DbError::Unavailable));
+        let after = snapshot();
+        assert_eq!(after["errors"].as_u64().unwrap(), before["errors"].as_u64().unwrap() + 3);
+        let kinds = after["errors_by_kind"].as_array().unwrap();
+        assert_eq!(kinds.len(), 2);
+        assert_eq!(kinds[0], *row);
+        assert_eq!(kinds[1]["kind"], DbError::Unavailable.code());
+        assert_eq!(kinds[1]["count"], 2);
+        assert!(kinds[1]["last_ms"].as_u64().unwrap() >= start);
     }
 
     #[test]
