@@ -4,7 +4,7 @@
 //! [`Cut::DropFirst`] is what `readTail` does (the first piece after `size - w` is dropped, whole line or not) and
 //! [`Cut::Exact`] keeps a line that starts exactly at the window start. That gives each old reader a byte-exact twin.
 //!
-//! Byte accounting is explicit: [`Fact::bytes`] is a fixed record size (`transcript.fact_fixed_bytes`) plus the capacity of
+//! Byte accounting is explicit: [`Fact::bytes`] uses a minimum record size (`transcript.fact_fixed_bytes`) plus the capacity of
 //! every string and the estimated size of every JSON value the fact owns, so the per-session and global budgets mean what
 //! they say.
 use super::record::{Assistant, Notification, Prompt, TaskEvent, TaskStatus, ToolUse};
@@ -61,15 +61,23 @@ pub struct Fact {
     pub kind: FactKind,
 }
 
-/// Bytes a JSON value occupies, estimated (strings by length, containers by their entries).
+/// Estimate owned allocations, excluding the inline Value already charged
+/// to its parent. Even a singleton serde_json map allocates a whole leaf.
 pub fn value_bytes(v: &Value) -> usize {
-    let word = std::mem::size_of::<usize>();
-    match v {
-        Value::String(s) => s.capacity() + word,
-        Value::Array(a) => a.iter().map(value_bytes).sum::<usize>() + word * (a.capacity() + 1),
-        Value::Object(m) => m.iter().map(|(k, v)| k.len() + value_bytes(v) + word).sum::<usize>() + word,
-        _ => word,
+    use crate::defaults;
+    fn owned(v: &Value, leaf: usize) -> usize {
+        match v {
+            Value::String(s) => s.capacity(),
+            Value::Array(a) => a.capacity() * size_of::<Value>() + a.iter().map(|item| owned(item, leaf)).sum::<usize>(),
+            Value::Object(m) if !m.is_empty() => {
+                let slots = m.len() * size_of::<(String, Value)>();
+                slots.max(leaf) + m.iter().map(|(k, v)| k.capacity() + owned(v, leaf)).sum::<usize>()
+            }
+            _ => 0,
+        }
     }
+    let leaf = if defaults::has("transcript.json_object_min_bytes") { defaults::num("transcript.json_object_min_bytes") as usize } else { 0 };
+    owned(v, leaf)
 }
 
 fn opt_str(s: &Option<String>) -> usize {
@@ -83,7 +91,7 @@ fn tool_use_bytes(u: &ToolUse) -> usize {
 impl Fact {
     /// Bytes this fact holds; `fixed` is `transcript.fact_fixed_bytes`.
     pub fn bytes(&self, fixed: usize) -> usize {
-        fixed
+        fixed.max(size_of::<Fact>())
             + match &self.kind {
                 FactKind::Prompt(p) => p.text.capacity(),
                 FactKind::Assistant(a) | FactKind::AssistantLegacy(a) => a.text.capacity(),

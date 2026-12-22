@@ -279,7 +279,7 @@ unit = "bytes"
 
 [transcript.global_budget_bytes]
 doc = "Bytes all session stores may hold together; over it the least recently used sessions are evicted (their snapshot is written first)."
-value = 8388608
+value = 25165824
 min = 65536
 unit = "bytes"
 
@@ -296,8 +296,20 @@ min = 1
 unit = "count"
 
 [transcript.fact_fixed_bytes]
-doc = "Bytes charged to the budgets for every fact on top of its strings and JSON values (the record itself)."
+doc = "Minimum bytes charged per fact, in addition to its strings and JSON allocations. The store always charges at least the in-memory record size."
 value = 96
+min = 0
+unit = "bytes"
+
+[transcript.fact_spare_bytes]
+doc = "Maximum spare fact queue allocation retained per session between refreshes. The store counts unused slots against the global budget. Zero leaves no spare capacity."
+value = 16384
+min = 0
+unit = "bytes"
+
+[transcript.json_object_min_bytes]
+doc = "Minimum heap charge for the backing storage of a nonempty JSON object in a transcript fact, excluding string contents. A single-key serde_json BTreeMap leaf on the 64-bit engine uses 632 bytes. Zero disables the minimum."
+value = 632
 min = 0
 unit = "bytes"
 

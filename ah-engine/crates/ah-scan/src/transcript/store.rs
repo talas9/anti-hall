@@ -93,6 +93,8 @@ pub struct Cfg {
     pub permits: usize,
     /// Fixed bytes charged per fact.
     pub fact_fixed: usize,
+    /// Unused fact slots to leave after folding, if the plugin specifies a limit.
+    pub fact_spare: Option<usize>,
     /// Longest text a fact keeps.
     pub text_max: usize,
     /// Longest prompt kept.
@@ -147,6 +149,7 @@ impl Cfg {
             wait: defaults::millis("transcript.wait_ms"),
             permits: num("transcript.cold_build_permits") as usize,
             fact_fixed: num("transcript.fact_fixed_bytes") as usize,
+            fact_spare: defaults::has("transcript.fact_spare_bytes").then(|| num("transcript.fact_spare_bytes") as usize / size_of::<Fact>()),
             text_max: num("transcript.fact_text_max_bytes") as usize,
             prompt_max: num("transcript.prompt_max_bytes") as usize,
             tool_input_max: num("transcript.tool_input_max_bytes") as usize,
@@ -319,6 +322,18 @@ impl Session {
 
     pub(super) fn bytes(&self) -> usize {
         self.fact_bytes + self.map_bytes + self.pending_bytes_estimate() + self.agent.bytes()
+    }
+
+    /// A deque can double on the last push of a refresh. Release excess
+    /// slots once per refresh, never inside the per-line eviction loop.
+    /// Spare capacity consumes global memory but carries no facts to evict.
+    fn retained_bytes(&mut self, cfg: &Cfg) -> usize {
+        if let Some(spare) = cfg.fact_spare {
+            self.facts.shrink_to(self.facts.len().saturating_add(spare));
+            self.pending.shrink_to(self.pending.len().saturating_add(spare));
+        }
+        let unused = self.facts.capacity() - self.facts.len() + (self.pending.capacity() - self.pending.len());
+        self.bytes() + unused * size_of::<Fact>()
     }
 
     fn pending_bytes_estimate(&self) -> usize {
@@ -881,7 +896,7 @@ impl Store {
         let _flight = BusyGuard(&slot);
         let mut sess = lock(&slot.data);
         let refreshed = self.refresh(&mut sess, path, &cfg, deadline);
-        let now_bytes = sess.bytes() as u64;
+        let now_bytes = sess.retained_bytes(&cfg) as u64;
         let before = slot.bytes.swap(now_bytes, SeqCst);
         self.adjust_total(before, now_bytes);
         if slot.retired.load(SeqCst) {
@@ -1098,6 +1113,8 @@ impl Store {
         cand.recount_maps();
         cand.fact_bytes = cand.facts.iter().map(|f| f.bytes(cfg.fact_fixed)).sum();
         cand.agent.recount(cfg.fact_fixed);
+        // Older snapshots may have used a smaller inline record estimate.
+        cand.trim(cfg, cand.seen_size);
         cand.persisted = Some(cand.persist_key());
         *s = cand;
         self.stats.snapshot_loads.fetch_add(1, Relaxed);
@@ -1314,6 +1331,36 @@ mod tests {
         c.wait = Duration::from_millis(500);
         c.session_budget = budget;
         c
+    }
+
+    #[test]
+    fn retained_queue_counts_actual_slots_and_trims_slack_without_losing_facts() {
+        let mut cfg = Cfg::from_defaults();
+        cfg.fact_spare = Some(2);
+        cfg.fact_fixed = 0;
+        let mut s = Session::default();
+        s.facts.reserve(64);
+        for off in 0..9 {
+            s.push_fact(&cfg, off, FactKind::Boundary);
+        }
+        let charged = s.retained_bytes(&cfg);
+        assert_eq!(s.facts.len(), 9);
+        assert!(s.facts.capacity() <= 11);
+        assert_eq!(charged, s.facts.capacity() * size_of::<Fact>());
+        assert_eq!(s.covered_from, 0);
+        s.pop_front_fact(&cfg);
+        assert_eq!(s.fact_bytes, 8 * size_of::<Fact>());
+        assert_eq!(s.retained_bytes(&cfg), s.facts.capacity() * size_of::<Fact>());
+    }
+
+    #[test]
+    fn tool_input_memory_includes_json_map_storage_and_owned_strings() {
+        let leaf = defaults::num("transcript.json_object_min_bytes") as usize;
+        let input = serde_json::json!({"command":"ls"});
+        let bytes = super::super::facts::value_bytes;
+        assert!(bytes(&input) >= leaf + "command".len() + "ls".len());
+        assert!(bytes(&serde_json::json!({"nested":[input]})) >= 2 * leaf + size_of::<serde_json::Value>());
+        assert_eq!(bytes(&serde_json::json!({})), 0);
     }
 
     /// The peak the session reaches while one big append is folded must stay within the budget: the per-line trim, not

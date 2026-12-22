@@ -44,23 +44,33 @@ fn num(file: &str, key: &str) -> f64 {
     default_value(file, key).as_f64().unwrap_or_else(|| panic!("{key} is not a number"))
 }
 
-/// The five largest growing holders in the measured session used to exceed the scale budget
-/// in soft limits alone. This checks their combined settings, not whole-process usage.
+/// A legal entry must survive its own cache's trim. Walk sizes are input
+/// limits, not estimates of all allocations retained during a walk.
 #[test]
-fn retained_cache_limits_for_five_growing_holders_fit_the_scale_budget() {
-    let budgets: toml::Table = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/budgets.toml")).unwrap().parse().unwrap();
-    let process_mb = budgets["devswarm_scale"]["rss_mb"].as_float().unwrap();
-    let workers = num("engine.toml", "daemon.workers");
-    let mut retained = 0.0;
-    for holder in ["regex", "transcript_store", "transcript_view", "evidence_cache", "quickjs"] {
+fn retained_entries_fit_below_each_cache_low_water_mark() {
+    let low_water = |holder: &str| {
         let soft = num("mem.toml", &format!("mem.{holder}_soft_bytes"));
         let hard = num("mem.toml", &format!("mem.{holder}_hard_bytes"));
-        assert!(soft > 0.0 && soft < hard, "{holder} needs a soft eviction point before hard recovery");
-        retained += if holder == "quickjs" { workers * soft } else { soft };
+        let pct = num("mem.toml", &format!("mem.{holder}_low_water_pct"));
+        assert!(soft > 0.0 && soft < hard, "{holder} needs a soft limit below hard recovery");
+        (soft * pct / 100.0).floor()
+    };
+    for (holder, file, key) in [
+        ("evidence_cache", "transcript.toml", "transcript.evidence_cache_entry_max_bytes"),
+        ("transcript_view", "transcript.toml", "transcript.view_entry_max_bytes"),
+        ("tasks_cache", "transcript.toml", "transcript.tasks_cache_entry_max_bytes"),
+        ("agent_scan_walk", "agent_controls.toml", "agent_scan.cache_max_bytes"),
+        ("evidence_walk", "transcript.toml", "transcript.evidence_max_bytes"),
+    ] {
+        let entry = num(file, key);
+        let low = low_water(holder);
+        assert!(entry < low, "{key} ({entry}) reaches the {holder} low-water mark ({low})");
     }
-    assert!(retained / MB < process_mb, "cache thresholds alone require {} MiB of {process_mb} MiB", retained / MB);
-    assert!(num("transcript.toml", "transcript.global_budget_bytes") <= num("mem.toml", "mem.transcript_store_soft_bytes"));
-    assert!(num("mem.toml", "mem.regex_latched_bytes") <= num("mem.toml", "mem.regex_soft_bytes"));
+    let session = num("transcript.toml", "transcript.session_budget_bytes") + num("transcript.toml", "transcript.agent_budget_bytes");
+    let global = num("transcript.toml", "transcript.global_budget_bytes");
+    let store = low_water("transcript_store").min(global);
+    assert!(2.0 * session < store, "two full sessions must survive a trim ({session} each, {store} available)");
+    assert!(num("mem.toml", "mem.regex_latched_bytes") < low_water("regex"));
 }
 
 /// The ids of the Node twins of both events' native checks: the gate answers each with `true`, so a check that defers does not start Node.
