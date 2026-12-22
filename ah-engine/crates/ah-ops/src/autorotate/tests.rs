@@ -458,6 +458,10 @@ fn the_executor_rechecks_the_per_hour_cap_and_doubtful_attempts_count_toward_it(
         ("sent", 1, 60_000, "sent"),
         ("sent", 2, 4_000_000, "sent"),
         ("busy", 5, 60_000, "sent"),
+        ("verified", 2, 60_000, "sent"),
+        ("resume_sent", 2, 60_000, "sent"),
+        ("resumed", 2, 60_000, "sent"),
+        ("resume_failed", 2, 60_000, "sent"),
     ] {
         let f = Fixture::new(&format!("cap-{key}-{n}-{age}"), "done");
         f.ledger(key, n, age);

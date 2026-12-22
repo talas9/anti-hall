@@ -82,6 +82,11 @@ impl Ctx {
 
     /// One Orca op. `lookup` asks an identity question (never served from the session cache).
     fn op(&self, op: &str, args: &[(&str, &str)], passthrough: &[&str], caller: Caller, cwd: &str) -> Result<Vec<Value>, (bool, String)> {
+        let out = self.op_outcome(op, args, passthrough, caller, cwd)?;
+        Self::op_rows(op, out)
+    }
+
+    fn op_outcome(&self, op: &str, args: &[(&str, &str)], passthrough: &[&str], caller: Caller, cwd: &str) -> Result<op::Outcome, Failed> {
         let h = self.orca()?;
         let req = op::Request {
             op,
@@ -93,7 +98,10 @@ impl Ctx {
             own_bin: false,
             known_bin_only: true,
         };
-        let out = op::run(&h, &Table::current(), &req, &System::configured(), &FileSink);
+        Ok(op::run(&h, &Table::current(), &req, &System::configured(), &FileSink))
+    }
+
+    fn op_rows(op: &str, out: op::Outcome) -> Result<Vec<Value>, Failed> {
         if out.ok {
             return Ok(out.rows);
         }
@@ -993,9 +1001,126 @@ fn verify_target(ctx: &Ctx, rec: &cm::Record) -> Result<(), Failed> {
     Ok(())
 }
 
+/// A blank prompt can still have a busy indicator. A stale screen, draft or
+/// later cursor is inconclusive for both the send gate and the reply watch.
+fn rotation_busy(rows: &[Value]) -> Option<bool> {
+    let screen = live_screen(rows)?;
+    if screen.get("draft").is_some_and(|draft| draft.as_str() != Some("")) {
+        return None;
+    }
+    let lines = tail_text(screen.get("tail")?)?;
+    let prompt = regex::Regex::new(defaults::shipped("auto_rotate.terminal_prompt_re").as_str()?).ok()?;
+    let status = lines.get(prompt.find_iter(&lines).last()?.end()..)?;
+    if status.contains(defaults::text("auto_rotate.terminal_cursor")) {
+        return None;
+    }
+    Some(status.contains(defaults::text("auto_rotate.terminal_busy")))
+}
+
+/// A completed first turn may be idle by the time the scheduler runs. Look
+/// under the bound process's profile, never the scheduler's. Metadata writes
+/// and the continuation prompt itself are not evidence of an assistant turn.
+fn worker_replied(pid: u32, session: &str, poked: u64) -> Option<bool> {
+    use std::io::{Read as _, Seek as _};
+    let t = defaults::shipped("cm.transcript");
+    let projects = crate::meshw::cm_proof::config_dir(pid)?.join(t.str_field("projects"));
+    let name = format!("{session}{}", t.str_field("ext"));
+    let dirs = match std::fs::read_dir(projects) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(false),
+        other => other.ok()?,
+    };
+    for dir in dirs {
+        let dir = dir.ok()?;
+        if !dir.file_type().ok()?.is_dir() {
+            continue;
+        }
+        let path = dir.path().join(&name);
+        let meta = match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            other => other.ok()?,
+        };
+        if !meta.is_file() {
+            return None;
+        }
+        let mut file = std::fs::File::open(path).ok()?;
+        let len = file.metadata().ok()?.len();
+        let cap = if defaults::has("auto_rotate.terminal_reply_tail_bytes") {
+            defaults::num("auto_rotate.terminal_reply_tail_bytes")
+        } else {
+            u64::try_from(t.get("head_bytes")?.as_integer()?).ok()?
+        };
+        // Read one extra byte to distinguish a line boundary from a cut first row.
+        let start = len.saturating_sub(cap);
+        let offset = start.saturating_sub(1);
+        file.seek(std::io::SeekFrom::Start(offset)).ok()?;
+        let mut tail = Vec::new();
+        (&mut file).take(len - offset).read_to_end(&mut tail).ok()?;
+        if tail.len() as u64 != len - offset {
+            return None;
+        }
+        let mut lines = tail.split(|b| *b == b'\n');
+        if start > 0 {
+            lines.next();
+        }
+        // A tail may prove activity, never its absence. Even an older timestamp
+        // can be replayed after the reply that fell out of this window.
+        let mut uncertain = start > 0;
+        for line in lines.filter(|line| !line.is_empty()) {
+            let Ok(row) = serde_json::from_slice::<Value>(line) else {
+                uncertain = true; // including an append cut in the middle of the last row
+                continue;
+            };
+            if row[t.str_field("session_field")].as_str() != Some(session) {
+                continue;
+            }
+            if row[t.str_field("type_field")].as_str() == Some(defaults::text("transcript.ev_role_assistant")) && row["isApiErrorMessage"] != true {
+                let ts = &row["timestamp"];
+                match ts.as_f64().or_else(|| ah_core::isotime::iso_ms(ts.as_str()?)) {
+                    Some(at) if at > poked as f64 => return Some(true),
+                    None => uncertain = true,
+                    _ => {}
+                }
+            }
+        }
+        return (!uncertain && file.metadata().ok()?.len() == len).then_some(false);
+    }
+    Some(false)
+}
+
+/// Observe only the session confirmed before the continuation. Never send
+/// input or use a workspace heartbeat (which can belong to another session).
+pub fn rotation_reply(home: &Path, id: &str, cwd: &str, session: &str, poked: u64) -> Option<bool> {
+    let rec = cm::read(home, id)?;
+    if rec.cwd != cwd || rec.state != defaults::text("cm.state_running") {
+        return None;
+    }
+    let p = rec.process.as_ref()?;
+    let binding = crate::meshw::cm_proof::Binding { pid: p.pid, start: p.start, session_uuid: rec.session_uuid.clone() };
+    let current = || crate::meshw::cm_proof::current_session(&binding, &rec).as_deref() == Some(session);
+    if !current() {
+        return None;
+    }
+    let replied = worker_replied(p.pid, session, poked);
+    if replied == Some(true) {
+        return replied;
+    }
+    let mut ctx = Ctx::current().ok()?;
+    if ctx.home() != home {
+        return None;
+    }
+    ctx.recorded = Some(rec.adapter.clone());
+    verify_target(&ctx, &rec).ok()?;
+    let rows = ctx.op("terminal.read", &[("id", rec.handle.as_deref()?)], &[], Caller::Agent, cwd).ok()?;
+    let busy = rotation_busy(&rows)?;
+    if !current() {
+        return None;
+    }
+    if busy { Some(true) } else { replied }
+}
+
 /// Submit only the two rotation inputs. The scheduler durably records intent in before_send.
 /// A successful /clear alone never authorizes the continuation. A different live session is required.
-pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handover: Option<&str>, before_send: impl FnOnce() -> bool) -> Result<(), String> {
+pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handover: Option<&str>, before_send: impl FnOnce(&str) -> bool) -> Result<(), String> {
     let denied = || defaults::text("auto_rotate.terminal_refused").to_string();
     let mut ctx = Ctx::current().map_err(|e| e.1)?;
     if ctx.home() != home || !cm::valid_id(id) {
@@ -1033,27 +1158,23 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
         return Err(denied());
     }
     let screen = ctx.op("terminal.read", &[("id", handle)], &[], Caller::Agent, cwd).map_err(|e| e.1)?;
-    let screen = live_screen(&screen).ok_or_else(denied)?;
-    if screen.get("draft").is_some_and(|draft| draft.as_str() != Some("")) {
-        return Err(denied());
-    }
-    let tail = screen.get("tail").ok_or_else(denied)?;
-    let lines = tail_text(tail).ok_or_else(denied)?;
-    let prompt = regex::Regex::new(defaults::shipped("auto_rotate.terminal_prompt_re").as_str().ok_or_else(denied)?).map_err(|_| denied())?;
-    let empty = prompt.find_iter(&lines).last().ok_or_else(denied)?;
-    let status = &lines[empty.end()..];
-    if status.contains(defaults::text("auto_rotate.terminal_cursor")) || status.contains(defaults::text("auto_rotate.terminal_busy")) {
+    if rotation_busy(&screen) != Some(false) {
         return Err(denied());
     }
     let generation = rec.process.as_ref().ok_or_else(denied)?;
     let binding = crate::meshw::cm_proof::Binding { pid: generation.pid, start: generation.start, session_uuid: rec.session_uuid.clone() };
     let current = crate::meshw::cm_proof::current_session(&binding, &rec).ok_or_else(denied)?;
-    if (current == previous) != handover.is_none() || !before_send() {
+    if (current == previous) != handover.is_none() || !before_send(&current) {
         return Err(denied());
     }
-    ctx.op(method.str_field("op"), &[("id", handle), ("text", &text)], &[], Caller::Automatic(method.str_field("kind").to_string()), cwd)
-        .map(|_| ())
-        .map_err(|e| e.1)
+    let op = method.str_field("op");
+    let sent = ctx.op_outcome(op, &[("id", handle), ("text", &text)], &[], Caller::Automatic(method.str_field("kind").to_string()), cwd).map_err(|e| e.1)?;
+    // As for chat prompts, an ambiguous acknowledgement leaves the watcher
+    // responsible for the result. Never repeat a possibly delivered prompt.
+    if handover.is_some() && (sent.killed || sent.signal.is_some() || sent.status == Some(0) || sent.capped) {
+        return Ok(());
+    }
+    Ctx::op_rows(op, sent).map(|_| ()).map_err(|e| e.1)
 }
 
 /// Whether the daemon's lineage proof names this process as the Primary of the worker's host (the same proof that lifts
