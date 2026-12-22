@@ -5,12 +5,13 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
+const shipped = require('./engine-config.js').engineConfig();
 const config = {
   'task_window.setting': true,
   'task_window.states': { window: 'window', backlog: 'backlog', blocked: 'blocked', done: 'done', dropped: 'dropped' },
   'task_window.subject_re': '^T-(\\d+) \\[P([0-3])\\] (\\S.*)$',
   'task_window.backlog_re': '^T-∞ Backlog:',
-  'task_window.title_strip_re': '^\\s*(?:(?:T-\\S+|#\\d+)\\s*)?(?:\\[[^\\]]*\\]\\s*)*',
+  ...Object.fromEntries(['title_strip_re', 'id_re', 'instead_desc', 'desc_detail'].map(k => ['task_window.' + k, shipped['task_window.' + k]])),
   'task_window.bare_priority_re': '^\\s*P([0-3])\\s+(\\S[\\s\\S]*)$',
   'task_window.title_max': 50, 'task_window.suggest_title_max': 200,
   'task_window.subject_form': 'T-{n} [P{p}] {title}', 'task_window.p_unknown': '<0-3>',
@@ -31,7 +32,7 @@ function context(now) {
   const ctx = {
     ah: {
       cfg: k => config[k], cfgNum: k => config[k], home: () => '/h', clock: { now: () => now.v }, metric() {}, commit() {},
-      settings: { bool: k => k === 'task_window.setting' || k === 'task_window.owner_setting', num: () => 1 },
+      settings: { bool: k => k === 'task_window.setting' || k === 'task_window.owner_setting', num: k => (k === 'ctxbudget.set_h_task_subject' ? 60 : 1) },
       project: { repoRoot: () => null },
       state: { readText: r => (r in files ? files[r] : null), writeAtomic: (r, s) => { files[r] = s; return true; }, flock: () => ({}), unlock() {} },
     },
@@ -51,10 +52,12 @@ test('creates refused in one batch are each told a different number and the whol
   const now = { v: 1000 };
   const ctx = context(now);
   const long = 'x'.repeat(120);
-  const told = ['one', 'two', 'three', long].map(t => ctx.twPre(p, 'TaskCreate', { subject: t }).instead);
+  const answers = ['one', 'two', 'three', long].map(t => ctx.twPre(p, 'TaskCreate', { subject: t }));
+  const told = answers.map(a => a.instead);
   const nums = told.map(i => /T-(\d+) \[P1\]/.exec(i)[1]);
   assert.deepEqual(nums, ['1', '2', '3', '4']);
-  assert.ok(told[3].includes(long), 'the title is not cut');
+  assert.ok(/subject="([^"]*)"/.exec(told[3])[1].length <= 60, 'the subject fits the limit');
+  assert.ok(answers[3].extra.join(' ').includes(long), 'the whole title is kept for the description');
 });
 
 test('a bare leading P0-P3 is the priority of the suggested subject, and the malformed subject is still refused', () => {
