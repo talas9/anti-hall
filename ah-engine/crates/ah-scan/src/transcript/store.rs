@@ -343,12 +343,15 @@ impl Session {
     /// slots once per refresh, never inside the per-line eviction loop.
     /// Spare capacity consumes global memory but carries no facts to evict.
     fn retained_bytes(&mut self, cfg: &Cfg) -> usize {
-        if let Some(spare) = cfg.fact_spare {
-            self.facts.shrink_to(self.facts.len().saturating_add(spare));
-            self.pending.shrink_to(self.pending.len().saturating_add(spare));
-        }
-        let unused = self.facts.capacity() - self.facts.len() + (self.pending.capacity() - self.pending.len());
-        self.bytes() + unused * size_of::<Fact>()
+        let live = self.bytes();
+        // Facts and the pending overlay share the remaining session budget.
+        // Agent digests have their own separately enforced budget.
+        let room = cfg.session_budget.saturating_sub(live - self.agent.bytes()) / size_of::<Fact>();
+        let spare = cfg.fact_spare.unwrap_or(room).min(room);
+        self.facts.shrink_to(self.facts.len() + spare);
+        let unused = self.facts.capacity() - self.facts.len();
+        self.pending.shrink_to(self.pending.len() + spare.saturating_sub(unused));
+        live + (unused + (self.pending.capacity() - self.pending.len())) * size_of::<Fact>()
     }
 
     fn pending_bytes_estimate(&self) -> usize {
@@ -1369,6 +1372,10 @@ mod tests {
         s.pop_front_fact(&cfg);
         assert_eq!(s.fact_bytes, 8 * size_of::<Fact>());
         assert_eq!(s.retained_bytes(&cfg), s.facts.capacity() * size_of::<Fact>());
+        s.pending.reserve(32);
+        cfg.session_budget = s.bytes() + size_of::<Fact>();
+        assert!(s.retained_bytes(&cfg) <= cfg.session_budget);
+        assert_eq!(s.facts.len(), 8, "releasing spare slots must not evict live facts");
     }
 
     #[test]
