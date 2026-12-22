@@ -2883,6 +2883,7 @@ fn proven_primary_forms() -> Vec<String> {
         "archive",
         "unarchive",
         "spawn",
+        "create",
         "respawn",
         "reap-orphans",
         "reap-stale",
