@@ -1053,6 +1053,11 @@ var cb = {
     }
     return out;
   },
+  // Whether the chat's marker says the clear of this session's order was given up. The marker is per chat, so one another session's request
+  // left behind (ended or given up late) says nothing about this one.
+  gaveUp: function (mark, p, latch) {
+    return !!mark && mark.gaveUpAt >= latch.firedAt && !(mark.sessionId && mark.sessionId !== String(p.session_id || ''));
+  },
   // ---- the done signal (GH #1442): `ah-engine handovers done <path> --role <role>` ----
   codexOrderRel: function (id) { return cb.c('auto_rotate.dir') + '/' + cb.c('auto_rotate.codex_chat').prefix + id + cb.c('auto_rotate.file_ext'); },
   doneRel: function (sid) { return cb.rotFile('auto_rotate.done_prefix', ho.sanitize(sid)); },

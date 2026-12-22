@@ -187,6 +187,15 @@ test('asking again after a given-up clear is a new order', () => run({}, (s) => 
   assert.ok(s.request().handover);
 }));
 
+test('a give-up another session of the chat left behind does not stop this one', () => run({}, (s) => {
+  s.cli(['clear']);
+  save(s);
+  s.put('marker-chat-0001.json', { sessionId: 'sess-old', gaveUpAt: s.now() + 1000 });
+  s.advance(60000);
+  s.stop();
+  assert.ok(s.request() && s.request().handover);
+}));
+
 test('cancel then ask again: the agent wait starts anew', () => run({}, (s) => {
   const agent = { id: 'a1', type: 'local_agent', description: 'build it' };
   s.cli(['clear']);

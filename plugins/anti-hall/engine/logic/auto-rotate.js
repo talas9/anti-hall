@@ -233,7 +233,7 @@ function arRequest(p, tp, lines) {
   if (arInFlight(id, String(p.session_id || ''), now)) { arRecheck(p, id, latch, tp, 'in_flight', result, f.cfg, tasks); return null; }
   // given up for this order: its owner was told what to type, and asking again would only repeat that
   var mark = arObject(cb.rotFile('auto_rotate.marker_prefix', id));
-  if (mark !== null && mark.gaveUpAt >= latch.firedAt) { cb.declined('gave_up'); return false; }
+  if (cb.gaveUp(mark, p, latch)) { cb.declined('gave_up'); return false; }
   // the host's own list of background work decides where it is given; else the transcript is scanned for running agents
   var worker = cb.ownWorker(p) === id, running = tasks !== null ? null : ah.transcript.agents(tp);
   var kinds = arC(worker ? 'auto_rotate.worker_monitors' : tasks !== null ? 'auto_rotate.task_watch_types' : 'auto_rotate.watch_kinds'), delay = Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), hold = 0;
