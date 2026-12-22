@@ -3356,7 +3356,7 @@ fn burn_breaker_a_successful_commit_result_lifts_the_pause_at_once_1531() {
         ("git add -A", ok.clone()),
         ("git push origin x", ok.clone()),
         ("git -c core.hooksPath=/t commit -m x", ok.clone()),
-        ("git -c user.name=talas9 -c user.email=talas9@gmail.com commit -m 'x'", ok.clone()),
+        ("git -c user.name=talas9 -c user.email=t@example.invalid commit -m 'x'", ok.clone()),
         ("git -c user.name=a -c core.pager=./e commit -m x", ok.clone()),
         ("git -c user.name=a -c alias.commit=!./e commit -m x", ok.clone()),
         ("git commit -m 'x' && touch /x || true", ok.clone()),
@@ -3703,7 +3703,7 @@ fn burn_breaker_the_named_remedies_work_1531() {
         assert!(!blocked(bash(ok)), "must be allowed: {ok}");
     }
     for bad in [
-        "git -c user.name=talas9 -c user.email=talas9@gmail.com commit -m 'x'",
+        "git -c user.name=talas9 -c user.email=t@example.invalid commit -m 'x'",
         "git -c user.name=talas9 commit -m 'x'",
         "git -C /w -c user.email=a@b.c commit -m 'x' -m 'y'",
         "git -c user.name=\"Mohammed T\" -c user.email=a@b.c commit -m 'x'",
