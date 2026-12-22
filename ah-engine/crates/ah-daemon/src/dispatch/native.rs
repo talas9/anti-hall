@@ -417,6 +417,10 @@ fn guard_share(left: std::time::Duration, own: u64, later: u64) -> Option<std::t
 }
 
 fn budget(after: &[Entry], check: &str, event: &str) -> Option<std::time::Duration> {
+    budget_with_clock(after, check, event, crate::deadline::remaining)
+}
+
+fn budget_with_clock(after: &[Entry], check: &str, event: &str, remaining: impl FnOnce() -> Option<std::time::Duration>) -> Option<std::time::Duration> {
     let ms = std::time::Duration::from_millis;
     // upfront_notice runs after this loop. Its table placeholder spends no guard time.
     let upfront = crate::defaults::text("upfront.check");
@@ -427,7 +431,7 @@ fn budget(after: &[Entry], check: &str, event: &str) -> Option<std::time::Durati
         .map(|c| reserve_ms(c, event))
         .fold(0u64, u64::saturating_add);
     // Risk classification above can itself take time. Sample the clock last.
-    let left = crate::deadline::remaining()?;
+    let left = remaining()?;
     if let Some(cap) = advisory_cap(check, event) {
         let spare = left.saturating_sub(ms(reserved)).min(ms(cap));
         return (spare.is_zero() || spare < left).then_some(spare);
@@ -1124,8 +1128,8 @@ mod tests {
         let held = [("git", LONG, None), ("command", std::time::Duration::from_millis(400), Some(r#"{"block":"command verdict"}"#))];
         let (got, reasons, _) = run_chain("PreToolUse", &p, &held, 0);
         assert!(reasons.contains(&"git-guard:check_cut".to_string()), "{reasons:?}");
-        assert!(blocks(&got, "command-guard") && blocks(&got, "broad-kill-guard"), "{reasons:?}");
         let cuts = CUT_LINES.with(|l| l.borrow().clone());
+        assert!(blocks(&got, "command-guard") && blocks(&got, "broad-kill-guard"), "{reasons:?}, {cuts:?}");
         assert!(cuts.iter().any(|l| l.starts_with("check_cut|git|") && l.contains(" cap_ms=") && l.contains(" load_permille=1000")), "{cuts:?}");
     }
 
@@ -1160,8 +1164,12 @@ mod tests {
             }
             let advisory = budget(&[], "scan-throttle", event).unwrap();
             assert_eq!(advisory.as_millis(), 100);
-            let git = budget(&entries[commands("git") + 1..], "git", event).unwrap();
-            let command = budget(after, "command", event).unwrap();
+            // Compare shares at the same instant. Cold classification and the
+            // preceding assertions must not consume the simulated 80 ms start.
+            let left = crate::deadline::ceiling_ms(event) - crate::defaults::num("daemon.reply_slack_ms") - 80;
+            let clock = || Some(std::time::Duration::from_millis(left));
+            let git = budget_with_clock(&entries[commands("git") + 1..], "git", event, clock).unwrap();
+            let command = budget_with_clock(after, "command", event, clock).unwrap();
             assert!(command > git, "{host} must reserve time for command");
             assert!(git.as_millis() >= 500, "{host} git {git:?}");
             crate::deadline::end();
