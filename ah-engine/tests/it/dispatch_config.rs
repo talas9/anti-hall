@@ -210,6 +210,17 @@ fn a_project_file_applies_below_the_user_file_and_cannot_touch_guards() {
 }
 
 #[test]
+fn separate_dispatch_processes_report_each_skip_transition_once() {
+    let e = Env::new("skip-transitions");
+    for (text, count) in [("daemon.old = 3", 1), ("daemon.old = 3", 1), ("daemon.other = 3", 2), ("", 2), ("daemon.other = 3", 3)] {
+        e.config(text);
+        let (code, _, err) = e.run("PostToolUse", &post("ls", &e.dir), &[]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(e.log().matches("\tconfig_skipped\t").count(), count, "{}", e.log());
+    }
+}
+
+#[test]
 fn an_invalid_user_file_runs_the_defaults_and_says_so() {
     let e = Env::new("invalid");
     e.config("[events.PostToolUse]\nmode = \"loud\"\n");

@@ -152,6 +152,12 @@ fn layered_config_hot_swaps_without_dropping_requests() {
     wait_for("the parse error", || status().is_some_and(|s| s["config"]["last_error"].as_str().is_some_and(|e| e.starts_with("parse"))));
     assert_eq!(queue_cap(), Some(q1));
 
+    put(&toml, "daemon.queue = -987654");
+    assert_eq!(client::ctl("reload").as_deref(), Some("range: daemon.queue"));
+    put(&toml, "daemon.queue = 'private-source-line");
+    assert_eq!(client::ctl("reload").as_deref(), Some("parse"));
+    assert_eq!(queue_cap(), Some(q1));
+
     // ---- settings.json outranks the engine file, restart-only keys wait for a restart -----------------------------
     let workers = status().unwrap()["workers"].as_u64().unwrap();
     put(&toml, &format!("[daemon]\nqueue = {q1}\nworkers = {}\n", workers + 1));
