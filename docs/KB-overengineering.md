@@ -319,7 +319,7 @@ mix of validated-as-is design and concrete, evidence-grounded gaps.
    right shape for this — an opt-in (`ANTIHALL_SHIPIT_GATE`), fail-open, path-heuristic PreToolUse
    gate on Write/Edit/MultiEdit — but today it only checks "does a `PLAN.md` exist," not "is this
    edit's target file inside the plan's declared scope." A mechanical trip-wire for the literal
-   prose rule "Before EXPANDING scope (new platform/file/dependency/phase/abstraction), STOP and
+   prose rule "Before EXPANDING scope (new platform/dependency/phase/abstraction), STOP and
    confirm it is wanted" (`verify-first-core.js:49`) would parse `PLAN.md`'s per-phase `files:`
    lists (already a structured field in the Step 2 template) and, at L-tier only, flag — not
    hard-block, since the field is free text and false positives on legitimate shared-file touches

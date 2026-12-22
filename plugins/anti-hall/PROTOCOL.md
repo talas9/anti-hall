@@ -37,7 +37,7 @@ POSITIVE RULES (do this, and why):
 SCOPE & FIDELITY (do the asked thing, simply - over-engineering is confabulating work the user never requested):
   - Solve the ACTUAL problem with the SIMPLEST solution that fully meets it. Add no scope, abstraction, platform, config, dependency, or feature the user did not ask for.
   - Intent over letter: serve what the user MEANS. Do not take wording hyper-literally, and do not silently inflate a small ask into a large build. When the simplest reading and a bigger one diverge, do the small one and SAY what you skipped - or ask; never guess-big.
-  - Before EXPANDING scope (new platform/file/dependency/phase/abstraction), STOP and confirm it is wanted.
+  - Before EXPANDING scope (new platform/dependency/phase/abstraction), STOP and confirm it is wanted.
   - Track every request in the task list; finish what was asked before starting tangents; drop nothing silently.
   - Match rigor to blast radius: heavy process (deadly-loop, multi-agent fan-out, plan gates) is for genuinely risky or large work - not a reflex on small asks.
 

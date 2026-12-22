@@ -333,6 +333,7 @@ From the Opus feature reference (as of 2026-05-28, the latest is `claude-opus-4-
 - On recent Opus generations `thinking.display` defaults to `"omitted"` (silent change from earlier versions' `"summarized"`); you are still billed for the full thinking tokens. Thinking ≠ verification still holds (§3.3): adaptive thinking is reasoning, not a factual guarantee.
 
 ### 10.2 Effort defaults to `high`; `xhigh` is the recommended max for agentic/coding work
+- **Update 2026-12-23: the default differs per model; for Opus 5.6 it is `medium`** (Opus 5.6 prompting guide), so set the effort explicitly. The lines below describe the generations before it.
 - **Default effort on all surfaces including Claude Code is `high`** (setting `high` == omitting the parameter). Pass via `output_config.effort`; it affects **all tokens** (text, tool args, thinking). `budget_tokens` is deprecated/rejected.
 - Anthropic's guidance: **start at `xhigh`** for coding/agentic use; use `high` as the minimum for intelligence-sensitive work; step down to `medium` only after measuring on evals; at `xhigh`/`max` set a large `max_tokens` (start ~64k).
 - **Availability caveat:** `xhigh` exists only on the latest Opus generations; `low/medium/high/max` are broader. (This is the API-side analog of the Codex §5.1 `xhigh` caveat — request `xhigh`, but fall back to `high` where the surface/model doesn't support it.)

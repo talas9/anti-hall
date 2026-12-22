@@ -12,6 +12,7 @@ the update.
 
 ## Unreleased (plugin)
 
+- Two texts fit the Opus 5.6 prompting guide (T-1171): a new file the task needs no longer asks for a confirmation as "new scope", and the model policy no longer says that effort defaults to high (it differs per model; Opus 5.6 defaults to medium).
 - Four guard false positives (T-1168): "must be fixed before/first" is no longer flagged as a guess; "never contact or deploy" no longer steers to the deployer; a bare leading `P0` to `P3` in a task subject is kept as the priority of the suggested subject; the ship-it gate ignores scratch and temp files outside the repository on edit and patch calls, as it already did for shell writes.
 - The session-switch notice (T-1170) is for the main thread only, is told once per set of active switches (not again as a usage figure moves), no longer runs the agent-ceiling scan, and sessions that had used up its cap hear it again. A subagent's calls no longer use up the main thread's interval between notices.
 - Task-window suggestions (T-1170): the suggested subject is cut to fit handover.taskSubjectMax (the rest goes in the description); a saved title gets its own number and priority back; a resumed session is told the saved subjects to load; each refusal of one batch gets its own number; a `T-<n>` behind the priority is kept as the number, not as title text; a predecessor row that was never loaded is imported as backlog; a refused create is not saved. The refusal names the character limit.
