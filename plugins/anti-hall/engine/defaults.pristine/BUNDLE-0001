@@ -1817,7 +1817,7 @@ doc = "The step that clears an ambiguous wrapper parse block."
 value = "use explicit wrapper options and command arguments."
 |AH-END
 |AH-ENTRY-0
-burn.toml	32901	a9689b91b7cdb4cd0c9b3582df1fc9ff0bf7397b68a93b2b8f38dc0ae588ad8b
+burn.toml	32908	99e83caaa8ece6323cc0443cbf3fc199772699eafac6fb677eba03a99a031e42
 # Burn breaker (GH #270): tokens spent versus outcome. The agent tracker (src/agents/signals.rs) counts the tokens an agent spent since its
 # last outcome (a commit, a finished step, a passing check, a new file) inside the waste window. Soft line: warn the agent through its
 # next tool-call context and notify the coordinator's wake feed. Hard line: the `burn-breaker` check (engine/logic/burn-breaker.js,
@@ -2035,7 +2035,7 @@ doc = "How the shell reads quotes, for the texts that may hold an escape (the co
 value = { span_re = '''(?s)\\.|\$\x27(?:[^\x27\\]|\\.)*\x27|\x27[^\x27]*\x27|\x22(?:[^\x22\\]|\\.)*\x22''' }
 
 [burn.shell_space]
-doc = "The white space characters the shell splits words on: space, tab, newline. A command holding any other character JavaScript calls white space (a carriage return, a no-break space, U+FEFF ...), in a commit message or a report too, is judged by no allowance and stays paused: the word splitter would split there and the shell would not (PR #1533)."
+doc = "The white space characters the shell splits words on: space, tab, newline. A command holding any other character JavaScript calls white space (a carriage return, a no-break space, U+FEFF ...), in a commit message or a report too, is judged by no allowance and stays paused: the patterns' blank class would split there and the shell does not (PR #1533)."
 value = " \t\n"
 
 [burn.exempt]

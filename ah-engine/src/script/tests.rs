@@ -882,7 +882,8 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         let got = golden::verdict_json(&got, &l);
         // a frozen "defer" (the script could not answer; Node was to decide) is now decided by the check's failure policy: an allow, or a block for a fail-closed guard
         let policy = c["expect"] == json!({"v": "defer"}) && (got == json!({"v": "allow"}) || got["v"] == "block");
-        let expect = golden::intended(&c["expect"]);
+        // `expect_now` (beside an `accept` reason): an answer that differs from the recorded one on purpose
+        let expect = golden::intended(c.get("expect_now").unwrap_or(&c["expect"]));
         let mut ok = golden::intended(&got) == expect || policy;
         if c.get("watch").is_some() {
             let w = golden::watched_all_pub(c, &l);
@@ -3484,8 +3485,8 @@ fn burn_breaker_a_commit_lifts_only_when_it_changed_the_tree_1533() {
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
-/// PR #1533: a command is judged only when its blanks are the ones the shell splits words on (burn.shell_space). The word splitter splits on
-/// every character JavaScript calls white space (`is_js_space`), so any other one of them would be read as a word break the shell does
+/// PR #1533: a command is judged only when its blanks are the ones the shell splits words on (burn.shell_space). The patterns' blank
+/// class is wider (JavaScript's white space, `is_js_space`), so any other one of them would be read as a word break the shell does
 /// not make: each is refused, in a commit message too. Judged only, never run.
 #[test]
 fn burn_breaker_only_the_shells_blanks_separate_words_1533() {

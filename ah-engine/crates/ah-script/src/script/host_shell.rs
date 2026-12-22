@@ -14,7 +14,6 @@
 //! UTF-16 unit changes nothing (a surrogate pair is never torn apart in the output).
 
 use crate::checks::git::tokenize::{ArithScan, js_trim, parse_heredoc_at};
-use crate::checks::guardkit::text::is_js_space;
 use rquickjs::{Ctx, Function, Object};
 
 /// The character at `i`, as JavaScript's `s[i]` (nothing past the end).
@@ -22,11 +21,17 @@ fn at(v: &[char], i: usize) -> Option<char> {
     v.get(i).copied()
 }
 
-/// `tokenizeQuotedRaw`: words split on whitespace outside quotes, the quote characters removed.
+/// What sh, bash and zsh split words on: space, tab, newline. A carriage return, vertical tab, form feed or no-break space is part
+/// of its word.
+fn shell_blank(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n')
+}
+
+/// `tokenizeQuotedRaw`: words split on the shell's blanks outside quotes, the quote characters removed.
 pub fn tokenize(segment: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let (mut cur, mut q, mut any) = (String::new(), None::<char>, false);
-    for c in js_trim(segment).chars() {
+    for c in segment.chars() {
         if let Some(open) = q {
             if c == open {
                 q = None;
@@ -41,7 +46,7 @@ pub fn tokenize(segment: &str) -> Vec<String> {
             any = true;
             continue;
         }
-        if is_js_space(c) {
+        if shell_blank(c) {
             if any {
                 tokens.push(std::mem::take(&mut cur));
                 any = false;
@@ -373,6 +378,7 @@ pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checks::guardkit::text::is_js_space;
     use serde_json::{Value, json};
 
     /// What `scannersWith` returns for one command, computed by the native functions directly.
@@ -468,6 +474,19 @@ mod tests {
     fn a_comment_mark_after_an_emoji_is_judged_on_the_whole_character() {
         let cmds = ["cat <<EOF 😀#x\nb\nEOF\n".to_string(), "cat <<EOF a😀 #x\nb\nEOF\n".to_string()];
         assert!(differences(&cmds).is_empty());
+    }
+
+    /// Words split on the shell's blanks only (space, tab, newline): sh, bash and zsh keep CR, VT, FF, a no-break space and every
+    /// other character JavaScript calls white space inside the word.
+    #[test]
+    fn words_split_on_the_shells_blanks_only() {
+        let odd: Vec<char> = (char::MIN..=char::MAX).filter(|c| is_js_space(*c) && !" \t\n".contains(*c)).collect();
+        for c in odd {
+            let cmd = format!("{c}a{c}b c{c}");
+            assert_eq!(tokenize(&cmd), vec![format!("{c}a{c}b"), format!("c{c}")], "U+{:04X}", c as u32);
+            assert!(differences(&[cmd.clone()]).is_empty(), "reference and native agree on {cmd:?}");
+        }
+        assert_eq!(tokenize(" \ta\t b\nc "), ["a", "b", "c"]);
     }
 
     /// #972 wave 2 (item 2): an escaped backtick or `\$(` is literal text, quoted or not; an unescaped one inside double quotes still

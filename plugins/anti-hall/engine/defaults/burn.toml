@@ -215,7 +215,7 @@ doc = "How the shell reads quotes, for the texts that may hold an escape (the co
 value = { span_re = '''(?s)\\.|\$\x27(?:[^\x27\\]|\\.)*\x27|\x27[^\x27]*\x27|\x22(?:[^\x22\\]|\\.)*\x22''' }
 
 [burn.shell_space]
-doc = "The white space characters the shell splits words on: space, tab, newline. A command holding any other character JavaScript calls white space (a carriage return, a no-break space, U+FEFF ...), in a commit message or a report too, is judged by no allowance and stays paused: the word splitter would split there and the shell would not (PR #1533)."
+doc = "The white space characters the shell splits words on: space, tab, newline. A command holding any other character JavaScript calls white space (a carriage return, a no-break space, U+FEFF ...), in a commit message or a report too, is judged by no allowance and stays paused: the patterns' blank class would split there and the shell does not (PR #1533)."
 value = " \t\n"
 
 [burn.exempt]

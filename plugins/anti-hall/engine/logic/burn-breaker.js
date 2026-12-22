@@ -340,9 +340,8 @@ function bbPass(kind) {
   return 'allow';
 }
 
-// True when every white space character of `cmd` is one the shell splits words on (burn.shell_space). ahHost.shellTokenize splits on all of
-// JavaScript's white space, so a command with any other one would be judged on words the shell does not see (PR #1533). JavaScript's own
-// `\s` is that same set; the `r` flavor of ah.re is not (it lacks U+FEFF).
+// True when every white space character of `cmd` is one the shell splits words on (burn.shell_space). The patterns' `\s` matches more
+// than the shell splits on, so a command with any other one would be judged on words the shell does not see (PR #1533).
 function bbShellBlanks(cmd) {
   var blanks = cmd.match(/\s/g) || [], known = ah.cfg('burn.shell_space');
   for (var i = 0; i < blanks.length; i++) if (known.indexOf(blanks[i]) < 0) return false;

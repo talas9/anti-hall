@@ -36,10 +36,9 @@ function cmdAbs(p) {
 function cmdFatal(e) {
   return !!(e && (e.unsure || e instanceof RangeError || RX0.test(String(e.message || e))));
 }
-// JavaScript's `\s` for one UTF-16 unit
+// What the shell splits words on (space, tab, newline), not JavaScript's `\s`.
 function cmdWs(c) {
-  var n = c.charCodeAt(0);
-  return n === 32 || (n >= 9 && n <= 13) || n === 160 || n === 5760 || (n >= 8192 && n <= 8202) || n === 8232 || n === 8233 || n === 8239 || n === 8287 || n === 12288 || n === 65279;
+  return c === ' ' || c === '\t' || c === '\n';
 }
 function cmdErr(code, msg) { var e = new Error(code + ': ' + msg); e.code = code; return e; }
 
@@ -930,7 +929,7 @@ function tokenizeQuotedRaw(segment) { return ahHost.shellTokenize(segment); }
 function tokenizeQuotedJs(segment, rawWords) {
   const tokens = [];
   let cur = []; let q = ''; let any = false; let start = 0;
-  const str = segment.trim();
+  const str = segment;
   for (let i = 0; i < str.length; i++) {
     const c = str[i];
     if (!any) start = i;
