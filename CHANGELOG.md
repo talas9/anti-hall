@@ -10,8 +10,6 @@ the update.
 
 Ships engine 0.3.61 and hook client 0.3.4.
 
-<!-- PENDING before release: #1533. Add its entry here once merged, then remove this line. -->
-
 ### Workspace names (#1530)
 
 - Generic workspace features are now named `workspace`: the `engine-workspace` and `engine-workspace-supervisor` skills (Claude and Codex), the `workspace_*.toml` defaults files and the message text. DevSwarm app support keeps its name, and `devswarm.*` settings and `DEVSWARM_*` variables are unchanged.
@@ -35,6 +33,7 @@ Ships engine 0.3.61 and hook client 0.3.4.
 - Replayed request rows in a transcript are no longer counted as new tool calls; an unfinished oversized last row is read once it is complete (#1515, #1517).
 - Orca mail text that only mentions an owner-level command is no longer refused (#1510).
 - An anti-hall problem report is always allowed: `ah-engine defect dogfood` (#1468).
+- The runaway-work pause now ends as soon as a commit that changes files lands, also in a separate clone. Commits that change nothing no longer end it. Test runs behind wrappers such as `nice` or `lockf` count as work. The commands allowed during a pause are checked more strictly, and the message names them (#1533, fixes #1531).
 
 ### Handover and context limits
 
@@ -46,6 +45,7 @@ Ships engine 0.3.61 and hook client 0.3.4.
 - A cold start now waits, within a limit, for the daemon on `SessionStart` (`dispatch.cold_wait_events`), and a late guard verdict is no longer dropped. A call held during startup says why (#1489, #1497, #1520).
 - A busy socket is retried within the time budget instead of being reported as a daemon failure (#1504).
 - Crash recovery keeps its evidence and combines repeated rollback requests; handover advice and task-owner advice are corrected (#1478, #1488).
+- The fallback copies of the telemetry and roles defaults now hold every setting the engine needs at start, so a damaged or older edited file no longer stops the engine or switches off the role check (#1538).
 - Lower memory use at startup (#1523). Workspace stall checks run on the first silent tick (#1521, #1525). Retiring ingest workers finish without waiting out their timeout (#1492, #1512).
 - Event and agent logs keep spare room when trimmed, so they are no longer rewritten on every line (`health.log_low_water_pct`) (#1534).
 - A torn UTF-8 character no longer hides log history or stops log trimming, and one oversized row no longer empties the log (#1536).
