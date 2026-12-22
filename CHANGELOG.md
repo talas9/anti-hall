@@ -6,6 +6,18 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## Unreleased (engine 0.3.64)
+
+### Git guard (#1560)
+
+- The git guard now recognizes a force push when a backslash and newline split a word or `env -S` splits the command into arguments.
+
+### Scheduled jobs under CPU pressure (#1562)
+
+- Session clears and other time-sensitive jobs keep running when the daemon sheds work or warns about sustained CPU use. Optional jobs wait and the DevSwarm supervisor runs less often.
+- Each schedule row has a `cpu_periods` field. Zero pauses the job during pressure, one keeps its usual interval, and larger values space starts by that many intervals. Older rows without the field keep their usual interval.
+- `status`, `schedule --json` and `doctor` show when the slowdown began and which jobs are waiting or running less often.
+
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 
 ### Owner settings (#1552, #1554)
