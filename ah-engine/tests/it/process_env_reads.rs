@@ -23,6 +23,10 @@ const ALLOW: &[(&str, &str)] = &[
         "the daemon's start-up sanitising (`sanitize`): it lists the process environment once, before any thread exists, only to REMOVE every variable that is not on `daemon.spawn_env_allow`, so no request is ever answered from the starting session's values",
     ),
     ("src/agents/repo.rs", "pre-existing D76 gap: daemon-tick scratch() reads the daemon TMPDIR; follow-up"),
+    (
+        "src/script/host_git.rs",
+        "known D76 gap, same as src/agents/repo.rs: `head_moves` adds the engine process's own TMPDIR to the fixed temp prefixes, so a commit in a temp directory earns no burn-breaker credit; it decides only that credit (which can lift a pause), never judges a command; follow-up: take it from the request's environment",
+    ),
     ("src/memdiag.rs", "the daemon's own environment, once at start: whether the allocator already got its tuning from the variables a starter set"),
     (
         "src/setup/supervise.rs",
