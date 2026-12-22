@@ -311,6 +311,8 @@ pub struct Note {
 /// What a load did besides producing values: the fallbacks, the settings to heal, and the files to keep as last-known-good.
 #[derive(Debug, Clone, Default)]
 pub struct Report {
+    /// Ignored caps, distinct from defaults_fallback which rejects an install.
+    pub unlisted_advisories: Vec<String>,
     /// Every fallback, in order.
     pub notes: Vec<Note>,
     /// Per edited file, the settings it lacks that the pristine copy has.
@@ -596,7 +598,28 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
             }
         }
     }
+    prune_advisory_caps(&mut picks, report);
     Ok(picks)
+}
+
+// Filter before interning and fingerprinting. Otherwise a change to the audited list alone
+// could reuse a previously accepted cap. An older plugin without a list gets no caps.
+fn prune_advisory_caps(picks: &mut [Pick], report: &mut Report) {
+    let allowed = picks.iter().find(|p| p.key == "daemon.advisory_checks").and_then(|p| p.e.get("value")).cloned();
+    let Some(caps) = picks.iter_mut().find(|p| p.key == "daemon.advisory_cap_ms") else { return };
+    let Some(events) = caps.e.get_mut("value").and_then(toml::Value::as_table_mut) else { return };
+    for (event, rows) in events {
+        let Some(rows) = rows.as_table_mut() else { continue };
+        let names = allowed.as_ref().and_then(|v| v.get(event)).and_then(toml::Value::as_array);
+        rows.retain(|check, _| {
+            if names.is_some_and(|names| names.iter().any(|v| v.as_str() == Some(check))) {
+                return true;
+            }
+            report.clean.retain(|(file, _)| file != &caps.file);
+            report.unlisted_advisories.push(format!("{}.{event}.{check}", caps.key));
+            false
+        });
+    }
 }
 
 /// Build the snapshot from the chosen settings and run the cross-file checks.
@@ -969,6 +992,9 @@ pub fn after(report: &Report, root: &Path) {
         let (kind, code, detail) = heal_line(&h);
         crate::health::log_event(kind, code, &detail);
     }
+    for key in &report.unlisted_advisories {
+        crate::health::log_event("unlisted_advisory", "ignored", key);
+    }
     for n in &report.notes {
         let detail = super::render(
             "defaults_load.msg_fallback",
@@ -1336,6 +1362,24 @@ mod tests {
         let at = text.find(&head).unwrap_or_else(|| panic!("{name} not in {file}"));
         let end = text[at + head.len()..].find("\n[").map_or(text.len(), |n| at + head.len() + n + 1);
         std::fs::write(&p, format!("{}{with}{}", &text[..at], &text[end..])).unwrap();
+    }
+
+    #[test]
+    fn unlisted_advisory_drops_one_cap_with_a_notice() {
+        let root = plugin_copy("advice");
+        replace_table(
+            &root,
+            "engine.toml",
+            "daemon.advisory_cap_ms",
+            "[daemon.advisory_cap_ms]\ndoc = 'Advisory test fixture.'\nvalue = { PreToolUse = { command = 1, scan-throttle = 17 } }\n",
+        );
+        let data = load_from(&root, None, None).unwrap();
+        let caps = data.find("daemon.advisory_cap_ms").unwrap().value.get("PreToolUse").unwrap();
+        assert!(caps.get("command").is_none());
+        assert_eq!(caps.get("scan-throttle").unwrap().as_integer(), Some(17));
+        assert!(data.report.notes.is_empty());
+        assert_eq!(data.report.unlisted_advisories, ["daemon.advisory_cap_ms.PreToolUse.command"]);
+        assert!(!data.report.clean.iter().any(|(f, _)| f == "engine.toml"));
     }
 
     #[test]

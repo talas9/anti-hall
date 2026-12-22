@@ -84,7 +84,8 @@ fn save_new(path: &Path, files: &BTreeSet<String>) -> std::io::Result<()> {
 fn script_layers(paths: &crate::cfgstore::Paths) -> std::io::Result<crate::cfgstore::Layers> {
     let (layers, errors) = crate::cfgstore::load_layers_cold(paths);
     if let Some(error) = errors.into_iter().find(|e| e.file_error() || e.key().is_some_and(|k| k == "script" || k.starts_with("script."))) {
-        return Err(std::io::Error::other(error));
+        // Both inspection and migration log the returned error.
+        return Err(std::io::Error::other(error.brief()));
     }
     Ok(layers)
 }

@@ -1556,7 +1556,7 @@ pub fn deadline_grace_ms(check: &str) -> u64 {
 /// check either: its outcome is counted `diagnostics.deadline_cut_outcome_unsure`, never as an allow, and the dispatcher records the
 /// entry as a drop (`diagnostics.drop_reason_check_cut`), so an open guard's allow here cannot hide the block it might have given.
 pub fn cut(name: &str, event: &str) -> Verdict {
-    let at_cap = crate::deadline::cap_passed();
+    let at_cap = crate::deadline::cap_passed(deadline_grace_ms(name));
     crate::discard::note("script_deadline", &defaults::render("script.msg_deadline_cut", &[("check", &name), ("event", &event)]));
     let v = unanswered(name, event);
     if !matches!(v, Verdict::Block(_)) {

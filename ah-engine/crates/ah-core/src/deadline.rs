@@ -273,9 +273,9 @@ pub fn cap_check(budget: Duration) -> CheckWindow {
     CheckWindow(())
 }
 
-/// Whether the running check's cap, not the request's hard deadline, is what has passed: a cut now is a cut at the cap.
-pub fn cap_passed() -> bool {
-    let hard = at();
+/// Whether the running check's cap, not the request's hard deadline plus this check's grace, is what has passed: a cut now is a cut at the cap.
+pub fn cap_passed(grace_ms: u64) -> bool {
+    let hard = at().and_then(|at| at.checked_add(Duration::from_millis(grace_ms)));
     CHECK_CAP.with(Cell::get).zip(hard).is_some_and(|(cap, hard)| cap < hard && Instant::now() >= cap)
 }
 
@@ -793,7 +793,7 @@ mod tests {
         assert!(in_time(), "the request's client still waits");
         set_cut_grace(Some(400));
         assert!(cut_due(), "the grace past the request deadline does not extend a cap");
-        assert!(cap_passed(), "it is the cap that passed, not the request deadline");
+        assert!(cap_passed(0), "it is the cap that passed, not the request deadline");
         assert!(!w.cut(), "nothing was cut yet");
         note_cap_cut();
         assert!(w.cut());
@@ -803,7 +803,7 @@ mod tests {
         set_cut_grace(None);
         end();
         let w = cap_check(Duration::ZERO);
-        assert!(remaining().is_none() && !cap_passed() && !w.cut(), "outside a request nothing is capped");
+        assert!(remaining().is_none() && !cap_passed(0) && !w.cut(), "outside a request nothing is capped");
     }
 
     /// Codex P2 (#463): the deadline grace of a check reaches the native scans its script runs, not only the interpreter.

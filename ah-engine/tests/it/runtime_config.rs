@@ -287,5 +287,28 @@ fn defaults_are_read_at_run_time_hot_swapped_and_never_defaulted() {
     let (code, _, err) = run_hook(&root, &plugin, &root.join("fresh-state-4"));
     assert_ne!(code, 75, "good defaults are loadable: {err}");
     assert!(root.join("fresh-state-4").join("defaults.cache").is_file(), "a client that had to parse the files leaves the cache for the next call");
+    // A direct store reload makes the two edits one observation, independent
+    // of the daemon watcher's debounce and scheduling.
+    let mixed = root.join("mixed");
+    plugin_copy(&mixed);
+    ah_engine::defaults::with_root(&mixed, None, || {
+        use ah_engine::cfgstore::{ConfigStore, Paths, Reload};
+        let user = root.join("mixed.toml");
+        put(&user, "daemon.queue = 73\nevents.PostToolUse.max_rules = 3");
+        let store = ConfigStore::load_from(Paths { user: user.clone(), settings: None });
+        assert_eq!(store.snapshot().queue, 73);
+        let engine = mixed.join("engine/defaults/engine.toml");
+        let text = std::fs::read_to_string(&engine).unwrap();
+        let (head, queue) = text.split_once("[daemon.queue]").unwrap();
+        put(&engine, &format!("{head}[daemon.queue]{}", queue.replacen("max = 1024", "max = 48", 1)));
+        put(&user, "daemon.queue = 73\nevents.PostToolUse.max_rules = 4\nenv.home = 'new'");
+        assert_eq!(store.reload(), Reload::Invalid("locked"));
+        let s = store.snapshot();
+        assert_eq!(s.queue, ah_engine::defaults::num("daemon.queue") as usize);
+        assert_eq!(s.skipped.rows, ["range: daemon.queue"]);
+        assert_eq!(s.hooks.event("PostToolUse").max_rules, 3);
+        assert_eq!(s.last_error.as_deref(), Some("locked: env.home"));
+    })
+    .unwrap();
     // the guard reaps the daemon, then removes `root` (removing it here first left the daemon running with no marker to find)
 }
