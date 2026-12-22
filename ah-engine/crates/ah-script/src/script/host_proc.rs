@@ -19,8 +19,9 @@ use crate::checks::guardkit::jsre;
 use crate::checks::guardkit::text::{is_js_space, js_trim};
 use crate::checks::taskkit::jsval::number_of_str;
 use crate::defaults;
+use crate::script::host::bind;
 use regex::Regex;
-use rquickjs::{Ctx, Function, Object};
+use rquickjs::{Ctx, Object};
 use serde_json::json;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -353,11 +354,11 @@ pub fn sleep(ms: f64) {
 
 /// Add the process functions to `ahHost`.
 pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
-    h.set("procList", Function::new(c.clone(), proc_list)?)?;
-    h.set("procAges", Function::new(c.clone(), |p: String| proc_ages(&p))?)?;
-    h.set("procManaged", Function::new(c.clone(), |p: String| proc_managed(&p))?)?;
-    h.set("procSignal", Function::new(c.clone(), |pid: f64, forced: bool| proc_signal(pid, forced))?)?;
-    h.set("sleep", Function::new(c.clone(), sleep)?)?;
+    bind(c, h, "procList", proc_list)?;
+    bind(c, h, "procAges", |p: String| proc_ages(&p))?;
+    bind(c, h, "procManaged", |p: String| proc_managed(&p))?;
+    bind(c, h, "procSignal", |pid: f64, forced: bool| proc_signal(pid, forced))?;
+    bind(c, h, "sleep", sleep)?;
     Ok(())
 }
 

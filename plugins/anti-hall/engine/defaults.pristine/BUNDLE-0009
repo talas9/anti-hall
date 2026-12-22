@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	61023	e8cc5fd7410ec394fb146f7086cfd1a75faa3f5fdf5948ad5e6bdfde5d30863a
+harness.toml	61421	b9c2d9a0353d79ab63aeb9acc4f7081af780b1d4feef08a9df6129deabf960c4
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -172,6 +172,17 @@ doc = "Number of SHA-256 hex characters recorded for session and worktree attrib
 value = 16
 min = 8
 max = 64
+
+[harness.lookup_wait_ms]
+doc = "Maximum wait for another workspace lookup to finish or free a slot, also limited by the remaining request and check time. On timeout the waiter gets no answer. The active lookup continues."
+value = 2000
+min = 1
+max = 60000
+unit = "ms"
+
+[harness.lookup_wait_label]
+doc = "Watchdog label for the wait for a shared workspace lookup."
+value = "workspace lookup flight"
 
 [harness.lookup_cache_ttl_ms]
 doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Changes to Orca workspace metadata may go unseen for this window (5000 ms by default, up to 60000 ms). Zero disables reuse between hooks."

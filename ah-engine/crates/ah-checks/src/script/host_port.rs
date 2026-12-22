@@ -10,7 +10,8 @@
 use super::host::with_settings;
 use crate::checks::jsport::json::{self, J};
 use crate::defaults;
-use rquickjs::{Ctx, Function, Object};
+use crate::script::host::bind;
+use rquickjs::{Ctx, Object};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -208,8 +209,8 @@ fn jev_key_notice(jev_on: bool, judge_on: bool, allow_anthropic: bool) -> rquick
 
 /// Add the session-start port functions to `ahHost`.
 pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
-    h.set("jevReviewDue", Function::new(c.clone(), |after: f64, min: f64| jev_review_due(after, min))?)?;
-    h.set("jevReviewShown", Function::new(c.clone(), |ids: String| jev_review_shown(&ids))?)?;
-    h.set("jevKeyNotice", Function::new(c.clone(), |jev: bool, judge: bool, anthropic: bool| jev_key_notice(jev, judge, anthropic))?)?;
+    bind(c, h, "jevReviewDue", |after: f64, min: f64| jev_review_due(after, min))?;
+    bind(c, h, "jevReviewShown", |ids: String| jev_review_shown(&ids))?;
+    bind(c, h, "jevKeyNotice", |jev: bool, judge: bool, anthropic: bool| jev_key_notice(jev, judge, anthropic))?;
     Ok(())
 }

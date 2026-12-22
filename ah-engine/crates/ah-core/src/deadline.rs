@@ -125,6 +125,9 @@ pub fn set_beat(slot: Arc<AtomicU64>, base: Instant) {
     BEAT.with(|b| *b.borrow_mut() = Some((slot, base)));
 }
 
+mod cpu;
+pub use cpu::WorkerCpu;
+
 /// What a daemon worker is doing, for the watchdog's stuck line: the request it serves (kind and verb or hook event, never
 /// arguments) and the wait it is inside (a label and a kind, for example a database write and its operation kind).
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -133,6 +136,16 @@ pub struct Doing {
     pub kind: String,
     /// The hook event or control verb of the request (never arguments); empty until known.
     pub what: String,
+    /// Parsed numeric client tag. A stuck worker may never write a final attempt row.
+    pub attempt: Option<crate::wire::Attempt>,
+    /// Daemon request identifier, matching hook attempt records.
+    pub request_id: String,
+    /// Static registry names only, never payload fields.
+    pub check: Option<&'static str>,
+    /// The innermost native function called by the script.
+    pub host: Option<&'static str>,
+    /// CPU at the last progress beat, readable remotely at the trip.
+    pub cpu: WorkerCpu,
     /// The wait the worker is inside, `(label, kind)`; `None` outside a known wait.
     pub wait: Option<(&'static str, &'static str)>,
 }
@@ -144,6 +157,7 @@ thread_local! {
 
 /// Make `slot` this thread's published [`Doing`]: the daemon watchdog reads it when it finds the worker stuck.
 pub fn set_doing(slot: Arc<Mutex<Doing>>) {
+    slot.lock().unwrap_or_else(|e| e.into_inner()).cpu = WorkerCpu::current();
     DOING.with(|d| *d.borrow_mut() = Some(slot));
 }
 
@@ -157,11 +171,56 @@ fn with_doing(f: impl FnOnce(&mut Doing)) {
 
 /// The request this thread now serves: its kind and its hook event or control verb (both empty: none). Clears the wait.
 pub fn serving(kind: &str, what: &str) {
+    serving_attempt(kind, what, None);
+}
+
+/// Publish both identifiers before running any checks. No payload bytes are retained.
+pub fn serving_attempt(kind: &str, what: &str, attempt: Option<crate::wire::Attempt>) {
     with_doing(|d| {
+        d.attempt = attempt;
         d.kind = kind.to_string();
         d.what = what.to_string();
+        d.request_id = if kind.is_empty() { String::new() } else { request_id() };
+        d.check = None;
+        d.host = None;
         d.wait = None;
     });
+}
+
+/// Published scope for a registered check or a host callback. Restores the outer
+/// name for nested calls, including unwinding. Does not publish a progress beat.
+#[must_use]
+pub struct Activity {
+    field: fn(&mut Doing) -> &mut Option<&'static str>,
+    outer: Option<&'static str>,
+}
+
+fn activity(name: &'static str, field: fn(&mut Doing) -> &mut Option<&'static str>) -> Activity {
+    let mut outer = None;
+    with_doing(|d| outer = field(d).replace(name));
+    Activity { field, outer }
+}
+
+/// Enter a registered check (no payload or command).
+pub fn checking(name: &'static str) -> Activity {
+    activity(name, |d| &mut d.check)
+}
+
+/// Enter a registered host function (no arguments).
+pub fn host_call(name: &'static str) -> Activity {
+    activity(name, |d| &mut d.host)
+}
+
+impl Drop for Activity {
+    fn drop(&mut self) {
+        with_doing(|d| *(self.field)(d) = self.outer);
+    }
+}
+
+/// Capture CPU on the same thread and clock the watchdog will read. Coalesce
+/// repeated interrupts that publish the very same millisecond.
+pub fn sample_beat() {
+    with_doing(|d| d.cpu.beat_us = d.cpu.read_us());
 }
 
 /// Inside a wait on something outside this thread (a writer's acknowledgement, a child process) until the guard drops. A
@@ -191,7 +250,11 @@ pub fn beat() {
         if let Some((slot, base)) = b.borrow().as_ref()
             && slot.load(Ordering::Relaxed) != 0
         {
-            slot.store(base.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
+            let next = base.elapsed().as_millis() as u64 + 1;
+            if next != slot.load(Ordering::Relaxed) {
+                sample_beat();
+                slot.store(next, Ordering::Relaxed);
+            }
         }
     });
 }
@@ -204,7 +267,11 @@ pub fn beat_for(dur: Duration) {
         if let Some((slot, base)) = b.borrow().as_ref()
             && slot.load(Ordering::Relaxed) != 0
         {
-            slot.store((base.elapsed() + dur).as_millis() as u64 + 1, Ordering::Relaxed);
+            let next = (base.elapsed() + dur).as_millis() as u64 + 1;
+            if next != slot.load(Ordering::Relaxed) {
+                sample_beat();
+                slot.store(next, Ordering::Relaxed);
+            }
         }
     });
 }
@@ -273,9 +340,9 @@ pub fn cap_check(budget: Duration) -> CheckWindow {
     CheckWindow(())
 }
 
-/// Whether the running check's cap, not the request's hard deadline, is what has passed: a cut now is a cut at the cap.
-pub fn cap_passed() -> bool {
-    let hard = at();
+/// Whether the running check's cap, not the request's hard deadline plus this check's grace, is what has passed: a cut now is a cut at the cap.
+pub fn cap_passed(grace_ms: u64) -> bool {
+    let hard = at().and_then(|at| at.checked_add(Duration::from_millis(grace_ms)));
     CHECK_CAP.with(Cell::get).zip(hard).is_some_and(|(cap, hard)| cap < hard && Instant::now() >= cap)
 }
 
@@ -554,6 +621,79 @@ pub fn share(budget: Duration) -> Duration {
 mod tests {
     use super::*;
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn watchdog_reads_worker_cpu_during_a_wait_and_a_busy_loop() {
+        use std::sync::mpsc::sync_channel;
+        let slot = Arc::new(Mutex::new(Doing::default()));
+        let (ready, wait) = sync_channel(0);
+        let (resume, run) = sync_channel(0);
+        let worker = slot.clone();
+        let t = std::thread::spawn(move || {
+            set_doing(worker);
+            let progress = Arc::new(AtomicU64::new(1));
+            set_beat(progress, Instant::now());
+            begin(Instant::now());
+            serving("D", "PreToolUse");
+            let _check = checking("command");
+            let _outer = host_call("outer");
+            {
+                let _inner = host_call("inner");
+                let _wait = waiting("lookup", "flight");
+                beat_for(Duration::from_millis(10));
+                ready.send(request_id()).unwrap();
+                run.recv().unwrap();
+            }
+            beat();
+            let start = crate::limits::thread_cpu_us();
+            let until = Instant::now() + Duration::from_secs(10);
+            while crate::limits::thread_cpu_us().saturating_sub(start) < 30_000 {
+                assert!(Instant::now() < until, "thread cpu clock made no progress");
+                std::hint::spin_loop();
+            }
+            ready.send(request_id()).unwrap();
+            run.recv().unwrap();
+        });
+        let id = wait.recv().unwrap();
+        let idle = slot.lock().unwrap().clone();
+        assert_eq!(idle.request_id, id);
+        assert_eq!((idle.check, idle.host, idle.wait), (Some("command"), Some("inner"), Some(("lookup", "flight"))));
+        std::thread::sleep(Duration::from_millis(40));
+        let blocked = idle.cpu.read_us().unwrap() - idle.cpu.beat_us.unwrap();
+        resume.send(()).unwrap();
+        assert_eq!(wait.recv().unwrap(), id);
+        let active = slot.lock().unwrap().clone();
+        assert_eq!((active.check, active.host, active.wait), (Some("command"), Some("outer"), None));
+        let busy = active.cpu.read_us().unwrap() - active.cpu.beat_us.unwrap();
+        eprintln!("CPU since beat (us) blocked={blocked} busy={busy}");
+        assert!(busy > blocked + 20_000);
+        resume.send(()).unwrap();
+        t.join().unwrap();
+        let after = slot.lock().unwrap();
+        assert_eq!((after.check, after.host), (None, None));
+    }
+
+    #[test]
+    fn watchdog_host_scope_cost() {
+        set_doing(Arc::new(Mutex::new(Doing::default())));
+        let _check = checking("command");
+        let start = Instant::now();
+        for _ in 0..10_000 {
+            sample_beat();
+        }
+        eprintln!("worker CPU sample: {:.1} ns/beat", start.elapsed().as_nanos() as f64 / 10_000.);
+        for instrumented in [false, true, true, false] {
+            let start = Instant::now();
+            let cpu = crate::limits::thread_cpu_us();
+            for _ in 0..100_000 {
+                let _scope = std::hint::black_box(instrumented).then(|| host_call("cfg"));
+                std::hint::black_box("cfg");
+            }
+            let cpu = crate::limits::thread_cpu_us().saturating_sub(cpu);
+            eprintln!("host scope enabled={instrumented}: {:.1} ns/call, {:.1} CPU ns/call", start.elapsed().as_nanos() as f64 / 100_000., cpu as f64 / 100.);
+        }
+    }
+
     /// #969: a load at or under one per core moves no deadline; above it a guard event's ceiling scales (clamped to the max), any
     /// other event's does not; the daemon uses only the factor the request carries; at the max factor, as the launcher fits it, a cold
     /// call of every scaled event (Stop under the 10 s wrapper cap, PermissionRequest under its 10 s hook timeout) stays inside its
@@ -793,7 +933,7 @@ mod tests {
         assert!(in_time(), "the request's client still waits");
         set_cut_grace(Some(400));
         assert!(cut_due(), "the grace past the request deadline does not extend a cap");
-        assert!(cap_passed(), "it is the cap that passed, not the request deadline");
+        assert!(cap_passed(0), "it is the cap that passed, not the request deadline");
         assert!(!w.cut(), "nothing was cut yet");
         note_cap_cut();
         assert!(w.cut());
@@ -803,7 +943,7 @@ mod tests {
         set_cut_grace(None);
         end();
         let w = cap_check(Duration::ZERO);
-        assert!(remaining().is_none() && !cap_passed() && !w.cut(), "outside a request nothing is capped");
+        assert!(remaining().is_none() && !cap_passed(0) && !w.cut(), "outside a request nothing is capped");
     }
 
     /// Codex P2 (#463): the deadline grace of a check reaches the native scans its script runs, not only the interpreter.

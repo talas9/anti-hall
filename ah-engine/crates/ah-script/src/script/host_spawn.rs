@@ -14,7 +14,8 @@ use crate::checks::guardkit::jsre;
 use crate::checks::jsport::fsx;
 use crate::defaults;
 use crate::mem::{BoundedCache, Spec};
-use rquickjs::{Ctx, Function, Object};
+use crate::script::host::bind;
+use rquickjs::{Ctx, Object};
 use serde_json::json;
 use std::cell::RefCell;
 use std::os::unix::process::ExitStatusExt;
@@ -293,16 +294,10 @@ fn release(key: &str) {
 
 /// Add the spawn function to `ahHost`.
 pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
-    h.set(
-        "spawnProbe",
-        Function::new(c.clone(), |prog: String, args: Vec<String>, cwd: Option<String>, timeout: f64| spawn_probe(&prog, &args, cwd.as_deref(), timeout))?,
-    )?;
-    h.set(
-        "spawnProbeCached",
-        Function::new(c.clone(), |prog: String, args: Vec<String>, cwd: Option<String>, timeout: f64| {
-            spawn_probe_cached(&prog, &args, cwd.as_deref(), timeout)
-        })?,
-    )?;
+    bind(c, h, "spawnProbe", |prog: String, args: Vec<String>, cwd: Option<String>, timeout: f64| spawn_probe(&prog, &args, cwd.as_deref(), timeout))?;
+    bind(c, h, "spawnProbeCached", |prog: String, args: Vec<String>, cwd: Option<String>, timeout: f64| {
+        spawn_probe_cached(&prog, &args, cwd.as_deref(), timeout)
+    })?;
     Ok(())
 }
 

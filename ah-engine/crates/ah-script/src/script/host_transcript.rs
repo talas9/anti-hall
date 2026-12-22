@@ -11,8 +11,9 @@
 //! | `jevCachePeek(hash)` | the answer and confidence of the Jev cache entry under `hash`: see [`cache_peek`] |
 
 use crate::mem::{BoundedCache, Spec};
+use crate::script::host::bind;
 use crate::transcript::dedupe_tail::scan_tail;
-use rquickjs::{Ctx, Function, Object};
+use rquickjs::{Ctx, Object};
 use serde_json::json;
 use std::sync::OnceLock;
 
@@ -151,10 +152,10 @@ pub fn cache_peek(hash: &str) -> rquickjs::Result<String> {
 
 /// Add the task-family transcript functions to `ahHost`.
 pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
-    h.set("transcriptDedupeTail", Function::new(c.clone(), |p: String, b: f64| dedupe_tail(&p, b))?)?;
-    h.set("transcriptGrep", Function::new(c.clone(), |p: String, b: f64, nd: String, re: String, fl: String| grep(&p, b, &nd, &re, &fl))?)?;
-    h.set("agentCountProof", Function::new(c.clone(), |p: String| count_proof(&p))?)?;
-    h.set("jevCachePeek", Function::new(c.clone(), |hsh: String| cache_peek(&hsh))?)?;
+    bind(c, h, "transcriptDedupeTail", |p: String, b: f64| dedupe_tail(&p, b))?;
+    bind(c, h, "transcriptGrep", |p: String, b: f64, nd: String, re: String, fl: String| grep(&p, b, &nd, &re, &fl))?;
+    bind(c, h, "agentCountProof", |p: String| count_proof(&p))?;
+    bind(c, h, "jevCachePeek", |hsh: String| cache_peek(&hsh))?;
     Ok(())
 }
 

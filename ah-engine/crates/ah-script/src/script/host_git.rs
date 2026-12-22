@@ -11,7 +11,8 @@
 //! | `commitTreeChanged(cwd, cmd, home, from)` | whether the commit in `cmd`, run in `cwd` by a call that began at `from` (ms), changed HEAD's tree in a real work tree: see [`commit_tree_changed`] |
 
 use crate::defaults::{self, V};
-use rquickjs::{Ctx, Function, Object};
+use crate::script::host::bind;
+use rquickjs::{Ctx, Object};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -203,15 +204,12 @@ pub fn commit_tree_changed(cwd: &str, cmd: &str, home: Option<&Path>, from: u64)
 
 /// Add `commitTreeChanged` to `ahHost`; the home directory is the request's.
 pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
-    h.set(
-        "commitTreeChanged",
-        Function::new(c.clone(), |cwd: String, cmd: String, home: Option<String>, from: f64| -> bool {
-            let started = Instant::now();
-            let home = home.filter(|h| !h.is_empty()).map(PathBuf::from);
-            let r = commit_tree_changed(&cwd, &cmd, home.as_deref(), from as u64);
-            super::host::credit_blocking(started);
-            r
-        })?,
-    )?;
+    bind(c, h, "commitTreeChanged", |cwd: String, cmd: String, home: Option<String>, from: f64| -> bool {
+        let started = Instant::now();
+        let home = home.filter(|h| !h.is_empty()).map(PathBuf::from);
+        let r = commit_tree_changed(&cwd, &cmd, home.as_deref(), from as u64);
+        super::host::credit_blocking(started);
+        r
+    })?;
     Ok(())
 }

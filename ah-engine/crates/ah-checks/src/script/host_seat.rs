@@ -30,7 +30,8 @@ use crate::meshw::args::{Args, FlagVal};
 use crate::meshw::common::Inv;
 use crate::meshw::ident::{self, R};
 use crate::meshw::{idlock, lifeverbs};
-use rquickjs::{Ctx, Function, Object};
+use crate::script::host::bind;
+use rquickjs::{Ctx, Object};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -274,70 +275,49 @@ fn harness_run(op: String, args: String, timeout_ms: f64, bin: String) -> rquick
 
 /// Install the functions on `h`.
 pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
-    h.set(
-        "meshSeat",
-        Function::new(c.clone(), |cwd: String, session: String, now: f64| -> rquickjs::Result<String> {
-            with_settings(|st| match seat_verdict(&inv_of(st, &cwd, &session, now), &session, now) {
-                Ok(v) => v.to_string(),
-                Err(d) => unsure(&d.0),
-            })
-        })?,
-    )?;
-    h.set(
-        "meshAdoptSeat",
-        Function::new(c.clone(), |cwd: String, session: String, now: f64, real: bool| -> rquickjs::Result<String> {
-            with_settings(|st| match adopt_seat(&inv_of(st, &cwd, &session, now), &session, now, real) {
-                Ok(v) => v.to_string(),
-                Err(d) => unsure(&d.0),
-            })
-        })?,
-    )?;
-    h.set("harnessInfo", Function::new(c.clone(), harness_info)?)?;
-    h.set("harnessInfoCached", Function::new(c.clone(), harness_info_cached)?)?;
-    h.set("harnessGuards", Function::new(c.clone(), harness_guards)?)?;
-    h.set("harnessName", Function::new(c.clone(), harness_name)?)?;
-    h.set("harnessOmitsIdentity", Function::new(c.clone(), harness_omits_identity)?)?;
-    h.set("harnessEnvIdentity", Function::new(c.clone(), harness_env_identity)?)?;
-    h.set("harnessOpIs", Function::new(c.clone(), harness_op_is)?)?;
-    h.set("cmWorkerRole", Function::new(c.clone(), cm_worker_role)?)?;
-    h.set("harnessOpDefault", Function::new(c.clone(), harness_op_default)?)?;
-    h.set("harnessRun", Function::new(c.clone(), harness_run)?)?;
-    h.set(
-        "harnessInWorkspace",
-        Function::new(c.clone(), |path: String| -> rquickjs::Result<bool> {
-            with_settings(|st| crate::harness::detect::for_request_static_current(&st.env).in_workspace(&path))
-        })?,
-    )?;
-    h.set(
-        "ownerForceMint",
-        Function::new(c.clone(), |session: String, verb: String, args_json: String, cwd: String| -> rquickjs::Result<bool> {
-            let args: Vec<String> = serde_json::from_str(&args_json).unwrap_or_default();
-            Ok(crate::ownerforce::mint(&session, &verb, &args, &cwd))
-        })?,
-    )?;
-    h.set(
-        "ownerForceMintBatch",
-        Function::new(c.clone(), |session: String, calls_json: String, cwd: String| -> rquickjs::Result<bool> {
-            // a malformed list mints nothing (an empty batch is no command)
-            let calls: Vec<(String, Vec<String>)> = serde_json::from_str(&calls_json).unwrap_or_default();
-            Ok(!calls.is_empty() && crate::ownerforce::mint_batch(&session, &calls, &cwd))
-        })?,
-    )?;
-    h.set(
-        "ownerPrompt",
-        Function::new(c.clone(), |session: String| -> rquickjs::Result<String> {
-            // JSON text: the owner's recorded prompt of this session (the consent record), `null` when there is none
-            Ok(json!(crate::ownerforce::prompt_for(&session)).to_string())
-        })?,
-    )?;
-    h.set(
-        "ownerTurn",
-        Function::new(c.clone(), |session: String| -> rquickjs::Result<String> {
-            // JSON text: the owner's prompt that started this session's current turn, `null` when the current turn is not the owner's
-            Ok(json!(crate::ownerforce::current_prompt_for(&session)).to_string())
-        })?,
-    )?;
-    h.set("fileExec", Function::new(c.clone(), |rel: String| -> rquickjs::Result<bool> { Ok(exec_bit(&rel)) })?)?;
+    bind(c, h, "meshSeat", |cwd: String, session: String, now: f64| -> rquickjs::Result<String> {
+        with_settings(|st| match seat_verdict(&inv_of(st, &cwd, &session, now), &session, now) {
+            Ok(v) => v.to_string(),
+            Err(d) => unsure(&d.0),
+        })
+    })?;
+    bind(c, h, "meshAdoptSeat", |cwd: String, session: String, now: f64, real: bool| -> rquickjs::Result<String> {
+        with_settings(|st| match adopt_seat(&inv_of(st, &cwd, &session, now), &session, now, real) {
+            Ok(v) => v.to_string(),
+            Err(d) => unsure(&d.0),
+        })
+    })?;
+    bind(c, h, "harnessInfo", harness_info)?;
+    bind(c, h, "harnessInfoCached", harness_info_cached)?;
+    bind(c, h, "harnessGuards", harness_guards)?;
+    bind(c, h, "harnessName", harness_name)?;
+    bind(c, h, "harnessOmitsIdentity", harness_omits_identity)?;
+    bind(c, h, "harnessEnvIdentity", harness_env_identity)?;
+    bind(c, h, "harnessOpIs", harness_op_is)?;
+    bind(c, h, "cmWorkerRole", cm_worker_role)?;
+    bind(c, h, "harnessOpDefault", harness_op_default)?;
+    bind(c, h, "harnessRun", harness_run)?;
+    bind(c, h, "harnessInWorkspace", |path: String| -> rquickjs::Result<bool> {
+        with_settings(|st| crate::harness::detect::for_request_static_current(&st.env).in_workspace(&path))
+    })?;
+    bind(c, h, "ownerForceMint", |session: String, verb: String, args_json: String, cwd: String| -> rquickjs::Result<bool> {
+        let args: Vec<String> = serde_json::from_str(&args_json).unwrap_or_default();
+        Ok(crate::ownerforce::mint(&session, &verb, &args, &cwd))
+    })?;
+    bind(c, h, "ownerForceMintBatch", |session: String, calls_json: String, cwd: String| -> rquickjs::Result<bool> {
+        // a malformed list mints nothing (an empty batch is no command)
+        let calls: Vec<(String, Vec<String>)> = serde_json::from_str(&calls_json).unwrap_or_default();
+        Ok(!calls.is_empty() && crate::ownerforce::mint_batch(&session, &calls, &cwd))
+    })?;
+    bind(c, h, "ownerPrompt", |session: String| -> rquickjs::Result<String> {
+        // JSON text: the owner's recorded prompt of this session (the consent record), `null` when there is none
+        Ok(json!(crate::ownerforce::prompt_for(&session)).to_string())
+    })?;
+    bind(c, h, "ownerTurn", |session: String| -> rquickjs::Result<String> {
+        // JSON text: the owner's prompt that started this session's current turn, `null` when the current turn is not the owner's
+        Ok(json!(crate::ownerforce::current_prompt_for(&session)).to_string())
+    })?;
+    bind(c, h, "fileExec", |rel: String| -> rquickjs::Result<bool> { Ok(exec_bit(&rel)) })?;
     Ok(())
 }
 

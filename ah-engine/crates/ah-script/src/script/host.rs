@@ -1552,288 +1552,224 @@ fn passwd_home() -> Option<String> {
     crate::checks::spawnctx::passwd_home()
 }
 
+// Keep the native registration name, never the JS caller's function name or arguments.
+// Forward the original conversion and arity checks without a second JS call.
+struct Named<F>(&'static str, F);
+
+impl<'js, P, F: rquickjs::function::IntoJsFunc<'js, P>> rquickjs::function::IntoJsFunc<'js, P> for Named<F> {
+    fn param_requirements() -> rquickjs::function::ParamRequirement {
+        F::param_requirements()
+    }
+
+    fn call<'a>(&self, params: rquickjs::function::Params<'a, 'js>) -> rquickjs::Result<rquickjs::Value<'js>> {
+        let _host = crate::deadline::host_call(self.0);
+        self.1.call(params)
+    }
+}
+
+/// Register an ahHost callback and publish its static name while it runs.
+pub fn bind<'js, P, F>(ctx: &Ctx<'js>, host: &Object<'js>, name: &'static str, f: F) -> rquickjs::Result<()>
+where
+    F: rquickjs::function::IntoJsFunc<'js, P> + 'js,
+{
+    host.set(name, Function::new::<P, _>(ctx.clone(), Named(name, f))?)
+}
+
 /// Install `ahHost` in a fresh context.
 pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     let h = Object::new(c.clone())?;
-    h.set("cfg", Function::new(c.clone(), |key: String| -> rquickjs::Result<String> { Ok(entry(&key)?.value.to_json().to_string()) })?)?;
+    bind(c, &h, "cfg", |key: String| -> rquickjs::Result<String> { Ok(entry(&key)?.value.to_json().to_string()) })?;
     // `cfgGen(hits, misses)`: the generation; the optional counts are the previous check call's `ah.cfg` / `ah.settings` memo hits and
     // misses, folded into `cfg_cache{result}` here so counting them costs no host call of its own
-    h.set(
-        "cfgGen",
-        Function::new(c.clone(), |hits: rquickjs::function::Opt<f64>, misses: rquickjs::function::Opt<f64>| {
-            for (n, key) in [(hits.0, "recent_tel.cfg_hit"), (misses.0, "recent_tel.cfg_miss")] {
-                if let Some(n) = n.filter(|n| *n >= 1.0 && crate::metrics::recent_on()) {
-                    crate::metrics::bump_by("cfg_cache", &[("result", defaults::text(key))], n as u64);
-                }
+    bind(c, &h, "cfgGen", |hits: rquickjs::function::Opt<f64>, misses: rquickjs::function::Opt<f64>| {
+        for (n, key) in [(hits.0, "recent_tel.cfg_hit"), (misses.0, "recent_tel.cfg_miss")] {
+            if let Some(n) = n.filter(|n| *n >= 1.0 && crate::metrics::recent_on()) {
+                crate::metrics::bump_by("cfg_cache", &[("result", defaults::text(key))], n as u64);
             }
-            defaults::generation() as f64
-        })?,
-    )?;
-    h.set("now", Function::new(c.clone(), now_ms)?)?;
-    h.set("commit", Function::new(c.clone(), lift_deadline)?)?;
-    h.set(
-        "cfgNum",
-        Function::new(c.clone(), |key: String| -> rquickjs::Result<f64> {
-            entry(&key)?.value.as_integer().ok_or_else(|| err("cfgNum", defaults::render("script.msg_not_number", &[("key", &key)])))?;
-            Ok(defaults::num(&key) as f64)
-        })?,
-    )?;
-    h.set(
-        "settingBool",
-        Function::new(c.clone(), |key: String| -> rquickjs::Result<bool> {
-            let e = entry(&key)?;
-            with_settings(|st| settings::get_bool(st, &e.value))
-        })?,
-    )?;
-    h.set("skipped", Function::new(c.clone(), |guard: String| -> rquickjs::Result<bool> { with_settings(|st| settings::is_skipped(st, &guard)) })?)?;
-    h.set("isFile", Function::new(c.clone(), |p: String| std::fs::metadata(p).is_ok_and(|m| m.is_file()))?)?;
-    h.set(
-        "readText",
-        Function::new(c.clone(), |p: String, max: f64| -> Option<String> {
-            let cap = defaults::num("script.read_max_bytes");
-            let n = if max.is_finite() && max > 0.0 { (max as u64).min(cap) } else { cap };
-            use std::os::unix::fs::OpenOptionsExt;
-            let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(p).ok()?;
-            f.metadata().ok().filter(std::fs::Metadata::is_file)?;
-            let mut buf = Vec::new();
-            f.take(n).read_to_end(&mut buf).ok()?;
-            Some(crate::checks::guardkit::text::lossy_owned(buf))
-        })?,
-    )?;
-    h.set("env", Function::new(c.clone(), |name: String| -> rquickjs::Result<Option<String>> { with_settings(|st| st.env.get(&name).cloned()) })?)?;
-    h.set(
-        "settingEnum",
-        Function::new(c.clone(), |key: String| -> rquickjs::Result<String> {
-            let e = entry(&key)?;
-            with_settings(|st| settings::get_enum(st, &e.value))
-        })?,
-    )?;
-    h.set(
-        "settingNumStrict",
-        Function::new(c.clone(), |key: String| -> rquickjs::Result<f64> {
-            let e = entry(&key)?;
-            with_settings(|st| settings::get_num(st, &e.value))
-        })?,
-    )?;
-    h.set(
-        "settingStr",
-        Function::new(c.clone(), |key: String| -> rquickjs::Result<String> {
-            let e = entry(&key)?;
-            with_settings(|st| settings::get_string(st, &e.value))
-        })?,
-    )?;
-    h.set(
-        "settingNumOverridden",
-        Function::new(c.clone(), |key: String| -> rquickjs::Result<bool> {
-            let e = entry(&key)?;
-            with_settings(|st| settings::number_overridden(st, &e.value))
-        })?,
-    )?;
-    h.set(
-        "settingNum",
-        Function::new(c.clone(), |key: String| -> rquickjs::Result<f64> {
-            let e = entry(&key)?;
-            with_settings(|st| settings::get_number(st, &e.value))
-        })?,
-    )?;
-    h.set("fileSize", Function::new(c.clone(), |p: String| std::fs::metadata(p).ok().filter(std::fs::Metadata::is_file).map(|m| m.len() as f64))?)?;
-    h.set("passwdHome", Function::new(c.clone(), passwd_home)?)?;
-    h.set(
-        "useHome",
-        Function::new(c.clone(), |home: String| -> rquickjs::Result<bool> {
-            if !paths::is_absolute(&home) {
-                return Ok(false);
-            }
-            CALL.with(|c| c.borrow_mut().as_mut().map(|st| st.home = home)).ok_or_else(|| err("useHome", defaults::text("script.msg_no_request")))?;
-            Ok(true)
-        })?,
-    )?;
-    h.set("realpath", Function::new(c.clone(), realpath_js)?)?;
-    h.set("pathResolve", Function::new(c.clone(), path_resolve_js)?)?;
-    h.set(
-        "writeAtomic",
-        Function::new(c.clone(), |rel: String, text: String, leave_temp: Option<bool>| -> rquickjs::Result<bool> {
-            let home = with_settings(|st| st.home.clone())?;
-            write_atomic_with(&home, &rel, &text, leave_temp.unwrap_or(false))
-        })?,
-    )?;
-    h.set(
-        "stateRead",
-        Function::new(c.clone(), |rel: String| -> rquickjs::Result<Option<String>> {
-            let home = with_settings(|st| st.home.clone())?;
-            state_read(&home, &rel)
-        })?,
-    )?;
-    h.set(
-        "stateRemove",
-        Function::new(c.clone(), |rel: String| -> rquickjs::Result<bool> {
-            let home = with_settings(|st| st.home.clone())?;
-            state_remove(&home, &rel)
-        })?,
-    )?;
-    h.set(
-        "stateSweep",
-        Function::new(c.clone(), |dir: String, prefix: String, age: f64, max: f64| -> rquickjs::Result<f64> {
-            let home = with_settings(|st| st.home.clone())?;
-            state_sweep(&home, &dir, &prefix, age, max)
-        })?,
-    )?;
-    h.set(
-        "appendFile",
-        Function::new(c.clone(), |rel: String, text: String| -> rquickjs::Result<bool> {
-            let home = with_settings(|st| st.home.clone())?;
-            append_file(&home, &rel, &text)
-        })?,
-    )?;
+        }
+        defaults::generation() as f64
+    })?;
+    bind(c, &h, "now", now_ms)?;
+    bind(c, &h, "commit", lift_deadline)?;
+    bind(c, &h, "cfgNum", |key: String| -> rquickjs::Result<f64> {
+        entry(&key)?.value.as_integer().ok_or_else(|| err("cfgNum", defaults::render("script.msg_not_number", &[("key", &key)])))?;
+        Ok(defaults::num(&key) as f64)
+    })?;
+    bind(c, &h, "settingBool", |key: String| -> rquickjs::Result<bool> {
+        let e = entry(&key)?;
+        with_settings(|st| settings::get_bool(st, &e.value))
+    })?;
+    bind(c, &h, "skipped", |guard: String| -> rquickjs::Result<bool> { with_settings(|st| settings::is_skipped(st, &guard)) })?;
+    bind(c, &h, "isFile", |p: String| std::fs::metadata(p).is_ok_and(|m| m.is_file()))?;
+    bind(c, &h, "readText", |p: String, max: f64| -> Option<String> {
+        let cap = defaults::num("script.read_max_bytes");
+        let n = if max.is_finite() && max > 0.0 { (max as u64).min(cap) } else { cap };
+        use std::os::unix::fs::OpenOptionsExt;
+        let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(p).ok()?;
+        f.metadata().ok().filter(std::fs::Metadata::is_file)?;
+        let mut buf = Vec::new();
+        f.take(n).read_to_end(&mut buf).ok()?;
+        Some(crate::checks::guardkit::text::lossy_owned(buf))
+    })?;
+    bind(c, &h, "env", |name: String| -> rquickjs::Result<Option<String>> { with_settings(|st| st.env.get(&name).cloned()) })?;
+    bind(c, &h, "settingEnum", |key: String| -> rquickjs::Result<String> {
+        let e = entry(&key)?;
+        with_settings(|st| settings::get_enum(st, &e.value))
+    })?;
+    bind(c, &h, "settingNumStrict", |key: String| -> rquickjs::Result<f64> {
+        let e = entry(&key)?;
+        with_settings(|st| settings::get_num(st, &e.value))
+    })?;
+    bind(c, &h, "settingStr", |key: String| -> rquickjs::Result<String> {
+        let e = entry(&key)?;
+        with_settings(|st| settings::get_string(st, &e.value))
+    })?;
+    bind(c, &h, "settingNumOverridden", |key: String| -> rquickjs::Result<bool> {
+        let e = entry(&key)?;
+        with_settings(|st| settings::number_overridden(st, &e.value))
+    })?;
+    bind(c, &h, "settingNum", |key: String| -> rquickjs::Result<f64> {
+        let e = entry(&key)?;
+        with_settings(|st| settings::get_number(st, &e.value))
+    })?;
+    bind(c, &h, "fileSize", |p: String| std::fs::metadata(p).ok().filter(std::fs::Metadata::is_file).map(|m| m.len() as f64))?;
+    bind(c, &h, "passwdHome", passwd_home)?;
+    bind(c, &h, "useHome", |home: String| -> rquickjs::Result<bool> {
+        if !paths::is_absolute(&home) {
+            return Ok(false);
+        }
+        CALL.with(|c| c.borrow_mut().as_mut().map(|st| st.home = home)).ok_or_else(|| err("useHome", defaults::text("script.msg_no_request")))?;
+        Ok(true)
+    })?;
+    bind(c, &h, "realpath", realpath_js)?;
+    bind(c, &h, "pathResolve", path_resolve_js)?;
+    bind(c, &h, "writeAtomic", |rel: String, text: String, leave_temp: Option<bool>| -> rquickjs::Result<bool> {
+        let home = with_settings(|st| st.home.clone())?;
+        write_atomic_with(&home, &rel, &text, leave_temp.unwrap_or(false))
+    })?;
+    bind(c, &h, "stateRead", |rel: String| -> rquickjs::Result<Option<String>> {
+        let home = with_settings(|st| st.home.clone())?;
+        state_read(&home, &rel)
+    })?;
+    bind(c, &h, "stateRemove", |rel: String| -> rquickjs::Result<bool> {
+        let home = with_settings(|st| st.home.clone())?;
+        state_remove(&home, &rel)
+    })?;
+    bind(c, &h, "stateSweep", |dir: String, prefix: String, age: f64, max: f64| -> rquickjs::Result<f64> {
+        let home = with_settings(|st| st.home.clone())?;
+        state_sweep(&home, &dir, &prefix, age, max)
+    })?;
+    bind(c, &h, "appendFile", |rel: String, text: String| -> rquickjs::Result<bool> {
+        let home = with_settings(|st| st.home.clone())?;
+        append_file(&home, &rel, &text)
+    })?;
     // documented in the table above but not installed by the host API commit
-    h.set(
-        "stateRead",
-        Function::new(c.clone(), |rel: String| -> rquickjs::Result<Option<String>> {
-            let home = with_settings(|st| st.home.clone())?;
-            state_read(&home, &rel)
-        })?,
-    )?;
-    h.set(
-        "stateRemove",
-        Function::new(c.clone(), |rel: String| -> rquickjs::Result<bool> {
-            let home = with_settings(|st| st.home.clone())?;
-            state_remove(&home, &rel)
-        })?,
-    )?;
-    h.set(
-        "stateSweep",
-        Function::new(c.clone(), |dir: String, prefix: String, age: f64, max: f64| -> rquickjs::Result<f64> {
-            let home = with_settings(|st| st.home.clone())?;
-            state_sweep(&home, &dir, &prefix, age, max)
-        })?,
-    )?;
-    h.set(
-        "lockAcquire",
-        Function::new(c.clone(), |rel: String, group: String, wait: Option<f64>| -> rquickjs::Result<Option<f64>> {
-            let home = with_settings(|st| st.home.clone())?;
-            lock_acquire(&home, &rel, &group, wait)
-        })?,
-    )?;
-    h.set(
-        "flockAcquire",
-        Function::new(c.clone(), |rel: String, group: String, wait: Option<f64>| -> rquickjs::Result<Option<f64>> {
-            let home = with_settings(|st| st.home.clone())?;
-            flock_acquire(&home, &rel, &group, wait)
-        })?,
-    )?;
-    h.set("lockRelease", Function::new(c.clone(), |id: f64| lock_release(id))?)?;
-    h.set(
-        "fenceSweep",
-        Function::new(c.clone(), |rel: String, infix: String| -> rquickjs::Result<f64> {
-            let home = with_settings(|st| st.home.clone())?;
-            fence_sweep(&home, &rel, &infix)
-        })?,
-    )?;
-    h.set(
-        "writeFenced",
-        Function::new(c.clone(), |rel: String, text: String, id: f64, infix: String, guard: Option<String>| -> rquickjs::Result<bool> {
-            let home = with_settings(|st| st.home.clone())?;
-            write_fenced(&home, &rel, &text, id, &infix, guard.as_deref())
-        })?,
-    )?;
-    h.set("memory", Function::new(c.clone(), memory)?)?;
-    h.set("agents", Function::new(c.clone(), |p: String| agents(&p))?)?;
-    h.set("trackedAgents", Function::new(c.clone(), |s: String, p: String, d: String| tracked_agents(&s, &p, &d))?)?;
-    h.set("agentsWindow", Function::new(c.clone(), |p: String| agents_window(&p))?)?;
-    h.set("repoContext", Function::new(c.clone(), |d: String, anc: Option<bool>| -> rquickjs::Result<String> { repo_context(&d, anc.unwrap_or(true)) })?)?;
-    h.set("scrubSecrets", Function::new(c.clone(), |t: String| crate::jev::scrub::scrub_secrets(&t))?)?;
-    h.set("cfgLive", Function::new(c.clone(), |k: String| -> rquickjs::Result<String> { cfg_live(&k) })?)?;
-    h.set("cfgProject", Function::new(c.clone(), |k: String, cwd: String| -> rquickjs::Result<String> { cfg_project(&k, &cwd) })?)?;
-    h.set("now", Function::new(c.clone(), now_ms)?)?; // documented (`ah.clock.now()`) but not installed by the host API commit
-    h.set("sha1", Function::new(c.clone(), |t: String| crate::checks::replykit::io::sha1_hex(&t))?)?;
-    h.set(
-        "sha256",
-        Function::new(c.clone(), |t: String| {
-            ring::digest::digest(&ring::digest::SHA256, t.as_bytes()).as_ref().iter().map(|x| format!("{x:02x}")).collect::<String>()
-        })?,
-    )?;
-    h.set("ownerNamed", Function::new(c.clone(), |t: String| owner_named(&t))?)?;
-    h.set("tailLines", Function::new(c.clone(), |p: String, w: f64, l: f64| unless_cut(tail_lines(&p, w, l)))?)?;
-    h.set("tailEntries", Function::new(c.clone(), |p: String, w: f64, l: f64, k: String, m: f64| tail_entries(&p, w, l, &k, m))?)?;
-    h.set("rangeEntries", Function::new(c.clone(), |p: String, from: f64, w: f64, l: f64, k: String, m: f64| range_entries(&p, from, w, l, &k, m))?)?;
-    h.set(
-        "pruneState",
-        Function::new(c.clone(), |prefix: String, keep: Option<String>| -> rquickjs::Result<()> {
-            let home = with_settings(|st| st.home.clone())?;
-            crate::checks::replykit::io::prune_stale(&Path::new(&home).join(defaults::text("replykit.state_dir")), &prefix, keep.as_deref());
-            Ok(())
-        })?,
-    )?;
+    bind(c, &h, "stateRead", |rel: String| -> rquickjs::Result<Option<String>> {
+        let home = with_settings(|st| st.home.clone())?;
+        state_read(&home, &rel)
+    })?;
+    bind(c, &h, "stateRemove", |rel: String| -> rquickjs::Result<bool> {
+        let home = with_settings(|st| st.home.clone())?;
+        state_remove(&home, &rel)
+    })?;
+    bind(c, &h, "stateSweep", |dir: String, prefix: String, age: f64, max: f64| -> rquickjs::Result<f64> {
+        let home = with_settings(|st| st.home.clone())?;
+        state_sweep(&home, &dir, &prefix, age, max)
+    })?;
+    bind(c, &h, "lockAcquire", |rel: String, group: String, wait: Option<f64>| -> rquickjs::Result<Option<f64>> {
+        let home = with_settings(|st| st.home.clone())?;
+        lock_acquire(&home, &rel, &group, wait)
+    })?;
+    bind(c, &h, "flockAcquire", |rel: String, group: String, wait: Option<f64>| -> rquickjs::Result<Option<f64>> {
+        let home = with_settings(|st| st.home.clone())?;
+        flock_acquire(&home, &rel, &group, wait)
+    })?;
+    bind(c, &h, "lockRelease", |id: f64| lock_release(id))?;
+    bind(c, &h, "fenceSweep", |rel: String, infix: String| -> rquickjs::Result<f64> {
+        let home = with_settings(|st| st.home.clone())?;
+        fence_sweep(&home, &rel, &infix)
+    })?;
+    bind(c, &h, "writeFenced", |rel: String, text: String, id: f64, infix: String, guard: Option<String>| -> rquickjs::Result<bool> {
+        let home = with_settings(|st| st.home.clone())?;
+        write_fenced(&home, &rel, &text, id, &infix, guard.as_deref())
+    })?;
+    bind(c, &h, "memory", memory)?;
+    bind(c, &h, "agents", |p: String| agents(&p))?;
+    bind(c, &h, "trackedAgents", |s: String, p: String, d: String| tracked_agents(&s, &p, &d))?;
+    bind(c, &h, "agentsWindow", |p: String| agents_window(&p))?;
+    bind(c, &h, "repoContext", |d: String, anc: Option<bool>| -> rquickjs::Result<String> { repo_context(&d, anc.unwrap_or(true)) })?;
+    bind(c, &h, "scrubSecrets", |t: String| crate::jev::scrub::scrub_secrets(&t))?;
+    bind(c, &h, "cfgLive", |k: String| -> rquickjs::Result<String> { cfg_live(&k) })?;
+    bind(c, &h, "cfgProject", |k: String, cwd: String| -> rquickjs::Result<String> { cfg_project(&k, &cwd) })?;
+    bind(c, &h, "now", now_ms)?; // documented (`ah.clock.now()`) but not installed by the host API commit
+    bind(c, &h, "sha1", |t: String| crate::checks::replykit::io::sha1_hex(&t))?;
+    bind(c, &h, "sha256", |t: String| {
+        ring::digest::digest(&ring::digest::SHA256, t.as_bytes()).as_ref().iter().map(|x| format!("{x:02x}")).collect::<String>()
+    })?;
+    bind(c, &h, "ownerNamed", |t: String| owner_named(&t))?;
+    bind(c, &h, "tailLines", |p: String, w: f64, l: f64| unless_cut(tail_lines(&p, w, l)))?;
+    bind(c, &h, "tailEntries", |p: String, w: f64, l: f64, k: String, m: f64| tail_entries(&p, w, l, &k, m))?;
+    bind(c, &h, "rangeEntries", |p: String, from: f64, w: f64, l: f64, k: String, m: f64| range_entries(&p, from, w, l, &k, m))?;
+    bind(c, &h, "pruneState", |prefix: String, keep: Option<String>| -> rquickjs::Result<()> {
+        let home = with_settings(|st| st.home.clone())?;
+        crate::checks::replykit::io::prune_stale(&Path::new(&home).join(defaults::text("replykit.state_dir")), &prefix, keep.as_deref());
+        Ok(())
+    })?;
     // a case the script could not model exactly: counted per site as a stand-in (it went on with a stand-in value), or, with the second
     // argument `script.unable_abandoned`, as abandoned (it dropped the decision)
-    h.set(
-        "unable",
-        Function::new(c.clone(), |site: String, kind: rquickjs::function::Opt<String>| {
-            let counter = if kind.0.as_deref() == Some(defaults::text("script.unable_abandoned")) {
-                crate::obs::counters::Handback::Abandoned
-            } else {
-                crate::obs::counters::Handback::StandIn
-            };
-            crate::obs::counters::handback(counter, &format!("{}{site}", defaults::text("script.unable_prefix")))
-        })?,
-    )?;
+    bind(c, &h, "unable", |site: String, kind: rquickjs::function::Opt<String>| {
+        let counter = if kind.0.as_deref() == Some(defaults::text("script.unable_abandoned")) {
+            crate::obs::counters::Handback::Abandoned
+        } else {
+            crate::obs::counters::Handback::StandIn
+        };
+        crate::obs::counters::handback(counter, &format!("{}{site}", defaults::text("script.unable_prefix")))
+    })?;
     // one advisory event for advisory kind `kind` (flagged, asked, confirmed, injected, suppressed, jev_error)
-    h.set("advisory", Function::new(c.clone(), |kind: String, metric: String| crate::obs::counters::advisory(&kind, &metric))?)?;
+    bind(c, &h, "advisory", |kind: String, metric: String| crate::obs::counters::advisory(&kind, &metric))?;
     // add `by` to the registered counter `name` with the labels of the JSON object `labels` (an unregistered name is ignored)
-    h.set("metric", Function::new(c.clone(), |name: String, labels: String, by: f64| metric_add(&name, &labels, by))?)?;
+    bind(c, &h, "metric", |name: String, labels: String, by: f64| metric_add(&name, &labels, by))?;
     // the recorded guard blocks of one session and of the latest other session, as JSON (`ui.banner`, `ui.sessionSummary`)
-    h.set("sessionBlocks", Function::new(c.clone(), |session: String| session_blocks(&session))?)?;
-    h.set("log", Function::new(c.clone(), |kind: String, text: String| crate::discard::note("script_log", &format!("{kind}: {text}")))?)?;
-    h.set("deadlineLeftMs", Function::new(c.clone(), deadline_left_ms)?)?;
-    h.set("realpathEx", Function::new(c.clone(), |p: String| realpath_ex(&p))?)?;
-    h.set("isDir", Function::new(c.clone(), |p: String| std::fs::metadata(p).is_ok_and(|m| m.is_dir()))?)?;
-    h.set("lstat", Function::new(c.clone(), |p: String| lstat(&p))?)?;
-    h.set("readdir", Function::new(c.clone(), |p: String| readdir(&p))?)?;
-    h.set("uid", Function::new(c.clone(), || crate::checks::jsport::home::uid() as f64)?)?;
-    h.set("fileSha256", Function::new(c.clone(), |p: String| file_sha256(&p))?)?;
-    h.set("readHeadHex", Function::new(c.clone(), |p: String, n: f64| read_head_hex(&p, n))?)?;
-    h.set("readRangeHex", Function::new(c.clone(), |p: String, from: f64, n: f64| read_range_hex(&p, from, n))?)?;
-    h.set("rangeSha1Hex", Function::new(c.clone(), |p: String, from: f64, n: f64| range_sha1_hex(&p, from, n))?)?;
-    h.set("readlink", Function::new(c.clone(), |p: String| std::fs::read_link(p).ok().map(|r| r.to_string_lossy().into_owned()))?)?;
-    h.set(
-        "exec",
-        Function::new(c.clone(), |prog: String, args: Vec<String>, cwd: Option<String>, env: Vec<String>, timeout: f64| -> rquickjs::Result<String> {
-            exec(&prog, &args, cwd.as_deref(), &env, timeout)
-        })?,
-    )?;
-    h.set("pathIsAbsolute", Function::new(c.clone(), |p: String| paths::is_absolute(&p))?)?;
-    h.set("pathBasename", Function::new(c.clone(), |p: String| paths::basename(&p).to_string())?)?;
-    h.set("pathJoin", Function::new(c.clone(), |a: String, b: String| paths::join(&a, &b))?)?;
-    h.set("pathResolveAbs", Function::new(c.clone(), |p: String| paths::resolve_abs(&p))?)?;
-    h.set("pathRelative", Function::new(c.clone(), path_relative_js)?)?;
-    h.set(
-        "reTest",
-        Function::new(c.clone(), |src: String, flags: String, text: String| -> rquickjs::Result<bool> { with_re(&src, &flags, |re| re.is_match(&text)) })?,
-    )?;
-    h.set(
-        "reFind",
-        Function::new(c.clone(), |src: String, flags: String, text: String| -> rquickjs::Result<Option<Vec<i64>>> {
-            with_re(&src, &flags, |re| re.find(&text).map(|m| vec![u16_at(&text, m.start()), u16_at(&text, m.end())]))
-        })?,
-    )?;
-    h.set(
-        "reFindAll",
-        Function::new(c.clone(), |src: String, flags: String, text: String| -> rquickjs::Result<Vec<i64>> {
-            with_re(&src, &flags, |re| {
-                // offsets converted incrementally: one pass over the text, not one per match
-                let (mut out, mut byte, mut unit) = (Vec::new(), 0usize, 0i64);
-                for m in re.find_iter(&text) {
-                    unit += u16_at(&text[byte..], m.start() - byte);
-                    let start = unit;
-                    unit += u16_at(&text[m.start()..], m.end() - m.start());
-                    byte = m.end();
-                    out.extend([start, unit]);
-                }
-                out
-            })
-        })?,
-    )?;
-    h.set("turnText", Function::new(c.clone(), |p: String, max: f64, hint: String| turn_text(&p, max.max(0.0) as u64, &hint))?)?;
+    bind(c, &h, "sessionBlocks", |session: String| session_blocks(&session))?;
+    bind(c, &h, "log", |kind: String, text: String| crate::discard::note("script_log", &format!("{kind}: {text}")))?;
+    bind(c, &h, "deadlineLeftMs", deadline_left_ms)?;
+    bind(c, &h, "realpathEx", |p: String| realpath_ex(&p))?;
+    bind(c, &h, "isDir", |p: String| std::fs::metadata(p).is_ok_and(|m| m.is_dir()))?;
+    bind(c, &h, "lstat", |p: String| lstat(&p))?;
+    bind(c, &h, "readdir", |p: String| readdir(&p))?;
+    bind(c, &h, "uid", || crate::checks::jsport::home::uid() as f64)?;
+    bind(c, &h, "fileSha256", |p: String| file_sha256(&p))?;
+    bind(c, &h, "readHeadHex", |p: String, n: f64| read_head_hex(&p, n))?;
+    bind(c, &h, "readRangeHex", |p: String, from: f64, n: f64| read_range_hex(&p, from, n))?;
+    bind(c, &h, "rangeSha1Hex", |p: String, from: f64, n: f64| range_sha1_hex(&p, from, n))?;
+    bind(c, &h, "readlink", |p: String| std::fs::read_link(p).ok().map(|r| r.to_string_lossy().into_owned()))?;
+    bind(c, &h, "exec", |prog: String, args: Vec<String>, cwd: Option<String>, env: Vec<String>, timeout: f64| -> rquickjs::Result<String> {
+        exec(&prog, &args, cwd.as_deref(), &env, timeout)
+    })?;
+    bind(c, &h, "pathIsAbsolute", |p: String| paths::is_absolute(&p))?;
+    bind(c, &h, "pathBasename", |p: String| paths::basename(&p).to_string())?;
+    bind(c, &h, "pathJoin", |a: String, b: String| paths::join(&a, &b))?;
+    bind(c, &h, "pathResolveAbs", |p: String| paths::resolve_abs(&p))?;
+    bind(c, &h, "pathRelative", path_relative_js)?;
+    bind(c, &h, "reTest", |src: String, flags: String, text: String| -> rquickjs::Result<bool> { with_re(&src, &flags, |re| re.is_match(&text)) })?;
+    bind(c, &h, "reFind", |src: String, flags: String, text: String| -> rquickjs::Result<Option<Vec<i64>>> {
+        with_re(&src, &flags, |re| re.find(&text).map(|m| vec![u16_at(&text, m.start()), u16_at(&text, m.end())]))
+    })?;
+    bind(c, &h, "reFindAll", |src: String, flags: String, text: String| -> rquickjs::Result<Vec<i64>> {
+        with_re(&src, &flags, |re| {
+            // offsets converted incrementally: one pass over the text, not one per match
+            let (mut out, mut byte, mut unit) = (Vec::new(), 0usize, 0i64);
+            for m in re.find_iter(&text) {
+                unit += u16_at(&text[byte..], m.start() - byte);
+                let start = unit;
+                unit += u16_at(&text[m.start()..], m.end() - m.start());
+                byte = m.end();
+                out.extend([start, unit]);
+            }
+            out
+        })
+    })?;
+    bind(c, &h, "turnText", |p: String, max: f64, hint: String| turn_text(&p, max.max(0.0) as u64, &hint))?;
     super::host_io::install(c, &h)?;
     super::host_tasks::install(c, &h)?;
     super::host_shell::install(c, &h)?;
