@@ -27,6 +27,7 @@
 
 use super::host::with_settings;
 use crate::checks::guardkit::state::{FileState, SessionState};
+use crate::script::host::bind;
 use rquickjs::{Ctx, Function, Object};
 
 fn state_of() -> rquickjs::Result<Option<FileState>> {
@@ -306,50 +307,29 @@ pub use super::hostlib::read_tail;
 
 /// Add the batch-3 functions to `ahHost`.
 pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
-    h.set("stateHomeOk", Function::new(c.clone(), || -> rquickjs::Result<bool> { Ok(state_of()?.is_some()) })?)?;
-    h.set(
-        "stateGet",
-        Function::new(c.clone(), |ns: String, key: String| -> rquickjs::Result<Option<String>> { Ok(state_of()?.and_then(|s| s.get(&ns, &key))) })?,
-    )?;
-    h.set("stateProbe", Function::new(c.clone(), |ns: String, key: String| state_probe(&ns, &key))?)?;
-    h.set("shellHeredocAt", Function::new(c.clone(), |cmd: String, i: f64| heredoc_at(&cmd, i.max(0.0) as usize))?)?;
-    h.set("readTail", Function::new(c.clone(), |p: String, w: f64| read_tail(&p, w.max(0.0) as u64))?)?;
-    h.set(
-        "tailLines",
-        Function::new(c.clone(), |p: String, w: f64, crlf: bool, needles: Vec<String>| tail_lines_matching(&p, w.max(0.0) as u64, crlf, &needles))?,
-    )?;
-    h.set(
-        "tailLinesNewest",
-        Function::new(c.clone(), |p: String, w: f64, crlf: bool, needles: Vec<String>, max: f64| {
-            tail_lines_newest(&p, w.max(0.0) as u64, crlf, &needles, max.max(0.0) as usize)
-        })?,
-    )?;
-    h.set(
-        "tailHasAny",
-        Function::new(c.clone(), |p: String, w: f64, needles: Vec<String>, lower: Vec<String>| tail_has_any(&p, w.max(0.0) as u64, &needles, &lower))?,
-    )?;
-    h.set("maskQuoted", Function::new(c.clone(), |t: String| crate::checks::guardkit::mask::mask_quoted_text(&t))?)?;
-    h.set("jevMode", Function::new(c.clone(), |id: String| jev_mode(&id))?)?;
-    h.set("jevAskSpec", Function::new(c.clone(), |spec: String| jev_ask(&spec))?)?;
-    h.set(
-        "judgeCliCall",
-        Function::new(c.clone(), |spec: String| -> rquickjs::Result<Option<String>> { with_settings(|st| crate::judge::host::call(st, &spec)) })?,
-    )?;
-    h.set(
-        "jevWeeklyScorecard",
-        Function::new(c.clone(), || -> rquickjs::Result<Option<String>> {
-            with_settings(|st| crate::jev::report::weekly_scorecard(std::path::Path::new(&st.home)).map(|v| v.to_string()))
-        })?,
-    )?;
-    h.set("judgeBlockingAllowed", Function::new(c.clone(), crate::judge::blocking_calls_allowed)?)?;
-    h.set("fnv", Function::new(c.clone(), |t: String| format!("{:016x}", crate::health::fnv(&t)))?)?;
-    h.set(
-        "contentHash",
-        Function::new(c.clone(), |parts: Vec<String>| crate::jev::assist::content_hash(&parts.iter().map(String::as_str).collect::<Vec<_>>()))?,
-    )?;
-    h.set("localTime", Function::new(c.clone(), |ms: f64| local_time(ms))?)?;
-    h.set("platform", Function::new(c.clone(), || std::env::consts::OS.to_string())?)?;
-    h.set("stateUpdate", Function::new(c.clone(), state_update)?)?;
+    bind(c, h, "stateHomeOk", || -> rquickjs::Result<bool> { Ok(state_of()?.is_some()) })?;
+    bind(c, h, "stateGet", |ns: String, key: String| -> rquickjs::Result<Option<String>> { Ok(state_of()?.and_then(|s| s.get(&ns, &key))) })?;
+    bind(c, h, "stateProbe", |ns: String, key: String| state_probe(&ns, &key))?;
+    bind(c, h, "shellHeredocAt", |cmd: String, i: f64| heredoc_at(&cmd, i.max(0.0) as usize))?;
+    bind(c, h, "readTail", |p: String, w: f64| read_tail(&p, w.max(0.0) as u64))?;
+    bind(c, h, "tailLines", |p: String, w: f64, crlf: bool, needles: Vec<String>| tail_lines_matching(&p, w.max(0.0) as u64, crlf, &needles))?;
+    bind(c, h, "tailLinesNewest", |p: String, w: f64, crlf: bool, needles: Vec<String>, max: f64| {
+        tail_lines_newest(&p, w.max(0.0) as u64, crlf, &needles, max.max(0.0) as usize)
+    })?;
+    bind(c, h, "tailHasAny", |p: String, w: f64, needles: Vec<String>, lower: Vec<String>| tail_has_any(&p, w.max(0.0) as u64, &needles, &lower))?;
+    bind(c, h, "maskQuoted", |t: String| crate::checks::guardkit::mask::mask_quoted_text(&t))?;
+    bind(c, h, "jevMode", |id: String| jev_mode(&id))?;
+    bind(c, h, "jevAskSpec", |spec: String| jev_ask(&spec))?;
+    bind(c, h, "judgeCliCall", |spec: String| -> rquickjs::Result<Option<String>> { with_settings(|st| crate::judge::host::call(st, &spec)) })?;
+    bind(c, h, "jevWeeklyScorecard", || -> rquickjs::Result<Option<String>> {
+        with_settings(|st| crate::jev::report::weekly_scorecard(std::path::Path::new(&st.home)).map(|v| v.to_string()))
+    })?;
+    bind(c, h, "judgeBlockingAllowed", crate::judge::blocking_calls_allowed)?;
+    bind(c, h, "fnv", |t: String| format!("{:016x}", crate::health::fnv(&t)))?;
+    bind(c, h, "contentHash", |parts: Vec<String>| crate::jev::assist::content_hash(&parts.iter().map(String::as_str).collect::<Vec<_>>()))?;
+    bind(c, h, "localTime", |ms: f64| local_time(ms))?;
+    bind(c, h, "platform", || std::env::consts::OS.to_string())?;
+    bind(c, h, "stateUpdate", state_update)?;
     Ok(())
 }
 

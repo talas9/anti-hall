@@ -30,7 +30,8 @@ use crate::checks::taskstate::{
     tail::{lines_of, read_tail},
 };
 use crate::defaults;
-use rquickjs::{Ctx, Function, Object};
+use crate::script::host::bind;
+use rquickjs::{Ctx, Object};
 use serde_json::{Value, json};
 
 /// A task as JSON: `status` is `null` when unknown, `blockedOn` is absent when it was never set (and `null` when it was set to
@@ -492,61 +493,40 @@ fn newest_file(path: &str, prefix: &str, suffix: &str, depth: f64, excluded: &st
 
 /// Add the batch-6 functions to `ahHost`.
 pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
-    h.set("transcriptTasks", Function::new(c.clone(), |p: String, v: String, w: f64, wide: f64| super::host::unless_cut(transcript_tasks(&p, &v, w, wide)))?)?;
-    h.set(
-        "agentScan",
-        Function::new(c.clone(), |p: String, t: f64, ignore: Option<bool>| super::host::unless_cut(agent_scan(&p, t, ignore.unwrap_or(false))))?,
-    )?;
-    h.set(
-        "jevRecordOutcome",
-        Function::new(c.clone(), |id: String, hash: String, outcome: String, source: Option<String>, project: Option<String>| {
-            jev_record_outcome(&id, &hash, &outcome, source, project)
-        })?,
-    )?;
+    bind(c, h, "transcriptTasks", |p: String, v: String, w: f64, wide: f64| super::host::unless_cut(transcript_tasks(&p, &v, w, wide)))?;
+    bind(c, h, "agentScan", |p: String, t: f64, ignore: Option<bool>| super::host::unless_cut(agent_scan(&p, t, ignore.unwrap_or(false))))?;
+    bind(c, h, "jevRecordOutcome", |id: String, hash: String, outcome: String, source: Option<String>, project: Option<String>| {
+        jev_record_outcome(&id, &hash, &outcome, source, project)
+    })?;
     // documented with the batch-5 host API (ah.state.readText / remove / sweep) but never installed
-    h.set(
-        "stateRead",
-        Function::new(c.clone(), |rel: String| -> rquickjs::Result<Option<String>> {
-            let home = with_settings(|st| st.home.clone())?;
-            super::host::state_read(&home, &rel)
-        })?,
-    )?;
-    h.set(
-        "stateRemove",
-        Function::new(c.clone(), |rel: String| -> rquickjs::Result<bool> {
-            let home = with_settings(|st| st.home.clone())?;
-            super::host::state_remove(&home, &rel)
-        })?,
-    )?;
-    h.set(
-        "stateSweep",
-        Function::new(c.clone(), |dir: String, prefix: String, age: f64, max: f64| -> rquickjs::Result<f64> {
-            let home = with_settings(|st| st.home.clone())?;
-            super::host::state_sweep(&home, &dir, &prefix, age, max)
-        })?,
-    )?;
-    h.set("jevEnabled", Function::new(c.clone(), jev_enabled)?)?;
-    h.set("jevCacheHas", Function::new(c.clone(), |hash: String| jev_cache_has(&hash))?)?;
-    h.set("pluginVersions", Function::new(c.clone(), |root: String| plugin_versions(&root))?)?;
-    h.set("cores", Function::new(c.clone(), cores)?)?;
+    bind(c, h, "stateRead", |rel: String| -> rquickjs::Result<Option<String>> {
+        let home = with_settings(|st| st.home.clone())?;
+        super::host::state_read(&home, &rel)
+    })?;
+    bind(c, h, "stateRemove", |rel: String| -> rquickjs::Result<bool> {
+        let home = with_settings(|st| st.home.clone())?;
+        super::host::state_remove(&home, &rel)
+    })?;
+    bind(c, h, "stateSweep", |dir: String, prefix: String, age: f64, max: f64| -> rquickjs::Result<f64> {
+        let home = with_settings(|st| st.home.clone())?;
+        super::host::state_sweep(&home, &dir, &prefix, age, max)
+    })?;
+    bind(c, h, "jevEnabled", jev_enabled)?;
+    bind(c, h, "jevCacheHas", |hash: String| jev_cache_has(&hash))?;
+    bind(c, h, "pluginVersions", |root: String| plugin_versions(&root))?;
+    bind(c, h, "cores", cores)?;
     // the engine's one clock (`ah.clock.now()`): documented with the batch-5 host API, which shaped it but never installed it
-    h.set("now", Function::new(c.clone(), super::host::now_ms)?)?;
-    h.set("homeGuard", Function::new(c.clone(), home_guard)?)?;
-    h.set("projectRoot", Function::new(c.clone(), |cwd: String| project_root(&cwd))?)?;
-    h.set("repoRoot", Function::new(c.clone(), |cwd: String| repo_root(&cwd))?)?;
-    h.set("dateParse", Function::new(c.clone(), |text: String| date_parse(&text))?)?;
-    h.set("readEnd", Function::new(c.clone(), |path: String, bytes: f64| read_end(&path, bytes))?)?;
-    h.set(
-        "newestFile",
-        Function::new(c.clone(), |path: String, prefix: String, suffix: String, depth: f64, excluded: String| {
-            newest_file(&path, &prefix, &suffix, depth, &excluded)
-        })?,
-    )?;
-    h.set(
-        "isExecutable",
-        Function::new(c.clone(), |path: String| crate::checks::jsport::fsx::is_file(&path) && crate::checks::jsport::fsx::is_executable(&path))?,
-    )?;
-    h.set("uid", Function::new(c.clone(), || f64::from(crate::checks::jsport::home::uid()))?)?;
+    bind(c, h, "now", super::host::now_ms)?;
+    bind(c, h, "homeGuard", home_guard)?;
+    bind(c, h, "projectRoot", |cwd: String| project_root(&cwd))?;
+    bind(c, h, "repoRoot", |cwd: String| repo_root(&cwd))?;
+    bind(c, h, "dateParse", |text: String| date_parse(&text))?;
+    bind(c, h, "readEnd", |path: String, bytes: f64| read_end(&path, bytes))?;
+    bind(c, h, "newestFile", |path: String, prefix: String, suffix: String, depth: f64, excluded: String| {
+        newest_file(&path, &prefix, &suffix, depth, &excluded)
+    })?;
+    bind(c, h, "isExecutable", |path: String| crate::checks::jsport::fsx::is_file(&path) && crate::checks::jsport::fsx::is_executable(&path))?;
+    bind(c, h, "uid", || f64::from(crate::checks::jsport::home::uid()))?;
     Ok(())
 }
 

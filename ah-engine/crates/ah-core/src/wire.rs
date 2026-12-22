@@ -35,7 +35,8 @@ impl Attempt {
         Self { pid: std::process::id(), started: crate::health::now_ms(), serial: NEXT.fetch_add(1, Ordering::Relaxed), retry: 0 }
     }
 
-    fn id(self) -> String {
+    /// Numeric client identifier used by the attempt trace and watchdog.
+    pub fn id(self) -> String {
         format!("{}.{}.{}", self.pid, self.started, self.serial)
     }
 

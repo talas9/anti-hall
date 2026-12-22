@@ -6,7 +6,8 @@
 //! the list's high-water mark, raised before any move. Native allocator behavior is unverified, so restores also check collisions.
 use super::host::{lift_deadline, with_settings};
 use crate::defaults;
-use rquickjs::{Ctx, Function, Object};
+use crate::script::host::bind;
+use rquickjs::{Ctx, Object};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{ErrorKind, Read};
@@ -574,37 +575,31 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
 
 /// Install the native task projection primitive on `h`.
 pub fn install<'a>(ctx: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
-    h.set(
-        "tasksStoreSession",
-        Function::new(ctx.clone(), |home: String, session: String| -> rquickjs::Result<Option<String>> {
-            let (own_home, list) = with_settings(|st| (st.home.clone(), st.env.get(defaults::text("taskstate.list_id_env")).cloned()))?;
-            if home != own_home {
-                return Ok(None);
+    bind(ctx, h, "tasksStoreSession", |home: String, session: String| -> rquickjs::Result<Option<String>> {
+        let (own_home, list) = with_settings(|st| (st.home.clone(), st.env.get(defaults::text("taskstate.list_id_env")).cloned()))?;
+        if home != own_home {
+            return Ok(None);
+        }
+        Ok(match store_session(Path::new(&home), &session, list.as_deref()) {
+            Ok(key) => Some(key),
+            Err(error) => {
+                crate::discard::note("native_task_scope", &error);
+                None
             }
-            Ok(match store_session(Path::new(&home), &session, list.as_deref()) {
-                Ok(key) => Some(key),
-                Err(error) => {
-                    crate::discard::note("native_task_scope", &error);
-                    None
-                }
-            })
-        })?,
-    )?;
-    h.set(
-        "tasksProjectNative",
-        Function::new(ctx.clone(), |home: String, session: String, store: String, plan: String| -> rquickjs::Result<String> {
-            let (own_home, list) = with_settings(|st| (st.home.clone(), st.env.get(defaults::text("taskstate.list_id_env")).cloned()))?;
-            if home != own_home {
-                return Ok(json!({"ok":false,"error":native_message("home_differs")}).to_string());
-            }
-            lift_deadline();
-            Ok(match project(&home, &session, &store, &plan, list.as_deref()) {
-                Ok(value) => value,
-                Err(error) => json!({"ok":false,"foreign_store":error == "foreign_store","error":error}),
-            }
-            .to_string())
-        })?,
-    )?;
+        })
+    })?;
+    bind(ctx, h, "tasksProjectNative", |home: String, session: String, store: String, plan: String| -> rquickjs::Result<String> {
+        let (own_home, list) = with_settings(|st| (st.home.clone(), st.env.get(defaults::text("taskstate.list_id_env")).cloned()))?;
+        if home != own_home {
+            return Ok(json!({"ok":false,"error":native_message("home_differs")}).to_string());
+        }
+        lift_deadline();
+        Ok(match project(&home, &session, &store, &plan, list.as_deref()) {
+            Ok(value) => value,
+            Err(error) => json!({"ok":false,"foreign_store":error == "foreign_store","error":error}),
+        }
+        .to_string())
+    })?;
     Ok(())
 }
 

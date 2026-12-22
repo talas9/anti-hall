@@ -22,7 +22,8 @@ use crate::checks::replykit::io::truthy;
 use crate::checks::replykit::json::stringify_value;
 use crate::checks::replykit::transcript::{parse_line, prop};
 use crate::defaults;
-use rquickjs::{Ctx, Function, Object};
+use crate::script::host::bind;
+use rquickjs::{Ctx, Object};
 use serde_json::{Value, json};
 
 pub(super) fn unsure() -> String {
@@ -387,13 +388,13 @@ pub fn re_numbers(src: &str, flags: &str, text: &str, strip: &str) -> rquickjs::
 
 /// Add the transcript functions to `ahHost`.
 pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
-    h.set("reNumbers", Function::new(c.clone(), |src: String, flags: String, text: String, strip: String| re_numbers(&src, &flags, &text, &strip))?)?;
-    h.set("transcriptEvidence", Function::new(c.clone(), |p: String, w: f64| evidence(&p, w))?)?;
+    bind(c, h, "reNumbers", |src: String, flags: String, text: String, strip: String| re_numbers(&src, &flags, &text, &strip))?;
+    bind(c, h, "transcriptEvidence", |p: String, w: f64| evidence(&p, w))?;
     super::evidence_walk::install(c, h)?;
     super::tool_use_scan::install(c, h)?;
-    h.set("transcriptTeammates", Function::new(c.clone(), |p: String, t: f64| teammates(&p, t))?)?;
-    h.set("transcriptFeatures", Function::new(c.clone(), |p: String, w: f64, spec: String| features(&p, w, &spec))?)?;
-    h.set("transcriptCodexAgents", Function::new(c.clone(), |p: String, t: f64| codex_agents(&p, t))?)?;
+    bind(c, h, "transcriptTeammates", |p: String, t: f64| teammates(&p, t))?;
+    bind(c, h, "transcriptFeatures", |p: String, w: f64, spec: String| features(&p, w, &spec))?;
+    bind(c, h, "transcriptCodexAgents", |p: String, t: f64| codex_agents(&p, t))?;
     Ok(())
 }
 

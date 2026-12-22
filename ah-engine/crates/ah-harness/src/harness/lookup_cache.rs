@@ -116,19 +116,27 @@ impl Sessions {
     }
 
     // Evicting a completed row cannot remove the lock for a lookup still in progress.
-    fn flight<'a>(&'a self, key: &'a Key) -> Flight<'a> {
+    fn flight<'a>(&'a self, key: &'a Key) -> Option<Flight<'a>> {
         let mut flights = self.flights.lock().unwrap_or_else(|e| e.into_inner());
         let limit = self.rows.budget().max_entries().max(1);
-        while flights.keys.len() >= limit || flights.keys.contains(key) {
-            flights = self.available.wait(flights).unwrap_or_else(|e| e.into_inner());
+        let busy = |f: &mut Flights| f.keys.len() >= limit || f.keys.contains(key);
+        if busy(&mut flights) {
+            let _wait = defaults::text_if_shipped("harness.lookup_wait_label").map(|label| crate::deadline::waiting(label, ""));
+            let key_ms = if defaults::has("harness.lookup_wait_ms") { "harness.lookup_wait_ms" } else { "daemon.request_hard_ms" };
+            let timeout = crate::deadline::clamp(defaults::millis(key_ms));
+            // One budget across all notifications, including unrelated lookups. Never take over a live flight.
+            (flights, _) = self.available.wait_timeout_while(flights, timeout, busy).unwrap_or_else(|e| e.into_inner());
+            if busy(&mut flights) {
+                return None;
+            }
         }
         flights.keys.push(key.clone());
-        Flight(self, key)
+        Some(Flight(self, key))
     }
 
     fn row(&self, session: Session, context: &Context, ttl: Duration, complete: impl FnOnce(&Value) -> bool, read: impl FnOnce() -> Answer) -> Answer {
         let slot: Key = (session, context.cwd.clone());
-        let _flight = self.flight(&slot);
+        let _flight = self.flight(&slot)?;
         if let Some((key, at, answer)) = self.rows.get(&slot)
             && key == *context
             && at.elapsed() < ttl
@@ -378,11 +386,8 @@ pub(super) fn workspace_row(
 mod tests {
     use super::*;
 
-    #[test]
-    fn oldest_session_is_evicted_at_the_entry_bound() {
-        let reg = Registry::new(Box::new(|key| if key == "harness.lookup_cache_max_entries" { 2 } else { 0 }), Box::new(|_| {}));
-        let cache = Sessions::new(&reg);
-        let context = Context {
+    fn fixture_context() -> Context {
+        Context {
             cwd: None,
             directory: Some((1, 1)),
             worktree: None,
@@ -393,7 +398,34 @@ mod tests {
             trust: None,
             binary: Some((1, 1, 0, 0)),
             generation: 0,
-        };
+        }
+    }
+
+    #[test]
+    fn busy_flight_times_out_without_a_second_lookup_or_removing_the_owner() {
+        let reg = Registry::new(Box::new(|_| 1), Box::new(|_| {}));
+        let cache = Sessions::new(&reg);
+        let session = (String::new(), String::new(), "held".to_owned());
+        let slot = (session.clone(), None);
+        let first = cache.flight(&slot).unwrap();
+        crate::deadline::begin(Instant::now());
+        let window = crate::deadline::cap_check(Duration::from_millis(10));
+        let start = Instant::now();
+        let answer = cache.row(session, &fixture_context(), Duration::ZERO, |_| true, || panic!("second reader ran"));
+        assert!(answer.is_none());
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(cache.flight(&slot).is_none());
+        drop(window);
+        crate::deadline::end();
+        drop(first);
+        assert!(cache.flight(&slot).is_some());
+    }
+
+    #[test]
+    fn oldest_session_is_evicted_at_the_entry_bound() {
+        let reg = Registry::new(Box::new(|key| if key == "harness.lookup_cache_max_entries" { 2 } else { 0 }), Box::new(|_| {}));
+        let cache = Sessions::new(&reg);
+        let context = fixture_context();
         let key = |id: &str| (String::new(), String::new(), id.to_owned());
         let slot = |id: &str| (key(id), None);
         for id in ["first", "second", "third"] {

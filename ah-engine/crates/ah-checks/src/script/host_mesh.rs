@@ -26,7 +26,8 @@ use crate::checks::guardkit::ojson::OVal;
 use crate::defaults;
 use crate::meshw::ident;
 use crate::meshw::union::{UnionIn, union_unread};
-use rquickjs::{Ctx, Function, Object};
+use crate::script::host::bind;
+use rquickjs::{Ctx, Object};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::path::Path;
@@ -536,79 +537,43 @@ pub fn app_builders(st: &Settings) -> Option<String> {
 
 /// Installs the mesh host functions into the script context.
 pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
-    h.set("meshAppBuilders", Function::new(c.clone(), || -> rquickjs::Result<Option<String>> { with_settings(app_builders) })?)?;
-    h.set("meshIdent", Function::new(c.clone(), |cwd: String| answer(ident_of(&cwd)))?)?;
-    h.set("meshRepoKey", Function::new(c.clone(), |wt: String| answer(repo_key_of(&wt).map(|k| json!({"key": k})).map_err(|_| No)))?)?;
-    h.set("meshCanonicalId", Function::new(c.clone(), |wt: String| answer(ident::canonical_mesh_id(&wt).map(|k| json!({"id": k})).map_err(|_| No)))?)?;
-    h.set(
-        "meshRegisteredKey",
-        Function::new(c.clone(), |desc: String, id: String| {
-            answer(OVal::parse(&desc).ok_or(No).and_then(|d| crate::meshw::inbox::registered_repo_key(&d, &id).map(|k| json!({"key": k})).map_err(|_| No)))
-        })?,
-    )?;
-    h.set(
-        "meshMessageCount",
-        Function::new(c.clone(), |key: String, id: String| -> rquickjs::Result<String> { Ok(answer(with_settings(|st| message_count(st, &key, &id))?)) })?,
-    )?;
-    h.set(
-        "meshUnion",
-        Function::new(c.clone(), |key: String, id: String, inbox: Option<String>, cursor: Option<String>, own: bool, now: f64| -> rquickjs::Result<String> {
-            Ok(answer(with_settings(|st| union_of(st, &key, &id, inbox.as_deref(), cursor.as_deref(), own, now))?))
-        })?,
-    )?;
-    h.set(
-        "meshOwnReader",
-        Function::new(
-            c.clone(),
-            |key: String, id: String, inbox: Option<String>, cursor: Option<String>, count: bool, now: f64| -> rquickjs::Result<String> {
-                Ok(answer(with_settings(|st| own_view(st, &key, &id, inbox.as_deref(), cursor.as_deref(), count, now))?))
-            },
-        )?,
-    )?;
-    h.set(
-        "meshReaderNonce",
-        Function::new(c.clone(), || -> rquickjs::Result<String> { Ok(answer(with_settings(|st| own_nonce(st).map(|n| json!({"nonce": n})))?)) })?,
-    )?;
-    h.set(
-        "meshCountFor",
-        Function::new(c.clone(), |key: Option<String>, id: String, inbox: Option<String>, cursor: Option<String>, now: f64| -> rquickjs::Result<String> {
-            Ok(answer(with_settings(|st| count_for(st, key.as_deref(), &id, inbox.as_deref(), cursor.as_deref(), now))?))
-        })?,
-    )?;
-    h.set("meshContextKey", Function::new(c.clone(), |cwd: String| answer(context_of(&cwd, true).map(|c| json!({"key": c.repo_key})).map_err(|_| No)))?)?;
-    h.set(
-        "meshAppArchived",
-        Function::new(c.clone(), |id: String, wt: String, cache: bool| -> rquickjs::Result<String> {
-            Ok(answer(with_settings(|st| app_archived(st, &id, &wt, cache))?))
-        })?,
-    )?;
-    h.set(
-        "meshPerformCache",
-        Function::new(c.clone(), || {
-            for w in OWED.with(|o| std::mem::take(&mut *o.borrow_mut())) {
-                w.perform();
-            }
-        })?,
-    )?;
-    h.set(
-        "meshSessionAlive",
-        Function::new(c.clone(), |session: String| -> rquickjs::Result<String> {
-            Ok(answer(with_settings(|st| crate::dssup::liveness::session_alive(Path::new(&st.home), &session).map(|a| json!({"alive": a})).map_err(|_| No))?))
-        })?,
-    )?;
-    h.set(
-        "meshChildBusy",
-        Function::new(c.clone(), |id: String, wt: String, session: String, now: f64, fresh: f64| -> rquickjs::Result<String> {
-            Ok(answer(with_settings(|st| child_busy(st, &id, &wt, &session, now, fresh))?))
-        })?,
-    )?;
-    h.set(
-        "settingTouched",
-        Function::new(c.clone(), |key: String| -> rquickjs::Result<bool> {
-            let e = defaults::get(&key).ok_or_else(|| err("settingTouched", defaults::render("script.msg_unknown_key", &[("key", &key)])))?;
-            with_settings(|st| touched(st, e))
-        })?,
-    )?;
+    bind(c, h, "meshAppBuilders", || -> rquickjs::Result<Option<String>> { with_settings(app_builders) })?;
+    bind(c, h, "meshIdent", |cwd: String| answer(ident_of(&cwd)))?;
+    bind(c, h, "meshRepoKey", |wt: String| answer(repo_key_of(&wt).map(|k| json!({"key": k})).map_err(|_| No)))?;
+    bind(c, h, "meshCanonicalId", |wt: String| answer(ident::canonical_mesh_id(&wt).map(|k| json!({"id": k})).map_err(|_| No)))?;
+    bind(c, h, "meshRegisteredKey", |desc: String, id: String| {
+        answer(OVal::parse(&desc).ok_or(No).and_then(|d| crate::meshw::inbox::registered_repo_key(&d, &id).map(|k| json!({"key": k})).map_err(|_| No)))
+    })?;
+    bind(c, h, "meshMessageCount", |key: String, id: String| -> rquickjs::Result<String> { Ok(answer(with_settings(|st| message_count(st, &key, &id))?)) })?;
+    bind(c, h, "meshUnion", |key: String, id: String, inbox: Option<String>, cursor: Option<String>, own: bool, now: f64| -> rquickjs::Result<String> {
+        Ok(answer(with_settings(|st| union_of(st, &key, &id, inbox.as_deref(), cursor.as_deref(), own, now))?))
+    })?;
+    bind(c, h, "meshOwnReader", |key: String, id: String, inbox: Option<String>, cursor: Option<String>, count: bool, now: f64| -> rquickjs::Result<String> {
+        Ok(answer(with_settings(|st| own_view(st, &key, &id, inbox.as_deref(), cursor.as_deref(), count, now))?))
+    })?;
+    bind(c, h, "meshReaderNonce", || -> rquickjs::Result<String> { Ok(answer(with_settings(|st| own_nonce(st).map(|n| json!({"nonce": n})))?)) })?;
+    bind(c, h, "meshCountFor", |key: Option<String>, id: String, inbox: Option<String>, cursor: Option<String>, now: f64| -> rquickjs::Result<String> {
+        Ok(answer(with_settings(|st| count_for(st, key.as_deref(), &id, inbox.as_deref(), cursor.as_deref(), now))?))
+    })?;
+    bind(c, h, "meshContextKey", |cwd: String| answer(context_of(&cwd, true).map(|c| json!({"key": c.repo_key})).map_err(|_| No)))?;
+    bind(c, h, "meshAppArchived", |id: String, wt: String, cache: bool| -> rquickjs::Result<String> {
+        Ok(answer(with_settings(|st| app_archived(st, &id, &wt, cache))?))
+    })?;
+    bind(c, h, "meshPerformCache", || {
+        for w in OWED.with(|o| std::mem::take(&mut *o.borrow_mut())) {
+            w.perform();
+        }
+    })?;
+    bind(c, h, "meshSessionAlive", |session: String| -> rquickjs::Result<String> {
+        Ok(answer(with_settings(|st| crate::dssup::liveness::session_alive(Path::new(&st.home), &session).map(|a| json!({"alive": a})).map_err(|_| No))?))
+    })?;
+    bind(c, h, "meshChildBusy", |id: String, wt: String, session: String, now: f64, fresh: f64| -> rquickjs::Result<String> {
+        Ok(answer(with_settings(|st| child_busy(st, &id, &wt, &session, now, fresh))?))
+    })?;
+    bind(c, h, "settingTouched", |key: String| -> rquickjs::Result<bool> {
+        let e = defaults::get(&key).ok_or_else(|| err("settingTouched", defaults::render("script.msg_unknown_key", &[("key", &key)])))?;
+        with_settings(|st| touched(st, e))
+    })?;
     Ok(())
 }
 
