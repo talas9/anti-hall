@@ -915,6 +915,64 @@ pub(super) fn golden_report(check: &str, limit: usize) {
     assert_eq!(bad, 0, "{check}: {bad} of {compared} cases differ from the compiled port");
 }
 
+/// T-1158. These are payload strings only. Compare with the ordinary push refusal so a fallback
+/// or a different guard cannot make the test pass.
+#[test]
+fn git_joins_continued_words_and_reads_env_split_strings() {
+    let h = home("git-words");
+    let e = env(&h);
+    let run = |c: &str| run_forced("git", &json!({"tool_name": "Bash", "session_id": "s", "cwd": h, "tool_input": {"command": c}}), &e);
+    let refusal = run("git push --force origin main");
+    assert!(matches!(refusal, Some(Some(Verdict::Block(_)))));
+    let mut missed = Vec::new();
+    for cmd in [
+        "gi\\\nt push --force origin main",
+        "git pu\\\nsh --force origin main",
+        "git push --fo\\\nrce origin main",
+        "git push \"--fo\\\nrce\" origin main",
+        "env -S 'git\x0bpush\x0b--force' origin main",
+        "env -S 'git\x0cpush\x0c--force' origin main",
+        "env -S 'git\npush\n--force' origin main",
+        r"env -S 'git\_push\_--force' origin main",
+    ] {
+        let got = run(cmd);
+        if got != refusal {
+            missed.push((cmd, got));
+        }
+    }
+    assert!(missed.is_empty(), "expected {refusal:?}, got {missed:?}");
+    for sep in ["\t", "\r", "\x0b", "\x0c", "\n", r"\_"] {
+        for cmd in [
+            format!("env -S'git{sep}push' --force origin main"),
+            format!("nice env -iS'git{sep}push{sep}--force' origin main"),
+            format!("env --split-string='git{sep}push{sep}--force' origin main"),
+            format!("env --split-string 'git{sep}push{sep}--force' origin main"),
+        ] {
+            assert_eq!(run(&cmd), refusal, "{cmd:?}");
+        }
+    }
+    for cmd in [
+        "\"git\" pu\\\nsh --force origin main",
+        r"env -S g'it\_push\_--force' origin main",
+        "sh -c 'git pu\\\nsh --force origin main'",
+        "env -S \"gi\\\nt\\_push\" --force origin main",
+        // Preserve the original conservative reading even when joining the words would produce a different verb.
+        "git\\\npush --force origin main",
+    ] {
+        assert_eq!(run(cmd), refusal, "{cmd:?}");
+    }
+    for cmd in [
+        "printf '%s' 'git pu\\\nsh --force'",
+        "git 'pu\\\nsh' --force origin main",
+        "env -S 'printf \"%s\" \"git\\_push\\_--force\"'",
+        "env -S 'git' 'push\\_--force'",
+        "env -S 'git status' --short",
+        "cat <<'EOF'\ngit pu\\\nsh --force\nEOF",
+    ] {
+        assert_eq!(run(cmd), Some(Some(Verdict::Allow)), "{cmd:?}");
+    }
+}
+
 #[test]
 fn git_script_matches_the_compiled_port() {
     golden_report("git", 12);
@@ -3797,7 +3855,9 @@ fn an_env_split_string_is_cut_on_envs_blanks_t1148() {
         }
     }
     // env's escapes: `\_` separates, and `\t` or `\n` in a double-quoted word reaches the shell env runs as that character
-    for c in [r"env -S'npm\_test'", r#"env -S'sh -c "npm\ttest"'"#, r#"env -S'sh -c "ls\nnpm test"'"#, r"env -S'sh -c npm\ttest'", r#"env -S'sh -c "npm\_test"'"#] {
+    for c in
+        [r"env -S'npm\_test'", r#"env -S'sh -c "npm\ttest"'"#, r#"env -S'sh -c "ls\nnpm test"'"#, r"env -S'sh -c npm\ttest'", r#"env -S'sh -c "npm\_test"'"#]
+    {
         if !blocked(c) {
             open.push(c.to_string());
         }

@@ -117,6 +117,7 @@ var TB = null;
 
 function gitFreshState(raw, cwd, session) {
   return {
+    shellReading: false, anotherReading: false,
     raw: raw, procCwd: cwd, session: session, home: '', overflow: false, wrapperUnsure: false, repls: [],
     launcherFsBudget: ah.cfg('git.budget_launcher_fs'), launcherCmdText: '',
     handoverQueryBudget: ah.cfg('git.budget_handover_queries'), handoverSkipped: 0, handoverEvalBudget: ah.cfg('git.budget_handover_evals'),
@@ -219,6 +220,14 @@ function isBraceGroupWord(blank, empty, endsWs, c, c2) {
   // blank: the segment so far is empty or only whitespace; empty: it is empty; endsWs: its last character is whitespace
   if (c2 !== '' && !/\s/.test(c2)) return c === '}' && blank && /[;&|<>)]/.test(c2);
   return c === '}' ? blank : (empty || endsWs);
+}
+
+// Keep the original reading first, including its conservative holds. If shell or env parsing changes a word,
+// revisit the command once as a whole. Never combine segments from different readings (cd, variables, staging).
+function gitReading(original, parsed) {
+  if (S.shellReading) return parsed;
+  if (parsed !== original) S.anotherReading = true;
+  return original;
 }
 
 function splitSegments(cmd) {
@@ -370,7 +379,11 @@ function wrapperReadings(tokens) {
       for (const split of cand.splits) {
         const words = tokenize(split);
         const body = words.length === 1 && words[0].quotedOnly ? words[0].text : split;
-        const payload = body + (tail ? ' ' + tail : '');
+        // stopAtSplit ends the env candidate at the split option. An attached value is already
+        // dequoted. For a separate word use the shell's argument, even when only part was quoted.
+        const opt = cand.opts[cand.opts.length - 1];
+        const value = append ? gitReading(body, envBlanks(opt.valIdx === null ? split : tokens[opt.valIdx].text)) : body;
+        const payload = value + (tail ? ' ' + tail : '');
         if (append) envPayloads.push(payload);
         verbs.push({ verb: 'sh', args: [{ text: '-c', quotedOnly: false }, { text: payload, quotedOnly: false }] });
       }
@@ -2354,6 +2367,7 @@ function unpushedCredit(dir, repo, env, scope, recurse) {
 // Every git command of a Bash call with the directory it runs in: `cd` is followed, eval and `sh -c` payloads are read (up to
 // git_audit.max_depth). visit(ev, sub, rest, dir, seg) for each; ev.env is the git environment the command sets.
 function forEachGitCommand(cmd, base, depth, visit) {
+  cmd = gitReading(cmd, shellScan.normalize(cmd));
   let cdDir = base;
   const persist = {};
   const persistDyn = {};
@@ -2951,6 +2965,8 @@ function shellDefinitionVerdict(tokens, ev, rescan, depth, rawCmd) {
 // the scan
 
 function scanCommand(cmd, depth, baseCwd) {
+  // Join before splitting so the backstop for a quoted executable sees the very same command.
+  cmd = gitReading(cmd, shellScan.normalize(cmd));
   const d = typeof depth === 'number' ? depth : 0;
   if (d === 0) S.launcherCmdText = cmd;
   // heredoc bodies whose consumer is not a shell are data: blanked for the segment, call-literal and backstop scans
@@ -3494,7 +3510,17 @@ function decideScan(p, opts, event) {
   S.abs = (q) => (q.charAt(0) === '/' ? q : posix.resolveIn(cwdIn, [q]));
   S.pluginRoot = (opts && typeof opts.plugin_root === 'string' && opts.plugin_root) || ah.env.get(ah.cfg('env.plugin_root')) || '';
   shellScan.reset();
-  const scannedHit = pushPrepass(cmd, cwdIn) || scanCommand(cmd, 0, cwdIn);
+  let scannedHit = pushPrepass(cmd, cwdIn) || scanCommand(cmd, 0, cwdIn);
+  if (!scannedHit && !S.wrapperUnsure && S.anotherReading) {
+    // Share the request's query budgets, caches and original acknowledgement key. Rebuild only the
+    // affected parses and the staging history. Nested shell scripts use this same pass, never a fork per level.
+    S.shellReading = true;
+    S.handoverAdds = [];
+    SEG_MEMO.clear();
+    WRAPPER_MEMO.clear();
+    shellScan.reset();
+    scannedHit = pushPrepass(cmd, cwdIn) || scanCommand(cmd, 0, cwdIn);
+  }
   const hit = S.wrapperUnsure ? gmKey('msg_wrapper_ambiguous') : scannedHit;
   if (hit) countBlock(hit);
   if (hit) return { block: looksLikeFileWriteShape(cmd) ? hit + ah.cfg('git.file_write_tip') : hit };
