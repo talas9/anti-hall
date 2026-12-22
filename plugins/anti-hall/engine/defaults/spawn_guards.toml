@@ -350,6 +350,18 @@ value = [
 doc = "JavaScript regex source (case-insensitive): a statement that names the spawn's own working tree (\"a|your|its|scratch… clone\", worktree, checkout, cd, cwd or work-in target; a bare \"git clone <src>\" names a source, not a tree) followed by an absolute, ~ or $HOME path. When that path lies outside the session's git tree (and outside its cwd), the spawn works in another checkout and shares no tree; the scratch negation and in-place statements still cancel it."
 value = '''\b(?:(?:a|an|the|your|its|their|own|scratch|separate|fresh|lane)\s+(?:clone|worktree|checkout)|worktree|cwd(?:\s+is)?|cd(?:\s+into)?|work(?:ing)?\s+(?:in|inside|from)|working\s+dir(?:ectory)?)\s*(?:(?:at|in|under|into|is|to)\s+)?[:=]?\s*[\x60'"]?(?:~|\$HOME)?\/[^\s\x60'",;)]+'''
 
+[swarm_guard.nested_worktree_dirs]
+doc = "Directories of the session tree that hold nested worktrees: a brief that sends its agent to a path strictly below one of them (re_nested_tree) works in that worktree, not in the session's tree."
+value = [".wt", ".worktrees", ".claude/worktrees"]
+
+[swarm_guard.re_nested_tree]
+doc = "Regex source (case-insensitive) of a statement that gives the agent its working place: your / its / own worktree, git worktree add, cd, cwd, working dir or work in, followed by a path (the first capture group is not used; re_nested_tree_path cuts the path out). A path merely mentioned ('the worktree .wt/x', 'files in .wt/x') is no match."
+value = '''\b(?:(?:your|its|their)\s+(?:own\s+)?(?:git\s+)?worktree(?:\s+(?:is|at|in|under))?|own\s+worktree(?:\s+(?:is|at|in|under))?|git\s+worktree\s+add(?:\s+-[A-Za-z-]+(?:\s+[^-\s./~][^\s]*)?)*|cd(?:\s+into)?|cwd(?:\s+is)?|working\s+dir(?:ectory)?|work(?:ing)?\s+(?:only\s+)?(?:in|inside|from))\s*[:=]?\s+[\x60'"]?(?:~\/|\.\/|\/)?[A-Za-z0-9_.][^\s\x60'",;)]*'''
+
+[swarm_guard.re_nested_tree_path]
+doc = "Regex source: the path at the end of a re_nested_tree match."
+value = '''[^\s\x60'":=]+$'''
+
 [swarm_guard.re_named_tree_path]
 doc = "JavaScript regex source: the path inside a re_named_tree match (the first absolute, ~ or $HOME path)."
 value = '''(?:~|\$HOME)?\/[^\s\x60'",;)]+'''

@@ -81,6 +81,7 @@ function rust(src, flags) {
   let s = src.replace(/\\A/g, '^').replace(/\\z/g, '$').replace(/\\x\{([0-9a-fA-F]+)\}/g, (_, h) => '\\u' + h.padStart(4, '0')), f = 'g' + (/i/.test(flags) ? 'i' : '') + (/m/.test(flags) ? 'm' : '');
   const lead = /^\(\?([a-z]*)(?:-([a-z]+))?\)/.exec(s);
   if (lead) { s = s.slice(lead[0].length); for (const c of lead[1]) if (!f.includes(c)) f += c; for (const c of lead[2] || '') f = f.replace(c, ''); }
+  if (/\\p\{/.test(s)) f += 'u'; // Unicode classes need the flag in JavaScript; Rust always reads them
   re = new RegExp(s, f);
   cache.set(id, re);
   return re;

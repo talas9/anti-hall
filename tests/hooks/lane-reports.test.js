@@ -73,3 +73,19 @@ test('claim evidence: a participle coordinated with a planned verb after a seque
     'After that, PR0 gets pushed, and I deployed to prod.', 'After that, PR0 gets pushed and the fix was deployed to prod.',
     'PR0 gets pushed to main and deployed to prod, after that.', 'After that, the report gets long because PR 3 was merged and deployed to prod.']) assert.equal(held(stated), true, stated);
 });
+
+test('shared tree: a brief that sends its agent to its own nested worktree is isolated; a mention is not', () => {
+  const path = require('node:path').posix;
+  const full = { ...ah, home: () => '/home/u', path: { resolveAbs: (p) => path.resolve(p), relative: path.relative, isAbsolute: path.isAbsolute, join: path.join },
+    fs: { realpath: () => null }, settings: { bool: (k) => ah.cfg(k).default !== false } };
+  const ctx = host.load(['swarm-guard.js'], { ah: full });
+  const shares = (prompt, type) => ctx.swgSharesTree({ prompt, subagent_type: type }, { dirs: ['/repo'] });
+  for (const own of ['Create your own worktree: git worktree add .wt/g0 -b g0, then fix the parser there.', 'git worktree add -b fix/x .wt/skyfb-g4 origin/dev',
+    'Your worktree is .wt/g6a. Fix the tests.', 'Work in .wt/g1 only. Never edit the main checkout.', 'cd /repo/.wt/g2 and fix the lint.',
+    'Work inside `./.worktrees/lane-3` and commit there.']) assert.equal(shares(own), false, own);
+  for (const shared of ['Fix the bug; the old run left files in .wt/g0.', 'Delete the stale worktree .wt/g0 after merging.', 'Do not work in .wt/g0.',
+    'Work in .wt/../src and fix it.', 'Work in .wt and fix it.', 'Work in src/.wt-notes/x and fix it.',
+    'Your worktree is .wt/g6a. Then apply the change in the main checkout.']) assert.equal(shares(shared), true, shared);
+  for (const type of ['anti-hall:ah-investigator', 'Explore']) assert.equal(shares('Read the code.', type), false, type);
+  assert.equal(shares('Read the code.', 'codex:codex-rescue'), true);
+});
