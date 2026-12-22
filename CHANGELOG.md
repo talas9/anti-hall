@@ -12,6 +12,7 @@ the update.
 
 ## Unreleased (plugin)
 
+- A task created under the exact title of one saved task is no longer refused for its form: it is that task, with its number and priority (T-1170).
 - A child workspace stopped for a missing heartbeat is shown the whole command that clears it, with its workspace id filled in (T-1170).
 - The shared-tree note stays quiet for a brief that sends its agent to its own nested worktree (`.wt/x` and similar); a path only mentioned still counts as shared (T-1170).
 - The claim check reads "After that, X gets pushed and deployed to Y" as a plan, not as a claim that Y was deployed (T-1170).

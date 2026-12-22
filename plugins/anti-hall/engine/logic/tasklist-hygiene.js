@@ -119,6 +119,43 @@ function twSuggest(st, live, raw, keep, ownId, hint) {
   return { n: n, p: p, title: title, full: full.title, cut: twNorm(title) !== twNorm(full.title) };
 }
 
+// The store a create is judged against: this session's, or the predecessor's it is about to adopt.
+function twSeen(p, sid, now) {
+  var sp = twStorePath(p, sid);
+  if (sp === null) return null;
+  var r = twReadAbs(sp.root + '/' + sp.rel, sid);
+  if (r === null) return null;
+  if (!r.absent) return r.v;
+  var a = twResume(sp, sid, now);
+  return a !== null && a.adopt ? a.adopt : null;
+}
+
+// A create under the bare title of exactly one unfinished saved row is that task: it is accepted as written (the harness keeps the
+// title) and read as the row's window form, `T-<n> [P<p>] title`. A title that differs in any way is told the form as before.
+// The window form such a title stands for, else null: one unfinished row of exactly that title, with a priority, whose number no
+// other live task holds.
+function twSavedForm(st, live, title) {
+  var S = twStates();
+  if (st === null) return null;
+  var hits = st.tasks.filter(function (it) { return it.archived !== true && it.p !== null && it.title === title && [S.window, S.backlog, S.blocked].indexOf(it.state) >= 0; });
+  if (hits.length !== 1 || !twFreeFor(st, live, hits[0].n, [twNorm(title)], '')) return null;
+  return twSubject(hits[0].n, hits[0].p, hits[0].title);
+}
+
+// Read the live tasks made under a bare saved title as their row's window form: the row holds the task's native id, or (before the
+// create is confirmed) is this session's reservation. `bare` keeps the title the harness holds.
+function twNameSaved(st, live, session) {
+  var S = twStates();
+  (live || []).forEach(function (t, i) {
+    if (st === null || twParse(t.content) !== null) return;
+    var hits = st.tasks.filter(function (it) {
+      return it.archived !== true && it.p !== null && it.state !== S.dropped && it.title === t.content && (it.id === String(t.id) || (!it.id && it.reservedBy === session));
+    });
+    // a copy: the reader's own rows keep the harness's title
+    if (hits.length === 1) live[i] = Object.assign({}, t, { bare: t.content, content: twSubject(hits[0].n, hits[0].p, hits[0].title) });
+  });
+}
+
 // The saved window rows a resumed session has still to load.
 function twUnloaded(st, liveN) {
   var S = twStates();
@@ -143,7 +180,7 @@ function twLive(p) {
   if (typeof tp !== 'string' || tp === '') return null;
   var r = tk.tasksOf(ah.home(), p.session_id, tp, 'state');
   if (!r || r.unsure || r.unreadable || !Array.isArray(r.tasks)) return null;
-  return r.tasks;
+  return r.tasks.slice();
 }
 
 // {root, rel} of the session's store, or null (no absolute working directory, no project root, no usable session id).
@@ -531,6 +568,11 @@ function twPreRun(p, tool, inp, box) {
   if (!isCreate && shrinks) return null; // finishing or deleting a task is never refused
   var subject = isCreate ? (typeof inp.subject === 'string' ? inp.subject : '') : (typeof inp.subject === 'string' ? inp.subject : null);
   var live = twLive(p), id = inp.taskId === undefined || inp.taskId === null ? '' : String(inp.taskId);
+  if ((live || []).some(function (t) { return twParse(t.content) === null; })) twNameSaved(twSeen(p, sid, now), live, p.session_id);
+  if (isCreate && subject !== '' && !twIsBacklog(subject) && twParse(subject) === null) {
+    var form = twSavedForm(twSeen(p, sid, now), live, subject);
+    if (form !== null) { subject = form; twMetric('saved_title'); }
+  }
   var target = null;
   if (!isCreate && live !== null) live.forEach(function (t) { if (String(t.id) === id) target = t; });
   var backlog = subject !== null && twIsBacklog(subject);
@@ -718,7 +760,8 @@ function twProject(p, sp, st, live) {
   var S = twStates(), remove = [];
   live.forEach(function (t) {
     var pr = twParse(t.content), it = pr === null ? null : twFind(st, pr.n);
-    if (it !== null && !twProtected(it, [t], p.session_id) && it.state === S.backlog && it.id === String(t.id) && twNorm(it.title) === twNorm(pr.title)) remove.push({ id: String(t.id), subject: t.content, status: t.status, owner: t.owner || '', ownerUnknown: !!t.ownerUnknown, blockedBy: t.blockedBy || [], blockedOn: t.blockedOn });
+    // a task held under its bare title is never projected out: the host restores only window-form records
+    if (t.bare === undefined && it !== null && !twProtected(it, [t], p.session_id) && it.state === S.backlog && it.id === String(t.id) && twNorm(it.title) === twNorm(pr.title)) remove.push({ id: String(t.id), subject: t.content, status: t.status, owner: t.owner || '', ownerUnknown: !!t.ownerUnknown, blockedBy: t.blockedBy || [], blockedOn: t.blockedOn });
   });
   var ns = twLiveNs(live.filter(tk.isOpen)), now = ah.clock.now(), ttl = ah.cfgNum('task_window.reserve_ttl_ms');
   var restore = st.tasks.filter(function (it) { return it.archived !== true && it.createdBy === p.session_id && !!it.id && it.state === S.window && ns[it.n] !== true && !(typeof it.reservedAt === 'number' && now - it.reservedAt < ttl); }).map(function (it) { return { n: it.n, id: String(it.id || ''), subject: twSubject(it.n, it.p, it.title) }; });
@@ -739,8 +782,9 @@ function twConfirmCreate(st, p, tool, inp, live) {
   var response = jx.isObj(p.tool_response) ? p.tool_response : null;
   var task = response !== null && jx.isObj(response.task) ? response.task : null;
   if (task === null || task.id === undefined || task.id === null || task.subject !== inp.subject) return false;
-  var id = String(task.id), confirmed = live.some(function (t) { return String(t.id) === id && t.content === task.subject; });
-  var pr = twParse(task.subject), it = pr === null ? null : twFind(st, pr.n);
+  var id = String(task.id), mine = live.filter(function (t) { return String(t.id) === id && (t.bare || t.content) === task.subject; })[0];
+  var confirmed = mine !== undefined;
+  var pr = confirmed ? twParse(mine.content) : null, it = pr === null ? null : twFind(st, pr.n);
   if (!confirmed || id === '' || it === null || it.id !== id || twNorm(it.title) !== twNorm(pr.title)) return false;
   if (it.reservedBy !== p.session_id || typeof it.reservedAt !== 'number' || ah.clock.now() - it.reservedAt >= ah.cfgNum('task_window.reserve_ttl_ms') || !Array.isArray(it.reservedIds) || it.reservedIds.indexOf(id) >= 0) return false;
   if (it.createdBy === p.session_id) return false;
@@ -765,6 +809,7 @@ function twPost(p, tool, inp, notices) {
     var rd = twReadStore(sp, p, sid);
     if (rd === null) return '';
     var st = rd.v, prior = {};
+    twNameSaved(st, live, p.session_id);
     st.tasks.forEach(function (it) { if (it.id) prior[it.id] = it.state; });
     var dirty = twSync(st, live, now) || rd.adopted === true, freed = false;
     if (twConfirmCreate(st, p, tool, inp, live)) dirty = true;
