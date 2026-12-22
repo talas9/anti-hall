@@ -24,7 +24,7 @@ short-lived branch ──► dev ──► pull request ──► main ──►
 
 ## CI layout
 
-Required checks and the working rules are in [Development guide](DEVELOPMENT.md#merge-model).
+Required checks and the working rules are in [Development guide](DEVELOPMENT.md#merge-model-and-ci).
 
 | When | What runs |
 |---|---|
