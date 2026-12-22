@@ -9,6 +9,7 @@ the update.
 ## Unreleased (engine)
 
 - The engine no longer stalls on a script with many brace lists (T-381): the expansion capped its result but not its work, so a hook for `node --check` on one 193 KB file held a worker for 5 to 8 seconds and the watchdog restarted the engine. The words read are unchanged.
+
 ## Unreleased (plugin)
 
 - Four guard false positives (T-1168): "must be fixed before/first" is no longer flagged as a guess; "never contact or deploy" no longer steers to the deployer; a bare leading `P0` to `P3` in a task subject is kept as the priority of the suggested subject; the ship-it gate ignores scratch and temp files outside the repository on edit and patch calls, as it already did for shell writes.
@@ -26,22 +27,19 @@ the update.
 - A shell comment is no longer read as a command: `# ... -> keep` was taken for a write to the file "keep" (T-1170).
 - Read-only roles may write temp and scratch files (test logs, reports, $TMPDIR) that lie in no git checkout, in Bash and with the edit tools; repositories, clones and worktrees under /tmp, links out of temp space and unknown targets stay blocked, and so does a clone inside a scratchpad, which Bash allowed before (T-1170).
 - The engine role guard reads a workspace id through a variable the same command assigns once to a plain literal, and a cat or python heredoc that no shell runs no longer counts as a call on another workspace; the owner-verb check is unchanged (T-1170).
-## Unreleased (plugin)
 
 - Engine: `worktreeConfig = true` in a repository's config was read as a `core.worktree` key, so in every linked worktree the handover path fell back to the current subfolder. Only `worktree = …` in `[core]` counts now (T-1170).
 - Messages of other agents (Orca mail and its announcement line, cross-session and agent messages, task notifications) are no longer read as the owner's: they arm no no-stop order, do not count as presence, are not the advisor guard's last owner message and get no task-capture directive. One rule now decides it (`notice_turn.non_owner_prompt_res`, `notice_turn.orca_mail_res`; `afk.non_owner_prompt_res` and `task_tracker.peer_prompt_re` are gone). "Handover asked" no longer fires on them, except for an order to write a handover in Orca mail to a child workspace (T-1170).
 - A "stop" with an object after it ("do not stop running work for it") no longer turns the no-stop state on (T-1170).
 - The no-stop hold leaves alone a task that states its wait (`blockedOn`, or a parked, blocked, waiting or `HELD` marker, for the same time limit as the idle-tasks check) and an in-progress task while a background Agent runs, and its message names the `owner` and `blockedOn` fields (T-1170).
-## Unreleased (plugin)
 
 ### Workspace mail gate (T-1169)
 
 - The child Stop gate reads the Orca inbox of a chat, not only of a terminal: it addresses the chat by its prefixed session id. An empty inbox is no longer reported as "inbox state unreadable", unread mail holds the Stop, and a listing that fails stays unknown.
-- Under Orca, the child Stop gate and the host command guard name the command that clears native mail, `orca orchestration check ... --json --full` run by itself. The gate fills in the address of the session. `inbox pull` only copies that mail, so following the old text never ended the block.
+- Under Orca, the child Stop gate and the host command guard name the command that clears native mail, `orca orchestration check ... --json --full` run by itself. The gate fills in the address of the session. `inbox pull` only copies that mail, so following the old text never ended the block. The command itself is in the visible line; how to look without consuming is in the details.
 - The Orca inbox is listed with a row limit of 1000 (Orca's own default is 100), and a page below the limit whose mail is all handled counts as no unread mail. A busy workspace no longer falls back to a probe that may be refused.
 - The child Stop gate names only the duties whose reminder budget is left, in the headline and in the text. The warning about an inbox probe that fails is given once, also when the report turns stale later, and its text says so.
 - `mesh register` over an existing Orca workspace moves the recorded mailbox to the caller when the caller is in that workspace and the old terminal is closed. Otherwise the mailbox stays and the answer says why (`updated_mailbox_kept` with `live`, `foreign` or `unknown`). `mesh ensure --id <ws>` names the form that works.
-## Unreleased (plugin)
 
 ### Runaway-work breaker (T-1170)
 

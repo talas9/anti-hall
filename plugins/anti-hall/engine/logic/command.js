@@ -1499,10 +1499,13 @@ function hostPeekHint(target) {
 
 function buildHostCommandReason(hit) {
   const peek = hit.kind === 'consuming_read' ? hostPeekHint(hit.target) : null;
-  const consumingInstead = peek === null ? ah.cfg('command.msg_hostcmd_consuming_instead') : ah.cfg('command.msg_hostcmd_consuming_instead_peek').replace('{peek}', peek);
-  const flaggedInstead = peek === null ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_flagged_instead_peek').replace('{peek}', peek);
+  const consumingInstead = peek !== null ? ah.cfg('command.msg_hostcmd_consuming_instead_peek')
+    : ah.cfg(hit.flagged ? 'command.msg_hostcmd_flagged_instead' : 'command.msg_hostcmd_consuming_instead');
+  // the visible line has room for one command: the peek form goes to the saved details
+  const extra = peek === null ? [] : (hit.flagged ? [ah.cfg('command.msg_hostcmd_flagged_detail_peek')] : [])
+    .concat(ah.cfg('command.msg_hostcmd_consuming_detail_peek').replace('{peek}', () => peek));
   const t = hit.kind === 'consuming_read'
-    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? flaggedInstead : consumingInstead]
+    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), consumingInstead]
     : hit.kind === 'destructive'
       ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why'), ah.cfg('command.msg_hostcmd_destructive_instead')]
       : hit.kind === 'interrupt'
@@ -1520,6 +1523,8 @@ function buildHostCommandReason(hit) {
     why: t[1],
     instead: t[2],
     override: ah.cfg('command.msg_hostcmd_override'),
+    details: extra.length > 0,
+    extra,
   }) + order;
 }
 

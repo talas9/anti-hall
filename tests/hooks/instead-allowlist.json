@@ -8,7 +8,6 @@
   "chain_of_command.msg_spawn_instead",
   "command.msg_edit_instead_tier",
   "command.msg_heavy_instead_tier",
-  "command.msg_hostcmd_flagged_instead_peek",
   "ctxbudget.ah_agent_instead",
   "ctxbudget.ah_block_instead",
   "ctxbudget.ah_block_instead_late",

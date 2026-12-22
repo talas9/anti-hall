@@ -934,12 +934,16 @@ doc = "What to do instead of a blocked consuming read of the host's queue."
 value = "read the inbox through the mesh CLI, or add the host's peek flag (a bare flag, placed before any `--`)."
 
 [command.msg_hostcmd_consuming_instead_peek]
-doc = "msg_hostcmd_consuming_instead on a host with a command.hostcmd_peek_hint (Orca): names the one consuming form the guard accepts, the caller's own mailbox (without --terminal it is the caller's), and the safe form for any other. {peek} is that safe command."
-value = "for your own mail run `orca orchestration check --json --full` by itself (no pipe, redirect or variable) and act on every message it returns; to look without consuming: `{peek}`."
+doc = "msg_hostcmd_consuming_instead on a host with a command.hostcmd_peek_hint (Orca), also for an entry that names a flag: the one consuming form the guard accepts, the caller's own mailbox (without --terminal it is the caller's). It must stay short enough to be shown beside the details link (T-1170); the rest is in msg_hostcmd_consuming_detail_peek."
+value = "run `orca orchestration check --json --full` by itself for your own mail."
 
-[command.msg_hostcmd_flagged_instead_peek]
-doc = "msg_hostcmd_flagged_instead on a host with a command.hostcmd_peek_hint. {peek} is that command."
-value = "drop the flag that marks messages handled. For your own mail run `orca orchestration check --json --full` by itself (no pipe, redirect or variable) and act on every message it returns; to look without consuming: `{peek}`."
+[command.msg_hostcmd_consuming_detail_peek]
+doc = "Saved-details line beside msg_hostcmd_consuming_instead_peek: how that command must be run, and the safe form for any other mailbox. {peek} is that safe command."
+value = "Run it with no pipe, redirect or variable, and act on every message it returns. To look without consuming: `{peek}`."
+
+[command.msg_hostcmd_flagged_detail_peek]
+doc = "Saved-details line before msg_hostcmd_consuming_detail_peek when the matched entry names a flag (such as --ack)."
+value = "Drop the flag that marks messages handled."
 
 [command.hostcmd_peek_hint]
 doc = "Per serving harness (ah.harness.name()): the safe, non-consuming read of its queue shown in a consuming-read block (defect 9be3c57d6d39). {target} is the mailbox the blocked command named (command.hostcmd_peek_target; nothing when it named none, so the hint never reads another mailbox than the one asked for), {timeout_ms} is the wait bound read from the harness op named by command.hostcmd_peek_timeout."

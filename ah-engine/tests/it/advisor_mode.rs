@@ -1689,7 +1689,9 @@ fn the_handover_advisory_needs_the_handover_as_the_object_of_the_write() {
     for (i, desc) in ["read the handover X.md, then write the store side", "check the author's handover"].iter().enumerate() {
         assert!(!advised(&format!("ho-no-{i}"), desc), "{desc}");
     }
-    for (i, desc) in ["write the session handover", "prepare the handover", "draft a handoff doc", "write .anti-hall/handovers/d/s/HANDOVER.md"].iter().enumerate() {
+    for (i, desc) in
+        ["write the session handover", "prepare the handover", "draft a handoff doc", "write .anti-hall/handovers/d/s/HANDOVER.md"].iter().enumerate()
+    {
         assert!(advised(&format!("ho-yes-{i}"), desc), "{desc}");
     }
 }
