@@ -43,7 +43,7 @@ reference and the changelog pages are generated at build time by `tools/site_gen
 |---|---|
 | [`GUIDE.md` what it blocks](./GUIDE.md#what-it-blocks-and-how-to-turn-it-off) | The main guards, what each stops, and the setting and skip name that turns it off. |
 | [`GUIDE.md` settings](./GUIDE.md#settings-anti-hallsettings) | `/anti-hall:settings`, `/config`, and every setting key with its default. |
-| [`GUIDE.md` statusline](./GUIDE.md#statusline-opt-in-one-command) | The opt-in two-line statusline and its installer. |
+| [`GUIDE.md` statusline](./GUIDE.md#statusline-retired-cleanup) | The statusline is retired; how to clean up an older anti-hall `statusLine` install. |
 
 ## Jev and DevSwarm (both optional)
 
