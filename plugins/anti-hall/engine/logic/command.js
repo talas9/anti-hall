@@ -2650,12 +2650,20 @@ function extractShellCPayloadRaw(segment) {
 }
 
 // env splits its -S text itself, on space, tab, newline, VT, FF and CR (more than the shell does): those outside env's quotes and
-// escapes become spaces, so the command is judged on the words env runs.
+// escapes become spaces, so the command is judged on the words env runs. `\_` separates words outside quotes and is a space inside
+// double quotes; `\t \n \v \f \r` put that character inside a word (measured with printf, macOS and GNU env).
+const ENV_ESCAPES = { t: '\t', n: '\n', v: '\v', f: '\f', r: '\r' };
 function envBlanks(text) {
   let out = '', q = '';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (c === '\\' && i + 1 < text.length) { out += c + text[++i]; continue; }
+    if (c === '\\' && i + 1 < text.length) {
+      const e = text[++i];
+      if (q !== "'" && e === '_') out += ' ';
+      else if (q !== "'" && Object.prototype.hasOwnProperty.call(ENV_ESCAPES, e)) out += q ? ENV_ESCAPES[e] : '"' + ENV_ESCAPES[e] + '"';
+      else out += c + e;
+      continue;
+    }
     if (q) { if (c === q) q = ''; out += c; continue; }
     if (c === "'" || c === '"') q = c;
     out += c === '\t' || c === '\n' || c === '\v' || c === '\f' || c === '\r' ? ' ' : c;

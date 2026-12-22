@@ -3796,6 +3796,17 @@ fn an_env_split_string_is_cut_on_envs_blanks_t1148() {
             }
         }
     }
+    // env's escapes: `\_` separates, and `\t` or `\n` in a double-quoted word reaches the shell env runs as that character
+    for c in [r"env -S'npm\_test'", r#"env -S'sh -c "npm\ttest"'"#, r#"env -S'sh -c "ls\nnpm test"'"#, r"env -S'sh -c npm\ttest'", r#"env -S'sh -c "npm\_test"'"#] {
+        if !blocked(c) {
+            open.push(c.to_string());
+        }
+    }
+    // inside env's single quotes an escape stays as written
+    let single = r#"env -S"printf %s 'npm\_test'""#;
+    if blocked(single) {
+        wrong.push(single.to_string());
+    }
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
     assert!(open.is_empty(), "must be refused: {open:#?}");
     assert!(wrong.is_empty(), "must pass: {wrong:#?}");
@@ -3810,6 +3821,9 @@ fn a_refusal_reads_an_env_split_string_on_envs_blanks_t1148() {
         let c = format!("env -S'ah-engine{b}restore'");
         assert_eq!(crate::script::shell_runs::calls(&c), vec![vec!["ah-engine".to_string(), "restore".to_string()]], "{c:?}");
     }
+    // `\_` separates for the commands read as run; `calls` takes every backslash out first, so it does not see this one
+    let ran = crate::script::shell_runs::runs(r"env -S'ah-engine\_restore'", "/", None);
+    assert_eq!(ran.into_iter().map(|r| r.words).collect::<Vec<_>>(), [vec!["ah-engine".to_string(), "restore".to_string()]]);
     // flock hands its -c text to a shell, where a newline ends a command
     let two = crate::script::shell_runs::calls("flock /tmp/l -c 'ls\nah-engine restore'");
     assert_eq!(two, [vec!["ls".to_string()], vec!["ah-engine".to_string(), "restore".to_string()]]);

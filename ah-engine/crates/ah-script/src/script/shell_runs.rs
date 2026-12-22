@@ -31,14 +31,32 @@ fn list(v: &'static V, k: &str) -> Vec<&'static str> {
 }
 
 /// The text env splits (`env -S`) with env's blanks (space, tab, newline, VT, FF, CR) as spaces where no env quote or escape holds
-/// them (`envBlanks` in command.js).
+/// them (`envBlanks` in command.js). `\_` separates words outside quotes and is a space inside double quotes; `\t \n \v \f \r` put
+/// that character inside a word.
 fn env_blanks(text: &str) -> String {
     let (mut out, mut quote) = (String::with_capacity(text.len()), None::<char>);
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
         if c == '\\' {
-            out.push(c);
-            out.extend(chars.next());
+            let Some(e) = chars.next() else {
+                out.push(c);
+                continue;
+            };
+            let put = match e {
+                't' => Some('\t'),
+                'n' => Some('\n'),
+                'v' => Some('\u{b}'),
+                'f' => Some('\u{c}'),
+                'r' => Some('\r'),
+                _ => None,
+            };
+            match put {
+                _ if quote == Some('\'') => out.extend([c, e]),
+                _ if e == '_' => out.push(' '),
+                Some(p) if quote.is_some() => out.push(p),
+                Some(p) => out.extend(['"', p, '"']),
+                None => out.extend([c, e]),
+            }
             continue;
         }
         match quote {
