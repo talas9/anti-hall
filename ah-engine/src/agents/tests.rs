@@ -2714,39 +2714,36 @@ fn every_end_signal_ends_a_silent_running_agent() {
 /// the old behaviour) one each; after (`agents.wakeCoalesceSeconds`) ONE line that counts rows per agent. The tracker rows are the
 /// engine's own; the host's task-notification messages are not printed by this process and are not touched.
 fn wake_burst_lines(window_secs: &str) -> Vec<String> {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::cell::{Cell, RefCell};
+    use std::time::{Duration, Instant};
     let h = home(&format!("burst-{window_secs}"));
     let n = now0();
     let mut e = env(&h, n);
     e.settings.env.insert("ANTIHALL_AGENT_WAKE_COALESCE_SECONDS".into(), window_secs.into());
-    let (seen, stop) = (Arc::new(Mutex::new(Vec::<String>::new())), Arc::new(AtomicBool::new(false)));
-    let t = {
-        let (seen, stop) = (Arc::clone(&seen), Arc::clone(&stop));
-        let mut e2 = env(&h, n);
-        e2.settings.env = e.settings.env.clone();
-        std::thread::spawn(move || {
-            wake::pump(&e2, "parent", std::time::Duration::from_millis(20), &mut |l| seen.lock().unwrap().push(l.to_string()), &|| stop.load(Ordering::Relaxed))
-        })
-    };
-    wait_armed(&e, "parent");
     let feed = sinks::WakeFeed::file(&e, "parent");
-    std::fs::create_dir_all(feed.parent().unwrap()).unwrap();
-    for (i, (agent, signal)) in
-        [("w1", "watched_exit"), ("w1", "idle_open_task"), ("w2", "watched_exit"), ("w2", "watched_exit"), ("w3", "no_work"), ("w1", "watched_exit")]
-            .into_iter()
-            .enumerate()
-    {
-        let row = json!({"id": format!("r{i}"), "ts": n, "signal": signal, "agent": agent, "text": format!("{agent} {signal}")});
-        sinks::append(&feed, &row).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(40));
-    }
-    std::thread::sleep(std::time::Duration::from_millis(if window_secs == "0" { 300 } else { 1500 }));
-    let during = seen.lock().unwrap().clone();
-    stop.store(true, Ordering::Relaxed);
-    t.join().unwrap();
-    assert_eq!(during, seen.lock().unwrap().clone(), "nothing more is printed at stop once the window has passed");
-    during
+    let seen = RefCell::new(Vec::new());
+    let supplied = Cell::new(false);
+    let before_stop = Cell::new(0);
+    let start = Instant::now();
+    // The poll callback runs after the starting offset is read. Queue the entire burst there so even a descheduled
+    // producer cannot split it across windows. Wait for a normal timed flush before asking the pump to stop.
+    let stop = || {
+        if !supplied.replace(true) {
+            let rows =
+                [("w1", "watched_exit"), ("w1", "idle_open_task"), ("w2", "watched_exit"), ("w2", "watched_exit"), ("w3", "no_work"), ("w1", "watched_exit")];
+            for (i, (agent, signal)) in rows.into_iter().enumerate() {
+                let row = json!({"id": format!("r{i}"), "ts": n, "signal": signal, "agent": agent, "text": format!("{agent} {signal}")});
+                sinks::append(&feed, &row).unwrap();
+            }
+        }
+        before_stop.set(seen.borrow().len());
+        assert!(start.elapsed() < Duration::from_secs(10), "wake rows never flushed");
+        before_stop.get() > 0
+    };
+    wake::pump(&e, "parent", Duration::from_millis(20), &mut |line| seen.borrow_mut().push(line.to_string()), &stop);
+    let lines = seen.into_inner();
+    assert_eq!(before_stop.get(), lines.len(), "nothing more is printed at stop once the window has passed");
+    lines
 }
 
 #[test]
