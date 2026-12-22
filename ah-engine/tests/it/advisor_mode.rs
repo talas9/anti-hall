@@ -99,10 +99,16 @@ fn review_silent_without_advisor_tool() {
 }
 
 #[test]
-fn review_cap_is_respected() {
+fn every_distinct_review_spawn_is_blocked_once_outside_the_cap() {
     let tp = transcript("rev4", &[USER, ADVISOR]);
-    let blocks = (0..6).filter(|i| run("model-routing", &[], &spawn("rev4", &tp, &format!("Review part {i}"), Some("sonnet"), json!({}))) == 2).count();
-    assert_eq!(blocks, 3, "advisory.cap_hard_by_kind.advisor_review");
+    let part = |i: usize| spawn("rev4", &tp, &format!("Review part {i}"), Some("sonnet"), json!({}));
+    let blocks = (0..7).filter(|i| run("model-routing", &[], &part(*i)) == 2).count();
+    assert_eq!(blocks, 7, "each distinct spawn is blocked, whatever the advisory cap");
+    assert!((0..7).all(|i| run("model-routing", &[], &part(i)) == 0), "an identical retry passes, also after other spawns");
+    let mut same_title = part(0);
+    same_title["tool_input"]["prompt"] = json!("another brief");
+    assert_eq!(run("model-routing", &[], &same_title), 2, "another prompt under the same title is another spawn");
+    assert_eq!(run("model-routing", &[], &spawn("rev4", &tp, "Review part 9", Some("opus"), json!({}))), 0, "a flagship model passes");
 }
 
 #[test]
