@@ -891,8 +891,8 @@ unit = "ms"
 min = 100
 
 [force_stop.cpu_slack_ms]
-doc = "The CPU time the whole process tree of a chat may use between the two readings and still count as unchanged. 0: none at all."
-value = 0
+doc = "The CPU time the whole process tree of a chat may use between the two readings and still count as unchanged. 0: none at all. Ten chats with no open turn used 0 to 210 ms in 5 s (2026-12-23), so an idle process is not quite at rest."
+value = 300
 unit = "ms"
 min = 0
 
