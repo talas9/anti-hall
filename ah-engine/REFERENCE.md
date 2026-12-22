@@ -17840,12 +17840,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm_proof.terminal_env` | `ORCA_TERMINAL_HANDLE` |  |  | Spawn environment field binding a Claude process to its Orca terminal. |
 | `cm_proof.uuid_re` | `^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$` |  |  | Canonical Claude session UUID, also used after terminal clear. |
 
-### roles_owner.toml / roles
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `roles.fallback_separators` | `;&\|()<>`\n` |  |  | Characters that end one command when the role guard cannot answer and the engine reads the command text itself. Wider than a shell reading on purpose: a quoted owner call is refused too. |
-
 ## Messages
 
 Text lives in `messages.toml` (and `git.toml` for the git check's block messages); keys and what they are for:
