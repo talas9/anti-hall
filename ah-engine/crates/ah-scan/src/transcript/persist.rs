@@ -1,14 +1,13 @@
-//! The restart snapshot of a session store: its facts on disk, so a daemon restart does not mean a cold build.
+//! The restart snapshot of a session store: its digests on disk, so a daemon restart does not mean a cold build.
 //!
 //! One file per transcript under `<state>/<transcript.snapshot_dir>/`, named by a hash of the transcript path. It holds the
-//! facts and keyed maps plus the stamps that say it still describes the file: device and inode, the offset it read to, the
+//! digests and oversize offsets plus the stamps that say it still describes the file: device and inode, the offset it read to, the
 //! head and tail fingerprints, and a hash of the `transcript.*` settings. The store loads it on a first touch only when every stamp still
 //! matches, and then parses only the bytes appended since. A file over `transcript.snapshot_max_bytes` is not written. The
 //! transcript is the source of truth, so a lost or stale snapshot costs one cold build and nothing else.
 //!
 //! The format is JSON (`serde_json` is already a dependency; a binary format would be a new one).
 use super::agent_state::AgentState;
-use super::facts::{AgentRow, Fact, FifoMap, TaskRow};
 use super::store::Session;
 use crate::defaults;
 use serde::{Deserialize, Serialize};
@@ -17,12 +16,15 @@ use std::path::{Path, PathBuf};
 
 /// The stored shape of a session.
 #[derive(Debug, Serialize, Deserialize)]
+// An owner-edited defaults file may still select the previous version. Reject the
+// old shape even then, before allocating any of its retired fact tables.
+#[serde(deny_unknown_fields)]
 pub(super) struct Snap {
     /// Format version (`transcript.snapshot_version`).
     pub v: u64,
-    /// A hash of the `transcript.*` settings the facts were parsed under (a reload that changes none of them keeps the snapshot).
+    /// A hash of the `transcript.*` settings the digests were parsed under (a reload that changes none of them keeps the snapshot).
     pub generation: u64,
-    /// The transcript path (a hash collision must not hand one session another's facts).
+    /// The transcript path (a hash collision must not hand one session another's digests).
     pub path: String,
     /// Device and inode.
     pub id: (u64, u64),
@@ -30,15 +32,7 @@ pub(super) struct Snap {
     pub seen_size: u64,
     pub head: Option<(usize, u64)>,
     pub tail: Option<(u64, u64)>,
-    pub covered_from: u64,
-    pub seq: u64,
-    pub facts: Vec<Fact>,
     pub oversize: Vec<u64>,
-    pub tasks: FifoMap<TaskRow>,
-    pub agents: FifoMap<AgentRow>,
-    pub task_ids: FifoMap<String>,
-    /// The agent-scan digests (absent in an older snapshot: no window before its offset is answered from digests then).
-    #[serde(default)]
     pub agent: AgentState,
 }
 
@@ -84,15 +78,8 @@ impl Snap {
             seen_size: self.seen_size,
             head: self.head,
             tail: self.tail,
-            covered_from: self.covered_from,
-            seq: self.seq,
-            facts: VecDeque::from(self.facts),
             oversize: VecDeque::from(self.oversize),
-            tasks: self.tasks,
-            agents: self.agents,
-            task_ids: self.task_ids,
-            // digests made under other agent-scan settings answer nothing: they start again at the snapshot's offset
-            agent: if self.agent.stamp == super::agent_state::config_stamp() { self.agent } else { AgentState::starting_at(self.offset) },
+            agent: self.agent,
             ..Session::default()
         }
     }
@@ -110,13 +97,7 @@ pub(super) fn write(dir: &Path, path: &Path, s: &Session, max: usize) -> Wrote {
         seen_size: s.seen_size,
         head: s.head,
         tail: s.tail,
-        covered_from: s.covered_from,
-        seq: s.seq,
-        facts: s.facts.iter().cloned().collect(),
         oversize: s.oversize.iter().copied().collect(),
-        tasks: s.tasks.clone(),
-        agents: s.agents.clone(),
-        task_ids: s.task_ids.clone(),
         agent: s.agent.clone(),
     };
     let Ok(bytes) = serde_json::to_vec(&snap) else { return Wrote::Failed };

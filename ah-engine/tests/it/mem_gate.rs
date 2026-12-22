@@ -44,6 +44,35 @@ fn num(file: &str, key: &str) -> f64 {
     default_value(file, key).as_f64().unwrap_or_else(|| panic!("{key} is not a number"))
 }
 
+/// A legal entry must survive its own cache's trim. Walk sizes are input
+/// limits, not estimates of all allocations retained during a walk.
+#[test]
+fn retained_entries_fit_below_each_cache_low_water_mark() {
+    let low_water = |holder: &str| {
+        let soft = num("mem.toml", &format!("mem.{holder}_soft_bytes"));
+        let hard = num("mem.toml", &format!("mem.{holder}_hard_bytes"));
+        let pct = num("mem.toml", &format!("mem.{holder}_low_water_pct"));
+        assert!(soft > 0.0 && soft < hard, "{holder} needs a soft limit below hard recovery");
+        (soft * pct / 100.0).floor()
+    };
+    for (holder, file, key) in [
+        ("evidence_cache", "transcript.toml", "transcript.evidence_cache_entry_max_bytes"),
+        ("transcript_view", "transcript.toml", "transcript.view_entry_max_bytes"),
+        ("tasks_cache", "transcript.toml", "transcript.tasks_cache_entry_max_bytes"),
+        ("agent_scan_walk", "agent_controls.toml", "agent_scan.cache_max_bytes"),
+        ("evidence_walk", "transcript.toml", "transcript.evidence_max_bytes"),
+    ] {
+        let entry = num(file, key);
+        let low = low_water(holder);
+        assert!(entry < low, "{key} ({entry}) reaches the {holder} low-water mark ({low})");
+    }
+    let session = num("transcript.toml", "transcript.agent_budget_bytes") + num("transcript.toml", "transcript.oversize_kept") * size_of::<u64>() as f64;
+    let global = num("transcript.toml", "transcript.global_budget_bytes");
+    let store = low_water("transcript_store").min(global);
+    assert!(2.0 * session < store, "two full sessions must survive a trim ({session} each, {store} available)");
+    assert!(num("mem.toml", "mem.regex_latched_bytes") < low_water("regex"));
+}
+
 /// The ids of the Node twins of both events' native checks: the gate answers each with `true`, so a check that defers does not start Node.
 fn fallback_map(dir: &Path) -> PathBuf {
     let text = std::fs::read_to_string(plugin_root().join("engine/defaults/dispatch.toml")).unwrap();
