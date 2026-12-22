@@ -193,7 +193,13 @@ fn layered_config_hot_swaps_without_dropping_requests() {
     assert_eq!(code, 1);
     assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["errors"].as_array().unwrap().len(), 3, "{out}");
     put(&toml, &format!("[daemon]\nqueue = {q1}\nold_switch = 9\n"));
-    assert!(client::ctl("reload").is_some());
+    let skipped = || ah_engine::health::events().iter().filter(|e| e.kind == "config_skipped" && e.detail.contains("daemon.old_switch")).count();
+    for _ in 0..2 {
+        let response = client::ctl("reload").unwrap();
+        assert!(response.contains("daemon.old_switch"), "{response}");
+    }
+    wait_for("a skip summary", || skipped() > 0);
+    assert_eq!(skipped(), 1, "an unchanged skip list must not log twice");
     let (code, out) = cli(&root, &["config", "--json"]);
     assert_eq!(code, 0);
     let report = serde_json::from_str::<Value>(&out).unwrap();

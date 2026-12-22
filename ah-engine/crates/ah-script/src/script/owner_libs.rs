@@ -206,6 +206,20 @@ mod tests {
     }
 
     #[test]
+    fn unrelated_skips_preserve_owner_libraries_but_script_or_file_errors_refuse_them() {
+        let (_, state, logic) = setup("skips");
+        let user = state.join(defaults::text("paths.state_dir")).join(defaults::text("config.user_file"));
+        std::fs::create_dir_all(user.parent().unwrap()).unwrap();
+        let ext = defaults::text("script.ext");
+        std::fs::write(&user, "daemon.removed = 1\nscript.owner_lib_files = ['99-config.js']").unwrap();
+        assert_eq!(migrate(&logic, ext).unwrap(), BTreeSet::from(["99-config.js".to_owned()]));
+        for bad in ["script.removed = 1", "script.owner_lib_files = true", "script = 3", "[broken"] {
+            std::fs::write(&user, bad).unwrap();
+            assert!(migrate(&logic, ext).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn migration_preserves_existing_files_and_explicit_owner_choices_take_precedence() {
         let (_, state, logic) = setup("preserve");
         let lib = logic.join(defaults::text("script.lib_dir"));

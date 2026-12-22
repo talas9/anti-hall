@@ -14,7 +14,7 @@
 //!    like Node's `coerceValue()`: trimmed, empty and wrong-typed values fall through to the next layer, numbers are
 //!    CLAMPED to `min`/`max`, booleans accept the token sets in `config.true_tokens`/`config.false_tokens`.
 //! 3. **user TOML**: at startup reject individual settings or entire hook rows. On live edits skip
-//!    unknown settings, but keep the last good layers for any other error. Validation remains strict.
+//!    unknown settings and hook names, keeping the last good layers for any other error. Validation remains strict.
 //! 4. **shipped default**.
 //!
 //! Node's "plugin option" and "legacy file" tiers do not exist for engine settings (no engine setting declares a
@@ -1481,7 +1481,7 @@ mod tests {
     fn validation_is_strict_and_collects_all_rejections() {
         let path = tmp("validate").join("config.toml");
         for (text, code) in
-            [("[daemon]\nnope = 1", "unknown_key"), ("[daemon]\nqueue = 'x'", "type"), ("[daemon]\nqueue = 99999999", "range"), ("daemon = 3", "unknown_key")]
+            [("[daemon]\nnope = 1", "unknown_key"), ("[daemon]\nqueue = 'x'", "type"), ("[daemon]\nqueue = 99999999", "range"), ("daemon = 3", "type")]
         {
             std::fs::write(&path, text).unwrap();
             assert_eq!(validate_file(&path).unwrap_err()[0].code(), code);
@@ -1616,6 +1616,78 @@ mod tests {
         let snap = store.snapshot();
         assert_eq!(snap.effective.get("agent_tracker.kinds").unwrap().value["main"], "custom");
         assert!(snap.skipped.rows.is_empty());
+    }
+
+    #[test]
+    fn a_rejected_qualified_row_cannot_leave_the_plain_guard_off() {
+        let paths = Paths { user: tmp("guard-pair").join("config.toml"), settings: None };
+        let plain = "[entries.sibling-sweep]\nmode = 'off'\n";
+        let qualified = "[entries.'Stop/sibling-sweep']\nmode = 'on'\nbad_field = true\n";
+        let baseline = crate::hookcfg::HookCfg::new(None, Default::default()).entry("Stop", "sibling-sweep").mode;
+        assert_eq!(baseline, crate::hookcfg::Mode::On);
+        for text in [format!("{plain}{qualified}"), format!("{qualified}{plain}")] {
+            std::fs::write(&paths.user, text).unwrap();
+            let s = ConfigStore::load_from(paths.clone()).snapshot();
+            assert_eq!(s.hooks.entry("Stop", "sibling-sweep").mode, baseline);
+            assert_eq!(s.skipped.count, 2);
+        }
+    }
+
+    #[test]
+    fn removed_hook_names_are_skips_on_reload_but_strict_validation_lists_them() {
+        let paths = Paths { user: tmp("removed-hooks").join("config.toml"), settings: None };
+        let store = ConfigStore::load_from(paths.clone());
+        std::fs::write(
+            &paths.user,
+            r#"
+daemon.queue = 76
+[events.Gone]
+mode = "off"
+[entries.gone]
+mode = "on"
+[events.PostToolUse]
+order = ["removed_order_id"]
+[events.SessionStart]
+max_rules = 4
+"#,
+        )
+        .unwrap();
+        let rejected = validate_file(&paths.user).unwrap_err();
+        assert_eq!(rejected.len(), 3, "{rejected:?}");
+        assert!(rejected.iter().all(|e| matches!(e, ConfigError::UnknownHook { .. })));
+        assert_eq!(store.reload(), Reload::Applied(2));
+        let s = store.snapshot();
+        assert!(s.last_error.is_none());
+        assert_eq!(s.skipped.count, 3);
+        assert!(s.skipped.summary().unwrap().contains("removed_order_id"));
+        assert_eq!((s.queue, s.hooks.event("SessionStart").max_rules), (76, 4));
+        assert_eq!(store.reload(), Reload::Unchanged);
+        for forbidden in ["mode = 'off'", "max_rules = 1"] {
+            std::fs::write(&paths.user, format!("daemon.queue = 9\n[events.Stop]\n{forbidden}\norder = ['removed']")).unwrap();
+            assert_eq!(store.reload(), Reload::Invalid("hooks"));
+            assert_eq!(store.snapshot().queue, 76);
+        }
+        std::fs::write(&paths.user, "daemon = 3").unwrap();
+        assert_eq!(store.reload(), Reload::Invalid("type"));
+        assert_eq!(store.snapshot().queue, 76);
+    }
+
+    #[test]
+    fn skipped_rows_are_bounded_but_hidden_changes_are_still_seen() {
+        let paths = Paths { user: tmp("bounded").join("config.toml"), settings: None };
+        let store = ConfigStore::load_from(paths.clone());
+        let limit = defaults::num("config.skipped_max_names") as usize;
+        let names = (0..limit).map(|n| format!("a_{n} = true\n")).collect::<String>();
+        for (v, last) in [(2, "z_first"), (3, "z_second")] {
+            std::fs::write(&paths.user, format!("{names}{last} = 1\n")).unwrap();
+            assert_eq!(store.reload(), Reload::Applied(v));
+            let s = store.snapshot();
+            assert_eq!(s.skipped.rows.len(), limit + 1);
+            assert_eq!(s.skipped.rows.last().unwrap(), &defaults::render("msg.cfg_skipped_more", &[("count", &1)]));
+            assert!(!s.skipped.summary().unwrap().contains(last));
+            assert_eq!(validate_file(&paths.user).unwrap_err().len(), limit + 1);
+            assert_eq!(store.reload(), Reload::Unchanged);
+        }
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! `[entries."<id>"]` tables in `defaults/hooks.toml` and `defaults/hooks.d/*.toml`), the project file (`hooks.project_file`
 //! under the payload's cwd; it may not touch guard events or their entries), then the engine's user file (`config.toml`).
 //! Shipped and project layers validate as a whole. At cold start an invalid owner row is skipped in full.
-//! A live edit with an invalid hook row keeps the previous snapshot.
+//! A live edit skips removed hook names. Other invalid hook edits keep the previous layers.
 //!
 //! The guard rule: PreToolUse, PermissionRequest, Stop and SubagentStop can never be configured into a silent allow. On such
 //! an event, `mode` off or shadow and `enabled = false` are errors, `max_rules` must stay 0 and an entry's `when` cannot be
@@ -241,6 +241,18 @@ fn parse_event(path: &Path, origin: Origin, event: &str, v: &Json) -> Result<Eve
     let mode = mode_of(path, &key, o)?;
     let max_rules = number(path, &key, "max_rules", o, "hooks.event_max_rules")?;
     let budget_ms = number(path, &key, "budget_ms", o, "hooks.event_budget_limit_ms")?;
+    // A removed order id must not mask an invalid edit to a live guard.
+    if is_guard(event) && origin != Origin::Shipped {
+        if origin == Origin::Project {
+            return Err(bad(path, &key, "hooks.msg_cfg_project_guard", &[("what", &event)]));
+        }
+        if mode.is_some_and(|m| m != Mode::On) {
+            return Err(bad(path, &key, "hooks.msg_cfg_guard_event", &[("event", &event), ("what", &why("guard_mode"))]));
+        }
+        if max_rules.is_some_and(|n| n != 0) {
+            return Err(bad(path, &key, "hooks.msg_cfg_guard_event", &[("event", &event), ("what", &why("guard_max_rules"))]));
+        }
+    }
     let order = match o.get("order") {
         None => None,
         Some(a) => {
@@ -259,17 +271,6 @@ fn parse_event(path: &Path, origin: Origin, event: &str, v: &Json) -> Result<Eve
             Some(ids)
         }
     };
-    if is_guard(event) && origin != Origin::Shipped {
-        if origin == Origin::Project {
-            return Err(bad(path, &key, "hooks.msg_cfg_project_guard", &[("what", &event)]));
-        }
-        if mode.is_some_and(|m| m != Mode::On) {
-            return Err(bad(path, &key, "hooks.msg_cfg_guard_event", &[("event", &event), ("what", &why("guard_mode"))]));
-        }
-        if max_rules.is_some_and(|n| n != 0) {
-            return Err(bad(path, &key, "hooks.msg_cfg_guard_event", &[("event", &event), ("what", &why("guard_max_rules"))]));
-        }
-    }
     Ok(EventPatch { mode, max_rules, budget_ms, order })
 }
 
