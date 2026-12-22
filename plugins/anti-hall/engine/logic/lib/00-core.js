@@ -2986,21 +2986,38 @@ function cmdBuildTables() {
 
 var parseHeredocAt = shellScan.parseHeredocAt;
 
+// The walk that reads comments as text, plus whatever only a second walk that skips them finds (host_shell.rs substitutions).
 function extractSubstitutionsJs(s) {
+  const found = extractSubstitutionsWalkJs(s, false);
+  if (s.indexOf('#') < 0) return found;
+  const have = found.slice();
+  for (const x of extractSubstitutionsWalkJs(s, true)) {
+    const i = have.indexOf(x);
+    if (i < 0) found.push(x);
+    else have.splice(i, 1);
+  }
+  return found;
+}
+function extractSubstitutionsWalkJs(s, comments) {
   const found = [];
   let i = 0;
   const n = s.length;
   let inSingle = false;
   let inDouble = false;
+  let escEnd = 0;
   while (i < n) {
     const c = s[i];
     const c2 = i + 1 < n ? s[i + 1] : '';
+    if (comments && !inSingle && !inDouble && c === '#' && (i === 0 || (escEnd !== i && ' \t\n;&|('.indexOf(s[i - 1]) >= 0))) {
+      while (i < n && s[i] !== '\n') i++;
+      continue;
+    }
     if (!inSingle && !inDouble && c === '<' && c2 === '<') {
       const parsed = parseHeredocAt(s, i);
       if (parsed) {
         // the rest of the opener line (`cat <<EOF \<NL>$(cmd)`, `cat <<'EOF' $(cmd)`) is ordinary command text: its substitutions run
         const rest = s.slice(parsed.openerEnd, i + parsed.openerText.length);
-        if (rest) for (const x of extractSubstitutionsJs(rest)) found.push(x);
+        if (rest) for (const x of extractSubstitutionsWalkJs(rest, comments)) found.push(x);
         if (parsed.quoted) {
           i = parsed.end;
         } else {
@@ -3019,7 +3036,7 @@ function extractSubstitutionsJs(s) {
     if (!inDouble && c === "'") { inSingle = true; i++; continue; }
     // #972 wave 2: a backslash outside single quotes makes the next character literal: an escaped backtick or `\$(` in a quoted
     // argument (`gh issue comment --body "run \`git pull\`"`) is text, not a substitution
-    if (c === '\\') { i += 2; continue; }
+    if (c === '\\') { i += 2; escEnd = i; continue; }
     if (c === '"') { inDouble = !inDouble; i++; continue; }
     if (c === '$' && c2 === '(') {
       let depth = 1; let j = i + 2; let inner = [];

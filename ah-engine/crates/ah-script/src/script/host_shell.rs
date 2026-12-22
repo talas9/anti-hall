@@ -62,16 +62,42 @@ pub fn tokenize(segment: &str) -> Vec<String> {
     tokens
 }
 
-/// `extractSubstitutionsRaw`.
+/// `extractSubstitutionsRaw`: the walk that reads comments as text, plus whatever only a second walk that skips them finds (an
+/// apostrophe in a comment opens a quote in the first one and hides every substitution after it). The union only ever adds.
 pub fn substitutions(text: &str) -> Vec<String> {
+    let mut found = substitutions_walk(text, false);
+    if text.contains('#') {
+        let mut have = found.clone();
+        for s in substitutions_walk(text, true) {
+            match have.iter().position(|h| *h == s) {
+                Some(i) => {
+                    have.swap_remove(i);
+                }
+                None => found.push(s),
+            }
+        }
+    }
+    found
+}
+
+/// One walk of [`substitutions`]; `comments`: an unquoted `#` that starts a word ends the line.
+fn substitutions_walk(text: &str, comments: bool) -> Vec<String> {
     let s: Vec<char> = text.chars().collect();
     let n = s.len();
     let mut st = ArithScan::new();
     let mut found = Vec::new();
     let (mut i, mut in_single, mut in_double) = (0usize, false, false);
+    let mut esc_end = 0usize;
     while i < n {
         let Some(c) = at(&s, i) else { break };
         let c2 = at(&s, i + 1);
+        let comment = comments && !in_single && !in_double && c == '#' && (i == 0 || esc_end != i);
+        if comment && (i == 0 || at(&s, i - 1).is_some_and(|p| p == '(' || word_start(p))) {
+            while at(&s, i).is_some_and(|x| x != '\n') {
+                i += 1;
+            }
+            continue;
+        }
         if !in_single
             && !in_double
             && c == '<'
@@ -81,7 +107,7 @@ pub fn substitutions(text: &str) -> Vec<String> {
             // the rest of the opener line (`cat <<EOF \<NL>$(cmd)`, `cat <<'EOF' $(cmd)`) is ordinary command text: its substitutions run
             let rest: String = s.get(h.opener_end..i + h.opener_len).unwrap_or_default().iter().collect();
             if !rest.is_empty() {
-                found.extend(substitutions(&rest));
+                found.extend(substitutions_walk(&rest, comments));
             }
             if h.quoted {
                 i = h.end;
@@ -117,6 +143,7 @@ pub fn substitutions(text: &str) -> Vec<String> {
         // argument (`gh issue comment --body "run \`git pull\`"`) is text, not a substitution
         if c == '\\' {
             i += 2;
+            esc_end = i;
             continue;
         }
         if c == '"' {
@@ -474,6 +501,28 @@ mod tests {
     fn a_comment_mark_after_an_emoji_is_judged_on_the_whole_character() {
         let cmds = ["cat <<EOF 😀#x\nb\nEOF\n".to_string(), "cat <<EOF a😀 #x\nb\nEOF\n".to_string()];
         assert!(differences(&cmds).is_empty());
+    }
+
+    /// A quote, a heredoc opener or a closing backslash inside a comment opens nothing: a substitution on a later line still runs.
+    #[test]
+    fn a_comment_hides_no_substitution_after_it() {
+        for cmd in [
+            "echo a # it's\necho $(cmd)",
+            "echo a # it's\necho \"$(cmd)\"",
+            "echo a; # say \"\necho '\"' $(cmd)",
+            "echo a # <<'EOF'\necho $(cmd)",
+            "echo a # tail \\\necho '#' $(cmd)",
+            "(echo a # it's\necho $(cmd))",
+            "echo a # it's\necho `cmd`",
+            "echo ${x:- # '\n' $(cmd)}",
+        ] {
+            assert!(substitutions(cmd).contains(&"cmd".to_string()), "{cmd:?}: {:?}", substitutions(cmd));
+            assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree on {cmd:?}");
+        }
+        // no comment: a `#` inside a word, escaped, quoted or in a parameter expansion leaves the quote after it a quote
+        for cmd in ["echo a#'$(no)'", "echo \\ #'$(no)'", "echo \"# \" '$(no)'", "echo ${#x} '$(no)'"] {
+            assert!(substitutions(cmd).is_empty(), "{cmd:?}: {:?}", substitutions(cmd));
+        }
     }
 
     /// Words split on the shell's blanks only (space, tab, newline): sh, bash and zsh keep CR, VT, FF, a no-break space and every
