@@ -18,8 +18,9 @@ pub struct Run {
 }
 
 impl Run {
-    /// The words as one line for a pattern anchored at the program. A word that holds whitespace was quoted text: it is one letter here,
-    /// so a pattern never reads it as several words.
+    /// The words as one line for a pattern anchored at the program. A word that holds white space is quoted text, or holds a character
+    /// the shell does not split on (a carriage return, a no-break space): either way it is one word, and one letter here, so a pattern
+    /// never reads it as several words.
     pub fn line(&self) -> String {
         self.words.iter().map(|w| if w.is_empty() || w.contains(char::is_whitespace) { "q" } else { w }).collect::<Vec<_>>().join(" ")
     }
@@ -83,14 +84,15 @@ fn heredoc_opener(segment: &str) -> Option<usize> {
     None
 }
 
-/// The words without their redirections (`2>/dev/null`, `> f`, `restore>log`) and escape characters. A word that holds whitespace
-/// was quoted text, often code of its own: it is left as it is.
+/// The words without their redirections (`2>/dev/null`, `> f`, `restore>log`) and escape characters. A word that holds one of the
+/// shell's blanks was quoted text, often code of its own: it is left as it is. Other white space (a carriage return, a no-break
+/// space) does not end a shell word, so such a word is cleaned like any other.
 fn bare(words: Vec<String>) -> Vec<String> {
     let dropped = defaults::text("roles.fallback_dropped");
     let mut out = Vec::new();
     let mut words = words.into_iter();
     while let Some(w) = words.next() {
-        if w.contains(char::is_whitespace) {
+        if w.contains(super::host_shell::shell_blank) {
             out.push(w);
             continue;
         }

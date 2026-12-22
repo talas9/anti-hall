@@ -3683,6 +3683,20 @@ fn burn_breaker_an_identity_option_is_refused_1533() {
     assert!(paused.is_empty(), "must pass: {paused:#?}");
 }
 
+/// T-1148: the words read for a refusal are cut on the shell's blanks only. A word holding a carriage return, vertical tab, form feed or
+/// no-break space is one word to the shell, not quoted text: its attached redirection and escape characters are still taken off.
+#[test]
+fn a_call_word_holding_other_white_space_still_loses_its_redirect_and_escapes_t1148() {
+    crate::defaults::init().unwrap();
+    let calls = crate::script::shell_runs::calls;
+    let words = |w: &[&str]| vec![w.iter().map(|s| s.to_string()).collect::<Vec<_>>()];
+    for c in ['\u{a0}', '\r', '\u{b}', '\u{c}'] {
+        assert_eq!(calls(&format!("ah-engine restore>x{c}y")), words(&["ah-engine", "restore"]), "redirect target holding {c:?}");
+        assert_eq!(calls(&format!("ah-engine re\\store>x{c}y")), words(&["ah-engine", "restore"]), "escape and redirect, {c:?}");
+    }
+    assert_eq!(calls("ah-engine mesh send 'a > b'"), words(&["ah-engine", "mesh", "send", "a > b"]), "quoted text stays as it is");
+}
+
 /// PR #1533, third review: `git -C` follows the rules a `cd` follows (the home words expanded, nothing else that is not literal), a commit
 /// is found behind the wrappers of shell.wrapper_grammar, and a directory that cannot be resolved, or that an option or a variable
 /// moves elsewhere, is unknown.

@@ -23,7 +23,7 @@ fn at(v: &[char], i: usize) -> Option<char> {
 
 /// What sh, bash and zsh split words on: space, tab, newline. A carriage return, vertical tab, form feed or no-break space is part
 /// of its word.
-fn shell_blank(c: char) -> bool {
+pub(super) fn shell_blank(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n')
 }
 
