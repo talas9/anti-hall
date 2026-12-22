@@ -3545,6 +3545,53 @@ fn burn_breaker_an_option_split_by_a_backslash_newline_is_still_denied_t1148() {
     assert!(paused.is_empty(), "must pass: {paused:#?}");
 }
 
+/// T-1148: a commit whose single-quoted message holds `$`, a backtick or a dashed word passes with a plain output tail too. An
+/// expansion, or such text in double quotes, stays refused with a tail.
+#[test]
+fn burn_breaker_a_literal_message_with_a_tail_passes_t1148() {
+    let h = home("burn-breaker-t1148-tail");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let paused: Vec<&str> = [
+        "git commit -m 'cost $5' | tail -3",
+        "git commit -m 'run `x` first' 2>&1 | tail -n 5",
+        "git commit -m 'add --output flag' | tail -1",
+        "git add -A && git commit -m '$x' | head -2",
+        "git commit -m \"$(cat <<'EOF'\nfix $x `y` --exec\nEOF\n)\" | tail -2",
+    ]
+    .into_iter()
+    .filter(|c| blocked(c))
+    .collect();
+    let open: Vec<&str> = [
+        "git commit -m \"$X\" | tail -3",
+        "git commit -m \"`id`\" | tail -3",
+        "git commit -m \"$(id)\" | tail -3",
+        "git commit -m $'a' | tail -3",
+        "git commit -m '$x' $Y | tail -3",
+        "git commit -m \"add --output flag\" | tail -1",
+        "git commit -m '$x' --out'put'=/w/f | tail -1",
+        "git commit -m '$x' | tail -1 > f",
+        "git commit -m '$x' | sh",
+        "git commit -m '$x' | tail -1 | sh",
+        "git commit -m '$x' && rm a.rs | tail -1",
+        "git commit -m '$x' || tail -1",
+        "FOO=$(id) git commit -m '$x' | tail -1",
+    ]
+    .into_iter()
+    .filter(|c| !blocked(c))
+    .collect();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
+}
+
 /// PR #1533: every `git -c` commit is refused, an identity (`user.name`, `user.email`) too, and a look-alike inside a quoted argument
 /// hides no other option.
 #[test]

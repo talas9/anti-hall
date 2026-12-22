@@ -257,6 +257,29 @@ function bbExempt(cmd) {
   return kind;
 }
 
+// `text` with each quoted string and escape blanked to `x`, same length; `singleOnly`: only the plain single-quoted strings.
+function bbMask(text, singleOnly) {
+  var spans = ah.re.findAll(ah.cfg('burn.shell_quotes').span_re, 'r', text), out = '', at = 0;
+  for (var i = 0; i < spans.length; i++) {
+    var s = text.slice(spans[i][0], spans[i][1]);
+    out += text.slice(at, spans[i][0]) + (!singleOnly || s.charAt(0) === '\'' ? new Array(s.length + 1).join('x') : s);
+    at = spans[i][1];
+  }
+  return out + text.slice(at);
+}
+
+// T-1148: a commit with a plain output tail (burn.allowed_suffix_re with a pipe) whose `$`, backtick or denied-looking text stands only
+// in single quotes, where the shell takes it literally. The command without the tail is judged by the per-call exemption; outside single
+// quotes it may hold nothing burn.reject_re or burn.deny_res match, so an expansion in double quotes stays refused. It never lifts the
+// pause: the call's exit code is the tail's.
+function bbTailedCommit(cmd) {
+  if (cmd === null) return false;
+  var tail = ah.re.find(ah.cfg('burn.allowed_suffix_re'), 'r', bbMask(cmd, false));
+  if (!tail || cmd.slice(tail[0]).indexOf('|') < 0) return false;
+  var head = cmd.slice(0, tail[0]), outside = bbMask(head, true);
+  return !ah.re.test(ah.cfg('burn.reject_re'), 'r', outside) && !bbDenied(outside) && bbExempt(head) === 'commit';
+}
+
 // The Post lift (burn.post, #1531): whether `cmd` is a commit whose success proves it landed. It is judged by the same rules as the
 // per-call exemption (bbExempt kind commit), and every delimiter between its commands must be one of burn.post.lift_delims (`&&`), so
 // the call's success covers the commit: after `;` or a newline a failed commit could still end in success.
@@ -381,6 +404,7 @@ function decide(p, opts, event) {
       var ex = bbExempt(one); // a lone commit or restore: per call; a commit lifts at its PostToolUse result (bbPostLift)
       if (ex === 'commit') bbStart(p, rel);
       if (ex !== null) return bbPass(ex);
+      if (bbTailedCommit(one)) return bbPass('commit');
       if (bbRestore(cmd)) return bbPass('restore'); // putting earlier state back is never paused
       if (bbReportWrite(cmd) === true) {
         ah.state.remove(rel);
