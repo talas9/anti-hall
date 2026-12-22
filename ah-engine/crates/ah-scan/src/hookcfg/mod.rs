@@ -561,7 +561,7 @@ mod tests {
     #[test]
     fn validation_rejects_unknown_events_ids_fields_types_modes_and_ranges() {
         let u = |t: &str| code(layer(Origin::User, t));
-        assert!(u("[events.Nope]\nmode=\"on\"\n").starts_with("hooks: ") && u("[events.Nope]\nmode=\"on\"\n").contains("not an event"));
+        assert!(u("[events.Nope]\nmode=\"on\"\n").starts_with("unknown_hook: ") && u("[events.Nope]\nmode=\"on\"\n").contains("not an event"));
         assert!(u("[entries.nope]\nmode=\"on\"\n").contains("not an entry"));
         assert!(u("[events.PostToolUse]\nbogus = 1\n").contains("not a field"));
         assert!(u("[events.PostToolUse]\nmode = \"loud\"\n").contains("is not one of"));
