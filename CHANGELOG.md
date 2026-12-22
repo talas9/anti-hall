@@ -6,6 +6,25 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## Unreleased (engine 0.3.63, hook client 0.3.5)
+
+### Owner settings (#1552, #1554)
+
+- At startup, the engine skips invalid settings and hook rows in an otherwise readable `config.toml` and keeps the valid ones. `doctor` and `config --json` list the skipped entries. The hook client now checks shell wrapper settings individually too.
+- Reloading an unchanged skipped entry during an install no longer triggers a rollback. A new invalid edit to a known setting keeps the last good configuration. Error reports in the event log and reload reply omit the rejected value.
+
+### Guard timing (#1553, #1555)
+
+- Slow shell checks now share the remaining time with later guards. The four advisory checks listed in `daemon.advisory_checks` use only spare time. Stop guards can still use their configured grace period when a request starts late.
+- The task list check now looks up tasks by ID instead of scanning the whole store for each open task.
+
+### Worker diagnostics and hook replies (#1556, #1557)
+
+- When a worker stalls, the watchdog reports the request, check, host call and worker CPU time. On macOS it also tries to save a bounded stack report under `watchdog-stacks` in the engine state directory.
+- The client hands over the verdict before logging a late reply and checks for a buffered reply again after reading daemon progress. The daemon skips the turn count for a prompt whose client has already disconnected. `wire.trace_max_rows` limits the number of attempt records per `wire.trace_window_ms` across clients and the daemon.
+
+<!-- PENDING #1550 (shell parser). Include only if confirmed for this version. -->
+
 ## Unreleased (engine 0.3.62)
 
 ### Transcript memory and reading (#1544, #1545)
