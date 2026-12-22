@@ -45,11 +45,12 @@ pub(super) fn start() -> Option<PathBuf> {
 }
 
 fn capture(cmd: Command, until: Instant, path: &Path, prefix: &str, keep: usize, limit: usize) -> bool {
-    let Ok(result) = proc::run_by(cmd, defaults::text("msg.stuck_stack_tool"), until, defaults::millis("daemon.drain_poll_ms")) else { return false };
+    let Ok(mut result) = proc::run_by(cmd, defaults::text("msg.stuck_stack_tool"), until, defaults::millis("daemon.drain_poll_ms")) else { return false };
     if !result.status.success() || result.stdout.is_empty() || Instant::now() >= until {
         return false;
     }
-    store(path, prefix, keep, &result.stdout[..limit.min(result.stdout.len())]).is_ok()
+    result.stdout.truncate(limit);
+    store(path, prefix, keep, &result.stdout).is_ok()
 }
 
 fn store(path: &Path, prefix: &str, keep: usize, data: &[u8]) -> std::io::Result<()> {
@@ -92,7 +93,7 @@ mod tests {
     #[test]
     fn shipped_sampler_collects_a_call_graph() {
         let mut child = Command::new("/bin/sleep").arg("20").spawn().unwrap();
-        let target = std::env::temp_dir().join(format!("sample-test-{}", child.id())).join("stack-1");
+        let target = crate::testtmp::path(format!("sample-test-{}", std::process::id())).join("stack-1");
         let cmd = sampler(child.id()).unwrap();
         let now = Instant::now();
         let saved = capture(cmd, now + Duration::from_secs(5), &target, "stack-", 1, defaults::num("daemon.stack_bytes") as usize);
@@ -122,7 +123,7 @@ mod tests {
     #[test]
     fn failed_or_hung_sampler_leaves_no_report() {
         load_capture_settings();
-        let path = std::env::temp_dir().join(format!("missing-stack-{}", std::process::id()));
+        let path = crate::testtmp::path(format!("missing-stack-{}", std::process::id()));
         for script in ["printf partial; exit 1", "printf partial; sleep 20"] {
             let start = Instant::now();
             assert!(!capture(shell(script), start + Duration::from_millis(100), &path, "missing-stack-", 2, 64));
@@ -135,7 +136,7 @@ mod tests {
     fn stack_retention_only_touches_our_reports_and_caps_their_size() {
         load_capture_settings();
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("stack-test-{}", std::process::id()));
+        let dir = crate::testtmp::path(format!("stack-test-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let other = dir.join("report-notes");
         std::fs::write(&other, "kept").unwrap();
