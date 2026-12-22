@@ -4,6 +4,7 @@
 use crate::defaults;
 use serde_json::Value;
 use std::io::BufRead;
+use std::os::unix::fs::FileExt;
 
 /// Whether a transcript row is part of the conversation a scan may read. Only the row types listed in
 /// `taskstate.skipped_row_types` (request replays, which carry copies of tool uses and tool results of tasks the conversation has long
@@ -151,15 +152,14 @@ pub fn take_digest_read() -> u64 {
 /// A cheap digest of `len` bytes of the file at `at` (None when they cannot be read).
 pub fn digest_at(f: &std::fs::File, at: u64, len: u64) -> Option<u64> {
     use std::hash::Hasher;
-    let mut b = vec![0u8; len as usize];
-    let fetched = super::shared::read_at(f, at, &mut b).ok()?;
-    // Validation I/O is separate from content scanning. Count a fingerprint
-    // fetched before another check reuses its bytes, but never charge a hit.
-    if fetched > 0 {
-        crate::web::io::transcript_read(fetched);
-    }
     #[cfg(test)]
-    DIGEST_READ.with(|c| c.set(c.get() + fetched));
+    DIGEST_READ.with(|c| c.set(c.get() + len));
+    let mut b = vec![0u8; len as usize];
+    f.read_exact_at(&mut b, at).ok()?;
+    // Fingerprint checks fetch physical bytes even on a content-cache hit.
+    if len != 0 {
+        crate::web::io::transcript_read(len);
+    }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     h.write(&b);
     Some(h.finish())
@@ -176,10 +176,8 @@ pub fn first_line_start(f: &std::fs::File, from: u64, size: u64) -> Option<Optio
     while at < size {
         let n = step.min(size - at) as usize;
         buf.resize(n, 0);
-        let fetched = super::shared::read_at(f, at, &mut buf).ok()?;
-        if fetched > 0 {
-            crate::load::note_scan(fetched);
-        }
+        f.read_exact_at(&mut buf, at).ok()?;
+        crate::load::note_scan(n as u64);
         if let Some(i) = buf.iter().position(|b| *b == b'\n') {
             return Some(Some(at + i as u64 + 1));
         }

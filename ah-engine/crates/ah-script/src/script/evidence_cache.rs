@@ -14,7 +14,7 @@ use crate::defaults;
 use crate::mem::{BoundedCache, Spec};
 use crate::transcript::jsonl::{digest_at, first_line_start};
 use std::collections::VecDeque;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::sync::OnceLock;
 
 /// One complete line of the transcript: where it starts, what it contributes, and whether only JavaScript can read it.
@@ -32,10 +32,7 @@ pub(super) struct Line {
 struct Kept {
     dev: u64,
     ino: u64,
-    // Keep the widest requested window for alternating callers, within the normal admission limits.
-    window: u64,
-    // A narrower request used to move the head here. Keep checking that boundary as well.
-    requested: Option<(u64, u64)>,
+    stamp: (u64, i64, i64, i64, i64),
     base: u64,
     parsed_to: u64,
     head: u64,
@@ -73,17 +70,24 @@ fn weight(k: &Kept) -> usize {
         + std::mem::size_of::<Kept>()
 }
 
-/// Validate the entry before using any of its line boundaries.
-fn miss_reason(k: &Kept, f: &std::fs::File, m: &std::fs::Metadata) -> Option<&'static str> {
+fn stamp(m: &std::fs::Metadata) -> (u64, i64, i64, i64, i64) {
+    (m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec())
+}
+
+/// Why a kept entry cannot serve a window starting at `fls`, or `None` when it can.
+fn miss_reason(k: &Kept, f: &std::fs::File, m: &std::fs::Metadata, fls: u64) -> Option<&'static str> {
     if k.dev != m.dev() || k.ino != m.ino() || m.len() < k.parsed_to {
         return Some("file");
     }
+    if k.stamp.0 >= m.len() && k.stamp != stamp(m) {
+        return Some("rewrite");
+    }
+    if k.base == k.parsed_to || k.base > fls || fls > k.parsed_to {
+        return Some("window");
+    }
     let fp = defaults::num("transcript.evidence_fingerprint_bytes").max(1);
     let n = fp.min(k.parsed_to - k.base);
-    if digest_at(f, k.base, n) != Some(k.head)
-        || digest_at(f, k.parsed_to - n, n) != Some(k.back)
-        || k.requested.is_some_and(|(start, hash)| digest_at(f, start, fp.min(k.parsed_to - start)) != Some(hash))
-    {
+    if digest_at(f, k.base, n) != Some(k.head) || digest_at(f, k.parsed_to - n, n) != Some(k.back) {
         return Some("digest");
     }
     None
@@ -115,110 +119,51 @@ pub(super) fn with_lines<R>(path: &str, w: u64, f: impl FnOnce(&[&Line], bool, b
     }
     let size = m.len();
     let truncated = size > w;
-    let _turn = crate::transcript::scan::permit();
-    let key = path.to_string();
-    let mut reason = "none";
-    let kept = cache().remove(&key).filter(|k| {
-        if let Some(why) = miss_reason(k, &file, &m) {
-            reason = why;
-            return false;
+    let fls = if truncated {
+        match first_line_start(&file, size - w, size)? {
+            Some(s) => s,
+            // the window holds no newline: its one piece is the cut first line, which is dropped
+            None => return Some(f(&[], true, false)),
         }
-        if truncated && size - w >= k.parsed_to {
-            reason = "window";
-            return false;
-        }
-        true
-    });
-    let fresh = |base| Kept { dev: m.dev(), ino: m.ino(), window: w, requested: None, base, parsed_to: base, head: 0, back: 0, lines: VecDeque::new() };
-    let validated = kept.as_ref().map(|k| (k.base, k.parsed_to));
-    let mut k = if let Some(mut k) = kept {
-        crate::load::note_count("evidence_cache", "result", if size == k.parsed_to { "hit" } else { "extend" });
-        if w > k.window && size.saturating_sub(w) < k.base {
-            // A wider request needs only the missing prefix. Stop at the known complete-line boundary.
-            let start = if truncated { first_line_start(&file, size - w, k.base)?? } else { 0 };
-            let mut prefix = fresh(start);
-            if !read_through(&file, &mut prefix, k.base)?.is_empty() {
-                return None;
-            }
-            prefix.lines.append(&mut k.lines);
-            k.lines = prefix.lines;
-            k.base = start;
-        }
-        k.window = k.window.max(w);
-        k
     } else {
-        crate::load::note_count("evidence_cache", "result", "rebuild");
-        crate::load::note_count("evidence_cache_rebuild", "reason", reason);
-        let start = if truncated {
-            let Some(start) = first_line_start(&file, size - w, size)? else { return Some(f(&[], true, false)) };
-            start
-        } else {
-            0
-        };
-        fresh(start)
+        0
     };
-    // A truncated window always drops the line at its cut, even if it starts exactly there.
-    if size > k.window {
-        while k.lines.front().is_some_and(|l| l.start <= size - k.window) {
-            k.lines.pop_front();
+    let key = path.to_string();
+    let mut validated = None;
+    let mut k = match cache().remove(&key) {
+        Some(k) => match miss_reason(&k, &file, &m, fls) {
+            None => {
+                validated = Some((k.base, k.parsed_to));
+                crate::load::note_count("evidence_cache", "result", if size == k.parsed_to { "hit" } else { "extend" });
+                k
+            }
+            Some(reason) => {
+                crate::load::note_count("evidence_cache", "result", "rebuild");
+                crate::load::note_count("evidence_cache_rebuild", "reason", reason);
+                Kept { dev: m.dev(), ino: m.ino(), stamp: stamp(&m), base: fls, parsed_to: fls, head: 0, back: 0, lines: VecDeque::new() }
+            }
+        },
+        None => {
+            crate::load::note_count("evidence_cache", "result", "rebuild");
+            crate::load::note_count("evidence_cache_rebuild", "reason", "none");
+            Kept { dev: m.dev(), ino: m.ino(), stamp: stamp(&m), base: fls, parsed_to: fls, head: 0, back: 0, lines: VecDeque::new() }
         }
-        k.base = k.lines.front().map_or(k.parsed_to, |l| l.start);
+    };
+    while k.lines.front().is_some_and(|l| l.start < fls) {
+        k.lines.pop_front();
     }
-    let carry = read_through(&file, &mut k, size)?;
-    let pending = (!carry.is_empty()).then(|| make_line(k.parsed_to, &carry));
-    // the window: every line, the unfinished one last
-    let max_chars = defaults::num("transcript.evidence_max_chars") as f64;
-    let mut chars = 0usize;
-    let mut bad = false;
-    let mut all: Vec<&Line> = Vec::with_capacity(k.lines.len() + 1);
-    for l in k.lines.iter().chain(pending.iter()).filter(|l| !truncated || l.start > size - w) {
-        bad |= l.unsure;
-        chars += l.chars;
-        all.push(l);
-    }
-    let requested = all.first().map(|l| l.start).filter(|&start| start > k.base && start < k.parsed_to);
-    let out = f(&all, truncated, bad || chars as f64 > max_chars);
-    // keep it for the next call, with a digest of both ends
-    let fp = defaults::num("transcript.evidence_fingerprint_bytes").max(1);
-    let n = fp.min(k.parsed_to - k.base);
-    let w_bytes = weight(&k);
-    if w_bytes as u64 <= defaults::num("transcript.evidence_cache_entry_max_bytes") {
-        if validated != Some((k.base, k.parsed_to)) {
-            let Some(head) = digest_at(&file, k.base, n) else { return Some(out) };
-            let Some(back) = digest_at(&file, k.parsed_to - n, n) else { return Some(out) };
-            k.head = head;
-            k.back = back;
-        }
-        if validated != Some((k.base, k.parsed_to)) || k.requested.map(|(start, _)| start) != requested {
-            k.requested = if let Some(start) = requested {
-                let Some(hash) = digest_at(&file, start, fp.min(k.parsed_to - start)) else { return Some(out) };
-                Some((start, hash))
-            } else {
-                None
-            };
-        }
-        let ttl = defaults::num("transcript.evidence_cache_idle_ms");
-        let exp = (ttl > 0).then(|| crate::health::now_ms().saturating_add(ttl));
-        cache().insert_with_ttl(key, k, w_bytes, exp);
-    }
-    Some(out)
-}
-
-/// Parse only the missing interval. Leave any unterminated bytes out of the saved cursor.
-fn read_through(file: &std::fs::File, k: &mut Kept, size: u64) -> Option<Vec<u8>> {
-    if size == k.parsed_to {
-        return Some(Vec::new());
-    }
+    k.base = fls;
+    k.stamp = stamp(&m);
+    // read what was appended, a block at a time: the complete lines are kept, a last line without its newline is read now and again next time
+    let _turn = crate::transcript::scan::permit();
     let block = crate::transcript::scan::block_bytes();
     let mut buf = vec![0u8; block];
     let mut carry: Vec<u8> = Vec::new();
     let mut at = k.parsed_to;
     while at < size {
         let n = ((size - at) as usize).min(block);
-        let fetched = crate::transcript::shared::read_at(file, at, buf.get_mut(..n).unwrap_or_default()).ok()?;
-        if fetched > 0 {
-            crate::load::note_scan(fetched);
-        }
+        file.read_exact_at(buf.get_mut(..n).unwrap_or_default(), at).ok()?;
+        crate::load::note_scan(n as u64);
         at += n as u64;
         let mut rest = buf.get(..n).unwrap_or_default();
         while let Some(i) = rest.iter().position(|b| *b == b'\n') {
@@ -238,7 +183,33 @@ fn read_through(file: &std::fs::File, k: &mut Kept, size: u64) -> Option<Vec<u8>
         }
         carry.extend_from_slice(rest);
     }
-    Some(carry)
+    let pending = (!carry.is_empty()).then(|| make_line(k.parsed_to, &carry));
+    // the window: every line, the unfinished one last
+    let max_chars = defaults::num("transcript.evidence_max_chars") as f64;
+    let mut chars = 0usize;
+    let mut bad = false;
+    let mut all: Vec<&Line> = Vec::with_capacity(k.lines.len() + 1);
+    for l in k.lines.iter().chain(pending.iter()) {
+        bad |= l.unsure;
+        chars += l.chars;
+        all.push(l);
+    }
+    let out = f(&all, truncated, bad || chars as f64 > max_chars);
+    // keep it for the next call, with a digest of both ends
+    let fp = defaults::num("transcript.evidence_fingerprint_bytes").max(1);
+    let n = fp.min(k.parsed_to - k.base);
+    let w_bytes = weight(&k);
+    if n > 0 && w_bytes as u64 <= defaults::num("transcript.evidence_cache_entry_max_bytes") {
+        if validated != Some((k.base, k.parsed_to)) {
+            let (Some(head), Some(back)) = (digest_at(&file, k.base, n), digest_at(&file, k.parsed_to - n, n)) else { return Some(out) };
+            k.head = head;
+            k.back = back;
+        }
+        let ttl = defaults::num("transcript.evidence_cache_idle_ms");
+        let exp = (ttl > 0).then(|| crate::health::now_ms().saturating_add(ttl));
+        cache().insert_with_ttl(key, k, w_bytes, exp);
+    }
+    Some(out)
 }
 
 /// Like [`with_lines`], but a cache that cannot serve the call reads the window plainly (as [`super::host_ts::evidence_uncached`]
@@ -479,46 +450,6 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_windows_read_only_the_missing_prefix_and_appended_suffix() {
-        let p = path("overlap");
-        let body: String = (0..800).map(line).collect();
-        std::fs::write(&p, &body).unwrap();
-        let wide = body.len() as u64;
-        let narrow = wide / 2;
-        same(&p, narrow, "prime narrow");
-        let compare = |w, max| {
-            let expected = evidence_uncached(&p, w);
-            crate::load::take_scan();
-            assert_eq!(evidence(&p, w as f64), expected);
-            let read = crate::load::take_scan();
-            assert!(read <= max, "read {read} for {w}, expected at most {max}");
-        };
-        let cut = (wide - narrow) as usize;
-        let missing = cut + body.as_bytes()[cut..].iter().position(|&b| b == b'\n').unwrap() + 1;
-        compare(wide, missing as u64);
-        compare(narrow, 0);
-        compare(wide, 0);
-        let append = line(801);
-        std::fs::OpenOptions::new().append(true).open(&p).unwrap().write_all(append.as_bytes()).unwrap();
-        compare(narrow, append.len() as u64);
-        compare(wide, 0);
-    }
-
-    #[test]
-    fn a_rewrite_at_the_head_of_a_narrower_window_invalidates_the_kept_answer() {
-        let p = path("narrow-rewrite");
-        let pad = "x".repeat(defaults::num("transcript.evidence_fingerprint_bytes") as usize);
-        let body = |word| format!("{pad}\n{{\"type\":\"user\",\"content\":\"{word}\"}}\n{pad}\n");
-        let before = body("old");
-        let narrow = (before.len() - pad.len()) as u64;
-        std::fs::write(&p, &before).unwrap();
-        same(&p, before.len() as u64, "prime wide");
-        same(&p, narrow, "narrow");
-        std::fs::write(&p, body("new")).unwrap();
-        same(&p, narrow, "rewritten inside wide window");
-    }
-
-    #[test]
     fn concurrent_calls_on_one_transcript_agree_and_never_block_each_other() {
         let p = path("conc");
         let body: String = (0..1500).map(line).collect();
@@ -585,8 +516,7 @@ mod tests {
         let kept = |ring: usize| Kept {
             dev: 0,
             ino: 0,
-            window: 0,
-            requested: None,
+            stamp: (0, 0, 0, 0, 0),
             base: 0,
             parsed_to: 0,
             head: 0,

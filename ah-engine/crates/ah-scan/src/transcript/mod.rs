@@ -29,7 +29,6 @@ pub mod reader;
 pub mod record;
 pub mod registry;
 pub mod scan;
-pub mod shared;
 pub mod store;
 pub mod view;
 

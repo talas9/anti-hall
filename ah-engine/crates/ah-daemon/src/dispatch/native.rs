@@ -150,10 +150,6 @@ pub fn evaluate(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, observe:
 }
 
 fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, observe: &dyn Fn(&Entry, &Answer, u64)) -> Vec<(String, Answer)> {
-    crate::transcript::shared::during(p.get("transcript_path").and_then(Value::as_str), || evaluate_in_event(meta, p, over_cpu, observe))
-}
-
-fn evaluate_in_event(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, observe: &dyn Fn(&Entry, &Answer, u64)) -> Vec<(String, Answer)> {
     // one dispatch of the prompt event is one turn of the session, which is what the injection gate counts keepalives in
     if meta.event == crate::defaults::text("inject_gate.ups_event")
         && let Some(sid) = p.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty())
@@ -660,7 +656,14 @@ mod tests {
         assert_eq!(answers.len(), 2, "{answers:?}");
         assert!(matches!(&answers[0].1, Answer::Decided(r, _) if r.code==Some(0)), "{answers:?}");
         assert!(matches!(&answers[1].1, Answer::Decided(r, _) if r.code==Some(2) || super::super::combine::json_blocks(&r.out)), "{answers:?}");
-        assert_eq!(fetched, body.len() as u64, "{answers:?}");
+        assert!(fetched >= body.len() as u64);
+        // A session holds an identical reply only once. Give the second
+        // decision independent block state while keeping the same file.
+        let mut warm = payload;
+        warm["session_id"] = json!("shared-stop-warm");
+        let again = evaluate(&stop, &warm, &|_| false, &|_, _, _| {});
+        assert!(matches!(&again[1].1, Answer::Decided(r, _) if r.code==Some(2) || super::super::combine::json_blocks(&r.out)), "{again:?}");
+        assert_eq!(crate::load::take_scan(), 0, "a warm Stop must reuse the content");
     }
 
     /// #684: on a loaded host a Stop request spends its wall time waiting for a core (and on child processes), not computing. Past

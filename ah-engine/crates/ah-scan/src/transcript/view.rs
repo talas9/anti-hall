@@ -17,7 +17,7 @@
 use crate::defaults;
 use crate::mem::{BoundedCache, Spec};
 use std::collections::VecDeque;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::sync::OnceLock;
 
 /// What a reader asks for.
@@ -268,6 +268,9 @@ pub fn digests(path: &str, q: &DigestQuery) -> Result<Option<Digests>, Aborted> 
     // A clipped first row can fill most of the window. Reuse its boundary only for
     // an unchanged file, and still check the fingerprints and rotating records.
     let stamp = (size, m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+    // A metadata change without growth is not an append. The rewrite
+    // can be outside both fingerprints and this call's verification ring.
+    let kept = kept.filter(|k| size > k.stamp.0 || stamp == k.stamp);
     let unchanged = kept.as_ref().filter(|k| k.dev == m.dev() && k.ino == m.ino() && k.stamp == stamp);
     let fls = if let Some(k) = unchanged {
         k.base
@@ -339,10 +342,10 @@ pub fn digests(path: &str, q: &DigestQuery) -> Result<Option<Digests>, Aborted> 
     let line_max = q.line_max;
     while pos < size {
         let n = ((size - pos) as usize).min(block);
-        let Ok(fetched) = super::shared::read_at(&f, pos, buf.get_mut(..n).unwrap_or_default()) else { return Ok(None) };
-        if fetched > 0 {
-            crate::load::note_scan(fetched);
+        if f.read_exact_at(buf.get_mut(..n).unwrap_or_default(), pos).is_err() {
+            return Ok(None);
         }
+        crate::load::note_scan(n as u64);
         pos += n as u64;
         let mut rest = buf.get(..n).unwrap_or_default();
         loop {
@@ -421,7 +424,6 @@ mod tests {
     use super::*;
     use crate::transcript::scan::{Flow, Window};
     use std::io::Write;
-    use std::os::unix::fs::FileExt;
 
     fn dir(tag: &str) -> std::path::PathBuf {
         crate::tmpsweep::scratch("ah-view-", tag)
