@@ -16,6 +16,7 @@
 use crate::checks::git::tokenize::{ArithScan, js_trim, parse_heredoc_at};
 use crate::defaults;
 use rquickjs::{Ctx, Function, Object};
+use std::collections::HashMap;
 
 /// The character at `i`, as JavaScript's `s[i]` (nothing past the end).
 fn at(v: &[char], i: usize) -> Option<char> {
@@ -87,12 +88,14 @@ pub fn substitutions(text: &str) -> Vec<String> {
     let readings = [(Some(text), true), (joined.as_deref(), false), (joined.as_deref(), true), (outside.as_deref(), false), (outside.as_deref(), true)];
     for (t, comments) in readings {
         let Some(t) = t.filter(|t| !comments || t.contains('#')) else { continue };
-        let mut have = found.clone();
+        // how many of each body the readings before this one found: it adds only what it finds beyond that
+        let mut have: HashMap<String, usize> = HashMap::new();
+        for s in &found {
+            *have.entry(s.clone()).or_default() += 1;
+        }
         for s in substitutions_walk(t, comments) {
-            match have.iter().position(|h| *h == s) {
-                Some(i) => {
-                    have.swap_remove(i);
-                }
+            match have.get_mut(&s).filter(|n| **n > 0) {
+                Some(n) => *n -= 1,
                 None => found.push(s),
             }
         }
@@ -860,6 +863,16 @@ mod tests {
             assert_eq!(split_detailed(cmd).0, want, "{cmd:?}");
             assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree on {cmd:?}");
         }
+    }
+
+    /// T-1148: a later reading adds only the bodies it finds more of than the readings before it, repeats counted.
+    #[test]
+    fn repeated_substitutions_keep_their_counts_t1148() {
+        let cmd = "echo $(a) $(a) # $(a)\necho $\\\n(b) $\\\n(a)";
+        assert_eq!(substitutions(cmd), ["a", "a", "a", "a", "b"]);
+        assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree");
+        let many: String = (0..5000).map(|k| format!("$(c{k}) ")).collect();
+        assert_eq!(substitutions(&format!("echo {many}# c\necho $\\\n(z)")).len(), 5001);
     }
 
     /// T-1148: what the scopes hold grows with the number of segments, not with the square of the nesting.

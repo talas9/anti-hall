@@ -3007,11 +3007,13 @@ function extractSubstitutionsJs(s) {
   if (outside === joined) outside = null;
   for (const [t, comments] of [[s, true], [joined, false], [joined, true], [outside, false], [outside, true]]) {
     if (t === null || (comments && t.indexOf('#') < 0)) continue;
-    const have = found.slice();
+    // how many of each body the readings before this one found: it adds only what it finds beyond that
+    const have = new Map();
+    for (const x of found) have.set(x, (have.get(x) || 0) + 1);
     for (const x of extractSubstitutionsWalkJs(t, comments)) {
-      const i = have.indexOf(x);
-      if (i < 0) found.push(x);
-      else have.splice(i, 1);
+      const k = have.get(x) || 0;
+      if (k > 0) have.set(x, k - 1);
+      else found.push(x);
     }
   }
   return found;
