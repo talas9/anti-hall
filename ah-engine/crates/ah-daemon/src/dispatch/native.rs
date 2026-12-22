@@ -171,6 +171,8 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
         let started = std::time::Instant::now();
         crate::deadline::beat();
         let check = e.check.as_deref().unwrap_or("");
+        // Include entry setup and prefilters. Only registered static names may be published.
+        let _entry = checks::get(check).map(|registered| crate::deadline::checking(registered.name()));
         crate::jev::assist::set_asking_check(check);
         if crate::deadline::note_soft_overrun() {
             // the client's fail-fast wait was over before any check of this request started (it waited in the queue): this and the later

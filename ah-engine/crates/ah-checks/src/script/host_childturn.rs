@@ -21,7 +21,8 @@ use crate::meshw::ident::{self, R};
 use crate::meshw::idlock;
 use crate::meshw::store::{MeshStore, RegistryRow};
 use crate::meshw::{pull, summary};
-use rquickjs::{Ctx, Function, Object};
+use crate::script::host::bind;
+use rquickjs::{Ctx, Object};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -556,65 +557,45 @@ pub fn find_plan(inv: &Inv, id: &str, root: &str) -> R<Value> {
 
 /// Installs the child-turn host functions into the script context.
 pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
-    h.set(
-        "ctPrepare",
-        Function::new(c.clone(), |cwd: String, id: String, session: String| -> rquickjs::Result<String> {
-            with_settings(|st| {
-                let inv = inv_of(st, &cwd);
-                answer(plan(&inv, &id, &session).map(|planned| match planned {
-                    Planned::Go(p) => {
-                        PLANNED.with(|slot| *slot.borrow_mut() = vec![*p]);
-                        json!({"ok": true})
-                    }
-                    Planned::Nothing => json!({"ok": true}),
-                    Planned::Skip(why) => json!({"unsure": true, "why": why}),
-                }))
-            })
-        })?,
-    )?;
-    h.set(
-        "ctRegister",
-        Function::new(c.clone(), |cwd: String, id: String, session: String| -> rquickjs::Result<String> {
-            with_settings(|st| {
-                let inv = inv_of(st, &cwd);
-                let planned = PLANNED.with(|slot| slot.borrow_mut().pop()).filter(|p| p.asked == id);
-                let planned = match planned {
-                    Some(p) => Ok(Planned::Go(Box::new(p))),
-                    None => plan(&inv, &id, &session),
-                };
-                answer(planned.map(|planned| match planned {
-                    Planned::Go(p) => {
-                        perform(&inv, *p);
-                        json!({"ok": true})
-                    }
-                    Planned::Nothing => json!({"ok": true}),
-                    Planned::Skip(why) => json!({"unsure": true, "why": why}),
-                }))
-            })
-        })?,
-    )?;
-    h.set(
-        "ctArchived",
-        Function::new(c.clone(), |id: String, top: String, session: String| -> rquickjs::Result<String> {
-            with_settings(|st| answer(archived(&inv_of(st, &top), &id, &top, &session).map(|a| json!({"archived": a}))))
-        })?,
-    )?;
-    h.set(
-        "ctIngest",
-        Function::new(c.clone(), |key: String| -> rquickjs::Result<String> { with_settings(|st| answer(ingest_detail(&inv_of(st, ""), &key))) })?,
-    )?;
-    h.set(
-        "ctReaders",
-        Function::new(c.clone(), |key: String, id: String| -> rquickjs::Result<String> {
-            with_settings(|st| answer(readers_declared(&inv_of(st, ""), &key, &id).map(|d| json!({"declared": d}))))
-        })?,
-    )?;
-    h.set(
-        "ctFindPlan",
-        Function::new(c.clone(), |id: String, root: String| -> rquickjs::Result<String> {
-            with_settings(|st| answer(find_plan(&inv_of(st, &root), &id, &root)))
-        })?,
-    )?;
+    bind(c, h, "ctPrepare", |cwd: String, id: String, session: String| -> rquickjs::Result<String> {
+        with_settings(|st| {
+            let inv = inv_of(st, &cwd);
+            answer(plan(&inv, &id, &session).map(|planned| match planned {
+                Planned::Go(p) => {
+                    PLANNED.with(|slot| *slot.borrow_mut() = vec![*p]);
+                    json!({"ok": true})
+                }
+                Planned::Nothing => json!({"ok": true}),
+                Planned::Skip(why) => json!({"unsure": true, "why": why}),
+            }))
+        })
+    })?;
+    bind(c, h, "ctRegister", |cwd: String, id: String, session: String| -> rquickjs::Result<String> {
+        with_settings(|st| {
+            let inv = inv_of(st, &cwd);
+            let planned = PLANNED.with(|slot| slot.borrow_mut().pop()).filter(|p| p.asked == id);
+            let planned = match planned {
+                Some(p) => Ok(Planned::Go(Box::new(p))),
+                None => plan(&inv, &id, &session),
+            };
+            answer(planned.map(|planned| match planned {
+                Planned::Go(p) => {
+                    perform(&inv, *p);
+                    json!({"ok": true})
+                }
+                Planned::Nothing => json!({"ok": true}),
+                Planned::Skip(why) => json!({"unsure": true, "why": why}),
+            }))
+        })
+    })?;
+    bind(c, h, "ctArchived", |id: String, top: String, session: String| -> rquickjs::Result<String> {
+        with_settings(|st| answer(archived(&inv_of(st, &top), &id, &top, &session).map(|a| json!({"archived": a}))))
+    })?;
+    bind(c, h, "ctIngest", |key: String| -> rquickjs::Result<String> { with_settings(|st| answer(ingest_detail(&inv_of(st, ""), &key))) })?;
+    bind(c, h, "ctReaders", |key: String, id: String| -> rquickjs::Result<String> {
+        with_settings(|st| answer(readers_declared(&inv_of(st, ""), &key, &id).map(|d| json!({"declared": d}))))
+    })?;
+    bind(c, h, "ctFindPlan", |id: String, root: String| -> rquickjs::Result<String> { with_settings(|st| answer(find_plan(&inv_of(st, &root), &id, &root))) })?;
     Ok(())
 }
 

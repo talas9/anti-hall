@@ -31,6 +31,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+mod watchdog_stack;
+
 static HUP: AtomicBool = AtomicBool::new(false);
 static TERM: AtomicBool = AtomicBool::new(false);
 static INT: AtomicBool = AtomicBool::new(false);
@@ -244,10 +246,31 @@ fn request_context(req: &[u8]) -> (String, String) {
 }
 
 /// The event-log line of a stuck worker: which worker, how long without progress, the request it served and the wait it was in.
-fn stuck_detail(i: usize, doing: &crate::deadline::Doing, silent_ms: u64) -> String {
-    let wait = doing.wait.map_or_else(|| defaults::text("msg.stuck_wait_none").to_string(), |(label, kind)| format!("{label} {kind}"));
+fn stuck_detail(i: usize, doing: &crate::deadline::Doing, silent_ms: u64, stack: Option<&Path>) -> String {
+    let wait = match doing.wait {
+        Some((label, "")) => label.to_owned(),
+        Some((label, kind)) => format!("{label} {kind}"),
+        None => defaults::text("msg.stuck_wait_none").to_string(),
+    };
     let request = defaults::render("msg.request_label", &[("kind", &doing.kind), ("what", &doing.what)]);
-    defaults::render("msg.log_stuck", &[("i", &i), ("request", &request), ("wait", &wait), ("ms", &silent_ms)])
+    let unknown = defaults::text_if_shipped("msg.stuck_unknown").unwrap_or_default();
+    let cpu = |v: Option<u64>| v.map_or_else(|| unknown.to_string(), |v| v.to_string());
+    let trip = doing.cpu.read_us();
+    defaults::render(
+        "msg.log_stuck",
+        &[
+            ("i", &i),
+            ("request", &request),
+            ("wait", &wait),
+            ("ms", &silent_ms),
+            ("id", &doing.request_id),
+            ("check", &doing.check.unwrap_or(unknown)),
+            ("host", &doing.host.unwrap_or(unknown)),
+            ("beat_cpu", &cpu(doing.cpu.beat_us)),
+            ("trip_cpu", &cpu(trip)),
+            ("stack", &stack.and_then(Path::to_str).unwrap_or(unknown)),
+        ],
+    )
 }
 
 /// The verb of a control request (`CTL <verb> ...`), empty for any other request: the verb only, never its arguments.
@@ -2207,6 +2230,7 @@ fn worker(sh: Arc<Shared>, idx: usize) {
             crate::overload::count(defaults::text(what), class, event);
         }
         crate::overload::set_request_shed(floor || late);
+        crate::deadline::sample_beat();
         sh.busy_since[idx].store(sh.ms() + 1, SeqCst);
         // #857 R7: recorders may follow the reply only behind a session barrier (the queue is on and the request named its session)
         crate::dispatch::recorders::begin(crate::overload::enabled() && item.session.is_some());
@@ -2460,8 +2484,14 @@ fn watchdog(sh: Arc<Shared>) {
         for (i, b) in sh.busy_since.iter().enumerate() {
             let since = b.load(SeqCst);
             if since != 0 && now.saturating_sub(since - 1) > stuck_ms {
-                let doing = sh.busy_doing[i].lock().unwrap_or_else(|e| e.into_inner()).clone();
-                let detail = stuck_detail(i, &doing, now.saturating_sub(since - 1));
+                // Never wait on a lock held by the very thread we suspect is hung.
+                let doing = match sh.busy_doing[i].try_lock() {
+                    Ok(d) => d.clone(),
+                    Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner().clone(),
+                    Err(std::sync::TryLockError::WouldBlock) => crate::deadline::Doing::default(),
+                };
+                let target = watchdog_stack::start();
+                let detail = stuck_detail(i, &doing, now.saturating_sub(since - 1), target.as_deref());
                 let kind = watchdog_exit(load, "stuck", &detail, defaults::text("msg.failure_stuck"));
                 sh.telemetry.with_metrics(|m| m.inc("watchdog_exits", &[("kind", kind), ("code", "stuck")]));
                 begin_drain(&sh, "stuck", defaults::text("msg.exit_reason_stuck"), true);
@@ -3700,7 +3730,7 @@ mod tests {
         client.shutdown(std::net::Shutdown::Write).unwrap();
         serve_conn(server, &sh, Duration::ZERO, 0);
         let doing = slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let line = stuck_detail(0, &doing, 9000);
+        let line = stuck_detail(0, &doing, 9000, None);
         assert!(line.contains("CTL ping") && !line.contains("secret"), "the stuck line names the verb only: {line}");
         let text = std::fs::read_to_string(crate::paths::dir().join(defaults::text("files.mem_log"))).unwrap_or_default();
         let logged = text
@@ -4032,12 +4062,17 @@ mod tests {
 
     #[test]
     fn a_stuck_worker_line_names_its_request_and_its_wait_but_no_arguments() {
-        let doing = crate::deadline::Doing { kind: "CTL".into(), what: "telemetry".into(), wait: Some((defaults::text("storage.wait_label"), "barrier")) };
-        let line = stuck_detail(2, &doing, 8123);
+        let doing = crate::deadline::Doing {
+            kind: "CTL".into(),
+            what: "telemetry".into(),
+            wait: Some((defaults::text("storage.wait_label"), "barrier")),
+            ..Default::default()
+        };
+        let line = stuck_detail(2, &doing, 8123, None);
         assert!(line.contains("worker 2") && line.contains("8123 ms") && line.contains("CTL telemetry") && line.contains("db write barrier"), "{line}");
-        let dispatch = crate::deadline::Doing { kind: "D".into(), what: "PreToolUse".into(), wait: None };
-        assert!(stuck_detail(1, &dispatch, 9000).contains("D PreToolUse"), "a dispatch names its hook event");
-        let idle = stuck_detail(0, &crate::deadline::Doing::default(), 9000);
+        let dispatch = crate::deadline::Doing { kind: "D".into(), what: "PreToolUse".into(), ..Default::default() };
+        assert!(stuck_detail(1, &dispatch, 9000, None).contains("D PreToolUse"), "a dispatch names its hook event");
+        let idle = stuck_detail(0, &crate::deadline::Doing::default(), 9000, None);
         assert!(idle.contains(defaults::text("msg.stuck_wait_none")), "{idle}");
         assert_eq!(control_verb(b"CTL telemetry summary window=7d secret=abc\n"), "telemetry", "the verb only");
         assert_eq!(control_verb(b"D 1\n{\"hook_event_name\":\"Stop\"}"), "", "only a control request has a verb");

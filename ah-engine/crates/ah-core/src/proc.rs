@@ -315,7 +315,11 @@ fn run_inner(mut cmd: Command, stdin: Stdio, what: &str, limit: Limit, poll: Dur
     }
     apply_git_env(&mut cmd);
     cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
-    let mut child = match cmd.spawn() {
+    let spawned = {
+        let _wait = defaults::text_if_shipped("msg.stuck_spawn").map(|label| crate::deadline::waiting(label, ""));
+        cmd.spawn()
+    };
+    let mut child = match spawned {
         Ok(c) => c,
         Err(e) => {
             let detail = defaults::render("msg.log_proc_spawn", &[("what", &what), ("code", &format!("os{}", e.raw_os_error().unwrap_or(0))), ("err", &e)]);

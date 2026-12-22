@@ -32,7 +32,8 @@ use crate::meshw::common::Inv;
 use crate::meshw::ident::{self, R};
 use crate::meshw::idlock::{devswarm_root, is_safe_id};
 use crate::meshw::rosterrows::Windows;
-use rquickjs::{Ctx, Function, Object};
+use crate::script::host::bind;
+use rquickjs::{Ctx, Object};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -563,96 +564,57 @@ pub fn fold_of(inv: &Inv, id: &str, present: &[String], app_builder: Option<&str
 
 /// Installs the parent-inbox host functions into the script context.
 pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
-    h.set("piAppDb", Function::new(c.clone(), || -> rquickjs::Result<bool> { with_settings(|st| app_db_present(&st.home, &st.env)) })?)?;
-    h.set(
-        "piSnap",
-        Function::new(c.clone(), |window_ms: f64, now: f64| -> rquickjs::Result<String> {
-            with_settings(|st| answer(load_snap(&st.home, &st.env, window_ms, now)))
-        })?,
-    )?;
-    h.set(
-        "piWs",
-        Function::new(c.clone(), |id: Option<String>, wt: Option<String>, now: f64| -> rquickjs::Result<String> {
-            with_settings(|_| answer(ws_of(id.as_deref(), wt.as_deref(), now)))
-        })?,
-    )?;
-    h.set(
-        "piRow",
-        Function::new(c.clone(), |id: String, wt: Option<String>, sid: Option<String>, key: String, now: f64| -> rquickjs::Result<String> {
-            with_settings(|st| answer(row_state(&inv_of(st, now), &id, wt.as_deref(), sid.as_deref(), &key)))
-        })?,
-    )?;
-    h.set(
+    bind(c, h, "piAppDb", || -> rquickjs::Result<bool> { with_settings(|st| app_db_present(&st.home, &st.env)) })?;
+    bind(c, h, "piSnap", |window_ms: f64, now: f64| -> rquickjs::Result<String> { with_settings(|st| answer(load_snap(&st.home, &st.env, window_ms, now))) })?;
+    bind(c, h, "piWs", |id: Option<String>, wt: Option<String>, now: f64| -> rquickjs::Result<String> {
+        with_settings(|_| answer(ws_of(id.as_deref(), wt.as_deref(), now)))
+    })?;
+    bind(c, h, "piRow", |id: String, wt: Option<String>, sid: Option<String>, key: String, now: f64| -> rquickjs::Result<String> {
+        with_settings(|st| answer(row_state(&inv_of(st, now), &id, wt.as_deref(), sid.as_deref(), &key)))
+    })?;
+    bind(
+        c,
+        h,
         "piActivity",
-        Function::new(
-            c.clone(),
-            |id: String, wt: Option<String>, sid: Option<String>, last_out: Option<f64>, key: String, now: f64| -> rquickjs::Result<String> {
-                with_settings(|st| answer(activity_of(&inv_of(st, now), &id, wt.as_deref(), sid.as_deref(), last_out.filter(|x| x.is_finite()), &key)))
-            },
-        )?,
+        |id: String, wt: Option<String>, sid: Option<String>, last_out: Option<f64>, key: String, now: f64| -> rquickjs::Result<String> {
+            with_settings(|st| answer(activity_of(&inv_of(st, now), &id, wt.as_deref(), sid.as_deref(), last_out.filter(|x| x.is_finite()), &key)))
+        },
     )?;
-    h.set(
-        "piMarker",
-        Function::new(c.clone(), |id: String, wt: Option<String>, sid: Option<String>| -> rquickjs::Result<String> {
-            with_settings(|st| {
-                answer(marker_archived(Path::new(&st.home), &id, wt.as_deref().filter(|s| !s.is_empty()), sid.as_deref()).map(|b| json!({"archived": b})))
-            })
-        })?,
-    )?;
-    h.set(
-        "piApp",
-        Function::new(c.clone(), |id: String, wt: Option<String>, key: String, now: f64| -> rquickjs::Result<String> {
-            with_settings(|st| {
-                let inv = inv_of(st, now);
-                answer(Windows::new(&inv, &key).app_archived(&id, wt.as_deref().filter(|s| !s.is_empty())).map(|b| json!({"archived": b})))
-            })
-        })?,
-    )?;
-    h.set(
-        "piIgnored",
-        Function::new(c.clone(), |id: String| -> rquickjs::Result<bool> { with_settings(|st| is_safe_id(&id) && archive_ignored(Path::new(&st.home), &id)) })?,
-    )?;
-    h.set("piPid", Function::new(c.clone(), |pid: f64| -> rquickjs::Result<Option<bool>> { Ok(liveness::pid_is_alive(pid, None)) })?)?;
-    h.set(
-        "piAppChildren",
-        Function::new(c.clone(), |wt: String, now: f64| -> rquickjs::Result<String> {
-            with_settings(|st| answer(ensure_snap(&st.home, &st.env, now).and_then(|()| app_children(&wt))))
-        })?,
-    )?;
-    h.set(
-        "piFinish",
-        Function::new(c.clone(), |id: String, wt: Option<String>, now: f64| -> rquickjs::Result<String> {
-            with_settings(|st| answer(finish_of(&inv_of(st, now), &id, wt.as_deref())))
-        })?,
-    )?;
-    h.set("piMeshId", Function::new(c.clone(), |wt: String| -> rquickjs::Result<String> { with_settings(|_| answer(mesh_id_of(&wt))) })?)?;
-    h.set("piProgress", Function::new(c.clone(), |wt: String| -> rquickjs::Result<String> { with_settings(|_| answer(progress_of(&wt))) })?)?;
-    h.set(
-        "piSessionPid",
-        Function::new(c.clone(), |sid: String| -> rquickjs::Result<String> {
-            with_settings(|st| answer(liveness::session_state(Path::new(&st.home), &sid).map(|v| json!({"alive": v}))))
-        })?,
-    )?;
-    h.set("piJev", Function::new(c.clone(), || -> rquickjs::Result<bool> { with_settings(|st| crate::meshw::common::jev_maybe_enabled(&inv_of(st, 0.0))) })?)?;
-    h.set(
-        "piDerive",
-        Function::new(c.clone(), |key: String, now: f64| -> rquickjs::Result<String> { with_settings(|st| answer(derive_text(&inv_of(st, now), &key))) })?,
-    )?;
-    h.set(
-        "piDrift",
-        Function::new(c.clone(), |wt: String, anchor: String, current: String, tp: Option<String>| -> rquickjs::Result<String> {
-            with_settings(|st| answer(drift_of(Path::new(&st.home), &wt, &anchor, &current, tp.as_deref())))
-        })?,
-    )?;
-    h.set(
-        "piFold",
-        Function::new(c.clone(), |id: String, present: String, app_builder: Option<String>, key: String, now: f64| -> rquickjs::Result<String> {
-            with_settings(|st| {
-                let present: Vec<String> = serde_json::from_str(&present).unwrap_or_default();
-                answer(fold_of(&inv_of(st, now), &id, &present, app_builder.as_deref(), &key))
-            })
-        })?,
-    )?;
+    bind(c, h, "piMarker", |id: String, wt: Option<String>, sid: Option<String>| -> rquickjs::Result<String> {
+        with_settings(|st| {
+            answer(marker_archived(Path::new(&st.home), &id, wt.as_deref().filter(|s| !s.is_empty()), sid.as_deref()).map(|b| json!({"archived": b})))
+        })
+    })?;
+    bind(c, h, "piApp", |id: String, wt: Option<String>, key: String, now: f64| -> rquickjs::Result<String> {
+        with_settings(|st| {
+            let inv = inv_of(st, now);
+            answer(Windows::new(&inv, &key).app_archived(&id, wt.as_deref().filter(|s| !s.is_empty())).map(|b| json!({"archived": b})))
+        })
+    })?;
+    bind(c, h, "piIgnored", |id: String| -> rquickjs::Result<bool> { with_settings(|st| is_safe_id(&id) && archive_ignored(Path::new(&st.home), &id)) })?;
+    bind(c, h, "piPid", |pid: f64| -> rquickjs::Result<Option<bool>> { Ok(liveness::pid_is_alive(pid, None)) })?;
+    bind(c, h, "piAppChildren", |wt: String, now: f64| -> rquickjs::Result<String> {
+        with_settings(|st| answer(ensure_snap(&st.home, &st.env, now).and_then(|()| app_children(&wt))))
+    })?;
+    bind(c, h, "piFinish", |id: String, wt: Option<String>, now: f64| -> rquickjs::Result<String> {
+        with_settings(|st| answer(finish_of(&inv_of(st, now), &id, wt.as_deref())))
+    })?;
+    bind(c, h, "piMeshId", |wt: String| -> rquickjs::Result<String> { with_settings(|_| answer(mesh_id_of(&wt))) })?;
+    bind(c, h, "piProgress", |wt: String| -> rquickjs::Result<String> { with_settings(|_| answer(progress_of(&wt))) })?;
+    bind(c, h, "piSessionPid", |sid: String| -> rquickjs::Result<String> {
+        with_settings(|st| answer(liveness::session_state(Path::new(&st.home), &sid).map(|v| json!({"alive": v}))))
+    })?;
+    bind(c, h, "piJev", || -> rquickjs::Result<bool> { with_settings(|st| crate::meshw::common::jev_maybe_enabled(&inv_of(st, 0.0))) })?;
+    bind(c, h, "piDerive", |key: String, now: f64| -> rquickjs::Result<String> { with_settings(|st| answer(derive_text(&inv_of(st, now), &key))) })?;
+    bind(c, h, "piDrift", |wt: String, anchor: String, current: String, tp: Option<String>| -> rquickjs::Result<String> {
+        with_settings(|st| answer(drift_of(Path::new(&st.home), &wt, &anchor, &current, tp.as_deref())))
+    })?;
+    bind(c, h, "piFold", |id: String, present: String, app_builder: Option<String>, key: String, now: f64| -> rquickjs::Result<String> {
+        with_settings(|st| {
+            let present: Vec<String> = serde_json::from_str(&present).unwrap_or_default();
+            answer(fold_of(&inv_of(st, now), &id, &present, app_builder.as_deref(), &key))
+        })
+    })?;
     Ok(())
 }
 

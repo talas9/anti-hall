@@ -1162,6 +1162,47 @@ fn stalled_loop_triggers_clean_exit_and_next_client_respawns() {
 }
 
 #[test]
+fn native_sleep_identifies_the_check_and_host_and_does_not_wait_for_a_hung_sampler() {
+    let mut e = Env::new_no_prime("wst", &[("AH_ENGINE_STUCK_MS", "600"), ("AH_ENGINE_WATCHDOG_TICK_MS", "100")]);
+    let root = e.dir.join("plugin");
+    copy_dir(&plugin_root().join("engine"), &root.join("engine"));
+    for k in ["AH_ENGINE_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT"] {
+        e.extra.push((k.into(), root.display().to_string()));
+    }
+    let check = root.join("engine/logic/command.js");
+    let body = std::fs::read_to_string(&check).unwrap();
+    let marker = "function decide(p, opts, event) {";
+    assert!(body.contains(marker));
+    std::fs::write(check, body.replacen(marker, &format!("{marker} ah.sleep(5000);"), 1)).unwrap();
+    // The sampler signals that it actually started. It cannot finish before
+    // the watchdog's independent forced exit unless its group is killed.
+    let settings = root.join("engine/defaults/engine.toml");
+    let mut text = std::fs::read_to_string(&settings).unwrap();
+    let mark = e.dir.join("sampler-started");
+    let from = text.find("[daemon.stack_tool]").unwrap();
+    let start = from + text[from..].find("value = ").unwrap();
+    let end = start + text[start..].find('\n').unwrap();
+    text.replace_range(start..end, &format!(r#"value = ["/bin/sh", "-c", 'touch "$1"; sleep 30', "sampler", "{}"]"#, mark.display()));
+    std::fs::write(settings, text).unwrap();
+    e.prime_defaults_cache();
+    e.warm();
+    let old = e.pid().unwrap();
+    let input = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo private-sentinel"}}"#;
+    let _ = e.dispatch("PreToolUse", input);
+    assert!(wait_for(|| !alive(old)), "stuck native call must end the daemon{}", e.diag());
+    let log = std::fs::read_to_string(e.eng().join("ah-engine.log")).unwrap();
+    let line = log.lines().find(|s| s.contains(" stuck ") && s.contains("check=command ")).unwrap_or_else(|| panic!("no command trip{}", e.diag()));
+    for field in ["D PreToolUse", "host=sleep ", &format!("request={old}-"), "beat_cpu_us=", "trip_cpu_us=", "stack_target="] {
+        assert!(line.contains(field), "{field} absent from {line}");
+    }
+    assert!(!line.contains("private-sentinel"), "{line}");
+    assert!(mark.exists(), "sampler never ran: {line}");
+    let duration = mark.metadata().unwrap().modified().unwrap().elapsed().unwrap();
+    eprintln!("{line} sampler start to observed exit {duration:?}");
+    assert!(duration < common::scaled(Duration::from_secs(4)), "forced exit waited for the sampler");
+}
+
+#[test]
 fn stuck_worker_triggers_exit() {
     let e = Env::new("stuck", &[("AH_ENGINE_STUCK_MS", "400"), ("AH_ENGINE_WATCHDOG_TICK_MS", "100")]);
     e.warm();

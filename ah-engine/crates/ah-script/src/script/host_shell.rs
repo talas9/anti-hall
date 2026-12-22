@@ -15,7 +15,8 @@
 
 use crate::checks::git::tokenize::{ArithScan, js_trim, parse_heredoc_at};
 use crate::checks::guardkit::text::is_js_space;
-use rquickjs::{Ctx, Function, Object};
+use crate::script::host::bind;
+use rquickjs::{Ctx, Object};
 
 /// The character at `i`, as JavaScript's `s[i]` (nothing past the end).
 fn at(v: &[char], i: usize) -> Option<char> {
@@ -358,15 +359,12 @@ pub fn split_detailed(text: &str) -> (Vec<String>, Vec<&'static str>) {
 
 /// Add the shell scanners to `ahHost`.
 pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
-    h.set("shellTokenize", Function::new(c.clone(), |s: String| tokenize(&s))?)?;
-    h.set("shellSubstitutions", Function::new(c.clone(), |s: String| substitutions(&s))?)?;
-    h.set(
-        "shellSplit",
-        Function::new(c.clone(), |s: String| -> Vec<Vec<String>> {
-            let (segments, delims) = split_detailed(&s);
-            vec![segments, delims.into_iter().map(str::to_string).collect()]
-        })?,
-    )?;
+    bind(c, h, "shellTokenize", |s: String| tokenize(&s))?;
+    bind(c, h, "shellSubstitutions", |s: String| substitutions(&s))?;
+    bind(c, h, "shellSplit", |s: String| -> Vec<Vec<String>> {
+        let (segments, delims) = split_detailed(&s);
+        vec![segments, delims.into_iter().map(str::to_string).collect()]
+    })?;
     Ok(())
 }
 

@@ -48,6 +48,7 @@ pub fn get(name: &str) -> Option<&'static dyn Check> {
 /// the check's failure policy decides (`script::failed`). Evaluating with no home and default switches
 /// would read a gate that is on as off and allow what Node blocks. With [`CHECKS_HOST`] empty the answer is a deferral.
 pub fn run_env_guarded(check: &dyn Check, subject: &Subject<'_>, payload: &Value, opts: &Value, env: &RequestEnv) -> Option<Verdict> {
+    let _check = crate::deadline::checking(check.name());
     let Some(h) = host() else { return Some(Verdict::Defer) };
     // the bytes this check (or its script) allocates are measured here, the one place every caller (the dispatcher, the hook path,
     // diagnostics) runs a check through; the observer reads the note when the check finishes

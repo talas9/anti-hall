@@ -529,6 +529,35 @@ value = 10000
 env = "AH_ENGINE_RSS_CHECK_MS"
 unit = "ms"
 
+[daemon.stack_tool]
+doc = "Fixed argv for a worker stall. The only substitution is the daemon PID. The tool must return a stack on stdout. An empty array disables capture. Locked to the shipped plugin."
+value = ["/usr/bin/sample", "{pid}", "0.1", "5", "-mayDie", "-file", "/dev/stdout"]
+
+[daemon.stack_timeout_ms]
+doc = "Hard timeout for the detached sampler, including spawn and output collection. Forced exit never waits for it. Keep this below daemon.drain_grace_ms."
+value = 850
+min = 1
+unit = "ms"
+
+[daemon.stack_dir]
+doc = "Private directory immediately inside the engine state directory for watchdog reports."
+value = "watchdog-stacks"
+
+[daemon.stack_prefix]
+doc = "Prefix of watchdog reports in daemon.stack_dir. Only files with this prefix and a numeric timestamp participate in retention."
+value = "worker-stack-"
+
+[daemon.stack_keep]
+doc = "Maximum number of recent worker stack reports retained."
+value = 3
+min = 1
+
+[daemon.stack_bytes]
+doc = "Maximum bytes saved per stack report, also limited by the engine process-output cap."
+value = 1048576
+min = 1
+unit = "bytes"
+
 [daemon.stuck_ms]
 doc = "A worker that makes no progress on its request for longer than this trips a drain and exit (a hung worker). Progress is a check starting or finishing and the script interpreter running, so a worker a loaded machine only slows down is not stuck; the time without progress is what a blocked host call (a lock, a child process, a disk sync) adds. R0: multiplied by the watchdog's load factor (daemon.watchdog_load_scale_max_permille); an exit taken under load (health.load_exit_per_core_permille) does not count toward the crash-loop rule."
 value = 8000
