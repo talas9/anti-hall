@@ -1019,6 +1019,25 @@ mod tests {
 
     const LONG: std::time::Duration = std::time::Duration::from_secs(30);
 
+    #[test]
+    fn the_shipped_pretooluse_chain_gives_command_400_ms_and_keeps_the_tail_block() {
+        let p = bash_pkill();
+        let event = "PreToolUse";
+        let _ = run_chain(event, &p, &[], 0); // warm the real list before timing the held scan
+        let entries = table::select("claude", event, &p, None);
+        let command = entries.iter().position(|e| e.check.as_deref() == Some("command")).unwrap();
+        let after = &entries[command + 1..];
+        crate::deadline::begin(std::time::Instant::now() - std::time::Duration::from_millis(80));
+        crate::deadline::set_event(event);
+        let cap = budget(after, "command", event);
+        crate::deadline::end();
+        let held = [("command", std::time::Duration::from_millis(400), Some(r#"{"block":"command verdict"}"#))];
+        let (got, reasons, _) = run_chain(event, &p, &held, 80);
+        let cuts = CUT_LINES.with(|l| l.borrow().clone());
+        assert!(blocks(&got, "command-guard"), "cap at 80 ms: {cap:?}, drops: {reasons:?}, cuts: {cuts:?}");
+        assert!(blocks(&got, "broad-kill-guard"), "the later guard must answer too: {reasons:?}");
+    }
+
     /// #763: ONE slow check must not use up the request clock the guards after it need. coordinator-work-guard (open, so it may be cut)
     /// runs a scan that only ends at its cut, through the real script call: on dev it ran to the request's hard deadline and every open
     /// guard behind it was dropped (`hard_deadline`), so the `pkill` block of broad-kill-guard was lost.
