@@ -174,6 +174,38 @@ value = ["primary", "sub-orchestrator", "teammate"]
 doc = "The flag of the done signal that names the caller's role."
 value = "--role"
 
+[auto_rotate.clear_verb]
+doc = "The word of `ah-engine handovers` that asks for a clear of the caller's own session now."
+value = "clear"
+
+[auto_rotate.clear_cancel_flag]
+doc = "The flag of `handovers clear` that takes the request back."
+value = "--cancel"
+
+[auto_rotate.clear_codex_env]
+doc = "The environment variable that shows a Codex shell; without a known rollout such a session's order is left to its Stop check."
+value = "CODEX_THREAD_ID"
+
+[auto_rotate.demand_prefix]
+doc = "File name start of a session's live request for a clear (`<prefix><sanitized session id><ext>` under auto_rotate.dir): session id, time asked, how, and when it was cancelled."
+value = "demand-"
+
+[auto_rotate.msg_clear_no_session]
+doc = "Refusal of `handovers clear`: no session id in the environment. Placeholder: {vars}."
+value = "no session: this command clears only its own session and takes none from you (it needs {vars} in its environment)."
+
+[auto_rotate.msg_clear_cmd]
+doc = "The command that asks for a clear now. Placeholders: {bin}, {verb}."
+value = "{bin} handovers {verb}"
+
+[auto_rotate.msg_done_owner]
+doc = "What the done signal prints when it recorded the handover of a main session the engine cannot clear (a plain terminal, or auto-rotate off). Placeholders: {path}, {role}, {line} (what the owner types)."
+value = "recorded: {path} (role {role}). Your handover is saved. The engine cannot clear this session: end your turn and tell the owner: {line}"
+
+[auto_rotate.msg_done_no_clear]
+doc = "What the done signal prints when it recorded the handover and no clear follows. Placeholders: {path}, {role}, {cmd} (auto_rotate.msg_clear_cmd)."
+value = "recorded: {path} (role {role}). Your handover is saved. No clear follows: this session is below its context point and none was asked for. To clear it now run `{cmd}`."
+
 [auto_rotate.done_verb]
 doc = "The word of `ah-engine handovers` that gives the done signal."
 value = "done"
@@ -257,7 +289,7 @@ value = "(--role must be one of {roles}; the engine's record, {role}, is used)"
 
 [auto_rotate.resume_prompts]
 doc = "The prompt that starts the new context, by role word (auto_rotate.done_roles); a role without a row, or a clear with no role on record, uses auto_rotate.resume_prompt. Placeholder: {path} (the handover)."
-value = { primary = "anti-hall: this session was cleared at its context point. You are the primary. Continue from the handover at {path}: read it in full first, check what it lists as running or done before touching it, then carry out its next action. Nobody needs to confirm.", sub-orchestrator = "anti-hall: this session was cleared at its context point. You are a sub-orchestrator. Continue from the handover at {path}: read it in full first, check your workspace's children and the mesh for what happened meanwhile, report to your parent only what changed, then carry out its next action. Nobody needs to confirm.", teammate = "anti-hall: this session was cleared at its context point. You are a teammate. Continue from the handover at {path}: read it in full first, then carry out its next action and report to your lead when it is done. Nobody needs to confirm." }
+value = { primary = "anti-hall: this session was cleared (at its context point, or on request). You are the primary. Continue from the handover at {path}: read it in full first, check what it lists as running or done before touching it, then carry out its next action. Nobody needs to confirm.", sub-orchestrator = "anti-hall: this session was cleared (at its context point, or on request). You are a sub-orchestrator. Continue from the handover at {path}: read it in full first, check your workspace's children and the mesh for what happened meanwhile, report to your parent only what changed, then carry out its next action. Nobody needs to confirm.", teammate = "anti-hall: this session was cleared (at its context point, or on request). You are a teammate. Continue from the handover at {path}: read it in full first, then carry out its next action and report to your lead when it is done. Nobody needs to confirm." }
 
 [auto_rotate.resume_orders]
 doc = "The resume pointer (as auto_rotate.resume_order) by role word; a role without a row uses auto_rotate.resume_order. Placeholder: {path}."
@@ -562,10 +594,10 @@ value = "poke"
 
 [auto_rotate.resume_prompt]
 doc = "The prompt that starts the new context. Placeholder: {path} (the handover)."
-value = "anti-hall: this session was cleared at its context point. Continue from the handover at {path}: read it in full first, then carry out its next action. Nobody needs to confirm."
+value = "anti-hall: this session was cleared (at its context point, or on request). Continue from the handover at {path}: read it in full first, then carry out its next action. Nobody needs to confirm."
 
 [auto_rotate.resume_order]
-doc = "Added to the resume pointer of a session cleared at its context point. Placeholder: {path}."
+doc = "Added to the resume pointer of a cleared session. Placeholder: {path}."
 value = "Do now: read {path} in full, rebuild the task list from it, then go on with its next action without asking. Do not start anything again that it lists as running or done: check it first."
 
 [auto_rotate.resume_running]

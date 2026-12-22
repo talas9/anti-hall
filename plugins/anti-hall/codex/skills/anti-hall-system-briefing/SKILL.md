@@ -91,6 +91,7 @@ files on disk. Codex has no `/config` panel and no statusline hook; skills are n
 | `simplify` | trimming recent code without changing behaviour |
 | `debt` | registering or auditing deliberate shortcuts |
 | `handover` | end of session, before `/clear` or `/compact`, or when auto-handover asks |
+| `clear` | the owner asks to clear the session now |
 | `doctor` | "is anti-hall working?", guards not firing, repairs |
 | `update` | "update anti-hall" / "is it current?" |
 | `activate` | first-run setup |

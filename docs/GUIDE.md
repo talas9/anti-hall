@@ -787,6 +787,7 @@ Invoke via slash command:
   accept the optional `--component`, `--cause` and `--regression-of` fields.
 - **`/anti-hall:afk`** — AFK mode: agents work silently and log a milestone digest while
   you are away; `back`, `progress`, `afk status`, and switching idle detection off.
+- **`/anti-hall:clear`** — clears the session on request instead of waiting for the context point: `ah-engine handovers clear`, or the typed words "clear session" / "handover and clear" (`autoHandover.clearWords`). Same sequence: handover, `handovers done`, turn ends, the chat is cleared and resumed. A complete handover that nothing followed is reused; "don't clear" or `--cancel` takes it back. Codex: `anti-hall-clear`.
 - **`/anti-hall:tasks-reconcile`** — reconciles the session task list with its task store:
   logs finished tasks, merges duplicates, re-ranks, fills free window slots (the task list
   window, default 5 active) and rewrites the backlog line. Use at resume or when a guard
@@ -1359,6 +1360,7 @@ Derived from the settings schema; if a row disagrees with `settings show --all`,
 | `autoHandover.enabled` | `true` | — | Write an automatic handover before context runs out. |
 | `autoHandover.pct` | `70` [1..99] | `ANTIHALL_AUTO_HANDOVER_PCT` | The context point as a percent of the session's real window (the point is the lowest of this, `maxTokens`, `workspaceMaxTokens` and the compaction gap). |
 | `autoHandover.maxTokens` | `400000` [0..] | `ANTIHALL_AUTO_HANDOVER_MAX_TOKENS` | The context point in tokens on a large window: a 200k model hands over at 140k (`pct`), a 1M model at 400k. The point also stays `ctxbudget.handover_gap_tokens` (45000) below a compaction point `CLAUDE_CODE_AUTO_COMPACT_WINDOW` states (the window minus about 33.5k); the saved value is never edited. `0` = only `pct` and the gap count. |
+| `autoHandover.clearWords` | `true` | — | Typed words such as "clear session" ask for a handover and a clear now; "don't clear" takes it back |
 | `autoHandover.nag` | `true` | — | Nag (remind) the user when a handover is due but not yet written. |
 | `autoRotate.enabled` | `true` | `ANTIHALL_AUTO_ROTATE` | Clear an idle Claude or Codex chat in Orca after a fresh handover and resume it in a new context. Terminals keep the advisory. |
 | `autoRotate.delayMs` | `15000` [1000..] | — | How long after the Stop hook the clear may be sent, so it never lands inside a turn. |

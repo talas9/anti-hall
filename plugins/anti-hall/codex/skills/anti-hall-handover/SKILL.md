@@ -320,6 +320,13 @@ as `.anti-hall/progress/INDEX.md`:
    summary of what was captured. Don't summarize the paths away; list them.
 7. When an auto-handover order (or the pause nag) named a done command, run it as your very last step, with the exact path of the `HANDOVER*.md` you wrote: `ah-engine handovers done <absolute path> --role <primary|sub-orchestrator|teammate>`. It checks the file is complete and is this session's own handover inside its own workspace, and records it so the engine finds it wherever you saved it (a submodule included). Read its answer: on a refusal do what it says and run it again; on success do nothing else and end your turn. The engine's own record of your role decides the role (a different one you name is only noted). It never clears anything itself: the clear happens only after your turn ends and only in a Claude chat the engine can clear; on Codex it only records the handover, and its owner starts the next context.
 
+## Clear on demand
+
+The owner does not have to wait for the context point: `ah-engine handovers clear` (the `anti-hall-clear` skill, or the typed words "clear session" /
+"handover and clear") runs the same sequence now. Follow its answer: write the handover, run the done command, end your turn. A complete
+handover that nothing followed is taken as it is. "don't clear" or `handovers clear --cancel` takes the request back; it also ends after
+two hours and with the session. A plain `handovers done` below the context point only records the handover.
+
 ## Automatic resume
 
 A companion SessionStart hook, `handover-resume`, closes the loop so a
