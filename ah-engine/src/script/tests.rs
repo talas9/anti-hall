@@ -882,7 +882,8 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         let got = golden::verdict_json(&got, &l);
         // a frozen "defer" (the script could not answer; Node was to decide) is now decided by the check's failure policy: an allow, or a block for a fail-closed guard
         let policy = c["expect"] == json!({"v": "defer"}) && (got == json!({"v": "allow"}) || got["v"] == "block");
-        let expect = golden::intended(&c["expect"]);
+        // `expect_now` (beside an `accept` reason): an answer that differs from the recorded one on purpose
+        let expect = golden::intended(c.get("expect_now").unwrap_or(&c["expect"]));
         let mut ok = golden::intended(&got) == expect || policy;
         if c.get("watch").is_some() {
             let w = golden::watched_all_pub(c, &l);
@@ -3484,8 +3485,8 @@ fn burn_breaker_a_commit_lifts_only_when_it_changed_the_tree_1533() {
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
-/// PR #1533: a command is judged only when its blanks are the ones the shell splits words on (burn.shell_space). The word splitter splits on
-/// every character JavaScript calls white space (`is_js_space`), so any other one of them would be read as a word break the shell does
+/// PR #1533: a command is judged only when its blanks are the ones the shell splits words on (burn.shell_space). The patterns' blank
+/// class is wider (JavaScript's white space, `is_js_space`), so any other one of them would be read as a word break the shell does
 /// not make: each is refused, in a commit message too. Judged only, never run.
 #[test]
 fn burn_breaker_only_the_shells_blanks_separate_words_1533() {
@@ -3514,6 +3515,148 @@ fn burn_breaker_only_the_shells_blanks_separate_words_1533() {
     assert!(['\r', '\u{a0}', '\u{feff}'].iter().all(|c| odd.contains(c)), "the splitter's set holds them: {odd:?}");
     assert!(open.is_empty(), "must stay paused: {open:#?}");
     assert!(paused.is_empty(), "must pass: {paused:#?}");
+}
+
+/// T-1148: the shell joins a word split by a backslash-newline, so a denied option split that way is still denied.
+#[test]
+fn burn_breaker_an_option_split_by_a_backslash_newline_is_still_denied_t1148() {
+    let h = home("burn-breaker-t1148-join");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let open: Vec<&str> = [
+        "git commit -m x && git log --out\\\nput=/w/x",
+        "git commit -m x && git log \"--out\\\nput=/w/x\"",
+        "git commit -m x && git push --rece\\\nive-pack=/w/x origin",
+    ]
+    .into_iter()
+    .filter(|c| !blocked(c))
+    .collect();
+    let paused: Vec<&str> =
+        ["git commit \\\n -m x", "git commit -m 'two \\\nlines'", "git add -A && \\\ngit commit -m x"].into_iter().filter(|c| blocked(c)).collect();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
+}
+
+/// T-1148: a commit whose single-quoted message holds `$`, a backtick or a dashed word passes with a plain output tail too. An
+/// expansion, or such text in double quotes, stays refused with a tail.
+#[test]
+fn burn_breaker_a_literal_message_with_a_tail_passes_t1148() {
+    let h = home("burn-breaker-t1148-tail");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let paused: Vec<&str> = [
+        "git commit -m 'cost $5' | tail -3",
+        "git commit -m 'run `x` first' 2>&1 | tail -n 5",
+        "git commit -m 'add --output flag' | tail -1",
+        "git add -A && git commit -m '$x' | head -2",
+        "git commit -m \"$(cat <<'EOF'\nfix $x `y` --exec\nEOF\n)\" | tail -2",
+    ]
+    .into_iter()
+    .filter(|c| blocked(c))
+    .collect();
+    let open: Vec<&str> = [
+        "git commit -m \"$X\" | tail -3",
+        "git commit -m \"`id`\" | tail -3",
+        "git commit -m \"$(id)\" | tail -3",
+        "git commit -m $'a' | tail -3",
+        "git commit -m '$x' $Y | tail -3",
+        "git commit -m \"add --output flag\" | tail -1",
+        "git commit -m '$x' --out'put'=/w/f | tail -1",
+        "git commit -m '$x' | tail -1 > f",
+        "git commit -m '$x' | sh",
+        "git commit -m '$x' | tail -1 | sh",
+        "git commit -m '$x' && rm a.rs | tail -1",
+        "git commit -m '$x' || tail -1",
+        "FOO=$(id) git commit -m '$x' | tail -1",
+    ]
+    .into_iter()
+    .filter(|c| !blocked(c))
+    .collect();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
+}
+
+/// T-1148: `git commit ... && git push` whose push fails still landed its commit, so it lifts the pause at once (Claude delivers
+/// PostToolUseFailure for it). A commit that changed nothing, an interrupt, a `;` chain and a failure after another command lift
+/// nothing.
+#[test]
+fn burn_breaker_a_commit_lifts_when_the_push_after_it_fails_t1148() {
+    let h = home("burn-breaker-t1148-push");
+    let e = env(&h);
+    let w = work_repo("t1148-push");
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = format!("{dir}/a1.json");
+    let mut n = 0;
+    // whether the marker is still there after the call of `c` ran, committed or not, and failed
+    let mut held = |c: &str, commits: bool, event: &str, extra: Value| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&marker, json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+        let mut p = json!({"tool_name": "Bash", "agent_id": "a1", "cwd": w, "tool_input": {"command": c}});
+        run_forced("burn-breaker", &p, &e);
+        if commits {
+            n += 1;
+            repo_change(&w, n);
+        }
+        p["hook_event_name"] = json!(event);
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        let got = super::run_forced("burn-breaker", &p, &Value::Null, event, &e);
+        assert_eq!(got, Some(Some(Verdict::Allow)), "a result is never blocked: {c}");
+        std::path::Path::new(&marker).exists()
+    };
+    let failed = json!({"error": "Exit code 1\n ! [rejected] main -> main (fetch first)", "is_interrupt": false});
+    // first: a commit of an earlier call within the reflog's whole second would count for this one
+    assert!(held("git commit -am w && git push", false, "PostToolUseFailure", failed.clone()), "nothing was committed");
+    assert!(!held("git commit -am w && git push", true, "PostToolUseFailure", failed.clone()), "claude failure event");
+    assert!(!held("git add -A && git commit -am w && git push origin main", true, "PostToolUseFailure", failed.clone()));
+    let codex = json!({"tool_response": "Exit code: 1\nOutput:\nerror: failed to push some refs"});
+    assert!(!held("git commit -am w && git push", true, "PostToolUse", codex), "a failed result string");
+    assert!(held("git commit -am w && git push", true, "PostToolUseFailure", json!({"is_interrupt": true})), "an interrupt");
+    assert!(held("git commit -am w; git push", true, "PostToolUseFailure", failed.clone()), "a `;` chain");
+    assert!(held("git commit -am w && git status", true, "PostToolUseFailure", failed.clone()), "no push last");
+    assert!(held("git push && git commit -am w", true, "PostToolUseFailure", failed), "no push after the commit");
+    // a commit that failed while another process committed in the same checkout: the push never ran
+    let lock = json!({"error": "Exit code 128\nfatal: Unable to create '/w/.git/index.lock': File exists."});
+    assert!(held("git commit -am w && git push", true, "PostToolUseFailure", lock), "the commit failed");
+    let nothing = json!({"error": "Exit code 1\nOn branch main\nnothing to commit, working tree clean"});
+    assert!(held("git commit -am w && git push", true, "PostToolUseFailure", nothing), "nothing to commit");
+    assert!(held("git commit -am w && git push", true, "PostToolUseFailure", json!({})), "no error text");
+    assert!(held("git commit -am w && git push", true, "PostToolUseFailure", json!({"error": "Exit code 1"})), "an unclear error");
+    let codex = json!({"tool_response": "Exit code: 1\nOutput:\nfatal: cannot lock ref 'HEAD'"});
+    assert!(held("git commit -am w && git push", true, "PostToolUse", codex), "a failed commit in a result string");
+    // the texts git 2.x gives for a failed push
+    for text in [
+        " ! [remote rejected] main -> main (pre-receive hook declined)\nerror: failed to push some refs to '/r.git'",
+        "fatal: No configured push destination.",
+        "fatal: The current branch main has no upstream branch.",
+        "fatal: '/r' does not appear to be a git repository\nfatal: Could not read from remote repository.",
+        "fatal: unable to access 'https://h/x.git/': Couldn't connect to server",
+    ] {
+        let e = json!({"error": format!("Exit code 1\n{text}")});
+        assert!(!held("git commit -am w && git push", true, "PostToolUseFailure", e), "failed push: {text}");
+    }
+    let rows = crate::defaults::raw("dispatch.hooks_claude_PostToolUseFailure").as_array().unwrap();
+    assert!(rows.iter().any(|r| r.str_field("check") == "burn-breaker"), "registered for the failed call's event");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
 /// PR #1533: every `git -c` commit is refused, an identity (`user.name`, `user.email`) too, and a look-alike inside a quoted argument
@@ -3560,6 +3703,132 @@ fn burn_breaker_an_identity_option_is_refused_1533() {
     assert!(paused.is_empty(), "must pass: {paused:#?}");
 }
 
+/// T-1148: the words read for a refusal are cut on the shell's blanks only. A word holding a carriage return, vertical tab, form feed or
+/// no-break space is one word to the shell, not quoted text: its attached redirection and escape characters are still taken off.
+#[test]
+fn a_call_word_holding_other_white_space_still_loses_its_redirect_and_escapes_t1148() {
+    crate::defaults::init().unwrap();
+    let calls = crate::script::shell_runs::calls;
+    let words = |w: &[&str]| vec![w.iter().map(|s| s.to_string()).collect::<Vec<_>>()];
+    for c in ['\u{a0}', '\r', '\u{b}', '\u{c}'] {
+        assert_eq!(calls(&format!("ah-engine restore>x{c}y")), words(&["ah-engine", "restore"]), "redirect target holding {c:?}");
+        assert_eq!(calls(&format!("ah-engine re\\store>x{c}y")), words(&["ah-engine", "restore"]), "escape and redirect, {c:?}");
+    }
+    assert_eq!(calls("ah-engine mesh send 'a > b'"), words(&["ah-engine", "mesh", "send", "a > b"]), "quoted text stays as it is");
+}
+
+/// T-1148: zsh still runs the next word of `-c<CR>` (also VT, FF), and python, perl and ruby run code written onto the flag as
+/// `-c<CR>code`: each stays refused. Measured with harmless printers; a no-break space runs nothing. Judged only, never run.
+#[test]
+fn inline_code_behind_a_flag_holding_other_white_space_is_still_judged_t1148() {
+    let h = home("t1148-inline");
+    std::fs::create_dir_all(format!("{h}/proj/.git/refs/heads")).unwrap();
+    std::fs::write(format!("{h}/proj/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    // the main session of a command-line harness: the caller the command guard holds
+    let e = RequestEnv::from_pairs([("HOME", h.as_str()), ("CLAUDE_CODE_ENTRYPOINT", "cli"), ("ANTIHALL_INGEST_DRY_RUN", "1")]);
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "session_id": "s", "cwd": format!("{h}/proj"), "tool_input": {"command": c}});
+        match run_forced("command", &p, &e) {
+            Some(Some(Verdict::Block(_))) => true,
+            Some(Some(Verdict::Exact(x))) => x.code == 2,
+            _ => false,
+        }
+    };
+    let mut open = Vec::new();
+    for b in [" ", "\r", "\u{b}", "\u{c}"] {
+        // zsh: the code is the next word
+        for c in [format!("zsh -c{b} 'npm test'"), format!("zsh -lc{b} 'npm test'")] {
+            if !blocked(&c) {
+                open.push(c);
+            }
+        }
+        // python, perl, ruby: the code is the rest of the same word
+        let glue = if b == " " { " " } else { b };
+        for c in [
+            format!("python3 -c{glue}\"open('src/main.rs', 'w')\""),
+            format!("perl -e{glue}'open(F, \">src/main.rs\")'"),
+            format!("ruby -e{glue}\"File.write('src/main.rs', 'a')\""),
+        ] {
+            if !blocked(&c) {
+                open.push(c);
+            }
+        }
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(open.is_empty(), "must be refused: {open:#?}");
+}
+
+/// T-1148: env splits its `-S` text itself, on space, tab, newline, VT, FF and CR (measured with printf, macOS and GNU env), so the
+/// command in it is judged on those words by the command guard. Judged only, never run.
+#[test]
+fn an_env_split_string_is_cut_on_envs_blanks_t1148() {
+    let h = home("t1148-envsplit");
+    std::fs::create_dir_all(format!("{h}/proj/.git/refs/heads")).unwrap();
+    std::fs::write(format!("{h}/proj/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    let e = RequestEnv::from_pairs([("HOME", h.as_str()), ("CLAUDE_CODE_ENTRYPOINT", "cli"), ("ANTIHALL_INGEST_DRY_RUN", "1")]);
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "session_id": "s", "cwd": format!("{h}/proj"), "tool_input": {"command": c}});
+        match run_forced("command", &p, &e) {
+            Some(Some(Verdict::Block(_))) => true,
+            Some(Some(Verdict::Exact(x))) => x.code == 2,
+            _ => false,
+        }
+    };
+    let (mut open, mut wrong) = (Vec::new(), Vec::new());
+    for b in ["\t", "\n", "\r", "\u{b}", "\u{c}"] {
+        for c in [
+            format!("env -S'npm{b}test'"),
+            format!("env -S 'npm{b}test'"),
+            format!("env -iS'npm{b}test'"),
+            format!("env --split-string='npm{b}test'"),
+            format!("env --split-string 'npm{b}test'"),
+            format!("nice env -S'npm{b}test'"),
+            format!("env -S'sh{b}-c{b}\"ls\nnpm test\"'"),
+        ] {
+            if !blocked(&c) {
+                open.push(c);
+            }
+        }
+        // a quoted argument of the program env runs stays one, and the words after the -S text are the shell's: env splits neither
+        for c in [format!("env -S'printf \"%s\" \"npm{b}test\"'"), format!("env -S'nice' 'npm{b}test'")] {
+            if blocked(&c) {
+                wrong.push(c);
+            }
+        }
+    }
+    // env's escapes: `\_` separates, and `\t` or `\n` in a double-quoted word reaches the shell env runs as that character
+    for c in [r"env -S'npm\_test'", r#"env -S'sh -c "npm\ttest"'"#, r#"env -S'sh -c "ls\nnpm test"'"#, r"env -S'sh -c npm\ttest'", r#"env -S'sh -c "npm\_test"'"#] {
+        if !blocked(c) {
+            open.push(c.to_string());
+        }
+    }
+    // inside env's single quotes an escape stays as written
+    let single = r#"env -S"printf %s 'npm\_test'""#;
+    if blocked(single) {
+        wrong.push(single.to_string());
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(open.is_empty(), "must be refused: {open:#?}");
+    assert!(wrong.is_empty(), "must pass: {wrong:#?}");
+}
+
+/// T-1148: the words read for a refusal (the role guard that cannot answer) are cut on env's blanks too; flock's `-c` text stays
+/// shell code.
+#[test]
+fn a_refusal_reads_an_env_split_string_on_envs_blanks_t1148() {
+    crate::defaults::init().unwrap();
+    for b in ["\t", "\n", "\r", "\u{b}", "\u{c}"] {
+        let c = format!("env -S'ah-engine{b}restore'");
+        assert_eq!(crate::script::shell_runs::calls(&c), vec![vec!["ah-engine".to_string(), "restore".to_string()]], "{c:?}");
+    }
+    // `\_` separates for the commands read as run; `calls` takes every backslash out first, so it does not see this one
+    let ran = crate::script::shell_runs::runs(r"env -S'ah-engine\_restore'", "/", None);
+    assert_eq!(ran.into_iter().map(|r| r.words).collect::<Vec<_>>(), [vec!["ah-engine".to_string(), "restore".to_string()]]);
+    // flock hands its -c text to a shell, where a newline ends a command
+    let two = crate::script::shell_runs::calls("flock /tmp/l -c 'ls\nah-engine restore'");
+    assert_eq!(two, [vec!["ls".to_string()], vec!["ah-engine".to_string(), "restore".to_string()]]);
+}
+
 /// PR #1533, third review: `git -C` follows the rules a `cd` follows (the home words expanded, nothing else that is not literal), a commit
 /// is found behind the wrappers of shell.wrapper_grammar, and a directory that cannot be resolved, or that an option or a variable
 /// moves elsewhere, is unknown.
@@ -3590,6 +3859,18 @@ fn the_directory_a_commit_runs_in_1533() {
         ("if true; then git commit -m y; fi", Some("/w")),
         ("bash -c 'cd sub && git commit -m y'", Some("/w/sub")),
         ("bash -c 'cd sub'; git commit -m y", Some("/w")),
+        // T-1148: a `cd` inside a subshell or a substitution ends with it; one inside `{ }` stays
+        ("(cd /x && true) && git commit -m y", Some("/w")),
+        ("(cd /x); git commit -m y", Some("/w")),
+        ("(cd /x;) && git commit -m y", Some("/w")),
+        ("(cd /x) && git commit -m y", Some("/w")),
+        ("cd /a && (cd /x && true) && git commit -m y", Some("/a")),
+        ("x=$(cd /x && pwd) && git commit -m y", Some("/w")),
+        ("x=`cd /x && pwd` && git commit -m y", Some("/w")),
+        ("( (cd /x && true); true ) && git commit -m y", Some("/w")),
+        ("(cd /x && git commit -m y)", Some("/x")),
+        ("{ cd /x; } && git commit -m y", Some("/x")),
+        ("case a in a) cd /x;; esac; git commit -m y", Some("/x")),
         // unknown: no credit
         ("cd \"$W\" && git commit -m y", None),
         ("cd \"$W\" && nice git commit -m y", None),

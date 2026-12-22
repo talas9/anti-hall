@@ -18,8 +18,9 @@ pub struct Run {
 }
 
 impl Run {
-    /// The words as one line for a pattern anchored at the program. A word that holds whitespace was quoted text: it is one letter here,
-    /// so a pattern never reads it as several words.
+    /// The words as one line for a pattern anchored at the program. A word that holds white space is quoted text, or holds a character
+    /// the shell does not split on (a carriage return, a no-break space): either way it is one word, and one letter here, so a pattern
+    /// never reads it as several words.
     pub fn line(&self) -> String {
         self.words.iter().map(|w| if w.is_empty() || w.contains(char::is_whitespace) { "q" } else { w }).collect::<Vec<_>>().join(" ")
     }
@@ -27,6 +28,45 @@ impl Run {
 
 fn list(v: &'static V, k: &str) -> Vec<&'static str> {
     v.get(k).map(V::strings).unwrap_or_default()
+}
+
+/// The text env splits (`env -S`) with env's blanks (space, tab, newline, VT, FF, CR) as spaces where no env quote or escape holds
+/// them (`envBlanks` in command.js). `\_` separates words outside quotes and is a space inside double quotes; `\t \n \v \f \r` put
+/// that character inside a word.
+fn env_blanks(text: &str) -> String {
+    let (mut out, mut quote) = (String::with_capacity(text.len()), None::<char>);
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let Some(e) = chars.next() else {
+                out.push(c);
+                continue;
+            };
+            let put = match e {
+                't' => Some('\t'),
+                'n' => Some('\n'),
+                'v' => Some('\u{b}'),
+                'f' => Some('\u{c}'),
+                'r' => Some('\r'),
+                _ => None,
+            };
+            match put {
+                _ if quote == Some('\'') => out.extend([c, e]),
+                _ if e == '_' => out.push(' '),
+                Some(p) if quote.is_some() => out.push(p),
+                Some(p) => out.extend(['"', p, '"']),
+                None => out.extend([c, e]),
+            }
+            continue;
+        }
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if c == '\'' || c == '"' => quote = Some(c),
+            _ => {}
+        }
+        out.push(if quote.is_none() && matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r') { ' ' } else { c });
+    }
+    out
 }
 
 /// The word's last path component.
@@ -83,14 +123,15 @@ fn heredoc_opener(segment: &str) -> Option<usize> {
     None
 }
 
-/// The words without their redirections (`2>/dev/null`, `> f`, `restore>log`) and escape characters. A word that holds whitespace
-/// was quoted text, often code of its own: it is left as it is.
+/// The words without their redirections (`2>/dev/null`, `> f`, `restore>log`) and escape characters. A word that holds one of the
+/// shell's blanks was quoted text, often code of its own: it is left as it is. Other white space (a carriage return, a no-break
+/// space) does not end a shell word, so such a word is cleaned like any other.
 fn bare(words: Vec<String>) -> Vec<String> {
     let dropped = defaults::text("roles.fallback_dropped");
     let mut out = Vec::new();
     let mut words = words.into_iter();
     while let Some(w) = words.next() {
-        if w.contains(char::is_whitespace) {
+        if w.contains(super::host_shell::shell_blank) {
             out.push(w);
             continue;
         }
@@ -128,15 +169,16 @@ impl Walk<'_> {
         let cf = defaults::raw("agent_tracker.cd_follow");
         let (cds, lost, dls, homes) = (list(cf, "commands"), list(cf, "unfollowed"), list(cf, "delims"), list(cf, "home"));
         let keywords = list(self.cfg, "keywords");
-        let (segs, delims) = super::host_shell::split_detailed(cmd);
+        let (segs, delims, scopes) = super::host_shell::split_scoped(cmd);
         // the splitter keeps a quoted `$(..)` inside its word, at every level of code
         if self.strict {
             for body in super::host_shell::substitutions(cmd) {
                 self.code(&body, None, depth + 1);
             }
         }
-        let mut fed_to = 0;
+        let (mut saved, mut fed_to) = (Vec::new(), 0);
         for (i, s) in segs.iter().enumerate() {
+            dir = super::host_shell::scoped_dir(&mut saved, &scopes, i, dir);
             let mut toks = super::host_shell::tokenize(s);
             if self.strict {
                 self.fed(cmd, s, &toks, &mut fed_to, depth);
@@ -208,8 +250,18 @@ impl Walk<'_> {
                 }
                 let moved = has(&moving) || cand.assigns.iter().any(|i| ws.get(*i).is_some_and(|w| elsewhere(w)));
                 let d = if moved { None } else { dir.clone() };
+                // env splits its own value on its own blanks; a wrapper with a shell option (flock -c) hands it to a shell
+                let append = defaults::list("shell.wrapper_split_append");
+                let env = cand.chain.iter().any(|c| append.contains(&c.as_str()));
+                let shell =
+                    !env || cand.chain.iter().any(|c| !append.contains(&c.as_str()) && grammar.rows.get(c.as_str()).is_some_and(|r| !r.short_split.is_empty()));
                 for code in &cand.splits {
-                    self.code(code, d.clone(), depth + 1);
+                    if env {
+                        self.code(&env_blanks(code), d.clone(), depth + 1);
+                    }
+                    if shell {
+                        self.code(code, d.clone(), depth + 1);
+                    }
                 }
                 if cand.splits.is_empty() {
                     self.command(ws.get(cand.idx..).unwrap_or_default(), d, depth + 1);

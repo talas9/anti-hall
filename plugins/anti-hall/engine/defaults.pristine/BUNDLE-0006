@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	111083	a773d8ece2e19999cfd1352a3bdbf40df05b06bd161a06afe7eaad86144344fb
+dispatch.toml	111174	2c605f06b1725242b693a1bf151c4fe4f34631cffecdc3cfc25573886bdfcc20
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -726,6 +726,7 @@ value = [
 [dispatch.hooks_claude_PostToolUseFailure]
 doc = "The claude PostToolUseFailure hook entries, in dispatch order."
 value = [
+  { id = "burn-breaker:failure", matcher = "Bash", timeout = 10, check = "burn-breaker" },
   { id = "failure-root-cause-nudge", matcher = "Bash", timeout = 10, check = "failure-root-cause-nudge" },
   { id = "advisor-guard:failure", matcher = "Bash", timeout = 10, check = "advisor-guard" },
 ]
