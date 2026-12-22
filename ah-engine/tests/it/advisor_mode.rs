@@ -1708,6 +1708,8 @@ fn a_review_negated_or_editing_brief_is_not_steered() {
     assert_eq!(steer_target("Review PR 12 and run the tests", None), None, "a test run inside a review brief is not the verifier's job");
     assert_eq!(steer_target("audit the deploy script, do not deploy", None), None, "a forbidden deploy does not steer to the deployer");
     assert_eq!(steer_target("Never release this; just read the changelog", None), None, "a negated release does not steer");
+    assert_eq!(steer_target("Never contact or deploy to a real project", None), None, "the negation covers the verb joined by or");
+    assert_eq!(steer_target("do not wait, deploy to staging", None).as_deref(), Some("AH-deployer"), "a negation of another verb keeps the deploy");
     assert_eq!(
         steer_target("do not push yet, run the tests and report counts", None).as_deref(),
         Some("AH-verifier"),
