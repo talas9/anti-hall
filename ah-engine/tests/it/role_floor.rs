@@ -226,8 +226,9 @@ fn the_floor_equals_the_owner_level_rows_of_the_shipped_matrix() {
 
 /// The owner calls refused to a subagent by the hook and by the command line's judge; open calls and the main session pass.
 fn holds_the_floor(p: &Plug) {
-    for sub in subagents() {
-        for cmd in OWNER_CALLS {
+    // every run loads a plugin copy, so the Codex payload takes a sample and the Claude one the whole list
+    for (sub, calls) in subagents().into_iter().zip([&OWNER_CALLS[..], &OWNER_CALLS[..3]]) {
+        for cmd in calls {
             let (code, out) = p.check(cmd, &sub);
             assert_eq!(code, 2, "subagent {sub}: {cmd}: {out}");
             assert!(out.contains("is not available to subagent sessions"), "{cmd}: {out}");
@@ -273,6 +274,20 @@ fn an_owners_explicit_row_wins_over_the_floor() {
     assert_eq!(p.check("ah-engine back", &subagents()[0]).0, 2, "a row the edit dropped still holds");
 }
 
+/// A Code Mode worker is held by its own check even with the role switch off, so a missing row must not open it.
+#[test]
+fn an_old_matrix_still_holds_a_code_mode_worker_with_the_switch_off() {
+    let p = Plug::old("worker");
+    defaults::init().unwrap();
+    let env = RequestEnv::from_pairs([("HOME", "/isolated-role-floor"), ("AH_CM_WORKER", "w1"), ("ANTIHALL_ROLE_GUARD", "0")]);
+    let h = RequestHarness::default();
+    for (verb, args) in [("afk", "on"), ("devswarm", "spawn")] {
+        let args = vec![args.to_string()];
+        let got = defaults::with_root(&p.root, None, || roles::gate_for(verb, &args, &env, &h, false)).unwrap();
+        assert!(got.is_err(), "{verb}: {got:?}");
+    }
+}
+
 const THROWS: &str = "function decide() { throw new Error('boom'); }\n";
 const UNLOADABLE: &str = "function decide( {\n";
 
@@ -284,9 +299,12 @@ fn a_failing_role_guard_script_refuses_only_a_subagents_owner_calls() {
         for cmd in ["ah-engine 'restore' x", "cd x && ~/bin/ah-engine --plugin-root p stop; ls", "ah-hook update", "echo $(ah-engine reset)"] {
             assert_eq!(p.check(cmd, &subagents()[0]).0, 2, "{tag}: {cmd}");
         }
-        for cmd in ["ah-engine restore --help", "cargo test --workspace", "echo ah-engine-notes restore"] {
-            assert_eq!(p.check(cmd, &subagents()[0]).0, 0, "{tag}: {cmd}");
+        for cmd in ["./scripts/engine-deploy.sh --deploy", "X=1 bash -x scripts/engine-deploy.sh --deploy"] {
+            assert_eq!(p.check(cmd, &subagents()[0]).0, 2, "{tag}: a wrapper script that runs: {cmd}");
         }
+        let open = "ah-engine restore --help; cargo test --workspace; echo ah-engine-notes restore; cat scripts/engine-deploy.sh; git diff -- engine-deploy.sh";
+        let (code, out) = p.check(open, &subagents()[0]);
+        assert_eq!(code, 0, "{tag}: {out}");
         let off = p.run(&["check", "engine-role-guard"], &payload("ah-engine restore x", &subagents()[0]), &[("ANTIHALL_ROLE_GUARD", "0")]);
         assert_eq!(off.0, 0, "{tag}: switched off: {}", off.1);
         std::fs::write(p.dir.join("home/.anti-hall/skip.json"), r#"{"engine-role-guard": 99999999999999}"#).unwrap();

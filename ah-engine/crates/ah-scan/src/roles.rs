@@ -105,7 +105,9 @@ fn cm_worker_check(worker: bool, verb: &str, args: &[String]) -> Result<(), Stri
     }
     let spawn = defaults::shipped("cm.verb_spawn").as_str();
     let agents = defaults::shipped("cm.agents_verb").as_str();
-    if row(verb).is_some_and(|r| owner_level(&r, args)) || (agents == Some(verb) && bare_words(args).first().copied() == spawn) {
+    // the floor too: this check holds with the role switch off, so a matrix without the row must not open it
+    let restricted = defaults::shipped("cm.restricted_role").as_str().unwrap_or_default();
+    if row_for(restricted, verb, args).is_some_and(|r| owner_level(&r, args)) || (agents == Some(verb) && bare_words(args).first().copied() == spawn) {
         return Err(defaults::text("cm.msg_restricted").to_string());
     }
     Ok(())
@@ -301,7 +303,7 @@ pub fn subagent_payload(p: &serde_json::Value) -> bool {
 /// The refusal for a subagent's Bash command whose role guard could not answer: the first owner-level engine call in `cmd`, in the
 /// guard's own words; `None` when there is none, or the guard is switched off or skipped. The reading is deliberately wider than the
 /// guard's: quoting is dropped and every operator ends a command, so quoted text naming an owner call is refused too. A program
-/// name the shell builds from a variable is not seen.
+/// name, verb or owner argument the shell builds from a variable is not seen.
 pub fn unanswered_refusal(cmd: &str, env: &RequestEnv) -> Option<String> {
     let settings = crate::checks::git::util::Settings::from_env(env);
     if !crate::checks::guardkit::settings::get_bool(&settings, defaults::shipped("roles.sw_guard"))
@@ -324,7 +326,9 @@ fn owner_call_refusal(command: &str, env: &RequestEnv) -> Option<String> {
         let name = word.rsplit('/').next().unwrap_or(word);
         let mut rest = words.get(at + 1..).unwrap_or_default().iter();
         let verb = match scripts.get(name) {
-            Some(script) => script.str_field("verb"),
+            // a wrapper script counts only where it runs (the program, or a shell's script), never as a file another command reads
+            Some(script) if runs_here(words.get(..at).unwrap_or_default()) => script.str_field("verb"),
+            Some(_) => return None,
             None if programs.contains(&name) => loop {
                 let w = *rest.next()?;
                 if !w.starts_with('-') {
@@ -343,6 +347,15 @@ fn owner_call_refusal(command: &str, env: &RequestEnv) -> Option<String> {
         }
         check_role("subagent", verb, &args, env, &RequestHarness::default()).err()
     })
+}
+
+/// Whether a word after `before` (the earlier words of one command) is run: only assignments come before it, optionally followed by
+/// a shell (`git.shell_verbs`) and its flags.
+fn runs_here(before: &[&str]) -> bool {
+    let shells = defaults::list("git.shell_verbs");
+    let mut rest = before.iter().skip_while(|w| w.contains('=') && !w.starts_with('-'));
+    let Some(first) = rest.next() else { return true };
+    shells.contains(&first.rsplit('/').next().unwrap_or(first)) && rest.all(|w| w.starts_with('-'))
 }
 
 fn owner_hint(verb: &str, mut refusal: String) -> String {
