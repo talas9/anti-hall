@@ -57,6 +57,7 @@ value = [
   { check = "agent-reminders", event = "UserPromptSubmit" },
   { check = "api-guard", event = "PreToolUse" },
   { check = "auto-rotate", event = "Stop" },
+  { check = "burn-breaker", event = "PostToolUse" },
   { check = "burn-breaker", event = "PreToolUse" },
   { check = "claim-evidence-guard", event = "Stop" },
   { check = "claim-ledger", event = "Stop" },
