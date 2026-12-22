@@ -42,7 +42,7 @@ value = [
 ]
 
 [channel_ratchet.unexercised]
-doc = "Check and event pairs of the dispatch table that have no recorded advisory in the golden corpus, so the test cannot see them. Only ever removed from, by adding a golden case or a fixture; a pair added here hides a check from the test."
+doc = "Check and event pairs of the dispatch table that have no recorded advisory in the golden corpus, so the test cannot see them. Only ever removed from, by adding a golden case or a fixture; a pair added here hides a check from the test. The one exception: a check whose result path on that event can only answer allow, with no output (burn-breaker on PostToolUse and PostToolUseFailure), has nothing a case could record, so its pair is listed when the event is registered."
 value = [
   { check = "advisor-guard", event = "PostToolUse" },
   { check = "cm-worker-role", event = "SessionStart" },
