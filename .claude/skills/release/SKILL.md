@@ -19,10 +19,10 @@ git fetch origin && git show origin/dev:RELEASING.md     # read it fresh every r
 | Step | RELEASING.md | Notes added here |
 |---|---|---|
 | 0 | - | Pick the milestone being shipped (v0.300.0, v0.301 engine-only, v1.0). `gh issue list --milestone "<m>" --state open`: every open item ships, moves to the next milestone with a comment, or blocks the release. |
-| 1 | Checklist 1 (version bump, all four manifests) | `node --test tests/hygiene/manifest-drift.test.js` proves they agree. |
+| 1 | Checklist 1 (version bump, all four manifests) | No test checks them: `grep -h '"version"' plugins/anti-hall/.claude-plugin/plugin.json plugins/anti-hall/.codex-plugin/plugin.json package.json package-lock.json` must show one version on all five lines. |
 | 2 | Checklist 2 (CHANGELOG) | Compare with the release-drafter draft (G1) so no merged PR is missing. |
 | 3 | Checklist 3 + "Doc-currency rule" | Sweep every doc, both ports (Claude + Codex). |
-| 4 | Checklist 4 (verify) | Full `node --test` + doctor, this change, this session. |
+| 4 | Checklist 4 (regenerate + verify) | From `ah-engine/`: `cargo run -q --bin ah-regen -- --check` (0 stale), `cargo check`, a release build. From the root: `~/.anti-hall/ah-engine/bin/ah-hook doctor --check` and `sh ah-engine/tests/plugin-dir-limits.sh .`. This change, this session. |
 | 5 | Checklist 5 (commit + push `dev`) | Repo git identity; no AI-credit lines. |
 | 6 | Checklist 6 (optional `rc-v*` full matrix) | Needed when the change touches CI, hooks across OSes, or the engine bootstrap. |
 | 7 | Checklist 7 (PR `dev` -> `main`) | Merge commit only (G2). Merging IS the release. |
