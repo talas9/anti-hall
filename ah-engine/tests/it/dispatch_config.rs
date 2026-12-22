@@ -302,28 +302,22 @@ fn a_guard_events_spent_budget_follows_the_budget_failure_mode() {
     let sock = ah_engine::paths::socket_in(&e.state());
     std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
     let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let flag = std::sync::Arc::clone(&alive);
+    // Accept the one dispatch directly. On a background macOS runner a 10 ms accept poll and a 20 ms reply
+    // delay each took over 200 ms, losing the ERR to the client's no-progress cutoff before budget handling.
     let server = std::thread::spawn(move || {
         use std::io::Read;
-        while flag.load(std::sync::atomic::Ordering::Acquire) {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    let mut body = Vec::new();
-                    ah_engine::discard::harmless(stream.read_to_end(&mut body));
-                    // the 1 ms budget must have passed before the refusal arrives: an instant ERR on a fast machine leaves it unspent
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                    ah_engine::discard::harmless(stream.write_all(&ah_engine::frame::encode(ah_engine::frame::Kind::Err, "no answer")));
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_millis(10)),
-                Err(_) => break,
-            }
-        }
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut body = Vec::new();
+        stream.read_to_end(&mut body).unwrap();
+        assert!(body.starts_with(b"D "), "expected a dispatch request");
+        // The 1 ms event budget must be spent before the refusal arrives.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        stream.write_all(&ah_engine::frame::encode(ah_engine::frame::Kind::Err, "no answer")).unwrap();
     });
     let (code, _, err) = e.run("PreToolUse", &payload, &[("AH_ENGINE_DISPATCH_IN_PROCESS", "0")]);
-    alive.store(false, std::sync::atomic::Ordering::Release);
-    ah_engine::discard::harmless(server.join());
+    // Wake accept if the client failed to connect. The empty request fails the assertion above.
+    drop(std::os::unix::net::UnixStream::connect(&sock));
+    server.join().unwrap();
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("budget") && err.contains("could not run the guards"), "the budget reason is given: {err}");
     // a budget that is not reached changes nothing (the checks answer in the client)

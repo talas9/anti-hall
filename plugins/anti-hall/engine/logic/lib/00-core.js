@@ -3034,8 +3034,7 @@ function commandFollowsJs(s, p, floor) { return p === 0 || (!escapedJs(s, p - 1,
 function keywordEndsJs(s, p, floor) {
   let start = p;
   while (start > 0 && s[start - 1] >= 'a' && s[start - 1] <= 'z') start--;
-  let word = '';
-  for (let k = start; k < p; k++) word += s[k];
+  const word = s.slice(start, p);
   return ah.cfg('command.test_keywords').indexOf(word) >= 0 && commandFollowsJs(s, beforeBlanksJs(s, start, floor), floor);
 }
 function operatorParenJs(s, pos, floor, closed) {

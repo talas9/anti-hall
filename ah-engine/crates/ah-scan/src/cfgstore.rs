@@ -1093,15 +1093,16 @@ impl OwnerInput {
     fn unchanged(current: &toml::Table, prior: Option<&toml::Table>, key: &str, rest: &str) -> Option<bool> {
         let mut result = None;
         for end in rest.match_indices('.').map(|(i, _)| i).chain(std::iter::once(rest.len())) {
-            let name = &rest[..end];
+            let (name, tail) = rest.split_at_checked(end)?;
             let Some(value) = current.get(name) else { continue };
             let old = prior.and_then(|table| table.get(name));
-            let prefix = &key[..key.len() - rest.len() + end];
-            let row = end == rest.len() || defaults::get(prefix).is_some() || matches!(key.strip_suffix(rest), Some("events." | "entries."));
+            let prefix = key.strip_suffix(tail)?;
+            let row = tail.is_empty() || defaults::get(prefix).is_some() || matches!(key.strip_suffix(rest), Some("events." | "entries."));
             let matched = if row {
                 Some(old.is_some_and(|v| same_value(value, v)))
             } else {
-                value.as_table().and_then(|child| Self::unchanged(child, old.and_then(toml::Value::as_table), key, &rest[end + 1..]))
+                let next = tail.strip_prefix('.')?;
+                value.as_table().and_then(|child| Self::unchanged(child, old.and_then(toml::Value::as_table), key, next))
             };
             if matched == Some(false) {
                 return matched;

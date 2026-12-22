@@ -289,13 +289,12 @@ fn call_fn_applies_a_rule_function_of_a_rules_script_and_answers_none_for_what_d
     assert_eq!(crate::script::call_fn("rules/no-such-script", "ghCadence", &args), None, "a script that does not exist");
 }
 
-/// Every raw function the host modules document in their header table is installed (`h.set("<name>"`): a primitive named in the docs
+/// Every raw function the host modules document in their header table is callable on `ahHost`: a primitive named in the docs
 /// but never registered would throw "not a function" in the first script that used it (`ahHost.now` and `ahHost.stateRead` once did).
 #[test]
 fn every_documented_ahhost_primitive_is_registered() {
     use std::collections::BTreeSet;
     let mut documented = BTreeSet::new();
-    let mut registered = BTreeSet::new();
     for e in crate::repo::source_dirs("script").iter().flat_map(|d| std::fs::read_dir(d).unwrap().flatten()) {
         if !e.path().extension().is_some_and(|x| x == "rs") {
             continue;
@@ -314,14 +313,8 @@ fn every_documented_ahhost_primitive_is_registered() {
                 }
             }
         }
-        let mut rest = text.as_str();
-        while let Some(i) = rest.find("h.set(") {
-            rest = &rest[i + 6..];
-            if let Some(q) = rest.trim_start().strip_prefix('"') {
-                registered.insert(q.chars().take_while(|c| *c != '"').collect::<String>());
-            }
-        }
     }
+    let registered = super::tests_host::registered_host_functions();
     let missing: Vec<_> = documented.difference(&registered).collect();
     assert!(missing.is_empty(), "documented ahHost primitives the engine never registers: {missing:?}");
     for must in
