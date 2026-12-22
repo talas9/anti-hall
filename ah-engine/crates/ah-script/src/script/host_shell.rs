@@ -909,6 +909,22 @@ mod tests {
         assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree");
     }
 
+    /// T-1148: more shapes around both rules: nested parentheses, joined lines, functions, arithmetic, `$(…)` and arrays.
+    #[test]
+    fn comment_marks_around_parentheses_and_joined_lines_t1148() {
+        for (cmd, want) in [
+            ("( (:) )# it's\nnpm test", vec![":", "npm test"]),
+            (": \\\n(:)# it's\nnpm test", vec![": ", ":", "npm test"]),
+            (": # tail\\\n(:)# it's\nnpm test", vec![": ", ":", "npm test"]),
+            ("f () (:)# it's\nnpm test", vec!["f ", ":", "npm test"]),
+            ("echo $(:)#b; npm test", vec!["echo ", ":", "#b", " npm test"]),
+            ("echo $((1))#b; npm test", vec!["echo ", "1", "#b", " npm test"]),
+        ] {
+            assert_eq!(split_detailed(cmd).0, want, "{cmd:?}");
+            assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree on {cmd:?}");
+        }
+    }
+
     /// T-1148: what the scopes hold grows with the number of segments, not with the square of the nesting.
     #[test]
     fn deep_nesting_keeps_the_scopes_small_t1148() {
