@@ -27,7 +27,14 @@ function bbDenied(text) {
     at = spans[s][1];
   }
   out += text.slice(at);
-  for (var i = 0; i < deny.length; i++) if (ah.re.test(deny[i], 'r', out)) return true;
+  // the shell joins quoted parts of a word, so the text is judged with its quote characters taken out as well (PR #1533)
+  var marks = ah.re.findAll(ah.cfg('burn.quote_char_re'), 'r', out), joined = '', from = 0;
+  for (var q = 0; q < marks.length; q++) {
+    joined += out.slice(from, marks[q][0]);
+    from = marks[q][1];
+  }
+  joined += out.slice(from);
+  for (var i = 0; i < deny.length; i++) if (ah.re.test(deny[i], 'r', out) || ah.re.test(deny[i], 'r', joined)) return true;
   return false;
 }
 
@@ -60,6 +67,8 @@ function bbSegments(cmd) {
 
 function bbSegmentAllowed(seg) {
   if (ah.re.test(ah.cfg('burn.forbidden_bash_re'), 'r', seg.plain)) return false;
+  // a replaced heredoc text (bbMessages) was never screened: it is inert as a commit message only, never as another command's argument
+  if (seg.raw.indexOf(ah.cfg('burn.heredoc').placeholder) >= 0) return ah.re.test(ah.cfg('burn.commit_re'), 'r', seg.raw);
   if (ah.re.test(ah.cfg('burn.commit_re'), 'r', seg.raw) || ah.re.test(ah.cfg('burn.rm_target_re'), 'r', seg.raw)) return true;
   return ah.re.test(ah.cfg('burn.allowed_bash_re'), 'r', seg.plain) || ah.re.test(ah.cfg('burn.allowed_readonly_re'), 'r', seg.plain) || ah.re.test(ah.cfg('burn.allowed_cd_re'), 'r', seg.plain);
 }
@@ -122,29 +131,63 @@ function bbInbox(path) {
   return path === text.render(ah.cfg('burn.dogfood_path'), { home: home, base: ah.cfg('paths.base_dir'), file: ah.cfg('defect.dogfood_file') });
 }
 
-// The heredoc commit message (burn.heredoc, GH #458): `... -m "$(cat <<'EOF'` / body / `EOF` / `)"...`. The body is literal (the delimiter is
-// quoted) so it is replaced whole by the placeholder message and the one-line command that is left is judged by the usual rules. Returns
-// that one-line command, or null when the shape does not hold exactly (an early end, a CR or other control character, an unquoted delimiter).
-function bbHeredoc(cmd) {
-  var h = ah.cfg('burn.heredoc');
-  if (cmd.indexOf('\n') < 0 || ah.re.test(h.bad_re, 'r', cmd)) return null;
-  var lines = cmd.split('\n'), n = lines.length;
-  if (n < 3) return null;
-  var open = ah.re.find(h.open_re, 'r', lines[0]);
-  if (!open) return null;
-  var delim = lines[0].slice(open[0], open[1]).split(h.quote)[1];
-  if (!delim || lines[n - 2] !== delim) return null;
-  for (var i = 1; i < n - 2; i++) if (lines[i].trim() === delim) return null;
-  var close = ah.re.find(h.close_re, 'r', lines[n - 1]);
-  if (!close) return null;
-  return lines[0].slice(0, open[0]) + h.placeholder + lines[n - 1].slice(close[1]);
+// `text` read as the shell reads its quotes (burn.shell_quotes.span_re: an escape, a single-quoted, a `$'..'` and a double-quoted string with
+// its escapes): bare, the text outside them with each one replaced by `x`; words, the text with every escape inside a quoted string
+// replaced by plain characters, so ahHost.shellTokenize (which knows no escape) splits it where the shell does. words is null when an
+// escape stands outside quotes: the two could then disagree about which word is which.
+function bbQuotes(text) {
+  var spans = ah.re.findAll(ah.cfg('burn.shell_quotes').span_re, 'r', text), bare = '', words = '', at = 0, escaped = false;
+  for (var i = 0; i < spans.length; i++) {
+    var s = text.slice(spans[i][0], spans[i][1]), lead = text.slice(at, spans[i][0]);
+    if (s.charAt(0) === '\\') escaped = true;
+    if (s.charAt(0) === '$') s = s.slice(1).replace(/\\[\s\S]/g, '__');
+    else if (s.charAt(0) === '"') s = s.replace(/\\[\s\S]/g, '__');
+    bare += lead + 'x';
+    words += lead + s;
+    at = spans[i][1];
+  }
+  return { bare: bare + text.slice(at), words: escaped ? null : words + text.slice(at) };
+}
+
+// The heredoc commit message (burn.heredoc, GH #458): `"$(cat <<'EOF'` / body / `EOF` / `)"`, anywhere in the command and more than once. The
+// body is literal (the delimiter is quoted), so each is replaced whole by the placeholder message and what is left is judged by the usual
+// rules; a segment holding the placeholder can only be a commit (bbSegmentAllowed). Returns the command unchanged when it holds none,
+// or null when one does not end exactly where the shell ends it (PR #1533): an opener inside a quote or after a comment or another
+// redirect, no end line, an end line the shell would not accept (trailing blanks) with a real one after it, or anything but `)"` after it.
+function bbMessages(cmd) {
+  var h = ah.cfg('burn.heredoc'), out = '', rest = cmd;
+  if (cmd.indexOf('\n') < 0) return cmd;
+  for (;;) {
+    var open = ah.re.find(h.open_re, 'r', rest);
+    if (!open) return out + rest;
+    if (ah.re.test(h.bad_re, 'r', cmd)) return null;
+    out += rest.slice(0, open[0]);
+    if (ah.re.test(h.live_re, 'r', bbQuotes(out).bare)) return null;
+    var head = rest.slice(open[0], open[1]), delim = /\w+(?=\W+$)/.exec(head)[0], tabs = head.indexOf('<<-') >= 0;
+    var lines = rest.slice(open[1]).split('\n'), end = -1, at = open[1];
+    var ends = function (l) { return (tabs ? l.replace(/^\t+/, '') : l) === delim; };
+    for (var i = 0; i < lines.length && end < 0; i++) {
+      at += lines[i].length + 1;
+      if (lines[i].trim() === delim) end = i;
+    }
+    if (end < 0) return null;
+    if (!ends(lines[end]) && lines.slice(end + 1).some(ends)) return null;
+    rest = rest.slice(at);
+    var close = ah.re.find(h.close_re, 'r', rest);
+    if (!close) return null;
+    out += h.placeholder;
+    rest = rest.slice(close[1]);
+  }
 }
 
 // The restore class (burn.restore_bash_res, GH #458): putting earlier state back is never paused. The command must pass the same screen as
 // every other (burn.max_cmd_chars, charset_re, reject_re, deny_res); then each segment is judged on its quoted-blanked text: a segment that
 // names the restore class (its verb, script or unquoted URL; a word inside a quoted message or after `#` does not count) with no pipe,
-// redirect or comment (burn.forbidden_bash_re), or a segment the usual rules allow. At least one segment must be a restore.
+// redirect or comment (burn.forbidden_bash_re), or a segment the usual rules allow. At least one segment must be a restore. A restore
+// segment with a quoted part is not judged here (PR #1533: blanked, the quote could hide an option glued to the script's name); the
+// per-call exemption (bbExempt) judges its real words.
 function bbRestoreSeg(seg) {
+  if (seg.raw !== seg.plain) return false;
   if (ah.re.test(ah.cfg('burn.forbidden_bash_re'), 'r', seg.plain)) return false;
   var deny = ah.cfg('burn.restore_deny_res');
   for (var d = 0; d < deny.length; d++) if (ah.re.test(deny[d], 'r', seg.plain)) return false;
@@ -169,18 +212,15 @@ function bbRestore(cmd) {
 // costs at most that one tool call. The one thing that disqualifies it is a second command riding along: a top-level `;` `&&` `||` `|`
 // `&` or newline, or a command substitution outside quotes and heredoc bodies. That is judged by the engine's quote- and heredoc-aware
 // shell splitter (ahHost.shellSplit / shellSubstitutions / shellTokenize, the `command` check's scanners), so `$` and `<<` text inside a
-// message is inert. The only substitution allowed is the heredoc message idiom (burn.exempt.subst_re: `$(cat <<'EOF' ... EOF)`, a quoted
+// message is inert. The only substitution allowed is the heredoc message idiom, which bbMessages has replaced before (a quoted
 // delimiter, nothing else in it). The words are then rebuilt (burn.exempt: a message or any word outside word_re becomes the placeholder)
 // and judged by burn.commit_re or burn.restore_bash_res minus burn.deny_res / burn.restore_deny_res. Returns 'commit', 'restore' or null.
-function bbOneCommand(text) {
-  var r = ahHost.shellSplit(text), ends = ah.cfg('burn.exempt').end_delims;
-  return r[0].length === 1 && ends.indexOf(r[1][0]) >= 0 ? r[0][0] : null;
-}
-
-// One command judged on its rebuilt words: 'commit', 'restore' or null.
+// One command judged on its rebuilt words. A redirect outside quotes (burn.exempt.redirect_re) disqualifies it wherever it stands: glued to
+// a message, an identity or an assignment it would vanish with the word the placeholder replaces (PR #1533).
 function bbExemptSeg(seg) {
-  var x = ah.cfg('burn.exempt');
-  var words = ahHost.shellTokenize(seg), out = [];
+  var x = ah.cfg('burn.exempt'), quotes = bbQuotes(seg);
+  if (quotes.words === null || ah.re.test(x.redirect_re, 'r', quotes.bare)) return null;
+  var words = ahHost.shellTokenize(quotes.words), out = [];
   for (var w = 0; w < words.length; w++) {
     var msg = w > 0 && x.message_flags.indexOf(words[w - 1]) >= 0;
     // an identity option after `-c` (burn.git_c_safe) keeps its key and loses its value, so a name with spaces keeps the commit shape
@@ -208,13 +248,12 @@ function bbExemptSeg(seg) {
 
 // The whole command: segments joined only by burn.exempt.chain_delims (`&&`, `;`, newline), each a commit/restore or a command the usual
 // rules allow on its own (git add/push/status, cd, read-only inspection), at least one a commit or restore. Returns its kind or null.
+// `cmd` has its heredoc messages replaced already (bbMessages; null: one of them could not be read). What is left may hold no
+// substitution, and no expansion that runs its value as shell text (burn.exempt.expand_re).
 function bbExempt(cmd) {
   var x = ah.cfg('burn.exempt');
-  if (cmd === '' || cmd.length > ah.cfg('burn.max_cmd_chars')) return null;
-  var subs = ahHost.shellSubstitutions(cmd);
-  for (var i = 0; i < subs.length; i++) {
-    if (!ah.re.test(x.subst_re, 'r', subs[i]) || bbOneCommand(subs[i]) === null || ahHost.shellSubstitutions(subs[i]).length > 0) return null;
-  }
+  if (cmd === null || cmd === '') return null;
+  if (ahHost.shellSubstitutions(cmd).length > 0 || ah.re.test(x.expand_re, 'r', cmd)) return null;
   var r = ahHost.shellSplit(cmd), segs = r[0], delims = r[1], kind = null;
   if (segs.length === 0 || x.end_delims.indexOf(delims[segs.length - 1]) < 0) return null;
   for (var s = 0; s < segs.length; s++) {
@@ -229,7 +268,9 @@ function bbExempt(cmd) {
 // The Post lift (burn.post, #1531): whether `cmd` is a commit whose success proves it landed. It is judged by the same rules as the
 // per-call exemption (bbExempt kind commit), and every delimiter between its commands must be one of burn.post.lift_delims (`&&`), so
 // the call's success covers the commit: after `;` or a newline a failed commit could still end in success.
-function bbLandedCommit(cmd) {
+function bbLandedCommit(text) {
+  if (text.length > ah.cfg('burn.max_cmd_chars')) return false;
+  var cmd = bbMessages(text);
   if (bbExempt(cmd) !== 'commit') return false;
   var r = ahHost.shellSplit(cmd), ok = ah.cfg('burn.post').lift_delims;
   for (var i = 0; i < r[0].length - 1; i++) if (ok.indexOf(r[1][i]) < 0) return false;
@@ -257,16 +298,39 @@ function bbSucceeded(tr) {
   return post.ok_fields.length > 0;
 }
 
+// The start of a commit call, kept beside the marker (burn.post.start_ext) from its PreToolUse to its PostToolUse: the lift credits only a
+// commit made since then, never one an earlier call made (PR #1533). bbStarted returns it (ms) and removes it, or null when this call left none.
+function bbStartRel(rel) {
+  return rel.slice(0, rel.length - ah.cfg('burn.marker_ext').length) + ah.cfg('burn.post').start_ext;
+}
+
+function bbStart(p, rel) {
+  try {
+    ah.state.writeAtomic(bbStartRel(rel), JSON.stringify({ ts: ah.clock.now(), id: typeof p.tool_use_id === 'string' ? p.tool_use_id : '' }));
+  } catch (e) { /* no start kept: the commit still passes, and the tracker credits it at its next tick */ }
+}
+
+function bbStarted(p, rel) {
+  var file = bbStartRel(rel), raw = ah.state.readText(file);
+  if (raw === null) return null;
+  var s = JSON.parse(raw);
+  if (s === null || typeof s.ts !== 'number' || s.id !== (typeof p.tool_use_id === 'string' ? p.tool_use_id : '')) return null;
+  ah.state.remove(file);
+  return s.ts;
+}
+
 // PostToolUse of a Bash call: the commit that landed and changed HEAD's tree (ahHost.commitTreeChanged) lifts the pause now, not at
 // the tracker's next tick. Never blocks.
 function bbPostLift(p, held) {
   var ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   if (ah.cfg('burn.bash_tools').indexOf(p.tool_name) < 0 || typeof ti.command !== 'string') return 'allow';
   try {
-    if (!bbSucceeded(p.tool_response) || !bbLandedCommit(ti.command)) return 'allow';
-    // PR #1533: only a commit that changed HEAD's tree, in a real work tree outside the temp directories, is an outcome (an empty
-    // commit or an amend that changes nothing lifts nothing); the one judge the tracker's commit credit uses (agent_tracker.repo_state)
-    if (ahHost.commitTreeChanged(typeof p.cwd === 'string' ? p.cwd : '', ti.command, ah.home() || '') !== true) return 'allow';
+    var from = bbStarted(p, held.rel);
+    if (from === null || !bbSucceeded(p.tool_response) || !bbLandedCommit(ti.command)) return 'allow';
+    // PR #1533: only a commit this call made that changed HEAD's tree, in a real work tree outside the temp directories, is an outcome
+    // (one that committed nothing, an empty commit or an amend that changes nothing lifts nothing); the one judge the tracker's commit
+    // credit uses (agent_tracker.repo_state)
+    if (ahHost.commitTreeChanged(typeof p.cwd === 'string' ? p.cwd : '', ti.command, ah.home() || '', from) !== true) return 'allow';
   } catch (e) {
     return 'allow'; // doubt keeps the pause until the tracker's tick; it never blocks a result
   }
@@ -311,15 +375,16 @@ function decide(p, opts, event) {
     // one (not a no) is doubt, and doubt never pauses the call.
     try {
       if (bbSend(cmd) === true) return bbPass('send'); // escalation and mesh sends always get through
-      var ex = bbExempt(cmd); // a lone commit or restore: per call; a commit lifts at its PostToolUse result (bbPostLift)
+      var one = cmd.length > ah.cfg('burn.max_cmd_chars') ? null : bbMessages(cmd);
+      var ex = bbExempt(one); // a lone commit or restore: per call; a commit lifts at its PostToolUse result (bbPostLift)
+      if (ex === 'commit') bbStart(p, rel);
       if (ex !== null) return bbPass(ex);
       if (bbRestore(cmd)) return bbPass('restore'); // putting earlier state back is never paused
       if (bbReportWrite(cmd) === true) {
         ah.state.remove(rel);
         return bbPass('report');
       }
-      var one = bbHeredoc(cmd);
-      var ok = bbAllowedBash(one !== null ? one : cmd);
+      var ok = one === null ? null : bbAllowedBash(one);
       if (ok !== null && ok !== undefined) {
         // a commit passes per call (PR #472: no credit); it lifts the block when its PostToolUse result lands (bbPostLift), else the tracker clears the marker once it sees the commit
         return bbPass(ok.commits ? 'commit' : 'inspect');

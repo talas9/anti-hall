@@ -1,13 +1,14 @@
 //! Whether a commit changed the work (PR #1533): the one judge the agent tracker's commit credit and the burn breaker's PostToolUse
 //! lift share. A commit that changes nothing (an empty commit, `--amend --no-edit` with nothing staged) or one made in a scratch
-//! repository under a temp directory is no outcome. The test is HEAD's tree against the tree HEAD had before its last move (the
-//! HEAD reflog), in a real work tree (its top-level directory holds agent_tracker.repo_state.worktree_marker) that is not under a
-//! temp directory (repo_state.tmp_prefixes, or the directory a repo_state.tmp_env variable names). git missing, failing or timing
-//! out, no reflog, or a directory that cannot be resolved is no change: the caller gives no credit.
+//! repository under a temp directory is no outcome. The test reads the HEAD reflog: a commit (not a reset or checkout) made while the
+//! call ran, whose tree differs from the tree HEAD had right before it, in a real work tree (its top-level directory holds
+//! agent_tracker.repo_state.worktree_marker) that is not under a temp directory (repo_state.tmp_prefixes, or the directory a
+//! repo_state.tmp_env variable names). git missing, failing or timing out, no reflog, or a directory that cannot be resolved is no
+//! change: the caller gives no credit.
 //!
 //! | raw function | what it does |
 //! |---|---|
-//! | `commitTreeChanged(cwd, cmd)` | whether the commit in `cmd`, run in `cwd`, changed HEAD's tree in a real work tree: see [`commit_tree_changed`] |
+//! | `commitTreeChanged(cwd, cmd, home, from)` | whether the commit in `cmd`, run in `cwd` by a call that began at `from` (ms), changed HEAD's tree in a real work tree: see [`commit_tree_changed`] |
 
 use crate::defaults::{self, V};
 use rquickjs::{Ctx, Function, Object};
@@ -120,42 +121,85 @@ fn git(dir: &Path, args: &[&str], until: Instant) -> Option<String> {
     run_git(cfg().str_field("git"), dir, args, &[0], until).map(|(_, out)| String::from_utf8_lossy(&out).into_owned())
 }
 
-/// Whether HEAD's tree in the repository around `dir` differs from the tree HEAD had before its last move, in a real work tree
-/// that is not under a temp directory. repo_state.trees prints, one per line: HEAD, the newest HEAD reflog entry, HEAD's tree and
-/// the tree of the reflog entry before it; the reflog must be current (the first two agree) and the trees must differ.
-pub fn tree_changed(dir: &Path) -> bool {
+/// One move of HEAD, from its reflog.
+struct HeadMove {
+    /// When it moved, milliseconds since the epoch (the reflog keeps whole seconds).
+    ms: u64,
+    /// Where it moved to: the commit and its tree.
+    oid: String,
+    tree: String,
+    /// What moved it (`commit: ...`, `commit (amend): ...`, `reset: moving to ...`).
+    what: String,
+}
+
+/// The latest moves of HEAD in the repository around `dir`, newest first (repo_state.moves), in a real work tree that is not under a
+/// temp directory. None: no such repository, no reflog, or git missing, failing or timing out.
+fn head_moves(dir: &Path) -> Option<Vec<HeadMove>> {
     let rs = cfg();
     let until = Instant::now() + Duration::from_millis(rs.get("timeout_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64);
-    let Some(top) = git(dir, &list(rs, "toplevel"), until) else { return false };
-    let Ok(top) = std::fs::canonicalize(top.trim_end_matches(['\n', '\r'])) else { return false };
+    let top = git(dir, &list(rs, "toplevel"), until)?;
+    let top = std::fs::canonicalize(top.trim_end_matches(['\n', '\r'])).ok()?;
     let marker = rs.str_field("worktree_marker");
     if marker.is_empty() || !top.join(marker).exists() {
-        return false;
+        return None;
     }
     let env: Vec<String> = list(rs, "tmp_env").iter().filter_map(|k| std::env::var(k).ok()).filter(|v| !v.is_empty()).collect();
     let canon = |s: &str| std::fs::canonicalize(s).unwrap_or_else(|_| PathBuf::from(s));
     if list(rs, "tmp_prefixes").into_iter().map(str::to_string).chain(env).any(|t| top.starts_with(&t) || top.starts_with(canon(&t))) {
-        return false;
+        return None;
     }
-    let Some(out) = git(&top, &list(rs, "trees"), until) else { return false };
-    let l: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    matches!(l.as_slice(), [head, newest, tree, before] if head == newest && tree != before)
+    let out = git(&top, &list(rs, "moves"), until)?;
+    let moves: Vec<HeadMove> = out
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.splitn(4, '\t');
+            let (at, oid, tree, what) = (f.next()?, f.next()?, f.next()?, f.next()?);
+            let secs: u64 = at.rsplit_once('{')?.1.strip_suffix('}')?.parse().ok()?;
+            Some(HeadMove { ms: secs.saturating_mul(1000), oid: oid.into(), tree: tree.into(), what: what.into() })
+        })
+        .collect();
+    (!moves.is_empty()).then_some(moves)
 }
 
-/// Whether the git commit in `cmd`, run in `cwd`, changed HEAD's tree in a real work tree ([`commit_dir`], [`tree_changed`]). `home`:
-/// the home directory a `cd ~` resolves to.
-pub fn commit_tree_changed(cwd: &str, cmd: &str, home: Option<&Path>) -> bool {
-    commit_dir(cwd, cmd, home).is_some_and(|d| tree_changed(&d))
+/// Whether one of `moves` that `hit` picks is a commit (repo_state.commit_move_re: never a reset, checkout or revert) whose tree differs
+/// from the tree HEAD had right before it. The oldest move read has no known tree before it and never counts.
+fn landed(moves: &[HeadMove], hit: impl Fn(&HeadMove) -> bool) -> bool {
+    let Ok(re) = regex::Regex::new(cfg().str_field("commit_move_re")) else { return false };
+    moves.windows(2).any(|w| matches!(w, [m, before] if hit(m) && re.is_match(&m.what) && m.tree != before.tree))
+}
+
+/// Whether a commit made between `from` and `to` (milliseconds since the epoch: the start and the end of the call that ran it) changed
+/// HEAD's tree in the repository around `dir`. The window ties the move to the call: a commit call that moved nothing finds the
+/// commit of an earlier call outside it. repo_state.move_slack_ms covers the reflog's whole seconds. None: it cannot be judged
+/// ([`head_moves`]), which is no credit.
+pub fn commit_changed(dir: &Path, from: u64, to: u64) -> Option<bool> {
+    let slack = cfg().get("move_slack_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64;
+    Some(landed(&head_moves(dir)?, |m| m.ms.saturating_add(slack) >= from && m.ms <= to))
+}
+
+/// Whether a commit made since HEAD was at the commit `seen` changed HEAD's tree in the repository around `dir`. False when `seen`
+/// is not among the moves read, or nothing can be judged.
+pub fn commit_changed_since(dir: &Path, seen: &str) -> bool {
+    let Some(moves) = head_moves(dir) else { return false };
+    // the move that reached `seen` stays in the slice: it holds the tree the first commit after it is compared with
+    let Some(at) = moves.iter().position(|m| m.oid == seen) else { return false };
+    moves.get(..=at).is_some_and(|m| landed(m, |_| true))
+}
+
+/// Whether the git commit in `cmd`, run in `cwd` by a call that began at `from` and has ended, changed HEAD's tree in a real work tree
+/// ([`commit_dir`], [`commit_changed`]). `home`: the home directory a `cd ~` resolves to.
+pub fn commit_tree_changed(cwd: &str, cmd: &str, home: Option<&Path>, from: u64) -> bool {
+    commit_dir(cwd, cmd, home).and_then(|d| commit_changed(&d, from, u64::MAX)) == Some(true)
 }
 
 /// Add `commitTreeChanged` to `ahHost`; the home directory is the request's.
 pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
     h.set(
         "commitTreeChanged",
-        Function::new(c.clone(), |cwd: String, cmd: String, home: Option<String>| -> bool {
+        Function::new(c.clone(), |cwd: String, cmd: String, home: Option<String>, from: f64| -> bool {
             let started = Instant::now();
             let home = home.filter(|h| !h.is_empty()).map(PathBuf::from);
-            let r = commit_tree_changed(&cwd, &cmd, home.as_deref());
+            let r = commit_tree_changed(&cwd, &cmd, home.as_deref(), from as u64);
             super::host::credit_blocking(started);
             r
         })?,

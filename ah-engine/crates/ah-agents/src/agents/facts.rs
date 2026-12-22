@@ -876,7 +876,15 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
     if p.amp {
         return;
     }
-    if p.push || p.class == "commit" || p.class == "merge" || p.class == "deploy" {
+    // a commit call is judged by HEAD's tree over the call's own window (PR #1533, script::host_git): Some(true) a commit it made changed
+    // the tree in a real work tree outside the temp directories, Some(false) it made none that did (nothing staged, an empty commit, a
+    // no-op amend), None it cannot be judged (no repository, a scratch one). A background launch's result is only its acknowledgment,
+    // so its window has no end.
+    let landed = (p.class == "commit" && !p.commit_dir.is_empty())
+        .then(|| crate::script::host_git::commit_changed(std::path::Path::new(&p.commit_dir), p.ts, if p.bg { u64::MAX } else { ts }))
+        .flatten();
+    let commit = p.class == "commit" && landed != Some(false);
+    if p.push || commit || p.class == "merge" || p.class == "deploy" {
         a.last_ship_ms = ts;
     }
     if p.push {
@@ -888,12 +896,11 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
         a.shipped += 1;
         a.progress += weight(&p.class);
     }
-    if p.class == "commit" {
-        // counted as the agent's own commit either way (agent_waste's HEAD watch must not read it as someone else's); credited only
-        // when it changed HEAD's tree in a real work tree outside the temp directories (PR #1533: an empty commit, a no-op amend
-        // or a scratch repo's commit is no outcome)
+    if commit {
+        // one that cannot be judged is counted, never credited; agent_waste's HEAD watch has the same judge, so a move of HEAD that is
+        // no commit here is none there either
         a.commits += 1;
-        if !p.commit_dir.is_empty() && crate::script::host_git::tree_changed(std::path::Path::new(&p.commit_dir)) {
+        if landed == Some(true) {
             a.changes += 1;
             a.progress += weight("commit");
             a.waste.reset_at = ts; // a commit in any repo the command ran git in starts the waste window afresh

@@ -344,7 +344,8 @@ fn head_of(cwd: &str) -> Option<String> {
 
 /// A commit made by someone else in the agent's own worktree (the coordinator committing for a tripped agent) is the agent's outcome:
 /// credit the commit weight, restart the sensor window, and the burn counter and breaker marker clear on this tick (the progress units
-/// are in the next sample). Seen as a HEAD change while the agent's own commit and push counts did not move. Called before sampling.
+/// are in the next sample). Seen as a HEAD change by a tree-changing commit (script::host_git) while the agent's own commit and push
+/// counts did not move. Called before sampling.
 pub fn note_head(env: &Env, a: &mut Agent) {
     if a.cwd.is_empty() || !env.switch("agent_waste.setting") {
         return;
@@ -354,6 +355,11 @@ pub fn note_head(env: &Env, a: &mut Agent) {
     let prev = std::mem::replace(&mut a.waste.head, h.clone());
     let own_before = std::mem::replace(&mut a.waste.seen_commits, own);
     if prev.is_empty() || prev == h || own != own_before {
+        return;
+    }
+    // PR #1533: a HEAD that moved is an outcome only when a commit changed its tree (the judge of the agent's own commits): a reset, a
+    // checkout, a revert, an empty commit or an amend that changes nothing would otherwise lift the pause here
+    if !crate::script::host_git::commit_changed_since(std::path::Path::new(&a.cwd), &prev) {
         return;
     }
     a.progress += defaults::raw("agent_tracker.weights").get("commit").and_then(V::as_integer).unwrap_or(0).max(0) as u64;

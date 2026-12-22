@@ -134,8 +134,8 @@ fn ticks_unarmed(h: &Path, st: &mut State, at: &[u64]) {
 fn a_normal_agent_is_counted_once_and_raises_nothing() {
     let h = home("normal");
     let w = work_repo("normal");
-    let commit = landed_commit(&w, 1);
     let n = now0();
+    let commit = landed_commit(&w, 1, n - 6 * MIN);
     let p = sess(&h, "s1");
     let dup = asst(n - 2 * MIN, "m3", 7, 3, json!([{"type": "text", "text": "done"}]), Some("end_turn"));
     write(
@@ -383,7 +383,7 @@ fn burn_without_outcome_warns_at_the_soft_line_blocks_at_the_hard_line_and_a_com
     assert!(marker.exists());
     // a commit is an outcome: the count restarts and the marker goes
     let w = work_repo("burn");
-    let commit = landed_commit(&w, 1);
+    let commit = landed_commit(&w, 1, n + 26 * MIN);
     append(&p, &[tool(n + 26 * MIN, "m3", 10, "u1", "Bash", json!({"command": commit})), result(n + 27 * MIN, "u1", "ok", false)]);
     ticks(&h, &mut st, &[n + 28 * MIN]);
     assert!(!agent(&st, "s1").flags.contains_key("burn_hard") && !agent(&st, "s1").flags.contains_key("burn_soft"));
@@ -404,11 +404,11 @@ fn work_repo(tag: &str) -> PathBuf {
     w
 }
 
-/// A real change committed in the work tree `w` (as the agent's call did), and the command the transcript shows for it: a commit
-/// earns credit only when it changed HEAD's tree (PR #1533).
-fn landed_commit(w: &Path, k: u64) -> String {
+/// A real change committed in the work tree `w` at `at` (ms, as the agent's call at that time did), and the command the transcript shows
+/// for it: a commit earns credit only when it changed HEAD's tree while its call ran (PR #1533).
+fn landed_commit(w: &Path, k: u64, at: u64) -> String {
     std::fs::write(w.join("tracked.txt"), format!("change {k}\n")).unwrap();
-    git_in(w, &["commit", "-qam", "step"]);
+    git_at(w, at, &["commit", "-qam", "step"]);
     format!("git -C {} commit -am step", w.display())
 }
 
@@ -418,7 +418,7 @@ fn landed_commit(w: &Path, k: u64) -> String {
 #[test]
 fn a_commit_that_changes_nothing_earns_no_credit_1533() {
     let w = work_repo("burn1533");
-    let run = |tag: &str, cwd: &Path, setup: &dyn Fn(), cmd: &str| -> bool {
+    let run = |tag: &str, cwd: &Path, setup: &dyn Fn(u64), cmd: &str| -> bool {
         let h = home(tag);
         let n = now0();
         let p = sess(&h, "s1");
@@ -429,42 +429,108 @@ fn a_commit_that_changes_nothing_earns_no_credit_1533() {
         append(&p, &[asst(n + 19 * MIN, "m1", 3_500_000, 10, json!([{"type": "text", "text": "reading"}]), None)]);
         ticks(&h, &mut st, &[n + 20 * MIN]);
         assert!(marker.exists(), "{tag}: paused before the commit");
-        setup();
+        setup(n + 26 * MIN);
         append(&p, &[tool(n + 26 * MIN, "m3", 10, "u1", "Bash", json!({"command": cmd})), result(n + 27 * MIN, "u1", "[main 1a2b3c] x", false)]);
         ticks(&h, &mut st, &[n + 28 * MIN]);
         !marker.exists()
     };
-    let change = |k: usize| {
+    let change = |k: usize, at: u64| {
         std::fs::write(w.join("tracked.txt"), format!("v{k}\n")).unwrap();
-        git_in(&w, &["commit", "-qam", "work"]);
+        git_at(&w, at, &["commit", "-qam", "work"]);
     };
-    assert!(run("c1533-real", &w, &|| change(1), "git commit -am 'work'"), "a commit with a change resets the burn and lifts the pause");
+    assert!(run("c1533-real", &w, &|at| change(1, at), "git commit -am 'work'"), "a commit with a change resets the burn and lifts the pause");
     assert!(
-        !run("c1533-empty", &w, &|| git_in(&w, &["commit", "-q", "--allow-empty", "-m", "e"]), "git commit --allow-empty -m e"),
+        !run("c1533-empty", &w, &|at| git_at(&w, at, &["commit", "-q", "--allow-empty", "-m", "e"]), "git commit --allow-empty -m e"),
         "an empty commit earns nothing"
     );
+    change(2, now0());
     assert!(
-        !run(
-            "c1533-amend",
-            &w,
-            &|| {
-                change(2);
-                git_in(&w, &["commit", "-q", "--amend", "--no-edit"])
-            },
-            "git commit --amend --no-edit"
-        ),
+        !run("c1533-amend", &w, &|at| git_at(&w, at, &["commit", "-q", "--amend", "--no-edit"]), "git commit --amend --no-edit"),
         "an amend that changes nothing earns nothing"
     );
-    assert!(run("c1533-cd", Path::new("/"), &|| change(3), &format!("cd {} && git commit -am 'work'", w.display())), "the `cd` is followed");
-    assert!(run("c1533-dash-c", Path::new("/"), &|| change(4), &format!("git -C {} commit -am 'work'", w.display())), "`git -C` is followed");
+    assert!(run("c1533-cd", Path::new("/"), &|at| change(3, at), &format!("cd {} && git commit -am 'work'", w.display())), "the `cd` is followed");
+    assert!(run("c1533-dash-c", Path::new("/"), &|at| change(4, at), &format!("git -C {} commit -am 'work'", w.display())), "`git -C` is followed");
     let t = home("c1533-scratch").join("x");
     git_repo(&t);
-    let scratch_change = || {
+    let scratch_change = |at: u64| {
         std::fs::write(t.join("tracked.txt"), "v1\n").unwrap();
-        git_in(&t, &["commit", "-qam", "work"]);
+        git_at(&t, at, &["commit", "-qam", "work"]);
     };
     assert!(!run("c1533-tmp", &t, &scratch_change, "git commit -am 'work'"), "a commit in a scratch repository under a temp directory earns nothing");
-    assert!(!run("c1533-nowhere", Path::new("/w"), &|| change(5), "git commit -am 'work'"), "no repository: nothing");
+    assert!(!run("c1533-nowhere", Path::new("/w"), &|at| change(5, at), "git commit -am 'work'"), "no repository: nothing");
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+}
+
+/// PR #1533 review (P1, round 2): a commit call that did not move HEAD earns nothing, even right after a real commit (the last HEAD move
+/// changed the tree, but not this call's): `git commit -m x; git status` with nothing staged ends in success. A commit is credited only
+/// for a commit HEAD's reflog holds within the call's own time. Such a call is not counted as a commit either (commits, last_ship_ms),
+/// and agent_waste's HEAD watch, which credits a commit someone else made, reads none in a HEAD moved by a reset, an empty commit or a
+/// no-op amend.
+#[test]
+fn a_commit_call_that_did_not_move_head_earns_nothing_1533() {
+    let w = work_repo("burn1533-nomove");
+    let h = home("c1533-nomove");
+    let n = now0();
+    landed_commit(&w, 9, n - 5 * MIN); // the newest commit is a real one, made before the agent was ever judged here
+    let p = sess(&h, "s1");
+    let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("s1.json");
+    write(&p, &[prompt(n - 2 * MIN, &w.to_string_lossy()), asst(n - MIN, "m0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+    let mut st = State::default();
+    ticks(&h, &mut st, &[n]);
+    let burn = |st: &mut State, at: u64, id: &str| {
+        append(&p, &[asst(at, id, 3_500_000, 10, json!([{"type": "text", "text": "reading"}]), None)]);
+        ticks(&h, st, &[at + MIN]);
+    };
+    let call = |st: &mut State, at: u64, id: &str, cmd: &str| {
+        append(&p, &[tool(at, &format!("m{id}"), 10, id, "Bash", json!({"command": cmd})), result(at + 1000, id, "ok", false)]);
+        ticks(&h, st, &[at + MIN]);
+    };
+    burn(&mut st, n + 19 * MIN, "b1");
+    assert!(marker.exists(), "paused before the first commit");
+    let noop = format!("git -C {} commit -m 'x'; git -C {} status", w.display(), w.display());
+    call(&mut st, n + 20 * MIN + 1, "u0", &noop);
+    assert!(marker.exists(), "the first commit call seen in a repository takes no credit for a commit made before it");
+    let real = landed_commit(&w, 1, n + 21 * MIN + 1);
+    call(&mut st, n + 21 * MIN + 1, "u1", &real);
+    assert!(!marker.exists(), "a real commit lifts the pause");
+    let (commits, ship) = (agent(&st, "s1").commits, agent(&st, "s1").last_ship_ms);
+    assert_eq!(commits, 1);
+    burn(&mut st, n + 23 * MIN, "b2");
+    assert!(marker.exists(), "paused again after more burn");
+    // nothing staged: the commit fails, the chain ends in success, HEAD stays where the real commit left it
+    call(&mut st, n + 25 * MIN, "u2", &noop);
+    assert!(marker.exists(), "a commit call that did not move HEAD earns nothing");
+    assert_eq!((agent(&st, "s1").commits, agent(&st, "s1").last_ship_ms), (commits, ship), "and is no commit");
+    // an empty commit moves HEAD but not the tree: no commit either
+    git_at(&w, n + 27 * MIN, &["commit", "-q", "--allow-empty", "-m", "e"]);
+    call(&mut st, n + 27 * MIN, "u3", &format!("git -C {} commit --allow-empty -m e", w.display()));
+    assert!(marker.exists(), "an empty commit earns nothing");
+    assert_eq!(agent(&st, "s1").commits, commits, "and is no commit");
+    // a no-op amend in a call that ends in failure is seen by the HEAD watch only: nobody's commit
+    git_at(&w, n + 29 * MIN, &["commit", "-q", "--amend", "--no-edit", "--allow-empty"]);
+    let amend = format!("git -C {} commit --amend --no-edit; git -C {} show nothing", w.display(), w.display());
+    append(&p, &[tool(n + 29 * MIN, "mu5", 10, "u5", "Bash", json!({"command": amend})), result(n + 29 * MIN + 1000, "u5", "fatal: x", true)]);
+    ticks(&h, &mut st, &[n + 30 * MIN]);
+    assert!(marker.exists(), "a HEAD moved by a no-op amend is no outcome");
+    // a reset changes HEAD's tree and is no commit, alone and with a no-op amend after it in the same call
+    git_at(&w, n + 31 * MIN, &["reset", "-q", "--hard", "HEAD~2"]);
+    call(&mut st, n + 31 * MIN, "u6", &format!("git -C {} reset --hard HEAD~2", w.display()));
+    assert!(marker.exists(), "a reset is no outcome");
+    git_at(&w, n + 33 * MIN, &["reset", "-q", "--hard", "HEAD~1"]);
+    git_at(&w, n + 33 * MIN, &["commit", "-q", "--amend", "--no-edit"]);
+    call(&mut st, n + 33 * MIN, "u7", &format!("cd {} && git reset --hard HEAD~1 && git commit --amend --no-edit", w.display()));
+    assert!(marker.exists(), "a reset before a no-op amend is no outcome");
+    assert_eq!(agent(&st, "s1").commits, commits, "and no commit");
+    let real = landed_commit(&w, 2, n + 35 * MIN);
+    call(&mut st, n + 35 * MIN, "u4", &real);
+    assert!(!marker.exists(), "the next real commit lifts it");
+    assert_eq!(agent(&st, "s1").commits, commits + 1);
+    // a real commit someone else makes in the agent's work tree is still its outcome
+    burn(&mut st, n + 37 * MIN, "b3");
+    assert!(marker.exists(), "paused once more");
+    landed_commit(&w, 3, n + 39 * MIN);
+    ticks(&h, &mut st, &[n + 40 * MIN]);
+    assert!(!marker.exists(), "a commit made for the agent lifts it");
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
@@ -877,7 +943,7 @@ fn a4_the_episode_clock_starts_at_the_last_hard_outcome_not_the_first_soft_one_p
     ticks(&h, &mut st, &[n]);
     // the last hard outcome: a commit at n+1
     let w = work_repo("a4-472");
-    let commit = landed_commit(&w, 1);
+    let commit = landed_commit(&w, 1, n + MIN);
     append(&p, &[tool(n + MIN, "m1", 10, "u1", "Bash", json!({"command": commit})), result(n + MIN, "u1", "ok", false)]);
     ticks(&h, &mut st, &[n + 2 * MIN]);
     let base = agent(&st, "s1").progress;
@@ -2685,7 +2751,7 @@ fn spend_cycle(child: &Path, k: u64, b: u64) -> (Vec<String>, Vec<String>) {
 
 /// [`spend_cycle`] whose commit lands a real change in the work tree `w` (a commit earns credit only when it changed HEAD's tree, PR #1533).
 fn spend_cycle_in(w: &Path, k: u64, b: u64) -> (Vec<String>, Vec<String>) {
-    let commit = landed_commit(w, k);
+    let commit = landed_commit(w, k, b);
     (
         vec![tool(b, &format!("k{k}"), 10, &format!("g{k}"), "Bash", json!({"command": commit})), result(b + 1000, &format!("g{k}"), "ok", false)],
         vec![asst(b + 2 * MIN, &format!("w{k}"), 700_000, 10, json!([{"type": "text", "text": "reading"}]), None)],
@@ -3577,8 +3643,14 @@ fn l1_low_spend_polling_spends_the_episode_and_pauses_at_the_burn_line_pr472() {
 
 /// Run git in `w` with an isolated configuration (no system or user config).
 fn git_in(w: &Path, args: &[&str]) {
+    git_at(w, now0(), args);
+}
+
+/// [`git_in`] run at the scenario's time `at` (ms): the time the HEAD reflog records, which ties a commit to the call that made it.
+fn git_at(w: &Path, at: u64, args: &[&str]) {
     let ok = std::process::Command::new("git")
         .current_dir(w)
+        .env("GIT_COMMITTER_DATE", format!("@{} +0000", at / 1000))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false"])
