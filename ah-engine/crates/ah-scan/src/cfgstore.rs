@@ -13,9 +13,8 @@
 //!    (`{"daemon": {"idle_exit_s": 5}}`) and the dotted-nested form, exactly like Node's `lookup()`. Values are coerced
 //!    like Node's `coerceValue()`: trimmed, empty and wrong-typed values fall through to the next layer, numbers are
 //!    CLAMPED to `min`/`max`, booleans accept the token sets in `config.true_tokens`/`config.false_tokens`.
-//! 3. **user TOML**: `<state dir>/config.toml`, the engine's own file. Strict: an unknown key, a wrong type or an
-//!    out-of-range number makes the file invalid (a hand-written engine file should fail loudly, where Node's shared
-//!    store fails open).
+//! 3. **user TOML**: at startup reject individual settings or entire hook rows. On live edits skip
+//!    unknown names and unchanged rejected rows. A newly invalid edit keeps the last good layers. Validation remains strict.
 //! 4. **shipped default**.
 //!
 //! Node's "plugin option" and "legacy file" tiers do not exist for engine settings (no engine setting declares a
@@ -29,8 +28,8 @@
 //!
 //! The daemon holds an `Arc<Snapshot>` behind an `RwLock` (the lock is held only to clone or replace the `Arc`, never
 //! across I/O or evaluation). A request takes one snapshot when it starts and uses it throughout, so it sees the old
-//! config or the new one entirely. A reload parses and validates everything first and swaps only on success; on any
-//! error the old snapshot stays and `config_invalid` is logged. Settings listed in `config.restart_only` keep their
+//! config or the new one entirely. A reload parses and validates everything first and swaps only on success; on a
+//! rejected edit the old snapshot stays and `config_invalid` is logged. Settings listed in `config.restart_only` keep their
 //! running value until the next start (the edit is reported as `pending_restart`).
 //!
 //! # Every read is the effective value (#195)
@@ -88,6 +87,13 @@ pub enum ConfigError {
         /// The dotted key.
         key: String,
     },
+    /// A known setting contains an invalid field. Live edits must keep the previous setting.
+    UnknownField {
+        /// The file.
+        path: PathBuf,
+        /// The dotted field path.
+        key: String,
+    },
     /// A value has the wrong type for its setting.
     Type {
         /// The file.
@@ -126,6 +132,15 @@ pub enum ConfigError {
         /// The dotted key.
         key: String,
     },
+    /// A removed event, entry, or member of an event's order list.
+    UnknownHook {
+        /// Owner file.
+        path: PathBuf,
+        /// Dotted row path.
+        key: String,
+        /// The missing name and its context.
+        detail: String,
+    },
     /// An `[events.*]` or `[entries.*]` section (hook configuration, D87) is invalid.
     Hooks {
         /// The file.
@@ -138,18 +153,47 @@ pub enum ConfigError {
 }
 
 impl ConfigError {
+    /// A whole file could not be loaded, as distinct from one rejected override.
+    pub fn file_error(&self) -> bool {
+        matches!(self, Self::Parse { .. } | Self::Io { .. } | Self::NotObject(_))
+    }
+
+    /// The affected setting or hook row. Whole-file errors have no key.
+    pub fn key(&self) -> Option<&str> {
+        match self {
+            Self::Io { .. } | Self::Parse { .. } | Self::NotObject(_) => None,
+            Self::Type { key, .. }
+            | Self::Range { key, .. }
+            | Self::UnknownKey { key, .. }
+            | Self::UnknownField { key, .. }
+            | Self::Unsupported { key, .. }
+            | Self::Locked { key, .. }
+            | Self::Hooks { key, .. }
+            | Self::UnknownHook { key, .. } => Some(key),
+        }
+    }
+
+    // Public daemon replies must not echo a TOML source line or rejected value.
+    fn brief(&self) -> String {
+        match self.key() {
+            Some(key) => format!("{}: {key}", self.code()),
+            None => self.code().to_string(),
+        }
+    }
+
     /// Stable short code for the event log and `status` (never parse `Display`).
     pub fn code(&self) -> &'static str {
         match self {
             ConfigError::Io { .. } => "io",
             ConfigError::Parse { .. } => "parse",
             ConfigError::NotObject(_) => "not_object",
-            ConfigError::UnknownKey { .. } => "unknown_key",
+            ConfigError::UnknownKey { .. } | ConfigError::UnknownField { .. } => "unknown_key",
             ConfigError::Type { .. } => "type",
             ConfigError::Range { .. } => "range",
             ConfigError::Unsupported { .. } => "unsupported",
             ConfigError::Locked { .. } => "locked",
             ConfigError::Hooks { .. } => "hooks",
+            ConfigError::UnknownHook { .. } => "unknown_hook",
         }
     }
 }
@@ -161,7 +205,9 @@ impl fmt::Display for ConfigError {
             ConfigError::Io { path, source } => r("msg.cfg_err_io", &[("path", &path.display()), ("err", source)]),
             ConfigError::Parse { path, message } => r("msg.cfg_err_parse", &[("path", &path.display()), ("err", message)]),
             ConfigError::NotObject(path) => r("msg.cfg_err_not_object", &[("path", &path.display())]),
-            ConfigError::UnknownKey { path, key } => r("msg.cfg_err_unknown", &[("path", &path.display()), ("key", key)]),
+            ConfigError::UnknownKey { path, key } | ConfigError::UnknownField { path, key } => {
+                r("msg.cfg_err_unknown", &[("path", &path.display()), ("key", key)])
+            }
             ConfigError::Type { path, key, expected, found } => {
                 r("msg.cfg_err_type", &[("path", &path.display()), ("key", key), ("expected", expected), ("found", found)])
             }
@@ -169,7 +215,9 @@ impl fmt::Display for ConfigError {
                 r("msg.cfg_err_range", &[("path", &path.display()), ("key", key), ("value", value), ("min", min), ("max", max)])
             }
             ConfigError::Locked { path, key } => r("msg.cfg_err_locked", &[("path", &path.display()), ("key", key)]),
-            ConfigError::Hooks { path, key, detail } => r("msg.cfg_err_hooks", &[("path", &path.display()), ("key", key), ("detail", detail)]),
+            ConfigError::UnknownHook { path, key, detail } | ConfigError::Hooks { path, key, detail } => {
+                r("msg.cfg_err_hooks", &[("path", &path.display()), ("key", key), ("detail", detail)])
+            }
             ConfigError::Unsupported { path, key } => {
                 r("msg.cfg_err_unsupported", &[("path", &path.display()), ("key", key), ("found", &defaults::text("msg.cfg_type_other"))])
             }
@@ -310,7 +358,7 @@ fn shape(path: &Path, key: &str, d: &V, user: &Json) -> Result<(), ConfigError> 
                 let sub = format!("{key}.{k}");
                 match pairs.iter().find(|(n, _)| n == k) {
                     Some((_, dv)) => shape(path, &sub, dv, x)?,
-                    None => return Err(ConfigError::UnknownKey { path: path.to_path_buf(), key: sub }),
+                    None => return Err(ConfigError::UnknownField { path: path.to_path_buf(), key: sub }),
                 }
             }
             Ok(())
@@ -659,7 +707,7 @@ fn paths_of(prefix: &str, v: &Json, out: &mut std::collections::BTreeSet<String>
 
 /// Make this process's `defaults::*` reads answer the owner's files (#195), for a process without a daemon's config store (a
 /// command, the hook client, the status line): reads both files once, resolves only the keys they name (a hook call must not
-/// resolve every setting), and installs the result. An invalid file reads as empty, as at a daemon's cold start; the daemon logs it.
+/// resolve every setting), and installs the result. As on daemon startup, valid owner rows survive sibling errors.
 pub fn install_process_overlay() {
     let paths = Paths::from_env();
     let (layers, _errs) = load_layers_cold(&paths); // keep: the daemon reports an invalid file (`config_invalid`); a one-shot process runs the layers that load
@@ -730,6 +778,12 @@ pub fn toml_to_json(path: &Path, key: &str, v: &toml::Value) -> Result<Json, Con
 mod owner_schema;
 
 pub(crate) fn flatten(path: &Path, prefix: &str, t: &toml::Table, out: &mut BTreeMap<String, Json>) -> Result<(), ConfigError> {
+    let mut rejected = Vec::new();
+    flatten_rows(path, prefix, t, out, &mut rejected)?;
+    rejected.into_iter().next().map_or(Ok(()), Err)
+}
+
+fn flatten_rows(path: &Path, prefix: &str, t: &toml::Table, out: &mut BTreeMap<String, Json>, errors: &mut Vec<ConfigError>) -> Result<(), ConfigError> {
     let mut values = BTreeMap::new();
     let mut schema = |key: &str| {
         defaults::get(key)
@@ -743,10 +797,17 @@ pub(crate) fn flatten(path: &Path, prefix: &str, t: &toml::Table, out: &mut BTre
             })
             .transpose()
     };
-    owner_schema::flatten(prefix, t, &mut values, &mut schema, &defaults::list("config.retired_keys")).map_err(|e| {
+    let convert = |e| {
         let path = path.to_path_buf();
         match e {
-            owner_schema::Error::Unknown(key) => ConfigError::UnknownKey { path, key },
+            owner_schema::Error::Unknown(key, found) => {
+                if defaults::with_prefix(&format!("{key}.")).is_empty() {
+                    ConfigError::UnknownKey { path, key }
+                } else {
+                    ConfigError::Type { path, key, expected: defaults::text("msg.cfg_type_table"), found: defaults::text(found.message_key()) }
+                }
+            }
+            owner_schema::Error::UnknownField(key) => ConfigError::UnknownField { path, key },
             owner_schema::Error::Locked(key) => ConfigError::Locked { path, key },
             owner_schema::Error::Type { key, expected, found } => {
                 ConfigError::Type { path, key, expected: defaults::text(expected.message_key()), found: defaults::text(found.message_key()) }
@@ -755,34 +816,58 @@ pub(crate) fn flatten(path: &Path, prefix: &str, t: &toml::Table, out: &mut BTre
             owner_schema::Error::Unsupported(key) => ConfigError::Unsupported { path, key },
             owner_schema::Error::Schema(message) => ConfigError::Parse { path, message },
         }
-    })?;
+    };
+    let mut rejected = Vec::new();
+    owner_schema::flatten(prefix, t, &mut values, &mut schema, &defaults::list("config.retired_keys"), &mut rejected).map_err(convert)?;
+    errors.extend(rejected.into_iter().map(convert));
     for (key, value) in values {
         out.insert(key.clone(), toml_to_json(path, &key, &value)?);
     }
     Ok(())
 }
 
-/// Parse and validate a user TOML file's text against the shipped schema: the settings, and the hook configuration
-/// sections (`[events.*]`, `[entries.*]`, validated by `hookcfg`).
-pub fn parse_user_full(path: &Path, text: &str) -> Result<(BTreeMap<String, Json>, crate::hookcfg::Layer), ConfigError> {
-    let mut table: toml::Table = text.parse().map_err(|e: toml::de::Error| ConfigError::Parse { path: path.to_path_buf(), message: e.to_string() })?;
-    let mut section = |name: &str| -> Result<Option<Json>, ConfigError> { table.remove(name).map(|v| toml_to_json(path, name, &v)).transpose() };
-    let (events, entries) = (section("events")?, section("entries")?);
-    let mut out = BTreeMap::new();
-    flatten(path, "", &table, &mut out)?;
-    let hooks = crate::hookcfg::parse_layer(path, crate::hookcfg::Origin::User, events.as_ref(), entries.as_ref())?;
-    Ok((out, hooks))
+#[derive(Default)]
+struct Owner {
+    settings: BTreeMap<String, Json>,
+    hooks: crate::hookcfg::Layer,
+    rejected: Vec<ConfigError>,
 }
 
-/// Parse and validate a user TOML file's text against the shipped schema (the settings it sets).
+fn owner_rows(path: &Path, text: &str) -> Result<Owner, ConfigError> {
+    owner_table(path, parse_table(path, text)?)
+}
+
+fn parse_table(path: &Path, text: &str) -> Result<toml::Table, ConfigError> {
+    text.parse().map_err(|e: toml::de::Error| ConfigError::Parse { path: path.to_path_buf(), message: e.to_string() })
+}
+
+fn owner_table(path: &Path, mut table: toml::Table) -> Result<Owner, ConfigError> {
+    let mut owner = Owner::default();
+    let mut hook_errors = Vec::new();
+    owner.hooks = crate::hookcfg::owner_rows(path, &mut table, &mut hook_errors);
+    flatten_rows(path, "", &table, &mut owner.settings, &mut owner.rejected)?;
+    owner.rejected.extend(hook_errors);
+    Ok(owner)
+}
+
+/// Strict single-error API for callers validating an in-memory document.
+pub fn parse_user_full(path: &Path, text: &str) -> Result<(BTreeMap<String, Json>, crate::hookcfg::Layer), ConfigError> {
+    let owner = owner_rows(path, text)?;
+    match owner.rejected.into_iter().next() {
+        Some(e) => Err(e),
+        None => Ok((owner.settings, owner.hooks)),
+    }
+}
+
+/// Validate a user document without applying it.
 pub fn parse_user(path: &Path, text: &str) -> Result<BTreeMap<String, Json>, ConfigError> {
     parse_user_full(path, text).map(|(settings, _)| settings)
 }
 
-fn load_user(p: &Paths) -> Result<(BTreeMap<String, Json>, crate::hookcfg::Layer), ConfigError> {
+fn load_user(p: &Paths) -> Result<Owner, ConfigError> {
     match read_text(&p.user)? {
-        Some(t) => parse_user_full(&p.user, &t),
-        None => Ok(Default::default()),
+        Some(t) => owner_rows(&p.user, &t),
+        None => Ok(Owner::default()),
     }
 }
 
@@ -802,34 +887,198 @@ fn load_settings(p: &Paths) -> Result<Json, ConfigError> {
     }
 }
 
-/// Read both files for a live reload. A missing file is an empty layer; an unreadable or invalid one is an error
-/// (the caller keeps the last good config).
+/// Strict read for callers that require a valid document.
 pub fn load_layers(p: &Paths) -> Result<Layers, ConfigError> {
-    let (user, hooks) = load_user(p)?;
-    Ok(Layers { user, settings: load_settings(p)?, hooks })
+    let owner = load_user(p)?;
+    if let Some(e) = owner.rejected.into_iter().next() {
+        return Err(e);
+    }
+    Ok(Layers { user: owner.settings, settings: load_settings(p)?, hooks: owner.hooks })
 }
 
-/// Read both files at a cold start, where there is no last good config to keep. Each file stands alone: a corrupt
-/// `settings.json` reads as `{}` exactly as Node's `load()` does (so the engine and Node decide alike on the first
-/// request), and a rejected `config.toml` reads as empty. Every rejection is returned for logging.
+/// Read both files independently. A broken file affects only its layer.
+/// Invalid owner settings and hook rows never discard valid siblings.
 pub fn load_layers_cold(p: &Paths) -> (Layers, Vec<ConfigError>) {
-    let mut errs = vec![];
-    let (user, hooks) = load_user(p).unwrap_or_else(|e| {
-        errs.push(e);
-        Default::default()
-    });
+    finish_layers(p, load_user(p))
+}
+
+fn finish_layers(p: &Paths, owner: Result<Owner, ConfigError>) -> (Layers, Vec<ConfigError>) {
+    let mut owner = owner.unwrap_or_else(|error| Owner { rejected: vec![error], ..Owner::default() });
     let settings = load_settings(p).unwrap_or_else(|e| {
-        errs.push(e);
+        owner.rejected.push(e);
         Json::Null
     });
-    (Layers { settings, user, hooks }, errs)
+    (Layers { settings, user: owner.settings, hooks: owner.hooks }, owner.rejected)
 }
 
-/// `config validate <file>`: check a user TOML file; returns how many settings it sets.
-pub fn validate_file(path: &Path) -> Result<usize, ConfigError> {
-    let text = read_text(path)?.ok_or_else(|| ConfigError::Io { path: path.to_path_buf(), source: std::io::Error::from(std::io::ErrorKind::NotFound) })?;
-    let (settings, hooks) = parse_user_full(path, &text)?;
-    Ok(settings.len() + hooks.len())
+/// Check a user TOML file strictly and return all rejected settings and rows.
+pub fn validate_file(path: &Path) -> Result<usize, Vec<ConfigError>> {
+    let text =
+        read_text(path).map_err(|e| vec![e])?.ok_or_else(|| vec![ConfigError::Io { path: path.to_path_buf(), source: std::io::ErrorKind::NotFound.into() }])?;
+    let owner = owner_rows(path, &text).map_err(|e| vec![e])?;
+    if owner.rejected.is_empty() { Ok(owner.settings.len() + owner.hooks.len()) } else { Err(owner.rejected) }
+}
+
+/// Bounded diagnostics for accepted layers. Keep a fingerprint of all names
+/// so changing only a hidden name is still a change on reload.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Skipped {
+    /// The visible rows, including an overflow summary when needed.
+    pub rows: Vec<String>,
+    count: usize,
+    stamp: u64,
+}
+
+impl Skipped {
+    /// File errors are reported separately. An old defaults tree without
+    /// reporting limits can still report the count without dumping names.
+    pub fn from_errors(errors: &[ConfigError]) -> Self {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        if errors.is_empty() {
+            return Self::default();
+        }
+        let limit = |name| defaults::raw_if_shipped(name).and_then(|v| v.as_integer()).and_then(|n| usize::try_from(n).ok()).unwrap_or_default();
+        let max = limit("config.skipped_max_names");
+        let chars = limit("config.skipped_name_chars");
+        let mut out = Self::default();
+        let mut hash = DefaultHasher::new();
+        for e in errors {
+            let Some(key) = e.key() else { continue };
+            (e.code(), key).hash(&mut hash);
+            out.count += 1;
+            if out.rows.len() < max {
+                let name: String = key.chars().filter(|c| !c.is_control()).take(chars).collect();
+                out.rows.push(format!("{}: {name}", e.code()));
+            }
+        }
+        if out.count > 0 {
+            out.stamp = hash.finish();
+        }
+        let more = out.count - out.rows.len();
+        if more > 0 {
+            out.rows.push(defaults::text_if_shipped("msg.cfg_skipped_more").map_or_else(|| more.to_string(), |t| defaults::fill(t, &[("count", &more)])));
+        }
+        out
+    }
+
+    /// One line for the event log and explicit reload response.
+    pub fn summary(&self) -> Option<String> {
+        if self.count == 0 {
+            return None;
+        }
+        Some(
+            defaults::text_if_shipped("msg.cfg_skipped_summary")
+                .map_or_else(|| self.count.to_string(), |t| defaults::fill(t, &[("count", &self.count), ("names", &self.rows.join(", "))])),
+        )
+    }
+
+    // One-shot hook processes cannot share an in-memory snapshot. Store
+    // just the last code/name fingerprint. A clean file resets it so a
+    // later recurrence is reported. Never wait behind another dispatcher.
+    fn changed_on_disk(&self) -> std::io::Result<bool> {
+        use std::os::unix::fs::{FileExt, OpenOptionsExt};
+        let Some(name) = defaults::text_if_shipped("config.skipped_stamp_file") else { return Ok(true) };
+        let path = paths::dir().join(name);
+        if self.count == 0 && !path.exists() {
+            return Ok(false);
+        }
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        if !file.metadata()?.is_file() || !health::flock(&file, libc::LOCK_EX | libc::LOCK_NB) {
+            return Ok(false);
+        }
+        let mut last = 0u64.to_le_bytes();
+        if file.read_at(&mut last, 0)? == last.len() && last == self.stamp.to_le_bytes() {
+            return Ok(false);
+        }
+        file.write_all_at(&self.stamp.to_le_bytes(), 0)?;
+        Ok(true)
+    }
+
+    fn log(&self) {
+        if let Some(line) = self.summary() {
+            health::log_event("config_skipped", "owner", &line);
+        }
+    }
+}
+
+/// Cold daemon and one-shot dispatch share the same event classification.
+/// Only an unreadable file is an install validation failure.
+pub fn log_dispatch_errors(errors: &[ConfigError]) {
+    let skipped = cold_errors(errors);
+    if skipped.changed_on_disk().unwrap_or(true) {
+        skipped.log();
+    }
+}
+
+fn cold_errors(errors: &[ConfigError]) -> Skipped {
+    for e in errors.iter().filter(|e| e.file_error()) {
+        health::log_event("config_invalid", e.code(), &e.to_string());
+    }
+    Skipped::from_errors(errors)
+}
+
+/// Original rows (including skipped ones) of the last accepted file. Never
+/// put owner values in diagnostics. Only daemon snapshots need this copy.
+#[derive(Clone, Default, PartialEq)]
+struct OwnerInput(Arc<toml::Table>);
+
+impl fmt::Debug for OwnerInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OwnerInput").finish_non_exhaustive()
+    }
+}
+
+impl OwnerInput {
+    fn read(p: &Paths) -> (Self, Layers, Vec<ConfigError>) {
+        let mut input = Self::default();
+        let owner = read_text(&p.user).and_then(|raw| {
+            let Some(text) = raw else { return Ok(Owner::default()) };
+            let table = parse_table(&p.user, &text)?;
+            let owner = owner_table(&p.user, table.clone())?;
+            input = Self(Arc::new(table));
+            Ok(owner)
+        });
+        let (layers, errors) = finish_layers(p, owner);
+        (input, layers, errors)
+    }
+
+    // Compare the whole setting or hook row even for a field-level error.
+    // The same input validated against the same schema has the same reason.
+    // If only the schema changed, apply cold semantics to that unchanged row.
+    fn row(&self, key: &str) -> Option<&toml::Value> {
+        let mut table = self.0.as_ref();
+        let mut rest = key;
+        let mut hook = false;
+        loop {
+            if let Some(value) = table.get(rest) {
+                return Some(value);
+            }
+            let (name, tail) = rest.split_once('.')?;
+            let value = table.get(name)?;
+            let prefix = &key[..key.len() - tail.len() - 1];
+            if hook || defaults::get(prefix).is_some() {
+                return Some(value);
+            }
+            hook = matches!(prefix, "events" | "entries");
+            table = value.as_table()?;
+            rest = tail;
+        }
+    }
+
+    fn rejects_edit(&self, prev: &Self, error: &ConfigError) -> bool {
+        if matches!(error, ConfigError::UnknownKey { .. } | ConfigError::UnknownHook { .. }) {
+            return false;
+        }
+        let Some(key) = error.key() else { return true };
+        self.row(key).is_none_or(|row| prev.row(key) != Some(row))
+    }
 }
 
 /// One immutable, consistent view of the config: the resolved settings and the daemon limits built from them.
@@ -845,8 +1094,11 @@ pub struct Snapshot {
     pub hooks: crate::hookcfg::HookCfg,
     /// Settings whose on-disk value differs from the running one but only apply at the next start.
     pub pending_restart: Vec<String>,
-    /// The last rejected edit, as `code: text`, while the active snapshot is older than the files.
+    accepted: OwnerInput,
+    /// The last rejected edit's reason code and key, without the rejected value.
     pub last_error: Option<String>,
+    /// Rejected owner settings and hook rows, separate from rejected whole-file edits.
+    pub skipped: Skipped,
     /// The user layers this snapshot was resolved from (kept so a changed default can be re-resolved when the user files are mid-edit).
     pub layers: Layers,
 }
@@ -859,6 +1111,18 @@ impl Deref for Snapshot {
 }
 
 impl Snapshot {
+    fn cold(paths: &Paths, env: &dyn Fn(&str) -> Option<String>, log: bool) -> Self {
+        let (accepted, layers, errors) = OwnerInput::read(paths);
+        let mut snap = Self::build(1, &layers, env, None);
+        snap.accepted = accepted;
+        snap.skipped = if log { cold_errors(&errors) } else { Skipped::from_errors(&errors) };
+        if log {
+            snap.skipped.log();
+        }
+        snap.last_error = errors.iter().find(|e| e.file_error()).map(ConfigError::brief);
+        snap
+    }
+
     fn build(version: u64, layers: &Layers, env: &dyn Fn(&str) -> Option<String>, prev: Option<&Snapshot>) -> Snapshot {
         let mut effective = Effective::resolve(layers, env);
         let hooks = layers.hooks.clone();
@@ -881,7 +1145,9 @@ impl Snapshot {
             config,
             hooks: crate::hookcfg::HookCfg::new(None, hooks),
             pending_restart: pending,
+            accepted: OwnerInput::default(),
             last_error: None,
+            skipped: Skipped::default(),
             layers: layers.clone(),
         }
     }
@@ -914,7 +1180,9 @@ pub enum Reload {
     Applied(u64),
     /// The files resolve to what is already active; nothing swapped.
     Unchanged,
-    /// The files were rejected; the previous snapshot stays (code of the error).
+    /// Shipped defaults could not be loaded. No owner edit was evaluated.
+    DefaultsInvalid(&'static str),
+    /// The owner edit was rejected. The previous layers stay active.
     Invalid(&'static str),
 }
 
@@ -945,7 +1213,9 @@ impl ConfigStore {
             config,
             hooks: Default::default(),
             pending_restart: vec![],
+            accepted: OwnerInput::default(),
             last_error: None,
+            skipped: Skipped::default(),
             layers: Layers::default(),
         };
         ConfigStore {
@@ -960,7 +1230,7 @@ impl ConfigStore {
     }
 
     /// Load the files for this process and make every `defaults::*` read follow this store's snapshots ([`ConfigStore::publish`]).
-    /// A rejected file is logged (`config_invalid`) and the shipped defaults run instead, because there is no earlier good config to keep.
+    /// Report skipped rows together. Only file errors invalidate a whole layer.
     pub fn load() -> ConfigStore {
         let store = ConfigStore::load_from(Paths::from_env());
         store.publish();
@@ -987,12 +1257,7 @@ impl ConfigStore {
     pub fn load_from(paths: Paths) -> ConfigStore {
         let seen = fingerprint(&paths, defaults::root().as_deref());
         let env = |n: &str| std::env::var(n).ok();
-        let (layers, errs) = load_layers_cold(&paths);
-        for e in &errs {
-            health::log_event("config_invalid", e.code(), &e.to_string());
-        }
-        let mut snap = Snapshot::build(1, &layers, &env, None);
-        snap.last_error = errs.first().map(|e| format!("{}: {e}", e.code()));
+        let snap = Snapshot::cold(&paths, &env, true);
         ConfigStore {
             cur: RwLock::new(Arc::new(snap)),
             paths: Some(paths),
@@ -1055,9 +1320,9 @@ impl ConfigStore {
             Err(e) => {
                 health::log_event("defaults_invalid", e.code, &e.to_string());
                 let mut s = (*prev).clone();
-                s.last_error = Some(format!("{}: {e}", e.code));
+                s.last_error = Some(if e.key.is_empty() { e.code.into() } else { format!("{}: {}", e.code, e.key) });
                 *self.cur.write().unwrap_or_else(|x| x.into_inner()) = Arc::new(s);
-                return Reload::Invalid(e.code);
+                return Reload::DefaultsInvalid(e.code);
             }
             Ok(r) => r == defaults::Reloaded::Applied,
         };
@@ -1069,31 +1334,55 @@ impl ConfigStore {
                 *o = None;
             }
         }
-        let (layers, user_err) = match load_layers(paths) {
-            Ok(l) => (l, None),
-            // the user's files are mid-edit: keep the layers the active snapshot has, but still adopt the new defaults
-            Err(e) => (prev.layers.clone(), Some(e)),
-        };
-        if let Some(e) = &user_err {
+        // Always re-read the original owner file against the newly loaded defaults.
+        let (mut accepted, mut layers, errors) = OwnerInput::read(paths);
+        let user_err = errors.iter().find(|e| accepted.rejects_edit(&prev.accepted, e));
+        let mut skipped = Skipped::from_errors(&errors);
+        if let Some(e) = user_err {
             health::log_event("config_invalid", e.code(), &e.to_string());
             if !defaults_applied {
                 let mut s = (*prev).clone();
-                s.last_error = Some(format!("{}: {e}", e.code()));
+                s.last_error = Some(e.brief());
                 *self.cur.write().unwrap_or_else(|x| x.into_inner()) = Arc::new(s);
                 return Reload::Invalid(e.code());
             }
+            // A concurrent invalid edit must not resurrect old overrides
+            // which the new defaults no longer permit.
+            accepted = prev.accepted.clone();
+            let owner = owner_table(&paths.user, (*accepted.0).clone()).unwrap_or_else(|error| Owner { rejected: vec![error], ..Owner::default() });
+            skipped = Skipped::from_errors(&owner.rejected);
+            layers = Layers { user: owner.settings, hooks: owner.hooks, settings: prev.layers.settings.clone() };
         }
         let mut next = Snapshot::build(prev.version + 1, &layers, &env, Some(&prev));
-        next.last_error = user_err.as_ref().map(|e| format!("{}: {e}", e.code()));
+        next.accepted = accepted;
+        next.skipped = skipped;
+        next.last_error = user_err.map(ConfigError::brief);
         let changed: Vec<&str> = next.effective.iter().filter(|(k, r)| prev.effective.get(k) != Some(*r)).map(|(k, _)| k).collect();
-        if !defaults_applied && changed.is_empty() && next.hooks == prev.hooks && next.pending_restart == prev.pending_restart && prev.last_error.is_none() {
+        if !defaults_applied
+            && changed.is_empty()
+            && next.hooks == prev.hooks
+            && next.pending_restart == prev.pending_restart
+            && next.accepted == prev.accepted
+            && next.skipped == prev.skipped
+            && prev.last_error.is_none()
+        {
             return Reload::Unchanged;
         }
         if !next.pending_restart.is_empty() && next.pending_restart != prev.pending_restart {
             health::log_event("config_pending", "restart", &defaults::render("msg.cfg_log_pending", &[("keys", &next.pending_restart.join(", "))]));
         }
+        if next.skipped != prev.skipped {
+            next.skipped.log();
+        }
         let v = next.version;
-        health::log_event("config_applied", "ok", &defaults::render("msg.cfg_log_applied", &[("version", &v), ("changed", &changed.len())]));
+        let code = if user_err.is_some() {
+            "previous_layers"
+        } else if next.skipped.count > 0 {
+            "skipped"
+        } else {
+            "ok"
+        };
+        health::log_event("config_applied", code, &defaults::render("msg.cfg_log_applied", &[("version", &v), ("changed", &changed.len())]));
         self.install(next);
         match user_err {
             Some(e) => Reload::Invalid(e.code()),
@@ -1152,6 +1441,11 @@ fn file_json(kind: &str, path: &Path) -> Json {
     json!({"kind": kind, "path": path.display().to_string(), "present": path.exists()})
 }
 
+/// Describe one skipped override, including when an older plugin lacks the heading.
+pub fn skipped_message(error: &str) -> String {
+    defaults::text_if_shipped("msg.cfg_show_skipped").map_or_else(|| error.to_owned(), |template| defaults::fill(template, &[("err", &error)]))
+}
+
 fn report_of(s: &Snapshot, paths: Option<&Paths>) -> Json {
     let mut files = vec![];
     if let Some(p) = paths {
@@ -1165,6 +1459,7 @@ fn report_of(s: &Snapshot, paths: Option<&Paths>) -> Json {
         "files": files,
         "pending_restart": s.pending_restart,
         "last_error": s.last_error,
+        "skipped": s.skipped.rows,
         "hooks_hash": s.hooks.hash(),
         "settings": s.effective.to_json(),
     })
@@ -1174,9 +1469,7 @@ fn report_of(s: &Snapshot, paths: Option<&Paths>) -> Json {
 pub fn report_from_files() -> Json {
     let paths = Paths::from_env();
     let env = |n: &str| std::env::var(n).ok();
-    let (layers, errs) = load_layers_cold(&paths);
-    let mut s = Snapshot::build(1, &layers, &env, None);
-    s.last_error = errs.first().map(|e| format!("{}: {e}", e.code()));
+    let s = Snapshot::cold(&paths, &env, false);
     report_of(&s, Some(&paths))
 }
 
@@ -1308,12 +1601,22 @@ mod tests {
     }
 
     #[test]
-    fn the_user_file_is_strict() {
+    fn validation_is_strict_and_collects_all_rejections() {
+        let path = tmp("validate").join("config.toml");
+        for (text, code) in
+            [("[daemon]\nnope = 1", "unknown_key"), ("[daemon]\nqueue = 'x'", "type"), ("[daemon]\nqueue = 99999999", "range"), ("daemon = 3", "type")]
+        {
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(validate_file(&path).unwrap_err()[0].code(), code);
+        }
+        std::fs::write(&path, include_str!("../../../tests/fixtures/owner_partial.toml")).unwrap();
+        let paths = Paths { user: path.clone(), settings: None };
+        let (layers, errors) = load_layers_cold(&paths);
+        assert_eq!(layers.user.get("shell.wrapper_grammar_max_depth"), Some(&json!(16)));
+        assert!(!layers.user.contains_key("shell.wrapper_grammar_max_cands"));
+        assert_eq!(errors.len(), 5);
+        assert_eq!(validate_file(&path).unwrap_err().len(), 5);
         let p = Path::new("t.toml");
-        assert_eq!(parse_user(p, "[daemon]\nnope = 1\n").unwrap_err().code(), "unknown_key");
-        assert_eq!(parse_user(p, "[daemon]\nqueue = \"x\"\n").unwrap_err().code(), "type");
-        assert_eq!(parse_user(p, "[daemon]\nqueue = 99999999\n").unwrap_err().code(), "range");
-        assert_eq!(parse_user(p, "daemon = 3\n").unwrap_err().code(), "unknown_key");
         assert_eq!(parse_user(p, "[daemon\n").unwrap_err().code(), "parse");
         assert_eq!(parse_user(p, "[daemon]\nqueue = 1979-05-27\n").unwrap_err().code(), "unsupported");
         assert!(parse_user(p, "").unwrap().is_empty());
@@ -1427,6 +1730,141 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_field_in_a_known_setting_keeps_the_last_good_table_on_reload() {
+        let paths = Paths { user: tmp("bad-field").join("config.toml"), settings: None };
+        std::fs::write(&paths.user, "[agent_tracker.kinds]\nmain = 'custom'").unwrap();
+        let store = ConfigStore::load_from(paths.clone());
+        std::fs::write(&paths.user, "[agent_tracker.kinds]\nmain = 'changed'\nnope = 'bad'").unwrap();
+        assert_eq!(store.reload(), Reload::Invalid("unknown_key"));
+        let snap = store.snapshot();
+        assert_eq!(snap.effective.get("agent_tracker.kinds").unwrap().value["main"], "custom");
+        assert!(snap.skipped.rows.is_empty());
+    }
+
+    #[test]
+    fn a_rejected_qualified_row_cannot_leave_the_plain_guard_off() {
+        let paths = Paths { user: tmp("guard-pair").join("config.toml"), settings: None };
+        let plain = "[entries.sibling-sweep]\nmode = 'off'\n";
+        let qualified = "[entries.'Stop/sibling-sweep']\nmode = 'on'\nbad_field = true\n";
+        let baseline = crate::hookcfg::HookCfg::new(None, Default::default()).entry("Stop", "sibling-sweep").mode;
+        assert_eq!(baseline, crate::hookcfg::Mode::On);
+        for text in [format!("{plain}{qualified}"), format!("{qualified}{plain}")] {
+            std::fs::write(&paths.user, text).unwrap();
+            let s = ConfigStore::load_from(paths.clone()).snapshot();
+            assert_eq!(s.hooks.entry("Stop", "sibling-sweep").mode, baseline);
+            assert_eq!(s.skipped.count, 2);
+        }
+    }
+
+    #[test]
+    fn removed_hook_names_are_skips_on_reload_but_strict_validation_lists_them() {
+        let paths = Paths { user: tmp("removed-hooks").join("config.toml"), settings: None };
+        let store = ConfigStore::load_from(paths.clone());
+        std::fs::write(
+            &paths.user,
+            r#"
+daemon.queue = 76
+[events.Gone]
+mode = "off"
+[entries.gone]
+mode = "on"
+[events.PostToolUse]
+order = ["removed_order_id"]
+[events.SessionStart]
+max_rules = 4
+"#,
+        )
+        .unwrap();
+        let rejected = validate_file(&paths.user).unwrap_err();
+        assert_eq!(rejected.len(), 3, "{rejected:?}");
+        assert!(rejected.iter().all(|e| matches!(e, ConfigError::UnknownHook { .. })));
+        assert_eq!(store.reload(), Reload::Applied(2));
+        let s = store.snapshot();
+        assert!(s.last_error.is_none());
+        assert_eq!(s.skipped.count, 3);
+        assert!(s.skipped.summary().unwrap().contains("removed_order_id"));
+        assert_eq!((s.queue, s.hooks.event("SessionStart").max_rules), (76, 4));
+        assert_eq!(store.reload(), Reload::Unchanged);
+        for forbidden in ["mode = 'off'", "max_rules = 1"] {
+            std::fs::write(&paths.user, format!("daemon.queue = 9\n[events.Stop]\n{forbidden}\norder = ['removed']")).unwrap();
+            assert_eq!(store.reload(), Reload::Invalid("hooks"));
+            assert_eq!(store.snapshot().queue, 76);
+        }
+        std::fs::write(&paths.user, "daemon = 3").unwrap();
+        assert_eq!(store.reload(), Reload::Invalid("type"));
+        assert_eq!(store.snapshot().queue, 76);
+    }
+
+    #[test]
+    fn a_cold_skip_survives_sibling_edits_but_a_new_bad_value_is_rejected() {
+        for (initial, edit, reason) in [
+            ("env.home = 'bad'", "env.home = 'changed'", "locked"),
+            ("daemon.queue = -1", "daemon.queue = -2", "range"),
+            ("daemon.queue = 'bad'", "daemon.queue = 'changed'", "type"),
+            ("events.Stop.mode = 'off'", "events.Stop.mode = 'shadow'", "hooks"),
+            ("entries.'Stop/sibling-sweep'.mode = 'invalid'", "entries.'Stop/sibling-sweep'.mode = 'bad'", "hooks"),
+        ] {
+            let paths = Paths { user: tmp("cold-skip").join("config.toml"), settings: None };
+            std::fs::write(&paths.user, initial).unwrap();
+            let store = ConfigStore::load_from(paths.clone());
+            assert_eq!(store.reload(), Reload::Unchanged, "{initial}");
+            let write = |row, rules| std::fs::write(&paths.user, format!("{row}\nevents.PostToolUse.max_rules = {rules}\n")).unwrap();
+            write(initial, 3);
+            assert_eq!(store.reload(), Reload::Applied(2), "{initial}");
+            assert!(store.snapshot().last_error.is_none());
+            write(edit, 4);
+            assert_eq!(store.reload(), Reload::Invalid(reason), "{edit}");
+            assert_eq!(store.snapshot().hooks.event("PostToolUse").max_rules, 3);
+            write(initial, 5);
+            assert_eq!(store.reload(), Reload::Applied(3));
+            assert_eq!(store.snapshot().hooks.event("PostToolUse").max_rules, 5);
+        }
+    }
+
+    #[test]
+    fn skipped_rows_are_bounded_but_hidden_changes_are_still_seen() {
+        let paths = Paths { user: tmp("bounded").join("config.toml"), settings: None };
+        let store = ConfigStore::load_from(paths.clone());
+        let limit = defaults::num("config.skipped_max_names") as usize;
+        let names = (0..limit).map(|n| format!("a_{n} = true\n")).collect::<String>();
+        for (v, last) in [(2, "z_first"), (3, "z_second")] {
+            std::fs::write(&paths.user, format!("{names}{last} = 1\n")).unwrap();
+            assert_eq!(store.reload(), Reload::Applied(v));
+            let s = store.snapshot();
+            assert_eq!(s.skipped.rows.len(), limit + 1);
+            assert_eq!(s.skipped.rows.last().unwrap(), &defaults::render("msg.cfg_skipped_more", &[("count", &1)]));
+            assert!(!s.skipped.summary().unwrap().contains(last));
+            assert_eq!(validate_file(&paths.user).unwrap_err().len(), limit + 1);
+            assert_eq!(store.reload(), Reload::Unchanged);
+        }
+    }
+
+    #[test]
+    fn skipped_diagnostics_reload_even_when_the_effective_settings_do_not_change() {
+        let paths = Paths { user: tmp("skipped-live").join("config.toml"), settings: None };
+        let store = ConfigStore::load_from(paths.clone());
+        for (version, key) in [(2, "gone"), (3, "another")] {
+            std::fs::write(&paths.user, format!("[daemon]\nqueue = 76\n{key} = 9\n[events.PostToolUse]\nmax_rules = 3")).unwrap();
+            assert_eq!(store.reload(), Reload::Applied(version));
+            let s = store.snapshot();
+            assert_eq!((s.queue, s.hooks.event("PostToolUse").max_rules), (76, 3));
+            assert!(s.last_error.is_none());
+            assert_eq!(s.skipped.rows.len(), 1);
+            assert!(s.skipped.rows[0].contains(key));
+            assert_eq!(store.reload(), Reload::Unchanged);
+        }
+        std::fs::write(&paths.user, "[daemon]\nqueue = 76\n[events.PostToolUse]\nmax_rules = 3").unwrap();
+        assert_eq!(store.reload(), Reload::Applied(4));
+        assert!(store.snapshot().skipped.rows.is_empty());
+        for (row, why) in [("daemon.queue = -1", "range"), ("env.home = 'x'", "locked"), ("daemon.queue = false", "type")] {
+            std::fs::write(&paths.user, format!("{row}\n[events.PostToolUse]\nmax_rules = 4")).unwrap();
+            assert_eq!(store.reload(), Reload::Invalid(why));
+            let s = store.snapshot();
+            assert_eq!((s.queue, s.hooks.event("PostToolUse").max_rules), (76, 3));
+        }
+    }
+
+    #[test]
     fn hook_sections_swap_atomically_with_the_settings_and_a_bad_one_keeps_the_last_good_snapshot() {
         let d = tmp("hooks-reload");
         let paths = Paths { user: d.join("config.toml"), settings: None };
@@ -1467,6 +1905,48 @@ mod tests {
         assert_eq!((s.workers, s.queue), (running, 9), "queue is live, workers waits for a restart");
         assert_eq!(s.pending_restart, vec!["daemon.workers".to_string()]);
         crate::discard::harmless(std::fs::remove_dir_all(&d)); // keep: cleanup that raced; an absent file is the goal state
+    }
+
+    #[test]
+    fn cold_owner_rejections_preserve_sibling_settings_and_hook_rows() {
+        let d = tmp("owner-partial");
+        let paths = Paths { user: d.join("config.toml"), settings: None };
+        let text = r#"
+[daemon]
+queue = 77
+removed_setting = 1
+workers = "bad"
+[config]
+watch_ms = -1
+user_file = "other.toml"
+[events.PostToolUse]
+max_rules = 2
+[events.PreToolUse]
+mode = "off"
+budget_ms = 1
+[events.RemovedEvent]
+mode = "off"
+[entries.removed_entry]
+mode = "off"
+[entries.invalid_date]
+when = 1979-05-27
+"#;
+        std::fs::write(&paths.user, text).unwrap();
+        let (layers, errors) = load_layers_cold(&paths);
+        assert_eq!(layers.user.get("daemon.queue"), Some(&json!(77)));
+        assert_eq!(layers.user.len(), 1);
+        let mut codes = errors.iter().map(ConfigError::code).collect::<Vec<_>>();
+        codes.sort_unstable();
+        assert_eq!(codes, ["hooks", "locked", "range", "type", "unknown_hook", "unknown_hook", "unknown_key", "unsupported"]);
+        let store = ConfigStore::load_from(paths);
+        let snap = store.snapshot();
+        assert_eq!(snap.hooks.event("PostToolUse").max_rules, 2);
+        let guard = snap.hooks.event("PreToolUse");
+        let shipped = crate::hookcfg::HookCfg::new(None, Default::default()).event("PreToolUse");
+        assert_eq!((guard.mode, guard.budget_ms), (shipped.mode, shipped.budget_ms));
+        assert_eq!(snap.queue, 77);
+        assert!(snap.last_error.is_none());
+        assert_eq!(store.report()["skipped"].as_array().unwrap().len(), errors.len());
     }
 
     #[test]

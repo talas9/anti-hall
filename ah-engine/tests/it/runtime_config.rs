@@ -166,6 +166,45 @@ fn defaults_are_read_at_run_time_hot_swapped_and_never_defaulted() {
     wait_for("the fixed file", || queue_cap() == Some(q2));
     wait_for("the error to clear", || status().is_some_and(|s| s["config"]["last_error"].is_null()));
 
+    // An update can introduce a previously unknown owner setting. Only the defaults change on the second reload.
+    let owner = eng.join("config.toml");
+    put(&owner, "[daemon]\nfuture_key = 45\n");
+    wait_for("the unknown owner setting", || status().is_some_and(|s| s["config"]["skipped"][0].as_str().is_some_and(|e| e.contains("daemon.future_key"))));
+    let current = std::fs::read_to_string(&engine_toml).unwrap();
+    put(&engine_toml, &format!("{current}\n[daemon.future_key]\ndoc = 'Future setting.'\nvalue = 20\n"));
+    wait_for("a defaults-only reload to activate the owner value", || {
+        client::ctl_json("config").is_some_and(|r| r["settings"]["daemon.future_key"]["value"] == 45 && r["skipped"] == serde_json::json!([]))
+    });
+    // Default changes validate unedited owner rows too. Narrowing the range
+    // invalidates the old 45 and widening it activates that same input again.
+    let wide = std::fs::read_to_string(&engine_toml).unwrap();
+    put(&engine_toml, &format!("{wide}max = 30\n"));
+    wait_for("the shipped value after a range change", || {
+        client::ctl_json("config").is_some_and(|r| {
+            r["settings"]["daemon.future_key"]["value"] == 20
+                && r["last_error"].is_null()
+                && r["skipped"][0].as_str().is_some_and(|s| s.contains("range") && s.contains("daemon.future_key"))
+        })
+    });
+    put(&engine_toml, &wide);
+    wait_for("the same owner value after widening the range", || {
+        client::ctl_json("config").is_some_and(|r| r["settings"]["daemon.future_key"]["value"] == 45 && r["skipped"] == serde_json::json!([]))
+    });
+    // A newly forbidden event override also stops contributing to the active layer.
+    put(&owner, "[events.PostToolUse]\nmax_rules = 3\n");
+    wait_for("an active hook override", || client::ctl_json("config").is_some_and(|r| r["hooks_hash"].as_str().is_some_and(|h| !h.is_empty())));
+    let hooks = plugin.join("engine/defaults/hooks.toml");
+    let original_hooks = std::fs::read_to_string(&hooks).unwrap();
+    let (before, rules) = original_hooks.split_once("[hooks.event_max_rules]").unwrap();
+    let tightened = rules.replacen("max = 1000", "max = 2", 1);
+    assert_ne!(tightened, rules);
+    put(&hooks, &format!("{before}[hooks.event_max_rules]{tightened}"));
+    wait_for("the shipped hook after tightening max_rules", || {
+        client::ctl_json("config")
+            .is_some_and(|r| r["hooks_hash"] == "" && r["last_error"].is_null() && r["skipped"][0].as_str().is_some_and(|s| s.contains("events.PostToolUse")))
+    });
+    put(&owner, "");
+
     // ---- a plugin update: the directory is swapped for a newer copy at the same path ---------------------------------
     let next = root.join("plugin-next");
     plugin_copy(&next);

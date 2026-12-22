@@ -160,7 +160,7 @@ fn order_and_max_rules_decide_which_entries_run() {
 #[test]
 fn an_off_event_answers_neutral_and_starts_nothing() {
     let e = Env::new("off");
-    e.config("[events.PostToolUse]\nenabled = false\n");
+    e.config(include_str!("../fixtures/owner_partial.toml"));
     assert_eq!(e.run("PostToolUse", &post("ls", &e.dir), &[]), (0, String::new(), String::new()));
     assert!(e.plan("ran").is_empty());
     assert!(e.log().contains("off=[merge-side-pick:post"), "{}", e.log());
@@ -210,12 +210,23 @@ fn a_project_file_applies_below_the_user_file_and_cannot_touch_guards() {
 }
 
 #[test]
+fn separate_dispatch_processes_report_each_skip_transition_once() {
+    let e = Env::new("skip-transitions");
+    for (text, count) in [("daemon.old = 3", 1), ("daemon.old = 3", 1), ("daemon.other = 3", 2), ("", 2), ("daemon.other = 3", 3)] {
+        e.config(text);
+        let (code, _, err) = e.run("PostToolUse", &post("ls", &e.dir), &[]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(e.log().matches("\tconfig_skipped\t").count(), count, "{}", e.log());
+    }
+}
+
+#[test]
 fn an_invalid_user_file_runs_the_defaults_and_says_so() {
     let e = Env::new("invalid");
     e.config("[events.PostToolUse]\nmode = \"loud\"\n");
     let (code, _, err) = e.run("PostToolUse", &post("ls", &e.dir), &[]);
     assert_eq!(code, 0, "{err}");
-    assert!(e.log().contains("config_invalid"), "{}", e.log());
+    assert!(e.log().contains("config_skipped") && !e.log().contains("config_invalid"), "{}", e.log());
     assert!(!e.log().contains("dispatch_plan"), "the defaults ran, so no plan event: {}", e.log());
 }
 

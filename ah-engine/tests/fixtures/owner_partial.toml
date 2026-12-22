@@ -1,0 +1,17 @@
+"shell.wrapper_grammar_max_depth" = "bad alias"
+
+[shell]
+wrapper_grammar_max_depth = 16
+wrapper_grammar_max_cands = "bad"
+
+[env]
+home = "other"
+
+[events.PostToolUse]
+enabled = false
+
+[events.PreToolUse]
+mode = "off"
+
+[entries.removed_entry]
+mode = "off"

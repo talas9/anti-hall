@@ -3,8 +3,8 @@
 //! Layers, lowest first: the shipped defaults (`hooks.event_*` / `hooks.entry_*` and any `[events.<Event>]` /
 //! `[entries."<id>"]` tables in `defaults/hooks.toml` and `defaults/hooks.d/*.toml`), the project file (`hooks.project_file`
 //! under the payload's cwd; it may not touch guard events or their entries), then the engine's user file (`config.toml`).
-//! Each layer is parsed and validated whole when it is read: one bad key rejects the file (the previous snapshot stays when
-//! the daemon reloads, the layer reads as empty at a cold start) and is reported through the existing `last_error` path.
+//! Shipped and project layers validate as a whole. At cold start an invalid owner row is skipped in full.
+//! A live edit skips removed hook names. Other invalid hook edits keep the previous layers.
 //!
 //! The guard rule: PreToolUse, PermissionRequest, Stop and SubagentStop can never be configured into a silent allow. On such
 //! an event, `mode` off or shadow and `enabled = false` are errors, `max_rules` must stay 0 and an entry's `when` cannot be
@@ -138,6 +138,10 @@ fn bad(path: &Path, key: &str, why: &str, args: &[(&str, &dyn std::fmt::Display)
     ConfigError::Hooks { path: path.to_path_buf(), key: key.to_string(), detail: defaults::render(why, args) }
 }
 
+fn unknown(path: &Path, key: &str, why: &str, args: &[(&str, &dyn std::fmt::Display)]) -> ConfigError {
+    ConfigError::UnknownHook { path: path.to_path_buf(), key: key.to_string(), detail: defaults::render(why, args) }
+}
+
 fn why(name: &str) -> &'static str {
     defaults::raw("hooks.reasons").str_field(name)
 }
@@ -230,13 +234,25 @@ fn number(path: &Path, key: &str, field: &str, o: &Map<String, Json>, setting: &
 fn parse_event(path: &Path, origin: Origin, event: &str, v: &Json) -> Result<EventPatch, ConfigError> {
     let key = format!("events.{event}");
     if !known_events().contains(event) {
-        return Err(bad(path, &key, "hooks.msg_cfg_unknown_event", &[("event", &event)]));
+        return Err(unknown(path, &key, "hooks.msg_cfg_unknown_event", &[("event", &event)]));
     }
     let o = expect_object(path, &key, v)?;
     only_fields(path, &key, o, &defaults::list("hooks.event_fields"))?;
     let mode = mode_of(path, &key, o)?;
     let max_rules = number(path, &key, "max_rules", o, "hooks.event_max_rules")?;
     let budget_ms = number(path, &key, "budget_ms", o, "hooks.event_budget_limit_ms")?;
+    // A removed order id must not mask an invalid edit to a live guard.
+    if is_guard(event) && origin != Origin::Shipped {
+        if origin == Origin::Project {
+            return Err(bad(path, &key, "hooks.msg_cfg_project_guard", &[("what", &event)]));
+        }
+        if mode.is_some_and(|m| m != Mode::On) {
+            return Err(bad(path, &key, "hooks.msg_cfg_guard_event", &[("event", &event), ("what", &why("guard_mode"))]));
+        }
+        if max_rules.is_some_and(|n| n != 0) {
+            return Err(bad(path, &key, "hooks.msg_cfg_guard_event", &[("event", &event), ("what", &why("guard_max_rules"))]));
+        }
+    }
     let order = match o.get("order") {
         None => None,
         Some(a) => {
@@ -250,22 +266,11 @@ fn parse_event(path: &Path, origin: Origin, event: &str, v: &Json) -> Result<Eve
             })?;
             let known = event_ids(event);
             if let Some(id) = ids.iter().find(|i| !known.contains(*i)) {
-                return Err(bad(path, &format!("{key}.order"), "hooks.msg_cfg_unknown_order", &[("id", id), ("event", &event)]));
+                return Err(unknown(path, &format!("{key}.order.{id}"), "hooks.msg_cfg_unknown_order", &[("id", id), ("event", &event)]));
             }
             Some(ids)
         }
     };
-    if is_guard(event) && origin != Origin::Shipped {
-        if origin == Origin::Project {
-            return Err(bad(path, &key, "hooks.msg_cfg_project_guard", &[("what", &event)]));
-        }
-        if mode.is_some_and(|m| m != Mode::On) {
-            return Err(bad(path, &key, "hooks.msg_cfg_guard_event", &[("event", &event), ("what", &why("guard_mode"))]));
-        }
-        if max_rules.is_some_and(|n| n != 0) {
-            return Err(bad(path, &key, "hooks.msg_cfg_guard_event", &[("event", &event), ("what", &why("guard_max_rules"))]));
-        }
-    }
     Ok(EventPatch { mode, max_rules, budget_ms, order })
 }
 
@@ -281,7 +286,7 @@ fn parse_entry(path: &Path, origin: Origin, key_name: &str, v: &Json, occurrence
     };
     let occ = occurrences(id, only);
     if occ.is_empty() {
-        return Err(bad(path, &key, "hooks.msg_cfg_unknown_entry", &[("id", &key_name)]));
+        return Err(unknown(path, &key, "hooks.msg_cfg_unknown_entry", &[("id", &key_name)]));
     }
     let o = expect_object(path, &key, v)?;
     only_fields(path, &key, o, &defaults::list("hooks.entry_fields"))?;
@@ -304,6 +309,48 @@ fn parse_entry(path: &Path, origin: Origin, key_name: &str, v: &Json, occurrence
         }
     }
     Ok(EntryPatch { mode, when })
+}
+
+/// Validate each owner row as a unit. A rejected guard patch contributes
+/// no fields, even if some fields were valid. Conversion is row-local too.
+pub(crate) fn owner_rows(path: &Path, table: &mut toml::Table, rejected: &mut Vec<ConfigError>) -> Layer {
+    let mut layer = Layer::default();
+    let mut unsafe_plain = BTreeMap::new();
+    for section in ["events", "entries"] {
+        let Some(value) = table.remove(section) else { continue };
+        let Some(rows) = value.as_table() else {
+            rejected.push(bad(path, section, "hooks.msg_cfg_bad_type", &[("field", &section), ("expected", &defaults::text("msg.cfg_type_table"))]));
+            continue;
+        };
+        for (name, raw) in rows {
+            let result = crate::cfgstore::toml_to_json(path, &format!("{section}.{name}"), raw).and_then(|row| {
+                if section == "events" {
+                    layer.events.insert(name.clone(), parse_event(path, Origin::User, name, &row)?);
+                } else {
+                    layer.entries.insert(name.clone(), parse_entry(path, Origin::User, name, &row, &occurrences)?);
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
+                if section == "entries"
+                    && let Some((_, id)) = name.split_once('/')
+                {
+                    unsafe_plain.insert(id.to_owned(), name.clone());
+                }
+                rejected.push(error);
+            }
+        }
+    }
+    // A qualified override can switch an otherwise disabled guard back on.
+    // Apply neither row if we cannot honor that exception, regardless of file order.
+    for (id, qualified) in unsafe_plain {
+        if layer.entries.remove(&id).is_some() {
+            let detail = defaults::text_if_shipped("msg.cfg_rejected_pair").map_or_else(|| qualified.clone(), |t| defaults::fill(t, &[("row", &qualified)]));
+            // The original rejection already decides whether the live edit is invalid.
+            rejected.push(ConfigError::UnknownHook { path: path.to_owned(), key: format!("entries.{id}"), detail });
+        }
+    }
+    layer
 }
 
 /// Parse and validate the `events` and `entries` tables of one config file (as JSON; a TOML file converts to it).
@@ -514,7 +561,7 @@ mod tests {
     #[test]
     fn validation_rejects_unknown_events_ids_fields_types_modes_and_ranges() {
         let u = |t: &str| code(layer(Origin::User, t));
-        assert!(u("[events.Nope]\nmode=\"on\"\n").starts_with("hooks: ") && u("[events.Nope]\nmode=\"on\"\n").contains("not an event"));
+        assert!(u("[events.Nope]\nmode=\"on\"\n").starts_with("unknown_hook: ") && u("[events.Nope]\nmode=\"on\"\n").contains("not an event"));
         assert!(u("[entries.nope]\nmode=\"on\"\n").contains("not an entry"));
         assert!(u("[events.PostToolUse]\nbogus = 1\n").contains("not a field"));
         assert!(u("[events.PostToolUse]\nmode = \"loud\"\n").contains("is not one of"));

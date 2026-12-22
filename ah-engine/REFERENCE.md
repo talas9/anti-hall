@@ -2006,10 +2006,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `config.debounce_ms` | `300` | `AH_ENGINE_CONFIG_DEBOUNCE_MS` | ms | A change must stay unchanged this long before it is loaded, so a half-written or rapidly edited file is read once. |
 | `config.false_tokens` | `0, off, false, no` |  |  | Words a settings.json boolean may be written as to mean false . |
-| `config.locked` | `42 items` |  |  | Settings (exact keys, or prefixes ending in a dot or in *) the owner's files may not change: the names of the environment variables (the contract between the wrapper, the client and the daemon), the settings that say where the config files are, these two lists, the dispatch table (the generated hooks.json is built from it; hooks are configured in [events.*] and [entries.*], whose guard rules keep a guard from being turned off) the command registry (its read-only flags feed the role gate), and Code Mode launch, identity and harness safety policy. config.toml naming one is invalid; settings.json naming one is ignored. |
+| `config.locked` | `42 items` |  |  | Exact keys and prefixes ending in a dot or * that owner files cannot change. These protect environment names, file locations, the dispatcher, launch policy and the command registry. Configure hooks in [events.*] and [entries.*]. A locked setting resolves to its shipped value. Startup skips the override and keeps valid siblings. Live reload keeps unchanged skips and rechecks existing rows against changed defaults. A newly invalid edit keeps the last good layers. Strict validation reports each violation. The engine ignores locked overrides in settings.json. |
 | `config.restart_only` | `11 items` |  |  | Settings (or key prefixes ending in a dot) that only take effect when the daemon starts, because the daemon reads them once when a thread starts (the file watcher reads realtime.*, the DevSwarm wire thread its wait and reconcile gap); an edit is held as pending (config --json lists it under pending_restart) until the next start. |
-| `config.retired_keys` | `11 items` |  |  | Settings that earlier versions shipped and later retired (no longer read). A user config.toml that still names one loads as before: the key is ignored instead of making the whole file invalid. Add a key here when a release removes it from the defaults. |
+| `config.retired_keys` | `11 items` |  |  | Former setting names to ignore silently. Unknown owner settings outside this list are skipped with a diagnostic at startup and reload. Strict validation reports them as errors. |
 | `config.settings_file` | `settings.json` |  |  | Name of anti-hall's settings file inside the base directory (the file the engine and the settings verb read). |
+| `config.skipped_max_names` | `10` |  |  | Maximum number of skipped names shown in config, doctor, reload and a single log summary. Strict validation still lists all errors. |
+| `config.skipped_name_chars` | `128` |  |  | Maximum characters per key in skip reports. Control characters are removed. |
+| `config.skipped_stamp_file` | `config-skipped.stamp` |  |  | State file holding the last one-shot dispatch skip fingerprint. It contains no setting values. A change to the rejected names or reasons permits one new log summary. |
 | `config.true_tokens` | `1, on, true, yes` |  |  | Words a settings.json boolean may be written as to mean true . |
 | `config.user_file` | `config.toml` |  |  | Name of the engine's own user config (TOML) inside the state directory. |
 | `config.watch_ms` | `500` | `AH_ENGINE_CONFIG_WATCH_MS` | ms | How often the daemon checks the config files for a change. |
@@ -16183,7 +16186,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `diagnostics.durable_counter_kinds` | `advisory` |  |  | Counter kinds the daemon writes to the shared journal like every other process, instead of keeping them in memory, so they survive a daemon restart (GH #404: the advisory counters, which the advisor adherence report reads, were lost on every restart). One append per event; the journal is folded at diagnostics.counters_max_bytes. |
 | `diagnostics.duration_units` | `5 entries` |  |  | Suffixes accepted by `ctl profile on --for` and `diag errors --since`, each with its length in milliseconds (a bare number is seconds). |
 | `diagnostics.errors_engine_codes` | `2 entries` |  |  | Severity by engine kind and code (the third log column), checked before every other engine rule. The routine severity (diagnostics.errors_source_severity.routine) omits the line. A code not listed falls through to diagnostics.errors_engine_kinds, the failure families, diagnostics.errors_engine_routine and then unclassified, so a new failure code is never silently dropped. |
-| `diagnostics.errors_engine_kinds` | `17 entries` |  |  | Severity by engine kind. Explicit entries override health.crashy_kinds, health.degraded_kinds and the fail-open/panic family defaults. |
+| `diagnostics.errors_engine_kinds` | `18 entries` |  |  | Severity by engine kind. Explicit entries override health.crashy_kinds, health.degraded_kinds and the fail-open/panic family defaults. |
 | `diagnostics.errors_engine_pattern` | `^(?:\w+_)?(?:fail_open\|panic)$` |  |  | Other failure families matched against the complete engine kind column. |
 | `diagnostics.errors_engine_routine` | `debug, retention, restore, dispatch_spill_sweep, dispatch_spool_sweep, superv...` |  |  | Engine kinds that never carry a failure, omitted whatever their code unless classified explicitly. A kind that logs failures and routine events under one kind is classified per code in diagnostics.errors_engine_codes instead. All other unmatched kinds retain a count and sample. |
 | `diagnostics.errors_generations` | `6 entries` |  |  | Number of rotated generations read after the active file. Harness rotation follows harness.events_keep. |
@@ -18320,11 +18323,15 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.cfg_invalid_cli` | Printed by `config validate` when the file is invalid (the reason follows). |
 | `msg.cfg_log_applied` | Event-log detail when a new config version became active. |
 | `msg.cfg_log_pending` | Event-log detail when an edit changed settings that only apply at the next start. |
+| `msg.cfg_rejected_pair` | Reason for dropping the unqualified entry when its event-specific exception was rejected. |
 | `msg.cfg_show_error` | The last rejected config edit, in `config` output. |
 | `msg.cfg_show_file` | One config file line of `config` output. |
 | `msg.cfg_show_header` | First line of `config` output. |
 | `msg.cfg_show_pending` | Settings waiting for a restart, in `config` output. |
 | `msg.cfg_show_setting` | One setting line of `config` output. |
+| `msg.cfg_show_skipped` | One rejected owner override in config and doctor output. |
+| `msg.cfg_skipped_more` | Overflow row at the end of a capped skipped list. |
+| `msg.cfg_skipped_summary` | Single-line diagnostic for skipped owner settings and hook rows. |
 | `msg.cfg_state_absent` | A config file does not exist. |
 | `msg.cfg_state_present` | A config file exists. |
 | `msg.cfg_type_boolean` | Type name used in config errors. |

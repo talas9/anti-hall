@@ -152,6 +152,12 @@ fn layered_config_hot_swaps_without_dropping_requests() {
     wait_for("the parse error", || status().is_some_and(|s| s["config"]["last_error"].as_str().is_some_and(|e| e.starts_with("parse"))));
     assert_eq!(queue_cap(), Some(q1));
 
+    put(&toml, "daemon.queue = -987654");
+    assert_eq!(client::ctl("reload").as_deref(), Some("range: daemon.queue"));
+    put(&toml, "daemon.queue = 'private-source-line");
+    assert_eq!(client::ctl("reload").as_deref(), Some("parse"));
+    assert_eq!(queue_cap(), Some(q1));
+
     // ---- settings.json outranks the engine file, restart-only keys wait for a restart -----------------------------
     let workers = status().unwrap()["workers"].as_u64().unwrap();
     put(&toml, &format!("[daemon]\nqueue = {q1}\nworkers = {}\n", workers + 1));
@@ -188,6 +194,23 @@ fn layered_config_hot_swaps_without_dropping_requests() {
     let (code, out) = cli(&root, &["config", "validate", bad.to_str().unwrap(), "--json"]);
     assert_eq!(code, 1);
     assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["code"], "unknown_key");
+    put(&bad, "[daemon]\nnope = 1\nqueue = 'bad'\n[events.MissingEvent]\nmode = 'off'\n");
+    let (code, out) = cli(&root, &["config", "validate", bad.to_str().unwrap(), "--json"]);
+    assert_eq!(code, 1);
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["errors"].as_array().unwrap().len(), 3, "{out}");
+    put(&toml, &format!("[daemon]\nqueue = {q1}\nold_switch = 9\n"));
+    let skipped = || ah_engine::health::events().iter().filter(|e| e.kind == "config_skipped" && e.detail.contains("daemon.old_switch")).count();
+    for _ in 0..2 {
+        let response = client::ctl("reload").unwrap();
+        assert!(response.contains("daemon.old_switch"), "{response}");
+    }
+    wait_for("a skip summary", || skipped() > 0);
+    assert_eq!(skipped(), 1, "an unchanged skip list must not log twice");
+    let (code, out) = cli(&root, &["config", "--json"]);
+    assert_eq!(code, 0);
+    let report = serde_json::from_str::<Value>(&out).unwrap();
+    assert!(report["skipped"][0].as_str().unwrap().contains("daemon.old_switch"));
+    assert!(report["last_error"].is_null());
     assert_eq!(cli(&root, &["config", "validate"]).0, 64);
     assert_eq!(cli(&root, &["config", "rollback"]).0, 64, "rollback is planned (D18)");
 

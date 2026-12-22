@@ -358,6 +358,58 @@ fn a_successful_install_clears_the_update_failure_record() {
     assert!(!lock.exists(), "the lock the run took is released");
 }
 
+#[test]
+fn a_removed_owner_setting_does_not_roll_back_the_install() {
+    let lab = Lab::new("skipped-owner");
+    let path = lab.state.join("config.toml");
+    let owner = "[daemon]\nqueue = 77\nremoved_setting = 1\n";
+    std::fs::write(&path, owner).unwrap();
+    let (code, report, text) = lab.install_as(Who::Human, &lab.top.join("transaction"), &[], &[]);
+    assert_eq!(code, 0, "{text}");
+    assert!(report.get("rolled_back").is_none(), "{report}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), owner);
+    let log = std::fs::read_to_string(lab.state.join(ah_engine::defaults::text("files.log"))).unwrap();
+    assert!(log.lines().any(|l| l.contains("\tconfig_skipped\t") && l.contains("daemon.removed_setting")), "{log}");
+    assert!(!log.contains("\tconfig_invalid\t"), "{log}");
+}
+
+/// The fixture's existing blocking launcher changes settings.json during the
+/// first post-start probe. Wait for the watcher before validating log events.
+fn install_with_cold_skip(tag: &str, row: &str, key: &str) {
+    let lab = Lab::new(tag);
+    let probe = lab.state.join("bin/ah-hook");
+    let launcher = std::fs::read_to_string(&probe).unwrap();
+    let trigger = r#"
+if [ "$1" = PreToolUse ] && mkdir "$AH_ENGINE_DIR/reload-once" 2>/dev/null; then
+    echo '{"daemon":{"queue":77}}' > "$HOME/.anti-hall/settings.json"
+    for i in $(seq 1 100); do
+        grep -Eq 'config_(applied|invalid)' "$AH_ENGINE_DIR/LOG_NAME" && break
+        sleep 0.1
+    done
+fi
+"#
+    .replace("LOG_NAME", ah_engine::defaults::text("files.log"));
+    std::fs::write(&probe, launcher.replacen("case ", &format!("{trigger}\ncase "), 1)).unwrap();
+    std::fs::write(lab.state.join("config.toml"), row).unwrap();
+    let (code, report, text) = lab.install_as(Who::Human, &lab.top.join("transaction"), &[], &[]);
+    let log = std::fs::read_to_string(lab.state.join(ah_engine::defaults::text("files.log"))).unwrap();
+    assert!(log.lines().any(|line| line.contains("\tconfig_skipped\t") && line.contains(key)), "{log}");
+    assert!(log.contains("\tconfig_applied\t") || log.contains("\tconfig_invalid\t"), "no watcher result: {log}");
+    assert_eq!(code, 0, "{text}");
+    assert!(report.get("rolled_back").is_none(), "{report}");
+    assert!(!log.contains("\tconfig_invalid\t"), "{log}");
+}
+
+#[test]
+fn install_reload_keeps_a_cold_locked_skip() {
+    install_with_cold_skip("reload-locked", "env.home = 'old'\n", "env.home");
+}
+
+#[test]
+fn install_reload_keeps_a_cold_range_skip() {
+    install_with_cold_skip("reload-range", "daemon.queue = -1\n", "daemon.queue");
+}
+
 /// The install routine run from inside an agent session (its identity variables in the caller's environment) starts and validates
 /// the daemon: the daemon it starts carries none of the session's identity, so its `serve` role gate is not judged on the caller's
 /// session, and the result says nothing about a role refusal. (The process-ancestry side of the live failure is covered by the
