@@ -1,29 +1,13 @@
-//! The per-session transcript fact store (D): one store per session, the only reader of a transcript.
-//!
-//! * **One fixed buffer.** A refresh reads `[offset, size)` through a [`LineReader`] of `transcript.read_buf_bytes`; no
-//!   reader holds a window. A line over `transcript.max_line_bytes` is skipped and counted; a query whose window covers one
-//!   answers [`Unsure::Partial`].
-//! * **One parse per byte.** A session remembers (device, inode, offset, head and tail fingerprints). A refresh parses only
-//!   the bytes appended since; truncation, rotation or a rewrite rebuilds over the horizon.
-//! * **Facts carry offsets.** A query names a window and a [`Cut`] and is answered from the facts inside it, so each old
-//!   reader has a byte-exact twin.
-//! * **Bounded.** Facts older than `size - transcript.horizon_bytes` are dropped; the keyed task and agent maps outlive the
-//!   horizon within their caps; a per-session byte budget (`transcript.session_budget_bytes`) evicts the oldest facts and
-//!   raises `covered_from`; a global budget (`transcript.global_budget_bytes`) evicts least recently used sessions.
-//! * **Single flight.** One refresh per session at a time: a second request waits up to `transcript.wait_ms`, then answers
-//!   unsure instead of reading. At most `transcript.cold_build_permits` cold builds run at once in the whole process.
-//! * **Restartable.** [`Store::persist_all`] writes each session's facts; the next first touch loads them when every stamp
-//!   still matches and parses only what was appended since. The transcript stays the source of truth.
-//!
-//! Every limit is a key of `defaults/transcript.toml`; nothing here is a number of its own.
+//! Per-session agent digests for the transcript scan. Each refresh reads from the last complete line
+//! through a fixed buffer. File replacement or a gap beyond the digest horizon costs one cold build.
+//! Oversize offsets and the coverage mark tell the scanner when it needs a fresh walk.
+//! One request refreshes each session at a time, subject to a process-wide cold-build limit.
+//! The store retires idle or least recently used sessions and saves restart snapshots.
+
 use super::agent_state::AgentState;
-use super::facts::{AgentRow, Cut, Fact, FactKind, FifoMap, TaskRow};
 use super::persist;
 use super::reader::{LineReader, ReadCfg};
-use super::record::{Notification, Prompt, TaskEvent, ToolUse, cap_text, js_trim, parse_line};
 use crate::defaults;
-use regex::Regex;
-use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::os::unix::fs::{FileExt, MetadataExt};
@@ -37,6 +21,25 @@ use std::time::{Duration, Instant};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Which part of a window a reader keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cut {
+    /// `readTail`: the first piece after `size - w` is dropped, so a line starting exactly at the window start is dropped too.
+    DropFirst,
+    /// A line that starts exactly at the window start is kept.
+    Exact,
+}
+
+impl Cut {
+    /// Is a line starting at `off` inside the window that starts at `start`?
+    pub fn keeps(self, off: u64, start: u64) -> bool {
+        match self {
+            Cut::DropFirst => start == 0 || off > start,
+            Cut::Exact => off >= start,
+        }
+    }
 }
 
 /// Why a question could not be answered from the store. Every caller already has a defer path for "unsure".
@@ -81,38 +84,14 @@ impl std::error::Error for Unsure {}
 pub struct Cfg {
     /// The reader's sizes.
     pub read: ReadCfg,
-    /// How far behind the end of the file facts are kept.
-    pub horizon: u64,
-    /// Bytes of facts and maps one session may hold.
-    pub session_budget: usize,
     /// Bytes all sessions may hold.
     pub global_budget: usize,
     /// How long a request waits for a refresh or a cold-build permit.
     pub wait: Duration,
     /// Cold builds that may run at once.
     pub permits: usize,
-    /// Fixed bytes charged per fact.
+    /// Minimum charge for one agent digest.
     pub fact_fixed: usize,
-    /// Backing allocation estimate per JSON object node.
-    pub object_min: usize,
-    /// Unused fact slots to leave after folding, if the plugin specifies a limit.
-    pub fact_spare: Option<usize>,
-    /// Longest text a fact keeps.
-    pub text_max: usize,
-    /// Longest prompt kept.
-    pub prompt_max: usize,
-    /// Largest tool input kept.
-    pub tool_input_max: usize,
-    /// Largest task-tool input kept.
-    pub task_input_max: usize,
-    /// Longest task result kept.
-    pub task_result_max: usize,
-    /// Most tasks the keyed map holds.
-    pub task_map_max: usize,
-    /// Most agents the keyed map holds.
-    pub agent_map_max: usize,
-    /// Most task-tool use ids remembered (to recognise their results).
-    pub task_ids_max: usize,
     /// Most oversize line offsets remembered.
     pub oversize_kept: usize,
     /// Leading bytes fingerprinted.
@@ -145,22 +124,10 @@ impl Cfg {
         use defaults::num;
         Cfg {
             read: ReadCfg::from_defaults(),
-            horizon: num("transcript.horizon_bytes"),
-            session_budget: num("transcript.session_budget_bytes") as usize,
             global_budget: num("transcript.global_budget_bytes") as usize,
             wait: defaults::millis("transcript.wait_ms"),
             permits: num("transcript.cold_build_permits") as usize,
-            object_min: super::facts::object_min(),
             fact_fixed: num("transcript.fact_fixed_bytes") as usize,
-            fact_spare: defaults::has("transcript.fact_spare_bytes").then(|| num("transcript.fact_spare_bytes") as usize / size_of::<Fact>()),
-            text_max: num("transcript.fact_text_max_bytes") as usize,
-            prompt_max: num("transcript.prompt_max_bytes") as usize,
-            tool_input_max: num("transcript.tool_input_max_bytes") as usize,
-            task_input_max: num("transcript.task_input_max_bytes") as usize,
-            task_result_max: num("transcript.task_result_max_bytes") as usize,
-            task_map_max: num("transcript.task_map_max") as usize,
-            agent_map_max: num("transcript.agent_map_max") as usize,
-            task_ids_max: num("transcript.task_ids_max") as usize,
             oversize_kept: num("transcript.oversize_kept") as usize,
             fingerprint: num("transcript.fingerprint_bytes") as usize,
             tail_probe: num("transcript.tail_probe_bytes") as usize,
@@ -274,11 +241,11 @@ enum Plan {
     Append,
     Cold,
     Rebuild,
-    /// More was appended than the horizon holds: the facts are rebuilt over the horizon, the keyed maps are kept.
+    /// More was appended than the digest horizon holds.
     Gap,
 }
 
-/// The facts of one transcript.
+/// The digests of one transcript.
 #[derive(Debug, Default)]
 pub(super) struct Session {
     pub(super) built: bool,
@@ -289,295 +256,59 @@ pub(super) struct Session {
     pub(super) seen_size: u64,
     pub(super) head: Option<(usize, u64)>,
     pub(super) tail: Option<(u64, u64)>,
-    /// A window starting at or after this offset can be answered from the facts.
-    pub(super) covered_from: u64,
-    pub(super) seq: u64,
-    pub(super) facts: VecDeque<Fact>,
-    /// Facts of the unterminated last line (replaced at every refresh).
-    pub(super) pending: Vec<Fact>,
     pub(super) oversize: VecDeque<u64>,
-    pub(super) tasks: FifoMap<TaskRow>,
-    pub(super) agents: FifoMap<AgentRow>,
-    pub(super) task_ids: FifoMap<String>,
-    pub(super) fact_bytes: usize,
-    /// Charges and budget used for the resident facts, including on an unchanged file.
-    pub(super) accounting: Option<(usize, usize, usize)>,
-    pub(super) map_bytes: usize,
     /// The agent-scan digests (their own horizon, budget and coverage mark).
     pub(super) agent: AgentState,
+    /// Settings used to charge the retained digests. Never serialized.
+    pub(super) charged_generation: Option<u64>,
     /// What the snapshot file holds for this session, when this process wrote it or adopted it: a retire whose session still
     /// has this key writes nothing (an evicted session that was reloaded and not appended to rewrote the same bytes each time).
-    pub(super) persisted: Option<[u64; 8]>,
+    pub(super) persisted: Option<[u64; 6]>,
 }
 
 impl Session {
+    // Reprice before any append or eviction subtracts a new charge from an old total.
+    // A restored snapshot has no in-memory accounting and takes this path too.
     fn reprice(&mut self, cfg: &Cfg) {
-        let terms = Some((cfg.fact_fixed, cfg.object_min, cfg.session_budget));
-        if self.accounting != terms {
-            self.accounting = terms;
+        let generation = defaults::generation();
+        if self.charged_generation != Some(generation) {
             self.agent.recount(cfg.fact_fixed);
-            self.fact_bytes = self.facts.iter().map(|f| f.charged_bytes(cfg.fact_fixed, cfg.object_min)).sum();
             self.trim(cfg, self.seen_size);
+            self.charged_generation = Some(generation);
         }
     }
 
     /// What the snapshot of this session depends on: where it stands in the file and the stamps the snapshot is validated by.
-    pub(super) fn persist_key(&self) -> [u64; 8] {
-        [
-            self.offset,
-            self.seen_size,
-            self.seq,
-            self.covered_from,
-            self.facts.len() as u64,
-            self.id.map_or(0, |(d, i)| d ^ i.rotate_left(17)),
-            persist::config_stamp(),
-            self.agent.stamp,
-        ]
+    pub(super) fn persist_key(&self) -> [u64; 6] {
+        [self.offset, self.seen_size, self.agent.covered_from, self.id.map_or(0, |(d, i)| d ^ i.rotate_left(17)), persist::config_stamp(), self.agent.stamp]
     }
 
     pub(super) fn bytes(&self) -> usize {
-        self.fact_bytes + self.map_bytes + self.pending_bytes_estimate() + self.agent.bytes()
-    }
-
-    /// A deque can double on the last push of a refresh. Release excess
-    /// slots once per refresh, never inside the per-line eviction loop.
-    /// Spare capacity consumes global memory but carries no facts to evict.
-    fn retained_bytes(&mut self, cfg: &Cfg) -> usize {
-        let live = self.bytes();
-        // Facts and the pending overlay share the remaining session budget.
-        // Agent digests have their own separately enforced budget.
-        let room = cfg.session_budget.saturating_sub(live - self.agent.bytes()) / size_of::<Fact>();
-        let spare = cfg.fact_spare.unwrap_or(room).min(room);
-        self.facts.shrink_to(self.facts.len() + spare);
-        let unused = self.facts.capacity() - self.facts.len();
-        self.pending.shrink_to(self.pending.len() + spare.saturating_sub(unused));
-        live + (unused + (self.pending.capacity() - self.pending.len())) * size_of::<Fact>()
-    }
-
-    fn pending_bytes_estimate(&self) -> usize {
-        let (fixed, leaf, _) = self.accounting.unwrap_or_default();
-        self.pending.iter().map(|f| f.charged_bytes(fixed, leaf)).sum()
+        self.agent.resident_bytes() + self.oversize.capacity() * size_of::<u64>()
     }
 
     fn clear(&mut self) {
         *self = Session::default();
     }
 
-    fn recount_maps(&mut self) {
-        self.map_bytes = self.tasks.iter().map(|(k, v)| k.capacity() + v.bytes()).sum::<usize>()
-            + self.agents.iter().map(|(k, v)| k.capacity() + v.bytes()).sum::<usize>()
-            + self.task_ids.iter().map(|(k, v)| k.capacity() + v.capacity()).sum::<usize>();
-    }
-
-    fn push_fact(&mut self, cfg: &Cfg, off: u64, kind: FactKind) {
-        let f = Fact { off, kind };
-        self.fact_bytes += f.charged_bytes(cfg.fact_fixed, cfg.object_min);
-        self.facts.push_back(f);
-    }
-
-    /// Drop what the horizon and the budget no longer allow, raising `covered_from` for every loss.
     fn trim(&mut self, cfg: &Cfg, size: u64) {
-        let limit = size.saturating_sub(cfg.horizon);
-        if limit > self.covered_from {
-            self.covered_from = limit;
-        }
-        while self.facts.front().is_some_and(|f| f.off < limit) {
-            self.pop_front_fact(cfg);
-        }
+        let limit = size.saturating_sub(cfg.agent_horizon);
         while self.oversize.front().is_some_and(|o| *o < limit) {
             self.oversize.pop_front();
         }
         while self.oversize.len() > cfg.oversize_kept.max(1) {
             if let Some(o) = self.oversize.pop_front() {
-                self.covered_from = self.covered_from.max(o + 1);
+                self.agent.covered_from = self.agent.covered_from.max(o + 1);
             }
         }
         self.agent.trim(size, cfg.agent_horizon, cfg.agent_budget, cfg.agent_open_max, cfg.agent_answered_max, cfg.fact_fixed);
-        while self.bytes() - self.agent.bytes() > cfg.session_budget {
-            if !self.facts.is_empty() {
-                self.pop_front_fact(cfg);
-            } else if self.tasks.pop_oldest().is_some() || self.agents.pop_oldest().is_some() || self.task_ids.pop_oldest().is_some() {
-                self.recount_maps();
-            } else {
-                break;
-            }
-        }
     }
 
-    fn pop_front_fact(&mut self, cfg: &Cfg) {
-        if let Some(f) = self.facts.pop_front() {
-            self.fact_bytes = self.fact_bytes.saturating_sub(f.charged_bytes(cfg.fact_fixed, cfg.object_min));
-            self.covered_from = self.covered_from.max(f.off + 1);
-        }
-    }
-
-    /// Fold one parsed line in. `off` is the line's first byte.
-    fn ingest(&mut self, cfg: &Cfg, off: u64, text: &str, pending: bool) {
+    fn ingest(&mut self, cfg: &Cfg, off: u64, raw: &[u8], pending: bool) {
         if off >= self.agent.covered_from {
-            self.agent.ingest(text.as_bytes(), off, pending, cfg.fact_fixed);
-        }
-        let trimmed_empty = js_trim(text).is_empty();
-        if trimmed_empty {
-            return;
-        }
-        let seq = self.seq + 1;
-        let rec = parse_line(text, seq, cfg.tool_input_max, cfg.task_input_max);
-        if rec.kind == defaults::text("transcript.malformed_kind") {
-            return; // a line that does not parse is most likely half written (pending) or not an entry
-        }
-        if !pending {
-            self.seq = seq;
-        }
-        let mut out: Vec<FactKind> = Vec::new();
-        if rec.compact_boundary {
-            out.push(FactKind::Boundary);
-        }
-        let keep = |text: Option<String>| -> Option<super::record::Assistant> {
-            let mut text = text?;
-            let truncated = cap_text(&mut text, cfg.text_max);
-            Some(super::record::Assistant { text, sidechain: rec.sidechain, seq, ts_ms: rec.ts_ms, truncated })
-        };
-        if let Some(a) = keep(rec.assistant_dedup.clone()) {
-            out.push(FactKind::Assistant(a));
-        }
-        if let Some(a) = keep(rec.assistant_legacy.clone()) {
-            out.push(FactKind::AssistantLegacy(a));
-        }
-        if let Some(mut text) = rec.prompt.clone() {
-            let truncated = cap_text(&mut text, cfg.prompt_max);
-            out.push(FactKind::Prompt(Prompt { text, seq, truncated }));
-        }
-        let task_tools = defaults::list("transcript.task_tools");
-        let agent_tools = defaults::list("transcript.agent_tools");
-        for tu in rec.tool_uses {
-            if !pending {
-                self.note_tool_use(cfg, off, &tu, &task_tools, &agent_tools);
-            }
-            if task_tools.contains(&tu.name.as_str()) {
-                out.push(FactKind::Task(TaskEvent::Use(tu)));
-            } else {
-                out.push(FactKind::ToolUse(tu));
-            }
-        }
-        for (id, mut text) in rec.tool_results {
-            if self.task_ids.get(&id).is_some() {
-                if !pending {
-                    self.note_task_result(cfg, off, &id, &text);
-                }
-                let truncated = cap_text(&mut text, cfg.task_result_max);
-                out.push(FactKind::Task(TaskEvent::Result { tool_use_id: id, text, truncated, seq }));
-            }
-        }
-        for n in rec.notifications {
-            if !pending {
-                self.note_notification(cfg, off, &n);
-            }
-            out.push(FactKind::Notification(n));
-        }
-        if let Some(t) = rec.task_status {
-            out.push(FactKind::TaskStatus(t));
-        }
-        for kind in out {
-            if pending {
-                self.pending.push(Fact { off, kind });
-            } else {
-                self.push_fact(cfg, off, kind);
-            }
+            self.agent.ingest(raw, off, pending, cfg.fact_fixed);
         }
     }
-
-    fn note_tool_use(&mut self, cfg: &Cfg, off: u64, tu: &ToolUse, task_tools: &[&str], agent_tools: &[&str]) {
-        let Some(id) = tu.id.as_deref() else { return };
-        if agent_tools.contains(&tu.name.as_str()) {
-            self.agents.upsert(id, cfg.agent_map_max, AgentRow::default, |r| {
-                r.launched_at = Some(off);
-                r.off = off;
-            });
-        }
-        if !task_tools.contains(&tu.name.as_str()) {
-            return;
-        }
-        self.task_ids.upsert(id, cfg.task_ids_max, || tu.name.clone(), |_| {});
-        let input = &tu.input;
-        let str_of = |k: &str| input.get(k).and_then(Value::as_str).map(str::to_string);
-        let task_id = match input.get("taskId") {
-            Some(Value::String(s)) => Some(s.clone()),
-            Some(Value::Number(n)) => Some(n.to_string()),
-            _ => None,
-        };
-        let create = defaults::text("transcript.task_create_tool");
-        // a create has no id until its result says so: it waits under the tool use id
-        let key = if tu.name == create { Some(id.to_string()) } else { task_id };
-        if let Some(key) = key {
-            let blocked: Vec<String> = input
-                .get("addBlockedBy")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string()))).collect())
-                .unwrap_or_default();
-            let (subject, status, owner) = (str_of("subject"), str_of("status"), str_of("owner"));
-            self.tasks.upsert(&key, cfg.task_map_max, TaskRow::default, |r| {
-                if subject.is_some() {
-                    r.subject = subject;
-                }
-                if status.is_some() {
-                    r.status = status;
-                }
-                if owner.is_some() {
-                    r.owner = owner;
-                }
-                for b in blocked {
-                    if !r.blocked_by.contains(&b) {
-                        r.blocked_by.push(b);
-                    }
-                }
-                r.off = off;
-            });
-        }
-        self.recount_maps();
-    }
-
-    fn note_task_result(&mut self, cfg: &Cfg, off: u64, tool_use_id: &str, text: &str) {
-        let created = self.task_ids.get(tool_use_id).is_some_and(|n| n == defaults::text("transcript.task_create_tool"));
-        if !created {
-            return;
-        }
-        let Some(re) = created_re() else { return };
-        let Some(id) = re.captures(text).and_then(|c| c.get(1)).map(|m| m.as_str().to_string()) else { return };
-        if let Some(mut row) = self.tasks.remove(tool_use_id) {
-            row.off = off;
-            self.tasks.remove(&id);
-            self.tasks.upsert(&id, cfg.task_map_max, || row, |_| {});
-            self.recount_maps();
-        }
-    }
-
-    fn note_notification(&mut self, cfg: &Cfg, off: u64, n: &Notification) {
-        let terminal = n.terminal_agent().is_some();
-        for key in n.task_id.iter().filter(|k| !k.is_empty()).chain(n.idle_tool_use_id.iter()) {
-            let status = n.status.clone();
-            self.agents.upsert(key, cfg.agent_map_max, AgentRow::default, |r| {
-                r.terminal |= terminal;
-                r.status = status;
-                r.off = off;
-            });
-        }
-        self.recount_maps();
-    }
-}
-
-/// The regex that finds the id in a create result, compiled once per defaults generation.
-fn created_re() -> Option<Arc<Regex>> {
-    static CACHE: Mutex<Option<(u64, Option<Arc<Regex>>)>> = Mutex::new(None);
-    let generation = defaults::generation();
-    let mut c = lock(&CACHE);
-    if let Some((g, re)) = c.as_ref()
-        && *g == generation
-    {
-        return re.clone();
-    }
-    let re = Regex::new(defaults::text("transcript.task_created_re")).ok().map(Arc::new);
-    *c = Some((generation, re.clone()));
-    re
 }
 
 fn fnv(b: &[u8]) -> u64 {
@@ -661,7 +392,7 @@ impl Drop for BusyGuard<'_> {
     }
 }
 
-/// What a query is answered from: the facts of one session, after a refresh.
+/// What a query is answered from: the digests of one session, after a refresh.
 pub struct View<'a> {
     s: &'a Session,
     stats: &'a Stats,
@@ -673,9 +404,9 @@ impl View<'_> {
         self.s.seen_size
     }
 
-    /// The earliest window start the facts can answer.
+    /// The earliest window start the digests can answer.
     pub fn covered_from(&self) -> u64 {
-        self.s.covered_from
+        self.s.agent.covered_from
     }
 
     /// Where the window of the last `w` bytes starts.
@@ -683,76 +414,19 @@ impl View<'_> {
         self.s.seen_size.saturating_sub(w)
     }
 
-    /// True when the facts cannot answer for this window: it starts before `covered_from`, or covers a skipped line.
+    /// True when the digests cannot answer for this window: it starts before `covered_from`, or covers a skipped line.
     pub fn unsure_in(&self, w: u64, cut: Cut) -> bool {
         let start = self.window_start(w);
-        start < self.s.covered_from || self.s.oversize.iter().any(|o| cut.keeps(*o, start))
+        start < self.s.agent.covered_from || self.s.oversize.iter().any(|o| cut.keeps(*o, start))
     }
 
     /// Ok when the window can be answered; otherwise [`Unsure::Partial`] (counted in `transcript_store_partial`).
     pub fn check(&self, w: u64, cut: Cut) -> Result<(), Unsure> {
         if self.unsure_in(w, cut) {
             self.stats.partial.fetch_add(1, Relaxed);
-            return Err(Unsure::Partial { covered_from: self.s.covered_from });
+            return Err(Unsure::Partial { covered_from: self.s.agent.covered_from });
         }
         Ok(())
-    }
-
-    /// The facts inside the window, oldest first (the unterminated last line's facts come last).
-    pub fn facts(&self, w: u64, cut: Cut) -> impl Iterator<Item = &Fact> {
-        let start = self.window_start(w);
-        self.s.facts.iter().chain(self.s.pending.iter()).filter(move |f| cut.keeps(f.off, start))
-    }
-
-    /// Uses of the tools named (any tool when `names` is empty), oldest first. Task-tool uses are included.
-    pub fn tool_uses(&self, w: u64, cut: Cut, names: &[&str]) -> Vec<&ToolUse> {
-        self.facts(w, cut)
-            .filter_map(|f| match &f.kind {
-                FactKind::ToolUse(u) | FactKind::Task(TaskEvent::Use(u)) => Some(u),
-                _ => None,
-            })
-            .filter(|u| names.is_empty() || names.contains(&u.name.as_str()))
-            .collect()
-    }
-
-    /// The task-tool uses and results inside the window, oldest first.
-    pub fn task_events(&self, w: u64, cut: Cut) -> Vec<&TaskEvent> {
-        self.facts(w, cut).filter_map(|f| if let FactKind::Task(e) = &f.kind { Some(e) } else { None }).collect()
-    }
-
-    /// The task-notification blocks inside the window, oldest first.
-    pub fn notifications(&self, w: u64, cut: Cut) -> Vec<&Notification> {
-        self.facts(w, cut).filter_map(|f| if let FactKind::Notification(n) = &f.kind { Some(n) } else { None }).collect()
-    }
-
-    /// The newest typed prompt inside the window.
-    pub fn last_prompt(&self, w: u64, cut: Cut) -> Option<&Prompt> {
-        self.facts(w, cut).filter_map(|f| if let FactKind::Prompt(p) = &f.kind { Some(p) } else { None }).last()
-    }
-
-    /// The newest assistant reply inside the window (the extraction without repeated text).
-    pub fn last_assistant(&self, w: u64, cut: Cut) -> Option<&super::record::Assistant> {
-        self.facts(w, cut).filter_map(|f| if let FactKind::Assistant(a) = &f.kind { Some(a) } else { None }).last()
-    }
-
-    /// What the keyed map knows about task `id` (it outlives the horizon within `transcript.task_map_max`).
-    pub fn task(&self, id: &str) -> Option<&TaskRow> {
-        self.s.tasks.get(id)
-    }
-
-    /// What the keyed map knows about agent `id` (a task id or a tool-use id).
-    pub fn agent(&self, id: &str) -> Option<&AgentRow> {
-        self.s.agents.get(id)
-    }
-
-    /// Every task row, oldest first.
-    pub fn tasks(&self) -> impl Iterator<Item = (&String, &TaskRow)> {
-        self.s.tasks.iter()
-    }
-
-    /// Every agent row, oldest first.
-    pub fn agents(&self) -> impl Iterator<Item = (&String, &AgentRow)> {
-        self.s.agents.iter()
     }
 
     /// Bytes this session holds.
@@ -770,7 +444,7 @@ impl View<'_> {
         self.s.oversize.iter().copied().collect()
     }
 
-    /// Device and inode of the file the facts were read from.
+    /// Device and inode of the file the digests were read from.
     pub fn file_id(&self) -> Option<(u64, u64)> {
         self.s.id
     }
@@ -884,7 +558,7 @@ impl Store {
         self.total_bytes.load(Relaxed) as usize
     }
 
-    /// Refresh the session of `path` (creating it on first use), then run `f` on its facts.
+    /// Refresh the session of `path` (creating it on first use), then run `f` on its digests.
     pub fn with<R>(&self, path: &Path, now_ms: u64, f: impl FnOnce(&View) -> R) -> Result<R, Unsure> {
         let cfg = self.cfg();
         let deadline = Instant::now() + cfg.wait;
@@ -915,7 +589,7 @@ impl Store {
         let _flight = BusyGuard(&slot);
         let mut sess = lock(&slot.data);
         let refreshed = self.refresh(&mut sess, path, &cfg, deadline);
-        let now_bytes = sess.retained_bytes(&cfg) as u64;
+        let now_bytes = sess.bytes() as u64;
         let before = slot.bytes.swap(now_bytes, SeqCst);
         self.adjust_total(before, now_bytes);
         if slot.retired.load(SeqCst) {
@@ -981,7 +655,7 @@ impl Store {
         slot
     }
 
-    /// A session leaves the map: its bytes are released and, when it is idle, its facts are written for the next start.
+    /// A session leaves the map: its bytes are released and, when it is idle, its digests are written for the next start.
     fn retire(&self, path: &Path, slot: &Slot, cfg: &Cfg) {
         self.stats.evictions.fetch_add(1, Relaxed);
         self.adjust_total(slot.bytes.swap(0, Relaxed), 0);
@@ -1010,7 +684,7 @@ impl Store {
         }
     }
 
-    /// Write every idle session's facts to the snapshot directory (the idle sweep and shutdown call this).
+    /// Write every idle session's digests to the snapshot directory (the idle sweep and shutdown call this).
     pub fn persist_all(&self) -> usize {
         let cfg = self.cfg();
         let slots: Vec<(PathBuf, Arc<Slot>)> = lock(&self.slots).iter().map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -1067,12 +741,12 @@ impl Store {
             s.clear();
             return Err(Unsure::Missing);
         }
-        if s.built {
-            s.reprice(cfg);
-        }
         let mut plan = self.plan(s, &file, &meta, cfg).map_err(|e| Unsure::Io(e.kind()))?;
         if plan == Plan::Cold && self.try_snapshot(s, path, &file, &meta, cfg) {
-            plan = if size == s.seen_size && size >= s.offset { Plan::Unchanged } else { Plan::Append };
+            plan = if size == s.offset { Plan::Unchanged } else { Plan::Append };
+        }
+        if matches!(plan, Plan::Unchanged | Plan::Append) {
+            s.reprice(cfg);
         }
         match plan {
             Plan::Unchanged => {
@@ -1086,7 +760,7 @@ impl Store {
                     return Err(Unsure::Busy);
                 };
                 self.stats.cold_builds.fetch_add(1, Relaxed);
-                self.build(s, &file, &meta, cfg, plan == Plan::Gap)
+                self.build(s, &file, &meta, cfg)
             }
         }
     }
@@ -1104,7 +778,7 @@ impl Store {
             self.stats.rebuilds.fetch_add(1, Relaxed);
             return Ok(Plan::Rebuild);
         }
-        if size - s.offset > cfg.horizon {
+        if size - s.offset > cfg.agent_horizon {
             return Ok(Plan::Gap);
         }
         Ok(if size == s.seen_size { Plan::Unchanged } else { Plan::Append })
@@ -1121,7 +795,7 @@ impl Store {
                 return false;
             }
         };
-        let fits = |snap: &persist::Snap| snap.id == (meta.dev(), meta.ino()) && snap.offset <= meta.len() && meta.len() - snap.offset <= cfg.horizon;
+        let fits = |snap: &persist::Snap| snap.id == (meta.dev(), meta.ino()) && snap.offset <= meta.len() && meta.len() - snap.offset <= cfg.agent_horizon;
         if !fits(&snap) {
             self.stats.snapshot_misses.fetch_add(1, Relaxed);
             return false;
@@ -1132,28 +806,17 @@ impl Store {
             self.stats.snapshot_misses.fetch_add(1, Relaxed);
             return false;
         }
-        cand.recount_maps();
         cand.persisted = Some(cand.persist_key());
-        // A snapshot may predate the current inline record estimate.
-        cand.reprice(cfg);
         *s = cand;
         self.stats.snapshot_loads.fetch_add(1, Relaxed);
         true
     }
 
-    fn build(&self, s: &mut Session, file: &File, meta: &std::fs::Metadata, cfg: &Cfg, keep_maps: bool) -> Result<(), Unsure> {
+    fn build(&self, s: &mut Session, file: &File, meta: &std::fs::Metadata, cfg: &Cfg) -> Result<(), Unsure> {
         let size = meta.len();
-        let kept = keep_maps.then(|| (std::mem::take(&mut s.tasks), std::mem::take(&mut s.agents), std::mem::take(&mut s.task_ids)));
         s.clear();
-        s.reprice(cfg);
-        if let Some((tasks, agents, ids)) = kept {
-            (s.tasks, s.agents, s.task_ids) = (tasks, agents, ids);
-            s.recount_maps();
-        }
         let io = |e: std::io::Error| Unsure::Io(e.kind());
-        // the agent digests may reach further back than the facts (the widest agent-scan window): the build reads from there, the
-        // facts before the fact horizon are dropped again by the trim below
-        let start = size.saturating_sub(cfg.horizon.max(cfg.agent_horizon));
+        let start = size.saturating_sub(cfg.agent_horizon);
         let mut from = start;
         if start > 0 {
             // a window starting inside a line drops the rest of that line, as readTail does; a window that starts at a line start keeps it
@@ -1169,8 +832,8 @@ impl Store {
                 self.stats.cold_bytes.fetch_add(from - start, Relaxed);
             }
         }
-        s.covered_from = start;
-        s.agent = AgentState::starting_at(size.saturating_sub(cfg.agent_horizon).max(start));
+        s.agent = AgentState::starting_at(start);
+        s.charged_generation = Some(defaults::generation());
         s.offset = from;
         s.id = Some((meta.dev(), meta.ino()));
         s.built = true;
@@ -1195,12 +858,11 @@ impl Store {
         Ok(())
     }
 
-    /// Read `[from, size)` line by line and fold the complete lines into the facts; the unterminated last line becomes the
+    /// Read `[from, size)` line by line and fold the complete lines into the digests; the unterminated last line becomes the
     /// pending overlay. Returns the bytes consumed.
     fn fold(&self, s: &mut Session, file: &File, cfg: &Cfg, from: u64, size: u64) -> Result<u64, Unsure> {
         let io = |e: std::io::Error| Unsure::Io(e.kind());
         let mut r = LineReader::new(file, cfg.read, from, size);
-        s.pending.clear();
         s.agent.clear_pending(false);
         let mut consumed = 0u64;
         while let Some(line) = r.next_line().map_err(io)? {
@@ -1208,8 +870,7 @@ impl Store {
                 let over = line.oversize || line.len as usize > cfg.read.max_line;
                 s.agent.clear_pending(over);
                 if !over {
-                    let text = String::from_utf8_lossy(r.bytes());
-                    s.ingest(cfg, line.off, &text, true);
+                    s.ingest(cfg, line.off, r.bytes(), true);
                 }
                 break;
             }
@@ -1218,11 +879,13 @@ impl Store {
             if line.oversize {
                 self.stats.oversize_lines.fetch_add(1, Relaxed);
                 s.oversize.push_back(line.off);
+                if s.oversize.len() > cfg.oversize_kept {
+                    s.trim(cfg, size);
+                }
                 continue;
             }
-            let text = String::from_utf8_lossy(r.bytes());
-            s.ingest(cfg, line.off, &text, false);
-            if s.bytes() - s.agent.bytes() > cfg.session_budget || s.agent.bytes() > cfg.agent_budget {
+            s.ingest(cfg, line.off, r.bytes(), false);
+            if s.agent.bytes() > cfg.agent_budget {
                 s.trim(cfg, size);
             }
             #[cfg(test)]
@@ -1350,87 +1013,43 @@ mod tests {
     fn cfg_with_budget(budget: usize) -> Cfg {
         let mut c = Cfg::from_defaults();
         c.wait = Duration::from_millis(500);
-        c.session_budget = budget;
+        c.agent_budget = budget;
         c
     }
 
     #[test]
-    fn retained_queue_counts_actual_slots_and_trims_slack_without_losing_facts() {
-        let mut cfg = Cfg::from_defaults();
-        cfg.fact_spare = Some(2);
-        cfg.fact_fixed = 0;
+    fn reloading_charges_recounts_live_digests_before_eviction() {
+        use super::super::agent_state::ALine;
+        let mut cfg = cfg_with_budget(16384);
         let mut s = Session::default();
-        s.facts.reserve(64);
-        for off in 0..9 {
-            s.push_fact(&cfg, off, FactKind::Boundary);
+        s.agent.lines.push_back(ALine::new(0));
+        s.agent.lines.push_back(ALine::new(1));
+        let spare = (s.agent.lines.capacity() - 2) * size_of::<ALine>();
+        for charge in [256, 1024, 512] {
+            cfg.fact_fixed = charge;
+            s.charged_generation = None;
+            s.reprice(&cfg);
+            assert_eq!(s.bytes(), 2 * charge + spare);
         }
-        let charged = s.retained_bytes(&cfg);
-        assert_eq!(s.facts.len(), 9);
-        assert!(s.facts.capacity() <= 11);
-        assert_eq!(charged, s.facts.capacity() * size_of::<Fact>());
-        assert_eq!(s.covered_from, 0);
-        s.pop_front_fact(&cfg);
-        assert_eq!(s.fact_bytes, 8 * size_of::<Fact>());
-        assert_eq!(s.retained_bytes(&cfg), s.facts.capacity() * size_of::<Fact>());
-        s.pending.reserve(32);
-        cfg.session_budget = s.bytes() + size_of::<Fact>();
-        assert!(s.retained_bytes(&cfg) <= cfg.session_budget);
-        assert_eq!(s.facts.len(), 8, "releasing spare slots must not evict live facts");
-    }
-
-    #[test]
-    fn tool_input_memory_includes_json_map_storage_and_owned_strings() {
-        let leaf = defaults::num("transcript.json_object_min_bytes") as usize;
-        let input = serde_json::json!({"command":"ls"});
-        let bytes = super::super::facts::value_bytes;
-        assert!(bytes(&input) >= leaf + "command".len() + "ls".len());
-        assert!(bytes(&serde_json::json!({"nested":[input]})) >= 2 * leaf + size_of::<serde_json::Value>());
-        assert_eq!(bytes(&serde_json::json!({})), 0);
-        let split = (0..=leaf / size_of::<(String, serde_json::Value)>()).map(|n| (n.to_string(), serde_json::Value::Null)).collect();
-        assert!(bytes(&serde_json::Value::Object(split)) >= 3 * leaf, "two children and their root");
-    }
-
-    #[test]
-    fn reloading_json_charges_reprices_unchanged_facts_in_both_directions() {
-        let d = Dir::new("reprice");
-        let path = d.0.join("s.jsonl");
-        let row = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","id":"b","input":{"command":"ls"}}]}}"#;
-        std::fs::write(&path, format!("{row}\n")).unwrap();
-        let mut store = Store::with_cfg(cfg_with_budget(1 << 20), None);
-        let mut size = |leaf| {
-            store.cfg.as_mut().unwrap().object_min = leaf;
-            store.with(&path, 0, |v| v.bytes()).unwrap()
-        };
-        let original = size(512);
-        assert_eq!(size(1024), original + 512);
-        assert_eq!(size(512), original);
-        assert_eq!(store.stats().cold_builds, 1);
-    }
-
-    #[test]
-    fn an_over_budget_snapshot_reports_partial_coverage_after_repricing() {
-        let d = Dir::new("snapshot-reprice");
-        let path = d.0.join("s.jsonl");
-        let cache = d.0.join("snaps");
-        std::fs::write(&path, (0..20).map(|i| line(i, 50)).collect::<String>()).unwrap();
-        let writer = Store::with_cfg(cfg_with_budget(1 << 20), Some(cache.clone()));
-        writer.with(&path, 0, |_| ()).unwrap();
-        assert_eq!(writer.persist_all(), 1);
-        let reader = Store::with_cfg(cfg_with_budget(1024), Some(cache));
-        reader
-            .with(&path, 0, |v| {
-                assert!(v.covered_from() > 0);
-                assert!(matches!(v.check(u64::MAX, Cut::Exact), Err(Unsure::Partial { .. })));
-                assert!(v.bytes() <= 1024);
-            })
-            .unwrap();
-        assert_eq!(reader.stats().snapshot_loads, 1);
+        cfg.agent_budget = 512;
+        s.charged_generation = None;
+        s.reprice(&cfg);
+        assert_eq!(s.agent.bytes(), 512);
+        assert_eq!(s.agent.covered_from, 1);
     }
 
     /// The peak the session reaches while one big append is folded must stay within the budget: the per-line trim, not
     /// only the final trim, keeps it there.
     #[test]
     fn a_big_append_never_exceeds_the_session_budget_at_any_point() {
+        // The real ingest callback lives in ah-tasks. Supply one digest per line for this
+        // lower-layer peak probe. Integration tests exercise the installed callback.
+        super::super::agent_state::install_ingest(|a, raw, off, _, fixed| {
+            let mut line = super::super::agent_state::ALine::new(off);
+            line.sid = Some(String::from_utf8_lossy(raw).into_owned());
+            a.kept_bytes += line.bytes(fixed);
+            a.lines.push_back(line);
+        });
         let d = Dir::new("peak");
         let f = d.0.join("s.jsonl");
         std::fs::write(&f, line(0, 100)).unwrap();
@@ -1442,7 +1061,7 @@ mod tests {
         let p2 = peak.clone();
         PROBE.with(|p| {
             *p.borrow_mut() = Some(Box::new(move |_, s| {
-                p2.fetch_max(s.bytes() as u64, Relaxed);
+                p2.fetch_max(s.agent.bytes() as u64, Relaxed);
             }))
         });
         st.with(&f, 1, |_| ()).unwrap();

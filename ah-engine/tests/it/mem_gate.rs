@@ -66,7 +66,7 @@ fn retained_entries_fit_below_each_cache_low_water_mark() {
         let low = low_water(holder);
         assert!(entry < low, "{key} ({entry}) reaches the {holder} low-water mark ({low})");
     }
-    let session = num("transcript.toml", "transcript.session_budget_bytes") + num("transcript.toml", "transcript.agent_budget_bytes");
+    let session = num("transcript.toml", "transcript.agent_budget_bytes") + num("transcript.toml", "transcript.oversize_kept") * size_of::<u64>() as f64;
     let global = num("transcript.toml", "transcript.global_budget_bytes");
     let store = low_water("transcript_store").min(global);
     assert!(2.0 * session < store, "two full sessions must survive a trim ({session} each, {store} available)");
