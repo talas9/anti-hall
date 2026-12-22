@@ -978,6 +978,9 @@ impl Skipped {
     fn changed_on_disk(&self) -> std::io::Result<bool> {
         use std::os::unix::fs::{FileExt, OpenOptionsExt};
         let Some(name) = defaults::text_if_shipped("config.skipped_stamp_file") else { return Ok(true) };
+        if Path::new(name).file_name() != Some(name.as_ref()) {
+            return Ok(true);
+        }
         let path = paths::dir().join(name);
         if self.count == 0 && !path.exists() {
             return Ok(false);
@@ -990,8 +993,12 @@ impl Skipped {
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(path)?;
-        if !file.metadata()?.is_file() || !health::flock(&file, libc::LOCK_EX | libc::LOCK_NB) {
-            return Ok(false);
+        if !file.metadata()?.is_file() {
+            return Ok(true);
+        }
+        if !health::flock(&file, libc::LOCK_EX | libc::LOCK_NB) {
+            // Only another writer can take responsibility for this notice.
+            return Self::lock_failure(std::io::Error::last_os_error());
         }
         let mut last = 0u64.to_le_bytes();
         if file.read_at(&mut last, 0)? == last.len() && last == self.stamp.to_le_bytes() {
@@ -999,6 +1006,10 @@ impl Skipped {
         }
         file.write_all_at(&self.stamp.to_le_bytes(), 0)?;
         Ok(true)
+    }
+
+    fn lock_failure(error: std::io::Error) -> std::io::Result<bool> {
+        if error.kind() == std::io::ErrorKind::WouldBlock { Ok(false) } else { Err(error) }
     }
 
     fn log(&self) {
@@ -1019,15 +1030,40 @@ pub fn log_dispatch_errors(errors: &[ConfigError]) {
 
 fn cold_errors(errors: &[ConfigError]) -> Skipped {
     for e in errors.iter().filter(|e| e.file_error()) {
-        health::log_event("config_invalid", e.code(), &e.to_string());
+        health::log_event("config_invalid", e.code(), &e.brief());
     }
     Skipped::from_errors(errors)
 }
 
 /// Original rows (including skipped ones) of the last accepted file. Never
 /// put owner values in diagnostics. Only daemon snapshots need this copy.
-#[derive(Clone, Default, PartialEq)]
-struct OwnerInput(Arc<toml::Table>);
+#[derive(Clone, Default)]
+struct OwnerInput {
+    rows: Arc<toml::Table>,
+    // After a broken cold file there is no valid edit baseline yet.
+    unreadable: bool,
+}
+
+impl PartialEq for OwnerInput {
+    fn eq(&self, other: &Self) -> bool {
+        self.unreadable == other.unreadable && same_table(&self.rows, &other.rows)
+    }
+}
+
+// TOML permits NaN, including in rejected tables and arrays. Ordinary float
+// equality would turn an unchanged skip into a new edit on every reload.
+fn same_value(a: &toml::Value, b: &toml::Value) -> bool {
+    match (a, b) {
+        (toml::Value::Float(x), toml::Value::Float(y)) => x.to_bits() == y.to_bits(),
+        (toml::Value::Table(x), toml::Value::Table(y)) => same_table(x, y),
+        (toml::Value::Array(x), toml::Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(l, r)| same_value(l, r)),
+        _ => a == b,
+    }
+}
+
+fn same_table(a: &toml::Table, b: &toml::Table) -> bool {
+    a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|other| same_value(v, other)))
+}
 
 impl fmt::Debug for OwnerInput {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1042,34 +1078,37 @@ impl OwnerInput {
             let Some(text) = raw else { return Ok(Owner::default()) };
             let table = parse_table(&p.user, &text)?;
             let owner = owner_table(&p.user, table.clone())?;
-            input = Self(Arc::new(table));
+            input.rows = Arc::new(table);
             Ok(owner)
         });
+        input.unreadable = owner.is_err();
         let (layers, errors) = finish_layers(p, owner);
         (input, layers, errors)
     }
 
-    // Compare the whole setting or hook row even for a field-level error.
-    // The same input validated against the same schema has the same reason.
-    // If only the schema changed, apply cold semantics to that unchanged row.
-    fn row(&self, key: &str) -> Option<&toml::Value> {
-        let mut table = self.0.as_ref();
-        let mut rest = key;
-        let mut hook = false;
-        loop {
-            if let Some(value) = table.get(rest) {
-                return Some(value);
+    // Every spelling that contributes to this dotted key must be unchanged.
+    // TOML allows both "daemon.queue" and [daemon] queue in one document.
+    // Compare whole settings and whole hook rows even for field errors.
+    // None means this subtree has no row for the requested key.
+    fn unchanged(current: &toml::Table, prior: Option<&toml::Table>, key: &str, rest: &str) -> Option<bool> {
+        let mut result = None;
+        for end in rest.match_indices('.').map(|(i, _)| i).chain(std::iter::once(rest.len())) {
+            let name = &rest[..end];
+            let Some(value) = current.get(name) else { continue };
+            let old = prior.and_then(|table| table.get(name));
+            let prefix = &key[..key.len() - rest.len() + end];
+            let row = end == rest.len() || defaults::get(prefix).is_some() || matches!(key.strip_suffix(rest), Some("events." | "entries."));
+            let matched = if row {
+                Some(old.is_some_and(|v| same_value(value, v)))
+            } else {
+                value.as_table().and_then(|child| Self::unchanged(child, old.and_then(toml::Value::as_table), key, &rest[end + 1..]))
+            };
+            if matched == Some(false) {
+                return matched;
             }
-            let (name, tail) = rest.split_once('.')?;
-            let value = table.get(name)?;
-            let prefix = &key[..key.len() - tail.len() - 1];
-            if hook || defaults::get(prefix).is_some() {
-                return Some(value);
-            }
-            hook = matches!(prefix, "events" | "entries");
-            table = value.as_table()?;
-            rest = tail;
+            result = result.or(matched);
         }
+        result
     }
 
     fn rejects_edit(&self, prev: &Self, error: &ConfigError) -> bool {
@@ -1077,7 +1116,7 @@ impl OwnerInput {
             return false;
         }
         let Some(key) = error.key() else { return true };
-        self.row(key).is_none_or(|row| prev.row(key) != Some(row))
+        !prev.unreadable && Self::unchanged(&self.rows, Some(&prev.rows), key, key) != Some(true)
     }
 }
 
@@ -1339,7 +1378,7 @@ impl ConfigStore {
         let user_err = errors.iter().find(|e| accepted.rejects_edit(&prev.accepted, e));
         let mut skipped = Skipped::from_errors(&errors);
         if let Some(e) = user_err {
-            health::log_event("config_invalid", e.code(), &e.to_string());
+            health::log_event("config_invalid", e.code(), &e.brief());
             if !defaults_applied {
                 let mut s = (*prev).clone();
                 s.last_error = Some(e.brief());
@@ -1349,7 +1388,7 @@ impl ConfigStore {
             // A concurrent invalid edit must not resurrect old overrides
             // which the new defaults no longer permit.
             accepted = prev.accepted.clone();
-            let owner = owner_table(&paths.user, (*accepted.0).clone()).unwrap_or_else(|error| Owner { rejected: vec![error], ..Owner::default() });
+            let owner = owner_table(&paths.user, (*accepted.rows).clone()).unwrap_or_else(|error| Owner { rejected: vec![error], ..Owner::default() });
             skipped = Skipped::from_errors(&owner.rejected);
             layers = Layers { user: owner.settings, hooks: owner.hooks, settings: prev.layers.settings.clone() };
         }
@@ -1819,6 +1858,56 @@ max_rules = 4
             assert_eq!(store.reload(), Reload::Applied(3));
             assert_eq!(store.snapshot().hooks.event("PostToolUse").max_rules, 5);
         }
+    }
+
+    #[test]
+    fn repairing_a_broken_cold_file_applies_valid_siblings_then_resumes_edit_checks() {
+        let paths = Paths { user: tmp("repair").join("config.toml"), settings: None };
+        std::fs::write(&paths.user, "env.home = 'old'\n[daemon\nqueue = 73").unwrap();
+        let store = ConfigStore::load_from(paths.clone());
+        assert_eq!(store.reload(), Reload::Invalid("parse"));
+        std::fs::write(&paths.user, "env.home = 'old'\n[daemon]\nqueue = 73").unwrap();
+        assert!(matches!(store.reload(), Reload::Applied(_)));
+        assert_eq!(store.snapshot().queue, 73);
+        assert_eq!(store.snapshot().skipped.rows, ["locked: env.home"]);
+        std::fs::write(&paths.user, "env.home = 'new'\n[daemon]\nqueue = 74").unwrap();
+        assert_eq!(store.reload(), Reload::Invalid("locked"));
+        assert_eq!(store.snapshot().queue, 73);
+    }
+
+    #[test]
+    fn a_quoted_dotted_skip_cannot_hide_an_edited_nested_setting_or_the_reverse() {
+        for (a, b) in [(-1, -2), (-2, -1)] {
+            let paths = Paths { user: tmp("dotted").join("config.toml"), settings: None };
+            let write = |x, y| std::fs::write(&paths.user, format!("'daemon.queue' = {x}\n[daemon]\nqueue = {y}")).unwrap();
+            write(-1, -1);
+            let store = ConfigStore::load_from(paths.clone());
+            assert_eq!(store.reload(), Reload::Unchanged);
+            write(a, b);
+            assert_eq!(store.reload(), Reload::Invalid("range"));
+        }
+    }
+
+    #[test]
+    fn a_nonfinite_skip_is_stable_but_changing_it_is_an_edit() {
+        let paths = Paths { user: tmp("nan").join("config.toml"), settings: None };
+        std::fs::write(&paths.user, "daemon.queue = nan").unwrap();
+        let store = ConfigStore::load_from(paths.clone());
+        assert_eq!(store.reload(), Reload::Unchanged);
+        std::fs::write(&paths.user, "daemon.queue = inf").unwrap();
+        assert_eq!(store.reload(), Reload::Invalid("unsupported"));
+    }
+
+    #[test]
+    fn only_contention_suppresses_a_skip_notice_on_a_lock_error() {
+        use std::io::{Error, ErrorKind};
+        assert!(!Skipped::lock_failure(Error::from(ErrorKind::WouldBlock)).unwrap());
+        assert!(Skipped::lock_failure(Error::from(ErrorKind::Unsupported)).is_err());
+    }
+
+    #[test]
+    fn the_skip_stamp_is_shipped_only() {
+        assert!(matches!(parse_user(Path::new("config.toml"), "config.skipped_stamp_file = 'other'"), Err(ConfigError::Locked { .. })));
     }
 
     #[test]

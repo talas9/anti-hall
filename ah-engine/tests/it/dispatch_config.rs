@@ -231,6 +231,15 @@ fn an_invalid_user_file_runs_the_defaults_and_says_so() {
 }
 
 #[test]
+fn a_broken_file_never_copies_the_source_line_to_the_event_log() {
+    let e = Env::new("redacted");
+    e.config("daemon.queue = 'private-source-line");
+    let _ = e.run("PostToolUse", &post("ls", &e.dir), &[]);
+    let log = e.log();
+    assert!(log.contains("\tconfig_invalid\tparse\t") && !log.contains("private-source-line"), "{log}");
+}
+
+#[test]
 fn config_validate_enforces_the_guard_rule_on_the_real_command() {
     let e = Env::new("validate");
     let validate = |text: &str| {

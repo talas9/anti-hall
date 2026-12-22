@@ -158,6 +158,11 @@ fn layered_config_hot_swaps_without_dropping_requests() {
     assert_eq!(client::ctl("reload").as_deref(), Some("parse"));
     assert_eq!(queue_cap(), Some(q1));
 
+    let invalid = ah_engine::health::events().into_iter().filter(|e| e.kind == "config_invalid").collect::<Vec<_>>();
+    assert!(invalid.iter().any(|e| e.code == "range" && e.detail.contains("daemon.queue")));
+    assert!(invalid.iter().any(|e| e.code == "parse"));
+    assert!(invalid.iter().all(|e| !e.detail.contains("987654") && !e.detail.contains("private-source-line")), "{invalid:?}");
+
     // ---- settings.json outranks the engine file, restart-only keys wait for a restart -----------------------------
     let workers = status().unwrap()["workers"].as_u64().unwrap();
     put(&toml, &format!("[daemon]\nqueue = {q1}\nworkers = {}\n", workers + 1));

@@ -3514,7 +3514,7 @@ doc = "The entry-path audit: `audit entry-paths` inventories every js/sh/wrong-e
 value = { args = "entry-paths [--json] [--root <dir>] [--home <dir>] [--no-live]", read_only = true, status = "implemented" }
 |AH-END
 |AH-ENTRY-0
-config.toml	8216	c993151a09e716654b64bec2926563058d4e1ac76046ceba5a7e41058570ba1f
+config.toml	8245	7975fbf711a8edab868b75cff1bb062c19058e3491c7255e9e0153422f772f43
 # ah-engine config layering and hot-swap (D18, file part). Same format as engine.toml.
 
 [env.config]
@@ -3563,7 +3563,7 @@ value = ["daemon.workers", "daemon.mem_mb", "daemon.nice", "daemon.qos", "paths.
 
 [config.locked]
 doc = "Exact keys and prefixes ending in a dot or * that owner files cannot change. These protect environment names, file locations, the dispatcher, launch policy and the command registry. Configure hooks in [events.*] and [entries.*]. A locked setting resolves to its shipped value. Startup skips the override and keeps valid siblings. Live reload keeps unchanged skips and rechecks existing rows against changed defaults. A newly invalid edit keeps the last good layers. Strict validation reports each violation. The engine ignores locked overrides in settings.json."
-value = ["env.", "config.user_file", "config.settings_file", "config.restart_only", "config.locked", "config.retired_keys", "dispatch.hooks_*", "cmd.", "layers.rule_fields", "layers.project_rule_fields", "layers.tighten_fields", "layers.action_rank", "layers.locked_rules", "layers.project_settings", "layers.project_dir", "harness_ops.", "auto_rotate.methods", "auto_rotate.terminal_*", "cm.msg_role", "cm.reply_to_*", "cm.id_re", "cm_proof.", "cm.command", "cm.word_re", "cm.permission_mode_setting", "cm.env_worker", "cm.identity_fields", "cm.gate_argv", "cm.create_args", "cm.worker_scrub_env", "cm.mail_op", "cm.mesh_register_argv", "cm.mesh_send_argv", "cm.state_dir", "cm.state_*", "cm.path_selector", "cm.adapter", "cm.host", "cm.banner", "cm.blocked_trust", "cm.status_true_fields", "cm.git_entry"]
+value = ["env.", "config.user_file", "config.settings_file", "config.skipped_stamp_file", "config.restart_only", "config.locked", "config.retired_keys", "dispatch.hooks_*", "cmd.", "layers.rule_fields", "layers.project_rule_fields", "layers.tighten_fields", "layers.action_rank", "layers.locked_rules", "layers.project_settings", "layers.project_dir", "harness_ops.", "auto_rotate.methods", "auto_rotate.terminal_*", "cm.msg_role", "cm.reply_to_*", "cm.id_re", "cm_proof.", "cm.command", "cm.word_re", "cm.permission_mode_setting", "cm.env_worker", "cm.identity_fields", "cm.gate_argv", "cm.create_args", "cm.worker_scrub_env", "cm.mail_op", "cm.mesh_register_argv", "cm.mesh_send_argv", "cm.state_dir", "cm.state_*", "cm.path_selector", "cm.adapter", "cm.host", "cm.banner", "cm.blocked_trust", "cm.status_true_fields", "cm.git_entry"]
 
 [config.skipped_stamp_file]
 doc = "State file holding the last one-shot dispatch skip fingerprint. It contains no setting values. A change to the rejected names or reasons permits one new log summary."
