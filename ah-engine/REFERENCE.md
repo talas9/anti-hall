@@ -2005,9 +2005,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `config.debounce_ms` | `300` | `AH_ENGINE_CONFIG_DEBOUNCE_MS` | ms | A change must stay unchanged this long before it is loaded, so a half-written or rapidly edited file is read once. |
 | `config.false_tokens` | `0, off, false, no` |  |  | Words a settings.json boolean may be written as to mean false . |
-| `config.locked` | `42 items` |  |  | Settings (exact keys, or prefixes ending in a dot or in *) the owner's files may not change: the names of the environment variables (the contract between the wrapper, the client and the daemon), the settings that say where the config files are, these two lists, the dispatch table (the generated hooks.json is built from it; hooks are configured in [events.*] and [entries.*], whose guard rules keep a guard from being turned off) the command registry (its read-only flags feed the role gate), and Code Mode launch, identity and harness safety policy. config.toml naming one is invalid; settings.json naming one is ignored. |
+| `config.locked` | `42 items` |  |  | Settings (exact keys, or prefixes ending in a dot or in *) the owner's files may not change: the names of the environment variables (the contract between the wrapper, the client and the daemon), the settings that say where the config files are, these two lists, the dispatch table (the generated hooks.json is built from it; hooks are configured in [events.*] and [entries.*], whose guard rules keep a guard from being turned off) the command registry (its read-only flags feed the role gate), and Code Mode launch, identity and harness safety policy. A locked key always uses its shipped value. Cold starts skip and report such overrides in config.toml. Live edits and strict validation reject them. Overrides in settings.json are ignored. |
 | `config.restart_only` | `11 items` |  |  | Settings (or key prefixes ending in a dot) that only take effect when the daemon starts, because the daemon reads them once when a thread starts (the file watcher reads realtime.*, the DevSwarm wire thread its wait and reconcile gap); an edit is held as pending (config --json lists it under pending_restart) until the next start. |
-| `config.retired_keys` | `11 items` |  |  | Settings that earlier versions shipped and later retired (no longer read). A user config.toml that still names one loads as before: the key is ignored instead of making the whole file invalid. Add a key here when a release removes it from the defaults. |
+| `config.retired_keys` | `11 items` |  |  | Former setting names to ignore silently. Unknown owner settings outside this list are skipped with a diagnostic at startup and reload. Strict validation reports them as errors. |
 | `config.settings_file` | `settings.json` |  |  | Name of anti-hall's settings file inside the base directory (the file the engine and the settings verb read). |
 | `config.true_tokens` | `1, on, true, yes` |  |  | Words a settings.json boolean may be written as to mean true . |
 | `config.user_file` | `config.toml` |  |  | Name of the engine's own user config (TOML) inside the state directory. |
@@ -18324,6 +18324,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.cfg_show_header` | First line of `config` output. |
 | `msg.cfg_show_pending` | Settings waiting for a restart, in `config` output. |
 | `msg.cfg_show_setting` | One setting line of `config` output. |
+| `msg.cfg_show_skipped` | One rejected owner override in config and doctor output. |
 | `msg.cfg_state_absent` | A config file does not exist. |
 | `msg.cfg_state_present` | A config file exists. |
 | `msg.cfg_type_boolean` | Type name used in config errors. |

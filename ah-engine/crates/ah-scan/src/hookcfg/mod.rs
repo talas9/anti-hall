@@ -3,8 +3,8 @@
 //! Layers, lowest first: the shipped defaults (`hooks.event_*` / `hooks.entry_*` and any `[events.<Event>]` /
 //! `[entries."<id>"]` tables in `defaults/hooks.toml` and `defaults/hooks.d/*.toml`), the project file (`hooks.project_file`
 //! under the payload's cwd; it may not touch guard events or their entries), then the engine's user file (`config.toml`).
-//! Each layer is parsed and validated whole when it is read: one bad key rejects the file (the previous snapshot stays when
-//! the daemon reloads, the layer reads as empty at a cold start) and is reported through the existing `last_error` path.
+//! Shipped and project layers validate as a whole. At cold start an invalid owner row is skipped in full.
+//! A live edit with an invalid hook row keeps the previous snapshot.
 //!
 //! The guard rule: PreToolUse, PermissionRequest, Stop and SubagentStop can never be configured into a silent allow. On such
 //! an event, `mode` off or shadow and `enabled = false` are errors, `max_rules` must stay 0 and an entry's `when` cannot be
@@ -304,6 +304,33 @@ fn parse_entry(path: &Path, origin: Origin, key_name: &str, v: &Json, occurrence
         }
     }
     Ok(EntryPatch { mode, when })
+}
+
+/// Validate each owner row as a unit. A rejected guard patch contributes
+/// no fields, even if some fields were valid. Conversion is row-local too.
+pub(crate) fn owner_rows(path: &Path, table: &mut toml::Table, rejected: &mut Vec<ConfigError>) -> Layer {
+    let mut layer = Layer::default();
+    for section in ["events", "entries"] {
+        let Some(value) = table.remove(section) else { continue };
+        let Some(rows) = value.as_table() else {
+            rejected.push(bad(path, section, "hooks.msg_cfg_bad_type", &[("field", &section), ("expected", &defaults::text("msg.cfg_type_table"))]));
+            continue;
+        };
+        for (name, raw) in rows {
+            let result = crate::cfgstore::toml_to_json(path, &format!("{section}.{name}"), raw).and_then(|row| {
+                if section == "events" {
+                    layer.events.insert(name.clone(), parse_event(path, Origin::User, name, &row)?);
+                } else {
+                    layer.entries.insert(name.clone(), parse_entry(path, Origin::User, name, &row, &occurrences)?);
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
+                rejected.push(error);
+            }
+        }
+    }
+    layer
 }
 
 /// Parse and validate the `events` and `entries` tables of one config file (as JSON; a TOML file converts to it).

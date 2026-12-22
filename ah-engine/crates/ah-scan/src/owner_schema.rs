@@ -91,34 +91,48 @@ pub(super) fn shape(key: &str, default: &toml::Value, value: &toml::Value) -> Re
     }
 }
 
-/// The whole file is validated before any values become effective. `schema` supplies the shipped setting metadata.
+/// Validate a whole shipped setting. A partial table is still one setting.
+pub(super) fn check(key: &str, entry: &Schema, value: &toml::Value) -> Result<(), Error> {
+    if entry.locked {
+        return Err(Error::Locked(key.into()));
+    }
+    supported(key, value)?;
+    shape(key, &entry.value, value)?;
+    if let Some(value) = value.as_integer() {
+        let min = entry.min.unwrap_or(i64::MIN);
+        let max = entry.max.unwrap_or(i64::MAX);
+        if value < min || value > max {
+            return Err(Error::Range { key: key.into(), value, min, max });
+        }
+    }
+    Ok(())
+}
+
+/// Validate independent settings before insertion. The caller decides whether
+/// rejected settings invalidate an edit. Schema lookup failures are fatal.
 pub(super) fn flatten(
     prefix: &str,
     table: &toml::Table,
     out: &mut BTreeMap<String, toml::Value>,
     schema: &mut impl FnMut(&str) -> Result<Option<Schema>, String>,
     retired: &[&str],
+    rejected: &mut Vec<Error>,
 ) -> Result<(), Error> {
     for (name, value) in table {
         let key = if prefix.is_empty() { name.clone() } else { format!("{prefix}.{name}") };
         if let Some(entry) = schema(&key).map_err(Error::Schema)? {
-            if entry.locked {
-                return Err(Error::Locked(key));
-            }
-            supported(&key, value)?;
-            shape(&key, &entry.value, value)?;
-            if let Some(value) = value.as_integer() {
-                let min = entry.min.unwrap_or(i64::MIN);
-                let max = entry.max.unwrap_or(i64::MAX);
-                if value < min || value > max {
-                    return Err(Error::Range { key, value, min, max });
+            match check(&key, &entry, value) {
+                Ok(()) => {
+                    out.insert(key, value.clone());
                 }
+                Err(error) => rejected.push(error),
             }
-            out.insert(key, value.clone());
+        } else if retired.contains(&key.as_str()) {
+            continue;
         } else if let Some(nested) = value.as_table() {
-            flatten(&key, nested, out, schema, retired)?;
-        } else if !retired.contains(&key.as_str()) {
-            return Err(Error::Unknown(key));
+            flatten(&key, nested, out, schema, retired, rejected)?;
+        } else {
+            rejected.push(Error::Unknown(key));
         }
     }
     Ok(())

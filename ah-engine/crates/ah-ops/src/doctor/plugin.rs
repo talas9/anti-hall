@@ -65,12 +65,17 @@ pub fn config_section(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx) {
             }
         }
     }
-    let user = crate::paths::dir().join(defaults::text("config.user_file"));
-    if let Ok(text) = std::fs::read_to_string(&user)
-        && let Err(e) = toml::from_str::<toml::Value>(&text)
-    {
+    let mut paths = crate::cfgstore::Paths::from_env();
+    paths.settings = None; // the settings.json diagnostic below has its own advice
+    let (_, errors) = crate::cfgstore::load_layers_cold(&paths);
+    for e in errors {
         clean = false;
-        doc.warnl(defaults::render("doctor_msg.config_user_broken", &[("path", &user.display()), ("err", &e.to_string().lines().next().unwrap_or(""))]));
+        let message = if e.file_error() {
+            defaults::render("doctor_msg.config_user_broken", &[("path", &paths.user.display()), ("err", &e.to_string().lines().next().unwrap_or(""))])
+        } else {
+            crate::cfgstore::skipped_message(&format!("{}: {e}", e.code()))
+        };
+        doc.warnl(message);
     }
     let settings = Path::new(&ctx.home).join(defaults::text("paths.base_dir")).join(defaults::text("config.settings_file"));
     match std::fs::read_to_string(&settings) {

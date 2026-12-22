@@ -774,7 +774,7 @@ impl Shared {
             "delivery": crate::delivery::status(&self.telemetry),
             "inject_gate": {"sessions": gs.sessions, "slots": gs.slots, "bytes": gs.bytes, "evictions": gs.evictions,
                 "max_sessions": defaults::num("inject_gate.max_sessions"), "max_slots": defaults::num("inject_gate.max_slots")},
-            "config": {"version": cfg.version, "pending_restart": cfg.pending_restart, "last_error": cfg.last_error},
+            "config": {"version": cfg.version, "pending_restart": cfg.pending_restart, "last_error": cfg.last_error, "skipped": cfg.skipped},
             "profile": crate::obs::profile::status(),
         });
         // the hand-back and accounting counters (the daemon's own plus every other process's journal)

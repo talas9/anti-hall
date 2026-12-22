@@ -630,10 +630,10 @@ impl L {
 
     /// The hold decision of [`Self::capacity_held`]; `Peek` answers it without the hold's counters, log line and output.
     fn capacity_decide(&self, mode: Capacity) -> bool {
-        self.capacity_decide_with_wrappers(mode, true).is_some()
+        self.capacity_decide_with_wrappers(mode).is_some()
     }
 
-    fn capacity_decide_with_wrappers(&self, mode: Capacity, owner: bool) -> Option<String> {
+    fn capacity_decide_with_wrappers(&self, mode: Capacity) -> Option<String> {
         let open = self
             .s
             .shipped("dispatch.failure_mode")
@@ -664,20 +664,10 @@ impl L {
         ) else {
             return None;
         };
-        if owner
-            && listed
-            && self.s.wrapper_user_uncertain()
-            && limits::muted(|| {
-                self.capacity_decide_with_wrappers(Capacity::Peek, false)
-                    .is_some()
-            })
-        {
-            return self.capacity_decide_with_wrappers(mode, false);
-        }
         // #907: the command read the way the shell reads it (in-word quotes and backslashes gone, only an unquoted separator splits,
         // the free text of a gh pr/issue/release command blanked), as dispatch::capacity_decide; a command it can not balance is held
         // under `unreadable` (#918 review: the quote-blind raw text alone would let any such tail switch the reading off)
-        let words = self.capacity_word_cfg(cfg, owner);
+        let words = self.capacity_word_cfg(cfg);
         let mut norm = shellwords::normalise(command, &words);
         // Raw-text mode disables the general normaliser. Git classes still require argv boundaries.
         let ncfg = (cfg.get("normalise").and_then(|v| v.as_integer()) != Some(0)).then_some(words);
@@ -1233,7 +1223,7 @@ impl L {
     }
 
     // Read the same owner-merged grammar and caps as the engine. An unreadable layer disables read exemptions.
-    fn wrapper_grammar(&self, owner: bool) -> shellwords::Grammar {
+    fn wrapper_grammar(&self) -> shellwords::Grammar {
         let strs = |v: Option<&toml::Value>| -> Vec<String> {
             v.and_then(|v| v.as_array())
                 .map(|a| {
@@ -1246,7 +1236,7 @@ impl L {
         };
         let rows = self
             .s
-            .wrapper_value("shell.wrapper_grammar", owner)
+            .wrapper_value("shell.wrapper_grammar")
             .and_then(|v| v.as_table())
             .map(|t| {
                 t.iter()
@@ -1293,7 +1283,7 @@ impl L {
                     .collect()
             })
             .unwrap_or_default();
-        let cap = |key: &str| usize::try_from(self.s.wrapper_num(key, owner)).unwrap_or(usize::MAX);
+        let cap = |key: &str| usize::try_from(self.s.wrapper_num(key)).unwrap_or(usize::MAX);
         let grammar = shellwords::Grammar {
             rows,
             max_cands: cap("shell.wrapper_grammar_max_cands"),
@@ -1307,7 +1297,7 @@ impl L {
 
     /// #907: the word lists of the shell-word normaliser from `dispatch.capacity_hold` (`normalise` 0 switches it off: the raw text
     /// alone is matched), as the engine's dispatch::capacity_norm_cfg.
-    fn capacity_word_cfg(&self, cfg: &toml::Value, owner: bool) -> shellwords::Cfg {
+    fn capacity_word_cfg(&self, cfg: &toml::Value) -> shellwords::Cfg {
         let strs = |v: Option<&toml::Value>| -> Vec<String> {
             v.and_then(|v| v.as_array())
                 .map(|a| {
@@ -1399,8 +1389,8 @@ impl L {
             cd_cmds: strs(cfg.get("script").and_then(|s| s.get("cd_commands"))),
             local_dirs: strs(cfg.get("unknown").and_then(|u| u.get("local_dirs"))),
             repo_marker: one(cfg.get("unknown").and_then(|u| u.get("repo_marker"))),
-            wrapper_grammar: Some(std::sync::Arc::new(self.wrapper_grammar(owner))),
-            wrapper_split_append: strs(self.s.wrapper_value("shell.wrapper_split_append", owner)),
+            wrapper_grammar: Some(std::sync::Arc::new(self.wrapper_grammar())),
+            wrapper_split_append: strs(self.s.wrapper_value("shell.wrapper_split_append")),
             wrapper_opts: Vec::new(),
             wrapper_split_opts: Vec::new(),
             ro_seps: strs(cfg.get("parsed").and_then(|p| p.get("seps"))),
@@ -1996,9 +1986,7 @@ impl L {
                 .unwrap_or_else(|| std::process::id().to_string());
             let class = field("{command_class}")
                 .map(str::to_owned)
-                .or_else(|| {
-                    limits::muted(|| self.capacity_decide_with_wrappers(Capacity::Peek, true))
-                })
+                .or_else(|| limits::muted(|| self.capacity_decide_with_wrappers(Capacity::Peek)))
                 .unwrap_or_else(|| self.s.text("fail_open.class_none"));
             let detail = crate::util::fill(
                 &template,
