@@ -23,7 +23,12 @@ the update.
 - When a worker stalls, the watchdog reports the request, check, host call and worker CPU time. On macOS it also tries to save a bounded stack report under `watchdog-stacks` in the engine state directory.
 - The client hands over the verdict before logging a late reply and checks for a buffered reply again after reading daemon progress. The daemon skips the turn count for a prompt whose client has already disconnected. `wire.trace_max_rows` limits the number of attempt records per `wire.trace_window_ms` across clients and the daemon.
 
-<!-- PENDING #1550 (shell parser). Include only if confirmed for this version. -->
+### Shell parser of the guards (#1550)
+
+- The guards read a command line the way sh, bash and zsh do. Only a space, tab or newline splits words, and a backslash-newline joins the word it splits.
+- A comment no longer hides the command or substitution after it, and a `cd` inside a subshell no longer moves the directory of a later commit.
+- `env -S` strings are read with env's own blanks and escapes.
+- The burn breaker lets a commit with a literal message and an output tail pass. A commit followed by a failed push lifts the pause at once.
 
 ## Unreleased (engine 0.3.62)
 
