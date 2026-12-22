@@ -152,8 +152,9 @@ pub fn flock(f: &std::fs::File, op: libc::c_int) -> bool {
 }
 
 /// Keep the newest eligible rows within the low-water byte budget, in file order.
-/// The caller supplies newest first, without line endings, after any age or count limit.
-pub fn retained_log<'a>(newest: impl Iterator<Item = &'a str>, cap: u64) -> String {
+/// The caller supplies newest first without line endings, after any age filter.
+/// A row that could never fit does not displace older records or spend a line slot.
+pub fn retained_log<'a>(newest: impl Iterator<Item = &'a str>, cap: u64, max_lines: usize) -> String {
     // A local update can log against an older plugin before installing the new defaults.
     let budget = if defaults::has("health.log_low_water_pct") {
         (u128::from(cap) * u128::from(defaults::num("health.log_low_water_pct")) / 100) as u64
@@ -163,7 +164,13 @@ pub fn retained_log<'a>(newest: impl Iterator<Item = &'a str>, cap: u64) -> Stri
     let mut rows = Vec::new();
     let mut bytes = 0;
     for row in newest {
+        if rows.len() >= max_lines || bytes as u64 == budget {
+            break;
+        }
         let size = row.len() + 1;
+        if size as u64 > budget {
+            continue;
+        }
         if (bytes + size) as u64 > budget {
             break;
         }
@@ -188,10 +195,12 @@ fn trim_log(p: &std::path::Path) {
     if !flock(&lock, libc::LOCK_EX | libc::LOCK_NB) {
         return;
     }
-    if let Ok(t) = std::fs::read_to_string(p)
-        && t.len() as u64 > cap
+    if let Ok(bytes) = std::fs::read(p)
+        && bytes.len() as u64 > cap
     {
-        let keep = retained_log(t.lines().rev().take(defaults::num("health.log_keep_lines") as usize), cap);
+        // A torn UTF-8 append must not prevent future trims of the entire log.
+        let t = String::from_utf8_lossy(&bytes);
+        let keep = retained_log(t.lines().rev(), cap, defaults::num("health.log_keep_lines") as usize);
         if let Err(e) = crate::atomic::write(p, keep) {
             crate::discard::harmless(std::io::stderr().write_all(event_line("health", "log_trim_failed", &e.to_string()).as_bytes())); // keep: a closed pipe leaves nobody to tell
         }
@@ -366,8 +375,13 @@ pub fn log_event_or_stderr(kind: &str, code: &str, detail: &str) {
 
 /// Every line of the event log, oldest first.
 pub fn events() -> Vec<Event> {
-    let Ok(t) = std::fs::read_to_string(file(log_name())) else { return vec![] };
-    t.lines()
+    events_from(&file(log_name()))
+}
+
+fn events_from(path: &std::path::Path) -> Vec<Event> {
+    let Ok(bytes) = std::fs::read(path) else { return vec![] };
+    String::from_utf8_lossy(&bytes)
+        .lines()
         .filter_map(|l| {
             let mut it = l.splitn(4, '\t');
             Some(Event { ts: it.next()?.parse().ok()?, kind: it.next()?.into(), code: it.next()?.into(), detail: it.next().unwrap_or("").into() })
@@ -1047,9 +1061,14 @@ pub fn scrub(s: &str) -> String {
 
 /// The secret-scrubbed diagnostic block appended to a permanent-failure advisory.
 pub fn diagnostics(code: &str) -> String {
-    let log: Vec<String> = std::fs::read_to_string(file(log_name()))
-        .map(|t| t.lines().rev().take(defaults::num("health.diag_lines") as usize).map(String::from).collect::<Vec<_>>().into_iter().rev().collect())
-        .unwrap_or_default();
+    diagnostics_from(code, &file(log_name()))
+}
+
+fn diagnostics_from(code: &str, path: &std::path::Path) -> String {
+    let bytes = std::fs::read(path).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let mut log: Vec<_> = text.lines().rev().take(defaults::num("health.diag_lines") as usize).collect();
+    log.reverse();
     let body = defaults::render(
         "msg.diagnostics",
         &[("version", &crate::version()), ("os", &std::env::consts::OS), ("arch", &std::env::consts::ARCH), ("code", &code), ("log", &log.join("\n"))],
@@ -1662,7 +1681,44 @@ mod tests {
         append_to(&log, &line).unwrap();
         assert_ne!(std::fs::metadata(&log).unwrap().ino(), inode);
         assert_eq!(std::fs::read_to_string(&log).unwrap(), line.repeat(kept + 1));
-        assert!(retained_log(["oversized"].into_iter(), 1).is_empty());
+        assert!(retained_log(["oversized"].into_iter(), 1, usize::MAX).is_empty());
+    }
+
+    #[test]
+    fn a_torn_character_does_not_hide_crashes_or_stop_log_trimming() {
+        let dir = crate::testtmp::path(format!("ah-health-torn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("events.log");
+        let cap = defaults::num("health.log_cap") as usize;
+        let row = b"1\tk\tc\told\n";
+        let mut bytes = row.repeat(cap / row.len() + 1);
+        bytes.extend_from_slice(b"2\tcrash\t-\tbefore\n3\tcrash\t-\tcut \xe2\x82");
+        std::fs::write(&log, bytes).unwrap();
+        let check = || {
+            let events = events_from(&log);
+            let crashes: Vec<_> = events.iter().filter(|e| e.kind == "crash").map(|e| e.detail.as_str()).collect();
+            assert_eq!(crashes, ["before", "cut \u{fffd}"]);
+        };
+        check();
+        let block = diagnostics_from("test", &log);
+        assert!(block.contains("before") && block.contains("cut \u{fffd}"), "{block}");
+        trim_log(&log);
+        let kept = std::fs::read_to_string(&log).unwrap();
+        assert!(kept.len() <= cap * defaults::num("health.log_low_water_pct") as usize / 100);
+        check();
+    }
+
+    #[test]
+    fn log_trim_skips_an_individually_oversized_row_without_losing_older_events() {
+        let cap = defaults::num("health.log_cap");
+        let budget = (cap * defaults::num("health.log_low_water_pct") / 100) as usize;
+        let torn = vec![0xff; budget / 2];
+        let newest = String::from_utf8_lossy(&torn);
+        assert!(newest.len() > budget);
+        assert_eq!(retained_log([newest.as_ref(), "recent", "older"].into_iter(), cap, 2), "older\nrecent\n");
+        // A normal row that fits by itself marks the cutoff when it would overflow the accumulated tail.
+        let almost_full = "x".repeat(budget - 2);
+        assert_eq!(retained_log([almost_full.as_str(), "cut", ""].into_iter(), cap, 3), format!("{almost_full}\n"));
     }
 
     #[test]
