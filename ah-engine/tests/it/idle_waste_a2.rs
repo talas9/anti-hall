@@ -332,7 +332,7 @@ fn only_a_genuine_table_header_is_masked_not_a_row_that_asserts() {
 #[test]
 fn the_statusline_window_size_prefers_the_documented_key_and_falls_back_to_the_old_ones() {
     let h = Home::new("statusline-keys");
-    let line = |cw: serde_json::Value| -> String {
+    let check = |cw: serde_json::Value, expected: &str, case: &str| {
         let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.arg("statusline")
             .env_clear()
@@ -344,16 +344,28 @@ fn the_statusline_window_size_prefers_the_documented_key_and_falls_back_to_the_o
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let start = std::time::Instant::now();
         let mut ch = c.spawn().unwrap();
-        ch.stdin.take().unwrap().write_all(serde_json::json!({"context_window": cw}).to_string().as_bytes()).unwrap();
-        String::from_utf8_lossy(&ch.wait_with_output().unwrap().stdout).to_string()
+        // Collect the child's diagnostics even if it exited before reading its input.
+        let sent = ch.stdin.take().unwrap().write_all(serde_json::json!({"context_window": cw}).to_string().as_bytes());
+        let output = ch.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        eprintln!("{case} after {:?}, {}, stderr={stderr:?}, stdout={stdout:?}", start.elapsed(), output.status);
+        sent.unwrap();
+        assert!(output.status.success() && stdout.contains(expected), "{case}, expected {expected:?} on a successful exit");
     };
-    let both = line(serde_json::json!({"used_percentage": 50, "used_tokens": 100000, "context_window_size": 1000000, "max_tokens": 200000}));
-    assert!(both.contains("100k/1000k tokens"), "the documented key wins when both are present: {both}");
-    let old = line(serde_json::json!({"used_percentage": 50, "used_tokens": 100000, "max_tokens": 200000}));
-    assert!(old.contains("100k/200k tokens"), "the older key is the fallback: {old}");
-    let junk = line(serde_json::json!({"used_percentage": 50, "used_tokens": 100000, "context_window_size": "big", "total_tokens": 400000}));
-    assert!(junk.contains("100k/400k tokens"), "a non-numeric documented key is skipped: {junk}");
+    check(
+        serde_json::json!({"used_percentage": 50, "used_tokens": 100000, "context_window_size": 1000000, "max_tokens": 200000}),
+        "100k/1000k tokens",
+        "the documented key wins when both are present",
+    );
+    check(serde_json::json!({"used_percentage": 50, "used_tokens": 100000, "max_tokens": 200000}), "100k/200k tokens", "the older key is the fallback");
+    check(
+        serde_json::json!({"used_percentage": 50, "used_tokens": 100000, "context_window_size": "big", "total_tokens": 400000}),
+        "100k/400k tokens",
+        "a non-numeric documented key is skipped",
+    );
 }
 
 #[test]
