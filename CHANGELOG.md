@@ -79,6 +79,18 @@ the update.
 - A count from an earlier turn, or from before a task notice, passes when it stands on a runner line of that run and no Edit, Write, `sed -i` or failed run came after it (a commit, and anti-hall's own notes or temp files, change nothing). A recap that repeats a test result needs the same, where any earlier test command used to be enough.
 - Every claim of a reply is judged, so an invented figure behind a proven one is held.
 
+## Unreleased (engine 0.3.64)
+
+### Git guard (#1560)
+
+- The git guard now recognizes a force push when a backslash and newline split a word or `env -S` splits the command into arguments.
+
+### Scheduled jobs under CPU pressure (#1562)
+
+- Session clears and other time-sensitive jobs keep running when the daemon sheds work or warns about sustained CPU use. Optional jobs wait and the DevSwarm supervisor runs less often.
+- Each schedule row has a `cpu_periods` field. Zero pauses the job during pressure, one keeps its usual interval, and larger values space starts by that many intervals. Older rows without the field keep their usual interval.
+- `status`, `schedule --json` and `doctor` show when the slowdown began and which jobs are waiting or running less often.
+
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 
 ### Owner settings (#1552, #1554)
