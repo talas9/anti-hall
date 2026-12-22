@@ -1,0 +1,106 @@
+'use strict';
+// The claim-evidence guard (logic/claim-evidence-guard.js) in Node: the regression corpus and the transcript cases the Rust tests pin.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { run, base, user, say, tool, bash, notice } = require('./support/claim-host.js');
+
+const go = user('go');
+const held = (rows, reply, opts) => run([...rows, say(reply)], reply, opts).held;
+const allows = (rows, reply, why, opts) => assert.equal(held(rows, reply, opts), false, 'allow: ' + (why || reply));
+const holds = (rows, reply, why, opts) => assert.equal(held(rows, reply, opts), true, 'hold: ' + (why || reply));
+
+test('every row of the claim corpus gets its expected verdict', (t) => {
+  const rows = fs.readFileSync(path.join(__dirname, '../../ah-engine/tests/fixtures/claim_evidence_corpus.ndjson'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const bad = rows.filter((r) => held([go], r.text) !== (r.expect === 'block'));
+  t.diagnostic(`corpus: ${rows.length - bad.length} of ${rows.length} rows as expected`);
+  assert.deepEqual(bad, []);
+});
+
+test('a read of a log this turn backs only the counts it shows', () => {
+  const at = (cmd, out, reply, want) => (want ? allows : holds)([go, ...bash(cmd, out)], reply, out);
+  for (const out of ['test result: ok. 57 passed; 0 failed', '# tests 57\n# pass 57\n# fail 0', '  57 passing (2s)', '57 passed in 1.2s', 'Tests: 57 passed, 57 total',
+    'Summary [ 3.1s] 57 tests run: 57 passed, 0 skipped', 'result: passed: 57', 'Ran 57 tests in 0.1s\n\nOK', 'Tests run: 57, Failures: 0, Errors: 0',
+    '100% tests passed, 0 tests failed out of 57', '57 examples, 0 failures']) at('tail /tmp/t.log', out, '57 tests passed.', true);
+  for (const out of ['test result: FAILED. 0 passed; 57 failed', '# tests 57\n# pass 50\n# fail 7', 'build passed\n57 files changed', '57 tests, 0 benchmarks',
+    'running 57 tests\ntest a ... ok', 'Starting 57 tests across 3 binaries', 'Ran 57 tests in 0.1s\n\nFAILED (errors=2)', 'Output too large (57KB)', 'test result: ok. 157 passed']) at('tail /tmp/t.log', out, '57 tests passed.', false);
+  at('grep -c ok /tmp/t.log', '1,234 passed', '1,234 tests passed.', true);
+  at('cat /tmp/t.log', 'ok', 'All tests pass.', false);
+  at('ls /tmp', '57', '57 tests passed.', false);
+  at('git log HEAD --oneline', '57 tests passed', '57 tests passed.', false);
+  at('gh pr view 638 | head -80', 'checks: 3\nlines 80', '3 checks passed.', false);
+  // an Edit after a check of the same turn changes nothing (Rust: replay_rows_do_not_displace_the_turns_deploy_check)
+  allows([go, ...bash('cat result.log', '57 passed'), ...tool('Edit', { file_path: 'log' }, 'ok')], '57 tests passed.');
+  holds([user('first'), ...bash('cat /tmp/old.log', '142 passed'), say('done'), user('again'), ...bash('tail /tmp/t.log', 'test result: ok. 12 passed')], '142 tests passed.', 'a bare count of an earlier turn');
+});
+
+test('a pure recap is backed by the previous owner turn only, and a runner of an older turn backs no bare claim', () => {
+  const view = bash('gh pr view 5 --json state', '{"state":"MERGED"}'), merged = 'The branch is merged.';
+  allows([user('1'), ...view, say('noted'), user('2')], merged);
+  allows([user('1'), ...view, say('noted'), notice('a1b2c3d4e5', 'x', 'ok')], merged);
+  holds([user('1'), ...bash('ls -d /tmp/x', '/tmp/x'), say('noted'), user('2')], merged);
+  holds([user('1'), ...view, say('noted'), user('2'), say('ok'), user('3')], merged);
+  holds([user('1'), ...view, say('noted'), user('2')], merged, 'window 0', { overlay: { 'claim_evidence.prev_turn_window': 0 } });
+  allows([go, ...bash('ls /tmp/x', 'ls: no such file'), notice('a1b2c3d4e5', 'x', 'ok')], 'Confirmed, the dirs are gone.');
+  holds([...bash('ls /tmp/x', 'ls: no such file'), notice('a1b2c3d4e5', 'x', 'ok')], 'Confirmed, the dirs are gone.', 'no owner prompt in the window');
+  holds([user('1'), ...bash('cargo test', 'ok'), say('done'), user('2'), ...bash('ls', 'a')], 'All tests pass.');
+  holds([user('1'), ...bash('npm test', 'Tests: 12 passed, 12 total'), say('noted'), user('2'), ...bash('sed -i s/a/b/ src/x.js', '')], 'All tests pass.');
+});
+
+const ID = 'a0000000000000001';
+const spawn = (id, prose) => tool('Agent', { prompt: 'run the tests' }, prose, { extra: { toolUseResult: { status: 'completed', agentId: id } } });
+
+test('a helper backs a figure only through a runner line in its own Bash result', () => {
+  const at = (out, reply, want, prose = 'done') => (want ? allows : holds)([go, ...spawn(ID, prose)], reply, out, { helpers: { [ID]: bash('cargo test', out) } });
+  at('=== 3098 passed in 41.2s ===', '3098 passed', true);
+  at('     Summary [  12.345s] 120 tests run: 120 passed, 2 skipped', '120 passed', true);
+  at('compiling...', '3099 passed', false, '=== 3099 passed in 41.2s ===');
+  at('=== 3097 passed, 2 failed in 41.2s ===', '3097 passed', false);
+  at('     Summary [  12.345s] 120 tests run: 118 passed, 2 failed', '118 passed', false);
+  at('     Summary [  12.345s] 120 tests run: 118 passed, 2 skipped', '120 passed', false);
+  holds([go, ...spawn(ID, '=== 3100 passed in 41.2s ===')], '3100 passed', 'no helper transcript');
+  holds([go, ...tool('Agent', {}, 'agentId: ' + ID)], '4242 passed', 'an id in prose is not the host\'s', { helpers: { [ID]: bash('cargo test', '=== 4242 passed in 1.0s ===') } });
+  holds([go, ...spawn(ID, 'done')], '3101 passed', 'switch off', { off: ['claim_evidence.helper_evidence'], helpers: { [ID]: bash('cargo test', '=== 3101 passed in 41.2s ===') } });
+});
+
+test('pushed is not done, and shipped or live claims keep their own evidence', () => {
+  holds([go, ...bash('git push', 'ok')], 'Done.');
+  allows([go, ...bash('git push', 'ok'), ...bash('gh run list', '')], 'Done.');
+  holds([go, ...bash('git push fork x', 'error: failed to push some refs', { error: true }), ...bash('gh run list', '')], 'Done.');
+  holds([go, ...bash('ps aux | grep kit', '1')], 'The PR is merged.');
+  allows([go, ...bash('pgrep -fl kit', '1')], 'The kit process is live.');
+  allows([go, ...tool('Artifact', { action: 'publish' }, 'Published https://x/y')], 'The page is published.');
+  holds([go, ...tool('Artifact', { action: 'publish' }, 'Published nothing', { error: true })], 'The page is published.');
+});
+
+// ---- T-1170 ----
+const log = (out) => [go, ...bash('tail /tmp/t.log', out)];
+
+test('T-1170: negations, scene numbers and a password check are no result claims; the claims beside them still are', () => {
+  for (const r of ['The status is still not published to the app.', 'Nothing on main is deployed.', 'Nothing in the queue is merged.', 'Nothing new is merged.',
+    'Scenes 2 and 3 passed.', 'Scenes 2, 3 and 4 passed.', 'Scene 3 passed.', "A second user's password check passed on 12-21."]) allows([go], r);
+  for (const r of ['Whether acknowledged or not CI is green.', 'Nothing blocks it and CI is green.', 'Nothing new and CI is green.', 'Nothing on hold and CI is green.',
+    'CI run 18234567 passed.', 'Scenes 2 and 3 are in and 57 tests passed.', 'The scenes 2 and 3 render, 57 passed.', 'The check passed.', 'It is published.']) holds([go], r);
+});
+
+test('T-1170: a ratio is read as N of M, and 57/60 backs neither 60 nor a full pass', () => {
+  for (const [out, reply] of [['63 passed; 19 failed', '63 of 82 tests green.'], ['63/82 tests passed', '63 of 82 tests green.'], ['57/57 passed', '57/57 passed.'], ['57/57 passed', '57 tests passed.'],
+    ['test result: ok. 57 passed; 0 failed', '57 of 57 tests pass.'], ['00:12 +57: All tests passed!', '57 tests passed.'], ['00:12 +57 ~2: All tests passed!', '57 tests passed.']]) allows(log(out), reply, out + ' / ' + reply);
+  for (const [out, reply] of [['57/60 passed', '60 tests passed.'], ['57/60 passed', '57 tests passed.'], ['57/60 passed', '60/60 passed.'], ['57/60 passed', '57/57 passed.'], ['57/60 tests passed', '60 tests passed.'],
+    ['57 passed; 3 failed', '57/57 passed.'], ['63 passed; 19 failed', '64 of 82 tests green.'], ['00:12 +57 ~2: All tests passed!', '2 tests passed.'], ['00:12 +57 -2: Some tests failed.', '57 tests passed.']]) holds(log(out), reply, out + ' / ' + reply);
+});
+
+test('T-1170: a helper run counts in every runner form the list names', () => {
+  const at = (out, reply) => held([go, ...spawn(ID, 'done')], reply, { helpers: { [ID]: bash('run', out) } });
+  for (const out of ['00:12 +57: All tests passed!', '00:12 +57 ~2: All tests passed!', '57/57 passed', 'Tests:       57 passed, 57 total', ' Tests  57 passed (57)', '  57 passing (2s)', '\u2139 pass 57\n\u2139 fail 0', '# pass 57']) assert.equal(at(out, '57 tests passed.'), false, out);
+  for (const out of ['57/60 passed', '00:12 +57 -2: Some tests failed.', 'Tests:       2 failed, 57 passed, 59 total', '57 passed', '\u2139 pass 57\n\u2139 fail 1']) assert.equal(at(out, '57 tests passed.'), true, out);
+  assert.equal(at('57/60 passed', '60 tests passed.'), true);
+});
+
+test('T-1170: every pattern of the guard keeps to the Rust syntax (no look-around, no back-reference)', () => {
+  const walk = (v, k) => {
+    if (typeof v === 'string') { if (!k.includes('msg_')) assert.doesNotMatch(v, /\(\?(?:[=!]|<[=!])|\\[1-9]/, k); } else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x, k);
+  };
+  for (const k of Object.keys(base).filter((x) => x.startsWith('claim_evidence.'))) walk(base[k], k);
+});

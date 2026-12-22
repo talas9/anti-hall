@@ -391,33 +391,32 @@ function ceLogReadBacks(claim, tp, tools) {
   if (calls === null) return false;
   var passRes = ah.cfg('claim_evidence.output_pass_res'), failRes = ah.cfg('claim_evidence.output_fail_res');
   var bareRes = ah.cfg('claim_evidence.output_bare_res'), listRes = ah.cfg('claim_evidence.output_listing_res');
-  var passHave = {};
-  var helpers = ah.cfg('claim_evidence.helper_result_tools'), runRes = ah.cfg('claim_evidence.helper_runner_res');
+  var passHave = {}, clean = {}, part = {}; // passed counts seen, those of an output with no failure, and unequal ratios ('57/60')
+  var helpers = ah.cfg('claim_evidence.helper_result_tools');
   for (var i = 0; i < calls.length; i++) {
     if (helpers.indexOf(calls[i][2]) >= 0) {
       // a helper agent's evidence is its OWN Bash output (the subagent transcript), never the prose it hands back; unreadable = no evidence
       if (calls[i][3] === true || !ah.settings.bool('claim_evidence.helper_evidence')) continue;
       var hout = ceHelperBashOut(tp, calls[i][4]);
       if (hout === null) continue;
-      var hf = ceNums(failRes, re, hout), hFail = false, hk;
-      for (hk in hf.map) if (Number(hk) > 0) hFail = true;
-      if (hFail) continue;
-      var hspans = ceSpans(runRes, hout);
-      for (var hs = 0; hs < hspans.length; hs++) {
-        var hpiece = hout.slice(hspans[hs][0], hspans[hs][1]), hc = ah.re.findAll(ah.cfg('claim_evidence.helper_count_re'), 'i', hpiece);
-        if (!hc.length) continue;
-        var hcut = hpiece.slice(hc[0][0], hc[0][1]), hn = ah.re.findAll(re, 'i', hcut); // the passed part of the runner line holds the count
-        if (hn.length) passHave[Number(hcut.slice(hn[0][0], hn[0][1]).replace(/,/g, ''))] = true;
-      }
+      var hr = ceRunCounts(hout), hk;
+      if (!hr.failed) for (hk in hr.full) passHave[hk] = clean[hk] = true;
       continue;
     }
     if (calls[i][0] === '' || ceAny(reads, calls[i][0], '') === null) continue;
-    var out = calls[i][1], p = ceNums(passRes, re, out), f = ceNums(failRes, re, out), bare = ceNums(bareRes, re, out, ceSpans(listRes, out));
+    var ratio = ceRatios(calls[i][1]), out = ratio.rest, p = ceNums(passRes, re, out, undefined, true), f = ceNums(failRes, re, out), bare = ceNums(bareRes, re, out, ceSpans(listRes, out));
     var failSeen = false, k;
     for (k in f.map) if (Number(k) > 0) failSeen = true;
-    for (k in p.map) passHave[k] = true;
+    for (k in ratio.part) part[k] = failSeen = true;
+    for (k in ratio.full) p.map[k] = true;
+    for (k in p.map) { passHave[k] = true; if (!failSeen) clean[k] = true; }
     // a bare "N tests" count says nothing about pass or fail: it backs a pass claim only when this output shows no failure
-    if (!failSeen) for (k in bare.map) passHave[k] = true;
+    if (!failSeen) for (k in bare.map) passHave[k] = clean[k] = true;
+  }
+  var want2 = claim.row.counts === true ? ceClaimCount(claim.quote) : null;
+  if (want2 !== null && want2.of !== null) {
+    // 'N of M': N === M is a full pass, so only an output with no failure shows it; else N is the count
+    return want2.n === want2.of ? clean[want2.n] === true : part[want2.n + '/' + want2.of] === true || passHave[want2.n] === true;
   }
   for (var q = 0; q < figs.length; q++) {
     var want = Number(claim.quote.slice(figs[q][0], figs[q][1]).replace(/,/g, ''));
@@ -487,15 +486,58 @@ function ceSpans(res, text) {
   return all;
 }
 
-// the whole numbers the spans of a pattern list spell in a text; a span starting inside a skip span is left out
-function ceNums(res, re, text, skip) {
+// The whole numbers a text spells, in order.
+function ceFigures(t) {
+  return ah.re.findAll(ah.cfg('claim_evidence.figure_re'), 'i', t).map(function (r) { return Number(t.slice(r[0], r[1]).replace(/,/g, '')); });
+}
+
+// The count a claim states: {n, of} ('63 of 82 tests green' is 63 of 82; of is null without a ratio), or null when it states none.
+function ceClaimCount(quote) {
+  var f = ceFigures(quote);
+  return f.length === 0 ? null : { n: f[0], of: f.length > 1 ? f[1] : null };
+}
+
+// The pass ratios (claim_evidence.ratio_re) of a text: {full: {N} for N/N, part: {'N/M'} for unequal ones, rest: the text without them}, so
+// '57/60 passed' is read neither as 60 nor as 57 passed.
+function ceRatios(t) {
+  var spans = ah.re.findAll(ah.cfg('claim_evidence.ratio_re'), 'i', t), full = {}, part = {}, rest = [], at = 0;
+  for (var i = 0; i < spans.length; i++) {
+    var f = ceFigures(t.slice(spans[i][0], spans[i][1]));
+    if (f[0] === f[1]) full[f[0]] = true;
+    else part[f[0] + '/' + f[1]] = true;
+    rest.push(t.slice(at, spans[i][0]));
+    at = spans[i][1];
+  }
+  rest.push(t.slice(at));
+  return { full: full, part: part, rest: rest.join(' ') };
+}
+
+// One command output read as a test run: {full: the passed counts of its strict runner lines (claim_evidence.helper_runner_res, the part
+// claim_evidence.helper_count_re names), part: its unequal ratios, failed: it shows a failure}.
+function ceRunCounts(out) {
+  var lines = ceSpans(ah.cfg('claim_evidence.helper_runner_res'), out), full = {}, part = {}, failed = false, k;
+  for (var i = 0; i < lines.length; i++) {
+    var piece = out.slice(lines[i][0], lines[i][1]), r = ceRatios(piece);
+    for (k in r.full) full[k] = true;
+    for (k in r.part) part[k] = failed = true;
+    var c = ah.re.find(ah.cfg('claim_evidence.helper_count_re'), 'i', r.rest);
+    if (c) full[ceFigures(r.rest.slice(c[0], c[1]))[0]] = true;
+  }
+  var bad = ceNums(ah.cfg('claim_evidence.output_fail_res'), ah.cfg('claim_evidence.figure_re'), out).map;
+  for (k in bad) if (Number(k) > 0) failed = true;
+  return { full: full, part: part, failed: failed };
+}
+
+// the whole numbers the spans of a pattern list spell in a text (only the first of each span with `first`); a span starting inside a skip
+// span is left out
+function ceNums(res, re, text, skip, first) {
   var map = {}, spans = ceSpans(res, text);
   for (var m = 0; m < spans.length; m++) {
     var gone = false;
     for (var s = 0; skip && s < skip.length; s++) if (spans[m][0] >= skip[s][0] && spans[m][0] < skip[s][1]) gone = true;
     if (gone) continue;
     var piece = text.slice(spans[m][0], spans[m][1]), nums = ah.re.findAll(re, 'i', piece);
-    for (var k = 0; k < nums.length; k++) map[Number(piece.slice(nums[k][0], nums[k][1]).replace(/,/g, ''))] = true;
+    for (var k = 0; k < (first ? Math.min(1, nums.length) : nums.length); k++) map[Number(piece.slice(nums[k][0], nums[k][1]).replace(/,/g, ''))] = true;
   }
   return { map: map };
 }

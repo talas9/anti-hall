@@ -13,6 +13,12 @@ the update.
 - A paused agent can commit with harmless flags joined to `-m` (`-qm`, `-aqm`, `-sm`) and with a literal `-- paths` tail. `-n` in such a cluster stays refused because it skips the commit hooks.
 - TaskStop and ToolSearch stay callable, and `adb -s <serial> shell locksettings clear --old <pin>` counts as a restore. The short text now says: literal path, no variable, nothing chained.
 
+### Claim evidence guard (T-1170)
+
+- "is still not published", "nothing on main is deployed", "nothing new is merged", scene numbers ("scenes 2 and 3 passed") and "password check passed" are no longer read as result claims.
+- "63 of 82 tests green" is read as 63 of 82. A "57/60 passed" in an output backs neither 60 nor a full pass.
+- Flutter, jest, vitest, mocha, the node spec reporter and "57/57 passed" lines count as test runner output.
+
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 
 ### Owner settings (#1552, #1554)
