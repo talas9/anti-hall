@@ -437,6 +437,10 @@ value = { kind = "counter", unit = "requests", labels = ["event"] }
 doc = "Wall time to serve a hook request inside the daemon, by hook event."
 value = { kind = "histogram", unit = "us", labels = ["event"] }
 
+[metric.upfront_skipped]
+doc = "Selected up-front notices that did not run because a block hid the output (blocked), there was no quiet answer (no_slot), or the notice was disabled, ineligible or throttled (not_due). Only executions count toward check_calls and check timings."
+value = { kind = "counter", unit = "checks", labels = ["event", "reason"] }
+
 [metric.check_calls]
 doc = "Built-in check runs, by check."
 value = { kind = "counter", unit = "runs", labels = ["check"] }

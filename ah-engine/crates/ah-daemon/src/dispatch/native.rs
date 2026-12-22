@@ -170,6 +170,8 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
     // #763: the check that was running when the request passed its hard deadline (name, ms it ran), and whether the cut was logged
     let mut over: Option<(String, u128)> = None;
     let mut cut_logged = false;
+    let upfront = crate::defaults::text("upfront.check");
+    let mut notice = None;
     for (i, e) in entries.iter().enumerate() {
         let started = std::time::Instant::now();
         crate::deadline::beat();
@@ -237,7 +239,7 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
         } else {
             let mark = crate::deadline::staged_mark();
             let window = cap.map(|ms| (ms, crate::deadline::cap_check(ms)));
-            let a = if check == crate::defaults::text("upfront.check") {
+            let a = if check == upfront {
                 // It has a real table row (and honors --only); emit after all blocking guards are known.
                 Answer::Decided(HookResult::quiet(&e.id), Vec::new())
             } else if super::recorders::defer(e, check, meta, p) {
@@ -311,11 +313,20 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
                 &crate::defaults::render("msg.log_deadline_soft", &[("check", &check), ("event", &meta.event), ("elapsed_ms", &elapsed), ("ran_ms", &ran)]),
             );
         }
-        crate::load::note_check_cpu(crate::limits::thread_cpu_us().saturating_sub(cpu_before));
-        observe(e, &a, started.elapsed().as_micros() as u64);
+        if check == upfront {
+            // This slot only reserves the output position. A drop here belongs
+            // to this entry and must not be attributed to the next check.
+            drop(crate::budget::take_drop_reason());
+            notice = Some(e);
+        } else {
+            crate::load::note_check_cpu(crate::limits::thread_cpu_us().saturating_sub(cpu_before));
+            observe(e, &a, started.elapsed().as_micros() as u64);
+        }
         out.push((e.id.clone(), a));
     }
-    upfront_notice(meta, p, &mut out);
+    if let Some(entry) = notice {
+        upfront_notice(meta, p, &mut out, entry, observe);
+    }
     out
 }
 
@@ -339,20 +350,29 @@ fn annotate_repeat(meta: &Meta, p: &Value, check: &str, a: Answer) -> Answer {
 
 /// Put the up-front switch line on the first answer that says nothing. A block among the answers hides stdout from the host, so the
 /// check does not run then (it would mark the line as told).
-fn upfront_notice(meta: &Meta, p: &Value, out: &mut [(String, Answer)]) {
+fn upfront_notice(meta: &Meta, p: &Value, out: &mut [(String, Answer)], entry: &Entry, observe: &dyn Fn(&Entry, &Answer, u64)) {
+    let skipped = |reason: &str| crate::metrics::bump("upfront_skipped", &[("event", &meta.event), ("reason", reason)]);
     if out.iter().any(|(_, a)| matches!(a, Answer::Decided(r, _) if is_block(r))) {
-        return;
+        return skipped("blocked");
     }
     let name = crate::defaults::text("upfront.check");
     let Some(slot) =
         out.iter().position(|(id, a)| id == name && matches!(a, Answer::Decided(r, _) if r.code == Some(0) && r.out.is_empty() && r.err.is_empty()))
     else {
-        return;
+        return skipped("no_slot");
     };
     if !crate::learn::upfront_due(&meta.env, &meta.event, p) {
-        return;
+        return skipped("not_due");
     }
-    if let Answer::Decided(r, _) = run_check(name, name, meta, p)
+    let _entry = checks::get(name).map(|registered| crate::deadline::checking(registered.name()));
+    crate::jev::assist::set_asking_check(name);
+    let started = std::time::Instant::now();
+    let cpu = crate::limits::thread_cpu_us();
+    let answer = run_check(name, name, meta, p);
+    let wall_us = started.elapsed().as_micros() as u64;
+    crate::load::note_check_cpu(crate::limits::thread_cpu_us().saturating_sub(cpu));
+    observe(entry, &answer, wall_us);
+    if let Answer::Decided(r, _) = answer
         && r.code == Some(0)
         && !r.out.is_empty()
     {
@@ -531,6 +551,43 @@ mod tests {
             load_permille: None,
             notice: None,
         }
+    }
+
+    #[test]
+    fn upfront_observes_the_real_run_once_and_counts_skips_separately() {
+        let name = crate::defaults::text("upfront.check");
+        let m = Meta { only: Some(vec![name.into()]), root: None, ..meta() };
+        let payload = json!({"session_id":"notice-cost", "cwd":"/", "hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"pwd"}});
+        let runs = std::cell::RefCell::new(Vec::new());
+        let observe = |e: &Entry, _: &Answer, wall| runs.borrow_mut().push((e.id.clone(), wall, crate::load::take_check_cpu()));
+        let skips = |reason: &str| crate::metrics::bumped_on_this_thread("upfront_skipped", &[("event", &m.event), ("reason", reason)]);
+        let before = skips("not_due");
+        let held = std::time::Duration::from_millis(20);
+        crate::script::hold::set(&[(name, held, Some(r#""allow""#))]);
+        let first = evaluate_checks(&m, &payload, &|_| false, &observe);
+        crate::script::hold::set(&[]);
+        assert_eq!(first.len(), 1);
+        let mut child = payload.clone();
+        child["agent_id"] = json!("child");
+        let skipped = evaluate_checks(&m, &child, &|_| false, &observe);
+        assert_eq!(skipped, first);
+        assert_eq!(skips("not_due"), before + 1);
+        let runs = runs.into_inner();
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!(runs[0].0, name);
+        assert!(runs[0].1 >= held.as_micros() as u64 && runs[0].2 > 0, "{runs:?}");
+    }
+
+    #[test]
+    fn blocked_request_skips_the_notice_without_charging_a_check_run() {
+        let name = crate::defaults::text("upfront.check");
+        let m = Meta { only: Some(vec![name.into(), "git-guard".into()]), ..meta() };
+        let payload = json!({"session_id":"notice-blocked", "cwd":"/", "hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin main"}});
+        let skips = || crate::metrics::bumped_on_this_thread("upfront_skipped", &[("event", &m.event), ("reason", "blocked")]);
+        let before = skips();
+        let got = evaluate_checks(&m, &payload, &|_| false, &|e, _, _| assert_ne!(e.id, name));
+        assert!(blocks(&got, "git-guard"));
+        assert_eq!(skips(), before + 1);
     }
 
     #[test]
