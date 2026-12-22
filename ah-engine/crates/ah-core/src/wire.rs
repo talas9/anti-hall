@@ -1,7 +1,7 @@
 //! The ack protocol between the hook client and the daemon (GitHub #199, #201).
 //!
 //! ```text
-//! client -> daemon   V <ver>-w1.<n>\n<n body bytes>          (n = byte length of everything after the head line)
+//! client -> daemon   V <ver>[-r1.<id>.<retry>]-w1.<n>\n<n body bytes>          (n = byte length of everything after the head line)
 //! daemon -> client   AHK1 REQ <queue_wait_us>\n               (the request is read and parsed; the daemon will judge it)
 //! daemon -> client   AHR2 <OK|BUSY|ERR> <len> <crc>\n...      (the reply frame, see `frame`)
 //! client -> daemon   AHK1 RES <connect_us> <req_ack_us> <ack_response_us> <retries> <launcher stats|->\n
@@ -11,20 +11,114 @@
 //! ignores the rest, and the client only opts in when the daemon announced the protocol (`wire.caps_file`). The length replaces the
 //! end-of-stream the original exchange used to find the end of the request, which is what leaves the client's side open for ACK(res).
 //!
-//! No ACK(req) within the client's short timeout means the daemon has not started on the request. The client closes that connection and
-//! resends; the daemon that eventually reads the closed connection finds its ACK(req) write refused and does not judge it, so the
-//! resend is never a second judging. Once ACK(req) arrives the client never resends and waits for the reply up to its hard deadline.
+//! After a timeout, the client checks for a late ACK before resending. An ACK racing the final check can still cross the close.
+//! A numeric request ID stays the same across attempts, so a dropped first connection can be matched to a successful resend.
 //! A reply with no ACK(res) afterwards is an `undelivered_verdict` fail-open on the daemon. ACK(res) follows the hand-over of the
 //! reply (printed by a hook call, taken in by the dispatcher), never the dispatcher's own work after it, which can take seconds.
 use crate::defaults;
 
+/// Diagnostic identity, never trusted for authorization or deduplication. Only numbers cross into the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Attempt {
+    pid: u32,
+    started: u64,
+    serial: u64,
+    /// Resends before this attempt.
+    pub retry: u64,
+}
+
+impl Attempt {
+    /// One ID per exchange, including when several calls start in the same millisecond.
+    pub fn first() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self { pid: std::process::id(), started: crate::health::now_ms(), serial: NEXT.fetch_add(1, Ordering::Relaxed), retry: 0 }
+    }
+
+    fn id(self) -> String {
+        format!("{}.{}.{}", self.pid, self.started, self.serial)
+    }
+
+    /// The original length suffix stays last so older daemons can read the request.
+    pub fn tag(self, payload: &[u8]) -> Option<Vec<u8>> {
+        let suffix = defaults::text_if_shipped("wire.attempt_tag").map(|tag| format!("{tag}{}.{}", self.id(), self.retry));
+        tagged(payload, suffix.as_deref().unwrap_or_default())
+    }
+
+    /// Parse only a complete hook header. A legacy or malformed tag never changes how a request is served.
+    pub fn parse(req: &[u8]) -> Option<Self> {
+        let nl = req.iter().position(|&b| b == b'\n')?;
+        let head = std::str::from_utf8(req.get(..nl)?).ok()?;
+        announced_len(head)?;
+        let (ver, _) = head.rsplit_once(defaults::text("wire.head_tag"))?;
+        let (_, suffix) = ver.rsplit_once(defaults::text_if_shipped("wire.attempt_tag")?)?;
+        let mut fields = suffix.split('.');
+        let id = Self {
+            pid: fields.next()?.parse().ok()?,
+            started: fields.next()?.parse().ok()?,
+            serial: fields.next()?.parse().ok()?,
+            retry: fields.next()?.parse().ok()?,
+        };
+        fields.next().is_none().then_some(id)
+    }
+
+    /// Never contend with a health-log trim from the hook path. Keep a single
+    /// append per exceptional attempt, with no payload, path or raw error.
+    pub fn log(self, kind: &str, reason: &str, phase: &str, elapsed_ms: u128, result: &str) {
+        let Some(name) = defaults::text_if_shipped("wire.trace_file") else { return };
+        if !defaults::has("wire.trace_max_bytes") || !defaults::has("wire.trace_keep") {
+            return; // a newer engine updating an older plugin
+        }
+        let cap = defaults::num("wire.trace_max_bytes");
+        if cap == 0 {
+            return;
+        }
+        let path = crate::paths::dir().join(name);
+        let daemon_id = (kind == "hook_daemon" && phase != "queue").then(crate::deadline::request_id);
+        let row = serde_json::json!({
+            "at_ms": crate::health::now_ms(), "kind": kind, "reason": reason, "phase": phase,
+            "request_id": self.id(), "retry": self.retry, "daemon_id": daemon_id,
+            "elapsed_ms": elapsed_ms, "result": result,
+        });
+        let line = format!("{row}\n");
+        append_trace(&path, cap, defaults::num("wire.trace_keep"), line.as_bytes());
+    }
+}
+
+// Serialize size check, rotation and append across processes. A held lock
+// costs one diagnostic, never a wait for the writer or the health log.
+fn append_trace(path: &std::path::Path, cap: u64, keep: u64, line: &[u8]) {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let Some(room) = cap.checked_sub(line.len() as u64) else { return };
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create(true).mode(0o600).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    let Ok(lock) = options.open(crate::paths::lock_for(path)) else { return };
+    if !crate::health::flock(&lock, libc::LOCK_EX | libc::LOCK_NB) {
+        return;
+    }
+    crate::rotate::rotate_if_over(path, room, keep);
+    let Ok(mut file) = options.open(path) else { return };
+    if file.metadata().is_ok_and(|m| m.is_file() && m.len() <= room) {
+        crate::discard::harmless(file.write_all(line)); // keep: tracing must never change the hook result
+    }
+}
+
 /// Opt a request in: add the body length to the head line. `None` for requests that do not take part (control verbs).
 pub fn tag_request(payload: &[u8]) -> Option<Vec<u8>> {
+    tagged(payload, "")
+}
+
+fn tagged(payload: &[u8], attempt: &str) -> Option<Vec<u8>> {
     let nl = payload.iter().position(|&b| b == b'\n')?;
     if !(payload.starts_with(b"V ") || payload.starts_with(b"D ")) {
         return None;
     }
-    let suffix = format!("{}{}", defaults::text("wire.head_tag"), payload.len() - nl - 1);
+    let suffix = format!("{attempt}{}{}", defaults::text("wire.head_tag"), payload.len() - nl - 1);
+    // Diagnostics must not turn a request that fit the old envelope into an oversized one.
+    if !attempt.is_empty() && (payload.len() + suffix.len()) as u64 > defaults::num("daemon.max_request") {
+        return tag_request(payload);
+    }
     let mut out = Vec::with_capacity(payload.len() + suffix.len());
     let (head, tail) = payload.split_at(nl);
     out.extend_from_slice(head);
@@ -235,6 +329,46 @@ mod tests {
         assert_eq!(announced_len("V 0.300.3"), None, "an ordinary head has no length");
         assert_eq!(announced_len("CTL telemetry x-w1.5"), None, "only V and D heads take part");
         assert!(tag_request(b"CTL ping\n").is_none() && tag_request(b"no newline").is_none());
+    }
+
+    #[test]
+    fn trace_rotation_skips_a_busy_writer_and_respects_both_limits() {
+        let dir = crate::testtmp::path(format!("trace-rotate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trace");
+        let lock = std::fs::File::create(crate::paths::lock_for(&path)).unwrap();
+        append_trace(&path, 4, 1, b"old\n");
+        assert!(crate::health::flock(&lock, libc::LOCK_EX));
+        std::thread::scope(|s| {
+            s.spawn(|| append_trace(&path, 4, 1, b"bad\n"));
+        });
+        assert_eq!(std::fs::read(&path).unwrap(), b"old\n");
+        assert!(!dir.join("trace.1").exists());
+        drop(lock);
+        append_trace(&path, 4, 1, b"two\n");
+        append_trace(&path, 4, 1, b"end\n");
+        append_trace(&path, 4, 1, b"oversized\n");
+        assert_eq!(std::fs::read(&path).unwrap(), b"end\n");
+        assert_eq!(std::fs::read(dir.join("trace.1")).unwrap(), b"two\n");
+        assert!(!dir.join("trace.2").exists());
+    }
+
+    #[test]
+    fn attempt_tag_preserves_legacy_framing_and_rejects_untrusted_fields() {
+        let first = Attempt::first();
+        assert_ne!(first, Attempt::first());
+        for request in [b"V 0.3.61+abc\nxy".as_slice(), b"D 0.3.61-rc1\nxy"] {
+            let second = Attempt { retry: 1, ..first };
+            let bytes = second.tag(request).unwrap();
+            assert_eq!(Attempt::parse(&bytes), Some(second));
+            let (head, body) = std::str::from_utf8(&bytes).unwrap().split_once('\n').unwrap();
+            assert_eq!(body, "xy");
+            assert_eq!(announced_len(head), Some(2));
+            assert_eq!(crate::component_cmp(head.split_once(' ').unwrap().1, "0.3.61"), std::cmp::Ordering::Equal);
+            assert_eq!(Attempt::parse(&tag_request(request).unwrap()), None);
+        }
+        assert_eq!(Attempt::parse(b"D 0.3.61-r1.1.2.3.bad-w1.0\n"), None);
+        assert_eq!(Attempt::parse(b"D 0.3.61-r1.1.2.3.4.5-w1.0\n"), None);
     }
 
     #[test]

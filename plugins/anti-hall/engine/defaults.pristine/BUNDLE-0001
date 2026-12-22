@@ -881,7 +881,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	46645	aebe00f4f34fd3759a4a8881fb953d519cab80803d5447afb3b9c669d49e3872
+auto_rotate.toml	47212	716cfbdd8615f46a918b191b640c613acf8363476460473979ce6a2347ba66d8
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -1007,13 +1007,13 @@ doc = "Why a clear is tried again: the host cut the chat list short, so a missin
 value = "the chat list was cut short"
 
 [auto_rotate.reply_list_backoff_ms]
-doc = "How long the job waits before looking again at a new context's reply after the chat list failed."
+doc = "How long the job waits before looking again at a new context's reply after an inconclusive check or a worker observed idle."
 value = 60000
 unit = "ms"
 min = 1000
 
 [auto_rotate.reply_unknown_after_ms]
-doc = "A new context whose reply the job still cannot see because the chat list keeps failing, this long after the prompt, ends as unknown (`unknownAt`): no notice to the owner and no second prompt."
+doc = "A new context whose reply the job still cannot see because the state stays unreadable, this long after the prompt, ends as unknown (`unknownAt`): a worker records resume_unknown in the ledger. No second prompt is sent."
 value = 3600000
 unit = "ms"
 min = 1000
@@ -1492,7 +1492,7 @@ value = "auto_rotate_total"
 
 [auto_rotate.outcomes]
 doc = "The outcome words of the ledger, the metric label and the event log. rechecked: the idle recheck found the chat's saved handover and wrote its request. unsettled: the handover was still being written, incomplete or not a regular file (the request waits)."
-value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", clear_off = "clear_off", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", in_flight = "in_flight", in_doubt = "in_doubt", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", waiting_agents = "waiting_agents", resume_sent = "resume_sent", resumed = "resumed", resume_failed = "resume_failed", rechecked = "rechecked", gave_up = "gave_up", child_finish = "child_finish", stop_ordered = "stop_ordered", unsettled = "unsettled" }
+value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", clear_off = "clear_off", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", in_flight = "in_flight", in_doubt = "in_doubt", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", waiting_agents = "waiting_agents", resume_sent = "resume_sent", resumed = "resumed", resume_failed = "resume_failed", resume_unknown = "resume_unknown", rechecked = "rechecked", gave_up = "gave_up", child_finish = "child_finish", stop_ordered = "stop_ordered", unsettled = "unsettled" }
 
 [auto_rotate.near_miss_metric]
 doc = "The counter name of a Stop whose cheap context reading was under the rotation threshold but within auto_rotate.near_miss_pct of it (no request is written)."
@@ -1675,6 +1675,16 @@ value = "screen"
 [auto_rotate.worker_monitors]
 doc = "Background monitors may stay running while a worker clears. Active shells must stop."
 value = ["monitor"]
+
+[auto_rotate.terminal_reply_tail_bytes]
+doc = "Maximum transcript tail read for a worker continuation. A large session preamble can precede the first assistant message."
+value = 2097152
+unit = "bytes"
+min = 1
+
+[auto_rotate.terminal_resume_notice]
+doc = "Direct engine notice when a verified worker clear is followed by a failed continuation."
+value = "Worker {id} cleared its session but the continuation failed ({outcome}). Check its terminal and handover before continuing."
 
 [auto_rotate.terminal_notice]
 doc = "Direct engine notice after an unsuccessful worker rotation. {id}, {outcome}."

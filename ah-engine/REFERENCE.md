@@ -15149,7 +15149,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.op_list` | `agent.list` |  |  | The harness op that lists agents (read). |
 | `auto_rotate.op_prompt_arg` | `prompt` |  |  | The placeholder of that op that takes the prompt. |
 | `auto_rotate.op_resume` | `session.poke` |  |  | The harness op that starts the new context after a confirmed clear (a queued prompt to the session's own chat). |
-| `auto_rotate.outcomes` | `28 entries` |  |  | The outcome words of the ledger, the metric label and the event log. rechecked: the idle recheck found the chat's saved handover and wrote its request. unsettled: the handover was still being written, incomplete or not a regular file (the request waits). |
+| `auto_rotate.outcomes` | `29 entries` |  |  | The outcome words of the ledger, the metric label and the event log. rechecked: the idle recheck found the chat's saved handover and wrote its request. unsettled: the handover was still being written, incomplete or not a regular file (the request waits). |
 | `auto_rotate.owner_max_age_ms` | `86400000` |  | ms | handover-resume uses such a note only within this age. |
 | `auto_rotate.owner_prefix` | `owner-clear-` |  |  | File name start of the note for a clear the owner types (`<prefix><hash of the chat id, or of the working directory outside an Orca chat><ext>`): the handover it resumes from. |
 | `auto_rotate.owner_prompt` | `anti-hall: this chat could not be cleared automatically. Do no other work. Re...` |  |  | The prompt to a chat whose clear was given up: the chat is idle, so this makes it tell its owner. Placeholder: {path}. |
@@ -15168,8 +15168,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.recheck_tasks_max` | `20` |  |  | The most rows a recheck record keeps after excluding watches and monitors (each cut to auto_rotate.agent_text_max characters per field): a truncated list holds the clear for the agent wait. |
 | `auto_rotate.recheck_verb` | `recheck` |  |  | The word of `ah-engine handovers` the job passes the plugin script to decide one chat's recheck (handover found, current, agents out of their hold; if so it writes the request the Stop check would have written). Internal: run by the job, not by a session. |
 | `auto_rotate.recheck_why` | `8 entries` |  |  | The reason words of the recheck script's answer: off (a switch is off), invalid (the record is unusable), no_handover (no complete handover newer than the order can be found), overtaken (work came after the handover found and the session is not past its hard stop), agents (agents are still running inside their hold), unwritten (the request could not be written), writing (the handover was written a moment ago), asked. |
-| `auto_rotate.reply_list_backoff_ms` | `60000` |  | ms | How long the job waits before looking again at a new context's reply after the chat list failed. |
-| `auto_rotate.reply_unknown_after_ms` | `3600000` |  | ms | A new context whose reply the job still cannot see because the chat list keeps failing, this long after the prompt, ends as unknown (`unknownAt`): no notice to the owner and no second prompt. |
+| `auto_rotate.reply_list_backoff_ms` | `60000` |  | ms | How long the job waits before looking again at a new context's reply after an inconclusive check or a worker observed idle. |
+| `auto_rotate.reply_unknown_after_ms` | `3600000` |  | ms | A new context whose reply the job still cannot see because the state stays unreadable, this long after the prompt, ends as unknown (`unknownAt`): a worker records resume_unknown in the ledger. No second prompt is sent. |
 | `auto_rotate.request_prefix` | `request-` |  |  | File name start of a request (`<prefix><chat id><ext>`). |
 | `auto_rotate.request_ttl_ms` | `300000` |  | ms | A request not handled this long after it was due is never sent (it is recorded as expired), so a late job never clears a session that moved on. For an unsettled handover the same limit runs from the original request, regardless of retries. |
 | `auto_rotate.resume_kind` | `poke` |  |  | The automatic-caller kind of that prompt (the `auto` word on the session.poke row of harness_ops.toml). |
@@ -15210,7 +15210,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.terminal_notice` | `Worker {id} could not complete automatic clear ({outcome}). Check its termina...` |  |  | Direct engine notice after an unsuccessful worker rotation. {id}, {outcome}. |
 | `auto_rotate.terminal_prompt_re` | `(?m)^[ \t]*[─━]{3,}(?:[ \t]*[a-zA-Z0-9][a-zA-Z0-9_.\[\] \t-]*[─━]+)?[ \t]*\r?...` |  |  | A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation. |
 | `auto_rotate.terminal_refused` | `Worker rotation requires its completed handover, stopped work and a verified ...` |  |  | Missing proof of terminal ownership, session, handover, stopped work or an empty idle prompt. |
+| `auto_rotate.terminal_reply_tail_bytes` | `2097152` |  | bytes | Maximum transcript tail read for a worker continuation. A large session preamble can precede the first assistant message. |
 | `auto_rotate.terminal_resume` | `Continue from the handover at {path}. {role}` |  |  | First prompt in the new worker session, with its original role. |
+| `auto_rotate.terminal_resume_notice` | `Worker {id} cleared its session but the continuation failed ({outcome}). Chec...` |  |  | Direct engine notice when a verified worker clear is followed by a failed continuation. |
 | `auto_rotate.tick_ms` | `5000` | `AH_ENGINE_AUTO_ROTATE_MS` | ms | How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay. |
 | `auto_rotate.unable_site` | `auto-rotate:unverified` |  |  | The ah.unable site word of a rotation no SessionStart(clear) confirmed. |
 | `auto_rotate.via_socket` | `socket` |  |  | The `via` word of Orca's own clear. |
@@ -16564,6 +16566,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `wire.ack` | `1` | `AH_ENGINE_WIRE_ACK` | flag | 1 = the client asks the daemon for ACK(req)/ACK(res) (retry-safe requests, undelivered verdicts counted, per-phase latency); 0 = the original request/reply exchange, no acks. The client only opts in when the daemon has announced the protocol (wire.caps_file), so an older daemon is never sent an ack-mode request. |
 | `wire.ack_magic` | `AHK1` |  |  | First word of an ack line (ACK(req) from the daemon, ACK(res) from the client); the digit is the ack protocol version. |
 | `wire.ack_timeout_ms` | `100` |  | ms | How long the client waits for ACK(req) before retrying an unanswered request within the deadline. Once any reply bytes arrive or no retry remains, the client keeps the connection open for the verdict within the original wait window. A daemon that accepts and parses in well under a millisecond acks long before this. |
+| `wire.attempt_tag` | `-r1.` |  |  | Version suffix before wire.head_tag carrying a numeric hook request ID and zero-based retry number. Diagnostic only. Older clients omit it and older daemons ignore it. |
 | `wire.caps_file` | `wire-ack` |  |  | File in the state directory the daemon writes at start (and removes when it exits) to announce it speaks the ack protocol; the client checks for it before opting in. |
 | `wire.event_none` | `-` |  |  | Event label used for a request whose hook event is unknown. |
 | `wire.fo_word` | `FO` |  |  | Second word of the line that carries a fail-open to an ack-mode client: `AHK1 FO <reason> <check> <request_id> <command_class>`, sent just before the reply frame. |
@@ -16589,6 +16592,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `wire.res_wait_ms` | `250` |  | ms | How long the daemon waits, after writing a reply, for the client's ACK(res), sent once the reply is handed over (printed by a hook call, taken in by the dispatcher, before any work of its own). A reply whose ACK(res) is missing, late or malformed is counted and logged as an undelivered_verdict fail-open (a client that died closes its end, so that case is answered at once). |
 | `wire.res_word` | `RES` |  |  | Second word of ACK(res): the client has the verdict and handed it to the host. |
 | `wire.retry_min_ms` | `150` |  | ms | The client retries a request that was not acked only when at least this much of its deadline is left. |
+| `wire.trace_file` | `hook-attempts.ndjson` |  |  | State directory log of lost, late and retried hook attempts, independent of the health log trim lock. Join hook_client and hook_daemon by request_id and retry. daemon_id joins daemon-local failure records. The hook result cannot prove external command execution. |
+| `wire.trace_keep` | `1` |  |  | Number of rotated hook attempt logs to keep in addition to the active one. |
+| `wire.trace_max_bytes` | `1048576` |  | bytes | Rotate the hook attempt log at this size. Zero disables tracing. |
+| `wire.trace_wait_ms` | `10` |  | ms | Maximum client wait for the entire diagnostic batch after handing over a hook verdict. A slow writer is abandoned. Zero skips the client trace. |
 | `wire.why_closed` | `closed` |  |  | Why text: the client closed the connection without ACK(res). |
 | `wire.why_garbled` | `garbled` |  |  | Why text: the bytes after the reply were not an ACK(res) line. |
 | `wire.why_timeout` | `timeout` |  |  | Why text: no ACK(res) arrived within wire.res_wait_ms. |
@@ -17849,7 +17856,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.cli_reply_failed` | Printed in place of a report when a daemon is running but its reply could not be read (too large, cut off or late); `--json` output carries running=true, reply=false. |
 | `msg.cli_unknown` | Printed to stderr for an unknown command. Placeholder: {command}. |
 | `msg.cli_usage` | Usage text for an unknown or missing subcommand. The command list is generated from the command registry. |
-| `msg.client_ack_timeout` | Health-log and exchange text: the daemon did not acknowledge a request within wire.ack_timeout_ms. |
+| `msg.client_ack_timeout` | Exchange timeout when the daemon did not acknowledge a request within wire.ack_timeout_ms. |
 | `msg.client_bad_frame` | Exchange failure when the reply frame was damaged. Placeholder: {err}. |
 | `msg.client_bad_socket` | Exchange failure when the socket path is not a socket owned by this user. |
 | `msg.client_closed_before_ack` | Exchange text: the daemon closed the connection before it acknowledged the request. |

@@ -649,7 +649,7 @@ doc = "The environment variable naming who asked for a write (the web server set
 value = "AH_WEB_ACTOR"
 |AH-END
 |AH-ENTRY-0
-wire.toml	12098	09cb8a1c7f3dc57bcd4c1a817234f6d26bc48cc5d132b81bfc376b8f4d32bca9
+wire.toml	13108	e06f6a349256515205568bd950f34ccdebed2aec433d1af0d9cde25e56c51c59
 # The ack protocol between the hook client (the process the launcher starts) and the daemon, and the phase telemetry it carries.
 # A request that opts in sends its byte length in the head line's pre-release suffix (old daemons ignore everything after the first `-`
 # of the version, so they stay compatible); the daemon answers ACK(req) as soon as the request is read and parsed, the client answers
@@ -669,6 +669,33 @@ value = "wire-ack"
 [wire.head_tag]
 doc = "Marker inside the request head line's version suffix that announces an ack-mode request; the digits after it are the byte length of the request body, so the daemon needs no end-of-stream to know the request is complete."
 value = "-w1."
+
+[wire.attempt_tag]
+doc = "Version suffix before wire.head_tag carrying a numeric hook request ID and zero-based retry number. Diagnostic only. Older clients omit it and older daemons ignore it."
+value = "-r1."
+
+[wire.trace_file]
+doc = "State directory log of lost, late and retried hook attempts, independent of the health log trim lock. Join hook_client and hook_daemon by request_id and retry. daemon_id joins daemon-local failure records. The hook result cannot prove external command execution."
+value = "hook-attempts.ndjson"
+
+[wire.trace_max_bytes]
+doc = "Rotate the hook attempt log at this size. Zero disables tracing."
+value = 1048576
+unit = "bytes"
+min = 0
+
+[wire.trace_wait_ms]
+doc = "Maximum client wait for the entire diagnostic batch after handing over a hook verdict. A slow writer is abandoned. Zero skips the client trace."
+value = 10
+unit = "ms"
+min = 0
+max = 50
+
+[wire.trace_keep]
+doc = "Number of rotated hook attempt logs to keep in addition to the active one."
+value = 1
+min = 1
+max = 8
 
 [wire.ack_magic]
 doc = "First word of an ack line (ACK(req) from the daemon, ACK(res) from the client); the digit is the ack protocol version."

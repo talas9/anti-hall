@@ -363,6 +363,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/load.rs", "static NOTES", "a thread-local list initialised empty: state, not a tunable"),
     ("src/load.rs", "static TRANSCRIPT_SIZE", "a thread-local slot initialised empty: state, not a tunable"),
     ("src/load.rs", "static REQUEST", "a thread-local slot initialised empty: state, not a tunable"),
+    ("src/client.rs", "static LAST_TRACE:", "empty per-thread hook outcome slot filled only by a tagged exchange"),
     ("src/client.rs", "static LAST_NON_OK_REPLY", "a thread-local boolean marker initialised false: state, not a tunable"),
     ("src/client.rs", "static LAST_UNAVAILABLE", "a thread-local boolean marker initialised false: state, not a tunable"),
     ("src/client.rs", "static LAST_BUSY_REPLY", "a thread-local boolean marker initialised false: state, not a tunable"),

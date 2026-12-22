@@ -1190,6 +1190,7 @@ pub fn hook_main(args: &[String]) -> i32 {
         // Last step: until here the wrapper finds the wait marker (the answer is still being delivered) and from here the done mark
         // (launcher RCA: releasing it when `run_core` returned left a window with neither, in which a finished answer was killed).
         crate::client::release_wait_marker();
+        crate::client::record_hook_outcome(&o);
         crate::nodeback::shadow::finish(followed, &raw, &o); // after the answer is out: the Node shadow can no longer touch it
         o.code
     });
