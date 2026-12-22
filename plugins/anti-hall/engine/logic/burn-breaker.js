@@ -300,6 +300,16 @@ function bbPushAfterCommit(text) {
   return ah.re.test(ah.cfg('burn.post').push_re, 'r', segs[segs.length - 1]);
 }
 
+// Whether a failed call's own text shows that its push failed (burn.post.push_fail_re): the `error` of the failed call's event, a
+// result string, or a result object's streams. Every delimiter of a lifting command is `&&` (bbLandedCommit), so a push that ran means
+// the commit succeeded; without such a line the commit itself may have failed, and the pause stays.
+function bbPushFailed(p) {
+  var post = ah.cfg('burn.post'), tr = p.tool_response, texts = [p[post.error_field], tr];
+  if (tr && typeof tr === 'object') for (var i = 0; i < post.stream_fields.length; i++) texts.push(tr[post.stream_fields[i]]);
+  for (var j = 0; j < texts.length; j++) if (typeof texts[j] === 'string' && ah.re.test(post.push_fail_re, 'r', texts[j])) return true;
+  return false;
+}
+
 // Whether the call was cut short: one of burn.post.interrupt_flags on the payload or on its result.
 function bbInterrupted(p) {
   var flags = ah.cfg('burn.post').interrupt_flags, tr = p.tool_response;
@@ -351,7 +361,7 @@ function bbStarted(p, rel) {
 
 // PostToolUse (or a failed call's event, burn.post.fail_event) of a Bash call: the commit that landed and changed HEAD's tree
 // (ahHost.commitTreeChanged) lifts the pause now, not at the tracker's next tick. A failed call counts only when a push followed the
-// commit (T-1148). Never blocks.
+// commit and its text shows that the push failed (T-1148). Never blocks.
 function bbPostLift(p, held) {
   var ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   if (ah.cfg('burn.bash_tools').indexOf(p.tool_name) < 0 || typeof ti.command !== 'string') return 'allow';
@@ -359,7 +369,7 @@ function bbPostLift(p, held) {
     var from = bbStarted(p, held.rel);
     if (from === null) return 'allow';
     var ok = p.hook_event_name !== ah.cfg('burn.post').fail_event && bbSucceeded(p.tool_response);
-    if (ok ? !bbLandedCommit(ti.command) : bbInterrupted(p) || !bbPushAfterCommit(ti.command)) return 'allow';
+    if (ok ? !bbLandedCommit(ti.command) : bbInterrupted(p) || !bbPushAfterCommit(ti.command) || !bbPushFailed(p)) return 'allow';
     // PR #1533: only a commit this call made that changed HEAD's tree, in a real work tree outside the temp directories, is an outcome
     // (one that committed nothing, an empty commit or an amend that changes nothing lifts nothing); the one judge the tracker's commit
     // credit uses (agent_tracker.repo_state)

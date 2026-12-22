@@ -3633,6 +3633,26 @@ fn burn_breaker_a_commit_lifts_when_the_push_after_it_fails_t1148() {
     assert!(held("git commit -am w; git push", true, "PostToolUseFailure", failed.clone()), "a `;` chain");
     assert!(held("git commit -am w && git status", true, "PostToolUseFailure", failed.clone()), "no push last");
     assert!(held("git push && git commit -am w", true, "PostToolUseFailure", failed), "no push after the commit");
+    // a commit that failed while another process committed in the same checkout: the push never ran
+    let lock = json!({"error": "Exit code 128\nfatal: Unable to create '/w/.git/index.lock': File exists."});
+    assert!(held("git commit -am w && git push", true, "PostToolUseFailure", lock), "the commit failed");
+    let nothing = json!({"error": "Exit code 1\nOn branch main\nnothing to commit, working tree clean"});
+    assert!(held("git commit -am w && git push", true, "PostToolUseFailure", nothing), "nothing to commit");
+    assert!(held("git commit -am w && git push", true, "PostToolUseFailure", json!({})), "no error text");
+    assert!(held("git commit -am w && git push", true, "PostToolUseFailure", json!({"error": "Exit code 1"})), "an unclear error");
+    let codex = json!({"tool_response": "Exit code: 1\nOutput:\nfatal: cannot lock ref 'HEAD'"});
+    assert!(held("git commit -am w && git push", true, "PostToolUse", codex), "a failed commit in a result string");
+    // the texts git 2.x gives for a failed push
+    for text in [
+        " ! [remote rejected] main -> main (pre-receive hook declined)\nerror: failed to push some refs to '/r.git'",
+        "fatal: No configured push destination.",
+        "fatal: The current branch main has no upstream branch.",
+        "fatal: '/r' does not appear to be a git repository\nfatal: Could not read from remote repository.",
+        "fatal: unable to access 'https://h/x.git/': Couldn't connect to server",
+    ] {
+        let e = json!({"error": format!("Exit code 1\n{text}")});
+        assert!(!held("git commit -am w && git push", true, "PostToolUseFailure", e), "failed push: {text}");
+    }
     let rows = crate::defaults::raw("dispatch.hooks_claude_PostToolUseFailure").as_array().unwrap();
     assert!(rows.iter().any(|r| r.str_field("check") == "burn-breaker"), "registered for the failed call's event");
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
