@@ -178,6 +178,7 @@ Shared libraries (historical, Node era; no Node hook ships and each is now an en
 | defects | File/list/show/rule on anti-hall defect reports. |
 | uninstall | Completely remove anti-hall (plugin, hooks, engine, background jobs, Codex port); asks whether to keep logs, handovers and ledgers first. |
 | tasks-reconcile | Reconcile the task list with its task store: log finished tasks, merge duplicates, re-rank, fill free window slots, rewrite the backlog line. |
+| clear | Clear the session now, on request: handover first, then the engine clears the chat and resumes from it (`ah-engine handovers clear`). |
 | engine, engine-* | The engine guide: `engine` is the entry point; sub-skills agents, devswarm, devswarm-supervisor, doctor, github, guards, handovers, mesh, processes, replies, resources, rules, settings, tasks. |
 
 `skills/MODEL-POLICY.md` is the shared model roster (Claude + Codex tables).
@@ -197,6 +198,7 @@ Shared libraries (historical, Node era; no Node hook ships and each is now an en
 | anti-hall-handover | handover |
 | anti-hall-uninstall | uninstall |
 | anti-hall-tasks-reconcile | tasks-reconcile |
+| anti-hall-clear | clear |
 | anti-hall-install-statusline | install-statusline (explains what applies on Codex) |
 | anti-hall-jev | jev |
 | anti-hall-model-policy | skills/MODEL-POLICY.md (Codex model table) |
