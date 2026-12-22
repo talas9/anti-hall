@@ -539,7 +539,7 @@ fn NodePanel(id: String) -> impl IntoView {
                 ]
             }),
             "store" => h.stores.iter().find(|s| s.id == inner).map(|s| {
-                vec![
+                let mut rows = vec![
                     (tx("h_col_store"), s.id.clone()),
                     (tx("h_col_reads"), compact(s.reads)),
                     (tx("h_col_writes"), compact(s.writes)),
@@ -548,7 +548,11 @@ fn NodePanel(id: String) -> impl IntoView {
                     (tx("h_col_errors"), compact(s.errors)),
                     (tx("topo_failed_share"), format!("{:.2}%", fail_pct(s.errors, s.reads + s.writes))),
                     (tx("topo_last"), if s.last_ms == 0 { tx("topo_never") } else { since(s.last_ms) }),
-                ]
+                ];
+                if let Some(refusals) = s.refusals {
+                    rows.push((tx("act_refused"), compact(refusals)));
+                }
+                rows
             }),
             "engine" => Some(vec![
                 (tx("topo_kind_engine"), format!("{} \u{b7} pid {}", h.version, h.pid)),
