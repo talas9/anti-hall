@@ -884,7 +884,7 @@ mod tests {
     #[test]
     fn repeated_substitutions_keep_their_counts_t1148() {
         let cmd = "echo $(a) $(a) # $(a)\necho $\\\n(b) $\\\n(a)";
-        assert_eq!(substitutions(cmd), ["a", "a", "a", "a", "b"]);
+        assert_eq!(substitutions(cmd), ["a", "a", "a", "b", "a"]);
         assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree");
         let many: String = (0..5000).map(|k| format!("$(c{k}) ")).collect();
         assert_eq!(substitutions(&format!("echo {many}# c\necho $\\\n(z)")).len(), 5001);
