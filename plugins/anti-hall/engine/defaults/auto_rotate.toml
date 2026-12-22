@@ -837,3 +837,15 @@ value = "Worker {id} cleared its session but the continuation failed ({outcome})
 [auto_rotate.terminal_notice]
 doc = "Direct engine notice after an unsuccessful worker rotation. {id}, {outcome}."
 value = "Worker {id} could not complete automatic clear ({outcome}). Check its terminal and handover before continuing."
+
+# ---- the forced stop of one stuck chat (T-1174, `agents stop <orca session id> --force --reason "<text>"`) --------------------------
+
+[force_stop.method]
+doc = "Orca's own call that cancels the running turn of one chat, which ends its process and leaves the chat resumable (seen on Orca 1.4.317). It goes over the socket and with the private-file checks of auto_rotate.native. Orca enforces only the turn id, so the engine always sends it."
+value = "agentSession.cancel"
+
+[force_stop.timeout_ms]
+doc = "How long the cancel may take to answer. Past it the stop is in doubt: the process and the lease are checked, and it is never sent again under a new operation id. Together with the wait for the end it must stay well under auto_rotate.lock_stale_ms, whose lock is held meanwhile."
+value = 20000
+unit = "ms"
+min = 1000

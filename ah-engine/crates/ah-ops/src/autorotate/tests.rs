@@ -162,6 +162,8 @@ fn a_due_request_for_an_idle_chat_sends_exactly_one_clear_to_its_own_id() {
 #[test]
 fn the_fingerprint_is_orcas() {
     assert_eq!(native::fingerprint(ID), "4f04f6463a845e8ae3579cf99cf469d0d71015bbff3ff0feae59dd6607fc6865");
+    // of a cancel: computed as the script whose cancels Orca 1.4.317 accepted computes it (T-1174)
+    assert_eq!(native::cancel_fingerprint(ID, "turn-1"), "886fe7c6c4c304ef392dc3b6181b5357aa02cd117678d33079251791a1d7d334");
 }
 
 /// Orca's access key appears in no outcome, state file or ledger, even when Orca's own error holds it; a chat that runs another session
