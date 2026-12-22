@@ -326,7 +326,7 @@ function decide(p) {
   if (advisorReview !== null) return mrRouted(advisorReview, p, input, 'planning', tierOpus, 'up');
 
   // write/exec shape is judged first: a read-only research brief (a GET or a list) is no deploy work, whatever deploy words it carries
-  var writeShaped = mrT('model_routing.write_phrase_re', corpus) || mrT('model_routing.commit_phrase_re', corpus.replace(jx.re('model_routing.negated_commit_re', 'gi'), ' ')) ||
+  var writeShaped = jx.re('model_routing.write_lead_re', 'i').test(description) || mrT('model_routing.write_phrase_re', corpus) || mrT('model_routing.commit_phrase_re', corpus.replace(jx.re('model_routing.negated_commit_re', 'gi'), ' ')) ||
     mrT('model_routing.strong_write_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) ||
     mrT('model_routing.delete_re', corpus.replace(jx.re('model_routing.negated_delete_re', 'gi'), ' ')) || // #965: deleting or cleaning up is write work
     (!mrT('model_routing.readonly_override_re', corpus) && (mrT('model_routing.write_re', corpus) || mrT('model_routing.write_imperative_re', corpus)));

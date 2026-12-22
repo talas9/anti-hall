@@ -13,6 +13,7 @@ the update.
 - "must be / should be included, blocked, removed, ..." reads as a requirement, not a guess, unless a cause or place follows ("removed by the cron") (T-1170).
 - The shared-tree note treats "do not touch or edit the main checkout" and "never edit or commit in the main checkout" as negated (T-1170).
 - The "this spawn writes a session handover" advisory fires only when a write verb takes the handover (or a .anti-hall/handovers/ path) as its object (T-1170).
+- A spawn whose description starts with a write verb is no longer sent to Explore because one step says "read-only" (T-1170).
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 

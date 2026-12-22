@@ -164,3 +164,9 @@ test('model_routing: the handover advisory needs a write verb that takes the han
     'write code that parses the handover', 'write the HANDOVER.md parser', 'read .anti-hall/handovers/a/HANDOVER.md',
     'write the store side, then read .anti-hall/handovers/a/HANDOVER.md', 'create a fix for the handoff bug']) assert.equal(hit(no), false, no);
 });
+
+test('model_routing: a description that starts with a write verb is a write', () => {
+  const re = new RegExp(literal('small_guards.toml', 'model_routing.write_lead_re'), 'i');
+  for (const yes of ['Update the live config', 'set the flag in the live settings', ' Apply the patch']) assert.equal(re.test(yes), true, yes);
+  for (const no of ['Research the settings', 'read-only update check', 'Updates since last week', 'fix-list survey']) assert.equal(re.test(no), false, no);
+});

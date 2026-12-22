@@ -1689,6 +1689,18 @@ fn the_handover_advisory_needs_the_handover_as_the_object_of_the_write() {
 }
 
 #[test]
+fn a_description_that_starts_with_a_write_verb_is_no_explore_candidate() {
+    let tp = transcript("write-lead", &[USER, WORK]);
+    let out = |desc: &str| {
+        let mut p = spawn("write-lead", &tp, desc, Some("sonnet"), json!({}));
+        p["tool_input"]["prompt"] = json!("Step 1: find the current value, read-only. Step 2: save the new value in the live settings.");
+        run_out("model-routing", &[], &p).1
+    };
+    assert!(!out("Update the live settings").contains("Explore"), "a write lead counts as a write");
+    assert!(out("Research the live settings").contains("Explore"), "a research brief still gets the hint");
+}
+
+#[test]
 fn each_role_brief_is_steered_to_exactly_one_agent() {
     assert_eq!(steer_target("Find the root cause of the crash in the sync job", None).as_deref(), Some("AH-investigator"));
     assert_eq!(steer_target("Deploy the backend to staging", None).as_deref(), Some("AH-deployer"));
