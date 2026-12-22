@@ -55,6 +55,17 @@ the update.
 - Repeated calls count as a loop only after the agent's last outcome. Looking at one's own running background job and a timed wait for Orca mail no longer count.
 - The health judge may not call an agent stuck or looping by citing only the signal that raised the question.
 
+### Claim evidence guard (T-1170)
+
+- "is still not published", "nothing on main is deployed", "nothing new is merged", scene numbers ("scenes 2 and 3 passed") and "password check passed" are no longer read as result claims.
+- "63 of 82 tests green" is read as 63 of 82. A "57/60 passed" in an output backs neither 60 nor a full pass.
+- Flutter, jest, vitest, mocha, the node spec reporter and "57/57 passed" lines count as test runner output.
+- A figure is backed by the last test run in the transcript of a helper that sent a task notice, unless the work changed after the notice. The notice's own prose never backs it.
+- A figure attributed in its sentence ("63 of 82 tests green by the builder's run", "reported by AH-worker") passes when that agent's notice or mail states the same count. The block text now offers this.
+- "#12 and #13 are merged" passes when peer mail or a tool result calls each number merged.
+- A count from an earlier turn, or from before a task notice, passes when it stands on a runner line of that run and no Edit, Write, `sed -i` or failed run came after it (a commit, and anti-hall's own notes or temp files, change nothing). A recap that repeats a test result needs the same, where any earlier test command used to be enough.
+- Every claim of a reply is judged, so an invented figure behind a proven one is held.
+
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 
 ### Owner settings (#1552, #1554)
