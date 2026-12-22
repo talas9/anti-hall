@@ -1055,6 +1055,7 @@ pub fn last_rotation(home: &Path) -> Option<(String, String, u64)> {
     Some((field("outcome")?.as_str()?.to_string(), field("chatId")?.as_str()?.to_string(), field("ts")?.as_u64()?))
 }
 
+pub mod force_stop;
 mod native;
 mod recheck;
 #[cfg(test)]
