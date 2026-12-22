@@ -18,6 +18,9 @@ the update.
 - "is still not published", "nothing on main is deployed", "nothing new is merged", scene numbers ("scenes 2 and 3 passed") and "password check passed" are no longer read as result claims.
 - "63 of 82 tests green" is read as 63 of 82. A "57/60 passed" in an output backs neither 60 nor a full pass.
 - Flutter, jest, vitest, mocha, the node spec reporter and "57/57 passed" lines count as test runner output.
+- A figure is backed by the last test run in the transcript of a helper that sent a task notice, unless the work changed after the notice. The notice's own prose never backs it.
+- A figure attributed in its sentence ("63 of 82 tests green by the builder's run", "reported by AH-worker") passes when that agent's notice or mail states the same count. The block text now offers this.
+- "#12 and #13 are merged" passes when peer mail or a tool result calls each number merged.
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 

@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { run, base, user, say, tool, bash, notice } = require('./support/claim-host.js');
+const { run, base, user, say, tool, bash, notice, queuedNotice, peer, queuedPeer } = require('./support/claim-host.js');
 
 const go = user('go');
 const held = (rows, reply, opts) => run([...rows, say(reply)], reply, opts).held;
@@ -103,4 +103,80 @@ test('T-1170: every pattern of the guard keeps to the Rust syntax (no look-aroun
     if (typeof v === 'string') { if (!k.includes('msg_')) assert.doesNotMatch(v, /\(\?(?:[=!]|<[=!])|\\[1-9]/, k); } else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x, k);
   };
   for (const k of Object.keys(base).filter((x) => x.startsWith('claim_evidence.'))) walk(base[k], k);
+});
+
+const run57 = 'test result: ok. 57 passed; 0 failed';
+
+test('T-1170: an unattributed figure is backed by the run in the transcript of a helper that sent a notice, never by its prose', () => {
+  const at = (rows, reply, helper) => held([go, ...rows], reply, { helpers: { [ID]: helper } });
+  for (const n of [notice, queuedNotice]) {
+    assert.equal(at([n(ID, 'Fix it', 'done')], '57 tests passed.', bash('cargo test', run57)), false);
+    assert.equal(at([n(ID, 'Fix it', '57 tests passed')], '57 tests passed.', bash('cargo build', 'ok')), true, 'prose');
+  }
+  assert.equal(at([notice(ID, 'Fix it', 'done'), ...bash('ls', 'a')], '57 tests passed.', bash('cargo test', run57)), false, 'calls after the notice do not hide it');
+  assert.equal(at([notice(ID, 'Fix it', 'done')], '9,999 passed.', bash('cargo test', run57)), true);
+  assert.equal(at([notice(ID, 'Fix it', 'done'), ...tool('Edit', { file_path: 'a' }, 'ok')], '57 tests passed.', bash('cargo test', run57)), true, 'an Edit in between');
+  assert.equal(at([user(`<task-notification>\n<task-id>${ID}</task-id>\n</task-notification>`)], '57 tests passed.', bash('cargo test', run57)), true, 'a notice without the host\'s origin');
+  assert.equal(at([notice('b000000000000002', 'x', `<task-id>${ID}</task-id>`)], '57 tests passed.', bash('cargo test', run57)), true, 'an id in the helper\'s words');
+});
+
+test('T-1170: the last run of a helper decides, in the order the results came', () => {
+  const at = (rows) => held([go, notice(ID, 'x', 'done')], '57 tests passed.', { helpers: { [ID]: rows } });
+  const fail = 'test result: FAILED. 55 passed; 2 failed';
+  assert.equal(at([...bash('cargo test', fail), ...bash('cargo test', run57)]), false, 'a failure fixed later');
+  assert.equal(at([...bash('cargo test', run57), ...bash('cargo test', fail)]), true, 'a failure after the pass');
+  assert.equal(at([...bash('cargo test', run57), ...bash('cargo test', 'error: could not compile', { error: true })]), true, 'a run that did not build');
+  assert.equal(at([...bash('cargo test', run57), ...bash('grep -c x f', '2 errors')]), false, 'a search is no run');
+  const [a, ra] = bash('cargo test', run57), [b, rb] = bash('cargo test', fail);
+  assert.equal(at([a, b, rb, ra]), false, 'the pass came last');
+  assert.equal(at([a, b, ra, rb]), true, 'the failure came last');
+});
+
+test('T-1170: helper reads are capped in number and bytes', () => {
+  const ids = Array.from({ length: 8 }, (_, i) => 'a00000000000000' + i), reply = '9,999 passed.';
+  const r = run([go, ...ids.map((i) => notice(i, 'x', 'done')), say(reply)], reply, { helpers: Object.fromEntries(ids.map((i) => [i, bash('cargo test', run57)])) });
+  assert.equal(r.held, true);
+  const sub = r.reads.filter(([f]) => f.startsWith('agent-'));
+  assert.deepEqual(sub.map(([f]) => f), ids.slice(-4).reverse().map((i) => `agent-${i}.jsonl`));
+  assert.ok(sub.every(([, n]) => n === base['claim_evidence.helper_window_bytes']));
+});
+
+test('T-1170: naming who reported a count is a way out when that agent states the same count', () => {
+  const src = [notice(ID, 'Fix the parser', '**57** tests pass, 63 of 82 tests green overall'), queuedNotice(ID, 'Fix the parser', 'Result: 57 passed; 63/82 tests green'),
+    peer('anti-hall:AH-worker', '57 passed, 63 of 82 tests green'), queuedPeer('Hopper lane', '57 tests pass and 63 of 82 tests are green')];
+  for (const s of src) {
+    holds([go, s], '57 tests passed.', 'unattributed');
+    for (const r of ["63 of 82 tests green by the builder's run.", "The worker's run: 57 passed.", '57 tests passed, reported by the worker.', "57 passed in the reviewer's run.", 'Per the lane, 57 tests passed.']) allows([go, s], r);
+    for (const r of ["64 of 82 tests green by the builder's run.", "The worker's run: 9,999 passed.", '58 tests passed, reported by the worker.', '82 tests passed, reported by the worker.', "The worker's run is in, but 57 tests passed.",
+      "The worker's report is in. 57 tests passed.", "Today's run: 57 passed.", "The suite's run: 57 passed.", 'CI run 57 passed.', '57 tests passed, reported by me.']) holds([go, s], r);
+  }
+  allows([go, src[2]], '57 tests passed, reported by AH-worker.');
+  allows([go, src[3]], "Hopper's run: 57 passed.");
+  holds([go, src[2]], "Hopper's run: 57 passed.", 'another sender');
+  holds([go, peer('Hopper', '12 passed'), peer('Ada', '57 passed')], "Hopper's run: 57 passed.", 'the count of another sender');
+  allows([go, ...spawn(ID, 'All good: 57 tests pass')], "The worker's run: 57 passed.");
+  holds([go], '57 tests passed, reported by the worker.', 'no notice at all');
+  holds([go, notice(ID, 'Check that 57 passed', 'done')], "The worker's run: 57 passed.", 'the session\'s own summary');
+  holds([go, notice(ID, 'x', '57 files changed, commit 57')], "The worker's run: 57 passed.", 'a number that is no pass count');
+  holds([go, notice(ID, 'x', '57/60 passed')], "The worker's run: 60 passed.");
+  holds([go, notice(ID, 'x', '57 passed, 3 failed')], "The worker's run: 57/57 passed.");
+});
+
+test('T-1170: "#N is merged" needs every #N called merged in peer mail or a tool result', () => {
+  const both = '#12 and #13 are merged.';
+  for (const s of [[peer('p', '#12 and #13 are merged')], [peer('p', '#12 merged\n#13 merged into dev')], [queuedPeer('p', 'Merged #12 and #13.')], bash('cat m.txt', '| #12 | merged |\n| #13 | merged |'), bash('cat m.txt', '#12 merged, #13 merged, #14 open')]) allows([go, ...s], both);
+  for (const t of ['#12 merged, #13 open', '#12 merged and #13 closed', '#12 is merged', '#12 merged\n#13 is not merged yet', '#12 merged\n#13 will be merged', '#12 merged\n#131 merged', '#12 merged\nmerge #13 once #12 is merged', '#12 merged\nIs #13 merged?', '#12 merged\n#13 merged: no', '#12 merged\n#13 unmerged', 'Neither #12 nor #13 is merged']) holds([go, peer('p', t)], both, t);
+  holds([go, notice(ID, 'x', '#12 and #13 are merged')], both, 'a helper\'s prose');
+  holds([go, ...tool('TaskList', {}, '#12 merged\n#13 merged')], both, 'task numbers');
+  holds([go, ...bash('cat m.txt', '#12 and #13 are merged', { error: true })], both);
+  holds([go, peer('p', '#12 is merged')], '#12 is deployed.');
+  holds([go, peer('p', 'it is merged')], 'The fix is merged.', 'no number');
+});
+
+test('T-1170: the block text offers to name who reported it and fits in the short form', () => {
+  for (const row of base['claim_evidence.claims']) assert.ok(base['claim_evidence.msg_satisfy'].replace('{check}', row.check).length <= 115, row.id);
+  assert.ok(base['claim_evidence.msg_claim_instead'].length <= 115);
+  const { reason } = run([go, say('57 tests passed.')], '57 tests passed.');
+  assert.match(reason, /a check that counts \(.*a log read showing it\), name who reported it/);
+  assert.doesNotMatch(reason, /details:|saved instructions/);
 });
