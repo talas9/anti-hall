@@ -300,64 +300,54 @@ pub fn subagent_payload(p: &serde_json::Value) -> bool {
     })
 }
 
-/// The refusal for a subagent's Bash command whose role guard could not answer: the first owner-level engine call in `cmd`, in the
-/// guard's own words; `None` when there is none, or the guard is switched off or skipped. The reading is deliberately wider than the
-/// guard's: quoting is dropped and every operator ends a command, so quoted text naming an owner call is refused too. A program
-/// name, verb or owner argument the shell builds from a variable is not seen.
-pub fn unanswered_refusal(cmd: &str, env: &RequestEnv) -> Option<String> {
+/// The refusal for a subagent's Bash command whose role guard could not answer: the first owner-level engine call among `calls`
+/// (the words of each command the shell would run, `script::shell_runs::calls`); `None` when there is none, or the guard is switched
+/// off or skipped. Text that only names a call (a commit message, a search pattern) is no call. A program, verb or owner argument
+/// the shell builds from a variable is not seen.
+pub fn unanswered_refusal(calls: &[Vec<String>], env: &RequestEnv) -> Option<String> {
     let settings = crate::checks::git::util::Settings::from_env(env);
     if !crate::checks::guardkit::settings::get_bool(&settings, defaults::shipped("roles.sw_guard"))
         || crate::checks::guardkit::settings::is_skipped(&settings, defaults::text("roles.guard_name"))
     {
         return None;
     }
-    let (separators, dropped) = (defaults::text("roles.fallback_separators"), defaults::text("roles.fallback_dropped"));
-    let text: String = cmd.replace("\\\n", "").chars().filter(|c| !dropped.contains(*c)).collect();
-    text.split(|c| separators.contains(c)).find_map(|command| owner_call_refusal(command, env))
+    calls.iter().find_map(|words| owner_call_refusal(words, env))
 }
 
-/// [`unanswered_refusal`] for one command: every word that names the engine (or a script that wraps one of its verbs) starts a call.
-fn owner_call_refusal(command: &str, env: &RequestEnv) -> Option<String> {
+/// [`unanswered_refusal`] for one command, its first word the program: the engine, a script that wraps one of its verbs, or a shell
+/// (`git.shell_verbs`) running such a script.
+fn owner_call_refusal(words: &[String], env: &RequestEnv) -> Option<String> {
     let programs = defaults::list("owner_force.engine_programs");
     let value_flags = defaults::list("owner_force.value_flags");
     let scripts = defaults::raw("roles.engine_scripts");
-    let words: Vec<&str> = command.split_whitespace().collect();
-    words.iter().enumerate().find_map(|(at, word)| {
-        let name = word.rsplit('/').next().unwrap_or(word);
-        let mut rest = words.get(at + 1..).unwrap_or_default().iter();
-        let verb = match scripts.get(name) {
-            // a wrapper script counts only where it runs (the program, or a shell's script), never as a file another command reads
-            Some(script) if runs_here(words.get(..at).unwrap_or_default()) => script.str_field("verb"),
-            Some(_) => return None,
-            None if programs.contains(&name) => loop {
-                let w = *rest.next()?;
-                if !w.starts_with('-') {
-                    break w;
-                }
-                if value_flags.contains(&w) {
-                    rest.next();
-                }
-            },
-            None => return None,
-        };
-        let args = crate::ownerforce::strip_flag(&rest.map(|w| w.to_string()).collect::<Vec<_>>());
-        let row = row_for("subagent", verb, &args)?;
-        if !owner_level(&row, &args) {
-            return None;
-        }
-        let forbidden = check_role("subagent", verb, &args, env, &RequestHarness::default()).err()?;
-        // the guard did not judge this call, so say that and ask for a retry; an older plugin has no such text
-        Some(defaults::text_if_shipped("roles.msg_guard_unavailable").map_or(forbidden, |t| defaults::fill(t, &[("verb", &verb)])))
-    })
-}
-
-/// Whether a word after `before` (the earlier words of one command) is run: only assignments come before it, optionally followed by
-/// a shell (`git.shell_verbs`) and its flags.
-fn runs_here(before: &[&str]) -> bool {
-    let shells = defaults::list("git.shell_verbs");
-    let mut rest = before.iter().skip_while(|w| w.contains('=') && !w.starts_with('-'));
-    let Some(first) = rest.next() else { return true };
-    shells.contains(&first.rsplit('/').next().unwrap_or(first)) && rest.all(|w| w.starts_with('-'))
+    let base = |w: &str| w.rsplit('/').next().unwrap_or(w).to_string();
+    let mut rest = words.iter().map(String::as_str);
+    let mut name = base(rest.next()?);
+    let shell = defaults::list("git.shell_verbs").contains(&name.as_str());
+    if shell {
+        name = base(rest.find(|w| !w.starts_with('-'))?);
+    }
+    let verb = match scripts.get(&name) {
+        Some(script) => script.str_field("verb"),
+        None if !shell && programs.contains(&name.as_str()) => loop {
+            let w = rest.next()?;
+            if !w.starts_with('-') {
+                break w;
+            }
+            if value_flags.contains(&w) {
+                rest.next();
+            }
+        },
+        None => return None,
+    };
+    let args = crate::ownerforce::strip_flag(&rest.map(str::to_string).collect::<Vec<_>>());
+    let row = row_for("subagent", verb, &args)?;
+    if !owner_level(&row, &args) {
+        return None;
+    }
+    let forbidden = check_role("subagent", verb, &args, env, &RequestHarness::default()).err()?;
+    // the guard did not judge this call, so say that and ask for a retry; an older plugin has no such text
+    Some(defaults::text_if_shipped("roles.msg_guard_unavailable").map_or(forbidden, |t| defaults::fill(t, &[("verb", &verb)])))
 }
 
 fn owner_hint(verb: &str, mut refusal: String) -> String {

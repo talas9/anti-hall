@@ -985,7 +985,8 @@ fn role_hold(name: &str, event: &str) -> Option<Verdict> {
         let call = c.as_ref()?;
         call.get("subagent")?.as_bool()?.then(|| call.get("tool_input")?.get("command")?.as_str().map(str::to_string))?
     })?;
-    CALL_ENV.with(|e| crate::roles::unanswered_refusal(&command, &e.borrow())).map(Verdict::Block)
+    let calls = shell_runs::calls(&command);
+    CALL_ENV.with(|e| crate::roles::unanswered_refusal(&calls, &e.borrow())).map(Verdict::Block)
 }
 
 /// A script or shared library failed before its decision function could run. Keep the repair/read path available, while

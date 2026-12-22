@@ -2646,7 +2646,7 @@ doc = "Advisory advice."
 value = "read the full output before reporting the result."
 |AH-END
 |AH-ENTRY-0
-roles_owner.toml	15606	f74e026285449ace8b067a0dde7a14436eacc17f1de7a74375e17b84f5a3ed1b
+roles_owner.toml	15444	cec402e81495e9458d757845644a2313ffb21f1ef4e48b058e0da21a6e7f43a9
 # ah-engine shipped defaults for the role gate settings added after the pinned roles.toml fallback was released (help_args, tty_device,
 # the agent owner-only forms and their refusal texts). They live here, not in roles.toml, so the pristine copy carries them: the engine
 # reads each by a literal key, and a pristine roles.toml (immutable by SHA) that lacks them would make the engine reject the fallback.
@@ -2664,13 +2664,9 @@ value = "engine-role-guard"
 doc = "The refusal of a subagent's owner-level engine call while the role guard cannot answer (script error, load failure, cut or starved call): the call is held for now, not judged by the role matrix. {verb} is the verb."
 value = "anti-hall: role guard could not run just now, so `{verb}` is held for a subagent. Retry shortly."
 
-[roles.fallback_separators]
-doc = "Characters that end one command when the role guard cannot answer and the engine reads the command text itself. Wider than a shell reading on purpose: a quoted owner call is refused too."
-value = ";&|()<>`\n"
-
 [roles.fallback_dropped]
-doc = "Characters removed from the command text before that reading (quoting and escapes), after a backslash-newline is joined."
-value = "\"'\\"
+doc = "Escape characters removed from each word of a command when the role guard cannot answer and the engine reads the command itself (script::shell_runs::calls), so an escaped program name or verb is still read."
+value = "\\"
 
 [roles.help_args]
 doc = "A call whose ONLY arguments are in this list is a help request: the engine prints the usage and nothing else, so every role and the owner-verb lock let it pass (`ah-engine update --help`, `ah-hook update --help`). Only `--help` is listed: `-h` is a different option in some verbs. A subcommand form such as `defect rule --help` carries another word and is not exempt. The hook judge (`roles.helpOnly`) and the command line (`help_only` in roles.rs) read this one list."

@@ -15,13 +15,9 @@ value = "engine-role-guard"
 doc = "The refusal of a subagent's owner-level engine call while the role guard cannot answer (script error, load failure, cut or starved call): the call is held for now, not judged by the role matrix. {verb} is the verb."
 value = "anti-hall: role guard could not run just now, so `{verb}` is held for a subagent. Retry shortly."
 
-[roles.fallback_separators]
-doc = "Characters that end one command when the role guard cannot answer and the engine reads the command text itself. Wider than a shell reading on purpose: a quoted owner call is refused too."
-value = ";&|()<>`\n"
-
 [roles.fallback_dropped]
-doc = "Characters removed from the command text before that reading (quoting and escapes), after a backslash-newline is joined."
-value = "\"'\\"
+doc = "Escape characters removed from each word of a command when the role guard cannot answer and the engine reads the command itself (script::shell_runs::calls), so an escaped program name or verb is still read."
+value = "\\"
 
 [roles.help_args]
 doc = "A call whose ONLY arguments are in this list is a help request: the engine prints the usage and nothing else, so every role and the owner-verb lock let it pass (`ah-engine update --help`, `ah-hook update --help`). Only `--help` is listed: `-h` is a different option in some verbs. A subcommand form such as `defect rule --help` carries another word and is not exempt. The hook judge (`roles.helpOnly`) and the command line (`help_only` in roles.rs) read this one list."

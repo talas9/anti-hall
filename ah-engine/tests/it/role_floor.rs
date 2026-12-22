@@ -391,6 +391,45 @@ fn a_failing_role_guard_script_refuses_only_a_subagents_owner_calls() {
     }
 }
 
+/// The failing-guard reading judges what stands at command position: text that only names an owner call passes, and no spelling
+/// of the call itself does.
+#[test]
+fn a_failing_role_guard_judges_only_what_the_shell_would_run() {
+    let p = Plug::new("position").guard_script(THROWS);
+    let sub = &subagents()[0];
+    let text = [
+        r#"git commit -m "fix ah-engine update""#,
+        r#"grep "ah-engine stop" f"#,
+        r#"ah-engine mesh send x "please run ah-engine restore; then ah-engine reset""#,
+        "echo 'a; ah-engine stop'",
+        r#"gh issue create --body "x && ah-engine reset""#,
+        "cat > n.md <<'EOF'\nah-engine restore x\nEOF",
+        r#"bash -c "grep 'ah-engine stop' f""#,
+    ];
+    let (code, out) = p.check(&text.join("\n"), sub);
+    assert_eq!(code, 0, "{out}");
+    for cmd in [
+        r#""ah-engine" restore x"#,
+        r"\ah-engine restore x",
+        "2>/dev/null ah-engine restore x",
+        "ah-engine 2>/dev/null restore x",
+        "ah-engine 2> /dev/null restore x",
+        "ah-engine restore>log x",
+        "X=1 ah-engine stop",
+        "(ah-engine stop)",
+        "if true; then ah-engine stop; fi",
+        "timeout 600 sh scripts/engine-deploy.sh --deploy",
+        "bash -c 'ah-engine stop'",
+        r#"eval "ah-engine restore x""#,
+        r#"echo "$(ah-engine reset)""#,
+        "echo `ah-engine reset`",
+        "bash <<'EOF'\nah-engine stop\nEOF",
+        "bash <<< 'ah-engine stop'",
+    ] {
+        assert_eq!(p.check(cmd, sub).0, 2, "{cmd}");
+    }
+}
+
 /// The whole PreToolUse dispatch of both hosts, not only the one check.
 #[test]
 fn the_dispatcher_of_both_hosts_keeps_the_refusal_when_the_table_is_old_or_the_script_fails() {
