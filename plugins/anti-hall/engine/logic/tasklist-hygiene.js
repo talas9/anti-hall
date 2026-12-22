@@ -249,9 +249,14 @@ function twAgentRows(p) {
 function twFreeNs(st, open, rows) {
   var S = twStates(), cap = ah.cfgNum('task_window.agent_owned_free_per_owner'), freed = {}, out = {};
   if (!ah.settings.bool('task_window.agent_owned_free_setting') || rows === null || rows === undefined) return out;
+  // twFind uses the first non-archived row with this numeric task number.
+  var byNumber = Object.create(null);
+  st.tasks.forEach(function (it) {
+    if (it.archived !== true && typeof it.n === 'number' && byNumber[it.n] === undefined) byNumber[it.n] = it;
+  });
   open.forEach(function (t) {
-    var pr = twParse(t.content), it = pr === null ? null : twFind(st, pr.n), o = String(t.owner || '').trim();
-    if (pr === null || o === '' || (it !== null && it.state === S.blocked)) return;
+    var pr = twParse(t.content), it = pr === null ? undefined : byNumber[pr.n], o = String(t.owner || '').trim();
+    if (pr === null || o === '' || (it !== undefined && it.state === S.blocked)) return;
     var owners = tk.matchingOwners(o, rows).filter(function (r) { return r.live === true && (freed[String(r.id)] || 0) < cap; });
     if (owners.length === 0) return;
     var key = String(owners[0].id);
@@ -313,26 +318,41 @@ function twPairNeed(st, open, p, inp, now) {
   return held < mine.n ? win : null;
 }
 
+function twOwnedElsewhere(it, session) {
+  return it.createdBy !== session && !(String(it.id || '') === '' && typeof it.reservedBy === 'string');
+}
+
+function twBusy(t) {
+  return t.ownerUnknown || String(t.owner || '').trim() !== '' || ah.cfg('taskstate.in_progress_statuses').indexOf(tk.statusLc(t)) >= 0;
+}
+
 function twProtected(it, open, session) {
-  if (it.createdBy !== session && !(String(it.id || '') === '' && typeof it.reservedBy === 'string')) return true;
-  return open.some(function (t) {
-    return String(t.id) === String(it.id) && (t.ownerUnknown || String(t.owner || '').trim() !== '' || ah.cfg('taskstate.in_progress_statuses').indexOf(tk.statusLc(t)) >= 0);
-  });
+  return twOwnedElsewhere(it, session) || open.some(function (t) { return String(t.id) === String(it.id) && twBusy(t); });
 }
 
 // Protected live tasks retain their slots. Only this session's unowned pending tasks can be displaced.
 function twRank(st, open, rows, session, shared) {
   var S = twStates(), free = shared ? {} : twFreeNs(st, open, rows), size = ah.settings.num('task_window.size_setting'), now = ah.clock.now();
   var priority = ah.settings.bool('task_window.priority_setting'), changed = false;
+  // The last matching native row wins. Any busy live copy protects the id,
+  // but every live copy still counts separately towards occupied slots.
+  var byId = Object.create(null), busy = Object.create(null);
+  st.tasks.forEach(function (r) {
+    if (r.archived !== true && !r.recoveryStore && typeof r.id === 'string') byId[r.id] = r;
+  });
+  open.forEach(function (t) {
+    var id = String(t.id);
+    busy[id] = busy[id] === true || !!twBusy(t);
+  });
+  function protectedRow(it) { return twOwnedElsewhere(it, session) || busy[String(it.id)] === true; }
   var used = open.filter(function (t) {
-    var it = null;
-    st.tasks.forEach(function (r) { if (r.archived !== true && !r.recoveryStore && r.id === String(t.id)) it = r; });
-    return it === null || (twProtected(it, open, session) && free[it.n] !== true);
+    var it = byId[String(t.id)];
+    return it === undefined || (protectedRow(it) && free[it.n] !== true);
   }).length;
   var candidates = st.tasks.filter(function (it) {
     if (it.archived === true || twExpired(it, now) || [S.window, S.backlog].indexOf(it.state) < 0) return false;
-    if (!twProtected(it, open, session)) return true;
-    if (!it.recoveryStore && open.some(function (t) { return String(t.id) === String(it.id); }) && it.state !== S.window) { it.state = S.window; changed = true; }
+    if (!protectedRow(it)) return true;
+    if (!it.recoveryStore && busy[String(it.id)] !== undefined && it.state !== S.window) { it.state = S.window; changed = true; }
     return false;
   });
   candidates.sort(function (a, b) {

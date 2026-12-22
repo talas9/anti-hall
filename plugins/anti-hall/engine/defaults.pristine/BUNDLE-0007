@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	180775	4fd297bbe37d46c61f68a85af6128e2b232dccc0397812b28a8d880393711645
+engine.toml	181071	a1e10898a9838e17c6944eb85b76787be6b509e607e5ba440df98b9227608bb0
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -377,19 +377,24 @@ max = 100
 unit = "%"
 
 [daemon.check_reserve_ms]
-doc = "Time kept for ONE check that may be cut at the deadline (script.cut_at_request_deadline) while the checks before it in the same request run (#763). Before a check starts it may use what the request has left less the sum of these reserves over the cut-eligible checks after it (never less than its own reserve, never more than what is left); past that cap it is cut exactly as at the hard deadline (a script call is interrupted, a native scan stops, a host call is clamped) and its answer is recorded as a drop (diagnostics.drop_reason_check_cut, counted deadline_cut.<check>.unsure), never as an allow. So a slow early check, or several, cannot use up the clock the guards behind it need: before, one 7.5 s task-guard used the whole 8000 ms Stop ceiling and every guard behind it was dropped as hard_deadline (867 Stop and 125 PreToolUse guard answers). A check that fails closed on a guard event, or whose deadline policy is `finish`, is never capped and never reserved for. This is the reserve of an event without a daemon.check_reserve_event_ms row and a check without a daemon.check_reserve_by_check_ms row: 100 ms each: a Bash PreToolUse call runs 17 checks, 11 of them cut-eligible (1100 ms of the 2000 ms ceiling), so the first still has about 850 ms."
+doc = "Default time reserved for each later cut-eligible check (#763). A check may spend the remaining request time minus later reserves. If the reserves no longer fit, each check gets a proportional share of the time left. Checks in daemon.advisory_cap_ms have no reserve and can spend only surplus time up to their cap. A check that fails closed for this call or has deadline policy finish has no cap and needs no reserve. A cut drops the verdict and records check_cut. See daemon.check_reserve_event_ms and daemon.check_reserve_by_check_ms for overrides."
 value = 100
 min = 0
 unit = "ms"
 
 [daemon.check_reserve_event_ms]
-doc = "Per hook event, the reserve of each cut-eligible check (see daemon.check_reserve_ms). Stop and SubagentStop have the 8000 ms ceiling and about 15 cut-eligible checks: 300 ms each (4500 ms) covers every Stop check run the engine log recorded past the client's fail-fast wait (the slowest after the first check: speculation-guard 279 ms, task-pair-guard 197 ms, devswarm-parent-gate 188 ms) and still leaves the first check (task-guard) about 3450 ms."
-value = { Stop = 300, SubagentStop = 300 }
+doc = "Per hook event, the reserve of each cut-eligible check (see daemon.check_reserve_ms). PreToolUse reserves 50 ms per ordinary guard. Across 20 warm Claude and 20 warm Codex Bash requests with pkill -f node, the highest p95 among these guards was 0.482 ms (coordinator-work-guard). The reserve leaves room for slower paths while fitting 16 ordinary checks and two 500 ms shell checks in 1950 ms. Stop and SubagentStop have the 8000 ms ceiling and about 15 cut-eligible checks: 300 ms each (4500 ms) covers every Stop check run the engine log recorded past the client's fail-fast wait (the slowest after the first check: speculation-guard 279 ms, task-pair-guard 197 ms, devswarm-parent-gate 188 ms) and still leaves the first check (task-guard) about 3450 ms."
+value = { PreToolUse = 50, Stop = 300, SubagentStop = 300 }
 unit = "ms"
 
 [daemon.check_reserve_by_check_ms]
-doc = "Per check, its reserve on every event (see daemon.check_reserve_ms), over the event's row. Empty: no check is known to need more than its event's reserve."
-value = {}
+doc = "Per-check reserve in milliseconds, overriding the event reserve. On PreToolUse the two risk-weighted shell guards each keep 500 ms and other cut-eligible guards keep 50 ms each. This fits both guards and the Bash tail in the unscaled request window. A call that fails closed remains uncapped."
+value = { git = 500, command = 500 }
+unit = "ms"
+
+[daemon.advisory_cap_ms]
+doc = "Wall time limit in milliseconds by event and advisory. These checks reserve no time and use only spare time after later guards have been budgeted. Include only optional advice and best-effort bookkeeping. Zero surplus skips them before execution. Other checks keep their normal reserves, even when their failure policy is open."
+value = { PreToolUse = { scan-throttle = 100, switch-notice = 100, phase-tracker = 100, orch-on-spawn = 100, stale-agent-stop-note = 100 } }
 unit = "ms"
 
 [daemon.request_wall_warn_ms]

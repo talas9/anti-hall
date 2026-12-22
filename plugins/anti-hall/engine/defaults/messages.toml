@@ -186,8 +186,8 @@ doc = "Stands for the running check in msg.log_deadline_hard when the hard deadl
 value = "(no check: the request waited before its first check)"
 
 [msg.log_check_cut]
-doc = "Log detail (kind check_cut) when ONE check ran to its cap (what the request had left less the time reserved for the cut-eligible checks after it: daemon.check_reserve_ms) and was cut there (#763), so the checks after it keep their time. {ran_ms} is how long it ran. Its answer is recorded as a drop (diagnostics.drop_reason_check_cut), not an allow."
-value = "{check} ({event}): ran {ran_ms} ms to its cap and was cut, its answer is dropped; the checks after it still run request_id={request_id} command_class={command_class} queue_ms={queue_ms} cpu_us={cpu_us} elapsed_ms={elapsed_ms}"
+doc = "Log detail (kind check_cut) when ONE check ran to its cap (what the request had left less the time reserved for the cut-eligible checks after it: daemon.check_reserve_ms) and was cut there (#763), so the checks after it keep their time. {ran_ms} is observed time, {cap_ms} the allocated window and {load_permille} the request scale in thousandths. Its answer is recorded as a drop (diagnostics.drop_reason_check_cut), not an allow."
+value = "{check} ({event}): ran {ran_ms} ms to its cap and was cut, its answer is dropped; the checks after it still run request_id={request_id} command_class={command_class} queue_ms={queue_ms} cpu_us={cpu_us} elapsed_ms={elapsed_ms} cap_ms={cap_ms} load_permille={load_permille}"
 
 [msg.script_soft_overrun]
 doc = "Log detail (code script_soft, rate-limited) of a script call that used more thread CPU than its SOFT limit; it was not cut."

@@ -1872,3 +1872,54 @@ fn a_window_row_with_a_missing_native_id_is_never_demanded_by_the_drift_check() 
     let own = s.create("T-5 [P1] Gone");
     assert!(blocked(&own) && own.contains("already has a saved native task record"), "{own}");
 }
+
+/// Time the real ranker on one thread. Setup and script loading are outside
+/// the measurement. Duplicate live ids protect if any copy is in use, while
+/// the last ordinary store row wins over archived and recovery copies.
+#[test]
+fn rank_large_task_store_within_the_script_cpu_limit() {
+    let rt = rquickjs::Runtime::new().unwrap();
+    let ctx = rquickjs::Context::full(&rt).unwrap();
+    let src = std::fs::read_to_string(crate::common::plugin_root().join("engine/logic/tasklist-hygiene.js")).unwrap();
+    // Cargo raises the runtime limit for debug builds. Measure against the shipped CPU budget.
+    let soft = ah_engine::defaults::shipped("script.time_limit_ms").as_integer().unwrap() as u64;
+    let hard = (soft * ah_engine::defaults::num("script.time_hard_factor")).min(ah_engine::defaults::num("script.time_hard_cap_ms").max(soft));
+    ctx.with(|c| {
+        c.eval::<(), _>(src.as_str()).unwrap();
+        c.eval::<(), _>(
+            r#"
+            var ah = {cfg: k => k === 'task_window.states' ? {window:'w',backlog:'b'} : ['doing'],
+              settings:{num:()=>3,bool:()=>true}, clock:{now:()=>1}};
+            ah.cfgNum = () => 1;
+            var jx = {re:()=>/^T-(\d+) (\d+) (.*)$/};
+            var tk = {statusLc:t=>t.status};
+            var st = {tasks:[]}, open = [], reads = 0;
+            function row(id, n, extra) {
+                var r = Object.assign({id:id, n:n, p:1, createdBy:'me', state:'b'}, extra);
+                st.tasks.push(r); return r;
+            }
+            for(var i=1; i<=2048; i++) {
+                let id = String(i);
+                row(id,i);
+                open.push({get id(){reads++;return id;}, content:'T-'+id+' 1 example', status:'pending'});
+            }
+            row('__proto__',2050,{createdBy:'other'});
+            var last = row('__proto__',2051);
+            row('__proto__',2052,{archived:true,createdBy:'other'});
+            row('__proto__',2053,{recoveryStore:true,createdBy:'other'});
+            open.push({id:'__proto__'}, {id:2048,status:'doing'});
+        "#,
+        )
+        .unwrap();
+        let start = ah_engine::limits::thread_cpu_us();
+        let changed = c.eval::<bool, _>("twRank(st, open, [], 'me', false)").unwrap();
+        let elapsed = ah_engine::limits::thread_cpu_us() - start;
+        let reads = c.eval::<u32, _>("reads").unwrap();
+        eprintln!("twRank cpu_us={elapsed} id_reads={reads} hard_ms={hard}");
+        assert!(elapsed < hard * 1000, "rank used {elapsed} us of a {hard} ms CPU budget");
+        assert!(reads <= 2048 * 4, "ranking repeatedly scanned live ids: {reads}");
+        assert!(changed);
+        let states = c.eval::<String, _>("[st.tasks[0],st.tasks[1],st.tasks[2047],last].map(r=>r.state).join('')").unwrap();
+        assert_eq!(states, "wbwb");
+    });
+}
