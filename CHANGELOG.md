@@ -10,7 +10,7 @@ the update.
 
 Ships engine 0.3.61 and hook client 0.3.4.
 
-<!-- PENDING before release: #1533, #1536. Add each entry here once merged, then remove this line. -->
+<!-- PENDING before release: #1533. Add its entry here once merged, then remove this line. -->
 
 ### Workspace names (#1530)
 
@@ -48,6 +48,7 @@ Ships engine 0.3.61 and hook client 0.3.4.
 - Crash recovery keeps its evidence and combines repeated rollback requests; handover advice and task-owner advice are corrected (#1478, #1488).
 - Lower memory use at startup (#1523). Workspace stall checks run on the first silent tick (#1521, #1525). Retiring ingest workers finish without waiting out their timeout (#1492, #1512).
 - Event and agent logs keep spare room when trimmed, so they are no longer rewritten on every line (`health.log_low_water_pct`) (#1534).
+- A torn UTF-8 character no longer hides log history or stops log trimming, and one oversized row no longer empties the log (#1536).
 - `update` and deploy no longer abort when the installed plugin predates a new message (#1465, #1507).
 - `doctor` warns when a Codex hook is registered twice and tells project files from global ones (#1505).
 
