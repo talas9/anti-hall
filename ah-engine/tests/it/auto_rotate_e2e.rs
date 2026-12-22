@@ -692,6 +692,7 @@ fn every_step_comes_before_the_real_compaction() {
         free_reservations(&e);
         let p = e.home().join(format!(".anti-hall/context-pct/{SID}.json"));
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        e.at(tokens); // the transcript states the same size: a statusline record at a limit is measured against it (T-1175)
         std::fs::write(p, serde_json::json!({"pct": tokens as f64 / 10_000.0, "usedTokens": tokens, "maxTokens": 1_000_000, "ts": now_ms()}).to_string())
             .unwrap();
         let payload = serde_json::json!({"session_id": SID, "hook_event_name": "PreToolUse", "cwd": e.repo, "transcript_path": e.dir.join("tr.jsonl"), "tool_name": tool, "tool_input": input});
@@ -782,7 +783,7 @@ fn a_later_stop_renews_the_request_and_the_hold_is_counted_once() {
 #[test]
 fn a_stop_under_the_threshold_is_decided_from_the_stored_reading() {
     let e = Env::new("near-miss", Break::None);
-    e.ctx(100_000); // 50% of 200K: nowhere near the 95% rotation threshold
+    e.ctx_at(100_000, now_ms()); // 50% of 200K: nowhere near the 95% rotation threshold
     e.stop(Break::None);
     assert!(!e.request_path().exists(), "a reading far under the threshold still wrote a request (the stored reading was not used)");
     e.assert_no_script_error();
@@ -816,7 +817,7 @@ fn a_small_window_keeps_the_trigger_at_a_fraction_of_the_point() {
 #[test]
 fn a_stale_low_or_near_miss_reading_still_takes_the_full_path() {
     let near = Env::new("near-band", Break::None);
-    near.ctx(185_000); // 92.5%, fresh: the near-miss band
+    near.ctx_at(185_000, now_ms()); // 92.5%, fresh: the near-miss band
     near.stop(Break::None);
     assert!(near.request_path().is_file(), "a near-miss reading was trusted over the transcript");
     near.assert_no_script_error();
@@ -897,8 +898,13 @@ impl Env {
     /// Rewrites the transcript's usage to `tokens` of the 200k window (every other line kept).
     fn at(&self, tokens: u64) {
         let t = std::fs::read_to_string(self.dir.join("tr.jsonl")).unwrap();
-        std::fs::write(self.dir.join("tr.jsonl"), t.replace("\"cache_creation_input_tokens\":149000", &format!("\"cache_creation_input_tokens\":{tokens}")))
-            .unwrap();
+        let key = "\"cache_creation_input_tokens\":";
+        let mut parts = t.split(key);
+        let mut out = parts.next().unwrap_or_default().to_string();
+        for rest in parts {
+            out += &format!("{key}{tokens}{}", rest.trim_start_matches(|c: char| c.is_ascii_digit()));
+        }
+        std::fs::write(self.dir.join("tr.jsonl"), out).unwrap();
     }
 
     /// The latch as it stands before the first crossing (nothing fired yet).
@@ -1105,13 +1111,14 @@ fn a_check_that_hits_a_script_error_fails_the_test() {
 // ---- the mid-turn side (GH #1356 slice 2: fresh-pretool, PreToolUse) ----
 
 impl Env {
-    /// The session's context file at `tokens` of the 200k window, written now (the statusline's exact record): the ONLY context source
-    /// fresh-pretool reads.
+    /// The session at `tokens` of the 200k window: the transcript's usage and the session's context file (the statusline's record), written
+    /// now. A statusline record at or past a limit is measured against the transcript before it orders or refuses (T-1175), so the two agree.
     fn ctx(&self, tokens: u64) {
+        self.at(tokens);
         self.ctx_at(tokens, now_ms());
     }
 
-    /// The stored context reading of the session, stamped `ts`.
+    /// The stored context reading of the session alone, stamped `ts`: the transcript keeps its own size.
     fn ctx_at(&self, tokens: u64, ts: u64) {
         let d = self.home().join(".anti-hall/context-pct");
         std::fs::create_dir_all(&d).unwrap();

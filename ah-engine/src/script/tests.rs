@@ -887,7 +887,8 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         let mut ok = golden::intended(&got) == expect || policy;
         if c.get("watch").is_some() {
             let w = golden::watched_all_pub(c, &l);
-            let want = recorded_writes(check, &l.home, &c["writes"], &w);
+            // `writes_now` (beside `expect_now`): the state files that differ from the recorded ones on purpose
+            let want = recorded_writes(check, &l.home, c.get("writes_now").unwrap_or(&c["writes"]), &w);
             ok &= w == want;
             if w != want && shown < limit {
                 eprintln!("FILES differ on {check} n={}\n  expect={}\n  got   ={}", c["n"], want, w);
