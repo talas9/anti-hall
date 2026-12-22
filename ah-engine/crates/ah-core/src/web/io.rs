@@ -113,12 +113,13 @@ struct ClientRow {
     hist: Hist,
 }
 
-type DbErrors = [ErrorCount; DbKind::ALL.len()];
+type DbErrors = [ErrorCount; DbKind::all().len()];
 
 struct Reg {
     db_errors: DbErrors,
     sqlite: Vec<SqliteRow>,
     sqlite_overflow: ErrorCount,
+    uncoded_writer: ErrorCount,
     ids: Vec<&'static str>,
     needles: Vec<(usize, &'static str)>,
     stores: Vec<StoreRow>,
@@ -154,7 +155,7 @@ fn build() -> Option<Reg> {
     let nclients = defaults::num("io.max_clients") as usize;
     let codes = if defaults::has("io.max_sqlite_codes") { defaults::num("io.max_sqlite_codes") as usize } else { 0 };
     let mem_bytes = std::mem::size_of::<DbErrors>()
-        + std::mem::size_of::<ErrorCount>()
+        + std::mem::size_of::<[ErrorCount; 2]>()
         + codes * std::mem::size_of::<SqliteRow>()
         + ids.len() * std::mem::size_of::<StoreRow>()
         + nclients * (std::mem::size_of::<ClientRow>() + defaults::num("io.client_name_max") as usize);
@@ -166,6 +167,7 @@ fn build() -> Option<Reg> {
         db_errors: DbErrors::default(),
         sqlite: (0..codes).map(|_| SqliteRow::default()).collect(),
         sqlite_overflow: ErrorCount::default(),
+        uncoded_writer: ErrorCount::default(),
         stores: ids.iter().map(|_| StoreRow::default()).collect(),
         clients: (0..nclients).map(|_| ClientRow::default()).collect(),
         names: Mutex::new(vec![String::new(); nclients]),
@@ -238,9 +240,12 @@ pub fn hot_db_op(error: Option<&DbError>, write: bool) {
 /// Record the actual writer result once per failed job, including asynchronous
 /// submissions and writes whose callers have already timed out. This is a
 /// separate dimension from request errors, never another request or write.
-pub fn hot_db_writer_error(code: i32) {
-    if let Some(r) = reg() {
+pub fn hot_db_writer_error(error: &DbError) {
+    let Some(r) = reg() else { return };
+    if let Some(code) = error.sqlite_code() {
         r.sqlite_error(code, true);
+    } else if !matches!(error, DbError::Rejected(_)) {
+        r.uncoded_writer.record();
     }
 }
 
@@ -325,7 +330,7 @@ pub fn snapshot(args: &str) -> Value {
         let mut store = json!({"id": r.ids[i], "reads": s.reads.load(Relaxed), "writes": s.writes.load(Relaxed), "bytes_in": s.bytes_in.load(Relaxed), "bytes_out": s.bytes_out.load(Relaxed),
             "errors": s.errors.load(Relaxed), "last_ms": s.last_ms.load(Relaxed), "p50_us": quantile_us(&h, 50).0, "p50_over": quantile_us(&h, 50).1, "p95_us": quantile_us(&h, 95).0, "p95_over": quantile_us(&h, 95).1});
         if i == hot {
-            store["errors_by_kind"] = Value::Array(DbKind::ALL.into_iter().filter_map(|kind| {
+            store["errors_by_kind"] = Value::Array(DbKind::all().into_iter().filter_map(|kind| {
                 let entry = &r.db_errors[kind as usize];
                 let count = entry.count();
                 (count != 0 && !matches!(kind, DbKind::Rejected)).then(|| json!({"kind": kind.code(), "count": count, "last_ms": entry.last_ms.load(Relaxed)}))
@@ -337,6 +342,7 @@ pub fn snapshot(args: &str) -> Value {
                 (reads + writer_jobs != 0).then(|| json!({"code": row.code.load(Relaxed), "reads": reads, "writer_jobs": writer_jobs,
                     "last_ms": row.reads.last_ms.load(Relaxed).max(row.writer_jobs.last_ms.load(Relaxed))}))
             }).collect());
+            store["uncoded_writer_errors"] = json!({"count": r.uncoded_writer.count(), "last_ms": r.uncoded_writer.last_ms.load(Relaxed)});
             store["sqlite_overflow"] = json!(r.sqlite_overflow.count());
         }
         store
@@ -349,4 +355,18 @@ pub fn snapshot(args: &str) -> Value {
     }).collect();
     json!({"enabled": true, "at_ms": crate::health::now_ms(), "mem_bytes": r.mem_bytes, "budget": {"mem_soft_kb": defaults::num("io.mem_soft_kb"), "mem_hard_kb": defaults::num("io.mem_hard_kb"),
         "op_ns_soft": defaults::num("io.op_ns_soft"), "op_ns_hard": defaults::num("io.op_ns_hard")}, "bench": bench, "stores": stores, "clients": clients})
+}
+
+#[test]
+#[allow(clippy::panic)] // Missing registry slots are a fixture failure.
+fn sqlite_overflow_preserves_existing_codes() {
+    let Some(mut r) = build() else { panic!("registry disabled") };
+    r.sqlite.truncate(1);
+    r.sqlite_error(rusqlite::ffi::SQLITE_BUSY, true);
+    r.sqlite_error(rusqlite::ffi::SQLITE_FULL, true);
+    r.sqlite_error(rusqlite::ffi::SQLITE_BUSY, false);
+    assert_eq!(r.sqlite_overflow.count(), 1);
+    let Some(row) = r.sqlite.first() else { panic!("no slot") };
+    assert_eq!(row.code.load(Relaxed), rusqlite::ffi::SQLITE_BUSY);
+    assert_eq!((row.reads.count(), row.writer_jobs.count()), (1, 1));
 }

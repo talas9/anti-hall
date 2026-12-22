@@ -488,11 +488,19 @@ impl Db {
         let (tx, rx) = mpsc::sync_channel(1);
         let _wait = crate::deadline::waiting(defaults::text("storage.wait_label"), op.kind());
         let queued = self.enqueue(Job { op, reply: Some(tx) });
-        let done = queued.and_then(|()| match rx.recv_timeout(defaults::millis("storage.ack_timeout_ms")) {
-            Ok(result) => result,
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(DbError::Timeout),
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(DbError::Unavailable),
-        });
+        let done = match queued {
+            Err(e) => Err(e),
+            Ok(()) => match rx.recv_timeout(defaults::millis("storage.ack_timeout_ms")) {
+                Ok(result) => result,
+                Err(mpsc::RecvTimeoutError::Timeout) => Err(DbError::Timeout),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    // The writer may have committed before losing its reply. Report
+                    // its absence, but preserve the caller's unknown outcome (D23).
+                    crate::web::io::hot_db_op(Some(&DbError::Unavailable), true);
+                    return Err(DbError::Timeout);
+                }
+            },
+        };
         crate::web::io::hot_db_op(done.as_ref().err(), true);
         done
     }
@@ -737,8 +745,8 @@ fn commit_batch(conn: &mut Connection, batch: Vec<Job>, mem: &Mem, gate: &mut Co
     for (j, r) in batch.iter_mut().zip(&results) {
         if r.is_ok() {
             mem.committed(&j.op);
-        } else if let Some(code) = r.as_ref().err().and_then(DbError::sqlite_code) {
-            crate::web::io::hot_db_writer_error(code);
+        } else if let Err(error) = r {
+            crate::web::io::hot_db_writer_error(error);
         }
         if let Some(tx) = j.reply.take() {
             crate::discard::harmless(tx.send(r.clone())); // keep: the receiver is gone; nobody is waiting for the result
@@ -947,6 +955,49 @@ mod tests {
         assert_eq!(after["errors"], before["errors"]);
         assert_eq!(after["refusals"], before["refusals"].as_u64().unwrap() + 4);
         assert_eq!(after["sqlite_errors"], before["sqlite_errors"]);
+    }
+
+    #[test]
+    fn a_disconnected_ack_records_unavailable_but_keeps_the_commit_unknown() {
+        let d = TempDir::new("lost-ack");
+        let db = Db::open(&d.0).unwrap();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let original = lk(&db.tx).replace(tx);
+        let lost = std::thread::spawn(move || drop(rx.recv().unwrap()));
+        assert_eq!(db.write(Op::Barrier), Err(DbError::Timeout));
+        lost.join().unwrap();
+        *lk(&db.tx) = original;
+        let stats = hot_snapshot();
+        assert_eq!(stats["errors"], 1);
+        assert_eq!(stats["errors_by_kind"][0]["kind"], DbError::Unavailable.code());
+    }
+
+    #[test]
+    fn a_failed_submit_job_retains_the_extended_code_without_an_ack() {
+        let d = TempDir::new("failed-submit");
+        let db = Db::open(&d.0).unwrap();
+        let c = Connection::open(d.0.join("hot.db")).unwrap();
+        c.execute_batch("CREATE TRIGGER refuse BEFORE INSERT ON mailbox BEGIN SELECT RAISE(ABORT, 'fixture'); END;").unwrap();
+        db.submit(Op::Proj { project: "p".into(), write_id: String::new(), verb: ProjVerb::Put("value".into()) }).unwrap();
+        db.barrier().unwrap();
+        let stats = hot_snapshot();
+        assert_eq!(stats["errors"], 0);
+        assert_eq!(stats["sqlite_errors"][0]["code"], rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER);
+        assert_eq!(stats["sqlite_errors"][0]["writer_jobs"], 1);
+        assert_eq!(stats["uncoded_writer_errors"]["count"], 0);
+        crate::web::io::hot_db_writer_error(&DbError::Sql("private".into()));
+        assert_eq!(hot_snapshot()["uncoded_writer_errors"]["count"], 1);
+    }
+
+    #[test]
+    fn a_missing_column_preserves_the_sql_input_error_code() {
+        let d = TempDir::new("input");
+        let db = Db::open(&d.0).unwrap();
+        let err = db.read(|c| c.execute_batch("SELECT private_missing_column FROM mailbox")).unwrap_err();
+        assert_eq!(err.sqlite_code(), Some(rusqlite::ffi::SQLITE_ERROR));
+        let stats = hot_snapshot();
+        assert_eq!(stats["sqlite_errors"][0]["reads"], 1);
+        assert!(!stats.to_string().contains("private_missing_column"));
     }
 
     #[test]

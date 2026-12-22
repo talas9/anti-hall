@@ -179,9 +179,11 @@ pub enum DbError {
 
 impl From<rusqlite::Error> for DbError {
     fn from(e: rusqlite::Error) -> DbError {
-        match e.sqlite_error() {
-            Some(s) => DbError::Sqlite { err: e.to_string(), rc: s.extended_code.get() },
-            None => DbError::Sql(e.to_string()),
+        match &e {
+            rusqlite::Error::SqlInputError { error, .. } | rusqlite::Error::SqliteFailure(error, _) => {
+                DbError::Sqlite { err: e.to_string(), rc: error.extended_code.get() }
+            }
+            _ => DbError::Sql(e.to_string()),
         }
     }
 }
@@ -226,7 +228,9 @@ pub(crate) enum DbKind {
 }
 
 impl DbKind {
-    pub(crate) const ALL: [Self; 7] = [Self::Sql, Self::Schema, Self::Journal, Self::Busy, Self::Unavailable, Self::Timeout, Self::Rejected];
+    pub(crate) const fn all() -> [Self; 7] {
+        [Self::Sql, Self::Schema, Self::Journal, Self::Busy, Self::Unavailable, Self::Timeout, Self::Rejected]
+    }
 
     pub(crate) fn code(self) -> &'static str {
         match self {
