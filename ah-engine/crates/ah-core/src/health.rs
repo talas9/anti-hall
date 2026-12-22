@@ -212,10 +212,30 @@ fn append_event_line(line: &str) -> std::io::Result<()> {
 }
 
 fn append_to(p: &std::path::Path, line: &str) -> std::io::Result<()> {
-    trim_log(p);
+    append_locked(p, line, false)
+}
+
+/// Best effort for the hook client. Never queue behind another process's trim.
+pub fn log_event_if_unlocked(kind: &str, code: &str, detail: &str) {
+    crate::discard::harmless(append_locked(&file(log_name()), &event_line(kind, code, detail), true)); // keep: diagnostics must not delay a verdict
+}
+
+fn append_locked(p: &std::path::Path, line: &str, nonblocking: bool) -> std::io::Result<()> {
+    if nonblocking {
+        // Never become the trimmer either. Leave an oversized log for the
+        // next regular append and do not grow it with best-effort notes.
+        if std::fs::metadata(p).is_ok_and(|m| m.len() > defaults::num("health.log_cap")) {
+            return Ok(());
+        }
+    } else {
+        trim_log(p);
+    }
     let lock = log_lock(p);
     // an unlockable log is still appended to, only unordered against a trim
-    let _shared = lock.as_ref().is_some_and(|l| flock(l, libc::LOCK_SH));
+    let op = if nonblocking { libc::LOCK_SH | libc::LOCK_NB } else { libc::LOCK_SH };
+    if lock.as_ref().is_some_and(|l| !flock(l, op)) && nonblocking {
+        return Ok(());
+    }
     std::fs::OpenOptions::new().create(true).append(true).open(p)?.write_all(line.as_bytes())
 }
 
@@ -1619,6 +1639,22 @@ mod tests {
         assert!(beat(start, "/old/place/ah-engine (deleted)").names_running(), "another exe path, same generation");
         assert!(beat(start, "").names_running(), "an unrecorded exe, same generation");
         assert!(!beat(start + 1, "/old/place/ah-engine").names_running(), "another start time is another generation");
+    }
+
+    #[test]
+    fn a_client_note_never_takes_on_log_trimming_even_with_a_free_lock() {
+        let d = crate::testtmp::path(format!("client-trim-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("client.log");
+        let cap = defaults::num("health.log_cap");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(cap + 1).unwrap();
+        append_locked(&path, "client note\n", true).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), cap + 1);
+        file.set_len(0).unwrap();
+        append_locked(&path, "client note\n", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "client note\n");
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
