@@ -282,6 +282,69 @@ fn owner_level(r: &Row, args: &[String]) -> bool {
     has_owner_argument(r, args) || r.roles.iter().all(|role| owner_roles.contains(role))
 }
 
+/// Whether a hook payload is a subagent's, read as the role guard reads it (`coordinator.subagentByPayload` in `00-core.js`): a
+/// Codex payload (every `coordinator_work.codex_markers` field a non-empty string) is one when an agent marker is present and not
+/// null, any other when a marker is truthy.
+pub fn subagent_payload(p: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    let codex = defaults::list("coordinator_work.codex_markers").iter().all(|k| p.get(k).and_then(Value::as_str).is_some_and(|s| !s.is_empty()));
+    defaults::list("coordinator_work.agent_markers").iter().any(|k| match p.get(k) {
+        None | Some(Value::Null) => false,
+        Some(_) if codex => true,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+        Some(_) => true,
+    })
+}
+
+/// The refusal for a subagent's Bash command whose role guard could not answer: the first owner-level engine call in `cmd`, in the
+/// guard's own words; `None` when there is none, or the guard is switched off or skipped. The reading is deliberately wider than the
+/// guard's: quoting is dropped and every operator ends a command, so quoted text naming an owner call is refused too. A program
+/// name the shell builds from a variable is not seen.
+pub fn unanswered_refusal(cmd: &str, env: &RequestEnv) -> Option<String> {
+    let settings = crate::checks::git::util::Settings::from_env(env);
+    if !crate::checks::guardkit::settings::get_bool(&settings, defaults::shipped("roles.sw_guard"))
+        || crate::checks::guardkit::settings::is_skipped(&settings, defaults::text("roles.guard_name"))
+    {
+        return None;
+    }
+    let (separators, dropped) = (defaults::text("roles.fallback_separators"), defaults::text("roles.fallback_dropped"));
+    let text: String = cmd.replace("\\\n", "").chars().filter(|c| !dropped.contains(*c)).collect();
+    text.split(|c| separators.contains(c)).find_map(|command| owner_call_refusal(command, env))
+}
+
+/// [`unanswered_refusal`] for one command: every word that names the engine (or a script that wraps one of its verbs) starts a call.
+fn owner_call_refusal(command: &str, env: &RequestEnv) -> Option<String> {
+    let programs = defaults::list("owner_force.engine_programs");
+    let value_flags = defaults::list("owner_force.value_flags");
+    let scripts = defaults::raw("roles.engine_scripts");
+    let words: Vec<&str> = command.split_whitespace().collect();
+    words.iter().enumerate().find_map(|(at, word)| {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        let mut rest = words.get(at + 1..).unwrap_or_default().iter();
+        let verb = match scripts.get(name) {
+            Some(script) => script.str_field("verb"),
+            None if programs.contains(&name) => loop {
+                let w = *rest.next()?;
+                if !w.starts_with('-') {
+                    break w;
+                }
+                if value_flags.contains(&w) {
+                    rest.next();
+                }
+            },
+            None => return None,
+        };
+        let args = crate::ownerforce::strip_flag(&rest.map(|w| w.to_string()).collect::<Vec<_>>());
+        let row = row_for("subagent", verb, &args)?;
+        if !owner_level(&row, &args) {
+            return None;
+        }
+        check_role("subagent", verb, &args, env, &RequestHarness::default()).err()
+    })
+}
+
 fn owner_hint(verb: &str, mut refusal: String) -> String {
     if defaults::list("mesh_write.roles_afk_hint_verbs").contains(&verb) {
         refusal.push(' ');

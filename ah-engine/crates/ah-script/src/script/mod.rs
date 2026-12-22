@@ -968,7 +968,24 @@ fn verdict_of(v: &Value) -> Result<Option<Verdict>, String> {
 pub fn failed(name: &str, event: &str, why: &str) -> Verdict {
     crate::discard::note("script_error", &format!("{name}: {why}"));
     crate::telemetry::emit::queue(crate::telemetry::emit::script_failure(name, event));
-    with_notice(name, event, why, failure_verdict(name, event, why, failure_mode(name)))
+    role_hold(name, event).unwrap_or_else(|| with_notice(name, event, why, failure_verdict(name, event, why, failure_mode(name))))
+}
+
+/// The role guard (`roles.guard_check`) could not answer: its failure mode allows, but never a subagent's owner-level engine call
+/// (the command line cannot see that the caller is a subagent). Every other check, call and caller: `None`.
+fn role_hold(name: &str, event: &str) -> Option<Verdict> {
+    // an older plugin has no such key
+    if defaults::shipped_if_present("roles.guard_check").and_then(defaults::V::as_str) != Some(name)
+        || !defaults::list("dispatch.guard_events").contains(&event)
+    {
+        return None;
+    }
+    let command = CALL.with(|c| {
+        let c = c.borrow();
+        let call = c.as_ref()?;
+        call.get("subagent")?.as_bool()?.then(|| call.get("tool_input")?.get("command")?.as_str().map(str::to_string))?
+    })?;
+    CALL_ENV.with(|e| crate::roles::unanswered_refusal(&command, &e.borrow())).map(Verdict::Block)
 }
 
 /// A script or shared library failed before its decision function could run. Keep the repair/read path available, while
@@ -987,6 +1004,9 @@ fn load_failed(name: &str, event: &str, payload: &Value, env: &RequestEnv, why: 
         crate::health::log_event(defaults::text("script.load_error_kind"), counter, why);
         crate::telemetry::emit::queue(crate::telemetry::emit::script_failure(counter, event));
         crate::obs::counters::advisory(counter, defaults::text("script.load_error_metric"));
+    }
+    if let Some(v) = role_hold(name, event) {
+        return v;
     }
     let notice = if first {
         let shown: String = why.lines().next().unwrap_or_default().chars().take(defaults::num("script.load_error_max_chars") as usize).collect();
@@ -1031,7 +1051,7 @@ fn load_repair_call(name: &str, payload: &Value, env: &RequestEnv) -> bool {
 /// that could not run it): the same failure policy as [`failed`], so a deferral never reaches a Node hook that is not launched.
 pub fn unanswered(name: &str, event: &str) -> Verdict {
     let why = defaults::text("script.msg_unanswered");
-    with_notice(name, event, why, failure_verdict(name, event, why, failure_mode(name)))
+    role_hold(name, event).unwrap_or_else(|| with_notice(name, event, why, failure_verdict(name, event, why, failure_mode(name))))
 }
 
 /// The decision for a call ended by its wall-clock backstop (`script.wall_limit_factor`) before its CPU limit: the interpreter thread
@@ -1049,7 +1069,7 @@ pub fn starved_verdict(name: &str, event: &str, payload: &Value, why: &str) -> V
     }
     crate::discard::note("script_error", &format!("{name}: {why}"));
     crate::telemetry::emit::queue(crate::telemetry::emit::script_failure(name, event));
-    with_notice(name, event, why, Verdict::Allow)
+    role_hold(name, event).unwrap_or_else(|| with_notice(name, event, why, Verdict::Allow))
 }
 
 thread_local! {
@@ -1075,7 +1095,10 @@ pub fn set_call(payload: &Value) {
 /// Refresh the current check's payload without restarting accounting for its dispatch request.
 pub fn set_check_call(payload: &Value) {
     CALL_CWD.with(|c| *c.borrow_mut() = payload.get("cwd").and_then(Value::as_str).map(str::to_string));
-    let call = payload.get("tool_name").map(|t| serde_json::json!({"tool_name": t, "tool_input": payload.get("tool_input").cloned().unwrap_or(Value::Null)}));
+    let call = payload.get("tool_name").map(|t| {
+        let subagent = crate::roles::subagent_payload(payload);
+        serde_json::json!({"tool_name": t, "tool_input": payload.get("tool_input").cloned().unwrap_or(Value::Null), "subagent": subagent})
+    });
     CALL.with(|c| *c.borrow_mut() = call);
 }
 
