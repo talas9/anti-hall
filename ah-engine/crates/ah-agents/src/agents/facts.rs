@@ -610,7 +610,7 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
             class = "merge".into();
         } else if ran_hit("deploy") {
             class = "deploy".into();
-        } else if seg_hit("test") {
+        } else if run_hit("test") {
             // at the program a command runs (PR #1533): `long_job && echo jest` runs no test
             class = "test".into();
         } else if pat("build").is_some_and(|r| r.is_match(arg)) {

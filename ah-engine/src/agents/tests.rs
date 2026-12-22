@@ -690,6 +690,61 @@ fn a_test_word_in_an_argument_holds_nothing_off_1533() {
     }
 }
 
+/// PR #1533, third review: a test run is seen behind the wrappers, runners, keywords and `bash -c` it was credited behind before, and a path
+/// or a word that only contains a test name is still none. Each command is in flight in a scenario of its own (a burn episode bounds how
+/// many test runs hold the pause off).
+#[test]
+fn a_test_run_is_seen_behind_its_wrappers_1533() {
+    let mut wrong = Vec::new();
+    for (k, (cmd, holds)) in [
+        ("uv run pytest", true),
+        ("uv run --with pytest-cov pytest -x", true),
+        (".venv/bin/pytest", true),
+        (".venv/bin/python -m pytest", true),
+        ("env A=1 cargo test", true),
+        ("taskpolicy -c utility nice -n 19 cargo test", true),
+        ("lockf -k /tmp/l cargo nextest run", true),
+        ("cargo +nightly test", true),
+        ("bash -c \"cargo test\"", true),
+        ("bash -lc 'cd w && nice cargo test'", true),
+        ("for i in 1 2; do cargo test; done", true),
+        ("if ! npm run test:unit; then echo no; fi", true),
+        ("ls .venv/bin/pytest", false),
+        ("cat pytest.ini", false),
+        ("./pytest/setup.sh", false),
+        ("./run-pytest-later", false),
+        ("pytest-watch-config --print", false),
+        ("echo ';' cargo test", false),
+        ("bash -c \"echo cargo test\"", false),
+        ("bash cargo test", false),
+        ("uv run python tools/pytest.py", false),
+        ("uv add --dev pytest", false),
+        ("nice rg pytest", false),
+        ("command -v pytest", false),
+        ("for t in cargo test; do echo $t; done", false),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let h = home(&format!("burn1533-wrap{k}"));
+        let n = now0();
+        let p = sess(&h, "s1");
+        let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("s1.json");
+        write(&p, &[prompt(n - 7 * MIN, "/w"), asst(n - 6 * MIN, "m0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+        let mut st = State::default();
+        ticks(&h, &mut st, &[n - 5 * MIN]);
+        append(&p, &[asst(n + MIN, "m1", 3_500_000, 10, json!([{"type": "text", "text": "planning"}]), None)]);
+        ticks(&h, &mut st, &[n + 2 * MIN]);
+        assert!(marker.exists(), "no call in flight: the pause stands");
+        append(&p, &[tool(n + 3 * MIN, "mu", 10, "u", "Bash", json!({"command": cmd}))]);
+        ticks(&h, &mut st, &[n + 3 * MIN + MIN / 2]);
+        if marker.exists() == *holds {
+            wrong.push(format!("`{cmd}` is {} test run", if *holds { "a" } else { "no" }));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Issue #1531: `cd ~`, `cd ~/dir`, `cd $HOME/dir` and `cd ${HOME}/dir` are followed to the account's home directory, so repo state is
 /// read from the clone the agent changed into; any other expansion stays unresolved.
 #[test]
