@@ -30,6 +30,27 @@ fn list(v: &'static V, k: &str) -> Vec<&'static str> {
     v.get(k).map(V::strings).unwrap_or_default()
 }
 
+/// The text env splits (`env -S`) with env's blanks (space, tab, newline, VT, FF, CR) as spaces where no env quote or escape holds
+/// them (`envBlanks` in command.js).
+fn env_blanks(text: &str) -> String {
+    let (mut out, mut quote) = (String::with_capacity(text.len()), None::<char>);
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            out.push(c);
+            out.extend(chars.next());
+            continue;
+        }
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if c == '\'' || c == '"' => quote = Some(c),
+            _ => {}
+        }
+        out.push(if quote.is_none() && matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r') { ' ' } else { c });
+    }
+    out
+}
+
 /// The word's last path component.
 fn base(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
@@ -211,8 +232,18 @@ impl Walk<'_> {
                 }
                 let moved = has(&moving) || cand.assigns.iter().any(|i| ws.get(*i).is_some_and(|w| elsewhere(w)));
                 let d = if moved { None } else { dir.clone() };
+                // env splits its own value on its own blanks; a wrapper with a shell option (flock -c) hands it to a shell
+                let append = defaults::list("shell.wrapper_split_append");
+                let env = cand.chain.iter().any(|c| append.contains(&c.as_str()));
+                let shell =
+                    !env || cand.chain.iter().any(|c| !append.contains(&c.as_str()) && grammar.rows.get(c.as_str()).is_some_and(|r| !r.short_split.is_empty()));
                 for code in &cand.splits {
-                    self.code(code, d.clone(), depth + 1);
+                    if env {
+                        self.code(&env_blanks(code), d.clone(), depth + 1);
+                    }
+                    if shell {
+                        self.code(code, d.clone(), depth + 1);
+                    }
                 }
                 if cand.splits.is_empty() {
                     self.command(ws.get(cand.idx..).unwrap_or_default(), d, depth + 1);

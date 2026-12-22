@@ -3738,6 +3738,63 @@ fn inline_code_behind_a_flag_holding_other_white_space_is_still_judged_t1148() {
     assert!(open.is_empty(), "must be refused: {open:#?}");
 }
 
+/// T-1148: env splits its `-S` text itself, on space, tab, newline, VT, FF and CR (measured with printf, macOS and GNU env), so the
+/// command in it is judged on those words by the command guard. Judged only, never run.
+#[test]
+fn an_env_split_string_is_cut_on_envs_blanks_t1148() {
+    let h = home("t1148-envsplit");
+    std::fs::create_dir_all(format!("{h}/proj/.git/refs/heads")).unwrap();
+    std::fs::write(format!("{h}/proj/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    let e = RequestEnv::from_pairs([("HOME", h.as_str()), ("CLAUDE_CODE_ENTRYPOINT", "cli"), ("ANTIHALL_INGEST_DRY_RUN", "1")]);
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "session_id": "s", "cwd": format!("{h}/proj"), "tool_input": {"command": c}});
+        match run_forced("command", &p, &e) {
+            Some(Some(Verdict::Block(_))) => true,
+            Some(Some(Verdict::Exact(x))) => x.code == 2,
+            _ => false,
+        }
+    };
+    let (mut open, mut wrong) = (Vec::new(), Vec::new());
+    for b in ["\t", "\n", "\r", "\u{b}", "\u{c}"] {
+        for c in [
+            format!("env -S'npm{b}test'"),
+            format!("env -S 'npm{b}test'"),
+            format!("env -iS'npm{b}test'"),
+            format!("env --split-string='npm{b}test'"),
+            format!("env --split-string 'npm{b}test'"),
+            format!("nice env -S'npm{b}test'"),
+            format!("env -S'sh{b}-c{b}\"ls\nnpm test\"'"),
+        ] {
+            if !blocked(&c) {
+                open.push(c);
+            }
+        }
+        // a quoted argument of the program env runs stays one, and the words after the -S text are the shell's: env splits neither
+        for c in [format!("env -S'printf \"%s\" \"npm{b}test\"'"), format!("env -S'nice' 'npm{b}test'")] {
+            if blocked(&c) {
+                wrong.push(c);
+            }
+        }
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(open.is_empty(), "must be refused: {open:#?}");
+    assert!(wrong.is_empty(), "must pass: {wrong:#?}");
+}
+
+/// T-1148: the words read for a refusal (the role guard that cannot answer) are cut on env's blanks too; flock's `-c` text stays
+/// shell code.
+#[test]
+fn a_refusal_reads_an_env_split_string_on_envs_blanks_t1148() {
+    crate::defaults::init().unwrap();
+    for b in ["\t", "\n", "\r", "\u{b}", "\u{c}"] {
+        let c = format!("env -S'ah-engine{b}restore'");
+        assert_eq!(crate::script::shell_runs::calls(&c), vec![vec!["ah-engine".to_string(), "restore".to_string()]], "{c:?}");
+    }
+    // flock hands its -c text to a shell, where a newline ends a command
+    let two = crate::script::shell_runs::calls("flock /tmp/l -c 'ls\nah-engine restore'");
+    assert_eq!(two, [vec!["ls".to_string()], vec!["ah-engine".to_string(), "restore".to_string()]]);
+}
+
 /// PR #1533, third review: `git -C` follows the rules a `cd` follows (the home words expanded, nothing else that is not literal), a commit
 /// is found behind the wrappers of shell.wrapper_grammar, and a directory that cannot be resolved, or that an option or a variable
 /// moves elsewhere, is unknown.

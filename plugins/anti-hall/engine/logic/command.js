@@ -2649,6 +2649,33 @@ function extractShellCPayloadRaw(segment) {
   return payloads.join('\n');
 }
 
+// env splits its -S text itself, on space, tab, newline, VT, FF and CR (more than the shell does): those outside env's quotes and
+// escapes become spaces, so the command is judged on the words env runs.
+function envBlanks(text) {
+  let out = '', q = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\' && i + 1 < text.length) { out += c + text[++i]; continue; }
+    if (q) { if (c === q) q = ''; out += c; continue; }
+    if (c === "'" || c === '"') q = c;
+    out += c === '\t' || c === '\n' || c === '\v' || c === '\f' || c === '\r' ? ' ' : c;
+  }
+  return out;
+}
+function envSplitText(split) {
+  const spaced = envBlanks(split);
+  const words = tokenizeQuoted(spaced);
+  return words.length === 1 ? envBlanks(words[0]) : spaced;
+}
+// The texts the split values of one candidate run: env's reading for an env in its chain, the shell's for a wrapper that hands its value
+// to a shell (flock -c). With both in one chain, both readings are judged.
+function splitTexts(cand, split) {
+  const g = wgGrammar();
+  const env = cand.chain.some(function (n) { return g.splitAppend.indexOf(n) >= 0; });
+  const shell = !env || cand.chain.some(function (n) { return g.splitAppend.indexOf(n) < 0 && !!(g.rows.get(n) || {}).short_split; });
+  return (env ? [envSplitText(split)] : []).concat(shell ? [commandSplitText(split)] : []);
+}
+
 // `env -S VALUE` / `--split-string VALUE` / `-SVALUE` / `--split-string=VALUE`: env splits VALUE
 // into the command it runs (the rest of the words follow it). Returns that command string, or ''.
 function commandSplitText(split) {
@@ -2660,7 +2687,7 @@ function extractEnvSplitPayload(segment) {
     const wrapped = commandWrapperCandidates(segment);
     return wrapped.parsed.cands.flatMap(function (c) {
       const tail = wrapped.tokens.raws.slice(c.idx).join(' ');
-      return c.splits.map(function (split) { return commandSplitText(split) + (tail ? ' ' + tail : ''); });
+      return c.splits.flatMap(function (split) { return splitTexts(c, split); }).map(function (text) { return text + (tail ? ' ' + tail : ''); });
     }).join('\n');
   });
 }
