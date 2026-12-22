@@ -34,21 +34,7 @@ fn git_and_timeout() -> (String, u64) {
 /// Run git with `args` in `dir`; its stdout when it exited with one of `ok_exits` (the status), else None (missing, failed, timed out).
 fn git(dir: &Path, args: &[&str], ok_exits: &[i32], until: Instant) -> Option<(i32, Vec<u8>)> {
     let (bin, _) = git_and_timeout();
-    let left = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
-    let mut cmd = std::process::Command::new(&bin);
-    cmd.arg(cfg().str_field("dir_flag")).arg(dir).args(args);
-    for a in list("env") {
-        if let Some((k, v)) = a.split_once('=') {
-            cmd.env(k, v);
-        }
-    }
-    for k in list("env_remove") {
-        cmd.env_remove(k);
-    }
-    let until = until.min(Instant::now() + crate::deadline::share(left));
-    let o = crate::proc::run_by(cmd, &bin, until, Duration::from_millis(num("poll_ms"))).ok()?;
-    let code = o.status.code()?;
-    ok_exits.contains(&code).then_some((code, o.stdout))
+    crate::script::host_git::run_git(&bin, dir, args, ok_exits, until)
 }
 
 /// The repository `dir` is in (its canonical top-level directory) and its state hash, or None (no repo, git missing, failed, timeout).

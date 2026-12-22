@@ -3007,7 +3007,7 @@ fn burn_breaker_blocks_a_flagged_subagent_except_commit_push_status_and_its_repo
     std::fs::write(format!("{dir}/old.json"), json!({"ts": 1u64, "tokens": 3_500_000u64, "agent": "old"}).to_string()).unwrap();
     let blocked = |p: Value| matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2);
     let bash = |c: &str| json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
-    assert!(blocked(json!({"tool_name": "Read", "agent_id": "a1", "tool_input": {"file_path": "/x"}})));
+    assert!(!blocked(json!({"tool_name": "Read", "agent_id": "a1", "tool_input": {"file_path": "/x"}})), "issue #1531: Read only looks");
     assert!(blocked(bash("cargo test")));
     assert!(blocked(bash("git commit -m x; rm -rf y")));
     assert!(blocked(bash("git status | tee out")));
@@ -3169,6 +3169,7 @@ fn burn_breaker_blocks_every_reviewed_bypass_and_lifts_only_on_a_real_commit() {
         "rm -rf ../target",
         "git commit -m 'x' && rm -rf a/target ~",
         "cd /w && git -c core.pager=./e log",
+        "git commit --allow-empty -m 'x'", // PR #1533: an empty commit is no outcome
     ]
     .iter()
     .map(|s| s.to_string())
@@ -3176,16 +3177,16 @@ fn burn_breaker_blocks_every_reviewed_bypass_and_lifts_only_on_a_real_commit() {
     .collect();
     let open: Vec<&String> = bypasses.iter().filter(|b| !blocked(b)).collect();
     assert!(open.is_empty(), "must be blocked: {open:?}");
-    // PR #472: a lone commit whose message holds inert text (a CR, a backtick or backslash in single quotes, a variable, an unbalanced quote
-    // that makes the shell refuse the line) runs no second command: exempt per call, no lift
-    for inert in ["git commit -m 'a\rb'", "git commit -m 'a`id`b'", "git commit -m 'a\\b'", "git commit -m \"a${HOME}b\"", "git commit -m 'unbalanced"] {
+    // PR #472: a lone commit whose message holds inert text (a backtick or backslash in single quotes, a variable, an unbalanced quote
+    // that makes the shell refuse the line) runs no second command: exempt per call, no lift (a CR is refused: burn.shell_space, PR #1533)
+    for inert in ["git commit -m 'a`id`b'", "git commit -m 'a\\b'", "git commit -m \"a${HOME}b\"", "git commit -m 'unbalanced"] {
         assert!(!blocked(inert), "a lone commit is exempt: {inert:?}");
     }
     for ok in [
         "git commit -m 'x'",
         "git commit -m \"x y\"",
         "git commit -a -m 'fix(x): y (z) #12'",
-        "git commit --allow-empty -m 'x'",
+        "git commit -q -m 'x'",
         "git commit -F notes/msg.txt",
         "git commit -F /w/scratchpad/msg.txt",
         "git -C /w commit -m 'x'",
@@ -3239,6 +3240,669 @@ fn burn_breaker_blocks_every_reviewed_bypass_and_lifts_only_on_a_real_commit() {
     let _ = run_forced("burn-breaker", &p, &e);
     assert!(!std::path::Path::new(&marker).exists(), "a report write must lift the breaker");
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
+/// A git work tree for a commit-lift test, OUTSIDE every temp directory (agent_tracker.repo_state.tmp_prefixes: a commit in a scratch
+/// repository is no outcome, PR #1533): under this crate's target directory, one tracked file committed. Returns its path; `git` runs
+/// git in it with an isolated configuration.
+fn work_repo(tag: &str) -> String {
+    let w = format!("{}/target/ah-test-repos/{tag}-{}", env!("CARGO_MANIFEST_DIR"), std::process::id());
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: a leftover of an earlier run
+    std::fs::create_dir_all(&w).unwrap();
+    std::fs::write(format!("{w}/f.txt"), "v0\n").unwrap();
+    repo_git(&w, &["init", "-q"]);
+    repo_git(&w, &["add", "-A"]);
+    repo_commit_before(&w, "init"); // before any call under test began: a repository's first commit counts too
+    w
+}
+
+fn repo_git(w: &str, args: &[&str]) {
+    let o = std::process::Command::new("git")
+        .current_dir(w)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+}
+
+/// A real change in `w`, committed the way the agent's call would have.
+fn repo_change(w: &str, n: usize) {
+    std::fs::write(format!("{w}/f.txt"), format!("v{n}\n")).unwrap();
+    repo_git(w, &["commit", "-qam", "work"]);
+}
+
+/// [`repo_change`] made a minute ago, before the call under test began.
+fn repo_change_before(w: &str, n: usize) {
+    std::fs::write(format!("{w}/f.txt"), format!("v{n}\n")).unwrap();
+    repo_commit_before(w, "before");
+}
+
+/// Commit what is changed in `w` with the time of a minute ago.
+fn repo_commit_before(w: &str, msg: &str) {
+    let ago = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 60;
+    let o = std::process::Command::new("git")
+        .current_dir(w)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_COMMITTER_DATE", format!("@{ago} +0000"))
+        .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-qam", msg])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+/// Issue #1531 (1): the PostToolUse result of a successful commit lifts the pause at once, so the call right after it is allowed
+/// (before: the marker stayed until the tracker's next tick, every 60 s, and every call in between was blocked). A commit that did not land
+/// (a failed result, an exit code, a `;` chain that hides one), a call that is no commit and an agent with no marker change nothing.
+#[test]
+fn burn_breaker_a_successful_commit_result_lifts_the_pause_at_once_1531() {
+    let h = home("burn-breaker-1531-post");
+    let e = env(&h);
+    let w = work_repo("1531-post");
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = format!("{dir}/a1.json");
+    let raise = || {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&marker, json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    };
+    let pre = |c: &str| json!({"tool_name": "Bash", "agent_id": "a1", "cwd": w, "tool_input": {"command": c}});
+    let blocked = |p: &Value| matches!(run_forced("burn-breaker", p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2);
+    let post_in = |cwd: &str, c: &str, resp: Value| {
+        let p =
+            json!({"tool_name": "Bash", "agent_id": "a1", "cwd": cwd, "tool_input": {"command": c}, "tool_response": resp, "hook_event_name": "PostToolUse"});
+        let got = super::run_forced("burn-breaker", &p, &Value::Null, "PostToolUse", &e);
+        assert_eq!(got, Some(Some(Verdict::Allow)), "PostToolUse never blocks: {c}");
+    };
+    let post = |c: &str, resp: Value| post_in(&w, c, resp);
+    let ok = json!({"stdout": "[x 1a2b3c] msg\n 1 file changed", "stderr": "", "interrupted": false});
+    // the reported case: the call right after a successful commit is allowed
+    raise();
+    assert!(blocked(&pre("cargo test")), "paused before the commit");
+    assert!(!blocked(&pre("git commit -am 'work'")), "the commit itself passes");
+    assert!(std::path::Path::new(&marker).exists(), "and does not lift the pause before it lands");
+    repo_change(&w, 1);
+    post("git commit -am 'work'", ok.clone());
+    assert!(!std::path::Path::new(&marker).exists(), "the successful result lifts the pause now");
+    assert!(!blocked(&pre("cargo test")), "the call right after the commit is allowed");
+    let cmds = [
+        "git add -A && git commit -m 'work'".to_string(),
+        format!("cd {w} && git commit -a -m 'work (a, b)'"),
+        format!("git -C {w} commit -m 'x'"),
+        "git commit -m \"$(cat <<'EOF'\nfix(burn): body with $PATH and a << b\n\nmore\nEOF\n)\"".to_string(),
+    ];
+    for (k, c) in cmds.iter().enumerate() {
+        raise();
+        let _ = blocked(&pre(c)); // the PreToolUse pass records when the call began
+        repo_change(&w, 10 + k);
+        post_in(if k == 1 || k == 2 { "/" } else { &w }, c, ok.clone());
+        assert!(!std::path::Path::new(&marker).exists(), "a landed commit lifts the pause: {c:?}");
+    }
+    // nothing lifts when the commit did not land or cannot be shown to have (here HEAD did move: the result decides)
+    let mut k = 0;
+    for (c, resp) in [
+        ("git commit -m 'work'", json!({"stdout": "", "stderr": "nothing to commit", "interrupted": false, "exit_code": 1})),
+        ("git commit -m 'work'", json!({"stdout": "", "interrupted": true})),
+        ("git commit -m 'work'", json!({"is_error": true})),
+        ("git commit -m 'work'", json!("nothing to commit, working tree clean")),
+        ("git commit -m 'work'", json!("error: pathspec")),
+        ("git commit -m 'work'", Value::Null),
+        ("git commit -m 'work'; git status", ok.clone()),
+        ("git commit -m 'work'\ngit status", ok.clone()),
+        ("git status", ok.clone()),
+        ("git add -A", ok.clone()),
+        ("git push origin x", ok.clone()),
+        ("git -c core.hooksPath=/t commit -m x", ok.clone()),
+        ("git -c user.name=talas9 -c user.email=t@example.invalid commit -m 'x'", ok.clone()),
+        ("git -c user.name=a -c core.pager=./e commit -m x", ok.clone()),
+        ("git -c user.name=a -c alias.commit=!./e commit -m x", ok.clone()),
+        ("git commit -m 'x' && touch /x || true", ok.clone()),
+        // PR #1533 (item 5): no positive evidence of success, no lift (a Codex PostToolUse result shape is unverified)
+        ("git commit -m 'work'", json!("Process exited with code 1\nOutput:\nerror: x")),
+        ("git commit -m 'work'", json!("Exit code: 128\nOutput:\nfatal: x")),
+        ("git commit -m 'work'", json!("[main 1a2b3c] work\n 1 file changed")),
+        ("git commit -m 'work'", json!({})),
+        ("git commit -m 'work'", json!({"output": "[main 1a2b3c] work"})),
+        ("git commit -m 'work'", json!({"stdout": "[main 1a2b3c] work"})),
+        ("git commit -m 'work'", json!({"output": "x", "exit_code": 2})),
+        ("git commit -m 'work'", json!({"stdout": "x", "interrupted": false, "exitCode": 1})),
+        ("git commit -m 'work'", json!(0)),
+    ] {
+        raise();
+        k += 1;
+        let _ = blocked(&pre(c));
+        repo_change(&w, 100 + k);
+        post(c, resp.clone());
+        assert!(std::path::Path::new(&marker).exists(), "must not lift: {c:?} with {resp}");
+    }
+    // positive evidence of success lifts: an explicit zero exit (a field, or the exit line of a plain-text result) or Claude's success
+    // shape (its PostToolUse runs only after a success)
+    for (i, resp) in [
+        json!("Process exited with code 0\nOutput:\n[main 1a2b3c] work"),
+        json!("Exit code: 0\nWall time: 0.1 seconds\nOutput:\n[main 1a2b3c] work"),
+        json!({"output": "[main 1a2b3c] work", "exit_code": 0}),
+        json!({"stdout": "[main 1a2b3c] work", "stderr": "", "interrupted": false}),
+    ]
+    .iter()
+    .enumerate()
+    {
+        raise();
+        let _ = blocked(&pre("git commit -m 'work'"));
+        repo_change(&w, 200 + i);
+        post("git commit -m 'work'", resp.clone());
+        assert!(!std::path::Path::new(&marker).exists(), "lifts on {resp}");
+    }
+    // the main session (no agent_id) and an agent with no marker are untouched
+    raise();
+    repo_change(&w, 300);
+    let p = json!({"tool_name": "Bash", "cwd": w, "tool_input": {"command": "git commit -m 'work'"}, "tool_response": ok, "hook_event_name": "PostToolUse"});
+    assert_eq!(super::run_forced("burn-breaker", &p, &Value::Null, "PostToolUse", &e), Some(Some(Verdict::Allow)));
+    assert!(std::path::Path::new(&marker).exists(), "another session's commit is not this agent's");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+}
+
+/// PR #1533 review (P1): a commit that changes nothing is no outcome. The PostToolUse lift needs HEAD's tree to have changed in a
+/// real work tree outside the temp directories (agent_tracker.repo_state, the judge the tracker's commit credit shares): an empty
+/// commit, `--amend --no-edit` with nothing staged, a commit in a scratch repository under a temp directory, a directory that is no
+/// repository and a `cd` that cannot be followed lift nothing, and `--allow-empty` is no longer a commit the pause lets through.
+#[test]
+fn burn_breaker_a_commit_lifts_only_when_it_changed_the_tree_1533() {
+    let h = home("burn-breaker-1533-tree");
+    let e = env(&h);
+    let w = work_repo("1533-tree");
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = format!("{dir}/a1.json");
+    let raise = || {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&marker, json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    };
+    let ok = json!({"stdout": "[x 1a2b3c] msg", "stderr": "", "interrupted": false});
+    // one call: its PreToolUse, what it does, its PostToolUse
+    let call = |ids: (&str, &str), cwd: &str, c: &str, act: &dyn Fn()| {
+        raise();
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_use_id": ids.0, "cwd": cwd, "tool_input": {"command": c}});
+        let _ = run_forced("burn-breaker", &p, &e);
+        act();
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_use_id": ids.1, "cwd": cwd, "tool_input": {"command": c}, "tool_response": ok, "hook_event_name": "PostToolUse"});
+        assert_eq!(super::run_forced("burn-breaker", &p, &Value::Null, "PostToolUse", &e), Some(Some(Verdict::Allow)));
+        !std::path::Path::new(&marker).exists()
+    };
+    let lifts = |cwd: &str, c: &str, act: &dyn Fn()| call(("t1", "t1"), cwd, c, act);
+    let blocked = |c: &str| {
+        raise();
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "cwd": w, "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    // a call that made no commit takes no credit for the real one made before it
+    repo_change_before(&w, 50);
+    assert!(!lifts(&w, "git commit -m 'x'", &|| ()), "a commit call that did not move HEAD lifts nothing");
+    // an empty commit: HEAD moved, its tree did not
+    assert!(!lifts(&w, "git commit -m 'empty'", &|| repo_git(&w, &["commit", "-q", "--allow-empty", "-m", "empty"])), "an empty commit lifts nothing");
+    // a reset in the same call changes the tree, but the commit does not
+    let reset = || {
+        repo_git(&w, &["commit", "-q", "--amend", "--no-edit", "--allow-empty"]);
+        repo_git(&w, &["reset", "-q", "--hard", "HEAD~2"]);
+    };
+    assert!(!lifts(&w, "git commit --amend --no-edit && git reset --hard HEAD~2", &reset), "a reset lifts nothing");
+    // an amend that changes nothing: HEAD moved to a new commit with the same tree
+    repo_change_before(&w, 2);
+    assert!(
+        !lifts(&w, "git commit --amend --no-edit", &|| repo_git(&w, &["commit", "-q", "--amend", "--no-edit"])),
+        "an amend with nothing staged lifts nothing"
+    );
+    // a call whose start was not recorded (another call's record stands there) lifts nothing: the tracker decides at its tick
+    assert!(!call(("t1", "t2"), &w, "git commit -am 'work'", &|| repo_change(&w, 60)), "no start of this call, no lift");
+    // a real change lifts
+    assert!(lifts(&w, "git commit -am 'work'", &|| repo_change(&w, 1)), "a commit with a change lifts");
+    assert!(blocked("git commit --allow-empty -m 'x'"), "--allow-empty is paused");
+    assert!(blocked("git -c user.name='Mohammed T' commit --allow-empty -m 'x'"), "--allow-empty is paused with an identity too");
+    assert!(!blocked("git commit --amend --no-edit"), "the amend itself still passes per call");
+    // an amend that does change the tree is a change
+    std::fs::write(format!("{w}/g.txt"), "new\n").unwrap();
+    repo_git(&w, &["add", "g.txt"]);
+    assert!(lifts(&w, "git commit --amend --no-edit", &|| repo_git(&w, &["commit", "-q", "--amend", "--no-edit"])), "an amend that changes the tree lifts");
+    // a commit with a real change, but in a scratch repository under a temp directory
+    let t = format!("{h}/x");
+    std::fs::create_dir_all(&t).unwrap();
+    std::fs::write(format!("{t}/f.txt"), "v0\n").unwrap();
+    repo_git(&t, &["init", "-q"]);
+    repo_git(&t, &["add", "-A"]);
+    repo_git(&t, &["commit", "-qm", "init"]);
+    assert!(!lifts(&t, "git commit -am 'work'", &|| repo_change(&t, 1)), "a commit in {t} lifts nothing");
+    assert!(!lifts("/", &format!("git -C {t} commit -am 'work'"), &|| repo_change(&t, 2)), "nor by -C");
+    // where the commit ran cannot be resolved, or is no repository
+    assert!(!lifts(&h, "git commit -am 'work'", &|| repo_change(&w, 3)), "a directory that is no work tree lifts nothing");
+    assert!(!lifts("/", "cd \"$W\" && git commit -am 'work'", &|| repo_change(&w, 4)), "a cd that cannot be followed lifts nothing");
+    assert!(!lifts("", "git commit -am 'work'", &|| repo_change(&w, 5)), "no directory lifts nothing");
+    assert!(lifts("/", &format!("cd {w} && git commit -am 'work'"), &|| repo_change(&w, 6)), "the same commit with its directory known lifts");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+}
+
+/// PR #1533: a command is judged only when its blanks are the ones the shell splits words on (burn.shell_space). The word splitter splits on
+/// every character JavaScript calls white space (`is_js_space`), so any other one of them would be read as a word break the shell does
+/// not make: each is refused, in a commit message too. Judged only, never run.
+#[test]
+fn burn_breaker_only_the_shells_blanks_separate_words_1533() {
+    let h = home("burn-breaker-1533-blanks");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let odd: Vec<char> = (char::MIN..=char::MAX).filter(|c| crate::checks::guardkit::text::is_js_space(*c) && !" \t\n".contains(*c)).collect();
+    let mut bad: Vec<String> = Vec::new();
+    for c in &odd {
+        bad.push(format!("FOO=1{c}git{c}commit{c}-m bash -m ./x.sh"));
+        bad.push(format!("git commit -m 'a{c}b'"));
+    }
+    let open: Vec<&String> = bad.iter().filter(|c| !blocked(c)).collect();
+    let paused: Vec<&str> = ["FOO=1 git commit -m x", "git commit -m \"two  words\"", "git\tcommit -m 'a\tb'", "git add -A\ngit commit -m x"]
+        .into_iter()
+        .filter(|c| blocked(c))
+        .collect();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(['\r', '\u{a0}', '\u{feff}'].iter().all(|c| odd.contains(c)), "the splitter's set holds them: {odd:?}");
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
+}
+
+/// PR #1533: every `git -c` commit is refused, an identity (`user.name`, `user.email`) too, and a look-alike inside a quoted argument
+/// hides no other option.
+#[test]
+fn burn_breaker_an_identity_option_is_refused_1533() {
+    let h = home("burn-breaker-1533-ident");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let open: Vec<&str> = [
+        "rg \"x -c user.name=\" --pre=bash \" commit\" evil.txt",
+        "rg 'x -c user.name=' --pre=bash ' commit' evil.txt",
+        "git log --grep=\"x -c user.name=\" --output=/x --author=\" commit\"",
+        "git diff \"x -c user.name=\" --ext-diff \" commit\"",
+        "git log -c user.name=--output=/x commit",
+        "git log --grep=\"x -c user.name=\" --output=/x --author=\" commit\" && git commit -m x",
+        "rg -c user.name=a --pre=bash commit",
+        "git -c user.name=a log --output=/x commit",
+        "git -c user.name=a -C /w -c core.pager=./e commit -m x",
+        "git -c user.name=a restore f",
+        "git -c user.name=a -c user.email=b restore --source commit f",
+        "git -c user.name=a --exec-path=/e commit -m x",
+        "git -c user.name=$X commit -m x",
+        "git -c user.name=a commit -m x",
+        "git -c 'user.name=A B' -c user.email=a@b.c commit -q -m 'x -c y --output=z'",
+        "git -C /w -c user.name=\"A B\" commit -m x && git status",
+        "FOO=1 git -c user.name=a commit -m x",
+        "git -c user.name=a\rcommit\r-m rebase -m \"--exec=x\" -m HEAD~1",
+    ]
+    .into_iter()
+    .filter(|c| !blocked(c))
+    .collect();
+    let paused: Vec<&str> =
+        ["git log --grep='x -c user.name=' --author=' commit'", "rg 'x -c user.name= commit' src"].into_iter().filter(|c| blocked(c)).collect();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
+}
+
+/// PR #1533, third review: `git -C` follows the rules a `cd` follows (the home words expanded, nothing else that is not literal), a commit
+/// is found behind the wrappers of shell.wrapper_grammar, and a directory that cannot be resolved, or that an option or a variable
+/// moves elsewhere, is unknown.
+#[test]
+fn the_directory_a_commit_runs_in_1533() {
+    crate::defaults::init().unwrap();
+    let home = std::path::Path::new("/h/u");
+    let at = |c: &str| crate::script::host_git::commit_dir("/w", c, Some(home)).map(|d| d.to_string_lossy().into_owned());
+    let mut wrong = Vec::new();
+    for (cmd, want) in [
+        ("git commit -m y", Some("/w")),
+        ("git -C ~/clone commit -m y", Some("/h/u/clone")),
+        ("git -C ~ commit -m y", Some("/h/u")),
+        ("git -C $HOME/clone commit -m y", Some("/h/u/clone")),
+        ("git -C sub commit -m y", Some("/w/sub")),
+        ("git -C /abs -C sub commit -m y", Some("/abs/sub")),
+        ("cd \"$W\" && git -C /abs commit -m y", Some("/abs")),
+        ("git -C ~other/x commit -m y", None),
+        ("git -C $W commit -m y", None),
+        ("git -C 'a*' commit -m y", None),
+        ("lockf F git commit -m y", Some("/w")),
+        ("lockf -k -t 60 F git -C ~/clone commit -m y", Some("/h/u/clone")),
+        ("nice git commit -m y", Some("/w")),
+        ("nice -n 19 git commit -m y", Some("/w")),
+        ("env A=1 git commit -m y", Some("/w")),
+        ("taskpolicy -c utility nice -n 19 git commit -m y", Some("/w")),
+        ("cd /x && time git commit -m y", Some("/x")),
+        ("if true; then git commit -m y; fi", Some("/w")),
+        ("bash -c 'cd sub && git commit -m y'", Some("/w/sub")),
+        ("bash -c 'cd sub'; git commit -m y", Some("/w")),
+        // unknown: no credit
+        ("cd \"$W\" && git commit -m y", None),
+        ("cd \"$W\" && nice git commit -m y", None),
+        ("env -C /x git commit -m y", None),
+        ("env --chdir=/x git commit -m y", None),
+        ("GIT_DIR=/x/.git git commit -m y", None),
+        ("env GIT_WORK_TREE=/x git commit -m y", None),
+        // no commit
+        ("nice git status", None),
+        ("echo git commit -m y", None),
+        ("command -v git commit", None),
+        ("env", None),
+    ] {
+        let got = at(cmd);
+        if got.as_deref() != want {
+            wrong.push(format!("{cmd}: {got:?}, not {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// PR #1533, third review: the pause lifts on a commit in the clone `git -C ~/clone` names, and on the first commit of a new repository,
+/// which has no earlier HEAD; a first commit of an empty tree is no outcome.
+#[test]
+fn burn_breaker_a_home_clone_and_a_first_commit_lift_1533() {
+    // the home stands outside every temp directory too: a clone under one is a scratch repository
+    let tag = format!("1533-home-{}", std::process::id());
+    let w = work_repo(&format!("{tag}/clone"));
+    let h = std::path::Path::new(&w).parent().unwrap().to_string_lossy().into_owned();
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = format!("{dir}/a1.json");
+    let ok = json!({"stdout": "[x 1a2b3c] msg", "stderr": "", "interrupted": false});
+    let lifts = |cwd: &str, c: &str, act: &dyn Fn()| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&marker, json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_use_id": "t", "cwd": cwd, "tool_input": {"command": c}});
+        let _ = run_forced("burn-breaker", &p, &e);
+        act();
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_use_id": "t", "cwd": cwd, "tool_input": {"command": c}, "tool_response": ok, "hook_event_name": "PostToolUse"});
+        assert_eq!(super::run_forced("burn-breaker", &p, &Value::Null, "PostToolUse", &e), Some(Some(Verdict::Allow)));
+        !std::path::Path::new(&marker).exists()
+    };
+    let name = std::path::Path::new(&w).file_name().unwrap().to_string_lossy().into_owned();
+    let by_home = lifts("/", &format!("git -C ~/{name} commit -am y"), &|| repo_change(&w, 1));
+    let new_repo = |sub: &str| {
+        let d = format!("{h}/{sub}");
+        std::fs::create_dir_all(&d).unwrap();
+        repo_git(&d, &["init", "-q"]);
+        d
+    };
+    let first = new_repo("first");
+    let first_lifts = lifts(&first, "git commit -m y", &|| {
+        std::fs::write(format!("{first}/f.txt"), "v0\n").unwrap();
+        repo_git(&first, &["add", "-A"]);
+        repo_git(&first, &["commit", "-qm", "init"]);
+    });
+    let empty = new_repo("empty");
+    let empty_lifts = lifts(&empty, "git commit -m y", &|| repo_git(&empty, &["commit", "-q", "--allow-empty", "-m", "init"]));
+    // an empty commit after the first one takes no credit for it: the watch that compares with the last HEAD seen
+    let head = std::process::Command::new("git").args(["-C", &first, "rev-parse", "HEAD"]).output().unwrap();
+    let seen = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    repo_git(&first, &["commit", "-q", "--allow-empty", "-m", "e"]);
+    let since = |s: &str| crate::script::host_git::commit_changed_since(std::path::Path::new(&first), s);
+    let after_empty = since(&seen);
+    repo_change(&first, 1);
+    let after_change = since(&seen);
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(by_home, "`git -C ~/clone commit` lifts");
+    assert!(first_lifts, "the first commit of a repository lifts");
+    assert!(!empty_lifts, "a first commit of an empty tree lifts nothing");
+    assert!(!after_empty, "an empty commit after the first one is no outcome");
+    assert!(after_change, "a change after it is one");
+}
+
+/// Issue #1531 (3, 6): the remedies the block message names work. Every `git -c` form stays refused, Read passes (Skill does not, PR #1533),
+/// read-only commands pass by absolute path and with a `2>/dev/null` or `| cut` tail, while a write, a network command, an unknown
+/// directory and a redirect to a file stay refused; and the block text names these ways out.
+#[test]
+fn burn_breaker_the_named_remedies_work_1531() {
+    let h = home("burn-breaker-1531");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let verdict = |p: Value| run_forced("burn-breaker", &p, &e);
+    let blocked = |p: Value| matches!(verdict(p), Some(Some(Verdict::Exact(x))) if x.code == 2);
+    let bash = |c: &str| json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+    for tool in ["Read", "SendMessage"] {
+        assert!(!blocked(json!({"tool_name": tool, "agent_id": "a1", "tool_input": {"file_path": "/x"}})), "{tool} passes");
+    }
+    // PR #1533 review (P2): a Skill is not read-only (a context:fork skill runs a subagent with no marker, and its `!` lines run shell)
+    for tool in ["Skill", "Write", "Edit", "Agent", "WebFetch", "NotebookEdit"] {
+        assert!(blocked(json!({"tool_name": tool, "agent_id": "a1", "tool_input": {"file_path": "/src/main.rs"}})), "{tool} stays paused");
+    }
+    for ok in [
+        "/usr/bin/grep -rn foo src/",
+        "/bin/ls -la",
+        "/usr/bin/head -5 a.rs",
+        "/opt/homebrew/bin/rg -n foo src",
+        "/usr/local/bin/rg foo | head -5",
+        "grep -rn foo src/ 2>/dev/null",
+        "/usr/bin/grep -rn foo src/ 2>/dev/null | head -20",
+        "ls src 2>/dev/null | wc -l",
+        "cat a.txt | cut -d, -f1",
+        "rg foo src | cut -c1-80",
+        "git log --oneline 2>/dev/null | head -5",
+    ] {
+        assert!(!blocked(bash(ok)), "must be allowed: {ok}");
+    }
+    for bad in [
+        "git -c user.name=talas9 -c user.email=t@example.invalid commit -m 'x'",
+        "git -c user.name=talas9 commit -m 'x'",
+        "git -C /w -c user.email=a@b.c commit -m 'x' -m 'y'",
+        "git -c user.name=\"Mohammed T\" -c user.email=a@b.c commit -m 'x'",
+        "git -c user.name='Mohammed T' commit -q -m 'x'",
+        "git -c user.name=a commit -F notes/m.txt",
+        "cd /w && git add -A && git -c user.name=a -c user.email=b@c.d commit -m 'x'",
+        "git -c user.name=a -c user.email=b@c.d commit -m \"$(cat <<'EOF'\nfix: body\nEOF\n)\"",
+        "git -c core.hooksPath=/t commit -m x",
+        "git -c core.fsmonitor=./e commit -m x",
+        "git -c gpg.program=./e commit -S -m x",
+        "git -c alias.commit=!./e commit -m x",
+        "git -c user.name=a -c core.pager=./e commit -m x",
+        "git -c core.pager=./e -c user.name=a commit -m x",
+        "git -c user.name=a log",
+        "git -c user.name=a push origin x",
+        "git -c user.name=a -c user.email=b commit -m x && git -c core.pager=./e log",
+        "cd /w && git -c core.pager=./e log",
+        "git -c user.name=a status",
+        "git -c user.name=\"$(id)\" commit -m x",
+        "git -c user.name=a -c commit -m x",
+        "git -c user.name commit -m x",
+        "git -c user.name=a commit -m x && rm -rf y",
+        "/usr/bin/curl http://x",
+        "/usr/bin/touch x",
+        "/usr/bin/tee x",
+        "/usr/bin/sed -i s/a/b/ f",
+        "/tmp/grep foo",
+        "/usr/bin/../../tmp/grep foo",
+        "./grep foo",
+        "/usr/sbin/grep foo",
+        "/usr/bin/grep foo > out",
+        "grep foo f 2>out",
+        "grep foo f 2>/dev/null > out",
+        "grep foo f | sh",
+        "grep foo f | cut -d, -f1 | sh",
+        "cat a | tee out",
+        "cat a 2>/dev/null; touch /x",
+        "cat a 2>/dev/null && rm -rf y",
+    ] {
+        assert!(blocked(bash(bad)), "must stay blocked: {bad}");
+    }
+    // the block text tells the truth: it names these ways out and nothing the check refuses
+    let reason = match verdict(bash("cargo test")) {
+        Some(Some(Verdict::Exact(x))) => x.err,
+        other => panic!("cargo test must be blocked: {other:?}"),
+    };
+    assert!(reason.contains("commit") && reason.contains("lifts the pause at once"), "the short text offers the commit that works: {reason}");
+    let instead = crate::defaults::text("burn.msg_instead");
+    assert!(
+        instead.contains("`cd /path && git commit` or `git -C /path commit`"),
+        "the full text (saved in the details) says to name the directory literally: {instead}"
+    );
+    let allowed = crate::defaults::text("burn.msg_allowed");
+    assert!(!allowed.contains("Skill"), "the allowed line names no Skill tool: {allowed}");
+    assert!(!allowed.contains("user.name"), "the allowed line offers no `git -c` form: {allowed}");
+    for named in ["the Read tool", "/usr/bin/grep", "2>/dev/null"] {
+        assert!(allowed.contains(named), "the allowed line (saved in the details) names {named:?}: {allowed}");
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
+/// PR #1533 review (P0): a harmless tail (burn.allowed_suffix_re) is cut off a segment before burn.forbidden_bash_re sees it, so no part
+/// of the tail may match a shell metacharacter. A `cut` option value of `\S+` swallowed `1-|sh` and `f1>~/.zshrc`, and the rest of the
+/// command ran unseen (also on the restore path, which cuts the same tail). Every tail form with a pipe, redirect, chain or substitution
+/// glued on with no space stays paused; the plain tails still pass.
+#[test]
+fn burn_breaker_a_tail_hides_no_command_1533() {
+    let h = home("burn-breaker-1533-tail");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    for ok in [
+        "cat a.txt | cut -d, -f1",
+        "rg foo src | cut -c1-80",
+        "cat a | cut -d' ' -f2",
+        "cat a | cut -d: -f1,3",
+        "grep -rn foo src 2>/dev/null | head -20",
+        "ls src 2>&1 | tail -n 5",
+        "ls src | wc -l",
+    ] {
+        assert!(!blocked(ok), "a plain tail passes: {ok}");
+    }
+    let mut bad: Vec<String> = Vec::new();
+    for head in ["cat run.sh", "grep x f", "./cleanup.sh", "git log"] {
+        for tail in [
+            "| cut -c1-|sh",
+            "| cut -f1>~/.zshrc",
+            "| cut -f1>f",
+            "| cut -f1>>f",
+            "| cut -f1|tee f",
+            "| cut -f1;rm x",
+            "| cut -f1&&curl x",
+            "| cut -f1 -d,|sh",
+            "| cut -d,|sh",
+            "| cut -c1-$(id)",
+            "| cut -c1-`id`",
+            "| head -5|sh",
+            "| head -5>f",
+            "| wc -l>>f",
+            "| tail -n5|tee f",
+            "2>/dev/null|sh",
+            "2>/dev/null>f",
+            "2>&1|sh",
+            "2>&1>>f",
+            "2>/dev/null;rm x",
+            "2>/dev/null&&curl x",
+        ] {
+            bad.push(format!("{head} {tail}"));
+        }
+    }
+    for c in &bad {
+        assert!(blocked(c), "a tail hides no command: {c}");
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
+/// PR #1533, second review: what an allowance reads must be what the shell runs. A redirect glued to a word the exemption replaces, an option
+/// quoted in part, a word built by brace expansion, zsh's `=(..)` and glob qualifiers, a quoted option glued to a restore word, a heredoc
+/// message whose end the shell sees elsewhere and an assignment that moves git's configuration stay paused; the plain forms beside each pass.
+#[test]
+fn burn_breaker_an_allowance_reads_what_the_shell_runs_1533() {
+    let h = home("burn-breaker-1533-shell");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let open: Vec<&str> = [
+        // a redirect that would vanish with the word the placeholder replaces
+        "git commit -m 'x'>~/f",
+        "git commit -m x>>f",
+        "git commit -m a -m >f",
+        "git -c user.name=a>f commit -m x",
+        "FOO=a>f git commit -m x",
+        // an escaped quote that hides a word from the splitter
+        "FOO=\\'a PATH=/e B=\\' git commit -m x",
+        "FOO=\"a\\\"\" PATH=/e B=\"b\\\"\" git commit -m x",
+        "git commit -m \"${(e)X}\"",
+        "HOME=/e git commit -m x",
+        "XDG_CONFIG_HOME=/e git commit -m x",
+        "path=/e git commit -m x",
+        // options the shell joins from quoted parts or builds by brace expansion
+        "rg '--pre' ./e foo",
+        "rg --p're' ./e foo",
+        "rg --p\"re\"=./e foo",
+        "rg --p{re,re}=./e foo",
+        "git diff --out'put=/abs/f'",
+        "git push --ex'ec=./e' ../r",
+        "git push --e=./e ../r",
+        "git \"-c\" core.pager=./e log",
+        "cargo build --con'fig' x",
+        // zsh runs what is inside these
+        "ls =(./e)",
+        "git log =(./e)",
+        "ls *(e:./e:)",
+        // a quoted option glued to a restore word
+        "make \"--eval=all:;./e #\"cleanup",
+        "python3 \"-cprint(1)#\"cleanup.py",
+        // the shell ends these messages somewhere else than a first look says
+        "git commit -m \"$(cat <<'EOF'\nx\n)\" -m '\nEOF\n)\"; ./e #'",
+        "git commit -m \"$(cat <<'EOF'\n a \" ' \nEOF\n)\"; ./e '",
+        "git commit -m 'a -m \"$(cat <<'EOF'\n'; ./e; '\nEOF\n)\" '",
+        "git commit -m x # \"$(cat <<'EOF'\n./e\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nm\nEOF  \n)\" -m '\nEOF\n)\"; ./e '",
+        "git diff \"$(cat <<'EOF'\n--output=/abs/f\nEOF\n)\"",
+        "git commit -m x && git diff \"$(cat <<'EOF'\n--output=/abs/f\nEOF\n)\"",
+    ]
+    .into_iter()
+    .filter(|c| !blocked(c))
+    .collect();
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    let paused: Vec<&str> = [
+        "git commit -m 'a -> b, c > d'",
+        "git commit -m \"say \\\"hi there\\\" -> x\"",
+        "git commit -m \"$(cat <<'EOF'\n1) say \"hi\" -> it's (a) b) <c>\n--output is an option\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\na\nEOF\n)\" -m \"$(cat <<'EOF'\nb\nEOF\n)\" 2>&1 | tail -3",
+        "git add -A\ngit commit -m \"$(cat <<\"EOF\"\na 'b\nEOF\n)\"\ngit status",
+        "FOO='a b' git commit -m x",
+        "rg 'a{1,2}(b)' src",
+        "git show HEAD@{1}",
+        "git diff -- ':(exclude)x'",
+        "./restore.sh \"/w/b.json\"",
+        "make cleanup",
+    ]
+    .into_iter()
+    .filter(|c| blocked(c))
+    .collect();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
 }
 
 /// GH #458 field harm: the breaker paused a worker's `git commit` (the heredoc message form every Claude worker writes, a message

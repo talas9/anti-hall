@@ -13,9 +13,10 @@ struct Env {
     dir: PathBuf,
 }
 
-const POST_BASH: [&str; 11] = [
+const POST_BASH: [&str; 12] = [
     "merge-side-pick:post",
     "git-guard:audit",
+    "burn-breaker:post",
     "output-verify-guard",
     "devswarm-parent-reply-tracker",
     "devswarm-child-drain",
@@ -142,6 +143,7 @@ fn order_and_max_rules_decide_which_entries_run() {
         e.plan("skipped_max_rules"),
         [
             "git-guard:audit",
+            "burn-breaker:post",
             "devswarm-parent-reply-tracker",
             "devswarm-child-drain",
             "tab-open-record",
