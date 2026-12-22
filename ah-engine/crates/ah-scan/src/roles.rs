@@ -33,9 +33,26 @@ pub struct Row {
 
 /// The row of `verb`, if the matrix has one.
 pub fn row(verb: &str) -> Option<Row> {
-    let r = defaults::raw("roles.matrix").get(verb)?;
+    defaults::raw("roles.matrix").get(verb).map(parse_row)
+}
+
+/// The row that judges this call of `role`: the matrix's own, which always wins. A verb the matrix has no row for (an owner-edited
+/// or older roles.toml) would mean allowed, so an owner-level call by a role outside `roles.owner_roles` is judged by the shipped
+/// floor row (`roles.matrix_floor`). Every other call with no row stays unjudged. Twin of `roles.rowFor` in `00-core.js`.
+pub fn row_for(role: &str, verb: &str, args: &[String]) -> Option<Row> {
+    row(verb).or_else(|| if defaults::list("roles.owner_roles").contains(&role) { None } else { floor_row(verb, args) })
+}
+
+/// The shipped floor row (`roles.matrix_floor`) of an owner-level call, whoever makes it.
+fn floor_row(verb: &str, args: &[String]) -> Option<Row> {
+    // an older plugin the gate reads has no floor key
+    let floor = defaults::shipped_if_present("roles.matrix_floor")?.get(verb).map(parse_row)?;
+    owner_level(&floor, args).then_some(floor)
+}
+
+fn parse_row(r: &'static V) -> Row {
     let list = |k: &str| r.get(k).map(V::strings).unwrap_or_default();
-    Some(Row {
+    Row {
         group: r.str_field("group"),
         roles: list("roles"),
         self_only: list("self_only"),
@@ -44,7 +61,7 @@ pub fn row(verb: &str) -> Option<Row> {
         self_owner_args: list("self_owner_args"),
         form_roles: r.get("form_roles").and_then(V::as_table).map(|t| t.iter().map(|(k, v)| (*k, v.strings())).collect()).unwrap_or_default(),
         sub_roles: r.get("sub_roles").and_then(V::as_table).map(|t| t.iter().map(|(k, v)| (*k, v.strings())).collect()).unwrap_or_default(),
-    })
+    }
 }
 
 /// Every verb the matrix names, in file order.
@@ -88,7 +105,9 @@ fn cm_worker_check(worker: bool, verb: &str, args: &[String]) -> Result<(), Stri
     }
     let spawn = defaults::shipped("cm.verb_spawn").as_str();
     let agents = defaults::shipped("cm.agents_verb").as_str();
-    if row(verb).is_some_and(|r| owner_level(&r, args)) || (agents == Some(verb) && bare_words(args).first().copied() == spawn) {
+    // the floor too: this check holds with the role switch off, so a matrix without the row must not open it
+    let restricted = defaults::shipped("cm.restricted_role").as_str().unwrap_or_default();
+    if row_for(restricted, verb, args).is_some_and(|r| owner_level(&r, args)) || (agents == Some(verb) && bare_words(args).first().copied() == spawn) {
         return Err(defaults::text("cm.msg_restricted").to_string());
     }
     Ok(())
@@ -265,6 +284,72 @@ fn owner_level(r: &Row, args: &[String]) -> bool {
     has_owner_argument(r, args) || r.roles.iter().all(|role| owner_roles.contains(role))
 }
 
+/// Whether a hook payload is a subagent's, read as the role guard reads it (`coordinator.subagentByPayload` in `00-core.js`): a
+/// Codex payload (every `coordinator_work.codex_markers` field a non-empty string) is one when an agent marker is present and not
+/// null, any other when a marker is truthy.
+pub fn subagent_payload(p: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    let codex = defaults::list("coordinator_work.codex_markers").iter().all(|k| p.get(k).and_then(Value::as_str).is_some_and(|s| !s.is_empty()));
+    defaults::list("coordinator_work.agent_markers").iter().any(|k| match p.get(k) {
+        None | Some(Value::Null) => false,
+        Some(_) if codex => true,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+        Some(_) => true,
+    })
+}
+
+/// The refusal for a subagent's Bash command whose role guard could not answer: the first owner-level engine call among `calls`
+/// (the words of each command the shell would run, `script::shell_runs::calls`); `None` when there is none, or the guard is switched
+/// off or skipped. Text that only names a call (a commit message, a search pattern) is no call. A program, verb or owner argument
+/// the shell builds from a variable is not seen.
+pub fn unanswered_refusal(calls: &[Vec<String>], env: &RequestEnv) -> Option<String> {
+    let settings = crate::checks::git::util::Settings::from_env(env);
+    if !crate::checks::guardkit::settings::get_bool(&settings, defaults::shipped("roles.sw_guard"))
+        || crate::checks::guardkit::settings::is_skipped(&settings, defaults::text("roles.guard_name"))
+    {
+        return None;
+    }
+    calls.iter().find_map(|words| owner_call_refusal(words, env))
+}
+
+/// [`unanswered_refusal`] for one command, its first word the program: the engine, a script that wraps one of its verbs, or a shell
+/// (`git.shell_verbs`) running such a script.
+fn owner_call_refusal(words: &[String], env: &RequestEnv) -> Option<String> {
+    let programs = defaults::list("owner_force.engine_programs");
+    let value_flags = defaults::list("owner_force.value_flags");
+    let scripts = defaults::raw("roles.engine_scripts");
+    let base = |w: &str| w.rsplit('/').next().unwrap_or(w).to_string();
+    let mut rest = words.iter().map(String::as_str);
+    let mut name = base(rest.next()?);
+    let shell = defaults::list("git.shell_verbs").contains(&name.as_str());
+    if shell {
+        name = base(rest.find(|w| !w.starts_with('-'))?);
+    }
+    let verb = match scripts.get(&name) {
+        Some(script) => script.str_field("verb"),
+        None if !shell && programs.contains(&name.as_str()) => loop {
+            let w = rest.next()?;
+            if !w.starts_with('-') {
+                break w;
+            }
+            if value_flags.contains(&w) {
+                rest.next();
+            }
+        },
+        None => return None,
+    };
+    let args = crate::ownerforce::strip_flag(&rest.map(str::to_string).collect::<Vec<_>>());
+    let row = row_for("subagent", verb, &args)?;
+    if !owner_level(&row, &args) {
+        return None;
+    }
+    let forbidden = check_role("subagent", verb, &args, env, &RequestHarness::default()).err()?;
+    // the guard did not judge this call, so say that and ask for a retry; an older plugin has no such text
+    Some(defaults::text_if_shipped("roles.msg_guard_unavailable").map_or(forbidden, |t| defaults::fill(t, &[("verb", &verb)])))
+}
+
 fn owner_hint(verb: &str, mut refusal: String) -> String {
     if defaults::list("mesh_write.roles_afk_hint_verbs").contains(&verb) {
         refusal.push(' ');
@@ -288,7 +373,7 @@ pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &
 }
 
 fn check_role(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
-    let Some(r) = row(verb) else { return Ok(()) };
+    let Some(r) = row_for(role, verb, args) else { return Ok(()) };
     if help_only(args) {
         return Ok(());
     }
@@ -549,7 +634,9 @@ pub fn standing_check(
     if !agent || help_only(args) {
         return Err(None);
     }
-    let Some(r) = row(verb) else { return Err(None) };
+    // the floor too, whatever the caller's role resolves to: this asks whether the call is owner-level, and a proven Primary of
+    // any placement must be lifted (and recorded as an owner call) on a matrix without the row as on one with it
+    let Some(r) = row(verb).or_else(|| floor_row(verb, args)) else { return Err(None) };
     if !owner_level(&r, args) || !standing_form(verb, args, env) {
         return Err(None);
     }
@@ -1024,7 +1111,8 @@ fn gate_resolved(
     if let Some(sw) = defaults::get("roles.sw_guard")
         && let Some(name) = sw.value.get("env").and_then(V::as_str)
         && env.get(name) == Some("0")
-        && !(h.require_resolved_lookup && !h.is_primary() && row(verb).is_some_and(|r| owner_level(&r, args)))
+        // the floor too (a matrix without the row); it never judges a resolved Primary, excluded just before
+        && !(h.require_resolved_lookup && !h.is_primary() && row_for(resolved_role(env, h, worker), verb, args).is_some_and(|r| owner_level(&r, args)))
         && !agent_owner_locked(verb, args, h, agent, proven)
     {
         return Ok(());
