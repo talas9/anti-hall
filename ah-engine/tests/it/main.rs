@@ -137,6 +137,7 @@ mod schedule;
 mod session_e2e;
 mod settings_descriptors;
 mod settings_overflow;
+mod ship_it_scratch;
 mod shared_tree_bare_e2e;
 mod sibling_sweep_reload;
 mod soak_math;
