@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-messages.toml	107464	8f9fc26e599d592836f3d12c25b9293762e42deabd3e9f96313c62f8474f7959
+messages.toml	108326	3051a97f6570698c378a82d92f12686d4f9b36bf50ef6398437c057ca6d60297
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -213,9 +213,25 @@ value = "accept loop stalled"
 doc = "Failure reason when the accept loop stalled."
 value = "the ah-engine loop stalled"
 
+[msg.stuck_spawn]
+doc = "Watchdog label for the time spent spawning a child before its bounded wait starts."
+value = "process spawn"
+
+[msg.stuck_stack_tool]
+doc = "Diagnostic name for a watchdog stack capture."
+value = "worker stack sampler"
+
+[msg.stuck_stack_failed]
+doc = "A failed or timed-out stack collection, without tool output."
+value = "Worker stack unavailable."
+
+[msg.stuck_unknown]
+doc = "Missing check, host, CPU or stack information in a watchdog report."
+value = "unknown"
+
 [msg.log_stuck]
-doc = "Log detail when a worker is stuck. Placeholders: {i}, {request} (the request kind and verb or hook event it served, never arguments), {wait} (what it was waiting on, or none), {ms} (how long it made no progress)."
-value = "worker {i} stuck {ms} ms in {request}, waiting on {wait}"
+doc = "Log detail when a worker is stuck. Placeholders: {i}, {request} (the request kind and verb or hook event it served, never arguments), {wait} (what it was waiting on, or none), {ms} (how long it made no progress), {id} (daemon request), {client_id} and {retry} (numeric client request ID and retry when tagged), {check} and {host} (registry names), {beat_cpu} and {trip_cpu} (worker CPU microseconds), {stack} (intended stack report path)."
+value = "worker {i} stuck {ms} ms in {request}, waiting on {wait} request={id} client_request={client_id} retry={retry} check={check} host={host} beat_cpu_us={beat_cpu} trip_cpu_us={trip_cpu} stack_target={stack}"
 
 [msg.log_slow_commit]
 doc = "Event-log detail of a slow or failed writer commit. Placeholders: {ms} (whole commit), {n} (writes in the batch), {kinds} (operation kinds and counts), {begin_ms} (taking the write lock), {apply_ms} (running the writes), {commit_ms} (the commit sync), {failed} (writes that failed), {job_error} (first failed write's error code), {sqlite} (SQLite's result code of that failure, or none), {held_back} (lines of this kind held back since the last one, see storage.slow_commit_log_interval_ms)."
