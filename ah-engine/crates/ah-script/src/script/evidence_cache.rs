@@ -12,6 +12,7 @@
 use super::host_ts::{Item, LineEv, answer, items_json, line_items, unsure};
 use crate::defaults;
 use crate::mem::{BoundedCache, Spec};
+use crate::transcript::jsonl::{digest_at, first_line_start};
 use std::collections::VecDeque;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::sync::OnceLock;
@@ -31,6 +32,7 @@ pub(super) struct Line {
 struct Kept {
     dev: u64,
     ino: u64,
+    stamp: (u64, i64, i64, i64, i64),
     base: u64,
     parsed_to: u64,
     head: u64,
@@ -47,38 +49,6 @@ fn cache() -> &'static BoundedCache<String, Kept> {
                 .with_entries("transcript.evidence_cache_max_paths"),
         )
     })
-}
-
-/// A cheap digest of `len` bytes of the file at `at` (`None` when they cannot be read).
-fn digest_at(f: &std::fs::File, at: u64, len: u64) -> Option<u64> {
-    use std::hash::Hasher;
-    let mut b = vec![0u8; len as usize];
-    f.read_exact_at(&mut b, at).ok()?;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    h.write(&b);
-    Some(h.finish())
-}
-
-/// Where the first line of a window starts: the byte after the first newline at or after `from`, which is how a window cut out of
-/// a file loses its first (partial) line. `Ok(None)` when no newline follows (the window holds no whole line).
-fn first_line_start(f: &std::fs::File, from: u64, size: u64) -> Option<Option<u64>> {
-    // a line is usually short: look in small steps first, then in larger ones up to the configured chunk
-    let chunk = defaults::num("transcript.evidence_read_chunk_bytes").max(1);
-    let mut step = chunk.min(defaults::num("transcript.tasks_cache_probe_bytes").max(1));
-    let mut at = from;
-    let mut buf: Vec<u8> = Vec::new();
-    while at < size {
-        let n = step.min(size - at) as usize;
-        buf.resize(n, 0);
-        f.read_exact_at(&mut buf, at).ok()?;
-        crate::load::note_scan(n as u64);
-        if let Some(i) = buf.iter().position(|b| *b == b'\n') {
-            return Some(Some(at + i as u64 + 1));
-        }
-        at += n as u64;
-        step = (step * 2).min(chunk);
-    }
-    Some(None)
 }
 
 /// The evidence of one line's bytes, as a [`Line`] starting at `start` (a trailing `\r` goes with the newline).
@@ -100,12 +70,19 @@ fn weight(k: &Kept) -> usize {
         + std::mem::size_of::<Kept>()
 }
 
+fn stamp(m: &std::fs::Metadata) -> (u64, i64, i64, i64, i64) {
+    (m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec())
+}
+
 /// Why a kept entry cannot serve a window starting at `fls`, or `None` when it can.
 fn miss_reason(k: &Kept, f: &std::fs::File, m: &std::fs::Metadata, fls: u64) -> Option<&'static str> {
     if k.dev != m.dev() || k.ino != m.ino() || m.len() < k.parsed_to {
         return Some("file");
     }
-    if k.base > fls || fls > k.parsed_to {
+    if k.stamp.0 >= m.len() && k.stamp != stamp(m) {
+        return Some("rewrite");
+    }
+    if k.base == k.parsed_to || k.base > fls || fls > k.parsed_to {
         return Some("window");
     }
     let fp = defaults::num("transcript.evidence_fingerprint_bytes").max(1);
@@ -152,28 +129,31 @@ pub(super) fn with_lines<R>(path: &str, w: u64, f: impl FnOnce(&[&Line], bool, b
         0
     };
     let key = path.to_string();
+    let mut validated = None;
     let mut k = match cache().remove(&key) {
         Some(k) => match miss_reason(&k, &file, &m, fls) {
             None => {
+                validated = Some((k.base, k.parsed_to));
                 crate::load::note_count("evidence_cache", "result", if size == k.parsed_to { "hit" } else { "extend" });
                 k
             }
             Some(reason) => {
                 crate::load::note_count("evidence_cache", "result", "rebuild");
                 crate::load::note_count("evidence_cache_rebuild", "reason", reason);
-                Kept { dev: m.dev(), ino: m.ino(), base: fls, parsed_to: fls, head: 0, back: 0, lines: VecDeque::new() }
+                Kept { dev: m.dev(), ino: m.ino(), stamp: stamp(&m), base: fls, parsed_to: fls, head: 0, back: 0, lines: VecDeque::new() }
             }
         },
         None => {
             crate::load::note_count("evidence_cache", "result", "rebuild");
             crate::load::note_count("evidence_cache_rebuild", "reason", "none");
-            Kept { dev: m.dev(), ino: m.ino(), base: fls, parsed_to: fls, head: 0, back: 0, lines: VecDeque::new() }
+            Kept { dev: m.dev(), ino: m.ino(), stamp: stamp(&m), base: fls, parsed_to: fls, head: 0, back: 0, lines: VecDeque::new() }
         }
     };
     while k.lines.front().is_some_and(|l| l.start < fls) {
         k.lines.pop_front();
     }
     k.base = fls;
+    k.stamp = stamp(&m);
     // read what was appended, a block at a time: the complete lines are kept, a last line without its newline is read now and again next time
     let _turn = crate::transcript::scan::permit();
     let block = crate::transcript::scan::block_bytes();
@@ -219,11 +199,12 @@ pub(super) fn with_lines<R>(path: &str, w: u64, f: impl FnOnce(&[&Line], bool, b
     let fp = defaults::num("transcript.evidence_fingerprint_bytes").max(1);
     let n = fp.min(k.parsed_to - k.base);
     let w_bytes = weight(&k);
-    if w_bytes as u64 <= defaults::num("transcript.evidence_cache_entry_max_bytes")
-        && let (Some(head), Some(back)) = (digest_at(&file, k.base, n), digest_at(&file, k.parsed_to - n, n))
-    {
-        k.head = head;
-        k.back = back;
+    if n > 0 && w_bytes as u64 <= defaults::num("transcript.evidence_cache_entry_max_bytes") {
+        if validated != Some((k.base, k.parsed_to)) {
+            let (Some(head), Some(back)) = (digest_at(&file, k.base, n), digest_at(&file, k.parsed_to - n, n)) else { return Some(out) };
+            k.head = head;
+            k.back = back;
+        }
         let ttl = defaults::num("transcript.evidence_cache_idle_ms");
         let exp = (ttl > 0).then(|| crate::health::now_ms().saturating_add(ttl));
         cache().insert_with_ttl(key, k, w_bytes, exp);
@@ -427,6 +408,48 @@ mod tests {
     }
 
     #[test]
+    fn cutting_off_an_unfinished_tail_restores_the_first_complete_row() {
+        let p = path("cut-partial");
+        let body = line(1) + &line(2);
+        let w = body.len() as u64;
+        std::fs::write(&p, format!("{body}{{")).unwrap();
+        same(&p, w, "clipped");
+        std::fs::OpenOptions::new().write(true).open(&p).unwrap().set_len(w).unwrap();
+        same(&p, w, "head back in range");
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn a_window_with_only_a_clipped_row_cannot_validate_a_rewrite() {
+        let p = path("empty-clipped");
+        let tail = line(1);
+        let w = tail.len() as u64 + 2;
+        let original = format!("{}\n", "x".repeat(w as usize + 5));
+        std::fs::write(&p, &original).unwrap();
+        same(&p, w, "clipped whole row");
+        let replaced = format!("{}\n{tail}", "x".repeat(original.len() - tail.len() - 1));
+        std::fs::write(&p, &replaced).unwrap();
+        same(&p, w, "complete row after rewrite");
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn a_same_size_middle_edit_invalidates_both_unchanged_fingerprints() {
+        let p = path("middle");
+        let padding = line(4).repeat(defaults::num("transcript.evidence_fingerprint_bytes") as usize / line(4).len() + 1);
+        let body = format!("{padding}{}{padding}", line(1));
+        let w = body.len() as u64;
+        std::fs::write(&p, &body).unwrap();
+        same(&p, w, "before edit");
+        let mut f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+        std::os::unix::fs::FileExt::write_all_at(&f, b"edit", body.find("echo").unwrap() as u64).unwrap();
+        f.flush().unwrap();
+        f.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+        same(&p, w, "same size and unchanged ends");
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
     fn concurrent_calls_on_one_transcript_agree_and_never_block_each_other() {
         let p = path("conc");
         let body: String = (0..1500).map(line).collect();
@@ -490,7 +513,16 @@ mod tests {
     /// The weight is what the line ring and the item buffers really hold (capacity), not what they use (length).
     #[test]
     fn the_entry_weight_reports_capacity_not_length() {
-        let kept = |ring: usize| Kept { dev: 0, ino: 0, base: 0, parsed_to: 0, head: 0, back: 0, lines: std::collections::VecDeque::with_capacity(ring) };
+        let kept = |ring: usize| Kept {
+            dev: 0,
+            ino: 0,
+            stamp: (0, 0, 0, 0, 0),
+            base: 0,
+            parsed_to: 0,
+            head: 0,
+            back: 0,
+            lines: std::collections::VecDeque::with_capacity(ring),
+        };
         let (small, big) = (kept(1), kept(1000));
         assert!(big.lines.capacity() >= 1000 && big.lines.is_empty());
         assert_eq!(weight(&big) - weight(&small), (big.lines.capacity() - small.lines.capacity()) * std::mem::size_of::<Line>());

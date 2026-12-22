@@ -629,6 +629,43 @@ mod tests {
         assert!(again.iter().any(|(id, a)| id == "git-guard" && matches!(a, Answer::Decided(r, _) if r.code == Some(2))), "in time it decides");
     }
 
+    #[test]
+    fn stop_dispatch_shares_the_claim_ledger_window_and_still_refuses_an_unchecked_claim() {
+        let home = crate::tmpsweep::scratch("ah-stop-share-", "claims");
+        let path = home.join("session.jsonl");
+        let reply = "X is now live";
+        let rows = [
+            json!({"type":"user","message":{"role":"user","content":"Status?"}}),
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"ls"}}]}}),
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b","content":"ok"}]}}),
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]}}),
+        ];
+        let body = rows.iter().map(|row| format!("{row}\n")).collect::<String>();
+        std::fs::write(&path, &body).unwrap();
+        let stop = Meta {
+            event: "Stop".into(),
+            root: None,
+            env: crate::reqenv::RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]),
+            only: Some(vec!["claim-ledger".into(), "claim-evidence-guard".into()]),
+            ..meta()
+        };
+        let payload = json!({"hook_event_name":"Stop","session_id":"shared-stop","cwd":home,"transcript_path":path,"last_assistant_message":reply});
+        crate::load::take_scan();
+        let answers = evaluate(&stop, &payload, &|_| false, &|_, _, _| {});
+        let fetched = crate::load::take_scan();
+        assert_eq!(answers.len(), 2, "{answers:?}");
+        assert!(matches!(&answers[0].1, Answer::Decided(r, _) if r.code==Some(0)), "{answers:?}");
+        assert!(matches!(&answers[1].1, Answer::Decided(r, _) if r.code==Some(2) || super::super::combine::json_blocks(&r.out)), "{answers:?}");
+        assert!(fetched >= body.len() as u64);
+        // A session holds an identical reply only once. Give the second
+        // decision independent block state while keeping the same file.
+        let mut warm = payload;
+        warm["session_id"] = json!("shared-stop-warm");
+        let again = evaluate(&stop, &warm, &|_| false, &|_, _, _| {});
+        assert!(matches!(&again[1].1, Answer::Decided(r, _) if r.code==Some(2) || super::super::combine::json_blocks(&r.out)), "{again:?}");
+        assert_eq!(crate::load::take_scan(), 0, "a warm Stop must reuse the content");
+    }
+
     /// #684: on a loaded host a Stop request spends its wall time waiting for a core (and on child processes), not computing. Past
     /// the former 2000 ms wall deadline, with every core busy, the Stop guards must still run and decide: the budget that drops a
     /// check counts its own thread CPU (`daemon.eval_budget_us`), and the wall clock is only the higher ceiling `daemon.request_hard_ms`.

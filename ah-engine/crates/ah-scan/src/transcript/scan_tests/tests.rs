@@ -132,14 +132,21 @@ fn forward_and_backward_lines_are_the_split_of_the_window_for_every_window_and_b
 #[test]
 fn stopping_early_stops_the_read() {
     let p = file("stop", &body());
-    let mut seen = 0;
+    set_test_block(32);
+    crate::load::take_scan();
     let mut w = Window::open(&p, 1 << 20).unwrap();
-    w.lines_rev(|_| {
-        seen += 1;
-        Flow::Stop
-    })
-    .unwrap();
-    assert_eq!(seen, 1);
+    assert_eq!(crate::load::take_scan(), 0);
+    for reverse in [false, true] {
+        let mut seen = 0;
+        let stop = |_: &[u8]| {
+            seen += 1;
+            Flow::Stop
+        };
+        if reverse { w.lines_rev(stop) } else { w.lines(stop) }.unwrap();
+        assert_eq!(seen, 1);
+        assert_eq!(crate::load::take_scan(), 32);
+    }
+    set_test_block(0);
 }
 
 #[test]

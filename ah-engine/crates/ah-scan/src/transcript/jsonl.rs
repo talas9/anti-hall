@@ -156,6 +156,10 @@ pub fn digest_at(f: &std::fs::File, at: u64, len: u64) -> Option<u64> {
     DIGEST_READ.with(|c| c.set(c.get() + len));
     let mut b = vec![0u8; len as usize];
     f.read_exact_at(&mut b, at).ok()?;
+    // Fingerprint checks fetch physical bytes even on a content-cache hit.
+    if len != 0 {
+        crate::web::io::transcript_read(len);
+    }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     h.write(&b);
     Some(h.finish())
