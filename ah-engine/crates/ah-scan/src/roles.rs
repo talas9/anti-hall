@@ -33,9 +33,26 @@ pub struct Row {
 
 /// The row of `verb`, if the matrix has one.
 pub fn row(verb: &str) -> Option<Row> {
-    let r = defaults::raw("roles.matrix").get(verb)?;
+    defaults::raw("roles.matrix").get(verb).map(parse_row)
+}
+
+/// The row that judges this call of `role`: the matrix's own, which always wins. A verb the matrix has no row for (an owner-edited
+/// or older roles.toml) would mean allowed, so an owner-level call by a role outside `roles.owner_roles` is judged by the shipped
+/// floor row (`roles.matrix_floor`). Every other call with no row stays unjudged. Twin of `roles.rowFor` in `00-core.js`.
+pub fn row_for(role: &str, verb: &str, args: &[String]) -> Option<Row> {
+    row(verb).or_else(|| {
+        if defaults::list("roles.owner_roles").contains(&role) {
+            return None;
+        }
+        // an older plugin the gate reads has no floor key
+        let floor = defaults::shipped_if_present("roles.matrix_floor")?.get(verb).map(parse_row)?;
+        owner_level(&floor, args).then_some(floor)
+    })
+}
+
+fn parse_row(r: &'static V) -> Row {
     let list = |k: &str| r.get(k).map(V::strings).unwrap_or_default();
-    Some(Row {
+    Row {
         group: r.str_field("group"),
         roles: list("roles"),
         self_only: list("self_only"),
@@ -44,7 +61,7 @@ pub fn row(verb: &str) -> Option<Row> {
         self_owner_args: list("self_owner_args"),
         form_roles: r.get("form_roles").and_then(V::as_table).map(|t| t.iter().map(|(k, v)| (*k, v.strings())).collect()).unwrap_or_default(),
         sub_roles: r.get("sub_roles").and_then(V::as_table).map(|t| t.iter().map(|(k, v)| (*k, v.strings())).collect()).unwrap_or_default(),
-    })
+    }
 }
 
 /// Every verb the matrix names, in file order.
@@ -288,7 +305,7 @@ pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &
 }
 
 fn check_role(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
-    let Some(r) = row(verb) else { return Ok(()) };
+    let Some(r) = row_for(role, verb, args) else { return Ok(()) };
     if help_only(args) {
         return Ok(());
     }
