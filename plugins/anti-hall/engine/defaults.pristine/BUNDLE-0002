@@ -2055,7 +2055,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	65632	a40558bf6771369171006104547eda29a2d00a00bd8fa2b9ab9bd19b59b6b267
+command.toml	65705	e52377af43d93534801020c0df7159ab27333aed540f5b4a92905d44ac7a54b9
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2123,7 +2123,7 @@ doc = "Shell programs whose `-c` argument or heredoc body is itself a script."
 value = ["bash", "sh", "zsh", "dash", "ksh", "ash"]
 
 [command.test_keywords]
-doc = "Words after which a `[[` or `((` is at command position, so its `<`/`>` are comparisons, not redirects."
+doc = "Words after which a `[[`, `((` or `(` is at command position: there `<`/`>` are comparisons, not redirects, and a `(` opens a subshell, so a `#` after its `)` starts a comment."
 value = ["if", "while", "until", "then", "do", "elif", "else"]
 
 [command.pattern_first_verbs]

@@ -1814,7 +1814,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.sudo_value_flags` | `16 items` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: sudo options that take a value. |
 | `command.sw_resolve_wrapper_scripts` | `6 entries` |  |  | Judge shell wrappers by their script body. Default on: a `sh\|bash <script>` run in the main thread is judged by the script's body (read up to script.read_max_bytes), the same verdict as the raw command (#547); off judges the wrapper as written. |
 | `command.taskpolicy_value_flags` | `-c, -t, -p` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: taskpolicy options that take a value. |
-| `command.test_keywords` | `7 items` |  |  | Words after which a `[[` or `((` is at command position, so its `<`/`>` are comparisons, not redirects. |
+| `command.test_keywords` | `7 items` |  |  | Words after which a `[[`, `((` or `(` is at command position: there `<`/`>` are comparisons, not redirects, and a `(` opens a subshell, so a `#` after its `)` starts a comment. |
 | `command.tier_detect_setting` | `7 entries` |  |  | jev.dispatchTierDetectNoWorkspaces: also read CLAUDE.md and AGENTS.md for the no-workspaces rule (default on). |
 | `command.tier_doc_files` | `CLAUDE.md, AGENTS.md` |  |  | The repository docs searched for the no-workspaces rule. |
 | `command.tier_doc_levels` | `8` |  |  | How many directory levels the no-workspaces search climbs. |
