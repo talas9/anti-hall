@@ -11,7 +11,7 @@ Every other engine rule: what, why, instead.
 
 Essential rules are in the session-start digest. The setting beside a tier switches the rule. A guard enforces each rule unless it is marked instruction only (no check blocks it; following it is up to you).
 
-- `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns that have no new state; delete a cron only when nothing is running: a fallback wake cron stays while agents run.
+- `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns with no new state; delete a cron only when nothing runs: keep the fallback wake cron while agents run.
 - `advisor.review` (skill, `guards.advisorReview`): A review-shaped agent on ... is not allowed while the advisor is available. Instead: Spawn anti-hall:AH-reviewer (not a general-purpose agent) or another Opus, Fable or Codex agent, or call the advisor yourself; retry once if deliberate.
 - `plan.scenarios` (skill, `guards.planScenarios`): A plan is being finalized with no scenarios and error-handling section. Why: Plans without failure paths ship broken. Instead: Do now: before finalizing, simulate what could break the plan: concurrency and ordering, boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy), failure mid-way (crash, timeout, half-written state), interaction with other rules and agents. For each, give the expected outcome AND its error handling: detection, the code's response (retry, fail closed or open, roll back), what the user or agent sees, how state recovers. Scale depth with blast radius; name what you skipped.
 - `advisor.plan` (skill, `guards.advisorPlan`): A plan is being written with no advisor call since the task began. Instead: Call the advisor on this plan first, then write it.
@@ -31,7 +31,7 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 - `broad_kill.wrapper_ambiguous` (skill): wrapper parse ambiguous: ... Why: The wrapper grammar cannot bound every command within its limits. Instead: use explicit wrapper options and command arguments.
 - `burn.msg` (skill): this tool call is paused after work with no recorded outcome. Why: Tokens spent with nothing to show are wasted; parallel agents are fine. Instead: commit what works, naming its directory literally: `cd /path && git commit` or `git -C /path commit` (a successful commit lifts the pause at once), or save a report of the outcome and stop.
 - `burn.waste` (skill): this tool call is paused after repeated work with no outcome.
-- `claim_evidence.claim` (skill, `guards.claimEvidence`): "..." (...) has no matching check run this turn. Instead: run the check and show the result, or say it was not verified.
+- `claim_evidence.claim` (skill, `guards.claimEvidence`): "..." (...) has no matching check run this turn. Instead: run the check and show the result, name who reported it, or say it is unverified.
 - `claim_evidence.push_failed` (skill, `guards.claimEvidence`): the last push failed, but the reply calls the work done. Instead: push again, or report it as not pushed.
 - `claim_evidence.pushed` (skill, `guards.claimEvidence`): pushed this turn, then called done, but CI and merge state were never checked. Instead: gh run list or gh pr checks; no CI workflows: git ls-remote <remote> <branch>. Or report pushed, not done.
 - `command.heavy` (skill): ...... can't run in the main thread. Why: Its raw output would flood the main conversation.

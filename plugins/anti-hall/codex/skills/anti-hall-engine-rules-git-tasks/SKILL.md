@@ -65,7 +65,7 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 - `merge_gate.msg` (skill): the merge is paused while recent work remains unverified. Why: Merging now could ship unfinished work. Instead: verify the agreed result before merging.
 - `task_guard.idle` (essential, `guards.taskGuard`): ... open tasks have no agent working on them. Why: Work that could run in parallel is sitting idle. Instead: assign the pending tasks to agents.
 - `task_guard.generic` (skill): open tasks remain unfinished. Why: Open tasks should not be left behind when the session stops. Instead: finish the pending tasks before stopping.
-- `task_window.format` (skill, `guards.taskWindow`): task subject "..." is not `T-<n> [P<0-3>] title`. Instead: give the task a subject of the form `T-<n> [P<0-3>] title` (TaskCreate or TaskUpdate subject).
+- `task_window.format` (skill, `guards.taskWindow`): task subject "..." is not `T-<n> [P<0-3>] title` (max ... characters). Instead: give the task a subject of the form `T-<n> [P<0-3>] title` (TaskCreate or TaskUpdate subject).
 - `task_window.dup` (skill, `guards.taskWindow`): T-... is already "...". Instead: use a free T-<n> number, or update the task that already has this one.
 - `task_window.full` (skill, `guards.taskWindow`): saved to backlog as T-... (... in backlog); active window .../.... Instead: T-... is saved. Do not retry it.
 - `task_window.existing` (skill, `guards.taskWindow`): T-... already has a saved native task record. Instead: Run ... to recover the existing task.

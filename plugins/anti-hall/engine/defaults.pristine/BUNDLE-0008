@@ -3014,7 +3014,7 @@ doc = "The order in which the host writes the keys of a tool output object (Clau
 value = ["stdout", "stderr", "interrupted", "isImage", "noOutputExpected", "backgroundTaskId", "timedOutAfterMs", "backgroundCwdHint", "bashEditDiff"]
 |AH-END
 |AH-ENTRY-0
-handovers.toml	24925	379eefc0f1c2465f98525a426ea44b4a6b2f773752e96fd10632d2d8491bccdb
+handovers.toml	25008	f5a6c41dc43d4ffa49925038804e2710d448eb60b9565e96daeb08683cd04226
 # ah-engine shipped defaults for handover hygiene (`ah-engine handovers`, the `handover-hygiene` SessionStart check and the
 # `handovers` scheduled job). Format: see the header of engine.toml.
 #
@@ -3426,7 +3426,7 @@ value = "... and {n} more (run `ah-engine handovers check`)"
 
 [handovers.verbs]
 doc = "The sub-commands of `ah-engine handovers`."
-value = ["index", "check", "search", "done", "recheck"]
+value = ["index", "check", "search", "done", "recheck", "clear"]
 
 [handovers.registered_flag]
 doc = "The flag that makes `index` walk every registered project instead of one."
@@ -3469,7 +3469,7 @@ min = 20
 
 [handovers.msg_usage]
 doc = "Printed for `ah-engine handovers` without a known verb."
-value = "usage: ah-engine handovers index [--project DIR] [--registered] [--force] | check [--project DIR] | search <query> [--project DIR] [--limit N] | done <handover path> --role <primary|sub-orchestrator|teammate> (the last step after saving a handover: records it for this session). Query words must all match; filters: date:YYYY-MM[-DD] from:DATE to:DATE session:ID kind:KIND file:PATH commit:HASH decision:WORD pref:WORD."
+value = "usage: ah-engine handovers index [--project DIR] [--registered] [--force] | check [--project DIR] | search <query> [--project DIR] [--limit N] | done <handover path> --role <primary|sub-orchestrator|teammate> (the last step after saving a handover: records it for this session) | clear [--cancel] (ask for a clear of this session now, or take it back). Query words must all match; filters: date:YYYY-MM[-DD] from:DATE to:DATE session:ID kind:KIND file:PATH commit:HASH decision:WORD pref:WORD."
 
 [handovers.msg_no_project]
 doc = "Printed when no handovers directory is found from the working directory upward."
