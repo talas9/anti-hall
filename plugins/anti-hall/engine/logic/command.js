@@ -2654,21 +2654,22 @@ function extractShellCPayloadRaw(segment) {
 // double quotes; `\t \n \v \f \r` put that character inside a word (measured with printf, macOS and GNU env).
 const ENV_ESCAPES = { t: '\t', n: '\n', v: '\v', f: '\f', r: '\r' };
 function envBlanks(text) {
-  let out = '', q = '';
+  const out = [];
+  let q = '';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (c === '\\' && i + 1 < text.length) {
       const e = text[++i];
-      if (q !== "'" && e === '_') out += ' ';
-      else if (q !== "'" && Object.prototype.hasOwnProperty.call(ENV_ESCAPES, e)) out += q ? ENV_ESCAPES[e] : '"' + ENV_ESCAPES[e] + '"';
-      else out += c + e;
+      if (q !== "'" && e === '_') out.push(' ');
+      else if (q !== "'" && Object.prototype.hasOwnProperty.call(ENV_ESCAPES, e)) out.push(q ? ENV_ESCAPES[e] : '"' + ENV_ESCAPES[e] + '"');
+      else out.push(c, e);
       continue;
     }
-    if (q) { if (c === q) q = ''; out += c; continue; }
+    if (q) { if (c === q) q = ''; out.push(c); continue; }
     if (c === "'" || c === '"') q = c;
-    out += c === '\t' || c === '\n' || c === '\v' || c === '\f' || c === '\r' ? ' ' : c;
+    out.push(c === '\t' || c === '\n' || c === '\v' || c === '\f' || c === '\r' ? ' ' : c);
   }
-  return out;
+  return out.join('');
 }
 function envSplitText(split) {
   const spaced = envBlanks(split);
