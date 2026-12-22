@@ -76,7 +76,8 @@ function sgCites(reply, lines) {
 
 // A "must be" / "should be" that states a duty, not a claim: the 40 units after it read as an obligation, or its line is a requirement.
 function sgObligation(text, start, end) {
-  if (sgT('speculation_guard.obligation_re', 'i', jx.sliceUnits(text.slice(end), ah.cfgNum('speculation_guard.obligation_window')))) return true;
+  // obligation_re has a lookahead, which ah.re (the engine's linear regex) cannot compile: it runs as a JavaScript RegExp
+  if (jx.re('speculation_guard.obligation_re', 'i').test(jx.sliceUnits(text.slice(end), ah.cfgNum('speculation_guard.obligation_window')))) return true;
   var ls = start === 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1, le = text.indexOf('\n', start);
   return sgT('speculation_guard.requirement_line_re', 'i', text.slice(ls, le < 0 ? text.length : le));
 }
