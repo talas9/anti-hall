@@ -1053,6 +1053,26 @@ mod tests {
         assert!(blocks(&got, "broad-kill-guard"), "the later guard must answer too: {reasons:?}");
     }
 
+    fn late_bash(ago: u64, held: &[(&str, std::time::Duration, Option<&str>)]) {
+        let p = bash_pkill();
+        let _ = run_chain("PreToolUse", &p, &[], 0);
+        let (got, reasons, _) = run_chain("PreToolUse", &p, held, ago);
+        assert!(blocks(&got, "broad-kill-guard"), "after {ago} ms: {reasons:?}");
+        for (name, _, _) in held {
+            assert!(reasons.contains(&format!("{name}-guard:check_cut")), "{name} must yield to the later guards: {reasons:?}");
+        }
+    }
+
+    #[test]
+    fn late_bash_command_cannot_starve_the_tail_guard() {
+        late_bash(1460, &[("command", LONG, None)]);
+    }
+
+    #[test]
+    fn late_bash_git_and_command_cannot_starve_the_tail_guard() {
+        late_bash(950, &[("git", LONG, None), ("command", LONG, None)]);
+    }
+
     #[test]
     fn a_slow_git_still_leaves_command_and_the_tail_guard_time() {
         let p = bash_pkill();
