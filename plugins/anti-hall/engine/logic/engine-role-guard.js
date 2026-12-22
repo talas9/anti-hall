@@ -29,7 +29,11 @@ function decide(p, opts) {
   // an engine call only normalisation finds (quotes or escapes in the program, a variable it assigns): judged like any other, but
   // never minted for (its words need not be the command line's argv), so a forced one is refused with the way to spell it
   var literal = {};
-  for (var c = 0; c < calls.length; c++) literal[calls[c].verb] = (literal[calls[c].verb] || 0) + 1;
+  // calls that are only heredoc text no shell runs skip the self-target check, and stand for no call normalisation finds
+  var spoken = {}, key = function (k) { return JSON.stringify([k.verb, k.args]); };
+  roles.invocations(roles.selfText(cmd)).forEach(function (k) { spoken[key(k)] = (spoken[key(k)] || 0) + 1; });
+  var textOnly = calls.map(function (k) { if (spoken[key(k)] > 0) { spoken[key(k)]--; return false; } return true; });
+  for (var c = 0; c < calls.length; c++) if (!textOnly[c]) literal[calls[c].verb] = (literal[calls[c].verb] || 0) + 1;
   for (var m = 0; m < norm.length; m++) {
     var x = norm[m];
     if (x.verb === null || x.dynamic) continue;
@@ -45,7 +49,7 @@ function decide(p, opts) {
     var isForced = calls[i].args.indexOf(roles.forceFlag()) >= 0;
     if (isForced) forced++;
     var args = roles.forceStrip(calls[i].args);
-    var judged = roles.judge(role, calls[i].verb, args);
+    var judged = roles.judge(role, calls[i].verb, args, { cmd: cmd, textOnly: textOnly[i] });
     refusals.push({ verb: calls[i].verb, args: args, forced: isForced, why: judged.why, viaAllow: judged.viaAllow });
   }
   // a harness that locks owner verbs against agents also refuses a call that assigns or unsets a variable the lookups read (the hook caller is an agent).
