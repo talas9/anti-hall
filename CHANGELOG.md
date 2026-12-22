@@ -15,6 +15,10 @@ the update.
   (`telemetry.price_version_row_re`, `telemetry.price_version_tail_re`); an unknown newer minor falls
   to its family row (`opus`). The `fable` alias row now carries Fable 5.2 rates.
 
+- The event log and agent series now leave room for new entries after trimming.
+  `health.log_low_water_pct` defaults to 75% of each file's byte cap. A partial
+  UTF-8 character no longer prevents trimming or hides earlier crash events.
+
 - The command guard now blocks refused Orca tab closes and explains why.
   Previously a local variable hid the message function. The guard caught
   the resulting error and let the command continue to later checks, so a
