@@ -85,6 +85,7 @@ pub fn reduce(
                     bytes_in: num(c, "bytes_in"),
                     bytes_out: num(c, "bytes_out"),
                     errors: num(c, "errors"),
+                    refusals: c.get("refusals").and_then(Value::as_u64),
                     last_ms: num(c, "last_ms"),
                     p50_us: num(c, "p50_us"),
                     p95_us: num(c, "p95_us"),
@@ -168,4 +169,19 @@ pub async fn read(app: &App) -> Health {
     }
     *app.health.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), h.clone()));
     h
+}
+
+#[test]
+fn store_refusals_stay_separate_from_failures_when_reported() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../plugins/anti-hall/engine/defaults/web.toml");
+    let settings = Settings::load(&path).expect("shipped dashboard settings");
+    let io = serde_json::json!({"stores": [
+        {"id": "hot.db", "errors": 1, "refusals": 4},
+        {"id": "older", "errors": 0}
+    ]});
+    let h = reduce(&settings, &Value::Null, None, Some(&io), 0);
+    assert_eq!(h.stores[0].errors, 1);
+    assert_eq!(h.stores[0].refusals, Some(4));
+    assert_eq!(h.stores[1].refusals, None);
 }
