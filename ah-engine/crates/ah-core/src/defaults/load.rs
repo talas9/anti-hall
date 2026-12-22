@@ -1371,7 +1371,7 @@ mod tests {
             &root,
             "engine.toml",
             "daemon.advisory_cap_ms",
-            "[daemon.advisory_cap_ms]\ndoc = 'fixture'\nvalue = { PreToolUse = { command = 1, scan-throttle = 17 } }\n",
+            "[daemon.advisory_cap_ms]\ndoc = 'Advisory test fixture.'\nvalue = { PreToolUse = { command = 1, scan-throttle = 17 } }\n",
         );
         let data = load_from(&root, None, None).unwrap();
         let caps = data.find("daemon.advisory_cap_ms").unwrap().value.get("PreToolUse").unwrap();

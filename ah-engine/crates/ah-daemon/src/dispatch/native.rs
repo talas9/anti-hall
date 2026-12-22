@@ -1111,10 +1111,27 @@ mod tests {
         assert_eq!(budget_with_clock(&[], "scan-throttle", "PreToolUse", || Some(tiny)), Some(std::time::Duration::ZERO));
         assert_eq!(budget_with_clock(&[], "scan-throttle", "PreToolUse", || Some(minimum)), None);
         let p = bash_pkill();
-        let _ = run_chain("PreToolUse", &p, &[], 0);
+        // Start at the advisory. Cold setup and earlier git probes can exhaust
+        // 450 ms before we ever reach the code under test. Keep the real tail.
+        let entries = table::select("claude", "PreToolUse", &p, None);
+        let at = entries.iter().position(|e| e.id == "scan-throttle").unwrap();
+        let m = Meta { only: Some(entries[at..].iter().map(|e| e.id.clone()).collect()), ..meta() };
+        let warm = evaluate_checks(&m, &p, &|_| false, &|_, _, _| {});
+        assert!(blocks(&warm, "broad-kill-guard"));
         let skips = || crate::metrics::bumped_on_this_thread("advisory_no_surplus", &[("event", "PreToolUse"), ("check", "scan-throttle")]);
         let before = skips();
-        let (got, reasons, _) = run_chain("PreToolUse", &p, &[("scan-throttle", LONG, None)], 1500);
+        let reasons = std::cell::RefCell::new(Vec::new());
+        crate::script::hold::set(&[("scan-throttle", LONG, None)]);
+        crate::deadline::begin(std::time::Instant::now() - ms(1500));
+        crate::deadline::set_event("PreToolUse");
+        let got = evaluate_checks(&m, &p, &|_| false, &|e, _, _| {
+            if let Some(reason) = crate::budget::take_drop_reason() {
+                reasons.borrow_mut().push(format!("{}:{reason}", e.id));
+            }
+        });
+        crate::deadline::end();
+        crate::script::hold::set(&[]);
+        let reasons = reasons.into_inner();
         assert_eq!(skips(), before + 1);
         assert!(got.iter().any(|(id, a)| id == "scan-throttle" && matches!(a, Answer::Decided(r, _) if r.code != Some(2))));
         assert!(!reasons.iter().any(|r| r.starts_with("scan-throttle:")), "{reasons:?}");
