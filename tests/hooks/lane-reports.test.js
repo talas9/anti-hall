@@ -89,3 +89,32 @@ test('shared tree: a brief that sends its agent to its own nested worktree is is
   for (const type of ['anti-hall:ah-investigator', 'Explore']) assert.equal(shares('Read the code.', type), false, type);
   assert.equal(shares('Read the code.', 'codex:codex-rescue'), true);
 });
+
+test('child gate: an owed report shows the full command with the workspace id in a line of 115 or less', () => {
+  const run = (id, kinds) => {
+    const files = {};
+    const full = { ...ah, home: () => '/h', env: { get: () => '/h' }, sha1: host.sha1, state: { writeAtomic: (r, t) => { files[r] = t; return true; } } };
+    const ctx = host.load(['lib/00-core.js', 'devswarm-child-role.js', 'devswarm-child-gate.js'], { ahHost: {} });
+    ctx.ah = full;
+    ctx.spawn = { selfIdServed: () => id };
+    ctx.cb = { shWord: (s) => s };
+    ctx.stopReblock = { finish: (g, p, r) => r };
+    const reason = JSON.parse(ctx.cgFrame('the long instructions', { sid: 's'.repeat(40), err: '', p: {} }, kinds)).reason;
+    return { lines: reason.split('\n'), files: Object.values(files).join('') };
+  };
+  const report = cfg['devswarm_gates.cg_kind_report'], inbox = cfg['devswarm_gates.cg_kind_inbox'];
+  for (const id of ['3f2a9c1e-7b4d-4e8a-9f10-2b6c5d4e3a21', 'a'.repeat(64)]) {
+    for (const kinds of [[report], [report, inbox]]) {
+      const { lines, files } = run(id, kinds);
+      const command = new RegExp('(~/\\.anti-hall/ah-engine/bin/ah-engine|ah-engine) mesh heartbeat ' + id + '$', 'm');
+      const line = lines.find((l) => command.test(l));
+      assert.ok(line && line.length <= 115, lines.join('\n'));
+      for (const l of lines) assert.ok(l.length <= 115, l);
+      assert.ok(lines[0].includes(cfg['devswarm_gates.cg_duty_report']), lines[0]);
+      assert.ok(lines.some((l) => l.includes('~/') && l.endsWith('.md')), 'the saved instructions are still named');
+      assert.ok(files.includes('the long instructions'));
+    }
+  }
+  const mail = run('a'.repeat(36), [inbox]).lines.join('\n');
+  assert.ok(mail.includes(cfg['devswarm_gates.cg_short_instead']) && !mail.includes('heartbeat '), mail);
+});

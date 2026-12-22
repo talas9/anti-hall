@@ -275,6 +275,18 @@ value = "unread parent messages"
 doc = "Duty name in the child gate headline: the unread count could not be read."
 value = "inbox state unreadable"
 
+[devswarm_gates.cg_report_cmds]
+doc = "The command shown on the Do instead line when the heartbeat report is owed: {bin} (devswarm_role.engine_bin under cg_report_home), {verb}, {id}. The first form whose line fits cg_line_max is used, else the last (the engine command the installer links on the PATH)."
+value = ["{bin} {verb} heartbeat {id}", "ah-engine {verb} heartbeat {id}"]
+
+[devswarm_gates.cg_report_home]
+doc = "The home written into {bin} of cg_report_cmds: the shell expands it, and it keeps the line short."
+value = "~"
+
+[devswarm_gates.cg_line_max]
+doc = "Longest visible line of the child gate block that carries a command."
+value = 115
+
 [devswarm_gates.cg_why]
 doc = "Why line of the child gate block."
 value = "Your parent orchestrator relies on your heartbeat and a drained inbox."
