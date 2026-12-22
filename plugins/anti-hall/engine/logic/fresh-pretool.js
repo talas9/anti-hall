@@ -138,7 +138,7 @@ function fpShellAllowed(command, late) {
   var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
   if (starts(raw, cb.r('ctxbudget.ah_child_done_prefix', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') }))) return true;
   // the handover's own done signal (GH #1442): its last step, so a session past its stop can still give it
-  if (ah.settings.bool('auto_rotate.set_done') && starts(raw, cb.r('ctxbudget.ah_handover_done_prefix', { bin: cb.shWord(bin) }))) return true;
+  if (ah.settings.bool('auto_rotate.set_done') && (starts(raw, cb.r('ctxbudget.ah_handover_done_prefix', { bin: cb.shWord(bin) })) || fpIsListed(read, 'ctxbudget.fresh_block_done_shell'))) return true;
   if (fpIsListed(read, 'ctxbudget.fresh_block_mesh_shell') || fpIsListed(read, 'ctxbudget.fresh_block_dogfood_shell')) return true;
   var cmd = read.bare.replace(/\s+/g, ' '), at = cb.c('ctxbudget.fresh_block_dir_flag');
   // the folder the program is told to work in is no part of the command (a subagent cannot cd: its folder resets between calls)
@@ -148,6 +148,16 @@ function fpShellAllowed(command, late) {
     read = { bare: cmd, words: [at.cmd].concat(read.words.slice(3)) };
   }
   return cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').some(function (w) { return starts(cmd, w); }) && !fpBadArgs(read);
+}
+
+// The done command with its engine binary written as ctxbudget.ah_handover_done_cmd writes it, whichever spelling of
+// ctxbudget.fresh_block_done_shell it used (bare or quoted), so the exact match of the handover path and role still applies.
+function fpDoneCanonical(command) {
+  var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
+  var forms = [];
+  cb.c('ctxbudget.fresh_block_done_shell').bins.forEach(function (b) { var w = text.render(b, { bin: bin }); forms.push(w, "'" + w + "'", '"' + w + '"'); });
+  var hit = forms.filter(function (f) { return command.indexOf(f + ' ') === 0; })[0];
+  return hit === undefined ? command : cb.shWord(bin) + command.slice(hit.length);
 }
 
 // T-1123: whether the (unquoted, unchained) command is one command of the list `key` (ctxbudget.fresh_block_mesh_shell: the mailbox;
@@ -259,7 +269,7 @@ function fpAllowed(p, late) {
     if (typeof command !== 'string' || !cb.cwdOf(p) || !ah.settings.bool('auto_rotate.set_done')) return false;
     var read = fpUnquote(command.trim());
     if (!read || !fpShellAllowed(command, true)) return false;
-    return read.words.some(function (word) { return ownNote(word, true) && fpDoneMatches(command.trim(), word); });
+    return read.words.some(function (word) { return ownNote(word, true) && fpDoneMatches(fpDoneCanonical(command.trim()), word); });
   }
   if (tool === wt.patch || wrapped) {
     var patch = ti.command || (cb.codexPayload(p) && (ti[protocol.input] || ti[protocol.patch] || (typeof p.tool_input === 'string' ? p.tool_input : '')));
@@ -290,7 +300,9 @@ function fpAllowed(p, late) {
     if (codex) {
       var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
       var prefix = cb.r('ctxbudget.ah_handover_done_prefix', { bin: cb.shWord(bin) });
-      if (fpStr(ti.command).trim().indexOf(prefix) === 0) return done(ti.command);
+      // every spelling of the done command takes the strict check of the session's own handover, never the plain list
+      var said = fpUnquote(fpStr(ti.command).trim());
+      if (fpStr(ti.command).trim().indexOf(prefix) === 0 || (said !== null && fpIsListed(said, 'ctxbudget.fresh_block_done_shell'))) return done(ti.command);
     }
     return fpShellAllowed(ti.command, late);
   }

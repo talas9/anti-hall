@@ -104,7 +104,7 @@ function session(opts = {}) {
     // a new session in the same home, project and chat (what a clear leaves behind)
     become(next) { sid = next; env.CLAUDE_CODE_SESSION_ID = next; tp = path.join(path.dirname(tp), next + '.jsonl'); row({ type: 'user', message: { role: 'user', content: 'hello' } }); usage(1000); },
     put(name, obj) { writeAtomic(path.join('.anti-hall', 'auto-rotate', name), JSON.stringify(obj)); },
-    pretool(tool, input) { const v = call('fresh-pretool.js', s.payload({ tool_name: tool, tool_input: input }), 'PreToolUse'); return v === 'allow' ? v : JSON.stringify(v); },
+    pretool(tool, input, extra) { const v = call('fresh-pretool.js', s.payload({ tool_name: tool, tool_input: input, ...extra }), 'PreToolUse'); return v === 'allow' ? v : JSON.stringify(v); },
     now: () => now,
     // the context reading the libs give for a transcript path
     reading: (p) => host_().cb.getContextPct(p, sid, null),
