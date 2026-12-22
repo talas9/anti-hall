@@ -8866,6 +8866,123 @@ fn n1323_a_report_to_the_primary_is_an_outcome() {
     assert_eq!((a.reports, a.progress), (1, weight("report")), "a report to the primary counts (case-insensitive)");
 }
 
+fn warm_worker(tag: &str) -> (Env, State, PathBuf) {
+    let h = home(tag);
+    let e = env(&h, now0());
+    let path = sess(&h, "w");
+    write(&path, &[prompt(e.now_ms, "")]);
+    let mut st = State::default();
+    st.agents.insert(
+        "w".into(),
+        Agent { id: "w".into(), parent: "s".into(), kind: kind_name("subagent").into(), path: path.to_string_lossy().into_owned(), ..Default::default() },
+    );
+    save_state(&e, &st);
+    (e, st, path)
+}
+
+#[test]
+fn guard_projection_hits_across_unrelated_registry_changes_and_reuses_only_matching_seeds_on_save() {
+    let (e, mut st, _) = warm_worker("guard-hit");
+    register(&e.home, std::process::id(), "other", "busy", e.now_ms);
+    let read = || guard_rows(&e, "s", "", "");
+    let expected = read();
+    let first = guard_probe::snapshot(&e, "s", "", "").unwrap();
+    assert_eq!(first.tails(), 1);
+    register(&e.home, std::process::id(), "other", "idle", e.now_ms);
+    assert_eq!(read(), expected);
+    assert!(first.same_projection(&guard_probe::snapshot(&e, "s", "", "").unwrap()));
+    st.agents.get_mut("w").unwrap().seen = e.now_ms + MIN;
+    save_state(&e, &st);
+    assert_eq!(read(), expected);
+    let next = guard_probe::snapshot(&e, "s", "", "").unwrap();
+    assert!(!first.same_projection(&next));
+    assert!(first.same_tail(&next, "w"));
+    st.agents.get_mut("w").unwrap().finished = true;
+    save_state(&e, &st);
+    assert_eq!(read()[0]["state"], state_name("done"));
+    assert!(!next.same_tail(&guard_probe::snapshot(&e, "s", "", "").unwrap(), "w"));
+}
+
+#[test]
+fn guard_projection_joins_current_registry_status_without_reparsing_the_tracker() {
+    let (e, mut st, _) = warm_worker("guard-live");
+    st.agents.get_mut("w").unwrap().kind = kind_name("main").into();
+    save_state(&e, &st);
+    let read = || guard_rows(&e, "w", "", "");
+    register(&e.home, std::process::id(), "w", "busy", e.now_ms);
+    assert_eq!(read()[0]["state"], state_name("running"));
+    let first = guard_probe::snapshot(&e, "w", "", "").unwrap();
+    register(&e.home, std::process::id(), "w", "idle", e.now_ms);
+    assert_eq!(read()[0]["state"], state_name("waiting"));
+    let next = guard_probe::snapshot(&e, "w", "", "").unwrap();
+    assert!(first.same_seeds(&next));
+    assert!(!first.same_tail(&next, "w"));
+}
+
+#[test]
+fn guard_projection_is_shared_by_warm_threads() {
+    let (e, _, _) = warm_worker("guard-share");
+    let expected = guard_rows(&e, "s", "", "");
+    let first = guard_probe::snapshot(&e, "s", "", "").unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let read = || {
+            barrier.wait();
+            assert_eq!(guard_rows(&e, "s", "", ""), expected);
+            assert!(first.same_projection(&guard_probe::snapshot(&e, "s", "", "").unwrap()));
+        };
+        let other = scope.spawn(read);
+        read();
+        other.join().unwrap();
+    });
+}
+
+#[test]
+fn guard_projection_generation_change_discards_seeds_and_tails() {
+    let (e, _, _) = warm_worker("guard-generation");
+    let expected = guard_rows(&e, "s", "", "");
+    let first = guard_probe::snapshot(&e, "s", "", "").unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
+    defaults::with_root(&root, None, || {
+        assert_eq!(guard_rows(&e, "s", "", ""), expected);
+        let next = guard_probe::snapshot(&e, "s", "", "").unwrap();
+        assert!(!first.same_seeds(&next));
+        assert!(!first.same_tail(&next, "w"));
+    })
+    .unwrap();
+}
+
+#[test]
+fn guard_projection_over_the_entry_cap_still_gives_the_whole_answer() {
+    let (e, mut st, path) = warm_worker("guard-cap");
+    let cap = defaults::num("agent_tracker.guard_cache_entry_bytes") as usize;
+    st.agents.get_mut("w").unwrap().work.push("w".repeat(cap));
+    save_state(&e, &st);
+    assert_eq!(guard_rows(&e, "s", "", "")[0]["state"], state_name("running"));
+    assert!(guard_probe::snapshot(&e, "s", "", "").is_none());
+    append(&path, &[asst(e.now_ms + 1, "last", 0, 0, json!([]), Some("end_turn"))]);
+    assert_eq!(guard_rows(&e, "s", "", "")[0]["state"], state_name("done"));
+    assert!(guard_probe::snapshot(&e, "s", "", "").is_none());
+}
+
+#[test]
+fn guard_projection_incremental_tail_matches_a_full_replay() {
+    let (e, _, path) = warm_worker("guard-replay");
+    append(&path, &[tool(e.now_ms, "a", 10, "t", "Read", json!({"file_path":"foo"}))]);
+    let read = || guard_rows(&e, "s", "", "");
+    assert_eq!(read()[0]["state"], state_name("running"));
+    let pos = std::fs::metadata(&path).unwrap().len();
+    append(&path, &[result(e.now_ms + 1, "t", "ok", false), asst(e.now_ms + 2, "b", 10, 2, json!([]), Some("end_turn"))]);
+    let advanced = read();
+    let hit = guard_probe::snapshot(&e, "s", "", "").unwrap();
+    assert_eq!(hit.read_from("w"), Some(pos));
+    guard_probe::evict(&e, "s", "", "");
+    assert_eq!(read(), advanced);
+    let cold = guard_probe::snapshot(&e, "s", "", "").unwrap();
+    assert_eq!(cold.read_from("w"), Some(0));
+    assert_eq!(hit.agent("w"), cold.agent("w"));
+}
+
 #[test]
 fn guard_projection_tracks_appends_rotations_truncations_and_registry_changes() {
     let h = home("guard-projection");

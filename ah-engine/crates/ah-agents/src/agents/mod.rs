@@ -24,6 +24,8 @@ pub mod ctl;
 pub mod escalate;
 pub mod facts;
 mod guard_cache;
+#[cfg(feature = "test-hooks")]
+pub use guard_cache::guard_probe;
 pub mod lead_wait;
 pub mod live;
 pub mod lockwatch;
@@ -248,7 +250,7 @@ pub struct Sample {
 }
 
 /// A tool call waiting for its result.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Pending {
     /// The tool name.
     pub name: String,
@@ -289,7 +291,7 @@ pub struct Pending {
 }
 
 /// A raised signal on one agent.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Flag {
     /// When it was first raised.
     pub since: u64,
@@ -321,7 +323,7 @@ pub struct Flag {
 }
 
 /// The wake-watch and plan facts of a DevSwarm workspace.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Ws {
     /// The workspace id.
     pub id: String,
@@ -354,7 +356,7 @@ pub struct HoldDue {
 }
 
 /// Everything the tracker keeps about one agent.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Agent {
     /// The agent id (a session id, a subagent id, a heartbeat id).
     pub id: String,

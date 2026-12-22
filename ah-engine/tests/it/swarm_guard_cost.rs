@@ -367,7 +367,27 @@ fn two_guard_processes_observe_the_same_tracker_without_rewriting_it() {
     let h = scratch("cost-parallel");
     put(&h, ".anti-hall/settings.json", NO_CAP);
     put(&h, "t.jsonl", &big_transcript());
-    tracked_spread(&h, 14);
+    let ts = ah_engine::isotime::iso(ah_engine::health::now_ms() as i64);
+    for id in tracked_spread(&h, 14) {
+        let rel = format!(".claude/projects/p/s/subagents/agent-{id}.jsonl");
+        let line = json!({"type":"assistant","timestamp":ts,"message":{"content":[{"type":"text","text":"working"}]}});
+        put(&h, &rel, &format!("{line}\n"));
+    }
+    // Each process fills its own cache, then uses the warm result for the verdict.
+    put(
+        &h,
+        ".anti-hall/logic/lib/99-warm.js",
+        r#"
+        (function () {
+            var read = ah.transcript.trackedAgents;
+            ah.transcript.trackedAgents = function (p) {
+                var first = read(p), warm = read(p);
+                if (JSON.stringify(first) !== JSON.stringify(warm)) throw new Error("tracker rows changed");
+                return warm;
+            };
+        })();
+    "#,
+    );
     let path = h.join(".anti-hall/agent-tracker/state.json");
     let before = std::fs::read(&path).unwrap();
     std::thread::scope(|scope| {

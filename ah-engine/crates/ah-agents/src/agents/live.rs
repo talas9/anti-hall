@@ -110,32 +110,52 @@ pub fn quiet_sessions(env: &Env, sessions: &[Session], found: &[super::sources::
         .collect()
 }
 
-/// Join the registry to the tracked agents: a live process un-gones its session and, when the host's own listing did not say, gives its
-/// busy or waiting word. With no listing this tick (`cli_used` false) a session absent from a registry that exists is gone.
-pub fn apply(st: &mut State, sessions: Option<&[Session]>, cli_used: bool) {
-    let Some(sessions) = sessions else { return };
-    for a in st.agents.values_mut() {
-        if a.kind != kind_name("main") && a.kind != kind_name("workspace") {
-            continue;
-        }
-        match sessions.iter().find(|s| s.id == a.id) {
-            Some(s) => {
+// Only the first matching session can affect this row. A missing registry
+// is different from a live registry without a process for the session.
+#[derive(PartialEq, Eq)]
+pub(super) enum Registration {
+    Untracked,
+    Absent,
+    Present(Session),
+}
+
+pub(super) fn registration(a: &Agent, sessions: Option<&[Session]>) -> Registration {
+    let Some(sessions) = sessions else { return Registration::Untracked };
+    if a.kind != kind_name("main") && a.kind != kind_name("workspace") {
+        return Registration::Untracked;
+    }
+    sessions.iter().find(|s| s.id == a.id).map_or(Registration::Absent, |s| Registration::Present(s.clone()))
+}
+
+impl Registration {
+    pub(super) fn apply(&self, a: &mut Agent, cli_used: bool) {
+        match self {
+            Self::Untracked => {}
+            Self::Present(s) => {
                 a.pid = s.pid;
                 a.gone = false;
                 if a.host.is_empty() || !cli_used {
-                    a.host = s.status.clone();
+                    a.host.clone_from(&s.status);
                 }
                 if a.cwd.is_empty() {
-                    a.cwd = s.cwd.clone();
+                    a.cwd.clone_from(&s.cwd);
                 }
             }
-            None => {
+            Self::Absent => {
                 a.pid = 0;
                 if !cli_used {
                     a.gone = true;
                 }
             }
         }
+    }
+}
+
+/// Join the registry to the tracked agents: a live process un-gones its session and, when the host's own listing did not say, gives its
+/// busy or waiting word. With no listing this tick (`cli_used` false) a session absent from a registry that exists is gone.
+pub fn apply(st: &mut State, sessions: Option<&[Session]>, cli_used: bool) {
+    for a in st.agents.values_mut() {
+        registration(a, sessions).apply(a, cli_used);
     }
 }
 
