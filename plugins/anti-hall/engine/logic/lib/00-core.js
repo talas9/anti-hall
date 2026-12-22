@@ -3002,7 +3002,10 @@ var parseHeredocAt = shellScan.parseHeredocAt;
 function extractSubstitutionsJs(s) {
   const found = extractSubstitutionsWalkJs(s, false);
   const joined = s.indexOf('\\\n') < 0 ? null : s.split('\\\n').join('');
-  for (const [t, comments] of [[s, true], [joined, false], [joined, true]]) {
+  // the same join, but not inside a comment, where the shell joins nothing
+  let outside = joined === null ? null : joinOutsideCommentsJs(s);
+  if (outside === joined) outside = null;
+  for (const [t, comments] of [[s, true], [joined, false], [joined, true], [outside, false], [outside, true]]) {
     if (t === null || (comments && t.indexOf('#') < 0)) continue;
     const have = found.slice();
     for (const x of extractSubstitutionsWalkJs(t, comments)) {
@@ -3013,17 +3016,53 @@ function extractSubstitutionsJs(s) {
   }
   return found;
 }
+// The comment rules of the two walks (host_shell.rs: escaped, unjoined, operator_paren, comment_start, join_outside_comments).
+const WORD_PAREN = '$<>=@*?+!';
+function escapedJs(s, p) { let k = 0; while (p - 1 - k >= 0 && s[p - 1 - k] === '\\') k++; return k % 2 === 1; }
+function unjoinedJs(s, at) {
+  while (at >= 2 && s[at - 1] === '\n' && s[at - 2] === '\\' && !escapedJs(s, at - 2)) at -= 2;
+  return at;
+}
+function operatorParenJs(s, at) { const p = unjoinedJs(s, at); return p === 0 || WORD_PAREN.indexOf(s[p - 1]) < 0; }
+function commentStartJs(s, hash, closed) {
+  const p = unjoinedJs(s, hash);
+  return p === 0 || (!escapedJs(s, p - 1) && (closed === p || ' \t\n;&|'.indexOf(s[p - 1]) >= 0));
+}
+function joinOutsideCommentsJs(s) {
+  const out = [], parens = [];
+  let i = 0, single = false, double = false, closed = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (single) single = c !== "'";
+    else if (c === '\\') {
+      if (s[i + 1] !== '\n') out.push(c, i + 1 < s.length ? s[i + 1] : '');
+      i += 2; continue;
+    } else if (c === '"') double = !double;
+    else if (!double) {
+      if (c === "'") single = true;
+      else if (c === '(') parens.push(operatorParenJs(s, i));
+      else if (c === ')') { if (parens.length ? parens.pop() : true) closed = i + 1; }
+      else if (c === '#' && (commentStartJs(s, i, closed) || (i > 0 && s[i - 1] === '('))) {
+        while (i < s.length && s[i] !== '\n') out.push(s[i++]);
+        continue;
+      }
+    }
+    out.push(c); i++;
+  }
+  return out.join('');
+}
 function extractSubstitutionsWalkJs(s, comments) {
   const found = [];
   let i = 0;
   const n = s.length;
   let inSingle = false;
   let inDouble = false;
-  let escEnd = 0;
+  const parens = [];
+  let closed = 0;
   while (i < n) {
     const c = s[i];
     const c2 = i + 1 < n ? s[i + 1] : '';
-    if (comments && !inSingle && !inDouble && c === '#' && (i === 0 || (escEnd !== i && ' \t\n;&|('.indexOf(s[i - 1]) >= 0))) {
+    if (comments && !inSingle && !inDouble && c === '#' && (commentStartJs(s, i, closed) || (i > 0 && s[i - 1] === '(' && !escapedJs(s, i - 1)))) {
       while (i < n && s[i] !== '\n') i++;
       continue;
     }
@@ -3051,7 +3090,7 @@ function extractSubstitutionsWalkJs(s, comments) {
     if (!inDouble && c === "'") { inSingle = true; i++; continue; }
     // #972 wave 2: a backslash outside single quotes makes the next character literal: an escaped backtick or `\$(` in a quoted
     // argument (`gh issue comment --body "run \`git pull\`"`) is text, not a substitution
-    if (c === '\\') { i += 2; escEnd = i; continue; }
+    if (c === '\\') { i += 2; continue; }
     if (c === '"') { inDouble = !inDouble; i++; continue; }
     if (c === '$' && c2 === '(') {
       let depth = 1; let j = i + 2; let inner = [];
@@ -3070,6 +3109,8 @@ function extractSubstitutionsWalkJs(s, comments) {
       if (inner.join('').trim()) found.push(inner.join(''));
       i = j + 1; continue;
     }
+    if (!inDouble && c === '(') parens.push(operatorParenJs(s, i));
+    else if (!inDouble && c === ')') { if (parens.length ? parens.pop() : true) closed = i + 1; }
     i++;
   }
   return found;
@@ -3092,6 +3133,10 @@ function splitSegmentsDetailedJs(cmd) {
   const nest = [];
   let inTick = false;
   let escEnd = -1;
+  // for each open `(` of `nest`: whether it is a subshell; `closed`: just after the last `)` that ended one; `crlf`: just after the
+  // last CR LF continuation
+  const parens = [];
+  let closed = 0, crlf = 0;
 
   function flush(delim) {
     const cur = cs();
@@ -3134,7 +3179,7 @@ function splitSegmentsDetailedJs(cmd) {
 
     // Line continuation: a backslash-newline is taken out, as the shell does; the CR LF form keeps its old reading (a blank).
     if (c === '\\' && (c2 === '\n' || (c2 === '\r' && cmd[i + 2] === '\n'))) {
-      if (c2 === '\r') { cp.push(' '); i += 3; } else i += 2;
+      if (c2 === '\r') { cp.push(' '); i += 3; crlf = i; } else i += 2;
       escEnd = i; continue;
     }
     // Outside quotes a backslash escapes the NEXT character: `\"`/`\'` are
@@ -3144,18 +3189,14 @@ function splitSegmentsDetailedJs(cmd) {
     // the splitter while bash runs `npm test` as its own command.
     if (c === '\\' && c2) { cp.push(c + c2); i += 2; escEnd = i; continue; }
 
-    // Shell comment: an unquoted `#` that STARTS A WORD (start of input, or
-    // right after unescaped whitespace or `;` `&` `|`) runs to the next newline
-    // and is never executed — drop it so its text (`# 1) go to x`) is not
-    // split into bogus segments. Recognized ONLY at nesting depth 0 and outside
-    // backticks: inside `${x:- #}`, `(( 2 #))` and backticks bash does NOT
-    // treat `#` as a comment past the closer (verified), so stripping there
-    // could hide a real command; staying literal is the strict fallback. `)`
-    // is deliberately not a word start (`$(echo a)#b` is the word `a#b`).
-    // Mid-word `#` (`a#b`, `$#`, `${#x}`, `x=#`) stays code. The newline that
-    // ends the comment is left for the normal `\n` split below.
-    if (c === '#' && !nest.length && !inTick && escEnd !== i &&
-        (i === 0 || RX27.test(cmd[i - 1]))) {
+    // Shell comment: an unquoted `#` that STARTS A WORD (start of input, right after unescaped whitespace or `;` `&` `|`, or after
+    // the `)` that ends a subshell, looking past removed backslash-newlines) runs to the next newline and is never executed — drop it
+    // so its text (`# 1) go to x`) is not split into bogus segments. Recognized ONLY at nesting depth 0 and outside backticks: inside
+    // `${x:- #}`, `(( 2 #))` and backticks bash does NOT treat `#` as a comment past the closer (verified), so stripping there could
+    // hide a real command; staying literal is the strict fallback. The `)` of `$(`, `<(` or `a=(` is inside a word (`$(echo a)#b` is
+    // the word `a#b`). Mid-word `#` (`a#b`, `$#`, `${#x}`, `x=#`) stays code. The newline that ends the comment is left for the
+    // normal `\n` split below.
+    if (c === '#' && !nest.length && !inTick && (crlf === 0 || crlf !== i) && commentStartJs(cmd, i, closed)) {
       const nl = cmd.indexOf('\n', i);
       i = nl === -1 ? n : nl;
       continue;
@@ -3193,9 +3234,11 @@ function splitSegmentsDetailedJs(cmd) {
     if (c === ')' || c === '(' || c === '{' || c === '}') {
       if (c === '(' || c === '{') nest.push(c);
       else if (nest.length && nest[nest.length - 1] === (c === ')' ? '(' : '{')) nest.pop();
+      if (c === '(') parens.push(operatorParenJs(cmd, i));
+      else if (c === ')') { if (parens.length ? parens.pop() : true) closed = i + 1; }
       flush('group'); i++; continue;
     }
-    if (c === '$' && c2 === '(') { nest.push('('); flush('subst'); i += 2; continue; }
+    if (c === '$' && c2 === '(') { nest.push('('); parens.push(false); flush('subst'); i += 2; continue; }
     if (c === '`') { inTick = !inTick; flush('subst'); i++; continue; }
     // `$[ … ]` (legacy arithmetic) is a nesting context too: a `#` inside it
     // is not a comment, so it must not be stripped as one.

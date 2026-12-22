@@ -81,7 +81,10 @@ pub fn tokenize(segment: &str) -> Vec<String> {
 pub fn substitutions(text: &str) -> Vec<String> {
     let mut found = substitutions_walk(text, false);
     let joined = text.contains("\\\n").then(|| text.replace("\\\n", ""));
-    for (t, comments) in [(Some(text), true), (joined.as_deref(), false), (joined.as_deref(), true)] {
+    // the same join, but not inside a comment, where the shell joins nothing
+    let outside = text.contains("\\\n").then(|| join_outside_comments(text)).filter(|t| Some(t) != joined.as_ref());
+    let readings = [(Some(text), true), (joined.as_deref(), false), (joined.as_deref(), true), (outside.as_deref(), false), (outside.as_deref(), true)];
+    for (t, comments) in readings {
         let Some(t) = t.filter(|t| !comments || t.contains('#')) else { continue };
         let mut have = found.clone();
         for s in substitutions_walk(t, comments) {
@@ -96,6 +99,78 @@ pub fn substitutions(text: &str) -> Vec<String> {
     found
 }
 
+/// The characters before a `(` that make it part of a word (`$(`, `<(`, `>(`, `a=(`, `@(`): the `#` after its `)` starts no comment.
+const WORD_PAREN: &str = "$<>=@*?+!";
+
+/// Whether an odd number of backslashes stands before `p`.
+fn escaped(s: &[char], p: usize) -> bool {
+    s.get(..p).unwrap_or_default().iter().rev().take_while(|&&c| c == '\\').count() % 2 == 1
+}
+
+/// `at` with the backslash-newline pairs before it stepped over: the shell takes them out before it reads on.
+fn unjoined(s: &[char], mut at: usize) -> usize {
+    while at >= 2 && s.get(at - 1) == Some(&'\n') && s.get(at - 2) == Some(&'\\') && !escaped(s, at - 2) {
+        at -= 2;
+    }
+    at
+}
+
+/// Whether the `(` at `at` opens a subshell, not part of a word.
+fn operator_paren(s: &[char], at: usize) -> bool {
+    let p = unjoined(s, at);
+    p == 0 || at_word_paren(s, p - 1).is_none()
+}
+
+fn at_word_paren(s: &[char], p: usize) -> Option<char> {
+    at(s, p).filter(|c| WORD_PAREN.contains(*c))
+}
+
+/// Whether the `#` at `hash` starts a comment: it starts a word, or follows a `)` that ended a subshell (`closed`: the index just after
+/// the last such one).
+fn comment_start(s: &[char], hash: usize, closed: usize) -> bool {
+    let p = unjoined(s, hash);
+    p == 0 || (!escaped(s, p - 1) && (closed == p || at(s, p - 1).is_some_and(word_start)))
+}
+
+/// `text` with each backslash-newline outside single quotes and comments taken out.
+fn join_outside_comments(text: &str) -> String {
+    let s: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let (mut i, mut single, mut double, mut closed) = (0usize, false, false, 0usize);
+    let mut parens: Vec<bool> = Vec::new();
+    while let Some(c) = at(&s, i) {
+        if single {
+            single = c != '\'';
+        } else if c == '\\' {
+            if at(&s, i + 1) != Some('\n') {
+                out.push(c);
+                out.extend(at(&s, i + 1));
+            }
+            i += 2;
+            continue;
+        } else if c == '"' {
+            double = !double;
+        } else if !double {
+            match c {
+                '\'' => single = true,
+                '(' => parens.push(operator_paren(&s, i)),
+                ')' if parens.pop().unwrap_or(true) => closed = i + 1,
+                '#' if comment_start(&s, i, closed) || (i > 0 && at(&s, i - 1) == Some('(')) => {
+                    while let Some(x) = at(&s, i).filter(|&x| x != '\n') {
+                        out.push(x);
+                        i += 1;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
 /// One walk of [`substitutions`]; `comments`: an unquoted `#` that starts a word ends the line.
 fn substitutions_walk(text: &str, comments: bool) -> Vec<String> {
     let s: Vec<char> = text.chars().collect();
@@ -103,12 +178,12 @@ fn substitutions_walk(text: &str, comments: bool) -> Vec<String> {
     let mut st = ArithScan::new();
     let mut found = Vec::new();
     let (mut i, mut in_single, mut in_double) = (0usize, false, false);
-    let mut esc_end = 0usize;
+    let (mut parens, mut closed) = (Vec::<bool>::new(), 0usize);
     while i < n {
         let Some(c) = at(&s, i) else { break };
         let c2 = at(&s, i + 1);
-        let comment = comments && !in_single && !in_double && c == '#' && (i == 0 || esc_end != i);
-        if comment && (i == 0 || at(&s, i - 1).is_some_and(|p| p == '(' || word_start(p))) {
+        let comment = comments && !in_single && !in_double && c == '#';
+        if comment && (comment_start(&s, i, closed) || (i > 0 && at(&s, i - 1) == Some('(') && !escaped(&s, i - 1))) {
             while at(&s, i).is_some_and(|x| x != '\n') {
                 i += 1;
             }
@@ -159,7 +234,6 @@ fn substitutions_walk(text: &str, comments: bool) -> Vec<String> {
         // argument (`gh issue comment --body "run \`git pull\`"`) is text, not a substitution
         if c == '\\' {
             i += 2;
-            esc_end = i;
             continue;
         }
         if c == '"' {
@@ -202,6 +276,11 @@ fn substitutions_walk(text: &str, comments: bool) -> Vec<String> {
             i = j + 1;
             continue;
         }
+        if !in_double && c == '(' {
+            parens.push(operator_paren(&s, i));
+        } else if !in_double && c == ')' && parens.pop().unwrap_or(true) {
+            closed = i + 1;
+        }
         i += 1;
     }
     found
@@ -217,10 +296,18 @@ struct Splitter {
     segments: Vec<String>,
     delims: Vec<&'static str>,
     cur: String,
-    /// The subshells open here (`(`, `$(` or a backtick, and its number), and the numbers around each segment.
+    /// The subshells open here (`(`, `$(` or a backtick, and its number).
     open: Vec<(char, usize)>,
-    opened: usize,
-    scopes: Vec<Vec<usize>>,
+    scopes: Scopes,
+}
+
+/// The subshells around the segments of one split. Kept as a tree, so it grows with the text and not with the square of its nesting.
+#[derive(Default, Debug)]
+pub struct Scopes {
+    /// The subshell around subshell `i + 1` (0: none). A subshell's number is larger than the number of the one around it.
+    parents: Vec<usize>,
+    /// The innermost subshell around each segment (0: none).
+    of: Vec<usize>,
 }
 
 impl Splitter {
@@ -228,14 +315,14 @@ impl Splitter {
         if !js_trim(&self.cur).is_empty() {
             self.segments.push(std::mem::take(&mut self.cur));
             self.delims.push(delim);
-            self.scopes.push(self.open.iter().map(|o| o.1).collect());
+            self.scopes.of.push(self.open.last().map_or(0, |o| o.1));
         }
         self.cur.clear();
     }
 
     fn enter(&mut self, kind: char) {
-        self.opened += 1;
-        self.open.push((kind, self.opened));
+        self.scopes.parents.push(self.open.last().map_or(0, |o| o.1));
+        self.open.push((kind, self.scopes.parents.len()));
     }
 
     /// End the innermost subshell when it is one of `kind`.
@@ -254,8 +341,8 @@ pub fn split_detailed(text: &str) -> (Vec<String>, Vec<&'static str>) {
     (sp.segments, sp.delims)
 }
 
-/// [`split_detailed`] with the subshells around each segment, outermost first: what a `cd` inside one changes ends with it.
-pub fn split_scoped(text: &str) -> (Vec<String>, Vec<&'static str>, Vec<Vec<usize>>) {
+/// [`split_detailed`] with the subshells around each segment: what a `cd` inside one changes ends with it.
+pub fn split_scoped(text: &str) -> (Vec<String>, Vec<&'static str>, Scopes) {
     let sp = split(text);
     (sp.segments, sp.delims, sp.scopes)
 }
@@ -268,6 +355,9 @@ fn split(text: &str) -> Splitter {
     let (mut i, mut in_single, mut in_double, mut in_tick) = (0usize, false, false, false);
     let mut nest: Vec<char> = Vec::new();
     let mut esc_end: i64 = -1;
+    // for each open `(` of `nest`: whether it is a subshell; `closed`: just after the last `)` that ended one; `crlf`: just after the
+    // last CR LF continuation, which is read as a blank that starts no comment
+    let (mut parens, mut closed, mut crlf) = (Vec::<bool>::new(), 0usize, 0usize);
     // the pending heredoc: (end of its opener line, end of its body)
     let mut heredoc: Option<(usize, usize)> = None;
     while i < n {
@@ -334,6 +424,7 @@ fn split(text: &str) -> Splitter {
             if c2 == Some('\r') {
                 sp.cur.push(' ');
                 i += 3;
+                crlf = i;
             } else {
                 i += 2;
             }
@@ -349,7 +440,7 @@ fn split(text: &str) -> Splitter {
             esc_end = i as i64;
             continue;
         }
-        if c == '#' && nest.is_empty() && !in_tick && esc_end != i as i64 && (i == 0 || at(&cmd, i - 1).is_some_and(word_start)) {
+        if c == '#' && nest.is_empty() && !in_tick && (crlf == 0 || crlf != i) && comment_start(&cmd, i, closed) {
             i = cmd.get(i..).unwrap_or_default().iter().position(|&x| x == '\n').map_or(n, |p| p + i);
             continue;
         }
@@ -406,6 +497,11 @@ fn split(text: &str) -> Splitter {
             } else if nest.last() == Some(&(if c == ')' { '(' } else { '{' })) {
                 nest.pop();
             }
+            if c == '(' {
+                parens.push(operator_paren(&cmd, i));
+            } else if c == ')' && parens.pop().unwrap_or(true) {
+                closed = i + 1;
+            }
             sp.flush("group");
             if c == '(' {
                 sp.enter('(');
@@ -417,6 +513,7 @@ fn split(text: &str) -> Splitter {
         }
         if c == '$' && c2 == Some('(') {
             nest.push('(');
+            parens.push(false);
             sp.flush("subst");
             sp.enter('(');
             i += 2;
@@ -449,15 +546,23 @@ fn split(text: &str) -> Splitter {
     sp
 }
 
-/// The directory to judge segment `i` in: leaving a subshell of `scopes[i - 1]` puts back the one it started in. `saved` holds the
-/// subshells open so far, each with the directory before it.
-pub fn scoped_dir<T: Clone>(saved: &mut Vec<(usize, T)>, scope: &[usize], mut dir: T) -> T {
-    let kept = saved.iter().zip(scope).take_while(|(s, id)| s.0 == **id).count();
-    if let Some((_, before)) = saved.get(kept) {
-        dir = before.clone();
+/// The directory to judge segment `i` in: leaving a subshell puts back the one it started in. `saved` holds the subshells open so
+/// far, each with the directory before it.
+pub fn scoped_dir<T: Clone>(saved: &mut Vec<(usize, T)>, scopes: &Scopes, i: usize, mut dir: T) -> T {
+    let mut id = scopes.of.get(i).copied().unwrap_or(0);
+    let mut entered = Vec::new();
+    loop {
+        // a saved subshell numbered above `id` is not around this segment: it has ended
+        while let Some((_, before)) = saved.pop_if(|s| s.0 > id) {
+            dir = before;
+        }
+        if id == 0 || saved.last().is_some_and(|s| s.0 == id) {
+            break;
+        }
+        entered.push(id);
+        id = id.checked_sub(1).and_then(|p| scopes.parents.get(p)).copied().unwrap_or(0);
     }
-    saved.truncate(kept);
-    saved.extend(scope.iter().skip(kept).map(|id| (*id, dir.clone())));
+    saved.extend(entered.into_iter().rev().map(|id| (id, dir.clone())));
     dir
 }
 
@@ -598,6 +703,46 @@ mod tests {
         }
     }
 
+    /// T-1148: a `#` after the `)` that ends a subshell, or after a removed backslash-newline, starts a comment, and a backslash at
+    /// the end of a comment joins nothing: an apostrophe there hides no command after it.
+    #[test]
+    fn a_comment_after_a_subshell_or_a_joined_line_hides_nothing_t1148() {
+        for cmd in ["(echo a)# it's\necho $(cmd)", "echo a \\\n# it's \\\necho $(cmd)", "echo a # it's \\\necho $\\\n(cmd)", "x) # y\n(a)# it's\necho `cmd`"] {
+            assert!(substitutions(cmd).contains(&"cmd".to_string()), "{cmd:?}: {:?}", substitutions(cmd));
+            assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree on {cmd:?}");
+        }
+        for cmd in ["(echo a)# it's\nnpm test", "echo a \\\n# it's \\\nnpm test"] {
+            assert!(split_detailed(cmd).0.iter().any(|s| s == "npm test"), "{cmd:?}: {:?}", split_detailed(cmd).0);
+            assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree on {cmd:?}");
+        }
+        // no comment: the `)` of a substitution, an array, an extended glob or an escape is inside a word
+        for cmd in [
+            "echo $(x)#; npm test",
+            "echo $((1))#; npm test",
+            "echo <(x)#; npm test",
+            "a=(x)#; npm test",
+            "echo @(x)#; npm test",
+            "echo $\\\n(x)#; npm test",
+            "echo \\)#; npm test",
+            "echo a\\\n#b; npm test",
+            "echo a \\\\\n# c; x\nnpm test",
+        ] {
+            assert!(split_detailed(cmd).0.iter().any(|s| s.trim() == "npm test"), "{cmd:?}: {:?}", split_detailed(cmd).0);
+            assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree on {cmd:?}");
+        }
+        assert!(substitutions("echo $(a)# '$(no)'").iter().all(|s| s != "no"));
+    }
+
+    /// T-1148: what the scopes hold grows with the number of segments, not with the square of the nesting.
+    #[test]
+    fn deep_nesting_keeps_the_scopes_small_t1148() {
+        let n = 2000;
+        let (segs, _, scopes) = split_scoped(&"(a ".repeat(n));
+        assert_eq!(segs.len(), n);
+        let size = format!("{scopes:?}").len();
+        assert!(size < 40 * n, "{size} characters of scopes for {n} levels");
+    }
+
     /// A backslash-newline joins the two lines into one word outside single quotes, as the shell does.
     #[test]
     fn a_backslash_newline_joins_the_word() {
@@ -641,7 +786,8 @@ mod tests {
     fn generated(n: usize, max: usize) -> Vec<String> {
         const PARTS: &[&str] = &[
             "a", "b", "ls", " ", "\t", "\n", "\r", "'", "\"", "\\", "$(", ")", "(", "{", "}", "`", "#", ";", "&", "&&", "|", "||", "<<", "<<-", "<", "<<<",
-            ">", "EOF", "'EOF'", "$'", "$[", "]", "[", "((", "))", "$((", "é", "😀", "\\\n", " # ", "2>&1", "&>", "x=1", "\u{a0}", "$", "-c",
+            ">", "EOF", "'EOF'", "$'", "$[", "]", "[", "((", "))", "$((", "é", "😀", "\\\n", " # ", "2>&1", "&>", "x=1", "\u{a0}", "$", "-c", ")#", "=(", "<(",
+            "#'",
         ];
         let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut next = move || {

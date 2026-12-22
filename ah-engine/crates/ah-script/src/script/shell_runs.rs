@@ -160,7 +160,7 @@ impl Walk<'_> {
         }
         let (mut saved, mut fed_to) = (Vec::new(), 0);
         for (i, s) in segs.iter().enumerate() {
-            dir = super::host_shell::scoped_dir(&mut saved, scopes.get(i).map_or(&[], Vec::as_slice), dir);
+            dir = super::host_shell::scoped_dir(&mut saved, &scopes, i, dir);
             let mut toks = super::host_shell::tokenize(s);
             if self.strict {
                 self.fed(cmd, s, &toks, &mut fed_to, depth);
