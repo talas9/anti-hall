@@ -6336,6 +6336,61 @@ mod afk_mode {
         crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
     }
 
+    /// T-1170: no-stop holds only work nothing covers. A stated blockedOn, a parked/held marker (both for nudges.hold.hold_max_ms) and,
+    /// for an in-progress task, a running background Agent (also one resumed by SendMessage) cover it; a plain task stays held, and the
+    /// hold names the owner and blockedOn fields.
+    #[test]
+    fn no_stop_leaves_stated_waits_and_running_agents_alone() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let stop = |tag: &str, task: Value, prepare: &dyn Fn(&str)| {
+            let h = home(&format!("t1170-{tag}"));
+            drained();
+            task_rec(&h, "1", task);
+            prepare(&h);
+            run(&h, "UserPromptSubmit", json!({"prompt": "no stopping"}), &[]);
+            let o = out(&run(&h, "Stop", json!({}), &[]));
+            crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+            o
+        };
+        let pending = |subject: &str| json!({"subject": subject, "status": "pending"});
+        let working = json!({"subject": "[P1] build it", "status": "in_progress"});
+        let blocked = json!({"subject": "[P1] ship it", "status": "pending", "metadata": {"blockedOn": "waiting on the CI run"}});
+        let nothing: &dyn Fn(&str) = &|_| {};
+        let held = stop("plain", pending("[P1] fix the lock that is held too long"), nothing);
+        assert!(held.contains("owner=") && held.contains("metadata.blockedOn="), "the normal message names both fields: {held}");
+        assert!(stop("blocked", blocked.clone(), nothing).is_empty(), "a stated blockedOn");
+        for subject in ["HELD: the device round", "[P2] parked until the release"] {
+            assert!(stop("marker", pending(subject), nothing).is_empty(), "{subject}");
+        }
+        // the same time limit as the idle-tasks check: a clock that started long ago has run out
+        let lapsed = stop("lapsed", blocked, &|h| {
+            std::fs::write(format!("{h}/.anti-hall/nostop-holds-s1"), r#"{"1|blocked_on|1e65684ee549ad3d46e4fc56d48e72b55d4a78b7": 1}"#).unwrap();
+        });
+        assert!(lapsed.contains("ship it"), "{lapsed}");
+        assert!(stop("idle", working.clone(), nothing).contains("build it"), "no agent runs");
+        let agent: &dyn Fn(&str) = &|h| live_teammate(h, "integ");
+        assert!(stop("agent", working.clone(), agent).is_empty(), "a background Agent runs");
+        assert!(stop("agent-pending", pending("[P1] not started"), agent).contains("not started"), "a pending unowned task stays held");
+        let ended: &dyn Fn(&str, bool) = &|h, resume| {
+            live_teammate(h, "integ");
+            std::fs::remove_file(format!("{h}/.anti-hall/agent-tracker/state.json")).unwrap();
+            let id = "a000000000000001";
+            let done = json!({"type": "user", "message": {"role": "user", "content": format!("<task-notification>\n<task-id>{id}</task-id>\n<status>completed</status>\n</task-notification>")}, "timestamp": "2999-01-01T00:01:00.000Z"});
+            let mut add = format!("{done}\n");
+            if resume {
+                let call = json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_sm0", "name": "SendMessage", "input": {"to": id, "message": "go on"}}]}, "timestamp": "2999-01-01T00:02:00.000Z"});
+                let text = json!({"success": true, "message": format!("Resuming agent {id} in the background"), "resumedAgentId": id}).to_string();
+                let res = json!({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": "toolu_sm0", "type": "tool_result", "content": [{"type": "text", "text": text}]}]}, "timestamp": "2999-01-01T00:02:01.000Z"});
+                add.push_str(&format!("{call}\n{res}\n"));
+            }
+            let path = format!("{h}/t.jsonl");
+            let prior = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, prior + &add).unwrap();
+        };
+        assert!(stop("finished", working.clone(), &|h| ended(h, false)).contains("build it"), "the agent finished");
+        assert!(stop("resumed", working, &|h| ended(h, true)).is_empty(), "resumed by SendMessage");
+    }
+
     /// Slice B2: a task blocked by a native blockedBy that is still open is not idle work either (task-guard and the idle gate read it
     /// the same way); the open blocker itself is named.
     #[test]

@@ -749,6 +749,78 @@ var rp = {
 // tasklist-guard.js): the task list from the engine's reconstruction, the one-line text sanitizer, the safe state key, the
 // unknown-state note and the DevSwarm app database test. Keys: task_guards.toml (taskstate.*, taskkit.*, task_guard.*).
 'use strict';
+// ---- bounded holds (owner principle: no exemption lasts for ever) ----
+// Every marker exemption (owner decision, blockedOn reason, parked, clock) holds a task out of a rule for nudges.hold.hold_max_ms from
+// when the Stop first saw that marker text on that task; past it the exemption lapses and the normal rule applies. A changed marker
+// text restarts the clock. The first-seen times live in one small state file per session and per check (`rel`): task-guard and the
+// no-stop hold each keep their own, so neither drops the other's clocks. Outside a decision (`state` null) nothing lapses.
+var holdClock = {
+  state: null,
+  open: function (home, rel, now, transcript) {
+    var prior = {}, raw = ah.state.readText(rel);
+    if (raw !== null) {
+      var r = jx.parse(raw);
+      if (r.unsure) ah.unable('hold_clock:state_unsure');
+      else if (!r.invalid && r.v !== null && typeof r.v === 'object' && !Array.isArray(r.v)) prior = r.v;
+    }
+    holdClock.state = { home: home, rel: rel, now: now, prior: prior, seen: {}, lapsed: {}, max: ah.cfg('nudges.hold').hold_max_ms, path: transcript || null, at: null };
+  },
+  // When this session's own transcript last wrote `blockedOn` of task `t` with a TaskUpdate (ms), else null. With a task store the list
+  // holds no transcript facts, so the transcript is read once for them (the 'guard' variant of the shared reader).
+  blockedOnAt: function (t) {
+    var h = holdClock.state;
+    if (typeof t.blockedOnAtMs === 'number' && isFinite(t.blockedOnAtMs)) return t.blockedOnAtMs;
+    if (h.path === null) return null;
+    if (h.at === null) {
+      h.at = {};
+      var r = ah.transcript.tasks(h.path, 'guard', ah.cfgNum('taskstate.tail_bytes'), 0);
+      if (r && Array.isArray(r.tasks)) r.tasks.forEach(function (x) { if (typeof x.blockedOnAtMs === 'number' && isFinite(x.blockedOnAtMs)) h.at[x.id] = x.blockedOnAtMs; });
+    }
+    return typeof h.at[t.id] === 'number' ? h.at[t.id] : null;
+  },
+  // Whether the `kind` exemption of task `t` (marker text `marker`) is still in force.
+  held: function (t, kind, marker) {
+    var h = holdClock.state;
+    if (h === null) return true;
+    var key = t.id + '|' + kind + '|' + ah.sha1(marker), first = h.seen[key];
+    if (first === undefined) {
+      var was = h.prior[key];
+      first = typeof was === 'number' && isFinite(was) && was <= h.now ? was : h.now;
+      h.seen[key] = first;
+    }
+    // The session's own TaskUpdate that writes metadata.blockedOn again (even with the same text) is the re-confirmation the hint asks
+    // for: the hold runs from it. Only this transcript's tool calls count (blockedOnAtMs); a task file another session rewrites renews nothing.
+    var at = holdClock.blockedOnAt(t);
+    if (at !== null && at > first && at <= h.now) {
+      first = at;
+      h.seen[key] = first;
+    }
+    if (h.now - first < h.max) return true;
+    if (h.lapsed[key] === undefined) { h.lapsed[key] = kind; ah.metric('idle_rule_hold_lapsed', ['reason', kind]); }
+    return false;
+  },
+  // Save the clocks of the holds this Stop saw (the ones gone are dropped); written only when something changed.
+  close: function () {
+    var h = holdClock.state;
+    if (h === null) return;
+    var keys = Object.keys(h.seen), same = keys.length === Object.keys(h.prior).length && keys.every(function (k) { return h.prior[k] === h.seen[k]; });
+    if (same) return;
+    if (keys.length === 0) { ah.state.remove(h.rel); return; }
+    ah.state.op(h.home, 'after_reply', h.rel, JSON.stringify(h.seen));
+  },
+  // The text a task's marker is looked for in: its subject and the start of its description.
+  text: function (t) { return ((t.content || '') + '\n' + (t.description || '')).slice(0, ah.cfgNum('idle_rule.text_max')); },
+  // Why task `t` states a wait that still holds: a blockedOn with a reason, a parked/blocked/held marker that gives its reason, or a wait
+  // on a clock; '' when none. One reading for the idle-tasks check and the no-stop hold.
+  waitReason: function (t) {
+    var bo = tk.blockedOnText(t), txt = holdClock.text(t);
+    var one = function (stated, key, marker) { var k = ah.cfg(key); return stated && holdClock.held(t, k, marker) ? k : ''; };
+    return one(bo.length >= ah.cfgNum('idle_rule.blocked_on_min'), 'idle_rule.reason_blocked_on', bo) ||
+      one(jx.re('idle_rule.parked_re', 'i').test(txt), 'idle_rule.reason_parked', txt) ||
+      one(jx.re('idle_rule.clock_re', 'i').test(txt), 'idle_rule.reason_clock', txt);
+  },
+};
+
 var tk = {
   // A TUI in an Orca pane has its own task list. Only apply the Orca mode to
   // chat, even when the pane inherited its parent chat's session id.
@@ -1163,6 +1235,13 @@ var tk = {
   bgLive: function (rows) {
     var job = ah.cfg('agent_tracker.guard_job_kind');
     return (rows || []).some(function (r) { return (typeof r.shellKind === 'string' && r.shellKind !== '' && r.live !== false) || (r.kind === job && r.live === true); });
+  },
+  // A background Agent the transcript shows running: a scanned row that is no shell and no named teammate. One resumed by SendMessage
+  // counts even where the tracker still holds the stop that came before the resume (a finished agent is no longer in the scan's rows).
+  agentRuns: function (rows) {
+    return (rows || []).some(function (r) {
+      return r.scanned === true && !r.shellKind && r.teammate !== true && (r.live !== false || typeof r.resumedAtMs === 'number');
+    });
   },
   // The task's blockedOn reason names a live agent row (its id or launch name, or a description of at least
   // task_guard.owner_match_min characters): it waits on in-flight work, not on this session.

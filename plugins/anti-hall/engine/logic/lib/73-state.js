@@ -3017,7 +3017,8 @@ var nostop = {
   },
   // The open tasks of `tasks` that no live agent, DevSwarm workspace or running background job is working, read from the same rows
   // and rules as the idle-tasks check (tk.coverRows, #844): an owner that names a live agent (id, launch name or description), a
-  // blockedOn that names a live agent or the owner, an in-progress task while a background shell, Monitor or tracked job runs.
+  // blockedOn that names a live agent or the owner, an in-progress task while a background Agent, shell, Monitor or tracked job runs, and
+  // a task that states its wait (holdClock.waitReason: the same markers and time limit as the idle-tasks check).
   uncovered: function (p, open) {
     if (open.length === 0) return [];
     var tracked = [], scan = null, tp = p && typeof p.transcript_path === 'string' ? p.transcript_path : '';
@@ -3025,16 +3026,20 @@ var nostop = {
     if (tp !== '') { try { scan = ah.transcript.agents(tp); } catch (e) { scan = null; } }
     var rows = tk.coverRows(scan, tracked);
     var coord = new RegExp(ah.cfg('task_guard.coordinator_owner_re'), 'i');
-    var bgLive = tk.bgLive(rows);
+    var bgLive = tk.bgLive(rows) || tk.agentRuns(rows);
     var inProg = ah.cfg('taskstate.in_progress_statuses');
-    return open.filter(function (t) {
+    holdClock.open(ah.home(), ah.cfg('paths.base_dir') + '/' + ah.cfg('afk.nostop_hold_prefix') + nostop.sid(p), ah.clock.now(), tp);
+    var left = open.filter(function (t) {
       var o = typeof t.owner === 'string' ? t.owner.trim() : '';
       if (tk.openBlocked(t, open)) return false; // waits on an open blocker: nothing to continue yet (as task-guard and the idle gate read it)
       if (o !== '' && !coord.test(o) && (tk.attendedOwner(o, rows) || tk.childAttended(o))) return false;
       if (tk.ownerHeld(t) || tk.blockedOnLive(t, rows)) return false;
       if (bgLive && inProg.indexOf(tk.statusLc(t)) >= 0) return false;
-      return true;
+      return holdClock.waitReason(t) === '';
     });
+    holdClock.close();
+    holdClock.state = null;
+    return left;
   },
   // The task to name next: an in-progress one first, then the lowest id.
   next: function (list) {
