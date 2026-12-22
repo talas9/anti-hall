@@ -388,7 +388,10 @@ ah.project = {
 // does not reproduce: the script defers). Facts only; what a date means is the script's.
 ah.date = { parse: function (text) { return JSON.parse(ahHost.dateParse(text)); } };
 // The last `bytes` bytes of a file as text (the whole file when smaller), no line handling; null when unreadable.
-ah.fs.readEnd = function (p, bytes) { return ahNull(ahHost.readEnd(p, bytes || 0)); };
+// An optional substring selects just matching lines and shares them across this dispatch.
+ah.fs.readEnd = function (p, bytes, needle) {
+  return ahNull(needle ? ahHost.readEnd(p, bytes || 0, needle) : ahHost.readEnd(p, bytes || 0));
+};
 // Newest regular file by modification time within a depth-bounded tree, skipping directory links and optional excluded paths.
 ah.fs.newestFile = function (p, prefix, suffix, depth, excluded) { return ahNull(ahHost.newestFile(p, prefix, suffix, depth, JSON.stringify(excluded || []))); };
 // `n` bytes of a regular file from byte `from` as lowercase hex (fewer at the end of the file); null when unreadable.

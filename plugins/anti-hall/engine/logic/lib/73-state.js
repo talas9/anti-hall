@@ -2649,7 +2649,8 @@ function lcAdopt(p) {
 function codexBuckets(p) {
   var c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
   var path = p.transcript_path && hookProc.open(p, p.transcript_path);
-  var tail = path && ah.fs.readEnd(path, ah.cfgNum('codex_handover.recovery_tail_bytes'));
+  // Share only the candidate lines. Re-evaluate freshness and resets with each caller's clock.
+  var tail = path && ah.fs.readEnd(path, ah.cfgNum('codex_handover.recovery_tail_bytes'), r.limits);
   if (!tail) return null;
   var lines = tail.split('\n'), now = ah.clock.now();
   for (var i = lines.length - 1; i >= 0; i--) {

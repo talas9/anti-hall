@@ -160,6 +160,7 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
         crate::gate::global().turn(sid);
     }
     crate::script::set_call_env(&meta.env);
+    let _tails = crate::script::host_d::request_tail_scope();
     crate::script::set_call(p); // a closed guard that cannot answer tells a read-only call from a risky one
     let guard_event = crate::defaults::list("dispatch.guard_events").contains(&meta.event.as_str());
     let mut out = Vec::new();
@@ -551,6 +552,28 @@ mod tests {
             load_permille: None,
             notice: None,
         }
+    }
+
+    #[test]
+    fn codex_usage_reads_the_rollout_once_across_conservation_and_the_late_notice() {
+        let home = crate::testkit::TempDir::new("codex-usage-dispatch");
+        let path = home.0.join("rollout-usage.jsonl");
+        // No active bucket. Both checks must look for one, without emitting a directive.
+        let text = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":null}}\n";
+        std::fs::write(&path, text).unwrap();
+        let m = Meta {
+            host: "codex".into(),
+            event: "UserPromptSubmit".into(),
+            root: None,
+            env: crate::reqenv::RequestEnv::from_pairs([("HOME", home.0.to_str().unwrap()), ("ANTIHALL_TEST_ISOLATION", "1")]),
+            only: Some(vec!["limit-conserve-inject".into(), "switch-notice".into()]),
+            ..meta()
+        };
+        let p = json!({"session_id":"usage-scan-cost", "turn_id":"turn", "hook_event_name":m.event, "cwd":home.0, "transcript_path":path, "prompt":"hello"});
+        let scans = std::cell::RefCell::new(Vec::new());
+        crate::load::take_check_scan();
+        evaluate_checks(&m, &p, &|_| false, &|e, _, _| scans.borrow_mut().push((e.id.clone(), crate::load::take_check_scan())));
+        assert_eq!(scans.into_inner(), [("limit-conserve-inject".to_string(), text.len() as u64), ("switch-notice".to_string(), 0)]);
     }
 
     #[test]
