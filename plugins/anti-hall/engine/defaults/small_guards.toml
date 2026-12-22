@@ -1807,6 +1807,10 @@ value = '^[A-Za-z_][A-Za-z0-9_]*='
 doc = "Regex source (case-insensitive) of the branch names a plain `git merge` must name to count as an auto-merge."
 value = '^(main|master|develop|origin\/(main|master|develop))$'
 
+[merge_gate.sync_only]
+doc = "The one merge shape that is a sync and no auto-merge: the verb, the words of prefix, then exactly the flag and one `<remote>/<branch>` whose remote is listed and whose branch matches the branch regex, redirects aside. It brings in work that is already pushed."
+value = { verb = "git", prefix = ["merge"], flag = "--ff-only", remotes = ["origin", "upstream"], branch = '^[A-Za-z0-9][A-Za-z0-9._/-]*$' }
+
 [merge_gate.merge_rules]
 doc = "The command shapes that are an auto-merge intent. verb: the command word (after leading assignments); prefix: the words that must follow it, in order; includes_any: when present, at least one of these words must appear after the prefix; needs_target: when true, a word after the prefix must match protected_target."
 value = [

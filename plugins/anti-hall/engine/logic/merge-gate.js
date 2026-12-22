@@ -25,6 +25,19 @@ function ruleMatches(rule, rest) {
   return true;
 }
 
+// True when the words are a fast-forward to one branch of a remote and nothing else (`git merge --ff-only origin/x`): it brings in
+// work that is already pushed, so it is a sync and no auto-merge. A local branch, another flag or a second target stays judged.
+function isRemoteSync(verb, rest) {
+  var rule = ah.cfg('merge_gate.sync_only');
+  var words = laneWaste.stripRedirects(rest);
+  if (verb !== rule.verb || words.length !== rule.prefix.length + 2) return false;
+  for (var i = 0; i < rule.prefix.length; i++) if (words[i] !== rule.prefix[i]) return false;
+  var two = words.slice(rule.prefix.length), at = two.indexOf(rule.flag);
+  if (at < 0) return false;
+  var target = two[1 - at], slash = target.indexOf('/');
+  return slash > 0 && rule.remotes.indexOf(target.slice(0, slash)) >= 0 && ah.re.test(rule.branch, '', target.slice(slash + 1));
+}
+
 function isAutoMerge(cmd) {
   var rules = ah.cfg('merge_gate.merge_rules'), segs = splitOn(ah.cfg('merge_gate.segment_split'), '', cmd);
   for (var s = 0; s < segs.length; s++) {
@@ -34,6 +47,7 @@ function isAutoMerge(cmd) {
     while (i < words.length && ah.re.test(ah.cfg('merge_gate.env_assign'), '', words[i])) i++;
     if (i >= words.length) continue;
     var verb = words[i], rest = words.slice(i + 1);
+    if (isRemoteSync(verb, rest)) continue;
     if (rules.some(function (r) { return r.verb === verb && ruleMatches(r, rest); })) return true;
   }
   return false;
