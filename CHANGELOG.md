@@ -12,6 +12,7 @@ the update.
 
 ## Unreleased (plugin)
 
+- The refusal of `account-usage` now starts with the command that reads the usage, `ah-engine codex-limit-status`; who may run either verb is unchanged (T-1170).
 - The merge check no longer pauses `git merge --ff-only origin/<branch>` (or upstream/): it only takes in work that is already pushed (T-1170).
 - Four guard false positives (T-1168): "must be fixed before/first" is no longer flagged as a guess; "never contact or deploy" no longer steers to the deployer; a bare leading `P0` to `P3` in a task subject is kept as the priority of the suggested subject; the ship-it gate ignores scratch and temp files outside the repository on edit and patch calls, as it already did for shell writes.
 - The session-switch notice (T-1170) is for the main thread only, is told once per set of active switches (not again as a usage figure moves), no longer runs the agent-ceiling scan, and sessions that had used up its cap hear it again. A subagent's calls no longer use up the main thread's interval between notices.

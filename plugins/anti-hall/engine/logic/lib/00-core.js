@@ -950,6 +950,11 @@ var roles = {
   },
   // `self` (engine-role-guard): {cmd, textOnly}, for the self-target check alone.
   judge: function (role, verb, args, self) {
+    var res = roles.judgeRole(role, verb, args, self), read = ah.cfg('roles.read_instead');
+    if (res.why !== null && Object.prototype.hasOwnProperty.call(read, verb)) res.why = read[verb] + '\n' + res.why;
+    return res;
+  },
+  judgeRole: function (role, verb, args, self) {
     // an owner-only form for every agent under every harness (roles.agent_owner_forms, #1282 R7): every hook caller is an agent, so
     // it is refused for every role and lifted only by owner force. Mirrors ah-engine roles::agent_owner_form on the arguments; the
     // home working-directory form (roles.agent_owner_home_verbs) only the command line can judge

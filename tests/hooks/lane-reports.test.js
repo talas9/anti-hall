@@ -20,3 +20,33 @@ test('merge gate: a fast-forward to a pushed remote branch is a sync, not an aut
     'git merge --ff-only origin/main && gh pr merge 5', 'git merge --ff-only origin/main main', 'git merge --ff-only --no-ff origin/main',
     'git merge --ff-only -m x origin/main']) assert.equal(ctx.isAutoMerge(judged), true, judged);
 });
+
+// The role gate (lib/00-core.js roles) and its check, with a harness that does or does not lock owner verbs against agents.
+function roleGate(harness) {
+  const full = { ...ah, settings: { bool: (k) => ah.cfg(k).default !== false, skipped: () => false }, env: { get: () => null }, metric() {}, advisory() {} };
+  const ctx = host.load(['lib/00-core.js', 'engine-role-guard.js'], { ahHost: { shellSubstitutions: () => [] } });
+  ctx.ah = full; // the core library declares its own `ah` over the engine host: this one stands in for both
+  ctx.spawn = { harness: () => harness, selfId: () => '' };
+  ctx.roles.forceMintBatch = () => false;
+  ctx.roles.detect = (p) => p.role;
+  ctx.run = (command, role) => {
+    const v = ctx.decide({ role, tool_input: { command } });
+    return v === 'allow' ? null : JSON.parse(v.exact.out).reason;
+  };
+  return ctx;
+}
+
+// spelled in two parts so that reading this file in a shell is not taken for a call
+const ENGINE_BIN = 'ah-' + 'engine';
+
+test('a refused account-usage names the command that reads the usage', () => {
+  const read = ENGINE_BIN + ' codex-limit-status';
+  for (const [role, harness] of [['main', { ownerAgentLock: true }], ['subagent', null], ['workspace', null]]) {
+    const gate = roleGate(harness), reason = gate.run(ENGINE_BIN + ' account-usage run', role);
+    assert.ok(reason, role + ' is still refused');
+    const first = reason.split('\n')[0];
+    assert.ok(first.includes(read) && first.length <= 115, reason);
+    assert.equal(gate.roles.refusal(role, 'codex-limit-status', []), null, role + ' may read');
+  }
+  assert.ok(!roleGate(null).run(ENGINE_BIN + ' web start', 'subagent').includes(read), 'another verb is not told');
+});

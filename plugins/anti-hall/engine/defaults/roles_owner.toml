@@ -103,3 +103,7 @@ value = "role_standing_grant"
 [roles.engine_scripts]
 doc = "Repository scripts that only wrap one engine verb, by file name: the PreToolUse engine-role-guard judges a command that runs one (as the program, or as the script of a listed shell, lane_waste.shells) as that engine call, so the hook payload's role (a subagent, a workspace child) applies to it like to a plain call. The command line cannot tell a subagent from its Primary (same process chain, same session): without this a subagent could run the standing form (roles.standing_forms) through the script. `modes`: the script's mode word and the engine arguments it stands for; `pass`: script flags passed on unchanged. Other words (paths, --dir, --hook) do not change who may run it and are not judged. Text-level defence: it reads the words the shell would run after normalisation (roles.engineCalls)."
 value = { "engine-deploy.sh" = { verb = "update", modes = { "--deploy" = ["--from-local"], "--check" = ["--from-local", "--check"], "--rollback" = ["--rollback"] }, pass = ["--yes", "--force", "--allow-entry-leftovers"] } }
+
+[roles.read_instead]
+doc = "Per engine verb that only refreshes what another verb reads: the line put in front of its role refusal, naming the read command every role may run."
+value = { "account-usage" = "To read usage, run: ah-engine codex-limit-status" }
