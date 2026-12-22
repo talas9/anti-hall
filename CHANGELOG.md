@@ -6,6 +6,23 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## Unreleased (engine 0.3.62)
+
+### Transcript memory and reading (#1544, #1545)
+
+- The engine no longer keeps transcript data that nothing read. Nine `transcript.*` settings are retired: `horizon_bytes`, `session_budget_bytes`, `fact_text_max_bytes`, `task_map_max`, `agent_map_max`, `task_ids_max`, `agent_tools`, `task_create_tool` and `task_created_re`. A `config.toml` of yours that still names one loads as before and the key is ignored.
+- Checks on the same event reuse transcript ranges already read, and a same-size rewrite of a transcript is noticed.
+
+### Reliability (#1546, #1548)
+
+- Database errors now carry their SQLite result code, and writes refused because a store is full are no longer counted as database failures.
+- A hook no longer drops a request the engine acknowledged late while the health log is busy. Retries are traced in a bounded file, `hook-attempts.ndjson`, in the engine state directory (`wire.trace_max_bytes`; 0 turns it off).
+
+### Guards and workers (#1547, #1549)
+
+- A damaged or old role table no longer opens owner-level calls to subagents: a missing owner-level row is judged by the shipped rules, and when the role guard cannot run, a subagent's owner-level engine call that it recognises is held with a note to retry.
+- A context clear of a Code Mode worker with a confirmed replacement session is recorded as verified and then resumed, and a worker left idle is reported to its parent.
+
 ## 0.316.0
 
 Ships engine 0.3.61 and hook client 0.3.4.
