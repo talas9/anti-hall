@@ -392,6 +392,10 @@ fn rig(tag: &str) -> Rig {
 fn rig_without(tag: &str, dropped: &[(&str, &str)]) -> Rig {
     let (installed, tree) = (lab(&format!("{tag}-installed")), lab(&format!("{tag}-tree")));
     drop_keys_everywhere(&installed, dropped);
+    installed_rig(installed, tree)
+}
+
+fn installed_rig(installed: Lab, tree: Lab) -> Rig {
     std::fs::create_dir_all(&installed.state).unwrap();
     let record = serde_json::json!({
         ah_engine::bootstrap::INSTALL_ROOT_FIELD: installed.root.display().to_string(),
@@ -552,11 +556,53 @@ fn an_install_never_aborts_on_a_key_the_installed_plugin_lacks() {
     }
 }
 
+const RELEASE: &str = "ea0d2eee71a605babe4b98cd8d07a169a6d6d103"; // v0.315.0
+
+/// Run the current engine on the exact v0.315.0 defaults, including the original index,
+/// filenames, harness definitions, role policy, pinned files and bundles. Removing new
+/// keys from today's tree alone cannot exercise the five devswarm -> workspace renames.
+#[test]
+fn local_update_starts_on_the_released_0315_plugin() {
+    use std::process::Command;
+    let mut installed = lab("release-0315");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let git = || {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(repo);
+        cmd
+    };
+    if !git().args(["cat-file", "-e", RELEASE]).output().unwrap().status.success() {
+        // Shallow CI checkout. Fetch only the pinned fixture, leaving branches and tags untouched.
+        let fetch = git().args(["fetch", "--no-tags", "--no-write-fetch-head", "--depth=1", "origin", RELEASE]).output().unwrap();
+        assert!(fetch.status.success(), "{fetch:?}");
+    }
+    let archive = installed.top.join("release.tar");
+    let plugin = "plugins/anti-hall";
+    assert!(git().args(["archive", RELEASE, plugin, "--output"]).arg(&archive).status().unwrap().success());
+    assert!(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&installed.top).status().unwrap().success());
+    installed.root = installed.top.join(plugin);
+    let defaults = installed.root.join("engine/defaults");
+    for name in ["gates", "parent", "role", "sup", "wire"] {
+        assert!(defaults.join(format!("devswarm_{name}.toml")).is_file());
+        assert!(!defaults.join(format!("workspace_{name}.toml")).exists());
+    }
+    let r = installed_rig(installed, lab("release-0315-tree"));
+    let before = record(&r);
+    for (extra, env, expected) in [(&[][..], &[][..], 0), (&["--owner-force"][..], &[][..], 0), (&["--owner-force"][..], &CHILD[..], 77)] {
+        let (code, out, err) = update(&r, &r.tree.root, extra, env);
+        assert_eq!(code, expected, "{extra:?}, {env:?}: {out} {err}");
+        if expected == 0 {
+            assert!(out.contains("\"dry_run\":true"), "{out}");
+            assert!(out.contains(&r.tree.root.canonicalize().unwrap().display().to_string()), "{out}");
+        }
+        assert_eq!(record(&r), before);
+    }
+}
+
 /// v0.315.0 is the last release before this change. Drop every later setting, including
 /// future additions to the client. The standing approval that *triggers* a proof came
 /// after the release, so retain its policy for that case only.
 fn owner_rig(grant: bool) -> Rig {
-    const RELEASE: &str = "ea0d2eee71a605babe4b98cd8d07a169a6d6d103";
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut dropped = vec![("limits.toml", "msg.client_what_timeout"), ("engine.toml", "client.heartbeat_poll_ms")];
     let git = || {
@@ -696,5 +742,38 @@ fn check_owner_request(grant: bool) {
             assert_eq!(output.status.code(), Some(expected), "{output:?}");
         }
         assert_eq!(record(&r), before);
+    }
+}
+
+/// The updater preserves an edited file. Its pinned fallback also predates version pricing.
+/// Exercise the normal strict loader, not just the updater's permissive older-tree load.
+#[test]
+fn preserved_telemetry_without_version_pricing_keeps_plain_matching() {
+    use ah_engine::telemetry::route::{Price, PriceTable};
+    let l = lab("older-prices");
+    let file = l.root.join("engine/defaults/telemetry.toml");
+    let keys = ["telemetry.price_version_row_re", "telemetry.price_version_tail_re", "telemetry.price_pattern_error"];
+    ah_engine::defaults::with_root(&l.root, None, || {
+        for key in keys {
+            assert!(ah_engine::defaults::text_if_shipped(key).is_some(), "shipped {key}");
+        }
+    })
+    .unwrap();
+    drop_keys_everywhere(&l, &keys.map(|key| ("telemetry.toml", key)));
+    let older = std::fs::read_to_string(&file).unwrap();
+    let check = || {
+        let row = |name: &str, input| (name.to_owned(), Price { input, ..Price::default() });
+        let table = PriceTable::new("fixture", "fixture", vec![row("opus", 9), row("opus-5", 5)]);
+        assert_eq!(table.price("claude-opus-5-7").unwrap().input, 5);
+    };
+    ah_engine::defaults::with_root(&l.root, None, check).unwrap();
+
+    // Neither a malformed regex with no diagnostic template nor a non-string pattern may abort.
+    for value in ["'['", "1"] {
+        let text = format!(
+            "{older}\n[telemetry.price_version_row_re]\ndoc = 'Fixture row.'\nvalue = {value}\n[telemetry.price_version_tail_re]\ndoc = 'Fixture suffix.'\nvalue = '^$'\n"
+        );
+        std::fs::write(&file, text).unwrap();
+        ah_engine::defaults::with_root(&l.root, None, check).unwrap();
     }
 }
