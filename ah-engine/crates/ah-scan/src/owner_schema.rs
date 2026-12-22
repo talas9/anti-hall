@@ -33,6 +33,7 @@ impl Kind {
 
 pub(super) enum Error {
     Unknown(String),
+    UnknownField(String),
     Locked(String),
     Type { key: String, expected: Kind, found: Kind },
     Range { key: String, value: i64, min: i64, max: i64 },
@@ -67,7 +68,7 @@ pub(super) fn shape(key: &str, default: &toml::Value, value: &toml::Value) -> Re
         (toml::Value::Table(d), toml::Value::Table(v)) => {
             for (name, value) in v {
                 let path = format!("{key}.{name}");
-                let base = d.get(name).ok_or_else(|| Error::Unknown(path.clone()))?;
+                let base = d.get(name).ok_or_else(|| Error::UnknownField(path.clone()))?;
                 shape(&path, base, value)?;
             }
             Ok(())

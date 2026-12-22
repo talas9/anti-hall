@@ -86,14 +86,6 @@ fn read_optional(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
-fn toml_lookup<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {
-    if let Some(value) = table.get(key) {
-        return Some(value);
-    }
-    let (head, tail) = key.split_once('.')?;
-    toml_lookup(table.get(head)?.as_table()?, tail)
-}
-
 fn json_lookup<'a>(object: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
     if let Some(value) = object.get(key) {
         return Some(value);
@@ -399,7 +391,22 @@ impl Settings {
                 continue;
             }
             let mut value = default.clone();
-            if let Some(raw) = toml_lookup(&user, key) {
+            let (section, name) = key
+                .split_once('.')
+                .ok_or_else(|| format!("invalid setting key {key}"))?;
+            // TOML can name both "shell.key" and [shell] key. Match flatten's
+            // traversal order and keep the last valid value, even if the other fails.
+            let candidates = user.iter().filter_map(|(field, raw)| {
+                if field == key {
+                    Some(raw)
+                } else if field == section {
+                    raw.as_table()?.get(name)
+                } else {
+                    None
+                }
+            });
+            let mut selected = None;
+            for raw in candidates {
                 let schema = owner_schema::Schema {
                     value: default.clone(),
                     min: entry.get("min").and_then(toml::Value::as_integer),
@@ -407,12 +414,12 @@ impl Settings {
                     locked: false,
                 };
                 if owner_schema::check(key, &schema, raw).is_ok() {
-                    merge_value(&mut value, raw);
+                    selected = Some(raw);
                 }
             }
-            let (section, name) = key
-                .split_once('.')
-                .ok_or_else(|| format!("invalid setting key {key}"))?;
+            if let Some(raw) = selected {
+                merge_value(&mut value, raw);
+            }
             if let Some(raw) = settings
                 .as_ref()
                 .and_then(|s| s.get(section))

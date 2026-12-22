@@ -87,6 +87,13 @@ pub enum ConfigError {
         /// The dotted key.
         key: String,
     },
+    /// A known setting contains an invalid field. Live edits must keep the previous setting.
+    UnknownField {
+        /// The file.
+        path: PathBuf,
+        /// The dotted field path.
+        key: String,
+    },
     /// A value has the wrong type for its setting.
     Type {
         /// The file.
@@ -148,7 +155,7 @@ impl ConfigError {
             ConfigError::Io { .. } => "io",
             ConfigError::Parse { .. } => "parse",
             ConfigError::NotObject(_) => "not_object",
-            ConfigError::UnknownKey { .. } => "unknown_key",
+            ConfigError::UnknownKey { .. } | ConfigError::UnknownField { .. } => "unknown_key",
             ConfigError::Type { .. } => "type",
             ConfigError::Range { .. } => "range",
             ConfigError::Unsupported { .. } => "unsupported",
@@ -165,7 +172,9 @@ impl fmt::Display for ConfigError {
             ConfigError::Io { path, source } => r("msg.cfg_err_io", &[("path", &path.display()), ("err", source)]),
             ConfigError::Parse { path, message } => r("msg.cfg_err_parse", &[("path", &path.display()), ("err", message)]),
             ConfigError::NotObject(path) => r("msg.cfg_err_not_object", &[("path", &path.display())]),
-            ConfigError::UnknownKey { path, key } => r("msg.cfg_err_unknown", &[("path", &path.display()), ("key", key)]),
+            ConfigError::UnknownKey { path, key } | ConfigError::UnknownField { path, key } => {
+                r("msg.cfg_err_unknown", &[("path", &path.display()), ("key", key)])
+            }
             ConfigError::Type { path, key, expected, found } => {
                 r("msg.cfg_err_type", &[("path", &path.display()), ("key", key), ("expected", expected), ("found", found)])
             }
@@ -314,7 +323,7 @@ fn shape(path: &Path, key: &str, d: &V, user: &Json) -> Result<(), ConfigError> 
                 let sub = format!("{key}.{k}");
                 match pairs.iter().find(|(n, _)| n == k) {
                     Some((_, dv)) => shape(path, &sub, dv, x)?,
-                    None => return Err(ConfigError::UnknownKey { path: path.to_path_buf(), key: sub }),
+                    None => return Err(ConfigError::UnknownField { path: path.to_path_buf(), key: sub }),
                 }
             }
             Ok(())
@@ -663,7 +672,7 @@ fn paths_of(prefix: &str, v: &Json, out: &mut std::collections::BTreeSet<String>
 
 /// Make this process's `defaults::*` reads answer the owner's files (#195), for a process without a daemon's config store (a
 /// command, the hook client, the status line): reads both files once, resolves only the keys they name (a hook call must not
-/// resolve every setting), and installs the result. An invalid file reads as empty, as at a daemon's cold start; the daemon logs it.
+/// resolve every setting), and installs the result. As on daemon startup, valid owner rows survive sibling errors.
 pub fn install_process_overlay() {
     let paths = Paths::from_env();
     let (layers, _errs) = load_layers_cold(&paths); // keep: the daemon reports an invalid file (`config_invalid`); a one-shot process runs the layers that load
@@ -757,6 +766,7 @@ fn flatten_rows(path: &Path, prefix: &str, t: &toml::Table, out: &mut BTreeMap<S
         let path = path.to_path_buf();
         match e {
             owner_schema::Error::Unknown(key) => ConfigError::UnknownKey { path, key },
+            owner_schema::Error::UnknownField(key) => ConfigError::UnknownField { path, key },
             owner_schema::Error::Locked(key) => ConfigError::Locked { path, key },
             owner_schema::Error::Type { key, expected, found } => {
                 ConfigError::Type { path, key, expected: defaults::text(expected.message_key()), found: defaults::text(found.message_key()) }
@@ -1006,7 +1016,7 @@ impl ConfigStore {
     }
 
     /// Load the files for this process and make every `defaults::*` read follow this store's snapshots ([`ConfigStore::publish`]).
-    /// A rejected file is logged (`config_invalid`) and the shipped defaults run instead, because there is no earlier good config to keep.
+    /// Log each rejection (`config_invalid`). Only an unreadable or unparseable owner file loses the entire owner layer.
     pub fn load() -> ConfigStore {
         let store = ConfigStore::load_from(Paths::from_env());
         store.publish();
@@ -1381,8 +1391,8 @@ mod tests {
         let (layers, errors) = load_layers_cold(&paths);
         assert_eq!(layers.user.get("shell.wrapper_grammar_max_depth"), Some(&json!(16)));
         assert!(!layers.user.contains_key("shell.wrapper_grammar_max_cands"));
-        assert_eq!(errors.len(), 4);
-        assert_eq!(validate_file(&path).unwrap_err().len(), 4);
+        assert_eq!(errors.len(), 5);
+        assert_eq!(validate_file(&path).unwrap_err().len(), 5);
         let p = Path::new("t.toml");
         assert_eq!(parse_user(p, "[daemon\n").unwrap_err().code(), "parse");
         assert_eq!(parse_user(p, "[daemon]\nqueue = 1979-05-27\n").unwrap_err().code(), "unsupported");
@@ -1494,6 +1504,18 @@ mod tests {
         assert_eq!(q(&store), shipped, "deleted files fall back to the shipped defaults");
         assert_eq!(store.reload(), Reload::Unchanged);
         crate::discard::harmless(std::fs::remove_dir_all(&d)); // keep: cleanup that raced; an absent file is the goal state
+    }
+
+    #[test]
+    fn an_unknown_field_in_a_known_setting_keeps_the_last_good_table_on_reload() {
+        let paths = Paths { user: tmp("bad-field").join("config.toml"), settings: None };
+        std::fs::write(&paths.user, "[agent_tracker.kinds]\nmain = 'custom'").unwrap();
+        let store = ConfigStore::load_from(paths.clone());
+        std::fs::write(&paths.user, "[agent_tracker.kinds]\nmain = 'changed'\nnope = 'bad'").unwrap();
+        assert_eq!(store.reload(), Reload::Invalid("unknown_key"));
+        let snap = store.snapshot();
+        assert_eq!(snap.effective.get("agent_tracker.kinds").unwrap().value["main"], "custom");
+        assert!(snap.skipped.is_empty());
     }
 
     #[test]
