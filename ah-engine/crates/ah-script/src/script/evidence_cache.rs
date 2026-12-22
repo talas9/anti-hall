@@ -437,6 +437,48 @@ mod tests {
     }
 
     #[test]
+    fn cutting_off_an_unfinished_tail_restores_the_first_complete_row() {
+        let p = path("cut-partial");
+        let body = line(1) + &line(2);
+        let w = body.len() as u64;
+        std::fs::write(&p, format!("{body}{{")).unwrap();
+        same(&p, w, "clipped");
+        std::fs::OpenOptions::new().write(true).open(&p).unwrap().set_len(w).unwrap();
+        same(&p, w, "head back in range");
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn a_window_with_only_a_clipped_row_cannot_validate_a_rewrite() {
+        let p = path("empty-clipped");
+        let tail = line(1);
+        let w = tail.len() as u64 + 2;
+        let original = format!("{}\n", "x".repeat(w as usize + 5));
+        std::fs::write(&p, &original).unwrap();
+        same(&p, w, "clipped whole row");
+        let replaced = format!("{}\n{tail}", "x".repeat(original.len() - tail.len() - 1));
+        std::fs::write(&p, &replaced).unwrap();
+        same(&p, w, "complete row after rewrite");
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn a_same_size_middle_edit_invalidates_both_unchanged_fingerprints() {
+        let p = path("middle");
+        let padding = line(4).repeat(defaults::num("transcript.evidence_fingerprint_bytes") as usize / line(4).len() + 1);
+        let body = format!("{padding}{}{padding}", line(1));
+        let w = body.len() as u64;
+        std::fs::write(&p, &body).unwrap();
+        same(&p, w, "before edit");
+        let mut f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+        std::os::unix::fs::FileExt::write_all_at(&f, b"edit", body.find("echo").unwrap() as u64).unwrap();
+        f.flush().unwrap();
+        f.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+        same(&p, w, "same size and unchanged ends");
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
     fn overlapping_windows_read_only_the_missing_prefix_and_appended_suffix() {
         let p = path("overlap");
         let body: String = (0..800).map(line).collect();
