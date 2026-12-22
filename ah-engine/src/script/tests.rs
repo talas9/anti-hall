@@ -915,6 +915,34 @@ pub(super) fn golden_report(check: &str, limit: usize) {
     assert_eq!(bad, 0, "{check}: {bad} of {compared} cases differ from the compiled port");
 }
 
+/// T-1158. These are payload strings only. Compare with the ordinary push refusal so a fallback
+/// or a different guard cannot make the test pass.
+#[test]
+fn git_joins_continued_words_and_reads_env_split_strings() {
+    let h = home("git-words");
+    let e = env(&h);
+    let run = |c: &str| run_forced("git", &json!({"tool_name": "Bash", "session_id": "s", "cwd": h, "tool_input": {"command": c}}), &e);
+    let refusal = run("git push --force origin main");
+    assert!(matches!(refusal, Some(Some(Verdict::Block(_)))));
+    let mut missed = Vec::new();
+    for cmd in [
+        "gi\\\nt push --force origin main",
+        "git pu\\\nsh --force origin main",
+        "git push --fo\\\nrce origin main",
+        "git push \"--fo\\\nrce\" origin main",
+        "env -S 'git\x0bpush\x0b--force' origin main",
+        "env -S 'git\x0cpush\x0c--force' origin main",
+        "env -S 'git\npush\n--force' origin main",
+        r"env -S 'git\_push\_--force' origin main",
+    ] {
+        let got = run(cmd);
+        if got != refusal {
+            missed.push((cmd, got));
+        }
+    }
+    assert!(missed.is_empty(), "expected {refusal:?}, got {missed:?}");
+}
+
 #[test]
 fn git_script_matches_the_compiled_port() {
     golden_report("git", 12);
