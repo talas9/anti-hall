@@ -12,6 +12,7 @@ the update.
 
 ## Unreleased (plugin)
 
+- The claim check reads "After that, X gets pushed and deployed to Y" as a plan, not as a claim that Y was deployed (T-1170).
 - A version or help call of the hook client (`ah-hook --version`, `--help`) is no longer refused as feeding the engine a hook event (T-1170).
 - The refusal of `account-usage` now starts with the command that reads the usage, `ah-engine codex-limit-status`; who may run either verb is unchanged (T-1170).
 - The merge check no longer pauses `git merge --ff-only origin/<branch>` (or upstream/): it only takes in work that is already pushed (T-1170).

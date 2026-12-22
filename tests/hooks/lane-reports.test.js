@@ -62,3 +62,14 @@ test('a hook client call of only a version or help flag feeds no hook event', ()
     assert.ok(gate.run(bad, 'main'), 'refused: ' + bad);
   }
 });
+
+test('claim evidence: a participle coordinated with a planned verb after a sequence word is a plan', () => {
+  const claim = require('./support/claim-host.js');
+  const held = (reply) => claim.run([claim.user('go'), claim.say(reply)], reply).held;
+  for (const plan of ['After that, PR0 gets pushed to main and deployed to `prod`.', 'Then the branch will be merged and released as v2.',
+    'Next, PR 4 will get reviewed and published to npm.', 'Afterwards the build gets tagged and deployed to staging.']) assert.equal(held(plan), false, plan);
+  for (const stated of ['After that, PR0 was pushed and deployed to prod.', 'PR0 gets pushed to main and deployed to prod.',
+    'After that, PR0 got pushed and deployed to prod.', 'After that, PR0 gets pushed and is deployed.', 'After that, PR0 gets pushed and was released to prod.',
+    'After that, PR0 gets pushed, and I deployed to prod.', 'After that, PR0 gets pushed and the fix was deployed to prod.',
+    'PR0 gets pushed to main and deployed to prod, after that.', 'After that, the report gets long because PR 3 was merged and deployed to prod.']) assert.equal(held(stated), true, stated);
+});
