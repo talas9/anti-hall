@@ -43,7 +43,7 @@ function session(identity, s) {
     ah, jx, console, ahHost: { ctArchived: () => '{}' }, posix: {}, waste: { note() {} }, hookProc: { cwd: () => '/w', home: () => '/h', base: () => '/' },
     text: {
       render: (t, a) => t.replace(/\{([^{}]*)\}/g, (m, n) => (Object.hasOwn(a, n) ? String(a[n]) : m)),
-      message: (k, g, p) => { out.what = p.what; out.body = p.extra[0]; return p.what; },
+      message: (k, g, p) => { out.what = p.what; out.body = p.extra[0]; return p.what; }, saveDetails: () => null,
       blockJson: (reason) => JSON.stringify({ decision: 'block', reason }) + '\n',
     },
     stopReblock: { finish: (g, p, r) => r }, cb: { handoverTurn: () => null },

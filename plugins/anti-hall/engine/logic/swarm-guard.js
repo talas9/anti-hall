@@ -141,10 +141,30 @@ function swgNamedTreeOutside(t, tree, key, home, bare) {
   return found;
 }
 
+// True when the brief sends its agent to a nested worktree of the session tree: a path strictly below one of
+// swarm_guard.nested_worktree_dirs, given as its working place and not negated in that sentence.
+function swgNamesNestedTree(t, tree, home) {
+  var hits = ah.re.findAll(ah.cfg('swarm_guard.re_nested_tree'), 'i', t), dirs = ah.cfg('swarm_guard.nested_worktree_dirs'), brk = null;
+  for (var i = 0; i < hits.length; i++) {
+    var m = t.slice(hits[i][0], hits[i][1]), at = ah.re.find(ah.cfg('swarm_guard.re_nested_tree_path'), '', m);
+    if (!at) continue;
+    var raw = m.slice(at[0], at[1]), trim = ah.re.find(ah.cfg('swarm_guard.re_named_tree_trim'), '', raw);
+    if (trim) raw = raw.slice(0, trim[0]);
+    if (raw.indexOf('~/') === 0) { if (!home) continue; raw = home + raw.slice(1); }
+    var abs = ah.path.resolveAbs(ah.path.isAbsolute(raw) ? raw : ah.path.join(tree.dirs[0], raw)), real = ah.fs.realpath(abs) || abs;
+    var below = function (a) { return tree.dirs.some(function (d) { return dirs.some(function (n) { var root = ah.path.join(d, n); return a !== root && swgUnder(a, root); }); }); };
+    if (!below(abs) || !below(real)) continue;
+    if (brk === null) brk = swgBareBreaks(t);
+    if (!swgBareClauseNegated(t, hits[i][0], hits[i][1], brk)) return true;
+  }
+  return false;
+}
+
 function swgNamesOtherTree(t, tree) {
   if (!tree) return false;
   var home = ah.home();
   if (swgNamedTreeOutside(t, tree, 'swarm_guard.re_named_tree', home)) return true;
+  if (swgNamesNestedTree(t, tree, home)) return true;
   if (ah.settings.bool('swarm_guard.named_tree_bare_setting') && swgNamedTreeOutside(t, tree, 'swarm_guard.re_named_tree_bare', home, true)) { swgBareHit = true; return true; }
   return false;
 }

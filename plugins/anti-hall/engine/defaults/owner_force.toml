@@ -85,6 +85,14 @@ value = "ah-hook"
 doc = "A first argument of the hook launcher that is an engine verb (the launcher's own rule, launcher.cli_lowercase_verbs: a verb starts lowercase); any other first argument, or none, is a hook event. Rust regex syntax."
 value = '\A[a-z]'
 
+[owner_force.launcher_info_flags]
+doc = "The launcher flags that only print the version or the usage and never deliver a hook event: a call written out on its own with nothing but these, and no input pipe or redirection, is no hook event."
+value = ["--version", "--help"]
+
+[owner_force.pipe_operators]
+doc = "The shell operators that feed one command's output to the next one's input."
+value = ["|", "|&"]
+
 [owner_force.assign_words]
 doc = "Builtins whose NAME=value arguments assign a shell variable the rest of the command can read (`export x=engine; ah-$x ...`): engine-role-guard resolves such variables in later words."
 value = ["export", "declare", "typeset", "local", "readonly"]

@@ -82,7 +82,7 @@ test('2b: a resumed session with saved tasks to load is told their subjects, not
   h.seed('s1', [row(3, 'Ship the report', { state: 'window' })], { resumed: true });
   const r = h.create('Carry on with the work');
   assert.equal(told(r), 'T-3 [P2] Ship the report');
-  assert.equal(told(h.create('Ship the report')), 'T-3 [P2] Ship the report');
+  assert.equal(h.create('Ship the report'), null, 'the exact saved title is the saved task itself');
 });
 
 test('2c: refused creates of one batch are told different numbers on every suggestion path, and a refused create is not saved', () => {
@@ -163,4 +163,46 @@ test('the rendered refusal of a resumed session holds the saved subject, also a 
   const title = 'Rebuild the settlement report exporter for the new tax';
   h.seed('0a1b2c3d-1111-2222-3333-444455556666', [row(3, title, { state: 'window' })], { resumed: true });
   assert.ok(rendered(h, 'carry on').includes('TaskCreate subject="T-3 [P2] ' + title + '"'));
+});
+
+test('T-1170: an exact saved title is accepted, and the task it makes takes the saved number and priority', () => {
+  const h = context();
+  h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: true });
+  h.seed('s1', [row(7, 'Fix login', { p: 0 }), row(9, 'Other')], { resumed: true });
+  const p = (id, subject) => ({ session_id: 's1', transcript_path: '/t', cwd: '/r', tool_response: { task: { id, subject } } });
+  const load = (id, subject) => {
+    const r = h.create(subject);
+    assert.ok(r === null || !!r.notice, subject + ': ' + JSON.stringify(r));
+    h.ctx.liveTasks = h.ctx.liveTasks.concat([{ id, content: subject, status: 'pending' }]);
+    h.ctx.twPost(p(id, subject), 'TaskCreate', { subject }, []);
+  };
+  load('1', 'Fix login');
+  load('2', 'Other');
+  const rows = h.saved('s1').tasks;
+  assert.deepEqual(rows.map((r) => [r.n, r.p, r.title, r.id]).sort(), [[7, 0, 'Fix login', '1'], [9, 2, 'Other', '2']]);
+  // the loaded tasks are the rows: nothing is left to load, and a new task is judged like after any full resume
+  assert.equal(told(h.create('Something new')), 'T-10 [P1] Something new');
+  h.ctx.liveTasks[0].status = 'completed';
+  h.ctx.twPost(p('1', 'Fix login'), 'TaskUpdate', { taskId: '1', status: 'completed' }, []);
+  assert.equal(h.saved('s1').tasks.find((r) => r.n === 7).state, cfg['task_window.states'].done);
+});
+
+test('T-1170: a title that is not exactly one saved row is still told the form', () => {
+  const h = context();
+  h.seed('s1', [row(7, 'Fix login'), row(8, 'Twice'), row(9, 'Twice'), row(11, 'Old', { state: 'done' })]);
+  for (const subject of ['Fix  login', 'fix login', 'Twice', 'Old', 'Fix logins']) assert.ok(h.create(subject).instead, subject);
+});
+
+test('T-1170: a task held under its bare title is never projected out of the native list', () => {
+  const h = context();
+  let request = null;
+  h.ctx.ahHost.tasksProjectNative = (home, sid, rel, json) => { request = JSON.parse(json); return JSON.stringify({ ok: true }); };
+  const mine = { id: '1', createdBy: 's1', p: 2, state: 'window' };
+  h.seed('s1', [row(1, 'Low one', mine)]);
+  const urgent = [2, 3, 4, 5, 6].map((n) => ({ id: String(n), content: `T-${n} [P0] urgent ${n}`, status: 'pending' }));
+  h.ctx.liveTasks = [{ id: '1', content: 'Low one', status: 'pending' }, ...urgent];
+  h.ctx.twPost({ session_id: 's1', transcript_path: '/t', cwd: '/r' }, 'TaskUpdate', { taskId: '2' }, []);
+  assert.equal(h.saved('s1').tasks.find((r) => r.n === 1).state, cfg['task_window.states'].backlog, 'ranked out of the window');
+  assert.deepEqual([...request.remove, ...request.restore].filter((r) => r.id === '1'), []);
+  assert.equal(h.ctx.liveTasks[0].content, 'Low one', 'the reader\'s rows are not rewritten');
 });

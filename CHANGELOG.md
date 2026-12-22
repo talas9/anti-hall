@@ -14,6 +14,13 @@ the update.
 
 - The line that answers a handover request in a prompt now says it comes from the words of the message, not from a context limit (T-1170).
 - Two texts fit the Opus 5.6 prompting guide (T-1171): a new file the task needs no longer asks for a confirmation as "new scope", and the model policy no longer says that effort defaults to high (it differs per model; Opus 5.6 defaults to medium).
+- A task created under the exact title of one saved task is no longer refused for its form: it is that task, with its number and priority (T-1170).
+- A child workspace stopped for a missing heartbeat is shown the whole command that clears it, with its workspace id filled in (T-1170).
+- The shared-tree note stays quiet for a brief that sends its agent to its own nested worktree (`.wt/x` and similar); a path only mentioned still counts as shared (T-1170).
+- The claim check reads "After that, X gets pushed and deployed to Y" as a plan, not as a claim that Y was deployed (T-1170).
+- A version or help call of the hook client (`ah-hook --version`, `--help`) is no longer refused as feeding the engine a hook event (T-1170).
+- The refusal of `account-usage` now starts with the command that reads the usage, `ah-engine codex-limit-status`; who may run either verb is unchanged (T-1170).
+- The merge check no longer pauses `git merge --ff-only origin/<branch>` (or upstream/): it only takes in work that is already pushed (T-1170).
 - Four guard false positives (T-1168): "must be fixed before/first" is no longer flagged as a guess; "never contact or deploy" no longer steers to the deployer; a bare leading `P0` to `P3` in a task subject is kept as the priority of the suggested subject; the ship-it gate ignores scratch and temp files outside the repository on edit and patch calls, as it already did for shell writes.
 - The session-switch notice (T-1170) is for the main thread only, is told once per set of active switches (not again as a usage figure moves), no longer runs the agent-ceiling scan, and sessions that had used up its cap hear it again. A subagent's calls no longer use up the main thread's interval between notices.
 - Task-window suggestions (T-1170): the suggested subject is cut to fit handover.taskSubjectMax (the rest goes in the description); a saved title gets its own number and priority back; a resumed session is told the saved subjects to load; each refusal of one batch gets its own number; a `T-<n>` behind the priority is kept as the number, not as title text; a predecessor row that was never loaded is imported as backlog; a refused create is not saved. The refusal names the character limit.

@@ -106,16 +106,37 @@ function cgHeadline(kinds) {
   return list.length === 0 ? ah.cfg('devswarm_gates.cg_headline') : text.render(ah.cfg('devswarm_gates.cg_headline_duties'), { duties: list.join(ah.cfg('devswarm_gates.cg_duty_sep')) });
 }
 
+// The command that clears an owed report, with this child's id filled in: the first form of cg_report_cmds whose whole "Do instead"
+// line fits cg_line_max, else the last one. '' when the id is not known.
+function cgReportCmd() {
+  var id = cgResolvedId();
+  if (id === ah.cfg('devswarm_role.id_placeholder')) return '';
+  var args = { bin: dwEngineCmd('devswarm_role.engine_bin', ah.cfg('devswarm_gates.cg_report_home')), verb: ah.cfg('devswarm_role.engine_verb'), id: id };
+  var forms = ah.cfg('devswarm_gates.cg_report_cmds'), max = ah.cfgNum('devswarm_gates.cg_line_max') - ah.cfg('guardkit.msg_labels').instead.length, cmd = '';
+  for (var i = 0; i < forms.length; i++) { cmd = text.render(forms[i], args); if (cmd.length <= max) break; }
+  return cmd;
+}
+
+// The block with the command whole on its own "Do instead" line: the saved instructions are named on the line after it, so the two
+// together never turn the command into a link.
+function cgCommandMessage(guard, msg, cmd, sid) {
+  var path = text.saveDetails(guard, Object.assign({}, msg, { instead: cmd }), sid);
+  var head = text.message('block', guard, Object.assign({}, msg, { instead: cmd, details: false, skipSave: true }), sid);
+  return path ? head + '\n' + ah.cfg('guardkit.msg_labels').details + path : head;
+}
+
 function cgFrame(body, ctx, kinds) {
   var guard = ah.cfg('devswarm_gates.child_gate_guard_name');
   var cli = dwEngineCmd('devswarm_role.engine_bin', ah.env.get(ah.cfg('env.home')) || '');
   var skip = text.render(ah.cfg('devswarm_role.pg_skip_cmd'), { cli: dwShWord(cli), verb: ah.cfg('devswarm_role.engine_verb'), guard: guard });
-  var reason = text.message('block', guard, {
+  var msg = {
     what: cgHeadline(kinds),
     instead: ah.cfg('devswarm_gates.cg_short_instead'),
     why: ah.cfg('devswarm_gates.cg_why'), override: skip,
     extra: [body], details: true,
-  }, ctx.sid);
+  };
+  var cmd = (kinds || []).indexOf(ah.cfg('devswarm_gates.cg_kind_report')) >= 0 ? cgReportCmd() : '';
+  var reason = cmd === '' ? text.message('block', guard, msg, ctx.sid) : cgCommandMessage(guard, msg, cmd, ctx.sid);
   var reply = stopReblock.finish(guard, ctx.p, { exact: { code: 0, out: text.blockJson(reason), err: '' } }, { body: body, workspace: cgBuilder(), durable: ctx.durable, native: ctx.native });
   ctx.err += reply.exact.err;
   return reply.exact.out;

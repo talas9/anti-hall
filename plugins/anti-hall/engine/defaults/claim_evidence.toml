@@ -210,9 +210,10 @@ value = [
 ]
 
 [claim_evidence.suppress_after]
-doc = "Why a claim hit is not a claim, judged from the words AFTER it (checked after claim_evidence.suppress): reason = the label written to the log, list = the config key of the pattern list matched against the rest of the claim's sentence, anchored at the end of the claim; before = the config key of a pattern list one of which must match the sentence text BEFORE the claim (so a plain status line 'All tests pass, then merge.' stays a claim). A claim followed by a next step is an item of a plan, not a statement."
+doc = "Why a claim hit is not a claim, judged from the words AFTER it (checked after claim_evidence.suppress): reason = the label written to the log, list = the config key of the pattern list matched against the rest of the claim's sentence, anchored at the end of the claim; before = the config key of a pattern list one of which must match the sentence text BEFORE the claim (so a plain status line 'All tests pass, then merge.' stays a claim). A claim followed by a next step is an item of a plan, not a statement. A row with `hit` also needs the claim itself to match that regex; a row without `list` needs no text after the claim."
 value = [
   { reason = "planned", list = "claim_evidence.plan_after_res", before = "claim_evidence.plan_before_res" },
+  { reason = "planned", before = "claim_evidence.plan_coord_before_res", hit = "claim_evidence.plan_coord_hit_re" },
 ]
 
 [claim_evidence.plan_after_res]
@@ -222,6 +223,14 @@ value = ['^[^.!?\n]{0,120}\bthen\s+(?:merge|ship|deploy|release|publish|push|tag
 [claim_evidence.plan_before_res]
 doc = "The plan context a suppress_after 'planned' row needs before the claim: the claim is a later item of a list (the sentence text before it ends with a comma, a semicolon or an arrow) or the sentence opens with a plan label (Plan:, Next:, Steps:, TODO:). Regular expressions, case-insensitive, matched against the sentence text before the claim."
 value = ['(?:,|;|->|\u2192)\s*$', '^\W*(?:plan|next(?:\s+steps?)?|steps?|todo)\s*:']
+
+[claim_evidence.plan_coord_before_res]
+doc = "The sentence lead of a coordinated plan (suppress_after row with `hit`): the sentence opens with a sequence word, and the claim is joined by 'and' to the participle of a 'gets / get / will be / will get' verb with at most three prepositional phrases between them ('After that, PR0 gets pushed to main and deployed to X'). Regular expressions, case-insensitive, matched against the sentence text before the claim."
+value = ['^\W*(?:after\s+that|then|next|afterwards)\b[,\s][^.,;:()!?]*?\b(?:gets?|will\s+be|will\s+get)\s+(?:[\w-]+ed|built|sent|put|set|cut|run)(?:\s+(?:to|into|onto|on|in|at|from|as)\s+(?:the\s+)?[\w./#-]+){0,3}\s+and\s+$']
+
+[claim_evidence.plan_coord_hit_re]
+doc = "What the claim itself must be for a coordinated plan to cover it: a bare participle, so 'and tests pass', 'and is live' or 'and was deployed' stay claims. Regular expression, case-insensitive, matched against the claim."
+value = '^(?:deployed|released|published)\b'
 
 [claim_evidence.reach_verb]
 doc = "Most counted words (not gap_skip_re) between a negation or modal (neg_res, modal_res) and the claim it covers: 0 = it must sit on the claim's own verb."
