@@ -952,6 +952,8 @@ fn git_joins_continued_words_and_reads_env_split_strings() {
         }
     }
     for cmd in [
+        "\"git\" pu\\\nsh --force origin main",
+        r"env -S g'it\_push\_--force' origin main",
         "sh -c 'git pu\\\nsh --force origin main'",
         "env -S \"gi\\\nt\\_push\" --force origin main",
         // Preserve the original conservative reading even when joining the words would produce a different verb.
@@ -3853,7 +3855,9 @@ fn an_env_split_string_is_cut_on_envs_blanks_t1148() {
         }
     }
     // env's escapes: `\_` separates, and `\t` or `\n` in a double-quoted word reaches the shell env runs as that character
-    for c in [r"env -S'npm\_test'", r#"env -S'sh -c "npm\ttest"'"#, r#"env -S'sh -c "ls\nnpm test"'"#, r"env -S'sh -c npm\ttest'", r#"env -S'sh -c "npm\_test"'"#] {
+    for c in
+        [r"env -S'npm\_test'", r#"env -S'sh -c "npm\ttest"'"#, r#"env -S'sh -c "ls\nnpm test"'"#, r"env -S'sh -c npm\ttest'", r#"env -S'sh -c "npm\_test"'"#]
+    {
         if !blocked(c) {
             open.push(c.to_string());
         }

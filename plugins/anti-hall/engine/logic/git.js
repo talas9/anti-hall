@@ -232,7 +232,7 @@ function gitReading(original, parsed) {
 
 function splitSegments(cmd) {
   let r = SEG_MEMO.get(cmd);
-  if (r === undefined) { r = splitSegmentsUncached(gitReading(cmd, shellScan.normalize(cmd))); SEG_MEMO.set(cmd, r); }
+  if (r === undefined) { r = splitSegmentsUncached(cmd); SEG_MEMO.set(cmd, r); }
   return r.slice();
 }
 function splitSegmentsUncached(cmd) {
@@ -379,8 +379,10 @@ function wrapperReadings(tokens) {
       for (const split of cand.splits) {
         const words = tokenize(split);
         const body = words.length === 1 && words[0].quotedOnly ? words[0].text : split;
-        // Only env splits its value again. Shell -c text and the arguments after the split retain their own quoting.
-        const value = append ? gitReading(body, envBlanks(body)) : body;
+        // stopAtSplit ends the env candidate at the split option. An attached value is already
+        // dequoted. For a separate word use the shell's argument, even when only part was quoted.
+        const opt = cand.opts[cand.opts.length - 1];
+        const value = append ? gitReading(body, envBlanks(opt.valIdx === null ? split : tokens[opt.valIdx].text)) : body;
         const payload = value + (tail ? ' ' + tail : '');
         if (append) envPayloads.push(payload);
         verbs.push({ verb: 'sh', args: [{ text: '-c', quotedOnly: false }, { text: payload, quotedOnly: false }] });
@@ -2365,6 +2367,7 @@ function unpushedCredit(dir, repo, env, scope, recurse) {
 // Every git command of a Bash call with the directory it runs in: `cd` is followed, eval and `sh -c` payloads are read (up to
 // git_audit.max_depth). visit(ev, sub, rest, dir, seg) for each; ev.env is the git environment the command sets.
 function forEachGitCommand(cmd, base, depth, visit) {
+  cmd = gitReading(cmd, shellScan.normalize(cmd));
   let cdDir = base;
   const persist = {};
   const persistDyn = {};
@@ -2962,6 +2965,8 @@ function shellDefinitionVerdict(tokens, ev, rescan, depth, rawCmd) {
 // the scan
 
 function scanCommand(cmd, depth, baseCwd) {
+  // Join before splitting so the backstop for a quoted executable sees the very same command.
+  cmd = gitReading(cmd, shellScan.normalize(cmd));
   const d = typeof depth === 'number' ? depth : 0;
   if (d === 0) S.launcherCmdText = cmd;
   // heredoc bodies whose consumer is not a shell are data: blanked for the segment, call-literal and backstop scans
