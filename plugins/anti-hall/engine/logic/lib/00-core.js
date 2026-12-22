@@ -922,7 +922,34 @@ var roles = {
   },
   // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
   // would have refused the call and the harness's allow list alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
-  judge: function (role, verb, args) {
+  // `cmd` with the heredoc bodies no shell runs blanked (roles.self_text_*), for the self-target check only.
+  selfText: function (cmd) {
+    var docs = roles.quotedSpans(cmd).filter(function (q) { return q.kind === 'h'; }), skeleton = cmd, out = cmd;
+    var blank = function (t, a, z) { return t.slice(0, a) + t.slice(a, z).replace(/[^\n]/g, ' ') + t.slice(z); };
+    docs.forEach(function (q) { skeleton = blank(skeleton, q.b, q.e); });
+    if (new RegExp(ah.cfg('roles.self_text_keep_re')).test(skeleton)) return cmd;
+    docs.forEach(function (q) {
+      var from = skeleton.lastIndexOf('\n', q.s) + 1, to = skeleton.indexOf('\n', q.s), line = skeleton.slice(from, to < 0 ? skeleton.length : to);
+      var body = cmd.slice(q.b, q.e);
+      if (!new RegExp(ah.cfg('roles.self_text_opener_re')).test(line) || (!q.quoted && /\$\(|`/.test(body)) || new RegExp(ah.cfg('roles.self_text_runs_re')).test(body)) return;
+      // a file the body is written to and the command names again may be run
+      var file = />>?\s*([^\s<>]+)/.exec(line), rest = skeleton.slice(0, from) + skeleton.slice(from + line.length);
+      if (file !== null && rest.indexOf(file[1].slice(file[1].lastIndexOf('/') + 1)) >= 0) return;
+      out = blank(out, q.b, q.e);
+    });
+    return out;
+  },
+  // The value a self-target word stands for: `$NAME` alone is read through when the command surely assigns it a plain literal
+  // (wd.plainVar); anything else stays as written.
+  selfValue: function (cmd, word) {
+    var m = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))$/.exec(word);
+    if (m === null) return word;
+    var body = cmd.indexOf('<<') >= 0 ? wd.stripHeredocBodies(cmd) : cmd;
+    var value = body === null ? null : wd.plainVar(wd.stripComments(body), m[1] || m[2], ah.cfg('workdetect.plain_value_re'));
+    return value === null ? word : value;
+  },
+  // `self` (engine-role-guard): {cmd, textOnly}, for the self-target check alone.
+  judge: function (role, verb, args, self) {
     // an owner-only form for every agent under every harness (roles.agent_owner_forms, #1282 R7): every hook caller is an agent, so
     // it is refused for every role and lifted only by owner force. Mirrors ah-engine roles::agent_owner_form on the arguments; the
     // home working-directory form (roles.agent_owner_home_verbs) only the command line can judge
@@ -975,7 +1002,8 @@ var roles = {
         why: ah.cfg(owner ? 'roles.msg_why_owner' : 'roles.msg_why_other'),
       }), viaAllow: false };
     }
-    if ((r.self_only || []).indexOf(role) >= 0) {
+    if ((r.self_only || []).indexOf(role) >= 0 && !(self && self.textOnly)) {
+      var read = function (w) { return self ? roles.selfValue(self.cmd, w) : w; };
       // the caller's own id from the one resolver (#1270: an Orca child has no DevSwarm builder variable; its id is the harness's mesh identity)
       var me = spawn.selfId(ah.cfg('roles.builder_env')) || '';
       var flags = ah.cfg('roles.self_flags');
@@ -984,14 +1012,14 @@ var roles = {
         var eq = args[i].indexOf('='), named = null;
         if (eq > 0 && flags.indexOf(args[i].slice(0, eq)) >= 0) named = args[i].slice(eq + 1);
         else if (flags.indexOf(args[i]) >= 0 && i + 1 < args.length) named = args[i + 1];
-        if (named !== null && named !== me) {
+        if (named !== null && (named = read(named)) !== me) {
           return { why: text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: named, self: me }), viaAllow: false };
         }
       }
       // the same check for a workspace id given as a bare word (`mesh read ws-2`)
       var bare = roles.bareTargets(verb, args);
       for (var j = 0; j < bare.length; j++) {
-        if (bare[j] !== me) return { why: text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: bare[j], self: me }), viaAllow: false };
+        if (read(bare[j]) !== me) return { why: text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: bare[j], self: me }), viaAllow: false };
       }
     }
     return { why: null, viaAllow: lifted };

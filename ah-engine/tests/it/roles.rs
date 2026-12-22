@@ -642,6 +642,39 @@ fn the_guard_reads_quoted_text_as_text_and_a_quoted_script_as_a_call() {
     }
 }
 
+/// T-1170: a workspace child may name itself through a variable the command surely sets, and a cat or python heredoc that no shell
+/// runs is not a call on another workspace. Anything less certain is judged as before.
+#[test]
+fn a_self_target_is_read_through_a_sure_variable_and_text_is_no_call() {
+    let ws = [("DEVSWARM_SOURCE_BRANCH", "b"), ("DEVSWARM_BUILDER_ID", "ws-1")];
+    for cmd in [
+        "ID=ws-1; ah-engine mesh inbox pull $ID",
+        "export ID=\"ws-1\"\nah-engine mesh read --id ${ID}",
+        "cat > notes.md <<'EOF'\nah-engine mesh read ws-2\nEOF",
+        "python3 - <<'PY'\nprint('ah-engine mesh read ws-2')\nPY",
+    ] {
+        let (code, out) = guard(cmd, json!({}), &ws);
+        assert_eq!(code, 0, "{cmd}: {out}");
+    }
+    for cmd in [
+        "ID=ws-2; ah-engine mesh inbox pull $ID",
+        "ID=ws-1; ID=ws-2; ah-engine mesh inbox pull $ID",
+        "ID=$(cat id); ah-engine mesh inbox pull $ID",
+        "ID=ws-1 ah-engine mesh inbox pull $ID",
+        "false && ID=ws-1; ah-engine mesh inbox pull $ID",
+        "(ID=ws-1); ah-engine mesh inbox pull $ID",
+        "if true; then ID=ws-1; fi; ah-engine mesh inbox pull $ID",
+        "bash <<'EOF'\nah-engine mesh read ws-2\nEOF",
+        "cat <<'EOF' | sh\nah-engine mesh read ws-2\nEOF",
+        "cat > x.sh <<'EOF'\nah-engine mesh read ws-2\nEOF\nbash x.sh",
+        "python3 <<'PY'\nimport os\nos.system('ah-engine mesh read ws-2')\nPY",
+        "cat <<'EOF'\nah-engine mesh read ws-2\nEOF\n\"ah-engine\" mesh read ws-2",
+        "cat <<'EOF'\nah-engine mesh dump\nEOF",
+    ] {
+        assert_eq!(guard(cmd, json!({}), &ws).0, 2, "{cmd}");
+    }
+}
+
 /// Owner order "an agent shouldn't ever be not allowed to submit dogfood report": a report quotes the guard message it is about,
 /// which often names an owner-level engine verb. That quote is the value of a defect text flag (roles.text_flags `ah-engine`), so it is
 /// text, not a second call; the outer report call is still judged on its own, and a chained call, a pipe or another verb's text are not exempt.

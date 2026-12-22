@@ -54,10 +54,18 @@ test('speculation_guard: a numeric or empty target after must-be is a requiremen
   for (const bad of ['the bug must be in the cache', 'it should be a race', 'this must be the config', 'it must be 2 hours', 'it must be 3 times the size', 'must be 2.5 hours', 'must be 0.1% of traffic', 'must be 10, probably']) assert.equal(after(bad), false, bad);
 });
 
-test('speculation_guard: must-be-fixed before or first states a priority; fixed alone is still a guess', () => {
+test('speculation_guard: an action participle after must-be is a requirement unless a cause or place follows', () => {
   const re = new RegExp(toml('response_guards.toml')['speculation_guard.obligation_re'], 'i');
-  for (const ok of [' fixed before 5.1.2', ' fixed first.']) assert.equal(re.test(ok), true, ok);
-  for (const bad of [' fixed', ' fixed now', ' fixed.', ' broken before 5.1.2', ' cached first', ' fixed beforehand']) assert.equal(re.test(bad), false, bad);
+  const after = (text) => {
+    const m = /must be|should be/i.exec(text);
+    return re.test(text.slice(m.index + m[0].length, m.index + m[0].length + 40));
+  };
+  for (const ok of ['kept flights must be included', 'the six sentences that must be blocked', 'it must be fixed before 5.1.2',
+    'it must be fixed first.', 'it should be removed.', 'it must be verified']) assert.equal(after(ok), true, ok);
+  for (const bad of ['it must be cached', 'it must be a race', 'it must be removed by the cron', 'it must be blocked by the firewall',
+    'it must be removed automatically by the cron', 'it must be deleted already', 'it must be rejected because of the token',
+    'it must be replaced when it restarts', 'it must be added in the loader', 'it must be merged upstream', 'it must be broken before 5.1.2',
+    'it must be keptish']) assert.equal(after(bad), false, bad);
 });
 
 test('model_routing: a negation covers verbs joined by or/nor, and nothing else', () => {
@@ -125,4 +133,62 @@ test('parent gate: flagged children block once per child signature, so A, B, A b
   for (const id of ['E', 'F', 'G', 'H']) { flags(id); run(); }
   flags('A', 'I'); assert.equal(run(), true, 'a new child I blocks');
   flags('A'); assert.equal(run(), false, 'A was flagged in the last block, so it is not re-blocked next turn');
+});
+
+test('model_routing: rebase, resolve and cherry-pick keep a brief away from the verifier and the shipper', () => {
+  const src = fs.readFileSync(path.join(ENGINE, 'defaults/small_guards.toml'), 'utf8');
+  for (const agent of ['AH-verifier', 'AH-shipper']) {
+    const row = src.split('\n').find((l) => l.includes('agent = "anti-hall:' + agent + '"'));
+    for (const v of ['rebase', 'resolve', 'cherry pick']) assert.ok(row.slice(row.indexOf('veto =')).includes('"' + v + '"'), agent + ' ' + v);
+  }
+});
+
+test('swarm_guard: a negation covers write verbs joined by or/nor, and nothing else', () => {
+  const place = literal('spawn_guards.toml', 'swarm_guard.re_in_place');
+  const negated = new RegExp(literal('spawn_guards.toml', 'swarm_guard.re_negated_in_place').split('{place}').join(place), 'gi');
+  const affirmative = (s) => new RegExp(place, 'i').test(s.replace(negated, ' '));
+  for (const no of ['do not edit the main checkout', 'do not touch or edit the main checkout', 'never edit or commit in the main checkout',
+    "don't modify, nor write to the main checkout"]) assert.equal(affirmative(no), false, no);
+  for (const yes of ['edit the main checkout', 'do not wait, edit the main checkout', 'do not touch or wait, edit the main checkout',
+    'do not edit the docs or edit in the main checkout', 'do not touch or edit the main checkout; edit the main checkout']) assert.equal(affirmative(yes), true, yes);
+});
+
+test('model_routing: the handover advisory needs a write verb that takes the handover as its object', () => {
+  const object = new RegExp(literal('small_guards.toml', 'model_routing.handover_object_re'), 'i');
+  const file = new RegExp(literal('small_guards.toml', 'model_routing.handover_path_re'), 'i');
+  const hit = (s) => object.test(s) || file.test(s);
+  for (const yes of ['write the session handover', 'prepare the handover', 'draft a handoff doc', 'create handoff notes', 'prepare a handoff',
+    'draft the handover document', 'write the handover and fetch the dump', 'write .anti-hall/handovers/2026-01-01/s/HANDOVER.md',
+    'save your notes to /repo/.anti-hall/handovers/x.md']) assert.equal(hit(yes), true, yes);
+  for (const no of ['read the handover X.md, then write the store side', "the author's handover", 'write tests from the handover',
+    'write code that parses the handover', 'write the HANDOVER.md parser', 'read .anti-hall/handovers/a/HANDOVER.md',
+    'write the store side, then read .anti-hall/handovers/a/HANDOVER.md', 'create a fix for the handoff bug']) assert.equal(hit(no), false, no);
+});
+
+test('model_routing: a description that starts with a write verb is a write', () => {
+  const re = new RegExp(literal('small_guards.toml', 'model_routing.write_lead_re'), 'i');
+  for (const yes of ['Update the live config', 'set the flag in the live settings', ' Apply the patch']) assert.equal(re.test(yes), true, yes);
+  for (const no of ['Research the settings', 'read-only update check', 'Updates since last week', 'fix-list survey']) assert.equal(re.test(no), false, no);
+});
+
+// The shared shell write parser (lib/60-guards.js `wd`), run from the shipped source with the real defaults.
+function parser(extra) {
+  const src = fs.readFileSync(path.join(ENGINE, 'logic/lib/60-guards.js'), 'utf8');
+  const part = (from, to) => { const i = src.indexOf(from); assert.ok(i >= 0, from); return src.slice(i, src.indexOf(to, i)); };
+  const ctx = vm.createContext(Object.assign({}, extra));
+  vm.runInContext(part('var wd = {', '\n};\n') + '\n};', ctx);
+  return ctx.wd;
+}
+
+test('shell parser: an unquoted comment names no write, everything else still does', () => {
+  const wd = parser({});
+  const code = (s) => wd.stripComments(s);
+  assert.equal(code('# mask uid: numeric -> keep'), '');
+  assert.equal(code('ls # x > keep\necho a > f'), 'ls \necho a > f');
+  assert.equal(code("# don't > keep\necho a > f"), '\necho a > f');
+  assert.equal(code('a;# x > y'), 'a;');
+  assert.equal(code('ls # see `x` > y'), 'ls ');
+  for (const same of ['echo a#b > f', 'echo "# x" > f', "echo '# x' > f", 'echo "a\n# b" > f', 'echo \\ #x > f', 'echo a\\\n#x > f',
+    "echo $'it\\'s # x' > f", 'echo ${x:- # y} > f', 'echo ${#x} > f', 'echo $# > f', 'echo $(date)#x > f', 'echo "$(echo " # x")" > f',
+    'echo `echo # x` > f', "echo 'open # x > f"]) assert.equal(code(same), same, same);
 });

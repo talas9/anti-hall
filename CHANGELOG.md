@@ -17,6 +17,15 @@ the update.
 - The critical-disk block (T-1170, diskWatch.blockAtCritical) reads the free space again before it blocks: a saved report up to an hour old no longer blocks a command after the space came back.
 - The Jev "review due" line (T-1170) is shown once per session, not again at each resume or compaction.
 - The idle-waste order (T-1170) is short enough to be shown instead of turning into a cut details link; a test stops new over-long instructions.
+- Role steering no longer sends a brief that says rebase, resolve or cherry-pick to the verifier or the shipper (T-1170).
+- "must be / should be included, blocked, removed, ..." reads as a requirement, not a guess, unless a cause or place follows ("removed by the cron") (T-1170).
+- The shared-tree note treats "do not touch or edit the main checkout" and "never edit or commit in the main checkout" as negated (T-1170).
+- The "this spawn writes a session handover" advisory fires only when a write verb takes the handover (or a .anti-hall/handovers/ path) as its object (T-1170).
+- A spawn whose description starts with a write verb is no longer sent to Explore because one step says "read-only" (T-1170).
+- The review-on-a-cheap-model block applies to every distinct spawn once, no longer only to the first three of a session (T-1170).
+- A shell comment is no longer read as a command: `# ... -> keep` was taken for a write to the file "keep" (T-1170).
+- Read-only roles may write temp and scratch files (test logs, reports, $TMPDIR) that lie in no git checkout, in Bash and with the edit tools; repositories, clones and worktrees under /tmp, links out of temp space and unknown targets stay blocked, and so does a clone inside a scratchpad, which Bash allowed before (T-1170).
+- The engine role guard reads a workspace id through a variable the same command assigns once to a plain literal, and a cat or python heredoc that no shell runs no longer counts as a call on another workspace; the owner-verb check is unchanged (T-1170).
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 
