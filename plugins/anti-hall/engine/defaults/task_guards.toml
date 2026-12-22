@@ -2174,6 +2174,10 @@ value = "T-{n} [P{p}] {title}"
 doc = "The priority slot shown when the guard cannot tell the priority."
 value = "<0-3>"
 
+[task_window.bare_priority_re]
+doc = "JavaScript regex source (case-insensitive) of a bare leading priority in a subject whose id and bracketed tags are already stripped: group 1 is the digit, group 2 the title after it. It names the suggested subject's priority when no bracketed tag does, and is dropped from the title when it agrees with the tag."
+value = '^\s*P([0-3])\s+(\S[\s\S]*)$'
+
 [task_window.title_strip_re]
 doc = "JavaScript regex source (case-insensitive) removed from the start of a malformed subject to get its title: a `T-<n>`/`#<n>` id and bracketed tags."
 value = '^\s*(?:(?:T-\S+|#\d+)\s*)?(?:\[[^\]]*\]\s*)*'

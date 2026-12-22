@@ -1923,3 +1923,12 @@ fn rank_large_task_store_within_the_script_cpu_limit() {
         assert_eq!(states, "wbwb");
     });
 }
+
+#[test]
+fn a_bare_leading_priority_is_kept_in_the_suggested_subject() {
+    let s = Scratch::new("bareprio");
+    let out = s.create("P0 Confidential duties");
+    assert!(blocked(&out) && out.contains("[P0] Confidential duties") && !out.contains("] P0 Confidential"), "{out}");
+    let out = s.create("Fix the login bug");
+    assert!(blocked(&out) && out.contains("[P1] Fix the login bug"), "{out}");
+}

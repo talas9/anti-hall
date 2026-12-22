@@ -11,6 +11,7 @@ const config = {
   'task_window.subject_re': '^T-(\\d+) \\[P([0-3])\\] (\\S.*)$',
   'task_window.backlog_re': '^T-∞ Backlog:',
   'task_window.title_strip_re': '^\\s*(?:(?:T-\\S+|#\\d+)\\s*)?(?:\\[[^\\]]*\\]\\s*)*',
+  'task_window.bare_priority_re': '^\\s*P([0-3])\\s+(\\S[\\s\\S]*)$',
   'task_window.title_max': 50, 'task_window.suggest_title_max': 200,
   'task_window.subject_form': 'T-{n} [P{p}] {title}', 'task_window.p_unknown': '<0-3>',
   'task_window.what_format': 'bad "{subject}"', 'task_window.instead_create': 'TaskCreate subject="{subject}"',
@@ -54,6 +55,16 @@ test('creates refused in one batch are each told a different number and the whol
   const nums = told.map(i => /T-(\d+) \[P1\]/.exec(i)[1]);
   assert.deepEqual(nums, ['1', '2', '3', '4']);
   assert.ok(told[3].includes(long), 'the title is not cut');
+});
+
+test('a bare leading P0-P3 is the priority of the suggested subject, and the malformed subject is still refused', () => {
+  const ctx = context({ v: 1000 });
+  const told = (s) => ctx.twPre(p, 'TaskCreate', { subject: s });
+  assert.match(told('P0 Confidential duties').instead, /\[P0\] Confidential duties"/);
+  assert.match(told('T-165 P0 Confidential duties').instead, /\[P0\] Confidential duties"/);
+  assert.match(told('[P1] P1 Fix login').instead, /\[P1\] Fix login"/);
+  assert.match(told('[P1] P0 incident follow-up').instead, /\[P1\] P0 incident follow-up"/);
+  assert.match(told('P4 rollout').instead, /\[P1\] P4 rollout"/);
 });
 
 test('a hint older than its ttl no longer holds a number', () => {

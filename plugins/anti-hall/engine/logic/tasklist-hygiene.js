@@ -37,11 +37,14 @@ function twIsBacklog(subject) { return typeof subject === 'string' && jx.re('tas
 function twNorm(s) { return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
 function twSubject(n, p, title) { return twR('subject_form', { n: String(n), p: p === null ? twC('p_unknown') : String(p), title: title }); }
 
-// The title of a malformed subject (its id and tags removed) and the priority its tag names, if a valid one.
+// The title of a malformed subject (its id and tags removed) and the priority its tag names, if a valid one. A bare leading
+// P0-P3 counts as the tag when there is none; one that disagrees with the tag stays in the title.
 function twTitleOf(subject, max) {
   var s = String(subject || ''), m = jx.re('task_guard.priority_slot_re').exec(s), p = null;
   if (m && jx.re('task_guard.priority_ok_re', 'i').test(m[1].trim())) p = parseInt(m[1].trim().slice(1), 10);
-  var title = tk.oneLine(s.replace(jx.re('task_window.title_strip_re', 'i'), ''), max || ah.cfgNum('task_window.title_max'));
+  var rest = s.replace(jx.re('task_window.title_strip_re', 'i'), ''), bare = jx.re('task_window.bare_priority_re', 'i').exec(rest);
+  if (bare && (p === null || p === parseInt(bare[1], 10))) { p = parseInt(bare[1], 10); rest = bare[2]; }
+  var title = tk.oneLine(rest, max || ah.cfgNum('task_window.title_max'));
   return { title: title, p: p };
 }
 
