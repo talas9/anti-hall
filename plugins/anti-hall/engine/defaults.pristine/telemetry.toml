@@ -735,3 +735,45 @@ value = "SELECT id, data FROM tel_events WHERE k = 'spawn' AND spawn_key = ?1"
 [telemetry.sql_update_event]
 doc = "SQL: rewrite one stored event row (?4 = its id) with the replayed completion's time (?1), kind (?2) and data (?3)."
 value = "UPDATE tel_events SET ts_ms = ?1, e = ?2, data = ?3 WHERE id = ?4"
+
+# Required by strict startup even when only the released fallback is available.
+[telemetry.hdr_sigfig]
+doc = "#969 hardening: significant digits of the HdrHistogram each metric in telemetry.hdr_metrics keeps beside its buckets, from which status (phases) and metrics report p50/p95/p99 (2 = within 1 %). Each histogram holds about 10 KB of counts at 2 over the shipped bounds (2560 u32 counters), about 70 KB at 3. 0 = off: percentiles are the bucket bounds of telemetry.latency_buckets_us again."
+value = 2
+min = 0
+max = 5
+unit = "digits"
+
+[telemetry.hdr_metrics]
+doc = "#969 hardening: the latency histograms (unit us) that keep an HdrHistogram (telemetry.hdr_sigfig): per hook event, per check, per hook phase and the dispatch overhead, which status (phases) and metrics report. check_latency_by_size_us (checks x size classes, about 220 live series) is left out: it would double the memory for a split the per-check row already answers. A metric not listed reports its bucket bounds."
+value = ["hook_latency_us", "check_latency_us", "hook_phase_us", "dispatch_overhead_us"]
+
+[telemetry.hdr_persist]
+doc = "#969 hardening: store each HdrHistogram's recorded (value, count) pairs in the metrics snapshot (telemetry.snapshot_ms), so its exact percentiles survive a daemon restart. Off: a restart starts them empty (exact_count says how many observations the percentiles rest on; until then they are the bucket bounds of the restored counts). A busy series holds about 2000 pairs (about 25 KB of JSON), so with about 200 series the snapshot written every minute grows from about 60 KB to 1 to 2 MB of JSON and SQLite work on a daemon that is short of CPU when it matters."
+value = false
+
+[telemetry.hdr_lowest_us]
+doc = "#969 hardening: the smallest latency the HdrHistogram tells apart (telemetry.hdr_sigfig), in microseconds; smaller values count as this."
+value = 1
+min = 1
+unit = "us"
+
+[telemetry.hdr_highest_us]
+doc = "#969 hardening: the largest latency the HdrHistogram records, in microseconds; a larger one counts as this in the percentiles (the reported maximum stays exact)."
+value = 60000000
+min = 2
+unit = "us"
+
+[telemetry.block_truncated_marker]
+doc = "Appended to a guard block's kept message when it was cut at `telemetry.block_reason_chars`, so a cut message is never mistaken for a whole one. The cut is at a character boundary that does not strand a combining mark."
+value = " [...cut]"
+
+[telemetry.block_channel_joiner]
+doc = "Put between the two texts of a block that exited 2 with a JSON reason on stdout and a different message on stderr: both are kept, the JSON reason first. When one contains the other (the usual case) only the longer is kept."
+value = "\n--- stderr ---\n"
+
+[telemetry.rollup_reply_max_bytes]
+doc = "Largest `metrics --rollup` reply the daemon sends: the newest buckets that fit are returned and `truncated` is set, so the reply never outgrows what a client reads (`client.max_reply`). Keep it below that."
+value = 1572864
+min = 4096
+unit = "bytes"

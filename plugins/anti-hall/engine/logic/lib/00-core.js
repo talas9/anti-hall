@@ -1139,7 +1139,14 @@ var roles = {
     // a file-descriptor duplication (`2>&1`, `>&2`, `2>&-`) opens no file and runs nothing: it is no redirect here (end-anchored: `>&1x` writes a file named 1x)
     if (/[|<>`]|\$\(/.test(bare.replace(/\|\|/g, '').replace(/[0-9]*[<>]&(?:[0-9]+|-)(?=[\s;&|)]|$)/g, ''))) return false;
     if (spans.some(function (x) { return x.kind === '"' && /\$\(|`/.test(cmd.slice(x.s + 1, x.e)); })) return false;
-    var progs = ah.cfg('roles.text_programs'), chain = ah.cfg('roles.text_chain_programs'), flags = ah.cfg('roles.text_flags');
+    // The released roles fallback predates these exemptions. Without the full
+    // policy, keep judging the candidate call under the pinned role matrix.
+    var progs, chain, flags;
+    try {
+      progs = ah.cfg('roles.text_programs');
+      chain = ah.cfg('roles.text_chain_programs');
+      flags = ah.cfg('roles.text_flags');
+    } catch (e) { return false; }
     var has = function (obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); };
     var program = function (w) { return progs.indexOf(w[0]) >= 0 ? shellScan.basename(w[0]) : w[0]; };
     var subs = function (w) {

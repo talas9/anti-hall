@@ -44,8 +44,8 @@ fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
     out
 }
 
-/// Pristine remains the released fallback. Editable metadata and optional warm-up settings
-/// may advance independently; pin the historical bytes for those files.
+/// Pristine remains the released fallback. Pin its bytes independently so a
+/// compatibility addition cannot silently replace existing policy with editable defaults.
 #[test]
 fn the_pristine_copy_preserves_the_released_defaults() {
     let edited = plugin_src().join("engine/defaults");
@@ -76,9 +76,9 @@ fn the_pristine_copy_preserves_the_released_defaults() {
             // Manifest::render pins the bootstrap index independently of doctor.pristine_pinned.
             ah_engine::bootstrap::INDEX_FILE => Some("fa064c13060d5bb672bca964e6e258e5e5a87cec4ff42cfc849ed07d17e67302"),
             "flags.toml" => Some("9abf4808365204cfb9987d5650ad61af92d1c8391627bace7fc9f846261029c4"),
-            "roles.toml" => Some("33c0f96414e5e87ffe0a63194fba41f6ffbf8aab301117b69061ab7ed88ddb33"),
+            "roles.toml" => Some("6cbfe1670e6e9427b491ef1e7284462cc58d7472ed041115c1a5fa9b0db9f44c"),
             "script.toml" => Some("4ec63b3872d11b1e0aee30821aa272750d9b7a8bfac452f8bf749ba426e3eb85"),
-            "telemetry.toml" => Some("c0655b1891cf01804378dafdb39505c819934dd7c6eaa8330abe557c6388b952"),
+            "telemetry.toml" => Some("2984f7efd6c620c54e516b9f164ad62dfe3f93ae92219fe8653a35a4daaca6f8"),
             _ => None,
         };
         if let Some(expected) = released_sha256 {
@@ -306,6 +306,39 @@ fn a_stale_unpinned_twin_is_ignored_and_the_hook_fails_closed() {
     let (code, err) = e.hook();
     assert_eq!(code, 75, "a stale engine.toml twin must be ignored: {err}");
     assert!(err.contains("parse"), "{err}");
+    ah_engine::discard::harmless(std::fs::remove_dir_all(&e.dir));
+}
+
+/// Exercise the real strict schema against the verified pins. Reading an intact
+/// shipped file would mask a missing setting in its older twin (T-1149).
+#[test]
+fn every_pinned_fallback_supplies_the_required_settings_without_last_known_good() {
+    use ah_engine::defaults::{Layer, load_from, required};
+    let e = Env::new("required-pins");
+    let pins = pinned_list();
+    assert!(!pins.is_empty() && !required().is_empty());
+    for file in &pins {
+        e.corrupt(&e.plugin().join(ah_engine::bootstrap::DEFAULTS_DIR).join(file));
+    }
+    let data = load_from(&e.plugin(), None, None).unwrap();
+    for file in pins {
+        assert!(data.report().notes.iter().any(|n| n.file == file && n.layer == Layer::Pristine), "no verified fallback for {file}");
+    }
+    ah_engine::discard::harmless(std::fs::remove_dir_all(&e.dir));
+}
+
+#[test]
+fn an_older_telemetry_edit_keeps_its_values_and_gets_missing_required_settings() {
+    let e = Env::new("old-telemetry");
+    let file = "telemetry.toml";
+    let path = e.plugin().join(ah_engine::bootstrap::DEFAULTS_DIR).join(file);
+    let edit = "[telemetry.block_reason_chars]\ndoc = 'Owner limit.'\nvalue = 731\n";
+    std::fs::write(&path, edit).unwrap();
+    let data = ah_engine::defaults::load_from(&e.plugin(), None, None).unwrap();
+    let missing = &data.report().missing[file];
+    assert!(missing.iter().any(|k| k == "telemetry.block_channel_joiner"));
+    assert!(!missing.iter().any(|k| k == "telemetry.block_reason_chars"));
+    assert!(data.report().clean.iter().any(|(name, text)| name == file && text == edit));
     ah_engine::discard::harmless(std::fs::remove_dir_all(&e.dir));
 }
 
