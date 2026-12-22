@@ -807,6 +807,10 @@ mod tests {
         use std::os::fd::AsRawFd;
         let p = json!({"session_id": "s", "cwd": "/", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git push --force origin main"}});
         let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        // As in run_chain, load the plugin before starting the request.
+        // Otherwise a cold debug parse alone exhausts the advisory surplus
+        // and quiet answers take precedence over the disconnect probe.
+        crate::deadline::ceiling_ms("PreToolUse");
         crate::deadline::begin(std::time::Instant::now());
         crate::deadline::watch_peer(ours.as_raw_fd());
         let started = std::cell::Cell::new(0usize);

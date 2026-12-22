@@ -828,6 +828,10 @@ fn traced_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration,
 
 #[cfg(test)]
 fn exchange_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration) -> Exch {
+    // Real hook clients have loaded the plugin by the time a request
+    // starts. A cold parse in this fixture can outlast the whole retry
+    // window, leaving a scripted peer waiting for a second connection.
+    defaults::millis("wire.ack_timeout_ms");
     let mut trace = Trace::new();
     let result = traced_ack(sock, payload, deadline, window, &mut trace);
     trace.notes.emit(payload);
@@ -2454,6 +2458,7 @@ mod tests {
     #[test]
     fn an_acked_exchange_returns_the_reply_and_confirms_it_after_the_verdict_is_handed_over() {
         let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = KickState::new("ack-marker");
         let dir = scratch("ok");
         let marker = dir.join("failopen");
         let key = defaults::env_name("fail_open_file");
@@ -2812,17 +2817,12 @@ mod tests {
         let dir = scratch("noresend");
         let sock = dir.join("d.sock");
         let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-        l.set_nonblocking(true).unwrap();
         let ack_ms = defaults::millis("wire.ack_timeout_ms");
         let h = std::thread::spawn(move || {
-            let c = loop {
-                match l.accept() {
-                    Ok((c, _)) => break c,
-                    Err(_) => std::thread::sleep(Duration::from_millis(2)),
-                }
-            };
-            let mut c = c;
-            c.set_nonblocking(false).unwrap();
+            // Polling for the first connection with a sleep can delay
+            // the ACK past its own deadline under background scheduling.
+            let (mut c, _) = l.accept().unwrap();
+            l.set_nonblocking(true).unwrap();
             read_tagged(&mut c);
             std::io::Write::write_all(&mut c, &crate::wire::ack_req(1)).unwrap();
             std::thread::sleep(ack_ms * 2); // judging takes longer than the ack timeout: still no resend
