@@ -22,7 +22,7 @@ working", "write a handover") and the matching skill is picked.
 | `debt` | Tracking a deliberate shortcut | Registers and audits `// anti-hall:` debt markers so shortcuts do not rot unnoticed. |
 | `handover` | Before `/compact` or `/clear`, or at the end of a session | Writes a complete session handover. See [Handovers](handovers.md). |
 | `tasks-reconcile` | At resume, or when a guard says a window slot is free or the window is full | Reconciles the task list with its task store: logs finished tasks, merges duplicates, re-ranks, fills the window (default 5) and rewrites the backlog line. |
-| `clear` | The owner asks to clear the session now | Runs `ah-engine handovers clear`: handover first, then the engine clears the chat and resumes from it |
+| `clear` | The owner, or the agent itself at a clean break, asks to clear the session now | Runs `ah-engine handovers clear`: handover first, then the engine clears the chat and resumes from it |
 
 ## Running anti-hall
 

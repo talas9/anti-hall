@@ -1366,11 +1366,11 @@ value = { kind = "counter", unit = "requests", labels = ["reason"] }
 
 [ctxbudget.ah_what_asked]
 doc = "The first line of an order given because a clear was asked for."
-value = "the owner asked to clear this session."
+value = "a clear of this session was asked for."
 
 [ctxbudget.ah_fire_why_asked]
 doc = "Why the handover is ordered when a clear was asked for."
-value = "The owner asked for a clear: the handover carries the work, open tasks included, into a clean context."
+value = "A clear was asked for: the handover carries the work, open tasks included, into a clean context."
 
 [ctxbudget.clear_what]
 doc = "The first words of the visible line that answers a request for a clear, by case."

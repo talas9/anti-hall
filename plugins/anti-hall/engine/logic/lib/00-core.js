@@ -959,6 +959,11 @@ var roles = {
     // it is refused for every role and lifted only by owner force. Mirrors ah-engine roles::agent_owner_form on the arguments; the
     // home working-directory form (roles.agent_owner_home_verbs) only the command line can judge
     if (roles.agentOwnerForm(verb, args)) return { why: text.render(ah.cfg('roles.msg_agent_owner_form'), { verb: verb }), viaAllow: false };
+    // a form that acts on the caller's own session: a subagent would act on its parent's
+    var sf = ah.cfg('roles.session_forms');
+    if (ah.cfg('roles.session_forms_deny').indexOf(role) >= 0 && Object.prototype.hasOwnProperty.call(sf, verb) && sf[verb].indexOf(args[0]) >= 0 && !roles.helpOnly(args)) {
+      return { why: text.render(ah.cfg('roles.msg_session_form'), { verb: verb, form: args[0] }), viaAllow: false };
+    }
     var r = roles.rowFor(role, verb, args);
     if (r === null || roles.helpOnly(args)) return { why: null, viaAllow: false };
     // the owner's standing yes (roles.standing_forms, switch roles.sw_standing): mirrors ah-engine roles::standing_lift

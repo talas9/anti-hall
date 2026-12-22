@@ -51,6 +51,14 @@ test('a refused account-usage names the command that reads the usage', () => {
   assert.ok(!roleGate(null).run(ENGINE_BIN + ' web start', 'subagent').includes(read), 'another verb is not told');
 });
 
+test('an agent may ask for a clear of its own session; a subagent, which shares its parent\'s session, may not', () => {
+  const gate = roleGate(null), call = ENGINE_BIN + ' handovers clear';
+  for (const role of ['main', 'codex', 'workspace']) assert.equal(gate.run(call, role), null, role);
+  for (const c of [call, call + ' --cancel']) assert.match(gate.run(c, 'subagent') || '', /shares its parent/, c);
+  assert.equal(gate.run(ENGINE_BIN + ' handovers check', 'subagent'), null);
+  assert.equal(gate.run(ENGINE_BIN + ' handovers search clear', 'subagent'), null);
+});
+
 test('a hook client call of only a version or help flag feeds no hook event', () => {
   const HOOK = 'ah-' + 'hook', gate = roleGate(null), bin = '~/.anti-hall/bin/' + HOOK;
   for (const ok of [bin + ' --version', HOOK + ' --help', bin + ' --version 2>&1 | head -1', 'ls && ' + HOOK + ' --version', HOOK + ' doctor']) {

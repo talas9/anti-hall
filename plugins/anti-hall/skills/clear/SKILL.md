@@ -1,6 +1,6 @@
 ---
 name: clear
-description: Clear this session now, on request - handover first, then the engine clears the chat and resumes from it. Use for "clear session", "clear this session", "handover and clear", or "cancel the clear".
+description: Clear this session now, asked by the owner or by the agent itself - handover first, then the engine clears the chat and resumes from it. Use for "clear session", "clear this session", "handover and clear", or "cancel the clear".
 ---
 
 # Clear on demand
@@ -16,4 +16,4 @@ The same sequence as at the context point, started now. Run the verb and follow 
 - Where the engine cannot clear the session it gives the line to tell the owner.
 - To take the request back: `... handovers clear --cancel`.
 
-Run it only when the owner asked for it.
+The owner may ask for it, and so may you: at a clean break (a task finished, the next one unrelated) with work left to do, when the context no longer helps. Not in the middle of a task, and not while the owner waits for your answer. Only the session itself asks; a subagent never runs it (it would clear its parent).

@@ -43,7 +43,7 @@ test('the verb below the point names the path, then done and the Stop write the 
   assert.equal(s.request().sessionId, s.sid);
 }));
 
-test('the typed words order the handover and say the owner asked', () => {
+test('the typed words order the handover and say a clear was asked for', () => {
   for (const words of ['clear session', 'Clear this session.', 'clear the session now', 'handover and clear', 'ok, clear session please']) {
     run({}, (s) => {
       const out = s.prompt(words);
