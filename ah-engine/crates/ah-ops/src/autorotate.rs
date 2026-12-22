@@ -379,11 +379,10 @@ fn worker_reply(home: &Path, id: &str, m: &Map<String, Value>, poked: u64) -> Op
     Some(if active { ReplyState::Active } else { ReplyState::Idle })
 }
 
-/// Record `resumed` (`resumedAt`) for a new context that took its prompt: its chat row is not idle (a first turn that is still running
-/// counts) or it was updated after the prompt (a reply, or any activity of the new session). `resume_failed` (`gaveUpAt`, in sight of the
-/// owner) only when the list answered, the chat is there, it is idle, nothing moved since the prompt and `auto_rotate.marker_max_age_ms`
-/// passed; a list that failed decides nothing (the next tick looks again). A chat no longer listed is closed after that age without a word
-/// (`goneAt`): nothing is left to resume.
+/// A chat update, a running turn or a reply in the confirmed replacement worker session
+/// settles the prompt as resumed. Only observed inactivity past marker_max_age_ms fails it.
+/// An unreadable state backs off. A chat that disappeared from a complete list closes
+/// silently after the age limit. These observations never authorize another prompt.
 fn replies(home: &Path, dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<Done> {
     let mut out = vec![];
     for (id, path) in marker_files(dir) {
