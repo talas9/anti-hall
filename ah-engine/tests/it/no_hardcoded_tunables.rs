@@ -33,6 +33,11 @@ use std::path::{Path, PathBuf};
 /// (file suffix, substring of the offending line, reason it is structural).
 const ALLOW: &[(&str, &str, &str)] = &[
     (
+        "crates/ah-scan/src/hookcfg/mod.rs",
+        "event == \"PreToolUse\" && matches!(check, \"scan-throttle\" | \"phase-tracker\" | \"orch-on-spawn\" | \"stale-agent-stop-note\")",
+        "only these audited PreToolUse implementations can be skipped without losing a block or guard state. The configurable advisory caps cannot grant that capability to another check",
+    ),
+    (
         "crates/ah-core/src/error.rs",
         "pub(crate) const fn all() -> [Self; 7]",
         "the DbKind variants define the length and order of the per-kind I/O counters, independent of the configurable SQLite code capacity",
