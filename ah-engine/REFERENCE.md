@@ -16607,7 +16607,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `wire.trace_file` | `hook-attempts.ndjson` |  |  | State directory log of lost, late and retried hook attempts, independent of the health log trim lock. Join hook_client and hook_daemon by request_id and retry. daemon_id joins daemon-local failure records. The hook result cannot prove external command execution. |
 | `wire.trace_keep` | `1` |  |  | Number of rotated hook attempt logs to keep in addition to the active one. |
 | `wire.trace_max_bytes` | `1048576` |  | bytes | Rotate the hook attempt log at this size. Zero disables tracing. |
+| `wire.trace_max_rows` | `128` |  |  | Maximum hook attempt rows per wire.trace_window_ms across processes, including retries. Excess diagnostics are dropped before rotation. Zero disables tracing. |
 | `wire.trace_wait_ms` | `10` |  | ms | Maximum client wait for the entire diagnostic batch after handing over a hook verdict. A slow writer is abandoned. Zero skips the client trace. |
+| `wire.trace_window_ms` | `1000` |  | ms | Duration of a hook attempt trace window shared by the daemon and all clients. The first admitted row starts the window. Rotation preserves it. |
 | `wire.why_closed` | `closed` |  |  | Why text: the client closed the connection without ACK(res). |
 | `wire.why_garbled` | `garbled` |  |  | Why text: the bytes after the reply were not an ACK(res) line. |
 | `wire.why_timeout` | `timeout` |  |  | Why text: no ACK(res) arrived within wire.res_wait_ms. |

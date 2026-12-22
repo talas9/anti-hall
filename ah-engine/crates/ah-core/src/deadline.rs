@@ -75,6 +75,16 @@ pub fn watch_peer(fd: std::os::fd::RawFd) {
 /// True when the request's client has closed its connection, so nothing that is computed from here on can be read
 /// (`daemon.skip_when_client_gone`; false for a client that does not keep its connection open, and outside a request).
 pub fn client_gone() -> bool {
+    let gone = watched_peer_gone();
+    if gone {
+        GONE_SKIPS.with(|c| c.set(c.get() + 1));
+    }
+    gone
+}
+
+/// Check the ACK-mode peer before request-level side effects, without
+/// recording a skipped check. Legacy clients have no watched descriptor.
+pub fn watched_peer_gone() -> bool {
     let Some(fd) = PEER.with(|p| p.get()) else { return false };
     if crate::defaults::raw("daemon.skip_when_client_gone").as_bool() != Some(true) {
         return false;
@@ -83,11 +93,7 @@ pub fn client_gone() -> bool {
     // SAFETY: `recv` reads at most one byte into `byte`, a live local, from a descriptor the serving thread owns for the whole
     // request ([`watch_peer`] is cleared by [`end`] before the connection is dropped); MSG_PEEK leaves the stream untouched.
     let n = unsafe { libc::recv(fd, (&mut byte as *mut u8).cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
-    let gone = n == 0 || (n < 0 && matches!(std::io::Error::last_os_error().kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe));
-    if gone {
-        GONE_SKIPS.with(|c| c.set(c.get() + 1));
-    }
-    gone
+    n == 0 || (n < 0 && matches!(std::io::Error::last_os_error().kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe))
 }
 
 /// True when the peer has closed the whole connection, so nobody can read a reply (`daemon.skip_when_client_gone`). A peer that

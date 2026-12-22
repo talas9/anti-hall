@@ -82,23 +82,69 @@ impl Attempt {
             "elapsed_ms": elapsed_ms, "result": result,
         });
         let line = format!("{row}\n");
-        append_trace(&path, cap, defaults::num("wire.trace_keep"), line.as_bytes());
+        let rate = (defaults::has("wire.trace_window_ms") && defaults::has("wire.trace_max_rows"))
+            .then(|| TraceRate { window: defaults::num("wire.trace_window_ms"), rows: defaults::num("wire.trace_max_rows") });
+        append_trace(&path, cap, defaults::num("wire.trace_keep"), line.as_bytes(), rate, crate::health::now_ms);
+    }
+}
+
+// A fixed-size counter in the existing lock file survives client exits and
+// rotation. Read and reserve under the same nonblocking flock as the append.
+// Charge attempts before I/O so a full disk cannot trigger unlimited rotations.
+struct TraceRate {
+    window: u64,
+    rows: u64,
+}
+
+impl TraceRate {
+    fn admit(self, lock: &std::fs::File, now: u64) -> std::io::Result<bool> {
+        use std::os::unix::fs::{FileExt, MetadataExt};
+        let meta = lock.metadata()?;
+        if !meta.is_file() || meta.nlink() != 1 || self.rows == 0 || self.window == 0 {
+            return Ok(false);
+        }
+        let mut start = [0; size_of::<u64>()];
+        let mut count = [0; size_of::<u64>()];
+        if meta.len() != 0 {
+            if meta.len() != (start.len() + count.len()) as u64 {
+                return Ok(false);
+            }
+            lock.read_exact_at(&mut start, 0)?;
+            lock.read_exact_at(&mut count, start.len() as u64)?;
+        }
+        let (mut start, mut count) = (u64::from_le_bytes(start), u64::from_le_bytes(count));
+        if meta.len() == 0 || now < start || now - start >= self.window {
+            start = now;
+            count = 0;
+        }
+        if count >= self.rows {
+            return Ok(false);
+        }
+        lock.write_all_at(&[start.to_le_bytes(), (count + 1).to_le_bytes()].concat(), 0)?;
+        Ok(true)
     }
 }
 
 // Serialize size check, rotation and append across processes. A held lock
 // costs one diagnostic, never a wait for the writer or the health log.
-fn append_trace(path: &std::path::Path, cap: u64, keep: u64, line: &[u8]) {
+fn append_trace(path: &std::path::Path, cap: u64, keep: u64, line: &[u8], rate: Option<TraceRate>, clock: impl FnOnce() -> u64) {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
+    if rate.as_ref().is_some_and(|r| r.rows == 0) {
+        return;
+    }
     let Some(room) = cap.checked_sub(line.len() as u64) else { return };
     let mut options = std::fs::OpenOptions::new();
-    options.append(true).create(true).mode(0o600).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    options.read(true).write(true).create(true).mode(0o600).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
     let Ok(lock) = options.open(crate::paths::lock_for(path)) else { return };
     if !crate::health::flock(&lock, libc::LOCK_EX | libc::LOCK_NB) {
         return;
     }
+    if rate.is_some_and(|r| !matches!(r.admit(&lock, clock()), Ok(true))) {
+        return;
+    }
     crate::rotate::rotate_if_over(path, room, keep);
+    options.read(false).write(false).append(true);
     let Ok(mut file) = options.open(path) else { return };
     if file.metadata().is_ok_and(|m| m.is_file() && m.len() <= room) {
         crate::discard::harmless(file.write_all(line)); // keep: tracing must never change the hook result
@@ -160,7 +206,7 @@ pub fn fail_open_line(reason: &str, check: &str, request_id: &str, command_class
 }
 
 /// What the start of a read buffer says about a fail-open line.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FoSeen {
     /// Not enough bytes yet to tell.
     Need,
@@ -338,20 +384,38 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("trace");
         let lock = std::fs::File::create(crate::paths::lock_for(&path)).unwrap();
-        append_trace(&path, 4, 1, b"old\n");
+        append_trace(&path, 4, 1, b"old\n", None, crate::health::now_ms);
         assert!(crate::health::flock(&lock, libc::LOCK_EX));
         std::thread::scope(|s| {
-            s.spawn(|| append_trace(&path, 4, 1, b"bad\n"));
+            s.spawn(|| append_trace(&path, 4, 1, b"bad\n", None, crate::health::now_ms));
         });
         assert_eq!(std::fs::read(&path).unwrap(), b"old\n");
         assert!(!dir.join("trace.1").exists());
         drop(lock);
-        append_trace(&path, 4, 1, b"two\n");
-        append_trace(&path, 4, 1, b"end\n");
-        append_trace(&path, 4, 1, b"oversized\n");
+        append_trace(&path, 4, 1, b"two\n", None, crate::health::now_ms);
+        append_trace(&path, 4, 1, b"end\n", None, crate::health::now_ms);
+        append_trace(&path, 4, 1, b"oversized\n", None, crate::health::now_ms);
         assert_eq!(std::fs::read(&path).unwrap(), b"end\n");
         assert_eq!(std::fs::read(dir.join("trace.1")).unwrap(), b"two\n");
         assert!(!dir.join("trace.2").exists());
+    }
+
+    #[test]
+    fn trace_rate_survives_reopening_and_rotation_and_resets_at_the_boundary() {
+        let dir = crate::testtmp::path(format!("trace-rate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trace");
+        let send = |now, line: &[u8]| append_trace(&path, 4, 1, line, Some(TraceRate { window: 100, rows: 2 }), || now);
+        send(11, b"one\n");
+        send(12, b"two\n");
+        send(110, b"bad\n");
+        assert_eq!(std::fs::read(&path).unwrap(), b"two\n");
+        assert_eq!(std::fs::read(dir.join("trace.1")).unwrap(), b"one\n");
+        send(111, b"new\n");
+        assert_eq!(std::fs::read(&path).unwrap(), b"new\n");
+        assert_eq!(std::fs::read(dir.join("trace.1")).unwrap(), b"two\n");
+        assert_eq!(std::fs::metadata(crate::paths::lock_for(&path)).unwrap().len(), size_of::<[u64; 2]>() as u64);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
