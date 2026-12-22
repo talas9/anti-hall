@@ -224,14 +224,19 @@ fn the_floor_equals_the_owner_level_rows_of_the_shipped_matrix() {
     assert_eq!(read("roles_owner.toml")["roles"]["matrix_floor"]["value"], toml::Value::Table(want));
 }
 
+/// The role matrix refuses the call.
+const FORBIDDEN: &str = "is not available to subagent sessions";
+/// The role guard could not run, so the call is held for now.
+const HELD: &str = "could not run just now";
+
 /// The owner calls refused to a subagent by the hook and by the command line's judge; open calls and the main session pass.
-fn holds_the_floor(p: &Plug) {
+fn holds_the_floor(p: &Plug, refusal: &str) {
     // every run loads a plugin copy, so the Codex payload takes a sample and the Claude one the whole list
     for (sub, calls) in subagents().into_iter().zip([&OWNER_CALLS[..], &OWNER_CALLS[..3]]) {
         for cmd in calls {
             let (code, out) = p.check(cmd, &sub);
             assert_eq!(code, 2, "subagent {sub}: {cmd}: {out}");
-            assert!(out.contains("is not available to subagent sessions"), "{cmd}: {out}");
+            assert!(out.contains(refusal), "{cmd}: {out}");
         }
         // every call of one command is judged, so one run covers a whole list that must pass
         let (code, out) = p.check(&OPEN_CALLS.join("; "), &sub);
@@ -257,13 +262,13 @@ fn cli_holds_the_floor(p: &Plug) {
 fn an_old_matrix_without_the_rows_refuses_a_subagent_the_owner_calls() {
     let p = Plug::old("old");
     cli_holds_the_floor(&p);
-    holds_the_floor(&p);
+    holds_the_floor(&p, FORBIDDEN);
 }
 
 #[test]
 fn an_unreadable_matrix_without_a_last_known_good_copy_refuses_a_subagent_the_owner_calls() {
     let p = Plug::unreadable("unreadable");
-    holds_the_floor(&p);
+    holds_the_floor(&p, FORBIDDEN);
 }
 
 #[test]
@@ -354,11 +359,21 @@ fn an_old_matrix_with_the_switch_off_answers_like_the_shipped_one() {
 const THROWS: &str = "function decide() { throw new Error('boom'); }\n";
 const UNLOADABLE: &str = "function decide( {\n";
 
+/// The text of a held call says to retry, and its longest form stays short.
+#[test]
+fn the_held_refusal_says_to_retry_and_is_short() {
+    defaults::init().unwrap();
+    let longest = roles::verbs().into_iter().max_by_key(|v| v.len()).unwrap();
+    let text = defaults::render("roles.msg_guard_unavailable", &[("verb", &longest)]);
+    assert!(text.contains(HELD) && text.contains("Retry") && !text.contains("not available"), "{text}");
+    assert!(text.chars().count() <= 115, "{}: {text}", text.chars().count());
+}
+
 #[test]
 fn a_failing_role_guard_script_refuses_only_a_subagents_owner_calls() {
     for (tag, script) in [("throws", THROWS), ("unloadable", UNLOADABLE)] {
         let p = Plug::new(tag).guard_script(script);
-        holds_the_floor(&p);
+        holds_the_floor(&p, HELD);
         for cmd in ["ah-engine 'restore' x", "cd x && ~/bin/ah-engine --plugin-root p stop; ls", "ah-hook update", "echo $(ah-engine reset)"] {
             assert_eq!(p.check(cmd, &subagents()[0]).0, 2, "{tag}: {cmd}");
         }

@@ -345,7 +345,9 @@ fn owner_call_refusal(command: &str, env: &RequestEnv) -> Option<String> {
         if !owner_level(&row, &args) {
             return None;
         }
-        check_role("subagent", verb, &args, env, &RequestHarness::default()).err()
+        let forbidden = check_role("subagent", verb, &args, env, &RequestHarness::default()).err()?;
+        // the guard did not judge this call, so say that and ask for a retry; an older plugin has no such text
+        Some(defaults::text_if_shipped("roles.msg_guard_unavailable").map_or(forbidden, |t| defaults::fill(t, &[("verb", &verb)])))
     })
 }
 
