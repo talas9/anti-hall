@@ -380,12 +380,17 @@ unit = "ms"
 
 [daemon.check_reserve_event_ms]
 doc = "Per hook event, the reserve of each cut-eligible check (see daemon.check_reserve_ms). Stop and SubagentStop have the 8000 ms ceiling and about 15 cut-eligible checks: 300 ms each (4500 ms) covers every Stop check run the engine log recorded past the client's fail-fast wait (the slowest after the first check: speculation-guard 279 ms, task-pair-guard 197 ms, devswarm-parent-gate 188 ms) and still leaves the first check (task-guard) about 3450 ms."
-value = { Stop = 300, SubagentStop = 300 }
+value = { PreToolUse = 50, Stop = 300, SubagentStop = 300 }
 unit = "ms"
 
 [daemon.check_reserve_by_check_ms]
-doc = "Per check, its reserve on every event (see daemon.check_reserve_ms), over the event's row. Empty: no check is known to need more than its event's reserve."
-value = {}
+doc = "Per-check minimum in milliseconds, overriding the event reserve. On PreToolUse the two risk-weighted shell guards each keep 500 ms and other cut-eligible guards keep 50 ms each. This fits both guards and the Bash tail in the unscaled request window. A call that fails closed remains uncapped."
+value = { git = 500, command = 500 }
+unit = "ms"
+
+[daemon.advisory_cap_ms]
+doc = "Wall time limit in milliseconds by event and advisory. These checks reserve no time and use only spare time after later guards have been budgeted. List only advice-only calls. Other checks keep their normal reserves, even when their failure policy is open."
+value = { PreToolUse = { merge-side-pick = 100, scan-throttle = 100, switch-notice = 100, phase-tracker = 100, orch-on-spawn = 100, stale-agent-stop-note = 100 } }
 unit = "ms"
 
 [daemon.request_wall_warn_ms]
