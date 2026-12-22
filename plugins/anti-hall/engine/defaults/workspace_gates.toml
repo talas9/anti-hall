@@ -312,16 +312,36 @@ doc = "The outbound line that asks for a heartbeat report: {cli}, {id}."
 value = "Heartbeat: before you stop, emit a heartbeat / self-report to your parent orchestrator so you do not silently drop off its radar and later read as stale. Run `{cli} heartbeat {id} --summary \"<status>\"` with a one-line status (e.g. \"done — awaiting next task\", \"blocked on X\", or \"idle — reassign or archive me\"), THEN stop. This keeps the parent's task list honest instead of leaving you unnoticed."
 
 [devswarm_gates.cg_inbox_pending]
-doc = "The inbound line for known unread parent mail: {cli}, {id}."
+doc = "The inbound line for known unread parent mail in the mesh: {cli}, {id}. Also the line for native mail on a harness with no devswarm_gates.cg_native_read row of its own."
 value = "Inbox: you have unpulled/unread parent message(s): run `{cli} inbox pull {id}`, then ALWAYS run `{cli} inbox read {id}` even if pull imported zero. Address both `lines` and `meshMessages`, then run `{cli} inbox ack {id} --through '<ackThrough>'` using the exact token printed by read, never a mesh sequence number (add `--broadcast-to <broadcastAckTarget>` when read printed one). Repeat until unreadTotal is 0 BEFORE you stop. "
 
+[devswarm_gates.cg_native_read]
+doc = "Per serving harness: the command that reads and clears the session's own native mail, as the block texts name it ({read}). `default` is the mesh pull ({cli}, {id}). Under Orca the mesh pull only copies native mail, so the row is Orca's own check with the session's own address filled in ({address}); it is the bare form the host-command guard accepts, so keep it free of pipes, redirects and variables."
+value = { default = "`{cli} inbox pull {id}`", orca = "`orca orchestration check --terminal {address} --json --full`" }
+
+[devswarm_gates.cg_native_act]
+doc = "Per serving harness: what to do with the mail that devswarm_gates.cg_native_read returns, as the words after the command ({act}). Same keys as that row."
+value = { default = "and handle any mail", orca = "by itself (no pipe, redirect or variable) and act on every message it returns" }
+
+[devswarm_gates.cg_native_default]
+doc = "The row of devswarm_gates.cg_native_read and cg_native_act used for a harness without one, and for a session with no mailbox address."
+value = "default"
+
+[devswarm_gates.cg_inbox_native_lead]
+doc = "Opens the inbound line when only native mail is unread, on a harness whose native mail the mesh commands cannot clear; devswarm_gates.cg_inbox_native_clear follows."
+value = "Inbox: you have unpulled/unread parent message(s) in your native mailbox. "
+
+[devswarm_gates.cg_inbox_native_clear]
+doc = "How to clear native mail on a harness whose native mail the mesh commands cannot clear: {read}, {act} (devswarm_gates.cg_native_read, cg_native_act). Follows cg_inbox_native_lead, or cg_inbox_pending when mesh mail is unread too."
+value = "The mesh commands never clear native mail: run {read} {act}. Repeat until it returns no message BEFORE you stop. "
+
 [devswarm_gates.cg_inbox_native_only]
-doc = "The one-time inbound line when only the native probe is unknown and the report is satisfied: {cli}, {id}."
-value = "Inbox: the native `{probe}` probe failed or timed out, so this gate cannot prove your native queue is empty (your mesh inbox and report are fine). Try `{cli} inbox pull {id}` once and handle any mail; if it fails the same way the native channel is unreachable from here, so you may stop — this warning will not repeat."
+doc = "The one-time inbound line when only the native probe is unknown and the report is satisfied: {probe}, {read}, {act} (devswarm_gates.cg_native_read, cg_native_act)."
+value = "Inbox: the native `{probe}` probe failed or timed out, so this gate cannot prove your native queue is empty (your mesh inbox and report are fine). Try {read} once {act}; if it fails the same way the native channel is unreachable from here, so you may stop — this warning will not repeat."
 
 [devswarm_gates.cg_inbox_native_unknown]
-doc = "The inbound line when the native probe is unknown: {cli}, {id}."
-value = "Inbox: your NATIVE unread count is UNKNOWN (the `{probe}` probe failed or timed out), so this gate cannot prove your native queue is empty. Run `{cli} inbox pull {id}` and handle any mail BEFORE you stop. "
+doc = "The inbound line when the native probe is unknown: {probe}, {read}, {act} (devswarm_gates.cg_native_read, cg_native_act)."
+value = "Inbox: your NATIVE unread count is UNKNOWN (the `{probe}` probe failed or timed out), so this gate cannot prove your native queue is empty. Run {read} {act} BEFORE you stop. "
 
 [devswarm_gates.cg_inbox_durable_unknown]
 doc = "The inbound line when the child's own durable unread count is unknown (its store could not be read): {cli}, {id}, {reason}."

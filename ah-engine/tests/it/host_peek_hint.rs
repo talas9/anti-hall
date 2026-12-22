@@ -51,6 +51,15 @@ fn a_consumed_orca_check_names_the_peek_form_with_the_configured_timeout() {
     assert!(eq.contains(&targeted), "the `--flag=value` form too: {eq}");
     let acked = command_check("orca-ack", &[("ORCA_AGENT_SESSION_ID", "orca-s")], "orca orchestration check --ack");
     assert!(acked.contains("consumes the host") && acked.contains(&want), "the flagged block names it too, and no mailbox it never named: {acked}");
+    // T-1169: only the caller's own bare check clears its native mail (the mesh pull copies it), so both blocks name that form ...
+    let own = "orca orchestration check --json --full";
+    assert!(out.contains(own) && acked.contains(own) && !out.contains("mesh CLI"), "{out} / {acked}");
+    // ... and the guard lets exactly what they name through
+    let followed = command_check("orca-own", &[("ORCA_AGENT_SESSION_ID", "orca-s")], own);
+    assert!(!followed.contains("consumes the host"), "{followed}");
+    let addressed =
+        command_check("orca-own-address", &[("ORCA_AGENT_SESSION_ID", "orca-s")], "orca orchestration check --terminal orca_session_id:orca-s --json --full");
+    assert!(!addressed.contains("consumes the host"), "{addressed}");
     // a value that needs quoting is never put into the hint
     let odd = command_check("orca-odd", &[("ORCA_AGENT_SESSION_ID", "orca-s")], "orca orchestration check --terminal 'a b'");
     assert!(!odd.contains(&want) && !odd.contains("a b --peek"), "{odd}");

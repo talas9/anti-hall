@@ -11,6 +11,7 @@ the update.
 ### Workspace mail gate (T-1169)
 
 - The child Stop gate reads the Orca inbox of a chat, not only of a terminal: it addresses the chat by its prefixed session id. An empty inbox is no longer reported as "inbox state unreadable", unread mail holds the Stop, and a listing that fails stays unknown.
+- Under Orca, the child Stop gate and the host command guard name the command that clears native mail, `orca orchestration check ... --json --full` run by itself. The gate fills in the address of the session. `inbox pull` only copies that mail, so following the old text never ended the block.
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 

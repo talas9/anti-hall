@@ -436,6 +436,25 @@ function cgMailbox() {
   return { address: session === null ? null : ah.cfg('harness.mailbox_session_prefix') + session, chat: session !== null };
 }
 
+// The command that clears the session's native mail, as the block texts name it: {read, act, clears}. On a harness with a
+// devswarm_gates.cg_native_read row and an address of its own it is that harness's consuming check of the own mailbox (`inbox pull` only
+// copies native mail there, T-1169), else the mesh pull.
+function cgNativeRead(args) {
+  var name = ah.harness.name(), reads = ah.cfg('devswarm_gates.cg_native_read'), acts = ah.cfg('devswarm_gates.cg_native_act');
+  var own = name !== null && Object.prototype.hasOwnProperty.call(reads, name) ? cgMailbox().address : null;
+  var row = own === null ? ah.cfg('devswarm_gates.cg_native_default') : name;
+  return { read: text.render(reads[row], { cli: args.cli, id: args.id, address: own === null ? '' : own }), act: acts[row], clears: own !== null };
+}
+
+// The inbound line for known unread mail: the mesh commands for mesh mail, and the harness's own check for native mail where the mesh
+// commands cannot clear it. Mesh mail found first leaves the native count unread, so both are named then.
+function cgPendingText(ctx, args) {
+  var native = cgNativeRead(args), d = cgDurable(ctx), mesh = d.known && d.count > 0;
+  if (!native.clears) return text.render(ah.cfg('devswarm_gates.cg_inbox_pending'), args);
+  return (mesh ? text.render(ah.cfg('devswarm_gates.cg_inbox_pending'), args) : ah.cfg('devswarm_gates.cg_inbox_native_lead'))
+    + text.render(ah.cfg('devswarm_gates.cg_inbox_native_clear'), native);
+}
+
 // Bind the mailbox to the session's own address when it has one. An unfinished probe means unknown.
 function cgNativeOther(ctx) {
   var args = {}, own = cgMailbox();
@@ -721,8 +740,11 @@ function cgGate(p, root, l) {
     var host = ah.harness.name();
     args.probe = host !== null && ah.cfg('devswarm_gates.cg_probe_harnesses').indexOf(host) < 0
       ? host : [ah.cfg('devswarm_gates.cg_probe_program')].concat(ah.cfg('devswarm_gates.cg_probe_args')).join(' ');
+    var native = cgNativeRead(args);
+    args.read = native.read;
+    args.act = native.act;
   }
-  var prefix = pending === true ? text.render(ah.cfg('devswarm_gates.cg_inbox_pending'), args)
+  var prefix = pending === true ? cgPendingText(ctx, args)
     : durableUnknown ? text.render(ah.cfg('devswarm_gates.cg_inbox_durable_unknown'), { cli: cli, id: rid, reason: cgDurable(ctx).reason })
     : pending === 'unknown' ? text.render(ah.cfg(nativeOnlyUnknown ? 'devswarm_gates.cg_inbox_native_only' : 'devswarm_gates.cg_inbox_native_unknown'), args)
     : '';

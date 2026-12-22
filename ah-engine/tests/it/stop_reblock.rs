@@ -1413,3 +1413,41 @@ fn harness_orca_child_with_no_identity_stays_unknown() {
     let details = std::fs::read_to_string(w.home.join(".anti-hall/block-details/devswarm-child-gate-parent.md")).unwrap();
     assert!(details.contains("orca") && !details.contains("hivecontrol"), "{details}");
 }
+
+fn child_gate_details(w: &World) -> String {
+    std::fs::read_to_string(w.home.join(".anti-hall/block-details/devswarm-child-gate-parent.md")).unwrap()
+}
+
+/// T-1169: `mesh inbox pull` only copies native Orca mail, so the block names the one command that clears it, with the session's own
+/// address filled in (the bare form the host-command guard accepts). Mesh mail keeps the mesh commands beside it, and a session with no
+/// address keeps the mesh pull.
+#[test]
+fn harness_orca_child_block_names_the_check_that_clears_its_own_native_mail() {
+    let terminal = (("ORCA_TERMINAL_HANDLE", "terminal"), "terminal");
+    let chat = (("ORCA_AGENT_SESSION_ID", "child-chat"), "orca_session_id:child-chat");
+    let clear = |address: &str| format!("run `orca orchestration check --terminal {address} --json --full` by itself (no pipe, redirect or variable)");
+    for (identity, address) in [terminal, chat] {
+        let w = World::new(&format!("orca-remedy-{}", identity.0));
+        orca_child_stop(&w, identity, address, "unread");
+        let details = child_gate_details(&w);
+        assert!(details.contains(&clear(address)) && !details.contains("inbox pull"), "native mail only: {details}");
+    }
+    // mesh mail: its own commands stay, the native check beside them
+    let w = World::new("orca-remedy-mesh");
+    w.write("inbox.ndjson", json!({"id":"m1","text":"mesh mail"}));
+    w.write("cursor", json!(0));
+    w.write(".anti-hall/devswarm/workspaces/child.json", json!({"id":"child","inboxPath":w.home.join("inbox.ndjson"),"cursorPath":w.home.join("cursor")}));
+    orca_child_stop(&w, chat.0, chat.1, "empty");
+    let details = child_gate_details(&w);
+    assert!(details.contains("inbox pull child") && details.contains("inbox ack child") && details.contains(&clear(chat.1)), "mesh mail: {details}");
+    // the listing failed: the same command, not a pull that cannot clear anything
+    let w = World::new("orca-remedy-unknown");
+    orca_child_stop(&w, chat.0, chat.1, "failed");
+    let details = child_gate_details(&w);
+    assert!(details.contains("NATIVE unread count is UNKNOWN") && details.contains("--terminal orca_session_id:child-chat --json --full"), "{details}");
+    // no address: no check can be named
+    let w = World::new("orca-remedy-nobody");
+    orca_child_stop(&w, ("ORCA_STRUCTURED_SESSION", "1"), "nobody", "empty");
+    let details = child_gate_details(&w);
+    assert!(details.contains("inbox pull child") && !details.contains("orchestration check"), "{details}");
+}
