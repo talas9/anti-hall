@@ -6173,6 +6173,36 @@ fn n923_a_fresh_child_gets_no_health_nudge_but_an_old_one_and_a_loop_do() {
     assert!(st3.nudges.contains_key("abc"), "a long-idle child with an open task must be nudged");
 }
 
+/// T-1170: a nudge always says why. A loop is named by its call and count even while the child keeps writing output; with nothing to say
+/// no nudge opens, and that is counted once.
+#[test]
+fn t1170_a_loop_nudge_names_the_loop_and_a_nudge_with_no_reason_is_not_sent() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let run = |tag: &str, text: &str| {
+        let (h, n, _child) = nudge_home(tag);
+        drained();
+        let mut st = State::default();
+        let e = nudge_env(&h, n + MIN, &[]);
+        arm_wake(&e, "parent");
+        tick(&e, &mut st);
+        let a = st.agents.get_mut("abc").expect("the child is tracked");
+        a.last_output_ms = n + 2 * MIN; // it writes all the time: neither idle nor stuck
+        a.flags.insert("looping".into(), Flag { since: n + MIN, evidence: 6, text: text.into(), ..Flag::default() });
+        let e = nudge_env(&h, n + 2 * MIN, &[]);
+        arm_wake(&e, "parent");
+        nudge::tick(&e, &mut st);
+        nudge::tick(&nudge_env(&h, n + 3 * MIN, &[]), &mut st);
+        let ev = st.nudges.get("abc").map(|x| x.ev_text.clone());
+        crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+        ev
+    };
+    let ev = run("t1170-loop", "Bash cargo test -p demo").expect("a loop is nudged");
+    assert!(ev.contains("6 times") && ev.contains("cargo test -p demo"), "{ev}");
+    let before = supp("no_evidence");
+    assert_eq!(run("t1170-empty", ""), None, "no reason, no nudge");
+    assert_eq!(supp("no_evidence"), before + 1, "counted once");
+}
+
 /// #923 item 1: past the minimum age a child with no outcome yet still gets the first-outcome grace.
 #[test]
 fn n923_a_child_with_no_outcome_yet_waits_out_the_first_outcome_grace() {
