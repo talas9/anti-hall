@@ -212,10 +212,15 @@ fn word_start(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | ';' | '&' | '|')
 }
 
+#[derive(Default)]
 struct Splitter {
     segments: Vec<String>,
     delims: Vec<&'static str>,
     cur: String,
+    /// The subshells open here (`(`, `$(` or a backtick, and its number), and the numbers around each segment.
+    open: Vec<(char, usize)>,
+    opened: usize,
+    scopes: Vec<Vec<usize>>,
 }
 
 impl Splitter {
@@ -223,17 +228,43 @@ impl Splitter {
         if !js_trim(&self.cur).is_empty() {
             self.segments.push(std::mem::take(&mut self.cur));
             self.delims.push(delim);
+            self.scopes.push(self.open.iter().map(|o| o.1).collect());
         }
         self.cur.clear();
+    }
+
+    fn enter(&mut self, kind: char) {
+        self.opened += 1;
+        self.open.push((kind, self.opened));
+    }
+
+    /// End the innermost subshell when it is one of `kind`.
+    fn leave(&mut self, kind: char) -> bool {
+        let ends = self.open.last().is_some_and(|o| o.0 == kind);
+        if ends {
+            self.open.pop();
+        }
+        ends
     }
 }
 
 /// `splitSegmentsDetailedRaw`: `(segments, delims)`, delims[i] being what terminated segments[i].
 pub fn split_detailed(text: &str) -> (Vec<String>, Vec<&'static str>) {
+    let sp = split(text);
+    (sp.segments, sp.delims)
+}
+
+/// [`split_detailed`] with the subshells around each segment, outermost first: what a `cd` inside one changes ends with it.
+pub fn split_scoped(text: &str) -> (Vec<String>, Vec<&'static str>, Vec<Vec<usize>>) {
+    let sp = split(text);
+    (sp.segments, sp.delims, sp.scopes)
+}
+
+fn split(text: &str) -> Splitter {
     let cmd: Vec<char> = text.chars().collect();
     let n = cmd.len();
     let mut st = ArithScan::new();
-    let mut sp = Splitter { segments: Vec::new(), delims: Vec::new(), cur: String::new() };
+    let mut sp = Splitter::default();
     let (mut i, mut in_single, mut in_double, mut in_tick) = (0usize, false, false, false);
     let mut nest: Vec<char> = Vec::new();
     let mut esc_end: i64 = -1;
@@ -376,18 +407,27 @@ pub fn split_detailed(text: &str) -> (Vec<String>, Vec<&'static str>) {
                 nest.pop();
             }
             sp.flush("group");
+            if c == '(' {
+                sp.enter('(');
+            } else if c == ')' {
+                sp.leave('(');
+            }
             i += 1;
             continue;
         }
         if c == '$' && c2 == Some('(') {
             nest.push('(');
             sp.flush("subst");
+            sp.enter('(');
             i += 2;
             continue;
         }
         if c == '`' {
             in_tick = !in_tick;
             sp.flush("subst");
+            if !sp.leave('`') {
+                sp.enter('`');
+            }
             i += 1;
             continue;
         }
@@ -406,7 +446,19 @@ pub fn split_detailed(text: &str) -> (Vec<String>, Vec<&'static str>) {
         i += 1;
     }
     sp.flush("end");
-    (sp.segments, sp.delims)
+    sp
+}
+
+/// The directory to judge segment `i` in: leaving a subshell of `scopes[i - 1]` puts back the one it started in. `saved` holds the
+/// subshells open so far, each with the directory before it.
+pub fn scoped_dir<T: Clone>(saved: &mut Vec<(usize, T)>, scope: &[usize], mut dir: T) -> T {
+    let kept = saved.iter().zip(scope).take_while(|(s, id)| s.0 == **id).count();
+    if let Some((_, before)) = saved.get(kept) {
+        dir = before.clone();
+    }
+    saved.truncate(kept);
+    saved.extend(scope.iter().skip(kept).map(|id| (*id, dir.clone())));
+    dir
 }
 
 /// Add the shell scanners to `ahHost`.

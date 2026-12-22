@@ -3666,6 +3666,18 @@ fn the_directory_a_commit_runs_in_1533() {
         ("if true; then git commit -m y; fi", Some("/w")),
         ("bash -c 'cd sub && git commit -m y'", Some("/w/sub")),
         ("bash -c 'cd sub'; git commit -m y", Some("/w")),
+        // T-1148: a `cd` inside a subshell or a substitution ends with it; one inside `{ }` stays
+        ("(cd /x && true) && git commit -m y", Some("/w")),
+        ("(cd /x); git commit -m y", Some("/w")),
+        ("(cd /x;) && git commit -m y", Some("/w")),
+        ("(cd /x) && git commit -m y", Some("/w")),
+        ("cd /a && (cd /x && true) && git commit -m y", Some("/a")),
+        ("x=$(cd /x && pwd) && git commit -m y", Some("/w")),
+        ("x=`cd /x && pwd` && git commit -m y", Some("/w")),
+        ("( (cd /x && true); true ) && git commit -m y", Some("/w")),
+        ("(cd /x && git commit -m y)", Some("/x")),
+        ("{ cd /x; } && git commit -m y", Some("/x")),
+        ("case a in a) cd /x;; esac; git commit -m y", Some("/x")),
         // unknown: no credit
         ("cd \"$W\" && git commit -m y", None),
         ("cd \"$W\" && nice git commit -m y", None),

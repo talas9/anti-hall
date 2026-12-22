@@ -65,8 +65,10 @@ impl Walk<'_> {
         let cf = defaults::raw("agent_tracker.cd_follow");
         let (cds, lost, dls, homes) = (list(cf, "commands"), list(cf, "unfollowed"), list(cf, "delims"), list(cf, "home"));
         let keywords = list(self.cfg, "keywords");
-        let (segs, delims) = super::host_shell::split_detailed(cmd);
+        let (segs, delims, scopes) = super::host_shell::split_scoped(cmd);
+        let mut saved = Vec::new();
         for (i, s) in segs.iter().enumerate() {
+            dir = super::host_shell::scoped_dir(&mut saved, scopes.get(i).map_or(&[], Vec::as_slice), dir);
             let toks = super::host_shell::tokenize(s);
             let at = toks.iter().take_while(|t| keywords.contains(&t.as_str())).count();
             let words = toks.get(at..).unwrap_or_default();
