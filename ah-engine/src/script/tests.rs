@@ -3645,7 +3645,8 @@ fn burn_breaker_way_out_t1170() {
     .into_iter()
     .filter(|c| !blocked(c))
     .collect();
-    let (stop, search, edit) = (tool("TaskStop", json!({"task_id": "b1"})), tool("ToolSearch", json!({"query": "x"})), tool("Edit", json!({"file_path": "/s/a.rs"})));
+    let (stop, search, edit) =
+        (tool("TaskStop", json!({"task_id": "b1"})), tool("ToolSearch", json!({"query": "x"})), tool("Edit", json!({"file_path": "/s/a.rs"})));
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
     assert!(paused.is_empty(), "must pass: {paused:#?}");
     assert!(open.is_empty(), "must stay paused: {open:#?}");

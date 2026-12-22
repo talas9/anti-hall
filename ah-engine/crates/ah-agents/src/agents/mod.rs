@@ -585,6 +585,10 @@ pub struct Agent {
     /// trimmed with the window, so the time since the last outcome stays true for an agent quiet for hours (the runtime steps read it).
     #[serde(default)]
     pub progress_at: u64,
+    /// The time of the newest transcript row that earned an outcome (0 = none seen): repeated calls count as a loop only after it. Not
+    /// `progress_at`, which is when the sampler noticed (T-1170).
+    #[serde(default)]
+    pub outcome_ms: u64,
     /// The agent's total spend (`signals::total_spent`) at `progress_at`: what it spent before its last outcome.
     #[serde(default)]
     pub progress_spent: u64,

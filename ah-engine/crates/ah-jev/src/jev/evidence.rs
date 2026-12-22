@@ -71,6 +71,10 @@ struct Cfg {
     escalate_below: f64,
     /// A pack longer than this many characters escalates a first Claude answer (`escalate_pack_chars`; 0: never on size).
     escalate_pack: usize,
+    /// Sections whose lines cannot carry an answer of `weak_labels` (`weak_sections`): they repeat what the rule already said.
+    weak_sections: Vec<String>,
+    /// The labels an answer may not rest on a weak section for (`weak_labels`).
+    weak_labels: Vec<String>,
 }
 
 fn int_of(t: &defaults::V, k: &str) -> u64 {
@@ -136,6 +140,8 @@ impl Cfg {
             escalate_model: s("escalate_model"),
             escalate_below: t.str_field("escalate_below").parse().unwrap_or(0.0),
             escalate_pack: int_of(&t, "escalate_pack_chars") as usize,
+            weak_sections: strings_of(&t, "weak_sections"),
+            weak_labels: strings_of(&t, "weak_labels"),
         })
     }
 }
@@ -338,6 +344,13 @@ fn norm(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric() || matches!(c, '_' | '.')).collect()
 }
 
+/// Whether an answer rests only on a line that repeats the rule's own finding (`weak_sections`, `weak_labels`): that confirms nothing.
+fn weak_evidence(cfg: &Cfg, label: Option<&str>, evidence_ref: &str) -> bool {
+    let line = norm(evidence_ref);
+    label.is_some_and(|l| cfg.weak_labels.iter().any(|w| w == l))
+        && cfg.weak_sections.iter().any(|s| line.strip_prefix(s.as_str()).is_some_and(|rest| rest.starts_with('.')))
+}
+
 /// The question the model is asked, with the caller's duration filled in.
 fn question_of(cfg: &Cfg, dur: &str, step_labels: &[(i64, String)]) -> Question {
     let text = cfg.question.replace(defaults::text("evidence.dur_placeholder"), dur);
@@ -533,6 +546,10 @@ fn ask_haiku(home: &Path, cfg: &Cfg, q: &Question, pack: &str, ids: &[String], o
             telemetry::record(home, &row);
             if !ids.iter().any(|id| norm(id) == norm(&r)) {
                 o.reason = Some(word("reason_bad_ref").to_string());
+                return;
+            }
+            if weak_evidence(cfg, label.as_deref(), &r) {
+                o.reason = Some(word("reason_weak_ref").to_string());
                 return;
             }
             o.label = label;

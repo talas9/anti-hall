@@ -335,6 +335,87 @@ fn varied_commands_are_not_a_loop() {
     assert!(!agent(&st, "s1").flags.contains_key("looping"));
 }
 
+/// Six equal calls of `command` one minute apart after the `head` rows: whether the loop signal is up.
+fn loops_after(tag: &str, head: impl Fn(u64) -> Vec<String>, name: &str, input: Value, error: Option<&str>) -> bool {
+    let h = home(tag);
+    let n = now0();
+    let mut l = vec![prompt(n - 30 * MIN, "/w")];
+    l.extend(head(n));
+    for i in 0..6u64 {
+        let (id, at) = (format!("u{i}"), n - (7 - i) * MIN);
+        l.push(tool(at, &format!("m{i}"), 5, &id, name, input.clone()));
+        l.push(result(at + 1000, &id, error.unwrap_or("nothing new"), error.is_some()));
+    }
+    write(&sess(&h, "s1"), &l);
+    let mut st = State::default();
+    ticks(&h, &mut st, &[n]);
+    let up = agent(&st, "s1").flags.contains_key("looping");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    up
+}
+
+/// The rows of a background job started `ago` minutes before `n`.
+fn bg_job(n: u64, ago: u64) -> Vec<String> {
+    vec![
+        tool(n - ago * MIN, "mbg", 5, "bg", "Bash", json!({"command": "./gate.sh", "run_in_background": true})),
+        result(n - ago * MIN + 500, "bg", "Command running in background with ID: bg1", false),
+    ]
+}
+
+/// T-1170: looking at one's own running job is no loop. Without a job, with one that ended or started later than the calls, and for an
+/// equal error, the repeats still are.
+#[test]
+fn t1170_polling_a_live_background_job_is_not_a_loop() {
+    let poll = || json!({"command": "tail -3 /tmp/gate.log"});
+    let ended = |n: u64| {
+        let mut l = bg_job(n, 9);
+        let note = "<task-notification>\n<task-id>bg1</task-id>\n<status>completed</status>\n</task-notification>";
+        l.push(json!({"type": "user", "timestamp": iso(n - 8 * MIN), "message": {"role": "user", "content": note}}).to_string());
+        l
+    };
+    assert!(!loops_after("t1170-bg", |n| bg_job(n, 9), "Bash", poll(), None), "the job runs");
+    assert!(loops_after("t1170-nobg", |_| vec![], "Bash", poll(), None), "no job");
+    assert!(loops_after("t1170-bgdone", ended, "Bash", poll(), None), "the job has ended");
+    assert!(loops_after("t1170-bgerr", |n| bg_job(n, 9), "Bash", poll(), Some("tail: no such file")), "the same error over and over");
+}
+
+/// T-1170: a timed wait for mail repeats by design; a plain mailbox check and a wait chained to work do not.
+#[test]
+fn t1170_a_timed_wait_for_mail_is_not_a_loop() {
+    let sh = |c: &str| loops_after("t1170-mail", |_| vec![], "Bash", json!({"command": c}), None);
+    assert!(!sh("orca orchestration check --wait --timeout-ms 60000 --json 2>&1 | tail -5"));
+    assert!(!sh("cd /w && orca orchestration check --timeout-ms 60000 --peek --wait"));
+    assert!(sh("orca orchestration check --peek --json"), "no wait");
+    assert!(sh("orca orchestration check --wait"), "not timed");
+    assert!(sh("orca orchestration check --wait --timeout-ms 5; cat a.log"), "chained to work");
+}
+
+/// T-1170: only calls after the last outcome make a loop, by the time of the transcript row that earned it.
+#[test]
+fn t1170_repeats_before_the_last_outcome_are_no_loop() {
+    let h = home("t1170-outcome");
+    let n = now0();
+    let run = |from: u64, k: u64| {
+        let id = format!("u{from}-{k}");
+        let at = n - (from - k) * MIN;
+        [tool(at, &format!("m{id}"), 5, &id, "Bash", json!({"command": "cat plan.txt"})), result(at + 1000, &id, "text", false)]
+    };
+    let mut l = vec![prompt(n - 30 * MIN, "/w")];
+    l.extend((0..4).flat_map(|k| run(9, k)));
+    let edit_at = n - 5 * MIN;
+    l.extend([tool(edit_at, "me", 5, "e1", "Edit", json!({"file_path": "/w/new.rs"})), result(edit_at + 1000, "e1", "ok", false)]);
+    l.extend((0..3).flat_map(|k| run(4, k)));
+    write(&sess(&h, "s1"), &l);
+    let mut st = State::default();
+    ticks(&h, &mut st, &[n]);
+    assert_eq!(agent(&st, "s1").outcome_ms / 1000, edit_at / 1000, "the row's time, not the tick's");
+    assert!(!agent(&st, "s1").flags.contains_key("looping"), "seven equal calls, three since the new file");
+    append(&sess(&h, "s1"), &(0..3).flat_map(|k| run(1, 0).map(|r| r.replace("u1-0", &format!("v{k}")))).collect::<Vec<_>>());
+    ticks(&h, &mut st, &[n + MIN]);
+    assert!(agent(&st, "s1").flags.contains_key("looping"), "six since the last outcome");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
 // ---- token waste --------------------------------------------------------------------------------------------
 
 #[test]

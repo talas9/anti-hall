@@ -9,7 +9,7 @@ use regex::Regex;
 use serde_json::Value;
 use std::io::{Seek, SeekFrom};
 
-fn pat(k: &str) -> Option<Regex> {
+pub(super) fn pat(k: &str) -> Option<Regex> {
     static C: crate::defaults::Cache<Vec<(String, Option<Regex>)>> = crate::defaults::Cache::new();
     let all = C.get_or_init(|| {
         defaults::raw("agent_tracker.patterns")
@@ -130,6 +130,7 @@ pub fn ingest(a: &mut Agent, now: u64) {
 }
 
 fn line(a: &mut Agent, v: &Value, now: u64) {
+    let before = a.progress;
     let nw = defaults::raw("agent_tracker.no_work");
     if nw.get("agent_type_fields").map(V::strings).unwrap_or_default().iter().any(|k| str_of(v, k) == nw.str_field("rescue_type")) {
         a.codex_rescue = true;
@@ -228,6 +229,9 @@ fn line(a: &mut Agent, v: &Value, now: u64) {
                 tool_result(a, b, ts);
             }
         }
+    }
+    if a.progress != before {
+        a.outcome_ms = a.outcome_ms.max(ts);
     }
 }
 

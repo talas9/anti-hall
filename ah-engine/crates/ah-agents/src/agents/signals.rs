@@ -98,15 +98,24 @@ fn hung(a: &Agent, now: u64) -> Option<Raised> {
     Some((idle / fmtn("ms_per_s"), tool))
 }
 
-fn looping(a: &Agent) -> Option<Raised> {
+/// Whether a repeated call is a legitimate wait (T-1170): made after a background job of the agent started that is still live (it looks at
+/// its own job), or a timed wait for mail (`agent_tracker.patterns.mail_wait`). An edit never is.
+fn waits(r: &(String, String, bool, u64), job_since: Option<u64>, mail: Option<&regex::Regex>) -> bool {
+    !r.2 && (job_since.is_some_and(|t| r.3 >= t) || mail.is_some_and(|m| m.is_match(&r.1)))
+}
+
+fn looping(a: &Agent, now: u64) -> Option<Raised> {
     if !running(a) {
         return None;
     }
     // only calls close together in time repeat in a loop; the same poll every few minutes is not one
     let newest = a.recent.iter().map(|r| r.3).max().unwrap_or(0).max(a.errs.iter().map(|e| e.2).max().unwrap_or(0));
-    let from = newest.saturating_sub(lim("loop_span_ms"));
+    // an outcome ends a loop: what came before the newest one does not count (T-1170)
+    let from = newest.saturating_sub(lim("loop_span_ms")).max(a.outcome_ms);
+    let job_since = a.bg_ids.values().copied().filter(|t| age_within(now, *t, lim("bg_bash_ms"))).min();
+    let mail = super::facts::pat("mail_wait");
     let mut counts: BTreeMap<&str, (u64, &str, bool)> = BTreeMap::new();
-    for (sig, lab, edit, _) in a.recent.iter().filter(|r| r.3 >= from) {
+    for (sig, lab, edit, _) in a.recent.iter().filter(|r| r.3 >= from && !waits(r, job_since, mail.as_ref())) {
         let e = counts.entry(sig.as_str()).or_insert((0, lab.as_str(), *edit));
         e.0 += 1;
     }
@@ -873,7 +882,7 @@ fn raise(env: &Env, a: &Agent, st: &State, tasks: &[Task], all: &[Task], now: u6
         }
         let r = match s {
             "hung" => hung(a, now),
-            "looping" => looping(a),
+            "looping" => looping(a, now),
             "token_waste" => token_waste(env, a, now),
             "burn_soft" => burn(env, a, now, true),
             "burn_hard" => burn(env, a, now, false),
