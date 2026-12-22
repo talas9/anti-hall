@@ -1187,6 +1187,36 @@ fn the_mid_turn_check_gives_each_surface_the_same_order_once() {
     }
 }
 
+/// A new plugin can run on the engine before it for a while: with the host functions that engine lacks hidden, a child workspace still gets
+/// its handover order, and the key is named without saying whether it was overridden. The first round is the control.
+#[test]
+fn the_handover_order_still_comes_from_an_engine_without_the_newer_host_functions() {
+    for old_engine in [false, true] {
+        let e = Env::on(&format!("old-host-{old_engine}"), Surface::OrcaChild);
+        if old_engine {
+            // appended to a shipped library: only the release's own library files are loaded
+            let lib = e.root.join("engine/logic/lib/00-core.js");
+            let src = std::fs::read_to_string(&lib).unwrap();
+            std::fs::write(lib, src + "\ndelete ahHost.settingNumOverridden;\ndelete ahHost.harnessInfoCached;\n").unwrap();
+        }
+        // the pre-tool order: it waits for a role, which the older engine can only answer by looking it up
+        e.unfire();
+        e.ctx(194_010);
+        let (code, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
+        assert!(code == 0 && out.contains("auto handover"), "old={old_engine} code={code}: {out}");
+        assert!(e.latch()["firedVia"].as_str().unwrap_or_default().starts_with("pretool-"), "old={old_engine}: {}", e.latch());
+        // the prompt's order names the key of the point
+        std::fs::write(e.home().join(".anti-hall/settings.json"), serde_json::json!({"autoHandover":{"workspaceMaxTokens":120000}}).to_string()).unwrap();
+        e.unfire();
+        e.ctx(194_010);
+        let out = e.prompt();
+        assert!(out.contains("autoHandover.workspaceMaxTokens"), "old={old_engine}: {out}");
+        assert_eq!(out.contains("(overridden)"), !old_engine, "old={old_engine}: {out}");
+        assert!(!out.contains("(default)"), "old={old_engine}: {out}");
+        e.assert_no_script_error();
+    }
+}
+
 /// Parallel calls of one batch read the same latch: the one that creates the fire claim fires; a call that finds it taken is silent and
 /// arms nothing. A claim older than the rate limit is swept, so a later evaluation fires.
 #[test]

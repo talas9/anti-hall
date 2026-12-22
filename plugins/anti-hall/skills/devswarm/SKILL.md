@@ -208,7 +208,7 @@ handoff:
   anti-hall does not and cannot check this (it stays pure fs, no git/test/gh spawn). Once
   satisfied, run:
   ```bash
-  ~/.anti-hall/ah-engine/bin/ah-engine devswarm archive-request <childId> [--reason "TEXT"]
+  ~/.anti-hall/ah-engine/bin/ah-engine workspace archive-request <childId> [--reason "TEXT"]
   ```
   **As of v0.58 this is a direct STORE WRITE, not a `hivecontrol` call.** Pre-v0.58 this
   resolved the child's branch and posted through `hivecontrol workspace message-child
@@ -790,7 +790,7 @@ other directly, not just its own parent/child pair.
 - `~/.anti-hall/ah-engine/bin/ah-engine mesh roster [--ack]` — this project's shared registry + `working_on` +
   a `recent[]` broadcast digest (plain output: a compact live-workspace table; `--json` for the data). `--ack` clears your own `broadcastUnread` (alias of `mesh read`).
 - `~/.anti-hall/ah-engine/bin/ah-engine mesh mesh read` — same as `roster --ack`.
-- `~/.anti-hall/ah-engine/bin/ah-engine devswarm done [<id>] [--summary "TEXT"]` — **(0.108.3) CHILD verb**, run once
+- `~/.anti-hall/ah-engine/bin/ah-engine workspace done [<id>] [--summary "TEXT"]` — **(0.108.3) CHILD verb**, run once
   when your work is merged/finished: sets the `done` gate on your OWN workspace id (resolved from
   cwd; an explicit `<id>` must match) and sends the Primary ONE `[[ANTIHALL_DONE]]` direct message
   (`kind:'done'` in the result). Idempotent: a re-run on the same HEAD adds nothing. It never sets
@@ -1034,7 +1034,7 @@ reassign me or archive me"` (as of v0.58 — the mesh CLI; the native `hivecontr
 message-parent` this used to name is now guard-blocked, see "command-guard's native-SEND
 block" above), so the parent's task list stays honest instead of the child sitting
 unnoticed. **(0.108.3)** It also tells the child: when its work is merged/finished, run
-`~/.anti-hall/ah-engine/bin/ah-engine devswarm done --summary "<what shipped>"` once (the absolute CLI
+`~/.anti-hall/ah-engine/bin/ah-engine workspace done --summary "<what shipped>"` once (the absolute CLI
 path is injected) — the structured done-report auto-archive reads, so the user never has to
 archive a finished workspace. This is **cooperative** — it only works if the child is still capable of
 executing a turn at all. A truly wedged child (the failure mode this whole feature exists

@@ -25,6 +25,9 @@ This **coexists with `task-guard`**, which enforces a different invariant:
 | `task-guard` | "You **declared** tasks — don't stop with them still open." (drain what you opened) |
 | `tasklist-guard` | "You did **real work** — was it tracked, and is progress fresh?" (track what you did) |
 
+`task-guard`'s open-task and idle-task checks only note by default (`task_guard.host_mode`,
+silent in Orca chat); its prune and priority-tag holds still block.
+
 Both can fire on the same Stop. Each keeps its **own independent block cap**, so the
 two never compound into a runaway loop.
 

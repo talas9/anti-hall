@@ -141,7 +141,8 @@ var ah = {
     enum: function (key) { return ahSet('e', key, ahHost.settingEnum); },
     str: function (key) { return ahSet('s', key, ahHost.settingStr); },
     num: function (key) { return ahSet('n', key, ahHost.settingNum); },
-    numOverridden: function (key) { return ahSet('o', key, ahHost.settingNumOverridden); },
+    // null on an engine without the host function: the caller then says nothing about where the value came from.
+    numOverridden: function (key) { return typeof ahHost.settingNumOverridden === 'function' ? ahSet('o', key, ahHost.settingNumOverridden) : null; },
     // Like `num`, but a value below the entry's minimum is dropped (the next source is asked), the way the Node `settings.get` does.
     numStrict: function (key) { return ahSet('m', key, ahHost.settingNumStrict); },
     // The effective value of a free-text setting (its default when unset).
@@ -495,6 +496,8 @@ var spawn = {
     try {
       var waited = function () { var h = spawn.harness(); if (h !== null) h.workspaceId = ah.harness.workspaceId(); return h; };
       var i = typeof ah.harness === 'undefined' || ah.harness === null || typeof ah.harness.cached !== 'function' ? null : ah.harness.cached();
+      // An engine without the held-row lookup has no cold answer to give: ask the role itself, or every non-waiting caller would defer forever.
+      if (i === null) return waited();
       // Waiting callers still recheck an aged non-child. Non-waiting callers can use it for advice while it refreshes.
       var stale = i !== null && i.cold !== true && i.refresh === true && i.role !== ah.cfg('harness.role_child');
       if (i === null || i.cold === true || (stale && (wait || i.role !== ah.cfg('harness.role_primary')))) {

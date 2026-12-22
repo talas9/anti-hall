@@ -51,7 +51,7 @@ automatic path handles this in three escalating layers and **never kills anythin
 
 1. **Child self-report** — the child workspace's `SessionStart` hook
    (`devswarm-child-role`) reminds an idle child to proactively report to its
-   parent via the mesh CLI, and **(0.108.3)** to run `~/.anti-hall/ah-engine/bin/ah-engine devswarm done
+   parent via the mesh CLI, and **(0.108.3)** to run `~/.anti-hall/ah-engine/bin/ah-engine workspace done
    --summary "<what shipped>"` once its work is merged/finished (the structured done-report
    auto-archive reads — no user archive step). Cooperative only — doesn't help a truly wedged child, which
    is what the next two layers are for. As of this port it is registered in
@@ -259,7 +259,7 @@ Two v0.56.0 additions:
 - **Archive flow — REVISED v0.58: now a direct store write, not a hivecontrol call.**
   anti-hall never archives mechanically (except the default-on auto-archive, see "Auto-archive and prune" below). PARENT role: after verifying
   merged+tested+deployed **per your own repo's policy** (anti-hall does not check this),
-  run `~/.anti-hall/ah-engine/bin/ah-engine devswarm archive-request <childId> [--reason TEXT]`. Pre-v0.58 this
+  run `~/.anti-hall/ah-engine/bin/ah-engine workspace archive-request <childId> [--reason TEXT]`. Pre-v0.58 this
   resolved a child branch and posted via `hivecontrol workspace message-child` — as of
   v0.58 it instead appends the `[[ANTIHALL_ARCHIVE_REQUEST]]`-marked message DIRECTLY into
   `<childId>`'s own mesh store partition (zero `hivecontrol` calls; `--child-branch` is
