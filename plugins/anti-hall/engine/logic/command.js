@@ -2638,7 +2638,8 @@ function extractShellCPayloadRaw(segment) {
   for (const cand of parsed.cands) {
     if (cand.idx >= tokens.length || !T.shellVerbs.has(basename(tokens[cand.idx]).toLowerCase())) continue;
     for (let i = cand.idx + 1; i < tokens.length; i++) {
-      const t = tokens[i];
+      // zsh reads `-c<CR>` (VT, FF too) as -c, though the shell does not split on them
+      const t = tokens[i].replace(/[\r\v\f]+$/, '');
       if (t === '-c' || t === '--command' || RX53.test(t)) {
         if (i + 1 < tokens.length) payloads.push(tokens[i + 1]);
         break;
@@ -3287,9 +3288,12 @@ function inlineCodeBody(segment) {
   const toks = tokenizeQuoted(segment);
   const vi = toks.findIndex((t) => basename(t).toLowerCase() === verb);
   const flags = verb.startsWith('python') ? T.inlinePythonFlags : T.inlineOtherFlags;
-  const fi = toks.findIndex((t, k) => k > vi && flags.includes(t));
-  if (vi === -1 || fi === -1 || typeof toks[fi + 1] !== 'string') return null;
-  return toks[fi + 1];
+  // python, perl and ruby also run code written onto the flag: `-c<CR>code` is one word to the shell
+  const glued = (t) => flags.includes(t.slice(0, 2)) && /^[\r\v\f]/.test(t.slice(2));
+  const fi = toks.findIndex((t, k) => k > vi && (flags.includes(t) || glued(t)));
+  if (vi === -1 || fi === -1) return null;
+  if (glued(toks[fi])) return toks[fi].slice(2);
+  return typeof toks[fi + 1] === 'string' ? toks[fi + 1] : null;
 }
 
 // inlineWriteLiterals(segment) -> literal paths inline code writes: open(<lit>,

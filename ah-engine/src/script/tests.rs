@@ -3697,6 +3697,47 @@ fn a_call_word_holding_other_white_space_still_loses_its_redirect_and_escapes_t1
     assert_eq!(calls("ah-engine mesh send 'a > b'"), words(&["ah-engine", "mesh", "send", "a > b"]), "quoted text stays as it is");
 }
 
+/// T-1148: zsh still runs the next word of `-c<CR>` (also VT, FF), and python, perl and ruby run code written onto the flag as
+/// `-c<CR>code`: each stays refused. Measured with harmless printers; a no-break space runs nothing. Judged only, never run.
+#[test]
+fn inline_code_behind_a_flag_holding_other_white_space_is_still_judged_t1148() {
+    let h = home("t1148-inline");
+    std::fs::create_dir_all(format!("{h}/proj/.git/refs/heads")).unwrap();
+    std::fs::write(format!("{h}/proj/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    // the main session of a command-line harness: the caller the command guard holds
+    let e = RequestEnv::from_pairs([("HOME", h.as_str()), ("CLAUDE_CODE_ENTRYPOINT", "cli"), ("ANTIHALL_INGEST_DRY_RUN", "1")]);
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "session_id": "s", "cwd": format!("{h}/proj"), "tool_input": {"command": c}});
+        match run_forced("command", &p, &e) {
+            Some(Some(Verdict::Block(_))) => true,
+            Some(Some(Verdict::Exact(x))) => x.code == 2,
+            _ => false,
+        }
+    };
+    let mut open = Vec::new();
+    for b in [" ", "\r", "\u{b}", "\u{c}"] {
+        // zsh: the code is the next word
+        for c in [format!("zsh -c{b} 'npm test'"), format!("zsh -lc{b} 'npm test'")] {
+            if !blocked(&c) {
+                open.push(c);
+            }
+        }
+        // python, perl, ruby: the code is the rest of the same word
+        let glue = if b == " " { " " } else { b };
+        for c in [
+            format!("python3 -c{glue}\"open('src/main.rs', 'w')\""),
+            format!("perl -e{glue}'open(F, \">src/main.rs\")'"),
+            format!("ruby -e{glue}\"File.write('src/main.rs', 'a')\""),
+        ] {
+            if !blocked(&c) {
+                open.push(c);
+            }
+        }
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(open.is_empty(), "must be refused: {open:#?}");
+}
+
 /// PR #1533, third review: `git -C` follows the rules a `cd` follows (the home words expanded, nothing else that is not literal), a commit
 /// is found behind the wrappers of shell.wrapper_grammar, and a directory that cannot be resolved, or that an option or a variable
 /// moves elsewhere, is unknown.
