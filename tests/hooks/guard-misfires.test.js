@@ -54,10 +54,18 @@ test('speculation_guard: a numeric or empty target after must-be is a requiremen
   for (const bad of ['the bug must be in the cache', 'it should be a race', 'this must be the config', 'it must be 2 hours', 'it must be 3 times the size', 'must be 2.5 hours', 'must be 0.1% of traffic', 'must be 10, probably']) assert.equal(after(bad), false, bad);
 });
 
-test('speculation_guard: must-be-fixed before or first states a priority; fixed alone is still a guess', () => {
+test('speculation_guard: an action participle after must-be is a requirement unless a cause or place follows', () => {
   const re = new RegExp(toml('response_guards.toml')['speculation_guard.obligation_re'], 'i');
-  for (const ok of [' fixed before 5.1.2', ' fixed first.']) assert.equal(re.test(ok), true, ok);
-  for (const bad of [' fixed', ' fixed now', ' fixed.', ' broken before 5.1.2', ' cached first', ' fixed beforehand']) assert.equal(re.test(bad), false, bad);
+  const after = (text) => {
+    const m = /must be|should be/i.exec(text);
+    return re.test(text.slice(m.index + m[0].length, m.index + m[0].length + 40));
+  };
+  for (const ok of ['kept flights must be included', 'the six sentences that must be blocked', 'it must be fixed before 5.1.2',
+    'it must be fixed first.', 'it should be removed.', 'it must be verified']) assert.equal(after(ok), true, ok);
+  for (const bad of ['it must be cached', 'it must be a race', 'it must be removed by the cron', 'it must be blocked by the firewall',
+    'it must be removed automatically by the cron', 'it must be deleted already', 'it must be rejected because of the token',
+    'it must be replaced when it restarts', 'it must be added in the loader', 'it must be merged upstream', 'it must be broken before 5.1.2',
+    'it must be keptish']) assert.equal(after(bad), false, bad);
 });
 
 test('model_routing: a negation covers verbs joined by or/nor, and nothing else', () => {

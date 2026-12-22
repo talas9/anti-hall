@@ -10,6 +10,7 @@ the update.
 
 - Four guard false positives (T-1168): "must be fixed before/first" is no longer flagged as a guess; "never contact or deploy" no longer steers to the deployer; a bare leading `P0` to `P3` in a task subject is kept as the priority of the suggested subject; the ship-it gate ignores scratch and temp files outside the repository on edit and patch calls, as it already did for shell writes.
 - Role steering no longer sends a brief that says rebase, resolve or cherry-pick to the verifier or the shipper (T-1170).
+- "must be / should be included, blocked, removed, ..." reads as a requirement, not a guess, unless a cause or place follows ("removed by the cron") (T-1170).
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 
