@@ -189,6 +189,7 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
         let cap = cuttable.then(|| budget(&entries[i + 1..], check, &meta.event)).flatten();
         let a = if cap == Some(std::time::Duration::ZERO) && advisory_cap(check, &meta.event).is_some() {
             // No spare time. Do not start a script or count a lost guard answer.
+            crate::metrics::bump("advisory_no_surplus", &[("event", &meta.event), ("check", check)]);
             Answer::Decided(HookResult::quiet(&e.id), Vec::new())
         } else if sheds(check, guard_event, crate::budget::shedding()) {
             // past the HARD CPU limit (diagnostics.budget_cpu_hard_pct), when `diagnostics.shed_checks` is on, the pure-advice checks of events that cannot block wait (`diagnostics.shed_never` lists the ones that never do)
@@ -387,6 +388,10 @@ fn prefiltered(e: &Entry, check: &str, meta: &Meta, p: &Value) -> Answer {
 // Open failure policy alone does not identify advice. An older plugin with
 // no advisory table keeps the ordinary reserve for every cuttable check.
 fn advisory_cap(check: &str, event: &str) -> Option<u64> {
+    // Enforce the same capability boundary for overlays as for the plugin file.
+    if !crate::hookcfg::optional_advice(event, check) {
+        return None;
+    }
     let table = crate::defaults::raw_if_shipped("daemon.advisory_cap_ms")?;
     u64::try_from(table.get(event)?.get(check)?.as_integer()?).ok()
 }
@@ -404,18 +409,21 @@ fn guard_share(left: std::time::Duration, own: u64, later: u64) -> Option<std::t
     Some(if left.as_millis() >= total {
         left - std::time::Duration::from_millis(later)
     } else {
-        // Round down to the clock's millisecond policy unit. This share is
-        // strictly below left for positive later reserves and nonzero left.
-        std::time::Duration::from_millis((left.as_millis() * u128::from(own) / total) as u64)
+        // Round down only after division. Preserve fractional milliseconds
+        // even when many guards share the last few milliseconds.
+        let micros = left.as_micros().saturating_mul(u128::from(own)) / total;
+        std::time::Duration::from_micros(u64::try_from(micros).unwrap_or(u64::MAX))
     })
 }
 
 fn budget(after: &[Entry], check: &str, event: &str) -> Option<std::time::Duration> {
     let ms = std::time::Duration::from_millis;
+    // upfront_notice runs after this loop. Its table placeholder spends no guard time.
+    let upfront = crate::defaults::text("upfront.check");
     let reserved = after
         .iter()
         .filter_map(|e| e.check.as_deref())
-        .filter(|c| advisory_cap(c, event).is_none() && crate::script::cut_at_deadline(c, event))
+        .filter(|c| *c != upfront && advisory_cap(c, event).is_none() && crate::script::cut_at_deadline(c, event))
         .map(|c| reserve_ms(c, event))
         .fold(0u64, u64::saturating_add);
     // Risk classification above can itself take time. Sample the clock last.
@@ -424,7 +432,10 @@ fn budget(after: &[Entry], check: &str, event: &str) -> Option<std::time::Durati
         let spare = left.saturating_sub(ms(reserved)).min(ms(cap));
         return (spare.is_zero() || spare < left).then_some(spare);
     }
-    guard_share(left, reserve_ms(check, event), reserved)
+    // When the share has no whole policy millisecond, a check with
+    // explicit grace uses the same hard + grace cut point as at zero left.
+    // Ordinary checks still have to yield to the tail, even below a millisecond.
+    guard_share(left, reserve_ms(check, event), reserved).filter(|share| share.as_millis() != 0 || crate::script::deadline_grace_ms(check) == 0)
 }
 
 /// The time kept for `check` on `event` while the checks before it run: its `daemon.check_reserve_by_check_ms` row, else the
@@ -1072,12 +1083,15 @@ mod tests {
     #[test]
     fn short_windows_share_time_and_zero_surplus_advice_is_quiet() {
         let ms = std::time::Duration::from_millis;
-        assert_eq!(guard_share(ms(490), 500, 800), Some(ms(188)));
-        assert_eq!(guard_share(ms(1000), 500, 1300), Some(ms(277)));
+        assert_eq!(guard_share(ms(490), 500, 800), Some(std::time::Duration::from_micros(188_461)));
+        assert_eq!(guard_share(ms(1000), 500, 1300), Some(std::time::Duration::from_micros(277_777)));
         assert_eq!(guard_share(ms(1870), 500, 800), Some(ms(1070)));
         let p = bash_pkill();
         let _ = run_chain("PreToolUse", &p, &[], 0);
+        let skips = || crate::metrics::bumped_on_this_thread("advisory_no_surplus", &[("event", "PreToolUse"), ("check", "scan-throttle")]);
+        let before = skips();
         let (got, reasons, _) = run_chain("PreToolUse", &p, &[("scan-throttle", LONG, None)], 1500);
+        assert_eq!(skips(), before + 1);
         assert!(got.iter().any(|(id, a)| id == "scan-throttle" && matches!(a, Answer::Decided(r, _) if r.code != Some(2))));
         assert!(!reasons.iter().any(|r| r.starts_with("scan-throttle:")), "{reasons:?}");
         assert!(blocks(&got, "broad-kill-guard"), "{reasons:?}");
@@ -1116,6 +1130,14 @@ mod tests {
     }
 
     #[test]
+    fn even_an_unchecked_overlay_cannot_turn_a_guard_into_advice() {
+        crate::defaults::set_overlay(&[("daemon.advisory_cap_ms", json!({"PreToolUse":{"command":0,"broad-kill-guard":0,"scan-throttle":17}}))]);
+        let caps = ["command", "broad-kill-guard", "scan-throttle"].map(|name| advisory_cap(name, "PreToolUse"));
+        crate::defaults::set_overlay(&[]);
+        assert_eq!(caps, [None, None, Some(17)]);
+    }
+
+    #[test]
     fn both_hosts_reserve_guard_time_but_advice_only_gets_spare_time() {
         let p = bash_pkill();
         let event = "PreToolUse";
@@ -1123,7 +1145,8 @@ mod tests {
             let entries = table::select(host, event, &p, None);
             let commands = |name: &str| entries.iter().position(|e| e.check.as_deref() == Some(name)).unwrap();
             let after = &entries[commands("command") + 1..];
-            let only_advice = &entries[commands("switch-notice")..=commands("switch-notice")];
+            let placeholder = &entries[commands("switch-notice")..=commands("switch-notice")];
+            assert_eq!(advisory_cap("switch-notice", event), None);
             assert_eq!(advisory_cap("merge-side-pick", event), None);
             crate::deadline::begin(std::time::Instant::now() - std::time::Duration::from_millis(80));
             crate::deadline::set_event(event);
@@ -1131,8 +1154,11 @@ mod tests {
             crate::script::set_call(&p);
             assert!(crate::script::cut_at_deadline("command", event));
             assert_eq!(reserve_ms("command", event), 500);
-            assert_eq!(budget(only_advice, "command", event), None);
-            let advisory = budget(&[], "switch-notice", event).unwrap();
+            assert_eq!(budget(placeholder, "command", event), None);
+            if let Some(row) = entries.iter().find(|e| e.id == "scan-throttle") {
+                assert_eq!(budget(std::slice::from_ref(row), "command", event), None);
+            }
+            let advisory = budget(&[], "scan-throttle", event).unwrap();
             assert_eq!(advisory.as_millis(), 100);
             let git = budget(&entries[commands("git") + 1..], "git", event).unwrap();
             let command = budget(after, "command", event).unwrap();

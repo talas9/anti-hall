@@ -345,6 +345,10 @@ value = { kind = "counter", unit = "evaluations", labels = [] }
 doc = "Answers of guard events' checks that were not given, by reason (shed, client_gone, hard_deadline, cpu_budget, check_deferred): the guard half of answers_dropped, so a Stop or PreToolUse gate that failed open stands out (#684). Lifetime."
 value = { kind = "counter", unit = "answers", labels = ["reason"] }
 
+[metric.advisory_no_surplus]
+doc = "Advisory checks skipped before execution because no time remained within their cap after reserving time for later guards. Each skip counts once. It does not count as a dropped guard answer."
+value = { kind = "counter", unit = "checks", labels = ["event", "check"] }
+
 [metric.verdicts_saved_by_cpu_budget]
 doc = "Per event, check answers given after the request passed daemon.request_wall_warn_ms of wall time (the wall deadline before #684), inside the wall ceiling daemon.request_hard_ms: verdicts a loaded host would have dropped when the wall clock was the deadline. Lifetime."
 value = { kind = "counter", unit = "answers", labels = ["event"] }

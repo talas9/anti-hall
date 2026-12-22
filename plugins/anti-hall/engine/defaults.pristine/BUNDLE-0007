@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	181071	a1e10898a9838e17c6944eb85b76787be6b509e607e5ba440df98b9227608bb0
+engine.toml	181580	90e335610117c4888955396457d97f39fa6f0fb58f3300e8242d1bddc8e9e94b
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -377,13 +377,13 @@ max = 100
 unit = "%"
 
 [daemon.check_reserve_ms]
-doc = "Default time reserved for each later cut-eligible check (#763). A check may spend the remaining request time minus later reserves. If the reserves no longer fit, each check gets a proportional share of the time left. Checks in daemon.advisory_cap_ms have no reserve and can spend only surplus time up to their cap. A check that fails closed for this call or has deadline policy finish has no cap and needs no reserve. A cut drops the verdict and records check_cut. See daemon.check_reserve_event_ms and daemon.check_reserve_by_check_ms for overrides."
+doc = "Default time reserved for each later cut-eligible check (#763). A check may spend the remaining request time minus later reserves. If the reserves no longer fit, each check gets a proportional share of the time left in microseconds. A share below one whole millisecond leaves a check with diagnostics.deadline_grace_ms on its normal hard deadline plus grace. Checks in daemon.advisory_cap_ms have no reserve and can spend only surplus time up to their cap. A check that fails closed for this call or has deadline policy finish has no cap and needs no reserve. A cut drops the verdict and records check_cut. See daemon.check_reserve_event_ms and daemon.check_reserve_by_check_ms for overrides."
 value = 100
 min = 0
 unit = "ms"
 
 [daemon.check_reserve_event_ms]
-doc = "Per hook event, the reserve of each cut-eligible check (see daemon.check_reserve_ms). PreToolUse reserves 50 ms per ordinary guard. Across 20 warm Claude and 20 warm Codex Bash requests with pkill -f node, the highest p95 among these guards was 0.482 ms (coordinator-work-guard). The reserve leaves room for slower paths while fitting 16 ordinary checks and two 500 ms shell checks in 1950 ms. Stop and SubagentStop have the 8000 ms ceiling and about 15 cut-eligible checks: 300 ms each (4500 ms) covers every Stop check run the engine log recorded past the client's fail-fast wait (the slowest after the first check: speculation-guard 279 ms, task-pair-guard 197 ms, devswarm-parent-gate 188 ms) and still leaves the first check (task-guard) about 3450 ms."
+doc = "Per hook event, the reserve of each cut-eligible check (see daemon.check_reserve_ms). PreToolUse reserves 50 ms per ordinary guard. Across 20 warm Claude and 20 warm Codex Bash requests with pkill -f node, the highest p95 among these guards was 0.482 ms (coordinator-work-guard). In a scratch repository with a local bare remote, 20 warm git push origin HEAD calls per host gave push-cadence p95 of 1.841 ms on Claude and 3.816 ms on Codex, and uncommitted-guard p95 of 0.427 and 0.411 ms respectively. Bash only records writes in uncommitted-guard. These timings exclude the git push itself. The reserve leaves room for slower paths while fitting 16 ordinary checks and two 500 ms shell checks in 1950 ms. Stop and SubagentStop have the 8000 ms ceiling and about 15 cut-eligible checks: 300 ms each (4500 ms) covers every Stop check run the engine log recorded past the client's fail-fast wait (the slowest after the first check: speculation-guard 279 ms, task-pair-guard 197 ms, devswarm-parent-gate 188 ms) and still leaves the first check (task-guard) about 3450 ms."
 value = { PreToolUse = 50, Stop = 300, SubagentStop = 300 }
 unit = "ms"
 
@@ -393,8 +393,8 @@ value = { git = 500, command = 500 }
 unit = "ms"
 
 [daemon.advisory_cap_ms]
-doc = "Wall time limit in milliseconds by event and advisory. These checks reserve no time and use only spare time after later guards have been budgeted. Include only optional advice and best-effort bookkeeping. Zero surplus skips them before execution. Other checks keep their normal reserves, even when their failure policy is open."
-value = { PreToolUse = { scan-throttle = 100, switch-notice = 100, phase-tracker = 100, orch-on-spawn = 100, stale-agent-stop-note = 100 } }
+doc = "Wall time limit in milliseconds by event and advisory. These checks reserve no time and use only spare time after later guards have been budgeted. The loader rejects checks outside the audited set of optional advice and best-effort bookkeeping. Zero surplus skips them before execution and increments advisory_no_surplus. Other checks keep their normal reserves, even when their failure policy is open."
+value = { PreToolUse = { scan-throttle = 100, phase-tracker = 100, orch-on-spawn = 100, stale-agent-stop-note = 100 } }
 unit = "ms"
 
 [daemon.request_wall_warn_ms]
