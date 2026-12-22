@@ -17971,44 +17971,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm_proof.terminal_env` | `ORCA_TERMINAL_HANDLE` |  |  | Spawn environment field binding a Claude process to its Orca terminal. |
 | `cm_proof.uuid_re` | `^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$` |  |  | Canonical Claude session UUID, also used after terminal clear. |
 
-### command.toml / command
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `command.msg_hostcmd_flagged_instead_peek` | `drop the flag that marks messages handled and read the inbox through the mesh...` |  |  | msg_hostcmd_flagged_instead on a host with a command.hostcmd_peek_hint. {peek} is that command. |
-
-### small_guards.toml / model_routing
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `model_routing.handover_noun_re` | `\b(handover\|handoff)\b` |  |  | Handover noun regex for the handover-delegation advisory. |
-| `model_routing.handover_verb_re` | `\b(write\|prepare\|create\|author\|draft)\b` |  |  | Handover write-verb regex for the handover-delegation advisory. |
-
-### afk.toml / afk
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `afk.non_owner_prompt_res` | `9 items` |  |  | Prompts that are not the owner typing (harness notifications, injected reminders): they neither record presence nor end an idle-entered AFK. Regular expressions, case-insensitive. |
-
-### codex_handover.toml / codex_handover
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `codex_handover.core_worktree_key` | `worktree` |  |  | The key that, in a git directory's config, names a submodule checkout; a config holding it is left to the Node hook. |
-
-### roles.toml / roles
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `roles.engine_bin` | `ah-engine` |  |  | The engine's executable name, as an agent types it in a Bash command. |
-
-### task_tracker.toml / task_tracker
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `task_tracker.peer_prompt_chars` | `400` |  | chars | How many characters at the start of a prompt are tested against peer_prompt_re. |
-| `task_tracker.peer_prompt_re` | `^\s*<cross-session-message\b\|Another Claude session sent a message` |  |  | Regex source (case-insensitive) of a prompt that is another Claude session's message, not a person typing: the tracker stays silent for it (task-tracker.js, the cross-session test). Matched against the first peer_prompt_chars characters. |
-
 ## Messages
 
 Text lives in `messages.toml` (and `git.toml` for the git check's block messages); keys and what they are for:
