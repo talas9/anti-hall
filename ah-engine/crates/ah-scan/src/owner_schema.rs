@@ -32,7 +32,7 @@ impl Kind {
 }
 
 pub(super) enum Error {
-    Unknown(String),
+    Unknown(String, Kind),
     UnknownField(String),
     Locked(String),
     Type { key: String, expected: Kind, found: Kind },
@@ -133,7 +133,7 @@ pub(super) fn flatten(
         } else if let Some(nested) = value.as_table() {
             flatten(&key, nested, out, schema, retired, rejected)?;
         } else {
-            rejected.push(Error::Unknown(key));
+            rejected.push(Error::Unknown(key, kind(value)));
         }
     }
     Ok(())

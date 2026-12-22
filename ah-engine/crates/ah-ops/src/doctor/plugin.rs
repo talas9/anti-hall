@@ -68,14 +68,12 @@ pub fn config_section(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx) {
     let mut paths = crate::cfgstore::Paths::from_env();
     paths.settings = None; // the settings.json diagnostic below has its own advice
     let (_, errors) = crate::cfgstore::load_layers_cold(&paths);
-    for e in errors {
-        clean = false;
-        let message = if e.file_error() {
-            defaults::render("doctor_msg.config_user_broken", &[("path", &paths.user.display()), ("err", &e.to_string().lines().next().unwrap_or(""))])
-        } else {
-            crate::cfgstore::skipped_message(&format!("{}: {e}", e.code()))
-        };
-        doc.warnl(message);
+    clean &= errors.is_empty();
+    for e in errors.iter().filter(|e| e.file_error()) {
+        doc.warnl(defaults::render("doctor_msg.config_user_broken", &[("path", &paths.user.display()), ("err", &e.to_string().lines().next().unwrap_or(""))]));
+    }
+    for row in crate::cfgstore::Skipped::from_errors(&errors).rows {
+        doc.warnl(crate::cfgstore::skipped_message(&row));
     }
     let settings = Path::new(&ctx.home).join(defaults::text("paths.base_dir")).join(defaults::text("config.settings_file"));
     match std::fs::read_to_string(&settings) {

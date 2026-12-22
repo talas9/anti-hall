@@ -138,6 +138,10 @@ fn bad(path: &Path, key: &str, why: &str, args: &[(&str, &dyn std::fmt::Display)
     ConfigError::Hooks { path: path.to_path_buf(), key: key.to_string(), detail: defaults::render(why, args) }
 }
 
+fn unknown(path: &Path, key: &str, why: &str, args: &[(&str, &dyn std::fmt::Display)]) -> ConfigError {
+    ConfigError::UnknownHook { path: path.to_path_buf(), key: key.to_string(), detail: defaults::render(why, args) }
+}
+
 fn why(name: &str) -> &'static str {
     defaults::raw("hooks.reasons").str_field(name)
 }
@@ -230,7 +234,7 @@ fn number(path: &Path, key: &str, field: &str, o: &Map<String, Json>, setting: &
 fn parse_event(path: &Path, origin: Origin, event: &str, v: &Json) -> Result<EventPatch, ConfigError> {
     let key = format!("events.{event}");
     if !known_events().contains(event) {
-        return Err(bad(path, &key, "hooks.msg_cfg_unknown_event", &[("event", &event)]));
+        return Err(unknown(path, &key, "hooks.msg_cfg_unknown_event", &[("event", &event)]));
     }
     let o = expect_object(path, &key, v)?;
     only_fields(path, &key, o, &defaults::list("hooks.event_fields"))?;
@@ -250,7 +254,7 @@ fn parse_event(path: &Path, origin: Origin, event: &str, v: &Json) -> Result<Eve
             })?;
             let known = event_ids(event);
             if let Some(id) = ids.iter().find(|i| !known.contains(*i)) {
-                return Err(bad(path, &format!("{key}.order"), "hooks.msg_cfg_unknown_order", &[("id", id), ("event", &event)]));
+                return Err(unknown(path, &format!("{key}.order.{id}"), "hooks.msg_cfg_unknown_order", &[("id", id), ("event", &event)]));
             }
             Some(ids)
         }
@@ -281,7 +285,7 @@ fn parse_entry(path: &Path, origin: Origin, key_name: &str, v: &Json, occurrence
     };
     let occ = occurrences(id, only);
     if occ.is_empty() {
-        return Err(bad(path, &key, "hooks.msg_cfg_unknown_entry", &[("id", &key_name)]));
+        return Err(unknown(path, &key, "hooks.msg_cfg_unknown_entry", &[("id", &key_name)]));
     }
     let o = expect_object(path, &key, v)?;
     only_fields(path, &key, o, &defaults::list("hooks.entry_fields"))?;
@@ -310,6 +314,7 @@ fn parse_entry(path: &Path, origin: Origin, key_name: &str, v: &Json, occurrence
 /// no fields, even if some fields were valid. Conversion is row-local too.
 pub(crate) fn owner_rows(path: &Path, table: &mut toml::Table, rejected: &mut Vec<ConfigError>) -> Layer {
     let mut layer = Layer::default();
+    let mut unsafe_plain = BTreeMap::new();
     for section in ["events", "entries"] {
         let Some(value) = table.remove(section) else { continue };
         let Some(rows) = value.as_table() else {
@@ -326,8 +331,22 @@ pub(crate) fn owner_rows(path: &Path, table: &mut toml::Table, rejected: &mut Ve
                 Ok(())
             });
             if let Err(error) = result {
+                if section == "entries"
+                    && let Some((_, id)) = name.split_once('/')
+                {
+                    unsafe_plain.insert(id.to_owned(), name.clone());
+                }
                 rejected.push(error);
             }
+        }
+    }
+    // A qualified override can switch an otherwise disabled guard back on.
+    // Apply neither row if we cannot honor that exception, regardless of file order.
+    for (id, qualified) in unsafe_plain {
+        if layer.entries.remove(&id).is_some() {
+            let detail = defaults::text_if_shipped("msg.cfg_rejected_pair").map_or_else(|| qualified.clone(), |t| defaults::fill(t, &[("row", &qualified)]));
+            // The original rejection already decides whether the live edit is invalid.
+            rejected.push(ConfigError::UnknownHook { path: path.to_owned(), key: format!("entries.{id}"), detail });
         }
     }
     layer

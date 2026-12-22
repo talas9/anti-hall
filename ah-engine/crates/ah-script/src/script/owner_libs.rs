@@ -81,6 +81,14 @@ fn save_new(path: &Path, files: &BTreeSet<String>) -> std::io::Result<()> {
     result
 }
 
+fn script_layers(paths: &crate::cfgstore::Paths) -> std::io::Result<crate::cfgstore::Layers> {
+    let (layers, errors) = crate::cfgstore::load_layers_cold(paths);
+    if let Some(error) = errors.into_iter().find(|e| e.file_error() || e.key().is_some_and(|k| k == "script" || k.starts_with("script."))) {
+        return Err(std::io::Error::other(error));
+    }
+    Ok(layers)
+}
+
 fn load(dir: &Path, ext: &str, adopt: bool) -> std::io::Result<BTreeSet<String>> {
     let home = dir
         .ancestors()
@@ -95,7 +103,7 @@ fn load(dir: &Path, ext: &str, adopt: bool) -> std::io::Result<BTreeSet<String>>
             settings: Some(state.join(defaults::text("config.settings_file"))),
         }
     };
-    let layers = crate::cfgstore::load_layers(&paths).map_err(std::io::Error::other)?;
+    let layers = script_layers(&paths)?;
     if let Some(files) = from_layers(&layers) {
         return Ok(files);
     }
@@ -114,7 +122,7 @@ fn load(dir: &Path, ext: &str, adopt: bool) -> std::io::Result<BTreeSet<String>>
         return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock));
     }
     // Recheck every source under the lock before recording the existing owner set.
-    let layers = crate::cfgstore::load_layers(&paths).map_err(std::io::Error::other)?;
+    let layers = script_layers(&paths)?;
     if let Some(files) = from_layers(&layers) {
         return Ok(files);
     }

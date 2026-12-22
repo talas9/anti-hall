@@ -45,8 +45,32 @@ doc = "Settings (or key prefixes ending in a dot) that only take effect when the
 value = ["daemon.workers", "daemon.mem_mb", "daemon.nice", "daemon.qos", "paths.", "storage.", "store.", "files.", "realtime.", "devswarm_wire.wait_ms", "devswarm_wire.reconcile_min_gap_ms"]
 
 [config.locked]
-doc = "Settings (exact keys, or prefixes ending in a dot or in *) the owner's files may not change: the names of the environment variables (the contract between the wrapper, the client and the daemon), the settings that say where the config files are, these two lists, the dispatch table (the generated hooks.json is built from it; hooks are configured in [events.*] and [entries.*], whose guard rules keep a guard from being turned off) the command registry (its read-only flags feed the role gate), and Code Mode launch, identity and harness safety policy. A locked key always uses its shipped value. Cold starts skip and report such overrides in config.toml. Live edits and strict validation reject them. Overrides in settings.json are ignored."
+doc = "Exact keys and prefixes ending in a dot or * that owner files cannot change. These protect environment names, file locations, the dispatcher, launch policy and the command registry. Configure hooks in [events.*] and [entries.*]. A locked setting resolves to its shipped value. Startup skips the override and keeps valid siblings. Live reload rejects the edit and keeps the previous layers. Strict validation reports each violation. The engine ignores locked overrides in settings.json."
 value = ["env.", "config.user_file", "config.settings_file", "config.restart_only", "config.locked", "config.retired_keys", "dispatch.hooks_*", "cmd.", "layers.rule_fields", "layers.project_rule_fields", "layers.tighten_fields", "layers.action_rank", "layers.locked_rules", "layers.project_settings", "layers.project_dir", "harness_ops.", "auto_rotate.methods", "auto_rotate.terminal_*", "cm.msg_role", "cm.reply_to_*", "cm.id_re", "cm_proof.", "cm.command", "cm.word_re", "cm.permission_mode_setting", "cm.env_worker", "cm.identity_fields", "cm.gate_argv", "cm.create_args", "cm.worker_scrub_env", "cm.mail_op", "cm.mesh_register_argv", "cm.mesh_send_argv", "cm.state_dir", "cm.state_*", "cm.path_selector", "cm.adapter", "cm.host", "cm.banner", "cm.blocked_trust", "cm.status_true_fields", "cm.git_entry"]
+
+[config.skipped_max_names]
+doc = "Maximum number of skipped names shown in config, doctor, reload and a single log summary. Strict validation still lists all errors."
+value = 10
+min = 1
+max = 100
+
+[config.skipped_name_chars]
+doc = "Maximum characters per key in skip reports. Control characters are removed."
+value = 128
+min = 1
+max = 512
+
+[msg.cfg_skipped_more]
+doc = "Overflow row at the end of a capped skipped list."
+value = "and {count} more"
+
+[msg.cfg_skipped_summary]
+doc = "Single-line diagnostic for skipped owner settings and hook rows."
+value = "Skipped {count} owner overrides ({names})"
+
+[msg.cfg_rejected_pair]
+doc = "Reason for dropping the unqualified entry when its event-specific exception was rejected."
+value = "The override for {row} was rejected."
 
 [config.retired_keys]
 doc = "Former setting names to ignore silently. Unknown owner settings outside this list are skipped with a diagnostic at startup and reload. Strict validation reports them as errors."

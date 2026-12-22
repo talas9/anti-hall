@@ -215,7 +215,7 @@ fn an_invalid_user_file_runs_the_defaults_and_says_so() {
     e.config("[events.PostToolUse]\nmode = \"loud\"\n");
     let (code, _, err) = e.run("PostToolUse", &post("ls", &e.dir), &[]);
     assert_eq!(code, 0, "{err}");
-    assert!(e.log().contains("config_invalid"), "{}", e.log());
+    assert!(e.log().contains("config_skipped") && !e.log().contains("config_invalid"), "{}", e.log());
     assert!(!e.log().contains("dispatch_plan"), "the defaults ran, so no plan event: {}", e.log());
 }
 

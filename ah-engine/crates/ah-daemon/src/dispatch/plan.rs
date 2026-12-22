@@ -225,9 +225,7 @@ impl Facts for LiveFacts {
 /// Hook configuration for a one-shot dispatch, using the same owner rows as a cold daemon.
 pub fn load_config(cwd: &str) -> HookCfg {
     let (layers, errors) = crate::cfgstore::load_layers_cold(&crate::cfgstore::Paths::from_env());
-    for e in errors {
-        crate::health::log_event("config_invalid", e.code(), &e.to_string());
-    }
+    crate::cfgstore::log_cold_errors(&errors);
     let user = layers.hooks;
     // the project layer is found from the project root (not the raw cwd) and cached per project, tighten-only (layers.rs)
     let project = crate::layers::project(cwd).map(|p| p.hooks.clone());

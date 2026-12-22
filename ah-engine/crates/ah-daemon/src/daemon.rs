@@ -354,7 +354,7 @@ impl Shared {
     fn reload_config(&self) -> crate::cfgstore::Reload {
         let r = self.config.reload();
         crate::memstat::configure_measure_from_defaults(); // the per-call memory knobs follow the reloaded defaults
-        if let crate::cfgstore::Reload::Invalid(code) = &r {
+        if let crate::cfgstore::Reload::DefaultsInvalid(code) = &r {
             // the shipped defaults were rejected (a missing key among the reasons): the previous snapshot keeps serving, checks that
             // need the new settings cannot run
             crate::failopen::note(defaults::text("fail_open.reason_missing_key"), defaults::text("fail_open.check_none"), code);
@@ -774,7 +774,7 @@ impl Shared {
             "delivery": crate::delivery::status(&self.telemetry),
             "inject_gate": {"sessions": gs.sessions, "slots": gs.slots, "bytes": gs.bytes, "evictions": gs.evictions,
                 "max_sessions": defaults::num("inject_gate.max_sessions"), "max_slots": defaults::num("inject_gate.max_slots")},
-            "config": {"version": cfg.version, "pending_restart": cfg.pending_restart, "last_error": cfg.last_error, "skipped": cfg.skipped},
+            "config": {"version": cfg.version, "pending_restart": cfg.pending_restart, "last_error": cfg.last_error, "skipped": cfg.skipped.rows},
             "profile": crate::obs::profile::status(),
         });
         // the hand-back and accounting counters (the daemon's own plus every other process's journal)
@@ -961,7 +961,11 @@ pub fn handle_request_with(req: &[u8], sh: &Shared, cfg: &crate::cfgstore::Snaps
             let _one = lk(&sh.reload_gate); // never beside the reload thread
             sh.reload();
             sh.reload_config();
-            (Reply::Ok("ok".into()), After::Continue)
+            let cfg = sh.cfg();
+            // A rejected edit kept the previous layers. Report its error alone,
+            // without repeating a cold skip from the active snapshot.
+            let detail = cfg.last_error.clone().or_else(|| cfg.skipped.summary());
+            (Reply::Ok(detail.unwrap_or_else(|| "ok".into())), After::Continue)
         }
         Some("config") => (Reply::Ok(sh.config.report().to_string()), After::Continue),
         Some("stop") => (Reply::Ok("ok".into()), After::Exit),
