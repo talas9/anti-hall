@@ -415,7 +415,7 @@ fn send(h: &dyn Host, dir: &Path, ask: &Ask, look: &Look, against: &[String]) ->
     }
     let op = native::operation_id(h.now_ms()).ok_or_else(|| defaults::text("force_stop.msg_no_id").to_string())?;
     let table = h.procs();
-    let children = procs::tree(&table, now.pid)
+    let children: Vec<Child> = procs::tree(&table, now.pid)
         .into_iter()
         .filter(|p| p.pid != now.pid)
         .filter_map(|p| Some(Child { pid: p.pid, start: h.start(p.pid)?, name: program(&p.cmd) }))
@@ -423,6 +423,7 @@ fn send(h: &dyn Host, dir: &Path, ask: &Ask, look: &Look, against: &[String]) ->
     let row = json!({
         "ts": h.now_ms(), "phase": "ask", "op": op, "chatId": id, "turnId": look.turn, "pid": now.pid, "start": look.start, "fence": now.fence,
         "workspace": now.workspace, "who": look.who.word(), "by": ask.by, "reason": ask.reason, "stuck": against.is_empty(), "against": against,
+        "children": children.iter().map(|c| json!([c.pid, c.start])).collect::<Vec<_>>(),
     });
     append(&file, &row).map_err(audit)?; // no row, no stop
     if h.start(now.pid) != Some(look.start) {

@@ -254,6 +254,7 @@ fn a_released_lease_and_a_gone_process_are_a_stop() {
     assert!(said.contains(&format!("orca orchestration send --to orca_session_id:{ID} --type handoff")), "{said}");
     let rows = f.audit();
     assert_eq!((&rows[0]["phase"], &rows[0]["reason"], &rows[0]["who"]), (&json!("ask"), &json!("hung on a dead socket"), &json!("primary")));
+    assert_eq!(rows[0]["children"], json!([[CHILD, START]]));
     assert_eq!((rows.len(), &rows[1]["outcome"], &rows[1]["op"]), (2, &json!(outcome("stopped")), &rows[0]["op"]));
 }
 
@@ -443,7 +444,7 @@ fn with_the_switch_off_or_missing_nothing_is_sent() {
     let file = home.join(defaults::text("guardkit.settings_file"));
     let enabled = || {
         let env = crate::reqenv::RequestEnv::from_pairs([("HOME", home.to_string_lossy().into_owned())]);
-        settings::get_bool(&settings::Settings::from_env(&env), defaults::raw("force_stop.set_enabled"))
+        settings::get_bool(&crate::procwatch::shared::Settings::from_env(&env), defaults::raw("force_stop.set_enabled"))
     };
     let stop = |on: bool| run(&f, &f.dir, &Ask { enabled: on, ..ask(true) });
     assert!(!file.exists());
