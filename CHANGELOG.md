@@ -11,7 +11,8 @@ the update.
 ### Runaway-work breaker (T-1170)
 
 - A paused agent can commit with harmless flags joined to `-m` (`-qm`, `-aqm`, `-sm`) and with a literal `-- paths` tail. `-n` in such a cluster stays refused because it skips the commit hooks.
-- TaskStop and ToolSearch stay callable, and `adb -s <serial> shell locksettings clear --old <pin>` counts as a restore. The short text now says: literal path, no variable, nothing chained.
+- TaskStop and ToolSearch stay callable, and `adb -s <serial> shell locksettings clear --old <pin>` counts as a restore.
+- The pause message shows the working commit command itself. The text was too long before, so the agent only saw "follow the saved instructions".
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 

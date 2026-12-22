@@ -4140,7 +4140,9 @@ fn burn_breaker_the_named_remedies_work_1531() {
         Some(Some(Verdict::Exact(x))) => x.err,
         other => panic!("cargo test must be blocked: {other:?}"),
     };
-    assert!(reason.contains("commit") && reason.contains("lifts the pause at once"), "the short text offers the commit that works: {reason}");
+    let brief = crate::defaults::raw("guardkit.brief_instead").get("burn-breaker").and_then(crate::defaults::V::as_str).unwrap_or_default();
+    assert!(brief.contains("git -C /path commit -m") && brief.chars().count() <= 115, "the way out is short enough to show: {brief}");
+    assert!(reason.contains(&brief.replace('`', "")), "the short text shows the commit that works, not a pointer to saved instructions: {reason}");
     let instead = crate::defaults::text("burn.msg_instead");
     assert!(
         instead.contains("`cd /path && git commit` or `git -C /path commit`"),

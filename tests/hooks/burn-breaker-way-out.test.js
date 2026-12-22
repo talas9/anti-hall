@@ -48,8 +48,22 @@ test('taking a temporary PIN off a named emulator is a restore, and only that', 
     'adb -s e1 shell locksettings clear --old 1234 reboot']) assert.ok(!passes(c), c);
 });
 
-test('the tools the way out needs stay callable, work does not, and the short text says how to commit', () => {
+test('the tools the way out needs stay callable, work does not', () => {
   for (const t of ['SendMessage', 'Read', 'TaskStop', 'ToolSearch']) assert.ok(cfg['burn.allowed_tools'].includes(t), t);
   for (const t of ['Edit', 'Write', 'Agent', 'Monitor', 'Skill']) assert.ok(!cfg['burn.allowed_tools'].includes(t), t);
-  assert.match(cfg['guardkit.brief_instead']['burn-breaker'], /literal path, no variable, nothing chained/);
+});
+
+test('the short way out fits, so the agent reads it whole instead of a pointer to saved instructions', () => {
+  const brief = cfg['guardkit.brief_instead']['burn-breaker'];
+  assert.ok([...brief].length <= 115, String([...brief].length));
+  const files = {};
+  const lib = host.libObject('lib/00-core.js', 'text');
+  const vm = require('node:vm').createContext({
+    ah: { cfg: (k) => { assert.ok(k in cfg, k); return cfg[k]; }, re: host.re, text: { sha1: host.sha1 }, clock: { now: () => 0 }, state: { writeAtomic: (f, t) => { files[f] = t; return true; } } },
+  });
+  require('node:vm').runInContext(lib, vm);
+  vm.text.saveDetails = () => '~/.anti-hall/details/x.txt';
+  const out = vm.text.detailsMessage('block', 'burn-breaker', { what: 'w', why: 'y', instead: cfg['burn.msg_instead'] }, 's1');
+  assert.ok(out.includes(brief.replaceAll('`', '')), out);
+  assert.doesNotMatch(out, /follow the saved instructions/);
 });
