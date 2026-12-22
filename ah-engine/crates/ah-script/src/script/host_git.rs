@@ -131,6 +131,9 @@ struct HeadMove {
     /// Where it moved to: the commit and its tree.
     oid: String,
     tree: String,
+    /// The tree HEAD had right before it: of the move before, or no files at all before the first commit of a repository. `None`: the
+    /// oldest move read, whose earlier tree is not known.
+    before: Option<String>,
     /// What moved it (`commit: ...`, `commit (amend): ...`, `reset: moving to ...`).
     what: String,
 }
@@ -152,23 +155,34 @@ fn head_moves(dir: &Path) -> Option<Vec<HeadMove>> {
         return None;
     }
     let out = git(&top, &list(rs, "moves"), until)?;
-    let moves: Vec<HeadMove> = out
+    let mut moves: Vec<HeadMove> = out
         .lines()
         .filter_map(|l| {
             let mut f = l.splitn(4, '\t');
             let (at, oid, tree, what) = (f.next()?, f.next()?, f.next()?, f.next()?);
             let secs: u64 = at.rsplit_once('{')?.1.strip_suffix('}')?.parse().ok()?;
-            Some(HeadMove { ms: secs.saturating_mul(1000), oid: oid.into(), tree: tree.into(), what: what.into() })
+            Some(HeadMove { ms: secs.saturating_mul(1000), oid: oid.into(), tree: tree.into(), before: None, what: what.into() })
         })
         .collect();
+    for i in 1..moves.len() {
+        let tree = moves.get(i).map(|m| m.tree.clone());
+        if let Some(m) = moves.get_mut(i - 1) {
+            m.before = tree;
+        }
+    }
+    // a new repository's first commit has no move before it: it is compared with the empty tree (PR #1533)
+    let initial = regex::Regex::new(rs.str_field("initial_move_re")).ok()?;
+    if let Some(m) = moves.last_mut().filter(|m| initial.is_match(&m.what)) {
+        m.before = git(&top, &list(rs, "empty_tree"), until).map(|t| t.trim().to_string());
+    }
     (!moves.is_empty()).then_some(moves)
 }
 
 /// Whether one of `moves` that `hit` picks is a commit (repo_state.commit_move_re: never a reset, checkout or revert) whose tree differs
-/// from the tree HEAD had right before it. The oldest move read has no known tree before it and never counts.
+/// from the tree HEAD had right before it, when that is known.
 fn landed(moves: &[HeadMove], hit: impl Fn(&HeadMove) -> bool) -> bool {
     let Ok(re) = regex::Regex::new(cfg().str_field("commit_move_re")) else { return false };
-    moves.windows(2).any(|w| matches!(w, [m, before] if hit(m) && re.is_match(&m.what) && m.tree != before.tree))
+    moves.iter().any(|m| hit(m) && re.is_match(&m.what) && m.before.as_ref().is_some_and(|b| *b != m.tree))
 }
 
 /// Whether a commit made between `from` and `to` (milliseconds since the epoch: the start and the end of the call that ran it) changed
@@ -184,9 +198,9 @@ pub fn commit_changed(dir: &Path, from: u64, to: u64) -> Option<bool> {
 /// is not among the moves read, or nothing can be judged.
 pub fn commit_changed_since(dir: &Path, seen: &str) -> bool {
     let Some(moves) = head_moves(dir) else { return false };
-    // the move that reached `seen` stays in the slice: it holds the tree the first commit after it is compared with
+    // the moves after the one that reached `seen`, never that one itself (it may be the repository's first commit)
     let Some(at) = moves.iter().position(|m| m.oid == seen) else { return false };
-    moves.get(..=at).is_some_and(|m| landed(m, |_| true))
+    moves.get(..at).is_some_and(|m| landed(m, |_| true))
 }
 
 /// Whether the git commit in `cmd`, run in `cwd` by a call that began at `from` and has ended, changed HEAD's tree in a real work tree

@@ -418,9 +418,11 @@ fn landed_commit(w: &Path, k: u64, at: u64) -> String {
 #[test]
 fn a_commit_that_changes_nothing_earns_no_credit_1533() {
     let w = work_repo("burn1533");
+    let calls = std::cell::Cell::new(0);
     let run = |tag: &str, cwd: &Path, setup: &dyn Fn(u64), cmd: &str| -> bool {
         let h = home(tag);
-        let n = now0();
+        calls.set(calls.get() + 1);
+        let n = now0() + calls.get() * 2 * MIN; // each call in its own minutes: a commit of the call before is outside its window
         let p = sess(&h, "s1");
         let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("s1.json");
         write(&p, &[prompt(n - 2 * MIN, &cwd.to_string_lossy()), asst(n - MIN, "m0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
@@ -458,6 +460,16 @@ fn a_commit_that_changes_nothing_earns_no_credit_1533() {
     };
     assert!(!run("c1533-tmp", &t, &scratch_change, "git commit -am 'work'"), "a commit in a scratch repository under a temp directory earns nothing");
     assert!(!run("c1533-nowhere", Path::new("/w"), &|at| change(5, at), "git commit -am 'work'"), "no repository: nothing");
+    // the first commit of a new repository
+    let fresh = w.join("fresh");
+    std::fs::create_dir_all(&fresh).unwrap();
+    git_in(&fresh, &["init", "-q"]);
+    let first = |at: u64| {
+        std::fs::write(fresh.join("f.txt"), "v0\n").unwrap();
+        git_in(&fresh, &["add", "-A"]);
+        git_at(&fresh, at, &["commit", "-qm", "init"]);
+    };
+    assert!(run("c1533-first", Path::new("/"), &first, &format!("git -C {} commit -m init", fresh.display())), "a first commit is credited");
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 

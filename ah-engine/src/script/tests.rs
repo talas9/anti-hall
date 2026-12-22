@@ -3252,7 +3252,7 @@ fn work_repo(tag: &str) -> String {
     std::fs::write(format!("{w}/f.txt"), "v0\n").unwrap();
     repo_git(&w, &["init", "-q"]);
     repo_git(&w, &["add", "-A"]);
-    repo_git(&w, &["commit", "-qm", "init"]);
+    repo_commit_before(&w, "init"); // before any call under test began: a repository's first commit counts too
     w
 }
 
@@ -3277,13 +3277,18 @@ fn repo_change(w: &str, n: usize) {
 /// [`repo_change`] made a minute ago, before the call under test began.
 fn repo_change_before(w: &str, n: usize) {
     std::fs::write(format!("{w}/f.txt"), format!("v{n}\n")).unwrap();
+    repo_commit_before(w, "before");
+}
+
+/// Commit what is changed in `w` with the time of a minute ago.
+fn repo_commit_before(w: &str, msg: &str) {
     let ago = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 60;
     let o = std::process::Command::new("git")
         .current_dir(w)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_COMMITTER_DATE", format!("@{ago} +0000"))
-        .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-qam", "before"])
+        .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-qam", msg])
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -3525,6 +3530,61 @@ fn burn_breaker_an_identity_look_alike_hides_no_option_1533() {
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
     assert!(open.is_empty(), "must stay paused: {open:#?}");
     assert!(paused.is_empty(), "must pass: {paused:#?}");
+}
+
+/// PR #1533, third review: the pause lifts on a commit in the clone `git -C ~/clone` names, and on the first commit of a new repository,
+/// which has no earlier HEAD; a first commit of an empty tree is no outcome.
+#[test]
+fn burn_breaker_a_home_clone_and_a_first_commit_lift_1533() {
+    // the home stands outside every temp directory too: a clone under one is a scratch repository
+    let tag = format!("1533-home-{}", std::process::id());
+    let w = work_repo(&format!("{tag}/clone"));
+    let h = std::path::Path::new(&w).parent().unwrap().to_string_lossy().into_owned();
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = format!("{dir}/a1.json");
+    let ok = json!({"stdout": "[x 1a2b3c] msg", "stderr": "", "interrupted": false});
+    let lifts = |cwd: &str, c: &str, act: &dyn Fn()| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&marker, json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_use_id": "t", "cwd": cwd, "tool_input": {"command": c}});
+        let _ = run_forced("burn-breaker", &p, &e);
+        act();
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_use_id": "t", "cwd": cwd, "tool_input": {"command": c}, "tool_response": ok, "hook_event_name": "PostToolUse"});
+        assert_eq!(super::run_forced("burn-breaker", &p, &Value::Null, "PostToolUse", &e), Some(Some(Verdict::Allow)));
+        !std::path::Path::new(&marker).exists()
+    };
+    let name = std::path::Path::new(&w).file_name().unwrap().to_string_lossy().into_owned();
+    let by_home = lifts("/", &format!("git -C ~/{name} commit -am y"), &|| repo_change(&w, 1));
+    let new_repo = |sub: &str| {
+        let d = format!("{h}/{sub}");
+        std::fs::create_dir_all(&d).unwrap();
+        repo_git(&d, &["init", "-q"]);
+        d
+    };
+    let first = new_repo("first");
+    let first_lifts = lifts(&first, "git commit -m y", &|| {
+        std::fs::write(format!("{first}/f.txt"), "v0\n").unwrap();
+        repo_git(&first, &["add", "-A"]);
+        repo_git(&first, &["commit", "-qm", "init"]);
+    });
+    let empty = new_repo("empty");
+    let empty_lifts = lifts(&empty, "git commit -m y", &|| repo_git(&empty, &["commit", "-q", "--allow-empty", "-m", "init"]));
+    // an empty commit after the first one takes no credit for it: the watch that compares with the last HEAD seen
+    let head = std::process::Command::new("git").args(["-C", &first, "rev-parse", "HEAD"]).output().unwrap();
+    let seen = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    repo_git(&first, &["commit", "-q", "--allow-empty", "-m", "e"]);
+    let since = |s: &str| crate::script::host_git::commit_changed_since(std::path::Path::new(&first), s);
+    let after_empty = since(&seen);
+    repo_change(&first, 1);
+    let after_change = since(&seen);
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(by_home, "`git -C ~/clone commit` lifts");
+    assert!(first_lifts, "the first commit of a repository lifts");
+    assert!(!empty_lifts, "a first commit of an empty tree lifts nothing");
+    assert!(!after_empty, "an empty commit after the first one is no outcome");
+    assert!(after_change, "a change after it is one");
 }
 
 /// Issue #1531 (2, 3, 6): the remedies the block message names work. `git -c user.name=.. -c user.email=.. commit` is accepted (and only
