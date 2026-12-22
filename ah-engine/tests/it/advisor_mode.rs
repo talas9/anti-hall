@@ -1675,6 +1675,20 @@ fn steer_target(desc: &str, subagent: Option<&str>) -> Option<String> {
 }
 
 #[test]
+fn the_handover_advisory_needs_the_handover_as_the_object_of_the_write() {
+    let tp = transcript("handover-object", &[USER, WORK]);
+    let advised = |session: &str, desc: &str| {
+        run_out("model-routing", &[], &spawn(session, &tp, desc, Some("sonnet"), json!({}))).1.contains("writes a session handover")
+    };
+    for (i, desc) in ["read the handover X.md, then write the store side", "check the author's handover"].iter().enumerate() {
+        assert!(!advised(&format!("ho-no-{i}"), desc), "{desc}");
+    }
+    for (i, desc) in ["write the session handover", "prepare the handover", "draft a handoff doc", "write .anti-hall/handovers/d/s/HANDOVER.md"].iter().enumerate() {
+        assert!(advised(&format!("ho-yes-{i}"), desc), "{desc}");
+    }
+}
+
+#[test]
 fn each_role_brief_is_steered_to_exactly_one_agent() {
     assert_eq!(steer_target("Find the root cause of the crash in the sync job", None).as_deref(), Some("AH-investigator"));
     assert_eq!(steer_target("Deploy the backend to staging", None).as_deref(), Some("AH-deployer"));

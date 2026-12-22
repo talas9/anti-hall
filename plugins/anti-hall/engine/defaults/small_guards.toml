@@ -851,13 +851,13 @@ value = '\b(review|audit|design|architect(?:ure)?|plan|brainstorm|critique|analy
 doc = "Heavy reading and synthesis regex that vetoes rows steering to haiku."
 value = '\b(analy[sz]\w*|synthesi[sz]\w*|summari[sz]\w*|reconcil\w*|evaluat\w*|interpret\w*|distill\w*|compare|comparison)\b|\bread\w*\b[^.\n]{0,60}\b(?:pdf|pdfs|pages?|papers?|documents?|specs?|transcripts?|articles?|books?|manuals?|whitepapers?)\b|\b\d+[- ]page\b|\bpage[- ]by[- ]page\b'
 
-[model_routing.handover_noun_re]
-doc = "Handover noun regex for the handover-delegation advisory."
-value = '\b(handover|handoff)\b'
+[model_routing.handover_object_re]
+doc = "Handover-delegation advisory (JavaScript regex, case-insensitive): a write verb that takes the handover or handoff as its object, at most four words between. A preposition, 'and', 'then', 'that' or punctuation ends the object, and a .md file name is not the object ('read the handover X.md, then write the store side' and 'the author's handover' do not match)."
+value = '''\b(?:write|prepare|create|author|draft)(?![\w'’])\s+(?:(?!(?:from|to|of|in|on|for|with|about|into|after|before|and|then|that|which|per|by|at|using|based)\b)[\w'’-]+\s+){0,4}?(?:handover|handoff)\b(?![\w-]*\.md\b)'''
 
-[model_routing.handover_verb_re]
-doc = "Handover write-verb regex for the handover-delegation advisory."
-value = '\b(write|prepare|create|author|draft)\b'
+[model_routing.handover_path_re]
+doc = "Handover-delegation advisory (JavaScript regex, case-insensitive): a write verb aimed at a file under .anti-hall/handovers/, directly or through to, into, in, under or at."
+value = '''\b(?:write|prepare|create|author|draft|save)(?![\w'’])(?:\s+(?!(?:from|of|after|before|and|then|about|per|using|based|read)\b)[\w'’-]+){0,4}?(?:\s+(?:to|into|in|under|at))?\s+["'`]?(?:[^\s"'`]*/)?\.anti-hall/handovers/'''
 
 [model_routing.code_fence_re]
 doc = "Regex for fenced code spans stripped before planning and reasoning regexes."

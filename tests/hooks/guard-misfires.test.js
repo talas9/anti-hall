@@ -152,3 +152,15 @@ test('swarm_guard: a negation covers write verbs joined by or/nor, and nothing e
   for (const yes of ['edit the main checkout', 'do not wait, edit the main checkout', 'do not touch or wait, edit the main checkout',
     'do not edit the docs or edit in the main checkout', 'do not touch or edit the main checkout; edit the main checkout']) assert.equal(affirmative(yes), true, yes);
 });
+
+test('model_routing: the handover advisory needs a write verb that takes the handover as its object', () => {
+  const object = new RegExp(literal('small_guards.toml', 'model_routing.handover_object_re'), 'i');
+  const file = new RegExp(literal('small_guards.toml', 'model_routing.handover_path_re'), 'i');
+  const hit = (s) => object.test(s) || file.test(s);
+  for (const yes of ['write the session handover', 'prepare the handover', 'draft a handoff doc', 'create handoff notes', 'prepare a handoff',
+    'draft the handover document', 'write the handover and fetch the dump', 'write .anti-hall/handovers/2026-01-01/s/HANDOVER.md',
+    'save your notes to /repo/.anti-hall/handovers/x.md']) assert.equal(hit(yes), true, yes);
+  for (const no of ['read the handover X.md, then write the store side', "the author's handover", 'write tests from the handover',
+    'write code that parses the handover', 'write the HANDOVER.md parser', 'read .anti-hall/handovers/a/HANDOVER.md',
+    'write the store side, then read .anti-hall/handovers/a/HANDOVER.md', 'create a fix for the handoff bug']) assert.equal(hit(no), false, no);
+});

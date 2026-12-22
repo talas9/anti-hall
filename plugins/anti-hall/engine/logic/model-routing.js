@@ -202,7 +202,8 @@ function mrRouted(v, p, input, cls, recommended, outcome) {
 
 // The handover-delegation advisory: once per session, independent of the model table. A verdict, or null when it does not apply.
 function mrHandover(p, corpus) {
-  if (!mrT('model_routing.handover_noun_re', corpus) || !mrT('model_routing.handover_verb_re', corpus)) return null;
+  // JavaScript RegExp (jx.re), not mrT: the patterns need lookaheads
+  if (!jx.re('model_routing.handover_object_re', 'i').test(corpus) && !jx.re('model_routing.handover_path_re', 'i').test(corpus)) return null;
   var home = ah.home();
   if (!home) return null;
   var sid = p.session_id !== undefined && p.session_id !== null ? String(p.session_id) : '';
