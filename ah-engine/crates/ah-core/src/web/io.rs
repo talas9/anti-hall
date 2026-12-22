@@ -230,7 +230,9 @@ pub fn hot_db_op(error: Option<&DbError>, write: bool) {
     // As in log_commit, refusing an operation at a store cap is a normal response.
     r.store(i, 0, matches!(error, None | Some(DbError::Rejected(_))), write, None);
     if let Some(error) = error {
-        r.db_errors[error.kind() as usize].record();
+        if let Some(row) = r.db_errors.get(error.kind() as usize) {
+            row.record();
+        }
         if !write && let Some(code) = error.sqlite_code() {
             r.sqlite_error(code, false);
         }
@@ -329,21 +331,22 @@ pub fn snapshot(args: &str) -> Value {
         let h = s.hist.counts();
         let mut store = json!({"id": r.ids[i], "reads": s.reads.load(Relaxed), "writes": s.writes.load(Relaxed), "bytes_in": s.bytes_in.load(Relaxed), "bytes_out": s.bytes_out.load(Relaxed),
             "errors": s.errors.load(Relaxed), "last_ms": s.last_ms.load(Relaxed), "p50_us": quantile_us(&h, 50).0, "p50_over": quantile_us(&h, 50).1, "p95_us": quantile_us(&h, 95).0, "p95_over": quantile_us(&h, 95).1});
-        if i == hot {
-            store["errors_by_kind"] = Value::Array(DbKind::all().into_iter().filter_map(|kind| {
-                let entry = &r.db_errors[kind as usize];
+        if i == hot && let Some(fields) = store.as_object_mut() {
+            let kinds = DbKind::all().into_iter().zip(&r.db_errors).filter_map(|(kind, entry)| {
                 let count = entry.count();
                 (count != 0 && !matches!(kind, DbKind::Rejected)).then(|| json!({"kind": kind.code(), "count": count, "last_ms": entry.last_ms.load(Relaxed)}))
-            }).collect());
-            store["refusals"] = json!(r.db_errors[DbKind::Rejected as usize].count());
-            store["sqlite_errors"] = Value::Array(r.sqlite.iter().filter_map(|row| {
+            }).collect();
+            fields.insert("errors_by_kind".into(), Value::Array(kinds));
+            fields.insert("refusals".into(), json!(r.db_errors.get(DbKind::Rejected as usize).map(ErrorCount::count)));
+            let codes = r.sqlite.iter().filter_map(|row| {
                 let reads = row.reads.count();
                 let writer_jobs = row.writer_jobs.count();
                 (reads + writer_jobs != 0).then(|| json!({"code": row.code.load(Relaxed), "reads": reads, "writer_jobs": writer_jobs,
                     "last_ms": row.reads.last_ms.load(Relaxed).max(row.writer_jobs.last_ms.load(Relaxed))}))
-            }).collect());
-            store["uncoded_writer_errors"] = json!({"count": r.uncoded_writer.count(), "last_ms": r.uncoded_writer.last_ms.load(Relaxed)});
-            store["sqlite_overflow"] = json!(r.sqlite_overflow.count());
+            }).collect();
+            fields.insert("sqlite_errors".into(), Value::Array(codes));
+            fields.insert("uncoded_writer_errors".into(), json!({"count": r.uncoded_writer.count(), "last_ms": r.uncoded_writer.last_ms.load(Relaxed)}));
+            fields.insert("sqlite_overflow".into(), json!(r.sqlite_overflow.count()));
         }
         store
     }).collect();
@@ -357,6 +360,7 @@ pub fn snapshot(args: &str) -> Value {
         "op_ns_soft": defaults::num("io.op_ns_soft"), "op_ns_hard": defaults::num("io.op_ns_hard")}, "bench": bench, "stores": stores, "clients": clients})
 }
 
+#[cfg(test)]
 #[test]
 #[allow(clippy::panic)] // Missing registry slots are a fixture failure.
 fn sqlite_overflow_preserves_existing_codes() {
