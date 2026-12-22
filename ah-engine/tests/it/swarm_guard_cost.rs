@@ -382,3 +382,29 @@ fn two_guard_processes_observe_the_same_tracker_without_rewriting_it() {
     });
     assert_eq!(std::fs::read(path).unwrap(), before);
 }
+
+#[test]
+fn empty_launch_list_skips_only_the_ceiling_tracker_read() {
+    for (case, settings, want_reads, want_code) in [("empty-ceiling", NO_CAP, 0, 0), ("empty-owner-cap", r#"{"guards":{"maxConcurrentAgents":1}}"#, 1, 2)] {
+        let h = scratch(case);
+        put(&h, ".anti-hall/settings.json", settings);
+        put(&h, "t.jsonl", "{}\n");
+        tracked_spread(&h, 2);
+        put(
+            &h,
+            ".anti-hall/logic/lib/99-count.js",
+            r#"
+            (function () {
+                var original = ah.transcript.trackedAgents, calls = 0;
+                function save() { ah.state.writeAtomic('.anti-hall/tracker-count.json', JSON.stringify(calls)); }
+                ah.transcript.agents = function () { save(); return { rows: [], unsure: false }; };
+                ah.transcript.trackedAgents = function (p) { calls++; save(); return original(p); };
+            })();
+        "#,
+        );
+        let (code, out, err) = check(&h, &[]);
+        assert_eq!(code, want_code, "{case}: {out} {err}");
+        let count = std::fs::read_to_string(h.join(".anti-hall/tracker-count.json")).unwrap();
+        assert_eq!(count.trim(), want_reads.to_string(), "{case}");
+    }
+}

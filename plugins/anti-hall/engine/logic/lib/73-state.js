@@ -2314,6 +2314,9 @@ function swgRunning(p) {
   var found = swgSnapAgents(p, tp);
   if (found === null) return null;
   if (found.unsure) { ah.unable('swarm-guard:ceiling_agents_unsure'); return null; }
+  // The ceiling filters transcript launches. The independent owner cap
+  // still counts tracker-only children, even outside the launch window.
+  if (found.rows.length === 0) return { n: 0, names: [] };
   var tracked = swgSnapTracked(p), excluded = ah.cfg('spawn_ceiling.excluded_task_types'), unknownLive = !ah.cfg('spawn_ceiling.ignore_unknown_liveness');
   var rows = found.rows.filter(function (a) {
     if (excluded.indexOf(a.taskType) >= 0) return false;
