@@ -47,6 +47,16 @@
 > (`fable`/`opus`/`sonnet`/`haiku`) resolve to the newest in-family model; never pin an id.
 > Any "Opus 5 / Sonnet 5 / Haiku 4.5 is current" line above is historical.
 
+> **[UPDATE 2026-12-22 - Claude lineup moved to 5.6; supersedes the 2026-11-04 block above for Opus, Sonnet and Fable.]**
+> Verified against platform.claude.com/docs/en/about-claude/models/overview and
+> platform.claude.com/docs/en/about-claude/pricing (read 2026-12-22): **Opus 5.6** `claude-opus-5-6`
+> $4/$20 (5-minute cache write $5, cache read $0.20), 1M ctx / 128K out; **Sonnet 5.6**
+> `claude-sonnet-5-6` $2/$10 (cache write $2.50, read $0.10), 1M / 128K; **Fable 5.2** `claude-fable-5-2`
+> $8/$40 (cache write $10, read $0.20), 1M / 128K; **Haiku 5.5** `claude-haiku-5-5` unchanged. Opus 5.5
+> and Sonnet 5.5 are previous generation, same prices as their 5.6 successors. Only the Claude lineup was
+> re-checked here: the Codex lineup and `session.model_kb_audit_date` were not, so the date is unchanged.
+> Routing is unchanged: tier tokens (`fable`/`opus`/`sonnet`/`haiku`) resolve to the newest in-family model.
+
 ## TL;DR (verdict)
 
 - On **repo-scale real-world engineering** (SWE-bench Pro), **Opus 4.8 leads by ~10.6 pts**

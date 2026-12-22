@@ -3062,12 +3062,25 @@ fn orca_command_lookup_cost() {
     let cwd = repo.to_str().unwrap();
     let calls = Path::new(cwd).parent().unwrap().join("calls");
     let runs = || std::fs::read_to_string(&calls).unwrap_or_default().lines().filter(|l| l.starts_with("worktree current")).count();
+    use ah_engine::defaults::text;
     let close = "orca terminal close --terminal term_a1";
+    // The block-message adapter uses the default session suffix even for a payload with a session id.
+    let details = Path::new(cwd).parent().unwrap().join("home").join(text("paths.base_dir")).join(text("guardkit.details_dir")).join(format!(
+        "{}-{}{}",
+        text("command.hostcmd_guard"),
+        text("guardkit.details_session_default"),
+        text("guardkit.details_ext")
+    ));
     let check = |session: &str, command: &str| {
         let mut pairs = std::env::vars().filter(|(k, _)| k != "ORCA_AGENT_SESSION_ID").collect::<Vec<_>>();
         pairs.push(("ORCA_AGENT_SESSION_ID".into(), session.to_owned()));
         let env = ah_engine::reqenv::RequestEnv::from_pairs(pairs);
         let payload = serde_json::json!({"tool_name":"Bash","tool_input":{"command":command},"session_id":SID,"hook_event_name":"PreToolUse","cwd":cwd});
+        let is_close = command == close || command == "orca terminal close foo";
+        if is_close && details.exists() {
+            // A cached call has to save its own reason, even if it matches the previous one.
+            std::fs::write(&details, "").unwrap();
+        }
         let calls_before = runs();
         let before = sync_lookups_on_this_thread();
         let start = std::time::Instant::now();
@@ -3081,11 +3094,14 @@ fn orca_command_lookup_cost() {
         let blocked = matches!(result, Verdict::Block(_)) || matches!(result,Verdict::Exact(x) if x.code == 2);
 
         // A different guard blocking later must not mask a missing tab-close refusal.
-        if command == close || command == "orca terminal close foo" {
+        if is_close {
             let Verdict::Exact(reply) = result else { panic!("expected a tab-close refusal for {command}") };
             // The short form strips markup and moves the longer explanation to the details file.
             let heading = ah_engine::defaults::render("tab_close.msg_what", &[("cmd", &ah_engine::defaults::text("tab_close.entry"))]).replace('`', "");
             assert!(reply.err.contains(&heading), "expected {heading:?} for {command}, got {}", reply.err);
+            let saved = std::fs::read_to_string(&details).unwrap();
+            let why = if command == close { text("tab_close.msg_why_not_main") } else { text("tab_close.msg_why_form") };
+            assert!(saved.lines().any(|line| line == why), "expected {why:?} for {command}, got {saved}");
         }
         let sync = sync_lookups_on_this_thread() - before;
         let ops = runs() - calls_before;

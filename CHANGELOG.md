@@ -8,9 +8,17 @@ the update.
 
 ## Unreleased
 
+- Telemetry now prices Claude Opus 5.6 ($4/$20), Sonnet 5.6 ($2/$10) and Fable 5.2 ($8/$40) at their
+  own price rows. Previously `claude-opus-5-6` matched the `opus-5` row ($5/$25) and `claude-sonnet-5-6`
+  matched `sonnet-5`, so model-routing savings used the wrong rates. A version row such as `opus-5` now
+  prices only that version, with an optional date, provider-version or `[1m]` suffix
+  (`telemetry.price_version_row_re`, `telemetry.price_version_tail_re`); an unknown newer minor falls
+  to its family row (`opus`). The `fable` alias row now carries Fable 5.2 rates.
+
 - The command guard now blocks refused Orca tab closes and explains why.
   Previously a local variable hid the message function. The guard caught
-  the resulting error and let the command continue to later checks.
+  the resulting error and let the command continue to later checks, so a
+  refused close could run.
 
 - Claude and Codex now wait for a cold daemon on `SessionStart` so the first
   request can reset prompt deduplication after compaction or resume. The wait
