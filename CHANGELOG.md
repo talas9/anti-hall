@@ -54,7 +54,7 @@ Ships engine 0.3.61 and hook client 0.3.4.
 
 ### Telemetry
 
-- Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 are priced at their own rates. A version row such as `opus-5` now prices only that version (#1535).
+- Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 are priced at their own rates. A version row such as `opus-5` now prices only that version (#1535). A `telemetry.toml` you edited before the update keeps working without the new price settings (#1537).
 
 ### Build, tests and dependencies
 
