@@ -518,8 +518,8 @@ doc = "Prefix of the per-session no-stop state file under the per-user state dir
 value = "afk-nostop-"
 
 [afk.nostop_on_res]
-doc = "Owner prompts that order the session not to stop (regular expressions, case-insensitive; an unmatched prompt changes nothing). A match turns the session's no-stop state on."
-value = ["\\bno\\s+(?:more\\s+)?stopp?ing\\b", "\\b(?:you\\s+)?(?:are\\s+)?not\\s+(?:allowed|permitted)\\s+to\\s+(?:decide\\b.{0,40}\\bstopp?ing\\b|stop\\b)", "\\b(?:u|you)\\s+stop\\s+only\\s+when\\s+(?:i|we)\\b", "\\b(?:don'?t|do\\s+not|never)\\s+(?:you\\s+)?stop\\b", "\\bno\\s+blocking\\s+questions\\b.{0,80}\\b(?:stopp?ing|until)\\b", "\\bno\\s+more\\s+questions\\b.{0,60}\\badvisor\\b", "\\balways\\s+ask\\s+(?:the\\s+)?advisor\\b.{0,40}\\b(?:don'?t|do\\s+not)\\s+decide\\b"]
+doc = "Owner prompts that order the session not to stop (regular expressions, case-insensitive; an unmatched prompt changes nothing). A match turns the session's no-stop state on. A \"stop\" with an object after it (stop the server, stop running work) is no order."
+value = ["\\bno\\s+(?:more\\s+)?stopp?ing\\b", "\\b(?:you\\s+)?(?:are\\s+)?not\\s+(?:allowed|permitted)\\s+to\\s+(?:decide\\b.{0,40}\\bstopp?ing\\b|stop(?:\\s+working\\b|(?!\\w)(?=\\s*(?:$|[.!?,;:)\"'—–*-]|(?:until|till|unless|before|after|and|or|then|at|for|when|while|even|now|here|early|please|to\\s+(?:ask|wait|check)|asking|waiting|on\\s+your\\s+own)\\b))))", "\\b(?:u|you)\\s+stop\\s+only\\s+when\\s+(?:i|we)\\b", "\\b(?:don'?t|do\\s+not|never)\\s+(?:you\\s+)?stop(?:\\s+working\\b|(?!\\w)(?=\\s*(?:$|[.!?,;:)\"'—–*-]|(?:until|till|unless|before|after|and|or|then|at|for|when|while|even|now|here|early|please|to\\s+(?:ask|wait|check)|asking|waiting|on\\s+your\\s+own)\\b)))", "\\bno\\s+blocking\\s+questions\\b.{0,80}\\b(?:stopp?ing|until)\\b", "\\bno\\s+more\\s+questions\\b.{0,60}\\badvisor\\b", "\\balways\\s+ask\\s+(?:the\\s+)?advisor\\b.{0,40}\\b(?:don'?t|do\\s+not)\\s+decide\\b"]
 
 [afk.nostop_off_res]
 doc = "Owner prompts that end the no-stop state (regular expressions, case-insensitive): a stop or pause the owner allows. A prompt that also matches afk.nostop_on_res keeps the state on."

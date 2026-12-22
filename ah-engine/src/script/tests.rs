@@ -6268,6 +6268,32 @@ mod afk_mode {
         }
     }
 
+    /// T-1170: "do not stop running work for it" armed ten sessions. "stop" with an object after it orders nothing.
+    #[test]
+    fn a_stop_with_an_object_arms_no_no_stop() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let h = home("t1170-object");
+        drained();
+        let say = |p: &str| {
+            std::fs::remove_file(format!("{h}/.anti-hall/afk-nostop-s1.json")).ok();
+            run(&h, "UserPromptSubmit", json!({"prompt": p}), &[]);
+            nostop(&h)["on"] == json!(true)
+        };
+        for p in [
+            "do not stop running work for it",
+            "don't stop a run that is in flight",
+            "do not stop the agents",
+            "never stop the server",
+            "you are not allowed to stop the server",
+        ] {
+            assert!(!say(p), "{p}");
+        }
+        for p in ["do not stop", "don't stop until released", "do NOT stop. Next order", "don't stop working on the parser", "you are not allowed to stop."] {
+            assert!(say(p), "{p}");
+        }
+        crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    }
+
     /// T-1170: mail and notices of other agents are not the owner typing (the one test, notice_turn.non_owner_prompt_res): they arm no
     /// no-stop order, are not the advisor guard's last owner message and get no task-capture directive. An owner prompt that quotes such
     /// a message further down stays the owner's.
