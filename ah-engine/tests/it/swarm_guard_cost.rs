@@ -361,3 +361,24 @@ fn an_over_cap_spawn_is_still_refused_when_the_engine_runs_on_the_pristine_copy(
     assert_eq!(code, 2, "{out} {err}");
     assert!(out.contains("agents are running (limit 6, your guards.maxConcurrentAgents cap)"), "{out}");
 }
+
+#[test]
+fn two_guard_processes_observe_the_same_tracker_without_rewriting_it() {
+    let h = scratch("cost-parallel");
+    put(&h, ".anti-hall/settings.json", NO_CAP);
+    put(&h, "t.jsonl", &big_transcript());
+    tracked_spread(&h, 14);
+    let path = h.join(".anti-hall/agent-tracker/state.json");
+    let before = std::fs::read(&path).unwrap();
+    std::thread::scope(|scope| {
+        let check_one = || {
+            let (code, out, err) = check(&h, &[]);
+            assert_eq!(code, 2, "{out} {err}");
+            assert_eq!(block_count(&out), Some(14), "{out}");
+        };
+        let other = scope.spawn(check_one);
+        check_one();
+        other.join().unwrap();
+    });
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}

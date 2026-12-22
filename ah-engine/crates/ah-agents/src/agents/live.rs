@@ -13,7 +13,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// One live session of the host's registry.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     /// Process id of the live session.
     pub pid: u32,
@@ -283,6 +283,12 @@ fn codex_turns(a: &mut Agent) {
 /// ended or it has been quiet too long. Its transcript format is not the Claude one, so no tokens or tool calls are read: only the
 /// state, the working directory and the age. The file is read again only when its mtime or size changed.
 pub fn codex_state(env: &Env, a: &mut Agent, mtime: u64) {
+    codex_state_with_tail(env, a, mtime, None);
+}
+
+/// A guard can supply the same sliding rollout window assembled from an
+/// unchanged prefix and the bytes appended since its previous call.
+pub(super) fn codex_state_with_tail(env: &Env, a: &mut Agent, mtime: u64, window: Option<&[u8]>) {
     let cx = defaults::raw("agent_tracker.codex");
     a.source = defaults::raw("agent_tracker.sources").str_field("codex").into();
     a.last_output_ms = mtime;
@@ -308,8 +314,10 @@ pub fn codex_state(env: &Env, a: &mut Agent, mtime: u64) {
             a.codex_parented = src.is_some_and(|s| wait.get("parents").and_then(|v| v.get(origin)).is_some_and(|v| v.strings().contains(&s)));
             a.codex_exec = cx.get("exec_originators").map(V::strings).unwrap_or_default().contains(&origin);
         }
-        let text = tail(&a.path).unwrap_or_default();
-        a.codex_terminal = turn_ended(cx, &text);
+        a.codex_terminal = match window {
+            Some(bytes) => turn_ended(cx, &String::from_utf8_lossy(bytes)),
+            None => turn_ended(cx, &tail(&a.path).unwrap_or_default()),
+        };
         super::codex_wait::refresh(a, size);
         a.codex_stamp = (mtime, size);
     }

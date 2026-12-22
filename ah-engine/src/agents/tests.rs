@@ -8865,3 +8865,144 @@ fn n1323_a_report_to_the_primary_is_an_outcome() {
     let a = agent(&st, "w1");
     assert_eq!((a.reports, a.progress), (1, weight("report")), "a report to the primary counts (case-insensitive)");
 }
+
+#[test]
+fn guard_projection_tracks_appends_rotations_truncations_and_registry_changes() {
+    let h = home("guard-projection");
+    let mut e = env(&h, now0());
+    let p = sess(&h, "worker");
+    let read = |e: &Env| guard_rows(e, "s", "parent.jsonl", "");
+    let mut st = State::default();
+    save_state(&e, &st);
+    assert!(read(&e).is_empty());
+    let worker =
+        Agent { id: "worker".into(), parent: "s".into(), kind: kind_name("subagent").into(), path: p.to_string_lossy().into_owned(), ..Default::default() };
+    st.agents.insert(worker.id.clone(), worker);
+    let running = prompt(e.now_ms, "");
+    let done = asst(e.now_ms, "a", 0, 0, json!([]), Some("end_turn"));
+    write(&p, std::slice::from_ref(&running));
+    save_state(&e, &st);
+    assert_eq!(read(&e)[0]["state"], state_name("running"));
+    append(&p, std::slice::from_ref(&done));
+    assert_eq!(read(&e)[0]["state"], state_name("done"));
+    write(&p, std::slice::from_ref(&running));
+    assert_eq!(read(&e)[0]["state"], state_name("running"));
+    let next = sess(&h, "next");
+    write(&next, &[done]);
+    std::fs::rename(next, &p).unwrap();
+    assert_eq!(read(&e)[0]["state"], state_name("done"));
+    assert_eq!(read(&e)[0]["known"], true);
+    e.now_ms += lim("active_window_ms") + 1;
+    assert_eq!(read(&e)[0]["known"], false);
+    st.agents.clear();
+    st.agents.insert("s".into(), Agent { id: "s".into(), kind: kind_name("main").into(), path: p.to_string_lossy().into_owned(), ..Default::default() });
+    save_state(&e, &st);
+    assert_eq!(read(&e)[0]["state"], state_name("waiting"));
+    std::fs::create_dir_all(h.join(pth("sessions"))).unwrap();
+    assert_eq!(read(&e)[0]["state"], state_name("dead"));
+}
+
+#[test]
+fn guard_projection_keeps_partial_lines_pending_and_recomputes_undated_activity() {
+    let h = home("guard-partial");
+    let mut e = env(&h, now0());
+    let p = sess(&h, "s");
+    let mut st = State::default();
+    st.agents.insert("s".into(), Agent { id: "s".into(), kind: kind_name("main").into(), path: p.to_string_lossy().into_owned(), ..Default::default() });
+    save_state(&e, &st);
+    let read = |e: &Env| guard_rows(e, "s", "", "");
+    std::fs::write(&p, format!("{}\n{{\"type\":", prompt(e.now_ms, ""))).unwrap();
+    assert_eq!(read(&e)[0]["known"], false);
+    append(&p, &["\"assistant\"}".into()]);
+    assert_eq!(read(&e)[0]["known"], true);
+    e.now_ms += lim("active_window_ms") + 1;
+    assert_eq!(read(&e)[0]["lastSeenMs"], e.now_ms);
+}
+
+#[test]
+#[ignore = "matched cold and warm guard_rows CPU measurement"]
+fn guard_projection_live_size_cpu() {
+    let h = home("guard-cpu");
+    let e = env(&h, now0());
+    let mut st = State::default();
+    for i in 0..813 {
+        let id = format!("agent-{i}");
+        let path = sess(&h, &id);
+        if i < 3 {
+            write(&path, &vec![prompt(e.now_ms, "work"); 8000]);
+        }
+        st.agents.insert(
+            id.clone(),
+            Agent {
+                id,
+                parent: if i < 65 { "s" } else { "other" }.into(),
+                kind: kind_name("subagent").into(),
+                path: path.to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+        );
+    }
+    let padding = (12_249_335 - serde_json::to_vec(&st).unwrap().len()) / st.agents.len();
+    for a in st.agents.values_mut() {
+        a.last_reply = "x".repeat(padding);
+    }
+    let mut cold = 0;
+    let mut warm = 0;
+    for _ in 0..10 {
+        save_state(&e, &st);
+        let start = crate::limits::thread_cpu_us();
+        let expected = guard_rows(&e, "s", "", "");
+        let mid = crate::limits::thread_cpu_us();
+        let actual = guard_rows(&e, "s", "", "");
+        cold += mid - start;
+        warm += crate::limits::thread_cpu_us() - mid;
+        assert_eq!(actual, expected);
+        assert_eq!(actual.len(), 65);
+    }
+    eprintln!("{} bytes, 813 agents, CPU us/call cold={} warm={}", serde_json::to_vec(&st).unwrap().len(), cold / 10, warm / 10);
+}
+
+#[test]
+fn guard_projection_codex_tail_and_quiet_time_follow_the_current_call() {
+    let h = home("guard-codex");
+    let mut e = env(&h, now0());
+    let p = sess(&h, "cx");
+    let mut st = State::default();
+    st.agents.insert("cx".into(), Agent { id: "cx".into(), kind: kind_name("codex").into(), path: p.to_string_lossy().into_owned(), ..Default::default() });
+    save_state(&e, &st);
+    write(&p, &[r#"{"type":"session_meta","payload":{"originator":"codex_exec"}}"#.into(), r#"{"type":"task_started"}"#.into()]);
+    let read = |e: &Env| guard_rows(e, "cx", "", "");
+    let source_time = crate::checks::agent_scan::mtime_ms(&p).unwrap() as u64;
+    e.now_ms = source_time;
+    assert_eq!(read(&e)[0]["state"], state_name("running"));
+    e.now_ms += lim("codex_done_after_ms") + 1;
+    assert_eq!(read(&e)[0]["state"], state_name("done"));
+    e.now_ms = source_time;
+    assert_eq!(read(&e)[0]["state"], state_name("running"));
+    append(&p, &[r#"{"type":"task_complete"}"#.into()]);
+    assert_eq!(read(&e)[0]["state"], state_name("done"));
+    append(&p, &[r#"{"type":"task_started"}"#.into()]);
+    assert_eq!(read(&e)[0]["state"], state_name("running"));
+}
+
+#[test]
+fn guard_projection_rejects_a_regrown_transcript_with_the_same_last_row() {
+    let h = home("guard-regrow");
+    let e = env(&h, now0());
+    let p = sess(&h, "worker");
+    let mut st = State::default();
+    st.agents.insert(
+        "w".into(),
+        Agent { id: "w".into(), parent: "s".into(), kind: kind_name("subagent").into(), path: p.to_string_lossy().into_owned(), ..Default::default() },
+    );
+    save_state(&e, &st);
+    let guard = || guard_rows(&e, "s", "", "");
+    let filler = json!({"padding":"x".repeat(defaults::num("agent_scan.cache_fingerprint_bytes") as usize)}).to_string();
+    let done = asst(e.now_ms, "a", 0, 0, json!([]), Some("end_turn"));
+    let running = format!("{:width$}", prompt(e.now_ms, ""), width = done.len());
+    assert_eq!(running.len(), done.len());
+    write(&p, &[running, filler.clone()]);
+    assert_eq!(guard()[0]["state"], state_name("running"));
+    write(&p, &[done, filler, "{}".into()]);
+    assert_eq!(guard()[0]["state"], state_name("done"));
+}

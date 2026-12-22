@@ -733,3 +733,9 @@ value = "Your Codex job {lead} has waited {age} on helpers. Collect the availabl
 [agent_tracker.registry_dirs]
 doc = "Further live-session registries read beside agent_tracker.paths.sessions, so a session that runs under another Claude configuration directory (a profile) is still seen as live. patterns: home-relative directories, where a path part equal to wildcard matches any one directory. config_env: the variable naming this process's own configuration directory; config_sessions: its registry sub-directory. Duplicates (same real directory, same pid and session) count once."
 value = { patterns = ["Library/Application Support/orca/claude-profiles/*/home/sessions"], wildcard = "*", config_env = "CLAUDE_CONFIG_DIR", config_sessions = "sessions" }
+
+[agent_tracker.guard_cache_entry_bytes]
+doc = "Largest estimated projection of a session, its children and its working directory kept between guard calls. Larger requests still get the full answer. Zero disables reuse."
+value = 4194304
+min = 0
+unit = "bytes"
