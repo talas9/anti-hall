@@ -619,7 +619,7 @@ mod tests {
         for c in odd {
             let cmd = format!("{c}a{c}b c{c}");
             assert_eq!(tokenize(&cmd), vec![format!("{c}a{c}b"), format!("c{c}")], "U+{:04X}", c as u32);
-            assert!(differences(&[cmd.clone()]).is_empty(), "reference and native agree on {cmd:?}");
+            assert!(differences(std::slice::from_ref(&cmd)).is_empty(), "reference and native agree on {cmd:?}");
         }
         assert_eq!(tokenize(" \ta\t b\nc "), ["a", "b", "c"]);
     }
