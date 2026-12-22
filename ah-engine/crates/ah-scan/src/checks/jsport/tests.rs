@@ -267,3 +267,43 @@ fn a_child_submodule_worktree_never_resolves_as_the_primary_checkout() {
 
     crate::discard::harmless(std::fs::remove_dir_all(&base)); // keep: cleanup that raced; an absent dir is the goal state
 }
+
+/// T-1170: `worktreeConfig = true` in the common config is not a `core.worktree`: a subfolder of a linked worktree resolves to the
+/// worktree root. A real `[core] worktree` stays unsure.
+#[test]
+fn worktree_config_is_not_a_core_worktree_key() {
+    let git = |cwd: &std::path::Path, args: &[&str]| {
+        let o = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    let base = crate::testtmp::path(format!("ah-wtcfg-{}", std::process::id()));
+    crate::discard::harmless(std::fs::remove_dir_all(&base)); // keep: a leftover from an aborted run; an absent dir is the goal state
+    std::fs::create_dir_all(base.join("main")).unwrap();
+    let tmp = std::fs::canonicalize(&base).unwrap();
+    let main = tmp.join("main");
+    git(&main, &["init", "-q"]);
+    std::fs::write(main.join("a"), "a").unwrap();
+    git(&main, &["add", "a"]);
+    git(&main, &["commit", "-qm", "i"]);
+    let linked = tmp.join("linked");
+    git(&main, &["worktree", "add", "-q", linked.to_str().unwrap(), "-b", "lane"]);
+    git(&main, &["config", "extensions.worktreeConfig", "true"]);
+    let deep = linked.join("src/deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    let env = crate::reqenv::RequestEnv::from_pairs([("HOME", "/nonexistent-home")]);
+    let resolve = || super::ident::resolve_context(deep.to_str().unwrap(), true, &env);
+    let c = resolve();
+    assert_eq!((c.worktree_root.as_deref(), c.unsure), (linked.to_str(), false), "{c:?}");
+    let config = main.join(".git/config");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text.replacen("[core]", "[core]\n\tworktree = /elsewhere", 1)).unwrap();
+    assert!(resolve().unsure, "a real core.worktree is not followed");
+    crate::discard::harmless(std::fs::remove_dir_all(&base)); // keep: cleanup that raced; an absent dir is the goal state
+}
