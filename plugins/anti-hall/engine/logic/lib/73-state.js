@@ -2868,15 +2868,27 @@ var dord = {
       if (typeof r.name === 'string' && r.name !== '') set['n:' + r.name.trim().toLowerCase()] = true;
       if (typeof r.id === 'string' && r.id !== '') set['n:' + r.id.toLowerCase()] = true;
     });
-    // the task ids this session's own transcript created or updated (TaskCreate result / TaskUpdate tool use): the only tasks of a shared list
-    // it may adopt by owner name
-    var tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
-    if (tp !== '' && ah.fs.size(tp)) {
-      var r = ah.transcript.tasks(tp, 'state', ah.cfgNum('taskstate.tail_bytes'), 0, typeof p.session_id === 'string' ? p.session_id : '');
-      if (r && !r.unreadable && Array.isArray(r.tasks)) r.tasks.forEach(function (t) { if (t && t.id !== undefined && t.id !== null) set['t:' + String(t.id)] = true; });
-      if (r && !r.unreadable && Array.isArray(r.created)) r.created.forEach(function (n) { set['t:' + String(n)] = true; });
-    }
+    // the only tasks of a shared list it may adopt by owner name
+    Object.keys(dord.touched(p)).forEach(function (id) { set['t:' + id] = true; });
     return set;
+  },
+  // The task ids this session's own transcript created or updated (TaskCreate result / TaskUpdate tool use), as {id: true}. Empty when the
+  // transcript cannot be read.
+  touched: function (p) {
+    var ids = {}, tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
+    if (tp === '' || !ah.fs.size(tp)) return ids;
+    var r = ah.transcript.tasks(tp, 'state', ah.cfgNum('taskstate.tail_bytes'), 0, typeof p.session_id === 'string' ? p.session_id : '');
+    if (r && !r.unreadable && Array.isArray(r.tasks)) r.tasks.forEach(function (t) { if (t && t.id !== undefined && t.id !== null) ids[String(t.id)] = true; });
+    if (r && !r.unreadable && Array.isArray(r.created)) r.created.forEach(function (n) { ids[String(n)] = true; });
+    return ids;
+  },
+  // How many completed tasks this session may delete: those it created or updated. One an earlier session left in the list is not its own
+  // (it must never delete it), so it never counts toward an order to prune. The transcript is read only when the whole count is over `limit`.
+  ownDone: function (p, tasks, limit) {
+    var done = tasks.filter(tk.isDone);
+    if (!(isFinite(limit) && limit > 0 && done.length > limit)) return done.length;
+    var mine = dord.touched(p);
+    return done.filter(function (t) { return mine[String(t.id)] === true; }).length;
   },
   isOwn: function (owner, own) {
     // a coordinator-looking name (`main`) is NOT adopted: in a shared named list another session's coordinator holds tasks under that name too,

@@ -606,7 +606,7 @@ function tgEnforce(p, out) {
   }
   var reason = '';
   if (pruneOn) {
-    var limit = ah.settings.num('task_guard.prune_setting'), done = tasks.filter(tk.isDone).length;
+    var limit = ah.settings.num('task_guard.prune_setting'), done = dord.ownDone(p, tasks, limit);
     var shown = adv.load(sessionId).kinds[ah.cfg('advisory.kind_task_guard_prune')];
     var wasShown = jx.isObj(shown) && typeof shown.n === 'number' && shown.n > 0;
     if (isFinite(limit) && limit > 0 && done > limit && wasShown) {

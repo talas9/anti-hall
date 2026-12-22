@@ -12,6 +12,7 @@ the update.
 
 ## Unreleased (plugin)
 
+- The order to delete completed tasks counts only tasks this session created or updated. Tasks an earlier session left in the shared list no longer hold a Stop that nothing allowed could clear (T-1136).
 - The line that answers a handover request in a prompt now says it comes from the words of the message, not from a context limit (T-1170).
 - Two texts fit the Opus 5.6 prompting guide (T-1171): a new file the task needs no longer asks for a confirmation as "new scope", and the model policy no longer says that effort defaults to high (it differs per model; Opus 5.6 defaults to medium).
 - A task created under the exact title of one saved task is no longer refused for its form: it is that task, with its number and priority (T-1170).

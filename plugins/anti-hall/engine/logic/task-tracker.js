@@ -383,7 +383,7 @@ function ttFresh(home, tp, sessionRaw, p) {
   var tr = ttTrack(home, sessionRaw, tp, tasks);
   plan.track = tr.apply;
   // the prune-the-list note: a state table keyed on the done-count, so it reaches the model once per list change, not every prompt
-  var pruneLine = '', pruneAfter = ah.settings.num('task_guard.prune_setting'), doneCount = tasks.filter(tk.isDone).length;
+  var pruneLine = '', pruneAfter = ah.settings.num('task_guard.prune_setting'), doneCount = dord.ownDone(p, tasks, pruneAfter);
   if (isFinite(pruneAfter) && pruneAfter > 0 && doneCount > pruneAfter) pruneLine = text.render(ttT('prune_line'), { n: doneCount, limit: String(pruneAfter) });
   var open = tasks.filter(tk.isOpen);
   if (open.length === 0) return { tasks: tasks, open: 0, demand: '', openLine: '', pruneLine: pruneLine, plan: plan };
