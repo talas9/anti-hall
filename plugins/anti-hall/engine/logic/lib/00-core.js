@@ -3168,17 +3168,19 @@ function splitSegmentsDetailedJs(cmd) {
   // the newline that ended the last skipped comment (see escapedJs)
   let floor = 0;
 
-  // inside `[[ … ]]`, and how many `case … esac` are open: there a `)` may be part of a pattern
-  let test = false, cases = 0;
+  // inside `[[ … ]]`, and the open `case … esac`: there a `)` may be part of a pattern. One entry per open `case`: the number of
+  // `(` open around it, -1 when the word may not be the keyword
+  let test = false;
+  const cases = [];
 
   function flush(delim) {
     const cur = cs();
     if (cur.trim().length) {
-      cur.split(/[ \t\n]+/).filter(Boolean).forEach(function (w, k) {
+      cur.split(/[ \t\n]+/).filter(Boolean).forEach(function (w, k, words) {
         if (w === '[[') test = true;
         else if (w === ']]') test = false;
-        else if (w === 'case') cases++;
-        else if (w === 'esac' && k === 0 && cases > 0) cases--;
+        else if (w === 'case') cases.push(k === 0 || words[k + 2] === 'in' ? parens.length : -1);
+        else if (k === 0 && /^esac($|[<>])/.test(w)) cases.pop();
       });
       segments.push(cur); delims.push(delim);
     }
@@ -3237,7 +3239,7 @@ function splitSegmentsDetailedJs(cmd) {
     // hide a real command; staying literal is the strict fallback. The `)` of `$(`, `<(` or `a=(` is inside a word (`$(echo a)#b` is
     // the word `a#b`). Mid-word `#` (`a#b`, `$#`, `${#x}`, `x=#`) stays code. The newline that ends the comment is left for the
     // normal `\n` split below.
-    if (c === '#' && !nest.length && !inTick && (crlf === 0 || crlf !== i) && commentStartJs(cmd, i, test || cases > 0 ? 0 : closed, floor)) {
+    if (c === '#' && !nest.length && !inTick && (crlf === 0 || crlf !== i) && commentStartJs(cmd, i, test || cases.length ? 0 : closed, floor)) {
       const nl = cmd.indexOf('\n', i);
       i = nl === -1 ? n : nl;
       floor = i;
@@ -3276,11 +3278,16 @@ function splitSegmentsDetailedJs(cmd) {
     if (c === ')' || c === '(' || c === '{' || c === '}') {
       if (c === '(' || c === '{') nest.push(c);
       else if (nest.length && nest[nest.length - 1] === (c === ')' ? '(' : '{')) nest.pop();
+      // flush first: the segment that ends here may hold the `case` this `)` belongs to
+      flush('group');
       if (c === '(') openParenJs(parens, cmd, i, floor, closed);
-      else if (c === ')') { if (parens.length ? parens.pop() : true) closed = i + 1; }
-      flush('group'); i++; continue;
+      else if (c === ')') {
+        if (cases.length && cases[cases.length - 1] === parens.length) closed = i + 1; // the `)` of a case pattern
+        else if (parens.length ? parens.pop() : true) closed = i + 1;
+      }
+      i++; continue;
     }
-    if (c === '$' && c2 === '(') { nest.push('('); parens.push(false); flush('subst'); i += 2; continue; }
+    if (c === '$' && c2 === '(') { nest.push('('); flush('subst'); parens.push(false); i += 2; continue; }
     if (c === '`') { inTick = !inTick; flush('subst'); i++; continue; }
     // `$[ … ]` (legacy arithmetic) is a nesting context too: a `#` inside it
     // is not a comment, so it must not be stripped as one.

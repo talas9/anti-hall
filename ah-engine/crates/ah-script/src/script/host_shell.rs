@@ -343,9 +343,12 @@ struct Splitter {
     /// The subshells open here (`(`, `$(` or a backtick, and its number).
     open: Vec<(char, usize)>,
     scopes: Scopes,
-    /// Inside `[[ … ]]`, and how many `case … esac` are open: there a `(` after a newline or a `|` can be part of a pattern.
+    /// For each open `(`: whether it is a subshell.
+    parens: Vec<bool>,
+    /// Inside `[[ … ]]`, and the open `case … esac`: there a `(` after a newline or a `|` can be part of a pattern.
     test: bool,
-    cases: usize,
+    /// One per open `case`, with the number of `(` open around it; `None` when the word may not be the keyword.
+    cases: Vec<Option<usize>>,
 }
 
 /// The subshells around the segments of one split. Kept as a tree, so it grows with the text and not with the square of its nesting.
@@ -370,12 +373,15 @@ impl Splitter {
 
     /// Follow the `[[` and `case` words of the segment that ends here.
     fn note_words(&mut self) {
-        for (k, word) in self.cur.split(shell_blank).filter(|w| !w.is_empty()).enumerate() {
-            match word {
+        let words: Vec<&str> = self.cur.split(shell_blank).filter(|w| !w.is_empty()).collect();
+        for (k, word) in words.iter().enumerate() {
+            match *word {
                 "[[" => self.test = true,
                 "]]" => self.test = false,
-                "case" => self.cases += 1,
-                "esac" if k == 0 => self.cases = self.cases.saturating_sub(1),
+                "case" => self.cases.push((k == 0 || words.get(k + 2) == Some(&"in")).then_some(self.parens.len())),
+                w if k == 0 && w.strip_prefix("esac").is_some_and(|r| r.is_empty() || r.starts_with(['<', '>'])) => {
+                    self.cases.pop();
+                }
                 _ => {}
             }
         }
@@ -383,7 +389,12 @@ impl Splitter {
 
     /// Whether a `)` here may be part of a pattern, so that only a word start begins a comment.
     fn in_pattern_text(&self) -> bool {
-        self.test || self.cases > 0
+        self.test || !self.cases.is_empty()
+    }
+
+    /// Whether a `)` here closes a case pattern: no `(` was opened since its `case`. It ends no subshell.
+    fn ends_pattern(&self) -> bool {
+        self.cases.last() == Some(&Some(self.parens.len()))
     }
 
     fn enter(&mut self, kind: char) {
@@ -421,9 +432,9 @@ fn split(text: &str) -> Splitter {
     let (mut i, mut in_single, mut in_double, mut in_tick) = (0usize, false, false, false);
     let mut nest: Vec<char> = Vec::new();
     let mut esc_end: i64 = -1;
-    // for each open `(` of `nest`: whether it is a subshell; `closed`: just after the last `)` that ended one; `crlf`: just after the
+    // `closed`: just after the last `)` that ended one; `crlf`: just after the
     // last CR LF continuation, which is read as a blank that starts no comment
-    let (mut parens, mut closed, mut crlf) = (Vec::<bool>::new(), 0usize, 0usize);
+    let (mut closed, mut crlf) = (0usize, 0usize);
     // the newline that ended the last skipped comment (see `escaped`)
     let mut floor = 0usize;
     // the pending heredoc: (end of its opener line, end of its body)
@@ -566,24 +577,28 @@ fn split(text: &str) -> Splitter {
             } else if nest.last() == Some(&(if c == ')' { '(' } else { '{' })) {
                 nest.pop();
             }
-            if c == '(' {
-                open_paren(&mut parens, &cmd, i, floor, closed);
-            } else if c == ')' && parens.pop().unwrap_or(true) {
-                closed = i + 1;
-            }
+            // flush first: the segment that ends here may hold the `case` this `)` belongs to
             sp.flush("group");
             if c == '(' {
+                open_paren(&mut sp.parens, &cmd, i, floor, closed);
                 sp.enter('(');
             } else if c == ')' {
-                sp.leave('(');
+                if sp.ends_pattern() {
+                    closed = i + 1;
+                } else {
+                    if sp.parens.pop().unwrap_or(true) {
+                        closed = i + 1;
+                    }
+                    sp.leave('(');
+                }
             }
             i += 1;
             continue;
         }
         if c == '$' && c2 == Some('(') {
             nest.push('(');
-            parens.push(false);
             sp.flush("subst");
+            sp.parens.push(false);
             sp.enter('(');
             i += 2;
             continue;
@@ -873,6 +888,25 @@ mod tests {
         assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree");
         let many: String = (0..5000).map(|k| format!("$(c{k}) ")).collect();
         assert_eq!(substitutions(&format!("echo {many}# c\necho $\\\n(z)")).len(), 5001);
+    }
+
+    /// T-1148: the `)` of a case pattern ends no subshell, so what follows in the case is still judged inside it.
+    #[test]
+    fn a_case_pattern_ends_no_subshell_t1148() {
+        for cmd in [
+            "(cd /x; case a in a) git commit -m y;; esac); ls",
+            "$(cd /x; case a in (a) git commit -m y;; esac); ls",
+            "(cd /x; true; then case $v in a|b) git commit -m y;; esac); ls",
+        ] {
+            let (segs, _, scopes) = split_scoped(cmd);
+            let of = |want: &str| scopes.of[segs.iter().position(|s| s.trim() == want).unwrap_or_else(|| panic!("{want} in {segs:?}"))];
+            assert!(of("cd /x") != 0 && of("git commit -m y") == of("cd /x"), "{cmd:?}: {segs:?} {scopes:?}");
+            assert_eq!(of("ls"), 0, "{cmd:?}: {segs:?} {scopes:?}");
+        }
+        // the `)` of `$(` still ends no word after the case in it: the `#` stays text
+        let cmd = "echo $(case a in a) :;; esac)#b; npm test";
+        assert_eq!(split_detailed(cmd).0, ["echo ", "case a in a", " :", " esac", "#b", " npm test"], "{cmd:?}");
+        assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree");
     }
 
     /// T-1148: what the scopes hold grows with the number of segments, not with the square of the nesting.
