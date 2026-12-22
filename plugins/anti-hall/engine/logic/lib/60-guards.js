@@ -2470,11 +2470,41 @@ var wd = {
     }
     return saw;
   },
+  // `cmd` without its unquoted shell comments (`# ...` to the end of the line; the newline stays). A `#` starts one only at the start of
+  // a word: not inside quotes, `$'..'`, `${..}`, after an escape or inside a word. Where the reading is unsure (a backtick, `$(` inside
+  // double quotes, an unclosed quote) the command is returned as it is, so a write is never dropped.
+  stripComments: function (cmd) {
+    if (cmd.indexOf('#') < 0) return cmd;
+    var out = '', q = '', start = true, depth = 0, from = 0;
+    for (var i = 0; i < cmd.length; i++) {
+      var c = cmd.charAt(i), d = cmd.charAt(i + 1);
+      if (q === "'") { if (c === "'") q = ''; continue; }
+      if (c === '\\') { i++; if (d !== '\n') start = false; continue; }
+      if (q === 'ansi') { if (c === "'") q = ''; continue; }
+      if (c === '`' || (q === '"' && c === '$' && d === '(')) return cmd;
+      if (q === '"') { if (c === '"') q = ''; continue; }
+      if (c === '#' && start && depth === 0) {
+        var end = cmd.indexOf('\n', i);
+        out += cmd.slice(from, i);
+        from = end < 0 ? cmd.length : end;
+        i = from - 1;
+        continue;
+      }
+      start = c === ' ' || c === '\t' || c === '\n' || c === ';' || c === '&' || c === '|';
+      if (c === "'" || c === '"') q = c;
+      else if (c === '$' && d === "'") { q = 'ansi'; i++; }
+      else if (c === '$' && d === '$') i++;
+      else if (c === '$' && d === '{') { depth++; i++; }
+      else if (c === '}' && depth > 0) depth--;
+    }
+    return q === '' && depth === 0 ? out + cmd.slice(from) : cmd;
+  },
   // ---- the files a command writes (GH #794: the work count names real files, never command strings) ----
   // The command split into simple commands at `&&`, `||`, `;`, `|` (not the `|` of a `>|` clobber redirect), a newline, a lone `&`, a parenthesis, a backtick or `$(`, cut where the
   // quote-blanked copy shows the separator (a separator inside a quoted span is text).
-  segments: function (cmd) {
-    var n = wd.neutralize(cmd), out = [], from = 0, re = /&&|\|\||;|(?<!>)\||\n|(?<![<>&])&(?![&>])|\$\(|[()`]/g, m;
+  // Shell comments are left out, unless `keepComments` (a text whose heredoc bodies could not be told apart from code).
+  segments: function (text, keepComments) {
+    var cmd = keepComments ? text : wd.stripComments(text), n = wd.neutralize(cmd), out = [], from = 0, re = /&&|\|\||;|(?<!>)\||\n|(?<![<>&])&(?![&>])|\$\(|[()`]/g, m;
     while ((m = re.exec(n)) !== null) { out.push(cmd.slice(from, m.index)); from = m.index + m[0].length; }
     out.push(cmd.slice(from));
     return out;
@@ -2690,11 +2720,11 @@ var wd = {
   // directory, `patch`, `git apply`, `xargs sed -i`, `git stash pop`...) is `{abs: null, kind: 'unknown'}`: it counts as ONE unknown project
   // file, never zero (GH #794: a write the count cannot see makes the session look stale, not idle).
   bashWrites: function (cmd, cx, depth) {
-    var body = cmd;
-    if (cmd.indexOf('<<') >= 0) { var st = wd.stripHeredocBodies(cmd); if (st !== null) body = st; }
+    var body = cmd, unsplit = false;
+    if (cmd.indexOf('<<') >= 0) { var st = wd.stripHeredocBodies(cmd); if (st !== null) body = st; else unsplit = true; }
     var verbs = ah.cfg('workdetect.bash_write_verbs'), wrappers = ah.cfg('workdetect.bash_wrappers'), builtins = ah.cfg('workdetect.assign_builtins');
     var shells = ah.cfg('workdetect.shell_verbs'), emptyVerbs = ah.cfg('workdetect.empty_redirect_verbs'), out = [], vars = {};
-    var segs = wd.segments(body), dir = cx.cwd, level = depth || 0;
+    var segs = wd.segments(body, unsplit), dir = cx.cwd, level = depth || 0;
     for (var i = 0; i < segs.length; i++) {
       var seg = segs[i];
       if (!seg.trim()) continue;

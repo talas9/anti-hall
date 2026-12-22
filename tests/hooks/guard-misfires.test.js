@@ -170,3 +170,25 @@ test('model_routing: a description that starts with a write verb is a write', ()
   for (const yes of ['Update the live config', 'set the flag in the live settings', ' Apply the patch']) assert.equal(re.test(yes), true, yes);
   for (const no of ['Research the settings', 'read-only update check', 'Updates since last week', 'fix-list survey']) assert.equal(re.test(no), false, no);
 });
+
+// The shared shell write parser (lib/60-guards.js `wd`), run from the shipped source with the real defaults.
+function parser(extra) {
+  const src = fs.readFileSync(path.join(ENGINE, 'logic/lib/60-guards.js'), 'utf8');
+  const part = (from, to) => { const i = src.indexOf(from); assert.ok(i >= 0, from); return src.slice(i, src.indexOf(to, i)); };
+  const ctx = vm.createContext(Object.assign({}, extra));
+  vm.runInContext(part('var wd = {', '\n};\n') + '\n};', ctx);
+  return ctx.wd;
+}
+
+test('shell parser: an unquoted comment names no write, everything else still does', () => {
+  const wd = parser({});
+  const code = (s) => wd.stripComments(s);
+  assert.equal(code('# mask uid: numeric -> keep'), '');
+  assert.equal(code('ls # x > keep\necho a > f'), 'ls \necho a > f');
+  assert.equal(code("# don't > keep\necho a > f"), '\necho a > f');
+  assert.equal(code('a;# x > y'), 'a;');
+  assert.equal(code('ls # see `x` > y'), 'ls ');
+  for (const same of ['echo a#b > f', 'echo "# x" > f', "echo '# x' > f", 'echo "a\n# b" > f', 'echo \\ #x > f', 'echo a\\\n#x > f',
+    "echo $'it\\'s # x' > f", 'echo ${x:- # y} > f', 'echo ${#x} > f', 'echo $# > f', 'echo $(date)#x > f', 'echo "$(echo " # x")" > f',
+    'echo `echo # x` > f', "echo 'open # x > f"]) assert.equal(code(same), same, same);
+});
