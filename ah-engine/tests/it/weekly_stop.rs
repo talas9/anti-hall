@@ -603,3 +603,25 @@ fn existing_terminal_uses_only_known_provider_evidence() {
         assert_eq!(guard(&h, bash(&format!("orca orchestration worker-start {target}"))).0, code, "{target}");
     }
 }
+
+#[test]
+fn the_switch_notice_is_for_the_main_thread_and_told_once_as_the_figure_moves() {
+    let h = scratch("notice-once");
+    let turn = |extra: Value| {
+        let mut p = json!({"hook_event_name": "UserPromptSubmit", "prompt": "go on"});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        run_check(&h, "switch-notice", p).1
+    };
+    snap(&h, STATUSLINE, Some(10.0), 92.0, FAR, 1000);
+    let sub = turn(json!({"agent_id": "a1", "agent_type": "Explore"}));
+    assert!(!sub.contains("spawning"), "a subagent is told nothing: {sub}");
+    let first = turn(json!({}));
+    assert!(first.contains("Agent spawning is stopped"), "the main thread is told: {first}");
+    assert!(!turn(json!({"agent_id": "a1"})).contains("spawning"));
+    snap(&h, STATUSLINE, Some(10.0), 93.0, FAR, 1000);
+    assert!(!turn(json!({})).contains("spawning"), "the same stop is not told again");
+    snap(&h, STATUSLINE, Some(10.0), 10.0, FAR, 1000);
+    assert!(turn(json!({})).contains("back to normal"), "the clearing is told");
+}

@@ -138,6 +138,7 @@ mod session_e2e;
 mod settings_descriptors;
 mod settings_overflow;
 mod shared_tree_bare_e2e;
+mod ship_it_scratch;
 mod sibling_sweep_reload;
 mod soak_math;
 mod spawn_budget;

@@ -26,6 +26,13 @@ function toml(file) {
   }
   return out;
 }
+// One '''literal''' row, for files whose other rows use TOML escapes toml() does not read.
+function literal(file, key) {
+  const src = fs.readFileSync(path.join(ENGINE, 'defaults', file), 'utf8');
+  const m = new RegExp('^\\[' + key.replace(/\./g, '\\.') + '\\]\\n(?:doc = .*\\n)?value = \x27\x27\x27([\\s\\S]*?)\x27\x27\x27', 'm').exec(src);
+  assert.ok(m, key + ' not found');
+  return m[1];
+}
 function fnSource(file, name) {
   const src = fs.readFileSync(path.join(ENGINE, 'logic', file), 'utf8');
   const start = src.indexOf('function ' + name + '(');
@@ -45,6 +52,21 @@ test('speculation_guard: a numeric or empty target after must-be is a requiremen
   for (const ok of ['it must be zero', 'it must be empty', 'it must be at least 3', 'it must be at most 3', 'it must be under 5',
     'it must be no more than 2', 'it must be exactly 4', 'it must be verified']) assert.equal(after(ok), true, ok);
   for (const bad of ['the bug must be in the cache', 'it should be a race', 'this must be the config', 'it must be 2 hours', 'it must be 3 times the size', 'must be 2.5 hours', 'must be 0.1% of traffic', 'must be 10, probably']) assert.equal(after(bad), false, bad);
+});
+
+test('speculation_guard: must-be-fixed before or first states a priority; fixed alone is still a guess', () => {
+  const re = new RegExp(toml('response_guards.toml')['speculation_guard.obligation_re'], 'i');
+  for (const ok of [' fixed before 5.1.2', ' fixed first.']) assert.equal(re.test(ok), true, ok);
+  for (const bad of [' fixed', ' fixed now', ' fixed.', ' broken before 5.1.2', ' cached first', ' fixed beforehand']) assert.equal(re.test(bad), false, bad);
+});
+
+test('model_routing: a negation covers verbs joined by or/nor, and nothing else', () => {
+  const re = new RegExp(literal('small_guards.toml', 'model_routing.steer_negated_re'), 'gi');
+  const left = (s) => s.replace(re, ' ').replace(/\s+/g, ' ').trim();
+  assert.equal(left('Never contact or deploy to a real project'), 'to a real project');
+  assert.equal(left('do not push, nor deploy to prod'), 'to prod');
+  assert.equal(left('deploy to staging'), 'deploy to staging');
+  assert.equal(left('do not wait, deploy to staging'), ', deploy to staging');
 });
 
 function boundedFixture(cfg) {

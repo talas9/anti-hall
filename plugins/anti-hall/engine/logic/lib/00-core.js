@@ -158,6 +158,8 @@ var ah = {
   fs: {
     isFile: function (p) { return ahHost.isFile(p); },
     size: function (p) { return ahNull(ahHost.fileSize(p)); },
+    // {free, total} bytes of the volume `p` is on, read now, or null.
+    space: function (p) { return JSON.parse(ahHost.diskSpace(p)); },
     realpath: function (p) { return ahNull(ahHost.realpath(p)); },
     // {kind: 'file'|'dir'|'link'|'other', size, mtimeMs, mode} of the path itself (links not followed), or null.
     // {kind: 'error', code} when it exists but cannot be examined; null when it does not exist.

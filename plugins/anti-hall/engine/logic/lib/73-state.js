@@ -2318,7 +2318,8 @@ var sd = {
   reason: function (stop) {
     return text.render(ah.cfg('standdown.reasons')[stop.kind], stop);
   },
-  can_spawn: function (p) {
+  // `o.sessionOnly`: only what holds for the whole session, for the switch notice: no agent scan (spawn ceiling), no per-task routing.
+  can_spawn: function (p, o) {
     p = jx.isObj(p) ? p : {};
     var opts = ah.request || {}, host = opts.host || p.host || (coordinator.isCodexPayload(p) ? ah.cfg('standdown.codex_host') : ah.cfg('dispatch.default_host'));
     var hosts = ah.cfg('standdown.hosts'), policy = hosts[host], tools = null;
@@ -2339,7 +2340,7 @@ var sd = {
     var codex = host === ah.cfg('standdown.codex_host');
     if (stop === null && (!codex || (cb.codexPayload(p) && cb.orcaChat(p))) && ah.settings.bool('swarm_guard.setting') && !ah.settings.skipped(ah.cfg('swarm_guard.guard_name'))) {
       stop = sd.spawnStop(p);
-      if (!codex && stop === null && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'))) {
+      if (!codex && stop === null && !(o && o.sessionOnly) && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'))) {
         var home = hookProc.home(p), run = swgRunning(p);
         if (home !== null && run !== null) {
           var ceiling = swgCeiling(swgFullest(swgUsageBuckets(home)));
@@ -2347,7 +2348,7 @@ var sd = {
         }
       }
     }
-    if (stop === null && host !== ah.cfg('standdown.codex_host') && mrSpawnBan(p)) stop = { kind: 'routing' };
+    if (stop === null && !(o && o.sessionOnly) && host !== ah.cfg('standdown.codex_host') && mrSpawnBan(p)) stop = { kind: 'routing' };
     return { allowed: stop === null, stop: stop };
   },
   // The usage hard stop for this call as {name, pct, resets}, or null when spawning is allowed (the guard is off or skipped, no

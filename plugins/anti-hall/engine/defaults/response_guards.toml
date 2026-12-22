@@ -217,8 +217,8 @@ doc = "A direct question joining two regular past participles under one modal. A
 value = '^\s*(?:what|which)\s+(?:must|should|could|can)\s+be\s+[a-z]+ed\s+and\s+[a-z]+ed\s*\?'
 
 [speculation_guard.obligation_re]
-doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess."
-value = '^\s+(?:(?:measured|verified|tested|checked|reviewed|documented|validated|approved|confirmed|updated|run|shown|proven|demonstrated)\b|(?:(?:under|exactly|no\s+(?:more|less|fewer)\s+than)\s+\d|at\s+(?:least|most)\s+\d|(?:zero|empty|none)\b|\d+(?:\.\d+)?\s*(?:[;)]|\.(?:\s|$)|$)))'
+doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess. 'fixed before' and 'fixed first' count too, as a priority statement (after should-be as well); 'fixed' alone does not."
+value = '^\s+(?:(?:fixed\s+(?:before|first)|measured|verified|tested|checked|reviewed|documented|validated|approved|confirmed|updated|run|shown|proven|demonstrated)\b|(?:(?:under|exactly|no\s+(?:more|less|fewer)\s+than)\s+\d|at\s+(?:least|most)\s+\d|(?:zero|empty|none)\b|\d+(?:\.\d+)?\s*(?:[;)]|\.(?:\s|$)|$)))'
 
 [speculation_guard.obligation_window]
 doc = "How many UTF-16 units after a must-be or should-be are read for the obligation word."

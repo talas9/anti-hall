@@ -1125,8 +1125,8 @@ value = [
 ]
 
 [model_routing.steer_negated_re]
-doc = "Regex (case-insensitive, global) of a negated instruction ('do not deploy', 'never release', 'don't push'): removed from the brief before the steer rows read it, so a forbidden action never steers to the role that performs it."
-value = '''\b(?:do\s+not|don'?t|never|without|not)\s+(?:\w+\s+){0,2}?\w+'''
+doc = "Regex (case-insensitive, global) of a negated instruction ('do not deploy', 'never release', 'don't push'): removed from the brief before the steer rows read it, so a forbidden action never steers to the role that performs it. Verbs joined to the negated one by or/nor ('never contact or deploy') are removed with it."
+value = '''\b(?:do\s+not|don'?t|never|without|not)\s+(?:\w+\s+){0,2}?\w+(?:(?:\s+or|,?\s+nor)\s+\w+)*'''
 
 [model_routing.msg_steer_what]
 doc = "Role-steer advisory headline. Placeholders: {agent}, {from}."

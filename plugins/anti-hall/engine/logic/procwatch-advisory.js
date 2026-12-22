@@ -201,6 +201,19 @@ function pwLeastFreeGb(low) {
   return least;
 }
 
+// True only when every volume the report calls critical was read just now and is above both critical floors: the saved report may be
+// up to procwatch.report_max_age_s old. A read that fails is not healthy, so the report's figure then stands.
+function pwLiveHealthy(low) {
+  var gbMin = ah.settings.num('disk_watch.critical_gb'), pctMin = ah.settings.num('disk_watch.critical_pct');
+  return low.filter(function (v) { return v.level === 'critical'; }).every(function (v) {
+    var s = null;
+    try { s = ah.fs.space(v.path); } catch (e) { return false; }
+    if (s === null || !(s.total > 0)) return false;
+    var freeGb = s.free / ah.cfgNum('disk_watch.bytes_per_gb'), pct = s.free * ah.cfgNum('disk_watch.percent_base') / s.total;
+    return !((gbMin > 0 && freeGb < gbMin) || (pctMin > 0 && pct < pctMin));
+  });
+}
+
 // The simple commands `cmd` executes, each as its program (path removed) followed by its first disk_watch.judge_words words, as one text:
 // heredoc bodies that are only text, quoted arguments and mail or note bodies are no commands; a wrapper (`nice`, `env X=1`, `taskpolicy`,
 // `sh -c "..."`, `eval`) is read through, as every other command guard reads it (laneWaste.commandsAll, roles.heredocSplit). null when the
@@ -274,6 +287,7 @@ function decide(p) {
       if (critical && pwHeavy(cmd, low)) {
         if (ah.settings.bool('disk_watch.block_at_critical')) {
           pwSave(st, nowS);
+          if (pwLiveHealthy(low)) return 'allow'; // the space came back since the report: nothing to block or to record as told
           return { block: text.message('block', ah.cfg('procwatch.guard_name'), { what: text.render(ah.cfg('disk_watch.msg_blocked'), { list: pwDiskLines(low).join('; ') }), instead: pwDiskInstead(disk) }) };
         }
         if (ah.settings.bool('tool_advisory.sw_disk') ? dedupe.advisory(p, 'disk', low.map(function (v) { return [v.path, v.level]; }).sort(), ah.cfg('disk_watch.msg_heavy')) : pwFire(st, 'heavy:' + sid, nowS, cooldown)) {
