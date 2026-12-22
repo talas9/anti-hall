@@ -960,7 +960,7 @@ fn trim_series_file(path: &std::path::Path, cap: u64, cutoff: u64) {
     }
     let t = String::from_utf8_lossy(&bytes);
     let recent = t.lines().rev().filter(|l| serde_json::from_str::<serde_json::Value>(l).ok().and_then(|v| v["t"].as_u64()).is_some_and(|x| x >= cutoff));
-    crate::discard::harmless(crate::atomic::write(path, crate::health::retained_log(recent, cap))); // keep: the next tick trims again
+    crate::discard::harmless(crate::atomic::write(path, crate::health::retained_log(recent, cap, usize::MAX))); // keep: the next tick trims again
 }
 
 #[test]
