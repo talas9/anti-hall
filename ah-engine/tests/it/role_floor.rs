@@ -288,7 +288,27 @@ fn an_old_matrix_still_holds_a_code_mode_worker_with_the_switch_off() {
     }
 }
 
-const THROWS: &str = "function decide() { throw new Error('boom'); }\n";
+/// A harness that locks owner verbs and could not place the caller (a Primary running from a scratch clone).
+fn unplaced_orca() -> RequestHarness {
+    let mut h = RequestHarness::default();
+    h.name = Some("orca".to_string());
+    (h.owner_agent_lock, h.require_resolved_lookup, h.proof_active, h.role_unresolved) = (true, true, true, true);
+    h
+}
+
+#[test]
+fn an_old_matrix_keeps_the_standing_yes_of_a_proven_primary() {
+    let p = Plug::old("standing");
+    defaults::init().unwrap();
+    let env = RequestEnv::from_pairs([("HOME", "/isolated-role-floor")]);
+    let args = vec!["--from-local".to_string()];
+    let h = unplaced_orca();
+    let ask = |proven: bool| defaults::with_root(&p.root, None, || roles::standing_check("update", &args, &env, &h, true, false, &|| proven)).unwrap();
+    assert_eq!(ask(true), Ok(()));
+    assert!(ask(false).is_err(), "unproven: not lifted");
+}
+
+const THROWS: &str ="function decide() { throw new Error('boom'); }\n";
 const UNLOADABLE: &str = "function decide( {\n";
 
 #[test]

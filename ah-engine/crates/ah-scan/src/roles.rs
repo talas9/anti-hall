@@ -40,14 +40,14 @@ pub fn row(verb: &str) -> Option<Row> {
 /// or older roles.toml) would mean allowed, so an owner-level call by a role outside `roles.owner_roles` is judged by the shipped
 /// floor row (`roles.matrix_floor`). Every other call with no row stays unjudged. Twin of `roles.rowFor` in `00-core.js`.
 pub fn row_for(role: &str, verb: &str, args: &[String]) -> Option<Row> {
-    row(verb).or_else(|| {
-        if defaults::list("roles.owner_roles").contains(&role) {
-            return None;
-        }
-        // an older plugin the gate reads has no floor key
-        let floor = defaults::shipped_if_present("roles.matrix_floor")?.get(verb).map(parse_row)?;
-        owner_level(&floor, args).then_some(floor)
-    })
+    row(verb).or_else(|| if defaults::list("roles.owner_roles").contains(&role) { None } else { floor_row(verb, args) })
+}
+
+/// The shipped floor row (`roles.matrix_floor`) of an owner-level call, whoever makes it.
+fn floor_row(verb: &str, args: &[String]) -> Option<Row> {
+    // an older plugin the gate reads has no floor key
+    let floor = defaults::shipped_if_present("roles.matrix_floor")?.get(verb).map(parse_row)?;
+    owner_level(&floor, args).then_some(floor)
 }
 
 fn parse_row(r: &'static V) -> Row {
@@ -642,7 +642,9 @@ pub fn standing_check(
     if !agent || help_only(args) {
         return Err(None);
     }
-    let Some(r) = row(verb) else { return Err(None) };
+    // the floor too, whatever the caller's role resolves to: this asks whether the call is owner-level, and a proven Primary of
+    // any placement must be lifted (and recorded as an owner call) on a matrix without the row as on one with it
+    let Some(r) = row(verb).or_else(|| floor_row(verb, args)) else { return Err(None) };
     if !owner_level(&r, args) || !standing_form(verb, args, env) {
         return Err(None);
     }
