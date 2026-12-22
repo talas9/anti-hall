@@ -1830,10 +1830,14 @@ fn a_read_only_command_from_the_verifier_is_allowed_and_every_role_agent_is_barr
         ro["agent_type"] = json!("anti-hall:AH-verifier");
         assert_eq!(run("command", &[], &ro), 0, "read-only `{cmd}` from the verifier passes");
     }
+    // a checkout: a relative write in it is a repository write wherever the checkout lives
+    let checkout = dir().join("ro-proj");
+    std::fs::create_dir_all(checkout.join(".git")).unwrap();
+    let checkout = checkout.to_string_lossy().to_string();
     for cmd in ["sed -i 's/a/b/' src/a.rs", "echo x > src/ro-target.rs", "printf y | tee src/b.rs", "cp src/a.rs src/c.rs"] {
         for agent in ["anti-hall:AH-verifier", "anti-hall:AH-investigator"] {
-            let mut w = tool("ro-bash", &tp, "PreToolUse", "Bash", json!({"command": cmd, "cwd": "/tmp/ro-proj"}));
-            w["cwd"] = json!("/tmp/ro-proj");
+            let mut w = tool("ro-bash", &tp, "PreToolUse", "Bash", json!({"command": cmd}));
+            w["cwd"] = json!(checkout);
             w["agent_id"] = json!("a1");
             w["agent_type"] = json!(agent);
             let (code, out) = run_out("command", &[], &w);
@@ -1842,6 +1846,7 @@ fn a_read_only_command_from_the_verifier_is_allowed_and_every_role_agent_is_barr
         }
     }
     let mut w = tool("ro-bash", &tp, "PreToolUse", "Bash", json!({"command": "echo x > src/ro-target.rs"}));
+    w["cwd"] = json!(checkout);
     w["agent_id"] = json!("a1");
     w["agent_type"] = json!("anti-hall:AH-worker");
     assert_ne!(run("command", &[], &w), 2, "the worker is not fenced by the read-only fence");
@@ -1852,6 +1857,66 @@ fn a_read_only_command_from_the_verifier_is_allowed_and_every_role_agent_is_barr
         s["tool_input"]["subagent_type"] = json!("general-purpose");
         assert_eq!(run("swarm-guard", &[], &s), 2, "an Agent spawn from {a} is blocked (nested spawn)");
     }
+}
+
+/// T-1170: a read-only role writes its test logs and reports to temp space; no repository, clone, worktree or link into one.
+#[test]
+fn a_read_only_role_may_write_temp_files_that_are_in_no_git_checkout() {
+    let root = PathBuf::from(format!("/tmp/ah-ro-scratch-{}", std::process::id()));
+    for d in ["plain/reports", "repo/.git", "repo/src", "worktree", "tmpd"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    std::fs::write(root.join("worktree/.git"), "gitdir: elsewhere").unwrap();
+    std::fs::write(root.join("plain/log"), "l").unwrap();
+    std::fs::write(root.join("repo/src/a"), "a").unwrap();
+    let _ = std::os::unix::fs::symlink(root.join("repo/src"), root.join("plain/intorepo"));
+    let _ = std::os::unix::fs::symlink(root.join("gone/x"), root.join("plain/dangling"));
+    let tp = transcript("ro-scratch", &[USER, WORK]);
+    let r = root.to_string_lossy().to_string();
+    let tmpdir = format!("{r}/tmpd/");
+    let env = [("TMPDIR", tmpdir.as_str())];
+    let call = |check: &str, tool_name: &str, input: Value| {
+        let mut p = tool("ro-scratch", &tp, "PreToolUse", tool_name, input);
+        p["cwd"] = json!(format!("{r}/repo"));
+        p["agent_id"] = json!("a1");
+        p["agent_type"] = json!("anti-hall:AH-verifier");
+        run(check, &env, &p)
+    };
+    for cmd in [
+        format!("npm test > {r}/plain/test.log 2>&1"),
+        format!("echo done > {r}/plain/new/report.md"),
+        "node t.js > $TMPDIR/x.log".to_string(),
+        format!("LOG={r}/plain/a.log; node t.js > $LOG"),
+        format!("cp {r}/plain/log {r}/plain/reports/"),
+        format!("rm {r}/plain/log"),
+    ] {
+        assert_eq!(call("command", "Bash", json!({"command": cmd})), 0, "a temp write passes: {cmd}");
+    }
+    for cmd in [
+        format!("echo x > {r}/repo/src/a"),
+        format!("echo x > {r}/worktree/f"),
+        format!("echo x > {r}/plain/intorepo/a"),
+        format!("echo x > {r}/plain/dangling"),
+        "echo x > $NOPE/x".to_string(),
+        "echo x > f".to_string(),
+        format!("mv {r}/repo/src/a {r}/plain/a"),
+        format!("ln -s {r}/repo {r}/plain/l && echo x > {r}/plain/l/f"),
+        format!("git clone /x {r}/plain/c && echo x > {r}/plain/c/f"),
+        format!("echo x > {r}/plain/$(date)"),
+        format!("unset TMPDIR; echo x > $TMPDIR/f"),
+        format!("X={r}/repo; false && X={r}/plain; echo x > $X/f"),
+        format!("cd /nonexistent; cd {r}/plain; echo x > f"),
+        format!("rm -rf {r}/plain"),
+        format!("echo '# keep' > {r}/repo/keep"),
+    ] {
+        assert_eq!(call("command", "Bash", json!({"command": cmd})), 2, "not a scratch write: {cmd}");
+    }
+    let write = |p: String| call("edit-guard", "Write", json!({"file_path": p, "content": "x"}));
+    assert_eq!(write(format!("{r}/plain/report.md")), 0, "a report in temp space");
+    for p in [format!("{r}/repo/src/a"), format!("{r}/worktree/f"), format!("{r}/plain/intorepo/a"), format!("{r}/plain/../repo/src/a")] {
+        assert_eq!(write(p.clone()), 2, "an edit of {p} is fenced");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 // T-114: the plan-scenarios advisory. One advisory per plan, never a block, independent of the advisor tool.

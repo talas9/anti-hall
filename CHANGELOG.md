@@ -16,6 +16,7 @@ the update.
 - A spawn whose description starts with a write verb is no longer sent to Explore because one step says "read-only" (T-1170).
 - The review-on-a-cheap-model block applies to every distinct spawn once, no longer only to the first three of a session (T-1170).
 - A shell comment is no longer read as a command: `# ... -> keep` was taken for a write to the file "keep" (T-1170).
+- Read-only roles may write temp and scratch files (test logs, reports, $TMPDIR) that lie in no git checkout, in Bash and with the edit tools; repositories, clones and worktrees under /tmp, links out of temp space and unknown targets stay blocked, and so does a clone inside a scratchpad, which Bash allowed before (T-1170).
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 

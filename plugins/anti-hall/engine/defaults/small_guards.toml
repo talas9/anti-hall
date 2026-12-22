@@ -1941,6 +1941,27 @@ value = "the rest of .anti-hall/** (handovers, progress, history, state)."
 doc = "Agent types (the part after any plugin prefix, case-insensitive) fenced read-only: an Edit, Write, MultiEdit or NotebookEdit call carrying one of these as the payload's agent_type is blocked. These role agents investigate, verify, review, critique or audit and never change files; their tool lists already omit the edit tools, this is the engine-side second line."
 value = ["AH-investigator", "AH-verifier", "AH-reviewer", "AH-critic", "AH-auditor"]
 
+[edit_guard.scratch_git_marker]
+doc = "A read-only role may write a temp or scratch file only when neither it nor any folder above it (links resolved) holds this name, as a file or a directory: a repository, a worktree and a clone under /tmp stay fenced."
+value = ".git"
+
+[edit_guard.scratch_value_re]
+doc = "Regex source of the value of a shell variable a read-only role's scratch write may go through: a plain literal, which may start with $TMPDIR or $HOME."
+value = '''(?:\$\{?(?:TMPDIR|HOME)\}?)?[A-Za-z0-9_./:@%+,=-]*'''
+
+[edit_guard.scratch_unsafe_res]
+doc = "Regex sources (on the command without comments, heredoc bodies, quotes and backslashes) of a Bash command in which a read-only role gets no scratch exemption: its real targets cannot be told from the words. A substitution; a link, a clone, a worktree or an archive extraction made by the same command; a nested shell, eval or source; pushd; a variable changed by unset, read, for, += or ${x:=}; a '..' path."
+value = [
+  '''`|\$\(|<\(|>\(''',
+  '''(?:^|[\s;&|({/])(?:ln|pushd|popd|eval|source|tar|unzip|rsync|ditto)(?:\s|$)''',
+  '''(?:^|[;&|\n({]|\b(?:then|do|while|until|if)\s)\s*(?:\.|unset|read|mapfile|readarray|getopts|for)\s''',
+  '''\bgit\b[^;&|\n]*\s(?:clone|worktree\s+add)\b|\bgh\s+repo\s+clone\b''',
+  '''\b(?:ba|z|da|k)?sh\b[^;&|\n]*\s-[A-Za-z]*c\b''',
+  '''\bcp\b[^;&|\n]*\s-[A-Za-z]*[asl]|\s--(?:symbolic-link|link|archive|remove-source-files|remove-files)\b''',
+  '''\+=|\$\{[A-Za-z_]\w*:?=|\bprintf\s+-v\b''',
+  '''(?:^|[/\s=])\.\.(?:/|[\s;&|)]|$)''',
+]
+
 [edit_guard.msg_read_only_what]
 doc = "Read-only agent fence block headline; {agent} is the agent type, {tool} the tool name."
 value = "{agent} is a read-only role: the {tool} call was stopped."

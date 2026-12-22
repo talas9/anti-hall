@@ -1002,6 +1002,18 @@ value = { rm = "all", cp = "last", mv = "all", tee = "all", touch = "all", chmod
 doc = "The git subcommands that change working-tree files by name, and how the files are named: `all` (every non-flag argument: `git rm`, `git mv`, `git restore`) and `dashes` (`git checkout`: the arguments after `--`, or, with no `--`, the arguments that are existing files, since a branch or ref is not one). Any other git command (commit, merge, rebase, stash, apply, push) names no file and counts nothing."
 value = { rm = "all", mv = "all", restore = "all", checkout = "dashes" }
 
+[workdetect.plain_value_re]
+doc = "Regex source of a shell value that needs no expansion: what a variable must be assigned for a guard to read through it."
+value = '''[A-Za-z0-9_./:@%+,=-]+'''
+
+[workdetect.plain_var_blockers_re]
+doc = "Regex source (on the quote-blanked text before an assignment): a subshell, group, pipe, background job, loop or condition. After one of these an assignment is not certain to have run, so a guard does not read through the variable."
+value = '''[(){}`|]|(?<![<>&])&(?![&>])|\b(?:if|then|else|elif|for|while|until|case|do|select|function)\b'''
+
+[workdetect.plain_var_eval_re]
+doc = "Regex source (on the quote-blanked command) of an eval or source, which can change any variable: with one, a guard reads through none."
+value = '''(?:^|[;&|\n]\s*)(?:eval|source|\.)\s'''
+
 [workdetect.assign_builtins]
 doc = "Shell builtins that stand before a `NAME=value` assignment and still make it (`export F=src/x`): the assignment is kept for the later segments of the same command, so `export F=src/x; echo > $F` names `src/x`."
 value = ["export", "declare", "local", "readonly", "typeset"]

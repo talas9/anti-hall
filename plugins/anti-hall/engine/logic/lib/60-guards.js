@@ -2499,6 +2499,98 @@ var wd = {
     }
     return q === '' && depth === 0 ? out + cmd.slice(from) : cmd;
   },
+  // The value `name` surely has where `code` (a command without comments and heredoc bodies) reads it: assigned exactly once (the name
+  // appears nowhere else without `$`), to a value matching `value`, as its own statement before every read, outside any subshell, loop or
+  // condition; null otherwise.
+  plainVar: function (code, name, value) {
+    var neutral = wd.neutralize(code);
+    if (new RegExp(ah.cfg('workdetect.plain_var_eval_re')).test(neutral)) return null;
+    var seen = new RegExp('(?<![\\w$./{-])' + name + '(?![\\w./-])', 'g'), at = [], m;
+    while ((m = seen.exec(code)) !== null) at.push(m.index);
+    if (at.length !== 1) return null;
+    var i = at[0], a = new RegExp('^' + name + '=("|\'|)(' + value + ')\\1(?=[ \\t]*(?:;|\\n|&&|$))').exec(code.slice(i));
+    if (a === null || neutral.charAt(i) !== code.charAt(i)) return null;
+    var before = neutral.slice(0, i).replace(/export[ \t]+$/, ''), use = code.search(new RegExp('\\$\\{?' + name + '(?!\\w)'));
+    if (!/(?:^|;|\n|&&)[ \t]*$/.test(before) || new RegExp(ah.cfg('workdetect.plain_var_blockers_re')).test(before)) return null;
+    if (use >= 0 && (use < i || (/&&[ \t]*$/.test(before) && /;|\n|\|\|/.test(neutral.slice(i, use))))) return null;
+    return a[2];
+  },
+  // ---- temp and scratch targets of a read-only role: one rule for Bash and the edit tools ----
+  tmpRoots: function () {
+    var names = ah.cfg('command.tmp_env_names'), roots = ah.cfg('command.tmp_fixed_roots').slice(), home = ah.home() || '';
+    for (var i = 0; i < names.length; i++) {
+      var v = ah.env.get(names[i]);
+      if (!v) continue;
+      v = v.charAt(0) === '/' ? ah.path.resolveAbs(v) : '';
+      // a temp variable that is the root or holds the home directory would open everything in it
+      if (v && v !== '/' && !(home && wd.isUnder(home, v))) { roots.push(v); var r = ah.fs.realpath(v); if (r) roots.push(r); }
+    }
+    return roots;
+  },
+  tempPath: function (p) {
+    var res = ah.cfg('workdetect.excluded_outside_res');
+    for (var i = 0; i < res.length; i++) if (new RegExp(res[i]).test(p)) return true;
+    return wd.re('workdetect.scratchpad_path').test(p) || wd.tmpRoots().some(function (t) { return p !== t && wd.isUnder(p, t); });
+  },
+  // Whether absolute path `abs` is a temp or scratch path that stays one with links resolved and lies in no git checkout.
+  scratchTarget: function (abs) {
+    if (!abs || /[*?[{]/.test(abs) || !wd.tempPath(abs)) return false;
+    var cur = abs, rest = '', st;
+    while ((st = ah.fs.lstat(cur)) === null && cur.lastIndexOf('/') > 0) { rest = cur.slice(cur.lastIndexOf('/')) + rest; cur = cur.slice(0, cur.lastIndexOf('/')); }
+    var real = st !== null && st.kind !== 'error' ? ah.fs.realpath(cur) : null;
+    if (real === null || !wd.tempPath(real + rest)) return false; // a dangling link, or one that leads out of temp space
+    var mark = ah.cfg('edit_guard.scratch_git_marker');
+    for (var d = real + rest; ; d = d.slice(0, d.lastIndexOf('/'))) {
+      var m = ah.fs.lstat(d + '/' + mark);
+      if (m !== null && (m.kind !== 'error' || ah.fs.isDir(d))) return false; // under a plain file the lookup only fails
+      if (d.lastIndexOf('/') <= 0) return ah.fs.lstat('/' + mark) === null;
+    }
+  },
+  // The command text the scratch exemption may trust, or false: see edit_guard.scratch_unsafe_res.
+  scratchCommand: function (cmd) {
+    var body = cmd.indexOf('<<') >= 0 ? wd.stripHeredocBodies(cmd) : cmd;
+    if (body === null) return false;
+    var code = wd.stripComments(body), bare = code.replace(/['"\\]/g, '');
+    if (ah.cfg('edit_guard.scratch_unsafe_res').some(function (r) { return new RegExp(r).test(bare); })) return false;
+    var use = /\$\{?([A-Za-z_]\w*)/g, value = ah.cfg('edit_guard.scratch_value_re'), m;
+    while ((m = use.exec(code)) !== null) {
+      // a variable the command names without `$` (it sets or may set it) must be a plain one
+      if (new RegExp('(?<![\\w$./{-])' + m[1] + '(?![\\w./-])').test(code) && wd.plainVar(code, m[1], value) === null) return false;
+    }
+    return true;
+  },
+  // `cp x <existing temp folder>`: the file lands in the folder under its own name, so each landing path is judged too.
+  copiesIntoScratch: function (w) {
+    var words = wd.words(w.seg).words, rec = ah.cfg('transcript_protect.recursive_opt_res');
+    if (words.some(function (a) { return a.charAt(0) === '-' && rec.some(function (r) { return new RegExp(r).test(a); }); })) return false;
+    var plain = words.slice(1).filter(function (a) { return a !== '' && a.charAt(0) !== '-'; }).slice(0, -1);
+    return plain.length > 0 && plain.every(function (a) {
+      var to = w.abs + '/' + a.replace(/\/+$/, '').replace(/^.*\//, '');
+      return wd.scratchTarget(to) && !ah.fs.isDir(to);
+    });
+  },
+  // Whether a read-only role's Bash command writes anything but a device file, anti-hall's own bookkeeping files or a scratch target.
+  roleBlocked: function (cmd, cwd) {
+    var cx = { cwd: cwd, vars: {} }, names = ah.cfg('command.tmp_env_names'), safe = null;
+    names.forEach(function (n) { var v = ah.env.get(n); if (v) cx.vars[n] = v; });
+    var always = ah.cfg('workdetect.excluded_path_res');
+    return wd.bashWrites(cmd, cx).some(function (w) {
+      if (w.abs === null) return true;
+      if (always.some(function (r) { return new RegExp(r).test(w.abs); }) || wd.re('workdetect.state_dir').test(w.abs)) return false;
+      if (safe === null) safe = wd.scratchCommand(cmd);
+      // a relative target after a `cd` may not be where the words say (the `cd` can fail or sit in a subshell)
+      if (!safe || w.moved || !wd.scratchTarget(w.abs)) return true;
+      return ah.fs.isDir(w.abs) && !(w.kind === 'dest' && wd.copiesIntoScratch(w));
+    });
+  },
+  // Whether every target of an edit tool call is a scratch target (none named, or a `..` or unresolvable one, is not).
+  scratchEdit: function (paths, cwd) {
+    return paths.length > 0 && paths.every(function (fp) {
+      if (typeof fp !== 'string' || fp === '' || /(?:^|\/)\.\.(?:\/|$)/.test(fp)) return false;
+      if (fp.charAt(0) !== '/' && !(typeof cwd === 'string' && cwd.charAt(0) === '/')) return false;
+      return wd.scratchTarget(fp.charAt(0) === '/' ? ah.path.resolveAbs(fp) : ah.path.resolve(cwd, fp));
+    });
+  },
   // ---- the files a command writes (GH #794: the work count names real files, never command strings) ----
   // The command split into simple commands at `&&`, `||`, `;`, `|` (not the `|` of a `>|` clobber redirect), a newline, a lone `&`, a parenthesis, a backtick or `$(`, cut where the
   // quote-blanked copy shows the separator (a separator inside a quoted span is text).
@@ -2723,7 +2815,7 @@ var wd = {
     var body = cmd, unsplit = false;
     if (cmd.indexOf('<<') >= 0) { var st = wd.stripHeredocBodies(cmd); if (st !== null) body = st; else unsplit = true; }
     var verbs = ah.cfg('workdetect.bash_write_verbs'), wrappers = ah.cfg('workdetect.bash_wrappers'), builtins = ah.cfg('workdetect.assign_builtins');
-    var shells = ah.cfg('workdetect.shell_verbs'), emptyVerbs = ah.cfg('workdetect.empty_redirect_verbs'), out = [], vars = {};
+    var shells = ah.cfg('workdetect.shell_verbs'), emptyVerbs = ah.cfg('workdetect.empty_redirect_verbs'), out = [], vars = Object.assign({}, cx.vars), moved = false;
     var segs = wd.segments(body, unsplit), dir = cx.cwd, level = depth || 0;
     for (var i = 0; i < segs.length; i++) {
       var seg = segs[i];
@@ -2737,6 +2829,7 @@ var wd = {
           var eq = words[at].indexOf('=');
           var val = wd.expand(words[at].slice(eq + 1), vars);
           if (val !== null) vars[words[at].slice(0, eq)] = val;
+          else if (cx.vars) delete vars[words[at].slice(0, eq)]; // a seeded variable now holds something unknown
           at++;
         } else if (at < words.length && builtins.indexOf(words[at]) >= 0) at++;
         else break;
@@ -2744,6 +2837,7 @@ var wd = {
       var parsed = wrapperCommands(words, at, wrappers, null, rw.raws), beforeCd = dir, cdDirs = [];
       parsed.cands.forEach(function (c) {
         if (c.idx >= words.length || wd.base(words[c.idx]) !== 'cd') { cdDirs.push(beforeCd); return; }
+        moved = true;
         var cdArg = words.slice(c.idx + 1).filter(function (a) { return a.charAt(0) !== '-' || a === '-'; })[0];
         var cdTo = cdArg === undefined ? null : wd.expand(cdArg, vars);
         if (cdTo === null || cdTo === '-') cdDirs.push(null);
@@ -2829,7 +2923,9 @@ var wd = {
         if (e.charAt(0) === '/') abs = ah.path.resolveAbs(e);
         else if (dir) abs = ah.path.resolve(dir, e);
         else { ah.unable('workdetect:relative_no_cwd'); unknown = true; continue; }
-        out.push({ abs: abs, seg: seg.trim(), kind: targets[j].kind });
+        var row = { abs: abs, seg: seg.trim(), kind: targets[j].kind };
+        if (moved && e.charAt(0) !== '/') row.moved = true;
+        out.push(row);
         named++;
       }
       nestedWrites.forEach(function (w) { out.push(w); });
