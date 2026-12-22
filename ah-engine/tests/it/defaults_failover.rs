@@ -76,7 +76,7 @@ fn the_pristine_copy_preserves_the_released_defaults() {
             // Manifest::render pins the bootstrap index independently of doctor.pristine_pinned.
             ah_engine::bootstrap::INDEX_FILE => Some("fa064c13060d5bb672bca964e6e258e5e5a87cec4ff42cfc849ed07d17e67302"),
             "flags.toml" => Some("9abf4808365204cfb9987d5650ad61af92d1c8391627bace7fc9f846261029c4"),
-            "roles.toml" => Some("6cbfe1670e6e9427b491ef1e7284462cc58d7472ed041115c1a5fa9b0db9f44c"),
+            "roles.toml" => Some("8b6a7f8f2946718cac7f560270a9889b7e7e81395f48675c8a06023eb45476fd"),
             "script.toml" => Some("4ec63b3872d11b1e0aee30821aa272750d9b7a8bfac452f8bf749ba426e3eb85"),
             "telemetry.toml" => Some("2984f7efd6c620c54e516b9f164ad62dfe3f93ae92219fe8653a35a4daaca6f8"),
             _ => None,

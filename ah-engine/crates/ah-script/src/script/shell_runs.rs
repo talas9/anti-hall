@@ -3,8 +3,9 @@
 //! is split into words; the shell keywords, assignments and wrappers before the program are taken off, and the code of a `bash -c` is read
 //! the same way. The wrappers and their options are the ones every guard reads (shell.wrapper_grammar); the rest is agent_tracker.runs.
 
+use crate::checks::git::tokenize::{ArithScan, parse_heredoc_at};
 use crate::defaults::{self, V};
-use crate::dispatch::shellwords::{Grammar, Word, wrapper_option_end};
+use crate::dispatch::shellwords::{Grammar, Word, wrapper_option_end_with};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -45,9 +46,66 @@ fn assigned(word: &str) -> Option<&str> {
 pub fn runs(cmd: &str, cwd: &str, home: Option<&Path>) -> Vec<Run> {
     let cfg = defaults::raw("agent_tracker.runs");
     let max = cfg.get("max").and_then(V::as_integer).and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
-    let mut w = Walk { cfg, grammar: crate::capcore::wrapper_grammar(), home, max, out: Vec::new() };
+    let mut w = Walk { cfg, grammar: crate::capcore::wrapper_grammar(), home, max, strict: false, out: Vec::new() };
     w.code(cmd, Some(PathBuf::from(cwd)).filter(|d| d.is_absolute()), 0);
     w.out
+}
+
+/// The words of every command `cmd` runs, read for a refusal rather than for credit (the role guard that cannot answer): as [`runs`],
+/// and also redirections and escape characters (roles.fallback_dropped) are taken out of each word, the words of `eval`
+/// (roles.script_words), the bodies of substitutions and the input a shell is fed (heredoc, here-string) are code, and no cap applies.
+pub fn calls(cmd: &str) -> Vec<Vec<String>> {
+    let cfg = defaults::raw("agent_tracker.runs");
+    let mut w = Walk { cfg, grammar: crate::capcore::wrapper_grammar(), home: None, max: usize::MAX, strict: true, out: Vec::new() };
+    w.code(cmd, None, 0);
+    w.out.into_iter().map(|r| r.words).collect()
+}
+
+/// Where a segment opens a heredoc: the byte of its first `<<` outside quotes that is no here-string.
+fn heredoc_opener(segment: &str) -> Option<usize> {
+    let (mut quote, mut chars) = (None, segment.char_indices().peekable());
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' if quote != Some('\'') => {
+                chars.next();
+            }
+            '\'' | '"' if quote.is_none() => quote = Some(c),
+            _ if quote == Some(c) => quote = None,
+            '<' if quote.is_none() => {
+                let run = 1 + std::iter::from_fn(|| chars.next_if(|(_, n)| *n == '<')).count();
+                if run == 2 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The words without their redirections (`2>/dev/null`, `> f`, `restore>log`) and escape characters. A word that holds whitespace
+/// was quoted text, often code of its own: it is left as it is.
+fn bare(words: Vec<String>) -> Vec<String> {
+    let dropped = defaults::text("roles.fallback_dropped");
+    let mut out = Vec::new();
+    let mut words = words.into_iter();
+    while let Some(w) = words.next() {
+        if w.contains(char::is_whitespace) {
+            out.push(w);
+            continue;
+        }
+        let rest = w.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+        if rest.starts_with(['<', '>']) {
+            // an operator alone takes the next word as its target
+            if rest.trim_start_matches(['<', '>', '&', '|']).is_empty() {
+                words.next();
+            }
+            continue;
+        }
+        let w = w.split(['<', '>']).next().unwrap_or_default();
+        out.push(w.chars().filter(|c| !dropped.contains(*c)).collect());
+    }
+    out
 }
 
 struct Walk<'a> {
@@ -55,6 +113,8 @@ struct Walk<'a> {
     grammar: Arc<Grammar>,
     home: Option<&'a Path>,
     max: usize,
+    /// Reading for a refusal ([`calls`]).
+    strict: bool,
     out: Vec<Run>,
 }
 
@@ -62,12 +122,26 @@ impl Walk<'_> {
     /// The commands of a piece of shell code, its `cd`s followed (agent_tracker.cd_follow). A `cd` after a keyword may not have run (a
     /// branch, a loop), so the directory after it is not known.
     fn code(&mut self, cmd: &str, mut dir: Option<PathBuf>, depth: usize) {
+        if depth > self.grammar.max_depth {
+            return;
+        }
         let cf = defaults::raw("agent_tracker.cd_follow");
         let (cds, lost, dls, homes) = (list(cf, "commands"), list(cf, "unfollowed"), list(cf, "delims"), list(cf, "home"));
         let keywords = list(self.cfg, "keywords");
         let (segs, delims) = super::host_shell::split_detailed(cmd);
+        // the splitter keeps a quoted `$(..)` inside its word, at every level of code
+        if self.strict {
+            for body in super::host_shell::substitutions(cmd) {
+                self.code(&body, None, depth + 1);
+            }
+        }
+        let mut fed_to = 0;
         for (i, s) in segs.iter().enumerate() {
-            let toks = super::host_shell::tokenize(s);
+            let mut toks = super::host_shell::tokenize(s);
+            if self.strict {
+                self.fed(cmd, s, &toks, &mut fed_to, depth);
+                toks = bare(toks);
+            }
             let at = toks.iter().take_while(|t| keywords.contains(&t.as_str())).count();
             let words = toks.get(at..).unwrap_or_default();
             let head = words.first().map_or("", String::as_str);
@@ -80,6 +154,28 @@ impl Walk<'_> {
                 dir = None;
             }
             self.command(words, dir.clone(), depth);
+        }
+    }
+
+    /// The input a shell segment is fed is its code: the word after `<<<`, or the body under its own heredoc opener. `from` is the
+    /// end of the last heredoc body of `cmd` passed, so each body is found once.
+    fn fed(&mut self, cmd: &str, segment: &str, toks: &[String], from: &mut usize, depth: usize) {
+        let shells = defaults::list("git.shell_verbs");
+        let shell = bare(toks.to_vec()).iter().any(|t| shells.contains(&base(t)));
+        for (i, t) in toks.iter().enumerate().filter(|_| shell) {
+            let Some(word) = t.strip_prefix("<<<") else { continue };
+            if let Some(code) = if word.is_empty() { toks.get(i + 1).map(String::as_str) } else { Some(word) } {
+                self.code(code, None, depth + 1);
+            }
+        }
+        let segment = segment.trim();
+        let Some(open) = heredoc_opener(segment) else { return };
+        let Some(before) = cmd.get(*from..).and_then(|c| c.find(segment)).and_then(|p| cmd.get(..*from + p + open)) else { return };
+        let chars: Vec<char> = cmd.chars().collect();
+        let Some(h) = parse_heredoc_at(&chars, before.chars().count(), &mut ArithScan::new()) else { return };
+        *from = cmd.char_indices().nth(h.end).map_or(cmd.len(), |(at, _)| at);
+        if let Some(body) = h.line_end.filter(|_| shell).and_then(|start| chars.get(start..h.end)) {
+            self.code(&body.iter().collect::<String>(), None, depth + 1);
         }
     }
 
@@ -103,7 +199,8 @@ impl Walk<'_> {
             let grammar = self.grammar.clone();
             let words: Vec<Word> = ws.iter().map(|w| Word { text: w, raw: w }).collect();
             let queries = self.cfg.get("query_opts");
-            for cand in wrapper_option_end(&words, 0, &grammar).cands {
+            // a refusal reads both ways an optional value can be taken (the deny scanners' variant)
+            for cand in wrapper_option_end_with(&words, 0, &grammar, None, false, &[], self.strict).cands {
                 let has = |opts: &[&str]| cand.opts.iter().any(|o| opts.contains(&o.name.as_str()));
                 // an option that only looks the command up (`command -v pytest`) runs nothing
                 if cand.chain.iter().any(|c| queries.is_some_and(|q| has(&list(q, c)))) {
@@ -122,6 +219,9 @@ impl Walk<'_> {
         }
         if let Some((at, moved)) = self.runner(ws, &moving) {
             return self.command(ws.get(at..).unwrap_or_default(), if moved { None } else { dir }, depth + 1);
+        }
+        if self.strict && defaults::list("roles.script_words").contains(&name) {
+            return self.code(&ws.get(1..).unwrap_or_default().join(" "), dir, depth + 1);
         }
         if defaults::list("git.shell_verbs").contains(&name)
             && let Some(code) = self.shell_code(ws)

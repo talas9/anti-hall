@@ -895,6 +895,18 @@ var roles = {
     var m = ah.cfg('roles.matrix');
     return Object.prototype.hasOwnProperty.call(m, verb) ? m[verb] : null;
   },
+  // The row that judges this call of `role`: the matrix's own, which always wins; for a verb with no row, the shipped floor row
+  // (roles.matrix_floor) when the role is not an owner role and the call is owner-level under it. Twin of roles::row_for.
+  rowFor: function (role, verb, args) {
+    var r = roles.row(verb), owners = ah.cfg('roles.owner_roles');
+    if (r !== null || owners.indexOf(role) >= 0) return r;
+    var floor = ah.cfg('roles.matrix_floor');
+    if (!Object.prototype.hasOwnProperty.call(floor, verb)) return null;
+    var f = floor[verb], ownerArgs = f.owner_args || [];
+    var words = f.owner_first_word === true ? roles.verbCandidates(args) : args;
+    var ownerLevel = words.some(function (w) { return ownerArgs.indexOf(w) >= 0; }) || f.roles.every(function (x) { return owners.indexOf(x) >= 0; });
+    return ownerLevel ? f : null;
+  },
   verbsFor: function (role) {
     var m = ah.cfg('roles.matrix');
     return Object.keys(m).filter(function (v) { return m[v].roles.indexOf(role) >= 0; });
@@ -913,7 +925,7 @@ var roles = {
     // it is refused for every role and lifted only by owner force. Mirrors ah-engine roles::agent_owner_form on the arguments; the
     // home working-directory form (roles.agent_owner_home_verbs) only the command line can judge
     if (roles.agentOwnerForm(verb, args)) return { why: text.render(ah.cfg('roles.msg_agent_owner_form'), { verb: verb }), viaAllow: false };
-    var r = roles.row(verb);
+    var r = roles.rowFor(role, verb, args);
     if (r === null || roles.helpOnly(args)) return { why: null, viaAllow: false };
     // the owner's standing yes (roles.standing_forms, switch roles.sw_standing): mirrors ah-engine roles::standing_lift
     if (roles.standingLift(role, verb, args, r, spawn.harness())) return { why: null, viaAllow: false };
