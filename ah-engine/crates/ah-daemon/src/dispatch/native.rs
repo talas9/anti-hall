@@ -424,22 +424,38 @@ fn budget_with_clock(after: &[Entry], check: &str, event: &str, remaining: impl 
     let ms = std::time::Duration::from_millis;
     // upfront_notice runs after this loop. Its table placeholder spends no guard time.
     let upfront = crate::defaults::text("upfront.check");
-    let reserved = after
+    let grace = crate::script::deadline_grace_ms(check);
+    let past = crate::deadline::past_hard_ms();
+    let (reserved, later_grace, shortest) = after
         .iter()
         .filter_map(|e| e.check.as_deref())
         .filter(|c| *c != upfront && advisory_cap(c, event).is_none() && crate::script::cut_at_deadline(c, event))
-        .map(|c| reserve_ms(c, event))
-        .fold(0u64, u64::saturating_add);
+        .fold((0u64, 0u32, grace), |(reserved, others, end), c| {
+            let later = if grace > 0 { crate::script::deadline_grace_ms(c) } else { 0 };
+            let reserved = reserved.saturating_add(reserve_ms(c, event));
+            if later > past { (reserved, others + 1, end.min(later)) } else { (reserved, others, end) }
+        });
     // Risk classification above can itself take time. Sample the clock last.
     let left = remaining()?;
     if let Some(cap) = advisory_cap(check, event) {
         let spare = left.saturating_sub(ms(reserved)).min(ms(cap));
-        return (spare.is_zero() || spare < left).then_some(spare);
+        if spare < ms(crate::defaults::num("daemon.advisory_min_ms")) {
+            return Some(std::time::Duration::ZERO);
+        }
+        return (spare < left).then_some(spare);
     }
-    // When the share has no whole policy millisecond, a check with
-    // explicit grace uses the same hard + grace cut point as at zero left.
-    // Ordinary checks still have to yield to the tail, even below a millisecond.
-    guard_share(left, reserve_ms(check, event), reserved).filter(|share| share.as_millis() != 0 || crate::script::deadline_grace_ms(check) == 0)
+    let share = guard_share(left, reserve_ms(check, event), reserved);
+    if grace == 0 || reserved == 0 {
+        return share;
+    }
+    // Divide the *remaining* grace, not a fresh grace period per check. The
+    // original absolute hard+grace cut still applies. The last grace check
+    // running past hard has no later eligible check to reserve time for.
+    if left.is_zero() && later_grace == 0 {
+        return None;
+    }
+    let floor = ms(shortest.saturating_sub(crate::deadline::past_hard_ms())) / (1 + later_grace);
+    Some(share.unwrap_or_default().max(floor.min(ms(crate::defaults::num("daemon.check_reserve_ms")))))
 }
 
 /// The time kept for `check` on `event` while the checks before it run: its `daemon.check_reserve_by_check_ms` row, else the
@@ -1090,6 +1106,10 @@ mod tests {
         assert_eq!(guard_share(ms(490), 500, 800), Some(std::time::Duration::from_micros(188_461)));
         assert_eq!(guard_share(ms(1000), 500, 1300), Some(std::time::Duration::from_micros(277_777)));
         assert_eq!(guard_share(ms(1870), 500, 800), Some(ms(1070)));
+        let minimum = ms(crate::defaults::num("daemon.advisory_min_ms"));
+        let tiny = minimum - std::time::Duration::from_micros(1);
+        assert_eq!(budget_with_clock(&[], "scan-throttle", "PreToolUse", || Some(tiny)), Some(std::time::Duration::ZERO));
+        assert_eq!(budget_with_clock(&[], "scan-throttle", "PreToolUse", || Some(minimum)), None);
         let p = bash_pkill();
         let _ = run_chain("PreToolUse", &p, &[], 0);
         let skips = || crate::metrics::bumped_on_this_thread("advisory_no_surplus", &[("event", "PreToolUse"), ("check", "scan-throttle")]);
@@ -1135,7 +1155,10 @@ mod tests {
 
     #[test]
     fn even_an_unchecked_overlay_cannot_turn_a_guard_into_advice() {
-        crate::defaults::set_overlay(&[("daemon.advisory_cap_ms", json!({"PreToolUse":{"command":0,"broad-kill-guard":0,"scan-throttle":17}}))]);
+        crate::defaults::set_overlay(&[
+            ("daemon.advisory_checks", json!({"PreToolUse":["command"]})),
+            ("daemon.advisory_cap_ms", json!({"PreToolUse":{"command":0,"broad-kill-guard":0,"scan-throttle":17}})),
+        ]);
         let caps = ["command", "broad-kill-guard", "scan-throttle"].map(|name| advisory_cap(name, "PreToolUse"));
         crate::defaults::set_overlay(&[]);
         assert_eq!(caps, [None, None, Some(17)]);
@@ -1286,6 +1309,27 @@ mod tests {
         }
         crate::script::hold::set(&[]);
         assert!(lost.is_empty(), "left, first block, later block: {lost:?}");
+        CUT_LINES.with(|l| l.borrow_mut().clear());
+        // Even a hung first guard must yield before the later guard runs out of grace.
+        crate::script::hold::set(&[("tasklist-guard", LONG, None), held[1]]);
+        crate::deadline::begin(std::time::Instant::now() - std::time::Duration::from_millis(window - 10));
+        crate::deadline::set_event("Stop");
+        let got = evaluate_checks(&m, &stop, &|_| false, &|_, _, _| {});
+        crate::deadline::end();
+        crate::script::hold::set(&[]);
+        assert!(delivered(&got, &later.id, "1161 later"), "lost later block after hung tasklist: {got:?}");
+        assert!(CUT_LINES.with(|l| l.borrow().iter().any(|line| line.starts_with("check_cut|tasklist-guard|"))));
+    }
+
+    #[test]
+    fn grace_yields_to_a_later_shorter_grace_deadline() {
+        let stop = json!({"hook_event_name":"Stop"});
+        let entries = table::select("claude", "Stop", &stop, None);
+        let later = entries.iter().find(|e| e.id == "compact-advice-guard").unwrap();
+        crate::defaults::set_overlay(&[("diagnostics.deadline_grace_ms", json!({"tasklist-guard":400,"compact-advice-guard":20}))]);
+        let cap = budget_with_clock(std::slice::from_ref(later), "tasklist-guard", "Stop", || Some(std::time::Duration::ZERO));
+        crate::defaults::set_overlay(&[]);
+        assert_eq!(cap, Some(std::time::Duration::from_millis(10)));
     }
 
     #[test]
@@ -1293,8 +1337,7 @@ mod tests {
         assert_eq!(guard_share(std::time::Duration::from_millis(10), 300, 4500), Some(std::time::Duration::from_micros(625)));
     }
 
-    /// #763 review: a check that starts past the hard deadline but inside its `diagnostics.deadline_grace_ms` keeps that grace: no cap
-    /// is set during grace, even with another cuttable guard after it.
+    /// During grace the budget is still shared with a later guard that has grace.
     #[test]
     fn a_check_inside_its_deadline_grace_is_not_capped_to_nothing() {
         let grace = crate::script::deadline_grace_ms("silent-agent-nudge");
@@ -1316,7 +1359,8 @@ mod tests {
         let entries = table::select("claude", "Stop", &stop, None);
         let later = entries.iter().find(|e| e.id == "compact-advice-guard").unwrap();
         assert!(crate::script::cut_at_deadline("compact-advice-guard", "Stop"));
-        assert_eq!(budget(std::slice::from_ref(later), "silent-agent-nudge", "Stop"), None);
+        let cap = budget(std::slice::from_ref(later), "silent-agent-nudge", "Stop").unwrap();
+        assert!(cap > std::time::Duration::from_millis(50) && cap <= std::time::Duration::from_millis(grace / 2));
         assert_eq!(crate::deadline::cut_point(grace), crate::deadline::at().map(|at| at + std::time::Duration::from_millis(grace)));
         let got = evaluate(&m, &stop, &|_| false, &|_, _, _| {});
         crate::deadline::end();

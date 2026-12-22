@@ -391,7 +391,10 @@ fn shipped_of(entries: &[&defaults::Entry]) -> Result<Layer, ConfigError> {
 /// check that cannot block or supply state to a guard can lose its entire
 /// turn. Neither a name suffix nor an open failure policy proves this.
 pub fn optional_advice(event: &str, check: &str) -> bool {
-    event == "PreToolUse" && matches!(check, "scan-throttle" | "phase-tracker" | "orch-on-spawn" | "stale-agent-stop-note")
+    defaults::shipped_if_present("daemon.advisory_checks")
+        .and_then(|events| events.get(event))
+        .and_then(defaults::V::as_array)
+        .is_some_and(|names| names.iter().any(|v| v.as_str() == Some(check)))
 }
 
 /// Check the hook sections of a candidate set of defaults before it is swapped in (a plugin edit with a bad row is rejected
@@ -400,10 +403,7 @@ pub fn check_shipped(entries: &[&defaults::Entry]) -> Result<(), String> {
     if let Some(caps) = entries.iter().find(|e| e.key == "daemon.advisory_cap_ms") {
         for (event, rows) in caps.value.as_table().ok_or(caps.key)? {
             for (check, ms) in rows.as_table().ok_or_else(|| format!("{}.{event}", caps.key))? {
-                // The previous plugin shipped this inert placeholder. It never
-                // qualifies for a cap, but must not invalidate an upgrade.
-                let legacy = *event == "PreToolUse" && *check == "switch-notice";
-                if !(legacy || optional_advice(event, check)) || !matches!(ms, defaults::V::Int(n) if *n >= 0) {
+                if !matches!(ms, defaults::V::Int(n) if *n >= 0) {
                     return Err(format!("{}.{event}.{check}", caps.key));
                 }
             }
@@ -545,20 +545,14 @@ mod tests {
     }
 
     #[test]
-    fn advisory_caps_reject_guards_and_unknown_checks_even_if_they_fail_open() {
-        use defaults::V::{Int, Table};
-        let caps = *defaults::with_prefix("daemon.advisory_cap_ms")[0];
-        assert_eq!(check_shipped(&[&caps]), Ok(()));
-        for (value, key) in [
-            (Table(&[("PreToolUse", Table(&[("command", Int(0))]))]), "PreToolUse.command"),
-            (Table(&[("PreToolUse", Table(&[("broad-kill-guard", Int(1))]))]), "PreToolUse.broad-kill-guard"),
-            (Table(&[("Stop", Table(&[("tasklist-guard", Int(0))]))]), "Stop.tasklist-guard"),
-            (Table(&[("PreToolUse", Table(&[("unknown", Int(1))]))]), "PreToolUse.unknown"),
-        ] {
-            assert_eq!(check_shipped(&[&defaults::Entry { value, ..caps }]), Err(format!("{}.{key}", caps.key)));
-        }
-        let legacy = Table(&[("PreToolUse", Table(&[("switch-notice", Int(100))]))]);
-        assert!(check_shipped(&[&defaults::Entry { value: legacy, ..caps }]).is_ok());
+    fn only_the_audited_plugin_checks_can_skip_their_turn() {
+        assert!(crate::cfgstore::locked("daemon.advisory_checks"));
+        let names = defaults::shipped("daemon.advisory_checks").to_json();
+        // Changing membership requires reviewing both the script and any consumers of the state it saves.
+        assert_eq!(names, serde_json::json!({"PreToolUse":["scan-throttle","phase-tracker","orch-on-spawn","stale-agent-stop-note"]}));
+        assert!(!optional_advice("PreToolUse", "command"));
+        assert!(!optional_advice("Stop", "scan-throttle"));
+        assert!(optional_advice("PreToolUse", "scan-throttle"));
     }
 
     #[test]

@@ -346,7 +346,7 @@ doc = "Answers of guard events' checks that were not given, by reason (shed, cli
 value = { kind = "counter", unit = "answers", labels = ["reason"] }
 
 [metric.advisory_no_surplus]
-doc = "Advisory checks skipped before execution because no time remained within their cap after reserving time for later guards. Each skip counts once. It does not count as a dropped guard answer."
+doc = "Advisory checks skipped before execution because less than daemon.advisory_min_ms remained within their cap after reserving time for later guards. Each skip counts once. It does not count as a dropped guard answer."
 value = { kind = "counter", unit = "checks", labels = ["event", "check"] }
 
 [metric.verdicts_saved_by_cpu_budget]
