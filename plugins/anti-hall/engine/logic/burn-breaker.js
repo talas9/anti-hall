@@ -135,7 +135,8 @@ function bbQuotes(text) {
     var s = text.slice(spans[i][0], spans[i][1]), lead = text.slice(at, spans[i][0]);
     if (s.charAt(0) === '\\') escaped = true;
     if (s.charAt(0) === '$') s = s.slice(1).replace(/\\[\s\S]/g, '__');
-    else if (s.charAt(0) === '"') s = s.replace(/\\[\s\S]/g, '__');
+    // a backslash-newline inside double quotes is taken out, so a word split that way is one (T-1148)
+    else if (s.charAt(0) === '"') s = s.replace(/\\([\s\S])/g, function (m, next) { return next === '\n' ? '' : '__'; });
     bare += lead + 'x';
     words += lead + s;
     at = spans[i][1];
@@ -256,6 +257,29 @@ function bbExempt(cmd) {
   return kind;
 }
 
+// `text` with each quoted string and escape blanked to `x`, same length; `singleOnly`: only the plain single-quoted strings.
+function bbMask(text, singleOnly) {
+  var spans = ah.re.findAll(ah.cfg('burn.shell_quotes').span_re, 'r', text), out = '', at = 0;
+  for (var i = 0; i < spans.length; i++) {
+    var s = text.slice(spans[i][0], spans[i][1]);
+    out += text.slice(at, spans[i][0]) + (!singleOnly || s.charAt(0) === '\'' ? new Array(s.length + 1).join('x') : s);
+    at = spans[i][1];
+  }
+  return out + text.slice(at);
+}
+
+// T-1148: a commit with a plain output tail (burn.allowed_suffix_re with a pipe) whose `$`, backtick or denied-looking text stands only
+// in single quotes, where the shell takes it literally. The command without the tail is judged by the per-call exemption; outside single
+// quotes it may hold nothing burn.reject_re or burn.deny_res match, so an expansion in double quotes stays refused. It never lifts the
+// pause: the call's exit code is the tail's.
+function bbTailedCommit(cmd) {
+  if (cmd === null) return false;
+  var tail = ah.re.find(ah.cfg('burn.allowed_suffix_re'), 'r', bbMask(cmd, false));
+  if (!tail || cmd.slice(tail[0]).indexOf('|') < 0) return false;
+  var head = cmd.slice(0, tail[0]), outside = bbMask(head, true);
+  return !ah.re.test(ah.cfg('burn.reject_re'), 'r', outside) && !bbDenied(outside) && bbExempt(head) === 'commit';
+}
+
 // The Post lift (burn.post, #1531): whether `cmd` is a commit whose success proves it landed. It is judged by the same rules as the
 // per-call exemption (bbExempt kind commit), and every delimiter between its commands must be one of burn.post.lift_delims (`&&`), so
 // the call's success covers the commit: after `;` or a newline a failed commit could still end in success.
@@ -266,6 +290,31 @@ function bbLandedCommit(text) {
   var r = ahHost.shellSplit(cmd), ok = ah.cfg('burn.post').lift_delims;
   for (var i = 0; i < r[0].length - 1; i++) if (ok.indexOf(r[1][i]) < 0) return false;
   return true;
+}
+
+// T-1148: whether `text` is a landed-commit command (bbLandedCommit) whose last command is a push after the commit, so a failed result
+// may be the push's alone. That the commit landed is judged by the caller from HEAD, as for any lift.
+function bbPushAfterCommit(text) {
+  if (!bbLandedCommit(text)) return false;
+  var segs = ahHost.shellSplit(bbMessages(text))[0];
+  return ah.re.test(ah.cfg('burn.post').push_re, 'r', segs[segs.length - 1]);
+}
+
+// Whether a failed call's own text shows that its push failed (burn.post.push_fail_re): the `error` of the failed call's event, a
+// result string, or a result object's streams. Every delimiter of a lifting command is `&&` (bbLandedCommit), so a push that ran means
+// the commit succeeded; without such a line the commit itself may have failed, and the pause stays.
+function bbPushFailed(p) {
+  var post = ah.cfg('burn.post'), tr = p.tool_response, texts = [p[post.error_field], tr];
+  if (tr && typeof tr === 'object') for (var i = 0; i < post.stream_fields.length; i++) texts.push(tr[post.stream_fields[i]]);
+  for (var j = 0; j < texts.length; j++) if (typeof texts[j] === 'string' && ah.re.test(post.push_fail_re, 'r', texts[j])) return true;
+  return false;
+}
+
+// Whether the call was cut short: one of burn.post.interrupt_flags on the payload or on its result.
+function bbInterrupted(p) {
+  var flags = ah.cfg('burn.post').interrupt_flags, tr = p.tool_response;
+  for (var i = 0; i < flags.length; i++) if (p[flags[i]] === true || (tr && typeof tr === 'object' && tr[flags[i]] === true)) return true;
+  return false;
 }
 
 // Whether a Bash call's result shows positive evidence that it succeeded (PR #1533: a missing exit field is no evidence, and the
@@ -310,14 +359,17 @@ function bbStarted(p, rel) {
   return s.ts;
 }
 
-// PostToolUse of a Bash call: the commit that landed and changed HEAD's tree (ahHost.commitTreeChanged) lifts the pause now, not at
-// the tracker's next tick. Never blocks.
+// PostToolUse (or a failed call's event, burn.post.fail_event) of a Bash call: the commit that landed and changed HEAD's tree
+// (ahHost.commitTreeChanged) lifts the pause now, not at the tracker's next tick. A failed call counts only when a push followed the
+// commit and its text shows that the push failed (T-1148). Never blocks.
 function bbPostLift(p, held) {
   var ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   if (ah.cfg('burn.bash_tools').indexOf(p.tool_name) < 0 || typeof ti.command !== 'string') return 'allow';
   try {
     var from = bbStarted(p, held.rel);
-    if (from === null || !bbSucceeded(p.tool_response) || !bbLandedCommit(ti.command)) return 'allow';
+    if (from === null) return 'allow';
+    var ok = p.hook_event_name !== ah.cfg('burn.post').fail_event && bbSucceeded(p.tool_response);
+    if (ok ? !bbLandedCommit(ti.command) : bbInterrupted(p) || !bbPushAfterCommit(ti.command) || !bbPushFailed(p)) return 'allow';
     // PR #1533: only a commit this call made that changed HEAD's tree, in a real work tree outside the temp directories, is an outcome
     // (one that committed nothing, an empty commit or an amend that changes nothing lifts nothing); the one judge the tracker's commit
     // credit uses (agent_tracker.repo_state)
@@ -340,9 +392,8 @@ function bbPass(kind) {
   return 'allow';
 }
 
-// True when every white space character of `cmd` is one the shell splits words on (burn.shell_space). ahHost.shellTokenize splits on all of
-// JavaScript's white space, so a command with any other one would be judged on words the shell does not see (PR #1533). JavaScript's own
-// `\s` is that same set; the `r` flavor of ah.re is not (it lacks U+FEFF).
+// True when every white space character of `cmd` is one the shell splits words on (burn.shell_space). The patterns' `\s` matches more
+// than the shell splits on, so a command with any other one would be judged on words the shell does not see (PR #1533).
 function bbShellBlanks(cmd) {
   var blanks = cmd.match(/\s/g) || [], known = ah.cfg('burn.shell_space');
   for (var i = 0; i < blanks.length; i++) if (known.indexOf(blanks[i]) < 0) return false;
@@ -353,7 +404,8 @@ function decide(p, opts, event) {
   if (p === null || typeof p !== 'object') return 'allow';
   var held = bbMarker(p);
   if (held === null) return 'allow';
-  if (event === 'PostToolUse' || p.hook_event_name === 'PostToolUse') return bbPostLift(p, held);
+  var ran = [event, p.hook_event_name];
+  if (ran.indexOf('PostToolUse') >= 0 || ran.indexOf(ah.cfg('burn.post').fail_event) >= 0) return bbPostLift(p, held);
   var m = held.marker, rel = held.rel;
   var tool = typeof p.tool_name === 'string' ? p.tool_name : '';
   if (ah.cfg('burn.allowed_tools').indexOf(tool) >= 0) return bbPass('tool');
@@ -381,6 +433,7 @@ function decide(p, opts, event) {
       var ex = bbExempt(one); // a lone commit or restore: per call; a commit lifts at its PostToolUse result (bbPostLift)
       if (ex === 'commit') bbStart(p, rel);
       if (ex !== null) return bbPass(ex);
+      if (bbTailedCommit(one)) return bbPass('commit');
       if (bbRestore(cmd)) return bbPass('restore'); // putting earlier state back is never paused
       if (bbReportWrite(cmd) === true) {
         ah.state.remove(rel);

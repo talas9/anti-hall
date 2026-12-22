@@ -36,10 +36,9 @@ function cmdAbs(p) {
 function cmdFatal(e) {
   return !!(e && (e.unsure || e instanceof RangeError || RX0.test(String(e.message || e))));
 }
-// JavaScript's `\s` for one UTF-16 unit
+// What the shell splits words on (space, tab, newline), not JavaScript's `\s`.
 function cmdWs(c) {
-  var n = c.charCodeAt(0);
-  return n === 32 || (n >= 9 && n <= 13) || n === 160 || n === 5760 || (n >= 8192 && n <= 8202) || n === 8232 || n === 8233 || n === 8239 || n === 8287 || n === 12288 || n === 65279;
+  return c === ' ' || c === '\t' || c === '\n';
 }
 function cmdErr(code, msg) { var e = new Error(code + ': ' + msg); e.code = code; return e; }
 
@@ -930,10 +929,14 @@ function tokenizeQuotedRaw(segment) { return ahHost.shellTokenize(segment); }
 function tokenizeQuotedJs(segment, rawWords) {
   const tokens = [];
   let cur = []; let q = ''; let any = false; let start = 0;
-  const str = segment.trim();
+  const str = segment;
   for (let i = 0; i < str.length; i++) {
     const c = str[i];
     if (!any) start = i;
+    if (c === '\\' && q !== "'") {
+      if (str[i + 1] === '\n') { i++; continue; }
+      if (str[i + 1] === '\\') { cur.push('\\\\'); any = true; i++; continue; }
+    }
     if (q) { if (c === q) { q = ''; } else cur.push(c); any = true; continue; }
     if (c === "'" || c === '"') { q = c; any = true; continue; }
     if (cmdWs(c)) { if (any) { tokens.push(rawWords ? str.slice(start, i) : cur.join('')); cur = []; any = false; } continue; }
@@ -2635,7 +2638,8 @@ function extractShellCPayloadRaw(segment) {
   for (const cand of parsed.cands) {
     if (cand.idx >= tokens.length || !T.shellVerbs.has(basename(tokens[cand.idx]).toLowerCase())) continue;
     for (let i = cand.idx + 1; i < tokens.length; i++) {
-      const t = tokens[i];
+      // zsh reads `-c<CR>` (VT, FF too) as -c, though the shell does not split on them
+      const t = tokens[i].replace(/[\r\v\f]+$/, '');
       if (t === '-c' || t === '--command' || RX53.test(t)) {
         if (i + 1 < tokens.length) payloads.push(tokens[i + 1]);
         break;
@@ -2643,6 +2647,41 @@ function extractShellCPayloadRaw(segment) {
     }
   }
   return payloads.join('\n');
+}
+
+// env splits its -S text itself, on space, tab, newline, VT, FF and CR (more than the shell does): those outside env's quotes and
+// escapes become spaces, so the command is judged on the words env runs. `\_` separates words outside quotes and is a space inside
+// double quotes; `\t \n \v \f \r` put that character inside a word (measured with printf, macOS and GNU env).
+const ENV_ESCAPES = { t: '\t', n: '\n', v: '\v', f: '\f', r: '\r' };
+function envBlanks(text) {
+  let out = '', q = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\' && i + 1 < text.length) {
+      const e = text[++i];
+      if (q !== "'" && e === '_') out += ' ';
+      else if (q !== "'" && Object.prototype.hasOwnProperty.call(ENV_ESCAPES, e)) out += q ? ENV_ESCAPES[e] : '"' + ENV_ESCAPES[e] + '"';
+      else out += c + e;
+      continue;
+    }
+    if (q) { if (c === q) q = ''; out += c; continue; }
+    if (c === "'" || c === '"') q = c;
+    out += c === '\t' || c === '\n' || c === '\v' || c === '\f' || c === '\r' ? ' ' : c;
+  }
+  return out;
+}
+function envSplitText(split) {
+  const spaced = envBlanks(split);
+  const words = tokenizeQuoted(spaced);
+  return words.length === 1 ? envBlanks(words[0]) : spaced;
+}
+// The texts the split values of one candidate run: env's reading for an env in its chain, the shell's for a wrapper that hands its value
+// to a shell (flock -c). With both in one chain, both readings are judged.
+function splitTexts(cand, split) {
+  const g = wgGrammar();
+  const env = cand.chain.some(function (n) { return g.splitAppend.indexOf(n) >= 0; });
+  const shell = !env || cand.chain.some(function (n) { return g.splitAppend.indexOf(n) < 0 && !!(g.rows.get(n) || {}).short_split; });
+  return (env ? [envSplitText(split)] : []).concat(shell ? [commandSplitText(split)] : []);
 }
 
 // `env -S VALUE` / `--split-string VALUE` / `-SVALUE` / `--split-string=VALUE`: env splits VALUE
@@ -2656,7 +2695,7 @@ function extractEnvSplitPayload(segment) {
     const wrapped = commandWrapperCandidates(segment);
     return wrapped.parsed.cands.flatMap(function (c) {
       const tail = wrapped.tokens.raws.slice(c.idx).join(' ');
-      return c.splits.map(function (split) { return commandSplitText(split) + (tail ? ' ' + tail : ''); });
+      return c.splits.flatMap(function (split) { return splitTexts(c, split); }).map(function (text) { return text + (tail ? ' ' + tail : ''); });
     }).join('\n');
   });
 }
@@ -3284,9 +3323,12 @@ function inlineCodeBody(segment) {
   const toks = tokenizeQuoted(segment);
   const vi = toks.findIndex((t) => basename(t).toLowerCase() === verb);
   const flags = verb.startsWith('python') ? T.inlinePythonFlags : T.inlineOtherFlags;
-  const fi = toks.findIndex((t, k) => k > vi && flags.includes(t));
-  if (vi === -1 || fi === -1 || typeof toks[fi + 1] !== 'string') return null;
-  return toks[fi + 1];
+  // python, perl and ruby also run code written onto the flag: `-c<CR>code` is one word to the shell
+  const glued = (t) => flags.includes(t.slice(0, 2)) && /^[\r\v\f]/.test(t.slice(2));
+  const fi = toks.findIndex((t, k) => k > vi && (flags.includes(t) || glued(t)));
+  if (vi === -1 || fi === -1) return null;
+  if (glued(toks[fi])) return toks[fi].slice(2);
+  return typeof toks[fi + 1] === 'string' ? toks[fi + 1] : null;
 }
 
 // inlineWriteLiterals(segment) -> literal paths inline code writes: open(<lit>,
