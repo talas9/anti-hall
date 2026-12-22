@@ -586,6 +586,14 @@ fn broken_roles(tag: &str, args: &[&str], payload: Value, env: &[(&str, &str)]) 
     copy_tree(&plugin().join("engine"), &plugin_copy.join("engine"));
     copy_tree(&plugin().join("hooks"), &plugin_copy.join("hooks"));
     std::fs::write(plugin_copy.join("engine/defaults/roles.toml"), "not valid TOML = [\n").unwrap();
+    if args == ["check", "rule-digest"] {
+        // Mark only the first line. Keep the real digest gates, including the short-note switch.
+        for (key, host) in [("guard_rules.digest_file", "claude"), ("guard_rules.digest_file_codex", "codex")] {
+            let file = plugin_copy.join(ah_engine::defaults::text(key));
+            let digest = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(file, format!("\t- fixture-marker-{host}\n{digest}")).unwrap();
+        }
+    }
     let mut c = s.cmd(args, env);
     c.env("AH_ENGINE_PLUGIN_ROOT", &plugin_copy).env("CLAUDE_PLUGIN_ROOT", &plugin_copy).env("AH_ENGINE_DISPATCH_IN_PROCESS", "1");
     let mut ch = c.spawn().unwrap();
@@ -620,6 +628,6 @@ fn the_pinned_role_policy_still_judges_quoted_calls_and_supplies_both_digest_tie
     for (host, tier) in [("claude", "essential"), ("codex", "skill")] {
         let input = json!({"hook_event_name":"SessionStart", "session_id":"s1", "host":host});
         let (code, out, err) = broken_roles("fb-digest", &["check", "rule-digest"], input, &[("ANTIHALL_RULE_DIGEST_TIER", tier)]);
-        assert!(code == 0 && out.contains(ah_engine::defaults::text("guard_rules.digest_head")), "{host} {tier}: {out} {err}");
+        assert!(code == 0 && out.contains(&format!("fixture-marker-{host}")), "{host} {tier}: {out} {err}");
     }
 }
