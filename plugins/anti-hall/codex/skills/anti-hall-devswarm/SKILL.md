@@ -7,7 +7,7 @@ description: "anti-hall DevSwarm integration: workspaces, supervisor, recovery, 
 
 ## When to use
 
-Explain anti-hall's optional DevSwarm integration from Codex — the hivecontrol reference KB, the workspace-tier orchestration doctrine (a Primary's top fan-out tier is a child workspace, not a subagent — doctrine + guard redirect shipped for both agents, no mechanical classifier), and the shipped layered recovery model (child self-report registered for both agents → Claude-only supervisor poke → Claude-only escalate-to-parent, automatic path NEVER kills, plus the on-demand devswarm-recover CLI — the only kill path). Use when the user asks about DevSwarm, hivecontrol, the anti-hall liveness supervisor, the DevSwarm app state, or sends a screenshot of their DevSwarm workspaces to sync ("sync my workspaces") while working in Codex.
+Explain anti-hall's optional DevSwarm integration from Codex — the hivecontrol reference KB, the workspace-tier orchestration doctrine (a Primary's top fan-out tier is a child workspace, not a subagent — doctrine + guard redirect shipped for both agents, no mechanical classifier), and the shipped layered recovery model (child self-report registered for both agents → Claude-only supervisor poke → Claude-only escalate-to-parent, automatic path NEVER kills, plus an on-demand recovery request that the engine always refuses). Use when the user asks about DevSwarm, hivecontrol, the anti-hall liveness supervisor, the DevSwarm app state, or sends a screenshot of their DevSwarm workspaces to sync ("sync my workspaces") while working in Codex.
 
 anti-hall's DevSwarm support is **optional and feature-detected**, same model as the
 OMC/OMX integration: dormant, zero effect, unless DevSwarm is actually in use. anti-hall
@@ -25,7 +25,7 @@ workspace too. What follows is what a Codex user needs to know about the four ad
 | **hivecontrol reference KB** | Reference doc | `docs/KB-devswarm-hivecontrol.md` in the anti-hall source repository — the `hivecontrol` CLI surface, `.devswarm/config.json` schema, `DEVSWARM_*` env vars, and the parent/child async message-passing model. Includes a parallel OMC/OMX table for the workspace tier (§8.4 of the KB): the workspace-create/merge surface is CLI-identical either way; only the in-workspace fan-out engine differs (Workflow tool + subagents for Claude, `omx team`/workers for Codex). Repo-clone-only — does not ship with a plugin install. |
 | **Workspace-tier orchestration** | **Partially shipped: the DOCTRINE is live (both agents); mechanical enforcement is NOT built** | SHIPPED — a DevSwarm **Primary** is now proactively told that a **child workspace** is its top fan-out tier (above subagents) plus the choice rule, and the guard redirect names `~/.anti-hall/ah-engine/bin/ah-engine devswarm spawn <branch> -p "<brief>"` instead of "spawn a subagent". This reaches **Codex too**: the injecting hooks (`verify-first-orch` rule W, `verify-first`, `task-tracker`) and `command-guard` are the SAME files registered in `codex/hooks/hooks.json`. (`edit-guard` carries the same redirect and is registered for Codex on `apply_patch` edits only.) Gated on `isDevswarmActive() && !isChildWorkspace()`, so a CHILD workspace and any non-DevSwarm session are byte-identical to before. NOT BUILT — **no mechanical classifier** blocks a "workspace-scale" subagent spawn (deliberate: false positives would break legitimate subagent use), and the fuller design in `docs/archive/superpowers/specs/2026-07-05-devswarm-orchestration-design.md` + `docs/archive/superpowers/plans/2026-07-06-devswarm-orchestration.md` (`devswarm-guard.js`/`devswarm-children.js`) still does not exist. |
 | **Liveness supervisor (detect → poke → escalate, never kills)** | **Shipped — Claude-only** | the engine supervisor duty (`ah-engine devswarm supervisor`). The automatic background sweep. Recovers **wedged `claude` sessions specifically** (workaround for `claude-code#39755`) — it identity-binds to `claude -p --resume <uuid>` processes by argv, not Codex sessions. This section explains it for awareness; it is not a Codex-side capability. (`devswarm-detect`/`devswarm-role` are Node-era module names; the originals are in the retired Node backup directory, and they are shared env-detection helpers, not supervisor-only — `devswarm-child-role`, the SessionStart child self-report hook, is now registered for **both** agents; see below.) |
-| **On-demand recovery CLI (the ONLY kill path)** | **Shipped — targets `claude` processes only** | `ah-engine devswarm recover`, invoked explicitly per workspace id. Still Claude-only in what it targets (see below), but a Codex-side operator can run it. |
+| **On-demand recovery request** | **Refused by the engine** | `ah-engine devswarm recover` checks the request, then refuses it: it kills and resumes nothing (see below). |
 
 ## Meeseeks supervision — step plans, straying warnings, token burn (v0.117.0; applies to Codex too)
 
@@ -599,10 +599,8 @@ on stdout, exit `0`=`ok:true`/`2`=`ok:false`; every `<id>` is `isSafeId`-gated
 | **Liveness supervisor** (the engine supervisor duty) | Opt-in periodic sweep (default 90s): computes liveness per published descriptor, pokes then escalates a stale workspace — **never kills**. **Claude-only in what it targets** — it identity-binds to `claude --resume` processes by argv, so a Codex workspace is outside its recovery surface even though the sweep itself runs the same way. | Verdict file `~/.anti-hall/devswarm/liveness/<id>.json`. | `~/.anti-hall/ah-engine/bin/ah-engine units install` (`uninstall` / `--dry-run`). Claude-side setup; see "Activation" below. |
 
 Both installers are re-run automatically by the `update` skill whenever it detects an
-active DevSwarm session. The **on-demand `ah-engine devswarm recover` CLI** (the only path that
-ever kills a process) is a third, explicitly-invoked script — Claude-side tooling (it
-resumes a `claude` process), but a Codex-side operator can still invoke it directly
-against a `claude` workspace's id (see "On-demand recovery" below).
+active DevSwarm session. The **on-demand `ah-engine devswarm recover` verb** is always refused and stops
+nothing (see "On-demand recovery" below).
 
 ### Every CLI verb — `ah-engine mesh`
 
@@ -811,8 +809,10 @@ test -d "$ANTI_HALL_ROOT/.codex-plugin" || { echo "anti-hall plugin root not fou
 ~/.anti-hall/ah-engine/bin/ah-engine devswarm recover --id <workspace-id> --request <request-id>
 ```
 
-This is **the only place in DevSwarm that ever kills a process** — the automatic sweep
-above never does. It's Claude-side tooling (it identity-binds to and resumes a `claude`
+**This engine verb stops nothing**: it checks the request and then always refuses it, and the
+automatic sweep above never kills either. The kill-and-resume exists only in the retired Node
+script `devswarm-recover.js` (`plugins/anti-hall-node/companion/` in the anti-hall repository, not
+part of the installed plugin), run by hand; what follows describes that script. It's Claude-side tooling (it identity-binds to and resumes a `claude`
 process), but **a Codex-side operator in a mixed OMC/OMX DevSwarm setup can run it
 directly** against a `claude` workspace's id — there's nothing Claude-only about invoking
 the script itself, only about what it targets. Naming the id on the command line is a
@@ -923,10 +923,9 @@ tighter loop), not a genuine event-driven wake.
   `devswarm-child-turn`, `devswarm-parent-inbox`, `devswarm-parent-gate`,
   `devswarm-child-gate`): registered for **both** agents (corrected — see "The layered
   recovery model, for Codex users" above).
-- Liveness supervisor + on-demand recovery CLI: still Claude-only in what they target — the
-  supervisor identity-binds to `claude --resume` processes specifically. No Codex-side
-  equivalent exists in this plugin, though the recovery CLI script itself is invokable from
-  either side (see the on-demand recovery section above).
+- Liveness supervisor: still Claude-only in what it targets — it identity-binds to
+  `claude --resume` processes specifically. No Codex-side equivalent exists in this plugin.
+  The engine's recovery verb is always refused for both (see the on-demand recovery section above).
 - Idle-wake: Claude layers `Monitor` (low-latency, Claude-only built-in) over a permanent
   `CronCreate` fallback; Codex has no `Monitor` equivalent, so cron-equivalent polling /
   draining the mailbox every turn is the only wake path there (see "Idle-wake" above).
