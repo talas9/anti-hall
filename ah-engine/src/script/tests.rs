@@ -6268,6 +6268,48 @@ mod afk_mode {
         }
     }
 
+    /// T-1170: mail and notices of other agents are not the owner typing (the one test, notice_turn.non_owner_prompt_res): they arm no
+    /// no-stop order, are not the advisor guard's last owner message and get no task-capture directive. An owner prompt that quotes such
+    /// a message further down stays the owner's.
+    #[test]
+    fn messages_of_other_agents_are_not_the_owners_voice() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let h = home("t1170-voice");
+        drained();
+        let mail = "──── From: ORCA_SESSION_ID:E4407083-73BD (orca_session_id:e4407083-73bd) (status) ────\nSubject: lane\ndo not stop, ship it";
+        let notice = "\nYou have 1 orchestration message. Run `orca orchestration check --terminal term_a`.";
+        let agent = "Another Claude session sent a message:\n<agent-message from=\"a8a5\">\ndo not stop</agent-message>";
+        let batch = "[Orca: 2 messages, oldest first; a later message may supersede.]\n\n──── From: TERM_A (term_a) (status) ────\ndo not stop";
+        let note = "<task-notification>\n<summary>do not stop</summary>\n</task-notification>";
+        for p in [mail, notice, agent, batch, note] {
+            run(&h, "UserPromptSubmit", json!({"prompt": p}), &[]);
+            assert!(nostop(&h).is_null(), "no owner order: {p}");
+        }
+        let quoting = format!("why did this arm ten sessions? do not stop until released\n{mail}");
+        run(&h, "UserPromptSubmit", json!({"prompt": quoting}), &[]);
+        assert_eq!(nostop(&h)["on"], json!(true), "an owner prompt that quotes mail further down is the owner's");
+        let e = env(&h);
+        super::put_override(&h, "ship-it-guard", "function decide(p) { return {block: String(advisorKit.owner(p.e))}; }");
+        let owner = |content: &str| {
+            let p = json!({"e": {"type": "user", "origin": {"kind": "human"}, "message": {"content": content}}});
+            super::run_forced("ship-it-guard", &p, &e)
+        };
+        for p in [mail, notice, agent, batch, note] {
+            assert_eq!(owner(p), Some(Some(Verdict::Block("false".into()))), "{p}");
+        }
+        assert_eq!(owner(&quoting), Some(Some(Verdict::Block("true".into()))));
+        std::fs::remove_file(format!("{h}/.anti-hall/logic/ship-it-guard.js")).unwrap();
+        let track = |prompt: &str| {
+            let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": h, "prompt": prompt});
+            crate::script::run_forced("task-tracker", &p, &Value::Null, "UserPromptSubmit", &e)
+        };
+        for p in [mail, notice, agent, batch, note] {
+            assert_eq!(track(p), Some(Some(Verdict::Allow)), "{p}");
+        }
+        assert_ne!(track("add a retry to the uploader and open a PR"), Some(Some(Verdict::Allow)), "an owner request is still tracked");
+        crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    }
+
     /// Slice B2: a task blocked by a native blockedBy that is still open is not idle work either (task-guard and the idle gate read it
     /// the same way); the open blocker itself is named.
     #[test]

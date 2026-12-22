@@ -507,8 +507,8 @@ function decide(p) {
     p = {};
   }
   if (ah.settings.skipped(ttT('guard_name'))) return 'allow';
-  // A message from another Claude session (not a person typing) is no new user request: no task-capture directive for it.
-  if (typeof p.prompt === 'string' && ah.re.test(ah.cfg('task_tracker.peer_prompt_re'), 'i', p.prompt.slice(0, ah.cfgNum('task_tracker.peer_prompt_chars')))) return 'allow';
+  // A prompt that is not the owner typing (another agent's message, a task notification) is no new user request: no task-capture directive.
+  if (promptFrom.notOwner(p.prompt)) return 'allow';
   var sh = spawn.stateHome();
   // a guarded or unknown state home keeps no state (Node's metrics home refuses it); the directive state then lives under the passwd home
   var home = sh.ok !== undefined ? sh.ok : (ah.env.passwdHome() || spawn.osHome());
