@@ -1119,7 +1119,8 @@ fn gate_resolved(
     if let Some(sw) = defaults::get("roles.sw_guard")
         && let Some(name) = sw.value.get("env").and_then(V::as_str)
         && env.get(name) == Some("0")
-        && !(h.require_resolved_lookup && !h.is_primary() && row(verb).is_some_and(|r| owner_level(&r, args)))
+        // the floor too (a matrix without the row); it never judges a resolved Primary, excluded just before
+        && !(h.require_resolved_lookup && !h.is_primary() && row_for(resolved_role(env, h, worker), verb, args).is_some_and(|r| owner_level(&r, args)))
         && !agent_owner_locked(verb, args, h, agent, proven)
     {
         return Ok(());

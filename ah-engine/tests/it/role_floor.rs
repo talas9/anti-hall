@@ -308,7 +308,50 @@ fn an_old_matrix_keeps_the_standing_yes_of_a_proven_primary() {
     assert!(ask(false).is_err(), "unproven: not lifted");
 }
 
-const THROWS: &str ="function decide() { throw new Error('boom'); }\n";
+/// With the role guard switched off a locked harness still judges an owner call of an unplaced caller; a missing row must not
+/// change that answer for anyone.
+#[test]
+fn an_old_matrix_with_the_switch_off_answers_like_the_shipped_one() {
+    let p = Plug::old("switch-off");
+    defaults::init().unwrap();
+    let env = RequestEnv::from_pairs([("HOME", "/isolated-role-floor"), ("ANTIHALL_ROLE_GUARD", "0")]);
+    let mut primary = unplaced_orca();
+    primary.role_unresolved = false;
+    let mut child = unplaced_orca();
+    (child.is_child, child.role_unresolved) = (true, false);
+    child.child_identity_field = Some("mesh_workspace_id".to_string());
+    child.workspace_address_field = Some("worktree_id".to_string());
+    child.identity.insert("mesh_workspace_id".to_string(), Some("own-id".to_string()));
+    child.identity.insert("worktree_id".to_string(), Some("repo::/child".to_string()));
+    let calls: [(&str, &[&str]); 7] = [
+        ("update", &["--from-local"]),
+        ("restore", &["x"]),
+        ("afk", &["on"]),
+        ("mesh", &["spawn", "x"]),
+        ("mesh", &["archive", "own-id"]),
+        ("mesh", &["read"]),
+        ("status", &[]),
+    ];
+    let judge = |root: &Path, h: &RequestHarness, proven: bool| {
+        defaults::with_root(root, None, || {
+            let proofs = roles::Proofs { primary: &|| proven, own_workspace: &|| true };
+            let one = |(verb, args): &(&str, &[&str])| {
+                let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+                roles::gate_for_proofs(verb, &args, &env, h, true, &proofs).is_ok()
+            };
+            calls.iter().map(one).collect::<Vec<_>>()
+        })
+        .unwrap()
+    };
+    let unplaced = unplaced_orca();
+    for (who, h, proven) in [("unplaced proven", &unplaced, true), ("unplaced", &unplaced, false), ("child", &child, false)] {
+        assert_eq!(judge(&p.root, h, proven), judge(&plugin(), h, proven), "{who}: {calls:?}");
+    }
+    // a resolved Primary is never judged by the floor (the owner lock still reads only matrix rows, so it stays open here)
+    assert_eq!(judge(&p.root, &primary, true), vec![true; calls.len()]);
+}
+
+const THROWS: &str = "function decide() { throw new Error('boom'); }\n";
 const UNLOADABLE: &str = "function decide( {\n";
 
 #[test]
