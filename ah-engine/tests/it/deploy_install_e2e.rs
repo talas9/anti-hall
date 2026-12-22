@@ -387,7 +387,8 @@ if [ "$1" = PreToolUse ] && mkdir "$AH_ENGINE_DIR/reload-once" 2>/dev/null; then
         sleep 0.1
     done
 fi
-"#.replace("LOG_NAME", ah_engine::defaults::text("files.log"));
+"#
+    .replace("LOG_NAME", ah_engine::defaults::text("files.log"));
     std::fs::write(&probe, launcher.replacen("case ", &format!("{trigger}\ncase "), 1)).unwrap();
     std::fs::write(lab.state.join("config.toml"), row).unwrap();
     let (code, report, text) = lab.install_as(Who::Human, &lab.top.join("transaction"), &[], &[]);

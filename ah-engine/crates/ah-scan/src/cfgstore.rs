@@ -14,7 +14,7 @@
 //!    like Node's `coerceValue()`: trimmed, empty and wrong-typed values fall through to the next layer, numbers are
 //!    CLAMPED to `min`/`max`, booleans accept the token sets in `config.true_tokens`/`config.false_tokens`.
 //! 3. **user TOML**: at startup reject individual settings or entire hook rows. On live edits skip
-//!    unknown settings and hook names, keeping the last good layers for any other error. Validation remains strict.
+//!    unknown names and unchanged rejected rows. A newly invalid edit keeps the last good layers. Validation remains strict.
 //! 4. **shipped default**.
 //!
 //! Node's "plugin option" and "legacy file" tiers do not exist for engine settings (no engine setting declares a
@@ -170,6 +170,14 @@ impl ConfigError {
             | Self::Locked { key, .. }
             | Self::Hooks { key, .. }
             | Self::UnknownHook { key, .. } => Some(key),
+        }
+    }
+
+    // Public daemon replies must not echo a TOML source line or rejected value.
+    fn brief(&self) -> String {
+        match self.key() {
+            Some(key) => format!("{}: {key}", self.code()),
+            None => self.code().to_string(),
         }
     }
 
@@ -826,7 +834,14 @@ struct Owner {
 }
 
 fn owner_rows(path: &Path, text: &str) -> Result<Owner, ConfigError> {
-    let mut table: toml::Table = text.parse().map_err(|e: toml::de::Error| ConfigError::Parse { path: path.to_path_buf(), message: e.to_string() })?;
+    owner_table(path, parse_table(path, text)?)
+}
+
+fn parse_table(path: &Path, text: &str) -> Result<toml::Table, ConfigError> {
+    text.parse().map_err(|e: toml::de::Error| ConfigError::Parse { path: path.to_path_buf(), message: e.to_string() })
+}
+
+fn owner_table(path: &Path, mut table: toml::Table) -> Result<Owner, ConfigError> {
     let mut owner = Owner::default();
     let mut hook_errors = Vec::new();
     owner.hooks = crate::hookcfg::owner_rows(path, &mut table, &mut hook_errors);
@@ -884,7 +899,11 @@ pub fn load_layers(p: &Paths) -> Result<Layers, ConfigError> {
 /// Read both files independently. A broken file affects only its layer.
 /// Invalid owner settings and hook rows never discard valid siblings.
 pub fn load_layers_cold(p: &Paths) -> (Layers, Vec<ConfigError>) {
-    let mut owner = load_user(p).unwrap_or_else(|error| Owner { rejected: vec![error], ..Owner::default() });
+    finish_layers(p, load_user(p))
+}
+
+fn finish_layers(p: &Paths, owner: Result<Owner, ConfigError>) -> (Layers, Vec<ConfigError>) {
+    let mut owner = owner.unwrap_or_else(|error| Owner { rejected: vec![error], ..Owner::default() });
     let settings = load_settings(p).unwrap_or_else(|e| {
         owner.rejected.push(e);
         Json::Null
@@ -953,6 +972,35 @@ impl Skipped {
         )
     }
 
+    // One-shot hook processes cannot share an in-memory snapshot. Store
+    // just the last code/name fingerprint. A clean file resets it so a
+    // later recurrence is reported. Never wait behind another dispatcher.
+    fn changed_on_disk(&self) -> std::io::Result<bool> {
+        use std::os::unix::fs::{FileExt, OpenOptionsExt};
+        let Some(name) = defaults::text_if_shipped("config.skipped_stamp_file") else { return Ok(true) };
+        let path = paths::dir().join(name);
+        if self.count == 0 && !path.exists() {
+            return Ok(false);
+        }
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        if !file.metadata()?.is_file() || !health::flock(&file, libc::LOCK_EX | libc::LOCK_NB) {
+            return Ok(false);
+        }
+        let mut last = 0u64.to_le_bytes();
+        if file.read_at(&mut last, 0)? == last.len() && last == self.stamp.to_le_bytes() {
+            return Ok(false);
+        }
+        file.write_all_at(&self.stamp.to_le_bytes(), 0)?;
+        Ok(true)
+    }
+
     fn log(&self) {
         if let Some(line) = self.summary() {
             health::log_event("config_skipped", "owner", &line);
@@ -962,13 +1010,75 @@ impl Skipped {
 
 /// Cold daemon and one-shot dispatch share the same event classification.
 /// Only an unreadable file is an install validation failure.
-pub fn log_cold_errors(errors: &[ConfigError]) -> Skipped {
+pub fn log_dispatch_errors(errors: &[ConfigError]) {
+    let skipped = cold_errors(errors);
+    if skipped.changed_on_disk().unwrap_or(true) {
+        skipped.log();
+    }
+}
+
+fn cold_errors(errors: &[ConfigError]) -> Skipped {
     for e in errors.iter().filter(|e| e.file_error()) {
         health::log_event("config_invalid", e.code(), &e.to_string());
     }
-    let skipped = Skipped::from_errors(errors);
-    skipped.log();
-    skipped
+    Skipped::from_errors(errors)
+}
+
+/// Original rows (including skipped ones) of the last accepted file. Never
+/// put owner values in diagnostics. Only daemon snapshots need this copy.
+#[derive(Clone, Default, PartialEq)]
+struct OwnerInput(Arc<toml::Table>);
+
+impl fmt::Debug for OwnerInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OwnerInput").finish_non_exhaustive()
+    }
+}
+
+impl OwnerInput {
+    fn read(p: &Paths) -> (Self, Layers, Vec<ConfigError>) {
+        let mut input = Self::default();
+        let owner = read_text(&p.user).and_then(|raw| {
+            let Some(text) = raw else { return Ok(Owner::default()) };
+            let table = parse_table(&p.user, &text)?;
+            let owner = owner_table(&p.user, table.clone())?;
+            input = Self(Arc::new(table));
+            Ok(owner)
+        });
+        let (layers, errors) = finish_layers(p, owner);
+        (input, layers, errors)
+    }
+
+    // Compare the whole setting or hook row even for a field-level error.
+    // The same input validated against the same schema has the same reason.
+    // If only the schema changed, apply cold semantics to that unchanged row.
+    fn row(&self, key: &str) -> Option<&toml::Value> {
+        let mut table = self.0.as_ref();
+        let mut rest = key;
+        let mut hook = false;
+        loop {
+            if let Some(value) = table.get(rest) {
+                return Some(value);
+            }
+            let (name, tail) = rest.split_once('.')?;
+            let value = table.get(name)?;
+            let prefix = &key[..key.len() - tail.len() - 1];
+            if hook || defaults::get(prefix).is_some() {
+                return Some(value);
+            }
+            hook = matches!(prefix, "events" | "entries");
+            table = value.as_table()?;
+            rest = tail;
+        }
+    }
+
+    fn rejects_edit(&self, prev: &Self, error: &ConfigError) -> bool {
+        if matches!(error, ConfigError::UnknownKey { .. } | ConfigError::UnknownHook { .. }) {
+            return false;
+        }
+        let Some(key) = error.key() else { return true };
+        self.row(key).is_none_or(|row| prev.row(key) != Some(row))
+    }
 }
 
 /// One immutable, consistent view of the config: the resolved settings and the daemon limits built from them.
@@ -984,7 +1094,8 @@ pub struct Snapshot {
     pub hooks: crate::hookcfg::HookCfg,
     /// Settings whose on-disk value differs from the running one but only apply at the next start.
     pub pending_restart: Vec<String>,
-    /// The last rejected edit, as `code: text`, while the active snapshot is older than the files.
+    accepted: OwnerInput,
+    /// The last rejected edit's reason code and key, without the rejected value.
     pub last_error: Option<String>,
     /// Rejected owner settings and hook rows, separate from rejected whole-file edits.
     pub skipped: Skipped,
@@ -1001,10 +1112,14 @@ impl Deref for Snapshot {
 
 impl Snapshot {
     fn cold(paths: &Paths, env: &dyn Fn(&str) -> Option<String>, log: bool) -> Self {
-        let (layers, errors) = load_layers_cold(paths);
+        let (accepted, layers, errors) = OwnerInput::read(paths);
         let mut snap = Self::build(1, &layers, env, None);
-        snap.skipped = if log { log_cold_errors(&errors) } else { Skipped::from_errors(&errors) };
-        snap.last_error = errors.iter().find(|e| e.file_error()).map(|e| format!("{}: {e}", e.code()));
+        snap.accepted = accepted;
+        snap.skipped = if log { cold_errors(&errors) } else { Skipped::from_errors(&errors) };
+        if log {
+            snap.skipped.log();
+        }
+        snap.last_error = errors.iter().find(|e| e.file_error()).map(ConfigError::brief);
         snap
     }
 
@@ -1030,6 +1145,7 @@ impl Snapshot {
             config,
             hooks: crate::hookcfg::HookCfg::new(None, hooks),
             pending_restart: pending,
+            accepted: OwnerInput::default(),
             last_error: None,
             skipped: Skipped::default(),
             layers: layers.clone(),
@@ -1097,6 +1213,7 @@ impl ConfigStore {
             config,
             hooks: Default::default(),
             pending_restart: vec![],
+            accepted: OwnerInput::default(),
             last_error: None,
             skipped: Skipped::default(),
             layers: Layers::default(),
@@ -1203,7 +1320,7 @@ impl ConfigStore {
             Err(e) => {
                 health::log_event("defaults_invalid", e.code, &e.to_string());
                 let mut s = (*prev).clone();
-                s.last_error = Some(format!("{}: {e}", e.code));
+                s.last_error = Some(if e.key.is_empty() { e.code.into() } else { format!("{}: {}", e.code, e.key) });
                 *self.cur.write().unwrap_or_else(|x| x.into_inner()) = Arc::new(s);
                 return Reload::DefaultsInvalid(e.code);
             }
@@ -1218,28 +1335,34 @@ impl ConfigStore {
             }
         }
         // Always re-read the original owner file against the newly loaded defaults.
-        let (mut layers, errors) = load_layers_cold(paths);
-        let user_err = errors.iter().find(|e| !matches!(e, ConfigError::UnknownKey { .. } | ConfigError::UnknownHook { .. }));
+        let (mut accepted, mut layers, errors) = OwnerInput::read(paths);
+        let user_err = errors.iter().find(|e| accepted.rejects_edit(&prev.accepted, e));
         let mut skipped = Skipped::from_errors(&errors);
         if let Some(e) = user_err {
-            layers = prev.layers.clone();
-            skipped = prev.skipped.clone();
             health::log_event("config_invalid", e.code(), &e.to_string());
             if !defaults_applied {
                 let mut s = (*prev).clone();
-                s.last_error = Some(format!("{}: {e}", e.code()));
+                s.last_error = Some(e.brief());
                 *self.cur.write().unwrap_or_else(|x| x.into_inner()) = Arc::new(s);
                 return Reload::Invalid(e.code());
             }
+            // A concurrent invalid edit must not resurrect old overrides
+            // which the new defaults no longer permit.
+            accepted = prev.accepted.clone();
+            let owner = owner_table(&paths.user, (*accepted.0).clone()).unwrap_or_else(|error| Owner { rejected: vec![error], ..Owner::default() });
+            skipped = Skipped::from_errors(&owner.rejected);
+            layers = Layers { user: owner.settings, hooks: owner.hooks, settings: prev.layers.settings.clone() };
         }
         let mut next = Snapshot::build(prev.version + 1, &layers, &env, Some(&prev));
+        next.accepted = accepted;
         next.skipped = skipped;
-        next.last_error = user_err.as_ref().map(|e| format!("{}: {e}", e.code()));
+        next.last_error = user_err.map(ConfigError::brief);
         let changed: Vec<&str> = next.effective.iter().filter(|(k, r)| prev.effective.get(k) != Some(*r)).map(|(k, _)| k).collect();
         if !defaults_applied
             && changed.is_empty()
             && next.hooks == prev.hooks
             && next.pending_restart == prev.pending_restart
+            && next.accepted == prev.accepted
             && next.skipped == prev.skipped
             && prev.last_error.is_none()
         {
@@ -1670,6 +1793,32 @@ max_rules = 4
         std::fs::write(&paths.user, "daemon = 3").unwrap();
         assert_eq!(store.reload(), Reload::Invalid("type"));
         assert_eq!(store.snapshot().queue, 76);
+    }
+
+    #[test]
+    fn a_cold_skip_survives_sibling_edits_but_a_new_bad_value_is_rejected() {
+        for (initial, edit, reason) in [
+            ("env.home = 'bad'", "env.home = 'changed'", "locked"),
+            ("daemon.queue = -1", "daemon.queue = -2", "range"),
+            ("daemon.queue = 'bad'", "daemon.queue = 'changed'", "type"),
+            ("events.Stop.mode = 'off'", "events.Stop.mode = 'shadow'", "hooks"),
+            ("entries.'Stop/sibling-sweep'.mode = 'invalid'", "entries.'Stop/sibling-sweep'.mode = 'bad'", "hooks"),
+        ] {
+            let paths = Paths { user: tmp("cold-skip").join("config.toml"), settings: None };
+            std::fs::write(&paths.user, initial).unwrap();
+            let store = ConfigStore::load_from(paths.clone());
+            assert_eq!(store.reload(), Reload::Unchanged, "{initial}");
+            let write = |row, rules| std::fs::write(&paths.user, format!("{row}\nevents.PostToolUse.max_rules = {rules}\n")).unwrap();
+            write(initial, 3);
+            assert_eq!(store.reload(), Reload::Applied(2), "{initial}");
+            assert!(store.snapshot().last_error.is_none());
+            write(edit, 4);
+            assert_eq!(store.reload(), Reload::Invalid(reason), "{edit}");
+            assert_eq!(store.snapshot().hooks.event("PostToolUse").max_rules, 3);
+            write(initial, 5);
+            assert_eq!(store.reload(), Reload::Applied(3));
+            assert_eq!(store.snapshot().hooks.event("PostToolUse").max_rules, 5);
+        }
     }
 
     #[test]

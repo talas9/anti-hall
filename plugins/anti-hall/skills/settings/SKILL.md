@@ -322,8 +322,9 @@ The per-hook switches above (`guards.*`, `safety.*`, `context.*`, ...) are honou
 `engine/` directory plus the engine's `config.toml`. Show them with `ah-engine config --json` (each value with its source),
 validate an edit with `ah-engine config validate <file>`, restore a missing key with `ah-engine config heal`. At startup, the engine skips invalid owner settings
 and hook rows in `config.toml` and keeps valid siblings. An unreadable file or invalid TOML loses that layer.
-On reload, unknown names are skipped. Other invalid edits, including attempts to override locked settings, keep the
-last good layers. Use `config --json` to see `skipped` and `last_error`, or strict validation for the full list.
+On reload, unknown names and unchanged rejected rows stay skipped. When new defaults reject an existing row,
+the shipped setting or hook takes over. A newly invalid edit keeps the last good layers.
+Reload reports the reason and key without echoing the rejected value. Use `config --json` to see `skipped` and `last_error`, or strict validation for the full list.
 The plugin defaults have separate recovery through the last good copy and the SHA-verified pristine copy.
 The pristine copy uses generated bundles for non-pinned files and loose copies for the four pinned files. Maintainers regenerate
 it with `ah-regen`; users edit the engine config layers. The automatic
