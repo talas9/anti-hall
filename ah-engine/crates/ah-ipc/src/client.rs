@@ -2331,7 +2331,7 @@ mod tests {
             id.retry += 1;
             assert_eq!(crate::wire::Attempt::parse(read_tagged(&mut second).as_bytes()), Some(id));
             std::io::Write::write_all(&mut second, &crate::wire::ack_req(1)).unwrap();
-            std::io::Write::write_all(&mut second, &frame::encode(Kind::Ok, "second")).unwrap();
+            std::io::Write::write_all(&mut second, &frame::encode(Kind::Ok, &format!("{}second", crate::hookio::EXIT2))).unwrap();
             let res = read_res(&mut second);
             // the first connection was closed by the client before the resend: a read sees the end of the stream
             let mut rest = Vec::new();
@@ -2339,9 +2339,11 @@ mod tests {
             (res, rest)
         });
         let r = exchange_for(&sock, b"V 0.1.0\nE {}\n{}", Duration::from_secs(3), Duration::from_secs(3), true);
-        assert!(matches!(&r, Exch::Reply(Kind::Ok, b) if b == "second"), "{r:?}");
+        let Exch::Reply(Kind::Ok, body) = r else { panic!("retry lost the refusal: {r:?}") };
+        let outcome = reply_outcome(body).unwrap();
+        assert_eq!((outcome.code, outcome.err.as_str()), (2, "second"));
         finish_ack();
-        record_hook_outcome(&Outcome { code: 2, out: String::new(), err: String::new() });
+        record_hook_outcome(&outcome);
         release.send(()).unwrap();
         assert!(trim.join().unwrap(), "logging waited for the health log");
         let events = attempts();
