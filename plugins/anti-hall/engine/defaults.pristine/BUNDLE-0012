@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-messages.toml	108326	3051a97f6570698c378a82d92f12686d4f9b36bf50ef6398437c057ca6d60297
+messages.toml	108350	65c7000fa420714f29d5966273ba0aae5221cf4034368fbbe3740e5a09fabafc
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -303,7 +303,7 @@ value = "ah-engine daemon already running for socket {path}; exiting (holder pid
 
 [msg.log_cpu_sustained]
 doc = "Event-log detail when the daemon CPU self-check observes sustained CPU and backs off scheduled jobs. Placeholders: {pct}, {ms}, {backoff_ms}."
-value = "daemon CPU {pct}% over {ms} ms; backing off scheduled jobs for {backoff_ms} ms"
+value = "daemon CPU {pct}% over {ms} ms; delaying optional jobs and spacing out costly jobs for {backoff_ms} ms"
 
 [msg.exit_reason_handoff]
 doc = "Drain reason for a handoff to a newer build or a stop request."

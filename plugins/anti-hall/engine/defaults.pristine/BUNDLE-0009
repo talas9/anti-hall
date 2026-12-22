@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	61421	b9c2d9a0353d79ab63aeb9acc4f7081af780b1d4feef08a9df6129deabf960c4
+harness.toml	61438	dec86fc6cb773a9074d36c856eecd3b216486039d3b446c947b13c94189ba1a1
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -1229,7 +1229,7 @@ min = 0
 
 [job.workspace_orders]
 doc = "Order the Primary to close finished, clean workspaces: runs `ah-engine workspace orders --json` as a subprocess. Skipped when no installed host removes checkouts. Off when workspace.orders_ms is 0."
-value = { kind = "engine", action = "workspace_orders", every_key = "workspace.orders_ms", jitter_ms = 0, timeout_ms = 300000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 30000, catch_up = "skip", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "workspace_orders", every_key = "workspace.orders_ms", jitter_ms = 0, timeout_ms = 300000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 30000, catch_up = "skip", persist = false }
 |AH-END
 |AH-ENTRY-0
 harness/devswarm.toml	10737	bf05fd1ce76b8abfa7b82f12a6087302fe8a0a2f372a4a64d49c05c036b8498e
@@ -3606,7 +3606,7 @@ doc = "What the scrubber returns instead of the text when one of jev.scrub_rules
 value = "[REDACTED_UNSCRUBBED]"
 |AH-END
 |AH-ENTRY-0
-jev_arrival.toml	5918	82cbc0ba860b222e0d5175c7b477e134790c5feadf7a8b341ff1b10f2e55a6ca
+jev_arrival.toml	5935	5fc5720dd6ac82fd703b5029c160728016065c8defb9925429a54041e6c24673
 # ah-engine shipped defaults for Jev arrival labelling (the `jev::arrival` module, `ah-engine jev arrival`, the scheduled job
 # `jev_arrival`). Format: see the header of engine.toml. A freshly sent direct message is queued here; the job drains the queue
 # in small batches through the triage labeller and writes the labels into the shared label cache that the mesh summary reads
@@ -3615,7 +3615,7 @@ jev_arrival.toml	5918	82cbc0ba860b222e0d5175c7b477e134790c5feadf7a8b341ff1b10f2e
 
 [job.jev_arrival]
 doc = "Drain the Jev arrival queue: label the direct messages that were sent since the last run, in small batches under the drain lock and the batch, wall-time and attempt caps of [jev_arrival.limits]. Runs as a subprocess (`ah-engine jev arrival`) so a timeout kills it and every model call it started; skipped while the queue is empty; 0 turns it off."
-value = { kind = "engine", action = "jev_arrival", every_key = "schedule.jev_arrival_ms", jitter_ms = 0, timeout_ms = 180000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "jev_arrival", every_key = "schedule.jev_arrival_ms", jitter_ms = 0, timeout_ms = 180000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
 
 [schedule.jev_arrival_ms]
 doc = "Interval of the jev_arrival job (how soon a queued arrival is labelled); the job does nothing while the queue is empty. 0 turns it off."

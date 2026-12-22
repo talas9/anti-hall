@@ -13,7 +13,7 @@ value = { args = "run", read_only = false, status = "implemented" }
 
 [job.account_usage]
 doc = "Keep the Orca usage snapshot current: one `ah-engine account-usage run` per interval, as a subprocess in its own process group, so a hanging host CLI is killed with its group and never blocks the daemon. Off when account_usage.job_every_ms is 0."
-value = { kind = "engine", action = "account_usage", every_key = "account_usage.job_every_ms", jitter_ms = 0, timeout_ms = 30000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
+value = { cpu_periods = 1, kind = "engine", action = "account_usage", every_key = "account_usage.job_every_ms", jitter_ms = 0, timeout_ms = 30000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
 
 [account_usage.job_every_ms]
 doc = "Interval of the account_usage job; 0 turns it off."

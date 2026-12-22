@@ -7,7 +7,7 @@
 
 [job.agent_tick]
 doc = "One agent-tracker tick: read what each agent did since the last tick, raise or clear signals, deliver reminders, record telemetry. Runs as a subprocess so a timeout kills it and anything it started; 0 turns it off."
-value = { kind = "engine", action = "agent_tick", every_key = "schedule.agent_tick_ms", jitter_ms = 5000, timeout_ms = 120000, retries = 1, backoff_ms = 30000, backoff_max_ms = 300000, cooldown_ms = 300000, catch_up = "skip", persist = false }
+value = { cpu_periods = 1, kind = "engine", action = "agent_tick", every_key = "schedule.agent_tick_ms", jitter_ms = 5000, timeout_ms = 120000, retries = 1, backoff_ms = 30000, backoff_max_ms = 300000, cooldown_ms = 300000, catch_up = "skip", persist = false }
 
 [schedule.agent_tick_ms]
 doc = "Interval of the agent_tick job; 0 turns the tracker's ticks off."

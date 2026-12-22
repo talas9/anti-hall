@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-jev_sweep.toml	10790	9652cf77f4131837eacaf6ab9657e054b6e6a9e81a9cb80f7cdb1270e71e94d7
+jev_sweep.toml	10807	7857de90f95a9a4cc9592e052a93f641df7a85a9b741bedb0a123ec42417fe27
 # ah-engine shipped defaults for the Jev evidence sweep (the `jev::sweep` module, `ah-engine jev sweep`, the scheduled job `jev_sweep`).
 # Format: see the header of engine.toml. The sweep is where the facts of the three supervisor integrations that ask a model about a
 # child workspace (devswarmWaitKind, devswarmLoop, devswarmStepMap) are gathered: from the child's plan file, its own transcript, its
@@ -11,7 +11,7 @@ jev_sweep.toml	10790	9652cf77f4131837eacaf6ab9657e054b6e6a9e81a9cb80f7cdb1270e71
 
 [job.jev_sweep]
 doc = "Gather the evidence of each live child workspace and put the supervisor's Jev questions (is a quiet child stuck or waiting, is it looping, which plan step does a summary describe) through the evidence gate. Runs as a subprocess so a timeout kills it and every model call it started; 0 turns it off. The modes of the three integrations decide whether any child is looked at."
-value = { kind = "engine", action = "jev_sweep", every_key = "schedule.jev_sweep_ms", jitter_ms = 60000, timeout_ms = 900000, retries = 1, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 900000, catch_up = "skip", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "jev_sweep", every_key = "schedule.jev_sweep_ms", jitter_ms = 60000, timeout_ms = 900000, retries = 1, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 900000, catch_up = "skip", persist = false }
 
 [schedule.jev_sweep_ms]
 doc = "Interval of the jev_sweep job; 0 turns it off."
@@ -1730,7 +1730,7 @@ min = 1024
 max = 16777216
 |AH-END
 |AH-ENTRY-0
-mcp_reaper.toml	15677	0041ae621b5c3da4b1f8a8f81c2ae11471bd3865647bffe16faced7a368a325d
+mcp_reaper.toml	15694	300ee67553b89d0c4e660a5218317ce8c6565067d72f9ae59af69a60c26a8f4c
 # ah-engine shipped defaults for the `session-end-mcp-reaper` check:
 # the SessionEnd sweep that terminates orphaned MCP server processes a crashed earlier session left behind. Format: see the
 # header of engine.toml.
@@ -1923,7 +1923,7 @@ value = { args = "run [--dry-run]", read_only = false, status = "implemented" }
 
 [job.mcp_reaper]
 doc = "The standalone MCP orphan reaper (the companion's 60 s background job): one `ah-engine mcp-reaper run` per interval, as a subprocess in its own process group. The run itself decides whether the reaper is on (maintenance.mcpReaperJob)."
-value = { kind = "engine", action = "mcp_reaper", every_key = "mcp_reaper.job_every_ms", jitter_ms = 0, timeout_ms = 60000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
+value = { cpu_periods = 1, kind = "engine", action = "mcp_reaper", every_key = "mcp_reaper.job_every_ms", jitter_ms = 0, timeout_ms = 60000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
 
 [mcp_reaper.job_every_ms]
 doc = "Interval of the mcp_reaper job (the Node unit's StartInterval was 60 s); 0 turns the job off."

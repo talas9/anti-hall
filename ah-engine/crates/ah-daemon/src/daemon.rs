@@ -802,6 +802,9 @@ impl Shared {
             "config": {"version": cfg.version, "pending_restart": cfg.pending_restart, "last_error": cfg.last_error, "skipped": cfg.skipped.rows},
             "profile": crate::obs::profile::status(),
         });
+        if let (Some(m), Some(pressure)) = (v.as_object_mut(), self.sched.get().and_then(|s| s.cpu_pressure())) {
+            m.insert("schedule_pressure".to_string(), pressure);
+        }
         // the hand-back and accounting counters (the daemon's own plus every other process's journal)
         if let (Some(m), Some(o)) = (v.as_object_mut(), crate::obs::counters::snapshot().as_object()) {
             m.extend(o.clone());
@@ -2538,7 +2541,7 @@ fn watchdog(sh: Arc<Shared>) {
                 );
             }
             if crate::budget::shedding() {
-                // background duties wait: the same backoff the sustained-CPU warning uses, renewed every window while shedding
+                // apply per-job pressure policy: the same backoff the sustained-CPU warning uses, renewed every window while shedding
                 if let Some(sched) = sh.sched.get() {
                     sched.backoff_for(cfg.effective.num("schedule.cpu_backoff_ms"));
                 }

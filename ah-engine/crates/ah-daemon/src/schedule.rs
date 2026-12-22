@@ -42,6 +42,8 @@ pub struct JobSpec {
     pub action: String,
     /// Interval (as resolved when the job was read; the scheduler re-reads `every_key` through the live config).
     pub every_ms: u64,
+    /// Minimum spacing in periods under CPU pressure. Zero holds the job until recovery.
+    pub cpu_periods: u64,
     /// The setting that holds the interval, or empty when the job gives `every_ms` itself.
     pub every_key: String,
     /// Up to this much random delay is added to each next run.
@@ -118,6 +120,7 @@ impl FileSource {
             kind: s("kind"),
             action,
             every_ms,
+            cpu_periods: v.get("cpu_periods").and_then(Value::as_u64).unwrap_or(1),
             every_key,
             jitter_ms: n("jitter_ms"),
             timeout_ms: n("timeout_ms").max(1),
@@ -297,6 +300,12 @@ struct Last {
     result: Value,
 }
 
+#[derive(Clone, Copy, Default)]
+struct CpuPressure {
+    since_ms: u64,
+    until_ms: u64,
+}
+
 /// The scheduler: the jobs, their schedules, and the ticker's wake-up.
 pub struct Scheduler {
     jobs: Vec<JobSpec>,
@@ -308,7 +317,7 @@ pub struct Scheduler {
     agents: Box<dyn AgentDelivery>,
     observe: Observer,
     setting: Setting,
-    backoff_until_ms: AtomicU64,
+    pressure: Mutex<CpuPressure>,
     cpu: std::sync::OnceLock<CpuObserver>,
     work: std::sync::OnceLock<WorkProbe>,
     /// Jobs `schedule run` asked for: their next window runs even when the idle gate finds no work.
@@ -382,7 +391,7 @@ impl Scheduler {
             agents,
             observe,
             setting,
-            backoff_until_ms: AtomicU64::new(0),
+            pressure: Mutex::default(),
             cpu: std::sync::OnceLock::new(),
             work: std::sync::OnceLock::new(),
             forced: Mutex::new(Default::default()),
@@ -449,13 +458,49 @@ impl Scheduler {
         self.wake.1.notify_all();
     }
 
-    /// Hold scheduled jobs until at least this far in the future (used by the daemon CPU self-check).
+    /// Renew the same pressure window for sustained warnings and hard shedding.
     pub fn backoff_for(&self, ms: u64) {
         if ms == 0 {
             return;
         }
-        self.backoff_until_ms.fetch_max(now_ms().saturating_add(ms), SeqCst);
+        let mut pressure = lk(&self.pressure);
+        let now = now_ms();
+        if now >= pressure.until_ms {
+            pressure.since_ms = now;
+        }
+        pressure.until_ms = pressure.until_ms.max(now.saturating_add(ms));
+        drop(pressure);
         self.poke();
+    }
+
+    pub(crate) fn cpu_pressure(&self) -> Option<Value> {
+        let pressure = *lk(&self.pressure);
+        if now_ms() >= pressure.until_ms {
+            return None;
+        }
+        let mut held = Vec::new();
+        let mut slowed = Vec::new();
+        for job in &self.jobs {
+            if job.cpu_periods == 1 || self.effective(job).every_ms == 0 {
+                continue;
+            }
+            if job.cpu_periods == 0 {
+                held.push(&job.name);
+            } else {
+                slowed.push(&job.name);
+            }
+        }
+        Some(json!({"since_ms":pressure.since_ms, "until_ms":pressure.until_ms, "held_jobs":held, "slowed_jobs":slowed}))
+    }
+
+    // Overlay the extra spacing on the last actual start. Neither warning renewals
+    // nor ticks slide the due time, and the extra delay never enters persisted state.
+    fn spaced_due(&self, spec: &JobSpec, due: u64) -> u64 {
+        let last = lk(&self.last);
+        match last.get(&spec.name).and_then(|l| l.result.get("started_ms")?.as_u64()) {
+            Some(start) => due.max(start.saturating_add(spec.every_ms.saturating_mul(spec.cpu_periods))),
+            None => due,
+        }
     }
 
     /// The ticker: until `stop` says so, start every due job, then sleep until the next one is due (at most
@@ -463,25 +508,27 @@ impl Scheduler {
     pub fn run_ticker(self: &Arc<Self>, stop: &dyn Fn() -> bool) {
         while !stop() {
             let now = now_ms();
-            let backed_off_until = self.backoff_until_ms.load(SeqCst);
-            if now < backed_off_until {
-                let wait = Duration::from_millis(backed_off_until.saturating_sub(now).min(defaults::num("schedule.tick_ms")).max(1));
-                let mut woke = lk(&self.wake.0);
-                if !*woke {
-                    woke = self.wake.1.wait_timeout(woke, wait).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
-                }
-                *woke = false;
-                continue;
-            }
+            let until = lk(&self.pressure).until_ms;
+            let pressured = now < until;
             let mut soonest = now + defaults::num("schedule.tick_ms");
+            if pressured {
+                soonest = soonest.min(until);
+            }
             for spec in &self.jobs {
+                if pressured && spec.cpu_periods == 0 {
+                    continue;
+                }
                 let spec = &self.effective(spec);
                 if spec.every_ms == 0 {
                     continue; // paused through the config
                 }
                 let mut state = lk(&self.state);
                 let Some(st) = state.get_mut(&spec.name) else { continue };
-                match decide(spec, st, now) {
+                let mut plan = st.clone();
+                if pressured && spec.cpu_periods > 1 {
+                    plan.next_ms = self.spaced_due(spec, st.next_ms);
+                }
+                match decide(spec, &plan, now) {
                     Due::No => {}
                     Due::Skip => {
                         st.next_ms = next_after(spec, now);
@@ -526,7 +573,7 @@ impl Scheduler {
                         continue;
                     }
                 }
-                let wait_until = st.next_ms.max(st.cooldown_until_ms);
+                let wait_until = plan.next_ms.max(st.cooldown_until_ms);
                 if !st.running {
                     soonest = soonest.min(wait_until);
                 }
@@ -709,14 +756,14 @@ impl Scheduler {
                 let st = state.get(&j.name).cloned().unwrap_or_default();
                 let j = &self.effective(j);
                 json!({
-                    "name": j.name, "kind": j.kind, "action": j.action, "every_ms": j.every_ms, "jitter_ms": j.jitter_ms,
+                    "name": j.name, "kind": j.kind, "action": j.action, "every_ms": j.every_ms, "cpu_periods": j.cpu_periods, "jitter_ms": j.jitter_ms,
                     "timeout_ms": j.timeout_ms, "retries": j.retries, "catch_up": if j.catch_up_once { "once" } else { "skip" }, "persist": j.persist,
                     "next_ms": st.next_ms, "failures": st.failures, "cooldown_until_ms": st.cooldown_until_ms, "running": st.running,
                     "last": last.get(&j.name).map(|l| l.result.clone()),
                 })
             })
             .collect();
-        json!({"running": true, "jobs": jobs})
+        json!({"running": true, "jobs": jobs, "schedule_pressure": self.cpu_pressure()})
     }
 }
 
@@ -898,6 +945,7 @@ mod tests {
             kind: "engine".into(),
             action: "noop".into(),
             every_ms: every,
+            cpu_periods: 1,
             every_key: String::new(),
             jitter_ms: 0,
             timeout_ms: 1000,
@@ -1034,12 +1082,89 @@ mod tests {
     }
 
     #[test]
-    fn cpu_backoff_holds_the_ticker_until_the_future() {
+    fn cpu_pressure_keeps_auto_rotate_running_and_releases_optional_work() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut s = probe_scheduler(
+            "pressure",
+            "{}",
+            Box::new(move |action| {
+                tx.send(action.to_owned()).unwrap();
+                Ok(String::new())
+            }),
+        );
+        // Exercise the shipped policies on the actual ticker, replacing only the external clear
+        // with an in-process action. This must never address a real session.
+        let jobs = &mut Arc::get_mut(&mut s).unwrap().jobs;
+        jobs.retain(|j| matches!(j.name.as_str(), "auto_rotate" | "metrics_snapshot" | "devswarm_supervisor"));
+        assert_eq!(jobs.len(), 3);
+        jobs.iter_mut().find(|j| j.name == "auto_rotate").unwrap().action = "noop".into();
+        let tick = || {
+            let done = std::sync::atomic::AtomicBool::new(false);
+            s.poke();
+            s.run_ticker(&|| done.swap(true, SeqCst));
+        };
+        let due = || {
+            for st in lk(&s.state).values_mut() {
+                st.next_ms = now_ms();
+            }
+        };
+        let supervisor = s.jobs.iter().find(|j| j.name == "devswarm_supervisor").unwrap();
+        let previous = |age| {
+            lk(&s.last).entry(supervisor.name.clone()).or_default().result = json!({"started_ms": now_ms() - age});
+        };
+        previous(supervisor.every_ms);
+        due();
+        s.backoff_for(60_000);
+        tick();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3)).as_deref(), Ok("noop"), "the clear cannot wait for CPU recovery");
+        assert!(!lk(&s.state)["metrics_snapshot"].running);
+        assert!(!lk(&s.state)[&supervisor.name].running);
+        previous(supervisor.every_ms * supervisor.cpu_periods);
+        s.backoff_for(60_000);
+        tick();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3)).as_deref(), Ok("devswarm_supervisor"));
+        assert!(!lk(&s.last).contains_key("metrics_snapshot"));
+        let start = Instant::now();
+        while s.any_running() && start.elapsed() < Duration::from_secs(3) {
+            std::thread::yield_now();
+        }
+        assert!(!s.any_running());
+        lk(&s.pressure).until_ms = now_ms();
+        assert!(s.cpu_pressure().is_none());
+        due();
+        tick();
+        let mut actions: [String; 3] = std::array::from_fn(|_| rx.recv_timeout(Duration::from_secs(3)).unwrap());
+        actions.sort();
+        assert_eq!(actions, ["devswarm_supervisor", "metrics_snapshot", "noop"]);
+    }
+
+    #[test]
+    fn cpu_backoff_renews_without_sliding_the_start_or_the_slower_jobs_due_time() {
         let src = FileSource { override_path: crate::db::TempDir::new("sched-backoff").0.join("missing.json"), test_hooks: false };
         let s = Scheduler::new(&src, None, Box::new(|_| Ok(String::new())), Box::new(PlannedDelivery), Box::new(|_, _, _| {}), Box::new(defaults::num));
+        for (name, row) in FileSource::shipped() {
+            assert!(row["cpu_periods"].is_u64(), "{name} needs an explicit pressure policy");
+        }
         let before = now_ms();
-        s.backoff_for(1000);
-        assert!(s.backoff_until_ms.load(SeqCst) >= before + 1000);
+        s.backoff_for(60_000);
+        let first = s.list()["schedule_pressure"].clone();
+        s.backoff_for(120_000);
+        let renewed = s.cpu_pressure().unwrap();
+        assert_eq!(first["since_ms"], renewed["since_ms"]);
+        assert!(renewed["until_ms"].as_u64().unwrap() >= before + 120_000);
+        let held = renewed["held_jobs"].as_array().unwrap();
+        assert!(held.iter().any(|j| j == "metrics_snapshot"));
+        assert!(!held.iter().any(|j| j == "backup" || j == "auto_rotate"));
+        assert!(renewed["slowed_jobs"].as_array().unwrap().iter().any(|j| j == "devswarm_supervisor"));
+        let job = s.jobs.iter().find(|j| j.name == "devswarm_supervisor").unwrap();
+        assert!(job.cpu_periods > 1);
+        assert_eq!(s.spaced_due(job, before), before);
+        lk(&s.last).entry(job.name.clone()).or_default().result = json!({"started_ms":before});
+        let due = before + job.every_ms * job.cpu_periods;
+        assert_eq!(s.spaced_due(job, before), due);
+        s.backoff_for(60_000);
+        assert_eq!(s.spaced_due(job, before), due);
+        assert_eq!(s.spaced_due(job, due + 1), due + 1);
     }
 
     #[test]

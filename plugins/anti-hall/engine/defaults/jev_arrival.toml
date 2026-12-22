@@ -6,7 +6,7 @@
 
 [job.jev_arrival]
 doc = "Drain the Jev arrival queue: label the direct messages that were sent since the last run, in small batches under the drain lock and the batch, wall-time and attempt caps of [jev_arrival.limits]. Runs as a subprocess (`ah-engine jev arrival`) so a timeout kills it and every model call it started; skipped while the queue is empty; 0 turns it off."
-value = { kind = "engine", action = "jev_arrival", every_key = "schedule.jev_arrival_ms", jitter_ms = 0, timeout_ms = 180000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "jev_arrival", every_key = "schedule.jev_arrival_ms", jitter_ms = 0, timeout_ms = 180000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
 
 [schedule.jev_arrival_ms]
 doc = "Interval of the jev_arrival job (how soon a queued arrival is labelled); the job does nothing while the queue is empty. 0 turns it off."

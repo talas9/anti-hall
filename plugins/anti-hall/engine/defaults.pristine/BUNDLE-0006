@@ -896,7 +896,7 @@ doc = "The status counter group (status.advisory.<group>.<check>) that counts a 
 value = "risk_open"
 |AH-END
 |AH-ENTRY-0
-doctor.toml	126166	54869f40d8b4ee1ea03ea83177b9aa12aac62b4b47c2ea3ba3c2c5385cff4401
+doctor.toml	126462	caa34ab484b32b8d1b0a9be763c5fe242d03a604b3e889cca926dbfbae02017c
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -3280,6 +3280,10 @@ value = "Jev call failed via {transport}: {why} (after {ms} ms)"
 [doctor_msg.jev_no_key]
 doc = "Finding: Jev is enabled but no API key resolves for its transport, so the test call was not made. Placeholder: {transport}."
 value = "Jev is enabled but has no API key for {transport}"
+
+[doctor_msg.schedule_pressure]
+doc = "CPU pressure is delaying scheduled work. The start is in Unix milliseconds, and elapsed time is in seconds. Held and slowed list the affected enabled jobs."
+value = "CPU pressure since {since} ({seconds} s ago). Held jobs [{held}]. Slower jobs [{slowed}]."
 
 [doctor_msg.delivery_shed]
 doc = "Finding: answers of checks that must never be shed (diagnostics.shed_never) were shed. Placeholder: {n}."

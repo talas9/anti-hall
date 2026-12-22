@@ -299,7 +299,7 @@ value = "ah-engine daemon already running for socket {path}; exiting (holder pid
 
 [msg.log_cpu_sustained]
 doc = "Event-log detail when the daemon CPU self-check observes sustained CPU and backs off scheduled jobs. Placeholders: {pct}, {ms}, {backoff_ms}."
-value = "daemon CPU {pct}% over {ms} ms; backing off scheduled jobs for {backoff_ms} ms"
+value = "daemon CPU {pct}% over {ms} ms; delaying optional jobs and spacing out costly jobs for {backoff_ms} ms"
 
 [msg.exit_reason_handoff]
 doc = "Drain reason for a handoff to a newer build or a stop request."
