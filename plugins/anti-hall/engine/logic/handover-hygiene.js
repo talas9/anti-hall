@@ -926,7 +926,8 @@ function hhClearFollows(sid, cwd, transcript) {
   if (!cfg.enabled || !tag) return false;
   var latch = cb.readLatch(tag);
   if (cb.demanded(p) || (latch.fired === true && latch.demanded !== true)) return true;
-  var reading = cb.cheapReading(p.session_id) || (transcript ? cb.estimate(transcript, tag, null) : null);
+  // measured from the transcript first; without one, the hook writer's record may still answer
+  var reading = cb.getContextPct(transcript || null, p.session_id, null) || (transcript ? null : cb.cheapReading(p.session_id));
   if (!reading) return false;
   var via = cb.freshness(p, reading, cfg).via;
   return via !== null && via !== 'pct-unknown-window';

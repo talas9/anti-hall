@@ -1359,6 +1359,14 @@ value = ["TMPDIR", "TMP", "TEMP"]
 doc = "The context_window fields that carry the used tokens."
 value = ["used_tokens", "tokens"]
 
+[statusline.usage_key]
+doc = "The context_window field Claude Code documents for the last request's token counts; the stored context reading takes its token count from it."
+value = "current_usage"
+
+[statusline.usage_fields]
+doc = "The counts of that field that together are the context size (output tokens are not part of it)."
+value = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+
 [statusline.max_keys]
 doc = "The context_window fields that carry the window size, first match wins (context_window_size is the field Claude Code documents; the others are older guesses kept as fallbacks)."
 value = ["context_window_size", "max_tokens", "total_tokens", "context_size"]

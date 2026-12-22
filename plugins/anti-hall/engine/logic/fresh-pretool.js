@@ -8,8 +8,9 @@
 //   1. the latch (one small file) decides first: once the order has fired, only the hard stop below remains; before that, a call within
 //      ctxbudget.fresh_pretool_interval_ms of the last evaluation (the stamp file, ctxbudget.fresh_pretool_at_ext) stops here, and of the
 //      calls that find it due exactly one reserves the evaluation (fpDue) and the others stop here too;
-//   2. the context reading is the session's small context file only (cb.cheapReading: the statusline's or context-pct-writer's record),
-//      NEVER the transcript; a stale or missing file says nothing (the next prompt or Stop decides from the transcript);
+//   2. the context reading is the session's small context file (cb.cheapReading: the statusline's or context-pct-writer's record); a stale
+//      or missing file says nothing (the next prompt or Stop decides from the transcript). The transcript is read only when a statusline
+//      record stands at or past a limit, before the order or the refusal it would cause (cb.confirmed: that record can overstate);
 //   3. at the point the SAME fire as auto-handover and auto-handover-pause-nag (cb.fire) is added to the call as context, and the SAME
 //      latch is armed (firedVia prefixed ctxbudget.ah_via_pretool_prefix), so neither of them sends it again.
 // Hard stop (autoHandover.preToolBlock, default on; hardTokens of cb.fit, autoHandover.preToolBlockPct percent of the point): any session past it
@@ -311,8 +312,16 @@ function fpBlock(p, cfg, tag, latch, role, pending) {
   // A child can have both a lower workspace cap and a higher Codex fallback.
   // A pending lookup is not evidence of a lead. Stale leads, failed lookups, conflicts and recorded leads keep the lower fallback.
   var conservative = cfg.child && ((role !== true && !pending) || fpLatchRole(latch) === false);
-  var fit = cb.fit(conservative ? Object.assign({}, cfg, { child: false }) : cfg, result, p), used = cb.usedOf(result);
+  var fitted = conservative ? Object.assign({}, cfg, { child: false }) : cfg;
+  var fit = cb.fit(fitted, result, p), used = cb.usedOf(result);
   if (used === null || !(fit.hardTokens > 0) || used < fit.hardTokens) return 'allow';
+  if (result.source === 'statusline') {
+    result = cb.confirmed(p, result);
+    if (!result) return 'allow';
+    fit = cb.fit(fitted, result, p);
+    used = cb.usedOf(result);
+    if (used === null || !(fit.hardTokens > 0) || used < fit.hardTokens) return 'allow';
+  }
   var late = cb.past(result, fit, 'clearTokens');
   if (fpAllowed(p, late)) return 'allow';
   var child = cb.finishes(p, cfg.child === true), chat = cb.canClear(p), wt = cb.c('ctxbudget.fresh_block_write_tools');
@@ -505,7 +514,13 @@ function fpEvaluate(p, event, tag, now, last, child, evalChild) {
   var result = fpReading(p);
   var fr = result ? cb.freshness(p, result, cfg) : null;
   var vias = [cb.c('ctxbudget.ah_via_pct'), cb.c('ctxbudget.ah_via_tokens'), cb.c('ctxbudget.ah_via_workspace')];
-  var fire = fr !== null && vias.indexOf(fr.via) >= 0 && cb.c('ctxbudget.fresh_pretool_acts').indexOf(fr.action) >= 0;
+  var fires = function () { return fr !== null && vias.indexOf(fr.via) >= 0 && cb.c('ctxbudget.fresh_pretool_acts').indexOf(fr.action) >= 0; };
+  var fire = fires();
+  if (fire && result.source === 'statusline') {
+    result = cb.confirmed(p, result);
+    fr = result ? cb.freshness(p, result, cfg) : null;
+    fire = fires();
+  }
   // Codex may discard advisory text. Deliver a lead's first order as a refusal before it does more work.
   var refuse = fire && cb.codexPayload(p) && cb.c('ctxbudget.fresh_pretool_codex_context') !== true;
   if (refuse && (!cb.canClear(p) || !ah.settings.bool('ctxbudget.set_ah_pretool_block'))) return fpBlock(p, cfg, tag, latch, child);

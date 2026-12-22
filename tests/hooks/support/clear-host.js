@@ -25,6 +25,7 @@ function session(opts = {}) {
   const tpVerb = tp;
   for (const d of [path.dirname(tp), proj, path.join(proj, '.git')]) fs.mkdirSync(d, { recursive: true });
   let now = Date.now();
+  const reads = []; // transcript tails read, by path
   const cfg = { ...base, ...opts.overlay }, metrics = [];
   const chat = (opts.surface || 'chat') === 'chat';
   const env = {
@@ -63,7 +64,7 @@ function session(opts = {}) {
     clock: { now: () => now, local: (ms) => { const d = new Date(ms); return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() }; } },
     date: { parse: (t) => ({ ms: Date.parse(t) }) },
     state: {
-      readText: (r) => read(at(r)), writeAtomic, prune() {}, op: (h, _o, rel, t) => writeAtomic(rel, t),
+      readText: (r) => read(at(r)), writeAtomic, prune() {}, sweep() {}, op: (h, _o, rel, t) => writeAtomic(rel, t),
     },
     fs: {
       size: (p) => { const s = stat(p); return s ? s.size : null; }, readText: (p) => read(p),
@@ -71,7 +72,7 @@ function session(opts = {}) {
       lstat: (p) => { const s = stat(p, true); return s ? { kind: s.isFile() ? 'file' : s.isDirectory() ? 'dir' : 'link', mtimeMs: Math.floor(s.mtimeMs), size: s.size } : null; },
       kind: (p) => { const s = stat(p); return s ? (s.isDirectory() ? 'dir' : 'file') : null; },
       isFile: (p) => !!stat(p) && stat(p).isFile(), realpath: (p) => { try { return fs.realpathSync(p); } catch { return null; } },
-      readdir: (p) => { try { return fs.readdirSync(p); } catch { return null; } }, tailLines: lines,
+      readdir: (p) => { try { return fs.readdirSync(p); } catch { return null; } }, tailLines: (p, ...rest) => { reads.push(p); return lines(p, ...rest); },
       readEnd: (p, n) => { const t = read(p); return t === null ? null : t.slice(-n); },
     },
     transcript: { agents: () => ({ rows: opts.agents || [], unsure: false, truncated: false }), tasks: () => ({ tasks: [] }), toolUseScan: () => null, evidenceWalk: () => null },
@@ -94,7 +95,7 @@ function session(opts = {}) {
   }
 
   const s = {
-    root, home, proj, cfg, env, metrics,
+    root, home, proj, cfg, env, metrics, reads,
     get sid() { return sid; },
     // a new session in the same home, project and chat (what a clear leaves behind)
     become(next) { sid = next; env.CLAUDE_CODE_SESSION_ID = next; tp = path.join(path.dirname(tp), next + '.jsonl'); row({ type: 'user', message: { role: 'user', content: 'hello' } }); usage(1000); },

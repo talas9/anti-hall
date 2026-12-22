@@ -389,7 +389,7 @@ var cb = {
     if (!raw || cb.isHookRecord(raw) || typeof raw.pct !== 'number' || !isFinite(raw.pct)) return null;
     var ts = typeof raw.ts === 'number' ? raw.ts : 0;
     if (!ts || (ah.clock.now() - ts) > maxAge) return null;
-    return { pct: raw.pct, usedTokens: typeof raw.usedTokens === 'number' ? raw.usedTokens : null, maxTokens: typeof raw.maxTokens === 'number' ? raw.maxTokens : null };
+    return { pct: raw.pct, usedTokens: typeof raw.usedTokens === 'number' && raw.usedTokens > 0 ? raw.usedTokens : null, maxTokens: typeof raw.maxTokens === 'number' ? raw.maxTokens : null, ts: ts };
   },
   readSticky: function (tag) {
     var raw = cb.readObj(cb.rel(cb.c('ctxbudget.pct_dir'), tag + '.json'));
@@ -400,14 +400,23 @@ var cb = {
   inferredRel: function (tag) { return cb.rel(cb.c('ctxbudget.pct_dir'), tag + cb.c('ctxbudget.inferred_suffix')); },
   readInferred: function (tag) { var o = cb.readObj(cb.inferredRel(tag)); return !!(o && o.inferred === true); },
   writeInferred: function (tag) { cb.atomic(cb.inferredRel(tag), { inferred: true, ts: ah.clock.now() }); },
-  // `side`: the transcript is a subagent's own, whose rows are all sidechain rows.
+  // `side`: the transcript is a subagent's own, whose rows are all sidechain rows. A compaction newer than every usage row leaves no reading
+  // (the older rows measure the context that was compacted away); its time is left in cb.compactedAt.
   lastUsage: function (lines, side) {
+    var mark = cb.c('ctxbudget.compact_marker');
     for (var i = lines.length - 1; i >= 0; i--) {
       var line = lines[i];
-      if (!line || line.indexOf(cb.c('ctxbudget.usage_marker')) === -1) continue;
+      var boundary = !!line && line.indexOf(mark) !== -1;
+      if (!line || (!boundary && line.indexOf(cb.c('ctxbudget.usage_marker')) === -1)) continue;
       var e;
       try { e = JSON.parse(line); } catch (x) { continue; }
-      if (!e || typeof e !== 'object' || e.type !== 'assistant' || (e.isSidechain === true && side !== true)) continue;
+      if (!e || typeof e !== 'object' || (e.isSidechain === true && side !== true)) continue;
+      if (boundary && e.type === 'system' && e.subtype === mark) {
+        var at = typeof e.timestamp === 'string' ? ah.date.parse(e.timestamp) : null;
+        cb.compactedAt = at && isFinite(at.ms) ? at.ms : Infinity; // an undated boundary: no stored reading is known to follow it
+        return null;
+      }
+      if (e.type !== 'assistant') continue;
       var u = e.message && e.message.usage;
       if (!u || typeof u !== 'object') continue;
       var input = typeof u.input_tokens === 'number' ? u.input_tokens : 0, cc = typeof u.cache_creation_input_tokens === 'number' ? u.cache_creation_input_tokens : 0, cr = typeof u.cache_read_input_tokens === 'number' ? u.cache_read_input_tokens : 0;
@@ -460,11 +469,9 @@ var cb = {
     }
     return null;
   },
-  // `getContextPct(transcriptPath, env, {home, sessionId})`: {pct, used, max, source, estimated, windowKnown, windowLabel} or null.
-  // `tp` is the path to open (a relative payload path joined to the hook's directory by the caller, hookProc.open), so it is read as
-  // Node's process reads it. `writes.inferred` is set when the inferred window must be recorded. `opts.fromTranscript` measures from the
-  // transcript first (a caller that already found the stored reading may be one turn old); the stored reading answers only when that
-  // measure has no known window (the same window the stored reading carries: readSticky, the env or the inferred mark).
+  // A context reading: {pct, used, max, source, estimated, windowKnown, windowLabel} or null. `tp` is the path to open (a relative payload path
+  // joined to the hook's directory by the caller, hookProc.open), so it is read as Node's process reads it. `writes.inferred` is set when the
+  // inferred window must be recorded.
   explicitWindow: function () {
     var raw = ah.env.get(cb.c('ctxbudget.context_window_env'));
     // A partial number (for example 1_000_000) is not a one-token window.
@@ -480,28 +487,46 @@ var cb = {
     reading.windowLabel = 'env';
     return reading;
   },
-  getContextPct: function (tp, sessionId, writes, opts) {
+  // A statusline reading as a reading in tokens. Its percent is of Claude Code's auto-compact window when one is set (else of the stated
+  // window), never of the window size stored beside it; a stored token count is taken as it is. null when the two cannot be related.
+  storedReading: function (stored) {
+    var used = stored.usedTokens, stated = stored.maxTokens, explicit = cb.explicitWindow();
+    if (used === null && stated > 0) {
+      var raw = ah.env.get(cb.c('ctxbudget.compact_window_env')), win = raw === null ? NaN : parseInt(raw, 10);
+      used = (stored.pct * (isFinite(win) && win > 0 ? Math.min(win, stated) : stated)) / 100;
+    }
+    var max = explicit !== null ? explicit : stated;
+    if (used === null || !(max > 0)) return cb.withExplicitWindow({ pct: stored.pct, used: used, max: stated, source: 'statusline', estimated: false, windowKnown: true, windowLabel: null });
+    return { pct: Math.max(0, Math.min(100, (used / max) * 100)), used: used, max: max, source: 'statusline', estimated: false, windowKnown: true, windowLabel: explicit !== null ? 'env' : null };
+  },
+  // The transcript's newest usage decides (on both hosts); the statusline's reading answers only when the transcript gives no figure of a
+  // known window and no compaction followed that reading.
+  getContextPct: function (tp, sessionId, writes) {
     var tag = cb.tagFromSessionId(sessionId);
     var codex = tp && cb.codexPayload({ transcript_path: tp });
-    if ((opts && opts.fromTranscript === true) || codex) {
-      var measured = cb.estimate(tp, tag, writes);
-      if (codex && (!measured || measured.source !== 'codex-transcript')) return null;
-      if (measured && isFinite(measured.pct) && measured.windowKnown !== false) return measured;
-    }
-    if (tag) {
-      var stored = cb.readStore(tag, cb.n('ctxbudget.pct_fresh_ms'));
-      if (stored) return cb.withExplicitWindow({ pct: stored.pct, used: stored.usedTokens, max: stored.maxTokens, source: 'statusline', estimated: false, windowKnown: true, windowLabel: null }) || cb.estimate(tp, tag, writes);
-    }
-    return cb.estimate(tp, tag, writes);
+    var measured = cb.estimate(tp, tag, writes);
+    if (codex && (!measured || measured.source !== 'codex-transcript')) return null;
+    if (measured && isFinite(measured.pct) && measured.windowKnown !== false) return measured;
+    var stored = tag ? cb.readStore(tag, cb.n('ctxbudget.pct_fresh_ms')) : null;
+    if (stored && !(cb.compactedAt !== null && stored.ts <= cb.compactedAt)) return cb.storedReading(stored) || measured;
+    return measured;
+  },
+  // A statusline reading may state only a ceiling (a percent of the auto-compact window against the model window) or describe the previous
+  // turn: before it orders a handover or refuses a tool, the session is measured (getContextPct). Any other reading is returned as it is.
+  confirmed: function (p, reading) {
+    if (!reading || reading.source !== 'statusline') return reading;
+    var tp = typeof p.transcript_path === 'string' && p.transcript_path ? hookProc.open(p, p.transcript_path) : null;
+    return cb.getContextPct(tp, p.session_id, null);
   },
   // The transcript-based estimate of getContextPct (also what the hook writer stores, #1310): {pct, used, max, source, estimated, windowKnown,
   // windowLabel} or null. `writes.inferred` is set when the inferred window must be recorded.
   estimate: function (tp, tag, writes, side) {
+    cb.compactedAt = null;
     if (typeof tp !== 'string' || !tp) return null;
     var size = ah.fs.size(tp);
     if (size === null || size <= 0) return null;
     // both readers below look at the newest line holding their marker and skip every other, so only those lines are fetched
-    var lines = ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false, [cb.c('ctxbudget.token_count_marker'), cb.c('ctxbudget.usage_marker')]);
+    var lines = ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false, [cb.c('ctxbudget.token_count_marker'), cb.c('ctxbudget.usage_marker'), cb.c('ctxbudget.compact_marker')]);
     if (lines === null) return null;
     var codex = cb.lastCodex(lines);
     if (codex) return { pct: Math.max(0, Math.min(100, (codex.used / codex.max) * 100)), used: codex.used, max: codex.max, source: 'codex-transcript', estimated: false, windowKnown: true, windowLabel: null };
@@ -733,7 +758,7 @@ var cb = {
     var tag = cb.sessionTag(p), latch = cb.readLatch(tag), now = ah.clock.now(), next;
     if (latch.fired === true) next = Object.assign({}, latch, { firedAt: now });
     else {
-      var reading = cb.cheapReading(p.session_id), pct = reading && isFinite(reading.pct) ? reading.pct : undefined;
+      var reading = cb.confirmed(p, cb.cheapReading(p.session_id)), pct = reading && isFinite(reading.pct) ? reading.pct : undefined;
       next = { fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_asked'), lastNagPct: pct, lastNagAt: now, softFired: false, child: cfg.child === true, demanded: true };
     }
     if (current !== null) next.accepted = current.mtimeMs; else delete next.accepted;
@@ -905,6 +930,8 @@ var cb = {
   // ---- the mid-turn freshness check (GH #1356 slice 2: fresh-pretool) ----
   // The cheap context reading: the session's small context file only (an exact statusline reading or a hook-writer record), never the
   // transcript, younger than ctxbudget.fresh_pretool_max_age_ms. Shaped as getContextPct's result; null when absent, stale or empty.
+  // A statusline percent without tokens is a ceiling here (its real window is at most the stated one): under a limit it settles the call,
+  // at or over one the caller measures (cb.confirmed).
   // A hook record of an unknown window has no percent (pct NaN, windowKnown false) but keeps its tokens.
   cheapReading: function (sessionId) {
     var tag = cb.tagFromSessionId(sessionId);

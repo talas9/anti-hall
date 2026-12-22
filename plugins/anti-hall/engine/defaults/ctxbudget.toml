@@ -107,6 +107,10 @@ unit = "tokens"
 doc = "Substring that a Codex rollout line must hold to be parsed as a token_count reading."
 value = "token_count"
 
+[ctxbudget.compact_marker]
+doc = "The subtype of the Claude transcript's system row that marks a compaction (and the substring such a line must hold). Usage rows older than it are not a context reading."
+value = "compact_boundary"
+
 [ctxbudget.usage_marker]
 doc = "Substring that a Claude transcript line must hold to be parsed as an assistant usage reading."
 value = '"usage"'
@@ -984,7 +988,7 @@ doc = "GH #1356 slice 2: least time between two freshness evaluations of fresh-p
 value = 20000
 
 [ctxbudget.fresh_pretool_max_age_ms]
-doc = "GH #1356 slice 2: how old the context file (statusline or hook record) may be for fresh-pretool to act on it, in milliseconds. Older, the check says nothing (the next prompt or Stop decides from the transcript)."
+doc = "GH #1356 slice 2: how old the context file (statusline or hook record) may be for fresh-pretool to act on it, in milliseconds. Older, the check says nothing (the next prompt or Stop decides from the transcript). A statusline record at or past a limit is measured from the transcript before an order or a refusal."
 value = 600000
 
 [ctxbudget.fresh_pretool_at_ext]
