@@ -340,6 +340,15 @@ function bbPass(kind) {
   return 'allow';
 }
 
+// True when every white space character of `cmd` is one the shell splits words on (burn.shell_space). ahHost.shellTokenize splits on all of
+// JavaScript's white space, so a command with any other one would be judged on words the shell does not see (PR #1533). JavaScript's own
+// `\s` is that same set; the `r` flavor of ah.re is not (it lacks U+FEFF).
+function bbShellBlanks(cmd) {
+  var blanks = cmd.match(/\s/g) || [], known = ah.cfg('burn.shell_space');
+  for (var i = 0; i < blanks.length; i++) if (known.indexOf(blanks[i]) < 0) return false;
+  return true;
+}
+
 function decide(p, opts, event) {
   if (p === null || typeof p !== 'object') return 'allow';
   var held = bbMarker(p);
@@ -353,14 +362,16 @@ function decide(p, opts, event) {
   var ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   // an anti-hall report is never paused and never lifts the pause: the command (burn.dogfood_bash_re) or a write of the inbox (burn.dogfood_path)
   if (ah.cfg('burn.report_tools').indexOf(tool) >= 0 && bbInbox(ti[ah.cfg('burn.report_path_field')])) return bbPass('dogfood');
-  if (ah.cfg('burn.bash_tools').indexOf(tool) >= 0 && typeof ti.command === 'string') {
+  // a command with a blank the shell does not split on is judged by none of the rules below: it stays paused
+  var judged = ah.cfg('burn.bash_tools').indexOf(tool) >= 0 && typeof ti.command === 'string' && bbShellBlanks(ti.command);
+  if (judged) {
     try { if (bbDogfood(ti.command) === true) return bbPass('dogfood'); } catch (e) { return bbPass('doubt'); }
   }
   if (ah.cfg('burn.report_tools').indexOf(tool) >= 0 && bbReportPath(ti[ah.cfg('burn.report_path_field')])) {
     ah.state.remove(rel);
     return bbPass('report');
   }
-  if (ah.cfg('burn.bash_tools').indexOf(tool) >= 0 && typeof ti.command === 'string') {
+  if (judged) {
     var cmd = ti.command;
     // GH #458: classification doubt allows. Each judge below is strict and only says yes to a shape it fully parsed; an error inside
     // one (not a no) is doubt, and doubt never pauses the call.
