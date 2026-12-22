@@ -93,7 +93,11 @@ function decide(p, opts) {
     if (!isFinite(min)) min = ah.cfgNum('jev_review.min_decisions_fallback');
     var due = ah.jev.reviewDue(after, min);
     if (due === null) return 'allow'; // the review state is unusable: Node throws here and says nothing
-    if (due.length) {
+    // once per session: SessionStart also fires on resume and compaction. Without a session id there is nothing to latch on.
+    var sid = gates.isObject(p) && typeof p.session_id === 'string' ? p.session_id : '';
+    var latch = due.length && sid !== '' ? adv.decide(ah.cfg('jev_review.due_kind'), sid, ah.cfg('jev_review.due_kind')) : null;
+    if (due.length && (latch === null || latch.emit)) {
+      if (latch !== null) { ah.commit(); adv.commit(latch); }
       var shown = due.map(function (d) { return { id: d[0], days: d[1], decisions: d[2] }; });
       lines.push(reviewLine(shown));
       ah.jev.reviewShown(shown.map(function (d) { return d.id; }));
