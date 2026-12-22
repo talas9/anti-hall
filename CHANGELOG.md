@@ -13,6 +13,7 @@ the update.
 - The child Stop gate reads the Orca inbox of a chat, not only of a terminal: it addresses the chat by its prefixed session id. An empty inbox is no longer reported as "inbox state unreadable", unread mail holds the Stop, and a listing that fails stays unknown.
 - Under Orca, the child Stop gate and the host command guard name the command that clears native mail, `orca orchestration check ... --json --full` run by itself. The gate fills in the address of the session. `inbox pull` only copies that mail, so following the old text never ended the block.
 - The Orca inbox is listed with a row limit of 1000 (Orca's own default is 100), and a page below the limit whose mail is all handled counts as no unread mail. A busy workspace no longer falls back to a probe that may be refused.
+- The child Stop gate names only the duties whose reminder budget is left, in the headline and in the text. The warning about an inbox probe that fails is given once, also when the report turns stale later, and its text says so.
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 

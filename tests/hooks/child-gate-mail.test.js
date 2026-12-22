@@ -15,8 +15,8 @@ const handled = (n) => Array.from({ length: n }, () => ({ read: true }));
 const answer = (rows) => ({ ok: true, rows, truncated: false });
 const failed = { ok: false, rows: [], truncated: false };
 
-// A session of one child workspace. `s` holds what the host answers and may change between two stops: inbox, peek (op answers), durable
-// (the mesh count), beat (a fresh heartbeat exists), opDefault (the adapter's default of an op's placeholder).
+// A session of one child workspace. `s` holds what the host answers and may change between two stops: inbox, peek (op answers),
+// durableUnknown (the mesh store cannot be read), beat (a fresh heartbeat exists), opDefault (the adapter's default of an op's placeholder).
 function session(identity, s) {
   const files = { '/h/.anti-hall/devswarm/workspaces/child.json': '{"inboxPath":"/i"}' }, now = 1.8e12;
   const C = (k) => { if (!(k in cfg)) throw new Error('missing cfg ' + k); return cfg[k]; };
@@ -32,7 +32,7 @@ function session(identity, s) {
     fs: { isFile: (p) => p in files, lstat: (p) => (p in files ? {} : null), realpath: (p) => p, readdir: () => [], isDir: () => false },
     path: { resolveAbs: (x) => x }, repo: { context: () => ({ root: null }) },
     state: { writeAtomic: (r, b) => { files['/h/' + r] = b; return true; } },
-    mesh: { countFor: () => ({ known: !s.durableUnknown, unread: s.durable || 0 }), readerNonce: () => null, repoKeyDetail: () => ({ key: null }) },
+    mesh: { countFor: () => ({ known: !s.durableUnknown, unknown: !!s.durableUnknown, unread: 0 }), readerNonce: () => null, repoKeyDetail: () => ({ key: null }) },
     harness: {
       name: () => 'orca', inWorkspace: () => true, envIdentity: (f) => identity[f] ?? null, opIs: () => false,
       opDefault: (op, arg) => ('opDefault' in s ? s.opDefault : op === 'msg.inbox' && arg in inboxOp.defaults ? String(inboxOp.defaults[arg]) : null),
@@ -88,4 +88,59 @@ test('a page at the limit, or one that proves nothing, is never an empty mailbox
     assert.equal(verdict(session(who, { inbox: answer(handled(100)), opDefault: null })()), 'unknown');
     assert.equal(verdict(session(who, { inbox: answer([]), opDefault: null })()), 'none');
   }
+});
+
+const NEVER = /not repeat/;
+
+test('a failing probe is said once and stays said when the report turns stale', () => {
+  const s = { inbox: failed, beat: true }, stop = session(CHAT, s);
+  const first = stop();
+  assert.equal(first.what, 'workspace duty unfinished: inbox state unreadable.');
+  assert.match(first.body, /does not repeat while the probe keeps failing/);
+  assert.equal(stop().block, false);
+  s.beat = false;
+  for (let i = 0; i < 2; i++) {
+    const o = stop();
+    assert.equal(o.what, 'workspace duty unfinished: no heartbeat or report sent.');
+    assert.match(o.body, /^Heartbeat: before you stop/);
+    assert.doesNotMatch(o.body, /NATIVE unread count/);
+  }
+  assert.equal(stop().block, false);
+});
+
+test('a failing probe beside a missing report is said once too, and the report keeps its own budget', () => {
+  const stop = session(CHAT, { inbox: failed });
+  const first = stop();
+  assert.equal(first.what, 'workspace duty unfinished: no heartbeat or report sent; inbox state unreadable.');
+  assert.match(first.body, /NATIVE unread count is UNKNOWN[\s\S]*Heartbeat: before you stop/);
+  assert.equal(stop().what, 'workspace duty unfinished: no heartbeat or report sent.');
+  assert.equal(stop().block, false);
+});
+
+test('the warning is due again after the mailbox was read as empty', () => {
+  const s = { inbox: failed, beat: true }, stop = session(CHAT, s);
+  assert.equal(stop().block, true);
+  s.inbox = answer([]);
+  assert.equal(stop().block, false);
+  s.inbox = failed;
+  assert.equal(stop().block, true);
+});
+
+test('unread mail keeps two reminders of its own, and an unreadable mesh store too', () => {
+  const s = { inbox: answer([{ read: false }]) }, stop = session(CHAT, s);
+  stop(); stop(); // both budgets spent
+  assert.equal(stop().block, false);
+  const late = { inbox: answer([]) }, stopLate = session(CHAT, late);
+  assert.deepEqual([stopLate().what, stopLate().what], Array(2).fill('workspace duty unfinished: no heartbeat or report sent.'));
+  late.inbox = answer([{ read: false }]);
+  for (let i = 0; i < 2; i++) {
+    const o = stopLate();
+    assert.equal(o.what, 'workspace duty unfinished: unread parent messages.');
+    assert.match(o.body, /^Inbox: /);
+    assert.doesNotMatch(o.body, /Heartbeat: before you stop/);
+    assert.doesNotMatch(o.body, NEVER);
+  }
+  assert.equal(stopLate().block, false);
+  const store = session(CHAT, { inbox: answer([]), beat: true, durableUnknown: true });
+  assert.deepEqual([store(), store(), store()].map((o) => o.block), [true, true, false]);
 });

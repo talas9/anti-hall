@@ -1474,3 +1474,20 @@ fn harness_orca_child_block_names_the_check_that_clears_its_own_native_mail() {
     let details = child_gate_details(&w);
     assert!(details.contains("inbox pull child") && !details.contains("orchestration check"), "{details}");
 }
+
+/// A failing inbox probe is said once, also beside a missing report: the second Stop names the report alone, in the headline and in the
+/// text, and the third is let through (devswarm_gates.cg_native_unknown_cap 1, cg_max_blocks 2).
+#[test]
+fn harness_orca_child_block_names_only_the_duties_with_budget_left() {
+    let w = World::new("orca-spent-duty");
+    let stop = || orca_child_stop(&w, ("ORCA_AGENT_SESSION_ID", "child-chat"), "orca_session_id:child-chat", "failed").0;
+    let first = stop();
+    assert!(first.contains("no heartbeat or report sent; inbox state unreadable"), "{first}");
+    assert!(child_gate_details(&w).contains("NATIVE unread count is UNKNOWN"));
+    let second = stop();
+    assert!(second.contains("no heartbeat or report sent") && !second.contains("inbox state unreadable"), "{second}");
+    let details = child_gate_details(&w);
+    assert!(details.contains("Heartbeat: before you stop") && !details.contains("NATIVE unread count is UNKNOWN"), "{details}");
+    let third = stop();
+    assert!(!third.contains("decision"), "both budgets are spent: {third}");
+}

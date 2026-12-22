@@ -139,6 +139,10 @@ value = 16
 doc = "Intentional per-stable-kind, per-session budget before the child gate yields (MAX_BLOCKS), rather than an owner-turn cap: a kind re-opens only when its condition is observed cleared. New owner turns alone must not re-arm an unresolved mailbox or heartbeat condition."
 value = 2
 
+[devswarm_gates.cg_native_unknown_cap]
+doc = "How many Stops the child gate blocks for a native probe that fails or times out, whether or not a report is owed too (kind cg_kind_unknown): the session cannot repair the probe, so cg_inbox_native_only says the warning does not repeat while it keeps failing. The count starts anew after a Stop that finds the report sent and the mailbox empty. An unreadable mesh store keeps cg_max_blocks."
+value = 1
+
 [devswarm_gates.cg_reset_ms]
 doc = "The first Stop check's report window (RESET_MS): a report older than this before the session's first check does not satisfy it."
 value = 300000
@@ -337,7 +341,7 @@ value = "The mesh commands never clear native mail: run {read} {act}. Repeat unt
 
 [devswarm_gates.cg_inbox_native_only]
 doc = "The one-time inbound line when only the native probe is unknown and the report is satisfied: {probe}, {read}, {act} (devswarm_gates.cg_native_read, cg_native_act)."
-value = "Inbox: the native `{probe}` probe failed or timed out, so this gate cannot prove your native queue is empty (your mesh inbox and report are fine). Try {read} once {act}; if it fails the same way the native channel is unreachable from here, so you may stop — this warning will not repeat."
+value = "Inbox: the native `{probe}` probe failed or timed out, so this gate cannot prove your native queue is empty (your mesh inbox and report are fine). Try {read} once {act}; if it fails the same way the native channel is unreachable from here, so you may stop — this warning does not repeat while the probe keeps failing."
 
 [devswarm_gates.cg_inbox_native_unknown]
 doc = "The inbound line when the native probe is unknown: {probe}, {read}, {act} (devswarm_gates.cg_native_read, cg_native_act)."
