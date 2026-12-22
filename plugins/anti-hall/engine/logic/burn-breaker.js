@@ -20,7 +20,7 @@ function bbScreen(cmd) {
 }
 
 // True when burn.deny_res matches `text`, as it stands or with its quote characters taken out: the shell joins the quoted parts of a word
-// (PR #1533). Nothing is cut out of the text first; the one accepted `git -c` form is judged on words (bbIdentity).
+// (PR #1533). Nothing is cut out of the text first.
 function bbDenied(text) {
   var marks = ah.re.findAll(ah.cfg('burn.quote_char_re'), 'r', text), joined = '', from = 0, deny = ah.cfg('burn.deny_res');
   for (var q = 0; q < marks.length; q++) {
@@ -30,19 +30,6 @@ function bbDenied(text) {
   joined += text.slice(from);
   for (var i = 0; i < deny.length; i++) if (ah.re.test(deny[i], 'r', text) || ah.re.test(deny[i], 'r', joined)) return true;
   return false;
-}
-
-// The identity options of `git [-C <dir>] -c user.name=<v> [-c user.email=<v>] commit ...`: the indexes of their values in `words` (the
-// shell's own words; `at`: where the program stands), or none unless the program is git, every option before the subcommand is `-C <dir>`
-// or an identity (burn.exempt.config_re) and the subcommand is commit.
-function bbIdentity(words, at) {
-  var x = ah.cfg('burn.exempt'), g = ah.cfg('agent_tracker.repo_state'), found = [], i = at + 1;
-  if (words[at] !== g.git) return [];
-  for (;; i += 2) {
-    if (words[i] === x.config_flag && i + 1 < words.length && ah.re.test(x.config_re, 'r', words[i + 1])) found.push(i + 1);
-    else if (words[i] !== g.dir_flag) break;
-  }
-  return words[i] === g.commit_word ? found : [];
 }
 
 // The command with each quoted string (quotes included) blanked to `x`, same length, or null when a stray quote is left (an unbalanced quote is not judged).
@@ -223,11 +210,11 @@ function bbRestore(cmd) {
 // delimiter, nothing else in it). The words are then rebuilt (burn.exempt: a message or any word outside word_re becomes the placeholder)
 // and judged by burn.commit_re or burn.restore_bash_res minus burn.deny_res / burn.restore_deny_res. Returns 'commit', 'restore' or null.
 // One command judged on its rebuilt words. A redirect outside quotes (burn.exempt.redirect_re) disqualifies it wherever it stands: glued to
-// a message, an identity or an assignment it would vanish with the word the placeholder replaces (PR #1533).
+// a message or an assignment it would vanish with the word the placeholder replaces (PR #1533).
 function bbExemptSeg(seg) {
   var x = ah.cfg('burn.exempt'), quotes = bbQuotes(seg);
   if (quotes.words === null || ah.re.test(x.redirect_re, 'r', quotes.bare)) return null;
-  var words = ahHost.shellTokenize(quotes.words), out = [], seen = [], a = 0;
+  var words = ahHost.shellTokenize(quotes.words), out = [], a = 0;
   // a commit may carry leading environment assignments (`FOO=1 git commit ...`, `FOO='a b' git commit ...`, burn.exempt.assign_re),
   // never one that names a command or changes what git runs (burn.exempt.assign_deny_re: an editor, pager, ssh command, config, exec
   // path, loader or shell variable). They are read from the splitter's own words (ahHost.shellTokenize, quotes already resolved), before
@@ -236,16 +223,12 @@ function bbExemptSeg(seg) {
     if (ah.re.test(x.assign_deny_re, 'r', words[a])) return null;
     a++;
   }
-  // the identity options before `commit` keep their key and lose their value, so a name with spaces keeps the commit shape; they are the
-  // only words burn.deny_res does not see. With an expansion outside quotes (burn.reject_re) the shell may split a value: none is accepted.
-  var idents = ah.re.test(ah.cfg('burn.reject_re'), 'r', quotes.bare) ? [] : bbIdentity(words, a);
   for (var w = 0; w < words.length; w++) {
-    var ident = idents.indexOf(w) >= 0, msg = !ident && w > 0 && x.message_flags.indexOf(words[w - 1]) >= 0;
-    out.push(ident ? words[w].slice(0, words[w].indexOf('=') + 1) + x.config_value : msg || !ah.re.test(x.word_re, 'r', words[w]) ? x.placeholder : words[w]);
-    if (!ident && idents.indexOf(w + 1) < 0) seen.push(out[w]);
+    var msg = w > 0 && x.message_flags.indexOf(words[w - 1]) >= 0;
+    out.push(msg || !ah.re.test(x.word_re, 'r', words[w]) ? x.placeholder : words[w]);
   }
-  if (bbDenied(seen.join(' '))) return null;
   var line = out.join(' ');
+  if (bbDenied(line)) return null;
   if (ah.re.test(ah.cfg('burn.commit_re'), 'r', out.slice(a).join(' '))) return 'commit';
   var rdeny = ah.cfg('burn.restore_deny_res');
   for (var k = 0; k < rdeny.length; k++) if (ah.re.test(rdeny[k], 'r', line)) return null;

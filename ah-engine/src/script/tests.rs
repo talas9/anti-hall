@@ -3177,9 +3177,9 @@ fn burn_breaker_blocks_every_reviewed_bypass_and_lifts_only_on_a_real_commit() {
     .collect();
     let open: Vec<&String> = bypasses.iter().filter(|b| !blocked(b)).collect();
     assert!(open.is_empty(), "must be blocked: {open:?}");
-    // PR #472: a lone commit whose message holds inert text (a CR, a backtick or backslash in single quotes, a variable, an unbalanced quote
-    // that makes the shell refuse the line) runs no second command: exempt per call, no lift
-    for inert in ["git commit -m 'a\rb'", "git commit -m 'a`id`b'", "git commit -m 'a\\b'", "git commit -m \"a${HOME}b\"", "git commit -m 'unbalanced"] {
+    // PR #472: a lone commit whose message holds inert text (a backtick or backslash in single quotes, a variable, an unbalanced quote
+    // that makes the shell refuse the line) runs no second command: exempt per call, no lift (a CR is refused: burn.shell_space, PR #1533)
+    for inert in ["git commit -m 'a`id`b'", "git commit -m 'a\\b'", "git commit -m \"a${HOME}b\"", "git commit -m 'unbalanced"] {
         assert!(!blocked(inert), "a lone commit is exempt: {inert:?}");
     }
     for ok in [
@@ -3332,7 +3332,6 @@ fn burn_breaker_a_successful_commit_result_lifts_the_pause_at_once_1531() {
         "git add -A && git commit -m 'work'".to_string(),
         format!("cd {w} && git commit -a -m 'work (a, b)'"),
         format!("git -C {w} commit -m 'x'"),
-        "git -c user.name=talas9 -c user.email=talas9@gmail.com commit -m 'x'".to_string(),
         "git commit -m \"$(cat <<'EOF'\nfix(burn): body with $PATH and a << b\n\nmore\nEOF\n)\"".to_string(),
     ];
     for (k, c) in cmds.iter().enumerate() {
@@ -3357,6 +3356,7 @@ fn burn_breaker_a_successful_commit_result_lifts_the_pause_at_once_1531() {
         ("git add -A", ok.clone()),
         ("git push origin x", ok.clone()),
         ("git -c core.hooksPath=/t commit -m x", ok.clone()),
+        ("git -c user.name=talas9 -c user.email=talas9@gmail.com commit -m 'x'", ok.clone()),
         ("git -c user.name=a -c core.pager=./e commit -m x", ok.clone()),
         ("git -c user.name=a -c alias.commit=!./e commit -m x", ok.clone()),
         ("git commit -m 'x' && touch /x || true", ok.clone()),
@@ -3484,10 +3484,42 @@ fn burn_breaker_a_commit_lifts_only_when_it_changed_the_tree_1533() {
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
-/// PR #1533, third review: the one accepted `git -c` form (an identity before `commit`) is read from the split words of a command whose
-/// program is git, never cut out of the raw text, so a look-alike inside a quoted argument hides no other option.
+/// PR #1533: a command is judged only when its blanks are the ones the shell splits words on (burn.shell_space). The word splitter splits on
+/// every character JavaScript calls white space (`is_js_space`), so any other one of them would be read as a word break the shell does
+/// not make: each is refused, in a commit message too. Judged only, never run.
 #[test]
-fn burn_breaker_an_identity_look_alike_hides_no_option_1533() {
+fn burn_breaker_only_the_shells_blanks_separate_words_1533() {
+    let h = home("burn-breaker-1533-blanks");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let odd: Vec<char> = (char::MIN..=char::MAX).filter(|c| crate::checks::guardkit::text::is_js_space(*c) && !" \t\n".contains(*c)).collect();
+    let mut bad: Vec<String> = Vec::new();
+    for c in &odd {
+        bad.push(format!("FOO=1{c}git{c}commit{c}-m bash -m ./x.sh"));
+        bad.push(format!("git commit -m 'a{c}b'"));
+    }
+    let open: Vec<&String> = bad.iter().filter(|c| !blocked(c)).collect();
+    let paused: Vec<&str> = ["FOO=1 git commit -m x", "git commit -m \"two  words\"", "git\tcommit -m 'a\tb'", "git add -A\ngit commit -m x"]
+        .into_iter()
+        .filter(|c| blocked(c))
+        .collect();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(['\r', '\u{a0}', '\u{feff}'].iter().all(|c| odd.contains(c)), "the splitter's set holds them: {odd:?}");
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
+}
+
+/// PR #1533: every `git -c` commit is refused, an identity (`user.name`, `user.email`) too, and a look-alike inside a quoted argument
+/// hides no other option.
+#[test]
+fn burn_breaker_an_identity_option_is_refused_1533() {
     let h = home("burn-breaker-1533-ident");
     let e = env(&h);
     let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
@@ -3512,15 +3544,16 @@ fn burn_breaker_an_identity_look_alike_hides_no_option_1533() {
         "git -c user.name=a -c user.email=b restore --source commit f",
         "git -c user.name=a --exec-path=/e commit -m x",
         "git -c user.name=$X commit -m x",
+        "git -c user.name=a commit -m x",
+        "git -c 'user.name=A B' -c user.email=a@b.c commit -q -m 'x -c y --output=z'",
+        "git -C /w -c user.name=\"A B\" commit -m x && git status",
+        "FOO=1 git -c user.name=a commit -m x",
+        "git -c user.name=a\rcommit\r-m rebase -m \"--exec=x\" -m HEAD~1",
     ]
     .into_iter()
     .filter(|c| !blocked(c))
     .collect();
     let paused: Vec<&str> = [
-        "git -c user.name=a commit -m x",
-        "git -c 'user.name=A B' -c user.email=a@b.c commit -q -m 'x -c y --output=z'",
-        "git -C /w -c user.name=\"A B\" commit -m x && git status",
-        "FOO=1 git -c user.name=a commit -m x",
         "git log --grep='x -c user.name=' --author=' commit'",
         "rg 'x -c user.name= commit' src",
     ]
@@ -3638,8 +3671,7 @@ fn burn_breaker_a_home_clone_and_a_first_commit_lift_1533() {
     assert!(after_change, "a change after it is one");
 }
 
-/// Issue #1531 (2, 3, 6): the remedies the block message names work. `git -c user.name=.. -c user.email=.. commit` is accepted (and only
-/// that `git -c` form: any other key, a trailing other subcommand, or a program-naming value stays refused), Read passes (Skill does not, PR #1533),
+/// Issue #1531 (3, 6): the remedies the block message names work. Every `git -c` form stays refused, Read passes (Skill does not, PR #1533),
 /// read-only commands pass by absolute path and with a `2>/dev/null` or `| cut` tail, while a write, a network command, an unknown
 /// directory and a redirect to a file stay refused; and the block text names these ways out.
 #[test]
@@ -3661,14 +3693,6 @@ fn burn_breaker_the_named_remedies_work_1531() {
         assert!(blocked(json!({"tool_name": tool, "agent_id": "a1", "tool_input": {"file_path": "/src/main.rs"}})), "{tool} stays paused");
     }
     for ok in [
-        "git -c user.name=talas9 -c user.email=talas9@gmail.com commit -m 'x'",
-        "git -c user.name=talas9 commit -m 'x'",
-        "git -C /w -c user.email=a@b.c commit -m 'x' -m 'y'",
-        "git -c user.name=\"Mohammed T\" -c user.email=a@b.c commit -m 'x'",
-        "git -c user.name='Mohammed T' commit -q -m 'x'",
-        "git -c user.name=a commit -F notes/m.txt",
-        "cd /w && git add -A && git -c user.name=a -c user.email=b@c.d commit -m 'x'",
-        "git -c user.name=a -c user.email=b@c.d commit -m \"$(cat <<'EOF'\nfix: body\nEOF\n)\"",
         "/usr/bin/grep -rn foo src/",
         "/bin/ls -la",
         "/usr/bin/head -5 a.rs",
@@ -3684,6 +3708,14 @@ fn burn_breaker_the_named_remedies_work_1531() {
         assert!(!blocked(bash(ok)), "must be allowed: {ok}");
     }
     for bad in [
+        "git -c user.name=talas9 -c user.email=talas9@gmail.com commit -m 'x'",
+        "git -c user.name=talas9 commit -m 'x'",
+        "git -C /w -c user.email=a@b.c commit -m 'x' -m 'y'",
+        "git -c user.name=\"Mohammed T\" -c user.email=a@b.c commit -m 'x'",
+        "git -c user.name='Mohammed T' commit -q -m 'x'",
+        "git -c user.name=a commit -F notes/m.txt",
+        "cd /w && git add -A && git -c user.name=a -c user.email=b@c.d commit -m 'x'",
+        "git -c user.name=a -c user.email=b@c.d commit -m \"$(cat <<'EOF'\nfix: body\nEOF\n)\"",
         "git -c core.hooksPath=/t commit -m x",
         "git -c core.fsmonitor=./e commit -m x",
         "git -c gpg.program=./e commit -S -m x",
@@ -3724,9 +3756,11 @@ fn burn_breaker_the_named_remedies_work_1531() {
         other => panic!("cargo test must be blocked: {other:?}"),
     };
     assert!(reason.contains("commit") && reason.contains("lifts the pause at once"), "the short text offers the commit that works: {reason}");
+    assert!(reason.contains("`cd /path && git commit` or `git -C /path commit`"), "and says to name its directory literally: {reason}");
     let allowed = crate::defaults::text("burn.msg_allowed");
     assert!(!allowed.contains("Skill"), "the allowed line names no Skill tool: {allowed}");
-    for named in ["user.name", "the Read tool", "/usr/bin/grep", "2>/dev/null"] {
+    assert!(!allowed.contains("user.name"), "the allowed line offers no `git -c` form: {allowed}");
+    for named in ["the Read tool", "/usr/bin/grep", "2>/dev/null"] {
         assert!(allowed.contains(named), "the allowed line (saved in the details) names {named:?}: {allowed}");
     }
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
