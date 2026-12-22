@@ -29,7 +29,7 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 - `broad_kill.everyone` (skill): `...` is blocked: it signals every process you own, or your whole process group.
 - `broad_kill.lookup` (skill): `...` is blocked: it kills whatever a name or port lookup returns, not a process you started.
 - `broad_kill.wrapper_ambiguous` (skill): wrapper parse ambiguous: ... Why: The wrapper grammar cannot bound every command within its limits. Instead: use explicit wrapper options and command arguments.
-- `burn.msg` (skill): this tool call is paused after work with no recorded outcome. Why: Tokens spent with nothing to show are wasted; parallel agents are fine. Instead: commit what works (a successful commit lifts the pause at once), or save a report of the outcome and stop.
+- `burn.msg` (skill): this tool call is paused after work with no recorded outcome. Why: Tokens spent with nothing to show are wasted; parallel agents are fine. Instead: commit what works, naming its directory literally: `cd /path && git commit` or `git -C /path commit` (a successful commit lifts the pause at once), or save a report of the outcome and stop.
 - `burn.waste` (skill): this tool call is paused after repeated work with no outcome.
 - `claim_evidence.claim` (skill, `guards.claimEvidence`): "..." (...) has no matching check run this turn. Instead: run the check and show the result, or say it was not verified.
 - `claim_evidence.push_failed` (skill, `guards.claimEvidence`): the last push failed, but the reply calls the work done. Instead: push again, or report it as not pushed.

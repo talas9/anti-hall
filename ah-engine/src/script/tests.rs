@@ -3553,13 +3553,8 @@ fn burn_breaker_an_identity_option_is_refused_1533() {
     .into_iter()
     .filter(|c| !blocked(c))
     .collect();
-    let paused: Vec<&str> = [
-        "git log --grep='x -c user.name=' --author=' commit'",
-        "rg 'x -c user.name= commit' src",
-    ]
-    .into_iter()
-    .filter(|c| blocked(c))
-    .collect();
+    let paused: Vec<&str> =
+        ["git log --grep='x -c user.name=' --author=' commit'", "rg 'x -c user.name= commit' src"].into_iter().filter(|c| blocked(c)).collect();
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
     assert!(open.is_empty(), "must stay paused: {open:#?}");
     assert!(paused.is_empty(), "must pass: {paused:#?}");
