@@ -142,3 +142,13 @@ test('model_routing: rebase, resolve and cherry-pick keep a brief away from the 
     for (const v of ['rebase', 'resolve', 'cherry pick']) assert.ok(row.slice(row.indexOf('veto =')).includes('"' + v + '"'), agent + ' ' + v);
   }
 });
+
+test('swarm_guard: a negation covers write verbs joined by or/nor, and nothing else', () => {
+  const place = literal('spawn_guards.toml', 'swarm_guard.re_in_place');
+  const negated = new RegExp(literal('spawn_guards.toml', 'swarm_guard.re_negated_in_place').split('{place}').join(place), 'gi');
+  const affirmative = (s) => new RegExp(place, 'i').test(s.replace(negated, ' '));
+  for (const no of ['do not edit the main checkout', 'do not touch or edit the main checkout', 'never edit or commit in the main checkout',
+    "don't modify, nor write to the main checkout"]) assert.equal(affirmative(no), false, no);
+  for (const yes of ['edit the main checkout', 'do not wait, edit the main checkout', 'do not touch or wait, edit the main checkout',
+    'do not edit the docs or edit in the main checkout', 'do not touch or edit the main checkout; edit the main checkout']) assert.equal(affirmative(yes), true, yes);
+});
