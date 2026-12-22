@@ -177,6 +177,11 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
         let started = std::time::Instant::now();
         crate::deadline::beat();
         let check = e.check.as_deref().unwrap_or("");
+        if check == upfront {
+            // A previous Defer (or an in-process no-op observer) can leave a
+            // reason on this worker. Only this slot's own drop cancels it.
+            drop(crate::budget::take_drop_reason());
+        }
         // Include entry setup and prefilters. Only registered static names may be published.
         let _entry = checks::get(check).map(|registered| crate::deadline::checking(registered.name()));
         crate::jev::assist::set_asking_check(check);
@@ -315,10 +320,13 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
             );
         }
         if check == upfront {
-            // This slot only reserves the output position. A drop here belongs
-            // to this entry and must not be attributed to the next check.
-            drop(crate::budget::take_drop_reason());
-            notice = Some(e);
+            // A cut may itself produce a quiet allow. Keep its failure-policy
+            // answer and never run or charge the advisory a second time.
+            if let Some(reason) = crate::budget::take_drop_reason() {
+                crate::metrics::bump("upfront_skipped", &[("event", &meta.event), ("reason", &reason)]);
+            } else {
+                notice = Some(e);
+            }
         } else {
             crate::load::note_check_cpu(crate::limits::thread_cpu_us().saturating_sub(cpu_before));
             observe(e, &a, started.elapsed().as_micros() as u64);
@@ -696,10 +704,15 @@ mod tests {
             load_permille: None,
             notice: None,
         };
+        let skipped = || crate::metrics::bumped_on_this_thread("upfront_skipped", &[("event", &meta.event), ("reason", "hard_deadline")]);
+        let before = skipped();
+        let executions = std::cell::Cell::new(0);
         crate::deadline::begin(std::time::Instant::now() - std::time::Duration::from_secs(60));
         crate::deadline::client_deadline(0);
-        let got = evaluate(&meta, &p, &|_| false, &|_, _, _| {});
+        let got = evaluate(&meta, &p, &|_| false, &|_, _, _| executions.set(executions.get() + 1));
         crate::deadline::end();
+        assert_eq!(executions.get(), 0, "a cut placeholder cannot schedule a late execution");
+        assert_eq!(skipped(), before + 1);
         let a = got.iter().find(|(id, _)| id == "switch-notice").map(|(_, a)| a.clone());
         assert!(matches!(a, Some(Answer::Decided(..))), "past the deadline the check still answers by its policy: {a:?}");
         // #953: switch-notice is advisory on UserPromptSubmit (not a guard event): its dropped answer is a missing hint, so the user is told
