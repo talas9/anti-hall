@@ -210,6 +210,7 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
             // the check never started, so the session of its guard-down notice is named here (not a previous request's)
             crate::script::set_session(p.get("session_id").and_then(Value::as_str).unwrap_or_default());
             if !std::mem::replace(&mut cut_logged, true) {
+                crate::deadline::note_hard_drop();
                 // the first check the deadline cut: say which check was running when it passed and which checks it took with it
                 let (running, ran) = over.clone().unwrap_or_else(|| (crate::defaults::text("msg.log_deadline_cut_queued").to_string(), 0));
                 let skipped = entries[i..].iter().filter_map(|x| x.check.as_deref()).collect::<Vec<_>>().join(", ");

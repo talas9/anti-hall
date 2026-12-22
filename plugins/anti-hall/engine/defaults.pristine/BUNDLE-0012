@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-messages.toml	107322	74ac98b638eb22de15bf7bd1708d107aea9b43ff5bd4b62c7a2635ab97996a09
+messages.toml	107336	35dc56ef4394614be5105770015807ecb339aecf7a023dfd50676cc41f864709
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -143,7 +143,7 @@ value = "rule evaluation exceeded its cpu budget"
 
 [msg.log_answer_dropped]
 doc = "Event-log detail (kinds answer_dropped and guard_answer_dropped, at most one per check and reason per diagnostics.abandoned_log_interval_ms) when a check of a request gave no answer. Reasons: shed (CPU hard limit, diagnostics.shed_checks), client_gone (the client closed its connection), hard_deadline (the request passed daemon.request_hard_ms), cpu_budget (this check alone used more than daemon.eval_budget_us), check_deferred (the check itself gave no answer). The check's failure policy decides in its place."
-value = "{check} ({event}) gave no answer: {reason}"
+value = "{check} ({event}) gave no answer: {reason} daemon_id={daemon_id}"
 
 [msg.log_budget_crossed]
 doc = "Log detail when a check ran and crossed the per-check CPU budget (daemon.eval_budget_us) alone, so its answer was dropped: the check's own thread CPU and wall time."
@@ -1060,7 +1060,7 @@ doc = "Selftest reason: the wall-clock backstop could not be armed."
 value = "cannot arm the wall-clock backstop"
 
 [msg.client_ack_timeout]
-doc = "Health-log and exchange text: the daemon did not acknowledge a request within wire.ack_timeout_ms."
+doc = "Exchange timeout when the daemon did not acknowledge a request within wire.ack_timeout_ms."
 value = "no ACK(req) from the daemon"
 
 [msg.reply_busy_detail]

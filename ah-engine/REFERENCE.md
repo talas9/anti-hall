@@ -16564,6 +16564,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `wire.ack` | `1` | `AH_ENGINE_WIRE_ACK` | flag | 1 = the client asks the daemon for ACK(req)/ACK(res) (retry-safe requests, undelivered verdicts counted, per-phase latency); 0 = the original request/reply exchange, no acks. The client only opts in when the daemon has announced the protocol (wire.caps_file), so an older daemon is never sent an ack-mode request. |
 | `wire.ack_magic` | `AHK1` |  |  | First word of an ack line (ACK(req) from the daemon, ACK(res) from the client); the digit is the ack protocol version. |
 | `wire.ack_timeout_ms` | `100` |  | ms | How long the client waits for ACK(req) before retrying an unanswered request within the deadline. Once any reply bytes arrive or no retry remains, the client keeps the connection open for the verdict within the original wait window. A daemon that accepts and parses in well under a millisecond acks long before this. |
+| `wire.attempt_tag` | `-r1.` |  |  | Version suffix before wire.head_tag carrying a numeric hook request ID and zero-based retry number. Diagnostic only. Older clients omit it and older daemons ignore it. |
 | `wire.caps_file` | `wire-ack` |  |  | File in the state directory the daemon writes at start (and removes when it exits) to announce it speaks the ack protocol; the client checks for it before opting in. |
 | `wire.event_none` | `-` |  |  | Event label used for a request whose hook event is unknown. |
 | `wire.fo_word` | `FO` |  |  | Second word of the line that carries a fail-open to an ack-mode client: `AHK1 FO <reason> <check> <request_id> <command_class>`, sent just before the reply frame. |
@@ -16589,6 +16590,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `wire.res_wait_ms` | `250` |  | ms | How long the daemon waits, after writing a reply, for the client's ACK(res), sent once the reply is handed over (printed by a hook call, taken in by the dispatcher, before any work of its own). A reply whose ACK(res) is missing, late or malformed is counted and logged as an undelivered_verdict fail-open (a client that died closes its end, so that case is answered at once). |
 | `wire.res_word` | `RES` |  |  | Second word of ACK(res): the client has the verdict and handed it to the host. |
 | `wire.retry_min_ms` | `150` |  | ms | The client retries a request that was not acked only when at least this much of its deadline is left. |
+| `wire.trace_file` | `hook-attempts.ndjson` |  |  | State directory log of lost, late and retried hook attempts, independent of the health log trim lock. Join hook_client and hook_daemon by request_id and retry. daemon_id joins daemon-local failure records. The hook result cannot prove external command execution. |
+| `wire.trace_keep` | `1` |  |  | Number of rotated hook attempt logs to keep in addition to the active one. |
+| `wire.trace_max_bytes` | `1048576` |  | bytes | Rotate the hook attempt log at this size. Zero disables tracing. |
+| `wire.trace_wait_ms` | `10` |  | ms | Maximum client wait for the entire diagnostic batch after handing over a hook verdict. A slow writer is abandoned. Zero skips the client trace. |
 | `wire.why_closed` | `closed` |  |  | Why text: the client closed the connection without ACK(res). |
 | `wire.why_garbled` | `garbled` |  |  | Why text: the bytes after the reply were not an ACK(res) line. |
 | `wire.why_timeout` | `timeout` |  |  | Why text: no ACK(res) arrived within wire.res_wait_ms. |
@@ -17849,7 +17854,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.cli_reply_failed` | Printed in place of a report when a daemon is running but its reply could not be read (too large, cut off or late); `--json` output carries running=true, reply=false. |
 | `msg.cli_unknown` | Printed to stderr for an unknown command. Placeholder: {command}. |
 | `msg.cli_usage` | Usage text for an unknown or missing subcommand. The command list is generated from the command registry. |
-| `msg.client_ack_timeout` | Health-log and exchange text: the daemon did not acknowledge a request within wire.ack_timeout_ms. |
+| `msg.client_ack_timeout` | Exchange timeout when the daemon did not acknowledge a request within wire.ack_timeout_ms. |
 | `msg.client_bad_frame` | Exchange failure when the reply frame was damaged. Placeholder: {err}. |
 | `msg.client_bad_socket` | Exchange failure when the socket path is not a socket owned by this user. |
 | `msg.client_closed_before_ack` | Exchange text: the daemon closed the connection before it acknowledged the request. |

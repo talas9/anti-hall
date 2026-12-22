@@ -37,6 +37,7 @@ struct Req {
     hard: Option<Instant>,
     /// Whether the soft overrun was already reported (once per request).
     noted: bool,
+    hard_drop: bool,
     /// Whether the client cut the request at its own wait ([`client_deadline`]): naming the event then moves nothing.
     cut: bool,
 }
@@ -329,6 +330,18 @@ pub fn discard_staged_since(mark: usize) {
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+/// A check actually lost its answer at the hard deadline. Being late alone is insufficient.
+pub fn note_hard_drop() {
+    if let Some(req) = REQ.get() {
+        REQ.set(Some(Req { hard_drop: true, ..req }));
+    }
+}
+
+/// Whether this request lost at least one answer to the hard deadline.
+pub fn hard_drop() -> bool {
+    REQ.get().is_some_and(|req| req.hard_drop)
+}
+
 /// A process-qualified sequence number shared by all log records for this request.
 pub fn request_id() -> String {
     let seq = REQ.get().map_or_else(|| NEXT_ID.fetch_add(1, Ordering::Relaxed), |r| r.id);
@@ -341,7 +354,16 @@ pub fn begin(arrived: Instant) {
     discard_staged(); // nothing a previous request left can belong to this one
     EVENT.with(|e| *e.borrow_mut() = None);
     REQ.with(|r| {
-        r.set(Some(Req { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), arrived, queued: arrived.elapsed(), soft: None, hard: None, noted: false, cut: false }))
+        r.set(Some(Req {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            arrived,
+            queued: arrived.elapsed(),
+            soft: None,
+            hard: None,
+            noted: false,
+            hard_drop: false,
+            cut: false,
+        }))
     });
     client_window(crate::defaults::num("client.deadline_ms"));
 }

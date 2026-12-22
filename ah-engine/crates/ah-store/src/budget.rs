@@ -90,7 +90,14 @@ pub fn note_dropped(guard: bool, check: &str, event: &str, reason: &str) {
     seen.insert(key, now);
     drop(seen);
     let line = if guard { "guard_answer_dropped" } else { "answer_dropped" };
-    crate::health::log_event(line, check, &crate::defaults::render("msg.log_answer_dropped", &[("check", &check), ("event", &event), ("reason", &reason)]));
+    crate::health::log_event(
+        line,
+        check,
+        &crate::defaults::render(
+            "msg.log_answer_dropped",
+            &[("check", &check), ("event", &event), ("reason", &reason), ("daemon_id", &crate::deadline::request_id())],
+        ),
+    );
 }
 
 /// This daemon's dropped answers: `{guard: n, optional: n, by_reason: {"guard:cpu_budget": n, ...}}`.
