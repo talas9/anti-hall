@@ -3751,7 +3751,11 @@ fn burn_breaker_the_named_remedies_work_1531() {
         other => panic!("cargo test must be blocked: {other:?}"),
     };
     assert!(reason.contains("commit") && reason.contains("lifts the pause at once"), "the short text offers the commit that works: {reason}");
-    assert!(reason.contains("`cd /path && git commit` or `git -C /path commit`"), "and says to name its directory literally: {reason}");
+    let instead = crate::defaults::text("burn.msg_instead");
+    assert!(
+        instead.contains("`cd /path && git commit` or `git -C /path commit`"),
+        "the full text (saved in the details) says to name the directory literally: {instead}"
+    );
     let allowed = crate::defaults::text("burn.msg_allowed");
     assert!(!allowed.contains("Skill"), "the allowed line names no Skill tool: {allowed}");
     assert!(!allowed.contains("user.name"), "the allowed line offers no `git -c` form: {allowed}");
