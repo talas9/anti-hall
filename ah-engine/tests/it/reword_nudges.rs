@@ -577,17 +577,16 @@ fn a_near_stock_tracker_text_counts_as_edited_with_the_switch_on_and_off() {
     }
 }
 
-// ---- the role note keeps the full note when the pristine fallback lacks the short-note keys ----
+// ---- the released role fallback keeps the full note and the role guard ----
 
-/// One real hook call (`ah-engine hook`, in process) against a plugin copy whose edited roles.toml is broken, so the engine
-/// answers from the released pristine copy, which has none of the role-note keys added since.
-fn broken_roles_hook(tag: &str, event: &str, host: &str, payload: Value, env: &[(&str, &str)]) -> (i32, String, String) {
+/// Run in process against a broken roles.toml with no last-known-good copy.
+fn broken_roles(tag: &str, args: &[&str], payload: Value, env: &[(&str, &str)]) -> (i32, String, String) {
     let s = Scratch::new(tag);
     let plugin_copy = s.dir.join("plugin");
     copy_tree(&plugin().join("engine"), &plugin_copy.join("engine"));
     copy_tree(&plugin().join("hooks"), &plugin_copy.join("hooks"));
     std::fs::write(plugin_copy.join("engine/defaults/roles.toml"), "not valid TOML = [\n").unwrap();
-    let mut c = s.cmd(&["hook", "--event", event, "--host", host], env);
+    let mut c = s.cmd(args, env);
     c.env("AH_ENGINE_PLUGIN_ROOT", &plugin_copy).env("CLAUDE_PLUGIN_ROOT", &plugin_copy).env("AH_ENGINE_DISPATCH_IN_PROCESS", "1");
     let mut ch = c.spawn().unwrap();
     ch.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
@@ -602,13 +601,25 @@ fn the_role_note_keeps_the_full_note_when_the_pristine_fallback_lacks_the_short_
         for switch in ["0", "1"] {
             let mut env = quiet.to_vec();
             env.push((ROLE_SW, switch));
-            let (code, out, err) = broken_roles_hook(tag, event, host, payload.clone(), &env);
+            let (code, out, err) = broken_roles(tag, &["hook", "--event", event, "--host", host], payload.clone(), &env);
             assert_eq!(code, 0, "{tag} switch {switch}: {err}");
-            // other guards may fail on the same fallback (rule-digest reads roles.digest_budget, outside this switch); the role note must not
             assert!(!out.contains("engine-role-note guard could not run"), "{tag} switch {switch}: the role-note guard must not fail: {out}");
             if host == "claude" {
                 assert!(out.contains(STOCK_NOTE_HEAD), "{tag} switch {switch}: the full note answers from the fallback: {out}");
             }
         }
+    }
+}
+
+#[test]
+fn the_pinned_role_policy_still_judges_quoted_calls_and_supplies_both_digest_tiers() {
+    let payload = json!({"hook_event_name":"PreToolUse", "agent_id":"a1", "agent_type":"general-purpose",
+        "tool_name":"Bash", "tool_input":{"command":"sh -c \"ah-engine restore x\""}});
+    let (code, out, err) = broken_roles("fb-guard", &["check", "engine-role-guard"], payload, &[]);
+    assert!(code == 2 && out.contains("restore") && out.contains("subagent"), "{code}: {out} {err}");
+    for (host, tier) in [("claude", "essential"), ("codex", "skill")] {
+        let input = json!({"hook_event_name":"SessionStart", "session_id":"s1", "host":host});
+        let (code, out, err) = broken_roles("fb-digest", &["check", "rule-digest"], input, &[("ANTIHALL_RULE_DIGEST_TIER", tier)]);
+        assert!(code == 0 && out.contains(ah_engine::defaults::text("guard_rules.digest_head")), "{host} {tier}: {out} {err}");
     }
 }

@@ -990,12 +990,22 @@ pub fn metric_add(name: &str, labels: &str, by: f64) {
     if !by.is_finite() || by < 0.0 {
         return;
     }
+    // A released fallback may predate the script's counter. The label lookup
+    // precedes bump_by's registration check, so it too must tolerate absence.
+    let Some(metric) = defaults::raw_if_shipped(&format!("metric.{name}")) else { return };
     let obj: serde_json::Map<String, serde_json::Value> = serde_json::from_str(labels).unwrap_or_default();
-    let order =
-        defaults::raw(&format!("metric.{name}")).get("labels").map(|v| v.strings().into_iter().map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
+    let order = metric.get("labels").map(|v| v.strings().into_iter().map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
     let pairs: Vec<(String, String)> = order.iter().filter_map(|l| obj.get(l).and_then(|v| v.as_str()).map(|v| (l.clone(), v.to_string()))).collect();
     let refs: Vec<(&str, &str)> = pairs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     crate::metrics::bump_by(name, &refs, by as u64);
+}
+
+#[test]
+fn script_metrics_absent_from_an_older_registry_are_ignored() {
+    let name = "unregistered_script_counter";
+    assert!(!crate::metrics::is_registered(name));
+    metric_add(name, "{}", 1.0);
+    assert_eq!(crate::metrics::bumped_on_this_thread(name, &[]), 0);
 }
 
 /// `tailLines(path, windowBytes, lineMax)`: the last `windowBytes` (clamped to `script.tail_max_bytes`) of a file as lines, the

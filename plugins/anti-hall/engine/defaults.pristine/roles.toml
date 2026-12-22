@@ -135,3 +135,13 @@ value = "---\nname: {name}\ndescription: \"{description}\"\n---\n\n"
 [roles.skill_labels]
 doc = "Labels the generated skills use. `roles_head` heads the role table, `verbs_head` the verb table, `guards_head` the guard list, `settings_head` the switches, `none` marks an empty cell, `yes` an allowed role, `self` a self-only role."
 value = { roles_head = "Roles", verbs_head = "Verbs", guards_head = "Guards", settings_head = "Switches", areas_head = "Feature areas", none = "-", table_head = "| Verb | What it does | Roles |\n|---|---|---|", yes = "yes", self_only = "self only", owner = "owner args", generated = "Generated from the engine registry by `ah-engine docs --format skill`; do not edit by hand.", roles_note = "Your role is in the note injected at session start. A role marked `*` in a Roles cell may only name its own workspace; owner args need the main session (or the Codex main seat).", more = "Details: the area skills above; the full reference is `ah-engine docs`." }
+
+# Both hosts read the digest budget and the gate in the generated skill-tier digest.
+# Keep the full role note on this fallback, which predates the short-note texts.
+[roles.digest_budget]
+doc = "Size limit of the rule digest in bytes."
+value = 1650
+
+[roles.sw_note_short]
+doc = "Keep the full role note on the released fallback."
+value = { section = "context", key = "roleNoteShort", env = "ANTIHALL_ROLE_NOTE_SHORT", option = "", default = false }
