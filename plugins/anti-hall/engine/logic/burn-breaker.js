@@ -292,6 +292,21 @@ function bbLandedCommit(text) {
   return true;
 }
 
+// T-1148: whether `text` is a landed-commit command (bbLandedCommit) whose last command is a push after the commit, so a failed result
+// may be the push's alone. That the commit landed is judged by the caller from HEAD, as for any lift.
+function bbPushAfterCommit(text) {
+  if (!bbLandedCommit(text)) return false;
+  var segs = ahHost.shellSplit(bbMessages(text))[0];
+  return ah.re.test(ah.cfg('burn.post').push_re, 'r', segs[segs.length - 1]);
+}
+
+// Whether the call was cut short: one of burn.post.interrupt_flags on the payload or on its result.
+function bbInterrupted(p) {
+  var flags = ah.cfg('burn.post').interrupt_flags, tr = p.tool_response;
+  for (var i = 0; i < flags.length; i++) if (p[flags[i]] === true || (tr && typeof tr === 'object' && tr[flags[i]] === true)) return true;
+  return false;
+}
+
 // Whether a Bash call's result shows positive evidence that it succeeded (PR #1533: a missing exit field is no evidence, and the
 // Codex PostToolUse result shape is unverified): none of burn.post.fail_flags set, and then an object with a numeric exit code
 // (output_verify.exit_fields) of 0, or with no exit field but every field of burn.post.ok_fields (Claude's Bash result, whose
@@ -334,14 +349,17 @@ function bbStarted(p, rel) {
   return s.ts;
 }
 
-// PostToolUse of a Bash call: the commit that landed and changed HEAD's tree (ahHost.commitTreeChanged) lifts the pause now, not at
-// the tracker's next tick. Never blocks.
+// PostToolUse (or a failed call's event, burn.post.fail_event) of a Bash call: the commit that landed and changed HEAD's tree
+// (ahHost.commitTreeChanged) lifts the pause now, not at the tracker's next tick. A failed call counts only when a push followed the
+// commit (T-1148). Never blocks.
 function bbPostLift(p, held) {
   var ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   if (ah.cfg('burn.bash_tools').indexOf(p.tool_name) < 0 || typeof ti.command !== 'string') return 'allow';
   try {
     var from = bbStarted(p, held.rel);
-    if (from === null || !bbSucceeded(p.tool_response) || !bbLandedCommit(ti.command)) return 'allow';
+    if (from === null) return 'allow';
+    var ok = p.hook_event_name !== ah.cfg('burn.post').fail_event && bbSucceeded(p.tool_response);
+    if (ok ? !bbLandedCommit(ti.command) : bbInterrupted(p) || !bbPushAfterCommit(ti.command)) return 'allow';
     // PR #1533: only a commit this call made that changed HEAD's tree, in a real work tree outside the temp directories, is an outcome
     // (one that committed nothing, an empty commit or an amend that changes nothing lifts nothing); the one judge the tracker's commit
     // credit uses (agent_tracker.repo_state)
@@ -376,7 +394,8 @@ function decide(p, opts, event) {
   if (p === null || typeof p !== 'object') return 'allow';
   var held = bbMarker(p);
   if (held === null) return 'allow';
-  if (event === 'PostToolUse' || p.hook_event_name === 'PostToolUse') return bbPostLift(p, held);
+  var ran = [event, p.hook_event_name];
+  if (ran.indexOf('PostToolUse') >= 0 || ran.indexOf(ah.cfg('burn.post').fail_event) >= 0) return bbPostLift(p, held);
   var m = held.marker, rel = held.rel;
   var tool = typeof p.tool_name === 'string' ? p.tool_name : '';
   if (ah.cfg('burn.allowed_tools').indexOf(tool) >= 0) return bbPass('tool');

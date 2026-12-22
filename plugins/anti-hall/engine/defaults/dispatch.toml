@@ -722,6 +722,7 @@ value = [
 [dispatch.hooks_claude_PostToolUseFailure]
 doc = "The claude PostToolUseFailure hook entries, in dispatch order."
 value = [
+  { id = "burn-breaker:failure", matcher = "Bash", timeout = 10, check = "burn-breaker" },
   { id = "failure-root-cause-nudge", matcher = "Bash", timeout = 10, check = "failure-root-cause-nudge" },
   { id = "advisor-guard:failure", matcher = "Bash", timeout = 10, check = "advisor-guard" },
 ]

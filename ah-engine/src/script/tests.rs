@@ -3592,6 +3592,53 @@ fn burn_breaker_a_literal_message_with_a_tail_passes_t1148() {
     assert!(paused.is_empty(), "must pass: {paused:#?}");
 }
 
+/// T-1148: `git commit ... && git push` whose push fails still landed its commit, so it lifts the pause at once (Claude delivers
+/// PostToolUseFailure for it). A commit that changed nothing, an interrupt, a `;` chain and a failure after another command lift
+/// nothing.
+#[test]
+fn burn_breaker_a_commit_lifts_when_the_push_after_it_fails_t1148() {
+    let h = home("burn-breaker-t1148-push");
+    let e = env(&h);
+    let w = work_repo("t1148-push");
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = format!("{dir}/a1.json");
+    let mut n = 0;
+    // whether the marker is still there after the call of `c` ran, committed or not, and failed
+    let mut held = |c: &str, commits: bool, event: &str, extra: Value| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&marker, json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+        let mut p = json!({"tool_name": "Bash", "agent_id": "a1", "cwd": w, "tool_input": {"command": c}});
+        run_forced("burn-breaker", &p, &e);
+        if commits {
+            n += 1;
+            repo_change(&w, n);
+        }
+        p["hook_event_name"] = json!(event);
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        let got = super::run_forced("burn-breaker", &p, &Value::Null, event, &e);
+        assert_eq!(got, Some(Some(Verdict::Allow)), "a result is never blocked: {c}");
+        std::path::Path::new(&marker).exists()
+    };
+    let failed = json!({"error": "Exit code 1\n ! [rejected] main -> main (fetch first)", "is_interrupt": false});
+    // first: a commit of an earlier call within the reflog's whole second would count for this one
+    assert!(held("git commit -am w && git push", false, "PostToolUseFailure", failed.clone()), "nothing was committed");
+    assert!(!held("git commit -am w && git push", true, "PostToolUseFailure", failed.clone()), "claude failure event");
+    assert!(!held("git add -A && git commit -am w && git push origin main", true, "PostToolUseFailure", failed.clone()));
+    let codex = json!({"tool_response": "Exit code: 1\nOutput:\nerror: failed to push some refs"});
+    assert!(!held("git commit -am w && git push", true, "PostToolUse", codex), "a failed result string");
+    assert!(held("git commit -am w && git push", true, "PostToolUseFailure", json!({"is_interrupt": true})), "an interrupt");
+    assert!(held("git commit -am w; git push", true, "PostToolUseFailure", failed.clone()), "a `;` chain");
+    assert!(held("git commit -am w && git status", true, "PostToolUseFailure", failed.clone()), "no push last");
+    assert!(held("git push && git commit -am w", true, "PostToolUseFailure", failed), "no push after the commit");
+    let rows = crate::defaults::raw("dispatch.hooks_claude_PostToolUseFailure").as_array().unwrap();
+    assert!(rows.iter().any(|r| r.str_field("check") == "burn-breaker"), "registered for the failed call's event");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+}
+
 /// PR #1533: every `git -c` commit is refused, an identity (`user.name`, `user.email`) too, and a look-alike inside a quoted argument
 /// hides no other option.
 #[test]
