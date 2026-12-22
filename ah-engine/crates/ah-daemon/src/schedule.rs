@@ -720,21 +720,27 @@ impl Scheduler {
     }
 }
 
-/// Run `argv` in its own process group; past `timeout` the whole group is killed. Both pipes are drained while it runs
-/// (review finding 12: reading them only after exit deadlocked a job that wrote more than a pipe buffer).
+/// Build a configured command. Scheduled jobs and the watchdog set their own environment policies.
+pub(crate) fn configured_command(program: &str, args: &[String]) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    cmd
+}
+
 /// The command of a subprocess job. A job is the engine's own work, not the session's whose hook happened to start the daemon,
 /// so the variables the role detection reads are removed: a daemon inherits its spawner's environment, and from a workspace child
 /// or a subagent every main-only job was refused by the role gate (exit 77, live 2026-10-16).
 fn job_command(argv: &[String]) -> Option<Command> {
     let (prog, args) = argv.split_first()?;
-    let mut cmd = Command::new(prog);
-    cmd.args(args);
+    let mut cmd = configured_command(prog, args);
     for key in ["roles.declared_env", "roles.branch_env"] {
         cmd.env_remove(defaults::text(key));
     }
     Some(cmd)
 }
 
+/// Run `argv` in its own process group; past `timeout` the whole group is killed. Both pipes are drained while it runs
+/// (review finding 12: reading them only after exit deadlocked a job that wrote more than a pipe buffer).
 fn subprocess(argv: &[String], timeout: Duration) -> Outcome {
     run_job(argv, timeout, None)
 }
