@@ -535,7 +535,7 @@ value = ["/usr/bin/sample", "{pid}", "0.1", "5", "-mayDie", "-file", "/dev/stdou
 
 [daemon.stack_timeout_ms]
 doc = "Hard timeout for the detached sampler, including spawn and output collection. Forced exit never waits for it. Keep this below daemon.drain_grace_ms."
-value = 850
+value = 950
 min = 1
 unit = "ms"
 

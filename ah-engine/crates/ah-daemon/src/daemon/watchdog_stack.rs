@@ -106,6 +106,13 @@ mod tests {
         std::fs::remove_dir(target.parent().unwrap()).unwrap();
     }
 
+    fn load_capture_settings() {
+        // The watchdog already has a loaded plugin before starting its timer.
+        let cold = Instant::now();
+        let _ = defaults::text("msg.stuck_stack_tool");
+        eprintln!("cold defaults before timed capture {:?}", cold.elapsed());
+    }
+
     fn shell(script: &str) -> Command {
         let mut cmd = Command::new("/bin/sh");
         cmd.args(["-c", script]);
@@ -114,6 +121,7 @@ mod tests {
 
     #[test]
     fn failed_or_hung_sampler_leaves_no_report() {
+        load_capture_settings();
         let path = std::env::temp_dir().join(format!("missing-stack-{}", std::process::id()));
         for script in ["printf partial; exit 1", "printf partial; sleep 20"] {
             let start = Instant::now();
@@ -125,6 +133,7 @@ mod tests {
 
     #[test]
     fn stack_retention_only_touches_our_reports_and_caps_their_size() {
+        load_capture_settings();
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("stack-test-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();

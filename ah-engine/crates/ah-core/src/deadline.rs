@@ -676,11 +676,13 @@ mod tests {
         eprintln!("worker CPU sample: {:.1} ns/beat", start.elapsed().as_nanos() as f64 / 10_000.);
         for instrumented in [false, true, true, false] {
             let start = Instant::now();
+            let cpu = crate::limits::thread_cpu_us();
             for _ in 0..100_000 {
                 let _scope = std::hint::black_box(instrumented).then(|| host_call("cfg"));
                 std::hint::black_box("cfg");
             }
-            eprintln!("host scope enabled={instrumented}: {:.1} ns/call", start.elapsed().as_nanos() as f64 / 100_000.);
+            let cpu = crate::limits::thread_cpu_us().saturating_sub(cpu);
+            eprintln!("host scope enabled={instrumented}: {:.1} ns/call, {:.1} CPU ns/call", start.elapsed().as_nanos() as f64 / 100_000., cpu as f64 / 100.);
         }
     }
 

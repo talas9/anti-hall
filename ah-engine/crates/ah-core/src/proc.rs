@@ -589,6 +589,11 @@ mod tests {
         // finding 1: one absolute deadline; a late finish is a timeout (never an answer), a held pipe is unread with no grace past it
         let marker = crate::testtmp::path(format!("ah-proc-by-{}", std::process::id()));
         crate::discard::harmless(std::fs::remove_file(&marker));
+        // A daemon has loaded defaults before timing a child. In a fresh nextest
+        // process apply_git_env would otherwise parse the whole plugin on the clock.
+        let cold = Instant::now();
+        let _ = defaults::list("proc.git_programs");
+        eprintln!("cold defaults before timed spawn {:?}", cold.elapsed());
         let poll = Duration::from_millis(5);
         let t = Instant::now();
         let late = run_by(sh(&format!("(sleep 1; touch '{}') & sleep 0.4; echo late", marker.display())), "test", t + Duration::from_millis(150), poll);
