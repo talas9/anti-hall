@@ -14,6 +14,7 @@
 //! UTF-16 unit changes nothing (a surrogate pair is never torn apart in the output).
 
 use crate::checks::git::tokenize::{ArithScan, js_trim, parse_heredoc_at};
+use crate::defaults;
 use rquickjs::{Ctx, Function, Object};
 
 /// The character at `i`, as JavaScript's `s[i]` (nothing past the end).
@@ -115,15 +116,52 @@ fn unjoined(s: &[char], mut at: usize, floor: usize) -> usize {
     at
 }
 
-/// Whether the `(` at `at` opens a subshell, not part of a word.
-fn operator_paren(s: &[char], pos: usize, floor: usize) -> bool {
-    let p = unjoined(s, pos, floor);
-    p == 0 || !at(s, p - 1).is_some_and(word_before_paren)
+/// The position before the blanks (and removed backslash-newlines) that end at `p`.
+fn before_blanks(s: &[char], p: usize, floor: usize) -> usize {
+    let mut p = unjoined(s, p, floor);
+    while p > floor && matches!(at(s, p - 1), Some(' ' | '\t')) {
+        p = unjoined(s, p - 1, floor);
+    }
+    p
 }
 
-/// A character before a `(` that makes it part of a word (`$(`, `<(`, `>(`, `a=(`, `@(`): the `#` after its `)` starts no comment.
-fn word_before_paren(c: char) -> bool {
-    matches!(c, '$' | '<' | '>' | '=' | '@' | '*' | '?' | '+' | '!')
+/// Whether what ends at `p` is the start of the text or an operator a command can follow.
+fn command_follows(s: &[char], p: usize, floor: usize) -> bool {
+    p == 0 || (!escaped(s, p - 1, floor) && matches!(at(s, p - 1), Some('\n' | ';' | '&' | '|' | '(')))
+}
+
+/// Whether one of command.test_keywords ends at `p` and itself stands at command position (`then (x)`, not `echo then (x)`).
+fn keyword_ends(s: &[char], p: usize, floor: usize) -> bool {
+    let start = p - s.get(..p).unwrap_or_default().iter().rev().take_while(|c| c.is_ascii_lowercase()).count();
+    let word: String = s.get(start..p).unwrap_or_default().iter().collect();
+    defaults::raw("command.test_keywords").strings().contains(&word.as_str()) && command_follows(s, before_blanks(s, start, floor), floor)
+}
+
+/// Whether the `(` at `pos` opens a subshell: it stands where a command starts. Anywhere else it may be part of a word (`$(`, `a=(`,
+/// `=~ (`, a glob), whose `)` ends no word, so a `#` after it stays text. `closed`: just after the last `)` that ended a subshell.
+fn operator_paren(s: &[char], pos: usize, floor: usize, closed: usize) -> bool {
+    let p = before_blanks(s, pos, floor);
+    if command_follows(s, p, floor) {
+        return true;
+    }
+    if escaped(s, p - 1, floor) {
+        return false;
+    }
+    match at(s, p - 1) {
+        // after a subshell or a case pattern, or the `()` of a function
+        Some(')') => {
+            let q = before_blanks(s, p - 1, floor);
+            closed == p || (q > 0 && at(s, q - 1) == Some('('))
+        }
+        Some('{') => command_follows(s, before_blanks(s, p - 1, floor), floor),
+        _ => keyword_ends(s, p, floor),
+    }
+}
+
+/// Open the `(` at `pos` in `parens`: inside a `(` that is part of a word, every `(` is one too.
+fn open_paren(parens: &mut Vec<bool>, s: &[char], pos: usize, floor: usize, closed: usize) {
+    let inside = parens.last().copied().unwrap_or(true);
+    parens.push(inside && operator_paren(s, pos, floor, closed));
 }
 
 /// Whether the `#` at `hash` starts a comment: it starts a word, or follows a `)` that ended a subshell (`closed`: the index just after
@@ -154,7 +192,7 @@ fn join_outside_comments(text: &str) -> String {
         } else if !double {
             match c {
                 '\'' => single = true,
-                '(' => parens.push(operator_paren(&s, i, floor)),
+                '(' => open_paren(&mut parens, &s, i, floor, closed),
                 ')' if parens.pop().unwrap_or(true) => closed = i + 1,
                 '#' if comment_start(&s, i, closed, floor) || (i > 0 && at(&s, i - 1) == Some('(')) => {
                     while let Some(x) = at(&s, i).filter(|&x| x != '\n') {
@@ -280,7 +318,7 @@ fn substitutions_walk(text: &str, comments: bool) -> Vec<String> {
             continue;
         }
         if !in_double && c == '(' {
-            parens.push(operator_paren(&s, i, floor));
+            open_paren(&mut parens, &s, i, floor, closed);
         } else if !in_double && c == ')' && parens.pop().unwrap_or(true) {
             closed = i + 1;
         }
@@ -302,6 +340,9 @@ struct Splitter {
     /// The subshells open here (`(`, `$(` or a backtick, and its number).
     open: Vec<(char, usize)>,
     scopes: Scopes,
+    /// Inside `[[ … ]]`, and how many `case … esac` are open: there a `(` after a newline or a `|` can be part of a pattern.
+    test: bool,
+    cases: usize,
 }
 
 /// The subshells around the segments of one split. Kept as a tree, so it grows with the text and not with the square of its nesting.
@@ -316,11 +357,30 @@ pub struct Scopes {
 impl Splitter {
     fn flush(&mut self, delim: &'static str) {
         if !js_trim(&self.cur).is_empty() {
+            self.note_words();
             self.segments.push(std::mem::take(&mut self.cur));
             self.delims.push(delim);
             self.scopes.of.push(self.open.last().map_or(0, |o| o.1));
         }
         self.cur.clear();
+    }
+
+    /// Follow the `[[` and `case` words of the segment that ends here.
+    fn note_words(&mut self) {
+        for (k, word) in self.cur.split(shell_blank).filter(|w| !w.is_empty()).enumerate() {
+            match word {
+                "[[" => self.test = true,
+                "]]" => self.test = false,
+                "case" => self.cases += 1,
+                "esac" if k == 0 => self.cases = self.cases.saturating_sub(1),
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether a `)` here may be part of a pattern, so that only a word start begins a comment.
+    fn in_pattern_text(&self) -> bool {
+        self.test || self.cases > 0
     }
 
     fn enter(&mut self, kind: char) {
@@ -445,7 +505,7 @@ fn split(text: &str) -> Splitter {
             esc_end = i as i64;
             continue;
         }
-        if c == '#' && nest.is_empty() && !in_tick && (crlf == 0 || crlf != i) && comment_start(&cmd, i, closed, floor) {
+        if c == '#' && nest.is_empty() && !in_tick && (crlf == 0 || crlf != i) && comment_start(&cmd, i, if sp.in_pattern_text() { 0 } else { closed }, floor) {
             i = cmd.get(i..).unwrap_or_default().iter().position(|&x| x == '\n').map_or(n, |p| p + i);
             floor = i;
             continue;
@@ -504,7 +564,7 @@ fn split(text: &str) -> Splitter {
                 nest.pop();
             }
             if c == '(' {
-                parens.push(operator_paren(&cmd, i, floor));
+                open_paren(&mut parens, &cmd, i, floor, closed);
             } else if c == ')' && parens.pop().unwrap_or(true) {
                 closed = i + 1;
             }
@@ -757,6 +817,51 @@ mod tests {
         }
     }
 
+    /// T-1148: a `)#` inside a word (a `[[` pattern, a case pattern, a glob) starts no comment: the commands after it still show.
+    #[test]
+    fn a_paren_inside_a_word_starts_no_comment_t1148() {
+        for (cmd, want) in [
+            ("[[ ab =~ (a)#b ]]; npm test", vec!["[[ ab =~ ", "a", "#b ]]", " npm test"]),
+            ("[[ ab ==\n(a)#b ]]; npm test", vec!["[[ ab ==", "a", "#b ]]", " npm test"]),
+            ("[[ ab =~ ((a))#b ]]; npm test", vec!["[[ ab =~ ", "a", "#b ]]", " npm test"]),
+            ("[[ ab =~ (a|(b))#c ]]; npm test", vec!["[[ ab =~ ", "a", "b", "#c ]]", " npm test"]),
+            ("case ab in x(a|b)#) echo no;; esac; npm test", vec!["case ab in x", "a", "b", "#", " echo no", " esac", " npm test"]),
+            ("case ab in x|(a)#) echo no;; esac; npm test", vec!["case ab in x", "a", "#", " echo no", " esac", " npm test"]),
+            ("case ab in\n(a)#b) echo no;; esac; npm test", vec!["case ab in", "a", "#b", " echo no", " esac", " npm test"]),
+            ("case ab in q) :;; (a)#b) echo no;; esac; npm test", vec!["case ab in q", " :", "a", "#b", " echo no", " esac", " npm test"]),
+            ("case ab in x || (a)#b) echo no;; esac; npm test", vec!["case ab in x ", "a", "#b", " echo no", " esac", " npm test"]),
+            ("echo x(a)(b)#c; npm test", vec!["echo x", "a", "b", "#c", " npm test"]),
+            ("echo do (a)#b; npm test", vec!["echo do ", "a", "#b", " npm test"]),
+            ("echo a=(x)#y; npm test", vec!["echo a=", "x", "#y", " npm test"]),
+            ("a=(\n(x)#y\n); npm test", vec!["a=", "x", "#y", " npm test"]),
+            ("echo @(a|(b))#c; npm test", vec!["echo @", "a", "b", "#c", " npm test"]),
+        ] {
+            assert_eq!(split_detailed(cmd).0, want, "{cmd:?}");
+            assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree on {cmd:?}");
+        }
+    }
+
+    /// T-1148: the `)` of a subshell at command position still ends the word, so the comment after it stays one and its text hides
+    /// nothing.
+    #[test]
+    fn a_comment_after_a_subshell_at_command_position_stays_one_t1148() {
+        for (cmd, want) in [
+            ("(echo x)#b ; hidden", vec!["echo x"]),
+            ("((1))# it's\nnpm test", vec!["1", "npm test"]),
+            ("((:))# it's\nnpm test", vec![":", "npm test"]),
+            ("x() (:)# it's\nnpm test", vec!["x", ":", "npm test"]),
+            (": && (:)# it's\nnpm test", vec![": ", ":", "npm test"]),
+            (": | (:)# it's\nnpm test", vec![": ", ":", "npm test"]),
+            ("if (:)# it's\nthen :; fi\nnpm test", vec!["if ", ":", "then :", " fi", "npm test"]),
+            (": ; then (:)# it's\nnpm test", vec![": ", " then ", ":", "npm test"]),
+            ("case x in x) :;; esac\n(echo a)# it's\nnpm test", vec!["case x in x", " :", " esac", "echo a", "npm test"]),
+            ("[[ -f x ]] && (echo a)# it's\nnpm test", vec!["[[ -f x ]] ", "echo a", "npm test"]),
+        ] {
+            assert_eq!(split_detailed(cmd).0, want, "{cmd:?}");
+            assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree on {cmd:?}");
+        }
+    }
+
     /// T-1148: what the scopes hold grows with the number of segments, not with the square of the nesting.
     #[test]
     fn deep_nesting_keeps_the_scopes_small_t1148() {
@@ -811,7 +916,7 @@ mod tests {
         const PARTS: &[&str] = &[
             "a", "b", "ls", " ", "\t", "\n", "\r", "'", "\"", "\\", "$(", ")", "(", "{", "}", "`", "#", ";", "&", "&&", "|", "||", "<<", "<<-", "<", "<<<",
             ">", "EOF", "'EOF'", "$'", "$[", "]", "[", "((", "))", "$((", "é", "😀", "\\\n", " # ", "2>&1", "&>", "x=1", "\u{a0}", "$", "-c", ")#", "=(", "<(",
-            "#'",
+            "#'", "case ", " in ", ";;", "esac", "[[ ", " ]]", "if ", "{ ",
         ];
         let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut next = move || {

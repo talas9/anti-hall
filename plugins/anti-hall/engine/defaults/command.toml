@@ -65,7 +65,7 @@ doc = "Shell programs whose `-c` argument or heredoc body is itself a script."
 value = ["bash", "sh", "zsh", "dash", "ksh", "ash"]
 
 [command.test_keywords]
-doc = "Words after which a `[[` or `((` is at command position, so its `<`/`>` are comparisons, not redirects."
+doc = "Words after which a `[[`, `((` or `(` is at command position: there `<`/`>` are comparisons, not redirects, and a `(` opens a subshell, so a `#` after its `)` starts a comment."
 value = ["if", "while", "until", "then", "do", "elif", "else"]
 
 [command.pattern_first_verbs]
