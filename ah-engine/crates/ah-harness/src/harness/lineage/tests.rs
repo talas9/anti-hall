@@ -414,7 +414,13 @@ fn the_shipped_orca_chain_names_the_live_signatures() {
     assert_eq!(c.provider, [sig(("6CX3WHS9HZ", "orca-provider-exec"))]);
     assert_eq!(c.host, [sig(("6CX3WHS9HZ", "com.stablyai.orca"))]);
     assert_eq!((r.proof_host_ppid, r.proof_unique_sid, r.proof_sid_env.as_deref()), (Some(1), true, Some("ORCA_AGENT_SESSION_ID")));
-    assert_eq!(r.proven_primary_verbs, ["devswarm archive", "workspace archive"], "the archive forms only (#1262, #1444)");
+    // the archive forms (#1262, #1444) and the workspace work of a Primary; nothing that prunes, switches a guard off or migrates state
+    assert_eq!(r.agent_owner_allow, ["devswarm archive", "workspace archive", "mesh archive"], "the directory lookup's list never grew");
+    assert!(r.agent_owner_allow.iter().all(|f| r.proven_primary_verbs.contains(f)));
+    assert_eq!(r.proven_primary_verbs.len(), 42, "16 verbs under mesh and devswarm, 6 of them under workspace, 3 archive forms, mesh reconcile");
+    for verb in ["prune", "plan-prune", "recover", "dump", "migrate", "skip", "archive-ignore", "archive-unignore", "gate-intent", "notice", "merge"] {
+        assert!(!r.proven_primary_verbs.iter().any(|f| f.split_whitespace().nth(1) == Some(verb)), "{verb} stays behind owner force");
+    }
     // P1-1(b): the live launches (Orca 1.4.291, `ps -ww`, 2026-12-05; account name replaced) match a shipped shape, a script swap
     // does not, and the code-loading variables are denied
     assert_eq!(c.host_deny_env, ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "DYLD_*"]);

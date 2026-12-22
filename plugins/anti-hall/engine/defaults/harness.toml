@@ -695,12 +695,20 @@ value = 1
 # ---- workspace: the harness-neutral workspace verb ------------------------------------------------------------------
 
 [cmd.workspace]
-doc = "The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` closes it and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable); both are owner-level, and the Primary of a host that lists `archive` as its own (`[role] proven_primary_verbs`) runs it without asking. `--id` also takes a host selector (`path:<folder>`, workspace.selector_prefixes). `orders` is the job that orders the Primary to close finished workspaces."
-value = { args = "<list|info|archive|unarchive|ps|orders> [--id <id>] [--json]", read_only = false, read_only_args = ["list", "info", "ps"], status = "implemented" }
+doc = "The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` closes it and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable); both are owner-level, and the Primary of a host that lists `archive` as its own (`[role] proven_primary_verbs`) runs it without asking. `--id` also takes a host selector (`path:<folder>`, workspace.selector_prefixes). `orders` is the job that orders the Primary to close finished workspaces. The generic mesh verbs of the old `devswarm` command (workspace.forward_verbs) run here too, with the same arguments and role matrix; their `devswarm` spelling prints a deprecation notice."
+value = { args = "<list|info|archive|unarchive|ps|orders> [--id <id>] [--json] | <a generic mesh verb listed by `workspace help`>", read_only = false, read_only_args = ["list", "info", "ps"], status = "implemented" }
 
 [workspace.verbs]
 doc = "The verbs of `workspace` and the uniform harness op each one runs (the op's argv is in the harness file)."
 value = { list = "workspace.list", info = "workspace.info", archive = "workspace.archive", unarchive = "workspace.unarchive", ps = "workspace.ps" }
+
+[workspace.forward_verbs]
+doc = "The generic mesh-level verbs that `ah-engine workspace <verb>` hands to the workspace-registry front (the same code as `ah-engine devswarm <verb>`, same role matrix, same output). They are the verbs that read or write the anti-hall mesh store and registry; the verbs that drive the host app's own CLI or read its realtime layer (create, spawn, respawn, merge, archive, plan-prune, prune, recover, nudge, status, line, advisory, supervisor, ingest, ledger, app-state, app-sync, sync-ui, wake-watch, reap-*, reconcile-*, auto-archive, diagnose, healthcheck) stay under `devswarm`. The old `ah-engine devswarm <verb>` spelling of a verb listed here still works and prints workspace.msg_devswarm_deprecated on stderr. A verb that `workspace.verbs` names (list, info, archive, unarchive, ps) is never forwarded."
+value = ["help", "skip", "archive-ignore", "archive-unignore", "gate-intent", "notice", "plan", "scope", "gate", "workspaces", "logs", "wake-directive", "ready-check", "done", "primary", "relay", "archive-request", "supervision-report", "retention", "migrate-owner-keys", "ensure", "register", "correct", "register-primary"]
+
+[workspace.msg_devswarm_deprecated]
+doc = "The one-line notice on stderr when a generic verb is run under its old `devswarm` spelling. Placeholders: {verb}."
+value = "deprecated: `ah-engine devswarm {verb}` is now `ah-engine workspace {verb}` (the devswarm spelling still works for now)"
 
 [workspace.owner_verbs]
 doc = "The verbs that count as the owner's own request for the safety table (the others run as an agent's command: reads only)."

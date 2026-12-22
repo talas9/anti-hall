@@ -281,6 +281,16 @@ fn encode_identity(value: String, encoding: Option<&super::schema::IdentityEncod
     }
 }
 
+/// The mesh identity (`[role] child_identity_field`) of the workspace whose host row is `row`, as `f` maps it: the daemon's self form
+/// derives it from the checkout it proved ([`super::safety::proof_harness`] supplies `f`). `None` when the field is not mapped from
+/// an op alone (a request variable never names it) or the row holds no value.
+pub fn mesh_identity_of_row(f: &File, row: &Value) -> Option<String> {
+    let field = f.role.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
+    let source = f.identity.get(field).filter(|s| s.env.is_none() && s.op.is_some())?;
+    let value = source_value(source, &EnvMap::default(), &[], &|_, path| super::parse::first(row, path))?;
+    Some(encode_identity(value, source.encoding.as_ref()))
+}
+
 /// The uniform identity fields of the caller.
 pub fn identity(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> std::collections::BTreeMap<String, Option<String>> {
     f.identity
@@ -393,6 +403,8 @@ pub struct RequestHarness {
     pub proven_primary_verbs: Vec<String>,
     /// The configured mapped mesh identity field required before child descriptor fallback.
     pub child_identity_field: Option<String>,
+    /// The identity field holding the workspace id in the host's own spelling (`[role] workspace_address_field`).
+    pub workspace_address_field: Option<String>,
     /// The identity fields the harness file declares (a field only an op can answer comes from the seam's read-only lookup, None where it cannot run).
     pub identity: std::collections::BTreeMap<String, Option<String>>,
     /// The host verb lists of the harness's `[guards]`.
@@ -405,6 +417,13 @@ impl RequestHarness {
     pub fn workspace_id(&self) -> Option<&str> {
         let field = self.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
         self.identity.get(field).and_then(|value| value.as_deref())
+    }
+
+    /// The host's own id of the workspace the role lookup placed the caller in (`None`: the harness declares no address field, or the
+    /// lookup had no answer). It answers for the caller's directory, so it is a claim: the daemon's process proof is asked whether the
+    /// calling session really is that workspace's agent.
+    pub fn workspace_address(&self) -> Option<&str> {
+        self.identity.get(self.workspace_address_field.as_deref()?).and_then(|v| v.as_deref()).filter(|v| !v.trim().is_empty())
     }
 
     /// Compare a raw host id in the same representation as the caller's workspace identity.
@@ -519,6 +538,7 @@ fn role_by(mut r: RequestHarness, h: &super::Harness, env: &EnvMap, lookup: Look
             _ => false,
         });
     r.child_identity_field = h.file.role.child_identity_field.clone();
+    r.workspace_address_field = h.file.role.workspace_address_field.clone();
     r.identity = identity(&h.file, env, lookup);
     r
 }

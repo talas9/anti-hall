@@ -138,6 +138,41 @@ fn issue_1270_an_orca_child_may_heartbeat_its_own_mesh_id_and_no_other() {
     assert!(out.contains("may only act on itself") && out.contains(&format!("({own})")) && !out.contains("()"), "{out}");
 }
 
+/// The archive request asks a child to archive itself: the PreToolUse guard lets exactly `mesh archive <own id>` through to the command
+/// line (which proves the calling session, the hook cannot) and refuses every other form, a sibling and a subagent of the child.
+#[test]
+fn an_orca_child_may_ask_to_archive_itself_and_nothing_else() {
+    let w = World::new("self-archive", child_row());
+    let own = mesh_id(CHILD_WT);
+    let foreign = mesh_id("repo::/sibling");
+    let (code, out) = w.guard(&format!("ah-engine mesh archive {own}"));
+    // the shipped proof runs on macOS only: elsewhere nothing could prove the session, so the guard refuses it too
+    assert_eq!(code, if cfg!(target_os = "macos") { 0 } else { 2 }, "{out}");
+    for rest in [
+        format!("archive {foreign}"),
+        "archive 'A title'".to_string(),
+        "archive /w/child".to_string(),
+        format!("archive --id {own}"),
+        format!("archive --id={own}"),
+        format!("archive {own} --id {foreign}"),
+        format!("archive --note {own}"),
+        format!("archive --note {own} {foreign}"),
+        format!("archive {own} {foreign}"),
+        "archive".to_string(),
+        format!("unarchive {own}"),
+    ] {
+        let (code, out) = w.guard(&format!("ah-engine mesh {rest}"));
+        assert_eq!(code, 2, "{rest}: {out}");
+    }
+    let p = json!({"session_id": "s1", "cwd": w.cwd, "hook_event_name": "PreToolUse", "tool_name": "Bash", "agent_id": "a1",
+                   "agent_type": "general-purpose", "tool_input": {"command": format!("ah-engine mesh archive {own}")}});
+    let (code, out, err) = w.run(&["check", "engine-role-guard"], &[], &p.to_string());
+    assert_eq!(code, 2, "a subagent of the child: {out}{err}");
+    // the command line: no daemon proves this process, so the lookup's answer alone archives nothing
+    let (code, out, err) = w.run(&["mesh", "archive", &own], &[("CLAUDECODE", "1")], "");
+    assert_eq!(code, 77, "unproven: {out}{err}");
+}
+
 /// The gate's own demand is satisfiable: it names the child's mesh id, and once `heartbeats/<that id>.json` is fresh the Stop passes.
 #[test]
 fn issue_1270_the_child_gate_names_the_id_the_guard_allows_and_a_fresh_heartbeat_releases_it() {

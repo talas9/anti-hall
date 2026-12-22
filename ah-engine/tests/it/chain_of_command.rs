@@ -70,8 +70,11 @@ fn refused(v: &str) -> bool {
 fn a_start_that_is_part_of_a_live_lanes_job_is_refused_naming_the_lead() {
     let fx = fixture("refuse");
     write_summary(&fx, &lane(&fx, "fixing review comments of PR #1450", json!({})));
-    let v = spawn(&fx, "ah-engine mesh spawn fix/other -p \"also fix the thing from PR #1450\"");
-    assert!(refused(&v) && v.contains("LEAD1") && v.contains("mesh send --to LEAD1"), "{v}");
+    // `create` is the other name of `spawn` (same code), so both names are held alike.
+    for verb in ["spawn", "create"] {
+        let v = spawn(&fx, &format!("ah-engine mesh {verb} fix/other -p \"also fix the thing from PR #1450\""));
+        assert!(refused(&v) && v.contains("LEAD1") && v.contains("mesh send --to LEAD1"), "{verb}: {v}");
+    }
     std::fs::remove_dir_all(&fx.h).ok();
 }
 

@@ -2337,9 +2337,9 @@ doc = "Bounded plugin-owned publisher observation clocks under the tracker direc
 value = { file = "runtime-stop-first-seen.json", max_bytes = 32768, max_rows = 256, ttl_ms = 86400000, skew_ms = 2000, initial_window_ms = 5000, future_allowance_ms = 2000, backdate_max_ms = 60000 }
 |AH-END
 |AH-ENTRY-0
-agent_nudge.toml	35066	dbe8b0ded5499970101c1a79d2770655defa42558616efdc9ff9ff88457b3dab
+agent_nudge.toml	35057	50611352c593c971966180451a258feaacfaf2e4ebc5922bcfd05cd0e9297ed5
 # ah-engine shipped defaults for the nudge loop (`src/agents/nudge.rs`, task #207). Format: see the header of engine.toml.
-# When a child agent (subagent, teammate, DevSwarm workspace, one-shot Codex run) looks unhealthy, its DIRECT parent is asked in
+# When a child agent (subagent, teammate, workspace, one-shot Codex run) looks unhealthy, its DIRECT parent is asked in
 # plain words whether to do something about it; the parent answers with one verb (or prose, classified by Jev); the engine
 # verifies what happened, reminds on a cadence, escalates to the owner's channel only when the parent is not live or ignores or
 # keeps snoozing, and records every nudge (state + telemetry class `nudge`, `query nudges`). Primaries are never nudged about.

@@ -1,5 +1,5 @@
 # ah-engine shipped defaults for the nudge loop (`src/agents/nudge.rs`, task #207). Format: see the header of engine.toml.
-# When a child agent (subagent, teammate, DevSwarm workspace, one-shot Codex run) looks unhealthy, its DIRECT parent is asked in
+# When a child agent (subagent, teammate, workspace, one-shot Codex run) looks unhealthy, its DIRECT parent is asked in
 # plain words whether to do something about it; the parent answers with one verb (or prose, classified by Jev); the engine
 # verifies what happened, reminds on a cadence, escalates to the owner's channel only when the parent is not live or ignores or
 # keeps snoozing, and records every nudge (state + telemetry class `nudge`, `query nudges`). Primaries are never nudged about.

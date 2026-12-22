@@ -1362,7 +1362,7 @@ mod tests {
                 5_001,
                 "defaults_fallback",
                 "missing_key",
-                "defaults devswarm_wire.toml devswarm_wire.msg_deferred rejected (missing_key): using the pristine copy",
+                "defaults workspace_wire.toml devswarm_wire.msg_deferred rejected (missing_key): using the pristine copy",
             ),
             ev(9_000, "start", "-", "v0.1.0 pid 27794"),
         ];

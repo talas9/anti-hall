@@ -1,7 +1,7 @@
 // check = "devswarm-child-role" (SessionStart; devswarm-parent-gate.js and devswarm-child-drain.js build on this script). Injects the
 // DevSwarm mesh-only messaging directive for a child workspace. The texts name the engine binary directly; no launcher file is written. A Primary in a checkout adopts, or on its first run in real DevSwarm
 // registers, its seat in the mesh store and gets the seat notices (ah.mesh.adoptSeat). Mirrors `main` of
-// hooks/devswarm-child-role.js. Keys and texts: devswarm_role.toml (devswarm_role.*).
+// hooks/devswarm-child-role.js. Keys and texts: workspace_role.toml (devswarm_role.*).
 'use strict';
 
 function dwRealHomeUnderTest(home) {

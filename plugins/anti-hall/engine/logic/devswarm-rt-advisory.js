@@ -1,6 +1,6 @@
 // check = "devswarm-rt-advisory" (UserPromptSubmit, main thread). DECISION logic only: given what the engine read (the session's last
 // seen state generation, the state's generation and the changes since), say whether to advise, the text, and the generation to
-// remember. The engine does the I/O (the live state, the per-session marker file). Everything configurable is in devswarm_wire.toml.
+// remember. The engine does the I/O (the live state, the per-session marker file). Everything configurable is in workspace_wire.toml.
 'use strict';
 
 function fill(tpl, vars) {

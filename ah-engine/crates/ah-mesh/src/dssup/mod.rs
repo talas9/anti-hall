@@ -80,7 +80,7 @@ pub(crate) fn failure(why: impl Into<String>) -> crate::meshw::ident::Defer {
     crate::meshw::ident::Defer(why.into())
 }
 
-/// A settings entry of `devswarm_sup.toml` (`key` is its full name), resolved the way Node's settings reader does (environment,
+/// A settings entry of `workspace_sup.toml` (`key` is its full name), resolved the way Node's settings reader does (environment,
 /// settings.json, plugin option, default).
 pub(crate) fn setting(st: &Settings, key: &str) -> Value {
     crate::dsact::settings::resolve(st, defaults::raw(key))
