@@ -1051,6 +1051,7 @@ var cb = {
       var entry = via === cb.c('ctxbudget.ah_via_workspace') ? 'ctxbudget.set_ah_ws_max_tokens'
         : via === cb.c('ctxbudget.ah_via_pct') ? 'ctxbudget.set_ah_pct' : 'ctxbudget.set_ah_max_tokens';
       overridden = ah.settings.numOverridden(entry);
+      if (overridden === null) return key;
     }
     return text.render(overridden ? labels.overridden : labels.default, { key: key });
   },
