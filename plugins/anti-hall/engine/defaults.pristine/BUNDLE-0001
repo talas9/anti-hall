@@ -2275,7 +2275,7 @@ doc = "The {why} when the branch is shared. Placeholder: {branch}."
 value = "same branch {branch}"
 |AH-END
 |AH-ENTRY-0
-channel_ratchet.toml	7529	2cd1b170531ff9cecd4118777f2b09e2ef51d6388ac0754ef4d79e28929a3cef
+channel_ratchet.toml	7582	04a262c85fec2d4ce537e84f12a02f45438c532c06388c75608cd03ef0bff2a3
 # The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
 # on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
 # (the recorded answers of the golden corpus tests/golden/<check>.jsonl through the dispatcher's own combiner, the rule engine's
@@ -2335,6 +2335,7 @@ value = [
   { check = "agent-reminders", event = "UserPromptSubmit" },
   { check = "api-guard", event = "PreToolUse" },
   { check = "auto-rotate", event = "Stop" },
+  { check = "burn-breaker", event = "PostToolUse" },
   { check = "burn-breaker", event = "PreToolUse" },
   { check = "claim-evidence-guard", event = "Stop" },
   { check = "claim-ledger", event = "Stop" },
