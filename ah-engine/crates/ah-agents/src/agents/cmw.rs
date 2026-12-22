@@ -82,6 +82,11 @@ impl Ctx {
 
     /// One Orca op. `lookup` asks an identity question (never served from the session cache).
     fn op(&self, op: &str, args: &[(&str, &str)], passthrough: &[&str], caller: Caller, cwd: &str) -> Result<Vec<Value>, (bool, String)> {
+        let out = self.op_outcome(op, args, passthrough, caller, cwd)?;
+        Self::op_rows(op, out)
+    }
+
+    fn op_outcome(&self, op: &str, args: &[(&str, &str)], passthrough: &[&str], caller: Caller, cwd: &str) -> Result<op::Outcome, Failed> {
         let h = self.orca()?;
         let req = op::Request {
             op,
@@ -93,7 +98,10 @@ impl Ctx {
             own_bin: false,
             known_bin_only: true,
         };
-        let out = op::run(&h, &Table::current(), &req, &System::configured(), &FileSink);
+        Ok(op::run(&h, &Table::current(), &req, &System::configured(), &FileSink))
+    }
+
+    fn op_rows(op: &str, out: op::Outcome) -> Result<Vec<Value>, Failed> {
         if out.ok {
             return Ok(out.rows);
         }
@@ -1013,7 +1021,7 @@ fn rotation_busy(rows: &[Value]) -> Option<bool> {
 /// under the bound process's profile, never the scheduler's. Metadata writes
 /// and the continuation prompt itself are not evidence of an assistant turn.
 fn worker_replied(pid: u32, session: &str, poked: u64) -> Option<bool> {
-    use std::io::Read as _;
+    use std::io::{Read as _, Seek as _};
     let t = defaults::shipped("cm.transcript");
     let projects = crate::meshw::cm_proof::config_dir(pid)?.join(t.str_field("projects"));
     let name = format!("{session}{}", t.str_field("ext"));
@@ -1034,22 +1042,55 @@ fn worker_replied(pid: u32, session: &str, poked: u64) -> Option<bool> {
         if !meta.is_file() {
             return None;
         }
-        let cap = u64::try_from(t.get("head_bytes")?.as_integer()?).ok()?;
-        let mut head = Vec::new();
-        std::fs::File::open(path).ok()?.take(cap).read_to_end(&mut head).ok()?;
-        for line in head.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-            let row = serde_json::from_slice::<Value>(line).ok()?;
-            if row[t.str_field("session_field")].as_str() == Some(session)
-                && row[t.str_field("type_field")].as_str() == Some(defaults::text("transcript.ev_role_assistant"))
-            {
-                let ts = &row["timestamp"];
-                if ts.as_f64().or_else(|| ah_core::isotime::iso_ms(ts.as_str()?))? > poked as f64 {
-                    return Some(true);
+        let mut file = std::fs::File::open(path).ok()?;
+        let len = file.metadata().ok()?.len();
+        let cap = if defaults::has("auto_rotate.terminal_reply_tail_bytes") {
+            defaults::num("auto_rotate.terminal_reply_tail_bytes")
+        } else {
+            u64::try_from(t.get("head_bytes")?.as_integer()?).ok()?
+        };
+        // Read one extra byte to distinguish a line boundary from a cut first row.
+        let start = len.saturating_sub(cap);
+        let offset = start.saturating_sub(1);
+        file.seek(std::io::SeekFrom::Start(offset)).ok()?;
+        let mut tail = Vec::new();
+        (&mut file).take(len - offset).read_to_end(&mut tail).ok()?;
+        if tail.len() as u64 != len - offset {
+            return None;
+        }
+        let mut lines = tail.split(|b| *b == b'\n');
+        if start > 0 {
+            lines.next();
+        }
+        let mut complete = start == 0;
+        let mut uncertain = false;
+        let mut rows = lines.filter(|line| !line.is_empty()).peekable();
+        while let Some(line) = rows.next() {
+            let Ok(row) = serde_json::from_slice::<Value>(line) else {
+                // An append may still be in flight. A cut row cannot prove inactivity.
+                if rows.peek().is_none() && !tail.ends_with(b"\n") {
+                    return None;
+                }
+                uncertain = true;
+                continue;
+            };
+            if row[t.str_field("session_field")].as_str() != Some(session) {
+                continue;
+            }
+            let ts = &row["timestamp"];
+            let time = ts.as_f64().or_else(|| ah_core::isotime::iso_ms(ts.as_str()?));
+            if time.is_some_and(|at| at <= poked as f64) {
+                complete = true;
+            }
+            if row[t.str_field("type_field")].as_str() == Some(defaults::text("transcript.ev_role_assistant")) && row["isApiErrorMessage"] != true {
+                match time {
+                    Some(at) if at > poked as f64 => return Some(true),
+                    None => uncertain = true,
+                    _ => {}
                 }
             }
         }
-        // An incomplete read cannot establish inactivity.
-        return (meta.len() == head.len() as u64).then_some(false);
+        return (complete && !uncertain && file.metadata().ok()?.len() == len).then_some(false);
     }
     Some(false)
 }
@@ -1134,9 +1175,14 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
     if (current == previous) != handover.is_none() || !before_send(&current) {
         return Err(denied());
     }
-    ctx.op(method.str_field("op"), &[("id", handle), ("text", &text)], &[], Caller::Automatic(method.str_field("kind").to_string()), cwd)
-        .map(|_| ())
-        .map_err(|e| e.1)
+    let op = method.str_field("op");
+    let sent = ctx.op_outcome(op, &[("id", handle), ("text", &text)], &[], Caller::Automatic(method.str_field("kind").to_string()), cwd).map_err(|e| e.1)?;
+    // As for chat prompts, an ambiguous acknowledgement leaves the watcher
+    // responsible for the result. Never repeat a possibly delivered prompt.
+    if handover.is_some() && (sent.killed || sent.signal.is_some() || sent.status == Some(0) || sent.capped) {
+        return Ok(());
+    }
+    Ctx::op_rows(op, sent).map(|_| ()).map_err(|e| e.1)
 }
 
 /// Whether the daemon's lineage proof names this process as the Primary of the worker's host (the same proof that lifts

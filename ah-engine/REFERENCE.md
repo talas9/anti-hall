@@ -15149,7 +15149,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.op_list` | `agent.list` |  |  | The harness op that lists agents (read). |
 | `auto_rotate.op_prompt_arg` | `prompt` |  |  | The placeholder of that op that takes the prompt. |
 | `auto_rotate.op_resume` | `session.poke` |  |  | The harness op that starts the new context after a confirmed clear (a queued prompt to the session's own chat). |
-| `auto_rotate.outcomes` | `28 entries` |  |  | The outcome words of the ledger, the metric label and the event log. rechecked: the idle recheck found the chat's saved handover and wrote its request. unsettled: the handover was still being written, incomplete or not a regular file (the request waits). |
+| `auto_rotate.outcomes` | `29 entries` |  |  | The outcome words of the ledger, the metric label and the event log. rechecked: the idle recheck found the chat's saved handover and wrote its request. unsettled: the handover was still being written, incomplete or not a regular file (the request waits). |
 | `auto_rotate.owner_max_age_ms` | `86400000` |  | ms | handover-resume uses such a note only within this age. |
 | `auto_rotate.owner_prefix` | `owner-clear-` |  |  | File name start of the note for a clear the owner types (`<prefix><hash of the chat id, or of the working directory outside an Orca chat><ext>`): the handover it resumes from. |
 | `auto_rotate.owner_prompt` | `anti-hall: this chat could not be cleared automatically. Do no other work. Re...` |  |  | The prompt to a chat whose clear was given up: the chat is idle, so this makes it tell its owner. Placeholder: {path}. |
@@ -15168,8 +15168,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.recheck_tasks_max` | `20` |  |  | The most rows a recheck record keeps after excluding watches and monitors (each cut to auto_rotate.agent_text_max characters per field): a truncated list holds the clear for the agent wait. |
 | `auto_rotate.recheck_verb` | `recheck` |  |  | The word of `ah-engine handovers` the job passes the plugin script to decide one chat's recheck (handover found, current, agents out of their hold; if so it writes the request the Stop check would have written). Internal: run by the job, not by a session. |
 | `auto_rotate.recheck_why` | `8 entries` |  |  | The reason words of the recheck script's answer: off (a switch is off), invalid (the record is unusable), no_handover (no complete handover newer than the order can be found), overtaken (work came after the handover found and the session is not past its hard stop), agents (agents are still running inside their hold), unwritten (the request could not be written), writing (the handover was written a moment ago), asked. |
-| `auto_rotate.reply_list_backoff_ms` | `60000` |  | ms | How long the job waits before looking again at a new context's reply after the chat list failed. |
-| `auto_rotate.reply_unknown_after_ms` | `3600000` |  | ms | A new context whose reply the job still cannot see because the chat list keeps failing, this long after the prompt, ends as unknown (`unknownAt`): no notice to the owner and no second prompt. |
+| `auto_rotate.reply_list_backoff_ms` | `60000` |  | ms | How long the job waits before looking again at a new context's reply after an inconclusive check or a worker observed idle. |
+| `auto_rotate.reply_unknown_after_ms` | `3600000` |  | ms | A new context whose reply the job still cannot see because the state stays unreadable, this long after the prompt, ends as unknown (`unknownAt`): a worker records resume_unknown in the ledger. No second prompt is sent. |
 | `auto_rotate.request_prefix` | `request-` |  |  | File name start of a request (`<prefix><chat id><ext>`). |
 | `auto_rotate.request_ttl_ms` | `300000` |  | ms | A request not handled this long after it was due is never sent (it is recorded as expired), so a late job never clears a session that moved on. For an unsettled handover the same limit runs from the original request, regardless of retries. |
 | `auto_rotate.resume_kind` | `poke` |  |  | The automatic-caller kind of that prompt (the `auto` word on the session.poke row of harness_ops.toml). |
@@ -15210,7 +15210,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.terminal_notice` | `Worker {id} could not complete automatic clear ({outcome}). Check its termina...` |  |  | Direct engine notice after an unsuccessful worker rotation. {id}, {outcome}. |
 | `auto_rotate.terminal_prompt_re` | `(?m)^[ \t]*[─━]{3,}(?:[ \t]*[a-zA-Z0-9][a-zA-Z0-9_.\[\] \t-]*[─━]+)?[ \t]*\r?...` |  |  | A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation. |
 | `auto_rotate.terminal_refused` | `Worker rotation requires its completed handover, stopped work and a verified ...` |  |  | Missing proof of terminal ownership, session, handover, stopped work or an empty idle prompt. |
+| `auto_rotate.terminal_reply_tail_bytes` | `2097152` |  | bytes | Maximum transcript tail read for a worker continuation. A large session preamble can precede the first assistant message. |
 | `auto_rotate.terminal_resume` | `Continue from the handover at {path}. {role}` |  |  | First prompt in the new worker session, with its original role. |
+| `auto_rotate.terminal_resume_notice` | `Worker {id} cleared its session but the continuation failed ({outcome}). Chec...` |  |  | Direct engine notice when a verified worker clear is followed by a failed continuation. |
 | `auto_rotate.tick_ms` | `5000` | `AH_ENGINE_AUTO_ROTATE_MS` | ms | How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay. |
 | `auto_rotate.unable_site` | `auto-rotate:unverified` |  |  | The ah.unable site word of a rotation no SessionStart(clear) confirmed. |
 | `auto_rotate.via_socket` | `socket` |  |  | The `via` word of Orca's own clear. |

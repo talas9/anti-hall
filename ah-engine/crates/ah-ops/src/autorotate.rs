@@ -341,11 +341,14 @@ fn awaiting_reply(m: Option<&Map<String, Value>>) -> bool {
     })
 }
 
-/// A marker whose reply is awaited and whose chat list was not found failing a moment ago (`auto_rotate.reply_list_backoff_ms`).
+/// Back off after an unreadable observation or a worker still idle on the last check.
 fn reply_due(m: Option<&Map<String, Value>>, now_ms: u64) -> bool {
     awaiting_reply(m)
         && m.is_some_and(|m| {
-            m.get("listFailedAt").and_then(Value::as_u64).is_none_or(|f| now_ms.saturating_sub(f) >= defaults::num("auto_rotate.reply_list_backoff_ms"))
+            ["listFailedAt", "workerIdleAt"]
+                .iter()
+                .filter_map(|k| m.get(*k).and_then(Value::as_u64))
+                .all(|f| now_ms.saturating_sub(f) >= defaults::num("auto_rotate.reply_list_backoff_ms"))
         })
 }
 
@@ -399,19 +402,15 @@ fn replies(home: &Path, dir: &Path, now_ms: u64, base_env: &HashMap<String, Stri
             now_ms as f64
         };
         let state = if worker { worker_reply(home, &id, &m, poked) } else { chat_reply(home, &id, &m, poked, base_env) };
-        let Some(state) = state else {
-            // Unknown state backs off, then ends silently. It never authorizes more input.
-            let mut marker = Value::Object(m);
-            let ended = now_ms.saturating_sub(poked) > defaults::num("auto_rotate.reply_unknown_after_ms");
-            set(&mut marker, if ended { "unknownAt" } else { "listFailedAt" }, json!(now_ms));
-            crate::discard::harmless(write_file(&path, &marker.to_string())); // keep: unwritten, the next tick looks again and writes it then
-            continue;
-        };
-        let aged = now_ms.saturating_sub(poked) > defaults::num("auto_rotate.marker_max_age_ms");
+        let age = now_ms.saturating_sub(poked);
+        let aged = age > defaults::num("auto_rotate.marker_max_age_ms");
         let (key, mark) = match state {
-            ReplyState::Active => ("resumed", "resumedAt"),
-            ReplyState::Idle if aged => ("resume_failed", "gaveUpAt"),
-            ReplyState::Gone if aged => ("", "goneAt"),
+            Some(ReplyState::Active) => ("resumed", "resumedAt"),
+            Some(ReplyState::Idle) if aged => ("resume_failed", "gaveUpAt"),
+            Some(ReplyState::Idle) if worker => ("", "workerIdleAt"),
+            Some(ReplyState::Gone) if aged => ("", "goneAt"),
+            None if age > defaults::num("auto_rotate.reply_unknown_after_ms") => (if worker { "resume_unknown" } else { "" }, "unknownAt"),
+            None => ("", "listFailedAt"),
             _ => continue,
         };
         let mut marker = Value::Object(m);
@@ -422,7 +421,9 @@ fn replies(home: &Path, dir: &Path, now_ms: u64, base_env: &HashMap<String, Stri
         if key.is_empty() {
             continue;
         }
-        let d = Done { id, outcome: outcome(key), detail: String::new() };
+        // An older plugin can lack the new ledger label. Keep the stable event key in that case.
+        let label = outcome(key);
+        let d = Done { id, outcome: if label.is_empty() { key.to_owned() } else { label }, detail: String::new() };
         record(dir, &d, at, now_ms);
         if worker && key == "resume_failed" {
             worker_notice(home, &d, at);
@@ -716,7 +717,12 @@ fn terminal_handover<'a>(dir: &Path, id: &str, req: &'a Map<String, Value>, path
 
 fn worker_notice(home: &Path, failure: &Done, requested_at: f64) {
     if let Some(rec) = crate::meshw::cm::read(home, &failure.id) {
-        let body = defaults::render("auto_rotate.terminal_notice", &[("id", &failure.id), ("outcome", &failure.outcome)]);
+        let template = if failure.outcome == outcome("resume_failed") && defaults::has("auto_rotate.terminal_resume_notice") {
+            "auto_rotate.terminal_resume_notice"
+        } else {
+            "auto_rotate.terminal_notice"
+        };
+        let body = defaults::render(template, &[("id", &failure.id), ("outcome", &failure.outcome)]);
         crate::agents::cmw::notify_parent(home, &rec, &body, requested_at as i64);
     }
 }
