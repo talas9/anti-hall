@@ -82,6 +82,9 @@ impl std::error::Error for Unsure {}
 /// Every limit of the store, read from `defaults/transcript.toml`.
 #[derive(Debug, Clone)]
 pub struct Cfg {
+    // Capture before the first getter. A reload during the reads or a wait for
+    // single flight must leave the old charges eligible for the next recount.
+    generation: u64,
     /// The reader's sizes.
     pub read: ReadCfg,
     /// Bytes all sessions may hold.
@@ -123,6 +126,7 @@ impl Cfg {
     pub fn from_defaults() -> Cfg {
         use defaults::num;
         Cfg {
+            generation: defaults::generation(),
             read: ReadCfg::from_defaults(),
             global_budget: num("transcript.global_budget_bytes") as usize,
             wait: defaults::millis("transcript.wait_ms"),
@@ -270,7 +274,7 @@ impl Session {
     // Reprice before any append or eviction subtracts a new charge from an old total.
     // A restored snapshot has no in-memory accounting and takes this path too.
     fn reprice(&mut self, cfg: &Cfg) {
-        let generation = defaults::generation();
+        let generation = cfg.generation;
         if self.charged_generation != Some(generation) {
             self.agent.recount(cfg.fact_fixed);
             self.trim(cfg, self.seen_size);
@@ -796,7 +800,7 @@ impl Store {
             }
         };
         let fits = |snap: &persist::Snap| snap.id == (meta.dev(), meta.ino()) && snap.offset <= meta.len() && meta.len() - snap.offset <= cfg.agent_horizon;
-        if !fits(&snap) {
+        if !fits(&snap) || snap.agent.stamp != super::agent_state::config_stamp() {
             self.stats.snapshot_misses.fetch_add(1, Relaxed);
             return false;
         }
@@ -833,7 +837,7 @@ impl Store {
             }
         }
         s.agent = AgentState::starting_at(start);
-        s.charged_generation = Some(defaults::generation());
+        s.charged_generation = Some(cfg.generation);
         s.offset = from;
         s.id = Some((meta.dev(), meta.ino()));
         s.built = true;
@@ -1027,29 +1031,33 @@ mod tests {
         let spare = (s.agent.lines.capacity() - 2) * size_of::<ALine>();
         for charge in [256, 1024, 512] {
             cfg.fact_fixed = charge;
-            s.charged_generation = None;
+            cfg.generation += 1;
             s.reprice(&cfg);
             assert_eq!(s.bytes(), 2 * charge + spare);
         }
         cfg.agent_budget = 512;
-        s.charged_generation = None;
+        cfg.generation += 1;
         s.reprice(&cfg);
         assert_eq!(s.agent.bytes(), 512);
         assert_eq!(s.agent.covered_from, 1);
     }
 
-    /// The peak the session reaches while one big append is folded must stay within the budget: the per-line trim, not
-    /// only the final trim, keeps it there.
-    #[test]
-    fn a_big_append_never_exceeds_the_session_budget_at_any_point() {
+    fn install_test_ingest() {
         // The real ingest callback lives in ah-tasks. Supply one digest per line for this
-        // lower-layer peak probe. Integration tests exercise the installed callback.
+        // lower-layer probe. Integration tests exercise the installed callback.
         super::super::agent_state::install_ingest(|a, raw, off, _, fixed| {
             let mut line = super::super::agent_state::ALine::new(off);
             line.sid = Some(String::from_utf8_lossy(raw).into_owned());
             a.kept_bytes += line.bytes(fixed);
             a.lines.push_back(line);
         });
+    }
+
+    /// The peak the session reaches while one big append is folded must stay within the budget: the per-line trim, not
+    /// only the final trim, keeps it there.
+    #[test]
+    fn a_big_append_never_exceeds_the_session_budget_at_any_point() {
+        install_test_ingest();
         let d = Dir::new("peak");
         let f = d.0.join("s.jsonl");
         std::fs::write(&f, line(0, 100)).unwrap();
@@ -1074,14 +1082,16 @@ mod tests {
     /// The session ends while its refresh is running (not while `f` runs): the refresh's bytes must not be counted.
     #[test]
     fn ending_a_session_in_the_middle_of_its_refresh_leaves_no_bytes() {
+        install_test_ingest();
         let d = Dir::new("drop");
         let f = d.0.join("s.jsonl");
         std::fs::write(&f, (0..30).map(|i| line(i, 400)).collect::<String>()).unwrap();
         let st = Store::with_cfg(cfg_with_budget(1 << 20), None);
         let (f2, once) = (f.clone(), std::cell::Cell::new(false));
         PROBE.with(|p| {
-            *p.borrow_mut() = Some(Box::new(move |st, _| {
+            *p.borrow_mut() = Some(Box::new(move |st, session| {
                 if !once.replace(true) {
+                    assert!(session.bytes() > 0, "the retired refresh must have retained digests");
                     st.drop_session(&f2);
                 }
             }))

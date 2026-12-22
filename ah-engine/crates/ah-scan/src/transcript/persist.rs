@@ -79,8 +79,7 @@ impl Snap {
             head: self.head,
             tail: self.tail,
             oversize: VecDeque::from(self.oversize),
-            // digests made under other agent-scan settings answer nothing: they start again at the snapshot's offset
-            agent: if self.agent.stamp == super::agent_state::config_stamp() { self.agent } else { AgentState::starting_at(self.offset) },
+            agent: self.agent,
             ..Session::default()
         }
     }

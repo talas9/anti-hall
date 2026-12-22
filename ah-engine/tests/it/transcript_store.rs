@@ -566,13 +566,13 @@ fn legacy_snapshots_miss_even_if_the_configured_version_matches() {
     for key in ["facts", "tasks", "agents", "task_ids", "seq"] {
         assert!(current.get(key).is_none(), "{key}");
     }
-    for stale_version in [true, false] {
-        let mut old = current.clone();
-        if stale_version {
-            old["v"] = json!(1);
-        } else {
-            old["facts"] = json!([]);
-        }
+    let mut old_version = current.clone();
+    old_version["v"] = json!(1);
+    let mut old_shape = current.clone();
+    old_shape["facts"] = json!([]);
+    let mut other_settings = current.clone();
+    other_settings["agent"]["stamp"] = json!(current["agent"]["stamp"].as_u64().unwrap() ^ 1);
+    for old in [old_version, old_shape, other_settings] {
         write(&file, &old.to_string());
         let fresh = open();
         assert_eq!(ids(&fresh, &f), ["id-00001"]);
