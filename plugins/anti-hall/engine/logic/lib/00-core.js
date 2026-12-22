@@ -3017,20 +3017,21 @@ function extractSubstitutionsJs(s) {
   return found;
 }
 // The comment rules of the two walks (host_shell.rs: escaped, unjoined, operator_paren, comment_start, join_outside_comments).
+// `floor` is the newline that ended the last skipped comment: no look back crosses it.
 const WORD_PAREN = '$<>=@*?+!';
-function escapedJs(s, p) { let k = 0; while (p - 1 - k >= 0 && s[p - 1 - k] === '\\') k++; return k % 2 === 1; }
-function unjoinedJs(s, at) {
-  while (at >= 2 && s[at - 1] === '\n' && s[at - 2] === '\\' && !escapedJs(s, at - 2)) at -= 2;
+function escapedJs(s, p, floor) { let k = 0; while (p - 1 - k >= floor && s[p - 1 - k] === '\\') k++; return k % 2 === 1; }
+function unjoinedJs(s, at, floor) {
+  while (at >= floor + 2 && s[at - 1] === '\n' && s[at - 2] === '\\' && !escapedJs(s, at - 2, floor)) at -= 2;
   return at;
 }
-function operatorParenJs(s, at) { const p = unjoinedJs(s, at); return p === 0 || WORD_PAREN.indexOf(s[p - 1]) < 0; }
-function commentStartJs(s, hash, closed) {
-  const p = unjoinedJs(s, hash);
-  return p === 0 || (!escapedJs(s, p - 1) && (closed === p || ' \t\n;&|'.indexOf(s[p - 1]) >= 0));
+function operatorParenJs(s, at, floor) { const p = unjoinedJs(s, at, floor); return p === 0 || WORD_PAREN.indexOf(s[p - 1]) < 0; }
+function commentStartJs(s, hash, closed, floor) {
+  const p = unjoinedJs(s, hash, floor);
+  return p === 0 || (!escapedJs(s, p - 1, floor) && (closed === p || ' \t\n;&|'.indexOf(s[p - 1]) >= 0));
 }
 function joinOutsideCommentsJs(s) {
   const out = [], parens = [];
-  let i = 0, single = false, double = false, closed = 0;
+  let i = 0, single = false, double = false, closed = 0, floor = 0;
   while (i < s.length) {
     const c = s[i];
     if (single) single = c !== "'";
@@ -3040,10 +3041,11 @@ function joinOutsideCommentsJs(s) {
     } else if (c === '"') double = !double;
     else if (!double) {
       if (c === "'") single = true;
-      else if (c === '(') parens.push(operatorParenJs(s, i));
+      else if (c === '(') parens.push(operatorParenJs(s, i, floor));
       else if (c === ')') { if (parens.length ? parens.pop() : true) closed = i + 1; }
-      else if (c === '#' && (commentStartJs(s, i, closed) || (i > 0 && s[i - 1] === '('))) {
+      else if (c === '#' && (commentStartJs(s, i, closed, floor) || (i > 0 && s[i - 1] === '('))) {
         while (i < s.length && s[i] !== '\n') out.push(s[i++]);
+        floor = i;
         continue;
       }
     }
@@ -3058,12 +3060,13 @@ function extractSubstitutionsWalkJs(s, comments) {
   let inSingle = false;
   let inDouble = false;
   const parens = [];
-  let closed = 0;
+  let closed = 0, floor = 0;
   while (i < n) {
     const c = s[i];
     const c2 = i + 1 < n ? s[i + 1] : '';
-    if (comments && !inSingle && !inDouble && c === '#' && (commentStartJs(s, i, closed) || (i > 0 && s[i - 1] === '(' && !escapedJs(s, i - 1)))) {
+    if (comments && !inSingle && !inDouble && c === '#' && (commentStartJs(s, i, closed, floor) || (i > 0 && s[i - 1] === '(' && !escapedJs(s, i - 1, floor)))) {
       while (i < n && s[i] !== '\n') i++;
+      floor = i;
       continue;
     }
     if (!inSingle && !inDouble && c === '<' && c2 === '<') {
@@ -3109,7 +3112,7 @@ function extractSubstitutionsWalkJs(s, comments) {
       if (inner.join('').trim()) found.push(inner.join(''));
       i = j + 1; continue;
     }
-    if (!inDouble && c === '(') parens.push(operatorParenJs(s, i));
+    if (!inDouble && c === '(') parens.push(operatorParenJs(s, i, floor));
     else if (!inDouble && c === ')') { if (parens.length ? parens.pop() : true) closed = i + 1; }
     i++;
   }
@@ -3137,6 +3140,8 @@ function splitSegmentsDetailedJs(cmd) {
   // last CR LF continuation
   const parens = [];
   let closed = 0, crlf = 0;
+  // the newline that ended the last skipped comment (see escapedJs)
+  let floor = 0;
 
   function flush(delim) {
     const cur = cs();
@@ -3196,9 +3201,10 @@ function splitSegmentsDetailedJs(cmd) {
     // hide a real command; staying literal is the strict fallback. The `)` of `$(`, `<(` or `a=(` is inside a word (`$(echo a)#b` is
     // the word `a#b`). Mid-word `#` (`a#b`, `$#`, `${#x}`, `x=#`) stays code. The newline that ends the comment is left for the
     // normal `\n` split below.
-    if (c === '#' && !nest.length && !inTick && (crlf === 0 || crlf !== i) && commentStartJs(cmd, i, closed)) {
+    if (c === '#' && !nest.length && !inTick && (crlf === 0 || crlf !== i) && commentStartJs(cmd, i, closed, floor)) {
       const nl = cmd.indexOf('\n', i);
       i = nl === -1 ? n : nl;
+      floor = i;
       continue;
     }
 
@@ -3234,7 +3240,7 @@ function splitSegmentsDetailedJs(cmd) {
     if (c === ')' || c === '(' || c === '{' || c === '}') {
       if (c === '(' || c === '{') nest.push(c);
       else if (nest.length && nest[nest.length - 1] === (c === ')' ? '(' : '{')) nest.pop();
-      if (c === '(') parens.push(operatorParenJs(cmd, i));
+      if (c === '(') parens.push(operatorParenJs(cmd, i, floor));
       else if (c === ')') { if (parens.length ? parens.pop() : true) closed = i + 1; }
       flush('group'); i++; continue;
     }

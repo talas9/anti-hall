@@ -99,22 +99,25 @@ pub fn substitutions(text: &str) -> Vec<String> {
     found
 }
 
-/// Whether an odd number of backslashes stands before `p`.
-fn escaped(s: &[char], p: usize) -> bool {
-    s.get(..p).unwrap_or_default().iter().rev().take_while(|&&c| c == '\\').count() % 2 == 1
+/// Whether an odd number of backslashes stands before `p`, looking no further back than `floor`.
+///
+/// `floor` here and below is the newline that ended the last skipped comment (0: none). Nothing in a comment escapes or joins, so no
+/// look back crosses it.
+fn escaped(s: &[char], p: usize, floor: usize) -> bool {
+    s.get(floor..p).unwrap_or_default().iter().rev().take_while(|&&c| c == '\\').count() % 2 == 1
 }
 
 /// `at` with the backslash-newline pairs before it stepped over: the shell takes them out before it reads on.
-fn unjoined(s: &[char], mut at: usize) -> usize {
-    while at >= 2 && s.get(at - 1) == Some(&'\n') && s.get(at - 2) == Some(&'\\') && !escaped(s, at - 2) {
+fn unjoined(s: &[char], mut at: usize, floor: usize) -> usize {
+    while at >= floor + 2 && s.get(at - 1) == Some(&'\n') && s.get(at - 2) == Some(&'\\') && !escaped(s, at - 2, floor) {
         at -= 2;
     }
     at
 }
 
 /// Whether the `(` at `at` opens a subshell, not part of a word.
-fn operator_paren(s: &[char], pos: usize) -> bool {
-    let p = unjoined(s, pos);
+fn operator_paren(s: &[char], pos: usize, floor: usize) -> bool {
+    let p = unjoined(s, pos, floor);
     p == 0 || !at(s, p - 1).is_some_and(word_before_paren)
 }
 
@@ -125,16 +128,16 @@ fn word_before_paren(c: char) -> bool {
 
 /// Whether the `#` at `hash` starts a comment: it starts a word, or follows a `)` that ended a subshell (`closed`: the index just after
 /// the last such one).
-fn comment_start(s: &[char], hash: usize, closed: usize) -> bool {
-    let p = unjoined(s, hash);
-    p == 0 || (!escaped(s, p - 1) && (closed == p || at(s, p - 1).is_some_and(word_start)))
+fn comment_start(s: &[char], hash: usize, closed: usize, floor: usize) -> bool {
+    let p = unjoined(s, hash, floor);
+    p == 0 || (!escaped(s, p - 1, floor) && (closed == p || at(s, p - 1).is_some_and(word_start)))
 }
 
 /// `text` with each backslash-newline outside single quotes and comments taken out.
 fn join_outside_comments(text: &str) -> String {
     let s: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
-    let (mut i, mut single, mut double, mut closed) = (0usize, false, false, 0usize);
+    let (mut i, mut single, mut double, mut closed, mut floor) = (0usize, false, false, 0usize, 0usize);
     let mut parens: Vec<bool> = Vec::new();
     while let Some(c) = at(&s, i) {
         if single {
@@ -151,13 +154,14 @@ fn join_outside_comments(text: &str) -> String {
         } else if !double {
             match c {
                 '\'' => single = true,
-                '(' => parens.push(operator_paren(&s, i)),
+                '(' => parens.push(operator_paren(&s, i, floor)),
                 ')' if parens.pop().unwrap_or(true) => closed = i + 1,
-                '#' if comment_start(&s, i, closed) || (i > 0 && at(&s, i - 1) == Some('(')) => {
+                '#' if comment_start(&s, i, closed, floor) || (i > 0 && at(&s, i - 1) == Some('(')) => {
                     while let Some(x) = at(&s, i).filter(|&x| x != '\n') {
                         out.push(x);
                         i += 1;
                     }
+                    floor = i;
                     continue;
                 }
                 _ => {}
@@ -176,15 +180,16 @@ fn substitutions_walk(text: &str, comments: bool) -> Vec<String> {
     let mut st = ArithScan::new();
     let mut found = Vec::new();
     let (mut i, mut in_single, mut in_double) = (0usize, false, false);
-    let (mut parens, mut closed) = (Vec::<bool>::new(), 0usize);
+    let (mut parens, mut closed, mut floor) = (Vec::<bool>::new(), 0usize, 0usize);
     while i < n {
         let Some(c) = at(&s, i) else { break };
         let c2 = at(&s, i + 1);
         let comment = comments && !in_single && !in_double && c == '#';
-        if comment && (comment_start(&s, i, closed) || (i > 0 && at(&s, i - 1) == Some('(') && !escaped(&s, i - 1))) {
+        if comment && (comment_start(&s, i, closed, floor) || (i > 0 && at(&s, i - 1) == Some('(') && !escaped(&s, i - 1, floor))) {
             while at(&s, i).is_some_and(|x| x != '\n') {
                 i += 1;
             }
+            floor = i;
             continue;
         }
         if !in_single
@@ -275,7 +280,7 @@ fn substitutions_walk(text: &str, comments: bool) -> Vec<String> {
             continue;
         }
         if !in_double && c == '(' {
-            parens.push(operator_paren(&s, i));
+            parens.push(operator_paren(&s, i, floor));
         } else if !in_double && c == ')' && parens.pop().unwrap_or(true) {
             closed = i + 1;
         }
@@ -356,6 +361,8 @@ fn split(text: &str) -> Splitter {
     // for each open `(` of `nest`: whether it is a subshell; `closed`: just after the last `)` that ended one; `crlf`: just after the
     // last CR LF continuation, which is read as a blank that starts no comment
     let (mut parens, mut closed, mut crlf) = (Vec::<bool>::new(), 0usize, 0usize);
+    // the newline that ended the last skipped comment (see `escaped`)
+    let mut floor = 0usize;
     // the pending heredoc: (end of its opener line, end of its body)
     let mut heredoc: Option<(usize, usize)> = None;
     while i < n {
@@ -438,8 +445,9 @@ fn split(text: &str) -> Splitter {
             esc_end = i as i64;
             continue;
         }
-        if c == '#' && nest.is_empty() && !in_tick && (crlf == 0 || crlf != i) && comment_start(&cmd, i, closed) {
+        if c == '#' && nest.is_empty() && !in_tick && (crlf == 0 || crlf != i) && comment_start(&cmd, i, closed, floor) {
             i = cmd.get(i..).unwrap_or_default().iter().position(|&x| x == '\n').map_or(n, |p| p + i);
+            floor = i;
             continue;
         }
         if c == '<'
@@ -496,7 +504,7 @@ fn split(text: &str) -> Splitter {
                 nest.pop();
             }
             if c == '(' {
-                parens.push(operator_paren(&cmd, i));
+                parens.push(operator_paren(&cmd, i, floor));
             } else if c == ')' && parens.pop().unwrap_or(true) {
                 closed = i + 1;
             }
@@ -729,6 +737,24 @@ mod tests {
             assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree on {cmd:?}");
         }
         assert!(substitutions("echo $(a)# '$(no)'").iter().all(|s| s != "no"));
+    }
+
+    /// T-1148: a comment that ends in a backslash joins nothing: the comment on the next line stays one, and the apostrophe in it
+    /// hides no command.
+    #[test]
+    fn a_backslash_at_the_end_of_a_comment_joins_nothing_t1148() {
+        for (cmd, want) in [
+            ("echo a # tail\\\n# it's\nnpm test", vec!["echo a ", "npm test"]),
+            ("echo a # tail\\\n# it's \\\n# more'\nnpm test", vec!["echo a ", "npm test"]),
+            ("# tail\\\n(echo x)# it's\nnpm test", vec!["echo x", "npm test"]),
+        ] {
+            assert_eq!(split_detailed(cmd).0, want, "{cmd:?}");
+            assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree on {cmd:?}");
+        }
+        for cmd in ["echo a # tail\\\n# it's\necho $(cmd)", "echo a # tail\\\n# it's\necho $\\\n(cmd)"] {
+            assert_eq!(substitutions(cmd), ["cmd"], "{cmd:?}");
+            assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree on {cmd:?}");
+        }
     }
 
     /// T-1148: what the scopes hold grows with the number of segments, not with the square of the nesting.
