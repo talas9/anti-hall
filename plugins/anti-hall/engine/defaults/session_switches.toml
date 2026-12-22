@@ -50,8 +50,8 @@ doc = "Name of the up-front line in its message."
 value = "session-switches"
 
 [upfront.kind]
-doc = "Advisory kind the up-front line is counted and de-duplicated under (once per distinct state)."
-value = "switch_notice"
+doc = "Advisory kind the up-front line is counted and de-duplicated under (once per distinct set of active switches; main thread only)."
+value = "switch_notice_v2"
 
 [upfront.events]
 doc = "Hook events the dispatcher runs the up-front check at (the first one to come delivers the line; the state is then known)."

@@ -9,6 +9,7 @@ the update.
 ## Unreleased (plugin)
 
 - Four guard false positives (T-1168): "must be fixed before/first" is no longer flagged as a guess; "never contact or deploy" no longer steers to the deployer; a bare leading `P0` to `P3` in a task subject is kept as the priority of the suggested subject; the ship-it gate ignores scratch and temp files outside the repository on edit and patch calls, as it already did for shell writes.
+- The session-switch notice (T-1170) is for the main thread only, is told once per set of active switches (not again as a usage figure moves), no longer runs the agent-ceiling scan, and sessions that had used up its cap hear it again.
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 
