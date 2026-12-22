@@ -777,6 +777,12 @@ enum Trust {
     Untrusted,
 }
 
+/// The gate's [`Proofs::own_workspace`]: asks `ask` about the workspace the role lookup placed the caller in and the id the self form
+/// names, under harness `name`. Nothing is asked without a harness, an address or the two words of a self form.
+fn own_workspace_ask(h: &RequestHarness, name: &str, args: &[String], ask: Ask<'_>) -> bool {
+    h.workspace_address().zip(self_form_words(args)).is_some_and(|(w, (_, id))| !name.is_empty() && ask(name, Some((w, id))))
+}
+
 /// [`gate`] on the active snapshot, judged as `trust` says.
 fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, ask: Ask<'_>, trust: Trust) -> Result<(), (i32, String)> {
     let forced = crate::ownerforce::has_flag(args);
@@ -808,7 +814,7 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     // one daemon round trip at most per call (the switch path and the lock both ask)
     let asked = std::cell::OnceCell::new();
     let proven = || *asked.get_or_init(|| !name.is_empty() && ask(&name, None));
-    let own_workspace = || h.workspace_address().zip(self_form_words(&args)).is_some_and(|(w, (_, id))| !name.is_empty() && ask(&name, Some((w, id))));
+    let own_workspace = || own_workspace_ask(&h, &name, &args, ask);
     let proofs = Proofs { primary: &proven, own_workspace: &own_workspace };
     // the every-harness owner forms (#1282 R7): judged on the walk alone (never `agent`, which also needs the harness lock) and
     // after the role guard's switch, which never lifts them
@@ -1066,5 +1072,42 @@ mod cm_worker_tests {
         });
         assert!(result.is_err());
         assert!(!consumed.get());
+    }
+}
+
+#[cfg(test)]
+mod self_form_ask_tests {
+    use super::*;
+
+    /// What the gate asks the daemon for a child's self form: the harness, that workspace's address AND the id the call names (the
+    /// two differ here, so a swap shows). Any other id asks nothing.
+    #[test]
+    fn a_childs_self_archive_asks_with_the_workspace_address_and_the_call_id() {
+        defaults::init().unwrap();
+        let env = RequestEnv::from_pairs([("HOME", "/nonexistent")]);
+        let mut h = RequestHarness::default();
+        h.name = Some("orca".to_string());
+        (h.is_child, h.owner_agent_lock, h.require_resolved_lookup, h.proof_active) = (true, true, true, true);
+        h.child_identity_field = Some("mesh_workspace_id".to_string());
+        h.workspace_address_field = Some("worktree_id".to_string());
+        h.identity.insert("mesh_workspace_id".to_string(), Some("own-id".to_string()));
+        h.identity.insert("worktree_id".to_string(), Some("repo::/child".to_string()));
+        let run = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+            let seen = std::cell::RefCell::new(Vec::new());
+            let ask = |name: &str, own: Option<(&str, &str)>| {
+                seen.borrow_mut().push((name.to_string(), own.map(|(w, id)| (w.to_string(), id.to_string()))));
+                true
+            };
+            let own_workspace = || own_workspace_ask(&h, "orca", &args, &ask);
+            let proofs = Proofs { primary: &|| panic!("a child is never asked for the Primary proof"), own_workspace: &own_workspace };
+            let allowed = gate_for_proofs("mesh", &args, &env, &h, true, &proofs).is_ok();
+            (allowed, seen.into_inner())
+        };
+        let asked = vec![("orca".to_string(), Some(("repo::/child".to_string(), "own-id".to_string())))];
+        for args in [&["archive", "own-id"][..], &["--json", "archive", "own-id"]] {
+            assert_eq!(run(args), (true, asked.clone()), "{args:?}");
+        }
+        assert_eq!(run(&["archive", "sibling"]), (false, Vec::new()));
     }
 }

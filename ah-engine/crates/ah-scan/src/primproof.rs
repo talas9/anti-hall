@@ -510,6 +510,19 @@ mod tests {
         assert!(answer_with(Some((90, 90)), ("orca", None), &reg, &t, &shipped, &mut Book::default(), &alive).is_ok());
     }
 
+    /// The self form's request body names the harness, the workspace and the id; the workspace request carries no id.
+    #[test]
+    fn the_self_form_request_carries_the_id() {
+        crate::defaults::init().unwrap();
+        let body = |line: String| {
+            let (verb, json) = line.split_once(' ').unwrap();
+            assert_eq!(verb, crate::defaults::text("primary_proof.ctl_verb"));
+            serde_json::from_str::<serde_json::Value>(json).unwrap()
+        };
+        assert_eq!(body(ctl_request_self("orca", "r::/ws", "own-id")), serde_json::json!({ "harness": "orca", "worktree": "r::/ws", "id": "own-id" }));
+        assert_eq!(body(ctl_request_for("orca", "r::/ws")), serde_json::json!({ "harness": "orca", "worktree": "r::/ws" }));
+    }
+
     /// A child's self form: the id must be the one the shipped mapping gives the PROVEN checkout's own row, so an installed harness
     /// file whose identity fields read request variables (naming a sibling) changes nothing, and with no shipped twin it refuses.
     #[test]
