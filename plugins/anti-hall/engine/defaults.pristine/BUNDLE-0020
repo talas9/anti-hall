@@ -649,7 +649,7 @@ doc = "The environment variable naming who asked for a write (the web server set
 value = "AH_WEB_ACTOR"
 |AH-END
 |AH-ENTRY-0
-wire.toml	13108	e06f6a349256515205568bd950f34ccdebed2aec433d1af0d9cde25e56c51c59
+wire.toml	13526	d1645500719523064de1ab2f3eaab6a893c3fb00f88688fd1f7b5038c6cbbfce
 # The ack protocol between the hook client (the process the launcher starts) and the daemon, and the phase telemetry it carries.
 # A request that opts in sends its byte length in the head line's pre-release suffix (old daemons ignore everything after the first `-`
 # of the version, so they stay compatible); the daemon answers ACK(req) as soon as the request is read and parsed, the client answers
@@ -682,6 +682,17 @@ value = "hook-attempts.ndjson"
 doc = "Rotate the hook attempt log at this size. Zero disables tracing."
 value = 1048576
 unit = "bytes"
+min = 0
+
+[wire.trace_window_ms]
+doc = "Duration of a hook attempt trace window shared by the daemon and all clients. The first admitted row starts the window. Rotation preserves it."
+value = 1000
+unit = "ms"
+min = 1
+
+[wire.trace_max_rows]
+doc = "Maximum hook attempt rows per wire.trace_window_ms across processes, including retries. Excess diagnostics are dropped before rotation. Zero disables tracing."
+value = 128
 min = 0
 
 [wire.trace_wait_ms]

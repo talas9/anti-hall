@@ -32,6 +32,17 @@ value = 1048576
 unit = "bytes"
 min = 0
 
+[wire.trace_window_ms]
+doc = "Duration of a hook attempt trace window shared by the daemon and all clients. The first admitted row starts the window. Rotation preserves it."
+value = 1000
+unit = "ms"
+min = 1
+
+[wire.trace_max_rows]
+doc = "Maximum hook attempt rows per wire.trace_window_ms across processes, including retries. Excess diagnostics are dropped before rotation. Zero disables tracing."
+value = 128
+min = 0
+
 [wire.trace_wait_ms]
 doc = "Maximum client wait for the entire diagnostic batch after handing over a hook verdict. A slow writer is abandoned. Zero skips the client trace."
 value = 10
