@@ -341,6 +341,14 @@ pub const STRS: &[(&str, &str)] = &[
         "anti-hall: the engine did not answer this {event} call ({why}); it went through unchecked. Run `ah-engine doctor` if it keeps happening.",
     ),
     (
+        "msg.launcher_capacity_hold_cold_engine",
+        "anti-hall: the engine did not start in time to check this {tool} call, which may write settings or stop agents (hold rule {rule}). Nothing ran. Retry in a few seconds. The engine's read-only and local verbs (status, version, mesh send/read, inbox, heartbeat, config set --check) still go through.",
+    ),
+    (
+        "msg.launcher_capacity_hold_cold",
+        "anti-hall: the engine did not start in time to check this {tool} call. It is too risky to let through unchecked (hold rule {rule}). Nothing ran. Retry in a few seconds.",
+    ),
+    (
         "msg.launcher_unreachable_why_missing",
         "the engine is not installed",
     ),

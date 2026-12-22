@@ -313,15 +313,15 @@ value = "Heartbeat: before you stop, emit a heartbeat / self-report to your pare
 
 [devswarm_gates.cg_inbox_pending]
 doc = "The inbound line for known unread parent mail: {cli}, {id}."
-value = "Inbox: you have unpulled/unread parent message(s): run `{cli} inbox pull {id}` (or `inbox read` if already pulled), then `inbox ack {id} --through <the ackThrough that read printed>` once addressed — BEFORE you stop. "
+value = "Inbox: you have unpulled/unread parent message(s): run `{cli} inbox pull {id}`, then ALWAYS run `{cli} inbox read {id}` even if pull imported zero. Address both `lines` and `meshMessages`, then run `{cli} inbox ack {id} --through '<ackThrough>'` using the exact token printed by read, never a mesh sequence number (add `--broadcast-to <broadcastAckTarget>` when read printed one). Repeat until unreadTotal is 0 BEFORE you stop. "
 
 [devswarm_gates.cg_inbox_native_only]
 doc = "The one-time inbound line when only the native probe is unknown and the report is satisfied: {cli}, {id}."
-value = "Inbox: the native `hivecontrol workspace message-count` probe failed or timed out, so this gate cannot prove your native queue is empty (your mesh inbox and report are fine). Try `{cli} inbox pull {id}` once and handle any mail; if it fails the same way the native channel is unreachable from here, so you may stop — this warning will not repeat."
+value = "Inbox: the native `{probe}` probe failed or timed out, so this gate cannot prove your native queue is empty (your mesh inbox and report are fine). Try `{cli} inbox pull {id}` once and handle any mail; if it fails the same way the native channel is unreachable from here, so you may stop — this warning will not repeat."
 
 [devswarm_gates.cg_inbox_native_unknown]
 doc = "The inbound line when the native probe is unknown: {cli}, {id}."
-value = "Inbox: your NATIVE unread count is UNKNOWN (the `hivecontrol workspace message-count` probe failed or timed out), so this gate cannot prove your native queue is empty. Run `{cli} inbox pull {id}` and handle any mail BEFORE you stop. "
+value = "Inbox: your NATIVE unread count is UNKNOWN (the `{probe}` probe failed or timed out), so this gate cannot prove your native queue is empty. Run `{cli} inbox pull {id}` and handle any mail BEFORE you stop. "
 
 [devswarm_gates.cg_inbox_durable_unknown]
 doc = "The inbound line when the child's own durable unread count is unknown (its store could not be read): {cli}, {id}, {reason}."
@@ -464,7 +464,7 @@ doc = "The `source` label of waste_events_total (category forced_turn) for a Sto
 value = "cron_listed"
 
 [devswarm_gates.cg_inbox_op]
-doc = "Preferred scoped mailbox listing for a child gate on a harness that implements it. A page with no proven unread row falls back to msg.count."
+doc = "Preferred scoped mailbox listing for a child gate on a harness that implements it. An empty successful listing is final. A nonempty page without a proven unread row falls back to msg.count."
 value = "msg.inbox"
 
 [devswarm_gates.cg_inbox_read_field]

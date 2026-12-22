@@ -72,7 +72,8 @@ fn extended_path(current: Option<&OsStr>, unset_default: &str, home: Option<&Pat
 
 /// Drop the variables the daemon must not keep, append `daemon.path_extra_dirs` to PATH and move it to [`cwd`]. Call once,
 /// first thing in `serve`, while the process is still single-threaded. Returns the names it removed.
-pub fn sanitize() -> Vec<String> {
+/// Never start a shared daemon if it cannot leave the initiating workspace.
+pub fn sanitize() -> std::io::Result<Vec<String>> {
     let dropped: Vec<String> = std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()).filter(|k| !kept(k)).collect();
     for name in &dropped {
         // SAFETY: the daemon has started no thread yet (this runs at the top of `serve`), so no other thread can be reading the
@@ -94,8 +95,8 @@ pub fn sanitize() -> Vec<String> {
             &defaults::render("msg.log_daemon_path", &[("dirs", &dirs), ("seeded", &seeded)]),
         );
     }
-    crate::discard::harmless(std::env::set_current_dir(cwd(defaults::env_var("home").map(PathBuf::from)))); // keep: the old directory stays, and nothing in the daemon depends on it
-    dropped
+    std::env::set_current_dir(cwd(home))?;
+    Ok(dropped)
 }
 
 #[cfg(test)]

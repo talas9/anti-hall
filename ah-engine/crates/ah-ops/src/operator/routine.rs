@@ -530,19 +530,24 @@ struct Running {
 fn running(tg: &Target, scratch: &Path) -> Running {
     let rec = read_record();
     let sha = sha_of(&tg.engine);
-    let same_as_record = sha.is_some() && rec["sha"].as_str() == sha.as_deref();
+    let same_as_record = sha.is_some() && rec.get("sha").and_then(Value::as_str) == sha.as_deref();
     let status = client::status_value();
-    let version = status["version"]
-        .as_str()
+    let version = status
+        .get("version")
+        .and_then(Value::as_str)
         .map(str::to_string)
-        .filter(|_| status["running"] == json!(true))
-        .or_else(|| rec["version"].as_str().map(str::to_string).filter(|_| same_as_record))
+        .filter(|_| status.get("running").and_then(Value::as_bool) == Some(true))
+        .or_else(|| rec.get("version").and_then(Value::as_str).map(str::to_string).filter(|_| same_as_record))
         .unwrap_or_else(|| {
             let envs = scratch_env(scratch, tg.roots.first().map(PathBuf::as_path));
             first_line(&run(&tg.engine, &["version"], &envs, defaults::secs("routine.call_timeout_s"), scratch, None).out)
         });
-    let built = if same_as_record { rec["built_at"].as_u64().unwrap_or_else(|| mtime_s(&tg.engine)) } else { mtime_s(&tg.engine) };
-    let source = if same_as_record { rec["source"].as_str().unwrap_or(t("routine.source_manual")).to_string() } else { t("routine.source_manual").to_string() };
+    let built = if same_as_record { rec.get("built_at").and_then(Value::as_u64).unwrap_or_else(|| mtime_s(&tg.engine)) } else { mtime_s(&tg.engine) };
+    let source = if same_as_record {
+        rec.get("source").and_then(Value::as_str).unwrap_or(t("routine.source_manual")).to_string()
+    } else {
+        t("routine.source_manual").to_string()
+    };
     Running { version, sha, built, source }
 }
 
@@ -958,7 +963,7 @@ impl Drop for Hold {
 
 fn daemon_pid() -> Option<u32> {
     let s = client::status_value();
-    (s["running"] == json!(true)).then(|| s["pid"].as_u64().and_then(|p| u32::try_from(p).ok())).flatten()
+    (s.get("running").and_then(Value::as_bool) == Some(true)).then(|| s.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok())).flatten()
 }
 
 fn alive(pid: u32) -> bool {
@@ -986,46 +991,25 @@ struct Started {
     stderr: PathBuf,
 }
 
-/// The two ways the routine starts a daemon, replaceable in tests: `ask` the service manager (true when it accepted; the real one
-/// asks only when the unit runs the target engine, see [`ask_unit`]) and `spawn` the target engine as the routine's own child.
+/// How the routine starts a daemon, replaceable in tests: `unit` says whether an installed service unit runs the target engine (the
+/// real one: [`unit_owns`]); `ask` asks the service manager to start that unit; `spawn` starts the target engine as the routine's
+/// own child (only on a host where no unit runs it); `up` says whether a daemon answers.
 struct Starter<'a> {
-    ask: &'a dyn Fn(&Target) -> bool,
+    unit: &'a dyn Fn(&Target) -> bool,
+    ask: &'a dyn Fn() -> bool,
     spawn: &'a dyn Fn(&Target, Option<std::fs::File>) -> Option<std::process::Child>,
     up: &'a dyn Fn() -> bool,
 }
 
-/// The real ask: only when the service unit runs the binary just installed (`tg.engine`), so the manager starts the very binary being
-/// validated; [`crate::setup::supervise::kickstart_with`] then makes its own checks (switch, test home, unit current). The routine's
-/// launcher always sets the state directory and the plugin root (`AH_ENGINE_DIR`, `AH_ENGINE_PLUGIN_ROOT`), which the unit does not
-/// carry: each is let through only when it names what the unit's daemon uses anyway ([`unit_uses`]); any other override, or one of
-/// these naming something else, still makes the routine spawn the daemon itself.
-fn ask_unit(tg: &Target) -> bool {
-    if !crate::setup::units::unit_runs(&tg.engine) {
-        return false;
-    }
+/// Whether the installed service unit runs `tg.engine`: the unit's file is on disk for this home and it runs the binary just
+/// installed ([`crate::setup::units::unit_runs`]). The routine then starts its daemon only through the unit, the way production
+/// does. The routine's own `AH_ENGINE_*` variables (the launcher always sets the plugin root to the tree being installed) are not
+/// consulted: they reach neither the unit's daemon nor a spawned one (whose environment is scrubbed), so they never decide where
+/// the validated daemon comes from (the 2026-12-16 rollback: a launcher root naming a build tree sent the routine to its own spawn,
+/// which the `serve` role gate refused inside the agent session).
+fn unit_owns(tg: &Target) -> bool {
     let home = defaults::env_var("home").unwrap_or_default();
-    let mut daemon_roots: Vec<PathBuf> = crate::bootstrap::recorded_root().into_iter().collect();
-    daemon_roots.extend(roots_of_live_hooks(&home).0);
-    crate::setup::supervise::kickstart_with(true, &|k, v| unit_uses(&home, &daemon_roots, k, v))
-}
-
-/// Whether the variable `name` set to `value` names what the unit's daemon uses: the state directory (`env.dir`) when it is the
-/// unit's (`paths.base_dir`/`paths.state_dir` under `home`), the plugin root (`env.plugin_root`) when it is one of `daemon_roots`:
-/// the host's recorded root and its live hook roots, which no variable chooses (never the routine's own target roots, whose primary
-/// entry is this very variable). Paths compare canonically; any other variable is not the unit's.
-fn unit_uses(home: &str, daemon_roots: &[PathBuf], name: &str, value: &str) -> bool {
-    let canon = |p: &Path| std::fs::canonicalize(p).ok();
-    let given = canon(Path::new(value));
-    if given.is_none() || home.is_empty() {
-        return false;
-    }
-    if name == defaults::env_name("dir") {
-        return given == canon(&PathBuf::from(home).join(t("paths.base_dir")).join(t("paths.state_dir")));
-    }
-    if name == defaults::env_name("plugin_root") {
-        return daemon_roots.iter().any(|r| canon(r) == given);
-    }
-    false
+    crate::setup::units::unit_runs(&tg.engine) && crate::setup::supervise::unit_installed(Path::new(&home))
 }
 
 fn spawn_child(tg: &Target, file: Option<std::fs::File>) -> Option<std::process::Child> {
@@ -1036,14 +1020,15 @@ fn pinged() -> bool {
     client::ping(&paths::socket()).is_some()
 }
 
-/// Start the daemon from the installed binary and wait until it answers. The service manager is asked first, the way production
-/// starts the daemon: a daemon the routine spawns is its child, so the `serve` role gate walks the routine's ancestry to the agent
-/// session that ran it and refuses it (exit `roles.refuse_exit`), while the unit's daemon is the service manager's child. After the
-/// manager accepted, nothing is spawned (a second, unsupervised daemon would be the one validated). Otherwise the routine spawns
-/// the child itself: it is kept and its stderr goes to `routine.daemon_stderr_file` (emptied first); the wait ends early when the
-/// child has already exited with a failure.
+/// Start the daemon from the installed binary and wait until it answers. When an installed service unit runs that binary
+/// ([`unit_owns`]), the daemon comes only from the unit, the way production starts it: a daemon the routine spawns is its child, so
+/// the `serve` role gate walks the routine's ancestry to the agent session that ran it and refuses it (exit `roles.refuse_exit`),
+/// while the unit's daemon is the service manager's child. Nothing is spawned then, whether or not the manager accepted the ask (a
+/// second, unsupervised daemon would be the one validated). Only on a host without such a unit does the routine spawn the child
+/// itself: it is kept and its stderr goes to `routine.daemon_stderr_file` (emptied first); the wait ends early when the child has
+/// already exited with a failure.
 fn start_daemon(tg: &Target) -> Started {
-    start_daemon_with(tg, &Starter { ask: &ask_unit, spawn: &spawn_child, up: &pinged })
+    start_daemon_with(tg, &Starter { unit: &unit_owns, ask: &crate::setup::supervise::kickstart_unit, spawn: &spawn_child, up: &pinged })
 }
 
 fn start_daemon_with(tg: &Target, s: &Starter) -> Started {
@@ -1066,11 +1051,16 @@ fn start_daemon_with(tg: &Target, s: &Starter) -> Started {
         }
         (s.up)()
     };
-    if (s.ask)(tg) {
-        health::log_event(t("routine.child_log_kind"), t("routine.word_unit_asked"), &tg.engine.display().to_string());
+    let kind = t("routine.child_log_kind");
+    if (s.unit)(tg) {
+        // the unit's daemon is the one validated, never a second one of the routine's: a failed ask still only waits (the unit
+        // reload may already have started it), and a daemon that never answers is a problem validation reports
+        let word = if (s.ask)() { "routine.word_unit_asked" } else { "routine.word_unit_ask_failed" };
+        health::log_event(kind, t(word), &tg.engine.display().to_string());
         let up = wait(&mut None);
         return Started { up, child: None, stderr };
     }
+    health::log_event(kind, t("routine.word_spawned_no_unit"), &tg.engine.display().to_string());
     let file = std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&stderr);
     let file = crate::discard::logged_ok("routine_daemon_stderr", file); // keep: no file, the start still runs (its stderr is then discarded)
     let mut child = (s.spawn)(tg, file);
@@ -1214,8 +1204,8 @@ fn precheck(o: &Opts, src: &Source, tg: &Target, scratch: &Path, log: &mut Log) 
     log.say(defaults::render("routine.line_new_binary", &[("path", &src.engine.display()), ("version", &pre.version), ("sha", &short(&pre.sha))]));
     let facts = run(&src.engine, &["version", "--json"], &envs, limit, scratch, None);
     if let Ok(j) = serde_json::from_str::<Value>(facts.out.trim()) {
-        pre.hook_min = j["compat"]["hook_min"].as_str().unwrap_or_default().to_string();
-        pre.web_min = j["compat"]["web_min"].as_str().unwrap_or_default().to_string();
+        pre.hook_min = j.pointer("/compat/hook_min").and_then(Value::as_str).unwrap_or_default().to_string();
+        pre.web_min = j.pointer("/compat/web_min").and_then(Value::as_str).unwrap_or_default().to_string();
     }
     if let Some(h) = &src.hook {
         let args: Vec<&str> = defaults::list("routine.hook_version_args");
@@ -1452,9 +1442,16 @@ struct Restored {
 fn restore_files(dir: &Path, manifest: &Value) -> Result<usize, String> {
     let mut n = 0;
     let aside = dir.join(t("routine.added_dir"));
-    for e in manifest["entries"].as_array().into_iter().flatten().rev().chain(manifest["bins"].as_array().into_iter().flatten()) {
-        let Some(dst) = e["dst"].as_str().map(PathBuf::from) else { continue };
-        match e["backup"].as_str().map(PathBuf::from) {
+    for e in manifest
+        .get("entries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .rev()
+        .chain(manifest.get("bins").and_then(Value::as_array).into_iter().flatten())
+    {
+        let Some(dst) = e.get("dst").and_then(Value::as_str).map(PathBuf::from) else { continue };
+        match e.get("backup").and_then(Value::as_str).map(PathBuf::from) {
             Some(b) if std::fs::symlink_metadata(&b).is_ok() => {
                 if std::fs::symlink_metadata(&dst).is_ok_and(|m| m.is_dir()) || b.is_dir() && std::fs::symlink_metadata(&dst).is_ok() {
                     let to = aside.join(format!("{}-{}", n, dst.file_name().unwrap_or_default().to_string_lossy()));
@@ -1958,7 +1955,7 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
         let manifest = dir.join(t("routine.manifest_file"));
         let unprepared = match std::fs::read_to_string(&manifest) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir.is_dir(),
-            Ok(text) => serde_json::from_str::<Value>(&text).is_ok_and(|m| m["prepared"] == false),
+            Ok(text) => serde_json::from_str::<Value>(&text).is_ok_and(|m| m.get("prepared").and_then(Value::as_bool) == Some(false)),
             _ => false,
         };
         if unprepared {
@@ -1990,11 +1987,11 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
                 let from = std::fs::read_to_string(dir.join(t("routine.manifest_file")))
                     .ok()
                     .and_then(|m| serde_json::from_str::<Value>(&m).ok())
-                    .map(|m| m["from"].clone())
+                    .and_then(|m| m.get("from").cloned())
                     .unwrap_or(Value::Null);
                 let record = with_recorded_root(
                     json!({
-                        "version": from["version"], "sha": sha, "source": from["source"].as_str().unwrap_or(t("routine.source_manual")),
+                        "version": from.get("version"), "sha": sha, "source": from.get("source").and_then(Value::as_str).unwrap_or(t("routine.source_manual")),
                         "time": now_s(), "built_at": mtime_s(&tg.engine), "rolled_back_from": dir.display().to_string(),
                     }),
                     o.auto,
@@ -2146,7 +2143,7 @@ fn install_from(o: &Opts, src: &Source, tg: Target, scratch: &Path, log: &mut Lo
         sweep::run(src.tree.as_deref(), &tg.roots, true, true, &mut |l| log.say(l));
         return (
             Done::Ok,
-            json!({"action": "install", "dry_run": true, "plan": {"roots": tg.roots.len(), "same_binary": same}, "from": head["from"], "to": head["to"]}),
+            json!({"action": "install", "dry_run": true, "plan": {"roots": tg.roots.len(), "same_binary": same}, "from": head.get("from"), "to": head.get("to")}),
         );
     }
     do_install(o, src, &tg, &pre, &cur, same, new_built, scratch, log, head)
@@ -2356,7 +2353,7 @@ fn fail_and_restore(jdir: &Path, tg: &Target, pre: &Pre, cur: &Running, scratch:
     log.say(defaults::render("routine.line_auto_rollback", &[("sha", &short(&pre.sha))]));
     let hold = Hold::take(tg);
     let mut out = json!({
-        "action": "install", "rolled_back": true, "problems": problems, "from": head["from"], "to": head["to"],
+        "action": "install", "rolled_back": true, "problems": problems, "from": head.get("from"), "to": head.get("to"),
         "daemon": head.get("daemon"), "unit_refresh": head.get("unit_refresh"), "not_validated": head.get("not_validated"),
     });
     match restore(jdir, tg, scratch, head.get("unit_refresh").is_some_and(refresh_left_unloaded), log) {
@@ -3125,92 +3122,76 @@ mod tests {
         }
     }
 
-    /// The routine starts the daemon the way production does: when the service manager accepts the start (the unit runs the
-    /// installed engine), it spawns nothing of its own, even while the daemon is not up yet; only when the manager is not asked or
-    /// refuses does it spawn the engine as its child.
+    /// The routine starts the daemon the way production does. With an installed unit that runs the installed engine, the daemon
+    /// comes only from the unit: the manager is asked and the routine waits for the unit's daemon, spawning nothing of its own even
+    /// when the ask failed (2026-12-16: a declined ask fell back to a spawn the `serve` role gate refused inside the agent session,
+    /// and the install was rolled back). Only a host without such a unit spawns the engine as the routine's child.
     #[test]
-    fn the_routine_asks_the_service_manager_first_and_never_spawns_after_it_accepted() {
+    fn with_a_unit_the_routine_validates_the_units_daemon_and_never_spawns() {
         use std::cell::Cell;
         let dir = crate::testtmp::path(format!("ah-routine-start-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let tg = scratch_target(&dir);
-        let spawned = Cell::new(0);
-        let pings = Cell::new(0);
+        let (spawned, pings, asks) = (Cell::new(0), Cell::new(0), Cell::new(0));
         let spawn = |_: &Target, _: Option<std::fs::File>| {
             spawned.set(spawned.get() + 1);
             None
         };
-        // accepted: the unit's daemon answers on the third ping; nothing spawned
+        // the unit's daemon answers on the third ping
         let up = || {
             pings.set(pings.get() + 1);
             pings.get() >= 3
         };
-        let s = start_daemon_with(&tg, &Starter { ask: &|_| true, spawn: &spawn, up: &up });
-        assert!(s.up && s.child.is_none());
-        assert_eq!(spawned.get(), 0, "an accepted ask never spawns a second daemon");
-        // not asked (no unit for this engine): the routine spawns it itself
-        pings.set(0);
-        let s = start_daemon_with(&tg, &Starter { ask: &|_| false, spawn: &spawn, up: &up });
-        assert!(s.up);
-        assert_eq!(spawned.get(), 1);
-        // a daemon already answering: neither asked nor spawned
-        let asked = Cell::new(false);
-        let ask = |_: &Target| {
-            asked.set(true);
+        let accept = || {
+            asks.set(asks.get() + 1);
             true
         };
-        let s = start_daemon_with(&tg, &Starter { ask: &ask, spawn: &spawn, up: &|| true });
-        assert!(s.up && !asked.get());
-        assert_eq!(spawned.get(), 1);
+        let refuse = || {
+            asks.set(asks.get() + 1);
+            false
+        };
+        // unit installed, the manager accepts: the unit's daemon is waited for, nothing spawned
+        let s = start_daemon_with(&tg, &Starter { unit: &|_| true, ask: &accept, spawn: &spawn, up: &up });
+        assert!(s.up && s.child.is_none());
+        assert_eq!((asks.get(), spawned.get()), (1, 0), "the unit was asked, no second daemon spawned");
+        // unit installed, the ask fails: still no spawn; the daemon the unit reload started is the one that answers
+        pings.set(0);
+        let s = start_daemon_with(&tg, &Starter { unit: &|_| true, ask: &refuse, spawn: &spawn, up: &up });
+        assert!(s.up && s.child.is_none());
+        assert_eq!((asks.get(), spawned.get()), (2, 0), "a failed ask never falls back to the routine's own spawn");
+        // no unit for this engine: the routine spawns it itself and never asks the manager
+        pings.set(0);
+        let s = start_daemon_with(&tg, &Starter { unit: &|_| false, ask: &accept, spawn: &spawn, up: &up });
+        assert!(s.up);
+        assert_eq!((asks.get(), spawned.get()), (2, 1));
+        // a daemon already answering: neither asked nor spawned
+        let s = start_daemon_with(&tg, &Starter { unit: &|_| true, ask: &accept, spawn: &spawn, up: &|| true });
+        assert!(s.up);
+        assert_eq!((asks.get(), spawned.get()), (2, 1));
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
     }
 
-    /// The real ask is made only for the binary the service unit runs: an engine installed anywhere else is never started by the unit.
+    /// The unit path is taken only for the binary an installed unit runs: an engine installed anywhere else (here a scratch
+    /// directory, also a temporary home, where the real service manager is never driven) is spawned by the routine.
     #[test]
-    fn the_service_manager_is_asked_only_for_the_unit_binary() {
+    fn the_unit_owns_only_the_binary_it_runs() {
         let dir = crate::testtmp::path(format!("ah-routine-unitbin-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let tg = scratch_target(&dir);
         std::fs::write(&tg.engine, b"").unwrap();
         assert!(!crate::setup::units::unit_runs(&tg.engine));
-        assert!(!ask_unit(&tg));
+        assert!(!unit_owns(&tg));
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
     }
 
-    /// #1422 P1: the launcher hands the routine `AH_ENGINE_DIR` and `AH_ENGINE_PLUGIN_ROOT`. When both name what the unit's daemon
-    /// uses (its state directory under the home, the recorded or a live hook root), the routine still asks the service manager;
-    /// one naming anything else, or any other override, makes it spawn the daemon itself. Every other kickstart caller still
-    /// refuses both.
+    /// The hook clients' kickstart keeps its rule: any `AH_ENGINE_*` override the unit does not carry makes the client start the
+    /// daemon itself; the allocator the unit writes is carried.
     #[test]
-    fn the_launcher_env_keeps_the_kickstart_only_when_it_names_the_units_daemon() {
-        let dir = crate::testtmp::path(format!("ah-routine-unitenv-{}", std::process::id()));
-        let home = dir.join("home");
-        let unit_state = home.join(t("paths.base_dir")).join(t("paths.state_dir"));
-        let (root, recorded, other) = (dir.join("root"), dir.join("recorded"), dir.join("other"));
-        for d in [&unit_state, &root, &recorded, &other] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let home_s = home.display().to_string();
-        let (dir_var, root_var) = (defaults::env_name("dir").to_string(), defaults::env_name("plugin_root").to_string());
-        let daemon_roots = vec![recorded.clone(), root.clone()];
-        let routine = |vars: Vec<(String, String)>| crate::setup::supervise::env_carried(vars.into_iter(), &|k, v| unit_uses(&home_s, &daemon_roots, k, v));
-        let pair = |k: &str, p: &Path| (k.to_string(), p.display().to_string());
-        // the launcher-delegated environment, both matching: the ask goes on to the service manager
-        assert!(routine(vec![pair(&dir_var, &unit_state), pair(&root_var, &root)]));
-        assert!(routine(vec![pair(&dir_var, &unit_state), pair(&root_var, &recorded)]), "the recorded root");
-        // a mismatching value: the spawn fallback
-        assert!(!routine(vec![pair(&dir_var, &other), pair(&root_var, &root)]), "another state dir");
-        assert!(!routine(vec![pair(&dir_var, &unit_state), pair(&root_var, &other)]), "another root");
-        assert!(!routine(vec![pair(&dir_var, &dir.join("absent")), pair(&root_var, &root)]), "an unresolvable dir");
-        assert!(!routine(vec![pair(&dir_var, &unit_state), (defaults::env_name("debug").to_string(), "1".into())]), "an unknown override");
-        assert!(!unit_uses("", &daemon_roots, &dir_var, &unit_state.display().to_string()), "no home: nothing is the unit's");
-        assert!(!unit_uses(&home_s, &[], &root_var, &root.display().to_string()), "no root the daemon uses");
-        // every other caller of the kickstart is unchanged: either variable refuses it
-        let plain = |vars: Vec<(String, String)>| crate::setup::supervise::env_carried(vars.into_iter(), &|_, _| false);
-        assert!(!plain(vec![pair(&dir_var, &unit_state)]));
-        assert!(!plain(vec![pair(&root_var, &root)]));
-        assert!(plain(vec![("AH_ENGINE_ALLOCATOR".into(), "jemalloc".into())]), "the unit carries the allocator");
-        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
+    fn a_hook_clients_engine_override_still_refuses_the_kickstart() {
+        let carried = |vars: Vec<(&str, &str)>| crate::setup::supervise::env_carried(vars.into_iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        assert!(!carried(vec![(defaults::env_name("dir"), "/x")]));
+        assert!(!carried(vec![(defaults::env_name("plugin_root"), "/x")]));
+        assert!(carried(vec![("AH_ENGINE_ALLOCATOR", "jemalloc"), ("HOME", "/h")]), "the unit carries the allocator");
     }
 
     /// T-355: the install reads the settings of the tree it installs, unless the caller named a root or that tree is already the

@@ -458,8 +458,8 @@ doc = "Flags that always take the next word as their value (Node's VALUE_REQUIRE
 value = ["message", "message-file"]
 
 [mesh_write.boolean_only_flags]
-doc = "Flags that never take a value (Node's BOOLEAN_ONLY_FLAGS)."
-value = ["global", "force", "peek", "answers", "help", "ack-after-print", "quiet", "cc-primary", "short", "with-broadcasts", "ack-only", "allow-reuse"]
+doc = "Flags that never take a value (Node's BOOLEAN_ONLY_FLAGS, plus `json`: every verb asks only whether `--json` is present, so it never swallows the next word)."
+value = ["global", "force", "peek", "answers", "help", "ack-after-print", "quiet", "cc-primary", "short", "with-broadcasts", "ack-only", "allow-reuse", "full", "json"]
 
 [mesh_write.verb_send]
 doc = "The send verb."
@@ -1134,6 +1134,10 @@ value = "bc"
 [mesh_write.op_broadcast_version]
 doc = "The `opv` of a broadcast read-receipt op (GH #845 contract §6): its format version, so a later format can be told apart."
 value = 1
+
+[mesh_write.flag_full]
+doc = "T-1123: the `inbox read` flag that lists every body whole (no preview cut). A Code Mode worker's broadcasts from before its spawn stay passed over."
+value = "full"
 
 [mesh_write.flag_broadcast_to]
 doc = "The `inbox ack` flag naming the seq of the last broadcast `inbox read` listed (`broadcastAckTarget`): the broadcast cursor moves through it and no further; without it the broadcast cursor stays."

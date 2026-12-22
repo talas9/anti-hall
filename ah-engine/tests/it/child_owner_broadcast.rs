@@ -380,7 +380,7 @@ fn the_owner_row_hold_clears_after_the_rendered_reply_command() {
 fn the_role_texts_name_commands_the_engine_accepts() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine");
     for d in ["defaults", "defaults.pristine"] {
-        let role = crate::common::defaults_text(dir.parent().unwrap(), d, "devswarm_role.toml");
+        let role = crate::common::defaults_text(dir.parent().unwrap(), d, "workspace_role.toml");
         let section = |name: &str| {
             let a = role.find(&format!("[devswarm_role.{name}]")).unwrap();
             let rest = &role[a + 1..];
@@ -390,9 +390,32 @@ fn the_role_texts_name_commands_the_engine_accepts() {
         assert!(child.contains("send --reply-to <seq>") && child.contains("owner (admin)"), "{d}: no owner exception in msg_base");
         assert!(!parent.contains("--to-primary") && !parent.contains("Report status"), "{d}: the Primary text sends to itself");
         assert!(!section("msg_wake_claude_parent").contains("with `--child`"), "{d}");
-        for f in ["devswarm_parent.toml", "small_guards.toml", "devswarm_role.toml"] {
+        for f in ["workspace_parent.toml", "small_guards.toml", "workspace_role.toml"] {
             let t = crate::common::defaults_text(dir.parent().unwrap(), d, f);
             assert!(!t.contains("{cli} mesh ") && !t.contains("mesh mesh") && !t.contains("--to admin --reply-to"), "{d}/{f}");
         }
     }
+}
+
+/// T-1123: `inbox read` is compact by default: a long broadcast body comes cut to its preview with a pointer to the full listing, the
+/// ack boundary is the same, and `--full` lists the body whole.
+#[test]
+fn inbox_read_cuts_long_bodies_unless_full() {
+    let c = Child::new("compact");
+    c.turn(); // registers the child in the project's store
+    let long = "y".repeat(9_000);
+    let mut s = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
+    s.args(["mesh", "send", "--broadcast", "--message", &long]).current_dir(&c.repo);
+    c.base(&mut s);
+    let out = s.output().unwrap();
+    assert!(out.status.success(), "send: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let body = |v: &serde_json::Value| v["broadcasts"].as_array().and_then(|b| b.iter().find_map(|r| r["message"].as_str().map(str::len))).unwrap_or(0);
+    let compact = c.mesh(&["inbox", "read", "b-1"]);
+    let max = ah_engine::defaults::num("mesh_wake.inbox_read_body_chars") as usize;
+    assert!(body(&compact) > 0 && body(&compact) <= max, "cut to the preview: {}", body(&compact));
+    assert!(compact["fullHint"].as_str().is_some_and(|h| h.contains("--full")), "names the full listing: {compact}");
+    let full = c.mesh(&["inbox", "read", "b-1", "--full"]);
+    assert_eq!(body(&full), long.len(), "--full lists it whole");
+    assert!(full.get("fullHint").is_none());
+    assert_eq!(compact["broadcastAckTarget"], full["broadcastAckTarget"], "the ack boundary does not depend on the cut");
 }

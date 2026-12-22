@@ -36,7 +36,8 @@ Do instead: remove the Co-Authored-By line and commit again.
 | `api-guard` | Written code that calls a standard-library or built-in function that does not exist. | `guards.apiGuard` |
 | `speculation-guard` | A reply that ends on hedged, unchecked claims ("probably", "should be", "I suspect"). | `guards.speculationGuard` |
 | `output-verify-guard` | "Done" or "it passes" claims with no check that was actually run. | `guards.outputVerifyGuard` |
-| `task-guard` | Stopping while tracked tasks are still open. | `guards.taskGuard` |
+| `chain-of-command-guard` | A new workspace for work a live lane is already doing, and the Primary's own edits inside that lane's checkout. | `guards.chainOfCommand` |
+| `task-guard` | Notes tracked tasks still open at the end of a turn (silent in Orca chat; blocks on them only when configured to). Its prune and priority-tag holds still block. | `guards.taskGuard` |
 | `tasklist-guard` | Multi-step work with no task list or no fresh progress file. | `guards.tasklistGuard` |
 | `model-routing-guard` | Spawning a helper agent on a model tier that does not fit the job. | `guards.modelRouting` (`strict`, `advisory` or `off`) |
 

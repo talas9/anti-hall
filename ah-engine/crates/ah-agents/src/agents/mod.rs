@@ -17,8 +17,8 @@
 // A failure that must be seen goes through `crate::discard` instead.
 
 pub mod closing;
-mod codex_wait;
 pub mod cmw;
+mod codex_wait;
 pub mod compliance;
 pub mod ctl;
 pub mod escalate;
@@ -151,6 +151,24 @@ pub struct Env {
     pub settings: Settings,
     /// Queue reminders and write telemetry (false for a read-only `status`).
     pub act: bool,
+    /// One variable of the environment a session's process was started with (the host of a TARGET session; tests give their own).
+    pub spawn_env: SpawnEnv,
+    /// The hosts resolved so far, by process: a session's environment is read once per tick, however many signals ask.
+    pub hosts: HostCache,
+}
+
+/// [`Env::hosts`]: resolved target hosts by pid.
+#[derive(Default)]
+pub struct HostCache(std::sync::Mutex<BTreeMap<u32, TargetHost>>);
+
+/// [`Env::spawn_env`]: the reader of a process's spawn environment.
+pub type SpawnEnv = std::sync::Arc<dyn Fn(u32, &str) -> crate::procid::SpawnRead + std::marker::Send + std::marker::Sync>;
+
+pub use crate::harness::detect::TargetHost;
+
+/// The reader of the real process table.
+pub fn real_spawn_env() -> SpawnEnv {
+    std::sync::Arc::new(crate::procid::spawn_env_read)
 }
 
 impl Env {
@@ -165,6 +183,8 @@ impl Env {
             use_cli: true,
             settings,
             act: true,
+            spawn_env: real_spawn_env(),
+            hosts: HostCache::default(),
         })
     }
     /// The tracker's own directory.
@@ -178,6 +198,30 @@ impl Env {
     /// Reads a boolean switch setting by key.
     pub fn switch(&self, key: &str) -> bool {
         crate::checks::guardkit::settings::get_bool(&self.settings, defaults::raw(key))
+    }
+    /// [`Env::switch`] whose unset value follows the host serving the session whose process is `pid` (0: none known: no host, the
+    /// `default` row): `agent_tracker.wake_host_default` names it per harness (`default` for any other). A setting the owner wrote still
+    /// wins. The host is the TARGET session's ([`Env::host_of`]), never the observer's.
+    pub fn switch_by_host(&self, key: &str, pid: u32) -> bool {
+        self.switch_for_host(key, self.host_of(pid).name())
+    }
+    /// [`Env::switch_by_host`] for a host already resolved (the merged watcher resolves it once and gives both halves the same one).
+    pub fn switch_for_host(&self, key: &str, host: Option<&str>) -> bool {
+        let entry = defaults::raw(key);
+        let fallback = crate::checks::guardkit::settings::host_switch_default(defaults::raw("agent_tracker.wake_host_default"), entry, host);
+        crate::checks::guardkit::settings::get_bool_or(&self.settings, entry, fallback)
+    }
+    /// The host of the session whose process is `pid`: the one shared resolver (`harness::detect::target_host`), from the environment
+    /// that process was started with. A missing process, an unreadable environment or `pid` 0 is [`TargetHost::Unknown`] (the `default`
+    /// row of every host table), and the observer's own markers and per-call override never decide for it.
+    pub fn host_of(&self, pid: u32) -> TargetHost {
+        if let Some(h) = self.hosts.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&pid) {
+            return h.clone();
+        }
+        let reg = crate::harness::load::current_readonly();
+        let host = crate::harness::detect::target_host(&reg, &self.settings.env, pid, &*self.spawn_env);
+        self.hosts.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(pid, host.clone());
+        host
     }
 }
 
@@ -234,6 +278,10 @@ pub struct Pending {
     /// repository's state decides HARD credit).
     #[serde(default)]
     pub cwd: String,
+    /// A commit call: the directory its git commit runs in (its `cd`s and `git -C` followed, script::host_git), whose HEAD tree
+    /// must have changed for the commit to earn credit (PR #1533). Empty: not a commit, or the directory is unknown.
+    #[serde(default)]
+    pub commit_dir: String,
     /// A task update that writes this task's blocker fields: recorded in `Agent::blocker_writes` only when its result is no error.
     #[serde(default)]
     pub blocker_task: String,

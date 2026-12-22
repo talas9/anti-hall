@@ -151,22 +151,57 @@ pub fn flock(f: &std::fs::File, op: libc::c_int) -> bool {
     unsafe { libc::flock(f.as_raw_fd(), op) == 0 }
 }
 
-/// Keep the last `health.log_keep_lines` lines once the log passes `health.log_cap`: written to a temporary file and renamed
-/// over the log under the exclusive lock (a crash leaves the old log or the new one, never a cut one). A trim already in
-/// progress elsewhere is left to finish.
+/// Keep the newest eligible rows within the low-water byte budget, in file order.
+/// The caller supplies newest first without line endings, after any age filter.
+/// A row that could never fit does not displace older records or spend a line slot.
+pub fn retained_log<'a>(newest: impl Iterator<Item = &'a str>, cap: u64, max_lines: usize) -> String {
+    // A local update can log against an older plugin before installing the new defaults.
+    let budget = if defaults::has("health.log_low_water_pct") {
+        (u128::from(cap) * u128::from(defaults::num("health.log_low_water_pct")) / 100) as u64
+    } else {
+        cap.saturating_sub(1)
+    };
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    for row in newest {
+        if rows.len() >= max_lines || bytes as u64 == budget {
+            break;
+        }
+        let size = row.len() + 1;
+        if size as u64 > budget {
+            continue;
+        }
+        if (bytes + size) as u64 > budget {
+            break;
+        }
+        rows.push(row);
+        bytes += size;
+    }
+    let mut out = String::with_capacity(bytes);
+    for row in rows.into_iter().rev() {
+        out.push_str(row);
+        out.push('\n');
+    }
+    out
+}
+
+/// Atomically replace the oversized log under the exclusive lock. A trim already in progress elsewhere is left to finish.
 fn trim_log(p: &std::path::Path) {
-    if !std::fs::metadata(p).is_ok_and(|m| m.len() > defaults::num("health.log_cap")) {
+    let cap = defaults::num("health.log_cap");
+    if !std::fs::metadata(p).is_ok_and(|m| m.len() > cap) {
         return;
     }
     let Some(lock) = log_lock(p) else { return };
     if !flock(&lock, libc::LOCK_EX | libc::LOCK_NB) {
         return;
     }
-    if let Ok(t) = std::fs::read_to_string(p)
-        && t.len() as u64 > defaults::num("health.log_cap")
+    if let Ok(bytes) = std::fs::read(p)
+        && bytes.len() as u64 > cap
     {
-        let keep: Vec<&str> = t.lines().rev().take(defaults::num("health.log_keep_lines") as usize).collect::<Vec<_>>().into_iter().rev().collect();
-        if let Err(e) = crate::atomic::write(p, keep.join("\n") + "\n") {
+        // A torn UTF-8 append must not prevent future trims of the entire log.
+        let t = String::from_utf8_lossy(&bytes);
+        let keep = retained_log(t.lines().rev(), cap, defaults::num("health.log_keep_lines") as usize);
+        if let Err(e) = crate::atomic::write(p, keep) {
             crate::discard::harmless(std::io::stderr().write_all(event_line("health", "log_trim_failed", &e.to_string()).as_bytes())); // keep: a closed pipe leaves nobody to tell
         }
     }
@@ -184,8 +219,8 @@ fn append_to(p: &std::path::Path, line: &str) -> std::io::Result<()> {
     std::fs::OpenOptions::new().create(true).append(true).open(p)?.write_all(line.as_bytes())
 }
 
-/// Append `ts<TAB>kind<TAB>code<TAB>detail`. The log is trimmed to its last `health.log_keep_lines` lines once it passes
-/// `health.log_cap`. When the log exists in principle but cannot be written (a full disk, a permission or path error) the line
+/// Append `ts<TAB>kind<TAB>code<TAB>detail`. Above `health.log_cap` the trim keeps at most `health.log_keep_lines`
+/// within the low-water byte budget. When the log exists in principle but cannot be written (a full disk, a permission or path error) the line
 /// goes to stderr instead, never nowhere (review finding 9). A state directory that does not exist (no engine ever ran for
 /// this home, as in a hook answered in-process; a regular file where `~/.anti-hall` should be is the same: no state dir can exist) is not an error: the line is dropped, so a hook's stderr stays what the Node
 /// hook prints.
@@ -340,8 +375,13 @@ pub fn log_event_or_stderr(kind: &str, code: &str, detail: &str) {
 
 /// Every line of the event log, oldest first.
 pub fn events() -> Vec<Event> {
-    let Ok(t) = std::fs::read_to_string(file(log_name())) else { return vec![] };
-    t.lines()
+    events_from(&file(log_name()))
+}
+
+fn events_from(path: &std::path::Path) -> Vec<Event> {
+    let Ok(bytes) = std::fs::read(path) else { return vec![] };
+    String::from_utf8_lossy(&bytes)
+        .lines()
         .filter_map(|l| {
             let mut it = l.splitn(4, '\t');
             Some(Event { ts: it.next()?.parse().ok()?, kind: it.next()?.into(), code: it.next()?.into(), detail: it.next().unwrap_or("").into() })
@@ -875,11 +915,13 @@ fn halted(key: &str) -> Option<Duration> {
     (until > now).then(|| Duration::from_millis(until - now))
 }
 
-fn halt(key: &str, cooldown: Duration) {
+fn halt(key: &str, cooldown: Duration) -> bool {
     if let Err(e) = write_halt(key, cooldown) {
         // a cooldown that was not written does not hold: the loop it was meant to stop would go on
         log_event_or_stderr("health", "halt_write_failed", &format!("{key}: {e}"));
+        return false;
     }
+    true
 }
 
 fn write_halt(key: &str, cooldown: Duration) -> std::io::Result<()> {
@@ -940,15 +982,25 @@ pub fn crashloop_tripped(cfg: &ClientConfig) -> bool {
     }
     // say which rule fired: the crashes within their window, or the starts within theirs
     let (n, window) = if starts >= cfg.spawn_n && starts >= n { (starts, cfg.spawn_window) } else { (n, cfg.crash_window) };
-    halt("crashloop_until", cfg.crash_cooldown);
+    // A failed pause write can leave a binary fingerprint without a readable cooldown.
+    // A replacement still gets a fresh start. Check only on a prospective trip.
+    if binguard().is_some_and(|b| (b.cooldown_binary_replaced)()) {
+        clear_crashloop();
+        return false;
+    }
+    let stamped = halt("crashloop_until", cfg.crash_cooldown);
     let rolled = binguard().is_some_and(|b| (b.on_crashloop_trip)());
     // a crash loop caused by the environment keeps that cause; otherwise it is a permanent failure
     let env_code = events().into_iter().rev().find(|e| crashy().contains(&e.kind.as_str())).filter(|e| classify(&e.code).0 == Class::Env).map(|e| e.code);
     let reason = defaults::render("msg.reason_crashloop", &[("n", &n.to_string()), ("secs", &window.as_secs().to_string())]);
     let (kind, code) = ("crashloop".to_string(), env_code.unwrap_or_else(|| "crashloop".to_string()));
-    log_event("crashloop", &code, &reason);
+    // count_recent_after_trip treats every crashloop event as a completed judgement.
+    // A failed write already has a health event. Keep the failure record and rollback.
+    if stamped {
+        log_event("crashloop", &code, &reason);
+    }
     record_failure(&kind, &code, &reason);
-    if rolled {
+    if stamped && rolled {
         log_event("crashloop", "rollback_requested", defaults::text("msg.log_crashloop_rollback"));
     }
     true
@@ -1009,9 +1061,14 @@ pub fn scrub(s: &str) -> String {
 
 /// The secret-scrubbed diagnostic block appended to a permanent-failure advisory.
 pub fn diagnostics(code: &str) -> String {
-    let log: Vec<String> = std::fs::read_to_string(file(log_name()))
-        .map(|t| t.lines().rev().take(defaults::num("health.diag_lines") as usize).map(String::from).collect::<Vec<_>>().into_iter().rev().collect())
-        .unwrap_or_default();
+    diagnostics_from(code, &file(log_name()))
+}
+
+fn diagnostics_from(code: &str, path: &std::path::Path) -> String {
+    let bytes = std::fs::read(path).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let mut log: Vec<_> = text.lines().rev().take(defaults::num("health.diag_lines") as usize).collect();
+    log.reverse();
     let body = defaults::render(
         "msg.diagnostics",
         &[("version", &crate::version()), ("os", &std::env::consts::OS), ("arch", &std::env::consts::ARCH), ("code", &code), ("log", &log.join("\n"))],
@@ -1324,7 +1381,7 @@ mod tests {
                 5_001,
                 "defaults_fallback",
                 "missing_key",
-                "defaults devswarm_wire.toml devswarm_wire.msg_deferred rejected (missing_key): using the pristine copy",
+                "defaults workspace_wire.toml devswarm_wire.msg_deferred rejected (missing_key): using the pristine copy",
             ),
             ev(9_000, "start", "-", "v0.1.0 pid 27794"),
         ];
@@ -1585,14 +1642,83 @@ mod tests {
         drop(held);
         assert!(t.join().unwrap());
         assert!(std::fs::read_to_string(&log).unwrap().ends_with("last\n"));
-        // free: the next append trims to the last health.log_keep_lines lines (renamed over the log, no temp left)
+        // Free: short rows hit the line limit first. The triggering append follows the atomic replacement.
         append_to(&log, "1\tk\tc\tafter\n").unwrap();
         let text = std::fs::read_to_string(&log).unwrap();
-        assert_eq!(text.lines().count(), defaults::num("health.log_keep_lines") as usize + 1, "trimmed, then appended");
+        let retained = text.strip_suffix("1\tk\tc\tafter\n").unwrap();
+        assert_eq!(retained.lines().count(), defaults::num("health.log_keep_lines") as usize);
+        assert!(retained.len() <= cap * defaults::num("health.log_low_water_pct") as usize / 100);
         assert!(text.ends_with("\tlast\n1\tk\tc\tafter\n"), "{:?}", &text[text.len().saturating_sub(80)..]);
         let left: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left.len(), 2, "the log and its lock file only: {left:?}");
         crate::discard::harmless(std::fs::remove_dir_all(&d)); // keep: cleanup that raced; an absent file is the goal state
+    }
+
+    #[test]
+    fn log_trim_leaves_headroom_for_appends_without_replacing_the_file() {
+        use std::os::unix::fs::MetadataExt;
+        let d = crate::testtmp::path(format!("ah-health-headroom-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let log = d.join("events.log");
+        let cap = defaults::num("health.log_cap") as usize;
+        let target = cap * defaults::num("health.log_low_water_pct") as usize / 100;
+        // Even the retained line count would exceed the trigger. Count UTF-8 bytes and the newline.
+        let line = format!("1\tk\tc\t{}\n", "é".repeat(cap / defaults::num("health.log_keep_lines") as usize));
+        std::fs::write(&log, line.repeat(cap / line.len() + 1)).unwrap();
+        trim_log(&log);
+        let kept = target / line.len();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), line.repeat(kept));
+        let held = std::fs::File::open(&log).unwrap();
+        let inode = held.metadata().unwrap().ino();
+        let n = cap / line.len() - kept;
+        assert!(n > 1);
+        for _ in 0..=n {
+            append_to(&log, &line).unwrap();
+            assert_eq!(std::fs::metadata(&log).unwrap().ino(), inode);
+        }
+        // The append crossing the trigger succeeds. Only the following append replaces the file.
+        assert!(held.metadata().unwrap().len() > cap as u64);
+        append_to(&log, &line).unwrap();
+        assert_ne!(std::fs::metadata(&log).unwrap().ino(), inode);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), line.repeat(kept + 1));
+        assert!(retained_log(["oversized"].into_iter(), 1, usize::MAX).is_empty());
+    }
+
+    #[test]
+    fn a_torn_character_does_not_hide_crashes_or_stop_log_trimming() {
+        let dir = crate::testtmp::path(format!("ah-health-torn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("events.log");
+        let cap = defaults::num("health.log_cap") as usize;
+        let row = b"1\tk\tc\told\n";
+        let mut bytes = row.repeat(cap / row.len() + 1);
+        bytes.extend_from_slice(b"2\tcrash\t-\tbefore\n3\tcrash\t-\tcut \xe2\x82");
+        std::fs::write(&log, bytes).unwrap();
+        let check = || {
+            let events = events_from(&log);
+            let crashes: Vec<_> = events.iter().filter(|e| e.kind == "crash").map(|e| e.detail.as_str()).collect();
+            assert_eq!(crashes, ["before", "cut \u{fffd}"]);
+        };
+        check();
+        let block = diagnostics_from("test", &log);
+        assert!(block.contains("before") && block.contains("cut \u{fffd}"), "{block}");
+        trim_log(&log);
+        let kept = std::fs::read_to_string(&log).unwrap();
+        assert!(kept.len() <= cap * defaults::num("health.log_low_water_pct") as usize / 100);
+        check();
+    }
+
+    #[test]
+    fn log_trim_skips_an_individually_oversized_row_without_losing_older_events() {
+        let cap = defaults::num("health.log_cap");
+        let budget = (cap * defaults::num("health.log_low_water_pct") / 100) as usize;
+        let torn = vec![0xff; budget / 2];
+        let newest = String::from_utf8_lossy(&torn);
+        assert!(newest.len() > budget);
+        assert_eq!(retained_log([newest.as_ref(), "recent", "older"].into_iter(), cap, 2), "older\nrecent\n");
+        // A normal row that fits by itself marks the cutoff when it would overflow the accumulated tail.
+        let almost_full = "x".repeat(budget - 2);
+        assert_eq!(retained_log([almost_full.as_str(), "cut", ""].into_iter(), cap, 3), format!("{almost_full}\n"));
     }
 
     #[test]

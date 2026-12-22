@@ -14,7 +14,7 @@ use ah_engine::jev::{
 use serde_json::{Value, json};
 use std::{
     io::Write,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Stdio,
     sync::atomic::{AtomicUsize, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -72,8 +72,8 @@ impl World {
             .env("ANTIHALL_TEST_ISOLATION", "1")
             .env("ANTIHALL_INGEST_DRY_RUN", "1")
             .env("AH_ENGINE_DIR", self.home.join("engine-state"))
-            .env("CLAUDE_PLUGIN_ROOT", Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
-            .env("AH_ENGINE_PLUGIN_ROOT", Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+            .env("CLAUDE_PLUGIN_ROOT", crate::common::plugin_root_block())
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
             .envs(env.iter().copied())
             .current_dir(&self.home)
             .stdin(Stdio::piped())

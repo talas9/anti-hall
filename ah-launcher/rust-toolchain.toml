@@ -1,4 +1,7 @@
 [toolchain]
 channel = "1.99.0"
 profile = "minimal"
-components = ["rustfmt", "clippy"]
+# llvm-tools: rustc 1.99 strips the release binary (profile strip = true) with its bundled rust-objcopy, which loads
+# libLLVM.dylib from lib/rustlib/<host>/lib; only the llvm-tools component installs it there. Without it the strip
+# fails with a warning only and the "stripped" binary keeps its symbols and debug map (absolute object paths).
+components = ["rustfmt", "clippy", "llvm-tools"]

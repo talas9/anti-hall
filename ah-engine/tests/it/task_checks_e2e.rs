@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 
 struct World {
     dir: PathBuf,
+    cold_start: bool,
 }
 
 impl World {
@@ -19,7 +20,7 @@ impl World {
         ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(dir.join("home")).unwrap();
         std::fs::create_dir_all(dir.join("proj/.git")).unwrap();
-        World { dir }
+        World { dir, cold_start: false }
     }
 
     /// Run `hook --event <event>` with the Node hooks of that event mapped to a command that exits 99.
@@ -37,7 +38,7 @@ impl World {
             .env("AH_ENGINE_VERSION", "task-e2e")
             .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
             .env("CLAUDE_PLUGIN_ROOT", &self.dir)
-            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -55,7 +56,12 @@ impl World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        common::reap(&self.dir.join("state"), || {}); // a daemon a hook call started never outlives the test
+        // Only the cold-start race can have an asynchronous spawn pending.
+        // All other clients dispatch in-process or explicitly disable spawning.
+        let state = self.dir.join("state");
+        if self.cold_start || common::marker_pid(&state).is_some() || common::lock_pid(&state).is_some() {
+            common::reap(&state, || {});
+        }
         ah_engine::discard::harmless(std::fs::remove_dir_all(&self.dir));
     }
 }
@@ -114,7 +120,7 @@ fn dispatch_tier_does_nothing_while_jev_is_off_answers_when_it_is_on_and_defers_
             .env("AH_ENGINE_VERSION", "task-e2e")
             .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
             .env("CLAUDE_PLUGIN_ROOT", &w.dir)
-            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
             .current_dir(&w.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -141,6 +147,11 @@ fn stop_run(w: &World, only: &str, payload: &str) -> (i32, String) {
 
 /// [`stop_run`] with extra environment variables, returning stderr too.
 fn stop_run_env(w: &World, only: &str, payload: &str, env: &[(&str, &str)]) -> (i32, String, String) {
+    stop_run_root(w, only, payload, env, &crate::common::plugin_root_block())
+}
+
+/// [`stop_run_env`] with the plugin root given: the block copy of the hold tests, or the plugin exactly as shipped.
+fn stop_run_root(w: &World, only: &str, payload: &str, env: &[(&str, &str)], root: &std::path::Path) -> (i32, String, String) {
     let ids = ids_for("Stop", "");
     assert!(ids.iter().any(|i| i == only), "{ids:?}");
     let map: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), if id == only { "exit 99" } else { "true" }.into())).collect();
@@ -156,7 +167,7 @@ fn stop_run_env(w: &World, only: &str, payload: &str, env: &[(&str, &str)]) -> (
         .env("AH_ENGINE_VERSION", "task-e2e")
         .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
         .env("CLAUDE_PLUGIN_ROOT", &w.dir)
-        .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+        .env("AH_ENGINE_PLUGIN_ROOT", root)
         .envs(env.iter().copied())
         .current_dir(&w.dir)
         .stdin(Stdio::piped())
@@ -346,7 +357,8 @@ fn tasklist_guard_advisories_never_share_stdout_with_the_answer() {
 /// every Node hook mapped to a non-blocking `exit 99`: every one must block, which only the daemon's answer can do.
 #[test]
 fn concurrent_cold_calls_on_guard_events_all_block() {
-    let w = World::new("cold-race");
+    let mut w = World::new("cold-race");
+    w.cold_start = true;
     std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
     std::fs::create_dir_all(w.path("state")).unwrap();
     // a debug daemon under a loaded test machine starts slower than the shipped wait (and this call has no launcher whose slow window
@@ -384,7 +396,7 @@ fn concurrent_cold_calls_on_guard_events_all_block() {
             .env("AH_ENGINE_VERSION", "task-e2e")
             .env("AH_ENGINE_SLOW_FALLBACK_MAX_MS", "15000")
             .env("CLAUDE_PLUGIN_ROOT", &w.dir)
-            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
             .current_dir(&w.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -425,7 +437,7 @@ fn a_cold_guard_call_with_spawning_disabled_fails_open_without_waiting_or_runnin
         .env("AH_ENGINE_VERSION", "task-e2e")
         .env("AH_ENGINE_NOSPAWN", "1")
         .env("CLAUDE_PLUGIN_ROOT", &w.dir)
-        .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+        .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
         .current_dir(&w.dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -668,6 +680,49 @@ fn idle_rule_idle_block_names_the_dispatchable_ids_and_the_step() {
     assert!(on.contains("blockedOn"), "the clearing step: {on}");
 }
 
+/// The text of the open-task check for `transcript` in the shape it is delivered: the block reason (block copy) or the system message
+/// (the plugin as shipped, note form); `heartbeat` writes one fresh agent heartbeat first. `None`: nothing was said.
+fn idle_text(name: &str, transcript: &str, on: bool, stock: bool, heartbeat: bool) -> Option<String> {
+    let w = World::new(name);
+    std::fs::create_dir_all(w.path("home/.anti-hall/agents")).unwrap();
+    if heartbeat {
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        std::fs::write(w.path("home/.anti-hall/agents/a1.json"), format!("{{\"ts\":{ms}}}")).unwrap();
+    }
+    std::fs::write(w.path("t.jsonl"), transcript).unwrap();
+    let p = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")});
+    let env: Vec<(&str, &str)> = if on { vec![("ANTIHALL_IDLE_RULE", "1")] } else { vec![] };
+    let root = if stock { crate::common::plugin_root() } else { crate::common::plugin_root_block() };
+    let (code, out, err) = stop_run_root(&w, "task-guard", &p.to_string(), &env, &root);
+    assert_eq!(code, 0, "{err}");
+    if out.trim().is_empty() {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    v["reason"].as_str().or_else(|| v["systemMessage"].as_str()).map(str::to_string)
+}
+
+/// Review P1 3: the text never says that no agent is live while a worker is known. An agent that names ANOTHER task, or a fresh
+/// heartbeat, leaves the task idle but is a live worker; with the idle rule on or off, as a note (shipped) and as a block.
+#[test]
+fn the_idle_text_never_claims_no_live_agent_while_a_worker_runs() {
+    let claims = |t: &str| t.contains("no live agent") || t.contains("none has a live agent") || t.contains("have no agent working");
+    let worker = idle_transcript(&[idle_task(363, "[P1] unattended", "in_progress")], &[("#364 something else", None)]);
+    let bare = idle_transcript(&[idle_task(21, "[P1] port the check", "pending")], &[]);
+    for stock in [false, true] {
+        for on in [false, true] {
+            let tag = format!("nolive-{stock}-{on}");
+            let said = idle_text(&format!("{tag}-agent"), &worker, on, stock, false).unwrap_or_else(|| panic!("{tag}: an unattended task is told about"));
+            assert!(!claims(&said), "{tag}: a transcript agent runs: {said}");
+            let said = idle_text(&format!("{tag}-hb"), &bare, on, stock, true).unwrap_or_else(|| panic!("{tag}: a task no agent names is told about"));
+            assert!(!claims(&said), "{tag}: a fresh heartbeat shows a worker: {said}");
+        }
+    }
+    // the control: with no worker at all the plain claim stays (rule on)
+    let said = idle_text("nolive-control", &bare, true, false, false).expect("no agent: the idle block");
+    assert!(said.contains("no live agent"), "{said}");
+}
+
 /// The reported false positive: an open task whose agent is attached (the agent's description names it, or it is the task's owner) is not idle.
 #[test]
 fn idle_rule_skips_a_task_with_a_live_agent_attached() {
@@ -683,7 +738,7 @@ fn idle_rule_skips_a_task_with_a_live_agent_attached() {
     // the twin: an agent that names ANOTHER task leaves #363 idle
     let other = idle_transcript(&[idle_task(363, "[P1] unattended", "in_progress")], &[("#364 something else", None)]);
     let still = idle_stop("ir-other-on", &other, true, None).expect("an agent naming another task does not attend #363");
-    assert!(still.contains("#363"), "{still}");
+    assert!(still.contains("#363") && !still.contains("no live agent"), "a worker runs, so the text must not deny it: {still}");
 }
 
 #[test]
@@ -1025,7 +1080,7 @@ fn prompt_run_env(w: &World, payload: &str, env: &[(&str, &str)]) -> String {
         .env("AH_ENGINE_VERSION", "task-e2e")
         .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
         .env("CLAUDE_PLUGIN_ROOT", &w.dir)
-        .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+        .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
         .envs(env.iter().copied())
         .current_dir(&w.dir)
         .stdin(Stdio::piped())
@@ -1862,4 +1917,154 @@ fn a_progress_update_in_the_transcript_counts_only_while_the_file_exists_with_co
             assert!(out.contains(stale), "{tag}: a non-writing command shown after real work is no update even if the file exists: {out}");
         }
     }
+}
+
+/// The real hook must see the owner's partial host table, including the
+/// higher-priority settings.json layer, without editing the plugin snapshot.
+#[test]
+fn task_guard_host_mode_uses_owner_layers() {
+    for (tag, settings, block) in [("toml", None, true), ("settings", Some(r#"{"task_guard":{"host_mode":{"default":"off"}}}"#), false)] {
+        let w = World::new(&format!("host-mode-{tag}"));
+        std::fs::create_dir_all(w.path("state")).unwrap();
+        std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+        std::fs::write(w.path("state/config.toml"), "[task_guard.host_mode]\ndefault = \"block\"\n").unwrap();
+        if let Some(body) = settings {
+            settings_json(&w, body);
+        }
+        std::fs::write(w.path("t.jsonl"), task_lines("pending")).unwrap();
+        std::fs::write(w.path("home/.anti-hall/last-stop-taskset-s1"), "{}").unwrap();
+        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")});
+        let (code, out, err) = stop_run_root(&w, "task-guard", &payload.to_string(), &[], &crate::common::plugin_root());
+        assert_eq!(code, 0, "{tag}: {out} {err}");
+        assert!(!out.contains("systemMessage"), "{tag}: shipped note leaked through: {out}");
+        assert_eq!(out.contains("\"decision\":\"block\""), block, "{tag}: {out} {err}");
+    }
+}
+
+/// Owner decision 2026-12-18: with the shipped defaults the open-task check never holds a Stop. Elsewhere it is a system message (never a
+/// `decision: block`); in Orca chat (host_mode orca = off, which does not show the task list) it is silent.
+#[test]
+fn task_checks_ship_note_by_default_and_off_on_orca() {
+    let run = |name: &str, env: &[(&str, &str)]| {
+        let w = World::new(name);
+        std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+        std::fs::write(w.path("t.jsonl"), task_lines("pending")).unwrap();
+        let payload =
+            serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+        std::fs::write(w.path("home/.anti-hall/last-stop-taskset-s1"), "{}").unwrap();
+        let ids = ids_for("Stop", "");
+        let map: serde_json::Map<String, serde_json::Value> =
+            ids.iter().map(|id| (id.clone(), if id == "task-guard" { "exit 99" } else { "true" }.into())).collect();
+        std::fs::write(w.path("stop-map.json"), serde_json::json!({ "Stop": map }).to_string()).unwrap();
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(["hook", "--event", "Stop", "--fallback-map"])
+            .arg(w.path("stop-map.json"))
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", w.path("home"))
+            .env("AH_ENGINE_DIR", w.path("state"))
+            .env("AH_ENGINE_VERSION", "task-e2e")
+            .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
+            .env("CLAUDE_PLUGIN_ROOT", &w.dir)
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root())
+            .envs(env.iter().copied())
+            .current_dir(&w.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut ch = c.spawn().unwrap();
+        ch.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        let o = ch.wait_with_output().unwrap();
+        (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let (code, out) = run("task-note", &[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("systemMessage") && !out.contains("\"decision\":\"block\""), "non-Orca host: a note, never a hold: {out}");
+    for (tag, env) in [
+        ("task-pane", vec![("ORCA_TERMINAL_HANDLE", "pane")]),
+        ("task-inherited", vec![("ORCA_TERMINAL_HANDLE", "pane"), ("ORCA_AGENT_SESSION_ID", "orca-session")]),
+        ("task-worker", vec![("ORCA_STRUCTURED_SESSION", "1")]),
+    ] {
+        let (code, out) = run(tag, &env);
+        assert_eq!(code, 0, "{tag}: {out}");
+        assert!(out.contains("systemMessage") && !out.contains("decision"), "{tag}: the TUI still gets its note: {out}");
+    }
+    let (code, out) = run("task-orca", &[("ORCA_AGENT_SESSION_ID", "orca-session")]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("systemMessage") && !out.contains("decision"), "Orca host: fully silent: {out}");
+}
+
+/// Review2 P1 1: the open-task / idle-task note (or its Orca silence) answers only the pair/open/idle verdict. The independent Stop steps
+/// (the priority-tag check, the capped prune block) still run after it and still hold the Stop, exactly as without the note.
+#[test]
+fn a_task_note_or_orca_silence_never_skips_the_priority_and_prune_blocks() {
+    let stock = crate::common::plugin_root();
+    for (tag, env) in [("plain", vec![]), ("orca", vec![("ORCA_AGENT_SESSION_ID", "orca-session")])] {
+        // priority: an open task with a non-P0-P3 slot (also the idle task the note speaks about)
+        let w = World::new(&format!("note-prio-{tag}"));
+        std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+        std::fs::write(w.path("t.jsonl"), task_list(&[("[P9] port the check", "pending")])).unwrap();
+        let payload =
+            serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+        let (code, out, err) = stop_run_root(&w, "task-guard", &payload, &env, &stock);
+        assert_eq!(code, 0, "{tag}: {err}");
+        let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap_or_else(|_| panic!("{tag}: one JSON object: {out}"));
+        assert!(v["decision"] == "block" && v["reason"].as_str().unwrap().contains("P0-P3"), "{tag}: the priority check still holds: {out}");
+        let state = w.path("home/.anti-hall/last-stop-taskset-s1");
+        assert!(!std::fs::read_to_string(&state).unwrap_or_default().contains("noteHash"), "{tag}: no note was delivered");
+        if tag == "plain" {
+            // The priority cap lets a later Stop through. Its first visible note must still be due.
+            let out = stop_run_root(&w, "task-guard", &payload, &[("ANTIHALL_PRIORITY_TAG_BLOCK_MAX", "1")], &stock).1;
+            assert!(out.contains("systemMessage"), "a replaced note must be offered again: {out}");
+            assert!(std::fs::read_to_string(&state).unwrap().contains("noteHash"));
+            let again = stop_run_root(&w, "task-guard", &payload, &[("ANTIHALL_PRIORITY_TAG_BLOCK_MAX", "1")], &stock).1;
+            assert!(!again.contains("systemMessage") && !again.contains("decision"), "one note per task set: {again}");
+        }
+        // prune: more completed tasks than the limit after the advisory was shown
+        let w = World::new(&format!("note-prune-{tag}"));
+        let done: Vec<(&str, &str)> = (0..12).map(|_| ("[P2] old", "completed")).collect();
+        std::fs::write(w.path("t.jsonl"), task_list(&done)).unwrap();
+        std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+        std::fs::write(w.path("home/.anti-hall/advisory-state-s1.json"), r#"{"kinds":{"task_guard_prune":{"n":1,"seen":0,"hash":"x","t":1,"fb":0}}}"#).unwrap();
+        let payload =
+            serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+        let (code, out, err) = stop_run_root(&w, "task-guard", &payload, &env, &stock);
+        assert_eq!(code, 0, "{tag}: {err}");
+        assert!(out.contains("\"decision\":\"block\"") && out.contains("12 completed tasks"), "{tag}: the prune block still holds: {out}");
+    }
+    // the twin: a clean tag set gets the note alone, never a hold, and a second identical Stop is quiet (the note is deduplicated)
+    let w = World::new("note-clean");
+    std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+    std::fs::write(w.path("t.jsonl"), task_list(&[("[P1] port the check", "pending")])).unwrap();
+    let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+    let (_, first, _) = stop_run_root(&w, "task-guard", &payload, &[], &stock);
+    assert!(first.contains("systemMessage") && !first.contains("\"decision\":\"block\""), "a note alone: {first}");
+    let (_, second, _) = stop_run_root(&w, "task-guard", &payload, &[], &stock);
+    assert!(!second.contains("systemMessage") && !second.contains("decision"), "the same set is not noted twice: {second}");
+}
+
+/// Review2 P2 2: showing a note spends no block state: no block count, cap stamp or per-prompt budget, and a later switch to block still
+/// holds the same task set (the note hash is kept apart from the block hash).
+#[test]
+fn a_shown_note_spends_no_block_state() {
+    let w = World::new("note-no-spend");
+    std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+    std::fs::write(w.path("t.jsonl"), task_list(&[("[P1] port the check", "pending")])).unwrap();
+    let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+    let (_, first, _) = stop_run_root(&w, "task-guard", &payload, &[], &crate::common::plugin_root());
+    assert!(first.contains("systemMessage"), "{first}");
+    let state = std::fs::read_to_string(w.path("home/.anti-hall/task-guard-state-s1"))
+        .or_else(|_| {
+            std::fs::read_dir(w.path("home/.anti-hall"))
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|e| e.file_name().to_string_lossy().contains("s1") && e.file_name().to_string_lossy().contains("guard"))
+                .map(|e| std::fs::read_to_string(e.path()))
+                .next()
+                .unwrap_or(Ok(String::new()))
+        })
+        .unwrap();
+    assert!(!state.contains("capBlockedAt") && !state.contains("\"blocks\":1") && !state.contains("\"hash\""), "a note is not a block: {state}");
+    let (_, held, _) = stop_run_root(&w, "task-guard", &payload, &[], &crate::common::plugin_root_block());
+    assert!(held.contains("\"decision\":\"block\""), "the same set still blocks once the host mode is block: {held}");
 }

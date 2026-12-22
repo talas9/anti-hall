@@ -156,6 +156,17 @@ fn codex_agents_are_finished_until_closed_or_retasked() {
     };
     let got = codex::finished(base()).unwrap();
     assert_eq!(got, vec![codex::CodexAgent { id: uuid.into(), label: format!("Ada ({uuid})"), idle_since_ms: T0 - 2000.0 }]);
+    let replay = |line: String| {
+        let mut row: serde_json::Value = serde_json::from_str(&line).unwrap();
+        row["type"] = json!("api-request-blob");
+        row.to_string()
+    };
+    assert!(codex::finished(base().into_iter().map(replay)).unwrap().is_empty(), "a replay cannot create an idle agent");
+    for name in ["close_agent", "send_input"] {
+        let mut rows = base();
+        rows.push(replay(call(T0 - 1000.0, name, json!({"target": uuid}), "c3")));
+        assert_eq!(codex::finished(rows).unwrap(), got, "{name} replay");
+    }
     let mut closed = base();
     closed.push(call(T0 - 1000.0, "close_agent", json!({"targets": [uuid]}), "c3"));
     assert_eq!(codex::finished(&closed).unwrap(), vec![]);

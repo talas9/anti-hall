@@ -4,6 +4,7 @@
 use super::load::Registry;
 use super::schema::{Bin, Cond, File, Paths, Source};
 use crate::{bootstrap, defaults};
+use ah_core::procid::SpawnRead;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -106,6 +107,68 @@ pub fn resolve(reg: &Registry, env: &EnvMap) -> Resolution {
         many => {
             let names = many.join(", ");
             Resolution::Tie(many.to_vec(), defaults::render("harness.notice_tie", &[("names", &names), ("env", &defaults::text("harness.active_env"))]))
+        }
+    }
+}
+
+/// The host of a TARGET session: which harness serves the session whose process is `pid`, decided from the environment that process was
+/// started with and from nothing the observer carries per call. One resolver for every gate that asks "whose host is this session"
+/// (the agent wake watcher, the mesh wake watcher, the tracker's reminders), so they cannot disagree.
+///
+/// Defined results:
+/// - the process environment is readable: every variable any loaded harness reads for detection or its kill switch, and the per-call
+///   `harness.active_env` choice, is taken from THAT environment (unset there means unset: the observer's own markers and its per-call
+///   choice never leak in). The owner's persistent `harness.active` and the files/paths of `base` still apply.
+/// - `pid` is 0, or the environment cannot be read (process gone, denied, unsupported system): [`TargetHost::Unknown`]. Nothing is
+///   inferred from the observer. Callers take the `default` row of their host table, which is the behaviour before hosts were told apart
+///   (conservative: nothing is silenced or switched off for a host that could not be verified).
+pub fn target_host(reg: &Registry, base: &EnvMap, pid: u32, read: &dyn Fn(u32, &str) -> SpawnRead) -> TargetHost {
+    if pid == 0 {
+        return TargetHost::Unknown;
+    }
+    let mut env = base.clone();
+    for f in reg.harnesses.iter().map(|h| &h.file) {
+        let d = &f.detect;
+        let names = d.env_nonblank.iter().map(String::as_str).chain(d.env_equals.iter().map(|e| e.var.as_str()));
+        let names = names.chain(d.env_set_unless.iter().map(|e| e.var.as_str())).chain(d.kill_env.as_deref());
+        for n in names {
+            match read(pid, n) {
+                SpawnRead::Unreadable => return TargetHost::Unknown,
+                SpawnRead::Value(v) => env.insert(n.to_string(), v),
+                SpawnRead::Unset => env.remove(n),
+            };
+        }
+    }
+    // the per-call choice is the target's too: the observer's own value must not decide for another session
+    let choice = defaults::text("harness.active_env");
+    match read(pid, choice) {
+        SpawnRead::Unreadable => return TargetHost::Unknown,
+        SpawnRead::Value(v) => env.insert(choice.to_string(), v),
+        SpawnRead::Unset => env.remove(choice),
+    };
+    match resolve(reg, &env) {
+        Resolution::Use(n) => TargetHost::Host(n),
+        _ => TargetHost::Plain,
+    }
+}
+
+/// [`target_host`]'s answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TargetHost {
+    /// The session runs under this harness.
+    Host(String),
+    /// The session's environment was read and no harness serves it (or none could be picked).
+    Plain,
+    /// The session's host could not be determined.
+    Unknown,
+}
+
+impl TargetHost {
+    /// The harness name for a per-host table lookup: `None` for a plain or unknown session (the table's `default` row).
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            TargetHost::Host(n) => Some(n),
+            _ => None,
         }
     }
 }
@@ -216,6 +279,16 @@ fn encode_identity(value: String, encoding: Option<&super::schema::IdentityEncod
         Some(super::schema::IdentityEncoding::Sha256) => super::load::sha256_hex(value.as_bytes()),
         None => value,
     }
+}
+
+/// The mesh identity (`[role] child_identity_field`) of the workspace whose host row is `row`, as `f` maps it: the daemon's self form
+/// derives it from the checkout it proved ([`super::safety::proof_harness`] supplies `f`). `None` when the field is not mapped from
+/// an op alone (a request variable never names it) or the row holds no value.
+pub fn mesh_identity_of_row(f: &File, row: &Value) -> Option<String> {
+    let field = f.role.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
+    let source = f.identity.get(field).filter(|s| s.env.is_none() && s.op.is_some())?;
+    let value = source_value(source, &EnvMap::default(), &[], &|_, path| super::parse::first(row, path))?;
+    Some(encode_identity(value, source.encoding.as_ref()))
 }
 
 /// The uniform identity fields of the caller.
@@ -330,6 +403,8 @@ pub struct RequestHarness {
     pub proven_primary_verbs: Vec<String>,
     /// The configured mapped mesh identity field required before child descriptor fallback.
     pub child_identity_field: Option<String>,
+    /// The identity field holding the workspace id in the host's own spelling (`[role] workspace_address_field`).
+    pub workspace_address_field: Option<String>,
     /// The identity fields the harness file declares (a field only an op can answer comes from the seam's read-only lookup, None where it cannot run).
     pub identity: std::collections::BTreeMap<String, Option<String>>,
     /// The host verb lists of the harness's `[guards]`.
@@ -342,6 +417,13 @@ impl RequestHarness {
     pub fn workspace_id(&self) -> Option<&str> {
         let field = self.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
         self.identity.get(field).and_then(|value| value.as_deref())
+    }
+
+    /// The host's own id of the workspace the role lookup placed the caller in (`None`: the harness declares no address field, or the
+    /// lookup had no answer). It answers for the caller's directory, so it is a claim: the daemon's process proof is asked whether the
+    /// calling session really is that workspace's agent.
+    pub fn workspace_address(&self) -> Option<&str> {
+        self.identity.get(self.workspace_address_field.as_deref()?).and_then(|v| v.as_deref()).filter(|v| !v.trim().is_empty())
     }
 
     /// Compare a raw host id in the same representation as the caller's workspace identity.
@@ -433,7 +515,7 @@ pub fn for_named_with_ancestry(
 }
 
 fn with_role(
-    mut r: RequestHarness,
+    r: RequestHarness,
     h: &super::Harness,
     env: &EnvMap,
     cwd: Option<&str>,
@@ -443,7 +525,12 @@ fn with_role(
 ) -> RequestHarness {
     let table = super::safety::Table::current();
     let lookup = super::op::lookup_fields(h, &table, cwd, Some(env), runner, sink);
-    r.is_child = is_child_with(&h.file, env, &lookup, ancestor);
+    role_by(r, h, env, &lookup, ancestor)
+}
+
+/// Role and identity of harness `h` from the answers of `lookup`.
+fn role_by(mut r: RequestHarness, h: &super::Harness, env: &EnvMap, lookup: Lookup<'_>, ancestor: &dyn Fn() -> bool) -> RequestHarness {
+    r.is_child = is_child_with(&h.file, env, lookup, ancestor);
     r.role_unresolved = h.file.role.require_resolved_lookup
         && !r.is_child
         && h.file.role.child_when_any.iter().any(|c| match (&c.op, &c.field) {
@@ -451,8 +538,78 @@ fn with_role(
             _ => false,
         });
     r.child_identity_field = h.file.role.child_identity_field.clone();
-    r.identity = identity(&h.file, env, &lookup);
+    r.workspace_address_field = h.file.role.workspace_address_field.clone();
+    r.identity = identity(&h.file, env, lookup);
     r
+}
+
+/// The synchronous op lookups this thread has started so far ([`super::op::sync_lookups`]).
+pub fn sync_lookups_on_this_thread() -> u64 {
+    super::op::sync_lookups()
+}
+
+/// The request harness as the daemon already knows it ([`for_request_cached`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Cached {
+    /// Role and identity from the held rows (a field with no held answer is absent).
+    pub harness: RequestHarness,
+    /// A field the role needs has no held answer yet and no condition proved a child: the role is not known on this call.
+    pub cold: bool,
+    /// A held answer is missing or past `harness.lookup_cache_ttl_ms`: a background lookup should run ([`refresh_in_background`]).
+    pub refresh: bool,
+    /// No held row could ever answer this call (no daemon dispatch, session or directory, reuse switched off, an op the cache does
+    /// not keep): only a waiting read can. The role is not known here ([`Cached::cold`] is set) and no lookup was started or waited on.
+    pub uncacheable: bool,
+    /// A previous lookup failed for this context. A retry may still succeed.
+    pub failed: bool,
+}
+
+/// [`for_request_with_ancestry`] answered from the workspace rows the daemon already holds: a check on the hot path never waits
+/// on a lookup in flight and never starts one, and no `runner` launch happens here at all. A question no held row could ever
+/// answer (no daemon dispatch, no session, no directory, reuse switched off) is reported cold and `uncacheable`; the caller
+/// chooses whether to wait for it ([`for_request_with_ancestry`]) or to decide without the role.
+pub fn for_request_cached(reg: &Registry, env: &EnvMap, cwd: Option<&str>, ancestor: &dyn Fn() -> bool) -> Cached {
+    let r = for_request_static(reg, env);
+    let Some(h) = r.name.as_deref().and_then(|n| reg.get(n)) else { return Cached { harness: r, ..Cached::default() } };
+    let table = super::safety::Table::current();
+    let state = super::op::PeekState::default();
+    let held = {
+        let lookup = super::op::peek_fields(h, &table, cwd, env, &state);
+        role_by(r.clone(), h, env, &lookup, ancestor)
+    };
+    let cold = (state.cold.get() || state.wait.get()) && !held.is_child;
+    Cached { harness: held, cold, refresh: state.refresh.get(), uncacheable: state.wait.get(), failed: state.failed.get() }
+}
+
+/// Run the request's role and identity lookups on a thread of their own, so the rows they leave answer the next
+/// [`for_request_cached`]. At most one runs per session and directory (later requests coalesce into it); `false` when none started.
+pub fn refresh_in_background<R: super::runner::Runner + Send + Sync + 'static>(
+    reg: std::sync::Arc<Registry>,
+    env: EnvMap,
+    cwd: Option<String>,
+    runner: std::sync::Arc<R>,
+    sink: std::sync::Arc<dyn super::tele::Sink>,
+) -> bool {
+    let Resolution::Use(name) = resolve(&reg, &env) else { return false };
+    let Some(session) = reg.get(&name).and_then(|h| super::lookup_cache::session_key(h, &env)) else { return false };
+    let Some(claim) = super::lookup_cache::begin_refresh(session, cwd.clone()) else { return false };
+    crate::threads::spawn_named(defaults::text("harness.refresh_thread_name").to_string(), move || {
+        let _claim = claim;
+        super::lookup_cache::with_hook(cwd.as_deref(), || for_request_with_cwd(&reg, &env, cwd.as_deref(), &*runner, &*sink));
+    })
+    .is_ok()
+}
+
+/// [`for_request_cached`] on the running plugin's harnesses with the request's working directory; a refresh it asks for starts
+/// in the background on the real runner.
+pub fn for_request_cached_current(env: &EnvMap, cwd: Option<&str>) -> Cached {
+    let reg = super::load::current_readonly();
+    let cwd = cwd.map(str::to_owned).or_else(super::lookup_cache::hook_cwd);
+    let out = for_request_cached(&reg, env, cwd.as_deref(), &|| request_ancestor(env));
+    if out.refresh {
+        refresh_in_background(reg, env.clone(), cwd, std::sync::Arc::new(super::runner::System::configured()), std::sync::Arc::new(super::tele::FileSink));
+    }
+    out
 }
 
 /// [`for_request`] without the op lookup: which harness serves the call, its `[guards]` and its workspace paths. Role and identity

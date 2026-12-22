@@ -98,7 +98,13 @@ fn ask_daemon(meta: &Meta, raw: &str, hold_wait: bool) -> Option<Vec<(String, An
     }
     crate::client::set_call_event(&meta.event);
     crate::client::arm_risky_call(Some(&meta.event), raw);
-    let reply = if hold_wait { crate::client::attempt_holding_wait(req.as_bytes(), &cfg, true) } else { crate::client::attempt(req.as_bytes(), &cfg, true) };
+    let reply = if hold_wait {
+        // An older plugin tree has no opt-ins. Keep the wrapper's empty kick on the immediate path below.
+        let wait = defaults::has("dispatch.cold_wait_events") && defaults::list("dispatch.cold_wait_events").contains(&meta.event.as_str());
+        crate::client::attempt_holding_wait(req.as_bytes(), &cfg, !wait)
+    } else {
+        crate::client::attempt(req.as_bytes(), &cfg, true)
+    };
     // ACK(res) now: the daemon's answers are in this process, and what follows (a model call the daemon deferred, Node hooks,
     // combining) is this process's own work, which can outlast `wire.res_wait_ms` by seconds and must not count as an
     // undelivered verdict (live20: every slow Stop did, and the late ACK(res) met the socket the daemon had closed)

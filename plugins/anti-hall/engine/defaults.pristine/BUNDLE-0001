@@ -1,10 +1,10 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-agent_tracker.toml	90185	f2dcdc478273c51c0d55501094a03e9a185a975c39469073166fc22b95efd259
+agent_tracker.toml	97296	14440a7786337b4f28ca139271c11a329ee482669e772a52bc9ce8989fdec8e5
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
-# subagents and background tasks, DevSwarm workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
+# subagents and background tasks, workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
 # waste, drift, stale heartbeat, no Monitor armed), and delivers reminders and advisories. An unhealthy child is reported to its direct
 # parent as a nudge (agent_nudge.toml); escalated to the owner and, past a limit, stopped by verified pid or stop request (Primaries exempt).
 # Every threshold, window, weight, pattern, path, word and text is tuned here, never in Rust.
@@ -40,12 +40,24 @@ doc = "Send owner-channel notices. Where the owner-notification switch is read f
 value = { section = "agents", key = "ownerNotify", env = "ANTIHALL_AGENT_OWNER_NOTIFY", aliases = [], option = "", default = false }
 
 [agent_tracker.wake_setting]
-doc = "Arm the session wake watcher. Where the off switch of the session wake-watch is read from (agents.wakeWatch, default on): off, `agents wake-watch` arms nothing (the cron and ScheduleWakeup fallbacks are unaffected), a main session is no longer reported as unarmed, and it is told once that the watcher is switched off (signal monitor_off)."
+doc = "Arm the session wake watcher. Where the off switch of the session wake-watch is read from (agents.wakeWatch, default on, off on the hosts agent_tracker.wake_host_default turns off; a value the owner sets wins): off, `agents wake-watch` arms nothing (the cron and ScheduleWakeup fallbacks are unaffected), a main session is no longer reported as unarmed, and it is told once that the watcher is switched off (signal monitor_off)."
 value = { section = "agents", key = "wakeWatch", env = "ANTIHALL_AGENT_WAKE_WATCH", aliases = [], option = "", default = true }
 
 [agent_tracker.wake_setting_devswarm]
 doc = "Workspace wake-watch switch (default on): off never arms it, cron fallback stays. Off, a workspace is no longer reported as unarmed and is told once (signal monitor_off) that the watcher is switched off. A main session follows agent_tracker.wake_setting instead."
-value = { section = "devswarm", key = "wakeWatch", env = "", aliases = [], option = "devswarm_wake_watch", default = true }
+value = { section = "devswarm", key = "wakeWatch", env = "", aliases = [], option = "devswarm_wake_watch", option_explicit = true, default = true }
+
+[agent_tracker.wake_host_default]
+doc = "The value of agents.wakeWatch and devswarm.wakeWatch while the owner has set neither, per serving harness (ah.harness.name()), `default` for any other (owner decision 2026-12-18: Orca delivers its own wake, so no Monitor is asked for there). A setting or env value the owner writes always wins. Off, the tracker raises no monitor_unarmed or watcher_missing reminder and says so once (monitor_off)."
+value = { default = true, orca = false }
+
+[agent_tracker.host_silent]
+doc = "Tracker signals (names of agent_tracker.signals) that raise nothing on a session served by the named harness (owner decision 2026-12-18: on Orca the idle-task and idle-open-task reminders are fully silent; Orca delivers its own). The harness is the target session's own, read from the environment its process was started with, never the observer's. The parallel-dispatch signals are not listed: they keep running everywhere."
+value = { orca = ["idle_open_task", "idle_no_agents"] }
+
+[agent_tracker.host_silent_reason]
+doc = "The reason label of the agent_signal_exempt metric when agent_tracker.host_silent holds a signal back."
+value = "host_silent"
 
 [agent_tracker.wake_verb]
 doc = "The `ah-engine agents` subcommand that runs the session wake Monitor."
@@ -84,7 +96,7 @@ doc = "The timeout_ms the re-arm reminder asks for (30 minutes, the longest a Mo
 value = 1800000
 
 [agent_tracker.wake_command]
-doc = "The Monitor command that arms the wake-watch of a DevSwarm workspace: the same merged watcher as agent_tracker.wake_command_agents (one process streams the agent wake rows and the mesh wake rows; `devswarm wake-watch` is a deprecated alias of it). It names the stable engine path and no plugin root: the engine finds the plugin itself, and a root pinned to one cached version goes stale at the next update."
+doc = "The Monitor command that arms the wake-watch of a workspace: the same merged watcher as agent_tracker.wake_command_agents (one process streams the agent wake rows and the mesh wake rows; `devswarm wake-watch` is a deprecated alias of it). It names the stable engine path and no plugin root: the engine finds the plugin itself, and a root pinned to one cached version goes stale at the next update."
 value = "exec \"$HOME/.anti-hall/ah-engine/bin/ah-engine\" agents wake-watch --auto"
 
 [agent_tracker.primary_prefix]
@@ -102,7 +114,7 @@ value = 30000
 unit = "ms"
 
 [agent_tracker.paths]
-doc = "Where the tracker reads and writes. Relative to the user home unless noted: projects (the Claude Code transcripts), base (the anti-hall directory), dir (the tracker's own directory under base), state, series, reminders (one queue file per agent or session), delivered (what the hook delivered), outbox (reminders for DevSwarm workspaces, for the mesh action layer), notices (owner notices), probe (the cached Claude Code capability probe), heartbeats (the agent heartbeat files, under base), devswarm (the DevSwarm directory, under base), subagents (sub-directory of a session directory that holds its subagent transcripts), sessions (the host's registry of live sessions, one file per process), codex (the Codex session tree: year/month/day directories of rollout files), rollout_prefix (the start of a rollout file name), tasklists (under dir: one file per session holding the named task list id its hooks saw in the list-id variable)."
+doc = "Where the tracker reads and writes. Relative to the user home unless noted: projects (the Claude Code transcripts), base (the anti-hall directory), dir (the tracker's own directory under base), state, series, reminders (one queue file per agent or session), delivered (what the hook delivered), outbox (reminders for workspaces, for the mesh action layer), notices (owner notices), probe (the cached Claude Code capability probe), heartbeats (the agent heartbeat files, under base), devswarm (the DevSwarm directory, under base), subagents (sub-directory of a session directory that holds its subagent transcripts), sessions (the host's registry of live sessions, one file per process), codex (the Codex session tree: year/month/day directories of rollout files), rollout_prefix (the start of a rollout file name), tasklists (under dir: one file per session holding the named task list id its hooks saw in the list-id variable)."
 value = { projects = ".claude/projects", base = ".anti-hall", dir = "agent-tracker", state = "state.json", series = "series.ndjson", reminders = "reminders", delivered = "delivered.ndjson", outbox = "mesh-outbox.ndjson", notices = "owner-notices.ndjson", probe = "claude-probe.json", heartbeats = "agents", devswarm = "devswarm", subagents = "subagents", wake = "wake", armed_ext = ".armed", transcript_ext = ".jsonl", agent_prefix = "agent-", meta_ext = ".meta.json", queue_ext = ".ndjson", cursor_ext = ".cursor", plans = "plans", workspaces = "workspaces", names = "names", archived = "archived", locks = "locks", lock_prefix = "wake-watch-", lock_ext = ".lock", json_ext = ".json", sessions = ".claude/sessions", codex = ".codex/sessions", rollout_prefix = "rollout-", tasklists = "tasklists" }
 
 [agent_tracker.limits]
@@ -125,7 +137,7 @@ doc = "The counter of the outcome kinds GH #458 added (shell_file: a file the sh
 value = { name = "agent_outcome_kind", label = "kind", shell_file = "shell_file" }
 
 [metric.monitor_unarmed]
-doc = "Sessions found with no live wake-watch (the re-arm signal went up), by kind (main or workspace) and reason: no_stamp (the watcher's liveness stamp is stale or missing) or workspace_lock (a DevSwarm workspace whose wake-watch lock is missing or stale)."
+doc = "Sessions found with no live wake-watch (the re-arm signal went up), by kind (main or workspace) and reason: no_stamp (the watcher's liveness stamp is stale or missing) or workspace_lock (a workspace whose wake-watch lock is missing or stale)."
 value = { kind = "counter", unit = "sessions", labels = ["kind", "reason"] }
 
 [metric.agent_signal_exempt]
@@ -185,7 +197,7 @@ doc = "The route targets a signal may name. to: whose session the reminder is fo
 value = { self = { to = "self", via = "queue" }, coordinator = { to = "coordinator", via = "queue" }, wake = { to = "coordinator", via = "wake" }, self_wake = { to = "self", via = "wake" }, owner = { to = "owner", via = "owner" } }
 
 [agent_tracker.routes]
-doc = "Where each signal goes, by target name (see agent_tracker.targets). self: the agent itself (its session queue, or the mesh for a DevSwarm workspace); coordinator: the session that launched it; wake: the same session through its wake feed, so an idle coordinator is woken; owner: the owner notices file (only while agents.ownerNotify is on)."
+doc = "Where each signal goes, by target name (see agent_tracker.targets). self: the agent itself (its session queue, or the mesh for a workspace); coordinator: the session that launched it; wake: the same session through its wake feed, so an idle coordinator is woken; owner: the owner notices file (only while agents.ownerNotify is on)."
 value = { hung = ["coordinator", "wake", "owner"], looping = ["coordinator", "wake", "owner"], token_waste = ["coordinator", "wake", "owner"], agent_waste = ["coordinator", "wake", "owner"], burn_soft = ["self", "coordinator", "wake"], burn_hard = ["self", "coordinator", "wake"], drift = ["self"], heartbeat_stale = ["coordinator", "wake"], monitor_unarmed = ["self"], monitor_off = ["self"], idle_open_task = ["coordinator", "wake"], watched_exit = ["coordinator", "wake"], no_work = ["coordinator", "wake"], stalled = ["coordinator", "wake"], idle_no_agents = ["self", "self_wake"], false_claim = ["coordinator", "wake"], underparallel = ["self", "self_wake"], stale_list = ["self", "self_wake"], untracked_request = ["self", "self_wake"], inprogress_waiting = ["self", "self_wake"], lead_waiting_on_done = ["self", "self_wake"], hold_expired = ["self", "self_wake"], watcher_missing = ["self", "coordinator"] }
 
 [agent_tracker.signals]
@@ -193,7 +205,7 @@ doc = "The signals the tick evaluates, in order. A name not listed here is never
 value = ["hung", "looping", "token_waste", "agent_waste", "burn_soft", "burn_hard", "drift", "heartbeat_stale", "monitor_unarmed", "monitor_off", "idle_open_task", "watched_exit", "no_work", "stalled", "idle_no_agents", "false_claim", "underparallel", "stale_list", "untracked_request", "inprogress_waiting", "lead_waiting_on_done", "hold_expired", "watcher_missing"]
 
 [agent_tracker.kinds]
-doc = "The names of the kinds of agent the tracker follows: main (a Claude Code session), subagent (a subagent or background task of a session), teammate (an in-process teammate of an agent team: a subagent transcript whose meta names it one), codex (a Codex CLI session, from its rollout file), workspace (a DevSwarm workspace's session), heartbeat (an agent known only by its heartbeat file)."
+doc = "The names of the kinds of agent the tracker follows: main (a Claude Code session), subagent (a subagent or background task of a session), teammate (an in-process teammate of an agent team: a subagent transcript whose meta names it one), codex (a Codex CLI session, from its rollout file), workspace (a workspace's session), heartbeat (an agent known only by its heartbeat file)."
 value = { main = "main", subagent = "subagent", teammate = "teammate", codex = "codex", workspace = "workspace", heartbeat = "heartbeat" }
 
 [agent_tracker.registry]
@@ -269,8 +281,8 @@ doc = "How long each kind of wake path keeps the session reachable, in milliseco
 value = { monitor = 1800000, persistent = 86400000, cron = 604800000, wakeup_slack = 300000 }
 
 [agent_tracker.patterns]
-doc = "Regular expressions (Rust syntax, case-insensitive) over a shell command: commit (a git commit), push (a git push, counted by the cost report); commit, push, check and probe are matched per top-level segment of the engine shell splitter with quoted strings blanked and anchored at the program run, so `rg 'git commit' src` is no commit (PR #472 round 4), guard_fire (a tool result that carries an anti-hall guard block heading, counted by the cost report), test (a test run), test_pass (output that says tests passed), test_fail (output that says they failed; the bare FAILED is matched case-sensitively, so the `0 failed` of a passing cargo run is no failure), task_created (the result of a task-list create: captures the new task id), bg_started (the result of a background shell command: captures the task id whose end notice is awaited), ci_wait (a command that checks or watches CI), merge (a pull-request merge, counted as an outcome), deploy (a deploy command, counted as an outcome), build (a compile or check: cargo build, check, clippy, or an npm/go/make/flutter build), build_pass (output that shows it finished), build_fail (output that shows it failed), report_path (a file path that is a report: written under a scratchpad, reports or findings directory), check (a lint, format or type check whose success is an outcome), probe (a live probe of a device or service: its completed result is an outcome); check and probe are anchored at the program run (argv[0] after environment assignments and the lockf/nice/timeout/env/time wrappers) and, like shell_write, tested on the command with quoted strings blanked (burn.quoted_re), so `printf 'git diff --check'` is no check, shell_write (a file a shell command creates or appends: a redirect, tee, a download's output option; the first group that matched is the path), shell_write_skip (a written path that is no file of the agent: a device), owner_skip (the start of a user line that is not the owner talking: a task notice, a reminder block, a command echo, Orca mail headed `──── From: `)."
-value = { commit = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*commit\\b", push = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*push\\b", build = "\\b(cargo\\s+(build|check|clippy)|go\\s+build|flutter\\s+build|make\\s+build|npm\\s+run\\s+build)\\b", build_pass = "\\b(Finished|Compiling|Built target|build succeeded|Built)\\b", build_fail = "(error(\\[E\\d+\\])?:|could not compile|FAILED|build failed)", guard_fire = "⛔ anti-hall · [a-z0-9-]+:", test = "\\b(cargo\\s+(test|nextest)|npm\\s+(run\\s+)?test|node\\s+--test|pytest|go\\s+test|flutter\\s+test|jest|vitest|make\\s+test)\\b", test_pass = "(\\btest result: ok\\b|\\b[0-9]+ passed\\b|\\bpass(ed)?\\b\\s*[0-9]+|\\ball tests passed\\b|^ok\\b)", task_created = "Task\\s*#?([A-Za-z0-9_-]+)\\s+created", bg_started = "running in background with ID:\\s*([A-Za-z0-9_-]+)", test_fail = "((?-i:\\bFAILED\\b)|\\b[1-9][0-9]* failed\\b|\\btest result: FAILED\\b|\\bfail\\s+[1-9])", ci_wait = "\\bgh\\s+(run\\s+(watch|view|list)|pr\\s+(checks|view|status)|api\\s+\\S*(check-runs|actions/runs))\\b", merge = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*gh\\s+pr\\s+merge\\b|(?:^|[;&|(]\\s*)(?:hivecontrol|devswarm)\\s+workspace\\s+merge-into-source\\b", deploy = "(?:^|[;&|(]\\s*)(?:(?:bash|sh|python3?|node)\\s+)?(?:\\S*/)?(?:[\\w.-]*deploy[\\w.-]*|firebase\\s+deploy|npm\\s+run\\s+deploy\\S*|gcloud\\s+\\S+(?:\\s+\\S+)?\\s+deploy|vercel\\s+deploy)" , codex_job = '\btask-[A-Za-z0-9][A-Za-z0-9_-]*\b', report_path = "(?:^|/)(?:scratchpad|reports?|findings)/", check = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:cargo\s+fmt\b[^;&|]*--check|npm\s+run\s+(?:lint|typecheck|check)\b|npx\s+(?:eslint|tsc)\b|eslint\b|tsc\b|ruff\b|mypy\b|shellcheck\b|(?:\S*/)?ah-regen\b[^;&|]*--check|git\s+diff\b[^;&|]*--check|node\s+--check\b)''', probe = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:curl|wget|https?|nc|ssh|websocat|mosquitto_(?:pub|sub)|grpcurl|adb|ping)\s''', shell_write = '''(?:^|[^<>=-])\d?>>?\s*([^\s\x22\x27&;|<>()][^\s\x22\x27;|<>()]*)|\btee\s+(?:-a\s+)?([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)|\b(?:curl|wget)\b[^;&|]*\s(?:-o|-O|--output)\s+([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)''', shell_write_skip = '''^/dev/|^&''', owner_skip = "^\\s*(?:<(?:task-notification|system-reminder|local-command|user-prompt-submit-hook|cross-session-message)|─{2,}\\s*From:\\s)" }
+doc = "Regular expressions (Rust syntax, case-insensitive) over a shell command: commit (a git commit) and test (a test run; the bare runners only as the whole program name) are matched on each command the call runs, once its keywords, assignments and wrappers are taken off (agent_tracker.runs), so `echo jest` is no test run (PR #1533); push (a git push, counted by the cost report); push, check and probe are matched per top-level segment of the engine shell splitter with quoted strings blanked and anchored at the program run, so `rg 'git commit' src` is no commit (PR #472 round 4), guard_fire (a tool result that carries an anti-hall guard block heading, counted by the cost report), test_pass (output that says tests passed), test_fail (output that says they failed; the bare FAILED is matched case-sensitively, so the `0 failed` of a passing cargo run is no failure), task_created (the result of a task-list create: captures the new task id), bg_started (the result of a background shell command: captures the task id whose end notice is awaited), ci_wait (a command that checks or watches CI), merge (a pull-request merge, counted as an outcome), deploy (a deploy command, counted as an outcome), build (a compile or check: cargo build, check, clippy, or an npm/go/make/flutter build), build_pass (output that shows it finished), build_fail (output that shows it failed), report_path (a file path that is a report: written under a scratchpad, reports or findings directory), check (a lint, format or type check whose success is an outcome), probe (a live probe of a device or service: its completed result is an outcome); check and probe are anchored at the program run (argv[0] after environment assignments and the lockf/nice/timeout/env/time wrappers) and, like shell_write, tested on the command with quoted strings blanked (burn.quoted_re), so `printf 'git diff --check'` is no check, shell_write (a file a shell command creates or appends: a redirect, tee, a download's output option; the first group that matched is the path), shell_write_skip (a written path that is no file of the agent: a device), owner_skip (the start of a user line that is not the owner talking: a task notice, a reminder block, a command echo, Orca mail headed `──── From: `)."
+value = { commit = '''^git\s+(?:(?:-[Cc]\s+\S+|-\S+)\s+)*commit(?:\s|$)''', push = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*push\\b", build = "\\b(cargo\\s+(build|check|clippy)|go\\s+build|flutter\\s+build|make\\s+build|npm\\s+run\\s+build)\\b", build_pass = "\\b(Finished|Compiling|Built target|build succeeded|Built)\\b", build_fail = "(error(\\[E\\d+\\])?:|could not compile|FAILED|build failed)", guard_fire = "⛔ anti-hall · [a-z0-9-]+:", test = '''^(?:cargo(?:\s+[+-]\S+)*\s+(?:test|nextest)(?:\s|$)|(?:go|flutter)\s+test(?:\s|$)|(?:npm\s+(?:run\s+)?|make\s+|node(?:\s+-\S+)*\s+--)test\b|(?:python[0-9.]*(?:\s+-\S+)*\s+-m\s+)?pytest(?:\s|$)|(?:jest|vitest)(?:\s|$))''', test_pass = "(\\btest result: ok\\b|\\b[0-9]+ passed\\b|\\bpass(ed)?\\b\\s*[0-9]+|\\ball tests passed\\b|^ok\\b)", task_created = "Task\\s*#?([A-Za-z0-9_-]+)\\s+created", bg_started = "running in background with ID:\\s*([A-Za-z0-9_-]+)", test_fail = "((?-i:\\bFAILED\\b)|\\b[1-9][0-9]* failed\\b|\\btest result: FAILED\\b|\\bfail\\s+[1-9])", ci_wait = "\\bgh\\s+(run\\s+(watch|view|list)|pr\\s+(checks|view|status)|api\\s+\\S*(check-runs|actions/runs))\\b", merge = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*gh\\s+pr\\s+merge\\b|(?:^|[;&|(]\\s*)(?:hivecontrol|devswarm)\\s+workspace\\s+merge-into-source\\b", deploy = "(?:^|[;&|(]\\s*)(?:(?:bash|sh|python3?|node)\\s+)?(?:\\S*/)?(?:[\\w.-]*deploy[\\w.-]*|firebase\\s+deploy|npm\\s+run\\s+deploy\\S*|gcloud\\s+\\S+(?:\\s+\\S+)?\\s+deploy|vercel\\s+deploy)" , codex_job = '\btask-[A-Za-z0-9][A-Za-z0-9_-]*\b', report_path = "(?:^|/)(?:scratchpad|reports?|findings)/", check = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:cargo\s+fmt\b[^;&|]*--check|npm\s+run\s+(?:lint|typecheck|check)\b|npx\s+(?:eslint|tsc)\b|eslint\b|tsc\b|ruff\b|mypy\b|shellcheck\b|(?:\S*/)?ah-regen\b[^;&|]*--check|git\s+diff\b[^;&|]*--check|node\s+--check\b)''', probe = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:curl|wget|https?|nc|ssh|websocat|mosquitto_(?:pub|sub)|grpcurl|adb|ping)\s''', shell_write = '''(?:^|[^<>=-])\d?>>?\s*([^\s\x22\x27&;|<>()][^\s\x22\x27;|<>()]*)|\btee\s+(?:-a\s+)?([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)|\b(?:curl|wget)\b[^;&|]*\s(?:-o|-O|--output)\s+([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)''', shell_write_skip = '''^/dev/|^&''', owner_skip = "^\\s*(?:<(?:task-notification|system-reminder|local-command|user-prompt-submit-hook|cross-session-message)|─{2,}\\s*From:\\s)" }
 
 [agent_tracker.words]
 doc = "Words left out when a step is compared with the work done (drift), as one list; the split characters that cut a path or command into words."
@@ -309,16 +321,16 @@ doc = "Reminder: a heartbeat file went stale. Placeholders: {agent}, {age}, {ste
 value = "agent tracker: agent {agent} has not updated its heartbeat for {age} (its last step: {step}). It may be hung or finished without saying so."
 
 [msg.agent_monitor_unarmed]
-doc = "Reminder to re-arm the session wake-watch (generic sessions), one short line. Placeholders: {command}, {timeout}. At most once per configured cooldown, including after recovery and a later expiry; a live plugin-owned or model-owned agent watcher suppresses the reminder."
-value = "agent tracker: no live wake-watch covers this session. Only re-arm while uncovered: call `Monitor` with command `{command}` and timeout_ms {timeout}. Keep the plugin watcher live; `CronCreate` stays the fallback."
+doc = "Coverage status of the session wake-watch (generic sessions), one short line, not an order. Placeholders: {command}, {timeout}, {setting} (the governing setting). At most once per configured cooldown, including after recovery and a later expiry; a live plugin-owned or model-owned agent watcher suppresses the reminder."
+value = "agent tracker: wake-watch coverage: none live for this session ({setting}=true governs it). To cover it, call `Monitor` with command `{command}` and timeout_ms {timeout}; `CronCreate` stays the fallback."
 
 [msg.agent_monitor_off]
-doc = "One-time notice that the wake watcher is switched off (agents.wakeWatch=false for a main session, devswarm.wakeWatch=false for a DevSwarm workspace), so the session is never told to re-arm it. Placeholders: setting."
+doc = "One-time notice that the wake watcher is switched off (agents.wakeWatch=false for a main session, devswarm.wakeWatch=false for a workspace), so the session is never told to re-arm it. Placeholders: setting."
 value = "agent tracker: wake watcher switched off: {setting}=false. No wake-watch Monitor is armed or re-armed for this session; set it true to turn it back on."
 
 [msg.agent_monitor_unarmed_devswarm]
-doc = "Reminder to arm the wake-watch (DevSwarm workspaces). Placeholders: {command}, {timeout} (agent_tracker.wake_timeout_ms)."
-value = "agent tracker: no live wake-watch covers this workspace (its lock is missing, stale or its process is gone). Re-arm it now: call `Monitor` with command `{command}` and timeout_ms {timeout} (without it the Monitor expires after the 5-minute default; add persistent: true if your Monitor tool supports it). The cron tick stays your fallback wake path."
+doc = "Coverage status of the wake-watch (workspaces). Placeholders: {command}, {timeout} (agent_tracker.wake_timeout_ms), {setting}."
+value = "agent tracker: wake-watch coverage: none live for this workspace (its lock is missing, stale or its process is gone; {setting}=true governs it). To cover it, call `Monitor` with command `{command}` and timeout_ms {timeout} (without it the Monitor expires after the 5-minute default; add persistent: true if your Monitor tool supports it). The cron tick stays your fallback wake path."
 
 [msg.agent_idle_open_task]
 doc = "Wake advisory: an agent finished its turn with a task open and went quiet. Placeholders: {agent}, {kind}, {idle}, {task}."
@@ -369,11 +381,11 @@ doc = "Wake advisory: a background shell task an agent started has ended. Placeh
 value = "agent tracker: {count} background task(s) of {kind} {agent} ended (last: {task}). Read its output and act on the result."
 
 [agent_tracker.live_plan]
-doc = "The live facts of a DevSwarm workspace's work that the roster shows beside its plan (the plan is the workspace's own `heartbeat --step` report and goes stale). dir: the folder under the tracker's directory holding one file per workspace (task-list completions, commits, pushes, merges and deploys, when it last shipped); stale_ms: how far after the plan's last report a commit, push, merge or deploy must be before the roster says the plan is behind."
+doc = "The live facts of a workspace's work that the roster shows beside its plan (the plan is the workspace's own `heartbeat --step` report and goes stale). dir: the folder under the tracker's directory holding one file per workspace (task-list completions, commits, pushes, merges and deploys, when it last shipped); stale_ms: how far after the plan's last report a commit, push, merge or deploy must be before the roster says the plan is behind."
 value = { dir = "live-plan", stale_ms = 300000 }
 
 [agent_tracker.native_wake]
-doc = "The native wake of an idle DevSwarm workspace (`workspace reactivate-child`, run after a mesh send to the workspace and by `agents send`; switched with agents.wakeWatch). idle_ms: how long a running-looking workspace must have been silent before it is woken (one that ended its turn is woken at once); cooldown_ms: the least gap between two wakes of one workspace; text_cap: characters of a preview or an error kept; dir: the folder (under the tracker's base) holding each workspace's last-wake stamp. The two steps are the harness ops native_wake_op_info and native_wake_op_wake (their argv is the harness file's)."
+doc = "The native wake of an idle workspace (`workspace reactivate-child`, run after a mesh send to the workspace and by `agents send`; switched with agents.wakeWatch). idle_ms: how long a running-looking workspace must have been silent before it is woken (one that ended its turn is woken at once); cooldown_ms: the least gap between two wakes of one workspace; text_cap: characters of a preview or an error kept; dir: the folder (under the tracker's base) holding each workspace's last-wake stamp. The two steps are the harness ops native_wake_op_info and native_wake_op_wake (their argv is the harness file's)."
 value = { idle_ms = 120000, cooldown_ms = 300000, text_cap = 200, dir = "native-wake" }
 
 [agent_tracker.native_wake_op_info]
@@ -527,7 +539,7 @@ value = "Stop requested from the dashboard: finish or park what you are doing, r
 # ---- the owner's channel and the stop action for stuck agents (task #207, src/agents/escalate.rs; the nudge loop is agent_nudge.toml) ----------------------------------------------
 
 [agent_tracker.act_setting]
-doc = "Where the switch of the stuck-agent action is read from (agents.actOnStuck, default on): on, a child whose nudge was escalated to the owner and is still open past agent_tracker.escalate.act_after_ms is stopped by the means its kind allows (a one-shot Codex run: SIGTERM by the pid that holds its rollout open, re-checked; a DevSwarm workspace: the stop request of `agents send`; a subagent or teammate: a stop request to its live coordinator). Primaries are never acted on. Off, it is only escalated."
+doc = "Where the switch of the stuck-agent action is read from (agents.actOnStuck, default on): on, a child whose nudge was escalated to the owner and is still open past agent_tracker.escalate.act_after_ms is stopped by the means its kind allows (a one-shot Codex run: SIGTERM by the pid that holds its rollout open, re-checked; a workspace: the stop request of `agents send`; a subagent or teammate: a stop request to its live coordinator). Primaries are never acted on. Off, it is only escalated."
 value = { section = "agents", key = "actOnStuck", env = "ANTIHALL_AGENT_ACT_ON_STUCK", aliases = [], option = "", default = true }
 
 [agent_tracker.escalate]
@@ -543,7 +555,7 @@ doc = "Appended to the escalation when a hung one-shot Codex run was sent SIGTER
 value = " Sent SIGTERM to Codex pid {pid} (it held the session's rollout open)."
 
 [msg.agent_act_workspace]
-doc = "Appended to the escalation when a hung DevSwarm workspace was asked to stop."
+doc = "Appended to the escalation when a hung workspace was asked to stop."
 value = " Asked the workspace to stop (agents send --stop-request)."
 
 [msg.agent_act_child]
@@ -579,16 +591,20 @@ doc = "The task-notification statuses that mean a subagent returned a result to 
 value = ["completed"]
 
 [agent_tracker.repo_state]
-doc = "How the state of a call's repository is read (PR #472 round 5): a passing check, build or test, or a verified shell write, earns HARD credit only when that state changed since the last HARD credit there; the command text never counts. It is read only for a call that would otherwise earn HARD. git (the program), dir_flag (its run-in-directory option, followed by the call's directory), toplevel (args printing the repository's top-level directory), status (args whose output is hashed: the status with HEAD in its branch.oid line), paths (args listing the modified and untracked, non-ignored files, NUL-separated, whose content is hashed too: at most files_max files, a file over file_max_bytes by its size and modification time), ignored (args, followed by the written paths, printing those git ignores; ignored_exits: its exit statuses that mean it ran), env (NAME=value added to each run: no optional index locks, no prompt), env_remove (variables that would point git elsewhere), timeout_ms (the bound of one whole state read: every git run and the content hashing; poll_ms: how often a run is checked). git missing, failing or timing out falls back to the verified-write rule, so the breaker never wedges), tmp_prefixes and tmp_env (temp directories, and the variables naming one) and worktree_marker (the entry marking a work tree): when no repository state is readable, a write under a temp directory that is in no work tree never earns HARD, whatever directory the call ran in or cd-ed to."
-value = { git = "git", dir_flag = "-C", toplevel = ["rev-parse", "--show-toplevel"], status = ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], paths = ["--no-optional-locks", "ls-files", "-z", "--modified", "--others", "--exclude-standard"], ignored = ["check-ignore", "-z", "--"], ignored_exits = [0, 1], env = ["GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"], env_remove = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_NAMESPACE"], timeout_ms = 2000, poll_ms = 10, file_max_bytes = 4194304, files_max = 2000, tmp_prefixes = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"], tmp_env = ["TMPDIR"], worktree_marker = ".git" }
+doc = "How the state of a call's repository is read (PR #472 round 5): a passing check, build or test, or a verified shell write, earns HARD credit only when that state changed since the last HARD credit there; the command text never counts. It is read only for a call that would otherwise earn HARD. git (the program), dir_flag (its run-in-directory option, followed by the call's directory), toplevel (args printing the repository's top-level directory), status (args whose output is hashed: the status with HEAD in its branch.oid line), paths (args listing the modified and untracked, non-ignored files, NUL-separated, whose content is hashed too: at most files_max files, a file over file_max_bytes by its size and modification time), ignored (args, followed by the written paths, printing those git ignores; ignored_exits: its exit statuses that mean it ran), env (NAME=value added to each run: no optional index locks, no prompt), env_remove (variables that would point git elsewhere), timeout_ms (the bound of one whole state read: every git run and the content hashing; poll_ms: how often a run is checked). git missing, failing or timing out falls back to the verified-write rule, so the breaker never wedges), tmp_prefixes and tmp_env (temp directories, and the variables naming one) and worktree_marker (the entry marking a work tree): when no repository state is readable, a write under a temp directory that is in no work tree never earns HARD, whatever directory the call ran in or cd-ed to. Commit credit (PR #1533, script::host_git, shared by the tracker, agent_waste's HEAD watch and the burn-breaker PostToolUse lift): a commit earns credit only when it changed HEAD's tree while its own call ran. moves (args printing HEAD's latest moves from its reflog, newest first, one per line, tab-separated: the entry with its time in seconds, the commit, its tree, what moved it) must hold a move made between the call's start and end whose description matches commit_move_re (Rust syntax: a commit, a cherry-pick or a merge, never a reset, checkout or revert) and whose tree differs from the tree of the move before it, in the top-level directory of a real work tree (it holds worktree_marker) that is not under tmp_prefixes or a tmp_env directory. The first commit of a repository has no move before it: the oldest move, when its description matches initial_move_re (Rust syntax), is compared with the empty tree (empty_tree: the git args that print its name), so a first commit with files counts and an empty one does not. move_slack_ms: how much earlier than the call's start a move may read, since the reflog keeps whole seconds. A commit call that moved nothing, an empty commit, an amend that changes nothing, a scratch repository, no reflog, or git missing, failing or timing out earns none. The commit runs where its `cd`s (agent_tracker.cd_follow) and `git -C` (dir_flag, its operand read like a `cd`'s) lead: the first command, behind its wrappers (agent_tracker.runs), whose words are git, its options (git_opts_with_value take the next word), then commit_word. Where that is not known (a directory that is not literal, one of elsewhere_opts or a variable of env_remove, which point git at another repository) it earns none: a commit found in the call's own directory may be another agent's."
+value = { git = "git", dir_flag = "-C", toplevel = ["rev-parse", "--show-toplevel"], status = ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], paths = ["--no-optional-locks", "ls-files", "-z", "--modified", "--others", "--exclude-standard"], ignored = ["check-ignore", "-z", "--"], ignored_exits = [0, 1], env = ["GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"], env_remove = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_NAMESPACE"], timeout_ms = 2000, poll_ms = 10, file_max_bytes = 4194304, files_max = 2000, tmp_prefixes = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"], tmp_env = ["TMPDIR"], worktree_marker = ".git", moves = ["--no-optional-locks", "log", "-g", "-n", "50", "--no-show-signature", "--date=unix", "--format=%gd%x09%H%x09%T%x09%gs", "HEAD"], commit_move_re = '''^(?:commit|cherry-pick|merge)\b''', initial_move_re = '''^commit \(initial\)''', empty_tree = ["hash-object", "-t", "tree", "/dev/null"], move_slack_ms = 999, commit_word = "commit", git_opts_with_value = ["-c"], elsewhere_opts = ["--git-dir", "--work-tree", "--namespace"] }
 
 [agent_tracker.bg_success_statuses]
 doc = "The task-notification statuses that mean a background shell task ended with success (PR #472): only then does a background check or shell write earn its HARD outcome; its launch acknowledgment is at most a soft one."
 value = ["completed"]
 
+[agent_tracker.runs]
+doc = "How the commands of a shell call are read for the commit and the test class and for the directory a commit runs in (script::shell_runs, PR #1533). Each top-level segment of the engine shell splitter is split into words; leading keywords, assignments and wrappers are taken off (the wrappers and their options are the rows of shell.wrapper_grammar: lockf, nice, env, taskpolicy, timeout, time ...), and what is left is matched with agent_tracker.patterns anchored at the program's name, its directory dropped (`.venv/bin/pytest`). keywords: shell words before a command (`do cargo test`); a `cd` after one may not have run, so the directory after it is unknown. runners: project runners that start a program (words: how one starts; value_opts: its options that take the next word). code_flag: the short option letter of a shell program (git.shell_verbs) whose next word is code, read the same way (`bash -lc '..'`); value_flag: its short option letter that takes the next word. elsewhere_opts: wrapper and runner options that move the directory, after which it is unknown. query_opts: per wrapper, the options that only look a command up (`command -v pytest`), which runs nothing. max: the most commands read from one call; the nesting is bounded by shell.wrapper_grammar_max_depth."
+value = { keywords = ["do", "then", "else", "elif", "if", "while", "until", "!"], code_flag = "c", value_flag = "o", elsewhere_opts = ["-C", "-D", "--chdir", "--directory"], query_opts = { command = ["-v", "-V"] }, max = 256, runners = [{ words = ["uv", "run"], value_opts = ["--with", "--with-editable", "--with-requirements", "--extra", "--group", "--only-group", "--no-group", "--env-file", "--package", "--project", "--directory", "--python", "-p"] }, { words = ["poetry", "run"], value_opts = ["-C", "-P"] }, { words = ["pipenv", "run"], value_opts = [] }, { words = ["pdm", "run"], value_opts = ["-p"] }, { words = ["coverage", "run"], value_opts = ["--source", "--rcfile"] }, { words = ["npm", "exec"], value_opts = ["-p", "--package"] }, { words = ["pnpm", "exec"], value_opts = [] }, { words = ["yarn", "run"], value_opts = [] }, { words = ["npx"], value_opts = ["-p", "--package"] }, { words = ["bunx"], value_opts = [] }, { words = ["pnpm"], value_opts = ["-C", "--dir", "--filter"] }, { words = ["yarn"], value_opts = ["--cwd"] }] }
+
 [agent_tracker.cd_follow]
-doc = "How a shell call's directory changes are followed when its relative written paths are resolved (PR #472 round 4): a segment running one of commands (cd, pushd) with exactly one literal directory (no option, no character of non_literal) and terminated by one of delims (the engine shell splitter's: the next segment runs after it) moves the directory later segments resolve their writes in; any other directory change (another delimiter, an expansion, an option, no argument, or one of unfollowed) makes later relative writes unresolvable, so they are at most SOFT outcomes."
-value = { commands = ["cd", "pushd"], unfollowed = ["popd"], delims = ["&&", ";", "\n"], non_literal = "$`~*?[{\\" }
+doc = "How a shell call's directory changes are followed when its relative written paths are resolved (PR #472 round 4): a segment running one of commands (cd, pushd) with exactly one literal directory (no option, no character of non_literal) and terminated by one of delims (the engine shell splitter's: the next segment runs after it) moves the directory later segments resolve their writes in; any other directory change (another delimiter, an expansion, an option, no argument, or one of unfollowed) makes later relative writes unresolvable, so they are at most SOFT outcomes. home (issue #1531): the words that stand for the home directory as the whole directory or its first component (`cd ~`, `cd ~/work/x`, `cd $HOME/x`, `cd ${HOME}/x`); they are expanded to the account's home directory before the rest is checked, so repo state is read from the clone the agent changed into. Any other use of `~`, `$` or `{` (`~other`, `$X`, `a${B}`) stays non-literal."
+value = { commands = ["cd", "pushd"], unfollowed = ["popd"], delims = ["&&", ";", "\n"], non_literal = "$`~*?[{\\", home = ["~", "$HOME", "${HOME}"] }
 
 [agent_tracker.bg_delims]
 doc = "The engine shell splitter's delimiters that run the command before them in the background (PR #472): a call holding one at the top level (`npx tsc --noEmit &`) has not finished when its launching shell exits, so it is at most a SOFT outcome; a HARD one only ever comes from a completion notice (bg_success_statuses)."
@@ -615,7 +631,7 @@ doc = "Lead waiting on finished teammates (signal lead_waiting_on_done, switched
 value = { min_ms = 600000, states = ["done"], shown = 4, joiner = ", ", order_after = 2 }
 
 [agent_tracker.workspace_self_wake]
-doc = "Signals about a DevSwarm workspace session itself that routed to its coordinator only (a mesh row to its parent) and are also written to the workspace's own wake feed, so the idle workspace hears them (a background task of its own ended, it idles on an open task)."
+doc = "Signals about a workspace session itself that routed to its coordinator only (a mesh row to its parent) and are also written to the workspace's own wake feed, so the idle workspace hears them (a background task of its own ended, it idles on an open task)."
 value = ["watched_exit", "idle_open_task"]
 
 [msg.agent_lead_waiting]
@@ -675,7 +691,7 @@ doc = "Reminder of the inprogress_waiting signal (GH #958): a task in progress w
 value = "agent tracker: Do now: {tasks} in progress for {idle} with no agent and no background job; dispatch it, arm a Monitor, or set it back to pending."
 
 [nudges.watcher]
-doc = "The wake watcher is mandatory for every main and DevSwarm workspace session (owner rule: no exemption, none that silences the engine for ever). missing_ms: how long a session may go with no live wake-watch (no fresh armed stamp, no Monitor it armed itself still within its timeout, no armed workspace lock) before the watcher_missing signal; the clock starts at the later of the session's first sighting, its stamp's expiry and its last self-armed Monitor's end, and unlike monitor_unarmed it ignores whether anything is running (agent_tracker.limits.monitor_min_bg). order_after: reminders already sent before the text turns from advice into an order; the cooldown in agent_tracker.cooldowns bounds the spacing. The engine cannot start a Monitor itself (the harness tool lives in the session), so the line carries the exact command and goes to the session and to its coordinator."
+doc = "The wake watcher is mandatory for every main and workspace session (owner rule: no exemption, none that silences the engine for ever). missing_ms: how long a session may go with no live wake-watch (no fresh armed stamp, no Monitor it armed itself still within its timeout, no armed workspace lock) before the watcher_missing signal; the clock starts at the later of the session's first sighting, its stamp's expiry and its last self-armed Monitor's end, and unlike monitor_unarmed it ignores whether anything is running (agent_tracker.limits.monitor_min_bg). order_after: reminders already sent before the text turns from advice into an order; the cooldown in agent_tracker.cooldowns bounds the spacing. The engine cannot start a Monitor itself (the harness tool lives in the session), so the line carries the exact command and goes to the session and to its coordinator."
 value = { missing_ms = 900000, order_after = 2 }
 
 [msg.agent_watcher_missing]
@@ -713,6 +729,10 @@ value = "Codex lead {lead} has waited {age} on helpers. Stop waiting now. Collec
 [msg.codex_parent_wait]
 doc = "Order to the verified parent of a Codex worker waiting on helpers."
 value = "Your Codex job {lead} has waited {age} on helpers. Collect the available results now and take back the unfinished work."
+
+[agent_tracker.registry_dirs]
+doc = "Further live-session registries read beside agent_tracker.paths.sessions, so a session that runs under another Claude configuration directory (a profile) is still seen as live. patterns: home-relative directories, where a path part equal to wildcard matches any one directory. config_env: the variable naming this process's own configuration directory; config_sessions: its registry sub-directory. Duplicates (same real directory, same pid and session) count once."
+value = { patterns = ["Library/Application Support/orca/claude-profiles/*/home/sessions"], wildcard = "*", config_env = "CLAUDE_CONFIG_DIR", config_sessions = "sessions" }
 |AH-END
 |AH-ENTRY-0
 agent_waste.toml	17760	a2b79de78b84c5e39682d9331adc3586b5e2b2f8c9c780f2497c9e66b2323572
@@ -1797,7 +1817,7 @@ doc = "The step that clears an ambiguous wrapper parse block."
 value = "use explicit wrapper options and command arguments."
 |AH-END
 |AH-ENTRY-0
-burn.toml	25179	77abc68957db0d92cfc51f7341ee4ab7e7bd0da7dfa2aaf8b6478ab982adcf6e
+burn.toml	32901	a9689b91b7cdb4cd0c9b3582df1fc9ff0bf7397b68a93b2b8f38dc0ae588ad8b
 # Burn breaker (GH #270): tokens spent versus outcome. The agent tracker (src/agents/signals.rs) counts the tokens an agent spent since its
 # last outcome (a commit, a finished step, a passing check, a new file) inside the waste window. Soft line: warn the agent through its
 # next tool-call context and notify the coordinator's wake feed. Hard line: the `burn-breaker` check (engine/logic/burn-breaker.js,
@@ -1815,7 +1835,7 @@ value = "burn-breaker"
 
 [burn.summary]
 doc = "One-line description of the burn-breaker check in the generated reference."
-value = "Hold wasteful subagents at the hard burn limit. PreToolUse on every tool, subagents only: while the agent tracker holds the hard burn flag (tokens spent since the last commit, finished step, passing check or new file past burn.hard_tokens_no_outcome) blocks every call except commit (any message form, burn.heredoc), push, status, the restore class (burn.restore_bash_res), read-only inspection commands (grep, rg, ls, cat, head, tail, wc, git log/diff/show) and SendMessage (the report); an error while judging allows (GH #458)."
+value = "Hold wasteful subagents at the hard burn limit. PreToolUse on every tool, subagents only: while the agent tracker holds the hard burn flag (tokens spent since the last commit, finished step, passing check or new file past burn.hard_tokens_no_outcome) blocks every call except commit (any message form, burn.heredoc), push, status, the restore class (burn.restore_bash_res), read-only inspection commands (grep, rg, ls, cat, head, tail, wc, git log/diff/show, bare or by absolute path), the Read tool and SendMessage (the report); a successful commit lifts the pause at once (PostToolUse, burn.post); an error while judging allows (GH #458)."
 
 [burn.soft_tokens_no_outcome]
 doc = "Soft line: tokens (cache reads weighted by agent_tracker.limits.cache_read_pct) spent since the last outcome, within agent_tracker.limits.waste_window_ms, at which the agent is warned and the coordinator notified. 0 = no soft line. Chosen from the 2026-10-23 incident (alerts of 1.5M to 7.7M per 30 minutes with no commit)."
@@ -1826,8 +1846,8 @@ doc = "Hard line: tokens spent since the last outcome, within the waste window, 
 value = 3000000
 
 [burn.doubt]
-doc = "Classification doubt (GH #458): while a tool call of one of these classes (agent_tracker.patterns: a build waiting on or holding the build lock) is still in flight the agent waits on work, so the tracker withholds the pause marker; the hard flag and its nudge stay. max_ms: a call (or a background build task with no end notice yet) older than this no longer counts, so an interrupted call cannot withhold the pause for ever. metric/label/building: the counter, its label and the reason value it is counted under. In the breaker check an error while judging a call allows it (counted as burn_breaker_bypass kind=doubt)."
-value = { classes = ["build"], metric = "burn_pause_withheld", label = "reason", building = "building", soft = "soft", max_ms = 2700000 }
+doc = "Classification doubt (GH #458): while a tool call of one of these classes (agent_tracker.patterns: a build waiting on or holding the build lock, or a test run, which is class `test` and spends minutes in a compile and a suite) is still in flight the agent waits on work, so the tracker withholds the pause marker; the hard flag and its nudge stay. max_ms: a call (or a background build task with no end notice yet) older than this no longer counts, so an interrupted call cannot withhold the pause for ever. metric/label/building: the counter, its label and the reason value it is counted under. In the breaker check an error while judging a call allows it (counted as burn_breaker_bypass kind=doubt)."
+value = { classes = ["build", "test"], metric = "burn_pause_withheld", label = "reason", building = "building", soft = "soft", max_ms = 2700000 }
 
 [burn.soft_hold]
 doc = "The burn episode (PR #472): it starts at the last hard outcome (progress: a commit, push, passing test or check, finished step, new file, a file the shell wrote for the first time) or when the agent is first seen. Inside a live episode a build still in flight (burn.doubt) or a soft outcome within hold_ms (a completed live probe, a shell write to a file already written; agent_tracker.patterns probe, shell_write) holds off the pause (the hard flag and its nudge stay). Every soft outcome and every build launch is one event of the episode; once it has had more than cap events or lasted episode_ms the pause fires whatever follows, until a hard outcome starts a new episode (a polling loop or an endless chain of builds of any pace is paused)."
@@ -1842,7 +1862,7 @@ doc = "Tool calls the burn-breaker check paused, by reason (burn: the token line
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
 
 [metric.burn_breaker_bypass]
-doc = "Tool calls the burn-breaker check let through while the breaker held, by kind (commit: a commit or push, per call, never a lift (PR #472); restore: the restore class; report: a report write; send: a mesh send; tool: an always-allowed tool; inspect: another allowed command; doubt: an error while judging, allowed) (GH #458)."
+doc = "Tool calls the burn-breaker check let through while the breaker held, by kind (commit: a commit or push, per call, never a lift (PR #472); restore: the restore class; lift: a successful commit's PostToolUse result removed the marker (issue #1531); report: a report write; send: a mesh send; dogfood: an anti-hall report (burn.dogfood_bash_re, burn.dogfood_path), never a lift; tool: an always-allowed tool; inspect: another allowed command; doubt: an error while judging, allowed) (GH #458)."
 value = { kind = "counter", unit = "calls", labels = ["kind"] }
 
 [burn.marker_dir]
@@ -1862,8 +1882,8 @@ doc = "Hook payload field that names a subagent; a call without it is the main s
 value = "agent_id"
 
 [burn.allowed_tools]
-doc = "Tools a blocked subagent may still call: SendMessage carries its final report."
-value = ["SendMessage"]
+doc = "Tools a blocked subagent may still call: SendMessage carries its final report; Read only looks (the block message offers read-only inspection, and a paused worker needs to read a file to finish its report) and writes nothing. The Skill tool is not listed (PR #1533): a context:fork skill runs in a subagent the breaker has no marker for, and a skill's `!` command lines run shell, so a skill is not read-only."
+value = ["SendMessage", "Read"]
 
 [burn.report_tools]
 doc = "Tools whose write into a report path (burn.report_path_res) passes while the breaker blocks, and lifts it: writing the report is the outcome the block asks for."
@@ -1889,6 +1909,18 @@ value = '''^\s*(?:cat|echo|printf)(?:\s+(?:\x27[^\x27]*\x27|\x22[^\x22]*\x22|[A-
 doc = "A mesh or agents send, which a blocked subagent may always run (the escalation to the parent and every mesh send): the engine launcher (`ah-engine` or `ah-hook`, bare or under ~/.anti-hall/bin) with `mesh` or `agents`, then `send`, then plain words or plain quoted strings, on one line. No environment-variable prefix and no other path is accepted; the whole command is first screened by burn.reject_re, burn.charset_re and burn.max_cmd_chars, and a `#`, `;`, `&`, pipe or redirect outside quotes fails it (burn.forbidden_bash_re). Regular expression (Rust syntax)."
 value = '''^\s*(?:~/\.anti-hall/bin/)?ah-(?:engine|hook)\s+(?:mesh|agents)\s+send(?:\s+(?:\x27[^\x27]*\x27|\x22[^\x22]*\x22|[A-Za-z0-9_.,:/@%+=-]+))*\s*$'''
 
+[burn.dogfood_bash_re]
+doc = "An anti-hall report, which a paused subagent may always run and which never lifts the pause (an agent must always be able to report an anti-hall defect): the engine launcher (`ah-engine`, bare or under ~/.anti-hall/bin or ~/.anti-hall/ah-engine/bin) with `defect dogfood` or `defect report`, then plain words or plain quoted strings, on one line. The whole command is first screened by burn.max_cmd_chars, burn.dogfood_charset_re, burn.reject_re and burn.deny_res, and a `#`, `;`, `&`, pipe or redirect outside quotes fails it (burn.forbidden_bash_re). Counted as burn_breaker_bypass kind=dogfood. Regular expression (Rust syntax)."
+value = '''^\s*(?:~/\.anti-hall/(?:ah-engine/)?bin/)?ah-engine\s+defect\s+(?:dogfood|report)(?:\s+(?:\x27[^\x27]*\x27|\x22[^\x22]*\x22|[A-Za-z0-9_.,:/@%+=-]+))*\s*$'''
+
+[burn.dogfood_charset_re]
+doc = "The characters an anti-hall report line (burn.dogfood_bash_re) may hold: any printable character, non-ASCII too (a quoted guard message often carries a symbol), but no control character (no CR, newline, tab or NUL). Outside quotes burn.dogfood_bash_re admits plain ASCII words only. Regular expression (Rust syntax)."
+value = '''^[^\x00-\x1f\x7f]+$'''
+
+[burn.dogfood_path]
+doc = "The dogfood inbox ({home}: the home directory, {base}: paths.base_dir, {file}: defect.dogfood_file, the file `defect dogfood` appends to): a write of exactly this file by one of burn.report_tools passes while the breaker holds and never lifts it (counted as burn_breaker_bypass kind=dogfood). An anti-hall report is never paused."
+value = "{home}/{base}/{file}"
+
 [burn.bash_tools]
 doc = "Tools whose command text is checked against burn.allowed_bash_re while the breaker blocks."
 value = ["Bash"]
@@ -1902,13 +1934,13 @@ doc = "The one removal a blocked subagent may run: its own build output, `rm -rf
 value = '''^\s*rm\s+-[rf]+\s+(?:/?\.?[A-Za-z0-9_+-][A-Za-z0-9_.+-]*/)+target/?\s*$'''
 
 [burn.allowed_readonly_re]
-doc = "A read-only inspection command a blocked subagent may still run, so it can look at its state before committing: grep, egrep, fgrep, rg, ls, cat, head, tail, wc, pwd, stat (judged like burn.allowed_bash_re: one segment, no pipe or redirect except burn.allowed_suffix_re, no command substitution). `file` is not listed: `file -C` writes a compiled magic file. Regular expression (Rust syntax)."
-value = '''^\s*(?:grep|egrep|fgrep|rg|ls|cat|head|tail|wc|pwd|stat)(?:\s|$)'''
+doc = "A read-only inspection command a blocked subagent may still run, so it can look at its state before committing: grep, egrep, fgrep, rg, ls, cat, head, tail, wc, pwd, stat, by bare name or by the absolute path of a standard system or package-manager bin directory (/usr/bin/grep, /bin/ls, /usr/local/bin/rg, /opt/homebrew/bin/rg; any other path stays refused) (judged like burn.allowed_bash_re: one segment, no pipe or redirect except burn.allowed_suffix_re, no command substitution). `file` is not listed: `file -C` writes a compiled magic file. Regular expression (Rust syntax)."
+value = '''^\s*(?:/(?:usr/(?:local/)?|opt/homebrew/)?bin/)?(?:grep|egrep|fgrep|rg|ls|cat|head|tail|wc|pwd|stat)(?:\s|$)'''
 
 [burn.deny_res]
-doc = "Options and settings that make an otherwise allowed command run another program or write a file. Each is a regular expression (Rust syntax, case-insensitive unless it says otherwise) tested on the RAW command text before any quote handling, so a quoted option is caught too. Any match blocks the whole command: ripgrep --pre and --hostname-bin; git --output, --ext-diff, --textconv, --upload-pack, --receive-pack, --exec, --exec-path, --config-env, --open-files-in-pager and their abbreviations; git `-c` (case-sensitive; among git's own options before the subcommand, so `git log -c` and text inside a quoted message pass); the `ext::` transport."
+doc = "Options and settings that make an otherwise allowed command run another program or write a file. Each is a regular expression (Rust syntax, case-insensitive unless it says otherwise) tested on the RAW command text before any quote handling, and again on that text with its quote characters taken out (PR #1533: the shell joins the quoted parts of a word), so an option quoted whole or in part is caught too. Any match blocks the whole command: ripgrep --pre and --hostname-bin; git --output, --ext-diff, --textconv, --upload-pack, --receive-pack, --exec, --exec-path, --config-env, --open-files-in-pager and their abbreviations; git `-c` (case-sensitive; among git's own options before the subcommand, so `git log -c` and text inside a quoted message pass); the `ext::` transport."
 value = [
-  '''(?i)--(?:pre|pr|hostname[a-z-]*|ho|output|ext|ext-[a-z-]*|ex|exe|exec[a-z-]*|textconv|textc[a-z]*|upload[a-z-]*|up|upl[a-z]*|receive[a-z-]*|rec|rece[a-z]*|conf[a-z-]*|open-files-in-pager|op|ope[a-z-]*)(?:[=\s]|$)''',
+  '''(?i)--(?:pre|pr|hostname[a-z-]*|ho|output|ext|ext-[a-z-]*|e|ex|exe|exec[a-z-]*|textconv|textc[a-z]*|upload[a-z-]*|up|upl[a-z]*|receive[a-z-]*|rec|rece[a-z]*|conf[a-z-]*|open-files-in-pager|op|ope[a-z-]*)(?:[=\s]|$)''',
   '''(?-i)(?:^|&&|;)\s*git(?:\s+(?:-C\s+\S+|--?[A-Za-z][A-Za-z-]*(?:=\S+)?))*\s+-c''',
   '''(?i)\b(?:ext|fd)::''',
 ]
@@ -1926,12 +1958,12 @@ doc = "What splits a command into segments that are judged one by one: `&&` and 
 value = '''&&|;'''
 
 [burn.allowed_suffix_re]
-doc = "A harmless tail of a segment, removed before the segment is judged: optionally `2>&1`, optionally piped into tail, head or wc with a line count or -l. Any other pipe or redirect stays forbidden. Regular expression (Rust syntax)."
-value = '''(?:\s+2>&1)?(?:\s*\|\s*(?:tail|head|wc)(?:\s+-[nl]?\s*\d*)?)?\s*$'''
+doc = "A harmless tail of a segment, removed before the segment is judged: optionally `2>&1` or `2>/dev/null` (the one redirect target that writes nothing), optionally piped into tail, head or wc with a line count or -l, or into cut with its -d, -f or -c options, each value letters, digits, `,`, `:` or `-` only (a quoted delimiter is blanked to letters first). No part of the tail can match a pipe, redirect, `;`, `&`, `$` or backtick: the tail is cut off before burn.forbidden_bash_re sees the segment (PR #1533), and the pattern is anchored at the end, so a tail with anything glued on after it is not cut at all. Any other pipe or redirect stays forbidden. Regular expression (Rust syntax)."
+value = '''(?:\s+2>(?:&1|/dev/null))?(?:\s*\|\s*(?:(?:tail|head|wc)(?:\s+-[nl]?\s*\d*)?|cut(?:\s+-[dfc]\s*[A-Za-z0-9,:-]+)+))?\s*$'''
 
 [burn.forbidden_bash_re]
-doc = "What makes an otherwise allowed segment a hidden command: a pipe, lone `&` (background), redirect, backtick, `#` (comment), newline, CR or dollar-paren outside quoted text. (`&&` and `;` are separators, see burn.separator_re.) Regular expression (Rust syntax), tested on each segment with its quoted strings blanked."
-value = '''[&|`<>#\n\r]|\$\('''
+doc = "What makes an otherwise allowed segment a hidden command: a pipe, lone `&` (background), redirect, backtick, `#` (comment), newline, CR, parenthesis (a substitution, and zsh's `=(..)` and glob qualifiers, which run commands too) or brace expansion (it builds words the option rules never saw) outside quoted text. (`&&` and `;` are separators, see burn.separator_re.) Regular expression (Rust syntax), tested on each segment with its quoted strings blanked."
+value = '''[&|`<>#()\n\r]|\{[^}\s]*(?:,|\.\.)'''
 
 [burn.quoted_re]
 doc = "A quoted string (single or double; the command has no backslash, backtick or dollar by then, so a quote cannot be escaped and nothing inside expands): blanked before the separator split and the hidden-command check, so a message may hold `;` or `&`. Regular expression (Rust syntax)."
@@ -1951,11 +1983,11 @@ value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {
 
 [burn.msg_hard_withheld_readonly]
 doc = "Hard advisory of a read-only role while the pause is withheld because a build is still in flight (burn.doubt): the read-only twin of burn.msg_hard_withheld. Placeholders: {agent}, {kind}, {tokens}, {window}."
-value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build is still in flight or it just produced output, so its tool calls are not paused yet; report findings soon."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build or test run is still in flight or it just produced output, so its tool calls are not paused yet; report findings soon."
 
 [burn.msg_hard_withheld]
 doc = "Hard advisory while the pause is withheld because a build is still in flight (burn.doubt): delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
-value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. A build is still in flight or it just produced output, so its tool calls are not paused yet; commit what works soon."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. A build or test run is still in flight or it just produced output, so its tool calls are not paused yet; commit what works soon."
 
 [burn.msg_what]
 doc = "Heading of the block. Placeholders: {tokens} the tokens spent since the last outcome."
@@ -1974,12 +2006,12 @@ doc = "Why the breaker blocks."
 value = "Tokens spent with nothing to show are wasted; parallel agents are fine."
 
 [burn.msg_instead]
-doc = "What to do instead: the exact actions that lift the block, with the allowed command forms."
-value = "save a report of the outcome and stop."
+doc = "What to do instead: the exact actions that lift the block, with the allowed command forms. A commit whose directory is held in a variable earns no credit."
+value = "commit what works, naming its directory literally: `cd /path && git commit` or `git -C /path commit` (a successful commit lifts the pause at once), or save a report of the outcome and stop."
 
 [burn.msg_allowed]
 doc = "Allowed line of the block: what stays possible while the breaker holds."
-value = "git commit/add/push/status/log/diff (any `git commit -m` message, the heredoc form too, or `-F <file>`), restore/rollback/revert/cleanup commands, read-only grep/rg/ls/cat/head/tail/wc, read-only gh checks, cargo build/check/clippy, report writes."
+value = "git commit/add/push/status/log/diff (any `git commit -m` message with plain spaces, the heredoc form too, or `-F <file>`; no `git -c`), restore/rollback/revert/cleanup commands, the Read tool, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd (bare or by absolute path such as /usr/bin/grep, with `2>/dev/null` or a `| head`/`| cut` tail), read-only gh checks, cargo build/check/clippy, report writes, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
 
 [burn.msg_override]
 doc = "How the user can lift the block (shown on the last line)."
@@ -1987,16 +2019,28 @@ value = "tell the agent \"skip burn-breaker\" (or turn off agents.burnBreaker)."
 
 
 [burn.commit_re]
-doc = "The commit a blocked subagent may always run (GH #458: an allowed way out is never paused): `git [-C <dir>] commit [options] -m '<text>' [-m '<text>']...` (or `-am`, or double quotes), the same with `-F <path>` (a plain file path), or `--amend --no-edit`. Options: -a/--all, --allow-empty, -q/--quiet, -s/--signoff, -n/--no-verify, --amend, -v/--verbose. A single-quoted <text> holds any printable character but the single quote; a double-quoted one any printable character but the double quote (a `$`, backtick and backslash never reach here: burn.reject_re), so nothing in it expands or chains. The heredoc message form is rewritten to this one first (burn.heredoc). Tested on the RAW segment. Regular expression (Rust syntax)."
-value = '''^\s*git(?:\s+-C\s+[A-Za-z0-9_./~+-]+)?\s+commit(?:\s+(?:-a|--all|--allow-empty|-q|--quiet|-s|--signoff|-n|--no-verify|--amend|-v|--verbose))*\s+(?:(?:-m|-am)\s+(?:\x27[\x20-\x26\x28-\x7e]*\x27|\x22[\x20\x21\x23-\x7e]*\x22)(?:\s+-m\s+(?:\x27[\x20-\x26\x28-\x7e]*\x27|\x22[\x20\x21\x23-\x7e]*\x22))*|-F\s+[A-Za-z0-9_./~+-]+|--no-edit)\s*$'''
+doc = "The commit a blocked subagent may always run (GH #458: an allowed way out is never paused): `git [-C <dir>] commit [options] -m '<text>' [-m '<text>']...` (or `-am`, or double quotes), the same with `-F <path>` (a plain file path), or `--amend --no-edit`. Options: -a/--all, -q/--quiet, -s/--signoff, -n/--no-verify, --amend, -v/--verbose (no --allow-empty: an empty commit is no outcome, PR #1533). A single-quoted <text> holds any printable character but the single quote; a double-quoted one any printable character but the double quote (a `$`, backtick and backslash never reach here: burn.reject_re), so nothing in it expands or chains. The heredoc message form is rewritten to this one first (burn.heredoc). Tested on the RAW segment. Regular expression (Rust syntax)."
+value = '''^\s*git(?:\s+-C\s+[A-Za-z0-9_./~+-]+)?\s+commit(?:\s+(?:-a|--all|-q|--quiet|-s|--signoff|-n|--no-verify|--amend|-v|--verbose))*\s+(?:(?:-m|-am)\s+(?:\x27[\x20-\x26\x28-\x7e]*\x27|\x22[\x20\x21\x23-\x7e]*\x22)(?:\s+-m\s+(?:\x27[\x20-\x26\x28-\x7e]*\x27|\x22[\x20\x21\x23-\x7e]*\x22))*|-F\s+[A-Za-z0-9_./~+-]+|--no-edit)\s*$'''
+
+[burn.post]
+doc = "The commit that lifts the pause at once (issue #1531): the `burn-breaker` check also runs on PostToolUse of a Bash call (dispatch.hooks_*_PostToolUse). When a flagged subagent's call was a commit (judged by the same rules as burn.exempt, kind commit) whose result is a success and which changed HEAD's tree in a real work tree outside the temp directories (agent_tracker.repo_state, the judge the tracker's commit credit uses too, PR #1533: a call that committed nothing, an empty commit, an amend that changes nothing or a scratch repository's commit lifts nothing; the commit must have been made since the call began, which PreToolUse records in a file named like the marker with start_ext), the check removes the pause marker right then, so the calls after the commit are not paused until the tracker's next tick (every 60 s). The tracker counts the commit on its next tick and raises the flag again only if the condition still holds. lift_delims: the only delimiters allowed between the commands of a lifting call (`&&`: with any other, a failed commit could still end in success); fail_flags: boolean fields of the result that mean the call did not succeed; Only positive evidence of success lifts (PR #1533; a missing exit field is no evidence, and the Codex PostToolUse result shape is unverified): an object result whose exit code (output_verify.exit_fields) is 0, or one with no exit field that holds every field of ok_fields (Claude's Bash result: its PostToolUse runs only after a success); a plain-string result with the zero-exit line ok_re (Rust syntax) and nothing fail_re matches. fail_re: for a result that is a plain string, the text that means the commit did not land (case-insensitive, Rust syntax); kind: the burn_breaker_bypass label value counted for a lift. The exit code of an object result is read from the fields of output_verify.exit_fields."
+value = { lift_delims = ["&&"], ok_fields = ["stdout", "interrupted"], ok_re = '''(?im)^\s*(?:exit code:? ?0|process exited with code 0)\s*$''', fail_flags = ["interrupted", "is_error", "isError"], fail_re = '''(?i)(?:nothing (?:added )?to commit|nothing added|^\s*(?:error|fatal):|\bexit code:? ?[1-9]|\bexited with [1-9])''', kind = "lift", start_ext = ".commit" }
 
 [burn.heredoc]
-doc = "The heredoc commit message (`git commit -m \"$(cat <<'EOF'` newline, body lines, `EOF`, `)\"`), the form Claude workers write: open_re ends the first line (a QUOTED delimiter, so the body never expands; `<<-` allowed), close_re starts the last line (the rest of that line joins the command), the line before the last is the delimiter, no body line equals the delimiter once trimmed (an early end), and bad_re (a control character other than tab and newline, so no CR trick) appears nowhere. The command is then judged with the whole message replaced by placeholder, so the commit, the chain around it and the lift follow the one-line rules. Regular expressions (Rust syntax)."
-value = { open_re = '''-m\s+\x22\$\(cat\s+<<-?\s*\x27[A-Za-z_][A-Za-z0-9_]*\x27\s*$''', close_re = '''^\)\x22''', bad_re = '''[\x00-\x08\x0b-\x1f\x7f]''', placeholder = "-m 'msg'", quote = "'" }
+doc = "The heredoc commit message (`git commit -m \"$(cat <<'EOF'` newline, body lines, `EOF`, `)\"`), the form Claude workers write: open_re is the opening quote to the end of its line (a QUOTED delimiter, so the body never expands; `<<-` allowed), standing outside any quote and after nothing live_re matches (a stray quote, a comment, another redirect); the body ends at the first line that is the delimiter, and close_re must follow it. A delimiter line the shell would not accept (blanks around it) ends the body only when no exact one follows. bad_re (a control character other than tab and newline, so no CR trick) appears nowhere. The command is then judged with each message replaced by placeholder, so the commit, the chain around it and the lift follow the one-line rules; a command other than a commit that holds the placeholder is refused, since the replaced text was never judged as an argument (PR #1533). Regular expressions (Rust syntax)."
+value = { open_re = '''\x22\$\(\s*cat\s+<<-?\s*(?:\x27[A-Za-z_][A-Za-z0-9_]*\x27|\x22[A-Za-z_][A-Za-z0-9_]*\x22)[ \t]*\n''', close_re = '''^\s*\)\x22''', live_re = '''[\x27\x22#<>]''', bad_re = '''[\x00-\x08\x0b-\x1f\x7f]''', placeholder = "'heredoc message'" }
+
+[burn.shell_quotes]
+doc = "How the shell reads quotes, for the texts that may hold an escape (the commit/restore exemption, burn.exempt, and the text before a heredoc message, burn.heredoc). span_re (Rust syntax), matched left to right: a backslash escape outside quotes, a `$'..'` string, a single-quoted string (no escape in it), a double-quoted string with its escapes (PR #1533)."
+value = { span_re = '''(?s)\\.|\$\x27(?:[^\x27\\]|\\.)*\x27|\x27[^\x27]*\x27|\x22(?:[^\x22\\]|\\.)*\x22''' }
+
+[burn.shell_space]
+doc = "The white space characters the shell splits words on: space, tab, newline. A command holding any other character JavaScript calls white space (a carriage return, a no-break space, U+FEFF ...), in a commit message or a report too, is judged by no allowance and stays paused: the word splitter would split there and the shell would not (PR #1533)."
+value = " \t\n"
 
 [burn.exempt]
-doc = "The commit/restore exemption (PR #472): a lone `git commit` (burn.commit_re) or restore-class command (burn.restore_bash_res) is never paused, per call and with no credit (the pause marker stays; the tracker clears it once it sees a real outcome). Burn is counted in model tokens, so a wrong exemption costs at most that one call; the raw `$`/`<<`/newline screen (burn.reject_re) does NOT apply here. The command is judged by the engine's quote- and heredoc-aware shell splitter: it must be commands joined only by chain_delims (`&&`, `;`, newline; never `||`, `|` or `&`), the last ended by one of end_delims, each a commit/restore or a command the usual rules allow on its own (git add/push/status, cd, read-only inspection), at least one a commit or restore, and every command substitution outside quotes and heredoc bodies must be the heredoc message idiom (subst_re: `cat <<'DELIM'` with a quoted delimiter, itself one command with no substitution). Its words are then rebuilt, a word after one of message_flags or any word not matching word_re replaced by placeholder, and the line is judged by burn.commit_re, else burn.restore_bash_res, with burn.deny_res and burn.restore_deny_res disqualifying. A commit (never a restore) may carry leading environment assignments (assign_re), none matching assign_deny_re (a variable that names a command or changes what git or the shell runs: GIT_*, EDITOR, PAGER, PATH, loader and shell start-up variables). Regular expressions (Rust syntax). Counted as burn_breaker_bypass kind=commit or kind=restore."
-value = { end_delims = ["end", "\n", "heredoc"], chain_delims = ["&&", ";", "\n"], subst_re = '''^\s*cat\s+<<-?\s*(?:'[A-Za-z_][A-Za-z0-9_]*'|"[A-Za-z_][A-Za-z0-9_]*")[ \t]*\n''', message_flags = ["-m", "-am"], word_re = '''^[A-Za-z0-9_./~+@:,=%^-]+$''', placeholder = "'m'", assign_re = '''^[A-Za-z_][A-Za-z0-9_]*=''', assign_deny_re = '''^(?:GIT_[A-Z0-9_]*|EDITOR|VISUAL|PAGER|LESS|LESSOPEN|PATH|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|IFS|LD_[A-Z_]*|DYLD_[A-Z_]*|NODE_OPTIONS|PYTHONSTARTUP|PERL5OPT)=''' }
+doc = "The commit/restore exemption (PR #472): a lone `git commit` (burn.commit_re) or restore-class command (burn.restore_bash_res) is never paused, per call and with no credit (the pause marker stays; the tracker clears it once it sees a real outcome). Burn is counted in model tokens, so a wrong exemption costs at most that one call; the raw `$`/`<<`/newline screen (burn.reject_re) does NOT apply here. The command is judged by the engine's quote- and heredoc-aware shell splitter: it must be commands joined only by chain_delims (`&&`, `;`, newline; never `||`, `|` or `&`), the last ended by one of end_delims, each a commit/restore or a command the usual rules allow on its own (git add/push/status, cd, read-only inspection), at least one a commit or restore, and once its heredoc messages (burn.heredoc) are replaced it holds no command substitution, no expansion that runs its value as shell text (expand_re: zsh `${(..)..}`, bash `${..@P}`), no escape outside quotes (burn.shell_quotes) and no redirect outside quotes in a commit or restore (redirect_re, PR #1533). Its words are then rebuilt, a word after one of message_flags or any word not matching word_re replaced by placeholder, and the line is judged by burn.commit_re, else burn.restore_bash_res, with burn.deny_res and burn.restore_deny_res disqualifying. Every `git -c` is refused, whatever its key. A commit (never a restore) may carry leading environment assignments (assign_re), none matching assign_deny_re (a variable that names a command or changes what git or the shell runs: GIT_*, EDITOR, PAGER, PATH, the directories git and gpg read their configuration from, loader, shell start-up and interpreter variables; any letter case, since zsh ties `path` to PATH). Regular expressions (Rust syntax). Counted as burn_breaker_bypass kind=commit or kind=restore."
+value = { end_delims = ["end", "\n", "heredoc"], chain_delims = ["&&", ";", "\n"], redirect_re = '''[<>]''', expand_re = '''\$\{(?:\(|[^}]*@P)''', message_flags = ["-m", "-am"], word_re = '''^[A-Za-z0-9_./~+@:,=%^-]+$''', placeholder = "'m'", assign_re = '''^[A-Za-z_][A-Za-z0-9_]*=''', assign_deny_re = '''(?i)^(?:GIT_[A-Z0-9_]*|EDITOR|VISUAL|PAGER|LESS|LESSOPEN|PATH|HOME|XDG_[A-Z_]*|GNUPGHOME|ZDOTDIR|SHELL|ENV|BASH_[A-Z_]*|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|IFS|LD_[A-Z_]*|DYLD_[A-Z_]*|NODE_[A-Z_]*|PYTHON[A-Z]*|PERL[A-Z0-9_]*|RUBY[A-Z]*)=''' }
 
 [burn.restore_deny_res]
 doc = "Options that disqualify a restore-class segment (it then has to pass the usual rules): an evaluate, command, file or directory option (-c, -e, -f, -C, --eval, --exec, --command, --file, --directory, --makefile), or an assignment. Regular expressions (Rust syntax) tested on the segment with quoted strings blanked."
@@ -2036,7 +2080,202 @@ doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regul
 value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
 |AH-END
 |AH-ENTRY-0
-channel_ratchet.toml	7473	afde7f7169c6930133f9d3bc1284c9b96810d4ccddc4035c51485f349ba1080a
+chain_of_command.toml	11087	f935d733beaa4ba7c2a5c07502b8c4a9f459145b28eee6b52eb980af481d4872
+# ah-engine shipped defaults for the "chain-of-command-guard" check (GH #1449, T-388): PreToolUse on Bash and on the file-edit tools.
+# Two parts, one switch (guards.chainOfCommand):
+#  1. Before a new workspace starts: if the new brief is part of the SAME unfinished job as a live workspace, the start is refused and
+#     the order names that lead and the exact mail command. "Same job" is a plain rule, never a reading of wording: the new matter shares
+#     an issue, task or PR number with the live lane's working_on line, or names its branch, or the new branch is the lane's branch. A
+#     fresh task, or any doubt, goes through; shared files only warn. `--override "<reason>"` is recorded and lets a start through.
+#  2. The Primary does no hands-on edits inside a live lane's checkout: the order is to hand it to that lead. Reading, reviewing, merging
+#     and releasing are not edits and stay allowed. A lead that is gone, or whose direct mail stays unread past a limit, lifts the hold
+#     (recorded), so the Primary is never locked out.
+# "Live and unfinished" = a summary row that is not archived and whose done gate is not set: the exact complement of the finished test in
+# workspace-reuse-guard, so the two guards can never refuse the same request. The caller's own rows (its partition id, its session's row, every row
+# on its own checkout) are never a lane. Orca has no done signal: its starts only warn.
+# The owner's own turn lifts both parts (chain_of_command.sw_owner_lift), and the caller's own .anti-hall state never goes through part 2.
+# Format: see the header of engine.toml. State is read from files only (the Primary's mesh summary and the checkouts' git files).
+
+[chain_of_command.summary]
+doc = "One-line description of the chain-of-command-guard check in the generated reference."
+value = "Refuses a new workspace for a matter that is part of a live lane's unfinished job (naming its lead), and holds the Primary's own edits inside a live lane's checkout; fresh tasks, unclear cases, dead or silent leads and overrides with a reason go through."
+
+[chain_of_command.guard_name]
+doc = "The guard id this check answers to in skip.json and in messages."
+value = "chain-of-command-guard"
+
+[chain_of_command.sw_main]
+doc = "Switch guards.chainOfCommand (default on): refuse a spawn that belongs to a live lane's job and hold the Primary's edits inside a live lane's checkout. The owner's skip.json entry for guard_name also lifts it."
+value = { section = "guards", key = "chainOfCommand", env = "ANTIHALL_CHAIN_OF_COMMAND", aliases = [], option = "", default = true }
+
+[chain_of_command.sw_owner_lift]
+doc = "Switch guards.chainOfCommandOwnerLift (default on, T-388): when the Primary's CURRENT turn was started by the owner's own typed chat message (the owner-force consent record, still the latest turn of the session: no notice, agent mail, Orca agent turn, resume order, Stop or session start since), both parts let the action through, counted as chain_of_command_passed{why=owner} and logged. A subagent's call never inherits it, a child is never held at all, and an unknown turn is no lift (fail closed; no daemon, no lift). No environment override: a variable an agent sets cannot turn it on."
+value = { section = "guards", key = "chainOfCommandOwnerLift", env = "", aliases = [], option = "", default = true }
+
+[chain_of_command.child_env]
+doc = "Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which the guard never touches."
+value = "DEVSWARM_SOURCE_BRANCH"
+
+[chain_of_command.spawn_sets]
+doc = "Word sets that make a Bash command a workspace start (every word of a set, ASCII case-insensitive). The branch is the first non-flag word after the set's last word. Same-job starts are refused."
+value = [["mesh", "spawn"], ["mesh", "create"], ["devswarm", "create"], ["devswarm", "spawn"]]
+
+[chain_of_command.warn_sets]
+doc = "Word sets of workspace starts on a host with no done signal (Orca): shared files only warn, nothing is refused."
+value = [["orca", "worktree", "create"]]
+
+[chain_of_command.script_ext_re]
+doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the word sets."
+value = '\.js$'
+
+[chain_of_command.prompt_flags]
+doc = "The flags that carry the new workspace's brief (`-p text` or `--prompt=text`)."
+value = ["-p", "--prompt"]
+
+[chain_of_command.override_flag]
+doc = "The flag that lets a start through despite a live lane's job; it needs a non-empty reason after it (`--override \"reason\"`), and the reason is recorded."
+value = "--override"
+
+[chain_of_command.flag_eq]
+doc = "The character that joins a flag and its value in one word."
+value = "="
+
+[chain_of_command.flag_prefix]
+doc = "The character every flag starts with."
+value = "-"
+
+[chain_of_command.max_commands]
+doc = "Most simple commands of one Bash call read for a workspace start; the rest are not read."
+value = 64
+min = 1
+max = 10000
+
+[chain_of_command.text_max]
+doc = "Most characters of a brief or a working_on line read for references; longer text is cut."
+value = 20000
+min = 100
+max = 1000000
+
+[chain_of_command.ref_re]
+doc = "Pattern (flags i) for an issue, task or PR reference in a brief; its first group is the number. A reference shared by the new brief and a live lane's working_on line makes the two the same job."
+value = '(?:#|\bPR[ #]?|\bpull[ #]?|\bissue[ #]?|\bT-)(\d{1,7})\b'
+
+[chain_of_command.path_re]
+doc = "Pattern (flags g) for a file path in a brief (a word holding a slash and a name). A path both the new brief and a live lane's working_on line name only warns."
+value = '[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+'
+
+[chain_of_command.min_ref_len]
+doc = "Fewest digits a reference needs to count (a one or two digit number is too common to prove a shared job)."
+value = 3
+min = 1
+max = 7
+
+[chain_of_command.summary_ext]
+doc = "File extension of the Primary's mesh summary."
+value = ".json"
+
+[chain_of_command.git_file]
+doc = "Name of a checkout's git entry (a file in a linked worktree, a directory otherwise)."
+value = ".git"
+
+[chain_of_command.git_gitdir_prefix]
+doc = "Prefix of the line of a linked worktree's git file that names its git directory."
+value = "gitdir:"
+
+[chain_of_command.git_head_file]
+doc = "Name of the file in a git directory that names the checked-out branch."
+value = "HEAD"
+
+[chain_of_command.git_ref_prefix]
+doc = "Prefix of the HEAD line that names a branch."
+value = "ref: refs/heads/"
+
+[chain_of_command.git_read_max]
+doc = "Most bytes read from a git file."
+value = 4096
+min = 64
+max = 1048576
+
+[chain_of_command.edit_tools]
+doc = "Tool names that edit a file by path (the path is in tool_input.file_path, or notebook_path for the notebook tool)."
+value = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+
+[chain_of_command.patch_tool]
+doc = "Tool name of the Codex patch tool; its edited paths are read from the patch text."
+value = "apply_patch"
+
+[chain_of_command.patch_path_re]
+doc = "Pattern (flags g) for a file line of a patch; its first group is the path."
+value = '^\*\*\* (?:Update|Add|Delete) File: (.+)$'
+
+[chain_of_command.exempt_rel]
+doc = "Folders of the caller's OWN checkout (paths relative to its root, each ending in a slash) whose files never go through part 2: the Primary's own state (handovers, history, progress, tasks, the auto handover). A lane's own folders of the same name are not exempt. Counted as chain_of_command_passed{why=own_state}."
+value = [".anti-hall/"]
+
+[chain_of_command.lead_silent_ms]
+doc = "A live lane whose oldest unread direct mail has waited this long (milliseconds) is taken as not answering: the Primary may edit in its checkout, and the pass is recorded."
+value = 900000
+min = 0
+max = 604800000
+
+[chain_of_command.mail_cmd]
+doc = "The exact mail command the order shows for a lead. Placeholder: {lead} (the lead's workspace id)."
+value = "~/.anti-hall/ah-engine/bin/ah-engine mesh send --to {lead} \"<the matter, with its issue or PR number>\""
+
+[chain_of_command.log_kind]
+doc = "Kind of the engine log line written for an override, a pass for a silent or dead lead, or an owner lift."
+value = "chain_of_command_pass"
+
+[metric.chain_of_command_blocked]
+doc = "Starts and edits the chain-of-command-guard held, by part (spawn = a start for a live lane's job, edit = a Primary edit inside a live lane's checkout, override_no_reason = an override without a reason)."
+value = { kind = "counter", unit = "calls", labels = ["part"] }
+
+[metric.chain_of_command_passed]
+doc = "Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone, own_state = an edit under chain_of_command.exempt_rel of the caller's own checkout, owner = the Primary's current turn is the owner's typed message, chain_of_command.sw_owner_lift)."
+value = { kind = "counter", unit = "calls", labels = ["why"] }
+
+[metric.chain_of_command_unknown]
+doc = "Calls where the live lanes could not be told (the guard failed open), by why (no_summary, no_brief, ambiguous_identity, odd_path)."
+value = { kind = "counter", unit = "calls", labels = ["why"] }
+
+[chain_of_command.msg_spawn_what]
+doc = "The refusal of a workspace start that is part of a live lane's job. Placeholders: {lead}, {why}."
+value = "This matter is part of the unfinished job of {lead} ({why})."
+
+[chain_of_command.msg_spawn_instead]
+doc = "The action line of a refusal. Placeholders: {cmd} (the mail command), {flag} (the override flag)."
+value = "Do now: send it to that lead, who hands it to a fresh subagent: {cmd}. If it is really separate work, start again with {flag} \"<reason>\" (the reason is recorded)."
+
+[chain_of_command.msg_noreason_what]
+doc = "The refusal of an override with no reason. Placeholder: {flag}."
+value = "{flag} needs a reason."
+
+[chain_of_command.msg_noreason_instead]
+doc = "The action line of an override with no reason. Placeholder: {flag}."
+value = "Do now: start again with {flag} \"<why this is separate work>\"."
+
+[chain_of_command.msg_warn]
+doc = "The advisory when a start shares files with live lanes but is not their job. Placeholder: {list}."
+value = "Shared files with live lanes ({list}). A fresh task still gets a fresh workspace; keep the claimed paths apart or say so in the brief."
+
+[chain_of_command.msg_edit_what]
+doc = "The hold on a Primary edit inside a live lane's checkout. Placeholders: {path}, {lead}."
+value = "{path} is inside the checkout of {lead}, a live lane: the Primary does no hands-on work in it."
+
+[chain_of_command.msg_edit_instead]
+doc = "The action line of an edit hold. Placeholder: {cmd}."
+value = "Do now: hand the change to that lead: {cmd}. Reading, reviewing, merging and releasing stay yours. If the lead does not answer in time, this hold lifts by itself."
+
+[chain_of_command.why_ref]
+doc = "The {why} when a reference is shared. Placeholder: {ref}."
+value = "both name {ref}"
+
+[chain_of_command.why_branch]
+doc = "The {why} when the branch is shared. Placeholder: {branch}."
+value = "same branch {branch}"
+|AH-END
+|AH-ENTRY-0
+channel_ratchet.toml	7582	04a262c85fec2d4ce537e84f12a02f45438c532c06388c75608cd03ef0bff2a3
 # The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
 # on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
 # (the recorded answers of the golden corpus tests/golden/<check>.jsonl through the dispatcher's own combiner, the rule engine's
@@ -2096,6 +2335,7 @@ value = [
   { check = "agent-reminders", event = "UserPromptSubmit" },
   { check = "api-guard", event = "PreToolUse" },
   { check = "auto-rotate", event = "Stop" },
+  { check = "burn-breaker", event = "PostToolUse" },
   { check = "burn-breaker", event = "PreToolUse" },
   { check = "claim-evidence-guard", event = "Stop" },
   { check = "claim-ledger", event = "Stop" },
@@ -2107,6 +2347,7 @@ value = [
   { check = "devswarm-child-turn", event = "UserPromptSubmit" },
   { check = "devswarm-parent-gate", event = "Stop" },
   { check = "devswarm-parent-reply-tracker", event = "PostToolUse" },
+  { check = "tab-open-record", event = "PostToolUse" },
   { check = "devswarm-rt-advisory", event = "UserPromptSubmit" },
   { check = "dispatch-tier", event = "PostToolUse" },
   { check = "emit-dedupe-reset", event = "SessionStart" },

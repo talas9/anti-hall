@@ -381,6 +381,14 @@ value = "anti-hall: the engine is not installed or not runnable, so `{what}` did
 doc = "Printed once per session on stderr by the thin client when the engine is unreachable (not installed, crashed, did not answer in time, marked down): the call passes through unchecked because no fallback hooks exist. Placeholders: {event}, {why}."
 value = "anti-hall: the engine did not answer this {event} call ({why}); it went through unchecked. Run `ah-engine doctor` if it keeps happening."
 
+[msg.launcher_capacity_hold_cold_engine]
+doc = "An engine command held at the cold start limit. Include the read-only advice. Placeholders include {tool} and {rule}."
+value = "anti-hall: the engine did not start in time to check this {tool} call, which may write settings or stop agents (hold rule {rule}). Nothing ran. Retry in a few seconds. The engine's read-only and local verbs (status, version, mesh send/read, inbox, heartbeat, config set --check) still go through."
+
+[msg.launcher_capacity_hold_cold]
+doc = "A risky guard call held when the launcher reached its cold start limit before the daemon was ready. Emptying this message no longer silences engine commands, which use msg.launcher_capacity_hold_cold_engine independently. Placeholders include {tool} and {rule}."
+value = "anti-hall: the engine did not start in time to check this {tool} call. It is too risky to let through unchecked (hold rule {rule}). Nothing ran. Retry in a few seconds."
+
 [msg.launcher_unreachable_why_missing]
 doc = "The {why} of the engine-unreachable notice when no engine is installed."
 value = "the engine is not installed"
@@ -446,7 +454,7 @@ doc = "Log detail for a hook call that skipped the daemon because a down marker,
 value = "skipped"
 
 [msg.client_skip_crashloop_hold]
-doc = "R0 (#969 hardening review): log detail for a hook call that skipped the daemon during a crash-loop cooldown (held for client.crashloop_hold_max_ms, which covers all of it): load, not down, so a guard call in a dispatch.capacity_hold class is held and anything else passes."
+doc = "R0 (#969 hardening review): log detail for a hook call that skipped the daemon during a crash-loop cooldown (held throughout when client.crashloop_hold_max_ms is nonzero): load, not down, so a guard call in a dispatch.capacity_hold class is held and anything else passes."
 value = "skipped_crashloop_hold"
 
 [msg.client_skip_breaker_load]
@@ -492,6 +500,10 @@ value = "{what}: {err}"
 [msg.client_bad_frame]
 doc = "Exchange failure when the reply frame was damaged. Placeholder: {err}."
 value = "bad reply frame: {err}"
+
+[msg.client_what_write]
+doc = "The request write step named in msg.client_io on a socket error or exhausted write budget."
+value = "write"
 
 [msg.client_what_stat]
 doc = "The step named in msg.client_io when the socket path cannot be examined (a permission or path error, not a missing socket)."

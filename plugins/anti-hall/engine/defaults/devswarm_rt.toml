@@ -51,7 +51,7 @@ doc = "The files of a worktree's git directory whose modification time counts as
 value = ["HEAD", "logs/HEAD"]
 
 [devswarm_rt.stall_check_min_gap_ms]
-doc = "The least time between two deadline checks for stalls: the engine re-reads the state when an active workspace's silence clock reaches stall_ms (it does not wait for the periodic reconcile), at most once per this gap."
+doc = "The least time between two deadline checks for stalls: the engine re-reads the state when an active workspace's silence clock exceeds stall_ms (it does not wait for the periodic reconcile), at most once per this gap."
 value = 15000
 unit = "ms"
 min = 1000

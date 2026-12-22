@@ -141,6 +141,8 @@ var ah = {
     enum: function (key) { return ahSet('e', key, ahHost.settingEnum); },
     str: function (key) { return ahSet('s', key, ahHost.settingStr); },
     num: function (key) { return ahSet('n', key, ahHost.settingNum); },
+    // null on an engine without the host function: the caller then says nothing about where the value came from.
+    numOverridden: function (key) { return typeof ahHost.settingNumOverridden === 'function' ? ahSet('o', key, ahHost.settingNumOverridden) : null; },
     // Like `num`, but a value below the entry's minimum is dropped (the next source is asked), the way the Node `settings.get` does.
     numStrict: function (key) { return ahSet('m', key, ahHost.settingNumStrict); },
     // The effective value of a free-text setting (its default when unset).
@@ -487,6 +489,31 @@ var spawn = {
       return { child: role === ah.cfg('harness.role_child'), primary: role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: ah.harness.ownerAgentLock(), agentOwnerAllow: ah.harness.agentOwnerAllow(), requireResolvedLookup: ah.harness.requireResolvedLookup(), proofActive: ah.harness.proofActive(), identity: id };
     } catch (e) { return null; }
   },
+  // spawn.harness() from the workspace rows the daemon already holds (ah.harness.cached): never waits on, or starts, a role lookup on this
+  // call; a missing or aged row is refreshed in the background. While the role is cold (no row held yet) `wait` decides: true answers
+  // spawn.harness() itself (it may run the lookup), false answers { cold: true } and the caller decides later. Null like spawn.harness().
+  harnessServed: function (wait) {
+    try {
+      var waited = function () { var h = spawn.harness(); if (h !== null) h.workspaceId = ah.harness.workspaceId(); return h; };
+      var i = typeof ah.harness === 'undefined' || ah.harness === null || typeof ah.harness.cached !== 'function' ? null : ah.harness.cached();
+      // An engine without the held-row lookup has no cold answer to give: ask the role itself, or every non-waiting caller would defer forever.
+      if (i === null) return waited();
+      // Waiting callers still recheck an aged non-child. Non-waiting callers can use it for advice while it refreshes.
+      var stale = i !== null && i.cold !== true && i.refresh === true && i.role !== ah.cfg('harness.role_child');
+      if (i === null || i.cold === true || (stale && (wait || i.role !== ah.cfg('harness.role_primary')))) {
+        return wait ? waited() : { cold: true, uncacheable: i !== null && i.uncacheable === true, failed: i !== null && i.failed === true };
+      }
+      var id = i.identity, unresolved = i.role === ah.cfg('harness.role_unresolved');
+      if (!unresolved && (id === null || typeof id !== 'object' || Object.keys(id).length === 0)) return null;
+      return { cold: false, staleLead: stale, child: i.role === ah.cfg('harness.role_child'), primary: i.role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: i.ownerAgentLock === true, agentOwnerAllow: Array.isArray(i.agentOwnerAllow) ? i.agentOwnerAllow : [], requireResolvedLookup: i.requireResolvedLookup === true, proofActive: i.proofActive === true, identity: id, workspaceId: i.workspaceId === undefined ? null : i.workspaceId };
+    } catch (e) { return null; }
+  },
+  // spawn.childWorkspace() through spawn.harnessServed(wait): true or false, or (only when `wait` is false) null while the role is cold.
+  childServed: function (legacyEnv, wait) {
+    var legacy = ah.env.get(legacyEnv), h = spawn.harnessServed(wait);
+    if (h === null) return legacy !== null && legacy.trim() !== '';
+    return h.cold === true ? null : h.child;
+  },
   // Whether the caller is positively the Primary: the serving harness's role, else (no harness) the legacy variable is not a child. An unresolved role is not the Primary.
   primary: function (legacyEnv) {
     var h = spawn.harness();
@@ -524,6 +551,11 @@ var spawn = {
   // when NO harness serves. null when there is none (never a blank or whitespace-only value).
   selfId: function (legacyEnv) {
     var v = spawn.harness() === null ? ah.env.get(legacyEnv) : ah.harness.workspaceId();
+    return typeof v === 'string' && v.trim() !== '' ? v : null;
+  },
+  // spawn.selfId() through spawn.harnessServed(true): the held workspace answer, the lookup only while the role is cold.
+  selfIdServed: function (legacyEnv) {
+    var h = spawn.harnessServed(true), v = h === null ? ah.env.get(legacyEnv) : h.workspaceId;
     return typeof v === 'string' && v.trim() !== '' ? v : null;
   },
   // `sanitizeSessionId`: only letters, digits, `_` and `-` survive; the unknown-session name when nothing is left.
@@ -720,8 +752,17 @@ var coordinator = {
   isCodexPayload: function (p) {
     return p !== null && typeof p === 'object' && !Array.isArray(p) && (p.tool_name === ah.cfg('coordinator_work.codex_tool') || coordinator.payloadIsCodex(p));
   },
+  // True when the engine names a Code Mode worker standing at the payload's cwd (ah.cmWorkerRole: verified identity, JSON `null` otherwise).
+  cmWorker: function (p) {
+    var cwd = p !== null && typeof p === 'object' && typeof p.cwd === 'string' ? p.cwd : '';
+    if (cwd === '' || typeof ah.cmWorkerRole !== 'function') return false;
+    try { return JSON.parse(ah.cmWorkerRole(cwd)) !== null; } catch (e) { return false; } // an unreadable answer is no worker: the guards stay on
+  },
   // True when the session is the main thread. An absent or unknown entry point is not the main thread (the Node guards fail open).
   isCoordinator: function (p) {
+    // a Code Mode worker the engine verifies (its bound agent process, never the caller's environment marker alone) is a worker on
+    // its own clone: its edits, commits and builds are its job, as a DevSwarm child's are
+    if (coordinator.cmWorker(p)) return false;
     var entry = ah.env.get(ah.cfg('coordinator_work.entrypoint_env'));
     if (entry === null) entry = '';
     if (coordinator.isCodexPayload(p)) {
@@ -874,13 +915,19 @@ var roles = {
     if (roles.agentOwnerForm(verb, args)) return { why: text.render(ah.cfg('roles.msg_agent_owner_form'), { verb: verb }), viaAllow: false };
     var r = roles.row(verb);
     if (r === null || roles.helpOnly(args)) return { why: null, viaAllow: false };
+    // the owner's standing yes (roles.standing_forms, switch roles.sw_standing): mirrors ah-engine roles::standing_lift
+    if (roles.standingLift(role, verb, args, r, spawn.harness())) return { why: null, viaAllow: false };
     var ownerRoles = ah.cfg('roles.owner_roles');
     var ownerArgs = r.owner_args || [];
-    var owner;
-    if (r.owner_first_word === true) { // the verb is the first word once --json (mesh strips it before picking its verb) and a bare `--` are set aside
-      var jsonFlag = ah.cfg('mesh_write.roles_json_flag'), verbWord = args.filter(function (a) { return a !== jsonFlag && a !== '--'; })[0];
-      owner = verbWord !== undefined && ownerArgs.indexOf(verbWord) >= 0;
-    } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
+    // the verb as each executor reads it for an owner_first_word row (roles.verbCandidates, the twin of roles::verb_candidates)
+    var words = (r.owner_first_word === true ? roles.verbCandidates(args) : args).filter(function (w) { return ownerArgs.indexOf(w) >= 0; });
+    // a self form (`self_owner_args`) of a self-only role is not owner-level: the self check below holds it to the caller's own id
+    // (mirrors roles::self_owner_form)
+    var selfArgs = r.self_owner_args || [];
+    var selfForm = (r.self_only || []).indexOf(role) >= 0 && words.length > 0 && words.every(function (w) { return selfArgs.indexOf(w) >= 0; });
+    var owner = words.length > 0 && !selfForm;
+    // the owner-verb lock below judges the call itself, not the role (as roles::lock_applies): a self form is still owner-level there
+    var ownerCall = words.length > 0;
     // a harness that locks owner-level verbs against agents (Orca: only the daemon's hardened process proof lifts it, for listed forms): every hook caller is an agent
     var h = spawn.harness();
     // `agentOwnerAllow` lists the "verb arg" owner forms a Primary may still run (every owner argument present must be listed). Mirrors ah-engine
@@ -890,18 +937,24 @@ var roles = {
     // unresolved caller is never lifted: its forced call is a refused one and needs the owner's grant like any other
     var allowed = false;
     var mayLift = h !== null && (h.proofActive === true ? h.child !== true && h.unresolved !== true : h.primary === true && h.requireResolvedLookup === true);
-    if (mayLift && owner && ownerArgs.length > 0) {
+    if (mayLift && ownerCall && ownerArgs.length > 0) {
       var present = ownerArgs.filter(function (o) { return args.indexOf(o) >= 0; });
       allowed = present.length > 0 && present.every(function (o) { return h.agentOwnerAllow.indexOf(verb + ' ' + o) >= 0; });
     }
-    var lockable = h !== null && h.ownerAgentLock === true && (owner || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }));
+    var lockable = h !== null && h.ownerAgentLock === true && (ownerCall || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }));
+    // a harness child's own archive (roles.selfFormOfChild): the hook cannot run the process proof, so the call goes on to the command
+    // line, which runs it only for a session proven to be that workspace's; it is no Primary lift, so it never mints a grant (viaAllow)
+    if (lockable && selfForm && roles.selfFormOfChild(args, selfArgs, h)) lockable = false;
     if (lockable && !allowed) return { why: text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb }), viaAllow: false };
     var lifted = lockable && allowed;
     // a listed read-only form (`form_roles`: form -> roles) is the call's one argument: it admits its extra roles and nothing else
     // (mirrors ah-engine roles::check_for `form_ok`, so the PreToolUse guard and the command line agree on `doctor --install-check`)
     var forms = r.form_roles || {};
     var formOk = args.length === 1 && Object.prototype.hasOwnProperty.call(forms, args[0]) && forms[args[0]].indexOf(role) >= 0;
-    if ((r.roles.indexOf(role) < 0 && !formOk) || (owner && ownerRoles.indexOf(role) < 0)) {
+    // a listed subcommand (`sub_roles`: subcommand -> roles) is the call's first argument: its extra roles, never owner-level (mirrors roles::check_for `sub_ok`)
+    var subs = r.sub_roles || {};
+    var subOk = !owner && args.length > 0 && Object.prototype.hasOwnProperty.call(subs, args[0]) && subs[args[0]].indexOf(role) >= 0;
+    if ((r.roles.indexOf(role) < 0 && !formOk && !subOk) || (owner && ownerRoles.indexOf(role) < 0)) {
       var pool = owner ? r.roles.filter(function (x) { return ownerRoles.indexOf(x) >= 0; }) : r.roles;
       return { why: text.render(ah.cfg('roles.msg_refuse'), {
         verb: verb, role: role, allowed: pool.join(', '),
@@ -929,6 +982,35 @@ var roles = {
     }
     return { why: null, viaAllow: lifted };
   },
+  // Whether the call is exactly a self verb and the child's own id (the JSON flag aside), under a harness whose process proof runs.
+  // Mirrors roles::child_self_form; `selfForm` in judge already held the role to a self-only one (never a subagent).
+  selfFormOfChild: function (args, selfArgs, h) {
+    if (h.child !== true || h.unresolved === true || h.proofActive !== true) return false;
+    var json = ah.cfg('mesh_write.roles_json_flag'), me = spawn.selfId(ah.cfg('roles.builder_env'));
+    var words = args.filter(function (a) { return a !== json; });
+    return me !== null && words.length === 2 && selfArgs.indexOf(words[0]) >= 0 && words[1] === me;
+  },
+  // Whether `args` carry `flag` (`--flag` or `--flag=value`).
+  carries: function (args, flag) { return args.some(function (a) { return a === flag || a.indexOf(flag + '=') === 0; }); },
+  // Whether the call is a roles.standing_forms form (every `require` argument, no `refuse` one) and the standing yes is on.
+  standingForm: function (verb, args) {
+    if (!ah.settings.bool('roles.sw_standing')) return false;
+    var forms = ah.cfg('roles.standing_forms');
+    if (!Object.prototype.hasOwnProperty.call(forms, verb)) return false;
+    var req = forms[verb].require || [], refuse = forms[verb].refuse || [];
+    return req.length > 0 && req.every(function (f) { return roles.carries(args, f); }) && !refuse.some(function (f) { return roles.carries(args, f); });
+  },
+  // Whether the standing yes lifts this call of a locking harness (mirrors ah-engine roles::standing_lift). The hook cannot run the
+  // daemon's process proof: under an active proof an owner role, or a role the cwd lookup could not place (`unresolved`: the call may
+  // run in a scratch clone), passes here and the command line proves the calling session; otherwise the lookup must have resolved the
+  // Primary. A child, a subagent and a workspace child are never lifted.
+  standingLift: function (role, verb, args, r, h) {
+    if (h === null || h.ownerAgentLock !== true || h.child === true) return false;
+    var ownerRoles = ah.cfg('roles.owner_roles');
+    var owner = ownerRoles.indexOf(role) >= 0 && r.roles.indexOf(role) >= 0;
+    var who = h.proofActive === true ? (owner || role === ah.cfg('harness.role_unresolved')) : (owner && h.primary === true && h.requireResolvedLookup === true);
+    return who && roles.standingForm(verb, args);
+  },
   // Whether one of the verb's roles.agent_owner_forms arguments is present (`--flag` or `--flag=value`).
   agentOwnerForm: function (verb, args) {
     // the key lives in roles_owner.toml, which the pristine copy carries, so it is always readable (no fallback needed here)
@@ -937,7 +1019,19 @@ var roles = {
     var flags = forms[verb];
     return args.some(function (a) { return flags.some(function (f) { return a === f || a.indexOf(f + '=') === 0; }); });
   },
-  // The words that are not flags, split as the mesh command line splits them (mesh_write.value_required_flags / boolean_only_flags).
+  // The words an owner_first_word row judges as the verb (mirrors roles::verb_candidates in roles.rs): the store reader and the workspace
+  // front take the first word once --json and a bare `--` are set aside, the mesh front the first word once every flag has taken its
+  // value (bareWords); each reading's first word counts, and the word after a help verb too.
+  verbCandidates: function (args) {
+    var json = ah.cfg('mesh_write.roles_json_flag'), help = ah.cfg('mesh_write.verb_help');
+    var out = [];
+    [args.filter(function (a) { return a !== json && a !== '--'; }), roles.bareWords(args)].forEach(function (words) {
+      out = out.concat(words.slice(0, words[0] === help ? 2 : 1));
+    });
+    return out;
+  },
+  // The words that are not flags, split as the mesh command line splits them (mesh_write.value_required_flags / boolean_only_flags;
+  // mirrors roles::mesh_tokens, the splitter the mesh front's parser uses).
   bareWords: function (args) {
     var required = ah.cfg('mesh_write.value_required_flags'), boolean = ah.cfg('mesh_write.boolean_only_flags');
     var words = [];
@@ -1045,11 +1139,29 @@ var roles = {
     // a file-descriptor duplication (`2>&1`, `>&2`, `2>&-`) opens no file and runs nothing: it is no redirect here (end-anchored: `>&1x` writes a file named 1x)
     if (/[|<>`]|\$\(/.test(bare.replace(/\|\|/g, '').replace(/[0-9]*[<>]&(?:[0-9]+|-)(?=[\s;&|)]|$)/g, ''))) return false;
     if (spans.some(function (x) { return x.kind === '"' && /\$\(|`/.test(cmd.slice(x.s + 1, x.e)); })) return false;
-    var progs = ah.cfg('roles.text_programs'), chain = ah.cfg('roles.text_chain_programs'), flags = ah.cfg('roles.text_flags');
-    var subs = function (w) { return Object.prototype.hasOwnProperty.call(flags, w[0]) ? (Object.prototype.hasOwnProperty.call(flags[w[0]], w[1]) ? flags[w[0]][w[1]] : null) : []; };
+    // The released roles fallback predates these exemptions. Without the full
+    // policy, keep judging the candidate call under the pinned role matrix.
+    var progs, chain, flags;
+    try {
+      progs = ah.cfg('roles.text_programs');
+      chain = ah.cfg('roles.text_chain_programs');
+      flags = ah.cfg('roles.text_flags');
+    } catch (e) { return false; }
+    var has = function (obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); };
+    var program = function (w) { return progs.indexOf(w[0]) >= 0 ? shellScan.basename(w[0]) : w[0]; };
+    var subs = function (w) {
+      var prog = program(w);
+      if (!has(flags, prog)) return [];
+      var byName = flags[prog], pair = w.slice(1, 3).join(' ');
+      if (has(byName, pair)) return byName[pair];
+      return has(byName, w[1]) ? byName[w[1]] : null;
+    };
     var plain = function (seg) {
-      var r = seg.raws[0];
-      return !roles.dynamicWord(r) && !/['"\\]/.test(r) && (chain.indexOf(seg.words[0]) >= 0 || (progs.indexOf(seg.words[0]) >= 0 && subs(seg.words) !== null));
+      var r = seg.raws[0], w = seg.words, prog = program(w);
+      if (prog !== w[0]) {
+        if (r !== w[0] && r !== "'" + w[0] + "'" && r !== '"' + w[0] + '"') return false;
+      } else if (roles.dynamicWord(r) || /['"\\]/.test(r)) return false;
+      return chain.indexOf(prog) >= 0 || (progs.indexOf(prog) >= 0 && subs(w) !== null);
     };
     if (!laneWaste.split(cmd).every(plain)) return false;
     // the quote's own simple command: the word it sits in (glued to the word before it, `'it'\\''s ...` or `--body="..."`, or a new word)
@@ -1057,9 +1169,10 @@ var roles = {
     if (/(?:^|[;&(\n])\s*$/.test(head)) return false;
     var segs = laneWaste.split(cmd.slice(0, q.s)), seg = segs[segs.length - 1], glued = !/\s$/.test(head);
     var w = seg ? seg.words : [], at = glued ? w.length - 1 : w.length;
-    if (!seg || at < 1 || progs.indexOf(w[0]) < 0) return false;
+    if (!seg || at < 1 || progs.indexOf(program(w)) < 0) return false;
     var allowed = subs(w);
-    if (!Object.prototype.hasOwnProperty.call(flags, w[0])) return true;
+    if (!has(flags, program(w))) return true;
+    if (allowed === null) return false;
     // a text flag, or a bundle of single-letter flags ending in a listed one (`-am`, `-qm`: the last letter takes the value)
     var textFlag = function (f) {
       return allowed.indexOf(f) >= 0 || (/^-[A-Za-z]+$/.test(f) && f.length > 2 && allowed.indexOf('-' + f.slice(-1)) >= 0);
@@ -1251,6 +1364,9 @@ var roles = {
         if (words.length === 0) continue;
         var prog = words[0], base = shellScan.basename(prog);
         var engine = roles.isEngineProgram(prog) && !roles.dynamicWord(base);
+        // a repository script that wraps one engine verb (roles.engine_scripts) is judged as that call
+        var wrapped = engine ? null : roles.scriptCall(words, shells, flagRe);
+        if (wrapped !== null) { out.push(wrapped); continue; }
         if (!engine) {
           if (roles.dynamicWord(prog)) out.push({ program: prog, verb: null, args: words.slice(1), hook: false, dynamic: true });
           continue;
@@ -1267,6 +1383,23 @@ var roles = {
     };
     visit(cmd, 0, {});
     return out;
+  },
+  // The engine call a command's words stand for when they run a roles.engine_scripts script (as the program, or as the script of a
+  // listed shell; `sh -c` bodies are read as commands elsewhere), else null. Its path may still hold a variable: the file name decides.
+  scriptCall: function (words, shells, flagRe) {
+    var scripts = ah.cfg('roles.engine_scripts'), at = 0;
+    if (shells.indexOf(shellScan.basename(words[0])) >= 0) {
+      for (at = 1; at < words.length && words[at].charAt(0) === '-'; at++) if (ah.re.test(flagRe, 'r', words[at])) return null;
+    }
+    if (at >= words.length) return null;
+    var name = shellScan.basename(words[at]);
+    if (!Object.prototype.hasOwnProperty.call(scripts, name)) return null;
+    var s = scripts[name], modes = s.modes || {}, pass = s.pass || [], args = [];
+    laneWaste.stripRedirects(words.slice(at + 1)).forEach(function (w) {
+      if (Object.prototype.hasOwnProperty.call(modes, w)) args = args.concat(modes[w]);
+      else if (pass.indexOf(w) >= 0) args.push(w);
+    });
+    return { program: words[at], verb: s.verb, args: args, hook: false, dynamic: false };
   },
   // Whether the words of a command built at run time make it an owner-force or hook call: the force flag, the hook verb, a hook event
   // name or one of owner_force.dynamic_markers (also as `--marker=value`).

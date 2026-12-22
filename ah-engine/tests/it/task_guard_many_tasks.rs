@@ -35,7 +35,7 @@ fn many_open_tasks_give_the_same_verdict() {
     let env = RequestEnv::from_pairs(vec![("HOME".to_string(), real.to_string_lossy().into_owned())]);
     let payload = json!({"cwd": real, "hook_event_name": "Stop", "session_id": "s1", "transcript_path": tp});
     let verdict = format!("{:?}", ah_engine::script::run_forced("task-guard", &payload, &json!({}), "Stop", &env));
-    assert!(verdict.contains("block"), "open tasks block the Stop: {verdict}");
+    assert!(verdict.contains("systemMessage") && !verdict.contains("decision"), "the shipped mode must only advise: {verdict}");
     // 300 tasks, every third one waiting on the owner: 200 are left for the block (the same on the unmemoized reads, measured on origin/dev)
     assert!(verdict.contains("200 open tasks"), "the owner-waiting tasks are left out: {verdict}");
     std::fs::remove_dir_all(&home).ok();

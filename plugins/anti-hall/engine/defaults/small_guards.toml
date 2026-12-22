@@ -318,9 +318,16 @@ value = [
   '(^|[\\/])migrate[\\/]',
   '[._-]migration[s]?\.[a-z]+$',
   '(^|[\\/])(auth|authn|authz)[\\/]',
-  '[._-](auth|authn|authz|login|session|password|credential|token|secret)s?\.[a-z]+$',
   '(^|[\\/])(security|crypto)[\\/]',
 ]
+
+[ship_it.auth_file]
+doc = "Authentication and credential filenames, matched on the base name."
+value = '[._-](auth|authn|authz|login|session|password|credential|token|secret)s?\.[a-z]+$'
+
+[ship_it.design_tokens]
+doc = "Python colour maps exempt from the credential suffix rule only. Protected directories still apply."
+value = '^_?(brand|design|colou?r)_tokens\.py$'
 
 [ship_it.non_code_name]
 doc = "Lower-cased base name that is never gated (the plan file itself)."
@@ -332,7 +339,7 @@ value = '\.(md|mdx|markdown|txt|rst)$'
 
 [ship_it.non_code_test_file]
 doc = "Regex source (case-insensitive), tested on the lower-cased base name, for test file names that are never gated."
-value = '\.(test|spec)\.[a-z0-9]+$'
+value = '\.(test|spec)\.[a-z0-9]+$|^test_.*\.py$'
 
 [ship_it.non_code_test_dir]
 doc = "Regex source (case-insensitive), tested on the whole path, for test directories that are never gated."
@@ -2381,7 +2388,7 @@ value = { "burn-breaker" = "Further work needs a saved outcome.", "edit-guard" =
 
 [guardkit.brief_instead]
 doc = "Short actions; full instructions are saved in the details file."
-value = { "burn-breaker" = "Save working changes in a commit, or write your report and stop.", "edit-guard" = "Hand the edit to a helper agent.", "command-guard" = "hand the command to a helper agent." }
+value = { "burn-breaker" = "Commit with `git -C /path commit -m ...` (a commit lifts the pause at once), or write your report and stop.", "edit-guard" = "Hand the edit to a helper agent.", "command-guard" = "hand the command to a helper agent." }
 
 [guardkit.long_instructions]
 doc = "Full instructions retained when visible guard text is shortened; placeholders describe the original command fields. Saved only in details files."

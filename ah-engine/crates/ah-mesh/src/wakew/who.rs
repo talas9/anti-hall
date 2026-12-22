@@ -45,6 +45,29 @@ impl Proc {
         matches!(get_setting(&self.st, defaults::raw(key), None, &self.root), Ok(Some(Value::Bool(false))))
     }
 
+    /// [`Proc::switched_off`] whose unset switch follows the serving host: `agent_tracker.wake_host_default` names the value per harness
+    /// (`default` for any other), the same table the session tracker's reminders read. A value the owner set wins. The host is the
+    /// watcher's own environment's.
+    pub fn switched_off_by_host(&self, key: &str) -> bool {
+        self.switched_off_for_host(key, None)
+    }
+
+    /// [`Proc::switched_off_by_host`] with the host of the watched session given when it was resolved for both halves (`Some(None)`: no
+    /// harness serves it); `None` reads it from this process's environment.
+    pub fn switched_off_for_host(&self, key: &str, host: Option<Option<&str>>) -> bool {
+        let own;
+        let host = match host {
+            Some(h) => h,
+            None => {
+                own = harness_of(self).name;
+                own.as_deref()
+            }
+        };
+        let entry = defaults::raw(key);
+        let fallback = crate::checks::guardkit::settings::host_switch_default(defaults::raw("agent_tracker.wake_host_default"), entry, host);
+        matches!(get_setting(&self.st, entry, Some(Value::Bool(fallback)), &self.root), Ok(Some(Value::Bool(false))))
+    }
+
     /// Wake coalescing for a watcher of `role` (GH #884): `Some(rewake ms)` when `devswarm.wakeWatchCoalesce` is on and the role is
     /// one of `wake_watch.coalesce_roles`, else `None`.
     pub fn coalesce_ms(&self, role: &str) -> Option<f64> {
@@ -323,6 +346,40 @@ mod tests {
         assert_eq!(identity.id.len(), 64);
         h.identity.insert("mesh_workspace_id".into(), Some("unsafe::/id".into()));
         assert!(resolve_identity_for(&p, &h).unwrap().is_none());
+    }
+
+    /// The mesh half's arming gate follows the serving host like the session watcher's: on Orca the unset switch is off, a stored
+    /// `devswarm_wake_watch=true` option (the entry's own default value, but the owner's choice) turns it on, and off stays off.
+    #[test]
+    fn on_orca_the_mesh_half_is_off_until_the_owner_sets_devswarm_wake_watch() {
+        if !crate::harness_fixture::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-who-orca-switch-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let key = format!("{}{}", defaults::text("guardkit.plugin_option_prefix"), "devswarm_wake_watch".to_ascii_uppercase());
+        let proc_of = |markers: &[(&str, &str)], extra: &[(&str, &str)]| {
+            let mut env: Env = markers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let st_env: Env = env.iter().map(|(k, v)| (k.clone(), v.clone())).chain(extra.iter().map(|(k, v)| (k.to_string(), v.to_string()))).collect();
+            env.extend(st_env.clone());
+            Proc {
+                home: home.clone(),
+                cwd: crate::repo::root().display().to_string(),
+                env,
+                st: Settings { home: home.display().to_string(), env: st_env },
+                root: String::new(),
+            }
+        };
+        let orca = [("ORCA_AGENT_SESSION_ID", "orca-s")];
+        assert!(proc_of(&orca, &[]).switched_off_by_host("wake_watch.set_enabled"), "unset on Orca is off");
+        assert!(!proc_of(&orca, &[(key.as_str(), "true")]).switched_off_by_host("wake_watch.set_enabled"), "an explicit true enables Orca");
+        assert!(proc_of(&orca, &[(key.as_str(), "false")]).switched_off_by_host("wake_watch.set_enabled"), "an explicit false stays off");
+        assert!(!proc_of(&[], &[]).switched_off_by_host("wake_watch.set_enabled"), "unset elsewhere is on");
+        // the merged runner hands the watched session's host: it decides, not this process's own markers (review2 P1 2)
+        assert!(proc_of(&[], &[]).switched_off_for_host("wake_watch.set_enabled", Some(Some("orca"))), "a watched Orca session, a marker-free watcher: off");
+        assert!(!proc_of(&orca, &[]).switched_off_for_host("wake_watch.set_enabled", Some(None)), "a watched plain session, an Orca-marked watcher: on");
+        assert!(!proc_of(&orca, &[(key.as_str(), "true")]).switched_off_for_host("wake_watch.set_enabled", Some(Some("orca"))), "the owner's value still wins");
     }
 
     #[test]

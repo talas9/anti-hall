@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-ctxbudget.toml	80815	9f6d8475392370a4be099ac15732d18ea1d63da216928b874365ee90c6a8f9fe
+ctxbudget.toml	86008	8278fe85d1d7de073a81aa02945a222e2a7a8e87afee76fbc4166beaf2b46b2f
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -688,7 +688,7 @@ value = "ask whether to save the work for after {reset}."
 
 [ctxbudget.ah_gate_allowed]
 doc = "The gate's Allowed line."
-value = "a quick question, finishing the in-flight task the handover names, or spawning a DevSwarm workspace (it runs in its own context)."
+value = "a quick question, finishing the in-flight task the handover names, or spawning a workspace (it runs in its own context)."
 
 [ctxbudget.ah_gate_override]
 doc = "The gate's override line."
@@ -759,7 +759,7 @@ doc = "Context readings the hook writer stored (GH #1310, autoHandover.contextPc
 value = { kind = "counter", unit = "writes", labels = ["source"] }
 
 [metric.auto_handover_fired]
-doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the PreToolUse-side prefix (ctxbudget.ah_via_pretool_prefix) when fresh-pretool fired it mid-turn, or with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
+doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the PreToolUse-side prefix (ctxbudget.ah_via_pretool_prefix) when fresh-pretool fired it mid-turn, or with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
 value = { kind = "counter", unit = "fires", labels = ["via"] }
 
 [ctxbudget.ah_gate_profile]
@@ -1015,6 +1015,10 @@ value = ".pretool-claim-"
 doc = "GH #1356 slice 2: the name ending of fresh-pretool's fire claim (after the evaluation time). Claims the per-call sweep misses (a session that ended) are removed by the migrate.retention_sweeps row sweep-auto-handover-claims."
 value = ".pretool-claim"
 
+[ctxbudget.fresh_pretool_due_suffix]
+doc = "The name part (after the session or subagent tag, before the last evaluation time) of fresh-pretool's evaluation reservation in the latch folder, ending in ctxbudget.fresh_pretool_claim_ext. Concurrent tool calls that find an evaluation due all read the same last time; only the call that creates this file (created only when absent) measures and stamps, the others allow at once. Swept like the fire claims."
+value = ".pretool-due-"
+
 [ctxbudget.fresh_pretool_claim_sweep]
 doc = "GH #1356 slice 2: at most this many of a session's fire claims older than ctxbudget.fresh_pretool_interval_ms are removed per evaluation."
 value = 8
@@ -1034,6 +1038,34 @@ value = ["git status", "git log", "git diff", "git show", "git rev-parse", "git 
 [ctxbudget.fresh_block_late_shell]
 doc = "GH #1442: the same list past the latest rotation point: only what saves finished work."
 value = ["git status", "git add", "git commit", "git push"]
+
+[ctxbudget.fresh_block_wrapper_tools]
+doc = "T-1123: Claude Code Mode's own tools. REPL runs a script whose every inner call fires PreToolUse again under its usual tool name (Bash, Write, SendMessage, ...), so this guard still checks each inner call on its own; Poll only reads the output of a script already running. Past the hard stop (and the latest rotation point) both are let through: a Code Mode session has no other tools, so refusing them leaves it no way to write its handover, mail its parent or read its inbox."
+value = ["REPL", "Poll"]
+
+[ctxbudget.fresh_block_mesh_shell]
+doc = "T-1123: the mailbox commands a session past its hard stop (and past the latest rotation point) may still run, one at a time and unchained (ctxbudget.fresh_block_chain_re), not counted as reports: the command's first words must be one of bins ({bin}: the engine binary) followed by one of verbs, and no later word may be an argument of deny (the full listing would fill what is left of the context)."
+value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["mesh inbox pull", "mesh inbox read", "mesh inbox ack", "mesh inbox count", "mesh heartbeat"], deny = ["--full"] }
+
+[ctxbudget.fresh_block_mesh_text]
+doc = "T-1123: how the hard stop names the mailbox commands it allows (ctxbudget.fresh_block_mesh_shell)."
+value = "your mailbox (`ah-engine mesh inbox pull|read|ack|count <id>`, `ah-engine mesh heartbeat <id>`)"
+
+[ctxbudget.fresh_block_dogfood_shell]
+doc = "The anti-hall report commands a session past its hard stop (and past the latest rotation point) and a subagent at its point may always run, one at a time and unchained (ctxbudget.fresh_block_chain_re), not counted as reports to the parent: the command's first words must be one of bins ({bin}: the engine binary) followed by one of verbs, and no later word may be an argument of deny. An agent must always be able to report an anti-hall defect, in every state."
+value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["defect dogfood", "defect report"], deny = [] }
+
+[ctxbudget.fresh_block_dogfood_path]
+doc = "The dogfood inbox ({home}: the home directory, {base}: paths.base_dir, {file}: defect.dogfood_file, the file `defect dogfood` appends to): a Write, Edit or MultiEdit (Codex: apply_patch) of exactly this file passes past the hard stop, past the latest rotation point and at a subagent's point. An anti-hall report is never refused."
+value = "{home}/{base}/{file}"
+
+[ctxbudget.fresh_block_dogfood_text]
+doc = "How the hard stop names the anti-hall report it always allows (ctxbudget.fresh_block_dogfood_shell, ctxbudget.fresh_block_dogfood_path). One line, the text in single quotes: a newline, or a backtick or $( outside single quotes, is refused."
+value = "an anti-hall report, never refused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line, text in single quotes)"
+
+[ctxbudget.fresh_block_code_mode_text]
+doc = "T-1123: the hard stop's line for a Code Mode session: the REPL still runs, and each call inside it is checked alone."
+value = "In Code Mode the REPL still runs and each call in it is checked alone: one `$` command per call, absolute paths, no `cd ... &&`."
 
 [ctxbudget.fresh_block_dir_flag]
 doc = "GH #1442: the option that names the folder a command works in (`git -C <folder> commit`): past the hard stop it is read as if it were not there, because a subagent cannot change its folder."
@@ -1108,12 +1140,12 @@ doc = "Why the hard stop refuses."
 value = "A session is never compacted: from here only its handover is left to do."
 
 [ctxbudget.ah_block_instead]
-doc = "What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {report} (ctxbudget.fresh_block_report_text), {next}."
-value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; {report}. Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
+doc = "What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {mesh} (ctxbudget.fresh_block_mesh_text), {report} (ctxbudget.fresh_block_report_text), {dogfood} (ctxbudget.fresh_block_dogfood_text), {codemode} (ctxbudget.fresh_block_code_mode_text), {next}."
+value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; {mesh}; {report}; {dogfood}. {codemode} Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
 
 [ctxbudget.ah_block_instead_late]
 doc = "The same past the latest rotation point (clearTokens of cb.fit), where reading is refused too. Placeholders as ctxbudget.ah_block_instead."
-value = "pause all actions. Allowed now: {free}; writing the handover {file} ({writes}); one shell command at a time: {shell}; {report}. Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
+value = "pause all actions. Allowed now: {free}; writing the handover {file} ({writes}); one shell command at a time: {shell}; {mesh}; {report}; {dogfood}. {codemode} Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
 
 [ctxbudget.ah_block_next_chat]
 doc = "The last step where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd)."
@@ -1141,7 +1173,7 @@ value = "A subagent cannot be cleared and is never compacted; its parent starts 
 
 [ctxbudget.ah_agent_instead]
 doc = "What a subagent does then."
-value = "finish the step in hand, commit (and push, if that is your task) what is done, then reply with your final report and stop. Start it with \"HANDED BACK (context limit):\" and give: what is done (files, commits), what is left, the exact next step, and what a fresh agent must know."
+value = "finish the step in hand, commit (and push, if that is your task) what is done, then reply with your final report and stop. Start it with \"HANDED BACK (context limit):\" and give: what is done (files, commits), what is left, the exact next step, and what a fresh agent must know. An anti-hall report always passes: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line, text in single quotes)."
 
 [ctxbudget.ah_via_agent]
 doc = "The crossing label of a subagent's order in metric.auto_handover_fired."
@@ -1203,6 +1235,10 @@ value = "Wrap up: finish and push the current PR, write a handover and report DO
 doc = "Why the runtime-cap warning is given (the why of rule ctxbudget.fresh_rt; the finish order uses the workspace finish order's why, ctxbudget.ah_why_workspace)."
 value = "a workspace past its runtime cap is closed and replaced by a fresh one, never extended (GH #1129)"
 
+[metric.fresh_pretool_stamp_failed]
+doc = "fresh-pretool rate-limit stamps (a session's evaluation time, a subagent's state) that could not be written. The evaluation reservation still holds concurrent calls off until it is swept one interval later."
+value = { kind = "counter", unit = "writes", labels = [] }
+
 [metric.fresh_rt_fired]
 doc = "Runtime-cap notices given to a child workspace session, by tier (warn, hard)."
 value = { kind = "counter", unit = "fires", labels = ["tier"] }
@@ -1260,9 +1296,20 @@ doc = "Codex helper interruption as a plain, flattened or namespaced tool."
 value = ["interrupt_agent", "collaborationinterrupt_agent", "collaboration.interrupt_agent"]
 
 [ctxbudget.codex_fallback_limit]
-doc = "When Codex gives no explicit compaction limit, cap the handover calculation at this many tokens or the real window if smaller, before subtracting handover_gap_tokens."
+doc = "Base compaction estimate when Codex gives no explicit limit. A child lane may raise this with codex_lane_fallback_pct. The real window caps the estimate before handover_gap_tokens is subtracted."
 value = 200000
 unit = "tokens"
+
+[ctxbudget.codex_lane_fallback_pct]
+doc = "For a Codex child with a measured rollout window and no explicit compaction limit, use the larger of this percent of the window and codex_fallback_limit. Zero keeps the fixed fallback. The handover token and percent caps still apply."
+value = 80
+unit = "percent"
+min = 0
+max = 100
+
+[ctxbudget.ah_lane_origin]
+doc = "How a workspace handover names the winning setting and distinguishes an override from its default."
+value = { default = "{key} (default)", overridden = "{key} (overridden)", codex = "model_auto_compact_token_limit", base = "ctxbudget.codex_fallback_limit", scaled = "ctxbudget.codex_lane_fallback_pct" }
 
 [ctxbudget.codex_usage_misses]
 doc = "One byte per Codex spawn checked without a current usage sample. Doctor reports the count without reading any session or usage data."

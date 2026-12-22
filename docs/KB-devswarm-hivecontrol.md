@@ -2158,7 +2158,7 @@ path, so the correctness fix also removed a ~127x cost and dropped the 15,700-li
 
 # PARENT: after verifying merged+tested+deployed per ITS OWN repo policy (anti-hall does
 # not check this), ask the child to archive — SEND-ONLY, never archives itself:
-~/.anti-hall/ah-engine/bin/ah-engine devswarm archive-request child-1 --reason "shipped in v1.2.0"
+~/.anti-hall/ah-engine/bin/ah-engine workspace archive-request child-1 --reason "shipped in v1.2.0"
 
 # CHILD: sees the [[ANTIHALL_ARCHIVE_REQUEST]] marker via its per-turn unread surfacing,
 # confirms with ITS OWN user, then (and only then) archives:
@@ -2200,7 +2200,7 @@ Codex-parity caveat above):**
 ~/.anti-hall/ah-engine/bin/ah-engine devswarm merge
 
 # archive-request is now a direct store write — zero hivecontrol calls, no --child-branch:
-~/.anti-hall/ah-engine/bin/ah-engine devswarm archive-request child-1 --reason "shipped in v1.2.0"
+~/.anti-hall/ah-engine/bin/ah-engine workspace archive-request child-1 --reason "shipped in v1.2.0"
 
 # roster now also surfaces a hivecontrol-spawned child that hasn't self-registered yet:
 ~/.anti-hall/ah-engine/bin/ah-engine mesh roster                 # entries carry source:'store'|'native'

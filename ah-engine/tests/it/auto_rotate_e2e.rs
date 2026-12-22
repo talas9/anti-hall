@@ -316,9 +316,16 @@ esac
         for file in walk(&self.repo.join(".anti-hall")).into_iter().chain(walk(&self.repo.join("sub"))) {
             let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default();
             let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file());
-            let newer = std::fs::symlink_metadata(&file).and_then(|m| m.modified()).is_ok_and(|t| t > std::time::SystemTime::now() - std::time::Duration::from_secs(60));
+            let newer = std::fs::symlink_metadata(&file)
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t > std::time::SystemTime::now() - std::time::Duration::from_secs(60));
             if name.starts_with("HANDOVER") && regular && newer {
-                std::fs::OpenOptions::new().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&file)
+                    .unwrap()
+                    .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+                    .unwrap();
             }
         }
         self.job_now(brk)
@@ -358,15 +365,7 @@ fn all_conditions_met_leads_to_exactly_one_clear_to_the_sessions_own_chat() {
 
 #[test]
 fn each_failing_condition_sends_nothing() {
-    for brk in [
-        Break::SwitchOff,
-        Break::HeadlessChild,
-        Break::StaleHandover,
-        Break::TerminalSurface,
-        Break::CapReached,
-        Break::CapByFailures,
-        Break::Skipped,
-    ] {
+    for brk in [Break::SwitchOff, Break::HeadlessChild, Break::StaleHandover, Break::TerminalSurface, Break::CapReached, Break::CapByFailures, Break::Skipped] {
         let e = Env::new(&format!("{brk:?}"), brk);
         e.stop(brk);
         let out = e.job(brk);
@@ -690,9 +689,11 @@ fn every_step_comes_before_the_real_compaction() {
     std::fs::write(e.home().join(".anti-hall/settings.json"), "{}").unwrap(); // as shipped
     let call = |tokens: u64, tool: &str, input: serde_json::Value| {
         std::fs::remove_file(e.home().join(format!(".anti-hall/auto-handover/{SID}.pretool-at"))).ok();
+        free_reservations(&e);
         let p = e.home().join(format!(".anti-hall/context-pct/{SID}.json"));
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, serde_json::json!({"pct": tokens as f64 / 10_000.0, "usedTokens": tokens, "maxTokens": 1_000_000, "ts": now_ms()}).to_string()).unwrap();
+        std::fs::write(p, serde_json::json!({"pct": tokens as f64 / 10_000.0, "usedTokens": tokens, "maxTokens": 1_000_000, "ts": now_ms()}).to_string())
+            .unwrap();
         let payload = serde_json::json!({"session_id": SID, "hook_event_name": "PreToolUse", "cwd": e.repo, "transcript_path": e.dir.join("tr.jsonl"), "tool_name": tool, "tool_input": input});
         let mut c = e.cmd(&["hook", "--event", "PreToolUse"], Break::None);
         c.envs(host);
@@ -739,7 +740,8 @@ fn own_background_work_is_ordered_to_stop_before_the_clear() {
     assert!(!a.stop_tasks(Break::None, true, Some(serde_json::json!([agent]))).contains("ag1"));
     let mut r = req(&a);
     assert!(wait(&r) == 120_000 && r["running"] == serde_json::json!(["ag1 Review it"]), "{r}");
-    let latch: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(a.home().join(format!(".anti-hall/auto-handover/{SID}.json"))).unwrap()).unwrap();
+    let latch: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(a.home().join(format!(".anti-hall/auto-handover/{SID}.json"))).unwrap()).unwrap();
     r["askedAt"] = latch["firedAt"].as_u64().unwrap().into(); // two minutes ago
     std::fs::write(a.request_path(), r.to_string()).unwrap();
     assert!(a.stop_tasks(Break::None, false, Some(serde_json::json!([agent]))).contains("agents too"), "past their hold");
@@ -958,7 +960,8 @@ fn every_surface_gets_the_same_freshness_decision_differing_only_where_it_cannot
         // the first crossing (UserPromptSubmit): every surface fires; a child gets the finish order, never compact advice
         e.unfire();
         let fire = e.prompt();
-        assert!(fire.contains("at the 146K point of this session (set by autoHandover.pct)"), "{surface:?}: no fire at the shared point: {fire}");
+        let key = if finish || surface == Surface::OrcaChild { "autoHandover.pct (overridden)" } else { "autoHandover.pct" };
+        assert!(fire.contains(&format!("at the 146K point of this session (set by {key})")), "{surface:?}: no fire at the shared point: {fire}");
         assert!(fire.contains("handover"), "{surface:?}: the fire does not order the handover first: {fire}");
         let is_finish = fire.contains("report DONE to the Primary") && fire.contains(" mesh done --summary");
         assert_eq!(is_finish, finish, "{surface:?} ({why}): {fire}");
@@ -973,6 +976,45 @@ fn every_surface_gets_the_same_freshness_decision_differing_only_where_it_cannot
             assert!(m.contains("child_finish"), "{surface:?}: no child_finish outcome: {m}");
         }
     }
+}
+
+#[test]
+fn unchanged_chat_prompts_and_stop_share_one_handover_order() {
+    let e = Env::on("chat-once", Surface::ChatPrimary);
+    std::fs::rename(e.repo.join(".anti-hall/handovers"), e.dir.join("previous")).unwrap();
+    e.unfire();
+    let order = "write the ah handover and pause all actions";
+    assert!(e.prompt().contains(order));
+    let path = e.home().join(format!(".anti-hall/auto-handover/{SID}.json"));
+    let fired = std::fs::read(&path).unwrap();
+    assert!(!e.prompt().contains(order));
+    assert!(!e.stop_out().contains(order));
+    assert_eq!(std::fs::read(path).unwrap(), fired);
+    assert!(!e.request_path().exists(), "no clear without a saved handover");
+
+    e.session(Break::StaleHandover);
+    assert!(e.prompt().contains(order));
+    assert!(!e.stop_out().contains(order));
+    assert!(!e.prompt().contains(order));
+    assert!(!e.request_path().exists(), "work after the handover needs a refresh");
+}
+
+#[test]
+fn chat_orders_repeat_once_per_urgency_zone_across_hook_sides() {
+    let e = Env::on("chat-zones", Surface::ChatPrimary);
+    std::fs::rename(e.repo.join(".anti-hall/handovers"), e.dir.join("previous")).unwrap();
+    e.unfire();
+    let order = "write the ah handover and pause all actions";
+    // Same unsaved handover throughout. Alternate which hook observes each crossing first.
+    for (tokens, stop_first) in [(149_000, false), (153_000, true), (160_000, false)] {
+        e.ctx(tokens);
+        let first = if stop_first { e.stop_out() } else { e.prompt() };
+        assert!(first.contains(order), "missing order at {tokens}: {first}");
+        assert!(!e.prompt().contains(order), "duplicate prompt at {tokens}");
+        assert!(!e.stop_out().contains(order), "duplicate Stop at {tokens}");
+        assert!(!e.request_path().exists(), "no clear without a saved handover");
+    }
+    e.assert_no_script_error();
 }
 
 #[test]
@@ -1145,6 +1187,36 @@ fn the_mid_turn_check_gives_each_surface_the_same_order_once() {
     }
 }
 
+/// A new plugin can run on the engine before it for a while: with the host functions that engine lacks hidden, a child workspace still gets
+/// its handover order, and the key is named without saying whether it was overridden. The first round is the control.
+#[test]
+fn the_handover_order_still_comes_from_an_engine_without_the_newer_host_functions() {
+    for old_engine in [false, true] {
+        let e = Env::on(&format!("old-host-{old_engine}"), Surface::OrcaChild);
+        if old_engine {
+            // appended to a shipped library: only the release's own library files are loaded
+            let lib = e.root.join("engine/logic/lib/00-core.js");
+            let src = std::fs::read_to_string(&lib).unwrap();
+            std::fs::write(lib, src + "\ndelete ahHost.settingNumOverridden;\ndelete ahHost.harnessInfoCached;\n").unwrap();
+        }
+        // the pre-tool order: it waits for a role, which the older engine can only answer by looking it up
+        e.unfire();
+        e.ctx(194_010);
+        let (code, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
+        assert!(code == 0 && out.contains("auto handover"), "old={old_engine} code={code}: {out}");
+        assert!(e.latch()["firedVia"].as_str().unwrap_or_default().starts_with("pretool-"), "old={old_engine}: {}", e.latch());
+        // the prompt's order names the key of the point
+        std::fs::write(e.home().join(".anti-hall/settings.json"), serde_json::json!({"autoHandover":{"workspaceMaxTokens":120000}}).to_string()).unwrap();
+        e.unfire();
+        e.ctx(194_010);
+        let out = e.prompt();
+        assert!(out.contains("autoHandover.workspaceMaxTokens"), "old={old_engine}: {out}");
+        assert_eq!(out.contains("(overridden)"), !old_engine, "old={old_engine}: {out}");
+        assert!(!out.contains("(default)"), "old={old_engine}: {out}");
+        e.assert_no_script_error();
+    }
+}
+
 /// Parallel calls of one batch read the same latch: the one that creates the fire claim fires; a call that finds it taken is silent and
 /// arms nothing. A claim older than the rate limit is swept, so a later evaluation fires.
 #[test]
@@ -1161,6 +1233,7 @@ fn parallel_calls_of_one_batch_give_the_order_once() {
     // positive control: with the claim free (and the stamp the silent call wrote gone) the same call fires
     std::fs::remove_file(&claim).unwrap();
     std::fs::remove_file(e.home().join(format!(".anti-hall/auto-handover/{SID}.pretool-at"))).unwrap();
+    free_reservations(&e);
     let (_, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
     assert!(out.contains("report DONE to the Primary"), "{out}");
     e.assert_no_script_error();
@@ -1551,7 +1624,12 @@ fn a_session_past_its_hard_stop_may_still_report_to_its_parent() {
         assert!(refused(&e, ("WebSearch", serde_json::json!({"query": "x"}))), "a report opens nothing else");
     }
     let e = past("report-max");
-    for c in ["orca orchestration send --body x; rm a", "orca orchestration send --body \"$(rm a)\"", "orca orchestration worker-start --task x", "ah-engine mesh sync-ui"] {
+    for c in [
+        "orca orchestration send --body x; rm a",
+        "orca orchestration send --body \"$(rm a)\"",
+        "orca orchestration worker-start --task x",
+        "ah-engine mesh sync-ui",
+    ] {
         assert!(refused(&e, sh(c)), "{c}");
     }
     let send = || ("SendMessage", serde_json::json!({"to": "main", "message": "x"}));
@@ -1562,6 +1640,130 @@ fn a_session_past_its_hard_stop_may_still_report_to_its_parent() {
     assert!(!refused(&e, sh("git -C /tmp/x commit -m 'y'")));
     assert!(refused(&e, sh("git -C /tmp/x push --force")) && refused(&e, sh("git -C /tmp/x reset --hard")));
     e.assert_no_script_error();
+}
+
+/// T-1123: a Code Mode session has only REPL and Poll. Past the hard stop (before and past the latest rotation point) both still pass,
+/// because each call inside the script comes back through the guard under its own name; its mailbox commands pass too, unchained and
+/// without spending a report, and the full listing does not.
+#[test]
+fn a_code_mode_session_past_its_hard_stop_can_still_hand_over() {
+    for (name, tokens) in [("cm-stop", 153_000u64), ("cm-late", 190_000)] {
+        let e = Env::on(name, Surface::DevswarmChild);
+        e.unfire();
+        e.ctx(tokens);
+        e.pretool("WebSearch", serde_json::json!({"query": "x"})); // the order fires first
+        let refused = |tool: &str, input: serde_json::Value| {
+            let (code, out) = e.pretool(tool, input);
+            (code == 2 && out.contains(HARD), out)
+        };
+        let (b, out) = refused("WebSearch", serde_json::json!({"query": "x"}));
+        assert!(b && out.contains("Code Mode") && out.contains("mesh inbox"), "{name}: the refusal names the Code Mode way out: {out}");
+        assert_eq!(out.contains("pause all actions"), name == "cm-late", "{name}: past the latest rotation point only in the late case: {out}");
+        assert!(!refused("REPL", serde_json::json!({"code": "await $`git status`"})).0, "{name}: REPL");
+        assert!(!refused("Poll", serde_json::json!({})).0, "{name}: Poll");
+        let sh = |c: &str| ("Bash", serde_json::json!({ "command": c }));
+        for c in [
+            "ah-engine mesh inbox pull abc",
+            "ah-engine mesh inbox read abc",
+            "~/.anti-hall/ah-engine/bin/ah-engine mesh inbox ack abc --through 'nd:1,store:2'",
+            "ah-engine mesh inbox count abc",
+            "ah-engine mesh heartbeat abc --summary 'handover written'",
+        ] {
+            let (tool, input) = sh(c);
+            assert!(!refused(tool, input).0, "{name}: {c}");
+        }
+        for c in
+            ["ah-engine mesh inbox read abc --full", "ah-engine mesh inbox read abc; rm a", "ah-engine mesh sync-ui", "ah-engine mesh inbox read-primary abc"]
+        {
+            let (tool, input) = sh(c);
+            assert!(refused(tool, input).0, "{name}: {c}");
+        }
+        let max = ah_engine::defaults::num("ctxbudget.fresh_block_report_max") as usize;
+        let sent = (0..max).filter(|_| !refused("SendMessage", serde_json::json!({"to": "main", "message": "x"})).0).count();
+        assert_eq!(sent, max, "{name}: mailbox commands spend no report");
+        e.assert_no_script_error();
+    }
+}
+
+/// An agent may always report an anti-hall defect. Past the hard stop and past the latest rotation point, on a chat Primary, a child
+/// and a Codex child: `defect dogfood` / `defect report` (one line, quoted binary or not, backticks inside single quotes) and an Edit or
+/// Write of exactly the dogfood inbox pass without spending a report, and the refusal names the command. A normal edit, a chained or
+/// multi-line report, and a write to another file beside the inbox stay refused.
+#[test]
+fn an_anti_hall_report_passes_past_the_hard_stop() {
+    for surface in [Surface::ChatPrimary, Surface::DevswarmChild, Surface::CodexDevswarmChild] {
+        // Codex has its own window (ctxbudget.codex_fallback_limit): its hard stop is checked where its own test checks it
+        let zones: &[(&str, u64)] = if matches!(surface, Surface::CodexDevswarmChild) { &[("stop", 190_000)] } else { &[("stop", 153_000), ("late", 190_000)] };
+        for &(zone, tokens) in zones {
+            let name = format!("dogfood-{zone}-{}", surface_tag(&surface));
+            let e = Env::on(&name, surface);
+            e.unfire();
+            e.ctx(tokens);
+            // the order fires first (Codex: from the prompt side, and its probe is a shell command)
+            let (probe, input) = if e.codex() { ("Bash", serde_json::json!({"command": "rm a.js"})) } else { ("WebSearch", serde_json::json!({"query": "x"})) };
+            if e.codex() {
+                e.prompt();
+            } else {
+                e.pretool(probe, input.clone());
+            }
+            let refused = |tool: &str, input: serde_json::Value| {
+                let (code, out) = e.pretool(tool, input);
+                (code == 2 && out.contains(HARD), out)
+            };
+            let (b, out) = refused(probe, input);
+            assert!(b && out.contains("defect dogfood"), "{name}: the refusal names the report command: {out}");
+            let bin = format!("\"{}/.anti-hall/ah-engine/bin/ah-engine\"", e.home().display());
+            let sh = |c: &str| serde_json::json!({ "command": c });
+            for c in [
+                "ah-engine defect dogfood --check ctxbudget.ah_block --text 'refused `ListAgents` past the stop' --count 2".to_string(),
+                "\"$HOME/.anti-hall/ah-engine/bin/ah-engine\" defect dogfood --check x --text 'y'".to_string(),
+                format!("{bin} defect report --sym 'guard refused the report'"),
+            ] {
+                assert!(!refused("Bash", sh(&c)).0, "{name}: {c}");
+            }
+            for c in [
+                "ah-engine defect dogfood --text 'y' && rm a",
+                "ah-engine defect dogfood --text 'a\nb'\nrm a",
+                "ah-engine defect dogfood --text \"$(rm a)\"",
+                "ah-engine defect list",
+            ] {
+                assert!(refused("Bash", sh(c)).0, "{name}: {c}");
+            }
+            let inbox = e.home().join(".anti-hall/dogfood-inbox.ndjson");
+            let inbox = inbox.to_str().unwrap();
+            if !e.codex() {
+                assert!(!refused("Edit", serde_json::json!({"file_path": inbox, "old_string": "a", "new_string": "b"})).0, "{name}: Edit of the inbox");
+                assert!(!refused("Write", serde_json::json!({"file_path": inbox, "content": "{}\n"})).0, "{name}: Write of the inbox");
+                let other = e.home().join(".anti-hall/settings.json");
+                assert!(refused("Write", serde_json::json!({"file_path": other, "content": "{}"})).0, "{name}: another file beside the inbox");
+                let dotdot = e.home().join(".anti-hall/x/../dogfood-inbox.ndjson");
+                assert!(refused("Edit", serde_json::json!({"file_path": dotdot, "old_string": "a", "new_string": "b"})).0, "{name}: a parent step");
+                let src = e.repo.join("src.rs");
+                assert!(refused("Edit", serde_json::json!({"file_path": src, "old_string": "a", "new_string": "b"})).0, "{name}: a normal edit stays refused");
+            } else {
+                let patch = format!("*** Begin Patch\n*** Add File: {inbox}\n+{{}}\n*** End Patch\n");
+                assert!(!refused("apply_patch", serde_json::json!({ "command": patch })).0, "{name}: apply_patch of the inbox");
+                let src = e.repo.join("src.rs");
+                let patch = format!("*** Begin Patch\n*** Add File: {}\n+x\n*** End Patch\n", src.display());
+                assert!(refused("apply_patch", serde_json::json!({ "command": patch })).0, "{name}: a normal patch stays refused");
+            }
+            let max = ah_engine::defaults::num("ctxbudget.fresh_block_report_max") as usize;
+            let sent = (0..max).filter(|_| !refused("SendMessage", serde_json::json!({"to": "main", "message": "x"})).0).count();
+            assert_eq!(sent, max, "{name}: an anti-hall report spends no report to the parent");
+            e.assert_no_script_error();
+        }
+    }
+}
+
+fn surface_tag(s: &Surface) -> &'static str {
+    match s {
+        Surface::ChatPrimary => "chat",
+        Surface::OrcaChild => "orca-child",
+        Surface::DevswarmChild => "child",
+        Surface::CodexDevswarmChild => "codex-child",
+        Surface::TerminalPrimary => "terminal",
+        Surface::CodexPrimary => "codex",
+    }
 }
 
 /// A subagent is measured on its own transcript: told to hand back at 90% of the point, refused at the point, its commit still allowed.
@@ -1578,6 +1780,7 @@ fn a_subagent_hands_back_before_the_point() {
             let mut v: serde_json::Value = serde_json::from_str(&t).unwrap();
             v["at"] = 0.into(); // the interval has passed
             std::fs::write(&state, v.to_string()).unwrap();
+            free_reservations(&e);
         }
         e.hook("PreToolUse", serde_json::json!({"agent_id": "a1", "agent_type": "worker", "tool_name": tool, "tool_input": input}))
     };
@@ -1590,13 +1793,23 @@ fn a_subagent_hands_back_before_the_point() {
     assert!(code == 2 && out.contains("at the 146K limit of a subagent"), "{code} {out}");
     assert!(!call(147_000, "Bash", serde_json::json!({"command": "git commit -m 'x'"})).1.contains("limit of a subagent"));
     assert_ne!(call(147_000, "SendMessage", serde_json::json!({"to": "main", "message": "x"})).0, 2, "its report still goes out");
+    // an anti-hall report passes at the point: the command, and an Edit of exactly the dogfood inbox; another file stays refused
+    let (code, out) = call(147_000, "Bash", serde_json::json!({"command": "ah-engine defect dogfood --check x --text 'y'"}));
+    assert!(!out.contains("limit of a subagent"), "{code} {out}");
+    let inbox = e.home().join(".anti-hall/dogfood-inbox.ndjson");
+    let (code, out) = call(147_000, "Edit", serde_json::json!({"file_path": inbox, "old_string": "a", "new_string": "b"}));
+    assert!(!out.contains("limit of a subagent"), "{code} {out}");
+    let (code, out) = call(147_000, "Edit", serde_json::json!({"file_path": e.repo.join("src.rs"), "old_string": "a", "new_string": "b"}));
+    assert!(code == 2 && out.contains("limit of a subagent"), "a normal edit at the point: {code} {out}");
     e.assert_no_script_error();
 }
 
 /// The shipped settings on the windows models really have, read from the model id: 400K on a 1M model, 140K on a 200K one.
 #[test]
 fn the_point_comes_from_the_models_real_window() {
-    for (model, tokens, fires) in [("claude-opus-5-5", 395_000u64, false), ("claude-opus-5-5", 401_000, true), ("claude-haiku-4-5", 138_000, false), ("claude-haiku-4-5", 141_000, true)] {
+    for (model, tokens, fires) in
+        [("claude-opus-5-5", 395_000u64, false), ("claude-opus-5-5", 401_000, true), ("claude-haiku-4-5", 138_000, false), ("claude-haiku-4-5", 141_000, true)]
+    {
         let e = Env::new(&format!("window-{model}-{tokens}"), Break::None);
         std::fs::write(e.home().join(".anti-hall/settings.json"), "{}").unwrap();
         e.unfire();
@@ -1767,7 +1980,8 @@ fn a_handover_saved_in_a_nested_repository_of_the_workspace_still_gets_its_clear
     std::fs::create_dir_all(decoy.parent().unwrap()).unwrap();
     std::fs::write(&decoy, "# nothing\n").unwrap();
     e.stop(Break::None);
-    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).expect("no request for a handover in a nested repository")).unwrap();
+    let req: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(e.request_path()).expect("no request for a handover in a nested repository")).unwrap();
     let got = std::fs::canonicalize(req["handover"].as_str().unwrap()).unwrap();
     assert_eq!(got, std::fs::canonicalize(nested.join(&rel)).unwrap(), "{req}");
 }
@@ -1796,7 +2010,11 @@ impl Env {
     }
 
     fn ledger_count(&self, outcome: &str) -> usize {
-        std::fs::read_to_string(self.rot_dir().join("ledger.ndjson")).unwrap_or_default().lines().filter(|l| l.contains(&format!("\"outcome\":\"{outcome}\""))).count()
+        std::fs::read_to_string(self.rot_dir().join("ledger.ndjson"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.contains(&format!("\"outcome\":\"{outcome}\"")))
+            .count()
     }
 
     /// The transcript as it was `ms` ago (a chat that has been quiet since).
@@ -1813,7 +2031,8 @@ impl Env {
         std::fs::remove_file(&h).unwrap();
         self.stop(Break::None);
         assert!(!self.request_path().exists(), "a Stop with no handover asked for a clear");
-        let rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(self.recheck_path()).expect("the declined Stop left no recheck record")).unwrap();
+        let rec: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(self.recheck_path()).expect("the declined Stop left no recheck record")).unwrap();
         assert_eq!((rec["chatId"].as_str(), rec["sessionId"].as_str(), rec["reason"].as_str()), (Some(ID), Some(SID), Some("stale")), "{rec}");
         std::fs::write(&h, body).unwrap();
         h
@@ -1858,7 +2077,11 @@ fn the_idle_recheck_takes_the_handover_the_done_signal_recorded_first() {
     e.age_transcript(600_000);
     e.job(Break::None);
     let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).unwrap()).unwrap();
-    assert_eq!((req["role"].as_str(), req["handover"].as_str().map(|p| std::fs::canonicalize(p).unwrap())), (Some("primary"), Some(std::fs::canonicalize(&h).unwrap())), "{req}");
+    assert_eq!(
+        (req["role"].as_str(), req["handover"].as_str().map(|p| std::fs::canonicalize(p).unwrap())),
+        (Some("primary"), Some(std::fs::canonicalize(&h).unwrap())),
+        "{req}"
+    );
     e.job(Break::None);
     assert_eq!(e.sends().len(), 1);
 }
@@ -1953,7 +2176,13 @@ fn a_session_past_its_hard_stop_may_run_the_done_command_alone() {
     let bin = format!("{}/.anti-hall/ah-engine/bin/ah-engine", e.home().display());
     let done = format!("{bin} handovers done {} --role primary", e.own_handover().display());
     assert!(!refused(&done), "the done command was refused past the hard stop");
-    for c in [format!("{done}; ls"), format!("{done} && rm a"), format!("{done} | cat"), format!("{done} > {}/a.js", e.repo.display()), format!("{bin} handovers index")] {
+    for c in [
+        format!("{done}; ls"),
+        format!("{done} && rm a"),
+        format!("{done} | cat"),
+        format!("{done} > {}/a.js", e.repo.display()),
+        format!("{bin} handovers index"),
+    ] {
         assert!(refused(&c), "{c}");
     }
     assert!(e.pretool("WebSearch", serde_json::json!({"query": "x"})).0 == 2, "the done command opens nothing else");
@@ -2099,9 +2328,13 @@ fn monitors_before_an_agent_do_not_hide_it_from_the_idle_recheck() {
 // An Orca Codex chat has a chat id but neither the structured flag nor a shell thread variable.
 impl Env {
     fn rollout(&self, sid: &str, origin: &str, source: serde_json::Value, used: u64) -> PathBuf {
+        self.rollout_window(sid, origin, source, used, 237_500)
+    }
+
+    fn rollout_window(&self, sid: &str, origin: &str, source: serde_json::Value, used: u64, window: u64) -> PathBuf {
         let path = self.dir.join(format!("rollout-{sid}.jsonl"));
         let meta = serde_json::json!({"type":"session_meta","payload":{"id":sid,"source":source,"originator":origin,"cwd":self.repo}});
-        let usage = serde_json::json!({"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":used},"total_token_usage":{"total_tokens":9999999},"model_context_window":237500}}});
+        let usage = serde_json::json!({"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":used},"total_token_usage":{"total_tokens":9999999},"model_context_window":window}}});
         std::fs::write(&path, format!("{meta}\n{usage}\n")).unwrap();
         path
     }
@@ -2306,16 +2539,21 @@ fn orca_codex_stops_rollout_helpers_before_the_clear() {
     let start = json!({"type":"task_started","turn_id":"helper-turn","model_context_window":237500});
     let end = json!({"type":"task_complete","turn_id":"helper-turn","last_agent_message":null});
     append_codex(&child, &[start.clone(), end.clone(), start.clone()]);
-    let activity = |kind| json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":{
-        "type":"SubAgentActivity","id":"item","kind":kind,"agent_thread_id":id,"agent_path":"/root/x"}});
-    append_codex(&path, &[
-        json!({"type":"function_call","name":"spawn_agent","call_id":"a","arguments":"{}"}),
-        activity("started"),
-        json!({"type":"function_call_output","call_id":"a","output":r#"{"task_name":"/root/x"}"#}),
-        activity("completed"),
-        json!({"type":"function_call","name":"followup_task","call_id":"b","arguments":r#"{"target":"/root/x"}"#}),
-        activity("interacted"),
-    ]);
+    let activity = |kind| {
+        json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":{
+        "type":"SubAgentActivity","id":"item","kind":kind,"agent_thread_id":id,"agent_path":"/root/x"}})
+    };
+    append_codex(
+        &path,
+        &[
+            json!({"type":"function_call","name":"spawn_agent","call_id":"a","arguments":"{}"}),
+            activity("started"),
+            json!({"type":"function_call_output","call_id":"a","output":r#"{"task_name":"/root/x"}"#}),
+            activity("completed"),
+            json!({"type":"function_call","name":"followup_task","call_id":"b","arguments":r#"{"target":"/root/x"}"#}),
+            activity("interacted"),
+        ],
+    );
     let out = e.codex_hook("Stop", SID, &path, json!({"background_tasks":[]}));
     assert!(!e.request_path().exists() && out.contains(id) && out.contains("interrupt_agent"), "{out}");
     e.codex_hook("Stop", SID, &path, json!({}));
@@ -2355,11 +2593,14 @@ fn orca_codex_requires_fresh_completed_activity_even_past_the_hard_stop() {
     ] {
         let e = Env::on(&format!("cx-{name}"), Surface::ChatPrimary);
         let path = e.rollout(SID, "orca_desktop", "vscode".into(), 225_000);
-        append_codex(&path, &[
-            json!({"type":"custom_tool_call","name":"exec","call_id":"a","input":"..."}),
-            json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":item}),
-            json!({"type":"custom_tool_call_output","call_id":"a","output":"..."}),
-        ]);
+        append_codex(
+            &path,
+            &[
+                json!({"type":"custom_tool_call","name":"exec","call_id":"a","input":"..."}),
+                json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":item}),
+                json!({"type":"custom_tool_call_output","call_id":"a","output":"..."}),
+            ],
+        );
         let out = e.codex_hook("Stop", SID, &path, json!({}));
         assert_eq!(e.request_path().exists(), safe, "{name} {out}");
         if !safe {
@@ -2438,6 +2679,150 @@ fn orca_codex_hard_stop_allows_the_whole_own_handover_through_a_checkout_alias()
     check(patch(&mixed), 2);
 }
 
+// GH #1427: use actual rollout rows and the Codex dispatcher, not just a Claude payload with turn_id.
+fn lane_prompt(host: &str, window: u64, used: u64, settings: serde_json::Value, limit: Option<u64>) -> String {
+    use serde_json::json;
+    let codex = host == "codex";
+    let e = Env::on(&format!("lane-{host}-{window}-{used}"), if codex { Surface::CodexDevswarmChild } else { Surface::DevswarmChild });
+    e.unfire();
+    std::fs::write(e.home().join(".anti-hall/settings.json"), settings.to_string()).unwrap();
+    if let Some(n) = limit {
+        std::fs::create_dir_all(e.home().join(".codex")).unwrap();
+        std::fs::write(e.home().join(".codex/config.toml"), format!("model_auto_compact_token_limit = {n}\n")).unwrap();
+    }
+    let mut c = e.cmd(&["hook", "--host", host, "--event", "UserPromptSubmit"], Break::None);
+    let path = if codex {
+        c.env_remove("ANTIHALL_CONTEXT_WINDOW_TOKENS");
+        e.rollout_window(SID, "codex_cli_rs", "cli".into(), used, window)
+    } else {
+        c.env("ANTIHALL_CONTEXT_WINDOW_TOKENS", window.to_string());
+        let path = e.dir.join("tr.jsonl");
+        let row = json!({"type":"assistant","message":{"usage":{"input_tokens":used,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}});
+        std::fs::write(&path, format!("{row}\n")).unwrap();
+        path
+    };
+    let payload = json!({"session_id":SID,"cwd":e.repo,"transcript_path":path,"hook_event_name":"UserPromptSubmit","prompt":"continue"});
+    let (code, out, err) = e.run(c, &payload.to_string());
+    assert_eq!(code, 0, "{out} {err}");
+    e.assert_no_script_error();
+    out + &err + &walk(&e.home().join(".anti-hall/block-details")).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect::<String>()
+}
+
+#[test]
+fn lane_window_large_defaults_do_not_finish_at_the_old_ceiling() {
+    for host in ["codex", "claude"] {
+        for used in [160_000, 399_999] {
+            let out = lane_prompt(host, 1_000_000, used, serde_json::json!({}), None);
+            assert!(!out.contains("report DONE to the Primary"), "{host} {used}: {out}");
+        }
+        let out = lane_prompt(host, 1_000_000, 400_000, serde_json::json!({}), None);
+        assert!(out.contains("report DONE to the Primary") && out.contains("autoHandover.maxTokens (default)"), "{host}: {out}");
+    }
+}
+
+fn disable_lane_scaling(e: &Env) {
+    let cfg = e.root.join("engine/defaults/ctxbudget.toml");
+    let src = std::fs::read_to_string(&cfg).unwrap();
+    let (head, section) = src.split_once("[ctxbudget.codex_lane_fallback_pct]").unwrap();
+    let value = section.lines().find(|l| l.starts_with("value = ")).unwrap();
+    std::fs::write(cfg, format!("{head}[ctxbudget.codex_lane_fallback_pct]{}", section.replacen(value, "value = 0", 1))).unwrap();
+}
+
+#[test]
+fn lane_window_missing_or_disabled_does_not_invent_a_large_limit() {
+    use serde_json::json;
+    let e = Env::on("cx-no-window", Surface::OrcaChild);
+    e.unfire();
+    let path = e.rollout_window(SID, "orca_desktop", "vscode".into(), 430_000, 1_000_000);
+    let rows = std::fs::read_to_string(&path).unwrap();
+    let mut usage: serde_json::Value = serde_json::from_str(rows.lines().nth(1).unwrap()).unwrap();
+    usage["payload"]["info"].as_object_mut().unwrap().remove("model_context_window").unwrap();
+    std::fs::write(&path, format!("{}\n{usage}\n", rows.lines().next().unwrap())).unwrap();
+    e.codex_hook("UserPromptSubmit", SID, &path, json!({}));
+    assert_ne!(e.latch()["fired"], true, "the incomplete usage row is not a reading");
+    e.rollout_window(SID, "orca_desktop", "vscode".into(), 430_000, 1_000_000);
+    e.codex_hook("UserPromptSubmit", SID, &path, json!({}));
+    assert_eq!(e.latch()["fired"], true);
+
+    let e = Env::on("cx-disabled", Surface::OrcaChild);
+    e.unfire();
+    disable_lane_scaling(&e);
+    let path = e.rollout_window(SID, "orca_desktop", "vscode".into(), 165_000, 1_000_000);
+    let out = e.codex_hook("UserPromptSubmit", SID, &path, json!({}));
+    assert!(out.contains("155K point") && out.contains("codex_fallback_limit"), "{out}");
+}
+
+#[test]
+fn lane_window_pending_lookup_keeps_the_child_window_until_the_role_resolves() {
+    use serde_json::json;
+    for (tag, lookup, recorded_lead, used, expected) in [
+        ("pending", "{cold:true}", false, 165_000, 0),
+        ("refresh", "{child:false,staleLead:true}", false, 165_000, 2),
+        ("resolved", "{child:false}", false, 165_000, 2),
+        ("uncacheable", "{cold:true,uncacheable:true}", false, 165_000, 2),
+        ("order", "{child:false,staleLead:true}", false, 155_000, 2),
+        ("explicit", "{child:false,staleLead:true}", false, 160_000, 2),
+        ("disabled", "{child:false,staleLead:true}", false, 160_000, 2),
+        ("lead", "{cold:true}", true, 165_000, 2),
+        ("failed", "{cold:true,failed:true}", false, 165_000, 2),
+        ("hard", "{cold:true}", false, 420_000, 2),
+    ] {
+        let e = Env::on(&format!("cx-{tag}"), Surface::OrcaChild);
+        e.unfire();
+        // Pin only the nonblocking peek in this private plugin. Other checks can warm the real cache in any order.
+        let lib = e.root.join("engine/logic/lib/73-state.js");
+        let src = std::fs::read_to_string(&lib).unwrap();
+        let patched = src.replace("var h = spawn.harnessServed(false);", &format!("var h = {lookup};"));
+        assert_ne!(src, patched);
+        std::fs::write(lib, patched).unwrap();
+        if tag == "explicit" {
+            std::fs::create_dir_all(e.home().join(".codex")).unwrap();
+            std::fs::write(e.home().join(".codex/config.toml"), "model_auto_compact_token_limit = 200000\n").unwrap();
+        } else if tag == "disabled" {
+            disable_lane_scaling(&e);
+        }
+        if recorded_lead {
+            let latch = e.home().join(format!(".anti-hall/auto-handover/{SID}.json"));
+            std::fs::write(latch, json!({"fired":true,"firedAt":now_ms(),"child":false}).to_string()).unwrap();
+        }
+        let path = e.rollout_window(SID, "orca_desktop", "vscode".into(), used, 1_000_000);
+        let out = e.codex_result("PreToolUse", SID, &path, json!({"tool_name":"Bash","turn_id":"turn","tool_input":{"command":"echo work"}}), expected);
+        if expected == 2 {
+            assert!(out.contains("auto handover"), "{tag}: {out}");
+        } else {
+            assert_ne!(e.latch()["fired"], true, "{tag}: {out}");
+        }
+    }
+}
+
+#[test]
+fn lane_window_conflicting_roles_keep_the_lower_codex_hard_stop() {
+    use serde_json::json;
+    for (surface, recorded) in [(Surface::ChatPrimary, true), (Surface::OrcaChild, false)] {
+        let e = Env::on(&format!("cx-roles-{surface:?}"), surface);
+        let path = e.rollout_window(SID, "orca_desktop", "vscode".into(), 180_000, 1_000_000);
+        let latch = e.home().join(format!(".anti-hall/auto-handover/{SID}.json"));
+        std::fs::write(latch, json!({"fired":true,"firedAt":now_ms(),"child":recorded}).to_string()).unwrap();
+        let out = e.codex_result("PreToolUse", SID, &path, json!({"tool_name":"Bash","turn_id":"turn","tool_input":{"command":"echo work"}}), 2);
+        assert!(out.contains("auto handover"), "{surface:?}: {out}");
+    }
+}
+
+#[test]
+fn lane_window_small_defaults_and_explicit_ceilings_still_win() {
+    use serde_json::json;
+    for host in ["claude", "codex"] {
+        let small = lane_prompt(host, 200_000, 140_000, json!({}), None);
+        assert!(small.contains("autoHandover.pct (default)") && small.contains("140K point"), "{host}: {small}");
+        let lower = lane_prompt(host, 1_000_000, 150_000, json!({"autoHandover":{"workspaceMaxTokens":150000}}), None);
+        assert!(lower.contains("autoHandover.workspaceMaxTokens (overridden)") && lower.contains("150K point"), "{host}: {lower}");
+        let same = lane_prompt(host, 1_000_000, 400_000, json!({"autoHandover":{"maxTokens":400000}}), None);
+        assert!(same.contains("autoHandover.maxTokens (overridden)"), "{host}: {same}");
+    }
+    let out = lane_prompt("codex", 1_000_000, 155_000, json!({}), Some(200_000));
+    assert!(out.contains("155K point") && out.contains("model_auto_compact_token_limit"), "{out}");
+}
+
 #[test]
 fn orca_codex_fallback_limit_real_window_and_missing_reading() {
     use serde_json::json;
@@ -2460,7 +2845,7 @@ fn orca_codex_fallback_limit_real_window_and_missing_reading() {
     let e = Env::on("cx-no-usage", Surface::ChatPrimary);
     let path = e.rollout(SID, "orca_desktop", "vscode".into(), 222_000);
     let meta = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, format!("{}\n",meta.lines().next().unwrap())).unwrap();
+    std::fs::write(&path, format!("{}\n", meta.lines().next().unwrap())).unwrap();
     e.ctx(220_000);
     e.codex_hook("Stop", SID, &path, json!({}));
     assert!(!e.request_path().exists() && !e.recheck_path().exists());
@@ -2491,12 +2876,15 @@ fn orca_codex_failed_spawn_and_aborted_helper_do_not_hold_the_chat() {
     let id = "11111111-2222-7333-8444-555555555555";
     let child = e.rollout(id, "orca_desktop", json!({"subagent":{"thread_spawn":{"parent_thread_id":SID}}}), 0);
     append_codex(&child, &[json!({"type":"task_started","turn_id":"c"}), json!({"type":"turn_aborted","reason":"interrupted","turn_id":"c"})]);
-    append_codex(&path, &[
-        json!({"type":"function_call","name":"spawn_agent","call_id":"a","arguments":"{}"}),
-        json!({"type":"function_call_output","call_id":"a","output":"collab spawn failed: agent thread limit reached"}),
-        json!({"type":"item_completed","thread_id":SID,"item":{"type":"SubAgentActivity","kind":"started","agent_thread_id":id,"agent_path":"/root/x"}}),
-        json!({"type":"turn_aborted","turn_id":"t","reason":"interrupted"}),
-    ]);
+    append_codex(
+        &path,
+        &[
+            json!({"type":"function_call","name":"spawn_agent","call_id":"a","arguments":"{}"}),
+            json!({"type":"function_call_output","call_id":"a","output":"collab spawn failed: agent thread limit reached"}),
+            json!({"type":"item_completed","thread_id":SID,"item":{"type":"SubAgentActivity","kind":"started","agent_thread_id":id,"agent_path":"/root/x"}}),
+            json!({"type":"turn_aborted","turn_id":"t","reason":"interrupted"}),
+        ],
+    );
     e.codex_hook("Stop", SID, &path, json!({}));
     assert!(e.request_path().exists());
 }
@@ -2642,21 +3030,127 @@ fn orca_codex_only_an_open_turn_holds_an_exec_without_file_activity() {
     for terminal in ["task_complete", "turn_aborted"] {
         let e = Env::on(&format!("cx-empty-{terminal}"), Surface::ChatPrimary);
         let path = e.rollout(SID, "orca_desktop", "vscode".into(), 220_000);
-        append_codex(&path, &[
-            json!({"type":"task_started","turn_id":"t"}),
-            json!({"type":"custom_tool_call","name":"exec","call_id":"a","input":"text(1)"}),
-            json!({"type":"custom_tool_call_output","call_id":"a","output":"1"}),
-        ]);
+        append_codex(
+            &path,
+            &[
+                json!({"type":"task_started","turn_id":"t"}),
+                json!({"type":"custom_tool_call","name":"exec","call_id":"a","input":"text(1)"}),
+                json!({"type":"custom_tool_call_output","call_id":"a","output":"1"}),
+            ],
+        );
         e.codex_hook("Stop", SID, &path, json!({}));
         assert!(!e.request_path().exists());
         for kind in ["HookPrompt", "WebSearch", "Plan", "FutureDisplay"] {
             append_codex(&path, &[json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":{"type":kind}})]);
         }
-        append_codex(&path, &[
-            json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":codex_mcp_item(true)}),
-            json!({"type":terminal,"turn_id":"t"}),
-        ]);
+        append_codex(
+            &path,
+            &[json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":codex_mcp_item(true)}), json!({"type":terminal,"turn_id":"t"})],
+        );
         e.codex_hook("Stop", SID, &path, json!({}));
         assert!(e.request_path().exists(), "{terminal}");
+    }
+}
+
+/// A test that rewinds the rate-limit stamp to simulate a passed interval also frees that interval's evaluation reservation (a real
+/// stamp moves on with every evaluation, so a later interval never names the same reservation again).
+fn free_reservations(e: &Env) {
+    let dir = e.home().join(".anti-hall/auto-handover");
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if f.file_name().to_string_lossy().contains(".pretool-due-") {
+            std::fs::remove_file(f.path()).ok();
+        }
+    }
+}
+
+/// Measure the command script itself, inside the same hook cache scope the daemon uses. A fresh
+/// process gives the trusted fake Orca its own registry and cache without mutating the test runner.
+#[test]
+fn orca_command_lookup_cost() {
+    use ah_engine::checks::Verdict;
+    use ah_engine::harness::{detect::sync_lookups_on_this_thread, lookup_cache::with_hook};
+    let Some(repo) = std::env::var_os("AH_TEST_COMMAND_LOOKUP") else {
+        let e = Env::on("cmd-lookup", Surface::OrcaChild);
+        let bin = e.dir.join("tmp/orca");
+        let src = std::fs::read_to_string(&bin).unwrap();
+        std::fs::write(&bin, src.replace("'worktree current')", "'worktree current') sleep 0.15;")).unwrap();
+        let out = Command::new(std::env::current_exe().unwrap())
+            .env_clear()
+            .envs(e.cmd(&[], Break::None).get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
+            .env("AH_ENGINE_PLUGIN_ROOT", &e.root)
+            .env("AH_TEST_COMMAND_LOOKUP", &e.repo)
+            .args(["--exact", "auto_rotate_e2e::orca_command_lookup_cost", "--nocapture"])
+            .output()
+            .unwrap();
+        let lines = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        eprintln!("{lines}");
+        assert!(out.status.success() && lines.contains("1 passed"), "{lines}");
+        return;
+    };
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let cwd = repo.to_str().unwrap();
+    let calls = Path::new(cwd).parent().unwrap().join("calls");
+    let runs = || std::fs::read_to_string(&calls).unwrap_or_default().lines().filter(|l| l.starts_with("worktree current")).count();
+    use ah_engine::defaults::text;
+    let close = "orca terminal close --terminal term_a1";
+    // The block-message adapter uses the default session suffix even for a payload with a session id.
+    let details = Path::new(cwd).parent().unwrap().join("home").join(text("paths.base_dir")).join(text("guardkit.details_dir")).join(format!(
+        "{}-{}{}",
+        text("command.hostcmd_guard"),
+        text("guardkit.details_session_default"),
+        text("guardkit.details_ext")
+    ));
+    let check = |session: &str, command: &str| {
+        let mut pairs = std::env::vars().filter(|(k, _)| k != "ORCA_AGENT_SESSION_ID").collect::<Vec<_>>();
+        pairs.push(("ORCA_AGENT_SESSION_ID".into(), session.to_owned()));
+        let env = ah_engine::reqenv::RequestEnv::from_pairs(pairs);
+        let payload = serde_json::json!({"tool_name":"Bash","tool_input":{"command":command},"session_id":SID,"hook_event_name":"PreToolUse","cwd":cwd});
+        let is_close = command == close || command == "orca terminal close foo";
+        if is_close && details.exists() {
+            // A cached call has to save its own reason, even if it matches the previous one.
+            std::fs::write(&details, "").unwrap();
+        }
+        let calls_before = runs();
+        let before = sync_lookups_on_this_thread();
+        let start = std::time::Instant::now();
+        let v =
+            with_hook(Some(cwd), || ah_engine::script::run_forced("command", &payload, &serde_json::json!({}), "PreToolUse", &env)).expect("script answered");
+        let elapsed = start.elapsed();
+        let mut result = v.as_ref().unwrap();
+        while let Verdict::Routed(inner, _) = result {
+            result = inner;
+        }
+        let blocked = matches!(result, Verdict::Block(_)) || matches!(result,Verdict::Exact(x) if x.code == 2);
+
+        // A different guard blocking later must not mask a missing tab-close refusal.
+        if is_close {
+            let Verdict::Exact(reply) = result else { panic!("expected a tab-close refusal for {command}") };
+            // The short form strips markup and moves the longer explanation to the details file.
+            let heading = ah_engine::defaults::render("tab_close.msg_what", &[("cmd", &ah_engine::defaults::text("tab_close.entry"))]).replace('`', "");
+            assert!(reply.err.contains(&heading), "expected {heading:?} for {command}, got {}", reply.err);
+            let saved = std::fs::read_to_string(&details).unwrap();
+            let why = if command == close { text("tab_close.msg_why_not_main") } else { text("tab_close.msg_why_form") };
+            assert!(saved.lines().any(|line| line == why), "expected {why:?} for {command}, got {saved}");
+        }
+        let sync = sync_lookups_on_this_thread() - before;
+        let ops = runs() - calls_before;
+        eprintln!("measure {session} {command} {elapsed:?} sync={sync} cli={ops} blocked={blocked}");
+        (blocked, sync, ops)
+    };
+    assert_eq!(check("chat", "git status"), (false, 0, 0));
+    for cmd in ["orca agent send --now", "orca terminal close foo"] {
+        assert_eq!(check("chat", cmd), (true, 0, 0));
+    }
+    for id in ["chat-a", "chat-b", "chat-c", "chat-d", "chat-e"] {
+        assert_eq!(check(id, "orca orchestration send --interrupt"), (true, 0, 0));
+    }
+    // Only literal close requests need the role. A second hook shares the fresh answer.
+    // A new session in the same directory must establish its own role.
+    for id in ["close-a", "close-b"] {
+        assert_eq!(check(id, close), (true, 1, 1));
+        let (blocked, _, cli) = check(id, close);
+        assert!(blocked);
+        assert_eq!(cli, 0);
     }
 }

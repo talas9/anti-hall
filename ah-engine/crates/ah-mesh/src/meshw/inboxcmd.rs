@@ -344,6 +344,22 @@ pub fn run_read(inv: &Inv, a: &Args) -> R<Answer> {
     };
     let id = id.as_str();
     let c = tick::count_mail(inv, id, &desc, limit_of(a))?;
+    // T-1123: bodies are cut by default; `--full` lists them whole (a Code Mode worker's pre-spawn broadcasts stay passed over)
+    let full = a.has(defaults::text("mesh_write.flag_full"));
+    let body_max = defaults::num("mesh_wake.inbox_read_body_chars") as usize;
+    let mut cut = false;
+    let mut mesh_rows: Vec<OVal> = c
+        .store_rows
+        .iter()
+        .filter(|r| !union::is_wake_row(r))
+        .map(crate::meshw::readprimary::store_row)
+        .chain(c.siblings.iter().flat_map(|sib| sib.delivered.iter().take(sib.kept).map(|r| sibling_row(&sib.id, r))))
+        .collect();
+    if !full {
+        for row in &mut mesh_rows {
+            cut |= crate::meshw::read::cap_body(row, "body", body_max);
+        }
+    }
     let mut o = Obj::default();
     o.put("ok", OVal::Bool(true)).put("action", s(defaults::text("mesh_write.action_read"))).put("id", s(id));
     if let Some(f) = &resolved_from {
@@ -357,17 +373,7 @@ pub fn run_read(inv: &Inv, a: &Args) -> R<Answer> {
         .put("cwd", s(&inv.cwd))
         .put("meshPartitionIds", OVal::Arr(c.mesh_ids.iter().map(|x| s(x)).collect()))
         .put("lines", OVal::Arr(c.nd_lines.iter().filter(|l| !union::is_wake_line(l, c.provenance)).map(|l| s(l)).collect()))
-        .put(
-            "meshMessages",
-            OVal::Arr(
-                c.store_rows
-                    .iter()
-                    .filter(|r| !union::is_wake_row(r))
-                    .map(crate::meshw::readprimary::store_row)
-                    .chain(c.siblings.iter().flat_map(|sib| sib.delivered.iter().take(sib.kept).map(|r| sibling_row(&sib.id, r))))
-                    .collect(),
-            ),
-        )
+        .put("meshMessages", OVal::Arr(mesh_rows))
         .put("unreadTotal", n(c.unread as f64))
         .put("unreadNdjson", n(c.nd_unread as f64))
         .put("unreadStore", n(c.store_unread as f64))
@@ -404,7 +410,10 @@ pub fn run_read(inv: &Inv, a: &Args) -> R<Answer> {
         match common::open_store(inv, &c.store_key) {
             Ok(st) => {
                 let key = crate::meshw::read::reader_key(st.reader(), inv, id);
-                if let Some(u) = crate::meshw::read::unread_broadcasts_or_note(st.reader(), inv, &key, &mut o) {
+                if let Some(mut u) = crate::meshw::read::unread_broadcasts_or_note(st.reader(), inv, &key, &mut o) {
+                    if !full {
+                        cut |= crate::meshw::read::cap_broadcasts(&mut u);
+                    }
                     crate::meshw::read::put_broadcasts(&mut o, &u, true);
                 }
             }
@@ -413,6 +422,10 @@ pub fn run_read(inv: &Inv, a: &Args) -> R<Answer> {
                 o.put(defaults::text("mesh_wake.key_broadcasts_error"), s(&reason));
             }
         }
+    }
+    if cut {
+        let hint = defaults::render("mesh_wake.inbox_read_full_hint", &[("id", &id), ("flag", &defaults::text("mesh_write.flag_full"))]);
+        o.put(defaults::text("mesh_wake.key_full_hint"), s(&hint));
     }
     let result = o.done();
     tick::emit_known_warning(defaults::text("mesh_write.action_read"), &result);

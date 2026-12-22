@@ -78,7 +78,17 @@ pub fn on_crashloop_trip() -> bool {
     if healthy_sha().as_deref() == Some(sha.as_str()) {
         return false; // this binary has run healthy: the loop is not its fault, so it stays
     }
-    crate::discard::logged("rollback_request_write", crate::atomic::write(state_file("rollback_request"), format!("{sha}\n")));
+    // A failed pause write can bring every caller back here. Coalesce retries for the
+    // rollback request interval only: the launcher may have failed to spawn after we wrote the request.
+    let request = state_file("rollback_request");
+    let age = std::fs::metadata(&request).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    if age.is_some_and(|d| d < defaults::millis("rollback.request_ttl_ms"))
+        && std::fs::read_to_string(&request).is_ok_and(|s| s.trim() == sha)
+        && health::crashloop_remaining().is_none()
+    {
+        return false;
+    }
+    crate::discard::logged("rollback_request_write", crate::atomic::write(request, format!("{sha}\n")));
     health::log_event("rollback_request", "crashloop", &defaults::render("msg.log_rollback_request", &[("sha", &sha)]));
     start_integrity_check();
     true

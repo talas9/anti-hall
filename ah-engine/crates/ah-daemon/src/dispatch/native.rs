@@ -575,6 +575,7 @@ mod tests {
                 "merge-side-pick",
                 "push-cadence",
                 "workspace-reuse-guard",
+                "chain-of-command-guard",
                 "merge-gate",
                 "scan-throttle",
                 "api-guard",
@@ -1051,11 +1052,17 @@ mod tests {
         let ceiling = crate::deadline::ceiling_ms("Stop");
         let held = [("silent-agent-nudge", std::time::Duration::from_millis(50), Some(r#"{"block":"763 grace"}"#))];
         let m = Meta { event: "Stop".into(), only: Some(vec!["silent-agent-nudge".into()]), ..meta() };
-        crate::defaults::millis("daemon.reply_slack_ms");
         crate::script::hold::set(&held);
+        // Load the dispatcher and script before starting the deliberately late
+        // request. The grace is for the held check, not cold fixture setup.
+        let warm = evaluate(&m, &stop, &|_| false, &|_, _, _| {});
+        assert!(blocks(&warm, "silent-agent-nudge"), "{warm:?}");
         // the request is 50 ms past its hard deadline (ceiling less the reply slack) when the check starts
         crate::deadline::begin(std::time::Instant::now() - std::time::Duration::from_millis(ceiling + 50 - crate::defaults::num("daemon.reply_slack_ms")));
         crate::deadline::set_event("Stop");
+        assert_eq!(crate::deadline::remaining(), Some(std::time::Duration::ZERO));
+        assert_eq!(budget(&[], "silent-agent-nudge", "Stop"), None);
+        assert_eq!(crate::deadline::cut_point(grace), crate::deadline::at().map(|at| at + std::time::Duration::from_millis(grace)));
         let got = evaluate(&m, &stop, &|_| false, &|_, _, _| {});
         crate::deadline::end();
         crate::script::hold::set(&[]);

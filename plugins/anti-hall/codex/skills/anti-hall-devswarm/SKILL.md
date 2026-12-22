@@ -51,7 +51,7 @@ automatic path handles this in three escalating layers and **never kills anythin
 
 1. **Child self-report** — the child workspace's `SessionStart` hook
    (`devswarm-child-role`) reminds an idle child to proactively report to its
-   parent via the mesh CLI, and **(0.108.3)** to run `~/.anti-hall/ah-engine/bin/ah-engine devswarm done
+   parent via the mesh CLI, and **(0.108.3)** to run `~/.anti-hall/ah-engine/bin/ah-engine workspace done
    --summary "<what shipped>"` once its work is merged/finished (the structured done-report
    auto-archive reads — no user archive step). Cooperative only — doesn't help a truly wedged child, which
    is what the next two layers are for. As of this port it is registered in
@@ -259,7 +259,7 @@ Two v0.56.0 additions:
 - **Archive flow — REVISED v0.58: now a direct store write, not a hivecontrol call.**
   anti-hall never archives mechanically (except the default-on auto-archive, see "Auto-archive and prune" below). PARENT role: after verifying
   merged+tested+deployed **per your own repo's policy** (anti-hall does not check this),
-  run `~/.anti-hall/ah-engine/bin/ah-engine devswarm archive-request <childId> [--reason TEXT]`. Pre-v0.58 this
+  run `~/.anti-hall/ah-engine/bin/ah-engine workspace archive-request <childId> [--reason TEXT]`. Pre-v0.58 this
   resolved a child branch and posted via `hivecontrol workspace message-child` — as of
   v0.58 it instead appends the `[[ANTIHALL_ARCHIVE_REQUEST]]`-marked message DIRECTLY into
   `<childId>`'s own mesh store partition (zero `hivecontrol` calls; `--child-branch` is
@@ -326,8 +326,8 @@ tasks into one workspace, but only **before** that workspace reports done. After
 **close it, clean it up, start a fresh one** (a tighter brief, a new checkout).
 
 - **What counts as finished.** The workspace is archived, or its row in the Primary's mesh summary has the `done` gate set **and** the merge verified at the same commit **and** its checkout's HEAD is still that commit. A done report goes stale when HEAD moves (the child resumed, for example to fix review comments), so a workspace that resumed is live again and is never held.
-- **The block** (`workspace-reuse-guard`, PreToolUse on Bash, switch `guards.workspaceNoReuse`, default on): a `mesh send` or a DevSwarm `send` whose `--to`/`--worktree`/`--terminal` names a finished workspace is held, and the order says to close it and start a fresh workspace. Only DevSwarm sends are held: Orca has no done signal, so an Orca workspace follows this doctrine text only and its `orchestration send` is never held. A reply to a question the workspace asked is allowed; so is a send to the Primary or a broadcast.
-- **Fails open.** No summary, no row for the target, an unreadable HEAD, a done report whose merge is not verified, or a child session: the send is allowed and counted (`workspace_reuse_unknown{why}`). Nothing is started and nothing is deleted by the guard. An owner `skip.json` entry for `workspace-reuse-guard` lifts it.
+- **The block** (`workspace-reuse-guard`, PreToolUse on Bash, switch `guards.workspaceNoReuse`, default on): a `mesh send` or a DevSwarm `send` whose `--to`/`--worktree`/`--terminal` names a finished workspace is held, and the order says to close it and start a fresh workspace. Orca sends (`orca orchestration send|dispatch|worker-start`, `orca agent send`, `orca terminal send`) have no mesh row: their target is mapped to its checkout and held when the GitHub realtime poller's finished-checkout record (`<state dir>/ghrt/finished.json`: a merged pull request whose head commit is the checkout's own) still matches that checkout's HEAD and branch. A moved HEAD or branch, an open pull request, a main checkout or the sender's own checkout, an agent there in a waiting state, and a send with no text or with `--interrupt` pass. A reply to a question the workspace asked is allowed; so is a send to the Primary or a broadcast.
+- **Fails open.** No summary, no row for a mesh or DevSwarm target (an Orca target with no row goes through the finished-checkout lookup above, and a lookup that fails is let through), an unreadable HEAD, a done report whose merge is not verified, or a child session: the send is allowed and counted (`workspace_reuse_unknown{why}`). Nothing is started and nothing is deleted by the guard. An owner `skip.json` entry for `workspace-reuse-guard` lifts it.
 - **Closing.** Archive the workspace (the checkout is removed only when it is clean and pushed; the branch stays until it is merged and pruned). Auto-archive does this for a done, merged, clean workspace.
 
 Long-running workspaces: a child session is timed from its first tool call. At `devswarm.runtimeCap.warnMin` minutes (default 180) it is told to wrap up; at `devswarm.runtimeCap.hardMin` (default 360) it gets the finish order (handover, report DONE, stop) and a fresh workspace replaces it. Each notice comes once, nothing is killed or blocked, and 0 turns a tier off.
@@ -1017,7 +1017,7 @@ No Rust, no rebuild. A derive script, when a field is not a table lookup, lives 
 
 ### DevSwarm
 
-CLI `hivecontrol` (override `ANTIHALL_DEVSWARM_HIVECONTROL`). Detected by `DEVSWARM_REPO_ID`, `DEVSWARM_BUILDER_ID` or `DEVSWARM_SOURCE_BRANCH`, or the DevSwarm app database. Child workspace when `DEVSWARM_SOURCE_BRANCH` is set. Archive and delete go through `workspace archive|delete` (min version 2.5.3). `workspace.merge_check` / `merge` exist; `msg.take` is not mapped. See `anti-hall-engine-devswarm` for the mesh verbs.
+CLI `hivecontrol` (override `ANTIHALL_DEVSWARM_HIVECONTROL`). Detected by `DEVSWARM_REPO_ID`, `DEVSWARM_BUILDER_ID` or `DEVSWARM_SOURCE_BRANCH`, or the DevSwarm app database. Child workspace when `DEVSWARM_SOURCE_BRANCH` is set. Archive and delete go through `workspace archive|delete` (min version 2.5.3). `workspace.merge_check` / `merge` exist; `msg.take` is not mapped. See `anti-hall-engine-workspace` for the mesh verbs.
 
 ### Orca (active by default)
 

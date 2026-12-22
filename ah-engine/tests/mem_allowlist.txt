@@ -4,6 +4,8 @@
 # onto the memory registry (mem::BoundedCache / mem::Budget) so `status --memory` shows it. Verified against the code on 2026-10-10.
 
 # ---- bounded by a cap read from config, own eviction (registry follow-ups) -------------------------------------------------
+harness/lookup_cache.rs | REFRESHING | harness.lookup_cache_max_entries (minimum 1), released on Refreshing drop | coalesce in-flight refreshes by session and directory
+harness/lookup_cache.rs | Sessions.unkept | row budget max_entries from harness.lookup_cache_max_entries (minimum 1), oldest evicted first | let non-waiting readers observe failed or unadmitted lookups
 discard.rs | CAPTURED | one thread's logged discards, kept only in a test process (capture is off in production) and gone with the process | #848 the capture list of a test run
 daemon.rs | Shared.busy_peer | exactly one slot per worker thread, built once at start-up and never grown | #969 per-worker peer pid of the request in flight (load QoS)
 db.rs | Mem.kv | registered as mem.db_kv_* and also constrained by tier.budget_kb in Tiered | active key-value items; SQLite remains the source of truth
@@ -21,6 +23,7 @@ checks/guardkit/settings.rs | INVALID_SEEN | at most guardkit.settings_invalid_p
 meshw/ident.rs | SUPER_CACHE | at most mesh_write.super_cache_max entries; a full map drops its expired entries (mesh_write.super_cache_ttl_ms), then everything | the superproject answers git gave per nested checkout (identity.js superCache); registry follow-up
 devswarm_rt/reconcile.rs | Hold.edges | registered as mem.devswarm_rt_* and cfg.edge_cap also limits retained edges | recent realtime edges are recoverable and evicted first
 devswarm_rt/reconcile.rs | Hold.generations | registered as mem.devswarm_rt_* and stale weak snapshots are pruned while accounting | old Arc-held snapshots stay charged until callers drop them
+dssup/ingest/mod.rs | Jobs.pending | Jobs::try_push caps the queue at mem.devswarm_ingest_max_threads minus the manager, draining any excess before admission after a cap drop | FIFO of project assignments waiting for a drain worker
 dssup/ingest/mod.rs | Ledger.slots | registered as mem.devswarm_ingest_* and mem.devswarm_ingest_max_threads caps total resident ingest threads (manager plus project workers) | bounded resident ingest project slots; value 1 permits manager-only/no project workers
 ops/statusline/rich.rs | CACHE | one slot (Option of a single manifest path, mtime and version), replaced whole when the path or mtime changes; never more than one entry | the last plugin.json read for the status line version chip
 script/host_spawn.rs | SET | one entry per probe a worker is running now, removed when it ends (host_spawn.timeout_max_ms ceiling, host_spawn.max_calls per request) | in-flight spawn-probe keys, so one probe is never started twice
@@ -134,6 +137,7 @@ funnel.rs | REQUEST | thread-local; holds one (session, project) pair, set by fu
 currency.rs | LOGGED | one entry (the key of the line last logged), replaced on change; never grows | the engine currency job's log rate limit
 transcript/store.rs | Store.slots | transcript.max_indexes sessions (the least recently used leaves at the cap and after transcript.idle_ttl_ms); each session is bounded by transcript.session_budget_bytes and all together by transcript.global_budget_bytes, and is registered as the transcript_store memory holder | the per-session transcript fact stores
 checks/taskstate/memo.rs | MEMO | at most taskstate.memo_entries keys (0 = off), least recently used dropped first on insert; an answer the caller rejects, or computed while the file changed, is removed at once; every key is one state of one transcript file, so a changed file stops matching | per-request shared reconstruction of a transcript's task list for the Stop checks; values are type-erased answers with no size, so a byte-weighted registry holder needs a sizing trait first; registry follow-up
+primproof.rs | LAST_ASK | one optional reply per CLI thread, replaced on each note_ask call, never appended | diagnostic reason for the latest daemon proof refusal
 client.rs | CALL_EVENT | thread-local; holds one hook-event name (a short string from the fixed hook-event set), overwritten by client::set_call_event before each call; never grows | the hook event of the call this thread makes next, for its late-reply bound (client.slow_fallback_event_ms) (#684)
 burst.rs | DUMPED | pushes only while len < diagnostics.burst_dump_max_per_hour, and entries older than diagnostics.burst_rate_window_ms are popped first (both TOML) | timestamps of the burst dumps written in the rate window, for the hourly limit
 burst.rs | RECENT | trimmed to diagnostics.burst_recent_max after every push (clamped to at least 1; TOML) | the last requests (event and checks) a burst dump names as context

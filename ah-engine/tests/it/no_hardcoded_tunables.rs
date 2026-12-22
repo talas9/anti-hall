@@ -33,6 +33,11 @@ use std::path::{Path, PathBuf};
 /// (file suffix, substring of the offending line, reason it is structural).
 const ALLOW: &[(&str, &str, &str)] = &[
     (
+        "crates/ah-mesh/src/dswire/watching.rs",
+        "static ACTION_WAIT: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };",
+        "the test-only observation of the watcher thread's last selected wait starts empty and supplies no timeout",
+    ),
+    (
         "dsact/runner.rs",
         "static TEST_REGISTRY",
         "a test build's per-thread harness registry override (an edited, untrusted harness file cannot otherwise be reached): test plumbing, absent from the release binary, not a tunable",
@@ -76,6 +81,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "crates/ah-scan/src/ownerforce.rs",
         "static NESTED_OVERRIDE",
         "a test's stand-in for whether the request's harness process runs under another agent harness, empty at start: test plumbing, not a tunable",
+    ),
+    (
+        "crates/ah-scan/src/primproof.rs",
+        "static LAST_ASK",
+        "a thread-local slot for the daemon's last primary-proof reply, empty (None) at start, so the role gate can say why a standing form did not apply: per-request state, not a tunable",
     ),
     ("src/discard.rs", "static CAPTURED", "the thread-local list of logged discards a test process captures, empty at start: test state, not a tunable"),
     (

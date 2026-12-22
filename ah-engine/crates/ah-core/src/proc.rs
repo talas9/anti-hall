@@ -136,6 +136,48 @@ pub fn kill_all() {
     }
 }
 
+/// A helper group started outside [`run`] (its leader is its own process group) that the daemon tracks all the same: [`kill_all`]
+/// reaches it when the daemon exits, and dropping this stops the tracking.
+pub struct Tracked {
+    pid: u32,
+    token: u64,
+}
+
+/// Track the helper group led by `pid` (it must have been started with `process_group(0)`).
+pub fn track(pid: u32) -> Tracked {
+    Tracked { pid, token: register(pid) }
+}
+
+impl Tracked {
+    /// Observe completion without freeing the leader's PID. Drop this guard
+    /// before reaping the child, after the last possible group signal.
+    pub fn exited(&self) -> std::io::Result<bool> {
+        exited(self.pid)
+    }
+
+    /// SIGKILL the whole group while it is still tracked (under the registry lock, as [`kill_all`]).
+    pub fn kill(&self) {
+        let all = running();
+        if all.iter().any(|(_, t)| *t == self.token) {
+            // SAFETY: killpg only sends a signal; the id is a group we started as its own leader and still track.
+            unsafe {
+                libc::killpg(self.pid as libc::pid_t, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+impl Drop for Tracked {
+    fn drop(&mut self) {
+        release(self.token);
+    }
+}
+
+/// Whether the helper group led by `pid` is tracked now.
+pub fn is_tracked(pid: u32) -> bool {
+    running().iter().any(|(p, _)| *p == pid)
+}
+
 /// Collect a helper's output: at most `mem.proc_output_max_bytes` are kept (the cut is marked with `mem.proc_output_marker`); the
 /// rest is read and dropped so the helper never blocks on a full pipe and the daemon never holds an unbounded buffer.
 fn drain(r: impl Read + Send + 'static) -> mpsc::Receiver<Drained> {

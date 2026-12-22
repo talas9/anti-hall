@@ -572,6 +572,10 @@ ah.harness = {
   requireResolvedLookup: function () { return JSON.parse(ahHost.harnessInfo()).requireResolvedLookup === true; },
   // Whether the harness's lineage Primary proof is active on this system (#1141): agentOwnerAllow() then carries `[role] proven_primary_verbs`.
   proofActive: function () { return JSON.parse(ahHost.harnessInfo()).proofActive === true; },
+  // The same answer from the workspace rows the daemon already holds, plus `cold`: no lookup op waits or starts on this call (a missing
+  // or aged row is refreshed in the background). While none is held, `cold` is true and role() is harness.role_cold. Null on a host
+  // without it.
+  cached: function () { return typeof ahHost.harnessInfoCached === 'function' ? JSON.parse(ahHost.harnessInfoCached()) : null; },
   guards: function () { return JSON.parse(ahHost.harnessGuards()); },
   inWorkspace: function (path) { return ahHost.harnessInWorkspace(String(path)); },
   // The serving harness's name, null when none serves: static detection only (no op lookup, no process).
@@ -579,6 +583,8 @@ ah.harness = {
   omitsIdentity: function (field) { return typeof ahHost.harnessOmitsIdentity === 'function' && ahHost.harnessOmitsIdentity(String(field)); },
   // Whether the serving harness's op IS this CLI run with exactly these literal args (static, no process): false when a configured probe differs.
   opIs: function (op, program, args) { return JSON.parse(ahHost.harnessOpIs(String(op), String(program), JSON.stringify(args))) === true; },
+  // The value (text) the serving harness's op `op` uses for placeholder `arg` when the caller gives none (null when none serves or it has none): static, no process.
+  opDefault: function (op, arg) { var v = JSON.parse(ahHost.harnessOpDefault(String(op), String(arg))); return typeof v === 'string' && v !== '' ? v : null; },
   // One identity field the serving harness's file takes from the request environment (null when none serves, the field has no environment
   // source or the variable is blank). No lookup op runs and the other fields stay unresolved (identity() resolves them all).
   envIdentity: function (field) { var v = JSON.parse(ahHost.harnessEnvIdentity(String(field))); return typeof v === 'string' && v !== '' ? v : null; },
@@ -744,6 +750,19 @@ var rp = {
 // unknown-state note and the DevSwarm app database test. Keys: task_guards.toml (taskstate.*, taskkit.*, task_guard.*).
 'use strict';
 var tk = {
+  // A TUI in an Orca pane has its own task list. Only apply the Orca mode to
+  // chat, even when the pane inherited its parent chat's session id.
+  hostMode: function (hm) {
+    var h = null;
+    try {
+      h = ah.harness.name();
+      if (h === ah.cfg('auto_rotate.harness') &&
+          (!ah.harness.envIdentity(ah.cfg('harness.field_session_id')) ||
+           ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle')))) h = null;
+    } catch (e) { h = null; }
+    var m = typeof h === 'string' && typeof hm[h] === 'string' ? hm[h] : hm.default;
+    return m === 'off' || m === 'block' ? m : 'note';
+  },
   // `String(x).replace(/[^A-Za-z0-9_.-]/g, '_')`, one underscore per UTF-16 unit.
   safeKey: function (s) { return String(s).replace(/[^A-Za-z0-9_.-]/g, '_'); },
   // The tasks of a transcript tail ('guard' variant): an array of the engine's task records; a tail the engine cannot read exactly

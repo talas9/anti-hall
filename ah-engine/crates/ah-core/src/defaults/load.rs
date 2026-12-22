@@ -155,24 +155,44 @@ fn file_list(dir: &Path) -> Result<Vec<String>, DefaultsError> {
     file_list_text(dir, &read(&dir.join(bootstrap::INDEX_FILE), bootstrap::INDEX_FILE)?, None)
 }
 
+/// Whether `n` is a relative path of plain names (no `..`, no root, no prefix).
+fn safe_name(n: &str) -> bool {
+    Path::new(n).components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+/// Whether `n` names a defaults file the index may list: a safe relative `.toml` path.
+fn safe_toml_name(n: &str) -> bool {
+    safe_name(n) && n.ends_with(".toml")
+}
+
+/// The `(new, old)` pairs of the index's `[renamed_files]` (an owner-edited file kept under its old name after an update), each name
+/// checked like a `files` entry: `Err` names the first bad entry.
+fn renamed_of(table: &toml::Table) -> Result<Vec<(String, String)>, String> {
+    let Some(r) = table.get("renamed_files") else { return Ok(Vec::new()) };
+    let r = r.as_table().ok_or("`renamed_files` must be a table of `<new name> = \"<old name>\"`")?;
+    r.iter()
+        .map(|(n, o)| match o.as_str() {
+            Some(o) if safe_toml_name(n) && safe_toml_name(o) => Ok((n.clone(), o.to_string())),
+            _ => Err(format!("bad file name {n:?} = {o:?}")),
+        })
+        .collect()
+}
+
 fn file_list_text(dir: &Path, text: &str, available: Option<&[&str]>) -> Result<Vec<String>, DefaultsError> {
     let index = bootstrap::INDEX_FILE;
     let table: toml::Table = text.parse().map_err(|e: toml::de::Error| DefaultsError::new("parse", index, "", e))?;
-    let safe = |n: &str| Path::new(n).components().all(|c| matches!(c, Component::Normal(_)));
     let mut files = Vec::new();
     for f in
         table.get("files").and_then(toml::Value::as_array).ok_or_else(|| DefaultsError::new("index", index, "files", "`files` must be a list of file names"))?
     {
-        let n = f
-            .as_str()
-            .filter(|n| safe(n) && n.ends_with(".toml"))
-            .ok_or_else(|| DefaultsError::new("index", index, "files", format!("bad file name {f:?}")))?;
+        let n = f.as_str().filter(|n| safe_toml_name(n)).ok_or_else(|| DefaultsError::new("index", index, "files", format!("bad file name {f:?}")))?;
         files.push(n.to_string());
     }
+    renamed_of(&table).map_err(|e| DefaultsError::new("index", index, "renamed_files", e))?;
     if let Some(extra) = table.get("extra_dir") {
         let d = extra
             .as_str()
-            .filter(|d| safe(d))
+            .filter(|d| safe_name(d))
             .ok_or_else(|| DefaultsError::new("index", index, "extra_dir", "`extra_dir` must be a relative directory name"))?;
         if let Some(available) = available {
             let prefix = format!("{d}/");
@@ -308,6 +328,8 @@ struct Dirs {
     pristine: Option<PathBuf>,
     stamp: String,
     manifest: Option<super::Manifest>,
+    /// `(new, old)` file names from the index's `[renamed_files]`: an owner-edited file kept under its old name after an update.
+    renamed: Vec<(String, String)>,
 }
 
 impl Dirs {
@@ -315,7 +337,9 @@ impl Dirs {
         let pristine = Some(root.join(bootstrap::PRISTINE_DIR)).filter(|d| d.is_dir());
         let stamp = stamp(root);
         let lkg = lkg_base.map(|b| b.join(stamp_dir(&stamp))).filter(|d| std::fs::read_to_string(d.join(bootstrap::LKG_STAMP)).is_ok_and(|s| s == stamp));
-        Dirs { edited: root.join(bootstrap::DEFAULTS_DIR), lkg, pristine, stamp, manifest: super::Manifest::load(root) }
+        let edited = root.join(bootstrap::DEFAULTS_DIR);
+        let renamed = renamed_files(&edited);
+        Dirs { edited, lkg, pristine, stamp, manifest: super::Manifest::load(root), renamed }
     }
 
     fn dir(&self, l: Layer) -> Option<&Path> {
@@ -328,6 +352,12 @@ impl Dirs {
 
     fn text(&self, layer: Layer, dir: &Path, file: &str) -> Result<String, DefaultsError> {
         if layer != Layer::Pristine {
+            // a file renamed by a release: the owner's edited copy under the old name still counts while the new file is untouched
+            if layer == Layer::Edited
+                && let Some((_, owner)) = old_name_copy(dir, file, &self.renamed, self.manifest.as_ref())
+            {
+                return Ok(owner);
+            }
             return read(&dir.join(file), file);
         }
         self.manifest
@@ -354,6 +384,28 @@ impl Dirs {
     fn after(&self, base: Layer) -> Vec<(Layer, &Path)> {
         [Layer::Lkg, Layer::Pristine].into_iter().filter(|l| *l > base).filter_map(|l| self.dir(l).map(|d| (l, d))).collect()
     }
+}
+
+/// The `[renamed_files]` pairs of the edited directory's index. An index whose entries fail the check is refused by the file list
+/// (`file_list_text`), so this reading of it never names a file outside the directory: a bad index renames nothing.
+fn renamed_files(edited: &Path) -> Vec<(String, String)> {
+    std::fs::read_to_string(edited.join(bootstrap::INDEX_FILE))
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| renamed_of(&t).ok())
+        .unwrap_or_default()
+}
+
+/// The owner's copy of the renamed `file` kept under its old name in `dir`, as `(path, text)`, when the load reads it in place of
+/// the new file: the old-name file exists and the new file is absent or still the shipped copy. The one rule the load and a heal
+/// share, so a heal writes where the load reads.
+fn old_name_copy(dir: &Path, file: &str, renamed: &[(String, String)], manifest: Option<&super::Manifest>) -> Option<(PathBuf, String)> {
+    let (_, old) = renamed.iter().find(|(n, _)| n == file)?;
+    let path = dir.join(old);
+    let owner = std::fs::read_to_string(&path).ok()?;
+    let new = std::fs::read_to_string(dir.join(file)).ok();
+    let shipped = manifest.and_then(|m| m.read_fallback(file)).and_then(|b| String::from_utf8(b).ok());
+    (new.is_none() || new == shipped).then_some((path, owner))
 }
 
 /// What makes a last-known-good copy usable: the same engine version, plugin root and plugin version (from the plugin's
@@ -393,7 +445,7 @@ fn rows_from_text(text: String, file: &str) -> Result<(String, Rows), DefaultsEr
 }
 
 /// Every check of one setting on its own: the fields, the value's type and range, and the type the shipped copy gives it.
-fn validate(file: &str, key: &str, e: &toml::Table, kinds: &HashMap<&str, Kind>, shipped: Option<&toml::Value>) -> Result<(), DefaultsError> {
+fn validate(file: &str, key: &str, e: &toml::Table, kinds: &HashMap<&str, Kind>, shipped_type: Option<&str>) -> Result<(), DefaultsError> {
     let doc = e.get("doc").and_then(toml::Value::as_str).ok_or_else(|| DefaultsError::new("doc", file, key, "no `doc`"))?;
     if !doc.trim().ends_with('.') {
         return Err(DefaultsError::new("doc", file, key, "doc must be a sentence ending in a period"));
@@ -406,10 +458,10 @@ fn validate(file: &str, key: &str, e: &toml::Table, kinds: &HashMap<&str, Kind>,
     if !supported(v) {
         return Err(DefaultsError::new("unsupported", file, key, "use integers, booleans, strings, arrays and tables"));
     }
-    if let Some(s) = shipped.and_then(|s| s.as_table()).and_then(|s| s.get("value"))
-        && s.type_str() != v.type_str()
+    if let Some(expected) = shipped_type
+        && expected != v.type_str()
     {
-        return Err(DefaultsError::new("type", file, key, format!("the shipped value is {}, this one is {}", s.type_str(), v.type_str())));
+        return Err(DefaultsError::new("type", file, key, format!("the shipped value is {expected}, this one is {}", v.type_str())));
     }
     let row_ok =
         |r: &toml::Value| r.as_table().is_some_and(|t| t.get("id").is_some_and(toml::Value::is_str) && t.get("command").is_none_or(toml::Value::is_str));
@@ -455,13 +507,14 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
     let base_dir = d.dir(base).ok_or_else(|| DefaultsError::new("io", "", "", format!("no {} layer", base.code())))?;
     let fallbacks = d.after(base);
     let mut cache = Files::default();
-    // what the shipped copy says about each setting: its type is the expected one
-    let mut shipped: HashMap<String, toml::Value> = HashMap::new();
+    // The cache holds the pristine rows for fallback. Validation only needs the type,
+    // so don't keep a second copy of every table alive while parsing the edited files.
+    let mut shipped: HashMap<String, Option<&'static str>> = HashMap::new();
     let pristine_files = d.pristine.as_deref().and_then(|p| d.files(Layer::Pristine, p).ok().map(|f| (p, f)));
     if let Some((p, files)) = &pristine_files {
         for f in files {
             if let Some(rows) = cache.rows(d, Layer::Pristine, p, f) {
-                shipped.extend(rows.iter().map(|(k, e)| (k.clone(), toml::Value::Table(e.clone()))));
+                shipped.extend(rows.iter().map(|(k, e)| (k.clone(), e.get("value").map(toml::Value::type_str))));
             }
         }
     }
@@ -499,14 +552,15 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
             if let Some(first) = seen.get(&key) {
                 return Err(DefaultsError::new("duplicate", file, &key, format!("also in {first}")));
             }
-            let e = match validate(file, &key, &e, kinds, shipped.get(&key)) {
+            let shipped_type = shipped.get(&key).copied().flatten();
+            let e = match validate(file, &key, &e, kinds, shipped_type) {
                 Ok(()) => e,
                 Err(err) => {
                     clean = false;
                     let later: Vec<(Layer, &Path)> = fallbacks.iter().copied().filter(|(l, _)| *l > from).collect();
                     let alt = later.iter().find_map(|(l, dir)| {
                         let alt = cache.setting(d, *l, dir, file, &key)?;
-                        validate(file, &key, &alt, kinds, shipped.get(&key)).ok().map(|()| (*l, alt))
+                        validate(file, &key, &alt, kinds, shipped_type).ok().map(|()| (*l, alt))
                     });
                     let (layer, alt) = alt.ok_or_else(|| err.clone())?;
                     report.notes.push(Note { code: err.code, file: file.clone(), key: key.clone(), layer, detail: err.detail.clone() });
@@ -528,9 +582,9 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
         && let Some((p, pfiles)) = &pristine_files
     {
         for file in pfiles {
-            let Some(rows) = cache.rows(d, Layer::Pristine, p, file).cloned() else { continue };
+            let Some(rows) = cache.rows(d, Layer::Pristine, p, file) else { continue };
             for (key, e) in rows {
-                if seen.contains_key(&key) || validate(file, &key, &e, kinds, None).is_err() {
+                if seen.contains_key(key) || validate(file, key, e, kinds, None).is_err() {
                     continue;
                 }
                 report.notes.push(Note { code: "missing_key", file: file.clone(), key: key.clone(), layer: Layer::Pristine, detail: String::new() });
@@ -538,7 +592,7 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
                     report.missing.entry(file.clone()).or_default().push(key.clone());
                 }
                 seen.insert(key.clone(), file.clone());
-                picks.push(Pick { file: file.clone(), key, e });
+                picks.push(Pick { file: file.clone(), key: key.clone(), e: e.clone() });
             }
         }
     }
@@ -739,7 +793,10 @@ pub fn heal_file(root: &Path, file: &str, keys: &[String]) -> Result<Option<Adde
 }
 
 fn heal_file_with(root: &Path, file: &str, keys: &[String], manifest: Option<&super::Manifest>) -> Result<Option<Added>, String> {
-    let path = root.join(bootstrap::DEFAULTS_DIR).join(file);
+    let dir = root.join(bootstrap::DEFAULTS_DIR);
+    // the file the load reads: the owner's old-name copy of a renamed file while the new one is absent or untouched (a block written
+    // into a new file instead would make that file win from then on and hide every edit of the old one)
+    let path = old_name_copy(&dir, file, &renamed_files(&dir), manifest).map_or_else(|| dir.join(file), |(p, _)| p);
     let pristine_text = manifest
         .and_then(|m| m.read_fallback(file))
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -780,7 +837,8 @@ fn heal_file_with(root: &Path, file: &str, keys: &[String], manifest: Option<&su
     }
     let backup = if existed && !has_backup(&path) {
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let b = path.with_file_name(format!("{}{}{now}", file.rsplit('/').next().unwrap_or(file), super::text("defaults_load.backup_infix")));
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or(file);
+        let b = path.with_file_name(format!("{name}{}{now}", super::text("defaults_load.backup_infix")));
         std::fs::write(&b, &old).map_err(|e| e.to_string())?;
         Some(b)
     } else {
@@ -1364,6 +1422,34 @@ mod tests {
     }
 
     #[test]
+    fn a_wrong_type_in_last_known_good_is_skipped_per_setting() {
+        let root = plugin_with_pristine("lkg-type");
+        let lkg = root.join("state-lkg");
+        // Simulate an older saved file. Its queue is usable, but its workers
+        // value must pass the same shipped-type check as the edited value.
+        let saved = r#"[daemon.workers]
+doc = "Workers."
+value = "many"
+[daemon.queue]
+doc = "Queue."
+value = 33
+"#;
+        let report = Report { stamp: Dirs::new(&root, None).stamp, clean: vec![("engine.toml".into(), saved.into())], ..Report::default() };
+        write_lkg(&report, &lkg).unwrap();
+        for key in ["daemon.workers", "daemon.queue"] {
+            replace_table(&root, "engine.toml", key, &format!("[{key}]\ndoc = \"Wrong type.\"\nvalue = true\n"));
+        }
+        let d = load_from(&root, Some(&lkg), None).unwrap();
+        assert_eq!(int(&d, "daemon.queue"), 33);
+        assert_eq!(int(&d, "daemon.workers"), 4);
+        let notes = &d.report.notes;
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes.iter().any(|n| n.key == "daemon.queue" && n.layer == Layer::Lkg));
+        assert!(notes.iter().any(|n| n.key == "daemon.workers" && n.layer == Layer::Pristine && n.code == "type"));
+        crate::discard::harmless(std::fs::remove_dir_all(&root));
+    }
+
+    #[test]
     fn without_last_known_good_the_pristine_copy_answers_and_with_all_three_broken_the_load_fails() {
         let root = plugin_with_pristine("pristine");
         set_int(&root, "git.toml", "git.max_chain", 9);
@@ -1407,6 +1493,7 @@ mod tests {
         replace_table(&root, "engine.toml", "daemon.workers", "[daemon.workers]\ndoc = \"Workers.\"\nvalue = true\n");
         let d = load_from(&root, None, None).unwrap();
         assert_eq!((d.report.notes[0].code, d.report.notes[0].layer), ("type", Layer::Pristine));
+        assert_eq!(d.report.notes[0].detail, "the shipped value is integer, this one is boolean");
         assert_eq!(int(&d, "daemon.workers"), 4);
         crate::discard::harmless(std::fs::remove_dir_all(&root));
     }

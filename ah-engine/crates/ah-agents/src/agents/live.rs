@@ -31,17 +31,40 @@ fn reused(pid: u32, started_ms: u64) -> bool {
     cfg!(target_os = "macos") && crate::procid::start(pid).is_some_and(|us| us / 1000 > started_ms.saturating_add(lim("pid_start_slack_ms")))
 }
 
-/// The live sessions of the registry; `None` when the host keeps none (an older version), so absence there decides nothing.
+/// The registry directories: the default one and every profile's (`agent_tracker.registry_dirs`: home-relative patterns whose
+/// `*` path parts match any one directory), plus the one of the configuration directory this process runs with.
+fn registry_dirs(env: &Env) -> Vec<PathBuf> {
+    let d = defaults::raw("agent_tracker.registry_dirs");
+    let mut dirs = vec![env.home.join(pth("sessions"))];
+    if let Some(config) = env.settings.env.get(d.str_field("config_env")).map(PathBuf::from).filter(|p| p.is_absolute()) {
+        dirs.push(config.join(d.str_field("config_sessions")));
+    }
+    for pattern in d.get("patterns").map(V::strings).unwrap_or_default() {
+        let mut found = vec![env.home.clone()];
+        for part in Path::new(pattern).components().map(|c| c.as_os_str().to_string_lossy().into_owned()) {
+            found = if part == d.str_field("wildcard") {
+                found.iter().flat_map(|p| read_dir(p)).filter(|p| p.is_dir()).collect()
+            } else {
+                found.into_iter().map(|p| p.join(&part)).collect()
+            };
+        }
+        dirs.extend(found);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    dirs.into_iter().filter(|p| p.is_dir()).filter(|p| seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone()))).collect()
+}
+
+/// The live sessions of the registries; `None` when the host keeps none (an older version), so absence there decides nothing.
 pub fn registry(env: &Env) -> Option<Vec<Session>> {
-    let dir = env.home.join(pth("sessions"));
-    if !dir.is_dir() {
+    let dirs = registry_dirs(env);
+    if dirs.is_empty() {
         return None;
     }
     let f = defaults::raw("agent_tracker.registry");
     let text = |v: &Value, k: &str| v.get(f.str_field(k)).and_then(Value::as_str).unwrap_or("").to_string();
     let json_ext = pth("json_ext").trim_start_matches('.');
-    let mut out = Vec::new();
-    for p in read_dir(&dir) {
+    let mut out: Vec<Session> = Vec::new();
+    for p in dirs.iter().flat_map(|dir| read_dir(dir)) {
         if p.extension().is_none_or(|e| e.to_string_lossy() != json_ext) {
             continue;
         }
@@ -50,6 +73,9 @@ pub fn registry(env: &Env) -> Option<Vec<Session>> {
         let started = v.get(f.str_field("started")).and_then(Value::as_u64).unwrap_or(0);
         let id = text(&v, "session");
         if id.is_empty() || !crate::health::pid_alive(pid) || reused(pid, started) {
+            continue;
+        }
+        if out.iter().any(|s| s.pid == pid && s.id == id) {
             continue;
         }
         out.push(Session { pid, id, cwd: text(&v, "cwd"), status: text(&v, "status") });

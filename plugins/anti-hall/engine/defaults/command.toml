@@ -933,6 +933,30 @@ value = []
 doc = "What to do instead of a blocked consuming read of the host's queue."
 value = "read the inbox through the mesh CLI, or add the host's peek flag (a bare flag, placed before any `--`)."
 
+[command.msg_hostcmd_consuming_instead_peek]
+doc = "msg_hostcmd_consuming_instead on a host with a command.hostcmd_peek_hint: names the safe form. {peek} is that command."
+value = "read the inbox through the mesh CLI, or peek without consuming: `{peek}`."
+
+[command.msg_hostcmd_flagged_instead_peek]
+doc = "msg_hostcmd_flagged_instead on a host with a command.hostcmd_peek_hint. {peek} is that command."
+value = "drop the flag that marks messages handled and read the inbox through the mesh CLI, or peek without consuming: `{peek}`."
+
+[command.hostcmd_peek_hint]
+doc = "Per serving harness (ah.harness.name()): the safe, non-consuming read of its queue shown in a consuming-read block (defect 9be3c57d6d39). {target} is the mailbox the blocked command named (command.hostcmd_peek_target; nothing when it named none, so the hint never reads another mailbox than the one asked for), {timeout_ms} is the wait bound read from the harness op named by command.hostcmd_peek_timeout."
+value = { orca = "orca orchestration check{target} --peek --wait --timeout-ms {timeout_ms} --json" }
+
+[command.hostcmd_peek_hint_named]
+doc = "Per serving harness: the peek guidance when the blocked command named a mailbox that command.hostcmd_peek_hint cannot restate (a variable, a value needing quoting): the same peek, told to keep that mailbox option, never the default inbox. {flag} is the flag of command.hostcmd_peek_target, {timeout_ms} as in command.hostcmd_peek_hint."
+value = { orca = "orca orchestration check <your original {flag} option> --peek --wait --timeout-ms {timeout_ms} --json" }
+
+[command.hostcmd_peek_target]
+doc = "Per serving harness: the flag by which a consuming read names the mailbox it reads, `bare` the shape of a value that needs no shell quoting (any other value is not carried over), and `format` how the peek hint (command.hostcmd_peek_hint {target}) states it, `{value}` the value."
+value = { orca = { flag = "--terminal", bare = "^[A-Za-z0-9_.:-]+$", format = " --terminal {value}" } }
+
+[command.hostcmd_peek_timeout]
+doc = "Where {timeout_ms} of command.hostcmd_peek_hint comes from: the serving harness op `op` and its `defaults` entry `arg` (Orca: harness/orca.toml [ops.\"msg.watch\"] defaults.timeout_ms), so the hint and the watcher share one configured value."
+value = { op = "msg.watch", arg = "timeout_ms" }
+
 [command.msg_hostcmd_flagged_instead]
 doc = "What to do instead of a blocked consuming read whose matched entry names a flag (such as --ack): a peek flag does not lift it."
 value = "drop the flag that marks messages handled and read the inbox through the mesh CLI."
@@ -942,8 +966,8 @@ doc = "What to do instead of a blocked destructive host command."
 value = "leave live work running; ask the owner before removing or interrupting it."
 
 [command.hostcmd_entry_msgs]
-doc = "Per matched host-command entry (the verb phrase of a [guards] list), its own block text in place of the generic one of its kind: `what`, `why`, `instead`, and `instead_none` when the command names no workspace. `worktree rm` is the removal of a workspace checkout: the Primary closes a finished one through the engine's workspace archive verb, which reads its state and removes it only when it is safe, so the block is an order with that command, never `ask the owner`. `arg_flags` name the flag whose value fills {arg}; `arg_map` rewrites it first (pattern, replacement): a full workspace id becomes its shorter `path:` form. Keep `instead` within the 115-character inline action limit, or the message shows only a pointer to a saved file (which holds the full command). {cmd} is the matched phrase."
-value = { "worktree rm" = { what = "`{cmd}` is not the way to close a workspace.", why = "A raw removal does not check that the checkout is clean, pushed and idle, and does not save its ignored files.", instead = "ah-engine workspace archive --id {arg}", instead_none = "ah-engine workspace list, then ah-engine workspace archive --id with the id of that workspace", arg_flags = ["--worktree"], arg_map = [["^(?:id:)?[^:/ ]+::(?=/)", "path:"]], arg_bare = "^[A-Za-z0-9_./:@%+=,-]+$" } }
+doc = "Per matched host-command entry (the verb phrase of a [guards] list), its own block text in place of the generic one of its kind: `what`, `why`, `instead`, and `instead_none` when the command names no workspace. `worktree rm` is the removal of a workspace checkout: the Primary closes a finished one through the engine's workspace archive verb, which reads its state and removes it only when it is safe, so the block is an order with that command, never `ask the owner`. `terminal close`: a Code Mode worker's tab is closed by `ah-engine agents stop <id>` (the owner, or the proven Primary that spawned an idle worker), which also closes its record; the hook cannot prove the Primary, so the raw close stays blocked. `arg_flags` name the flag whose value fills {arg}; `arg_map` rewrites it first (pattern, replacement): a full workspace id becomes its shorter `path:` form. Keep `instead` within the 115-character inline action limit, or the message shows only a pointer to a saved file (which holds the full command). {cmd} is the matched phrase."
+value = { "terminal close" = { what = "`{cmd}` is blocked.", why = "A raw close skips the engine's checks and leaves a Code Mode worker's record open, so its checkout cannot be archived.", instead = "for a Code Mode worker you spawned: ah-engine agents stop <worker id>; any other terminal: ask the owner." }, "worktree rm" = { what = "`{cmd}` is not the way to close a workspace.", why = "A raw removal does not check that the checkout is clean, pushed and idle, and does not save its ignored files.", instead = "ah-engine workspace archive --id {arg}", instead_none = "ah-engine workspace list, then ah-engine workspace archive --id with the id of that workspace", arg_flags = ["--worktree"], arg_map = [["^(?:id:)?[^:/ ]+::(?=/)", "path:"]], arg_bare = "^[A-Za-z0-9_./:@%+=,-]+$" } }
 
 [command.msg_hostcmd_focus_instead]
 doc = "What to do instead of a blocked focus-stealing host command."
@@ -1032,8 +1056,8 @@ doc = "Files and globs edit-guard always allows."
 value = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude/**", ".omc/**", ".anti-hall/**", "**/.anti-hall/history/**", "**/.anti-hall/dogfood/**", "PLAN.md", "plan.md", "STATE.json", "**/.claude/projects/**/memory/**"]
 
 [command.eg_home_allow]
-doc = "Globs, relative to the home directory and written in lower case (paths are folded), that edit-guard allows from any working directory: a narrow named list inside the host's configuration folder (the global instructions file and its variants such as CLAUDE.shareable.md, the memory, the skills and the agents), which the global rule lets the main thread write directly (GH #783). Never the whole folder: plugin code and the usage cache live in it. Empty = none."
-value = [".claude/claude.md", ".claude/claude.*.md", ".claude/projects/*/memory/**", ".claude/skills/**", ".claude/agents/**"]
+doc = "Globs, relative to the home directory and written in lower case (paths are folded), that edit-guard allows from any working directory: a narrow named list inside the host's configuration folder (the global instructions file and its variants such as CLAUDE.shareable.md, the memory, the skills and the agents), which the global rule lets the main thread write directly (GH #783), and the anti-hall dogfood inbox (.anti-hall/dogfood-inbox.ndjson), which every agent may always append a report to. Never the whole folder: plugin code and the usage cache live in it. Empty = none."
+value = [".claude/claude.md", ".claude/claude.*.md", ".claude/projects/*/memory/**", ".claude/skills/**", ".claude/agents/**", ".anti-hall/dogfood-inbox.ndjson"]
 
 [command.eg_home_deny_globs]
 doc = "Globs, relative to the home directory, that command.eg_home_allow never reaches, checked first: the installed plugins (their rules, their logic and the usage cache read by the usage relief), and the host's settings and hook configuration under any name."

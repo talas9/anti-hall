@@ -510,7 +510,7 @@ fn outcome_listing(word: &str, key: &str, valid: Vec<&str>) -> J {
     J::Obj(obj(vec![(defaults::text("defect.key_outcome"), J::Str(word.into())), (key, J::Arr(valid.into_iter().map(|v| J::Str(v.into())).collect()))]))
 }
 
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     date::to_iso(date::now_ms()).unwrap_or_default()
 }
 

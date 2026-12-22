@@ -5,22 +5,10 @@ name: ah-engine
 # cross check are paused until release: they run on a manual dispatch and on a version tag only, and the matrices below keep the
 # entries so they can return. Non-product plumbing (`changes`, `nightly-report`, `supply-chain`, `plugin-validate`, `tests-passed`)
 # stays on ubuntu runners: it builds and tests nothing of the product's platform behaviour.
-# The one CI workflow of the repository (the old test.yml stub and no-node.yml are folded in). Two tiers:
-# MINIMUM TEST SET (owner decision 2026-12-03): no nightly or weekly schedule, no engine-proto trigger, and no run on a push to dev (the pull request already ran the quick tier). The schedule-guarded conditions below are kept but can never be true now (harmless).
-# - the QUICK gate (a pull request into dev): `fmt`, `lint` (clippy) and `quick` (the `quick` nextest
-#   profile of ah-engine/.config/nextest.toml on macOS, built with the ci-test profile). `select` (.github/scripts/quick-select.sh) decides
-#   from the changed paths whether tests run: a docs-only or workflow-only change runs none, anything else runs the quick set of every
-#   workspace package split over three hash partitions. Target: under 10 minutes, with a warm cache;
-# - the FULL pack (a pull request into main, a push to main, a version tag, a manual dispatch, or a pull
-#   request into dev carrying the label `full-ci`): fmt, the thin client, the `ci` profile gate on macOS Apple silicon (Linux: dispatch or tag only; the
-#   `nightly` profile on a dispatch and a tag), the no-Node harness, doc-check, and the supply-chain audit.
-# A pull request that changes only docs (`docs/**` and `*.md` outside ah-engine/, plugins/ and .github/, except docs/AH-ENGINE.md and
-# docs/DEVELOPMENT.md, which tests read) skips every Rust job. Because the paths are decided by the `changes` job and not by a
-# workflow-level `paths:` filter, the workflow always starts and `tests-passed` always reports, so it can serve as a required check
-# (one that never runs would leave the pull request pending for ever). It is NOT required today: the dev ruleset requires only
-# `privacy-scan`, and the main ruleset requires `dev-only` and `privacy-scan`.
-# `tests-passed` runs even when an earlier job failed or was skipped (`if: always()`), and fails unless every job that SHOULD have run
-# succeeded: a job skipped by mistake does not count as a pass.
+# Engine gate. Remote activation is owner-controlled. No scheduled or dev push builds (owner, 2026-12-03).
+# Dev PRs share one same-run nextest archive across three macOS test partitions.
+# Main PRs, main pushes, tags, dispatch and full-ci PRs retain the full pack.
+# tests-passed aggregates expected results even when dependencies skip.
 on:
   push:
     branches: [main]
@@ -55,6 +43,14 @@ jobs:
       full: ${{ steps.c.outputs.full }}
       devdocs: ${{ steps.c.outputs.devdocs }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check path selection
+        if: github.event_name == 'pull_request'
+        run: bash .github/scripts/quick-select-test.sh
       - id: c
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,65 +68,19 @@ jobs:
             pull_request)
               [ "$BASE" = main ] && full=true
               # current labels, not the event payload: a re-run after adding `full-ci` sees it
-              if gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name' | grep -qx 'full-ci'; then full=true; fi
-              gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > files.tsv
-              echo "changed files: $(wc -l < files.tsv)"
-              grep -qE '	(docs/DEVELOPMENT\.md|ah-engine/scripts/doc-check\.sh)	' files.tsv && devdocs=true
-              # docs-only: every file is docs/** or *.md outside ah-engine/, plugins/ and .github/, is not read by a test, and was not removed or renamed
-              if ! awk -F'\t' '
-                function docsonly(f) { return f != "" && f !~ /^(ah-engine|ah-launcher|plugins|\.github)\// && f != "docs/AH-ENGINE.md" && f != "docs/DEVELOPMENT.md" && (f ~ /^docs\// || f ~ /\.md$/) }
-                { if ($1 == "removed" || $1 == "renamed" || !docsonly($2) || ($3 != "" && !docsonly($3))) { found = 1 } }
-                END { exit found ? 0 : 1 }' files.tsv; then
-                code=false
-              fi
+              gh api --paginate "repos/$REPO/issues/$PR/labels" --jq '.[].name' > "$RUNNER_TEMP/labels"
+              # Compare the checked-out merge to its first parent. No file API truncation
+              # or race with a newer push. Git quotes unusual names, which force tests.
+              git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/paths"
+              if grep -qxE 'docs/DEVELOPMENT.md|ah-engine/scripts/doc-check.sh' "$RUNNER_TEMP/paths"; then devdocs=true; fi
+              selection=$(bash .github/scripts/quick-select.sh --merge)
+              case "$selection" in run=false) code=false ;; run=true) ;; *) exit 1 ;; esac
+              # An explicit request overrides even the documentation shortcut.
+              if grep -qx 'full-ci' "$RUNNER_TEMP/labels"; then full=true; code=true; fi
               ;;
           esac
           echo "code=$code full=$full devdocs=$devdocs"
           { echo "code=$code"; echo "full=$full"; echo "devdocs=$devdocs"; } >> "$GITHUB_OUTPUT"
-
-  # Quick tier only: decides which tests the pull request can break (what a change selects: .github/scripts/quick-select.sh). Outputs:
-  # run (any test job at all), filter (the nextest filterset: every workspace package), parts (the partitions of the matrix).
-  select:
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full != 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      run: ${{ steps.s.outputs.run }}
-      filter: ${{ steps.s.outputs.filter }}
-      parts: ${{ steps.s.outputs.parts }}
-      reason: ${{ steps.s.outputs.reason }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Toolchain
-        working-directory: ah-engine
-        run: rustup show active-toolchain || rustup toolchain install --profile minimal
-      - id: s
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          # the changed paths of the pull request (both names of a rename), the same list the `changes` job reads
-          gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)' > changed.txt
-          echo "changed files: $(wc -l < changed.txt)"
-          # pipefail: a failing script fails this step even through tee
-          .github/scripts/quick-select.sh changed.txt | tee sel.txt
-          run=$(sed -n 's/^run=//p' sel.txt); filter=$(sed -n 's/^filter=//p' sel.txt); reason=$(sed -n 's/^reason=//p' sel.txt)
-          case "$run" in true|false) ;; *) echo "select: no run=true|false from quick-select.sh" >&2; exit 1 ;; esac
-          if [ "$run" = true ]; then
-            [ -n "$filter" ] || { echo "select: run=true with an empty filter" >&2; exit 1; }
-            parts='["1/3","2/3","3/3"]'
-          else
-            parts='[]'
-          fi
-          { echo "run=$run"; echo "filter=$filter"; echo "parts=$parts"; echo "reason=$reason"; } >> "$GITHUB_OUTPUT"
-          { echo "quick tier: run=$run parts=$parts"; echo "reason: $reason"; echo "filter: \`$filter\`"; } >> "$GITHUB_STEP_SUMMARY"
 
   fmt:
     needs: changes
@@ -170,19 +120,68 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/engine-proto' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
 
-  # Quick tier only: the deterministic unit / invariant / golden tests (nextest profile `quick`) on macOS (Apple silicon): every workspace
-  # package's set (lib, test binaries and `it`), split over three hash partitions, unless only docs or workflow files changed.
-  # Every partition restores the same rust-cache entry (the key of the full pack's `rust` job, which a push to main saves), so each builds only
-  # what changed on top of it. A pull request that changes only docs or workflow files runs no test job (fmt and lint still run).
+  quick-build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full != 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    outputs:
+      bundle: ${{ steps.identity.outputs.bundle }}
+    defaults:
+      run:
+        working-directory: ah-engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}  # a schedule runs the default branch's file; build dev, not stale main
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
+        with:
+          workspaces: |
+            ah-engine
+            ah-launcher
+          shared-key: engine-${{ runner.os }}
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/engine-proto' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
+      - name: Cache result
+        run: echo "rust-cache hit=${{ steps.cache.outputs.cache-hit }}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest@0.9.146
+      - id: identity
+        run: echo "bundle=quick-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Fetch the launcher rollback fixture
+        run: git fetch --no-tags --depth=1 origin tag v0.308.0
+      - name: Test the thin client
+        working-directory: ah-launcher
+        run: ./test.sh
+      - name: Build the thin client
+        working-directory: ah-launcher
+        run: cargo build --release --locked
+      - name: Archive all workspace test binaries
+        run: |
+          mkdir "$RUNNER_TEMP/bundle"
+          cp ../ah-launcher/target/release/ah-hook "$RUNNER_TEMP/bundle/"
+          cargo nextest archive --locked --workspace --cargo-profile ci-test --profile quick --archive-file "$RUNNER_TEMP/bundle/tests.tar.zst"
+          (echo "$GITHUB_SHA $RUNNER_OS $RUNNER_ARCH $PWD"; rustc -vV; cargo nextest --version) > "$RUNNER_TEMP/bundle/identity"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.identity.outputs.bundle }}
+          path: ${{ runner.temp }}/bundle
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
   quick:
-    needs: [changes, select]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full != 'true' && needs.select.outputs.run == 'true'
+    needs: quick-build
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(needs.select.outputs.parts) }}
+        part: ["1/3", "2/3", "3/3"]
     defaults:
       run:
         working-directory: ah-engine
@@ -199,35 +198,25 @@ jobs:
         run: git fetch --no-tags --depth=1 origin tag v0.308.0
       - name: Toolchain
         run: rustup show active-toolchain || rustup toolchain install --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        id: cache
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          workspaces: |
-            ah-engine
-            ah-launcher
-          shared-key: engine-${{ runner.os }}
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/engine-proto' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
-      - name: Cache result
-        run: echo "rust-cache hit=${{ steps.cache.outputs.cache-hit }}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+          tool: cargo-nextest@0.9.146
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          tool: cargo-nextest
-      - name: Build the thin client for hook and install tests
-        working-directory: ah-launcher
-        run: cargo build --release --locked
-      - name: Build the test binaries
-        # --workspace: ah-engine/Cargo.toml has no default-members, so without it only the root package's binaries are built and the
-        # crates/* tests can never match the filter
+          name: ${{ needs.quick-build.outputs.bundle }}
+          path: ${{ runner.temp }}/bundle
+      - name: Verify build identity and restore launcher permissions
         run: |
-          start=$(date +%s)
-          cargo nextest run --cargo-profile ci-test --profile quick --workspace --no-run
-          echo "test build: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          (echo "$GITHUB_SHA $RUNNER_OS $RUNNER_ARCH $PWD"; rustc -vV; cargo nextest --version) > "$RUNNER_TEMP/identity"
+          cmp "$RUNNER_TEMP/identity" "$RUNNER_TEMP/bundle/identity"
+          mkdir -p "$(dirname "$AH_HOOK_BIN")"
+          install -m 755 "$RUNNER_TEMP/bundle/ah-hook" "$AH_HOOK_BIN"
+      # env!("CARGO_BIN_EXE_ah-engine") embeds the producer's absolute path.
+      # Restore target/ at that exact location, checked above, in a fresh checkout.
       - name: Run the quick pack (partition ${{ matrix.part }})
-        env:
-          FILTER: ${{ needs.select.outputs.filter }}
-        # --workspace: run every member's tests (the filter names them all); the hash partition still splits the whole set
-        run: cargo nextest run --cargo-profile ci-test --profile quick --workspace -E "$FILTER" --partition hash:${{ matrix.part }}
+        run: |
+          cargo nextest run --archive-file "$RUNNER_TEMP/bundle/tests.tar.zst" --extract-to "$PWD" \
+            --profile quick --no-tests=fail --partition hash:${{ matrix.part }}
       - name: Upload generated reference on mismatch
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -265,6 +254,9 @@ jobs:
           workspaces: ah-launcher
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/engine-proto' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
+      - name: Fetch the launcher rollback fixture
+        run: git fetch --no-tags --depth=1 origin tag v0.308.0
+      - run: ./test.sh --full
       - run: cargo build --release --locked
 
   rust:
@@ -306,7 +298,7 @@ jobs:
           shared-key: engine-${{ runner.os }}
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/engine-proto' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       - run: cargo fmt --all --check
@@ -389,7 +381,7 @@ jobs:
             ah-launcher
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/engine-proto' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       # Every hook command of both hosts is the thin client (ah-hook); the harness finds it at ah-launcher/target/release.
@@ -464,7 +456,10 @@ jobs:
           workspaces: ah-engine
           shared-key: engine-${{ runner.os }}
           save-if: false
-      - run: ah-engine/scripts/doc-check.sh ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '' || '--fast' }}
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest@0.9.146
+      - run: ah-engine/scripts/doc-check.sh ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && '--fast' || '' }}
 
   # Supply chain (D84): known vulnerabilities (RustSec) and licence/source policy (ah-engine/deny.toml).
   supply-chain:
@@ -479,7 +474,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}  # a schedule runs the default branch's file; build dev, not stale main
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-audit,cargo-deny
       # The RustSec database is a git clone that cargo-audit and cargo-deny update on top of; the cache saves the initial clone.
@@ -515,7 +510,7 @@ jobs:
           workspaces: ah-engine
           shared-key: engine-${{ runner.os }}
           save-if: false
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-llvm-cov,cargo-nextest
       - name: Line coverage summary
@@ -541,7 +536,7 @@ jobs:
           workspaces: ah-engine
           shared-key: engine-${{ runner.os }}
           save-if: false
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-bloat
       - name: Release size and top crates
@@ -586,7 +581,7 @@ jobs:
       - run: npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
       - run: claude plugin validate plugins/anti-hall
 
-  # The required check of the dev and main rulesets. It always runs (`if: always()`), so a skipped or cancelled dependency can never
+  # Aggregate check for dev and main. It always runs (`if: always()`), so a skipped or cancelled dependency can never
   # leave the pull request waiting for a check that does not exist, and it never takes a skipped job for a pass: it fails when a job
   # that this run should have executed did not succeed. Quick tier (dev): fmt, lint, quick. Full pack (main, `full-ci`): fmt,
   # launcher, rust, no-node, doc-check, supply-chain. A docs-only pull request passes with every Rust job skipped. The jobs listed in
@@ -594,7 +589,7 @@ jobs:
   # aggregate of the legs that exist, so tests-passed needs no per-OS condition and never waits for an absent Linux leg.
   tests-passed:
     name: tests-passed
-    needs: [changes, select, fmt, lint, quick, launcher, rust, no-node, doc-check, supply-chain]
+    needs: [changes, quick-build, fmt, lint, quick, launcher, rust, no-node, doc-check, supply-chain]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -605,25 +600,27 @@ jobs:
           EVENT: ${{ github.event_name }}
           CODE: ${{ needs.changes.outputs.code }}
           FULL: ${{ needs.changes.outputs.full }}
-          RUNQUICK: ${{ needs.select.outputs.run }}
+          DEVDOCS: ${{ needs.changes.outputs.devdocs }}
         run: |
           set -eu
           r() { printf '%s' "$NEEDS" | jq -r --arg j "$1" '.[$j].result'; }
           bad=0
           [ "$(r changes)" = success ] || { echo "changes: $(r changes)"; bad=1; }
-          for j in select fmt lint quick launcher rust no-node doc-check supply-chain; do
+          for j in quick-build fmt lint quick launcher rust no-node doc-check supply-chain; do
             res=$(r "$j")
             case "$res" in failure|cancelled) echo "$j: $res"; bad=1 ;; esac
           done
           # the schedules and a dispatch have their own jobs and reports; the pull-request / push contract is checked here
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
+            want=""
+            if [ "$FULL" = true ] || [ "$DEVDOCS" = true ]; then want="doc-check"; fi
             if [ "$CODE" = true ]; then
-              want="fmt"
-              if [ "$FULL" = true ]; then want="$want launcher rust no-node supply-chain"; else want="$want select lint"; [ "$RUNQUICK" = true ] && want="$want quick"; fi
-              for j in $want; do
-                [ "$(r "$j")" = success ] || { echo "$j should have run and succeeded: $(r "$j")"; bad=1; }
-              done
+              want="$want fmt"
+              if [ "$FULL" = true ]; then want="$want launcher rust no-node supply-chain"; else want="$want lint quick-build quick"; fi
             fi
+            for j in $want; do
+              [ "$(r "$j")" = success ] || { echo "$j should have run and succeeded: $(r "$j")"; bad=1; }
+            done
           fi
           [ "$bad" = 0 ] && echo "all required jobs succeeded (code=$CODE full=$FULL)"
           exit "$bad"

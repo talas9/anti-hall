@@ -184,6 +184,14 @@ pub fn closable(h: &Harness, op_name: &str, id: &str, cwd: &str, env: &EnvMap, r
     look(h, &Table::current(), &req, runner, 0, policy).map(|_| ())
 }
 
+/// Whether no agent of workspace `id` is mid-turn now: the same agent check a close of `op_name` runs, nothing else. `Err` says why not.
+pub fn idle_now(h: &Harness, op_name: &str, id: &str, env: &EnvMap, runner: &dyn Runner) -> Result<(), String> {
+    let Some(policy) = h.file.ops.get(op_name).and_then(|o| o.retire.as_ref()) else { return Err(defaults::text("harness.err_retire_eligibility").into()) };
+    let req =
+        Request { op: op_name, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None, own_bin: false, known_bin_only: true };
+    idle(h, &Table::current(), &req, runner, 0, policy, id)
+}
+
 /// The shared git directory of the checkout at `path`: equal for every checkout of one project.
 pub fn project_of(env: &EnvMap, runner: &dyn Runner, path: &str) -> Option<String> {
     let git = Git { runner, env, cwd: path, pre: Vec::new() };
@@ -214,7 +222,7 @@ pub fn hidden_edits(env: &EnvMap, runner: &dyn Runner, path: &str) -> Option<Vec
 
 /// The checkouts a close of this home removed (its audit markers), whether or not a newer checkout uses the same folder now.
 pub fn closed_checkouts(home: &Path) -> Vec<PathBuf> {
-    retirement_markers(home).into_iter().filter_map(|v| v["evidence"]["path"].as_str().map(PathBuf::from)).collect()
+    retirement_markers(home).into_iter().filter_map(|v| v.get("evidence")?.get("path")?.as_str().map(PathBuf::from)).collect()
 }
 
 /// Successful retirements retain the exact checkout instance and completion time for worker reconciliation.
@@ -222,10 +230,11 @@ pub fn removed_instances(home: &Path) -> Vec<(String, String, u64)> {
     retirement_markers(home)
         .into_iter()
         .filter_map(|v| {
-            if v["state"].as_str() != Some(defaults::text("harness.retire_removed")) {
+            if v.get("state").and_then(Value::as_str) != Some(defaults::text("harness.retire_removed")) {
                 return None;
             }
-            Some((v["evidence"]["identity"].as_str()?.to_string(), v["evidence"]["path"].as_str()?.to_string(), v["at"].as_u64()?))
+            let evidence = v.get("evidence")?;
+            Some((evidence.get("identity")?.as_str()?.to_string(), evidence.get("path")?.as_str()?.to_string(), v.get("at")?.as_u64()?))
         })
         .collect()
 }

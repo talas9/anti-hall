@@ -6,6 +6,61 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.316.0
+
+Ships engine 0.3.61 and hook client 0.3.4.
+
+### Workspace names (#1530)
+
+- Generic workspace features are now named `workspace`: the `engine-workspace` and `engine-workspace-supervisor` skills (Claude and Codex), the `workspace_*.toml` defaults files and the message text. DevSwarm app support keeps its name, and `devswarm.*` settings and `DEVSWARM_*` variables are unchanged.
+- `ah-engine workspace <verb>` runs the generic verbs. `ah-engine devswarm <verb>` still works for them and prints a one-line deprecation notice.
+- A defaults file you edited under an old name is still read after the update.
+- The `mesh`, `workspace` and `devswarm` spellings apply the same role rules to owner-level verbs. Under Orca, a verified Primary can run its routine workspace verbs, and a child workspace can archive itself once the daemon confirms which workspace it is.
+
+### Workspaces, tabs and lanes
+
+- A new chain-of-command guard (switch `guards.chainOfCommand`, on by default) refuses a new workspace for work that belongs to a live lane's unfinished job and names its lead, and holds the Primary's own edits inside a live lane's checkout. Fresh tasks, unclear cases, dead or silent leads and overrides with a reason go through. The owner's latest turn lifts it, and the Primary's own checkout never counts as a lane (#1462, #1467, #1501, #1511).
+- The main session may close an idle terminal tab that it opened itself, or one the owner just asked it to close (`guards.closeOwnTabs`, on by default). A refused close is blocked and explained (#1462, #1529, #1532).
+- Code Mode workers: a proven Primary or parent agent can close an idle worker; spawn timeouts, inbox reads, the Stop gate, identity and context hard-stop handover are fixed (#1455-#1458, #1460).
+- The owner's standing yes lets the Primary run a local install (`update --from-local`), and a refusal now says why the standing yes did not apply (`context.standingOwnerForms`) (#1459, #1463).
+- Inbox warnings, the Primary's inbox path, an empty Orca inbox and a replacement lead's mailbox are handled correctly; Python test files and colour maps are no longer treated as credential files (#1462).
+
+### Fewer false stops and interruptions
+
+- The task-pair and open or idle task checks now show a note instead of blocking, and stay silent in Orca chat (`task_guard.host_mode`, `pair_rule.host_mode`) (#1482, #1496).
+- The weekly usage stop now defaults to 90% (`guards.weeklyStopPct`) (#1469).
+- Questions are no longer read as unverified claims, and a question or a promise to check no longer excuses a later claim (#1503, #1514, #1517).
+- Replayed request rows in a transcript are no longer counted as new tool calls; an unfinished oversized last row is read once it is complete (#1515, #1517).
+- Orca mail text that only mentions an owner-level command is no longer refused (#1510).
+- An anti-hall problem report is always allowed: `ah-engine defect dogfood` (#1468).
+- The runaway-work pause now ends as soon as a commit that changes files lands, also in a separate clone. Commits that change nothing no longer end it. Test runs behind wrappers such as `nice` or `lockf` count as work. The commands allowed during a pause are checked more strictly, and the message names them (#1533, fixes #1531).
+
+### Handover and context limits
+
+- A 1M-context Codex lane is no longer told to hand over at about 155K: the fallback now follows the window (`ctxbudget.codex_lane_fallback_pct`), also while the Orca role is still being looked up (#1526, #1528).
+- A failed or slow role lookup no longer mislabels a session or skips the workspace hard limit, and the context check no longer waits on Orca during a hook call (#1481, #1500).
+
+### Reliability and speed
+
+- A cold start now waits, within a limit, for the daemon on `SessionStart` (`dispatch.cold_wait_events`), and a late guard verdict is no longer dropped. A call held during startup says why (#1489, #1497, #1520).
+- A busy socket is retried within the time budget instead of being reported as a daemon failure (#1504).
+- Crash recovery keeps its evidence and combines repeated rollback requests; handover advice and task-owner advice are corrected (#1478, #1488).
+- The fallback copies of the telemetry and roles defaults now hold every setting the engine needs at start, so a damaged or older edited file no longer stops the engine or switches off the role check (#1538).
+- Lower memory use at startup (#1523). Workspace stall checks run on the first silent tick (#1521, #1525). Retiring ingest workers finish without waiting out their timeout (#1492, #1512).
+- Event and agent logs keep spare room when trimmed, so they are no longer rewritten on every line (`health.log_low_water_pct`) (#1534).
+- A torn UTF-8 character no longer hides log history or stops log trimming, and one oversized row no longer empties the log (#1536).
+- `update` and deploy no longer abort when the installed plugin predates a new message (#1465, #1507).
+- `doctor` warns when a Codex hook is registered twice and tells project files from global ones (#1505).
+
+### Telemetry
+
+- Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 are priced at their own rates. A version row such as `opus-5` now prices only that version (#1535). A `telemetry.toml` you edited before the update keeps working without the new price settings (#1537).
+
+### Build, tests and dependencies
+
+- macOS local release builds work again, and SQLite bindings are updated (#1485, #1486).
+- Test, CI, documentation and dependency maintenance (#1461, #1464, #1466, #1470, #1473-#1476, #1493, #1518, #1527).
+
 ## 0.315.0
 
 Ships engine 0.3.60.

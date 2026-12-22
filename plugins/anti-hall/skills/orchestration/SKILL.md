@@ -96,7 +96,7 @@ A spawn of `anti-hall:AH-reviewer`, `AH-critic` or `AH-auditor` is a flagship re
    - `acknowledged: false` ("no heartbeat yet"): the worker has not reported ready. Do not send the task again; wait for its mail. "waiting for trust": the owner must accept the folder-trust prompt in the worker's tab.
 4. More work for the same job: `ah-engine agents send <id> --text '<message>'`. Progress: `--progress-request`; liveness only: `--ping`. A worker whose work is merged refuses new work: start a fresh one.
 5. Replies come as mesh mail to you. Read them with the `inbox read-primary` command the unread-mail notice gives, then run the `ackCommand` it returns. Verify a worker's "done" yourself, as for any agent.
-6. Ask it to stop: `ah-engine agents stop <id>` (an agent caller sends a stop request: it finishes the step, commits, answers, waits). Closing its terminal needs the owner.
+6. Ask it to stop: `ah-engine agents stop <id>`. From the owner it closes the worker's terminal. From the Primary or the agent of the workspace that spawned the worker (each proven by the engine daemon) it closes an idle worker's terminal and marks its record closed; a busy worker is refused until it is idle. Any other agent caller only sends a stop request (it finishes the step, commits, answers, waits), and closing its terminal then needs one of those three.
 7. Merge: review its commits in `path` (`git -C <path> log`), merge its branch (`git -C <path> branch --show-current`) by the project's usual flow.
 8. Close: `ah-engine workspace archive --id <id>`; it refuses until the checkout is clean, pushed, merged and idle, and names what is missing.
 
@@ -167,7 +167,7 @@ L3  Workers
 >
 > **Never reuse a workspace after its task is done.** A Primary may fold several *related*
 > tasks into one workspace, but only before it reports done. Once the task is done (the child ran
-> `devswarm done` and its branch is merged, or the workspace is archived) the Primary closes it
+> `workspace done` and its branch is merged, or the workspace is archived) the Primary closes it
 > (archive; the checkout is removed only when clean and pushed) and starts a **fresh** workspace for
 > the next task, with a tighter brief. A send of new work to a finished workspace is held by
 > `workspace-reuse-guard` (`guards.workspaceNoReuse`); a reply to a question the workspace asked is
@@ -320,8 +320,9 @@ The plugin enforces a non-negotiable task-list protocol via two hooks:
 - `task-tracker` (`UserPromptSubmit`) — injects this discipline as `additionalContext`
   on every turn so it stays at top-of-context where it has the highest salience.
 - `task-guard` (`Stop`, loop-safe) — when the session is about to stop with open
-  tasks still in `pending` or `in_progress`, blocks once to prompt the model to
-  continue, defer, or explicitly tell the user what is pending. Defers to an active
+  tasks still in `pending` or `in_progress`, notes it by default (silent in Orca chat;
+  blocks once where `task_guard.host_mode` says `block`) so the model continues, defers,
+  or tells the user what is pending. Defers to an active
   OMC autonomous loop or a live background agent (checked via `~/.anti-hall/agents/*.json`
   fresh heartbeats) rather than blocking work already in flight, and exempts
   low-priority/P2/explicitly-deferred tasks from idle-neglect entirely. Loop-safety: if the

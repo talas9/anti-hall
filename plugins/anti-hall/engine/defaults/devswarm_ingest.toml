@@ -241,7 +241,7 @@ max = 10000
 unit = "ms"
 
 [devswarm_ingest.worker_idle_wait_ms]
-doc = "How long an idle drain worker blocks on the job queue before it looks at its own stop flag again. A job, a stop message or the queue closing wakes it at once; but a stop message goes to whichever idle worker takes it first, so the worker that was told to retire (a lowered cap) can only learn it by this timeout. Longer means fewer idle wake-ups and a slower retirement."
+doc = "How long an idle drain worker waits before rechecking the global stop flag. A queued job wakes one worker. A cap reduction or manager shutdown wakes all workers to check their individual retirement flags immediately."
 value = 1000
 min = 100
 max = 600000

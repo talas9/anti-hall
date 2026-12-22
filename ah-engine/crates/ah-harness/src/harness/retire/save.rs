@@ -191,7 +191,7 @@ impl Aside {
     }
 
     fn unchanged(&self) -> io::Result<()> {
-        for (_, path, before) in &self.moves[..self.moved] {
+        for (_, path, before) in self.moves.get(..self.moved).ok_or(io::ErrorKind::InvalidData)? {
             if stamp(path)?.as_ref() != before.as_ref() {
                 return Err(io::ErrorKind::InvalidData.into());
             }
@@ -201,7 +201,7 @@ impl Aside {
 
     pub fn back(&mut self) -> io::Result<()> {
         while self.moved > 0 {
-            let (was, is, _) = &self.moves[self.moved - 1];
+            let (was, is, _) = self.moves.get(self.moved - 1).ok_or(io::ErrorKind::InvalidData)?;
             match fs::symlink_metadata(was) {
                 Ok(m) if m.is_dir() => fs::remove_dir(was)?, // only an empty placeholder
                 Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
@@ -222,7 +222,7 @@ impl Aside {
     pub fn drop_moved(&mut self, keep_data: bool) -> io::Result<Option<PathBuf>> {
         self.unchanged()?;
         let mut kept = None;
-        for (_, is, _) in &self.moves[..self.moved] {
+        for (_, is, _) in self.moves.get(..self.moved).ok_or(io::ErrorKind::InvalidData)? {
             if keep_data && is.file_name().is_some_and(|n| n == defaults::text("harness.retire_modules_dir")) {
                 kept = Some(is.clone());
             } else {

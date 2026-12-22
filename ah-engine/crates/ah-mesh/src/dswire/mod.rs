@@ -103,6 +103,8 @@ pub struct Wire {
     exec: Box<dyn Fn(&str) -> Executor + Send + Sync>,
     env: RequestEnv,
     act_gap_ms: i64,
+    #[cfg(feature = "test-hooks")]
+    test_time: Option<i64>,
     act_pending: AtomicBool,
     dirty: crate::dsact::events::Dirty,
     tele: crate::dsact::tele::Tele,
@@ -166,6 +168,8 @@ impl Wire {
             exec: Box::new(executor),
             env: RequestEnv::capture(),
             act_gap_ms: crate::defaults::num("devswarm_wire.act_min_gap_ms") as i64,
+            #[cfg(feature = "test-hooks")]
+            test_time: None,
             act_pending: AtomicBool::new(false),
             dirty: crate::dsact::events::Dirty::new(),
             tele: crate::dsact::tele::Tele::new(state_dir),
@@ -228,6 +232,20 @@ impl Wire {
         self
     }
 
+    /// Pin the clock for this wire's snapshots, deadline checks and live action rechecks only.
+    #[cfg(feature = "test-hooks")]
+    pub fn set_time_for_test(&mut self, now: i64) {
+        self.test_time = Some(now);
+    }
+
+    fn now_ms(&self) -> i64 {
+        #[cfg(feature = "test-hooks")]
+        if let Some(now) = self.test_time {
+            return now;
+        }
+        now_ms()
+    }
+
     /// Resolve executors with `f` instead of the layered configuration (tests, which must not read the real home).
     pub fn with_executor(mut self, f: impl Fn(&str) -> Executor + Send + Sync + 'static) -> Wire {
         self.exec = Box::new(f);
@@ -280,7 +298,7 @@ impl Wire {
         self.reconciles.fetch_add(1, Ordering::Relaxed);
         let _cause = crate::devswarm_rt::sources::for_cause(cause.label());
         let cpu = crate::limits::thread_cpu_us();
-        let rep = self.rt.run_live(cause, None, self.db.as_deref());
+        let rep = self.rt.run_live_at(cause, None, self.db.as_deref(), self.now_ms());
         let derive_us = crate::limits::thread_cpu_us().saturating_sub(cpu);
         let outcome = if rep.edges.is_empty() { "noop" } else { "changed" };
         crate::threads::tally(&format!("dswire_reconcile_cpu_us.{}.derive", cause.label()), derive_us);
@@ -298,7 +316,7 @@ impl Wire {
             self.count(&mut |m| m.add("dswire_jev_dirty", &[], marked as u64));
             self.run_jev();
         }
-        self.dirty.mark(&rep.edges, now_ms());
+        self.dirty.mark(&rep.edges, self.now_ms());
         let kinds: Vec<&str> = crate::defaults::list("devswarm_wire.act_edge_kinds");
         let trigger = !matches!(cause, Cause::Event) || rep.edges.iter().any(|e| kinds.contains(&e.kind.as_str()));
         if trigger {
@@ -307,7 +325,7 @@ impl Wire {
             // has passed; otherwise it takes the cheap gap-limited path (the event path acts on edges either way)
             let full = match cause {
                 Cause::Event => false,
-                Cause::Periodic => self.full_sweep_due(now_ms()),
+                Cause::Periodic => self.full_sweep_due(self.now_ms()),
                 _ => true,
             };
             let cpu = crate::limits::thread_cpu_us();
@@ -356,7 +374,7 @@ impl Wire {
     /// The automatic action sweeps, once per `act_min_gap_ms` unless `force`. Each action runs only when its executor is the engine.
     pub fn act_sweeps(&self, force: bool) -> Vec<serde_json::Value> {
         let _one = self.act_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let now = now_ms();
+        let now = self.now_ms();
         if !force && now - self.last_act.load(Ordering::SeqCst) < self.act_gap_ms {
             self.act_pending.store(true, Ordering::SeqCst); // an edge inside the gap is not lost: the thread runs the sweep when the gap has passed
             return Vec::new();
@@ -455,7 +473,7 @@ impl Wire {
         if self.dirty.pending() == 0 || self.rt.mode() != Mode::On {
             return;
         }
-        let now = now_ms();
+        let now = self.now_ms();
         if now < self.events_next.load(Ordering::SeqCst) {
             return;
         }

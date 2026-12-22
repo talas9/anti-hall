@@ -1,7 +1,7 @@
 # ah-engine shipped defaults for the DevSwarm CLI verbs (lane l8): `help` (and the unknown-verb
 # answer), `skip`, `archive-ignore`, `archive-unignore`, `gate-intent` and `notice --list`. Format: see the header of engine.toml.
 # They run as `ah-engine mesh <mesh verb argv>` (the launcher's route) or `ah-engine devswarm <verb> <args>` (under the role
-# matrix of devswarm_wire.toml). Every verb name, flag, path, limit and message text lives here; the values are Node's own
+# matrix of workspace_wire.toml). Every verb name, flag, path, limit and message text lives here; the values are Node's own
 #, and the
 # parity test (tests/devswarm_cli_parity.rs) compares them with the Node CLI, including the help table below.
 
@@ -1045,8 +1045,8 @@ doc = "The machine-readable marker that starts an archive request message."
 value = "[[ANTIHALL_ARCHIVE_REQUEST]]"
 
 [devswarm_cli.archive_tail]
-doc = "The closing words of an archive request message."
-value = "your parent asks you to archive this workspace; confirm with your user, then run ~/.anti-hall/ah-engine/bin/ah-engine mesh archive <id>."
+doc = "The closing words of an archive request message. A child whose harness locks owner verbs archives itself only when the daemon proves its session is that workspace's; one it cannot prove (another agent program, a terminal agent, a system without the proof) reports done and its parent archives it."
+value = "your parent asks you to archive this workspace; confirm with your user, then run ~/.anti-hall/ah-engine/bin/ah-engine mesh archive <id>. If that is refused, run ~/.anti-hall/ah-engine/bin/ah-engine mesh done and your parent archives it."
 
 [devswarm_cli.archive_urgency]
 doc = "The urgency of an archive request message (fixed: it is a reminder, never an emergency)."
@@ -4997,7 +4997,7 @@ value = "refused to archive {id}: {wt} holds {what}. Have it commit and push (an
 
 [devswarm_cli.archive_request_needs]
 doc = "What an archive-request answer says it still needs: the request only posts a message, it archives nothing. Placeholder: {id} the workspace."
-value = "NOT archived yet: the child must confirm with its user and run `archive {id}`. A merged, idle child with nothing unpushed can be archived at once with `archive {id}`; the Primary is re-ordered about it until it is archived."
+value = "NOT archived yet: the child must confirm with its user and run `archive {id}`, or report done so you archive it. A merged, idle child with nothing unpushed can be archived at once with `archive {id}`; the Primary is re-ordered about it until it is archived."
 
 
 [devswarm_cli.msg_regprim_unresolved]

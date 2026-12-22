@@ -915,13 +915,16 @@ impl Doc<'_> {
             .map(|r| r.display().to_string())
             .unwrap_or_default();
         let mut v = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
         for pat in self.s.list("doctor_l.hook_files") {
             let p = fill(&pat, &[("root", &root), ("home", &self.home)]);
             if pat.contains("{root}") && root.is_empty() {
                 continue;
             }
             for f in self.glob(&p) {
-                if !v.contains(&f) {
+                // Keep the first spelling for scope-specific advice. The global
+                // Codex path precedes the relative project path in hook_files.
+                if seen.insert(fs::canonicalize(&f).unwrap_or_else(|_| f.clone())) {
                     v.push(f);
                 }
             }
@@ -1173,11 +1176,18 @@ impl Doc<'_> {
             }
             if !node.is_empty() {
                 let first: String = node[0].1.chars().take(self.cmd_chars()).collect();
+                // Relative hook_files entries are the project's Codex file.
+                let fix = if f.is_relative() {
+                    self.s.text("doctor_msg.codex_project_fix")
+                } else {
+                    self.s.text("doctor_l.node_install_fix")
+                };
                 self.health_fail(
                     "x.health_node_entry",
                     &[
                         ("file", &shown),
                         ("n", &node.len().to_string()),
+                        ("fix", &fix),
                         ("first", &first),
                     ],
                 );

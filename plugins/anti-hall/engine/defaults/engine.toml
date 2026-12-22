@@ -888,7 +888,7 @@ min = 0
 max = 1
 
 [client.crashloop_hold_max_ms]
-doc = "R0 (#969 hardening review): for this long after a crash-loop trip (client.crash_n within client.crash_window_s), a hook call is treated as load, not as a daemon that is gone: a guard call in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. Any non-zero value holds for the WHOLE pause (client.crash_cooldown_s, however it is set; the number itself no longer matters), so no risky call passes unchecked while the engine is off. The hold applies whatever dispatch.failure_mode says for `capacity`. The pause still ends early when the engine binary is replaced or the operator resets the engine, and reads, local commands, status, doctor and reset pass throughout. 0 = never hold (the cooldown passes everything)."
+doc = "Any nonzero value holds risky guard calls for the entire crash-loop pause (client.crash_cooldown_s). Zero disables the hold. The number is retained for compatibility and no longer sets a duration. During the pause the hold covers dispatch.capacity_hold classes regardless of dispatch.failure_mode for capacity. Reads, local commands, status, doctor and reset pass. Replacing the engine binary or resetting the engine ends the pause early."
 value = 1800000
 min = 0
 env = "AH_ENGINE_CRASHLOOP_HOLD_MAX_MS"
@@ -995,7 +995,7 @@ unit = "s"
 
 
 [client.cold_guard_wait_ms]
-doc = "How long a guard event (PreToolUse, PermissionRequest, Stop, SubagentStop) waits for a cold-starting daemon before it is let through with one notice per session; 0 turns the wait off. The engine client keeps the same bound: a guard-event call that still finds no daemon (it starts one, or finds another call starting it) waits for it within this budget and then sends its request once, so it is never answered with nothing while a daemon starts. Prompts and advisories never wait. The wait never exceeds what the hook's own timeout leaves after the engine attempt. It is one absolute deadline: the kick, its kill grace and the socket poll all end within it, so a cold guard call takes at most this plus the normal engine attempt."
+doc = "How long a guard event (PreToolUse, PermissionRequest, Stop, SubagentStop) waits for a cold-starting daemon before it is let through with one notice per session; 0 turns the wait off. The engine client keeps the same bound: a guard-event call that still finds no daemon (it starts one, or finds another call starting it) waits for it within this budget and then sends its request once, so it is never answered with nothing while a daemon starts. The dispatcher also uses this bound for dispatch.cold_wait_events. Other prompts and advisories return immediately on cold start. The wait never exceeds what the hook's own timeout leaves after the engine attempt. It is one absolute deadline: the kick, its kill grace and the socket poll all end within it, so a cold guard call takes at most this plus the normal engine attempt."
 value = 2000
 unit = "ms"
 
@@ -1083,9 +1083,16 @@ doc = "Largest stored value."
 value = 65536
 unit = "bytes"
 [health.log_cap]
-doc = "Event log size above which it is trimmed to its last log_keep_lines lines."
+doc = "Trim the event log above this size. Keep the newest whole lines that fit both log_low_water_pct of this cap and log_keep_lines."
 value = 65536
 unit = "bytes"
+
+[health.log_low_water_pct]
+doc = "After a size-triggered trim, keep at most this percentage of health.log_cap for the event log and of agent_tracker.limits.series_max_bytes for the agent series. Each file reserves the remaining space for new rows."
+value = 75
+unit = "%"
+min = 1
+max = 99
 
 [health.log_queue]
 doc = "Lines the daemon's log thread can hold before a worker appends its line itself. The daemon queues every event-log line to one thread that writes them in batches (the per-line stat, lock, open and write were where the four workers waited under load); other processes still append directly."
@@ -1114,7 +1121,7 @@ doc = "Event-log detail when the exit flush gave up: the log queue stayed full o
 value = "event log not flushed at exit: its queue was full or its writer gone"
 
 [health.log_keep_lines]
-doc = "Lines kept when the event log is trimmed."
+doc = "Maximum number of lines retained during an event log trim."
 value = 200
 
 [health.event_text_max]
@@ -1529,7 +1536,13 @@ doc = "Printed by `config heal` when no edited defaults file lacks a setting of 
 value = "nothing to heal: the edited defaults have every setting of the pristine copy"
 
 # ---- binary integrity and roll-back (`ah-hook integrity`, ah-launcher/src/integrity.rs) ---------------------------------------------------------
-# The thin client (ah-hook) reads these keys itself, so a broken engine binary cannot stop it.
+# The thin client reads its integrity settings directly. Only the engine coalesces requests.
+
+[rollback.request_ttl_ms]
+doc = "Engine only. How long to coalesce repeated rollback requests for the same binary if the crash-loop pause could not be recorded. After this interval another caller can retry the integrity check."
+value = 3000
+env = "AH_ENGINE_ROLLBACK_REQUEST_TTL_MS"
+unit = "ms"
 
 [rollback.hash_chunk]
 doc = "Bytes read at a time when the engine hashes its own binary (sha256)."

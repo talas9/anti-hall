@@ -2689,16 +2689,111 @@ fn the_call_that_trips_the_crash_loop_latch_is_held_with_the_paused_text() {
     assert!(!err.contains("too busy"), "and does not blame load: {err}");
 }
 
-/// The three seeded deaths that make the next call trip the crash-loop latch, then the call itself: its exit code and stderr.
-fn tripping_call(e: &Env) -> (Option<i32>, String) {
+/// Three deaths within the window make the next call trip the crash-loop latch.
+fn seed_deaths(e: &Env) {
     let now = ah_engine::health::now_ms();
     let crashes: String = (0..3).map(|i| format!("{}\tcrash\tseeded\tdeath {i}\n", now - 1000 + i)).collect();
     std::fs::write(e.eng().join("ah-engine.log"), crashes).unwrap();
+}
+
+fn tripping_call(e: &Env) -> (Option<i32>, String) {
+    seed_deaths(e);
     assert!(!e.eng().join("crashloop.until").exists(), "not tripped before the call");
     let mut ch = e.wrapper_cmd_for("PreToolUse").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     ch.stdin.take().unwrap().write_all(DENY_IN.as_bytes()).unwrap();
     let o = ch.wait_with_output().unwrap();
     (o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned())
+}
+
+/// #1441: a failed stamp must leave the deaths eligible for the next decision, even with a writable down marker.
+#[test]
+fn a_failed_crash_loop_stamp_still_holds_the_retry() {
+    let _timing = wrapper_timing_lock();
+    let e = Env::new("tripwrite", &[("AH_ENGINE_NOSPAWN", "1"), ("AH_ENGINE_CRASH_N", "3")]);
+    std::fs::create_dir_all(e.eng().join("crashloop.until")).unwrap(); // atomic rename cannot replace a directory
+    let mut dead = Command::new("true").spawn().unwrap();
+    dead.wait().unwrap();
+    std::fs::write(e.eng().join("e.sock.lock"), dead.id().to_string()).unwrap();
+    fake_server(&e, || Some(b"bad frame".to_vec()));
+    seed_deaths(&e);
+    // Exercise the client directly. A launcher's own deadline can produce a different hold.
+    for attempt in 1..=2 {
+        let (_, err, code) = e.dispatch("PreToolUse", DENY_IN);
+        assert_eq!(code, 2, "attempt {attempt}: {err} {}", e.health_log());
+        assert!(err.contains("paused after repeated restarts"), "{err} {}", e.health_log());
+        assert!(e.health_log().contains("halt_write_failed"), "{}", e.health_log());
+        assert!(!e.eng().join("daemon.down.until").exists(), "{}", e.health_log());
+    }
+    // A new binary still resets the old deaths, even without a readable pause stamp.
+    std::fs::write(e.eng().join("crashloop.bin"), format!("1 1 {}\n", "0".repeat(64))).unwrap();
+    let (_, _, code) = e.dispatch("PreToolUse", DENY_IN);
+    assert_eq!(code, 0, "{}", e.health_log());
+    assert!(e.health_log().contains("crashloop_reset"), "{}", e.health_log());
+}
+
+/// A failed launch leaves rollback.request behind. Once that request has aged
+/// past the restart interval it must not suppress recovery for the same binary.
+#[test]
+fn a_failed_crash_loop_stamp_retries_an_expired_rollback_request() {
+    let _timing = wrapper_timing_lock();
+    let e = Env::new("tripretry", &[("AH_ENGINE_NOSPAWN", "1"), ("AH_ENGINE_CRASH_N", "3"), ("AH_ENGINE_DOWN_MARKER_TTL_MS", "60000")]);
+    std::fs::create_dir_all(e.eng().join("crashloop.until")).unwrap();
+    std::fs::create_dir_all(e.eng().join("bin")).unwrap();
+    let launcher = e.eng().join("bin/ah-hook");
+    std::fs::write(&launcher, "#!/bin/sh\necho checked >> \"$AH_ENGINE_DIR/checks\"\n").unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o600)).unwrap();
+    seed_deaths(&e);
+    assert_eq!(e.dispatch("PreToolUse", DENY_IN).2, 2, "{}", e.health_log());
+    assert!(e.health_log().contains("spawn_fail"), "{}", e.health_log());
+    let request = e.eng().join("rollback.request");
+    let digest = std::fs::read_to_string(&request).unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::File::options().write(true).open(&request).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    assert_eq!(e.dispatch("PreToolUse", DENY_IN).2, 2, "{}", e.health_log());
+    assert_eq!(e.health_log().matches("\trollback_request\tcrashloop\t").count(), 2, "{}", e.health_log());
+    assert!(wait_for(|| std::fs::read_to_string(e.eng().join("checks")).is_ok_and(|s| s == "checked\n")), "{}", e.health_log());
+    assert_eq!(std::fs::read_to_string(&request).unwrap(), digest);
+    assert_eq!(e.dispatch("PreToolUse", DENY_IN).2, 2, "{}", e.health_log());
+    assert_eq!(e.health_log().matches("\trollback_request\tcrashloop\t").count(), 2, "{}", e.health_log());
+
+    // An expired regular file is no more proof of a live pause than a missing stamp.
+    std::fs::rename(e.eng().join("crashloop.until"), e.eng().join("old-directory")).unwrap();
+    std::fs::write(e.eng().join("crashloop.until"), "0").unwrap();
+    std::fs::write(e.eng().join("crashloop.bin"), format!("1 1 {}\n", "0".repeat(64))).unwrap();
+    // With spawning disabled and no daemon, the ordinary capacity guard still
+    // holds this risky call. It must no longer be a crash-loop hold.
+    let holds = e.health_log().matches("\tdispatch_capacity_hold\t").count();
+    let (_, err, code) = e.dispatch("PreToolUse", DENY_IN);
+    assert_eq!(code, 2, "{err} {}", e.health_log());
+    assert_eq!(e.health_log().matches("\tdispatch_capacity_hold\t").count(), holds + 1, "{}", e.health_log());
+    assert!(!err.contains("paused after repeated restarts"), "{err}");
+    assert!(e.health_log().contains("crashloop_reset"), "{}", e.health_log());
+    assert!(!request.exists() && !e.eng().join("crashloop.until").exists());
+}
+
+/// A confirmed hang marks a gone process down before checking the crash latch.
+/// A failed pause write must retract that marker so the retry reaches the latch.
+#[test]
+fn a_failed_crash_loop_stamp_after_a_confirmed_hang_holds_the_retry() {
+    let _timing = wrapper_timing_lock();
+    let e = Env::new("triphung", &[("AH_ENGINE_NOSPAWN", "1"), ("AH_ENGINE_CRASH_N", "3")]);
+    let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+    fake_heartbeat(&e, stand_in.id(), false);
+    stand_in.kill().unwrap();
+    stand_in.wait().unwrap();
+    fake_server(&e, || None);
+    let _ = e.dispatch("PreToolUse", DENY_IN); // first observation records suspicion
+    assert!(e.health_log().contains("client_hung"), "{}", e.health_log());
+    e.wait_down_marker_expired();
+    std::fs::create_dir_all(e.eng().join("crashloop.until")).unwrap();
+    seed_deaths(&e);
+    for attempt in 1..=2 {
+        let (_, err, code) = e.dispatch("PreToolUse", DENY_IN);
+        assert_eq!(code, 2, "attempt {attempt}: {err} {}", e.health_log());
+        assert!(err.contains("paused after repeated restarts"), "{err} {}", e.health_log());
+        assert!(!e.eng().join("daemon.down.until").exists(), "{}", e.health_log());
+    }
+    assert!(e.health_log().contains("halt_write_failed"), "{}", e.health_log());
 }
 
 /// The call that trips the latch is held even when the daemon is provably gone (no socket at all): it used to pass, because only the

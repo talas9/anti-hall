@@ -100,7 +100,7 @@ impl World {
         c.args(["check", "silent-agent-nudge"])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("AH_ENGINE_PLUGIN_ROOT", PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
             .env("AH_ENGINE_SCRIPT_TIME_MS", "500")
             .env("HOME", &self.home)
             .env("AH_ENGINE_DIR", self.home.join(".anti-hall/ah-engine"))
@@ -210,6 +210,26 @@ impl World {
         let env = RequestEnv::from_pairs(pairs);
         format!("{:?}", ah_engine::script::run_forced(check, &p, &json!({}), "Stop", &env))
     }
+    /// [`World::check`] through `ah-engine check` under the hold-mode plugin copy (the in-process runner reads the shipped defaults).
+    fn check_held(&self, check: &str, p: &Value, extra: &[(&str, &str)]) -> String {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(["check", check])
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
+            .env("HOME", &self.home)
+            .env("AH_ENGINE_DIR", self.home.join(".anti-hall/ah-engine"))
+            .envs(extra.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = c.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(p.to_string().as_bytes()).unwrap();
+        let o = child.wait_with_output().unwrap();
+        format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    }
 }
 #[test]
 fn actual_child_workspace_check_bounds_unchanged_bookkeeping_retries_on_both_hosts() {
@@ -243,12 +263,12 @@ fn actual_idle_task_check_bounds_unchanged_bookkeeping_retries() {
     let p = json!({"hook_event_name":"Stop","session_id":"parent","cwd":w.home,"transcript_path":tp});
     for _ in 0..3 {
         w.write(".anti-hall/last-stop-taskset-parent", json!({}));
-        let out = w.check("task-guard", p.clone(), &[("ANTIHALL_IDLE_RULE", "1")]);
-        assert!(out.contains("decision\\\":\\\"block"), "{out}");
+        let out = w.check_held("task-guard", &p, &[("ANTIHALL_IDLE_RULE", "1")]);
+        assert!(out.contains("\"decision\":\"block\""), "{out}");
     }
     w.write(".anti-hall/last-stop-taskset-parent", json!({}));
-    let out = w.check("task-guard", p, &[("ANTIHALL_IDLE_RULE", "1")]);
-    assert!(!out.contains("decision\\\":\\\"block"), "{out}");
+    let out = w.check_held("task-guard", &p, &[("ANTIHALL_IDLE_RULE", "1")]);
+    assert!(!out.contains("\"decision\":\"block\""), "{out}");
     assert!(out.contains("Unchanged Stop block released"), "{out}");
 }
 #[test]
@@ -408,7 +428,7 @@ fn issue_430_first_stop_after_a_cli_hold_uses_the_send_time_in_main_and_workspac
             cmd.env_clear()
                 .env("HOME", &w.home)
                 .env("PATH", std::env::var_os("PATH").unwrap())
-                .env("AH_ENGINE_PLUGIN_ROOT", PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+                .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
                 .args(["agents", "nudge", "worker"]);
             // GH #1323: a snooze or `other` that states a reason is never refused for want of progress, so the refused control states none
             match (workspace, reason) {
@@ -550,7 +570,7 @@ impl World {
             .env("HOME", &self.home)
             .env("AH_ENGINE_DIR", self.home.join(".anti-hall/ah-engine"))
             .env("AH_ENGINE_CONFIG", self.home.join("config.toml"))
-            .env("AH_ENGINE_PLUGIN_ROOT", PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+            .env("AH_ENGINE_PLUGIN_ROOT", crate::common::plugin_root_block())
             .env("AH_ENGINE_NOSPAWN", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1318,9 +1338,11 @@ fn child_gate_native_count_skips_a_non_executable_first_hivecontrol_as_dev_did()
 #[test]
 fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
     use std::os::unix::fs::PermissionsExt;
-    for (mode, fallback, verdict) in [("unread", false, "unread"), ("chat", false, "unknown"), ("read", true, "none"), ("failed", true, "none")] {
+    for (mode, fallback, verdict) in
+        [("unread", false, "unread"), ("empty", false, "none"), ("chat", false, "unknown"), ("read", true, "none"), ("failed", true, "none")]
+    {
         let w = World::new(&format!("orca-inbox-{mode}"));
-        w.fixture("spawn.harness = function () { return {child:true, identity:{}}; }; ah.harness.workspaceId = function () { return 'child'; };");
+        w.fixture("ah.harness.cached = function () { return {cold:false, role:'child', identity:{workspace_id:'child'}, workspaceId:'child'}; };");
         w.write(".anti-hall/devswarm/workspaces/child.json", json!({}));
         let bin = w.home.join("orca");
         let log = w.home.join("calls");
@@ -1332,11 +1354,14 @@ echo "$*" >> '{}'
 case "$*" in
   'orchestration inbox --terminal terminal --json')
     case '{}' in
+      empty) echo '{{"ok":true,"result":{{"messages":[]}}}}';;
       unread) echo '{{"ok":true,"result":{{"messages":[{{"handled":false}}]}}}}';;
       read) echo '{{"ok":true,"result":{{"messages":[{{"handled":true}}]}}}}';;
       *) exit 1;;
     esac;;
-  'orchestration check --peek --terminal terminal --json') echo '{{"ok":true,"result":{{"messages":[]}}}}';;
+  'orchestration check --peek --terminal terminal --json')
+    [ '{mode}' = empty ] && exit 1
+    echo '{{"ok":true,"result":{{"messages":[]}}}}';;
   *) exit 2;;
 esac
 "#,
@@ -1355,5 +1380,9 @@ esac
         }
         assert_eq!(std::fs::read_to_string(log).unwrap_or_default().lines().collect::<Vec<_>>(), expected, "{mode}: {out}");
         assert_eq!(native_verdict(&w, &out), verdict, "{mode}: {out}");
+        if mode == "chat" {
+            let details = std::fs::read_to_string(w.home.join(".anti-hall/block-details/devswarm-child-gate-parent.md")).unwrap();
+            assert!(details.contains("orca") && !details.contains("hivecontrol"), "{details}");
+        }
     }
 }

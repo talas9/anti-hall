@@ -464,8 +464,24 @@ fn a_storm_of_real_changes_costs_at_most_one_reconcile_per_gap() {
     let wire = Arc::new(wire(&w, &Arc::new(Stub::default()), Executor::Off));
     let stop = Arc::new(AtomicBool::new(false));
     let (wr, st) = (wire.clone(), stop.clone());
-    let h = std::thread::spawn(move || watching::run(&wr, &|| st.load(Ordering::SeqCst)));
-    std::thread::sleep(Duration::from_millis(1500));
+    // Startup increments reconciles before installing any watches. The next
+    // loop boundary proves that subscriptions for this Wire are in place.
+    let (ready, started) = std::sync::mpsc::channel();
+    let h = std::thread::spawn(move || {
+        let once = std::sync::Once::new();
+        watching::run(&wr, &|| {
+            if wr.reconciles() > 0 {
+                once.call_once(|| ready.send(()).unwrap());
+            }
+            st.load(Ordering::SeqCst)
+        });
+    });
+    let startup = started.recv_timeout(Duration::from_secs(10));
+    if startup.is_err() {
+        stop.store(true, Ordering::SeqCst);
+        h.join().unwrap();
+        panic!("watcher did not finish startup: {startup:?}");
+    }
     let gap = ah_engine::defaults::num("devswarm_wire.reconcile_min_gap_ms");
     let before = wire.reconciles();
     let t0 = Instant::now();
@@ -479,8 +495,50 @@ fn a_storm_of_real_changes_costs_at_most_one_reconcile_per_gap() {
     let window = t0.elapsed().as_millis() as u64;
     stop.store(true, Ordering::SeqCst);
     h.join().unwrap();
-    assert!(ran >= 1, "the changes were reconciled");
+    assert!(ran >= 1, "no reconcile after {window} ms, work={:?}", watching::work::snapshot());
     assert!(ran <= window / gap + 1, "{ran} reconciles in {window} ms with a {gap} ms gap");
+}
+
+#[test]
+fn watcher_wakes_for_a_pending_sweep_without_another_event() {
+    let w = world("watch-sweep");
+    let mut wire = wire(&w, &Arc::new(Stub::default()), Executor::Node).with_act_gap(400);
+    let start = now();
+    let floor = Duration::from_millis(10);
+    let idle = Duration::from_secs(1);
+    wire.set_time_for_test(start);
+    wire.act_sweeps(true);
+    assert_eq!(watching::action_wait(&wire, idle, floor), idle);
+    wire.act_sweeps(false); // a request inside the gap queues a sweep
+    wire.set_time_for_test(start + 300);
+    assert_eq!(watching::action_wait(&wire, idle, floor), Duration::from_millis(100));
+    assert_eq!(watching::action_wait(&wire, Duration::from_millis(50), floor), Duration::from_millis(50));
+    wire.set_time_for_test(start + 400);
+    assert_eq!(watching::action_wait(&wire, idle, floor), floor);
+    wire.act_if_pending();
+    assert_eq!(watching::action_wait(&wire, idle, floor), idle);
+}
+
+#[test]
+fn watcher_run_selects_the_pending_sweep_deadline() {
+    let w = world("watch-run-sweep");
+    let mut wire = wire(&w, &Arc::new(Stub::default()), Executor::Node).with_act_gap(1);
+    let start = now();
+    wire.set_time_for_test(start);
+    let iteration = std::cell::Cell::new(0);
+    watching::run(&wire, &|| match iteration.replace(iteration.get() + 1) {
+        0 => false, // let startup perform the first full sweep
+        1 => {
+            watching::work::ACTION_WAIT.set(None); // discard the startup wait
+            wire.act_sweeps(false);
+            assert_eq!(wire.act_due_in(start), Some(1));
+            false
+        }
+        _ => true,
+    });
+    // The pinned clock keeps the sweep one millisecond away, so even an
+    // earlier store poll or a real file event cannot change the sleep floor.
+    assert_eq!(watching::work::ACTION_WAIT.take(), Some(ah_engine::defaults::millis("devswarm_wire.min_sleep_ms")));
 }
 
 #[test]
@@ -488,17 +546,28 @@ fn an_edge_inside_the_sweep_gap_is_not_lost() {
     let w = world("gap");
     let stub = Arc::new(Stub::default());
     // the event path owns a plain edge's archive; with it off the edge's sweep is the one the gap holds back
-    let wire = wire_with(&w, &stub, Executor::Engine, &[("ANTIHALL_DEVSWARM_AUTO_ARCHIVE_EVENT_TRIGGER", "false")]).with_act_gap(400);
+    let gap = 400;
+    let mut wire = wire_with(&w, &stub, Executor::Engine, &[("ANTIHALL_DEVSWARM_AUTO_ARCHIVE_EVENT_TRIGGER", "false")]).with_act_gap(gap);
+    // Startup records the sweep time before doing its work. Keep that work and
+    // the database rewrite from spending the gap under load.
+    let start = now();
+    wire.set_time_for_test(start);
     stub.git_fail.lock().unwrap().push("status".into());
     wire.reconcile(Cause::Startup);
     stub.git_fail.lock().unwrap().clear();
     app_db(&w, "merged");
+    let due = start + gap;
+    wire.set_time_for_test(due - 1);
     wire.reconcile(Cause::Event);
+    assert_eq!(wire.act_due_in(due - 1), Some(1), "the edge queued a sweep");
     assert!(archives(&stub).is_empty(), "the gap is still open: the sweep waits");
     wire.act_if_pending();
     assert!(archives(&stub).is_empty(), "and is not run early");
-    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(wire.act_due_in(due - 1), Some(1), "an early poll keeps the pending sweep");
+    wire.set_time_for_test(due);
+    assert_eq!(wire.act_due_in(due), Some(0));
     wire.act_if_pending();
+    assert_eq!(wire.act_due_in(due), None);
     assert_eq!(archives(&stub).len(), 1, "the edge's sweep ran once the gap passed");
     wire.act_if_pending();
     assert_eq!(archives(&stub).len(), 1);
@@ -1249,6 +1318,28 @@ fn a_subagent_calling_an_owner_action_is_refused_before_anything_is_read() {
     // `merge` is a devswarm.js verb the engine now runs itself (covered by tests/devswarm_dsB_parity.rs against a recording hivecontrol stub); it is not called here, where the real hivecontrol would be
 }
 
+#[test]
+fn the_workspace_front_forwards_only_generic_verbs_the_wire_knows() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let forward = ah_engine::defaults::list("workspace.forward_verbs");
+    assert!(!forward.is_empty());
+    let known = ah_engine::defaults::raw("workspace.verbs");
+    let compat = ah_engine::defaults::list("devswarm_wire.compat_verbs");
+    for verb in &forward {
+        assert!(compat.contains(verb), "{verb} is a verb of the registry front");
+        assert!(known.get(verb).is_none(), "{verb} is a workspace verb of its own and is never forwarded");
+        assert!(ah_engine::defaults::raw("devswarm_wire.role_matrix").get(verb).is_some(), "{verb} has a role row");
+    }
+    // the verbs that drive the host app's own CLI stay under `devswarm`
+    for app in ["create", "spawn", "respawn", "merge", "archive", "auto-archive", "reap-stale", "reconcile-active", "reconcile-registry", "wake-watch"] {
+        assert!(!forward.contains(&app), "{app} drives the host app and is not forwarded");
+    }
+    // the role matrix holds under the new spelling: a subagent may not switch a guard off
+    let p = Parsed { command: "workspace".into(), json: true, rest: vec!["skip".into(), "x".into()], raw: vec!["skip".into(), "x".into()] };
+    assert_eq!(cli::run_with(&p, &env_of(&[("ANTIHALL_CALLER", "agent")])), 64);
+}
+
 // ---- facts -----------------------------------------------------------------------------------------------------------------
 
 #[test]
@@ -1524,7 +1615,8 @@ fn the_live_recheck_refuses_a_poke_when_the_child_woke_up_after_the_decision() {
 fn the_silence_clock_reaching_stall_ms_re_reads_the_state_without_an_event() {
     let w = world("stall-deadline");
     pokable(&w);
-    write(&w.home.join(".anti-hall/devswarm/heartbeats/ws-1.json"), &json!({"ts": now() - 200}));
+    let beat = now() - 200;
+    write(&w.home.join(".anti-hall/devswarm/heartbeats/ws-1.json"), &json!({"ts": beat}));
     let stub = Arc::new(Stub::default());
     stub.git_fail.lock().unwrap().push("status".into());
     let sink: ah_engine::dswire::Sink = Arc::new(|_f| {});
@@ -1533,15 +1625,37 @@ fn the_silence_clock_reaching_stall_ms_re_reads_the_state_without_an_event() {
         Detection { app_db: Some(w.db.clone()), descriptors: true, mode: Mode::On, home: w.home.clone() },
     );
     let env = RequestEnv::from_pairs([("HOME", w.home.to_string_lossy().into_owned())]);
-    let wire = Wire::new(rt, &w.home, &w.state, None, sink, Box::new(Shared(stub.clone()))).with_executor(|_| Executor::Engine).with_env(env).with_act_gap(0);
+    let mut wire =
+        Wire::new(rt, &w.home, &w.state, None, sink, Box::new(Shared(stub.clone()))).with_executor(|_| Executor::Engine).with_env(env).with_act_gap(0);
+    // Startup and the live recheck can each take longer than the entire stall interval.
+    wire.set_time_for_test(beat + 200);
     wire.reconcile(Cause::Startup);
+    assert_eq!(wire.rt.current().workspaces["ws-1"].activity.observed_ms, beat);
     assert_eq!(wire.rt.current().workspaces["ws-1"].activity.value, ah_engine::devswarm_rt::state::Activity::Working);
+    wire.set_time_for_test(beat + 599);
+    assert_eq!(wire.stall_due_in(beat + 599), Some(2));
     wire.stall_tick();
+    assert_eq!(wire.reconciles(), 1, "no early re-read");
     assert_eq!(pokes(&stub), 0, "the clock has not reached stall_ms yet");
-    std::thread::sleep(Duration::from_millis(700));
+    // Equality is still working. A tick here must not spend the check gap.
+    wire.set_time_for_test(beat + 600);
+    wire.stall_tick();
+    assert_eq!(wire.reconciles(), 1, "no re-read at exactly stall_ms");
+    assert_eq!(pokes(&stub), 0);
+    assert_eq!(wire.stall_due_in(beat + 600), Some(1));
+    assert_eq!(ah_engine::devswarm_rt::state::silence(wire.rt.cfg(), Some(beat), &[], beat + 600), Some((false, beat)));
+    wire.set_time_for_test(beat + 601);
+    assert_eq!(wire.stall_due_in(beat + 601), Some(0));
     wire.stall_tick(); // no file event, no periodic tick: the deadline itself triggers the read
     assert_eq!(wire.rt.current().workspaces["ws-1"].activity.value, ah_engine::devswarm_rt::state::Activity::Stuck);
     assert_eq!(pokes(&stub), 1, "and the poke follows");
+    assert_eq!(wire.reconciles(), 2);
+    let gap = ah_engine::defaults::num("devswarm_rt.stall_check_min_gap_ms") as i64;
+    wire.set_time_for_test(beat + 601 + gap + 1);
+    wire.stall_tick();
+    assert_eq!(wire.reconciles(), 2, "already stuck, even after the check gap");
+    wire.act_sweeps(true); // exercise nudge dedup even without the stall trigger
+    assert_eq!(pokes(&stub), 1, "no duplicate poke");
 }
 
 #[test]

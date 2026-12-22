@@ -16,8 +16,8 @@ value = "--auto"
 # ---- settings ----------------------------------------------------------------------------------------------------------------
 
 [wake_watch.set_enabled]
-doc = "The setting devswarm.wakeWatch: off refuses to arm (the cron wake fallback is unaffected)."
-value = { section = "devswarm", key = "wakeWatch", type = "boolean", option = "devswarm_wake_watch", default = true }
+doc = "The setting devswarm.wakeWatch: off refuses to arm (the cron wake fallback is unaffected). While the owner has set none, the value is agent_tracker.wake_host_default for the serving host (off on Orca), the same fallback the session watcher and its reminders use. option_explicit: the plugin option has no injected default (it is not in the plugin's userConfig), so a stored true is the owner's choice and enables the watcher on Orca."
+value = { section = "devswarm", key = "wakeWatch", type = "boolean", option = "devswarm_wake_watch", option_explicit = true, default = true }
 
 [wake_watch.set_idle_skip]
 doc = "The setting devswarm.wakeWatchIdleSkip: a Primary with no live child workspace need not arm (Node prints its one idle line)."

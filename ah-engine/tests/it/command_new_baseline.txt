@@ -1,5 +1,4 @@
 crates/ah-agents/src/agents/procs.rs	1
-crates/ah-agents/src/agents/repo.rs	1
 crates/ah-agents/src/agents/sources.rs	1
 crates/ah-core/src/burstsym.rs	1
 crates/ah-core/src/health.rs	1
@@ -41,6 +40,7 @@ crates/ah-ops/src/web/actions.rs	1
 crates/ah-ops/src/webcli.rs	2
 crates/ah-scan/src/binguard.rs	1
 crates/ah-script/src/script/host.rs	1
+crates/ah-script/src/script/host_git.rs	1
 crates/ah-script/src/script/host_proc.rs	1
 crates/ah-script/src/script/host_spawn.rs	1
 crates/ah-script/src/script/sysmem.rs	1

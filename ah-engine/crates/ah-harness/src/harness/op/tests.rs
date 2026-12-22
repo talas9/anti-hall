@@ -489,6 +489,8 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
         }
     }
 
+    // rows are kept per session AND folder: the failure cases below start from a session with no row of the Primary above
+    let session: EnvMap = [("ORCA_AGENT_SESSION_ID".into(), "cache-fail".into())].into();
     let fail = || resolve(&reg, &session, &other, &failed);
     with_hook(cwd.to_str(), || {
         assert!(fail().role_unresolved);
@@ -606,4 +608,260 @@ fn orca_poke_resolves_one_chat_session_and_refuses_incomplete_or_ambiguous_reads
     let out = run(&h, &Table::current(), &req("workspace.poke", &[("id", "repo::/w"), ("prompt", "hello")], Caller::Owner, &env), &runner, &MemSink::default());
     assert!(!out.ok);
     assert_eq!(runner.seen.lock().unwrap().len(), 1, "--now is refused before sending even in an edited adapter");
+}
+
+/// A runner that answers the role lookup after `delay` (or never, until `release` is sent), counting every launch.
+struct Delayed {
+    delay: std::time::Duration,
+    release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    launches: std::sync::atomic::AtomicUsize,
+}
+
+impl Runner for Delayed {
+    fn run(&self, _spec: &RunSpec) -> RunResult {
+        self.launches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(rx) = self.release.lock().unwrap().take() {
+            crate::discard::harmless(rx.recv()); // keep: a sender dropped by a finished test also releases it
+        } else {
+            std::thread::sleep(self.delay);
+        }
+        let doc = r#"{"ok":true,"result":{"worktree":{"id":"w","isMainWorktree":true,"parentWorktreeId":null}}}"#;
+        RunResult { ok: true, status: Some(0), stdout: doc.into(), ..RunResult::default() }
+    }
+}
+
+/// The role on the check path (`for_request_cached`) never launches the CLI and never waits: a cold cache answers at once ("cold") and
+/// asks for ONE background lookup however many calls arrive, whatever that lookup's delay (237/265/765 ms from the profile, 5 s, or
+/// stuck until released); once it lands, the same calls are warm and still launch nothing.
+#[test]
+fn the_cached_role_never_waits_on_a_slow_or_stuck_lookup() {
+    use crate::harness::detect::{for_request_cached, refresh_in_background};
+    use crate::harness::lookup_cache::with_hook;
+    use std::sync::{Arc, atomic::Ordering};
+    use std::time::{Duration, Instant};
+    // The trust file is part of the cache key. Keep other test processes from replacing it during the lookup.
+    if !crate::harness_fixture::activate_orca() {
+        return;
+    }
+    // none: a lookup stuck until the test releases it
+    for (n, delay_ms) in [Some(237_u64), Some(265), Some(765), Some(5000), None].into_iter().enumerate() {
+        let mut reg = (*crate::harness::load::current()).clone();
+        let cwd = crate::testtmp::path(format!("cached-role-{n}-{}", std::process::id()));
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join(".git"), "gitdir: ../linked-worktree").unwrap();
+        let bin = cwd.join("host");
+        std::fs::write(&bin, "").unwrap();
+        reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations = vec![bin.display().to_string()];
+        let env: EnvMap = [("ORCA_AGENT_SESSION_ID".to_string(), format!("cached-role-{n}-{}", std::process::id()))].into();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let slow = Arc::new(Delayed {
+            delay: Duration::from_millis(delay_ms.unwrap_or(0)),
+            release: Mutex::new(delay_ms.is_none().then_some(rx)),
+            launches: Default::default(),
+        });
+        let check_path = scripted(true, "{}"); // what the check path would launch if it ever did
+        let sink = Arc::new(MemSink::default());
+        let reg = Arc::new(reg);
+        let cwd_s = cwd.to_str().unwrap().to_string();
+        let cached = || {
+            let t = Instant::now();
+            let c = with_hook(Some(&cwd_s), || for_request_cached(&reg, &env, Some(&cwd_s), &|| false));
+            (c, t.elapsed())
+        };
+        // 32 calls on a cold cache: all answer cold and at once; the check path launched nothing
+        let (first, took) = cached();
+        assert!(first.cold && first.refresh, "delay {delay_ms:?}: {first:?}");
+        assert!(took < Duration::from_millis(100), "delay {delay_ms:?}: a cold read took {took:?}");
+        // the background lookup starts once for the whole burst, even from 32 threads at once
+        let started: usize = std::thread::scope(|s| {
+            let all: Vec<_> = (0..32)
+                .map(|_| s.spawn(|| refresh_in_background(reg.clone(), env.clone(), Some(cwd_s.clone()), slow.clone(), sink.clone()) as usize))
+                .collect();
+            all.into_iter().map(|t| t.join().unwrap()).sum()
+        });
+        assert_eq!(started, 1, "delay {delay_ms:?}: one coalesced lookup per session and folder");
+        // while it runs (or is stuck), every call is still instant and cold
+        for _ in 0..32 {
+            let (c, took) = cached();
+            assert!(took < Duration::from_millis(100), "delay {delay_ms:?}: in flight, a read took {took:?}");
+            assert!(slow.launches.load(Ordering::SeqCst) <= 1, "delay {delay_ms:?}: the burst launched more than one lookup");
+            let _ = c;
+        }
+        if delay_ms.is_none() {
+            assert!(cached().0.cold, "a stuck lookup keeps the role cold");
+            tx.send(()).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let warm = loop {
+            let (c, took) = cached();
+            if !c.cold {
+                assert!(took < Duration::from_millis(100));
+                break c;
+            }
+            assert!(Instant::now() < deadline, "delay {delay_ms:?}: the lookup never landed");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(!warm.refresh && warm.harness.is_primary(), "delay {delay_ms:?}: {warm:?}");
+        assert_eq!(slow.launches.load(Ordering::SeqCst), 1, "delay {delay_ms:?}: exactly one CLI launch in all");
+        assert!(check_path.seen.lock().unwrap().is_empty(), "delay {delay_ms:?}: the check path launched the CLI");
+    }
+}
+
+/// A runner that answers each lookup from a script (`true`: the Primary's worktree, `false`: a failed lookup; the last entry repeats),
+/// counting every launch.
+struct Sequence {
+    answers: Mutex<Vec<bool>>,
+    launches: std::sync::atomic::AtomicUsize,
+}
+
+impl Runner for Sequence {
+    fn run(&self, _spec: &RunSpec) -> RunResult {
+        self.launches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut all = self.answers.lock().unwrap();
+        let good = if all.len() > 1 { all.remove(0) } else { all[0] };
+        let doc = r#"{"ok":true,"result":{"worktree":{"id":"w","isMainWorktree":true,"parentWorktreeId":null}}}"#;
+        if good {
+            RunResult { ok: true, status: Some(0), stdout: doc.into(), ..RunResult::default() }
+        } else {
+            RunResult { timed_out: true, ..RunResult::default() }
+        }
+    }
+}
+
+/// The orca harness of a scratch folder `name` (its `.git` names a linked git directory with a HEAD) and the caller's environment.
+fn cached_fixture(name: &str) -> (std::sync::Arc<crate::harness::load::Registry>, std::path::PathBuf, EnvMap) {
+    crate::defaults::init().unwrap();
+    let mut reg = crate::harness::load::load_from(&crate::harness_fixture::owner_activated_root(), None);
+    let root = crate::testtmp::path(format!("cached-{name}-{}", std::process::id()));
+    let linked = root.join("linked-worktree");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::write(linked.join("HEAD"), "ref: refs/heads/one\n").unwrap();
+    let bin = root.join("host");
+    std::fs::write(&bin, "").unwrap();
+    reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations = vec![bin.display().to_string()];
+    let env: EnvMap = [("ORCA_AGENT_SESSION_ID".to_string(), format!("cached-{name}-{}", std::process::id()))].into();
+    (std::sync::Arc::new(reg), root, env)
+}
+
+/// A folder under `root` whose `.git` file names the linked git directory.
+fn linked_folder(root: &std::path::Path, name: &str) -> String {
+    let dir = root.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".git"), format!("gitdir: {}\n", root.join("linked-worktree").display())).unwrap();
+    dir.to_str().unwrap().to_string()
+}
+
+fn warm_up(
+    reg: &std::sync::Arc<crate::harness::load::Registry>,
+    env: &EnvMap,
+    cwd: &str,
+    runner: &std::sync::Arc<Sequence>,
+    sink: &std::sync::Arc<MemSink>,
+) -> crate::harness::detect::Cached {
+    use crate::harness::detect::{for_request_cached, refresh_in_background};
+    let at = || crate::harness::lookup_cache::with_hook(Some(cwd), || for_request_cached(reg, env, Some(cwd), &|| false));
+    let first = at();
+    if first.refresh {
+        refresh_in_background(reg.clone(), env.clone(), Some(cwd.to_string()), runner.clone(), sink.clone());
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let c = at();
+        if !c.refresh || std::time::Instant::now() > deadline {
+            return c;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A lookup that failed (or answered without what the role needs) is never a role: after success, a failed refresh leaves the role
+/// cold (not the Primary, not a child), asks again only once the retry window has passed, and a later success is warm again.
+#[test]
+fn a_failed_refresh_leaves_the_role_unknown() {
+    use crate::harness::detect::for_request_cached;
+    use std::sync::atomic::Ordering::SeqCst;
+    // Age the row under the same trust record, isolated from concurrent fixture writes.
+    if !crate::harness_fixture::activate_orca() {
+        return;
+    }
+    let (reg, root, env) = cached_fixture("failed");
+    let cwd = linked_folder(&root, "work");
+    let sink = std::sync::Arc::new(MemSink::default());
+    let runner = std::sync::Arc::new(Sequence { answers: Mutex::new(vec![true, false, false, true]), launches: Default::default() });
+    let warm = warm_up(&reg, &env, &cwd, &runner, &sink);
+    assert!(!warm.cold && warm.harness.is_primary(), "{warm:?}");
+    // past the reuse window the held primary asks for a refresh (and is still served); the refresh fails
+    std::thread::sleep(std::time::Duration::from_millis(crate::defaults::num("harness.lookup_cache_ttl_ms") + 100));
+    let held = crate::harness::lookup_cache::with_hook(Some(&cwd), || for_request_cached(&reg, &env, Some(&cwd), &|| false));
+    assert!(
+        !held.cold && held.refresh && held.harness.is_primary(),
+        "an aged primary is still reported, flagged for refresh (the script treats it as unknown): {held:?}"
+    );
+    let aged = warm_up(&reg, &env, &cwd, &runner, &sink);
+    assert!(aged.cold && aged.failed && !aged.refresh && !aged.uncacheable, "a failed refresh keeps the role unknown and does not retry at once: {aged:?}");
+    assert_eq!(runner.launches.load(SeqCst), 2);
+    for _ in 0..8 {
+        let c = crate::harness::lookup_cache::with_hook(Some(&cwd), || for_request_cached(&reg, &env, Some(&cwd), &|| false));
+        assert!(c.cold && !c.refresh, "within the retry window every call stays cold and starts nothing: {c:?}");
+    }
+    assert_eq!(runner.launches.load(SeqCst), 2, "no lookup started inside the retry window");
+    std::thread::sleep(std::time::Duration::from_millis(crate::defaults::num("harness.lookup_cache_ttl_ms") + 100));
+    let retry = crate::harness::lookup_cache::with_hook(Some(&cwd), || for_request_cached(&reg, &env, Some(&cwd), &|| false));
+    assert!(retry.cold && retry.failed && retry.refresh, "spaced calls still see the failure: {retry:?}");
+    let failed = warm_up(&reg, &env, &cwd, &runner, &sink);
+    assert!(failed.cold && failed.failed && !failed.refresh);
+    assert_eq!(runner.launches.load(SeqCst), 3);
+}
+
+/// A session that alternates two folders keeps both answers (one lookup each), and a checkout switched under an unchanged folder is cold
+/// again (the linked worktree's HEAD, not only its `.git` pointer, is part of the context).
+#[test]
+fn rows_are_per_folder_and_a_switched_checkout_is_cold() {
+    use crate::harness::detect::for_request_cached;
+    use std::sync::atomic::Ordering::SeqCst;
+    let (reg, root, env) = cached_fixture("folders");
+    let (a, b) = (linked_folder(&root, "a"), linked_folder(&root, "b"));
+    let sink = std::sync::Arc::new(MemSink::default());
+    let runner = std::sync::Arc::new(Sequence { answers: Mutex::new(vec![true]), launches: Default::default() });
+    for cwd in [&a, &b] {
+        assert!(!warm_up(&reg, &env, cwd, &runner, &sink).cold);
+    }
+    assert_eq!(runner.launches.load(SeqCst), 2);
+    for n in 0..10 {
+        let cwd = if n % 2 == 0 { &a } else { &b };
+        let c = crate::harness::lookup_cache::with_hook(Some(cwd), || for_request_cached(&reg, &env, Some(cwd), &|| false));
+        assert!(!c.cold && !c.refresh, "alternating folders keep both rows warm: {c:?}");
+    }
+    assert_eq!(runner.launches.load(SeqCst), 2, "alternating folders starts no lookup");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(root.join("linked-worktree/HEAD"), "ref: refs/heads/another\n").unwrap();
+    let c = crate::harness::lookup_cache::with_hook(Some(&a), || for_request_cached(&reg, &env, Some(&a), &|| false));
+    assert!(c.cold && c.refresh, "a switched checkout drops the held answer: {c:?}");
+}
+
+/// Outside a daemon dispatch (or with no session or folder) no held row could answer: the non-waiting read says so and neither waits nor
+/// launches anything (it has no runner to launch with).
+#[test]
+fn a_call_no_row_could_answer_is_cold_and_uncacheable() {
+    use crate::harness::detect::for_request_cached;
+    let (reg, root, env) = cached_fixture("uncacheable");
+    let cwd = linked_folder(&root, "work");
+    let outside = for_request_cached(&reg, &env, Some(&cwd), &|| false);
+    assert!(outside.cold && outside.uncacheable && !outside.refresh, "{outside:?}");
+    let no_session = crate::harness::lookup_cache::with_hook(Some(&cwd), || for_request_cached(&reg, &EnvMap::new(), Some(&cwd), &|| false));
+    assert!(!no_session.harness.is_primary() || no_session.harness.name.is_none(), "{no_session:?}");
+}
+
+/// The counter the fresh-pretool end-to-end tests rely on is live: a waiting read counts, the non-waiting one never does.
+#[test]
+fn the_sync_lookup_counter_counts_a_waiting_read_only() {
+    use crate::harness::detect::{for_request_cached, for_request_with_cwd, sync_lookups_on_this_thread};
+    let (reg, root, env) = cached_fixture("counter");
+    let cwd = linked_folder(&root, "work");
+    let runner = Sequence { answers: Mutex::new(vec![true]), launches: Default::default() };
+    let before = sync_lookups_on_this_thread();
+    for_request_cached(&reg, &env, Some(&cwd), &|| false);
+    assert_eq!(sync_lookups_on_this_thread(), before, "the non-waiting read asks nothing");
+    for_request_with_cwd(&reg, &env, Some(&cwd), &runner, &MemSink::default());
+    assert!(sync_lookups_on_this_thread() > before, "a waiting read is counted");
 }

@@ -1389,7 +1389,8 @@ fn named_list_violations(case: &Case, consumer: &str, want: &NamedWant, got: &De
 #[test]
 fn the_consumers_of_the_task_reader_never_decide_less_than_the_base() {
     let t0 = std::time::Instant::now();
-    let observed = run_all_cases();
+    // Compare the same blocking policy as the frozen consumer matrix.
+    let observed = ah_engine::defaults::with_root(&crate::common::plugin_root_block(), None, run_all_cases).unwrap();
     let total: usize = observed.iter().map(|(_, d)| d.len()).sum();
     if std::env::var("AH_CONSUMERS_DUMP").is_ok() {
         for (case, ds) in &observed {
@@ -1620,6 +1621,11 @@ fn open_obligations() -> Vec<OpenOblig> {
 
 #[test]
 fn the_reader_meets_the_hand_written_open_set_obligations() {
+    // The obligations pin the Stop verdict from the blocking task guard.
+    ah_engine::defaults::with_root(&crate::common::plugin_root_block(), None, check_open_set_obligations).unwrap();
+}
+
+fn check_open_set_obligations() {
     let list = load_xf();
     let base = scratch("open-oblig");
     let obligations = open_obligations();
@@ -1902,6 +1908,11 @@ fn check_want(w: &Want, got: &Decision) -> Vec<String> {
 
 #[test]
 fn the_consumers_meet_the_hand_written_obligations() {
+    // The pair consumer must distinguish a hold from a nudge.
+    ah_engine::defaults::with_root(&crate::common::plugin_root_block(), None, check_consumer_obligations).unwrap();
+}
+
+fn check_consumer_obligations() {
     let list = load_xf();
     let base = scratch("consumers-oblig");
     let obligations = consumer_obligations();

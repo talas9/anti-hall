@@ -19,7 +19,7 @@ fn devswarm_fixture(w: &World, cfg: &toml::Table) {
 
 /// Which duty a recorded Node argv ran: the duty whose snippet (or witness snippet) the argv contains.
 fn duty_of(w: &World, argv: &str) -> String {
-    let defaults = std::fs::read_to_string(w.plugin.join("engine/defaults/devswarm_sup.toml")).unwrap();
+    let defaults = std::fs::read_to_string(w.plugin.join("engine/defaults/workspace_sup.toml")).unwrap();
     let t: toml::Table = defaults.parse().unwrap();
     let flat = |s: &str| s.split_whitespace().collect::<String>();
     let argv = flat(argv);
@@ -54,6 +54,10 @@ fn the_supervisor_duties_run_without_node() {
     let mut cmd = w.command(&w.engine, "sup/tick");
     cmd.args(["schedule", "run", &cfg_str(&cfg, "sup", "job")]);
     let o = w.run(cmd, None, timeout);
+    // Collect evidence before settle stops the daemon. A failed control
+    // exchange and a missing daemon can give the same CLI error.
+    let marker = crate::common::marker_pid(&w.state);
+    let socket = ah_engine::paths::socket_in(&w.state).exists();
     w.settle();
     let mut seen = Seen::new();
     for h in w.hits_of("sup/tick") {
@@ -61,7 +65,14 @@ fn the_supervisor_duties_run_without_node() {
     }
     let mut problems = expected::compare(&list, "sup/", &seen);
     if o.code != Some(0) {
-        problems.push(format!("`ah-engine schedule run {}` exited {:?}: {}", cfg_str(&cfg, "sup", "job"), o.code, o.stderr.trim()));
+        problems.push(format!(
+            "`ah-engine schedule run {}` exited {:?} after {} ms (timed out: {}, marker: {marker:?}, socket: {socket}): {}",
+            cfg_str(&cfg, "sup", "job"),
+            o.code,
+            o.elapsed_ms,
+            o.timed_out,
+            o.stderr.trim()
+        ));
     }
     let duties = cfg_list(&cfg, "sup", "duties");
     for d in &duties {
@@ -69,7 +80,12 @@ fn the_supervisor_duties_run_without_node() {
             problems.push(format!("the tick did not report the duty `{d}`: {}", o.stdout.chars().take(400).collect::<String>()));
         }
     }
-    expected::finish("sup", serde_json::json!({"tick": o.stdout, "node_paths": expected::seen_json(&seen)}), &problems);
+    let report = serde_json::json!({
+        "tick": o.stdout, "node_paths": expected::seen_json(&seen),
+        "exit": o.code, "elapsed_ms": o.elapsed_ms, "timed_out": o.timed_out,
+        "marker_pid": marker, "socket_exists": socket
+    });
+    expected::finish("sup", report, &problems);
 }
 
 /// The machine's installed DevSwarm app is ignored (its `hivecontrol` location is emptied in the plugin copy), but the probe of a

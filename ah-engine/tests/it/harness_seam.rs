@@ -584,6 +584,13 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
         let cmd = format!("ah-engine doctor {rest}");
         assert!(ask(cmd.trim_end(), orca_unresolved.clone(), &[]).is_some(), "{cmd}: allowed");
     }
+    // `sub_roles`: the hook twin agrees with roles::check_for: an unresolved caller may still file an anti-hall report, nothing else of defect
+    for cmd in ["ah-engine defect dogfood --check x --text 'y'", "ah-engine defect report --sym y"] {
+        assert!(ask(cmd, orca_unresolved.clone(), &[]).is_none(), "{cmd}: an unresolved caller may report");
+    }
+    for cmd in ["ah-engine defect list", "ah-engine defect rule fp --status fixed", "ah-engine defect dogfood archive"] {
+        assert!(ask(cmd, orca_unresolved.clone(), &[]).is_some(), "{cmd}: refused for an unresolved caller");
+    }
     // DevSwarm and no harness: gh/dev's answers, the same assignments untouched
     for info in [&devswarm_primary, &devswarm_child, &none] {
         for cmd in guarded {

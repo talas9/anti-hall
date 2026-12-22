@@ -176,9 +176,24 @@ min = 0
 max = 60000
 unit = "ms"
 
+[harness.lookup_cache_stale_ms]
+doc = "Milliseconds the non-waiting read (a check on the hot path, such as fresh-pretool) keeps serving a session's last self.workspace answer while its context is unchanged (directory, checkout, binary, trust file and harness file); past harness.lookup_cache_ttl_ms it also starts one background lookup to replace it. Past this age, or with no answer yet, the role is cold: that read reports it and does not wait. Values below harness.lookup_cache_ttl_ms act as it."
+value = 3600000
+min = 0
+max = 86400000
+unit = "ms"
+
+[harness.refresh_thread_name]
+doc = "The name of the thread that runs one background self.workspace refresh for the non-waiting read (what `status --threads` and a stack sample call it)."
+value = "ah-lookup-refresh"
+
 [metric.harness_lookup_cache]
-doc = "Admitted self.workspace cache requests by result. A hit reuses a hook or session row. A miss invokes the lookup."
+doc = "Admitted self.workspace cache requests by result. A hit reuses a hook or session row. A miss invokes the lookup. The non-waiting read reports stale (an aged answer served while a background lookup replaces it) and cold (no answer held yet)."
 value = { kind = "counter", unit = "lookups", labels = ["result"] }
+
+[metric.harness_lookup_refresh]
+doc = "Background self.workspace refreshes the non-waiting read asked for, by result: started, or coalesced into one already in flight for the same session and directory (or past harness.lookup_cache_max_entries in flight)."
+value = { kind = "counter", unit = "refreshes", labels = ["result"] }
 
 [harness.lookup_cache_max_entries]
 doc = "Maximum number of completed workspace lookups retained across sessions. At capacity the least recently used row is evicted."
@@ -197,6 +212,10 @@ value = "child"
 [harness.role_unresolved]
 doc = "The role name when a harness requires lookup evidence that is unavailable."
 value = "unresolved"
+
+[harness.role_cold]
+doc = "The role the non-waiting read (ah.harness.cached) reports while the daemon holds no workspace answer for the caller yet: neither child nor Primary. A background lookup supplies it for a later call."
+value = "cold"
 
 [harness.role_primary]
 doc = "The role name the Primary (and any caller no harness serves) reports (ah.harness.role)."
@@ -676,12 +695,20 @@ value = 1
 # ---- workspace: the harness-neutral workspace verb ------------------------------------------------------------------
 
 [cmd.workspace]
-doc = "The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` closes it and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable); both are owner-level, and the Primary of a host that lists `archive` as its own (`[role] proven_primary_verbs`) runs it without asking. `--id` also takes a host selector (`path:<folder>`, workspace.selector_prefixes). `orders` is the job that orders the Primary to close finished workspaces."
-value = { args = "<list|info|archive|unarchive|ps|orders> [--id <id>] [--json]", read_only = false, read_only_args = ["list", "info", "ps"], status = "implemented" }
+doc = "The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` closes it and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable); both are owner-level, and the Primary of a host that lists `archive` as its own (`[role] proven_primary_verbs`) runs it without asking. `--id` also takes a host selector (`path:<folder>`, workspace.selector_prefixes). `orders` is the job that orders the Primary to close finished workspaces. The generic mesh verbs of the old `devswarm` command (workspace.forward_verbs) run here too, with the same arguments and role matrix; their `devswarm` spelling prints a deprecation notice."
+value = { args = "<list|info|archive|unarchive|ps|orders> [--id <id>] [--json] | <a generic mesh verb listed by `workspace help`>", read_only = false, read_only_args = ["list", "info", "ps"], status = "implemented" }
 
 [workspace.verbs]
 doc = "The verbs of `workspace` and the uniform harness op each one runs (the op's argv is in the harness file)."
 value = { list = "workspace.list", info = "workspace.info", archive = "workspace.archive", unarchive = "workspace.unarchive", ps = "workspace.ps" }
+
+[workspace.forward_verbs]
+doc = "The generic mesh-level verbs that `ah-engine workspace <verb>` hands to the workspace-registry front (the same code as `ah-engine devswarm <verb>`, same role matrix, same output). They are the verbs that read or write the anti-hall mesh store and registry; the verbs that drive the host app's own CLI or read its realtime layer (create, spawn, respawn, merge, archive, plan-prune, prune, recover, nudge, status, line, advisory, supervisor, ingest, ledger, app-state, app-sync, sync-ui, wake-watch, reap-*, reconcile-*, auto-archive, diagnose, healthcheck) stay under `devswarm`. The old `ah-engine devswarm <verb>` spelling of a verb listed here still works and prints workspace.msg_devswarm_deprecated on stderr. A verb that `workspace.verbs` names (list, info, archive, unarchive, ps) is never forwarded."
+value = ["help", "skip", "archive-ignore", "archive-unignore", "gate-intent", "notice", "plan", "scope", "gate", "workspaces", "logs", "wake-directive", "ready-check", "done", "primary", "relay", "archive-request", "supervision-report", "retention", "migrate-owner-keys", "ensure", "register", "correct", "register-primary"]
+
+[workspace.msg_devswarm_deprecated]
+doc = "The one-line notice on stderr when a generic verb is run under its old `devswarm` spelling. Placeholders: {verb}."
+value = "deprecated: `ah-engine devswarm {verb}` is now `ah-engine workspace {verb}` (the devswarm spelling still works for now)"
 
 [workspace.owner_verbs]
 doc = "The verbs that count as the owner's own request for the safety table (the others run as an agent's command: reads only)."

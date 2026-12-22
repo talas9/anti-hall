@@ -1,8 +1,13 @@
 // check = "fresh-pretool" (PreToolUse, Claude and Codex; engine-only; GH #1356 slice 2, GH #1442). The mid-turn side of the one context
 // point (cb.fit, cb.freshness): a long turn would otherwise run far past it before its next prompt or Stop. It runs on EVERY tool call, so
 // its call path is cheap by construction:
+//   0. no role lookup ever waits or starts here: a subagent needs no role, a lead's role is the workspace answer the daemon already holds
+//      (cb.childRole; while it is cold a background lookup supplies it, and no advisory evaluation is stamped or spent meanwhile). The HARD stop
+//      never waits for it either: it runs on every call, whatever the rate limit or the reservation said, and an unknown role takes the
+//      stricter (child) ceiling. The role is decided once per call and pinned (cb.pinChild), so rendering a message never asks again;
 //   1. the latch (one small file) decides first: once the order has fired, only the hard stop below remains; before that, a call within
-//      ctxbudget.fresh_pretool_interval_ms of the last evaluation (the stamp file, ctxbudget.fresh_pretool_at_ext) stops here;
+//      ctxbudget.fresh_pretool_interval_ms of the last evaluation (the stamp file, ctxbudget.fresh_pretool_at_ext) stops here, and of the
+//      calls that find it due exactly one reserves the evaluation (fpDue) and the others stop here too;
 //   2. the context reading is the session's small context file only (cb.cheapReading: the statusline's or context-pct-writer's record),
 //      NEVER the transcript; a stale or missing file says nothing (the next prompt or Stop decides from the transcript);
 //   3. at the point the SAME fire as auto-handover and auto-handover-pause-nag (cb.fire) is added to the call as context, and the SAME
@@ -11,7 +16,10 @@
 // may only read (ctxbudget.fresh_block_read_tools), use its skills and task list (ctxbudget.fresh_block_free_tools), write what a handover
 // is made of (ctxbudget.fresh_block_write_tools, ctxbudget.fresh_block_path_re), run one read or commit-and-push shell command at a
 // time (ctxbudget.fresh_block_shell_allow) and a child its done command (ctxbudget.ah_child_done_prefix), never chained
-// (ctxbudget.fresh_block_chain_re), and report to its parent (ctxbudget.fresh_block_report_*); every other call is refused with a text naming exactly those.
+// (ctxbudget.fresh_block_chain_re), and report to its parent (ctxbudget.fresh_block_report_*); its mailbox commands (ctxbudget.fresh_block_mesh_shell)
+// and an anti-hall report (ctxbudget.fresh_block_dogfood_shell, ctxbudget.fresh_block_dogfood_path) stay allowed in every zone, and a
+// Code Mode REPL and Poll pass (ctxbudget.fresh_block_wrapper_tools): each call inside the script is checked here on its own (T-1123).
+// Every other call is refused with a text naming exactly those.
 // A subagent cannot be cleared (GH #1442): its own transcript is measured at the same interval; at autoHandover.agentPct percent of the point it is
 // told to hand back to its parent, and from the point on only its commit and report remain (fpAgent).
 // Codex gets no mid-turn order until its PreToolUse context is proven delivered (ctxbudget.fresh_pretool_codex_context); its hard stop carries
@@ -20,6 +28,20 @@
 'use strict';
 
 function fpStr(v) { return typeof v === 'string' ? v : ''; }
+
+// Whether the role of this call is not known (it never waits for it): the done command it was told may carry either role word.
+var fpUnsure = false;
+// Whether `command` is the done command for `word`: rendered under the call's role, or under either role while the role is unknown (the
+// order may have named the other one: the engine records the role itself, the word only has to be one of its two).
+function fpDoneMatches(command, word) {
+  if (command === cb.handoverDoneCmd(word)) return true;
+  if (!fpUnsure || typeof cb.pinned !== 'boolean') return false;
+  var was = cb.pinned, same;
+  cb.pinChild(!was);
+  same = command === cb.handoverDoneCmd(word);
+  cb.pinChild(was);
+  return same;
+}
 
 // A shell command read as the shell (bash or zsh) splits it: {bare, words}. `bare` is the command with its quoted text taken out, for
 // the chain test and the allow-list match: a single-quoted string never expands, so it goes whole; a double-quoted one keeps only its
@@ -116,6 +138,7 @@ function fpShellAllowed(command, late) {
   if (starts(raw, cb.r('ctxbudget.ah_child_done_prefix', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') }))) return true;
   // the handover's own done signal (GH #1442): its last step, so a session past its stop can still give it
   if (ah.settings.bool('auto_rotate.set_done') && starts(raw, cb.r('ctxbudget.ah_handover_done_prefix', { bin: cb.shWord(bin) }))) return true;
+  if (fpIsListed(read, 'ctxbudget.fresh_block_mesh_shell') || fpIsListed(read, 'ctxbudget.fresh_block_dogfood_shell')) return true;
   var cmd = read.bare.replace(/\s+/g, ' '), at = cb.c('ctxbudget.fresh_block_dir_flag');
   // the folder the program is told to work in is no part of the command (a subagent cannot cd: its folder resets between calls)
   if (read.words[0] === at.cmd && read.words[1] === at.flag && read.words.length > 3) {
@@ -124,6 +147,26 @@ function fpShellAllowed(command, late) {
     read = { bare: cmd, words: [at.cmd].concat(read.words.slice(3)) };
   }
   return cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').some(function (w) { return starts(cmd, w); }) && !fpBadArgs(read);
+}
+
+// T-1123: whether the (unquoted, unchained) command is one command of the list `key` (ctxbudget.fresh_block_mesh_shell: the mailbox;
+// ctxbudget.fresh_block_dogfood_shell: an anti-hall report): an engine binary of `bins`, then the words of one of `verbs`, and no later
+// word an argument of `deny`. Not a report to the parent: it spends no report.
+function fpIsListed(read, key) {
+  var ms = cb.c(key), bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
+  var w = read.words;
+  if (!ms.bins.some(function (b) { return w[0] === text.render(b, { bin: bin }); })) return false;
+  var verb = ms.verbs.filter(function (v) { return v.split(' ').every(function (x, i) { return w[i + 1] === x; }); })[0];
+  if (verb === undefined) return false;
+  return !w.slice(1 + verb.split(' ').length).some(function (x) { return ms.deny.some(function (a) { return fpIsArg(x, a); }); });
+}
+
+// Whether a file-writing call only writes the dogfood inbox (ctxbudget.fresh_block_dogfood_path: the file `defect dogfood` appends to): an anti-hall report,
+// allowed in every zone. The path must be that exact absolute file, with no parent-directory step.
+function fpInbox(path) {
+  var home = ah.home();
+  if (typeof path !== 'string' || !home || ah.re.test(cb.c('ctxbudget.fresh_block_path_bad_re'), '', path)) return false;
+  return path === text.render(cb.c('ctxbudget.fresh_block_dogfood_path'), { home: home, base: ah.cfg('paths.base_dir'), file: ah.cfg('defect.dogfood_file') });
 }
 
 // Whether the call is a report to the parent: a message tool (ctxbudget.fresh_block_report_tools) or ONE send command
@@ -156,18 +199,18 @@ function fpCodexLiteral(literal) {
   if (literal[0] === '"') {
     try { return JSON.parse(literal); } catch (e) { return null; }
   }
-  var at = literal.indexOf('\x60'), body = literal.slice(at + 1, -1), out = '';
+  var at = literal.indexOf('\x60'), body = literal.slice(at + 1, -1), out = [];
   var escapes = { '\\': '\\', '\x60': '\x60', '$': '$', n: '\n', r: '\r', t: '\t' };
   for (var i = 0; i < body.length; i++) {
     var ch = body[i];
     if (ch === '$' && body[i + 1] === '{') return null;
-    if (ch !== '\\') { out += ch; continue; }
+    if (ch !== '\\') { out.push(ch); continue; }
     var next = body[++i];
-    if (at > 0) out += ch + next; // String.raw
-    else if (escapes[next] !== undefined) out += escapes[next];
+    if (at > 0) out.push(ch + next); // String.raw
+    else if (escapes[next] !== undefined) out.push(escapes[next]);
     else return null;
   }
-  return out;
+  return out.join('');
 }
 
 // Whether the call is one a session past its hard stop may still make. `late`: past the latest rotation point, where reading is refused too
@@ -176,9 +219,13 @@ function fpAllowed(p, late) {
   var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   var codex = cb.codexPayload(p), protocol = cb.c('agent_nudge.rollout');
   if (codex && cb.c('ctxbudget.codex_interrupt_tools').indexOf(tool) >= 0) return true;
+  // T-1123: a Code Mode REPL (or its Poll) passes; every call inside it comes back through this guard under its own tool name
+  if (!codex && cb.c('ctxbudget.fresh_block_wrapper_tools').indexOf(tool) >= 0) return true;
   var reads = cb.c('ctxbudget.fresh_block_read_tools').indexOf(tool) >= 0;
   if ((reads && !late) || cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0) return true;
   var wt = cb.c('ctxbudget.fresh_block_write_tools');
+  // an anti-hall report to the dogfood inbox passes in every zone
+  if (wt.claude.indexOf(tool) >= 0 && fpInbox(ti.file_path)) return true;
   // this session's own handovers folder only (any date); the session id is sanitized to [A-Za-z0-9_-], nothing a pattern treats specially
   var own = cb.r('ctxbudget.fresh_block_path_re', { sid: ho.sanitize(p.session_id) });
   var under = function (path) {
@@ -211,7 +258,7 @@ function fpAllowed(p, late) {
     if (typeof command !== 'string' || !cb.cwdOf(p) || !ah.settings.bool('auto_rotate.set_done')) return false;
     var read = fpUnquote(command.trim());
     if (!read || !fpShellAllowed(command, true)) return false;
-    return read.words.some(function (word) { return ownNote(word, true) && command.trim() === cb.handoverDoneCmd(word); });
+    return read.words.some(function (word) { return ownNote(word, true) && fpDoneMatches(command.trim(), word); });
   }
   if (tool === wt.patch || wrapped) {
     var patch = ti.command || (cb.codexPayload(p) && (ti[protocol.input] || ti[protocol.patch] || (typeof p.tool_input === 'string' ? p.tool_input : '')));
@@ -236,7 +283,7 @@ function fpAllowed(p, late) {
       return ah.re.test(bad, '', f.path) || (f.moveTo !== null && ah.re.test(bad, '', f.moveTo));
     })) return false;
     var paths = applyPatch.targetPaths(parsed.files, cwd);
-    return paths.length > 0 && paths.every(codex ? function (file) { return ownNote(file, false); } : under);
+    return paths.length > 0 && paths.every(function (file) { return fpInbox(file) || (codex ? ownNote(file, false) : under(file)); });
   }
   if (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0) {
     if (codex) {
@@ -257,22 +304,26 @@ function fpReading(p) {
   return cb.cheapReading(p.session_id);
 }
 
-function fpBlock(p, cfg, tag, latch) {
+function fpBlock(p, cfg, tag, latch, role, pending) {
   if (!ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
   var result = fpReading(p);
   if (!result) return 'allow';
-  var fit = cb.fit(cfg, result, p), used = cb.usedOf(result);
+  // A child can have both a lower workspace cap and a higher Codex fallback.
+  // A pending lookup is not evidence of a lead. Stale leads, failed lookups, conflicts and recorded leads keep the lower fallback.
+  var conservative = cfg.child && ((role !== true && !pending) || fpLatchRole(latch) === false);
+  var fit = cb.fit(conservative ? Object.assign({}, cfg, { child: false }) : cfg, result, p), used = cb.usedOf(result);
   if (used === null || !(fit.hardTokens > 0) || used < fit.hardTokens) return 'allow';
   var late = cb.past(result, fit, 'clearTokens');
   if (fpAllowed(p, late)) return 'allow';
-  var child = cb.finishes(p), chat = cb.canClear(p), wt = cb.c('ctxbudget.fresh_block_write_tools');
-  if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now()); cb.writeLatch(tag, latch); }
+  var child = cb.finishes(p, cfg.child === true), chat = cb.canClear(p), wt = cb.c('ctxbudget.fresh_block_write_tools');
+  if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now(), role === undefined ? cfg.child === true : role); cb.writeLatch(tag, latch); }
   if (fpReport(p, tag, latch.firedAt)) return 'allow';
   var hp = cb.orderPath(p), saved = cb.savedHandover(p, latch), line = cb.clearLine(p, saved !== null ? saved.filePath : hp);
   var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(saved !== null ? saved.filePath : hp, p) }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
   var full = cb.r(late ? 'ctxbudget.ah_block_instead_late' : 'ctxbudget.ah_block_instead', {
     reads: cb.c('ctxbudget.fresh_block_read_tools').join(', '), free: cb.c('ctxbudget.fresh_block_free_tools').join(', '),
     report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), file: (saved !== null ? saved.filePath : hp) || cb.c('ctxbudget.ah_suffix_no_path'), shell: cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').join(', '), next: next,
+    mesh: cb.c('ctxbudget.fresh_block_mesh_text'), codemode: cb.c('ctxbudget.fresh_block_code_mode_text'), dogfood: cb.c('ctxbudget.fresh_block_dogfood_text'),
   });
   var reason = text.message('block', cb.c('ctxbudget.ah_guard'), {
     what: cb.r('ctxbudget.ah_block_what', { usedK: Math.round(used / 1000), k: Math.round(fit.hardTokens / 1000), tool: text.clean(fpStr(p.tool_name)) }),
@@ -290,32 +341,44 @@ function fpRefuse(p, reason) {
 }
 
 // The latch of a fire from this side.
-function fpLatch(result, via, now) {
+// `child`: the role the order fired under (true, false, or null when it was not known), kept so a hard stop while the role is cold applies
+// the same ceiling (null: the stricter one).
+function fpLatch(result, via, now, child) {
   var pct = isFinite(result.pct) ? result.pct : 0;
-  return { fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_pretool_prefix') + via, lastNagPct: pct, lastNagAt: now, softFired: false };
+  return { fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_pretool_prefix') + via, lastNagPct: pct, lastNagAt: now, softFired: false, child: typeof child === 'boolean' ? child : null };
 }
 
 // A subagent's own side. Its state is one small file per agent ({at, used, order}); between two measures the last one decides, so a batch of
 // calls reads no transcript. Silent when its own transcript cannot be found.
 function fpAgent(p, cfg, event) {
   if (typeof p.agent_id !== 'string' || p.agent_id === '') return 'allow';
+  cb.pinChild(false); // a subagent has no workspace role: whatever it renders asks for none
   var rel = cb.rel(cb.c('ctxbudget.latch_dir'), cb.sanitizeTag(p.agent_id) + cb.c('ctxbudget.agent_state_ext')), st = cb.readObj(rel) || {}, now = ah.clock.now(), told = st.order === true;
+  // One measure per interval is WRITTEN (the call that reserves it, fpDue keyed by the last measure, records it and gives the advisory order);
+  // every call that finds the state older than the interval still MEASURES for its own decision, so a call that lost the reservation never
+  // judges by a state that predates the crossing it is racing. The transcript tail read is bounded.
+  var reserved = false;
   if (!(now - st.at >= 0 && now - st.at < cb.n('ctxbudget.fresh_pretool_interval_ms'))) {
+    reserved = fpDue(cb.sanitizeTag(p.agent_id), isFinite(st.at) ? st.at : 0);
     var tp = advisorKit.transcript(p), result = tp === '' ? null : cb.estimate(tp, null, null, true);
     var fit = result === null ? null : cb.fit(Object.assign({}, cfg, { workspaceMaxTokens: 0 }), result, p), used = result === null ? null : cb.usedOf(result);
     var point = fit !== null && fit.pointTokens > 0 ? fit.pointTokens : null;
     st = { at: now, used: used, point: point, order: told || (point !== null && used !== null && used >= Math.floor((point * ah.settings.num('ctxbudget.set_agent_pct')) / 100)) };
-    cb.atomic(rel, st);
+    if (reserved) fpStampWrite(rel, JSON.stringify(st));
   }
   if (st.order !== true) return 'allow';
   var facts = { usedK: Math.round(st.used / 1000), k: Math.round(st.point / 1000), tool: text.clean(fpStr(p.tool_name)) };
   if (!told) {
+    // the order is given once, by the call that recorded it
+    if (!reserved) return 'allow';
     ah.metric('auto_handover_fired', ['via', cb.c('ctxbudget.ah_via_agent')]);
     return { advisory: text.advisoryJson(event, text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_agent_what', facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.c('ctxbudget.ah_agent_instead') })) };
   }
   if (!(st.used >= st.point) || !ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
   var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
-  if (cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0 || (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0 && fpShellAllowed(ti.command))) return 'allow';
+  if (cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0 || cb.c('ctxbudget.fresh_block_wrapper_tools').indexOf(tool) >= 0 || (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0 && fpShellAllowed(ti.command))) return 'allow';
+  // an anti-hall report to the dogfood inbox passes at the point too
+  if (cb.c('ctxbudget.fresh_block_write_tools').claude.indexOf(tool) >= 0 && fpInbox(ti.file_path)) return 'allow';
   if (fpReport(p, cb.sanitizeTag(p.agent_id), null)) return 'allow';
   return fpRefuse(p, text.message('block', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_agent_refusal', facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.c('ctxbudget.ah_agent_instead'), override: cb.c('ctxbudget.ah_block_override') }));
 }
@@ -323,16 +386,29 @@ function fpAgent(p, cfg, event) {
 // The fire claim of one evaluation: every call of a batch read the same stamp, so they name the same claim (the last evaluation time,
 // `last`); the one call that creates it (created only when absent) fires, the others stay silent. Claims older than the rate
 // limit are swept first (a later evaluation names a new one).
-function fpClaim(tag, last) {
+// `suffix` (a key): the name part of the claim, ctxbudget.fresh_pretool_claim_suffix for a fire, ctxbudget.fresh_pretool_due_suffix for the
+// evaluation itself (fpDue).
+function fpClaim(tag, last, suffix) {
   var home = ah.home();
   if (!home) return false;
-  var dir = cb.c('ctxbudget.state_root') + '/' + cb.c('ctxbudget.latch_dir'), prefix = tag + cb.c('ctxbudget.fresh_pretool_claim_suffix');
+  var dir = cb.c('ctxbudget.state_root') + '/' + cb.c('ctxbudget.latch_dir'), prefix = tag + cb.c(suffix || 'ctxbudget.fresh_pretool_claim_suffix');
   ah.state.sweep(dir, prefix, cb.n('ctxbudget.fresh_pretool_interval_ms'), cb.n('ctxbudget.fresh_pretool_claim_sweep'));
   return ah.state.op(home, 'create', dir + '/' + prefix + String(last) + cb.c('ctxbudget.fresh_pretool_claim_ext'), String(ah.clock.now()));
 }
 
 // The rate-limit stamp of a session (when fresh-pretool last evaluated, ms): its own small file beside the latch, so a call that
 // does not fire never writes the latch and can never overwrite one another call armed.
+// The evaluation of the interval after `last` (the stamp every concurrent call of a batch read): one atomic reservation, created only when
+// absent, so exactly one of them measures and the others allow at once (no read-then-write race). Its stamp write may fail: the reservation
+// still holds the others off until the sweep frees it one interval later (counted: fresh_pretool_stamp_failed).
+function fpDue(tag, last) { return fpClaim(tag, last, 'ctxbudget.fresh_pretool_due_suffix'); }
+function fpStampWrite(rel, value) {
+  // the host answers false (it does not throw) for a write it refused or could not finish: both are counted
+  var ok = false;
+  try { ok = ah.state.writeAtomic(rel, value) === true; } catch (e) { ok = false; }
+  if (!ok) ah.metric('fresh_pretool_stamp_failed', []);
+}
+
 function fpStampRel(tag) { return cb.rel(cb.c('ctxbudget.latch_dir'), tag + cb.c('ctxbudget.fresh_pretool_at_ext')); }
 function fpStamp(tag) { var n = Number(ah.state.readText(fpStampRel(tag))); return isFinite(n) && n > 0 ? n : 0; }
 
@@ -364,35 +440,81 @@ function fpRuntime(p, tag, event, now) {
   return { advisory: text.advisoryJson(event, out) };
 }
 
+// A latch's recorded role: true, false, or null when it recorded none (a legacy latch).
+function fpLatchRole(latch) { return latch.child === true ? true : latch.child === false ? false : null; }
+
+// The role the HARD ceiling applies: the stricter of the held evidence and the order's own record. A child anywhere stays a child (a role
+// that changes mid-order never raises the ceiling); an unknown one is a child; only a role known as a non-child by every source that has an
+// opinion is not.
+function fpHardRole(child, recorded) {
+  if (child === true || recorded === true) return true;
+  if (child === false) return false;
+  return recorded !== false;
+}
+
 function decide(p, opts, event) {
+  try { return fpDecide(p, opts, event); } finally { cb.pinChild(undefined); fpUnsure = false; }
+}
+
+function fpDecide(p, opts, event) {
   if (ah.env.get(ah.cfg('ctxbudget.judge_child_env')) === ah.cfg('ctxbudget.judge_child_on')) return 'allow';
   if (p === null || typeof p !== 'object') return 'allow';
   if (!ah.settings.bool('ctxbudget.set_ah_pretool') || spawn.osHome() === null) return 'allow';
   if (ah.settings.skipped(ah.cfg('ctxbudget.skip_auto_handover'))) return 'allow';
-  var cfg = cb.resolveEffective();
-  if (!cfg.enabled) return 'allow';
-  if (ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return fpAgent(p, cfg, event);
+  // the cheap switch first: no role is resolved before a call needs one
+  if (!cb.enabled()) return 'allow';
+  // a subagent is never a child workspace's own session: its ceiling has no workspace part, so no role is resolved for it
+  if (ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return fpAgent(p, cb.resolveEffective(false), event);
   var tag = cb.sessionTag(p);
   if (!tag) return 'allow';
-  var latch = cb.readLatch(tag), now = ah.clock.now();
-  if (latch.fired === true) return fpBlock(p, cfg, tag, latch);
-  if (cb.childWorkspace()) { var rt = fpRuntime(p, tag, event, now); if (rt !== null) return rt; }
-  var last = fpStamp(tag);
+  // The stamp is read BEFORE the latch: an evaluation publishes its order's latch first and its stamp last, so a call that finds the new stamp
+  // also finds that latch (read the other way round, it could hold the old latch and the new stamp and pass).
+  var last = fpStamp(tag), latch = cb.readLatch(tag), now = ah.clock.now();
+  // Read the held role once. An aged lead keeps the lower fallback while refreshing. A potential child still gets its workspace cap.
+  var role = cb.childRole(), child = role.child;
+  var hardRole = role.staleLead ? null : child;
+  var hardChild = fpHardRole(hardRole, fpLatchRole(latch));
+  fpUnsure = hardRole === null;
+  cb.pinChild(hardChild);
+  var pending = hardRole === null && role.defer;
+  var hard = function () { return fpBlock(p, cb.resolveEffective(hardChild), tag, latch, hardRole, pending); };
+  if (latch.fired === true) return hard();
+  // Check the workspace ceiling before the interval or the reservation can
+  // let a lone caller or the reservation winner pass a limit its peers meet.
+  if (hardRole === null && (role.defer || role.staleLead || ah.settings.num('ctxbudget.set_ah_ws_max_tokens') > 0)) {
+    var unsure = hard();
+    if (unsure !== 'allow') return unsure;
+    if (cb.readLatch(tag).fired === true) return 'allow';
+  }
+  if (child === true) { cb.pinChild(true); var rt = fpRuntime(p, tag, event, now); if (rt !== null) return rt; }
   if (now - last >= 0 && now - last < cb.n('ctxbudget.fresh_pretool_interval_ms')) return 'allow';
-  try { ah.state.writeAtomic(fpStampRel(tag), String(now)); } catch (e) { /* best effort: the next call evaluates again */ }
+  if (role.defer) return 'allow';
+  var evalChild = child === true;
+  cb.pinChild(evalChild);
+  // the call that reserves the evaluation gives the order first; a call that lost the reservation runs beside it and still meets a
+  // ceiling already crossed (the order reaches the session in the refusal), never a reservation's outcome
+  if (!fpDue(tag, last)) { cb.pinChild(hardChild); return hard(); }
+  // The stamp that rate-limits the NEXT evaluation is written only after this one's outcome (the order, its latch) is published: a call that
+  // arrives meanwhile finds the reservation taken and the stamp old, so it meets the hard stop instead of passing in a gap between them.
+  try { return fpEvaluate(p, event, tag, now, last, hardRole, evalChild); } finally { fpStampWrite(fpStampRel(tag), String(now)); }
+}
+
+function fpEvaluate(p, event, tag, now, last, child, evalChild) {
+  var latch = cb.readLatch(tag);
+  var cfg = cb.resolveEffective(evalChild);
   var result = fpReading(p);
   var fr = result ? cb.freshness(p, result, cfg) : null;
   var vias = [cb.c('ctxbudget.ah_via_pct'), cb.c('ctxbudget.ah_via_tokens'), cb.c('ctxbudget.ah_via_workspace')];
   var fire = fr !== null && vias.indexOf(fr.via) >= 0 && cb.c('ctxbudget.fresh_pretool_acts').indexOf(fr.action) >= 0;
   // Codex may discard advisory text. Deliver a lead's first order as a refusal before it does more work.
   var refuse = fire && cb.codexPayload(p) && cb.c('ctxbudget.fresh_pretool_codex_context') !== true;
-  if (refuse && (!cb.canClear(p) || !ah.settings.bool('ctxbudget.set_ah_pretool_block'))) return fpBlock(p, cfg, tag, latch);
+  if (refuse && (!cb.canClear(p) || !ah.settings.bool('ctxbudget.set_ah_pretool_block'))) return fpBlock(p, cfg, tag, latch, child);
   if (!fire || (refuse && fpAllowed(p, cb.past(result, fr.cfg, 'clearTokens')))) return 'allow';
   // parallel calls of one batch read the same latch: one claim (created only when absent) lets exactly one of them fire
   if (!fpClaim(tag, last)) return 'allow';
   var hp = cb.orderPath(p);
   var out = cb.fire(result, fr.via, p, fr.cfg, hp);
-  var w = fpLatch(result, fr.via, now);
+  var w = fpLatch(result, fr.via, now, child);
   cb.writeLatch(tag, w);
   ah.metric('auto_handover_fired', ['via', w.firedVia]);
   return refuse ? fpRefuse(p, out) : { advisory: text.advisoryJson(event, out) };

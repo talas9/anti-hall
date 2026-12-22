@@ -99,6 +99,26 @@ fn row(partition: &str, ts: i64, hash: &str, body: &str, sender: &str) -> MeshRo
 }
 
 #[test]
+fn par1213_primary_tick_has_an_inbox_and_reregistration_preserves_custom_paths() {
+    let fx = Fx::new("primary-tick");
+    let register = ["register-primary", "--worktree", fx.repo.to_str().unwrap(), "--session", "p1"];
+    let (code, registered) = fx.run(&register);
+    assert_eq!(code, 0, "{registered}");
+    let id = registered["id"].as_str().unwrap();
+    assert!(Path::new(registered["descriptor"]["inboxPath"].as_str().unwrap()).is_file());
+    let (code, out) = fx.raw(&["inbox", "tick", id, "--quiet"]);
+    assert_eq!(code, 0, "{out}");
+    let custom = fx.home.join("custom.ndjson");
+    let mut args = register.to_vec();
+    args.extend(["--inbox", custom.to_str().unwrap()]);
+    let (code, updated) = fx.run(&args);
+    assert_eq!(code, 0, "{updated}");
+    let (code, again) = fx.run(&register);
+    assert_eq!(code, 0, "{again}");
+    assert_eq!(again["descriptor"]["inboxPath"], custom.to_str().unwrap());
+}
+
+#[test]
 fn a_read_of_twin_rows_unions_both_partitions_once_and_the_ack_moves_both() {
     let fx = Fx::new("union");
     let (label, key) = fx.twins();

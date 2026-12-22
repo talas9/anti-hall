@@ -795,6 +795,22 @@ fn a_config_over_the_read_cap_defers_instead_of_being_read_truncated() {
 }
 
 #[test]
+fn par1213_ship_it_distinguishes_colour_maps_and_python_tests_from_auth() {
+    let h = home("ship-it-filenames");
+    let e = RequestEnv::from_pairs([("HOME", h.as_str()), ("ANTIHALL_SHIPIT_GATE", "1")]);
+    let check = |path: &str| {
+        let p = json!({"tool_name":"Write","tool_input":{"file_path":path},"cwd":h});
+        run_forced("ship-it-guard", &p, &e)
+    };
+    for path in ["skyfb/_shared/brand_tokens.py", "python/userMailer/_brand_tokens.py", "dmarcReports/test_ip_intel_ses_microsoft_authz.py"] {
+        assert_eq!(check(path), Some(Some(Verdict::Allow)), "{path}");
+    }
+    for path in ["auth/brand_tokens.py", "oauth_tokens.py", "account_auth.py", "microsoft_authz.py", "client_secret.py", "test_login.ts"] {
+        assert!(matches!(check(path), Some(Some(Verdict::Block(_)))), "{path}");
+    }
+}
+
+#[test]
 fn ship_it_guard_script_matches_the_compiled_port() {
     let kinds = golden::assert_script_matches("ship-it-guard");
     for k in ["allow", "block", "advisory"] {
@@ -848,11 +864,12 @@ pub(super) fn golden_report(check: &str, limit: usize) {
     golden::regen_defers_local(check);
     let cases = golden::load(check);
     let limit = if std::env::var("AH_GOLDEN_ALL").is_ok() { usize::MAX } else { limit };
-    let (mut bad, mut shown) = (0usize, 0usize);
+    let (mut bad, mut shown, mut compared) = (0usize, 0usize, 0usize);
     for c in &cases {
         if seeds_legacy_account_state(check, c) {
             continue;
         }
+        compared += 1;
         let l = golden::lay(c);
         if check == "task-tracker" {
             // The corpus was recorded on a 16-core machine, where the dispatch cap (cores - 2) is 14; the script reads the real core
@@ -867,11 +884,11 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         let policy = c["expect"] == json!({"v": "defer"}) && (got == json!({"v": "allow"}) || got["v"] == "block");
         let expect = golden::intended(&c["expect"]);
         let mut ok = golden::intended(&got) == expect || policy;
-        if ok && c.get("watch").is_some() {
+        if c.get("watch").is_some() {
             let w = golden::watched_all_pub(c, &l);
             let want = recorded_writes(check, &l.home, &c["writes"], &w);
-            ok = w == want;
-            if !ok {
+            ok &= w == want;
+            if w != want && shown < limit {
                 eprintln!("FILES differ on {check} n={}\n  expect={}\n  got   ={}", c["n"], want, w);
             }
         }
@@ -892,8 +909,9 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         }
         crate::discard::harmless(std::fs::remove_dir_all(&l.home)); // keep: cleanup of a scratch directory
     }
-    eprintln!("GOLDEN {check}: {} cases, {bad} mismatches", cases.len());
-    assert_eq!(bad, 0, "{check}: {bad} of {} cases differ from the compiled port", cases.len());
+    eprintln!("GOLDEN {check}: {compared}/{} compared, {bad} mismatches", cases.len());
+    assert!(compared > 0, "{check}: no golden cases compared");
+    assert_eq!(bad, 0, "{check}: {bad} of {compared} cases differ from the compiled port");
 }
 
 #[test]
@@ -2847,6 +2865,7 @@ fn every_script_without_hand_backs_loads_and_answers_a_minimal_call() {
         ("limit-conserve-inject", "UserPromptSubmit"),
         ("devswarm-child-gate", "Stop"),
         ("devswarm-child-drain", "PostToolUse"),
+        ("tab-open-record", "PostToolUse"),
         ("devswarm-child-turn", "UserPromptSubmit"),
         ("devswarm-parent-gate", "Stop"),
         ("devswarm-parent-inbox", "UserPromptSubmit"),
@@ -2988,7 +3007,7 @@ fn burn_breaker_blocks_a_flagged_subagent_except_commit_push_status_and_its_repo
     std::fs::write(format!("{dir}/old.json"), json!({"ts": 1u64, "tokens": 3_500_000u64, "agent": "old"}).to_string()).unwrap();
     let blocked = |p: Value| matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2);
     let bash = |c: &str| json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
-    assert!(blocked(json!({"tool_name": "Read", "agent_id": "a1", "tool_input": {"file_path": "/x"}})));
+    assert!(!blocked(json!({"tool_name": "Read", "agent_id": "a1", "tool_input": {"file_path": "/x"}})), "issue #1531: Read only looks");
     assert!(blocked(bash("cargo test")));
     assert!(blocked(bash("git commit -m x; rm -rf y")));
     assert!(blocked(bash("git status | tee out")));
@@ -3030,6 +3049,56 @@ fn burn_breaker_blocks_a_flagged_subagent_except_commit_push_status_and_its_repo
     assert!(!blocked(json!({"tool_name": "Read", "tool_input": {}})), "the main session is never blocked");
     assert!(!blocked(json!({"tool_name": "Read", "agent_id": "other", "tool_input": {}})), "no marker, no block");
     assert!(!blocked(json!({"tool_name": "Read", "agent_id": "old", "tool_input": {}})), "a stale marker is ignored");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
+/// Owner order "an agent shouldn't ever be not allowed to submit dogfood report": a paused subagent may still run the report command
+/// (burn.dogfood_bash_re, `ah-engine defect dogfood|report`, non-ASCII quoted text too) and write exactly the dogfood inbox
+/// (burn.dogfood_path); neither lifts the pause. A chained, substituted or redirected report line and any other file stay paused.
+#[test]
+fn burn_breaker_always_lets_an_anti_hall_report_through_without_lifting() {
+    let h = home("burn-breaker-dogfood");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = format!("{dir}/a1.json");
+    let raise = || {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&marker, json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    };
+    let blocked = |p: Value| matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2);
+    let bash = |c: &str| json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+    let inbox = format!("{h}/.anti-hall/dogfood-inbox.ndjson");
+    for ok in [
+        "ah-engine defect dogfood --check burn-breaker --text 'paused my report; fact: the order says always allowed'",
+        "~/.anti-hall/bin/ah-engine defect dogfood --check x --text \"a; b & c | d\"",
+        "~/.anti-hall/ah-engine/bin/ah-engine defect report --check x --text '\u{26d4} file-edit check: quoted'",
+    ] {
+        raise();
+        assert!(!blocked(bash(ok)), "{ok}");
+        assert!(std::path::Path::new(&marker).exists(), "a report never lifts the pause: {ok}");
+    }
+    for tool in ["Write", "Edit"] {
+        raise();
+        assert!(!blocked(json!({"tool_name": tool, "agent_id": "a1", "tool_input": {"file_path": inbox}})), "{tool} of the inbox");
+        assert!(std::path::Path::new(&marker).exists(), "an inbox write never lifts the pause: {tool}");
+    }
+    raise();
+    for bad in [
+        "ah-engine defect dogfood --text x; rm -rf y",
+        "ah-engine defect dogfood --text x && cargo test",
+        "ah-engine defect dogfood --text \"$(rm -rf y)\"",
+        "ah-engine defect dogfood --text x > /etc/x",
+        "ah-engine defect dogfood --text x | sh",
+        "ah-engine defect rule fp --status fixed",
+        "ah-engine defect dogfood --text 'a\nb'",
+        "/tmp/ah-engine defect dogfood --text x",
+    ] {
+        assert!(blocked(bash(bad)), "{bad:?}");
+    }
+    for path in [format!("{h}/.anti-hall/defects/x.json"), format!("{h}/.anti-hall/x/../dogfood-inbox.ndjson"), "/w/dogfood-inbox.ndjson".to_string()] {
+        assert!(blocked(json!({"tool_name": "Write", "agent_id": "a1", "tool_input": {"file_path": path}})), "{path}");
+    }
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
 
@@ -3100,6 +3169,7 @@ fn burn_breaker_blocks_every_reviewed_bypass_and_lifts_only_on_a_real_commit() {
         "rm -rf ../target",
         "git commit -m 'x' && rm -rf a/target ~",
         "cd /w && git -c core.pager=./e log",
+        "git commit --allow-empty -m 'x'", // PR #1533: an empty commit is no outcome
     ]
     .iter()
     .map(|s| s.to_string())
@@ -3107,16 +3177,16 @@ fn burn_breaker_blocks_every_reviewed_bypass_and_lifts_only_on_a_real_commit() {
     .collect();
     let open: Vec<&String> = bypasses.iter().filter(|b| !blocked(b)).collect();
     assert!(open.is_empty(), "must be blocked: {open:?}");
-    // PR #472: a lone commit whose message holds inert text (a CR, a backtick or backslash in single quotes, a variable, an unbalanced quote
-    // that makes the shell refuse the line) runs no second command: exempt per call, no lift
-    for inert in ["git commit -m 'a\rb'", "git commit -m 'a`id`b'", "git commit -m 'a\\b'", "git commit -m \"a${HOME}b\"", "git commit -m 'unbalanced"] {
+    // PR #472: a lone commit whose message holds inert text (a backtick or backslash in single quotes, a variable, an unbalanced quote
+    // that makes the shell refuse the line) runs no second command: exempt per call, no lift (a CR is refused: burn.shell_space, PR #1533)
+    for inert in ["git commit -m 'a`id`b'", "git commit -m 'a\\b'", "git commit -m \"a${HOME}b\"", "git commit -m 'unbalanced"] {
         assert!(!blocked(inert), "a lone commit is exempt: {inert:?}");
     }
     for ok in [
         "git commit -m 'x'",
         "git commit -m \"x y\"",
         "git commit -a -m 'fix(x): y (z) #12'",
-        "git commit --allow-empty -m 'x'",
+        "git commit -q -m 'x'",
         "git commit -F notes/msg.txt",
         "git commit -F /w/scratchpad/msg.txt",
         "git -C /w commit -m 'x'",
@@ -3170,6 +3240,669 @@ fn burn_breaker_blocks_every_reviewed_bypass_and_lifts_only_on_a_real_commit() {
     let _ = run_forced("burn-breaker", &p, &e);
     assert!(!std::path::Path::new(&marker).exists(), "a report write must lift the breaker");
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
+/// A git work tree for a commit-lift test, OUTSIDE every temp directory (agent_tracker.repo_state.tmp_prefixes: a commit in a scratch
+/// repository is no outcome, PR #1533): under this crate's target directory, one tracked file committed. Returns its path; `git` runs
+/// git in it with an isolated configuration.
+fn work_repo(tag: &str) -> String {
+    let w = format!("{}/target/ah-test-repos/{tag}-{}", env!("CARGO_MANIFEST_DIR"), std::process::id());
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: a leftover of an earlier run
+    std::fs::create_dir_all(&w).unwrap();
+    std::fs::write(format!("{w}/f.txt"), "v0\n").unwrap();
+    repo_git(&w, &["init", "-q"]);
+    repo_git(&w, &["add", "-A"]);
+    repo_commit_before(&w, "init"); // before any call under test began: a repository's first commit counts too
+    w
+}
+
+fn repo_git(w: &str, args: &[&str]) {
+    let o = std::process::Command::new("git")
+        .current_dir(w)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+}
+
+/// A real change in `w`, committed the way the agent's call would have.
+fn repo_change(w: &str, n: usize) {
+    std::fs::write(format!("{w}/f.txt"), format!("v{n}\n")).unwrap();
+    repo_git(w, &["commit", "-qam", "work"]);
+}
+
+/// [`repo_change`] made a minute ago, before the call under test began.
+fn repo_change_before(w: &str, n: usize) {
+    std::fs::write(format!("{w}/f.txt"), format!("v{n}\n")).unwrap();
+    repo_commit_before(w, "before");
+}
+
+/// Commit what is changed in `w` with the time of a minute ago.
+fn repo_commit_before(w: &str, msg: &str) {
+    let ago = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 60;
+    let o = std::process::Command::new("git")
+        .current_dir(w)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_COMMITTER_DATE", format!("@{ago} +0000"))
+        .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-qam", msg])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+/// Issue #1531 (1): the PostToolUse result of a successful commit lifts the pause at once, so the call right after it is allowed
+/// (before: the marker stayed until the tracker's next tick, every 60 s, and every call in between was blocked). A commit that did not land
+/// (a failed result, an exit code, a `;` chain that hides one), a call that is no commit and an agent with no marker change nothing.
+#[test]
+fn burn_breaker_a_successful_commit_result_lifts_the_pause_at_once_1531() {
+    let h = home("burn-breaker-1531-post");
+    let e = env(&h);
+    let w = work_repo("1531-post");
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = format!("{dir}/a1.json");
+    let raise = || {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&marker, json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    };
+    let pre = |c: &str| json!({"tool_name": "Bash", "agent_id": "a1", "cwd": w, "tool_input": {"command": c}});
+    let blocked = |p: &Value| matches!(run_forced("burn-breaker", p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2);
+    let post_in = |cwd: &str, c: &str, resp: Value| {
+        let p =
+            json!({"tool_name": "Bash", "agent_id": "a1", "cwd": cwd, "tool_input": {"command": c}, "tool_response": resp, "hook_event_name": "PostToolUse"});
+        let got = super::run_forced("burn-breaker", &p, &Value::Null, "PostToolUse", &e);
+        assert_eq!(got, Some(Some(Verdict::Allow)), "PostToolUse never blocks: {c}");
+    };
+    let post = |c: &str, resp: Value| post_in(&w, c, resp);
+    let ok = json!({"stdout": "[x 1a2b3c] msg\n 1 file changed", "stderr": "", "interrupted": false});
+    // the reported case: the call right after a successful commit is allowed
+    raise();
+    assert!(blocked(&pre("cargo test")), "paused before the commit");
+    assert!(!blocked(&pre("git commit -am 'work'")), "the commit itself passes");
+    assert!(std::path::Path::new(&marker).exists(), "and does not lift the pause before it lands");
+    repo_change(&w, 1);
+    post("git commit -am 'work'", ok.clone());
+    assert!(!std::path::Path::new(&marker).exists(), "the successful result lifts the pause now");
+    assert!(!blocked(&pre("cargo test")), "the call right after the commit is allowed");
+    let cmds = [
+        "git add -A && git commit -m 'work'".to_string(),
+        format!("cd {w} && git commit -a -m 'work (a, b)'"),
+        format!("git -C {w} commit -m 'x'"),
+        "git commit -m \"$(cat <<'EOF'\nfix(burn): body with $PATH and a << b\n\nmore\nEOF\n)\"".to_string(),
+    ];
+    for (k, c) in cmds.iter().enumerate() {
+        raise();
+        let _ = blocked(&pre(c)); // the PreToolUse pass records when the call began
+        repo_change(&w, 10 + k);
+        post_in(if k == 1 || k == 2 { "/" } else { &w }, c, ok.clone());
+        assert!(!std::path::Path::new(&marker).exists(), "a landed commit lifts the pause: {c:?}");
+    }
+    // nothing lifts when the commit did not land or cannot be shown to have (here HEAD did move: the result decides)
+    let mut k = 0;
+    for (c, resp) in [
+        ("git commit -m 'work'", json!({"stdout": "", "stderr": "nothing to commit", "interrupted": false, "exit_code": 1})),
+        ("git commit -m 'work'", json!({"stdout": "", "interrupted": true})),
+        ("git commit -m 'work'", json!({"is_error": true})),
+        ("git commit -m 'work'", json!("nothing to commit, working tree clean")),
+        ("git commit -m 'work'", json!("error: pathspec")),
+        ("git commit -m 'work'", Value::Null),
+        ("git commit -m 'work'; git status", ok.clone()),
+        ("git commit -m 'work'\ngit status", ok.clone()),
+        ("git status", ok.clone()),
+        ("git add -A", ok.clone()),
+        ("git push origin x", ok.clone()),
+        ("git -c core.hooksPath=/t commit -m x", ok.clone()),
+        ("git -c user.name=talas9 -c user.email=t@example.invalid commit -m 'x'", ok.clone()),
+        ("git -c user.name=a -c core.pager=./e commit -m x", ok.clone()),
+        ("git -c user.name=a -c alias.commit=!./e commit -m x", ok.clone()),
+        ("git commit -m 'x' && touch /x || true", ok.clone()),
+        // PR #1533 (item 5): no positive evidence of success, no lift (a Codex PostToolUse result shape is unverified)
+        ("git commit -m 'work'", json!("Process exited with code 1\nOutput:\nerror: x")),
+        ("git commit -m 'work'", json!("Exit code: 128\nOutput:\nfatal: x")),
+        ("git commit -m 'work'", json!("[main 1a2b3c] work\n 1 file changed")),
+        ("git commit -m 'work'", json!({})),
+        ("git commit -m 'work'", json!({"output": "[main 1a2b3c] work"})),
+        ("git commit -m 'work'", json!({"stdout": "[main 1a2b3c] work"})),
+        ("git commit -m 'work'", json!({"output": "x", "exit_code": 2})),
+        ("git commit -m 'work'", json!({"stdout": "x", "interrupted": false, "exitCode": 1})),
+        ("git commit -m 'work'", json!(0)),
+    ] {
+        raise();
+        k += 1;
+        let _ = blocked(&pre(c));
+        repo_change(&w, 100 + k);
+        post(c, resp.clone());
+        assert!(std::path::Path::new(&marker).exists(), "must not lift: {c:?} with {resp}");
+    }
+    // positive evidence of success lifts: an explicit zero exit (a field, or the exit line of a plain-text result) or Claude's success
+    // shape (its PostToolUse runs only after a success)
+    for (i, resp) in [
+        json!("Process exited with code 0\nOutput:\n[main 1a2b3c] work"),
+        json!("Exit code: 0\nWall time: 0.1 seconds\nOutput:\n[main 1a2b3c] work"),
+        json!({"output": "[main 1a2b3c] work", "exit_code": 0}),
+        json!({"stdout": "[main 1a2b3c] work", "stderr": "", "interrupted": false}),
+    ]
+    .iter()
+    .enumerate()
+    {
+        raise();
+        let _ = blocked(&pre("git commit -m 'work'"));
+        repo_change(&w, 200 + i);
+        post("git commit -m 'work'", resp.clone());
+        assert!(!std::path::Path::new(&marker).exists(), "lifts on {resp}");
+    }
+    // the main session (no agent_id) and an agent with no marker are untouched
+    raise();
+    repo_change(&w, 300);
+    let p = json!({"tool_name": "Bash", "cwd": w, "tool_input": {"command": "git commit -m 'work'"}, "tool_response": ok, "hook_event_name": "PostToolUse"});
+    assert_eq!(super::run_forced("burn-breaker", &p, &Value::Null, "PostToolUse", &e), Some(Some(Verdict::Allow)));
+    assert!(std::path::Path::new(&marker).exists(), "another session's commit is not this agent's");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+}
+
+/// PR #1533 review (P1): a commit that changes nothing is no outcome. The PostToolUse lift needs HEAD's tree to have changed in a
+/// real work tree outside the temp directories (agent_tracker.repo_state, the judge the tracker's commit credit shares): an empty
+/// commit, `--amend --no-edit` with nothing staged, a commit in a scratch repository under a temp directory, a directory that is no
+/// repository and a `cd` that cannot be followed lift nothing, and `--allow-empty` is no longer a commit the pause lets through.
+#[test]
+fn burn_breaker_a_commit_lifts_only_when_it_changed_the_tree_1533() {
+    let h = home("burn-breaker-1533-tree");
+    let e = env(&h);
+    let w = work_repo("1533-tree");
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = format!("{dir}/a1.json");
+    let raise = || {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&marker, json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    };
+    let ok = json!({"stdout": "[x 1a2b3c] msg", "stderr": "", "interrupted": false});
+    // one call: its PreToolUse, what it does, its PostToolUse
+    let call = |ids: (&str, &str), cwd: &str, c: &str, act: &dyn Fn()| {
+        raise();
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_use_id": ids.0, "cwd": cwd, "tool_input": {"command": c}});
+        let _ = run_forced("burn-breaker", &p, &e);
+        act();
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_use_id": ids.1, "cwd": cwd, "tool_input": {"command": c}, "tool_response": ok, "hook_event_name": "PostToolUse"});
+        assert_eq!(super::run_forced("burn-breaker", &p, &Value::Null, "PostToolUse", &e), Some(Some(Verdict::Allow)));
+        !std::path::Path::new(&marker).exists()
+    };
+    let lifts = |cwd: &str, c: &str, act: &dyn Fn()| call(("t1", "t1"), cwd, c, act);
+    let blocked = |c: &str| {
+        raise();
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "cwd": w, "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    // a call that made no commit takes no credit for the real one made before it
+    repo_change_before(&w, 50);
+    assert!(!lifts(&w, "git commit -m 'x'", &|| ()), "a commit call that did not move HEAD lifts nothing");
+    // an empty commit: HEAD moved, its tree did not
+    assert!(!lifts(&w, "git commit -m 'empty'", &|| repo_git(&w, &["commit", "-q", "--allow-empty", "-m", "empty"])), "an empty commit lifts nothing");
+    // a reset in the same call changes the tree, but the commit does not
+    let reset = || {
+        repo_git(&w, &["commit", "-q", "--amend", "--no-edit", "--allow-empty"]);
+        repo_git(&w, &["reset", "-q", "--hard", "HEAD~2"]);
+    };
+    assert!(!lifts(&w, "git commit --amend --no-edit && git reset --hard HEAD~2", &reset), "a reset lifts nothing");
+    // an amend that changes nothing: HEAD moved to a new commit with the same tree
+    repo_change_before(&w, 2);
+    assert!(
+        !lifts(&w, "git commit --amend --no-edit", &|| repo_git(&w, &["commit", "-q", "--amend", "--no-edit"])),
+        "an amend with nothing staged lifts nothing"
+    );
+    // a call whose start was not recorded (another call's record stands there) lifts nothing: the tracker decides at its tick
+    assert!(!call(("t1", "t2"), &w, "git commit -am 'work'", &|| repo_change(&w, 60)), "no start of this call, no lift");
+    // a real change lifts
+    assert!(lifts(&w, "git commit -am 'work'", &|| repo_change(&w, 1)), "a commit with a change lifts");
+    assert!(blocked("git commit --allow-empty -m 'x'"), "--allow-empty is paused");
+    assert!(blocked("git -c user.name='Mohammed T' commit --allow-empty -m 'x'"), "--allow-empty is paused with an identity too");
+    assert!(!blocked("git commit --amend --no-edit"), "the amend itself still passes per call");
+    // an amend that does change the tree is a change
+    std::fs::write(format!("{w}/g.txt"), "new\n").unwrap();
+    repo_git(&w, &["add", "g.txt"]);
+    assert!(lifts(&w, "git commit --amend --no-edit", &|| repo_git(&w, &["commit", "-q", "--amend", "--no-edit"])), "an amend that changes the tree lifts");
+    // a commit with a real change, but in a scratch repository under a temp directory
+    let t = format!("{h}/x");
+    std::fs::create_dir_all(&t).unwrap();
+    std::fs::write(format!("{t}/f.txt"), "v0\n").unwrap();
+    repo_git(&t, &["init", "-q"]);
+    repo_git(&t, &["add", "-A"]);
+    repo_git(&t, &["commit", "-qm", "init"]);
+    assert!(!lifts(&t, "git commit -am 'work'", &|| repo_change(&t, 1)), "a commit in {t} lifts nothing");
+    assert!(!lifts("/", &format!("git -C {t} commit -am 'work'"), &|| repo_change(&t, 2)), "nor by -C");
+    // where the commit ran cannot be resolved, or is no repository
+    assert!(!lifts(&h, "git commit -am 'work'", &|| repo_change(&w, 3)), "a directory that is no work tree lifts nothing");
+    assert!(!lifts("/", "cd \"$W\" && git commit -am 'work'", &|| repo_change(&w, 4)), "a cd that cannot be followed lifts nothing");
+    assert!(!lifts("", "git commit -am 'work'", &|| repo_change(&w, 5)), "no directory lifts nothing");
+    assert!(lifts("/", &format!("cd {w} && git commit -am 'work'"), &|| repo_change(&w, 6)), "the same commit with its directory known lifts");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+}
+
+/// PR #1533: a command is judged only when its blanks are the ones the shell splits words on (burn.shell_space). The word splitter splits on
+/// every character JavaScript calls white space (`is_js_space`), so any other one of them would be read as a word break the shell does
+/// not make: each is refused, in a commit message too. Judged only, never run.
+#[test]
+fn burn_breaker_only_the_shells_blanks_separate_words_1533() {
+    let h = home("burn-breaker-1533-blanks");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let odd: Vec<char> = (char::MIN..=char::MAX).filter(|c| crate::checks::guardkit::text::is_js_space(*c) && !" \t\n".contains(*c)).collect();
+    let mut bad: Vec<String> = Vec::new();
+    for c in &odd {
+        bad.push(format!("FOO=1{c}git{c}commit{c}-m bash -m ./x.sh"));
+        bad.push(format!("git commit -m 'a{c}b'"));
+    }
+    let open: Vec<&String> = bad.iter().filter(|c| !blocked(c)).collect();
+    let paused: Vec<&str> = ["FOO=1 git commit -m x", "git commit -m \"two  words\"", "git\tcommit -m 'a\tb'", "git add -A\ngit commit -m x"]
+        .into_iter()
+        .filter(|c| blocked(c))
+        .collect();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(['\r', '\u{a0}', '\u{feff}'].iter().all(|c| odd.contains(c)), "the splitter's set holds them: {odd:?}");
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
+}
+
+/// PR #1533: every `git -c` commit is refused, an identity (`user.name`, `user.email`) too, and a look-alike inside a quoted argument
+/// hides no other option.
+#[test]
+fn burn_breaker_an_identity_option_is_refused_1533() {
+    let h = home("burn-breaker-1533-ident");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let open: Vec<&str> = [
+        "rg \"x -c user.name=\" --pre=bash \" commit\" evil.txt",
+        "rg 'x -c user.name=' --pre=bash ' commit' evil.txt",
+        "git log --grep=\"x -c user.name=\" --output=/x --author=\" commit\"",
+        "git diff \"x -c user.name=\" --ext-diff \" commit\"",
+        "git log -c user.name=--output=/x commit",
+        "git log --grep=\"x -c user.name=\" --output=/x --author=\" commit\" && git commit -m x",
+        "rg -c user.name=a --pre=bash commit",
+        "git -c user.name=a log --output=/x commit",
+        "git -c user.name=a -C /w -c core.pager=./e commit -m x",
+        "git -c user.name=a restore f",
+        "git -c user.name=a -c user.email=b restore --source commit f",
+        "git -c user.name=a --exec-path=/e commit -m x",
+        "git -c user.name=$X commit -m x",
+        "git -c user.name=a commit -m x",
+        "git -c 'user.name=A B' -c user.email=a@b.c commit -q -m 'x -c y --output=z'",
+        "git -C /w -c user.name=\"A B\" commit -m x && git status",
+        "FOO=1 git -c user.name=a commit -m x",
+        "git -c user.name=a\rcommit\r-m rebase -m \"--exec=x\" -m HEAD~1",
+    ]
+    .into_iter()
+    .filter(|c| !blocked(c))
+    .collect();
+    let paused: Vec<&str> =
+        ["git log --grep='x -c user.name=' --author=' commit'", "rg 'x -c user.name= commit' src"].into_iter().filter(|c| blocked(c)).collect();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
+}
+
+/// PR #1533, third review: `git -C` follows the rules a `cd` follows (the home words expanded, nothing else that is not literal), a commit
+/// is found behind the wrappers of shell.wrapper_grammar, and a directory that cannot be resolved, or that an option or a variable
+/// moves elsewhere, is unknown.
+#[test]
+fn the_directory_a_commit_runs_in_1533() {
+    crate::defaults::init().unwrap();
+    let home = std::path::Path::new("/h/u");
+    let at = |c: &str| crate::script::host_git::commit_dir("/w", c, Some(home)).map(|d| d.to_string_lossy().into_owned());
+    let mut wrong = Vec::new();
+    for (cmd, want) in [
+        ("git commit -m y", Some("/w")),
+        ("git -C ~/clone commit -m y", Some("/h/u/clone")),
+        ("git -C ~ commit -m y", Some("/h/u")),
+        ("git -C $HOME/clone commit -m y", Some("/h/u/clone")),
+        ("git -C sub commit -m y", Some("/w/sub")),
+        ("git -C /abs -C sub commit -m y", Some("/abs/sub")),
+        ("cd \"$W\" && git -C /abs commit -m y", Some("/abs")),
+        ("git -C ~other/x commit -m y", None),
+        ("git -C $W commit -m y", None),
+        ("git -C 'a*' commit -m y", None),
+        ("lockf F git commit -m y", Some("/w")),
+        ("lockf -k -t 60 F git -C ~/clone commit -m y", Some("/h/u/clone")),
+        ("nice git commit -m y", Some("/w")),
+        ("nice -n 19 git commit -m y", Some("/w")),
+        ("env A=1 git commit -m y", Some("/w")),
+        ("taskpolicy -c utility nice -n 19 git commit -m y", Some("/w")),
+        ("cd /x && time git commit -m y", Some("/x")),
+        ("if true; then git commit -m y; fi", Some("/w")),
+        ("bash -c 'cd sub && git commit -m y'", Some("/w/sub")),
+        ("bash -c 'cd sub'; git commit -m y", Some("/w")),
+        // unknown: no credit
+        ("cd \"$W\" && git commit -m y", None),
+        ("cd \"$W\" && nice git commit -m y", None),
+        ("env -C /x git commit -m y", None),
+        ("env --chdir=/x git commit -m y", None),
+        ("GIT_DIR=/x/.git git commit -m y", None),
+        ("env GIT_WORK_TREE=/x git commit -m y", None),
+        // no commit
+        ("nice git status", None),
+        ("echo git commit -m y", None),
+        ("command -v git commit", None),
+        ("env", None),
+    ] {
+        let got = at(cmd);
+        if got.as_deref() != want {
+            wrong.push(format!("{cmd}: {got:?}, not {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// PR #1533, third review: the pause lifts on a commit in the clone `git -C ~/clone` names, and on the first commit of a new repository,
+/// which has no earlier HEAD; a first commit of an empty tree is no outcome.
+#[test]
+fn burn_breaker_a_home_clone_and_a_first_commit_lift_1533() {
+    // the home stands outside every temp directory too: a clone under one is a scratch repository
+    let tag = format!("1533-home-{}", std::process::id());
+    let w = work_repo(&format!("{tag}/clone"));
+    let h = std::path::Path::new(&w).parent().unwrap().to_string_lossy().into_owned();
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = format!("{dir}/a1.json");
+    let ok = json!({"stdout": "[x 1a2b3c] msg", "stderr": "", "interrupted": false});
+    let lifts = |cwd: &str, c: &str, act: &dyn Fn()| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&marker, json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_use_id": "t", "cwd": cwd, "tool_input": {"command": c}});
+        let _ = run_forced("burn-breaker", &p, &e);
+        act();
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_use_id": "t", "cwd": cwd, "tool_input": {"command": c}, "tool_response": ok, "hook_event_name": "PostToolUse"});
+        assert_eq!(super::run_forced("burn-breaker", &p, &Value::Null, "PostToolUse", &e), Some(Some(Verdict::Allow)));
+        !std::path::Path::new(&marker).exists()
+    };
+    let name = std::path::Path::new(&w).file_name().unwrap().to_string_lossy().into_owned();
+    let by_home = lifts("/", &format!("git -C ~/{name} commit -am y"), &|| repo_change(&w, 1));
+    let new_repo = |sub: &str| {
+        let d = format!("{h}/{sub}");
+        std::fs::create_dir_all(&d).unwrap();
+        repo_git(&d, &["init", "-q"]);
+        d
+    };
+    let first = new_repo("first");
+    let first_lifts = lifts(&first, "git commit -m y", &|| {
+        std::fs::write(format!("{first}/f.txt"), "v0\n").unwrap();
+        repo_git(&first, &["add", "-A"]);
+        repo_git(&first, &["commit", "-qm", "init"]);
+    });
+    let empty = new_repo("empty");
+    let empty_lifts = lifts(&empty, "git commit -m y", &|| repo_git(&empty, &["commit", "-q", "--allow-empty", "-m", "init"]));
+    // an empty commit after the first one takes no credit for it: the watch that compares with the last HEAD seen
+    let head = std::process::Command::new("git").args(["-C", &first, "rev-parse", "HEAD"]).output().unwrap();
+    let seen = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    repo_git(&first, &["commit", "-q", "--allow-empty", "-m", "e"]);
+    let since = |s: &str| crate::script::host_git::commit_changed_since(std::path::Path::new(&first), s);
+    let after_empty = since(&seen);
+    repo_change(&first, 1);
+    let after_change = since(&seen);
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(by_home, "`git -C ~/clone commit` lifts");
+    assert!(first_lifts, "the first commit of a repository lifts");
+    assert!(!empty_lifts, "a first commit of an empty tree lifts nothing");
+    assert!(!after_empty, "an empty commit after the first one is no outcome");
+    assert!(after_change, "a change after it is one");
+}
+
+/// Issue #1531 (3, 6): the remedies the block message names work. Every `git -c` form stays refused, Read passes (Skill does not, PR #1533),
+/// read-only commands pass by absolute path and with a `2>/dev/null` or `| cut` tail, while a write, a network command, an unknown
+/// directory and a redirect to a file stay refused; and the block text names these ways out.
+#[test]
+fn burn_breaker_the_named_remedies_work_1531() {
+    let h = home("burn-breaker-1531");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let verdict = |p: Value| run_forced("burn-breaker", &p, &e);
+    let blocked = |p: Value| matches!(verdict(p), Some(Some(Verdict::Exact(x))) if x.code == 2);
+    let bash = |c: &str| json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+    for tool in ["Read", "SendMessage"] {
+        assert!(!blocked(json!({"tool_name": tool, "agent_id": "a1", "tool_input": {"file_path": "/x"}})), "{tool} passes");
+    }
+    // PR #1533 review (P2): a Skill is not read-only (a context:fork skill runs a subagent with no marker, and its `!` lines run shell)
+    for tool in ["Skill", "Write", "Edit", "Agent", "WebFetch", "NotebookEdit"] {
+        assert!(blocked(json!({"tool_name": tool, "agent_id": "a1", "tool_input": {"file_path": "/src/main.rs"}})), "{tool} stays paused");
+    }
+    for ok in [
+        "/usr/bin/grep -rn foo src/",
+        "/bin/ls -la",
+        "/usr/bin/head -5 a.rs",
+        "/opt/homebrew/bin/rg -n foo src",
+        "/usr/local/bin/rg foo | head -5",
+        "grep -rn foo src/ 2>/dev/null",
+        "/usr/bin/grep -rn foo src/ 2>/dev/null | head -20",
+        "ls src 2>/dev/null | wc -l",
+        "cat a.txt | cut -d, -f1",
+        "rg foo src | cut -c1-80",
+        "git log --oneline 2>/dev/null | head -5",
+    ] {
+        assert!(!blocked(bash(ok)), "must be allowed: {ok}");
+    }
+    for bad in [
+        "git -c user.name=talas9 -c user.email=t@example.invalid commit -m 'x'",
+        "git -c user.name=talas9 commit -m 'x'",
+        "git -C /w -c user.email=a@b.c commit -m 'x' -m 'y'",
+        "git -c user.name=\"Mohammed T\" -c user.email=a@b.c commit -m 'x'",
+        "git -c user.name='Mohammed T' commit -q -m 'x'",
+        "git -c user.name=a commit -F notes/m.txt",
+        "cd /w && git add -A && git -c user.name=a -c user.email=b@c.d commit -m 'x'",
+        "git -c user.name=a -c user.email=b@c.d commit -m \"$(cat <<'EOF'\nfix: body\nEOF\n)\"",
+        "git -c core.hooksPath=/t commit -m x",
+        "git -c core.fsmonitor=./e commit -m x",
+        "git -c gpg.program=./e commit -S -m x",
+        "git -c alias.commit=!./e commit -m x",
+        "git -c user.name=a -c core.pager=./e commit -m x",
+        "git -c core.pager=./e -c user.name=a commit -m x",
+        "git -c user.name=a log",
+        "git -c user.name=a push origin x",
+        "git -c user.name=a -c user.email=b commit -m x && git -c core.pager=./e log",
+        "cd /w && git -c core.pager=./e log",
+        "git -c user.name=a status",
+        "git -c user.name=\"$(id)\" commit -m x",
+        "git -c user.name=a -c commit -m x",
+        "git -c user.name commit -m x",
+        "git -c user.name=a commit -m x && rm -rf y",
+        "/usr/bin/curl http://x",
+        "/usr/bin/touch x",
+        "/usr/bin/tee x",
+        "/usr/bin/sed -i s/a/b/ f",
+        "/tmp/grep foo",
+        "/usr/bin/../../tmp/grep foo",
+        "./grep foo",
+        "/usr/sbin/grep foo",
+        "/usr/bin/grep foo > out",
+        "grep foo f 2>out",
+        "grep foo f 2>/dev/null > out",
+        "grep foo f | sh",
+        "grep foo f | cut -d, -f1 | sh",
+        "cat a | tee out",
+        "cat a 2>/dev/null; touch /x",
+        "cat a 2>/dev/null && rm -rf y",
+    ] {
+        assert!(blocked(bash(bad)), "must stay blocked: {bad}");
+    }
+    // the block text tells the truth: it names these ways out and nothing the check refuses
+    let reason = match verdict(bash("cargo test")) {
+        Some(Some(Verdict::Exact(x))) => x.err,
+        other => panic!("cargo test must be blocked: {other:?}"),
+    };
+    assert!(reason.contains("commit") && reason.contains("lifts the pause at once"), "the short text offers the commit that works: {reason}");
+    let instead = crate::defaults::text("burn.msg_instead");
+    assert!(
+        instead.contains("`cd /path && git commit` or `git -C /path commit`"),
+        "the full text (saved in the details) says to name the directory literally: {instead}"
+    );
+    let allowed = crate::defaults::text("burn.msg_allowed");
+    assert!(!allowed.contains("Skill"), "the allowed line names no Skill tool: {allowed}");
+    assert!(!allowed.contains("user.name"), "the allowed line offers no `git -c` form: {allowed}");
+    for named in ["the Read tool", "/usr/bin/grep", "2>/dev/null"] {
+        assert!(allowed.contains(named), "the allowed line (saved in the details) names {named:?}: {allowed}");
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
+/// PR #1533 review (P0): a harmless tail (burn.allowed_suffix_re) is cut off a segment before burn.forbidden_bash_re sees it, so no part
+/// of the tail may match a shell metacharacter. A `cut` option value of `\S+` swallowed `1-|sh` and `f1>~/.zshrc`, and the rest of the
+/// command ran unseen (also on the restore path, which cuts the same tail). Every tail form with a pipe, redirect, chain or substitution
+/// glued on with no space stays paused; the plain tails still pass.
+#[test]
+fn burn_breaker_a_tail_hides_no_command_1533() {
+    let h = home("burn-breaker-1533-tail");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    for ok in [
+        "cat a.txt | cut -d, -f1",
+        "rg foo src | cut -c1-80",
+        "cat a | cut -d' ' -f2",
+        "cat a | cut -d: -f1,3",
+        "grep -rn foo src 2>/dev/null | head -20",
+        "ls src 2>&1 | tail -n 5",
+        "ls src | wc -l",
+    ] {
+        assert!(!blocked(ok), "a plain tail passes: {ok}");
+    }
+    let mut bad: Vec<String> = Vec::new();
+    for head in ["cat run.sh", "grep x f", "./cleanup.sh", "git log"] {
+        for tail in [
+            "| cut -c1-|sh",
+            "| cut -f1>~/.zshrc",
+            "| cut -f1>f",
+            "| cut -f1>>f",
+            "| cut -f1|tee f",
+            "| cut -f1;rm x",
+            "| cut -f1&&curl x",
+            "| cut -f1 -d,|sh",
+            "| cut -d,|sh",
+            "| cut -c1-$(id)",
+            "| cut -c1-`id`",
+            "| head -5|sh",
+            "| head -5>f",
+            "| wc -l>>f",
+            "| tail -n5|tee f",
+            "2>/dev/null|sh",
+            "2>/dev/null>f",
+            "2>&1|sh",
+            "2>&1>>f",
+            "2>/dev/null;rm x",
+            "2>/dev/null&&curl x",
+        ] {
+            bad.push(format!("{head} {tail}"));
+        }
+    }
+    for c in &bad {
+        assert!(blocked(c), "a tail hides no command: {c}");
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
+/// PR #1533, second review: what an allowance reads must be what the shell runs. A redirect glued to a word the exemption replaces, an option
+/// quoted in part, a word built by brace expansion, zsh's `=(..)` and glob qualifiers, a quoted option glued to a restore word, a heredoc
+/// message whose end the shell sees elsewhere and an assignment that moves git's configuration stay paused; the plain forms beside each pass.
+#[test]
+fn burn_breaker_an_allowance_reads_what_the_shell_runs_1533() {
+    let h = home("burn-breaker-1533-shell");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let open: Vec<&str> = [
+        // a redirect that would vanish with the word the placeholder replaces
+        "git commit -m 'x'>~/f",
+        "git commit -m x>>f",
+        "git commit -m a -m >f",
+        "git -c user.name=a>f commit -m x",
+        "FOO=a>f git commit -m x",
+        // an escaped quote that hides a word from the splitter
+        "FOO=\\'a PATH=/e B=\\' git commit -m x",
+        "FOO=\"a\\\"\" PATH=/e B=\"b\\\"\" git commit -m x",
+        "git commit -m \"${(e)X}\"",
+        "HOME=/e git commit -m x",
+        "XDG_CONFIG_HOME=/e git commit -m x",
+        "path=/e git commit -m x",
+        // options the shell joins from quoted parts or builds by brace expansion
+        "rg '--pre' ./e foo",
+        "rg --p're' ./e foo",
+        "rg --p\"re\"=./e foo",
+        "rg --p{re,re}=./e foo",
+        "git diff --out'put=/abs/f'",
+        "git push --ex'ec=./e' ../r",
+        "git push --e=./e ../r",
+        "git \"-c\" core.pager=./e log",
+        "cargo build --con'fig' x",
+        // zsh runs what is inside these
+        "ls =(./e)",
+        "git log =(./e)",
+        "ls *(e:./e:)",
+        // a quoted option glued to a restore word
+        "make \"--eval=all:;./e #\"cleanup",
+        "python3 \"-cprint(1)#\"cleanup.py",
+        // the shell ends these messages somewhere else than a first look says
+        "git commit -m \"$(cat <<'EOF'\nx\n)\" -m '\nEOF\n)\"; ./e #'",
+        "git commit -m \"$(cat <<'EOF'\n a \" ' \nEOF\n)\"; ./e '",
+        "git commit -m 'a -m \"$(cat <<'EOF'\n'; ./e; '\nEOF\n)\" '",
+        "git commit -m x # \"$(cat <<'EOF'\n./e\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nm\nEOF  \n)\" -m '\nEOF\n)\"; ./e '",
+        "git diff \"$(cat <<'EOF'\n--output=/abs/f\nEOF\n)\"",
+        "git commit -m x && git diff \"$(cat <<'EOF'\n--output=/abs/f\nEOF\n)\"",
+    ]
+    .into_iter()
+    .filter(|c| !blocked(c))
+    .collect();
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    let paused: Vec<&str> = [
+        "git commit -m 'a -> b, c > d'",
+        "git commit -m \"say \\\"hi there\\\" -> x\"",
+        "git commit -m \"$(cat <<'EOF'\n1) say \"hi\" -> it's (a) b) <c>\n--output is an option\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\na\nEOF\n)\" -m \"$(cat <<'EOF'\nb\nEOF\n)\" 2>&1 | tail -3",
+        "git add -A\ngit commit -m \"$(cat <<\"EOF\"\na 'b\nEOF\n)\"\ngit status",
+        "FOO='a b' git commit -m x",
+        "rg 'a{1,2}(b)' src",
+        "git show HEAD@{1}",
+        "git diff -- ':(exclude)x'",
+        "./restore.sh \"/w/b.json\"",
+        "make cleanup",
+    ]
+    .into_iter()
+    .filter(|c| blocked(c))
+    .collect();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
 }
 
 /// GH #458 field harm: the breaker paused a worker's `git commit` (the heredoc message form every Claude worker writes, a message
@@ -3753,6 +4486,28 @@ fn the_parent_gate_counts_the_shared_peek_count_when_on_and_the_old_projection_w
 
 pub(in crate::script) mod claim_evidence_guard {
     use super::*;
+
+    #[test]
+    fn command_fallback_ignores_unresolved_rows_and_keeps_the_last_real_use() {
+        let h = home("ce-unsure");
+        let path = format!("{h}/t.jsonl");
+        let depth = defaults::num("taskstate.js_parse_max_depth") as usize + 1;
+        let unsure = format!("{}\"tool_use\"{}", "[".repeat(depth), "]".repeat(depth));
+        std::fs::write(&path, format!("{}\n{unsure}\n", assistant("a", "", &["first", "last"]))).unwrap();
+        // Exercise the fallback directly because the normal Stop path joins calls to results first.
+        let script = defaults::root().unwrap().join(defaults::text("script.logic_dir")).join("claim-evidence-guard.js");
+        let mut body = std::fs::read_to_string(script).unwrap();
+        // The Stop path defers on an uncertain evidence walk before it can attribute an earlier command.
+        body.push_str(
+            r#"
+            decide = function(p) {
+              var walk = ah.transcript.evidenceWalk(p.path, ah.cfgNum('claim_ledger.window_bytes'), 'Done');
+              return {block: JSON.stringify([walk.unsure, ceCommands(p.path, 1)])};
+            };"#,
+        );
+        put_override(&h, "claim-evidence-guard", &body);
+        assert_eq!(run_forced("claim-evidence-guard", &json!({"path": path}), &env(&h)), Some(Some(Verdict::Block(r#"[true,["last"]]"#.into()))));
+    }
 
     fn assistant(id: &str, text: &str, cmds: &[&str]) -> Value {
         let mut blocks: Vec<Value> =
@@ -4722,11 +5477,25 @@ pub(in crate::script) mod claim_evidence_guard {
         let lines = [json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("m1", reply, &["sed -i x y"])];
         // the shared side is taken before the clock starts: time spent waiting for a counting test is not the Stop's latency
         let _shared = COUNTS.read().unwrap_or_else(|e| e.into_inner());
-        let _ = stop_unlocked("ce-lat-warm", &lines, reply, &[], json!({}));
+        // Warm the same script home, but use independent transcripts and sessions.
+        // Fixture creation and filesystem writes are not part of a Stop request.
+        let h = home("ce-lat");
+        let request = |tag: &str| {
+            let t = format!("{h}/{tag}.jsonl");
+            let body: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            std::fs::write(&t, body).unwrap();
+            json!({"transcript_path": t, "session_id": tag, "cwd": h, "last_assistant_message": reply})
+        };
+        let warm = request("ce-lat-warm");
+        let measured = request("ce-lat");
+        let env = RequestEnv::from_pairs([("HOME", h.as_str())]);
+        let check = |p| crate::script::run_forced("claim-evidence-guard", p, &Value::Null, "Stop", &env);
+        assert_eq!(check(&warm), ALLOW);
         let started = std::time::Instant::now();
-        let (v, _) = stop_unlocked("ce-lat", &lines, reply, &[], json!({}));
+        let v = check(&measured);
+        let elapsed = started.elapsed();
         assert_eq!(v, ALLOW);
-        assert!(started.elapsed() < std::time::Duration::from_millis(20), "{:?}", started.elapsed());
+        assert!(elapsed < std::time::Duration::from_millis(20), "{elapsed:?}");
     }
 }
 
@@ -5287,7 +6056,11 @@ mod afk_mode {
         assert!(again.contains("never compacted"), "one refresh order while no handover is saved: {again}");
         let again = ups();
         assert!(!again.contains("Do now"), "not repeated on the next prompt: {again}");
-        assert_eq!(drained().counter("auto_handover_fired", &[("via", "pct")]), 1);
+        // The host reserve and handover gap make the token point (146500)
+        // earlier than 85% of this window (170000).
+        let counts = drained();
+        assert_eq!(counts.counter("auto_handover_fired", &[("via", "tokens")]), 1);
+        assert_eq!(counts.counter("auto_handover_fired", &[("via", "pct")]), 0);
     }
 
     #[test]
@@ -5547,6 +6320,9 @@ mod afk_mode {
     fn a_contended_hook_call_returns_within_one_lock_budget_writing_nothing() {
         let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
         let h = home("afk-budget");
+        // Initialize the interpreter before taking the fixture lock and timing
+        // the one contended call. No wait budget changes for the measured call.
+        run(&h, "PostToolUse", json!({"tool_name": "Bash"}), &[]);
         drained();
         let fp = format!("{h}/.anti-hall/afk.json");
         let body = json!({"on": false, "how": "manual", "since": 1, "epoch": "1", "counted": true, "ended": 2, "pending_digest": 3}).to_string();
@@ -6272,6 +7048,29 @@ mod inline_rule_counters {
             crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
         }
     }
+
+    /// Owner order "an agent shouldn't ever be not allowed to submit dogfood report": an anti-hall report is no file-changing step, so a
+    /// full main-thread window never stops it (locks in today's behaviour).
+    #[test]
+    fn an_anti_hall_report_passes_a_full_window() {
+        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let at = defaults::raw("coordinator_work.block_setting").get("default").and_then(|v| v.as_integer()).unwrap() as usize;
+        for (i, c) in [
+            "ah-engine defect dogfood --check coordinator-work-guard --text 'held my report; fact: reports are always allowed'",
+            "~/.anti-hall/ah-engine/bin/ah-engine defect report --sym 'x' --repro 'y'",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let h = home(&format!("cw-dogfood-{i}"));
+            let proj = project(&h);
+            seed_window(&h, "sw", at);
+            drained();
+            let v = run_forced("coordinator-work-guard", &bash(&proj, "sw", c), &env_of(&h, false));
+            assert_eq!(v, Some(Some(Verdict::Allow)), "{c}: a report passes a full window, got {v:?}");
+            crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+        }
+    }
 }
 
 // ---- task-guard R-idle (guards.idleRule): its counters ----
@@ -6299,136 +7098,64 @@ mod idle_rule_counters {
             pairs.push(("ANTIHALL_IDLE_RULE".into(), "1".into()));
         }
         let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": tag, "cwd": h});
-        crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs))
+        in_hold_mode(|| crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)))
     }
 
     #[test]
     fn a_delivered_block_counts_fired_listed_suppressed_and_the_idle_slot_proxy_and_off_counts_nothing() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let body = lines(&[
-            (1, "[P1] idle one", "", "in_progress"),
-            (2, "[P1] idle two", "", "in_progress"),
-            (3, "[P1] parked", "PARKED: waiting for the owner", "in_progress"),
-        ]);
-        crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
-        let v = stop("ir-cnt-off", &body, false);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("\"decision\":\"block\"")), "{v:?}");
-        let mut m = crate::metrics::Metrics::default();
-        crate::metrics::drain_pending(&mut m);
-        for name in ["idle_rule_fired", "idle_rule_listed", "idle_rule_suppressed", "idle_slot_minutes", "idle_rule_age_unknown"] {
-            assert_eq!(m.counter(name, &[("kind", "open")]) + m.counter(name, &[("reason", "parked")]), 0, "off: {name} is not counted");
-        }
-        let v = stop("ir-cnt-on", &body, true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("\"decision\":\"block\"")), "{v:?}");
-        let mut m = crate::metrics::Metrics::default();
-        crate::metrics::drain_pending(&mut m);
-        assert_eq!(m.counter("idle_rule_fired", &[("kind", "open")]), 1, "one generic block delivered");
-        assert_eq!(m.counter("idle_rule_listed", &[("kind", "open")]), 2, "two idle tasks listed");
-        assert_eq!(m.counter("idle_rule_suppressed", &[("reason", "parked")]), 1, "the parked task was kept out");
-        // the tasks were created in 2026 (long ago): the proxy adds the cap, and no start time was missing
-        assert_eq!(m.counter("idle_slot_minutes", &[("kind", "open")]), defaults::num("idle_rule.minutes_cap"), "the proxy is capped");
-        assert_eq!(m.counter("idle_rule_age_unknown", &[("kind", "open")]), 0);
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let body = lines(&[
+                (1, "[P1] idle one", "", "in_progress"),
+                (2, "[P1] idle two", "", "in_progress"),
+                (3, "[P1] parked", "PARKED: waiting for the owner", "in_progress"),
+            ]);
+            crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
+            let v = stop("ir-cnt-off", &body, false);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("\"decision\":\"block\"")), "{v:?}");
+            let mut m = crate::metrics::Metrics::default();
+            crate::metrics::drain_pending(&mut m);
+            for name in ["idle_rule_fired", "idle_rule_listed", "idle_rule_suppressed", "idle_slot_minutes", "idle_rule_age_unknown"] {
+                assert_eq!(m.counter(name, &[("kind", "open")]) + m.counter(name, &[("reason", "parked")]), 0, "off: {name} is not counted");
+            }
+            let v = stop("ir-cnt-on", &body, true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("\"decision\":\"block\"")), "{v:?}");
+            let mut m = crate::metrics::Metrics::default();
+            crate::metrics::drain_pending(&mut m);
+            assert_eq!(m.counter("idle_rule_fired", &[("kind", "open")]), 1, "one generic block delivered");
+            assert_eq!(m.counter("idle_rule_listed", &[("kind", "open")]), 2, "two idle tasks listed");
+            assert_eq!(m.counter("idle_rule_suppressed", &[("reason", "parked")]), 1, "the parked task was kept out");
+            // the tasks were created in 2026 (long ago): the proxy adds the cap, and no start time was missing
+            assert_eq!(m.counter("idle_slot_minutes", &[("kind", "open")]), defaults::num("idle_rule.minutes_cap"), "the proxy is capped");
+            assert_eq!(m.counter("idle_rule_age_unknown", &[("kind", "open")]), 0);
+        })
     }
 
     /// A parked marker exempts a task only for nudges.hold.hold_max_ms from when the Stop first saw it; past it the exemption lapses, the
     /// task is listed again and the lapse is counted.
     #[test]
     fn a_parked_exemption_lapses_after_hold_max_and_the_task_is_listed_again() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let body = lines(&[(1, "[P1] idle one", "", "in_progress"), (2, "[P1] parked", "PARKED: waiting for the owner", "in_progress")]);
-        let h = home("ir-hold-lapse");
-        std::fs::write(format!("{h}/t.jsonl"), &body).unwrap();
-        let run = |sid: &str| {
-            let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": sid, "cwd": h});
-            let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_IDLE_RULE".to_string(), "1".to_string())];
-            crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs))
-        };
-        let reason = |v: Option<Option<Verdict>>| match v {
-            Some(Some(Verdict::Exact(x))) => x.out,
-            other => panic!("{other:?}"),
-        };
-        crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
-        let first = reason(run("hold-a"));
-        assert!(first.contains("#1") && !first.contains("#2"), "inside the hold the parked task is kept out: {first}");
-        let file = format!("{h}/.anti-hall/{}hold-a", defaults::text("task_guard.hold_state_prefix"));
-        let saved = std::fs::read_to_string(&file).expect("the first sight of the hold is saved");
-        // age every clock past hold_max_ms, then ask again as a new Stop
-        let max = defaults::raw("nudges.hold").get("hold_max_ms").and_then(crate::defaults::V::as_integer).unwrap() as u64;
-        let aged: serde_json::Map<String, Value> = serde_json::from_str::<serde_json::Map<String, Value>>(&saved)
-            .unwrap()
-            .into_iter()
-            .map(|(k, v)| (k, json!(v.as_u64().unwrap() - max - 1000)))
-            .collect();
-        std::fs::write(&file, Value::Object(aged).to_string()).unwrap();
-        for f in std::fs::read_dir(format!("{h}/.anti-hall")).unwrap().flatten() {
-            if f.file_name().to_string_lossy().starts_with(&defaults::text("task_guard.state_prefix").to_string()) {
-                std::fs::remove_file(f.path()).unwrap();
-            }
-        }
-        crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
-        let later = reason(run("hold-a"));
-        assert!(later.contains("#1") && later.contains("#2"), "past hold_max_ms the parked task is listed again: {later}");
-        let mut m = crate::metrics::Metrics::default();
-        crate::metrics::drain_pending(&mut m);
-        assert_eq!(m.counter("idle_rule_hold_lapsed", &[("reason", "parked")]), 1);
-    }
-
-    /// GH #959 item 3: the Stop idle-tasks check classes a blockedOn reason with the engine's ONE owner matcher (a word of
-    /// dispatch_tier.owner_values anywhere, the tracker's hold_owner test), not an exact compare against the bare value.
-    #[test]
-    fn n959_the_stop_check_classes_an_owner_word_anywhere_as_owner_held_with_the_trackers_matcher() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ts = "2026-11-01T00:00:00.000Z";
-        let reasons =
-            ["NEEDS OWNER: the release ruleset", "owner: deferred until the release", "owner", "waiting on the CI run of the PR", "ownership of the lane"];
-        let mut body = String::new();
-        for (i, r) in reasons.iter().enumerate() {
-            let n = i + 1;
-            let c = json!({"type": "assistant", "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("c{n}"), "name": "TaskCreate", "input": {"subject": format!("[P1] task {n}"), "description": "", "metadata": {"blockedOn": r}}}]}, "timestamp": ts});
-            let res = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("c{n}"), "content": format!("Task #{n} created successfully: [P1] task {n}")}]}, "timestamp": ts});
-            let u = json!({"type": "assistant", "message": {"id": format!("u{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "TaskUpdate", "input": {"taskId": n.to_string(), "status": "in_progress"}}]}, "timestamp": ts});
-            body.push_str(&format!("{c}\n{res}\n{u}\n"));
-        }
-        body.push_str(&lines(&[(9, "[P1] idle one", "", "in_progress")]));
-        crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
-        let v = stop("n959-owner", &body, true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("#9")), "{v:?}");
-        let mut m = crate::metrics::Metrics::default();
-        crate::metrics::drain_pending(&mut m);
-        let owner = defaults::text("idle_rule.reason_owner");
-        let blocked = defaults::text("idle_rule.reason_blocked_on");
-        assert_eq!(m.counter("idle_rule_suppressed", &[("reason", owner)]), 3, "the three owner-word reasons are owner-held");
-        assert_eq!(m.counter("idle_rule_suppressed", &[("reason", blocked)]), 2, "a plain reason and a partial word are not");
-        // the tracker's matcher agrees on every one of them
-        let tracker: Vec<bool> = reasons.iter().map(|r| crate::agents::owner_named(r)).collect();
-        assert_eq!(tracker, vec![true, true, true, false, false]);
-    }
-
-    /// GH #959 item 3, pinned as it stands (a policy question for the owner, not changed here): an owner-word hold lapses in the Stop
-    /// like every bounded hold; the task then falls to the blocked_on exemption with a fresh clock, and only after a second
-    /// nudges.hold.hold_max_ms is it listed as idle. (The tracker instead routes a confirmed owner hold to the owner.)
-    #[test]
-    fn n959_an_owner_word_hold_lapses_in_the_stop_after_two_hold_max_spans() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ts = "2026-11-01T00:00:00.000Z";
-        let c = json!({"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "TaskCreate", "input": {"subject": "[P1] ruleset", "description": "", "metadata": {"blockedOn": "NEEDS OWNER: the release ruleset"}}}]}, "timestamp": ts});
-        let r = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "Task #1 created successfully: [P1] ruleset"}]}, "timestamp": ts});
-        let u = json!({"type": "assistant", "message": {"id": "u1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "TaskUpdate", "input": {"taskId": "1", "status": "in_progress"}}]}, "timestamp": ts});
-        let body = format!("{c}\n{r}\n{u}\n{}", lines(&[(9, "[P1] idle one", "", "in_progress")]));
-        let h = home("n959-owner-lapse");
-        std::fs::write(format!("{h}/t.jsonl"), &body).unwrap();
-        let run = || {
-            let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": "lapse-a", "cwd": h});
-            let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_IDLE_RULE".to_string(), "1".to_string())];
-            match crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)) {
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let body = lines(&[(1, "[P1] idle one", "", "in_progress"), (2, "[P1] parked", "PARKED: waiting for the owner", "in_progress")]);
+            let h = home("ir-hold-lapse");
+            std::fs::write(format!("{h}/t.jsonl"), &body).unwrap();
+            let run = |sid: &str| {
+                let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": sid, "cwd": h});
+                let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_IDLE_RULE".to_string(), "1".to_string())];
+                in_hold_mode(|| crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)))
+            };
+            let reason = |v: Option<Option<Verdict>>| match v {
                 Some(Some(Verdict::Exact(x))) => x.out,
                 other => panic!("{other:?}"),
-            }
-        };
-        let file = format!("{h}/.anti-hall/{}lapse-a", defaults::text("task_guard.hold_state_prefix"));
-        let max = defaults::raw("nudges.hold").get("hold_max_ms").and_then(crate::defaults::V::as_integer).unwrap() as u64;
-        let age = || {
-            let saved = std::fs::read_to_string(&file).expect("the hold clocks are saved");
+            };
+            crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
+            let first = reason(run("hold-a"));
+            assert!(first.contains("#1") && !first.contains("#2"), "inside the hold the parked task is kept out: {first}");
+            let file = format!("{h}/.anti-hall/{}hold-a", defaults::text("task_guard.hold_state_prefix"));
+            let saved = std::fs::read_to_string(&file).expect("the first sight of the hold is saved");
+            // age every clock past hold_max_ms, then ask again as a new Stop
+            let max = defaults::raw("nudges.hold").get("hold_max_ms").and_then(crate::defaults::V::as_integer).unwrap() as u64;
             let aged: serde_json::Map<String, Value> = serde_json::from_str::<serde_json::Map<String, Value>>(&saved)
                 .unwrap()
                 .into_iter()
@@ -6440,24 +7167,104 @@ mod idle_rule_counters {
                     std::fs::remove_file(f.path()).unwrap();
                 }
             }
-        };
-        // Task #1 is "listed" when `#1` appears as its own id (`#1` followed by a digit is another task). The visible block line is cut
-        // near 115 units (idle_rule.what_lapsed), so with an idle task also listed the lapsed ids reach only the saved details file:
-        // the check reads the visible text and that file, which every block rewrites.
-        let lists_one = |out: &str| {
-            let dir = format!("{h}/.anti-hall/block-details");
-            let saved: String = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|f| std::fs::read_to_string(f.path()).ok()).collect();
-            let all = format!("{out}\n{saved}");
-            all.match_indices("#1").any(|(i, _)| !all[i + 2..].starts_with(|ch: char| ch.is_ascii_digit()))
-        };
-        let first = run();
-        assert!(first.contains("#9") && !lists_one(&first), "inside the owner hold: {first}");
-        age();
-        let second = run();
-        assert!(second.contains("#9") && !lists_one(&second), "the owner hold lapsed, the blocked_on hold starts fresh: {second}");
-        age();
-        let third = run();
-        assert!(lists_one(&third), "past both spans the task is listed: {third}");
+            crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
+            let later = reason(run("hold-a"));
+            assert!(later.contains("#1") && later.contains("#2"), "past hold_max_ms the parked task is listed again: {later}");
+            let mut m = crate::metrics::Metrics::default();
+            crate::metrics::drain_pending(&mut m);
+            assert_eq!(m.counter("idle_rule_hold_lapsed", &[("reason", "parked")]), 1);
+        })
+    }
+
+    /// GH #959 item 3: the Stop idle-tasks check classes a blockedOn reason with the engine's ONE owner matcher (a word of
+    /// dispatch_tier.owner_values anywhere, the tracker's hold_owner test), not an exact compare against the bare value.
+    #[test]
+    fn n959_the_stop_check_classes_an_owner_word_anywhere_as_owner_held_with_the_trackers_matcher() {
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ts = "2026-11-01T00:00:00.000Z";
+            let reasons =
+                ["NEEDS OWNER: the release ruleset", "owner: deferred until the release", "owner", "waiting on the CI run of the PR", "ownership of the lane"];
+            let mut body = String::new();
+            for (i, r) in reasons.iter().enumerate() {
+                let n = i + 1;
+                let c = json!({"type": "assistant", "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("c{n}"), "name": "TaskCreate", "input": {"subject": format!("[P1] task {n}"), "description": "", "metadata": {"blockedOn": r}}}]}, "timestamp": ts});
+                let res = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("c{n}"), "content": format!("Task #{n} created successfully: [P1] task {n}")}]}, "timestamp": ts});
+                let u = json!({"type": "assistant", "message": {"id": format!("u{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "TaskUpdate", "input": {"taskId": n.to_string(), "status": "in_progress"}}]}, "timestamp": ts});
+                body.push_str(&format!("{c}\n{res}\n{u}\n"));
+            }
+            body.push_str(&lines(&[(9, "[P1] idle one", "", "in_progress")]));
+            crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
+            let v = stop("n959-owner", &body, true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("#9")), "{v:?}");
+            let mut m = crate::metrics::Metrics::default();
+            crate::metrics::drain_pending(&mut m);
+            let owner = defaults::text("idle_rule.reason_owner");
+            let blocked = defaults::text("idle_rule.reason_blocked_on");
+            assert_eq!(m.counter("idle_rule_suppressed", &[("reason", owner)]), 3, "the three owner-word reasons are owner-held");
+            assert_eq!(m.counter("idle_rule_suppressed", &[("reason", blocked)]), 2, "a plain reason and a partial word are not");
+            // the tracker's matcher agrees on every one of them
+            let tracker: Vec<bool> = reasons.iter().map(|r| crate::agents::owner_named(r)).collect();
+            assert_eq!(tracker, vec![true, true, true, false, false]);
+        })
+    }
+
+    /// GH #959 item 3, pinned as it stands (a policy question for the owner, not changed here): an owner-word hold lapses in the Stop
+    /// like every bounded hold; the task then falls to the blocked_on exemption with a fresh clock, and only after a second
+    /// nudges.hold.hold_max_ms is it listed as idle. (The tracker instead routes a confirmed owner hold to the owner.)
+    #[test]
+    fn n959_an_owner_word_hold_lapses_in_the_stop_after_two_hold_max_spans() {
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ts = "2026-11-01T00:00:00.000Z";
+            let c = json!({"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "TaskCreate", "input": {"subject": "[P1] ruleset", "description": "", "metadata": {"blockedOn": "NEEDS OWNER: the release ruleset"}}}]}, "timestamp": ts});
+            let r = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "Task #1 created successfully: [P1] ruleset"}]}, "timestamp": ts});
+            let u = json!({"type": "assistant", "message": {"id": "u1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "TaskUpdate", "input": {"taskId": "1", "status": "in_progress"}}]}, "timestamp": ts});
+            let body = format!("{c}\n{r}\n{u}\n{}", lines(&[(9, "[P1] idle one", "", "in_progress")]));
+            let h = home("n959-owner-lapse");
+            std::fs::write(format!("{h}/t.jsonl"), &body).unwrap();
+            let run = || {
+                let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": "lapse-a", "cwd": h});
+                let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_IDLE_RULE".to_string(), "1".to_string())];
+                match in_hold_mode(|| crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs))) {
+                    Some(Some(Verdict::Exact(x))) => x.out,
+                    other => panic!("{other:?}"),
+                }
+            };
+            let file = format!("{h}/.anti-hall/{}lapse-a", defaults::text("task_guard.hold_state_prefix"));
+            let max = defaults::raw("nudges.hold").get("hold_max_ms").and_then(crate::defaults::V::as_integer).unwrap() as u64;
+            let age = || {
+                let saved = std::fs::read_to_string(&file).expect("the hold clocks are saved");
+                let aged: serde_json::Map<String, Value> = serde_json::from_str::<serde_json::Map<String, Value>>(&saved)
+                    .unwrap()
+                    .into_iter()
+                    .map(|(k, v)| (k, json!(v.as_u64().unwrap() - max - 1000)))
+                    .collect();
+                std::fs::write(&file, Value::Object(aged).to_string()).unwrap();
+                for f in std::fs::read_dir(format!("{h}/.anti-hall")).unwrap().flatten() {
+                    if f.file_name().to_string_lossy().starts_with(&defaults::text("task_guard.state_prefix").to_string()) {
+                        std::fs::remove_file(f.path()).unwrap();
+                    }
+                }
+            };
+            // Task #1 is "listed" when `#1` appears as its own id (`#1` followed by a digit is another task). The visible block line is cut
+            // near 115 units (idle_rule.what_lapsed), so with an idle task also listed the lapsed ids reach only the saved details file:
+            // the check reads the visible text and that file, which every block rewrites.
+            let lists_one = |out: &str| {
+                let dir = format!("{h}/.anti-hall/block-details");
+                let saved: String = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|f| std::fs::read_to_string(f.path()).ok()).collect();
+                let all = format!("{out}\n{saved}");
+                all.match_indices("#1").any(|(i, _)| !all[i + 2..].starts_with(|ch: char| ch.is_ascii_digit()))
+            };
+            let first = run();
+            assert!(first.contains("#9") && !lists_one(&first), "inside the owner hold: {first}");
+            age();
+            let second = run();
+            assert!(second.contains("#9") && !lists_one(&second), "the owner hold lapsed, the blocked_on hold starts fresh: {second}");
+            age();
+            let third = run();
+            assert!(lists_one(&third), "past both spans the task is listed: {third}");
+        })
     }
 }
 
@@ -6909,7 +7716,7 @@ mod pair_rule_counters {
         if p.get("transcript_path").is_none() {
             p["transcript_path"] = json!(format!("{h}/t.jsonl"));
         }
-        crate::script::run_forced("task-pair-guard", &p, &Value::Null, event, &RequestEnv::from_pairs(pairs))
+        in_hold_mode(|| crate::script::run_forced("task-pair-guard", &p, &Value::Null, event, &RequestEnv::from_pairs(pairs)))
     }
 
     fn drain() -> crate::metrics::Metrics {
@@ -6924,67 +7731,71 @@ mod pair_rule_counters {
 
     #[test]
     fn pre_switch_off_counts_unnamed_and_prints_nothing_and_on_counts_fired() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        drain();
-        let off_id = [("ANTIHALL_PAIR_RULE_BY_TASK_ID", "0")];
-        let v = run_with("pr-pre-off", "", "PreToolUse", unnamed_spawn(), false, &off_id);
-        assert!(matches!(v, Some(Some(Verdict::Allow))), "off: nothing printed: {v:?}");
-        let m = drain();
-        assert_eq!(m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "unnamed")]), 1);
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]), 0, "off: nothing fired");
-        let named = json!({"tool_name": "Agent", "tool_input": {"description": "d", "prompt": "p", "name": "wake-worker"}});
-        run("pr-pre-named", "", "PreToolUse", named, false);
-        assert_eq!(drain().counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "named")]), 1);
-        let v = run_with("pr-pre-on", "", "PreToolUse", unnamed_spawn(), true, &off_id);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("has no name")), "{v:?}");
-        let m = drain();
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]), 1);
-        assert_eq!(m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "unnamed")]), 1);
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            drain();
+            let off_id = [("ANTIHALL_PAIR_RULE_BY_TASK_ID", "0")];
+            let v = run_with("pr-pre-off", "", "PreToolUse", unnamed_spawn(), false, &off_id);
+            assert!(matches!(v, Some(Some(Verdict::Allow))), "off: nothing printed: {v:?}");
+            let m = drain();
+            assert_eq!(m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "unnamed")]), 1);
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]), 0, "off: nothing fired");
+            let named = json!({"tool_name": "Agent", "tool_input": {"description": "d", "prompt": "p", "name": "wake-worker"}});
+            run("pr-pre-named", "", "PreToolUse", named, false);
+            assert_eq!(drain().counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "named")]), 1);
+            let v = run_with("pr-pre-on", "", "PreToolUse", unnamed_spawn(), true, &off_id);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("has no name")), "{v:?}");
+            let m = drain();
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]), 1);
+            assert_eq!(m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "unnamed")]), 1);
+        })
     }
 
     #[test]
     fn stop_switch_off_counts_observed_and_on_counts_fired_and_a_step_aside_counts_its_reason() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let unpaired = transcript("someone-else", Some("wake-worker"));
-        drain();
-        let v = run("pr-stop-off", &unpaired, "Stop", json!({}), false);
-        assert!(matches!(v, Some(Some(Verdict::Allow))), "off: nothing printed: {v:?}");
-        let m = drain();
-        assert_eq!(
-            m.counter("pair_rule_observed", &[("event", "Stop"), ("result", "agent_without_task")]),
-            1,
-            "{:?}",
-            m.counter("pair_rule_suppressed", &[("reason", "liveness_unknown")])
-        );
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 0);
-        let v = run("pr-stop-on", &unpaired, "Stop", json!({}), true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("\"decision\":\"block\"") && x.out.contains("wake-worker")), "{v:?}");
-        let m = drain();
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 1);
-        // the loose owner: the task is owned by the agent's description, not its launch name
-        run("pr-stop-loose", &transcript("port the wake", Some("wake-worker")), "Stop", json!({}), true);
-        let m = drain();
-        assert_eq!(m.counter("pair_rule_observed", &[("event", "Stop"), ("result", "inexact_owner")]), 1);
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "inexact_owner")]), 1);
-        // paired
-        run("pr-stop-clean", &transcript("wake-worker", Some("wake-worker")), "Stop", json!({}), true);
-        assert_eq!(drain().counter("pair_rule_observed", &[("event", "Stop"), ("result", "clean")]), 1);
-        // liveness no source tells (no tracker row): never a block, counted per agent
-        let v = run("pr-unk-live", &unpaired, "Stop", json!({}), true);
-        assert!(matches!(v, Some(Some(Verdict::Allow))), "unknown liveness never blocks: {v:?}");
-        let m = drain();
-        assert_eq!(m.counter("pair_rule_suppressed", &[("reason", "liveness_unknown")]), 1);
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 0);
-        // steps aside, each counted under its reason
-        run("pr-sub", &unpaired, "Stop", json!({"agent_id": "ag-1"}), true);
-        run("pr-plan", &unpaired, "Stop", json!({"permission_mode": "plan"}), true);
-        run("pr-active", &unpaired, "Stop", json!({"stop_hook_active": true}), true);
-        run("pr-norows", &unpaired, "Stop", json!({"transcript_path": "/nonexistent/t.jsonl"}), true);
-        let m = drain();
-        for reason in ["subagent", "plan_mode", "stop_hook_active", "no_rows"] {
-            assert_eq!(m.counter("pair_rule_suppressed", &[("reason", reason)]), 1, "{reason}");
-        }
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 0, "a step aside fires nothing");
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let unpaired = transcript("someone-else", Some("wake-worker"));
+            drain();
+            let v = run("pr-stop-off", &unpaired, "Stop", json!({}), false);
+            assert!(matches!(v, Some(Some(Verdict::Allow))), "off: nothing printed: {v:?}");
+            let m = drain();
+            assert_eq!(
+                m.counter("pair_rule_observed", &[("event", "Stop"), ("result", "agent_without_task")]),
+                1,
+                "{:?}",
+                m.counter("pair_rule_suppressed", &[("reason", "liveness_unknown")])
+            );
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 0);
+            let v = run("pr-stop-on", &unpaired, "Stop", json!({}), true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.out.contains("\"decision\":\"block\"") && x.out.contains("wake-worker")), "{v:?}");
+            let m = drain();
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 1);
+            // the loose owner: the task is owned by the agent's description, not its launch name
+            run("pr-stop-loose", &transcript("port the wake", Some("wake-worker")), "Stop", json!({}), true);
+            let m = drain();
+            assert_eq!(m.counter("pair_rule_observed", &[("event", "Stop"), ("result", "inexact_owner")]), 1);
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "inexact_owner")]), 1);
+            // paired
+            run("pr-stop-clean", &transcript("wake-worker", Some("wake-worker")), "Stop", json!({}), true);
+            assert_eq!(drain().counter("pair_rule_observed", &[("event", "Stop"), ("result", "clean")]), 1);
+            // liveness no source tells (no tracker row): never a block, counted per agent
+            let v = run("pr-unk-live", &unpaired, "Stop", json!({}), true);
+            assert!(matches!(v, Some(Some(Verdict::Allow))), "unknown liveness never blocks: {v:?}");
+            let m = drain();
+            assert_eq!(m.counter("pair_rule_suppressed", &[("reason", "liveness_unknown")]), 1);
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 0);
+            // steps aside, each counted under its reason
+            run("pr-sub", &unpaired, "Stop", json!({"agent_id": "ag-1"}), true);
+            run("pr-plan", &unpaired, "Stop", json!({"permission_mode": "plan"}), true);
+            run("pr-active", &unpaired, "Stop", json!({"stop_hook_active": true}), true);
+            run("pr-norows", &unpaired, "Stop", json!({"transcript_path": "/nonexistent/t.jsonl"}), true);
+            let m = drain();
+            for reason in ["subagent", "plan_mode", "stop_hook_active", "no_rows"] {
+                assert_eq!(m.counter("pair_rule_suppressed", &[("reason", reason)]), 1, "{reason}");
+            }
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "Stop"), ("kind", "agent_without_task")]), 0, "a step aside fires nothing");
+        })
     }
 
     /// A transcript whose task list is #400 in progress and #401 completed (and no agent).
@@ -7008,81 +7819,85 @@ mod pair_rule_counters {
     /// try/catch of the shipped script runs) denies the spawn and is counted `by_id_failed`; it is never an accept.
     #[test]
     fn pre_by_task_id_failure_denies_and_counts_by_id_failed() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        crate::discard::harmless(std::fs::create_dir_all(crate::paths::dir())); // keep: the scratch state dir of this test run
-        let list = tasks_400_401();
-        let tag = "pr-id-throw";
-        let h = home(tag);
-        let shipped = std::fs::read_to_string(crate::repo::plugin().join("engine/logic/task-pair-guard.js")).unwrap();
-        std::fs::write(
-            format!("{h}/.anti-hall/logic/task-pair-guard.js"),
-            format!("{shipped}\ntk.tasksOf = function () {{ throw new Error('injected'); }};\n"),
-        )
-        .unwrap();
-        std::fs::write(format!("{h}/t.jsonl"), &list).unwrap();
-        let mut p = spawn_described("#400 gate");
-        p["hook_event_name"] = json!("PreToolUse");
-        p["session_id"] = json!(tag);
-        p["cwd"] = json!(h);
-        p["transcript_path"] = json!(format!("{h}/t.jsonl"));
-        let site = format!("{}task-pair-guard:by_id_failed", defaults::text("script.unable_prefix"));
-        let before = handbacks("stand_in", &site);
-        drain();
-        let e = RequestEnv::from_pairs([("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())]);
-        let v = crate::script::run_forced("task-pair-guard", &p, &Value::Null, "PreToolUse", &e);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("has no name")), "a throw denies: {v:?}");
-        assert_eq!(handbacks("stand_in", &site), before + 1, "by_id_failed is counted");
-        let m = drain();
-        assert_eq!(m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "unnamed_unverified")]), 1);
-        assert_eq!(m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]), 1);
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            crate::discard::harmless(std::fs::create_dir_all(crate::paths::dir())); // keep: the scratch state dir of this test run
+            let list = tasks_400_401();
+            let tag = "pr-id-throw";
+            let h = home(tag);
+            let shipped = std::fs::read_to_string(crate::repo::plugin().join("engine/logic/task-pair-guard.js")).unwrap();
+            std::fs::write(
+                format!("{h}/.anti-hall/logic/task-pair-guard.js"),
+                format!("{shipped}\ntk.tasksOf = function () {{ throw new Error('injected'); }};\n"),
+            )
+            .unwrap();
+            std::fs::write(format!("{h}/t.jsonl"), &list).unwrap();
+            let mut p = spawn_described("#400 gate");
+            p["hook_event_name"] = json!("PreToolUse");
+            p["session_id"] = json!(tag);
+            p["cwd"] = json!(h);
+            p["transcript_path"] = json!(format!("{h}/t.jsonl"));
+            let site = format!("{}task-pair-guard:by_id_failed", defaults::text("script.unable_prefix"));
+            let before = handbacks("stand_in", &site);
+            drain();
+            let e = RequestEnv::from_pairs([("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())]);
+            let v = in_hold_mode(|| crate::script::run_forced("task-pair-guard", &p, &Value::Null, "PreToolUse", &e));
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("has no name")), "a throw denies: {v:?}");
+            assert_eq!(handbacks("stand_in", &site), before + 1, "by_id_failed is counted");
+            let m = drain();
+            assert_eq!(m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", "unnamed_unverified")]), 1);
+            assert_eq!(m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]), 1);
+        })
     }
 
     #[test]
     fn pre_by_task_id_counts_its_result_and_fires_only_on_a_denial() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let list = tasks_400_401();
-        let obs = |m: &crate::metrics::Metrics, r: &str| m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", r)]);
-        let fired = |m: &crate::metrics::Metrics| m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]);
-        drain();
-        let v = run("pr-id-ok", &list, "PreToolUse", spawn_described("#400 gate"), true);
-        assert!(matches!(v, Some(Some(Verdict::Allow))), "an open task id pairs the spawn: {v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "paired_by_task_id"), obs(&m, "unnamed"), fired(&m)), (1, 0, 0));
-        let v = run("pr-id-none", &list, "PreToolUse", spawn_described("gate"), true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("#<open task id>")), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed_no_task"), fired(&m)), (1, 1));
-        let v = run("pr-id-missing", &list, "PreToolUse", spawn_described("#999 gate"), true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed_no_task"), fired(&m)), (1, 1), "a missing task is no task");
-        let v = run("pr-id-closed", &list, "PreToolUse", spawn_described("#401 gate"), true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed_closed_task"), obs(&m, "unnamed_no_task"), fired(&m)), (1, 0, 1));
-        // unreadable evidence with a ref is no proof: denied and counted
-        let mut p = spawn_described("#400 gate");
-        p["transcript_path"] = json!("/nonexistent/t.jsonl");
-        let v = run("pr-id-unread", &list, "PreToolUse", p, true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed_unverified"), obs(&m, "paired_by_task_id"), fired(&m)), (1, 0, 1));
-        // an unclear reference (the digits touch the scan window) is denied and counted
-        let v = run("pr-id-unclear", &list, "PreToolUse", spawn_described(&format!("#{}", "4".repeat(600))), true);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed_ref_unclear"), fired(&m)), (1, 1));
-        // pairRule off: the facts are counted, nothing is fired or printed
-        let v = run("pr-id-off", &list, "PreToolUse", spawn_described("#401 gate"), false);
-        assert!(matches!(v, Some(Some(Verdict::Allow))), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed_closed_task"), fired(&m)), (1, 0));
-        // by-id switch off: the base result label, whatever the description
-        let off_id = [("ANTIHALL_PAIR_RULE_BY_TASK_ID", "0")];
-        let v = run_with("pr-id-sw-off", &list, "PreToolUse", spawn_described("#400 gate"), true, &off_id);
-        assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && !x.out.contains("#<open task id>")), "{v:?}");
-        let m = drain();
-        assert_eq!((obs(&m, "unnamed"), obs(&m, "paired_by_task_id"), fired(&m)), (1, 0, 1));
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let list = tasks_400_401();
+            let obs = |m: &crate::metrics::Metrics, r: &str| m.counter("pair_rule_observed", &[("event", "PreToolUse"), ("result", r)]);
+            let fired = |m: &crate::metrics::Metrics| m.counter("pair_rule_fired", &[("event", "PreToolUse"), ("kind", "unnamed")]);
+            drain();
+            let v = run("pr-id-ok", &list, "PreToolUse", spawn_described("#400 gate"), true);
+            assert!(matches!(v, Some(Some(Verdict::Allow))), "an open task id pairs the spawn: {v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "paired_by_task_id"), obs(&m, "unnamed"), fired(&m)), (1, 0, 0));
+            let v = run("pr-id-none", &list, "PreToolUse", spawn_described("gate"), true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("#<open task id>")), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed_no_task"), fired(&m)), (1, 1));
+            let v = run("pr-id-missing", &list, "PreToolUse", spawn_described("#999 gate"), true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed_no_task"), fired(&m)), (1, 1), "a missing task is no task");
+            let v = run("pr-id-closed", &list, "PreToolUse", spawn_described("#401 gate"), true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed_closed_task"), obs(&m, "unnamed_no_task"), fired(&m)), (1, 0, 1));
+            // unreadable evidence with a ref is no proof: denied and counted
+            let mut p = spawn_described("#400 gate");
+            p["transcript_path"] = json!("/nonexistent/t.jsonl");
+            let v = run("pr-id-unread", &list, "PreToolUse", p, true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed_unverified"), obs(&m, "paired_by_task_id"), fired(&m)), (1, 0, 1));
+            // an unclear reference (the digits touch the scan window) is denied and counted
+            let v = run("pr-id-unclear", &list, "PreToolUse", spawn_described(&format!("#{}", "4".repeat(600))), true);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed_ref_unclear"), fired(&m)), (1, 1));
+            // pairRule off: the facts are counted, nothing is fired or printed
+            let v = run("pr-id-off", &list, "PreToolUse", spawn_described("#401 gate"), false);
+            assert!(matches!(v, Some(Some(Verdict::Allow))), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed_closed_task"), fired(&m)), (1, 0));
+            // by-id switch off: the base result label, whatever the description
+            let off_id = [("ANTIHALL_PAIR_RULE_BY_TASK_ID", "0")];
+            let v = run_with("pr-id-sw-off", &list, "PreToolUse", spawn_described("#400 gate"), true, &off_id);
+            assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && !x.out.contains("#<open task id>")), "{v:?}");
+            let m = drain();
+            assert_eq!((obs(&m, "unnamed"), obs(&m, "paired_by_task_id"), fired(&m)), (1, 0, 1));
+        })
     }
 }
 
@@ -7176,7 +7991,7 @@ mod pair_rule_pairing {
         // this domain names its agents with one character, below pair_rule.name_min_chars: the by-task-id switch (which reads such a name as no
         // name) is pinned off so the multiset pairing itself is what is measured
         pairs.push(("ANTIHALL_PAIR_RULE_BY_TASK_ID".to_string(), "0".to_string()));
-        let v = crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
+        let v = in_hold_mode(|| crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)));
         // the saved details hold the whole list (the visible line may leave items out and says so)
         let saved = saved_details(&h);
         crate::discard::harmless(std::fs::remove_dir_all(&h));
@@ -7248,75 +8063,82 @@ mod pair_rule_pairing {
 
     #[test]
     fn the_pairing_is_by_name_as_a_multiset() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ip = "in_progress";
-        let two = [wk("first job", "worker"), wk("second job", "worker")];
-        let cases: Vec<Case> = vec![
-            // the reported finding: two tasks owned by 'worker', two live agents named 'worker'
-            ("two-two", owned(&[("worker", ip), ("worker", ip)]), two.to_vec(), clean()),
-            // siblings
-            ("two-agents-one-task", owned(&[("worker", ip)]), two.to_vec(), Out { f2: vec![("worker".into(), 1)], f3: vec![] }),
-            (
-                "three-agents-one-task",
-                owned(&[("worker", ip)]),
-                vec![wk("a job", "worker"), wk("b job", "worker"), wk("c job", "worker")],
-                Out { f2: vec![("worker".into(), 2)], f3: vec![] },
-            ),
-            ("one-agent-two-tasks", owned(&[("worker", ip), ("worker", ip)]), vec![wk("a job", "worker")], clean()),
-            ("case-and-space", owned(&[("Worker", ip), ("  worker ", ip)]), two.to_vec(), clean()),
-            ("inner-space-runs", owned(&[("wake worker", ip)]), vec![wk("job", "wake   worker")], clean()),
-            ("pending-pairs", owned(&[("worker", "pending"), ("worker", "pending")]), two.to_vec(), clean()),
-            ("two-names", owned(&[("worker", ip), ("other", ip)]), vec![wk("a job", "worker"), wk("b job", "other")], clean()),
-            (
-                "one-name-short",
-                owned(&[("worker", ip), ("worker", ip)]),
-                vec![wk("a job", "worker"), wk("b job", "worker"), wk("c job", "other")],
-                Out { f2: vec![("other".into(), 1)], f3: vec![] },
-            ),
-            ("coordinator-named-agents", owned(&[("main", ip), ("main", ip)]), vec![wk("a job", "main"), wk("b job", "main")], clean()),
-            ("no-owner-task-pairs-nobody", owned(&[("", ip), ("", ip)]), two.to_vec(), Out { f2: vec![("worker".into(), 2)], f3: vec![] }),
-            ("completed-task-pairs-nobody", owned(&[("worker", "completed")]), vec![wk("a job", "worker")], Out { f2: vec![("worker".into(), 1)], f3: vec![] }),
-            // the loose owners: never a bypass, never a false block
-            (
-                "loose-in-progress-attends-the-second-agent",
-                owned(&[("worker", ip), ("second job", ip)]),
-                two.to_vec(),
-                Out { f2: vec![], f3: vec![("2".into(), "worker".into())] },
-            ),
-            (
-                "loose-pending-is-no-bypass",
-                owned(&[("worker", ip), ("second job", "pending")]),
-                two.to_vec(),
-                Out { f2: vec![("worker".into(), 1)], f3: vec![] },
-            ),
-            (
-                "loose-attending-needs-a-maximum-matching",
-                // owner "beta" names both agents, owner "alpha" only the first: a greedy first-fit leaves the second agent unattended
-                owned(&[("beta", ip), ("alpha", ip)]),
-                vec![wk("alpha beta", "a-agent"), wk("beta gamma", "b-agent")],
-                Out { f2: vec![], f3: vec![("1".into(), "b-agent".into()), ("2".into(), "a-agent".into())] },
-            ),
-            (
-                "loose-owner-that-is-an-unknown-agents-name",
-                // "beta" is the launch name of an agent whose liveness is unknown: a name owner, not a description owner of the live one
-                owned(&[("beta", ip)]),
-                vec![wk("the beta port", "a-agent"), ("elsewhere", "beta", false)],
-                Out { f2: vec![("a-agent".into(), 1)], f3: vec![] },
-            ),
-            (
-                "loose-owner-already-paired-agent",
-                owned(&[("worker", ip), ("first job", ip)]),
-                vec![wk("first job", "worker")],
-                Out { f2: vec![], f3: vec![("2".into(), "worker".into())] },
-            ),
-            ("unknown-liveness-never-blocks", owned(&[("other", ip)]), vec![("a job", "worker", false)], clean()),
-        ];
-        for (tag, tasks, agents, want) in cases {
-            let got = stop(&format!("pp-{tag}"), &tasks, &agents);
-            assert_eq!(got, want, "{tag}");
-            let again = stop(&format!("pp-{tag}-fixed"), &apply(&tasks, &got), &agents);
-            assert_eq!(again, clean(), "{tag}: the stated steps must clear the block");
-        }
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ip = "in_progress";
+            let two = [wk("first job", "worker"), wk("second job", "worker")];
+            let cases: Vec<Case> = vec![
+                // the reported finding: two tasks owned by 'worker', two live agents named 'worker'
+                ("two-two", owned(&[("worker", ip), ("worker", ip)]), two.to_vec(), clean()),
+                // siblings
+                ("two-agents-one-task", owned(&[("worker", ip)]), two.to_vec(), Out { f2: vec![("worker".into(), 1)], f3: vec![] }),
+                (
+                    "three-agents-one-task",
+                    owned(&[("worker", ip)]),
+                    vec![wk("a job", "worker"), wk("b job", "worker"), wk("c job", "worker")],
+                    Out { f2: vec![("worker".into(), 2)], f3: vec![] },
+                ),
+                ("one-agent-two-tasks", owned(&[("worker", ip), ("worker", ip)]), vec![wk("a job", "worker")], clean()),
+                ("case-and-space", owned(&[("Worker", ip), ("  worker ", ip)]), two.to_vec(), clean()),
+                ("inner-space-runs", owned(&[("wake worker", ip)]), vec![wk("job", "wake   worker")], clean()),
+                ("pending-pairs", owned(&[("worker", "pending"), ("worker", "pending")]), two.to_vec(), clean()),
+                ("two-names", owned(&[("worker", ip), ("other", ip)]), vec![wk("a job", "worker"), wk("b job", "other")], clean()),
+                (
+                    "one-name-short",
+                    owned(&[("worker", ip), ("worker", ip)]),
+                    vec![wk("a job", "worker"), wk("b job", "worker"), wk("c job", "other")],
+                    Out { f2: vec![("other".into(), 1)], f3: vec![] },
+                ),
+                ("coordinator-named-agents", owned(&[("main", ip), ("main", ip)]), vec![wk("a job", "main"), wk("b job", "main")], clean()),
+                ("no-owner-task-pairs-nobody", owned(&[("", ip), ("", ip)]), two.to_vec(), Out { f2: vec![("worker".into(), 2)], f3: vec![] }),
+                (
+                    "completed-task-pairs-nobody",
+                    owned(&[("worker", "completed")]),
+                    vec![wk("a job", "worker")],
+                    Out { f2: vec![("worker".into(), 1)], f3: vec![] },
+                ),
+                // the loose owners: never a bypass, never a false block
+                (
+                    "loose-in-progress-attends-the-second-agent",
+                    owned(&[("worker", ip), ("second job", ip)]),
+                    two.to_vec(),
+                    Out { f2: vec![], f3: vec![("2".into(), "worker".into())] },
+                ),
+                (
+                    "loose-pending-is-no-bypass",
+                    owned(&[("worker", ip), ("second job", "pending")]),
+                    two.to_vec(),
+                    Out { f2: vec![("worker".into(), 1)], f3: vec![] },
+                ),
+                (
+                    "loose-attending-needs-a-maximum-matching",
+                    // owner "beta" names both agents, owner "alpha" only the first: a greedy first-fit leaves the second agent unattended
+                    owned(&[("beta", ip), ("alpha", ip)]),
+                    vec![wk("alpha beta", "a-agent"), wk("beta gamma", "b-agent")],
+                    Out { f2: vec![], f3: vec![("1".into(), "b-agent".into()), ("2".into(), "a-agent".into())] },
+                ),
+                (
+                    "loose-owner-that-is-an-unknown-agents-name",
+                    // "beta" is the launch name of an agent whose liveness is unknown: a name owner, not a description owner of the live one
+                    owned(&[("beta", ip)]),
+                    vec![wk("the beta port", "a-agent"), ("elsewhere", "beta", false)],
+                    Out { f2: vec![("a-agent".into(), 1)], f3: vec![] },
+                ),
+                (
+                    "loose-owner-already-paired-agent",
+                    owned(&[("worker", ip), ("first job", ip)]),
+                    vec![wk("first job", "worker")],
+                    Out { f2: vec![], f3: vec![("2".into(), "worker".into())] },
+                ),
+                ("unknown-liveness-never-blocks", owned(&[("other", ip)]), vec![("a job", "worker", false)], clean()),
+            ];
+            for (tag, tasks, agents, want) in cases {
+                let got = stop(&format!("pp-{tag}"), &tasks, &agents);
+                assert_eq!(got, want, "{tag}");
+                let again = stop(&format!("pp-{tag}-fixed"), &apply(&tasks, &got), &agents);
+                assert_eq!(again, clean(), "{tag}: the stated steps must clear the block");
+            }
+        })
     }
 
     /// A deterministic generator (an LCG): the cases below are a fixed sample of the whole input space, so a failure reproduces.
@@ -7330,46 +8152,48 @@ mod pair_rule_pairing {
 
     #[test]
     fn a_block_is_never_one_its_own_steps_cannot_clear_and_a_surplus_of_tasks_never_blocks() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let owners = ["worker", "Worker ", "other", "", "alpha job", "beta job", "ALPHA", "main", "a000000000000002", "__proto__", "constructor"];
-        let statuses = ["in_progress", "pending", "completed"];
-        let names = [
-            ("alpha job", "worker"),
-            ("beta job", "worker"),
-            ("beta job", "other"),
-            ("alpha job", "main"),
-            ("gamma", "other"),
-            ("gamma", "__proto__"),
-            ("gamma", "constructor"),
-        ];
-        let mut g = Lcg(0x5eed);
-        let mut blocked = 0;
-        for case in 0..160 {
-            let tasks: Vec<(String, &str)> = (0..g.pick(5)).map(|_| (owners[g.pick(owners.len())].to_string(), statuses[g.pick(statuses.len())])).collect();
-            let agents: Vec<Ag> = (0..1 + g.pick(4))
-                .map(|_| {
-                    let (d, n) = names[g.pick(names.len())];
-                    (d, n, g.pick(5) != 0)
-                })
-                .collect();
-            let got = stop(&format!("pp-rand-{case}"), &tasks, &agents);
-            // an agent name with at least as many open tasks of that name as live agents is never reported
-            let open = |o: &str| tasks.iter().filter(|(t, s)| *s != "completed" && t.trim().eq_ignore_ascii_case(o)).count();
-            for (name, _) in &got.f2 {
-                let live = agents.iter().filter(|(_, n, l)| *l && n == name).count();
-                assert!(
-                    open(name) < live,
-                    "case {case}: {name} has {} tasks for {live} live agents but was reported: {got:?} {tasks:?} {agents:?}",
-                    open(name)
-                );
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let owners = ["worker", "Worker ", "other", "", "alpha job", "beta job", "ALPHA", "main", "a000000000000002", "__proto__", "constructor"];
+            let statuses = ["in_progress", "pending", "completed"];
+            let names = [
+                ("alpha job", "worker"),
+                ("beta job", "worker"),
+                ("beta job", "other"),
+                ("alpha job", "main"),
+                ("gamma", "other"),
+                ("gamma", "__proto__"),
+                ("gamma", "constructor"),
+            ];
+            let mut g = Lcg(0x5eed);
+            let mut blocked = 0;
+            for case in 0..160 {
+                let tasks: Vec<(String, &str)> = (0..g.pick(5)).map(|_| (owners[g.pick(owners.len())].to_string(), statuses[g.pick(statuses.len())])).collect();
+                let agents: Vec<Ag> = (0..1 + g.pick(4))
+                    .map(|_| {
+                        let (d, n) = names[g.pick(names.len())];
+                        (d, n, g.pick(5) != 0)
+                    })
+                    .collect();
+                let got = stop(&format!("pp-rand-{case}"), &tasks, &agents);
+                // an agent name with at least as many open tasks of that name as live agents is never reported
+                let open = |o: &str| tasks.iter().filter(|(t, s)| *s != "completed" && t.trim().eq_ignore_ascii_case(o)).count();
+                for (name, _) in &got.f2 {
+                    let live = agents.iter().filter(|(_, n, l)| *l && n == name).count();
+                    assert!(
+                        open(name) < live,
+                        "case {case}: {name} has {} tasks for {live} live agents but was reported: {got:?} {tasks:?} {agents:?}",
+                        open(name)
+                    );
+                }
+                if got != clean() {
+                    blocked += 1;
+                }
+                let again = stop(&format!("pp-rand-{case}-fixed"), &apply(&tasks, &got), &agents);
+                assert_eq!(again, clean(), "case {case}: the stated steps must clear the block: {got:?} tasks={tasks:?} agents={agents:?}");
             }
-            if got != clean() {
-                blocked += 1;
-            }
-            let again = stop(&format!("pp-rand-{case}-fixed"), &apply(&tasks, &got), &agents);
-            assert_eq!(again, clean(), "case {case}: the stated steps must clear the block: {got:?} tasks={tasks:?} agents={agents:?}");
-        }
-        assert!(blocked > 20 && blocked < 150, "the sample exercises both sides: {blocked} blocked of 160");
+            assert!(blocked > 20 && blocked < 150, "the sample exercises both sides: {blocked} blocked of 160");
+        })
     }
 
     /// Names that are inherited keys of a plain object, and that case-folds onto one (`__PROTO__`): a name is data, never a key of the code.
@@ -7390,61 +8214,67 @@ mod pair_rule_pairing {
 
     #[test]
     fn an_agent_name_that_is_an_object_key_pairs_like_any_other_name() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ip = "in_progress";
-        for (i, name) in OBJECT_KEY_NAMES.iter().enumerate() {
-            let tag = |k: &str| format!("pp-key{i}-{k}");
-            let agent = |d: &'static str| (d, *name, true);
-            // the reviewed failing input: one live agent, no task (the guard used to throw, with the switch off too)
-            let (got, _) = stop_with(&tag("none"), &[], &[agent("a job")], true);
-            assert_eq!(got.f2, vec![(name.to_string(), 1)], "{name}: no task");
-            assert_eq!(stop_with(&tag("none-off"), &[], &[agent("a job")], false).0, clean(), "{name}: switch off prints nothing");
-            // the reviewed failing input: the task owner is that name
-            assert_eq!(stop(&tag("paired"), &owned(&[(name, ip)]), &[agent("a job")]), clean(), "{name}: paired");
-            assert_eq!(stop_with(&tag("paired-off"), &owned(&[(name, ip)]), &[agent("a job")], false).0, clean(), "{name}: paired, switch off");
-            // a multiset of that name: three agents, one task
-            let three = [agent("a job"), agent("b job"), agent("c job")];
-            assert_eq!(stop(&tag("three"), &owned(&[(name, ip)]), &three).f2, vec![(name.to_string(), 2)], "{name}: three agents, one task");
-            assert_eq!(stop(&tag("three-ok"), &owned(&[(name, ip), (name, ip), (name, "pending")]), &three), clean(), "{name}: three and three");
-            // a task of another name does not pair it, and the name does not pair another agent
-            let mixed = [agent("a job"), wk("b job", "worker")];
-            assert_eq!(stop(&tag("mixed"), &owned(&[("worker", ip)]), &mixed).f2, vec![(name.to_string(), 1)], "{name}: beside a plain name");
-            // a loose owner (the agent's description) is told the launch name, whatever the name is
-            let loose = stop(&tag("loose"), &owned(&[("the long job", ip)]), &[("the long job", *name, true)]);
-            assert_eq!(loose.f3, vec![("1".to_string(), name.to_string())], "{name}: loose owner");
-        }
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ip = "in_progress";
+            for (i, name) in OBJECT_KEY_NAMES.iter().enumerate() {
+                let tag = |k: &str| format!("pp-key{i}-{k}");
+                let agent = |d: &'static str| (d, *name, true);
+                // the reviewed failing input: one live agent, no task (the guard used to throw, with the switch off too)
+                let (got, _) = stop_with(&tag("none"), &[], &[agent("a job")], true);
+                assert_eq!(got.f2, vec![(name.to_string(), 1)], "{name}: no task");
+                assert_eq!(stop_with(&tag("none-off"), &[], &[agent("a job")], false).0, clean(), "{name}: switch off prints nothing");
+                // the reviewed failing input: the task owner is that name
+                assert_eq!(stop(&tag("paired"), &owned(&[(name, ip)]), &[agent("a job")]), clean(), "{name}: paired");
+                assert_eq!(stop_with(&tag("paired-off"), &owned(&[(name, ip)]), &[agent("a job")], false).0, clean(), "{name}: paired, switch off");
+                // a multiset of that name: three agents, one task
+                let three = [agent("a job"), agent("b job"), agent("c job")];
+                assert_eq!(stop(&tag("three"), &owned(&[(name, ip)]), &three).f2, vec![(name.to_string(), 2)], "{name}: three agents, one task");
+                assert_eq!(stop(&tag("three-ok"), &owned(&[(name, ip), (name, ip), (name, "pending")]), &three), clean(), "{name}: three and three");
+                // a task of another name does not pair it, and the name does not pair another agent
+                let mixed = [agent("a job"), wk("b job", "worker")];
+                assert_eq!(stop(&tag("mixed"), &owned(&[("worker", ip)]), &mixed).f2, vec![(name.to_string(), 1)], "{name}: beside a plain name");
+                // a loose owner (the agent's description) is told the launch name, whatever the name is
+                let loose = stop(&tag("loose"), &owned(&[("the long job", ip)]), &[("the long job", *name, true)]);
+                assert_eq!(loose.f3, vec![("1".to_string(), name.to_string())], "{name}: loose owner");
+            }
+        })
     }
 
     #[test]
     fn a_name_is_compared_the_way_it_is_shown_so_a_block_can_always_be_cleared() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ip = "in_progress";
-        // a name of nothing but control characters or white space is no name: it can never be set as an owner, so it is never a block
-        for (i, name) in ["\u{1}\u{1}", "\t\t", "  ", "\n\n", "\u{7f}\u{1b}", "\u{1}"].iter().enumerate() {
-            let got = stop_with(&format!("pp-ctl{i}-none"), &[], &[("a job", *name, true)], true);
-            assert_eq!(got.0, clean(), "{name:?}: an unnamed agent is not a pairing fact: {}", got.1);
-        }
-        // control characters and white space inside a name read as one space: the owner a block quotes is the owner that pairs
-        for (i, name) in ["wake\u{1}worker", "wake\tworker", "wake \n worker", " Wake  Worker ", "wake\u{7f}worker"].iter().enumerate() {
-            let none = stop_with(&format!("pp-ctl-in{i}-none"), &[], &[("a job", *name, true)], true);
-            assert_eq!(none.0.f2.len(), 1, "{name:?}: blocks: {}", none.1);
-            assert!(none.0.f2[0].0.eq_ignore_ascii_case("wake worker"), "{name:?}: the block quotes the name as it pairs: {:?}", none.0);
-            let fixed = stop(&format!("pp-ctl-in{i}-fixed"), &apply(&[], &none.0), &[("a job", *name, true)]);
-            assert_eq!(fixed, clean(), "{name:?}: the quoted owner clears it");
-            assert_eq!(stop(&format!("pp-ctl-in{i}-owned"), &owned(&[("wake worker", ip)]), &[("a job", *name, true)]), clean(), "{name:?}");
-        }
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ip = "in_progress";
+            // a name of nothing but control characters or white space is no name: it can never be set as an owner, so it is never a block
+            for (i, name) in ["\u{1}\u{1}", "\t\t", "  ", "\n\n", "\u{7f}\u{1b}", "\u{1}"].iter().enumerate() {
+                let got = stop_with(&format!("pp-ctl{i}-none"), &[], &[("a job", *name, true)], true);
+                assert_eq!(got.0, clean(), "{name:?}: an unnamed agent is not a pairing fact: {}", got.1);
+            }
+            // control characters and white space inside a name read as one space: the owner a block quotes is the owner that pairs
+            for (i, name) in ["wake\u{1}worker", "wake\tworker", "wake \n worker", " Wake  Worker ", "wake\u{7f}worker"].iter().enumerate() {
+                let none = stop_with(&format!("pp-ctl-in{i}-none"), &[], &[("a job", *name, true)], true);
+                assert_eq!(none.0.f2.len(), 1, "{name:?}: blocks: {}", none.1);
+                assert!(none.0.f2[0].0.eq_ignore_ascii_case("wake worker"), "{name:?}: the block quotes the name as it pairs: {:?}", none.0);
+                let fixed = stop(&format!("pp-ctl-in{i}-fixed"), &apply(&[], &none.0), &[("a job", *name, true)]);
+                assert_eq!(fixed, clean(), "{name:?}: the quoted owner clears it");
+                assert_eq!(stop(&format!("pp-ctl-in{i}-owned"), &owned(&[("wake worker", ip)]), &[("a job", *name, true)]), clean(), "{name:?}");
+            }
+        })
     }
 
     #[test]
     fn two_object_key_names_never_pair_each_other() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ip = "in_progress";
-        let agents = [wk("a job", "__proto__"), wk("b job", "constructor")];
-        assert_eq!(stop("pp-key-two-a", &owned(&[("__proto__", ip), ("constructor", ip)]), &agents), clean());
-        let got = stop("pp-key-two-b", &owned(&[("__proto__", ip)]), &agents);
-        assert_eq!(got.f2, vec![("constructor".to_string(), 1)]);
-        let got = stop("pp-key-two-c", &owned(&[("toString", ip)]), &agents);
-        assert_eq!(got.f2, vec![("__proto__".to_string(), 1), ("constructor".to_string(), 1)]);
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ip = "in_progress";
+            let agents = [wk("a job", "__proto__"), wk("b job", "constructor")];
+            assert_eq!(stop("pp-key-two-a", &owned(&[("__proto__", ip), ("constructor", ip)]), &agents), clean());
+            let got = stop("pp-key-two-b", &owned(&[("__proto__", ip)]), &agents);
+            assert_eq!(got.f2, vec![("constructor".to_string(), 1)]);
+            let got = stop("pp-key-two-c", &owned(&[("toString", ip)]), &agents);
+            assert_eq!(got.f2, vec![("__proto__".to_string(), 1), ("constructor".to_string(), 1)]);
+        })
     }
 
     /// One missing-slot case: (tag, tasks (owner, status), agents).
@@ -7452,118 +8282,126 @@ mod pair_rule_pairing {
 
     #[test]
     fn a_missing_task_slot_is_cleared_by_creating_a_task_and_the_block_says_so() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ip = "in_progress";
-        let two = [wk("job 1", "reviewer-2"), wk("job 2", "reviewer-2")];
-        // the reviewed failing inputs: the owner is already set on the one task (TaskUpdate owner cannot add a task), and no task at all
-        let cases: Vec<SlotCase> = vec![
-            ("owner-already-set", owned(&[("reviewer-2", ip)]), two.to_vec()),
-            ("no-task-at-all", vec![], vec![wk("a job", "fresh-worker")]),
-            ("two-agents-no-task", vec![], two.to_vec()),
-            ("other-owner-only", owned(&[("someone", ip)]), vec![wk("a job", "fresh-worker")]),
-            ("completed-task-only", owned(&[("fresh-worker", "completed")]), vec![wk("a job", "fresh-worker")]),
-            (
-                "three-agents-two-tasks",
-                owned(&[("reviewer-2", ip), ("reviewer-2", "pending")]),
-                vec![wk("a", "reviewer-2"), wk("b", "reviewer-2"), wk("c", "reviewer-2")],
-            ),
-        ];
-        for (tag, tasks, agents) in cases {
-            let (got, reason) = stop_with(&format!("pp-slot-{tag}"), &tasks, &agents, true);
-            assert!(!got.f2.is_empty(), "{tag}: blocks: {reason}");
-            assert!(
-                reason.contains("Create a task") && reason.contains("TaskUpdate"),
-                "{tag}: a missing task slot is cleared by creating a task and then setting its owner, so the block names both: {reason}"
-            );
-            let fixed = apply(&tasks, &got);
-            assert_eq!(fixed.len(), tasks.len() + got.f2.iter().map(|(_, n)| n).sum::<usize>(), "{tag}: the step adds one task per agent left");
-            assert_eq!(stop(&format!("pp-slot-{tag}-fixed"), &fixed, &agents), clean(), "{tag}: the stated step clears it");
-        }
-        // an owner fix alone never clears a missing slot: setting the owner of the one task again changes nothing
-        let tasks = owned(&[("reviewer-2", ip)]);
-        let again = stop("pp-slot-owner-only", &tasks, &two);
-        assert_eq!(again.f2, vec![("reviewer-2".to_string(), 1)], "the same owner again does not clear it");
-        // a task-owner step (f3 only) says TaskUpdate and no agent is named as task-less
-        let (got, reason) = stop_with("pp-slot-f3", &owned(&[("the long job", ip)]), &[("the long job", "worker", true)], true);
-        assert!(got.f2.is_empty() && !got.f3.is_empty() && reason.contains("TaskUpdate"), "{reason}");
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ip = "in_progress";
+            let two = [wk("job 1", "reviewer-2"), wk("job 2", "reviewer-2")];
+            // the reviewed failing inputs: the owner is already set on the one task (TaskUpdate owner cannot add a task), and no task at all
+            let cases: Vec<SlotCase> = vec![
+                ("owner-already-set", owned(&[("reviewer-2", ip)]), two.to_vec()),
+                ("no-task-at-all", vec![], vec![wk("a job", "fresh-worker")]),
+                ("two-agents-no-task", vec![], two.to_vec()),
+                ("other-owner-only", owned(&[("someone", ip)]), vec![wk("a job", "fresh-worker")]),
+                ("completed-task-only", owned(&[("fresh-worker", "completed")]), vec![wk("a job", "fresh-worker")]),
+                (
+                    "three-agents-two-tasks",
+                    owned(&[("reviewer-2", ip), ("reviewer-2", "pending")]),
+                    vec![wk("a", "reviewer-2"), wk("b", "reviewer-2"), wk("c", "reviewer-2")],
+                ),
+            ];
+            for (tag, tasks, agents) in cases {
+                let (got, reason) = stop_with(&format!("pp-slot-{tag}"), &tasks, &agents, true);
+                assert!(!got.f2.is_empty(), "{tag}: blocks: {reason}");
+                assert!(
+                    reason.contains("Create a task") && reason.contains("TaskUpdate"),
+                    "{tag}: a missing task slot is cleared by creating a task and then setting its owner, so the block names both: {reason}"
+                );
+                let fixed = apply(&tasks, &got);
+                assert_eq!(fixed.len(), tasks.len() + got.f2.iter().map(|(_, n)| n).sum::<usize>(), "{tag}: the step adds one task per agent left");
+                assert_eq!(stop(&format!("pp-slot-{tag}-fixed"), &fixed, &agents), clean(), "{tag}: the stated step clears it");
+            }
+            // an owner fix alone never clears a missing slot: setting the owner of the one task again changes nothing
+            let tasks = owned(&[("reviewer-2", ip)]);
+            let again = stop("pp-slot-owner-only", &tasks, &two);
+            assert_eq!(again.f2, vec![("reviewer-2".to_string(), 1)], "the same owner again does not clear it");
+            // a task-owner step (f3 only) says TaskUpdate and no agent is named as task-less
+            let (got, reason) = stop_with("pp-slot-f3", &owned(&[("the long job", ip)]), &[("the long job", "worker", true)], true);
+            assert!(got.f2.is_empty() && !got.f3.is_empty() && reason.contains("TaskUpdate"), "{reason}");
+        })
     }
 
     /// Every ordered list of up to 3 agents over two names and up to 3 open tasks over two owners and "no owner", checked against the multiset
     /// oracle: per name, the agents left over are `max(0, agents of the name - open tasks owned by it)`; nothing else is ever reported.
     #[test]
     fn the_whole_small_domain_agrees_with_the_multiset_oracle_and_every_block_clears() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let names = ["a", "__proto__"];
-        let owners = ["a", "__proto__", ""];
-        fn lists<T: Copy>(items: &[T], max: usize) -> Vec<Vec<T>> {
-            let mut all: Vec<Vec<T>> = vec![vec![]];
-            let mut layer: Vec<Vec<T>> = vec![vec![]];
-            for _ in 0..max {
-                layer = layer.iter().flat_map(|l| items.iter().map(move |i| l.iter().copied().chain([*i]).collect())).collect();
-                all.extend(layer.clone());
-            }
-            all
-        }
-        let mut checked = 0;
-        let mut blocked = 0;
-        for (ai, ag) in lists(&names, 3).iter().enumerate() {
-            let agents: Vec<Ag> = ag.iter().map(|n| ("a job", *n, true)).collect();
-            for (ti, tk) in lists(&owners, 3).iter().enumerate() {
-                let tasks: Vec<(String, &str)> = tk.iter().map(|o| (o.to_string(), "in_progress")).collect();
-                let mut want: Vec<(String, usize)> = names
-                    .iter()
-                    .filter_map(|n| {
-                        let live = ag.iter().filter(|x| *x == n).count();
-                        let open = tk.iter().filter(|o| *o == n).count();
-                        (live > open).then(|| (n.to_string(), live - open))
-                    })
-                    .collect();
-                want.sort();
-                let (got, reason) = stop_with(&format!("pp-dom-{ai}-{ti}"), &tasks, &agents, true);
-                assert_eq!(got, Out { f2: want.clone(), f3: vec![] }, "agents {ag:?} tasks {tk:?}: {reason}");
-                if !want.is_empty() {
-                    blocked += 1;
-                    assert!(reason.contains("Create a task"), "agents {ag:?} tasks {tk:?}: {reason}");
-                    assert_eq!(stop(&format!("pp-dom-{ai}-{ti}-fixed"), &apply(&tasks, &got), &agents), clean(), "agents {ag:?} tasks {tk:?} must clear");
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let names = ["a", "__proto__"];
+            let owners = ["a", "__proto__", ""];
+            fn lists<T: Copy>(items: &[T], max: usize) -> Vec<Vec<T>> {
+                let mut all: Vec<Vec<T>> = vec![vec![]];
+                let mut layer: Vec<Vec<T>> = vec![vec![]];
+                for _ in 0..max {
+                    layer = layer.iter().flat_map(|l| items.iter().map(move |i| l.iter().copied().chain([*i]).collect())).collect();
+                    all.extend(layer.clone());
                 }
-                checked += 1;
+                all
             }
-        }
-        assert_eq!(checked, 15 * 40, "the whole domain");
-        assert!(blocked > 100, "{blocked} blocked");
+            let mut checked = 0;
+            let mut blocked = 0;
+            for (ai, ag) in lists(&names, 3).iter().enumerate() {
+                let agents: Vec<Ag> = ag.iter().map(|n| ("a job", *n, true)).collect();
+                for (ti, tk) in lists(&owners, 3).iter().enumerate() {
+                    let tasks: Vec<(String, &str)> = tk.iter().map(|o| (o.to_string(), "in_progress")).collect();
+                    let mut want: Vec<(String, usize)> = names
+                        .iter()
+                        .filter_map(|n| {
+                            let live = ag.iter().filter(|x| *x == n).count();
+                            let open = tk.iter().filter(|o| *o == n).count();
+                            (live > open).then(|| (n.to_string(), live - open))
+                        })
+                        .collect();
+                    want.sort();
+                    let (got, reason) = stop_with(&format!("pp-dom-{ai}-{ti}"), &tasks, &agents, true);
+                    assert_eq!(got, Out { f2: want.clone(), f3: vec![] }, "agents {ag:?} tasks {tk:?}: {reason}");
+                    if !want.is_empty() {
+                        blocked += 1;
+                        assert!(reason.contains("Create a task"), "agents {ag:?} tasks {tk:?}: {reason}");
+                        assert_eq!(stop(&format!("pp-dom-{ai}-{ti}-fixed"), &apply(&tasks, &got), &agents), clean(), "agents {ag:?} tasks {tk:?} must clear");
+                    }
+                    checked += 1;
+                }
+            }
+            assert_eq!(checked, 15 * 40, "the whole domain");
+            assert!(blocked > 100, "{blocked} blocked");
+        })
     }
 
     #[test]
     fn every_visible_step_leaves_room_on_the_line_for_the_tail() {
-        // The block is cut at 250 units: icon and name (19), the saved-details link (66), the label "Do instead: " and its newline (13) leave
-        // 152 minus the step for the visible line. The shortest line that keeps the `(+n more)` tail (one item with a name cut at
-        // pair_rule.name_max) is 85 units, so a step used with an agent item (an agent short of a task) is at most 66.
-        for key in ["pair_rule.msg_stop_instead_create", "pair_rule.msg_stop_instead_create_full", "pair_rule.msg_stop_instead_mixed"] {
-            let step = crate::defaults::text(key);
-            assert!(step.encode_utf16().count() <= 66, "{key} is {} units, over 66: {step}", step.encode_utf16().count());
-        }
+        in_hold_mode(|| {
+            // The block is cut at 250 units: icon and name (19), the saved-details link (66), the label "Do instead: " and its newline (13) leave
+            // 152 minus the step for the visible line. The shortest line that keeps the `(+n more)` tail (one item with a name cut at
+            // pair_rule.name_max) is 85 units, so a step used with an agent item (an agent short of a task) is at most 66.
+            for key in ["pair_rule.msg_stop_instead_create", "pair_rule.msg_stop_instead_create_full", "pair_rule.msg_stop_instead_mixed"] {
+                let step = crate::defaults::text(key);
+                assert!(step.encode_utf16().count() <= 66, "{key} is {} units, over 66: {step}", step.encode_utf16().count());
+            }
+        })
     }
 
     #[test]
     fn a_long_list_never_hides_its_tail_and_links_the_whole_list() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let agents: Vec<Ag> =
-            ["alpha-worker", "beta-worker", "gamma-worker", "delta-worker", "epsilon-worker", "zeta-worker"].iter().map(|n| ("job", *n, true)).collect();
-        let h = home("pp-long");
-        std::fs::write(format!("{h}/t.jsonl"), transcript(&[], &agents)).unwrap();
-        track(&h, &agents);
-        let p = json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": h, "transcript_path": format!("{h}/t.jsonl")});
-        let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())];
-        let v = crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
-        let Some(Some(Verdict::Exact(x))) = v else { panic!("{v:?}") };
-        let reason = serde_json::from_str::<Value>(&x.out).unwrap()["reason"].as_str().unwrap().to_string();
-        let saved = saved_details(&h);
-        crate::discard::harmless(std::fs::remove_dir_all(&h));
-        assert!(reason.contains("6 agent/task pairs are off") && reason.contains("more)"), "the tail count is visible: {reason}");
-        assert!(reason.contains("details:"), "the whole list is linked: {reason}");
-        for n in ["alpha-worker", "zeta-worker"] {
-            assert!(saved.contains(&format!("agent \"{n}\" owns no open task")), "{n} is in the saved details: {saved}");
-        }
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let agents: Vec<Ag> =
+                ["alpha-worker", "beta-worker", "gamma-worker", "delta-worker", "epsilon-worker", "zeta-worker"].iter().map(|n| ("job", *n, true)).collect();
+            let h = home("pp-long");
+            std::fs::write(format!("{h}/t.jsonl"), transcript(&[], &agents)).unwrap();
+            track(&h, &agents);
+            let p = json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": h, "transcript_path": format!("{h}/t.jsonl")});
+            let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())];
+            let v = in_hold_mode(|| crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)));
+            let Some(Some(Verdict::Exact(x))) = v else { panic!("{v:?}") };
+            let reason = serde_json::from_str::<Value>(&x.out).unwrap()["reason"].as_str().unwrap().to_string();
+            let saved = saved_details(&h);
+            crate::discard::harmless(std::fs::remove_dir_all(&h));
+            assert!(reason.contains("6 agent/task pairs are off") && reason.contains("more)"), "the tail count is visible: {reason}");
+            assert!(reason.contains("details:"), "the whole list is linked: {reason}");
+            for n in ["alpha-worker", "zeta-worker"] {
+                assert!(saved.contains(&format!("agent \"{n}\" owns no open task")), "{n} is in the saved details: {saved}");
+            }
+        })
     }
     /// One Stop (switch on): the visible block (no saved details) and the saved details apart; `None` when it printed nothing.
     fn stop_split(tag: &str, tasks: &[(String, &str)], agents: &[Ag]) -> Option<(String, String)> {
@@ -7572,7 +8410,7 @@ mod pair_rule_pairing {
         track(&h, agents);
         let p = json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": h, "transcript_path": format!("{h}/t.jsonl")});
         let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())];
-        let v = crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
+        let v = in_hold_mode(|| crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)));
         let saved = saved_details(&h);
         crate::discard::harmless(std::fs::remove_dir_all(&h));
         match v {
@@ -7590,79 +8428,83 @@ mod pair_rule_pairing {
     /// exactly needs no pointer.
     #[test]
     fn a_step_never_asks_for_a_name_the_visible_line_shows_inexactly() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let ip = "in_progress";
-        let exact24 = "abcdefghijklmnopqrstuvwx";
-        let exact25 = "abcdefghijklmnopqrstuvwxy";
-        // (tag, tasks, agents, the tasks the stated steps leave, the names that must be whole in the saved details, the line is exact)
-        type NameCase = (&'static str, Vec<(String, &'static str)>, Vec<Ag>, Vec<(String, &'static str)>, Vec<&'static str>, bool);
-        let two_long = vec![wk("first job", LONG), wk("second job", LONG)];
-        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-        let huge = leak("x".repeat(5000));
-        let pair_cut = leak(format!("{}\u{1F600}\u{1F600}tail", "a".repeat(23))); // the cut at 24 units falls inside a surrogate pair
-        let cases: Vec<NameCase> = vec![
-            // the reviewed failing input: a loose owner, a long launch name
-            ("f3-reviewed", owned(&[("inspect module", ip)]), vec![wk("inspect module delta-diagnostics", LONG)], owned(&[(LONG, ip)]), vec![LONG], false),
-            ("f2-long-none", vec![], vec![wk("a job", LONG)], owned(&[(LONG, ip)]), vec![LONG], false),
-            ("f2-25-chars", vec![], vec![wk("a job", exact25)], owned(&[(exact25, ip)]), vec![exact25], false),
-            ("f2-24-chars-is-exact", vec![], vec![wk("a job", exact24)], owned(&[(exact24, ip)]), vec![exact24], true),
-            ("f2-long-many", vec![], two_long.clone(), owned(&[(LONG, ip), (LONG, ip)]), vec![LONG], false),
-            ("f2-long-share", owned(&[(LONG, ip)]), two_long, owned(&[(LONG, ip), (LONG, ip)]), vec![LONG], false),
-            ("f2-backtick", vec![], vec![wk("a job", "wake`worker")], owned(&[("wake`worker", ip)]), vec!["wake`worker"], false),
-            ("f2-emoji", vec![], vec![wk("a job", "build\u{1F680}bot")], owned(&[("build\u{1F680}bot", ip)]), vec!["build\u{1F680}bot"], false),
-            ("f2-symbol", vec![], vec![wk("a job", "\u{2705}checker")], owned(&[("\u{2705}checker", ip)]), vec!["\u{2705}checker"], false),
-            ("f2-very-long", vec![], vec![wk("a job", huge)], owned(&[(huge, ip)]), vec![huge], false),
-            ("f2-cut-inside-a-surrogate-pair", vec![], vec![wk("a job", pair_cut)], owned(&[(pair_cut, ip)]), vec![pair_cut], false),
-            ("f2-plain-is-exact", vec![], vec![wk("a job", "wake-worker")], owned(&[("wake-worker", ip)]), vec!["wake-worker"], true),
-            (
-                "f3-long-owner-short-name",
-                owned(&[("implement the extremely long running migration job", ip)]),
-                vec![wk("implement the extremely long running migration job", "migrator")],
-                owned(&[("migrator", ip)]),
-                vec!["migrator", "implement the extremely long running migration job"],
-                false,
-            ),
-            (
-                "mixed-short-and-long",
-                vec![],
-                vec![wk("a job", "short-one"), wk("b job", LONG)],
-                owned(&[("short-one", ip), (LONG, ip)]),
-                vec!["short-one", LONG],
-                false,
-            ),
-        ];
-        for (tag, tasks, agents, fixed, names, exact) in cases {
-            let (vis, saved) = stop_split(&format!("pp-name-{tag}"), &tasks, &agents).unwrap_or_else(|| panic!("{tag}: no block"));
-            for n in &names {
-                assert!(saved.contains(&format!("\"{n}\"")), "{tag}: the saved details hold {n:?} whole: {saved}");
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let ip = "in_progress";
+            let exact24 = "abcdefghijklmnopqrstuvwx";
+            let exact25 = "abcdefghijklmnopqrstuvwxy";
+            // (tag, tasks, agents, the tasks the stated steps leave, the names that must be whole in the saved details, the line is exact)
+            type NameCase = (&'static str, Vec<(String, &'static str)>, Vec<Ag>, Vec<(String, &'static str)>, Vec<&'static str>, bool);
+            let two_long = vec![wk("first job", LONG), wk("second job", LONG)];
+            let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+            let huge = leak("x".repeat(5000));
+            let pair_cut = leak(format!("{}\u{1F600}\u{1F600}tail", "a".repeat(23))); // the cut at 24 units falls inside a surrogate pair
+            let cases: Vec<NameCase> = vec![
+                // the reviewed failing input: a loose owner, a long launch name
+                ("f3-reviewed", owned(&[("inspect module", ip)]), vec![wk("inspect module delta-diagnostics", LONG)], owned(&[(LONG, ip)]), vec![LONG], false),
+                ("f2-long-none", vec![], vec![wk("a job", LONG)], owned(&[(LONG, ip)]), vec![LONG], false),
+                ("f2-25-chars", vec![], vec![wk("a job", exact25)], owned(&[(exact25, ip)]), vec![exact25], false),
+                ("f2-24-chars-is-exact", vec![], vec![wk("a job", exact24)], owned(&[(exact24, ip)]), vec![exact24], true),
+                ("f2-long-many", vec![], two_long.clone(), owned(&[(LONG, ip), (LONG, ip)]), vec![LONG], false),
+                ("f2-long-share", owned(&[(LONG, ip)]), two_long, owned(&[(LONG, ip), (LONG, ip)]), vec![LONG], false),
+                ("f2-backtick", vec![], vec![wk("a job", "wake`worker")], owned(&[("wake`worker", ip)]), vec!["wake`worker"], false),
+                ("f2-emoji", vec![], vec![wk("a job", "build\u{1F680}bot")], owned(&[("build\u{1F680}bot", ip)]), vec!["build\u{1F680}bot"], false),
+                ("f2-symbol", vec![], vec![wk("a job", "\u{2705}checker")], owned(&[("\u{2705}checker", ip)]), vec!["\u{2705}checker"], false),
+                ("f2-very-long", vec![], vec![wk("a job", huge)], owned(&[(huge, ip)]), vec![huge], false),
+                ("f2-cut-inside-a-surrogate-pair", vec![], vec![wk("a job", pair_cut)], owned(&[(pair_cut, ip)]), vec![pair_cut], false),
+                ("f2-plain-is-exact", vec![], vec![wk("a job", "wake-worker")], owned(&[("wake-worker", ip)]), vec!["wake-worker"], true),
+                (
+                    "f3-long-owner-short-name",
+                    owned(&[("implement the extremely long running migration job", ip)]),
+                    vec![wk("implement the extremely long running migration job", "migrator")],
+                    owned(&[("migrator", ip)]),
+                    vec!["migrator", "implement the extremely long running migration job"],
+                    false,
+                ),
+                (
+                    "mixed-short-and-long",
+                    vec![],
+                    vec![wk("a job", "short-one"), wk("b job", LONG)],
+                    owned(&[("short-one", ip), (LONG, ip)]),
+                    vec!["short-one", LONG],
+                    false,
+                ),
+            ];
+            for (tag, tasks, agents, fixed, names, exact) in cases {
+                let (vis, saved) = stop_split(&format!("pp-name-{tag}"), &tasks, &agents).unwrap_or_else(|| panic!("{tag}: no block"));
+                for n in &names {
+                    assert!(saved.contains(&format!("\"{n}\"")), "{tag}: the saved details hold {n:?} whole: {saved}");
+                }
+                let instead = vis.lines().find(|l| l.contains("Do instead:")).unwrap_or_else(|| panic!("{tag}: no step line: {vis}"));
+                assert!(!instead.contains('\u{2026}'), "{tag}: the step carries no cut name: {instead}");
+                if exact {
+                    assert!(vis.contains(&format!("\"{}\"", names[0])), "{tag}: an exact name is on the visible line whole: {vis}");
+                    assert!(!vis.contains("details:"), "{tag}: an exact name needs no pointer: {vis}");
+                } else {
+                    assert!(vis.contains("details:") && instead.contains("saved details"), "{tag}: the step points at the whole names: {vis}");
+                }
+                // the step, done with the whole names the saved details hold, clears the block
+                assert!(stop_split(&format!("pp-name-{tag}-fixed"), &fixed, &agents).is_none(), "{tag}: the stated step clears it");
+                // and the same input with the switch off prints nothing
+                assert_eq!(stop_with(&format!("pp-name-{tag}-off"), &tasks, &agents, false).1, "", "{tag}: switch off is silent");
             }
-            let instead = vis.lines().find(|l| l.contains("Do instead:")).unwrap_or_else(|| panic!("{tag}: no step line: {vis}"));
-            assert!(!instead.contains('\u{2026}'), "{tag}: the step carries no cut name: {instead}");
-            if exact {
-                assert!(vis.contains(&format!("\"{}\"", names[0])), "{tag}: an exact name is on the visible line whole: {vis}");
-                assert!(!vis.contains("details:"), "{tag}: an exact name needs no pointer: {vis}");
-            } else {
-                assert!(vis.contains("details:") && instead.contains("saved details"), "{tag}: the step points at the whole names: {vis}");
-            }
-            // the step, done with the whole names the saved details hold, clears the block
-            assert!(stop_split(&format!("pp-name-{tag}-fixed"), &fixed, &agents).is_none(), "{tag}: the stated step clears it");
-            // and the same input with the switch off prints nothing
-            assert_eq!(stop_with(&format!("pp-name-{tag}-off"), &tasks, &agents, false).1, "", "{tag}: switch off is silent");
-        }
+        })
     }
 
     #[test]
     fn a_long_list_of_long_names_is_linked_and_whole_in_the_details() {
-        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let names: Vec<String> = (0..9).map(|i| format!("long-launch-name-number-{i}-worker")).collect();
-        let agents: Vec<Ag> = names.iter().map(|n| ("job", Box::leak(n.clone().into_boxed_str()) as &'static str, true)).collect();
-        let (vis, saved) = stop_split("pp-name-nine", &[], &agents).unwrap();
-        assert!(vis.contains("9 agent/task pairs are off") && vis.contains("more)") && vis.contains("details:"), "{vis}");
-        for n in &names {
-            assert!(saved.contains(&format!("agent \"{n}\" owns no open task")), "{n}: {saved}");
-        }
-        let fixed: Vec<(String, &str)> = names.iter().map(|n| (n.clone(), "in_progress")).collect();
-        assert!(stop_split("pp-name-nine-fixed", &fixed, &agents).is_none(), "the whole list clears it");
+        in_hold_mode(|| {
+            let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+            let names: Vec<String> = (0..9).map(|i| format!("long-launch-name-number-{i}-worker")).collect();
+            let agents: Vec<Ag> = names.iter().map(|n| ("job", Box::leak(n.clone().into_boxed_str()) as &'static str, true)).collect();
+            let (vis, saved) = stop_split("pp-name-nine", &[], &agents).unwrap();
+            assert!(vis.contains("9 agent/task pairs are off") && vis.contains("more)") && vis.contains("details:"), "{vis}");
+            for n in &names {
+                assert!(saved.contains(&format!("agent \"{n}\" owns no open task")), "{n}: {saved}");
+            }
+            let fixed: Vec<(String, &str)> = names.iter().map(|n| (n.clone(), "in_progress")).collect();
+            assert!(stop_split("pp-name-nine-fixed", &fixed, &agents).is_none(), "the whole list clears it");
+        })
     }
 }
 
@@ -7767,6 +8609,40 @@ impl Drop for Overlay {
     fn drop(&mut self) {
         defaults::set_overlay(&[]);
     }
+}
+
+/// This checkout's plugin with the task-pair and open/idle-task checks in hold mode: the shipped defaults are
+/// advisory (`host_mode` `note`, `off` on Orca, and the `idle_open_tasks` ladder kind `advisory`; owner decision 2026-12-18), and these
+/// fixtures pin the plugin files so each isolated request home starts in hold mode. The same three
+/// edits as `tests/common/mod.rs` `plugin_root_block`; each asserts its source text so a changed default fails here, not as a wrong verdict.
+pub(super) fn plugin_root_block(tag: &str) -> std::path::PathBuf {
+    let dst = crate::tmpsweep::scratch("ah-plugin-block-", tag);
+    std::fs::create_dir_all(&dst).unwrap();
+    let st = std::process::Command::new("cp").arg("-R").arg(format!("{}/.", crate::repo::plugin().display())).arg(&dst).status().unwrap();
+    assert!(st.success());
+    for (f, from, to) in [
+        ("nudges.toml", "idle_open_tasks = { class = \"advisory\"", "idle_open_tasks = { class = \"block\""),
+        ("task_guards.toml", "default = \"note\", orca = \"off\"", "default = \"block\", orca = \"off\""),
+        ("pair_rule.toml", "default = \"note\", orca = \"off\"", "default = \"block\", orca = \"off\""),
+    ] {
+        let p = dst.join("engine/defaults").join(f);
+        let t = std::fs::read_to_string(&p).unwrap();
+        assert!(t.contains(from), "{f}");
+        std::fs::write(&p, t.replace(from, to)).unwrap();
+    }
+    dst
+}
+
+/// `f` with [`plugin_root_block`] as the active defaults snapshot (the previous one is restored after it, even on a panic).
+/// Already inside it (a test body wrapped whole, so its many calls share one load), `f` simply runs.
+pub(super) fn in_hold_mode<T>(f: impl FnOnce() -> T) -> T {
+    use std::sync::LazyLock;
+    static ROOT: LazyLock<std::path::PathBuf> = LazyLock::new(|| plugin_root_block("script"));
+    let root = ROOT.clone();
+    if defaults::root().as_deref() == Some(root.as_path()) {
+        return f();
+    }
+    defaults::with_root(&root, None, f).expect("the hold-mode plugin copy loads")
 }
 
 /// What one steady-load run saw.
@@ -8021,6 +8897,70 @@ fn listed_missing_owner_libraries_are_reported() {
     assert!(missing.iter().any(|(name, path)| name == "99-missing.js" && path == &Path::new(&h).join(".anti-hall/logic/lib/99-missing.js")), "{missing:?}");
 }
 
+/// The cheap mid-turn reader must retain the source of a stored hook estimate.
+#[test]
+fn pretool_preserves_the_inferred_window_from_a_hook_record() {
+    for label in ["inferred-1m", "env"] {
+        let record =
+            format!(r#"{{"pct":90,"usedTokens":900000,"maxTokens":1000000,"ts":{{MS:0}},"source":"hook","windowKnown":true,"windowLabel":"{label}"}}"#);
+        let case = json!({
+            "env": {"HOME":"{HOME}"}, "event":"PreToolUse", "opts":{"plugin_root":"{PLUGIN}"},
+            "files":{".anti-hall/context-pct/s1.json":record},
+            "payload":{"hook_event_name":"PreToolUse","session_id":"s1","cwd":"{HOME}","tool_name":"Read","tool_input":{"file_path":"{HOME}/a"}}
+        });
+        let laid = golden::lay(&case);
+        let got = golden::run_case("fresh-pretool", &laid, 1).expect("shipped pretool script");
+        let notice = golden::verdict_json(&got, &laid).to_string();
+        assert!(notice.contains("900K") && !notice.contains("assuming a standard 200k"), "{notice}");
+        assert_eq!(notice.contains("inferred 1M"), label == "inferred-1m", "{notice}");
+        crate::discard::harmless(std::fs::remove_dir_all(&laid.home)); // keep: scratch fixture
+    }
+}
+
+#[test]
+fn explicit_capacity_overrides_an_old_statusline_window_on_all_hook_sides() {
+    for (event, guard) in [("PreToolUse", "fresh-pretool"), ("UserPromptSubmit", "auto-handover"), ("Stop", "auto-handover-pause-nag")] {
+        let case = json!({
+            "env":{"HOME":"{HOME}", "ANTIHALL_CONTEXT_WINDOW_TOKENS":"1000000"}, "event":event, "opts":{"plugin_root":"{PLUGIN}"},
+            "files":{".anti-hall/context-pct/s1.json":r#"{"pct":95,"usedTokens":190000,"maxTokens":200000,"ts":{MS:0}}"#},
+            "payload":{"hook_event_name":event,"session_id":"s1","cwd":"{HOME}","prompt":"continue","tool_name":"Read","tool_input":{"file_path":"{HOME}/a"}}
+        });
+        let laid = golden::lay(&case);
+        let got = golden::run_case(guard, &laid, 1).expect("shipped script");
+        let verdict = golden::verdict_json(&got, &laid);
+        if event == "UserPromptSubmit" {
+            let out: Value = serde_json::from_str(verdict["out"].as_str().unwrap()).unwrap();
+            assert_eq!(out["hookSpecificOutput"]["additionalContext"], "");
+        } else {
+            assert_eq!(verdict, json!({"v":"allow"}), "{guard}");
+        }
+        assert!(!Path::new(&laid.home).join(".anti-hall/auto-handover/s1.json").exists(), "{guard}");
+        crate::discard::harmless(std::fs::remove_dir_all(&laid.home)); // keep: scratch fixture
+    }
+}
+
+/// Transcript token usage can be estimated even when the caller supplies an exact window.
+#[test]
+fn handover_distinguishes_declared_and_inferred_windows() {
+    let check = "auto-handover-pause-nag";
+    let mut case = golden::load(check).into_iter().find(|c| c["n"] == "9").expect("900k transcript");
+    assert_eq!(case["env"]["ANTIHALL_CONTEXT_WINDOW_TOKENS"], "1000000");
+    for inferred in [false, true] {
+        if inferred {
+            case["env"].as_object_mut().unwrap().remove("ANTIHALL_CONTEXT_WINDOW_TOKENS");
+        }
+        let laid = golden::lay(&case);
+        let got = golden::run_case(check, &laid, 1).expect("shipped handover script");
+        let verdict = golden::verdict_json(&got, &laid);
+        let out: Value = serde_json::from_str(verdict["out"].as_str().expect("Stop output")).unwrap();
+        assert_eq!(out["decision"], "block");
+        let reason = out["reason"].as_str().expect("handover notice");
+        assert!(reason.contains("900K") && !reason.contains("assuming a standard 200k"), "{reason}");
+        assert_eq!(reason.contains("inferred 1M"), inferred, "{reason}");
+        crate::discard::harmless(std::fs::remove_dir_all(&laid.home)); // keep: scratch fixture
+    }
+}
+
 /// An old explicit owner allowlist remains effective when its file name was merged out of the release.
 #[test]
 fn an_explicit_legacy_owner_library_migrates_without_losing_its_behavior() {
@@ -8054,7 +8994,7 @@ fn fresh_pretool_call_path_cost() {
     // the baseline: switch-notice, another check on every PreToolUse call (matcher ""), run the same way: what any check costs here
     // (name, check, files, tool, verdict, a child workspace)
     type Path6<'a> = (&'a str, &'a str, Vec<(String, String)>, &'a str, &'a str, bool);
-    let paths: [Path6; 6] = [
+    let paths: [Path6; 7] = [
         ("baseline switch-notice", "switch-notice", vec![latch("{}"), ctx(100_000)], "WebSearch", "advisory", true),
         (
             "rate-limited",
@@ -8065,7 +9005,10 @@ fn fresh_pretool_call_path_cost() {
             true,
         ),
         ("evaluate-under", "fresh-pretool", vec![latch("{}"), ctx(100_000)], "WebSearch", "allow", true),
-        ("fired-allowed", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "Read", "allow", true),
+        // In this 200k window the hard stop is at 147,000 and late rotation at 156,500.
+        // The same ordinary read is allowed between them and refused once rotation is due.
+        ("fired-allowed", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(155_000)], "Read", "allow", true),
+        ("late-read", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "Read", "exact", true),
         ("fired-blocked", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "exact", true),
         // a main session is held by the same hard stop (GH #1442)
         ("main-fired", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "exact", false),
@@ -8087,7 +9030,11 @@ fn fresh_pretool_call_path_cost() {
                 let t = std::time::Instant::now();
                 let got = golden::run_case(check, l, 1).expect("a shipped script");
                 let took = t.elapsed().as_micros();
-                assert_eq!(golden::verdict_json(&got, l)["v"], want, "{name}");
+                let verdict = golden::verdict_json(&got, l);
+                assert_eq!(verdict["v"], want, "{name}: {verdict}");
+                if want == "exact" {
+                    assert_eq!(verdict["code"], 2, "{name}: {verdict}");
+                }
                 took
             })
             .collect();

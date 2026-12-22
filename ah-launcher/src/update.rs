@@ -4427,6 +4427,7 @@ mod spawn_context_tests {
     /// The role gate's refusal code of a spawned `serve` is told apart from any other exit; an unknown code (0) never matches.
     #[test]
     fn only_the_role_gate_refusal_code_is_a_spawn_context_refusal() {
+        let _guard = crate::spawn_guard();
         let plugin = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../plugins/anti-hall/engine/defaults");
         let refuse = crate::cfg::Settings::load(&plugin).num("roles.refuse_exit");

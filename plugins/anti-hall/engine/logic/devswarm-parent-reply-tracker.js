@@ -8,7 +8,7 @@
 // stand-in directory, a receipt without its own time takes the file's time, a file that is no regular file takes no append, and a
 // project key the host cannot read exactly records nothing (all counted, native_unable). Mirrors hooks/devswarm-parent-reply-tracker.js `main` and
 // companion/lib/devswarm-reply-state.js `recordReply`. This script builds on devswarm-child-gate.js and devswarm-child-role.js
-// (script.includes). Keys: devswarm_gates.toml (devswarm_gates.*).
+// (script.includes). Keys: workspace_gates.toml (devswarm_gates.*).
 'use strict';
 
 function rtLooksLikeSend(c) {

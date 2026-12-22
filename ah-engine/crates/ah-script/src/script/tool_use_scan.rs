@@ -48,12 +48,13 @@ fn collect(node: &Value, keys: &[String], out: &mut Vec<Value>) {
 
 /// The items of `text` (the tail the host read), as the compact JSON array text.
 fn items_of(text: &str, needles: &[String], keys: &[String]) -> String {
+    let replays = super::host::ReplayRows::new();
     let pieces: Vec<&str> = text.split('\n').collect();
     let last = pieces.len().saturating_sub(1);
     let mut items: Vec<Value> = Vec::new();
     for (i, piece) in pieces.into_iter().enumerate() {
         let line = if i != last { piece.strip_suffix('\r').unwrap_or(piece) } else { piece };
-        if !needles.iter().any(|n| line.contains(n.as_str())) {
+        if !needles.iter().any(|n| line.contains(n.as_str())) || replays.contains(line) {
             continue;
         }
         let e = match parse_line(line) {
@@ -64,6 +65,10 @@ fn items_of(text: &str, needles: &[String], keys: &[String]) -> String {
             Line::Skip => continue,
             Line::Parsed(e) => e,
         };
+        // The JS-compatible parser can also recover rows the projection refused.
+        if !crate::transcript::jsonl::is_conversation_row(&e) {
+            continue;
+        }
         if e.is_null() {
             items.push(json!(["n"]));
             break;
@@ -115,6 +120,15 @@ mod tests {
         let r = tool_use_scan(&p, window, &needles(), &keys());
         std::fs::remove_file(&p).ok();
         serde_json::from_str(&r).unwrap()
+    }
+
+    #[test]
+    fn replay_rows_beyond_the_parser_depth_do_not_make_the_scan_unsure() {
+        let depth = defaults::num("taskstate.js_parse_max_depth") as usize + 1;
+        let deep = format!("{}\"tool_use\"{}", "[".repeat(depth), "]".repeat(depth));
+        let row = |ty: &str| format!(r#"{{"message":{deep},"type":"{ty}"}}"#);
+        assert_eq!(scan(&row("assistant"), 1e6), json!([["u"]]));
+        assert_eq!(scan(&row("api-request-blob"), 1e6), json!([]));
     }
 
     #[test]

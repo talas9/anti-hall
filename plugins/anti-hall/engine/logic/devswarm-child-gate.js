@@ -15,19 +15,20 @@
 // is an unknown count, a PATH entry that is not absolute resolves against the stand-in, and the gate settings follow the settings chain. Mirrors hooks/devswarm-child-gate.js (`main` and its helpers),
 // hooks/lib/stop-policy.js, hooks/lib/devswarm-role.js `isChildWorkspaceCorroborated`, hooks/lib/devswarm-wake.js `wakeReassert`,
 // hooks/lib/block-message.js `frame` and hooks/lib/skip-cmd.js. Builds on devswarm-child-role.js (script.includes). Keys and texts:
-// devswarm_gates.toml (devswarm_gates.*), devswarm_role.toml.
+// workspace_gates.toml (devswarm_gates.*), workspace_role.toml.
 'use strict';
 
 function dgNonEmpty(name) { var v = ah.env.get(name); return v !== null && v.trim() !== ''; }
-// The same child definition as the parent gate (spawn.childWorkspace), so exactly one of the two applies to a Stop event.
-function dgChild() { return spawn.childWorkspace(ah.cfg('devswarm_gates.source_branch_env')); }
+// The same child definition as the parent gate (spawn.childWorkspace), so exactly one of the two applies to a Stop event. Answered from the
+// workspace row the daemon already holds (spawn.childServed); only a cold role (none held yet) waits for the lookup.
+function dgChild() { return spawn.childServed(ah.cfg('devswarm_gates.source_branch_env'), true); }
 
 function dgActive(mailCheck) {
   if (ah.env.get(ah.cfg('devswarm_gates.kill_env')) === ah.cfg('devswarm_gates.kill_env_value')) return false;
   var mode = ah.settings.enum('devswarm_gates.supervisor_mode');
   if (mode === ah.cfg('devswarm_gates.mode_off')) return false;
   if (mode === ah.cfg('devswarm_gates.mode_on')) return true;
-  if (mailCheck && ah.harness.name() === ah.cfg('mesh_write.native_harness')) return ah.harness.workspaceId() !== null;
+  if (mailCheck && ah.harness.name() === ah.cfg('mesh_write.native_harness')) { var h = spawn.harnessServed(true); return h !== null && h.workspaceId != null; }
   return dgNonEmpty(ah.cfg('devswarm_gates.repo_id_env'));
 }
 
@@ -51,7 +52,7 @@ function cgFinite(v) { return typeof v === 'number' && isFinite(v); }
 // The child's own id: the one self-identity resolver the role guard and the mesh verbs share (#1270), so the id the gate asks for is the
 // id `mesh heartbeat` is allowed to name.
 function cgBuilder() {
-  return spawn.selfId(ah.cfg('devswarm_gates.readside_builder_env'));
+  return spawn.selfIdServed(ah.cfg('devswarm_gates.readside_builder_env'));
 }
 
 // JSON.parse(readFileSync(p)) inside Node's try/catch: undefined when it throws (absent, unreadable, not JSON), else the value. A file
@@ -383,7 +384,7 @@ function cgDurable(ctx) {
 // The probe runs by the ABSOLUTE file this search found, never by name (no second PATH search): through the serving harness's msg.count
 // op (ah.harness.run, opts.bin) when that op IS the configured probe, else by the allowlisted direct ah.exec; a harness that did not run
 // the probe (and was not killed) falls back to dev's bare-name ah.exec. A harness the gate does
-// not own (devswarm_gates.cg_probe_harnesses) answers with its op's normalized count instead (cgNativeOther).
+// not own (devswarm_gates.cg_probe_harnesses) uses its own mailbox probe instead (cgNativeOther).
 function cgNative(ctx) {
   if (ctx.native !== undefined) return ctx.native;
   var hn = ah.harness.name();
@@ -425,20 +426,32 @@ function cgNative(ctx) {
   return n;
 }
 
-// A harness the gate does not own (Orca): the count is its msg.count op's normalized count, the mailbox bound to the serving terminal's
-// env-backed handle when it has one. A CLI that is missing or an op that cannot run (no mailbox bound) is an unknown count: never 0,
-// never 'absent'.
+// Bind the mailbox to the serving terminal's env-backed handle when available. An unfinished probe means unknown.
 function cgNativeOther(ctx) {
   var args = {}, mb = ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle')); // the env-backed handle only: no other identity field is resolved
   if (mb !== null) args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = mb;
-  // A chat session id cannot address an inbox. Without a terminal handle use the normal count probe below.
-  if (mb !== null && ah.harness.name() === ah.cfg('mesh_write.native_harness')) {
+  var orca = ah.harness.name() === ah.cfg('mesh_write.native_harness');
+  // A chat session id cannot address an inbox.
+  if (mb !== null && orca) {
     var inbox = ah.harness.run(ah.cfg('devswarm_gates.cg_inbox_op'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
     var field = ah.cfg('devswarm_gates.cg_inbox_read_field');
-    if (inbox && inbox.ok && !inbox.truncated && inbox.rows.some(function (row) { return row[field] === false || row[field] === 0; })) {
+    // An empty listing is conclusive. A nonempty page of handled rows may hide older unread mail.
+    if (inbox && inbox.ok && !inbox.truncated && inbox.rows.length === 0) {
+      ctx.native = 0;
+      return ctx.native;
+    }
+    if (inbox && inbox.ok && !inbox.truncated && inbox.rows.some(function (row) { return (row[field] === false || row[field] === 0) && !cgOrderCopy(row); })) {
       ctx.native = 1; // cgHasUnread only needs evidence of one unread message
       return ctx.native;
     }
+  }
+  if (orca) {
+    // Orca's msg.count includes every peek row, even copies already handled through the mesh.
+    var peek = ah.harness.run(ah.cfg('mesh_write.op_msg_peek'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
+    if (peek && peek.ok && !peek.truncated && Array.isArray(peek.rows)) {
+      ctx.native = peek.rows.filter(function (row) { return !cgOrderCopy(row); }).length;
+    } else { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; }
+    return ctx.native;
   }
   var r = ah.harness.run(ah.cfg('mesh_write.op_msg_count'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
   var row = r.ok && !r.truncated && r.rows.length > 0 ? r.rows[0] : null;
@@ -447,6 +460,15 @@ function cgNativeOther(ctx) {
   if (typeof cn === 'number' && isFinite(cn) && cn >= 0 && Math.floor(cn) === cn) ctx.native = cn;
   else { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; }
   return ctx.native;
+}
+
+// An Orca row that mirrors a mesh order (body = cm.order_prefix, a sequence number, a newline, the order): the order itself is counted by
+// the mesh inbox and the copy is never marked handled natively, so it is not unread mail of its own.
+function cgOrderCopy(row) {
+  var body = row && typeof row.body === 'string' ? row.body : '', prefix = ah.cfg('cm.order_prefix');
+  if (!prefix || body.indexOf(prefix) !== 0) return false;
+  var nl = body.indexOf('\n'), seq = nl < 0 ? '' : body.slice(prefix.length, nl);
+  return /^[0-9]+$/.test(seq) && parseInt(seq, 10) > 0;
 }
 
 // How many of the native queue's pending messages the child's last pull found to be wake prompts: the wake-tick marker's field while
@@ -684,6 +706,11 @@ function cgGate(p, root, l) {
   cgWriteState(ctx, Object.assign({}, state, { lastBlockAt: ctx.now, lifetimeCapLogged: false }));
 
   var cli = l.cli, rid = cgResolvedId(), args = { cli: cli, id: rid };
+  if (pending === 'unknown' && !durableUnknown) {
+    var host = ah.harness.name();
+    args.probe = host !== null && ah.cfg('devswarm_gates.cg_probe_harnesses').indexOf(host) < 0
+      ? host : [ah.cfg('devswarm_gates.cg_probe_program')].concat(ah.cfg('devswarm_gates.cg_probe_args')).join(' ');
+  }
   var prefix = pending === true ? text.render(ah.cfg('devswarm_gates.cg_inbox_pending'), args)
     : durableUnknown ? text.render(ah.cfg('devswarm_gates.cg_inbox_durable_unknown'), { cli: cli, id: rid, reason: cgDurable(ctx).reason })
     : pending === 'unknown' ? text.render(ah.cfg(nativeOnlyUnknown ? 'devswarm_gates.cg_inbox_native_only' : 'devswarm_gates.cg_inbox_native_unknown'), args)

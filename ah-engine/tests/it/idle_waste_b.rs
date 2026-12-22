@@ -62,6 +62,30 @@ fn probe(h: &Home, expr: &str, extra: &[(&str, &str)]) -> String {
     );
     h.check("devswarm-parent-inbox", &serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":"s1"}), extra)
 }
+#[test]
+fn par1213_parent_warning_caps_stale_and_folded_unread_per_partition() {
+    let h = Home::new("shared-unread");
+    let expr = r#"(function () {
+      ahHost.piSnap = function () { return '{"readable":false}'; };
+      ahHost.piFold = function () { return '{"to":"child"}'; };
+      ahHost.piRow = function () { return '{}'; };
+      ahHost.piActivity = function () { return '{"ts":null}'; };
+      function warning(child, ghost) {
+        ah.mesh.ownReader = function (key, id, inbox, cursor, count) {
+          return {reader:true, state:'ok', shared:count && inbox === id && cursor === id ? (id === 'child' ? child : ghost) : null};
+        };
+        var ctx = {home:spawn.osHome(), key:'repo', primaryId:'primary', now:ah.clock.now(), sid:'s1', newest:{}};
+        var rows = {child:{directUnread:8,inboxPath:'child',cursorPath:'child'},
+          'primary-12345678':{directUnread:2,inboxPath:'primary-12345678',cursorPath:'primary-12345678'}};
+        var roster = piRoster(ctx, {workspaces:rows});
+        return roster.attention.length ? roster.attention[0].unread : 0;
+      }
+      return [warning(2,0),warning(0,0),warning(0,1),warning(null,null),warning(12,4)].join(',');
+    })()"#;
+    assert_eq!(probe(&h, expr, &[]).trim(), "2,0,1,10,10");
+    assert_eq!(probe(&h, expr, &[("ANTIHALL_DEVSWARM_PARENT_GATE_SHARED_COUNT", "0")]).trim(), "10,10,10,10,10");
+}
+
 fn cell(parked: bool) -> String {
     format!("piPlanCell(spawn.osHome(), {{key:'p1',label:'step',extras:0}}, false, 'working', {parked})")
 }

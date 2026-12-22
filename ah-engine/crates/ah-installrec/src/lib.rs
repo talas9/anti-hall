@@ -194,13 +194,13 @@ pub struct Words<'a> {
 
 /// `w` with each home spelling replaced by `home`, whole words only: `$HOME_OLD` is another variable and stays as written (it then
 /// fails to resolve and is reported).
-fn expand_home(w: &str, home: &str, vars: &[&str]) -> String {
+pub fn expand_home(w: &str, home: &str, vars: &[&str]) -> String {
     let (mut out, mut i) = (String::new(), 0);
     while i < w.len() {
         let rest = w.get(i..).unwrap_or_default();
-        let hit = vars
-            .iter()
-            .find(|v| rest.strip_prefix(**v).is_some_and(|after| v.ends_with('}') || !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')));
+        let hit = vars.iter().find(|v| {
+            !v.is_empty() && rest.strip_prefix(**v).is_some_and(|after| v.ends_with('}') || !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+        });
         match hit {
             Some(v) => {
                 out.push_str(home);

@@ -246,7 +246,7 @@ doc = "The input fields a task tool call may name its task id in, in order: the 
 value = ["taskId", "id", "task_id"]
 
 [taskstate.skipped_row_types]
-doc = "The transcript row types the task model does not read: rows that replay a request's whole message array (the `api-request-blob` rows), which carry copies of task tool uses and of their results for tasks the conversation has long settled, so reading them makes ghost or stale tasks. Every other row type, an unknown, empty, missing or non-string one included, is read as conversation (a skipped real row could let a Stop through with a task open)."
+doc = "The task model and shared transcript readers skip these outer row types before counting tool calls or filling row windows. They replay a request's whole message array (the `api-request-blob` rows), which carry copies of task tool uses and of their results for tasks the conversation has long settled, so reading them makes ghost or stale tasks. Every other row type, an unknown, empty, missing or non-string one included, is read as conversation (a skipped real row could let a Stop through with a task open)."
 value = ["api-request-blob"]
 
 [taskstate.tools_collect_keys]
@@ -423,7 +423,7 @@ unit = "bytes"
 
 [task_guard.summary]
 doc = "One-line description of the task-guard check in the generated reference."
-value = "Stop gate: blocks a Stop while tasks are open (the idle-neglect block when dispatchable work has no running agent, else the generic block), with the loop state, the per-prompt budget and the OMC and live-agent steps aside of the Node hook; hands a Stop whose answer needs the DevSwarm app database to Node."
+value = "Stop check: open tasks are noted by default, not blocked (silent in Orca chat; held only where task_guard.host_mode says block). An ignored prune advisory or a priority tag outside P0-P3 still blocks a Stop, capped. The text is the idle-neglect one when dispatchable work has no running agent, else the generic one, with the loop state, the per-prompt budget and the OMC and live-agent steps aside of the Node hook; hands a Stop whose answer needs the DevSwarm app database to Node."
 
 [task_guard.guard_name]
 doc = "The guard id of task-guard (the skip key and the message prefix)."
@@ -485,6 +485,10 @@ value = ["idle", "no-agents"]
 doc = "The loop state file's field for the hash of the last blocked set."
 value = "hash"
 
+[task_guard.state_note_hash_key]
+doc = "The loop state file's field for the hash of the last set shown as a note (host_mode note); kept apart from the block hash, count and cap so a note never spends a block."
+value = "noteHash"
+
 [task_guard.state_blocks_key]
 doc = "The loop state file's field for the number of blocks made in the current cap_scope window."
 value = "blocks"
@@ -506,7 +510,7 @@ doc = "Advise instead of blocking Stop when a non-coordinator task owner names a
 value = true
 
 [task_guard.lane_owner]
-doc = "true (default): a task whose owner names another live session of the host's session registry (agent_tracker.paths.sessions) counts as owned at Stop, like a live DevSwarm workspace: the owner matches that session's name, its working folder's name, or the end of its working path, and its process must be alive. A dead, unknown or unreadable lane stays unowned. False: only this session's own agents and DevSwarm workspaces count."
+doc = "true (default): a task whose owner names another live session of the host's session registry (agent_tracker.paths.sessions) counts as owned at Stop, like a live workspace: the owner matches that session's name, its working folder's name, or the end of its working path, and its process must be alive. A dead, unknown or unreadable lane stays unowned. False: only this session's own agents and workspaces count."
 value = true
 
 [task_guard.lane_owner_min]
@@ -529,7 +533,7 @@ value = 65536
 min = 256
 
 [task_guard.advise_unmatched_owners]
-doc = "Advise instead of blocking Stop when a non-coordinator task owner names no agent, tracked agent or live DevSwarm workspace this session can see. False (the default) blocks such a task like any open task, as the Node task-guard did."
+doc = "Advise instead of blocking Stop when a non-coordinator task owner names no agent, tracked agent or live workspace this session can see. False (the default) blocks such a task like any open task, as the Node task-guard did."
 value = false
 
 [task_guard.unresolved_owner_advisory]
@@ -548,7 +552,7 @@ doc = "JavaScript regex source (case-insensitive) of an owner that is the orches
 value = '^(main|orchestrator|coordinator)$'
 
 [task_guard.workspace_prefix_re]
-doc = "JavaScript regex source (case-insensitive) of the prefix removed from an owner before it is looked up as a DevSwarm workspace."
+doc = "JavaScript regex source (case-insensitive) of the prefix removed from an owner before it is looked up as a workspace."
 value = '^(workspace|ws|devswarm)\s*[:#]\s*'
 
 [task_guard.priority_rank_re]
@@ -714,6 +718,10 @@ value = "apply_patch"
 doc = "The first line of the idle-neglect block; `{n}` is how many tasks, `{list}` the listed ones, `{more}` the tail."
 value = "{n} open tasks have no agent working on them."
 
+[task_guard.idle_what_agents]
+doc = "task_guard.idle_what when a worker is running or known (a fresh heartbeat, a running transcript agent, a tracked agent) or the liveness read is incomplete: the tasks are not claimed to have no agent at all, only to match none of the running ones. Same placeholders."
+value = "{n} open tasks are matched by no running agent."
+
 [task_guard.idle_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
 value = "Never stop with tasks idle: assign each to an agent or say why."
@@ -724,7 +732,7 @@ value = "Work that could run in parallel is sitting idle."
 
 [task_guard.devswarm_hint]
 doc = "The DevSwarm sentence added to the idle-neglect block's do-instead line while the app database shows a live workspace; `{upd}` is the task update tool."
-value = " If a DevSwarm workspace has it, set the owner ({upd} owner) to that workspace's title."
+value = " If a workspace has it, set the owner ({upd} owner) to that workspace's title."
 
 [task_guard.idle_instead]
 doc = "The do-instead line of the idle-neglect block; `{cap}` is the parallel cap, `{upd}` the task update tool, `{devswarm}` the DevSwarm sentence (or nothing)."
@@ -749,6 +757,14 @@ value = "finish the pending tasks before stopping."
 [task_guard.generic_allowed]
 doc = "The allowed-here line of the generic block; `{upd}` is the task update tool."
 value = "a task that is truly blocked: mark it with {upd} (blockedBy an open task, or metadata.blockedOn 'owner'); it is then no longer listed."
+
+[task_guard.host_mode]
+doc = "What the open-task and idle-task Stop check (incl. the lapsed-hold re-confirm) does, per serving host. Only Orca chat uses the Orca mode. A TUI in an Orca pane uses `default`. `off`: silent, no block and no text (Orca chat does not show the task list). `note`: the same text is shown as a system message (task_guard.note_json), never a Stop hold. `block`: the Stop is held (task_guard.block_json), the old behaviour."
+value = { default = "note", orca = "off" }
+
+[task_guard.note_json]
+doc = "The stdout line of the open-task or idle-task check in form note; `{reason}` is the text as a JSON string."
+value = "{\"systemMessage\":{reason}}\n"
 
 [task_guard.block_json]
 doc = "The stdout line of a block; `{reason}` is the reason as a JSON string."
@@ -1982,9 +1998,17 @@ min = 1
 doc = "First line of the R-idle idle block; `{n}` tasks, `{ids}` the ids (#<id>), `{more}` the tail (idle_rule.what_lapsed replaces it when a listed task has a lapsed blockedOn). Kept short: the visible line is cut near 115 units."
 value = "{n} open tasks idle, no live agent, no blocked reason: {ids}{more}."
 
+[idle_rule.what_idle_agents]
+doc = "idle_rule.what_idle when a background agent of this session is running: the tasks match no running agent by owner, id or description, but agents are working, so it does not claim there is none. Same placeholders."
+value = "{n} open tasks match no running agent or blocked reason: {ids}{more}."
+
 [idle_rule.what_open]
 doc = "First line of the R-idle generic block; same placeholders as what_idle (idle_rule.what_lapsed replaces it when a listed task has a lapsed blockedOn)."
 value = "{n} open tasks unfinished, none has a live agent or a blocked reason: {ids}{more}."
+
+[idle_rule.what_open_agents]
+doc = "idle_rule.what_open when a worker is running or known, or the liveness read is incomplete (as idle_rule.what_idle_agents): it never says that no agent is live. Same placeholders."
+value = "{n} open tasks unfinished, none matches a running agent or a blocked reason: {ids}{more}."
 
 [idle_rule.instead]
 doc = "The step that clears the block, in the instead line (kept under 115 units so it stays visible); `{upd}` the task update tool, `{first}` the first listed id."
@@ -2413,7 +2437,7 @@ doc = "Advisory accompanying priority selection of a saved backlog task."
 value = "The higher-priority task enters the window automatically."
 
 [task_window.what_owner]
-doc = "Block: an in-progress task with no owner; `{id}` the task id."
+doc = "Advice for an in-progress task with no owner; `{id}` the task id."
 value = "task {id} goes in progress with no owner."
 
 [task_window.instead_owner]

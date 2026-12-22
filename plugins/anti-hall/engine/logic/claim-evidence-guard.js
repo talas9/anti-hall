@@ -29,6 +29,7 @@ function ceCommands(tp, n) {
   if (items === null) return null;
   var uses = [];
   for (var i = 0; i < items.length; i++) {
+    if (items[i].length < 2) continue; // Unresolved and null rows carry only a sentinel.
     var u = items[i][1];
     for (var j = 0; j < u.length; j++) uses.push(typeof u[j][2] === 'string' ? u[j][2] : '');
   }
@@ -336,10 +337,14 @@ function ceCountFired(rule) {
 function ceTurnCalls(tp, n) {
   var lines = ah.fs.tailLines(tp, ah.cfgNum('claim_ledger.window_bytes'), true, ['tool_use', 'tool_result']);
   if (lines === null) return null;
+  // This reader uses raw file lines to join outputs to tool uses. Apply
+  // the same outer-row policy as toolUseScan before collecting either.
+  var skipped = ah.cfg('taskstate.skipped_row_types');
   var uses = [], outs = {}, errs = {}, aids = {};
   for (var i = 0; i < lines.length; i++) {
     var e;
     try { e = JSON.parse(lines[i]); } catch (x) { continue; }
+    if (e && skipped.indexOf(e.type) >= 0) continue;
     var c = e && e.message && e.message.content;
     if (!Array.isArray(c)) continue;
     for (var j = 0; j < c.length; j++) {

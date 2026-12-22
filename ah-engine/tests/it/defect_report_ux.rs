@@ -62,3 +62,35 @@ fn help_lists_classes_and_severities() {
         assert!(out.contains(w), "help names {w}: {out}");
     }
 }
+
+/// `defect dogfood` appends one JSON line per report to the dogfood inbox (the report route of every role and state); a report with no
+/// text is refused with its usage and writes nothing; a backtick inside single quotes is kept as written.
+#[test]
+fn dogfood_appends_one_line_to_the_inbox() {
+    let tag = "dogfood";
+    let inbox = crate::common::testtmp::path(format!("ah-defect-ux-{}-{tag}", std::process::id())).join(".anti-hall").join("dogfood-inbox.ndjson");
+    let (out, err, code) = run(
+        tag,
+        &["dogfood", "--check", "ctxbudget.ah_block", "--text", "refused `ListAgents` past the stop", "--context", "Primary", "--count", "2", "--json"],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("\"queued\""), "{out}");
+    let (_, _, code) = run(tag, &["dogfood", "second", "report"]);
+    assert_eq!(code, 0);
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(&inbox).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0]["check"], "ctxbudget.ah_block");
+    assert_eq!(lines[0]["text"], "refused `ListAgents` past the stop");
+    assert_eq!(lines[0]["count"], 2);
+    assert_eq!(lines[1]["text"], "second report");
+    assert_eq!(lines[1]["count"], 1);
+    for k in ["ts", "project", "from", "context"] {
+        assert!(lines[0].get(k).is_some(), "{k}: {:?}", lines[0]);
+    }
+    let (_, err, code) = run(tag, &["dogfood", "--check", "x"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("defect dogfood"), "{err}");
+    assert_eq!(std::fs::read_to_string(&inbox).unwrap().lines().count(), 2, "a refused report writes nothing");
+    let (_, _, code) = run(tag, &["dogfood", "--bogus", "x"]);
+    assert_eq!(code, 1, "unknown flags are refused");
+}

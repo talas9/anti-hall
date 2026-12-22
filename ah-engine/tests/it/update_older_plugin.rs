@@ -392,6 +392,10 @@ fn rig(tag: &str) -> Rig {
 fn rig_without(tag: &str, dropped: &[(&str, &str)]) -> Rig {
     let (installed, tree) = (lab(&format!("{tag}-installed")), lab(&format!("{tag}-tree")));
     drop_keys_everywhere(&installed, dropped);
+    installed_rig(installed, tree)
+}
+
+fn installed_rig(installed: Lab, tree: Lab) -> Rig {
     std::fs::create_dir_all(&installed.state).unwrap();
     let record = serde_json::json!({
         ah_engine::bootstrap::INSTALL_ROOT_FIELD: installed.root.display().to_string(),
@@ -543,8 +547,233 @@ fn an_install_never_aborts_on_a_key_the_installed_plugin_lacks() {
         let r = rig_without(tag, dropped);
         for (extra, env) in [(&["--owner-force"][..], &[][..]), (&[][..], &[][..]), (&["--owner-force"][..], &CHILD[..])] {
             let (code, out, err) = update(&r, &r.tree.root, extra, env);
-            assert!(!err.contains("is not shipped") && !out.contains("is not shipped"), "aborted on a key the installed plugin lacks ({extra:?}, {env:?}): {out} {err}");
+            assert!(
+                !err.contains("is not shipped") && !out.contains("is not shipped"),
+                "aborted on a key the installed plugin lacks ({extra:?}, {env:?}): {out} {err}"
+            );
             assert!(code != 134 && code != 70, "exit {code} ({extra:?}, {env:?}): {out} {err}");
         }
+    }
+}
+
+const RELEASE: &str = "ea0d2eee71a605babe4b98cd8d07a169a6d6d103"; // v0.315.0
+
+/// Run the current engine on the exact v0.315.0 defaults, including the original index,
+/// filenames, harness definitions, role policy, pinned files and bundles. Removing new
+/// keys from today's tree alone cannot exercise the five devswarm -> workspace renames.
+#[test]
+fn local_update_starts_on_the_released_0315_plugin() {
+    use std::process::Command;
+    let mut installed = lab("release-0315");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let git = || {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(repo);
+        cmd
+    };
+    if !git().args(["cat-file", "-e", RELEASE]).output().unwrap().status.success() {
+        // Shallow CI checkout. Fetch only the pinned fixture, leaving branches and tags untouched.
+        let fetch = git().args(["fetch", "--no-tags", "--no-write-fetch-head", "--depth=1", "origin", RELEASE]).output().unwrap();
+        assert!(fetch.status.success(), "{fetch:?}");
+    }
+    let archive = installed.top.join("release.tar");
+    let plugin = "plugins/anti-hall";
+    assert!(git().args(["archive", RELEASE, plugin, "--output"]).arg(&archive).status().unwrap().success());
+    assert!(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&installed.top).status().unwrap().success());
+    installed.root = installed.top.join(plugin);
+    let defaults = installed.root.join("engine/defaults");
+    for name in ["gates", "parent", "role", "sup", "wire"] {
+        assert!(defaults.join(format!("devswarm_{name}.toml")).is_file());
+        assert!(!defaults.join(format!("workspace_{name}.toml")).exists());
+    }
+    let r = installed_rig(installed, lab("release-0315-tree"));
+    let before = record(&r);
+    for (extra, env, expected) in [(&[][..], &[][..], 0), (&["--owner-force"][..], &[][..], 0), (&["--owner-force"][..], &CHILD[..], 77)] {
+        let (code, out, err) = update(&r, &r.tree.root, extra, env);
+        assert_eq!(code, expected, "{extra:?}, {env:?}: {out} {err}");
+        if expected == 0 {
+            assert!(out.contains("\"dry_run\":true"), "{out}");
+            assert!(out.contains(&r.tree.root.canonicalize().unwrap().display().to_string()), "{out}");
+        }
+        assert_eq!(record(&r), before);
+    }
+}
+
+/// v0.315.0 is the last release before this change. Drop every later setting, including
+/// future additions to the client. The standing approval that *triggers* a proof came
+/// after the release, so retain its policy for that case only.
+fn owner_rig(grant: bool) -> Rig {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut dropped = vec![("limits.toml", "msg.client_what_timeout"), ("engine.toml", "client.heartbeat_poll_ms")];
+    let git = || {
+        let mut git = std::process::Command::new("git");
+        git.current_dir(repo);
+        git
+    };
+    if git().args(["cat-file", "-e", RELEASE]).output().unwrap().status.success() {
+        let out = git().args(["grep", "--threads=1", "-h", r"^\[", RELEASE, "--", "plugins/anti-hall/engine/defaults/*.toml"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        // Match the loader's flattened keys, including quoted segments such as devswarm_rt."act.auto_archive.executor".
+        let text = String::from_utf8(out.stdout).unwrap().replace('"', "");
+        let released: std::collections::HashSet<_> = text.lines().filter_map(|h| h.strip_prefix('[')?.split_once(']').map(|(k, _)| k)).collect();
+        assert!(released.contains("owner_force.reply_ok") && !released.contains("msg.client_what_write"));
+        // Read the full snapshot: a lazy cache has no source file names.
+        let entries = ah_engine::defaults::with_root(&crate::common::plugin_root(), None, ah_engine::defaults::all).unwrap();
+        for e in entries.iter() {
+            if !released.contains(e.key) && (grant || !matches!(e.key, "roles.standing_forms" | "roles.sw_standing" | "roles.event_standing")) {
+                dropped.push((e.file, e.key));
+            }
+        }
+    } else {
+        // Shallow checkouts and source archives still exercise the failing request path.
+        dropped.push(("messages.toml", "msg.client_what_write"));
+    }
+    rig_without(if grant { "grant" } else { "proof" }, &dropped)
+}
+
+#[test]
+fn deploy_check_proves_the_primary_without_new_hook_client_settings() {
+    check_owner_request(false);
+}
+
+#[test]
+fn deploy_check_consumes_a_grant_without_new_hook_client_settings() {
+    check_owner_request(true);
+}
+
+/// The deploy wrapper exports the NEW plugin, but the gate must run on the trusted OLD one.
+/// Exercise a connected daemon: no socket would return before the first request write.
+fn check_owner_request(grant: bool) {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixListener;
+    use std::time::Duration;
+
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let r = owner_rig(grant);
+    let l = &r.installed;
+    // Role lookup must never contact the host app. An unresolved scratch checkout still needs the daemon proof.
+    let stub = l.top.join("orca");
+    std::fs::copy("/usr/bin/false", &stub).unwrap();
+    let file = ah_engine::harness::load::dirs(&l.root).0.join("orca.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let known = text.lines().find(|line| line.starts_with("known_locations =")).unwrap();
+    let bytes = text.replace(known, &format!("known_locations = [{}]", serde_json::json!(stub)));
+    std::fs::write(&file, &bytes).unwrap();
+    let manifest = ah_engine::defaults::Manifest::path(&l.root);
+    let lines = std::fs::read_to_string(&manifest).unwrap();
+    let sha = ah_engine::hex::sha256_hex(bytes.as_bytes());
+    let rewritten: String =
+        lines.lines().map(|line| if line.ends_with("  harness/orca.toml") { format!("{sha}  harness/orca.toml\n") } else { format!("{line}\n") }).collect();
+    assert_ne!(rewritten, lines);
+    std::fs::write(&manifest, rewritten).unwrap();
+    let mut rec: serde_json::Value = serde_json::from_slice(&record(&r)).unwrap();
+    rec[ah_engine::bootstrap::INSTALL_MANIFEST_FIELD] = serde_json::json!(ah_engine::bootstrap::manifest_pin(&l.root));
+    std::fs::write(l.state.join(ah_engine::bootstrap::INSTALL_FILE), rec.to_string()).unwrap();
+
+    let before = record(&r);
+    let sock = ah_engine::paths::socket_in(&l.state);
+    std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+    let listener = UnixListener::bind(&sock).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let (prefix, yes, no) = if grant {
+        ("CTL owner-force ", "owner_force.reply_ok", "owner_force.reply_no")
+    } else {
+        ("CTL primary-proof ", "primary_proof.reply_ok", "primary_proof.reply_no")
+    };
+    for (reply, expected) in [(ah_engine::defaults::text(no), 77), (ah_engine::defaults::text(yes), 0)] {
+        // The wrapper has no --owner-force. Use the equivalent command directly and request an
+        // override of the dirty-build refusal, which always requires the separate one-shot grant.
+        let mut cmd = if grant {
+            let mut cmd = crate::common::engine_command(BIN);
+            cmd.env("AH_ENGINE_PLUGIN_ROOT", &r.tree.root).args(["update", "--from-local"]).arg(l.top.join("from")).arg("--tree").arg(&r.tree.root).args([
+                "--engine-bin",
+                BIN,
+                "--check",
+                "--force",
+                "--owner-force",
+            ]);
+            cmd
+        } else {
+            let mut cmd = crate::common::engine_command("sh");
+            cmd.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/engine-deploy.sh"))
+                .args(["--check", BIN])
+                .arg(&r.tree.root)
+                .arg("--dir")
+                .arg(l.top.join("from"));
+            cmd
+        };
+        cmd.current_dir(&l.top)
+            .env("HOME", l.top.join("home"))
+            .env("TMPDIR", std::env::temp_dir())
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("AH_ENGINE_DIR", &l.state)
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .env("AH_DEPLOY_ROOTS", &l.root)
+            .env("ORCA_AGENT_SESSION_ID", "scratch")
+            .env("ORCA_CLI_COMMAND", &stub)
+            .env("CLAUDECODE", "1");
+        // Leave the optional hook out: AH_HOOK_BIN may name an unrelated dirty launcher from another branch.
+        let mut child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let mut request = String::new();
+        while child.try_wait().unwrap().is_none() {
+            match listener.accept() {
+                Ok((mut s, _)) => {
+                    s.set_nonblocking(false).unwrap();
+                    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    s.read_to_string(&mut request).unwrap();
+                    if !request.is_empty() {
+                        s.write_all(&ah_engine::frame::encode(ah_engine::frame::Kind::Ok, reply)).unwrap();
+                    }
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                Err(e) => panic!("{e}"),
+            }
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(request.starts_with(prefix), "{request:?} {output:?}");
+        if !grant && expected == 0 && env!("AH_BUILD_VERSION").ends_with(ah_engine::defaults::text("routine.dirty_suffix")) {
+            // The proof must still reach the install routine on a dirty developer build. Its own refusal is intentional.
+            assert_eq!(output.status.code(), Some(3), "{output:?}");
+            let refusal = ah_engine::defaults::text("routine.msg_dirty").split_once("{which}").unwrap().0;
+            assert!(String::from_utf8_lossy(&output.stdout).contains(refusal), "{output:?}");
+        } else {
+            assert_eq!(output.status.code(), Some(expected), "{output:?}");
+        }
+        assert_eq!(record(&r), before);
+    }
+}
+
+/// The updater preserves an edited file. Its pinned fallback also predates version pricing.
+/// Exercise the normal strict loader, not just the updater's permissive older-tree load.
+#[test]
+fn preserved_telemetry_without_version_pricing_keeps_plain_matching() {
+    use ah_engine::telemetry::route::{Price, PriceTable};
+    let l = lab("older-prices");
+    let file = l.root.join("engine/defaults/telemetry.toml");
+    let keys = ["telemetry.price_version_row_re", "telemetry.price_version_tail_re", "telemetry.price_pattern_error"];
+    ah_engine::defaults::with_root(&l.root, None, || {
+        for key in keys {
+            assert!(ah_engine::defaults::text_if_shipped(key).is_some(), "shipped {key}");
+        }
+    })
+    .unwrap();
+    drop_keys_everywhere(&l, &keys.map(|key| ("telemetry.toml", key)));
+    let older = std::fs::read_to_string(&file).unwrap();
+    let check = || {
+        let row = |name: &str, input| (name.to_owned(), Price { input, ..Price::default() });
+        let table = PriceTable::new("fixture", "fixture", vec![row("opus", 9), row("opus-5", 5)]);
+        assert_eq!(table.price("claude-opus-5-7").unwrap().input, 5);
+    };
+    ah_engine::defaults::with_root(&l.root, None, check).unwrap();
+
+    // Neither a malformed regex with no diagnostic template nor a non-string pattern may abort.
+    for value in ["'['", "1"] {
+        let text = format!(
+            "{older}\n[telemetry.price_version_row_re]\ndoc = 'Fixture row.'\nvalue = {value}\n[telemetry.price_version_tail_re]\ndoc = 'Fixture suffix.'\nvalue = '^$'\n"
+        );
+        std::fs::write(&file, text).unwrap();
+        ah_engine::defaults::with_root(&l.root, None, check).unwrap();
     }
 }

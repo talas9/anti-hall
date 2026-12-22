@@ -56,9 +56,9 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller; the daemon's hardened process proof lifts only proven_primary_verbs (a human in a plain terminal keeps them all).
 owner_agent_lock = true
-# `devswarm archive` (mesh) keeps its state. `workspace archive` removes a checkout: the Primary may run it because the engine's own checks
+# `devswarm archive` and `mesh archive` (the same mesh archive) keep its state. `workspace archive` removes a checkout: the Primary may run it because the engine's own checks
 # (harness/retire.rs) refuse whatever would lose work; `worktree rm` itself stays blocked.
-agent_owner_allow = ["devswarm archive", "workspace archive"]
+agent_owner_allow = ["devswarm archive", "workspace archive", "mesh archive"]
 # Process-based Primary proof (#1141). From the caller's REAL process chain (kernel reads; the environment plays no part):
 # nearest agent ancestor A -> parent P (Orca's per-session provider) -> parent H (the Orca app, or its headless agent host under
 # ~/Library/Application Support/orca/daemon-host, LIVE 1.4.291: chats run there, ppid 1) -> ppid(H) = proof_host_ppid.
@@ -78,7 +78,11 @@ primary_proof = "lineage"
 proof_host_ppid = 1
 proof_unique_sid = true
 proof_sid_env = "ORCA_AGENT_SESSION_ID"
-proven_primary_verbs = ["devswarm archive", "workspace archive"]
+# Beyond the archive forms: the workspace work a Primary does for its children, under each spelling that runs the verb. Never here:
+# prune, plan-prune, recover, skip and the other guard switches, `mesh dump`, `mesh migrate` (held like top-level `migrate`), and
+# `merge` (it takes no child id: it acts on the checkout it runs in, and it runs through [ops."workspace.merge"], unavailable on this
+# host, so there is nothing to lift). `create` is the other name of `spawn`.
+proven_primary_verbs = ["devswarm archive", "workspace archive", "mesh archive", "mesh unarchive", "devswarm unarchive", "mesh spawn", "devswarm spawn", "mesh create", "devswarm create", "mesh respawn", "devswarm respawn", "mesh reap-orphans", "devswarm reap-orphans", "mesh reap-stale", "devswarm reap-stale", "mesh reconcile-active", "devswarm reconcile-active", "mesh correct", "devswarm correct", "workspace correct", "mesh nudge", "devswarm nudge", "mesh archive-request", "devswarm archive-request", "workspace archive-request", "mesh primary", "devswarm primary", "workspace primary", "mesh register-primary", "devswarm register-primary", "workspace register-primary", "mesh sync-ui", "devswarm sync-ui", "mesh app-sync", "devswarm app-sync", "mesh retention", "devswarm retention", "workspace retention", "mesh migrate-owner-keys", "devswarm migrate-owner-keys", "workspace migrate-owner-keys", "mesh reconcile"]
 # The session must be LIVE (`agent list --help`, 1.4.291: states working, blocked, waiting, done): a finished chat has no caller, so a
 # provider carrying its id was spawned by something else (P1-1). LIVE 2026-12-05: a chat mid tool call lists as working.
 # The proven chain's host must be a host process Orca itself reports (P1-1c, LIVE 1.4.291 read-only): `terminal-daemon status --json`
@@ -231,7 +235,7 @@ argv = ["terminal", "read", "--terminal", "{id}", "--screen", "--json"]
 timeout_ms = 10000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.terminal" }
 
-# owner_destructive (harness_ops.toml): the host guard says closing a terminal needs the owner.
+# owner_destructive (harness_ops.toml): the owner's request only; `ah-engine agents stop` runs it for the proven Primary of an idle worker it spawned.
 [ops."terminal.close"]
 target = "{id}"
 argv = ["terminal", "close", "--terminal", "{id}", "--json"]
@@ -334,8 +338,8 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 [ops."terminal.list"]
 argv = ["terminal", "list", "--json"]
 timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.terminals[]", truncated = "result.truncated", map = { handle = "handle", worktree_id = "worktreeId", worktree_path = "worktreePath" } }
-# LIVE (1.4.291): rows carry handle, worktreeId, worktreePath. Read by the workspace-reuse-guard to find the checkout of a terminal handle.
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.terminals[]", truncated = "result.truncated", map = { handle = "handle", worktree_id = "worktreeId", worktree_path = "worktreePath", title = "title", tab_id = "tabId", last_output_at = "lastOutputAt" } }
+# LIVE (1.4.291): rows carry handle, worktreeId, worktreePath, title, tabId, lastOutputAt. Read by the workspace-reuse-guard to find the checkout of a terminal handle, and by the tab-close gate (command.js) for the title, the tab id and the last output time of a tab.
 
 # --- messaging ---
 # LIVE (2026-12-02, stripped env, cwd outside Orca):
@@ -349,7 +353,7 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 [ops."msg.inbox"]
 target = "{mailbox}"
 argv = ["orchestration", "inbox", "--terminal", "{mailbox}", "--json"]
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id|messageId", read = "handled" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id|messageId", read = "handled", body = "body" } }
 
 [ops."msg.peek"]
 target = "{mailbox}"
@@ -406,6 +410,7 @@ kind = "unsupported"
 # Command-text guards: host verbs an agent or engine-side watcher must not run by hand.
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
+# `terminal close` stays in this list: command.js relaxes it for ONE literal handle of the main session on an open record of an idle tab it opened, or an owner order naming the tab (tab_close.*, build #1169); every other form of it stays a full block.
 destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon", "orchestration run-use", "orchestration run-create"]
 # Every other Orca 1.4.291 form that cuts or steers another session's running turn (#1260). Refused unless the caller resolves to a role of
 # command.hostcmd_interrupt_roles, which ships EMPTY: no agent may run them, the Primary included, so an interrupt stays a human action.

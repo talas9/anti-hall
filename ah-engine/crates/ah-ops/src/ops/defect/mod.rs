@@ -505,6 +505,52 @@ fn cmd_similar(run: &Run, a: &Args) -> Result<i32, Defer> {
     Ok(0)
 }
 
+/// `defect dogfood`: one report line appended to the dogfood inbox (`defect.dogfood_file` under the base directory), the report route
+/// every role may use in every state. The text is `--text` or the positional words; each text field is cut at `defect.dogfood_text_cap`.
+fn cmd_dogfood(run: &Run, a: &Args) -> Result<i32, Defer> {
+    let cap = defaults::num("defect.dogfood_text_cap") as usize;
+    let field = |k: &str| -> Result<String, Defer> { head16(&a.text(k).unwrap_or_default(), cap) };
+    let words = a.positional.join(" ");
+    let text = if a.truthy("text") { field("text")? } else { head16(&words, cap)? };
+    if text.trim().is_empty() {
+        err(&(defaults::text("defect.usage_dogfood").to_string() + "\n"));
+        return Ok(1);
+    }
+    let env_id = |k: &str| run.env.get(defaults::env_name(k)).filter(|v| !v.is_empty()).cloned();
+    let from = if a.truthy("from") {
+        field("from")?
+    } else {
+        env_id("claude_session_id").or_else(|| env_id("antihall_session_id")).unwrap_or_else(|| defaults::text("defect.unknown_word").to_string())
+    };
+    let count = a.string("count").and_then(parse_int).filter(|n| *n >= 1.0).unwrap_or(1.0);
+    let names = defaults::list("defect.dogfood_fields");
+    let values = [
+        J::Str(store::now_iso()),
+        J::Str(reporter_identity(run, a)?),
+        J::Str(from),
+        J::Str(field("check")?),
+        J::Str(text),
+        J::Str(field("context")?),
+        J::Num(count),
+    ];
+    let line = json::stringify(&J::Obj(names.iter().map(|n| n.to_string()).zip(values).collect()));
+    let file = std::path::Path::new(&run.home).join(defaults::text("paths.base_dir")).join(defaults::text("defect.dogfood_file"));
+    let written = file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+        && std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&file)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes()))
+            .is_ok();
+    let outcome = if written { defaults::text("defect.out_queued") } else { defaults::text("defect.out_write_unverified") };
+    let result = J::Obj(vec![
+        (defaults::text("defect.key_outcome").into(), J::Str(outcome.into())),
+        (defaults::text("defect.key_file").into(), J::Str(file.to_string_lossy().into_owned())),
+    ]);
+    print_result(&result, a.get("json").is_some());
+    Ok(i32::from(!written))
+}
+
 /// `defect <verb> --help`: the verb's flags, and for `report` the classes and severities it accepts (config `defect.help_*`).
 fn help_text(cmd: &str) -> Option<String> {
     let flags: Vec<String> = valid_flags().iter().find(|(c, _)| *c == cmd)?.1.iter().map(|x| format!("--{x}")).collect();
@@ -561,6 +607,7 @@ fn run_inner(p: &Parsed) -> i32 {
         "backfill" => cmd_backfill(&run, &a),
         "recurring" => cmd_recurring(&run, &a),
         "similar" => cmd_similar(&run, &a),
+        "dogfood" => cmd_dogfood(&run, &a),
         _ => {
             err(&(defaults::text("defect.usage").to_string() + "\n"));
             Ok(1)

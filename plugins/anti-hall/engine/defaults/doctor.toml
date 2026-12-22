@@ -1597,8 +1597,24 @@ doc = "A Codex registration still invokes the retired anti-hall shell launcher, 
 value = "Codex hooks point at a missing launcher ({label}: {file}) — run `ah-engine doctor --repair`"
 
 [doctor_msg.codex_node_entries]
-doc = "The Codex hooks file still runs Node-era anti-hall hooks (a `node` command per hook script), whose scripts no longer ship. Placeholders: {label}, {file}, {n} (how many), {first} (the first command)."
-value = "Codex hooks.json ({label}: {file}) still runs {n} Node-era anti-hall hook(s) (first: {first}); they fail on every call because the scripts no longer ship, so no Codex guard runs - Fix: ah-engine install-codex --global (it replaces them and keeps a backup)"
+doc = "Retired scripts in a Codex hook file. Placeholders are {label}, {file}, {n}, {first} and the scope-specific {fix}."
+value = "Codex hooks.json ({label}, {file}) still runs {n} Node-era anti-hall hook(s) (first command {first}). Those scripts no longer ship. {fix} The installer keeps a backup."
+
+[doctor_msg.codex_project_fix]
+doc = "Repair advice for the project hook file."
+value = "Run ah-engine install-codex from the project root."
+
+[doctor_msg.codex_global_fix]
+doc = "Repair advice for the user hook file."
+value = "Run ah-engine install-codex --global."
+
+[doctor.codex_thin_client_re]
+doc = "Match a direct or installer-generated Codex thin client. Capture the executable and event independently of the fallback installer path."
+value = '(?:^|(?:&&|\|\|)\s+)(?:exec\s+)?["\x27]?(?P<client>[^"\x27]*?/\.anti-hall/ah-engine/bin/ah-hook)["\x27]?\s+(?P<event>\w+)\s+--host\s+codex(?:\s|$)'
+
+[doctor_msg.codex_duplicates]
+doc = "The same engine client and matcher occur in both layers for {events}."
+value = "Codex registered the same anti-hall hooks in the project and global hooks.json files. When both are trusted these events can run twice — {events}. Review both sources in /hooks and keep one registration for each."
 
 [doctor_msg.codex_unwired]
 doc = "The Codex hooks file lacks anti-hall's hooks. Placeholder: {label}."
@@ -2655,8 +2671,12 @@ doc = "Placeholders: {file}, {n}, {first}."
 value = "{file} still runs {n} hook command(s) through the retired shell wrapper (first: {first}) - Fix: ah-engine doctor --repair (a backup is kept)"
 
 [doctor_l.msg_health_node_entry]
-doc = "Placeholders: {file}, {n}, {first}."
-value = "{file} runs Node on an entry path ({n} command(s), first: {first}) - Fix: in a plugin hooks.json, update the plugin; in the Codex hooks file run `ah-engine install-codex --global` (it replaces the entries and keeps a backup; --repair does not rewrite them)"
+doc = "Node entry in a launcher doctor scan. Placeholders are {file}, {n}, {first} and {fix}."
+value = "{file} runs Node on an entry path ({n} command(s), first command {first}). {fix}"
+
+[doctor_l.node_install_fix]
+doc = "Advice for absolute plugin and user hook paths in the launcher scan."
+value = "For a plugin hooks.json, update the plugin. For the global Codex hooks.json, run ah-engine install-codex --global. The installer keeps a backup."
 
 [doctor_l.msg_health_hooks_ok]
 doc = "Placeholder: {file}."

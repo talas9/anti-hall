@@ -52,7 +52,8 @@ function decide(p) {
     if ((over === cb.c('ctxbudget.ah_via_pct') || over === cb.c('ctxbudget.ah_via_tokens') || over === cb.c('ctxbudget.ah_via_workspace'))) {
       var hp = cb.orderPath(p);
       var suffix = cb.decisiveSuffixFor(p, cfg, linesOf());
-      w.latch = Object.assign({ fired: true, firedAt: now, firedPct: result.pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: result.pct, lastNagAt: now, softFired: latch.softFired === true });
+      w.latch = Object.assign({ fired: true, firedAt: now, firedPct: result.pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: result.pct, lastNagAt: now, softFired: latch.softFired === true, child: cfg.child === true });
+      if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) w.latch.chatNotice = cb.chatNotice(result, fr.cfg, 'write');
       reason = cb.fire(result, over, p, fr.cfg, hp) + suffix;
       ah.metric('auto_handover_fired', ['via', w.latch.firedVia]);
     }
@@ -74,10 +75,16 @@ function decide(p) {
       if (!nf.via) {
         w.latch = Object.assign({ fired: false }); // dropped back below: re-arm
       } else if (nf.surface === cb.c('ctxbudget.fresh_surfaces').chat) {
-        // the engine clears this session once the handover is saved and current: until then every turn end asks for it, then nothing
-        var saved = cb.savedHandover(p, latch), at = cb.cwdOf(p);
+        // the engine clears this session once the handover is saved and current: repeat only when the required action or urgency changes
+        var saved = cb.savedHandover(p, latch);
         // (past the hard stop a saved one is enough: there is no room to refresh it)
-        if (saved === null || !cb.past(result, nf.cfg, 'hardTokens') && cb.isFresh(linesOf(), saved.mtimeMs, at === null ? null : ah.fs.realpath(at) || at) !== true) reason = cb.fire(result, nf.via, p, nf.cfg, saved === null ? cb.orderPath(p) : saved.filePath);
+        if (saved === null || cb.chatNeedsRefresh(p, result, cfg, saved, linesOf)) {
+          var notice = cb.chatNotice(result, cfg, saved === null ? 'write' : 'refresh');
+          if (notice !== latch.chatNotice) {
+            reason = cb.fire(result, nf.via, p, nf.cfg, saved === null ? cb.orderPath(p) : saved.filePath);
+            w.latch = Object.assign({}, latch, { chatNotice: notice });
+          }
+        }
       } else {
         var fin = function (v) { return typeof v === 'number' && isFinite(v); };
         var lastNagAt = fin(latch.lastNagAt) ? latch.lastNagAt : 0;

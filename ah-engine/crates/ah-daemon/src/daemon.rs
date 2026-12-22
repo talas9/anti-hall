@@ -944,7 +944,7 @@ pub fn handle_request_with(req: &[u8], sh: &Shared, cfg: &crate::cfgstore::Snaps
         // the peer as it was when the request was accepted: its pid and start time (a pid reused since names another process)
         let peer = REQUEST_PEER.with(std::cell::Cell::get).zip(REQUEST_PEER_START.with(std::cell::Cell::get));
         let answer = crate::primproof::ctl_answer(args, peer);
-        return (Reply::Ok(answer.into()), After::Continue);
+        return (Reply::Ok(answer), After::Continue);
     }
     match ctl.map(|_| verb) {
         Some("metrics") => (Reply::Ok(sh.metrics_json(args).to_string()), After::Continue),
@@ -1258,6 +1258,13 @@ fn hook(body: &str, env: &crate::reqenv::RequestEnv, sh: &Shared, cfg: &Config) 
 /// bound to the harness process of the request's sender, and only when the payload names the event it was sent for and the sender
 /// resolves as the main session or a harness's Primary (`ownerforce::record_consent`; the request environment carries the socket peer).
 fn owner_consent(meta: &crate::dispatch::native::Meta, p: &serde_json::Value) {
+    // every turn boundary of a session (a prompt of any kind, a stop, a session start) is marked first: a prompt recorded before it
+    // is no longer the session's current turn (chain-of-command's owner lift reads only the current one)
+    if defaults::list("owner_force.turn_events").contains(&meta.event.as_str())
+        && let Some(session) = p.get("session_id").and_then(|v| v.as_str())
+    {
+        crate::ownerforce::note_turn(session);
+    }
     if !defaults::list("owner_force.prompt_events").contains(&meta.event.as_str()) {
         return;
     }
@@ -1337,7 +1344,11 @@ mod not_typed_tests {
         let mail = json!({"prompt": "──── From: ORCA_SESSION_ID:A (orca_session_id:a) (status) ────\nSubject: x\nbody"});
         assert_eq!(not_typed(ev, &env("chat-b"), &mail, now), Some("owner_force.reason_notice_turn"), "mail is a notice turn");
         for order in ["Continue from the handover at /x/HANDOVER.md", "anti-hall: this session was cleared at its context point. Continue"] {
-            assert_eq!(not_typed(ev, &env("chat-b"), &json!({"prompt": order}), now), Some("owner_force.reason_notice_turn"), "the engine's own order: {order}");
+            assert_eq!(
+                not_typed(ev, &env("chat-b"), &json!({"prompt": order}), now),
+                Some("owner_force.reason_notice_turn"),
+                "the engine's own order: {order}"
+            );
         }
         let plain = crate::reqenv::RequestEnv::from_pairs([("HOME", "/nonexistent-home")]);
         assert_eq!(not_typed(ev, &plain, &typed, now), None, "outside Orca nothing changes");
@@ -3329,6 +3340,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn answer_backpressure_waits_for_the_client_to_drain_the_socket() {
+        let (mut server, mut client) = UnixStream::pair().unwrap();
+        server.set_nonblocking(true).unwrap();
+        let mut filled = 0;
+        loop {
+            match server.write(&[0; 8192]) {
+                Ok(0) => panic!("closed socket"),
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        let mut cfg = Config::from_env();
+        cfg.write_deadline = Duration::from_secs(5);
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let mut buf = Vec::new();
+            client.read_to_end(&mut buf).unwrap();
+            buf
+        });
+        let reply = Reply::Ok("verdict".into());
+        assert!(write_reply_after(&mut server, b"prefix", &reply, &cfg));
+        drop(server);
+        let received = reader.join().unwrap();
+        assert_eq!(&received[filled..], [b"prefix".as_slice(), &reply.frame()].concat());
+    }
+
+    #[test]
     fn rollup_reply_is_cut_to_the_newest_buckets_that_fit() {
         let rows: Vec<_> = (0..40).map(|i| serde_json::json!({"bucket_ms": i, "pad": "x".repeat(1000)})).collect();
         let mut v = serde_json::json!({"running": true, "rollups": rows});
@@ -3728,6 +3767,62 @@ mod tests {
             let _ = handle_request(req.as_bytes(), &sh);
             assert_eq!(ctl(&["--owner-force"]), refused, "a {op} message revived a used grant");
         }
+        crate::ownerforce::set_anchor_override(None);
+        crate::ownerforce::set_nested_override(None);
+    }
+    /// T-388 A: the owner's typed prompt is the session's CURRENT turn only until any other turn begins. Agent mail, a task
+    /// notification, a mesh tick, a teammate, Orca mail, the engine's resume order, an Orca agent turn (the store says no person typed
+    /// it), a Stop (a hook may turn it into a continuation) and a session start each end it; a fresh typed prompt starts a new one.
+    /// Owner force's own consent window is not changed by any of them.
+    #[test]
+    fn the_owners_turn_is_current_only_until_any_other_turn_begins() {
+        crate::ownerforce::arm(None);
+        crate::ownerforce::set_anchor_override(Some((4343, 78)));
+        crate::ownerforce::set_nested_override(Some(false));
+        let sh = shared();
+        let session = format!("of-turn-{}", std::process::id());
+        let plain = serde_json::json!({"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"});
+        // an Orca chat whose own store says an agent, not a person, submitted "agent words"
+        let dir = crate::testtmp::path(format!("ah-owner-turn-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale scratch directory
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = rusqlite::Connection::open(dir.join(defaults::text("owner_force.origin_db_file"))).unwrap();
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT, provider_item_id TEXT);").unwrap();
+        let body = serde_json::json!({"blocks": [{"type": "text", "text": "agent words"}]});
+        c.execute(
+            "INSERT INTO journal_submission_attempts VALUES ('chat-t', 1, ?1, 1, ?2, NULL)",
+            rusqlite::params![crate::health::now_ms() as i64 - 10, body.to_string()],
+        )
+        .unwrap();
+        drop(c);
+        let mut orca = plain.clone();
+        orca[defaults::text("owner_force.origin_db_session_env")] = serde_json::json!("chat-t");
+        orca[defaults::text("owner_force.origin_db_dir_env")] = serde_json::json!(dir.to_str().unwrap());
+        let send = |env: &serde_json::Value, event: &str, text: &str| {
+            let payload = serde_json::json!({"session_id": session, "cwd": "/", "hook_event_name": event, "prompt": text});
+            let req = format!("D 0.1.0\n{}\n{payload}", serde_json::json!({"host": "claude", "event": event, "env": env}));
+            handle_request(req.as_bytes(), &sh)
+        };
+        let current = || crate::ownerforce::current_prompt_for(&session);
+        assert_eq!(current(), None, "no turn marked: no owner turn (fail closed)");
+        let ups = "UserPromptSubmit";
+        for (env, event, text, what) in [
+            (&plain, ups, "<task-notification>\n<task-id>b1</task-id>", "a task notification"),
+            (&plain, ups, "ah-engine mesh inbox tick primary-x --quiet", "a mesh tick"),
+            (&plain, ups, "<teammate-message teammate_id=\"w\">hi</teammate-message>", "a teammate"),
+            (&plain, ups, "──── From: ORCA_SESSION_ID:A (orca_session_id:a) (status) ────\nSubject: x\nbody", "agent mail through Orca"),
+            (&plain, ups, "Continue from the handover at /x/HANDOVER.md", "the engine's resume order"),
+            (&orca, ups, "agent words", "an Orca agent turn"),
+            (&plain, "Stop", "", "a Stop"),
+            (&plain, "SessionStart", "", "a session start"),
+        ] {
+            send(&plain, ups, "please fix the lane yourself");
+            assert_eq!(current().as_deref(), Some("please fix the lane yourself"), "the owner's typed prompt is the current turn ({what})");
+            send(env, event, text);
+            assert_eq!(current(), None, "{what} ends the owner's turn");
+            assert!(crate::ownerforce::prompt_for(&session).is_some(), "{what}: owner force's own window is unchanged");
+        }
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup of a scratch directory
         crate::ownerforce::set_anchor_override(None);
         crate::ownerforce::set_nested_override(None);
     }

@@ -450,6 +450,24 @@ fn watcher_session(a: &Agent) -> bool {
     (a.kind == kind_name("main") || a.kind == kind_name("workspace")) && !a.gone
 }
 
+/// A signal the serving host of this agent's session never wants (`agent_tracker.host_silent`: signal names per harness): Orca delivers its
+/// own idle and task reminders, so the tracker raises none of them there. The host is the agent's own session's (a child's is its parent's),
+/// never the observer's; an agent with no live process known follows the caller's environment.
+fn host_silent(env: &Env, st: &State, a: &Agent, signal: &str) -> bool {
+    let table = defaults::raw("agent_tracker.host_silent");
+    let Some(rows) = table.as_table() else { return false };
+    if !rows.iter().any(|(_, l)| l.strings().contains(&signal)) {
+        return false;
+    }
+    let pid = if a.pid != 0 { a.pid } else { st.agents.get(&a.parent).map_or(0, |p| p.pid) };
+    let Some(host) = env.host_of(pid).name().map(str::to_string) else { return false }; // an unknown host is never silenced
+    let silent = rows.iter().any(|(h, l)| *h == host && l.strings().contains(&signal));
+    if silent {
+        crate::metrics::bump("agent_signal_exempt", &[("signal", signal), ("reason", defaults::text("agent_tracker.host_silent_reason"))]);
+    }
+    silent
+}
+
 /// The wake watcher is switched off (agents.wakeWatch=false): said once per session, never silently (signal `monitor_off`).
 fn monitor_off(env: &Env, a: &Agent) -> Option<Raised> {
     (watcher_session(a) && !wake_switch(env, a)).then(|| (0, String::new()))
@@ -457,12 +475,18 @@ fn monitor_off(env: &Env, a: &Agent) -> Option<Raised> {
 
 /// The wake-watch switch that governs this session: a DevSwarm workspace follows devswarm.wakeWatch, a main session agents.wakeWatch.
 fn wake_switch(env: &Env, a: &Agent) -> bool {
-    env.switch(wake_switch_key(a))
+    env.switch_by_host(wake_switch_key(a), a.pid)
 }
 
 /// The defaults key of the switch entry that governs this session's wake-watch.
 fn wake_switch_key(a: &Agent) -> &'static str {
     if a.kind == kind_name("workspace") { "agent_tracker.wake_setting_devswarm" } else { "agent_tracker.wake_setting" }
+}
+
+/// `section.key` of the switch that governs this session's wake-watch (named in its reminders).
+fn wake_setting_name(a: &Agent) -> String {
+    let e = defaults::raw(wake_switch_key(a));
+    format!("{}.{}", e.str_field("section"), e.str_field("key"))
 }
 
 /// A live session whose wake watcher is down. The harness starts the watcher once and a Monitor lives at most 30 minutes, so a dead one
@@ -844,6 +868,9 @@ fn underparallel(env: &Env, a: &Agent, st: &State, tasks: &[Task], now: u64) -> 
 fn raise(env: &Env, a: &Agent, st: &State, tasks: &[Task], all: &[Task], now: u64) -> BTreeMap<&'static str, Raised> {
     let mut out = BTreeMap::new();
     for s in defaults_signals() {
+        if host_silent(env, st, a, s) {
+            continue;
+        }
         let r = match s {
             "hung" => hung(a, now),
             "looping" => looping(a),
@@ -920,17 +947,50 @@ fn series(env: &Env, a: &mut Agent) {
 
 fn trim_series(env: &Env) {
     let path = env.dir().join(pth("series"));
-    let Ok(t) = std::fs::read_to_string(&path) else { return };
-    if t.len() as u64 <= lim("series_max_bytes") {
+    trim_series_file(&path, lim("series_max_bytes"), env.now_ms.saturating_sub(lim("series_retention_ms")));
+}
+
+fn trim_series_file(path: &std::path::Path, cap: u64, cutoff: u64) {
+    if !std::fs::metadata(path).is_ok_and(|m| m.len() > cap) {
         return;
     }
-    let cutoff = env.now_ms.saturating_sub(lim("series_retention_ms"));
-    let mut keep: Vec<&str> =
-        t.lines().filter(|l| serde_json::from_str::<serde_json::Value>(l).ok().and_then(|v| v["t"].as_u64()).is_some_and(|x| x >= cutoff)).collect();
-    if keep.iter().map(|l| l.len() as u64 + 1).sum::<u64>() > lim("series_max_bytes") {
-        keep.drain(..keep.len() / 2);
+    let Ok(bytes) = std::fs::read(path) else { return };
+    if bytes.len() as u64 <= cap {
+        return;
     }
-    crate::discard::harmless(crate::atomic::write(&path, keep.join("\n") + "\n")); // keep: the next tick trims again
+    let t = String::from_utf8_lossy(&bytes);
+    let recent = t.lines().rev().filter(|l| serde_json::from_str::<serde_json::Value>(l).ok().and_then(|v| v["t"].as_u64()).is_some_and(|x| x >= cutoff));
+    crate::discard::harmless(crate::atomic::write(path, crate::health::retained_log(recent, cap, usize::MAX))); // keep: the next tick trims again
+}
+
+#[test]
+fn series_trim_reserves_space_even_if_expiry_alone_would_clear_the_trigger() {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+    let path = crate::testtmp::path(format!("agent-series-{}.jsonl", std::process::id()));
+    let row = |n| format!("{{\"t\":{n}}}\n");
+    let cap = 100 * row(100).len();
+    // Discarding one expired and one malformed row would leave 99% of the cap.
+    let recent = (100..199).map(row).collect::<Vec<_>>();
+    let mut bytes = format!("{}{}", recent.concat(), row(99)).into_bytes();
+    bytes.extend_from_slice(b"{\"t\":199,\"name\":\"cut \xe2\x82");
+    crate::atomic::write(&path, bytes).unwrap();
+    trim_series_file(&path, cap as u64, 100);
+    let count = defaults::num("health.log_low_water_pct") as usize;
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), recent[recent.len() - count..].concat());
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    let inode = file.metadata().unwrap().ino();
+    for i in count..100 {
+        file.write_all(row(i + 200).as_bytes()).unwrap();
+        trim_series_file(&path, cap as u64, 100);
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode);
+    }
+    file.write_all(row(300).as_bytes()).unwrap();
+    trim_series_file(&path, cap as u64, 100);
+    assert_ne!(std::fs::metadata(&path).unwrap().ino(), inode);
+    let kept = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(kept.len(), count * row(100).len());
+    assert!(kept.ends_with(&row(300)));
 }
 
 // ---- reminders ----------------------------------------------------------------------------------------------
@@ -1019,17 +1079,22 @@ fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64) -> String {
         "lead_waiting_on_done" => super::lead_wait::text(a, f.evidence, &f.text, a.seen.saturating_sub(a.last_output_ms)),
         "hold_expired" => compliance::hold_render(a, now).0,
         "watcher_missing" => watcher_text(a, f.evidence),
-        "monitor_off" => {
-            let e = defaults::raw(wake_switch_key(a));
-            defaults::render("msg.agent_monitor_off", &[("setting", &format!("{}.{}", e.str_field("section"), e.str_field("key")))])
-        }
+        "monitor_off" => defaults::render("msg.agent_monitor_off", &[("setting", &wake_setting_name(a))]),
         _ if a.ws.as_ref().is_some_and(|w| w.armed == Some(false)) => defaults::render(
             "msg.agent_monitor_unarmed_devswarm",
-            &[("command", &defaults::text("agent_tracker.wake_command")), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms"))],
+            &[
+                ("command", &defaults::text("agent_tracker.wake_command")),
+                ("timeout", &defaults::num("agent_tracker.wake_timeout_ms")),
+                ("setting", &wake_setting_name(a)),
+            ],
         ),
         _ => defaults::render(
             "msg.agent_monitor_unarmed",
-            &[("command", &defaults::text("agent_tracker.wake_command_agents")), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms"))],
+            &[
+                ("command", &defaults::text("agent_tracker.wake_command_agents")),
+                ("timeout", &defaults::num("agent_tracker.wake_timeout_ms")),
+                ("setting", &wake_setting_name(a)),
+            ],
         ),
     };
     capped(&t)

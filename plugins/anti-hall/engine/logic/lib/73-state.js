@@ -465,6 +465,21 @@ var cb = {
   // Node's process reads it. `writes.inferred` is set when the inferred window must be recorded. `opts.fromTranscript` measures from the
   // transcript first (a caller that already found the stored reading may be one turn old); the stored reading answers only when that
   // measure has no known window (the same window the stored reading carries: readSticky, the env or the inferred mark).
+  explicitWindow: function () {
+    var raw = ah.env.get(cb.c('ctxbudget.context_window_env'));
+    // A partial number (for example 1_000_000) is not a one-token window.
+    return raw && /^\d+$/.test(raw.trim()) && Number.isSafeInteger(Number(raw)) && Number(raw) > 0 ? Number(raw) : null;
+  },
+  withExplicitWindow: function (reading) {
+    var max = cb.explicitWindow();
+    if (max === null) return reading;
+    if (typeof reading.used === 'number' && isFinite(reading.used)) reading.pct = Math.min(100, 100 * reading.used / max);
+    else if (max !== reading.max) return null;
+    reading.max = max;
+    reading.windowKnown = true;
+    reading.windowLabel = 'env';
+    return reading;
+  },
   getContextPct: function (tp, sessionId, writes, opts) {
     var tag = cb.tagFromSessionId(sessionId);
     var codex = tp && cb.codexPayload({ transcript_path: tp });
@@ -475,7 +490,7 @@ var cb = {
     }
     if (tag) {
       var stored = cb.readStore(tag, cb.n('ctxbudget.pct_fresh_ms'));
-      if (stored) return { pct: stored.pct, used: stored.usedTokens, max: stored.maxTokens, source: 'statusline', estimated: false, windowKnown: true, windowLabel: null };
+      if (stored) return cb.withExplicitWindow({ pct: stored.pct, used: stored.usedTokens, max: stored.maxTokens, source: 'statusline', estimated: false, windowKnown: true, windowLabel: null }) || cb.estimate(tp, tag, writes);
     }
     return cb.estimate(tp, tag, writes);
   },
@@ -493,7 +508,7 @@ var cb = {
     var usage = cb.lastUsage(lines, side);
     if (!usage) return null;
     var used = usage.input + usage.cacheCreate + usage.cacheRead, max, label, known = true;
-    var envMaxRaw = ah.env.get(cb.c('ctxbudget.context_window_env')), envMax = envMaxRaw === null ? NaN : parseInt(envMaxRaw, 10);
+    var envMax = cb.explicitWindow();
     if (isFinite(envMax) && envMax > 0) { max = envMax; label = 'env'; }
     else {
       var sticky = tag ? cb.readSticky(tag) : null, already = tag ? cb.readInferred(tag) : false, over = used > cb.n('ctxbudget.default_window');
@@ -516,15 +531,21 @@ var cb = {
     }
     return v ? v.split(new RegExp('[' + cb.c('ctxbudget.ah_marker_seps').join('') + ']')).map(function (s) { return s.trim(); }).filter(Boolean) : [];
   },
-  resolveEffective: function () {
-    var off = { enabled: false, pct: 0, maxTokens: 0, workspaceMaxTokens: 0, nag: false, nagStepPct: 0, nagQuietMin: 0, gateNewWork: false, gateBudgetPct: 0, decisivePrompt: false, gateHousekeepingMarkers: [] };
+  // Whether the handover is on at all: the environment switch and the setting only (no role, no lookup).
+  enabled: function () {
     var envRaw = ah.env.get(cb.c('ctxbudget.env_pct_off'));
-    if (envRaw !== null && String(envRaw).trim() !== '' && parseInt(envRaw, 10) === 0) return off;
-    if (!ah.settings.bool('ctxbudget.set_ah_enabled')) return off;
+    if (envRaw !== null && String(envRaw).trim() !== '' && parseInt(envRaw, 10) === 0) return false;
+    return ah.settings.bool('ctxbudget.set_ah_enabled');
+  },
+  // The effective settings. `child` (a boolean) is the caller's role when it already knows it; omitted, the role is resolved here.
+  resolveEffective: function (child) {
+    var off = { enabled: false, pct: 0, maxTokens: 0, workspaceMaxTokens: 0, nag: false, nagStepPct: 0, nagQuietMin: 0, gateNewWork: false, gateBudgetPct: 0, decisivePrompt: false, gateHousekeepingMarkers: [] };
+    if (!cb.enabled()) return off;
+    var ws = typeof child === 'boolean' ? child : cb.childWorkspace();
     return {
       enabled: true, pct: ah.settings.num('ctxbudget.set_ah_pct'), maxTokens: Math.floor(ah.settings.num('ctxbudget.set_ah_max_tokens')),
-      // GH #884: a DevSwarm workspace (child) session has its own, lower context ceiling
-      workspaceMaxTokens: cb.childWorkspace() ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0,
+      // GH #884: only an explicit owner preference adds a lower child ceiling
+      workspaceMaxTokens: ws ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0, child: ws,
       nag: ah.settings.bool('ctxbudget.set_ah_nag'), nagStepPct: ah.settings.num('ctxbudget.set_ah_nag_step'), nagQuietMin: ah.settings.num('ctxbudget.set_ah_nag_quiet'),
       gateNewWork: ah.settings.bool('ctxbudget.set_ah_gate'), gateBudgetPct: ah.settings.num('ctxbudget.set_ah_gate_budget'),
       decisivePrompt: ah.settings.bool('ctxbudget.set_ah_decisive'), gateHousekeepingMarkers: cb.markers(),
@@ -569,8 +590,15 @@ var cb = {
     if (!cfg || !cfg.enabled) return cfg;
     var max = result && result.windowKnown !== false && result.max > 0 && isFinite(result.max) ? result.max : null, at = [];
     // Only a rollout supplies the live window. A stored child reading must not invent a late rotation that forbids reads.
-    var limit = cb.codexPayload(p) ? cb.codexLimit() : null;
-    if (limit === null && result && result.source === 'codex-transcript' && cb.codexPayload(p)) limit = cb.n('ctxbudget.codex_fallback_limit');
+    var codex = cb.codexPayload(p), limit = codex ? cb.codexLimit() : null, limitSource = 'codex';
+    if (limit === null && result && result.source === 'codex-transcript' && codex) {
+      limit = cb.n('ctxbudget.codex_fallback_limit');
+      limitSource = 'base';
+      if (cfg.child && max !== null) {
+        var scaled = Math.floor(max * cb.n('ctxbudget.codex_lane_fallback_pct') / 100);
+        if (scaled > limit) { limit = scaled; limitSource = 'scaled'; }
+      }
+    }
     var host = limit !== null ? { at: max === null ? limit : Math.min(limit, max), stated: true } : cb.compactPoint(result, p);
     if (cfg.workspaceMaxTokens > 0) at.push({ via: cb.c('ctxbudget.ah_via_workspace'), n: cfg.workspaceMaxTokens });
     if (max !== null) at.push({ via: cb.c('ctxbudget.ah_via_pct'), n: Math.floor((max * cfg.pct) / 100) });
@@ -581,10 +609,20 @@ var cb = {
     var clear = host === null ? 0 : Math.max(low.n, host.at - cb.n('ctxbudget.clear_margin_tokens'));
     var hard = Math.max(low.n, Math.floor((low.n * ah.settings.num('ctxbudget.set_ah_pretool_block_pct')) / 100));
     if (clear > 0) hard = Math.min(hard, Math.floor((low.n + clear) / 2));
-    return Object.assign({}, cfg, { pointTokens: low.n, pointVia: low.via, pointHost: low.host === true, hardTokens: hard, clearTokens: clear });
+    return Object.assign({}, cfg, { pointTokens: low.n, pointVia: low.via, pointHost: low.host === true, codexLimitSource: codex ? limitSource : null, hardTokens: hard, clearTokens: clear });
   },
   // Whether a reading stands at or past one mark of fit (`key`: hardTokens, clearTokens).
   past: function (result, fit, key) { var used = cb.usedOf(result); return used !== null && !!fit && fit[key] > 0 && used >= fit[key]; },
+  // A prompt and its Stop share the same order. Only a transition to
+  // another action or a more urgent zone warrants another interruption.
+  chatNeedsRefresh: function (p, result, cfg, saved, linesOf) {
+    if (!saved || cb.past(result, cfg, 'hardTokens')) return false;
+    var at = cb.cwdOf(p);
+    return cb.isFresh(linesOf(), saved.mtimeMs, at === null ? null : ah.fs.realpath(at) || at) !== true;
+  },
+  chatNotice: function (result, cfg, action) {
+    return action + ':' + (cb.past(result, cfg, 'clearTokens') ? 'late' : cb.past(result, cfg, 'hardTokens') ? 'hard' : 'point');
+  },
   overThreshold: function (result, cfg) {
     if (!result || !cfg || !cfg.enabled) return null;
     var used = cb.usedOf(result), byPct = typeof result.pct === 'number' && isFinite(result.pct) && result.pct >= cfg.pct;
@@ -594,7 +632,20 @@ var cb = {
   },
   // ---- workspace freshness (GH #1356): ONE decision for every surface ----
   // Whether the session is a child workspace: a DevSwarm or an Orca child (the serving harness's role, else the DevSwarm builder variable).
-  childWorkspace: function () { return spawn.childWorkspace(ah.cfg('devswarm_prompt.branch_env')); },
+  // The role comes from the workspace answer the daemon already holds (spawn.childServed); only a cold role (none held yet) waits for the lookup.
+  childWorkspace: function () { return typeof cb.pinned === 'boolean' ? cb.pinned : spawn.childServed(ah.cfg('devswarm_prompt.branch_env'), true); },
+  // Fixes the role every later cb.childWorkspace() of this call answers (a boolean), so a check that already decided the role renders its
+  // messages and tiers from that one decision and never asks the lookup again; undefined lifts it.
+  pinChild: function (child) { cb.pinned = typeof child === 'boolean' ? child : undefined; },
+  // The last known role for advisory evaluation, without waiting. A stale lead cannot relax the hard stop.
+  // Defer advice only while the first lookup is pending. Failed lookups can retry independently.
+  childRole: function () {
+    var h = spawn.harnessServed(false);
+    if (h === null) { var legacy = ah.env.get(ah.cfg('devswarm_prompt.branch_env')); return { child: legacy !== null && legacy.trim() !== '', defer: false }; }
+    if (h.cold === true) return { child: null, defer: h.uncacheable !== true && h.failed !== true };
+    if (h.unresolved === true) return { child: null, defer: false };
+    return { child: h.child === true, defer: false, staleLead: h.staleLead === true };
+  },
   // The chat id of the session's OWN Orca chat, or null when it is not on the chat surface (the harness is not Orca, no chat mark, no id).
   ownChat: function (p) {
     if (ah.harness.name() !== ah.cfg('auto_rotate.harness')) return null;
@@ -639,16 +690,17 @@ var cb = {
   // The session's surface (ctxbudget.fresh_surfaces): `chat` when the engine can clear it, main session or workspace lead alike (GH #1442),
   // or an Orca chat only its owner can move on; `child` for a child workspace nothing can clear (it finishes and a fresh one continues),
   // `other` for any other main session (for example, a plain terminal).
-  surface: function (p) {
+  // `child`: the caller's role when it already holds it (a boolean); omitted, cb.childWorkspace() decides.
+  surface: function (p, child) {
     var s = cb.c('ctxbudget.fresh_surfaces');
-    return cb.canClear(p) ? s.chat : cb.childWorkspace() ? s.child : cb.orcaChat(p) ? s.chat : s.other;
+    return cb.canClear(p) ? s.chat : (typeof child === 'boolean' ? child : cb.childWorkspace()) ? s.child : cb.orcaChat(p) ? s.chat : s.other;
   },
-  finishes: function (p) { return cb.surface(p) === cb.c('ctxbudget.fresh_surfaces').child; },
+  finishes: function (p, child) { return cb.surface(p, child) === cb.c('ctxbudget.fresh_surfaces').child; },
   // `freshness(p, result, cfg)`: the one decision every surface adapter calls: {surface, action, via, cfg}. Under the point the action is
   // none; from it on every surface gets the same sequence (handover first, then the context ends; never a compaction) and the action
   // differs only by what the surface can do: rotate (the engine clears), finish (a child reports DONE), advise (the owner clears).
   freshness: function (p, result, cfg) {
-    var a = cb.c('ctxbudget.fresh_actions'), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p);
+    var a = cb.c('ctxbudget.fresh_actions'), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg && typeof cfg.child === 'boolean' ? cfg.child : undefined);
     var fit = result ? cb.fit(cfg, result, p) : cfg, via = cb.overThreshold(result, fit);
     return { surface: surface, action: !via ? a.none : surface === s.child ? a.finish : surface === s.chat && cb.canClear(p) ? a.rotate : a.advise, via: via, cfg: fit };
   },
@@ -733,6 +785,8 @@ var cb = {
   // True once the ordered handover is written and the turn only has to end for the clear (GH #1442): the Stop checks that hold a turn for
   // open tasks step aside, because the tasks go on in the next context. Never for a child that finishes: its own gate wants the DONE report.
   clearing: function (p) {
+    // A latch is home-relative. Let the caller adopt or refuse the passwd home first.
+    if (!ah.home()) return false;
     if (!p || typeof p !== 'object' || ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return false;
     var tag = cb.sessionTag(p);
     return !!tag && ah.settings.bool('ctxbudget.set_ah_enabled') && cb.savedHandover(p, cb.readLatch(tag)) !== null && !cb.finishes(p);
@@ -786,7 +840,8 @@ var cb = {
     var pct = num(raw.pct), used = num(raw.usedTokens), max = num(raw.maxTokens), hook = cb.isHookRecord(raw);
     if (pct === null && used === null) return null;
     var known = hook ? raw[cb.c('ctxbudget.pct_hook_known_key')] === true && pct !== null : pct !== null;
-    return { ts: raw.ts, pct: pct === null ? NaN : pct, used: used, max: max === null ? NaN : max, source: hook ? cb.c('ctxbudget.pct_source_hook') : 'statusline', estimated: hook, windowKnown: known, windowLabel: null };
+    var inferred = hook && known && raw[cb.c('ctxbudget.pct_hook_label_key')] === 'inferred-1m';
+    return cb.withExplicitWindow({ ts: raw.ts, pct: pct === null ? NaN : pct, used: used, max: max === null ? NaN : max, source: hook ? cb.c('ctxbudget.pct_source_hook') : 'statusline', estimated: hook, windowKnown: known, windowLabel: inferred ? 'inferred-1m' : null });
   },
   // Whether a stored reading stamped `ts` predates the session transcript's last write by more than auto_rotate.reading_slack_ms (the
   // statusline refreshes just after a write): such a reading may be a turn old, so it must not decide alone. True when the transcript
@@ -984,13 +1039,31 @@ var cb = {
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.refresh_what', { pct: Math.round(pct) }), instead: instead });
   },
   // ---- texts ----
+  pointKey: function (cfg, via) {
+    var key = cfg.pointHost ? cb.c('ctxbudget.ah_point_host') : cb.c('ctxbudget.ah_point_keys')[via] || '';
+    if (!cfg.child) return key;
+    var labels = cb.c('ctxbudget.ah_lane_origin'), overridden;
+    if (cfg.pointHost) {
+      if (!cfg.codexLimitSource) return key;
+      key = labels[cfg.codexLimitSource];
+      overridden = cfg.codexLimitSource === 'codex';
+    } else {
+      var entry = via === cb.c('ctxbudget.ah_via_workspace') ? 'ctxbudget.set_ah_ws_max_tokens'
+        : via === cb.c('ctxbudget.ah_via_pct') ? 'ctxbudget.set_ah_pct' : 'ctxbudget.set_ah_max_tokens';
+      overridden = ah.settings.numOverridden(entry);
+      if (overridden === null) return key;
+    }
+    return text.render(overridden ? labels.overridden : labels.default, { key: key });
+  },
   fire: function (result, via, p, cfg, hp) {
-    var codex = cb.codexPayload(p), w = cb.words(p), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p), used = cb.usedOf(result);
+    var codex = cb.codexPayload(p), w = cb.words(p), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg && typeof cfg.child === 'boolean' ? cfg.child : undefined), used = cb.usedOf(result);
     var k = function (n) { return Math.round((n || 0) / 1000); }, label = '';
-    if (result.estimated) label = result.windowLabel === 'inferred-1m' ? cb.c('ctxbudget.ah_label_inferred') : cb.c('ctxbudget.ah_label_estimated');
+    // Transcript usage can be estimated even when the window is known.
+    if (result.estimated && result.windowLabel === 'inferred-1m') label = cb.c('ctxbudget.ah_label_inferred');
+    else if (result.estimated && result.windowKnown === false) label = cb.c('ctxbudget.ah_label_estimated');
     // the key that set the point is named, so a session (or its Primary) sees where to change it (GH #1427)
     var what = cfg && cfg.pointTokens > 0 && used !== null
-      ? cb.r('ctxbudget.ah_what_point', { usedK: k(used), k: k(cfg.pointTokens), key: cfg.pointHost === true ? cb.c('ctxbudget.ah_point_host') : cb.c('ctxbudget.ah_point_keys')[via] || '', label: label })
+      ? cb.r('ctxbudget.ah_what_point', { usedK: k(used), k: k(cfg.pointTokens), key: cb.pointKey(cfg, via), label: label })
       : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     if (surface === s.child) return cb.childFire(what, p, hp);
     var file = hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '';

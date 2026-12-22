@@ -861,9 +861,25 @@ fn the_header_shows_the_plugin_version_from_a_root_found_by_the_host_variable() 
     d.has("ok", &["anti-hall plugin version 0."]);
 }
 
-/// A process that looks like an engine daemon to the pid check (`<name> serve` on its command line).
-fn fake_serve() -> std::process::Child {
-    Command::new("sh").args(["-c", "sleep 30; :", "ah-engine", "serve"]).stdin(Stdio::null()).spawn().unwrap()
+/// Wait in the shell's own read builtin. A separate sleep would outlive a killed
+/// shell and keep the test runner's output pipes open.
+struct DoctorProcess(std::process::Child);
+
+impl DoctorProcess {
+    fn start(args: &[&str]) -> Self {
+        Self(Command::new("sh").args(["-c", "read line"]).args(args).stdin(Stdio::piped()).spawn().unwrap())
+    }
+
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+}
+
+impl Drop for DoctorProcess {
+    fn drop(&mut self) {
+        // Child::wait closes the only writer to stdin, also on assertion failure.
+        ah_engine::discard::harmless(self.0.wait());
+    }
 }
 
 #[test]
@@ -872,7 +888,8 @@ fn dmn_10_two_daemons_in_one_state_directory() {
     sc.own_plugin();
     let state = sc.state();
     fs::create_dir_all(&state).unwrap();
-    let (mut a, mut b) = (fake_serve(), fake_serve());
+    let a = DoctorProcess::start(&["ah-engine", "serve"]);
+    let b = DoctorProcess::start(&["ah-engine", "serve"]);
     // the event log of this state directory says both started here
     let log: String = [&a, &b].iter().map(|c| format!("{}\tstart\t-\tv0.1.0 pid {} mem_limit 0\n", now_ms(), c.id())).collect();
     fs::write(state.join("ah-engine.log"), log).unwrap();
@@ -880,19 +897,15 @@ fn dmn_10_two_daemons_in_one_state_directory() {
     let d = sc.doctor(&[]);
     d.has("warn", &["engine daemons are running", &a.id().to_string(), &b.id().to_string(), "ah-engine stop"]);
     // a logged daemon that has exited, or a pid that is another program, is not a second daemon
-    a.kill().ok();
-    a.wait().ok();
-    b.kill().ok();
-    b.wait().ok();
-    let mut stranger = Command::new("sleep").arg("30").spawn().unwrap();
+    let exited = a.id();
+    drop((a, b));
+    let stranger = DoctorProcess::start(&["unrelated"]);
     fs::write(
         state.join("ah-engine.log"),
-        format!("{}\tstart\t-\tv0.1.0 pid {} mem_limit 0\n{}\tstart\t-\tv0.1.0 pid {} mem_limit 0\n", now_ms(), a.id(), now_ms(), stranger.id()),
+        format!("{}\tstart\t-\tv0.1.0 pid {} mem_limit 0\n{}\tstart\t-\tv0.1.0 pid {} mem_limit 0\n", now_ms(), exited, now_ms(), stranger.id()),
     )
     .unwrap();
     sc.doctor(&[]).lacks("engine daemons are running");
-    stranger.kill().ok();
-    stranger.wait().ok();
 }
 
 // ---- ST: the state directory ---------------------------------------------------------------------------------------------------
@@ -1852,6 +1865,77 @@ fn fw3_codex_hooks_that_still_run_node_era_scripts_are_named_not_called_absent()
     let d = sc.doctor(&[]);
     d.lacks("Node-era anti-hall hook");
     d.has("warn", &["no anti-hall hooks found"]);
+}
+
+#[test]
+fn codex_project_node_entries_name_the_project_installer() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    fs::create_dir_all(sc.cwd.join(".codex")).unwrap();
+    let file = br#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node \"/repo/plugins/anti-hall/hooks/stop-guard.js\""}]}]}}"#;
+    fs::write(sc.cwd.join(".codex/hooks.json"), file).unwrap();
+    let d = sc.doctor(&[]);
+    d.has("bad", &["still runs 1 Node-era anti-hall hook", "ah-engine install-codex", "project root"]);
+    d.lacks("install-codex --global");
+}
+
+#[test]
+fn codex_same_hooks_file_is_only_reported_as_global() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    let file = fs::read_to_string(sc.plugin.join("codex/hooks/hooks.json")).unwrap();
+    sc.put(".codex/hooks.json", file.replace("${PLUGIN_ROOT}", "/global").as_bytes());
+    let check = |sc: &Sc| {
+        let d = sc.doctor(&[]);
+        d.lacks("can run twice");
+        d.lacks("Codex config.toml (project)");
+        assert_eq!(d.text.matches("Codex config.toml (global)").count(), 1, "{}", d.text);
+    };
+    let project = sc.cwd.clone();
+    sc.cwd = sc.home.clone();
+    check(&sc);
+    let alias = sc.root.join("home-alias");
+    symlink(&sc.home, &alias).unwrap();
+    sc.home = alias;
+    check(&sc);
+    sc.cwd = project;
+    fs::create_dir_all(sc.cwd.join(".codex")).unwrap();
+    symlink(sc.home.join(".codex/hooks.json"), sc.cwd.join(".codex/hooks.json")).unwrap();
+    check(&sc);
+
+    // Sharing the hook file does not make separate feature settings identical.
+    sc.put(".codex/config.toml", b"[features]\nhooks = true\n");
+    fs::write(sc.cwd.join(".codex/config.toml"), b"[features]\nhooks = false\n").unwrap();
+    let d = sc.doctor(&[]);
+    d.lacks("can run twice");
+    d.has("warn", &["Codex config.toml (project)", "not enabled"]);
+    d.has("ok", &["Codex config.toml (global)", "has the hooks feature enabled"]);
+    d.lacks("Codex hooks.json (project)");
+}
+
+#[test]
+fn codex_duplicate_thin_hooks_warn_only_for_shared_registrations() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    let file = fs::read_to_string(sc.plugin.join("codex/hooks/hooks.json")).unwrap();
+    sc.put(".codex/hooks.json", file.replace("${PLUGIN_ROOT}", "/global").as_bytes());
+    fs::create_dir_all(sc.cwd.join(".codex")).unwrap();
+    let project = sc.cwd.join(".codex/hooks.json");
+    fs::write(&project, file.replace("${PLUGIN_ROOT}", "/project")).unwrap();
+    sc.doctor(&[]).has("warn", &["can run twice", "PreToolUse", "SessionStart"]);
+    fs::write(&project, br#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo other"}]}]}}"#).unwrap();
+    sc.doctor(&[]).lacks("can run twice");
+    let direct = |event: &str, matcher: &str| {
+        let cmd = format!("\"$HOME/.anti-hall/ah-engine/bin/ah-hook\" {event} --host codex");
+        serde_json::json!({"hooks":{(event):[{"matcher":matcher,"hooks":[{"type":"command","command":cmd}]}]}}).to_string()
+    };
+    sc.put(".codex/hooks.json", direct("PreToolUse", "Bash").as_bytes());
+    fs::write(&project, direct("PreToolUse", "Edit")).unwrap();
+    sc.doctor(&[]).lacks("can run twice");
+    fs::write(&project, direct("PostToolUse", "Bash")).unwrap();
+    sc.doctor(&[]).lacks("can run twice");
+    fs::write(&project, direct("PreToolUse", "Bash")).unwrap();
+    sc.doctor(&[]).has("warn", &["can run twice", "PreToolUse"]);
 }
 
 #[test]

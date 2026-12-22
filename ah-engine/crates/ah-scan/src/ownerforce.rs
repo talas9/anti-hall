@@ -42,6 +42,8 @@ struct Consent {
     prompt: String,
     /// Grants this prompt may still mint (`owner_force.mints_per_prompt` at record time).
     mints_left: u64,
+    /// The turn of its session this prompt started ([`Book::note_turn`]); 0 = no turn was marked for it.
+    turn: u64,
 }
 
 /// One minted, unused grant.
@@ -99,6 +101,10 @@ pub struct Book {
     grants: Vec<Grant>,
     /// When each (session, harness process) was last resolved as the Primary (the role-lookup fallback).
     primaries: HashMap<(String, Anchor), u64>,
+    /// The latest turn of each session (any kind: typed, a notice, mail, a resume, a hook continuation), by [`Book::note_turn`].
+    turns: HashMap<String, u64>,
+    /// The last turn number given out (turns count up across sessions, so a number is never reused).
+    turn_seq: u64,
 }
 
 /// The grant key of a call: its verb and argument list with the force flag removed, as one JSON array.
@@ -171,12 +177,30 @@ impl Book {
         self.prune(now);
         let keep = defaults::num("owner_force.prompt_keep_chars") as usize;
         let key = (session.to_string(), anchor);
+        let turn = self.turns.get(session).copied().unwrap_or(0);
         bounded_insert(
             &mut self.prompts,
             key,
-            Consent { at_ms: now, prompt: prompt.chars().take(keep).collect(), mints_left: defaults::num("owner_force.mints_per_prompt") },
+            Consent { at_ms: now, prompt: prompt.chars().take(keep).collect(), mints_left: defaults::num("owner_force.mints_per_prompt"), turn },
             |c| c.at_ms,
         );
+    }
+
+    /// A new turn of `session` begins (an event of `owner_force.turn_events`, whoever sent it): a prompt recorded before it is no
+    /// longer the session's current turn. Kept for `owner_force.max_sessions` sessions; the one with the oldest turn leaves first,
+    /// and a session with no mark has no current owner turn (fail closed).
+    pub fn note_turn(&mut self, session: &str) {
+        if session.is_empty() {
+            return;
+        }
+        self.turn_seq += 1;
+        if !self.turns.contains_key(session)
+            && self.turns.len() >= defaults::num("owner_force.max_sessions") as usize
+            && let Some(o) = self.turns.iter().min_by_key(|(_, t)| **t).map(|(k, _)| k.clone())
+        {
+            self.turns.remove(&o);
+        }
+        self.turns.insert(session.to_string(), self.turn_seq);
     }
 
     /// Note that `session` under the harness process `anchor` was resolved as the Primary at `now` (the role-lookup fallback).
@@ -198,6 +222,26 @@ impl Book {
     pub fn primary_recently(&mut self, session: &str, anchor: Anchor, now: u64) -> bool {
         self.prune(now);
         self.primaries.contains_key(&(session.to_string(), anchor))
+    }
+
+    /// The typed prompt of `session` that is still inside `owner_force.prompt_window_ms`, as recorded for the harness process
+    /// `anchor`: the SAME consent record a grant is minted from (same window, same session, same harness process; nothing else
+    /// holds an owner message). `None` when there is none, or when no harness process is known. Spends nothing: a reading of
+    /// what the owner said, never a grant.
+    pub fn prompt_for(&mut self, session: &str, anchor: Option<Anchor>, now: u64) -> Option<String> {
+        self.prune(now);
+        let anchor = anchor?;
+        self.prompts.get(&(session.to_string(), anchor)).map(|c| c.prompt.clone())
+    }
+
+    /// [`Book::prompt_for`], only while that prompt started the session's CURRENT turn: no turn of any kind (a notice, mail, an Orca
+    /// agent turn, a resume, a hook continuation) has begun since it was recorded, and its turn was marked. `None` otherwise.
+    pub fn current_prompt_for(&mut self, session: &str, anchor: Option<Anchor>, now: u64) -> Option<String> {
+        self.prune(now);
+        let anchor = anchor?;
+        let c = self.prompts.get(&(session.to_string(), anchor))?;
+        let latest = self.turns.get(session)?;
+        (c.turn != 0 && c.turn == *latest).then(|| c.prompt.clone())
     }
 
     /// Mint a one-shot grant for `verb args` (the flag is removed) in `cwd` under `anchor`, for the payload's `session`.
@@ -550,6 +594,32 @@ fn forget_primary(session: &str) {
     }
 }
 
+/// The owner's last typed prompt of `session` inside the consent window, for the harness process of this request (the armed daemon
+/// only; `None` otherwise). Read-only: it is the consent record owner force mints from, so a prompt that never became consent
+/// (a child's, a subagent's, a notice turn) is not here either.
+pub fn prompt_for(session: &str) -> Option<String> {
+    if !armed() {
+        return None;
+    }
+    book().prompt_for(session, request_anchor(), now_ms())
+}
+
+/// The owner's typed prompt of `session` when it started the session's current turn ([`Book::current_prompt_for`]; the armed daemon
+/// only, `None` otherwise). Read-only, spends nothing.
+pub fn current_prompt_for(session: &str) -> Option<String> {
+    if !armed() {
+        return None;
+    }
+    book().current_prompt_for(session, request_anchor(), now_ms())
+}
+
+/// A turn of `session` begins ([`Book::note_turn`]; the armed daemon only).
+pub fn note_turn(session: &str) {
+    if armed() {
+        book().note_turn(session);
+    }
+}
+
 /// The hook side: mint a grant for this call of `session` when its consent holds. `true` = minted (the guard lets the call run).
 pub fn mint(session: &str, verb: &str, args: &[String], cwd: &str) -> bool {
     mint_batch(session, &[(verb.to_string(), args.to_vec())], cwd)
@@ -649,6 +719,25 @@ mod tests {
         assert_eq!(b.mint("s2", "update", &call, "/", Some(ME), T0 + 5), Err(MintRefusal::NoPrompt), "another session's prompt is not consent");
         assert_eq!(b.mint("s1", "update", &call, "/", None, T0 + 5), Err(MintRefusal::NoAnchor), "no harness process, no grant");
         assert_eq!(b.mint("s1", "update", &call, "/", Some(ME), T0 + 5), Ok(()));
+    }
+
+    /// The tab-close gate reads the owner's order from the consent record: the same window, session and harness process as a
+    /// grant, and reading it spends nothing.
+    #[test]
+    fn the_prompt_is_read_only_inside_the_window_for_the_session_and_its_harness_process() {
+        init();
+        let mut b = Book::default();
+        assert_eq!(b.prompt_for("s1", Some(ME), T0), None, "no prompt recorded");
+        b.record_prompt("s1", "close the tab Runner", ME, T0);
+        assert_eq!(b.prompt_for("s1", Some(ME), T0 + 5).as_deref(), Some("close the tab Runner"));
+        assert_eq!(b.prompt_for("s2", Some(ME), T0 + 5), None, "another session's prompt is not this session's order");
+        assert_eq!(b.prompt_for("s1", Some((9, 1)), T0 + 5), None, "another harness process");
+        assert_eq!(b.prompt_for("s1", None, T0 + 5), None, "no harness process known");
+        let late = T0 + defaults::num("owner_force.prompt_window_ms") + 1;
+        assert_eq!(b.prompt_for("s1", Some(ME), late), None, "outside the window");
+        b.record_prompt("s1", "close the tab Runner", ME, T0);
+        b.prompt_for("s1", Some(ME), T0 + 6);
+        assert_eq!(b.mint("s1", "update", &[], "/", Some(ME), T0 + 7), Ok(()), "reading the order spent no mint");
     }
 
     #[test]

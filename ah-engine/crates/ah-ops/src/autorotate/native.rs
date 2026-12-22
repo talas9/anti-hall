@@ -109,7 +109,8 @@ pub fn clear(dir: &Path, id: &str, native: &str, op: &str) -> Reply {
     let (key, runtime) = (text(cfg("key_field")), text(cfg("runtime_field")));
     let one = meta.get(cfg("transport_field")).cloned().unwrap_or(Value::Null);
     let all = meta.get(cfg("transports_field")).and_then(Value::as_array).cloned().unwrap_or_else(|| vec![one]);
-    let socket = all.iter().find(|t| t.get("kind").and_then(Value::as_str) == Some(cfg("transport_kind"))).and_then(|t| t.get("endpoint")).and_then(Value::as_str);
+    let socket =
+        all.iter().find(|t| t.get("kind").and_then(Value::as_str) == Some(cfg("transport_kind"))).and_then(|t| t.get("endpoint")).and_then(Value::as_str);
     let Some(socket) = socket.map(Path::new).filter(|s| s.is_absolute() && !key.is_empty()) else { return Reply::Failed(shape()) };
     // the key goes only to a socket in a folder nobody else can write to, and that is this user's own
     if !socket.parent().is_some_and(private) {

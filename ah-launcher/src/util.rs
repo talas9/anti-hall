@@ -123,7 +123,7 @@ fn socket_under(
     name: &str,
     max: usize,
 ) -> std::path::PathBuf {
-    if let Some(t) = tmpdir {
+    if let Some(t) = tmpdir.filter(|t| Path::new(t) != Path::new("/")) {
         let p = Path::new(t).join(private).join(name);
         if p.as_os_str().len() <= max {
             return p;
@@ -206,6 +206,10 @@ mod tests {
 
     #[test]
     fn socket_under_uses_tmpdir_when_it_fits_else_the_fallback() {
+        assert_eq!(
+            socket_under(Some("/"), "/fb", "p-1", "n.sock", 100),
+            Path::new("/fb/p-1/n.sock")
+        );
         assert_eq!(
             socket_under(Some("/t"), "/fb", "p-1", "n.sock", 100),
             Path::new("/t/p-1/n.sock")

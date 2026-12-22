@@ -10,16 +10,17 @@ conversation into a summary, and details get lost: what was tried, what failed, 
 next step. anti-hall writes those details to a **handover** file first, so a fresh
 context can pick up where the old one stopped.
 
-## Automatic handover at 85%
+## Automatic handover at the context point
 
-When the main agent's context use reaches **85%** (`autoHandover.pct`), anti-hall tells
-it to write a handover right away, without asking you first. Once the handover is saved,
-the assistant ends its reply with one clear line telling you what to run next, for
-example:
+When the main agent's context reaches its context point (by default the lower of **70%**
+of the window, `autoHandover.pct`, and **400000 tokens**, `autoHandover.maxTokens`: 140k on
+a 200k model, 400k on a 1M model), anti-hall tells it to write a handover right away,
+without asking you first. The session is never auto-compacted. An Orca chat the engine can
+clear is then cleared and goes on from the handover by itself; any other session ends its
+reply with one line telling you what to run next:
 
 ```text
-🟢 GOOD POINT TO /compact NOW: handover saved at <path>. /compact keeps working on the
-same task; /clear if the next task is different.
+📝 Handover saved: <path>. Type /clear now: the work goes on from it.
 ```
 
 After that:
@@ -28,10 +29,10 @@ After that:
   it;
 - you get short reminders as context keeps growing (`autoHandover.nag`);
 - a large new request is checked against the space left. The assistant offers to park
-  it in the task list and the handover, to start after `/compact` or `/clear`, or to go
+  it in the task list and the handover, to start after `/clear`, or to go
   ahead if you insist (`autoHandover.gateNewWork`).
 
-On Codex the same messages name Codex's commands (`/new` instead of `/clear`).
+On Codex the same messages name `/clear` too.
 
 ## Writing one yourself
 

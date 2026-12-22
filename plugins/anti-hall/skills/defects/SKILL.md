@@ -17,6 +17,25 @@ anti-hall's own DevSwarm messaging layer (see `defect-store`'s header for
 why: a channel for reporting bugs in the messaging layer must not itself depend on that
 layer).
 
+## Always allowed: `defect dogfood`
+
+An agent may always file an anti-hall report, in every state: past its context hard stop or
+a subagent's hand-back point, paused by the burn breaker, with an unresolved role, or in a
+full coordinator window. This is the route:
+
+```bash
+ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>' [--context '<where>']
+```
+
+- Write it on one line, with the bare `ah-engine` and the text in single quotes as the value
+  of `--text` or `--context`. Don't add a chain, pipe, redirect, `$(...)` or heredoc. Written
+  this way, a quoted guard message that names an engine verb counts as text, not as a second
+  call. The `~/.anti-hall/ah-engine/bin/ah-engine` path also passes the hard stop and the burn
+  breaker, but that text exemption covers only the bare name.
+- The command appends one line to `~/.anti-hall/dogfood-inbox.ndjson`. A Write or Edit of
+  exactly that file passes the same guards.
+- It never uses up a report to the parent and never lifts a burn-breaker pause.
+
 ## The five core verbs
 
 All invocations are `"$HOME/.anti-hall/ah-engine/bin/ah-engine" defect <verb> ...`, from any directory.

@@ -97,6 +97,7 @@ pub(crate) fn drop_key_everywhere(l: &Lab, file: &str, key: &str) {
 /// [`drop_key_everywhere`] for several `(file, key)` pairs: every text is read before the pristine bundles are removed (they are gone
 /// after the first removal).
 pub(crate) fn drop_keys_everywhere(l: &Lab, pairs: &[(&str, &str)]) {
+    let manifest = ah_engine::defaults::Manifest::load(&l.root).unwrap();
     let mut files: Vec<(&str, &str, String)> = Vec::new();
     for d in ["engine/defaults", "engine/defaults.pristine"] {
         for (file, _) in pairs {
@@ -108,7 +109,13 @@ pub(crate) fn drop_keys_everywhere(l: &Lab, pairs: &[(&str, &str)]) {
     for (d, file, text) in &mut files {
         for (_, key) in pairs.iter().filter(|(f, _)| f == file) {
             let head = format!("[{key}]");
-            let start = text.find(&head).unwrap_or_else(|| panic!("{key} not in {file}"));
+            let Some(start) = text.find(&head) else {
+                // A verified pinned twin can predate the setting. Shipped files and ordinary twins must contain it.
+                if *d == "engine/defaults.pristine" && manifest.pinned_files().any(|f| f == *file) {
+                    continue;
+                }
+                panic!("{key} not in {d}/{file}");
+            };
             let end = text[start + head.len()..].find("\n[").map_or(text.len(), |i| start + head.len() + i + 1);
             *text = format!("{}{}", &text[..start], &text[end..]);
         }

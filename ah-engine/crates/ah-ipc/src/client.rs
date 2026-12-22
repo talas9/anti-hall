@@ -74,7 +74,7 @@ pub fn arm_risky_call(event: Option<&str>, raw: &str) {
 }
 
 /// Mark the calls this thread makes next as a guard event's (or not): a guard call that finds no daemon waits for one to start
-/// (`client.cold_guard_wait_ms`) instead of answering nothing; prompts and advisories never wait.
+/// (`client.cold_guard_wait_ms`). The dispatcher can also request this wait without marking a call as a guard.
 pub fn set_guard_call(on: bool) {
     GUARD_CALL.set(on);
 }
@@ -257,21 +257,37 @@ fn stalled(idle_seen: &mut Option<u128>) -> Option<Stall> {
     Some(Stall::Idle(defaults::render("msg.client_no_progress", &[("age", &shown), ("limit", &limit.as_millis())])))
 }
 
-/// Open the daemon socket after checking it is a socket of ours: `Err` carries the exchange result to return.
-fn connect_checked(sock: &Path) -> Result<UnixStream, Exch> {
+enum ConnectError {
+    Absent,
+    Stat(std::io::Error),
+    BadSocket,
+    Connect(std::io::Error),
+}
+
+/// Shared with the owner proof. Keep transport errors independent of hook diagnostics.
+fn open_socket(sock: &Path) -> Result<UnixStream, ConnectError> {
     match std::fs::symlink_metadata(sock) {
         // only a missing socket means "no daemon"; any other error (EACCES, ENOTDIR, ELOOP, EIO) is a failed exchange the
         // breaker counts and the log names, never a reason to start a second daemon (review finding 18)
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Exch::Absent),
-        Err(e) => return Err(Exch::Failed(defaults::render("msg.client_io", &[("what", &defaults::text("msg.client_what_stat")), ("err", &e)]))),
-        Ok(m) if !m.file_type().is_socket() || m.uid() != crate::limits::uid() => return Err(Exch::Failed(defaults::text("msg.client_bad_socket").into())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(ConnectError::Absent),
+        Err(e) => return Err(ConnectError::Stat(e)),
+        Ok(m) if !m.file_type().is_socket() || m.uid() != crate::limits::uid() => return Err(ConnectError::BadSocket),
         Ok(_) => {}
     }
     match UnixStream::connect(sock) {
         Ok(s) => Ok(s),
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => Err(Exch::Absent),
-        Err(e) => Err(Exch::Failed(defaults::render("msg.client_connect", &[("err", &e)]))),
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => Err(ConnectError::Absent),
+        Err(e) => Err(ConnectError::Connect(e)),
     }
+}
+
+fn connect_checked(sock: &Path) -> Result<UnixStream, Exch> {
+    open_socket(sock).map_err(|err| match err {
+        ConnectError::Absent => Exch::Absent,
+        ConnectError::Stat(e) => Exch::Failed(defaults::render("msg.client_io", &[("what", &defaults::text("msg.client_what_stat")), ("err", &e)])),
+        ConnectError::BadSocket => Exch::Failed(defaults::text("msg.client_bad_socket").into()),
+        ConnectError::Connect(e) => Exch::Failed(defaults::render("msg.client_connect", &[("err", &e)])),
+    })
 }
 
 /// Arm the read timeout. macOS refuses `SO_RCVTIMEO` with EINVAL on a socket whose peer has already closed (the daemon's BUSY
@@ -297,21 +313,63 @@ fn window_expired(why: String) -> Exch {
     if health::heartbeat_of_lock_holder().is_some_and(|h| h.queued && (stale.is_zero() || h.age <= stale)) { Exch::QueueIdle(why) } else { Exch::Slow(why) }
 }
 
+enum SendError {
+    Expired,
+    TimeoutOption(std::io::Error),
+    Write(std::io::Error),
+}
+
+fn write_request(s: &mut UnixStream, bytes: &[u8], start: Instant, deadline: Duration) -> Result<(), Exch> {
+    send_until(s, bytes, start, deadline, defaults::millis("client.heartbeat_poll_ms")).map_err(|err| {
+        let what = defaults::text("msg.client_what_write");
+        match err {
+            SendError::Expired => window_expired(defaults::render("msg.client_io", &[("what", &what), ("err", &defaults::text("msg.client_timeout"))])),
+            SendError::TimeoutOption(e) => {
+                Exch::Failed(defaults::render("msg.client_io", &[("what", &defaults::text("msg.client_what_timeout")), ("err", &e)]))
+            }
+            SendError::Write(e) => Exch::Failed(defaults::render("msg.client_io", &[("what", &what), ("err", &e)])),
+        }
+    })
+}
+
+/// The client connects in blocking mode. A full send buffer can return EAGAIN
+/// (or TimedOut) after SO_SNDTIMEO. Keep the offset and let the kernel wait
+/// again, bounded by the original connect/write budget. Only an already sent
+/// request may use the longer late-reply window.
+fn send_until(s: &mut UnixStream, mut bytes: &[u8], start: Instant, deadline: Duration, poll: Duration) -> Result<(), SendError> {
+    while !bytes.is_empty() {
+        let left = deadline.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Err(SendError::Expired);
+        }
+        s.set_write_timeout(Some(left.min(poll))).map_err(SendError::TimeoutOption)?;
+        match s.write(bytes) {
+            Ok(0) => return Err(SendError::Write(std::io::ErrorKind::WriteZero.into())),
+            Ok(n) => bytes = &bytes[n..],
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+            Err(e) => return Err(SendError::Write(e)),
+        }
+    }
+    Ok(())
+}
+
 fn exchange_inner(sock: &Path, payload: &[u8], deadline: Duration, window: Duration) -> Exch {
+    // Resolve lazy defaults before measuring socket I/O, as tag_request does for ACK calls.
+    let timeout = defaults::text("msg.client_what_timeout");
+    let start = Instant::now();
     let mut s = match connect_checked(sock) {
         Ok(s) => s,
         Err(e) => return e,
     };
     let io = |r: std::io::Result<()>, what: &str| r.map_err(|e| Exch::Failed(defaults::render("msg.client_io", &[("what", &what), ("err", &e)])));
-    if let Err(e) = io(set_read_timeout_if_open(&s, deadline), defaults::text("msg.client_what_timeout"))
-        .and_then(|_| io(s.set_write_timeout(Some(deadline)), defaults::text("msg.client_what_timeout")))
-        .and_then(|_| io(s.write_all(payload), "write"))
+    if let Err(e) = io(set_read_timeout_if_open(&s, deadline), timeout)
+        .and_then(|_| write_request(&mut s, payload, start, deadline))
         .and_then(|_| io(s.shutdown(std::net::Shutdown::Write), "shutdown"))
     {
         return e;
     }
     let mut buf = Vec::new();
-    let (start, max_reply) = (Instant::now(), defaults::num("client.max_reply"));
+    let max_reply = defaults::num("client.max_reply");
     let mut late = false;
     let mut idle_seen = None;
     // read_to_end keeps the bytes read before an error, so a timeout resumes the same reply instead of restarting it
@@ -393,7 +451,7 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
     };
     let connect_us = t0.elapsed().as_micros() as u64;
     let io = |r: std::io::Result<()>, what: &str| r.map_err(|e| Exch::Failed(defaults::render("msg.client_io", &[("what", &what), ("err", &e)])));
-    if let Err(e) = io(s.set_write_timeout(Some(deadline)), defaults::text("msg.client_what_timeout")).and_then(|_| io(s.write_all(&tagged), "write")) {
+    if let Err(e) = write_request(&mut s, &tagged, t0, deadline) {
         return Once::Done(e);
     }
     let written = Instant::now();
@@ -402,6 +460,8 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
     if let Err(e) = io(set_read_timeout_if_open(&s, defaults::millis("wire.ack_timeout_ms").min(window)), defaults::text("msg.client_what_timeout")) {
         return Once::Done(e);
     }
+    let mut waiting = false;
+    let mut idle_seen = None;
     // ACK(req) first (the reply may follow in the same read, or an error frame may come instead of an ack)
     loop {
         match s.read(&mut chunk) {
@@ -413,7 +473,37 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
             }
             Ok(n) => buf.extend_from_slice(chunk.get(..n).unwrap_or_default()),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Once::NoAck,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                let elapsed = t0.elapsed();
+                let left = window.saturating_sub(elapsed);
+                if !waiting {
+                    health::log_event("client_ack_timeout", "daemon", defaults::text("msg.client_ack_timeout"));
+                }
+                if let Some((hung, confirmed)) = stale_heartbeat() {
+                    return Once::Done(Exch::Hung(hung, confirmed));
+                }
+                if left.is_zero() {
+                    return Once::Done(window_expired(defaults::text("msg.client_ack_timeout").into()));
+                }
+                if !waiting
+                    && buf.is_empty()
+                    && elapsed < deadline
+                    && retries < defaults::num("wire.max_retries")
+                    && left >= defaults::millis("wire.retry_min_ms")
+                {
+                    return Once::NoAck;
+                }
+                // No more retries. Keep the final request queued and readable. Dropping the
+                // socket here made the worker discard it while we polled only the heartbeat.
+                waiting = true;
+                if elapsed >= deadline
+                    && let Some(stall) = stalled(&mut idle_seen)
+                {
+                    return Once::Done(stall.into_exch());
+                }
+                rearm_read_timeout(&s, left.min(defaults::millis("client.heartbeat_poll_ms")));
+                continue;
+            }
             Err(e) => return Once::Done(Exch::Failed(defaults::render("msg.client_io", &[("what", &"read"), ("err", &e)]))),
         }
         match crate::wire::parse_ack_req(&buf) {
@@ -427,11 +517,19 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
         }
     }
     let req_ack_us = acked.map_or(0, |a| a.duration_since(written).as_micros() as u64);
-    // acked: never resend from here; wait for the reply up to the hard window (the original read loop's rules)
-    let (start, max_reply) = (Instant::now(), defaults::num("client.max_reply") as usize);
+    // ACK consumes the same attempt budget as the reply. A late ACK never
+    // restarts the deadline or triggers a resend. Poll for progress until
+    // the reply arrives, the stall gate trips or the hard window closes.
+    let max_reply = defaults::num("client.max_reply") as usize;
+    let left = window.saturating_sub(t0.elapsed());
+    if left.is_zero() {
+        return Once::Done(window_expired(defaults::text("msg.client_timeout").into()));
+    }
+    let remaining = deadline.saturating_sub(t0.elapsed());
+    let reply_timeout = if remaining.is_zero() { defaults::millis("client.heartbeat_poll_ms") } else { remaining };
     let mut late = false;
     let mut idle_seen = None;
-    if let Err(e) = io(set_read_timeout_if_open(&s, deadline), defaults::text("msg.client_what_timeout")) {
+    if let Err(e) = io(set_read_timeout_if_open(&s, reply_timeout.min(left)), defaults::text("msg.client_what_timeout")) {
         return Once::Done(e);
     }
     let mut fo_checked = false;
@@ -466,9 +564,14 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
                 if !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
                     return Once::Done(Exch::Failed(why));
                 }
-                let left = window.saturating_sub(start.elapsed());
+                let left = window.saturating_sub(t0.elapsed());
                 if left.is_zero() {
                     return Once::Done(window_expired(why));
+                }
+                let remaining = deadline.saturating_sub(t0.elapsed());
+                if !remaining.is_zero() {
+                    rearm_read_timeout(&s, remaining.min(left));
+                    continue;
                 }
                 if !late {
                     late = true;
@@ -513,29 +616,7 @@ fn exchange_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
         match once_ack(sock, payload, dl, win, retries) {
             Once::Done(e) => return e,
             Once::Legacy => return exchange_inner(sock, payload, deadline, window),
-            Once::NoAck => {
-                health::log_event("client_ack_timeout", "daemon", defaults::text("msg.client_ack_timeout"));
-                // a daemon that never acknowledges and has stopped beating is hung, not slow: the replacement path, as in the original exchange
-                if let Some((hung, confirmed)) = stale_heartbeat() {
-                    return Exch::Hung(hung, confirmed);
-                }
-                if retries >= defaults::num("wire.max_retries") || window.saturating_sub(began.elapsed()) < defaults::millis("wire.retry_min_ms") {
-                    // no more resends: like the original exchange, keep watching the daemon's heartbeat for the rest of the window, so a
-                    // daemon that went silent and stopped beating is reported hung (and replaced) instead of merely slow
-                    let mut idle_seen = None;
-                    while window.saturating_sub(began.elapsed()) > Duration::ZERO {
-                        if let Some((hung, confirmed)) = stale_heartbeat() {
-                            return Exch::Hung(hung, confirmed);
-                        }
-                        if let Some(stall) = stalled(&mut idle_seen) {
-                            return stall.into_exch();
-                        }
-                        std::thread::sleep(defaults::millis("client.heartbeat_poll_ms").min(window.saturating_sub(began.elapsed())));
-                    }
-                    return window_expired(defaults::text("msg.client_ack_timeout").into());
-                }
-                retries += 1;
-            }
+            Once::NoAck => retries += 1,
         }
     }
 }
@@ -566,7 +647,7 @@ fn exchange_for(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
 }
 
 /// The class of an exchange whose outer timer (`exchange_for`) ended the window. #1386: the thread's own window starts only after it
-/// was scheduled, connected and wrote, so under load this timer, not the thread's, usually ends the window. It ends it the same way the
+/// was scheduled, so under load this timer, not the thread's, usually ends the window. It ends it the same way the
 /// thread would (`window_expired`): a bare `Slow` here read a fresh queued beat as a dead daemon, so a call that only waited behind a
 /// busy queue marked the daemon down (the #1257 case).
 fn outer_window_end() -> Exch {
@@ -941,15 +1022,45 @@ pub fn ctl(verb: &str) -> Option<String> {
 
 /// Send a control verb to the daemon of the account's own state directory only ([`paths::owner_socket`]), never one an override names.
 pub fn ctl_owner(verb: &str) -> Option<String> {
-    ctl_body(&paths::owner_socket()?, &format!("CTL {verb}\n"))
+    ctl_owner_within(verb, defaults::millis("client.ctl_timeout_ms"))
 }
 
-/// [`ctl_owner`] with its own deadline (`timeout`): a control verb whose answer runs host CLIs (the lineage Primary proof).
-pub fn ctl_owner_within(verb: &str, timeout: std::time::Duration) -> Option<String> {
-    match exchange(&paths::owner_socket()?, format!("CTL {verb}\n").as_bytes(), timeout) {
-        Exch::Reply(Kind::Ok, b) => Some(b),
-        _ => None,
+/// The role gate runs on the trusted installed plugin, even when the caller names a new tree. That plugin
+/// can predate any hook client diagnostic, heartbeat or retry setting. Resolve only the established
+/// control limits here. The worker must never read defaults, even if connect outlives the gate's root swap.
+pub fn ctl_owner_within(verb: &str, timeout: Duration) -> Option<String> {
+    let sock = paths::owner_socket()?;
+    let request = format!("CTL {verb}\n");
+    let max = defaults::num("client.max_reply");
+    let wait = timeout.saturating_add(defaults::millis("client.deadline_slack_ms"));
+    let (tx, rx) = mpsc::channel();
+    let start = Instant::now();
+    std::thread::spawn(move || {
+        let reply = owner_reply(&sock, request.as_bytes(), start, timeout, max);
+        crate::discard::harmless(tx.send(reply)); // keep: the caller may already have timed out
+    });
+    rx.recv_timeout(wait.saturating_sub(start.elapsed())).ok().flatten()
+}
+
+fn owner_reply(sock: &Path, request: &[u8], start: Instant, timeout: Duration, max: u64) -> Option<String> {
+    let mut s = open_socket(sock).ok()?;
+    send_until(&mut s, request, start, timeout, timeout).ok()?;
+    s.shutdown(std::net::Shutdown::Write).ok()?;
+    let left = timeout.checked_sub(start.elapsed()).filter(|d| !d.is_zero())?;
+    read_owner_reply(s, left, max)
+}
+
+/// SO_RCVTIMEO bounds each read. The caller's recv_timeout bounds the entire exchange
+/// even when a peer trickles bytes, and no late reply can authorize the caller.
+fn read_owner_reply(s: UnixStream, left: Duration, max: u64) -> Option<String> {
+    set_read_timeout_if_open(&s, left).ok()?;
+    let mut buf = Vec::new();
+    s.take(max.saturating_add(1)).read_to_end(&mut buf).ok()?;
+    if buf.len() as u64 > max {
+        return None;
     }
+    let (Kind::Ok, body) = frame::decode(&buf).ok()? else { return None };
+    Some(body)
 }
 
 /// The daemon's own status JSON, or what the state dir says when it is down.
@@ -1070,12 +1181,10 @@ pub fn spawn_daemon_capture(
         }
     };
     let mut cmd = Command::new(exe);
-    // A daemon serves every later session, so it starts from the allowlisted part of this environment and from the home
-    // directory, never the starting hook's own (the daemon drops the rest itself too, see `daemonenv`; doing it here as well
-    // keeps the process image, as `ps` shows it, free of the session's values).
-    cmd.env_clear()
-        .envs(ah_core::envsnap::process_vars().filter(|(k, _)| crate::daemonenv::kept(k)))
-        .current_dir(crate::daemonenv::cwd(defaults::env_var("home").map(PathBuf::from)));
+    // Keep session variables out of the process image. The serve role gate
+    // needs the caller's actual directory for workspace lookup. Only after
+    // authorization does cmd_serve switch to HOME, before any daemon work.
+    cmd.env_clear().envs(ah_core::envsnap::process_vars().filter(|(k, _)| crate::daemonenv::kept(k)));
     if let Some(root) = plugin_root {
         cmd.env(defaults::env_name("plugin_root"), root);
     }
@@ -1136,17 +1245,24 @@ fn engine_attempt(raw: &str, cfg: &ClientConfig) -> Option<String> {
     attempt(payload.as_bytes(), cfg, false)
 }
 
+enum ColdStart {
+    Immediate,
+    Brief,
+    WaitForReady,
+}
+
 /// Send one request (a hook `V` or a dispatch `D` request) to the daemon, starting it when none answers. `None` =
-/// fail open for hook callers; with `answer_now` a cold start does not wait (the dispatcher's own callers).
+/// fail open for hook callers. Outside guard calls, wait briefly for our own spawn unless `answer_now`.
 pub fn attempt(payload: &[u8], cfg: &ClientConfig, answer_now: bool) -> Option<String> {
-    attempt_with(payload, cfg, answer_now, false)
+    attempt_with(payload, cfg, if answer_now { ColdStart::Immediate } else { ColdStart::Brief }, false)
 }
 
 /// [`attempt`] for a caller that may still run Node hooks after an OK reply (its answers can contain a deferral): the wait marker
 /// stays in place after the reply, so the wrapper's watchdog keeps its extended window while that work is unresolved. The caller
-/// ends it with [`release_wait_marker`] once its final result is ready.
+/// ends it with [`release_wait_marker`] once its final result is ready. With `answer_now` false, wait for readiness
+/// even when another client started the daemon. Poll only the control socket so a stateful request is sent once.
 pub fn attempt_holding_wait(payload: &[u8], cfg: &ClientConfig, answer_now: bool) -> Option<String> {
-    attempt_with(payload, cfg, answer_now, true)
+    attempt_with(payload, cfg, if answer_now { ColdStart::Immediate } else { ColdStart::WaitForReady }, true)
 }
 
 /// Remove the wait marker: the call's final result is ready.
@@ -1154,11 +1270,11 @@ pub fn release_wait_marker() {
     wait_marker(false);
 }
 
-fn attempt_with(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_on_ok: bool) -> Option<String> {
+fn attempt_with(payload: &[u8], cfg: &ClientConfig, cold: ColdStart, hold_wait_on_ok: bool) -> Option<String> {
     // T-102: a RISKY call is not held on the slow marker alone (the marker is a machine-wide streak any session can trip): it asks
     // the daemon and waits `client.risky_wait_ms` for a real verdict. Every other branch keeps its own outcome (the down marker, the
     // #910 hold cap, the crash-loop backstop, an absent daemon with spawning off); a daemon that is late again ends as load (held).
-    attempt_core(payload, cfg, answer_now, hold_wait_on_ok, RISKY_CALL.get() && daemon_slow_marked())
+    attempt_core(payload, cfg, cold, hold_wait_on_ok, RISKY_CALL.get() && daemon_slow_marked())
 }
 
 /// [`wait_window`] for a risky call: the event's `client.risky_wait_ms` (stretched by the load factor, less the same margin).
@@ -1168,7 +1284,7 @@ fn risky_window(deadline: Duration) -> Duration {
     deadline.max(ends)
 }
 
-fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_on_ok: bool, bypass: bool) -> Option<String> {
+fn attempt_core(payload: &[u8], cfg: &ClientConfig, cold: ColdStart, hold_wait_on_ok: bool, bypass: bool) -> Option<String> {
     LAST_NON_OK_REPLY.set(false);
     LAST_BUSY_REPLY.set(false);
     LAST_SLOW.set(false);
@@ -1178,7 +1294,7 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
     // held below; it passes everything only once the daemon is provably gone (a broken install must not block every push)
     let breaker_load = health::breaker_remaining().is_some() && breaker_daemon_there();
     // R0 (#969 hardening review): a crash-loop cooldown used to pass every call for client.crash_cooldown_s, so a latch was a silent
-    // guard outage. For client.crashloop_hold_max_ms (shipped: the whole cooldown, never shorter) it is treated as load: a guard call
+    // guard outage. Any nonzero client.crashloop_hold_max_ms holds for the entire cooldown: a guard call
     // in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. A replaced engine binary or an
     // operator reset ends the cooldown at once, so a broken install never blocks pushes for longer than that.
     let latch_left = if breaker_load { None } else { crashloop_left(cfg.crash_cooldown) };
@@ -1246,6 +1362,9 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             // the call that trips the latch is held as the later ones are, whether or not the daemon is provably gone
             if tripped {
                 hold_tripping_call(cfg);
+                // Without a durable pause, a down marker or open breaker would
+                // pass the retry before it could reconsider the crash evidence.
+                health::crashloop_remaining()?;
             }
             let down = mark_unusable(&sock, &why, "failed", spawn.is_some().then_some("no_lock_holder"));
             if let Some(_spawn_lock) = spawn
@@ -1294,7 +1413,12 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             match confirmed.then(|| replace_hung_daemon(cfg, &why)) {
                 Some(Some(true)) => clear_daemon_down_marker(),
                 // the replacement tripped (or met) the crash-loop latch: this call is held as the later ones are, not passed
-                Some(None) => hold_tripping_call(cfg),
+                Some(None) => {
+                    hold_tripping_call(cfg);
+                    if health::crashloop_remaining().is_none() {
+                        clear_daemon_down_marker();
+                    }
+                }
                 _ => {}
             }
             wait_marker(false);
@@ -1309,8 +1433,9 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             }
             // a guard call waits only for a daemon that is really starting; with spawning disabled (no daemon will come) it keeps
             // the unavailable contract: fail open, run no hooks
-            if !GUARD_CALL.get() || defaults::env_var("nospawn").is_some() {
-                let r = absent_unguarded(&sock, payload, cfg, answer_now);
+            let wait = GUARD_CALL.get() || matches!(cold, ColdStart::WaitForReady);
+            if !wait || defaults::env_var("nospawn").is_some() {
+                let r = absent_unguarded(&sock, payload, cfg, !matches!(cold, ColdStart::Brief));
                 // no daemon will come for a guard call: the engine cannot answer, so a hold-class call is held, the rest pass (#885)
                 if r.is_none() && GUARD_CALL.get() {
                     LAST_SLOW.set(true);
@@ -1322,7 +1447,8 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
     }
 }
 
-/// No daemon listens, spawning is allowed, and this is a guard event's call: a daemon is really starting. The call that takes the
+/// A guard or a dispatch.cold_wait_events call found no listener and spawning is allowed. Only the transport is shared:
+/// dispatch still applies the event's own failure policy. The call that takes the
 /// spawn lock starts it; a call that finds the lock held finds it being started by another call. Both wait for it to answer within
 /// `client.cold_guard_wait_ms` (the wait marker stays, so the wrapper's watchdog grants the slow window), then send the request once,
 /// on one connection, for what is left of the slow window (`wait_window`): one absolute budget, so the call never outlives the
@@ -1404,6 +1530,9 @@ fn absent_guarded(sock: &Path, payload: &[u8], cfg: &ClientConfig, hold_wait_on_
                 _ => {
                     wait_marker(false);
                     note_unavailable();
+                    // A successful readiness probe proves no guard decision. Keep the
+                    // capacity policy for a dropped or late first request too.
+                    LAST_SLOW.set(true);
                     health::log_event("client_down", "daemon", "cold_start");
                     None
                 }
@@ -1858,7 +1987,7 @@ mod tests {
         let dir = crate::testtmp::path(format!("ah-client-capture-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("dies");
-        std::fs::write(&exe, "#!/bin/sh\necho \"boom: $*\" >&2\nexit 3\n").unwrap();
+        std::fs::write(&exe, "#!/bin/sh\necho \"boom: $*\" >&2\npwd -P >&2\nexit 3\n").unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         let log = dir.join("stderr.log");
         let file = std::fs::File::create(&log).unwrap();
@@ -1871,6 +2000,10 @@ mod tests {
         assert_eq!(status.code(), Some(3));
         let text = std::fs::read_to_string(&log).unwrap();
         assert!(text.contains("boom:") && text.contains(defaults::text("health.serve_arg")) && text.contains("routine"), "{text}");
+        // This stand-in sees the pre-gate cwd. schedule.rs checks that the
+        // authorized daemon subsequently runs in its own home.
+        let caller = std::env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(text.lines().last(), caller.to_str(), "serve must resolve the initiating workspace");
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
     }
 
@@ -1922,6 +2055,49 @@ mod tests {
         h.join().unwrap();
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent file is the goal state
         assert!(matches!(&r, Exch::Reply(Kind::Ok, b) if b == "late-ok"), "{r:?}");
+    }
+
+    // A full request socket on a live connection is capacity pressure. It must not
+    // report a broken daemon, in either wire format, or restart the write budget.
+    #[test]
+    fn request_backpressure_expires_as_slow_in_both_protocols() {
+        let _st = KickState::new("pressure");
+        let dir = scratch("full");
+        let mut payload = b"V 0.1.0\nE {}\n".to_vec();
+        payload.resize(4 * 1024 * 1024, b'x');
+        for ack in [false, true] {
+            let sock = dir.join(format!("{ack}.sock"));
+            let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+            let limit = Duration::from_millis(250);
+            let start = Instant::now();
+            let window = Duration::from_secs(5);
+            let r = if ack { exchange_ack(&sock, &payload, limit, window) } else { exchange_inner(&sock, &payload, limit, window) };
+            assert!(matches!(r, Exch::Slow(_)), "ack={ack}: {r:?}");
+            assert!(start.elapsed() >= limit && start.elapsed() < Duration::from_secs(3));
+        }
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: scratch sockets
+    }
+
+    #[test]
+    fn request_backpressure_resumes_partial_writes_without_replaying_bytes() {
+        let dir = scratch("drain");
+        let sock = dir.join("d.sock");
+        let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let payload: Vec<_> = (0..=250u8).cycle().take(4 * 1024 * 1024).collect();
+        let h = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            // Keep the send buffer full for more than one write timeout.
+            std::thread::sleep(defaults::millis("client.heartbeat_poll_ms") * 3);
+            let mut req = Vec::new();
+            c.read_to_end(&mut req).unwrap();
+            c.write_all(&frame::encode(Kind::Ok, "received")).unwrap();
+            req
+        });
+        let limit = Duration::from_secs(5);
+        let r = exchange_inner(&sock, &payload, limit, limit);
+        assert!(matches!(&r, Exch::Reply(Kind::Ok, body) if body == "received"), "{r:?}");
+        assert!(h.join().unwrap() == payload, "request changed under backpressure");
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: scratch sockets
     }
 
     /// The tests below share the process-wide pending ack.
@@ -2013,6 +2189,127 @@ mod tests {
         let (res, rest) = h.join().unwrap();
         assert_eq!(res.retries, 1, "the resend is reported");
         assert!(rest.is_empty());
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent file is the goal state
+    }
+
+    #[test]
+    fn owner_control_requires_a_complete_ok_frame_inside_the_limit() {
+        let ok = frame::encode(Kind::Ok, "answer");
+        let max = ok.len() as u64;
+        let read = |bytes: &[u8]| {
+            let (client, mut peer) = UnixStream::pair().unwrap();
+            peer.write_all(bytes).unwrap();
+            drop(peer);
+            read_owner_reply(client, Duration::from_secs(1), max)
+        };
+        assert_eq!(read(&ok).as_deref(), Some("answer"));
+        assert_eq!(read(&[]), None);
+        assert_eq!(read(&frame::encode(Kind::Busy, "")), None);
+        assert_eq!(read(&frame::encode(Kind::Err, "")), None);
+        assert_eq!(read(&frame::encode(Kind::Ok, "answer!")), None);
+        let mut trailing = ok;
+        trailing.push(0);
+        assert_eq!(read(&trailing), None);
+    }
+
+    #[test]
+    fn a_silent_owner_socket_never_supplies_a_grant() {
+        let (client, _peer) = UnixStream::pair().unwrap();
+        let start = Instant::now();
+        let timeout = Duration::from_millis(100);
+        assert_eq!(read_owner_reply(client, timeout, 1024), None);
+        assert!(start.elapsed() >= timeout);
+    }
+
+    #[test]
+    fn the_last_unacked_socket_stays_open_until_the_no_heartbeat_hold() {
+        let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _st = KickState::new("no-beat");
+        let sock = paths::socket();
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let deadline = defaults::millis("wire.ack_timeout_ms") * 3;
+        let window = deadline * 10;
+        let peer = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            c.set_read_timeout(Some(window)).unwrap();
+            read_tagged(&mut c);
+            assert_eq!(c.read(&mut [0]).unwrap(), 0, "the client closed without resending");
+            Instant::now()
+        });
+        assert!(health::heartbeat_of_lock_holder().is_none());
+        let start = Instant::now();
+        let result = once_ack(&sock, b"V 0.1.0\nE {}\n{}", deadline, window, defaults::num("wire.max_retries"));
+        let closed = peer.join().unwrap();
+        assert!(closed.duration_since(start) >= deadline, "the final request was dropped before the stall gate");
+        let Once::Done(Exch::Slow(reason)) = result else { panic!("missing heartbeat must yield a capacity hold") };
+        assert!(reason.contains("unknown"), "the progress gate, not the outer window, ended the wait: {reason}");
+    }
+
+    #[test]
+    fn an_ack_past_the_deadline_can_still_deliver_a_progressing_reply() {
+        let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        // The peer must refresh progress before client.heartbeat_stale_ms and
+        // client.progress_stale_ms expire, including any delay scheduling it.
+        let st = KickState::new("past-deadline");
+        let sock = paths::socket();
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let deadline = defaults::millis("wire.ack_timeout_ms");
+        let poll = defaults::millis("client.heartbeat_poll_ms");
+        let window = defaults::millis("client.progress_stale_ms") * 2;
+        let pid = std::process::id();
+        std::fs::write(paths::lock_for(&sock), pid.to_string()).unwrap();
+        let beat = |progress: &str| crate::atomic::write(state_file("heartbeat"), format!("{pid}\nstart\nexe\ndir\n{progress}\n")).unwrap();
+        beat("iiiiiiiiii");
+        assert!(health::heartbeat_of_lock_holder().unwrap().idle);
+        let phases = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let (mut c, _) = listener.accept().unwrap();
+                c.set_read_timeout(Some(window)).unwrap();
+                read_tagged(&mut c);
+                std::thread::sleep(deadline + poll);
+                c.write_all(&crate::wire::ack_req(1)).unwrap();
+                // The first idle sample can predate the worker taking this call.
+                // Publish progress while the client waits for the late verdict.
+                std::thread::sleep(poll * 2);
+                beat("0000000000");
+                std::thread::sleep(poll * 2);
+                c.write_all(&frame::encode(Kind::Ok, "guard verdict")).unwrap();
+                read_res(&mut c)
+            });
+            let result = once_ack(&sock, b"V 0.1.0\nE {}\n{}", deadline, window, defaults::num("wire.max_retries"));
+            finish_ack();
+            assert!(matches!(result, Once::Done(Exch::Reply(Kind::Ok, body)) if body == "guard verdict"));
+            peer.join().unwrap()
+        });
+        assert!(u128::from(phases.req_ack_us) >= deadline.as_micros());
+        assert_eq!(st.count("client_late", None), 1, "the reply crossed the original deadline");
+    }
+
+    #[test]
+    fn a_late_ack_on_the_final_connection_still_delivers_the_verdict() {
+        let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = scratch("late-ack");
+        let sock = dir.join("d.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let peer = std::thread::spawn(move || {
+            let (mut first, _) = listener.accept().unwrap();
+            read_tagged(&mut first);
+            let (mut last, _) = listener.accept().unwrap();
+            read_tagged(&mut last);
+            // Simulate a worker taking the queued request after both ACK timeouts.
+            std::thread::sleep(defaults::millis("wire.ack_timeout_ms") * 2);
+            last.write_all(&crate::wire::ack_req(1)).ok()?;
+            // The ACK missed the retry timer, but the original attempt
+            // deadline still has room for the verdict without a heartbeat.
+            std::thread::sleep(defaults::millis("client.heartbeat_poll_ms") * 2);
+            last.write_all(&frame::encode(Kind::Ok, "guard verdict")).ok()?;
+            Some(read_res(&mut last))
+        });
+        let reply = exchange_ack(&sock, b"V 0.1.0\nE {}\n{}", Duration::from_secs(2), Duration::from_secs(3));
+        finish_ack();
+        let phases = peer.join().unwrap();
+        assert!(matches!(&reply, Exch::Reply(Kind::Ok, body) if body == "guard verdict"), "{reply:?}");
+        assert_eq!(phases.unwrap().retries, 1);
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent file is the goal state
     }
 
@@ -2200,6 +2497,30 @@ mod tests {
     }
 
     #[test]
+    fn a_cold_daemon_that_pongs_then_drops_the_guard_request_is_capacity_limited() {
+        let _st = KickState::new("drop-guard");
+        let sock = paths::socket();
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let peer = std::thread::spawn(move || {
+            let (mut ping, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            ping.read_to_end(&mut request).unwrap();
+            assert_eq!(request, b"CTL ping\n");
+            ping.write_all(&frame::encode(Kind::Ok, "pong 1 1")).unwrap();
+            drop(ping);
+            let (mut guard, _) = listener.accept().unwrap();
+            request.clear();
+            guard.read_to_end(&mut request).unwrap();
+            assert_eq!(request, b"E {}\n");
+        });
+        LAST_SLOW.set(false);
+        let starter = Starter { ask: &|_| true, spawn: &|| None };
+        assert!(absent_guarded(&sock, b"E {}\n", &ClientConfig::from_env(), false, &starter).is_none());
+        peer.join().unwrap();
+        assert!(take_slow(), "a pong is no verdict, so risky calls must still be held");
+    }
+
+    #[test]
     fn an_accepted_ask_with_no_answer_falls_back_to_a_spawn_that_gives_an_engine_within_the_window() {
         let st = KickState::new("fallback");
         let sock = paths::socket();
@@ -2209,7 +2530,11 @@ mod tests {
         let spawn = || {
             spawned.set(spawned.get() + 1);
             serve_stub(&sock2);
-            std::process::Command::new("sleep").arg("30").stdin(Stdio::null()).stdout(Stdio::null()).spawn().ok()
+            // The socket is served by the thread above. Model a starter that
+            // exits after handing off, and reap it before passing on the handle.
+            let mut starter = std::process::Command::new("true").spawn().unwrap();
+            assert!(starter.wait().unwrap().success());
+            Some(starter)
         };
         let t = Instant::now();
         let r = absent_guarded(&sock, b"E {}\n", &ClientConfig::from_env(), false, &Starter { ask: &ask, spawn: &spawn });

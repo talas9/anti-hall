@@ -1241,6 +1241,22 @@ function hostGuardArg(toks, own) {
   return new RegExp(own.arg_bare).test(v) ? v : "'" + v + "'";
 }
 
+// The mailbox a consuming read names (command.hostcmd_peek_target: the serving harness's flag and the shape of a value that needs no
+// quoting), as the text the peek hint carries; '' when none is named, null when one is named but cannot be carried over.
+function hostPeekTarget(toks, valueFlags) {
+  return guarded(() => {
+    const name = ah.harness.name(), rows = ah.cfg('command.hostcmd_peek_target');
+    if (!name || !rows || typeof rows[name] !== 'object') return '';
+    const own = rows[name];
+    const v = hostGuardArg(toks, { arg_flags: [own.flag], arg_map: [], arg_bare: own.bare });
+    if (v !== '' && v[0] !== "'") return own.format.replace('{value}', v);
+    // the command names a mailbox but not in a shape that can be carried over (a variable, a value that needs quoting): the hint must not
+    // fall back to the default inbox, which is a different mailbox than the one it asked for
+    const named = toks.some((t) => t === own.flag || t.startsWith(own.flag + '='));
+    return named ? null : '';
+  });
+}
+
 function detectHostCommandGuard(command, rules, depth, harness, opts) {
   if (typeof command !== 'string' || !command.trim() || !rules || typeof rules !== 'object') return null;
   const cli = Array.isArray(rules.cli_verbs) ? rules.cli_verbs : [];
@@ -1271,6 +1287,7 @@ function detectHostCommandGuard(command, rules, depth, harness, opts) {
             if (kind === 'typed_send') return { kind, entry, flagged: false, send: hostGuardSend(toks, m.pos.length, valueFlags) };
             const own = ah.cfg('command.hostcmd_entry_msgs')[entry];
             const hit = { kind, entry, flagged: m.flags.length > 0 };
+            if (kind === 'consuming_read') hit.target = hostPeekTarget(toks, valueFlags);
             return own && own.arg_flags ? Object.assign(hit, { arg: hostGuardArg(toks, own) }) : hit;
           }
         }
@@ -1304,10 +1321,155 @@ function hostGuardOpts(harness) {
   let memo = null;
   return {
     interruptAllowed: () => {
-      if (memo === null) memo = !!guarded(() => ah.cfg('command.hostcmd_interrupt_roles').indexOf(harness.role()) >= 0);
+      // An empty allowlist refuses every interrupt without starting a workspace lookup.
+      // Role-dependent checks share the daemon's session and cwd cache (harness.lookup_cache_ttl_ms).
+      if (memo === null) memo = !!guarded(() => {
+        const roles = ah.cfg('command.hostcmd_interrupt_roles');
+        return roles.length > 0 && roles.indexOf(harness.role()) >= 0;
+      });
       return memo;
     },
   };
+}
+
+// ---- Tab close (build #1169, owner 2026-12-13; every word and limit: defaults/tab_close.toml) ----
+// The host-command guard refuses `terminal close` to every agent. It lets ONE literal close of one handle through for the main session of a
+// project, on one of two proofs (a name or a claim by the caller is neither):
+//   (a) the tab is idle and this session opened it: logic/tab-open-record.js wrote {handle, title} for the session when the tab was
+//       opened (a command by itself, its own JSON answer), the tab is still in the live tab list, no agent of that tab is working and
+//       it printed nothing for tab_close.quiet_ms;
+//   (b) the owner ordered it: the owner's recorded prompt of this session (ahHost.ownerPrompt: the owner-force consent record, same
+//       window, session and harness process) holds a sentence with a closing word that is no question and no refusal and names the
+//       handle, the recorded title or the live title (a title two live tabs carry names none).
+// Not the main session (a subagent, a child, an unresolved role), no usable session, any form but one literal handle, or no proof: refused,
+// with the one line that says what is missing. `env` is the seam of tabCloseCases (the test entry); the live one reads the real sources.
+function tcSimpleWords(command) {
+  const c = String(command).trim();
+  if (c === '' || !new RegExp(ah.cfg('tab_close.simple_re')).test(c)) return null;
+  return c.split(/\s+/);
+}
+// The handle of a command that is exactly one literal close of one handle, '' for any other command.
+function tcCloseHandle(command) {
+  const words = tcSimpleWords(command);
+  if (words === null || !new RegExp(ah.cfg('tab_close.program_re')).test(basename(words[0]).toLowerCase())) return '';
+  const hflag = ah.cfg('tab_close.handle_flag'), flags = ah.cfg('tab_close.allowed_flags'), verb = ah.cfg('tab_close.entry').split(' ');
+  const rest = words.slice(1), pos = [], handles = [];
+  for (let i = 0; i < rest.length; i++) {
+    const w = rest[i];
+    if (w === hflag) {
+      if (i + 1 >= rest.length) return '';
+      handles.push(rest[++i]);
+    } else if (w.indexOf(hflag + '=') === 0) handles.push(w.slice(hflag.length + 1));
+    else if (w.charAt(0) === '-') { if (flags.indexOf(w) < 0) return ''; } else pos.push(w);
+  }
+  if (pos.join(' ') !== verb.join(' ') || handles.length !== 1) return '';
+  return new RegExp(ah.cfg('tab_close.handle_re')).test(handles[0]) ? handles[0] : '';
+}
+// The sentences of the owner's message that order a close: a closing word, no question, no refusal.
+function tcOrderSentences(prompt) {
+  const sentences = String(prompt).match(new RegExp(ah.cfg('tab_close.sentence_re'), 'g')) || [];
+  const close = ah.cfg('tab_close.close_words').map(function (r) { return new RegExp(r, 'i'); });
+  const qs = new RegExp(ah.cfg('tab_close.question_starts'), 'i'), qe = new RegExp(ah.cfg('tab_close.question_end')), neg = new RegExp(ah.cfg('tab_close.negations'), 'i');
+  return sentences.filter(function (s) {
+    return close.some(function (r) { return r.test(s); }) && !qs.test(s) && !qe.test(s) && !neg.test(s);
+  });
+}
+// Whether one of the order sentences holds one of the names (whole word, case-insensitive; a name shorter than tab_close.title_min_chars never counts).
+function tcNamed(sentences, names) {
+  const min = ah.cfgNum('tab_close.title_min_chars');
+  return names.some(function (n) {
+    if (typeof n !== 'string' || n.trim().length < min) return false;
+    const re = new RegExp('(?:^|[^A-Za-z0-9_-])' + n.trim().replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&') + '(?![A-Za-z0-9_-])', 'i');
+    return sentences.some(function (s) { return re.test(s); });
+  });
+}
+function tcRows(op) {
+  let r = null;
+  try { r = ah.harness.run(op, {}, { timeoutMs: ah.cfgNum('tab_close.op_timeout_ms') }); } catch (e) { r = null; }
+  return r && r.ok && !r.truncated && Array.isArray(r.rows) ? r.rows : null;
+}
+// The one line that says why a close is refused (tab_close.msg_*), the handle filled in.
+function tcLine(key, handle) {
+  const msgs = {
+    subagent: ah.cfg('tab_close.msg_why_subagent'), not_main: ah.cfg('tab_close.msg_why_not_main'), no_session: ah.cfg('tab_close.msg_why_no_session'),
+    form: ah.cfg('tab_close.msg_why_form'), no_proof: ah.cfg('tab_close.msg_why_no_proof'), not_idle: ah.cfg('tab_close.msg_why_not_idle'),
+    unknown: ah.cfg('tab_close.msg_why_unknown'), ambiguous: ah.cfg('tab_close.msg_why_ambiguous'),
+  };
+  return String(msgs[key]).split('{handle}').join(handle);
+}
+// null: the close may run. Else { why } (a key of tcLine) and the handle.
+function tcVerdict(command, p, env) {
+  if (env.subagent(p)) return { why: 'subagent', handle: '' };
+  const raw = p && typeof p.session_id === 'string' ? p.session_id : '';
+  if (raw === '' || !new RegExp(ah.cfg('tab_close.session_re')).test(raw)) return { why: 'no_session', handle: '' };
+  const handle = tcCloseHandle(command);
+  if (handle === '') return { why: 'form', handle: '' };
+  // Ask for current role evidence only when the command could be allowed. Never authorize a close from a stale row.
+  if (env.role() !== ah.cfg('harness.role_primary')) return { why: 'not_main', handle: '' };
+  const rec = env.records(raw).filter(function (r) { return r && r.handle === handle; })[0];
+  // (b) the owner's order
+  let ambiguous = false;
+  const prompt = env.prompt(raw), orders = typeof prompt === 'string' ? tcOrderSentences(prompt) : [];
+  if (orders.length > 0) {
+    if (tcNamed(orders, [handle, rec && rec.title])) return null;
+    const rows = env.rows(ah.cfg('tab_close.op_terminal_list')), live = rows === null ? undefined : rows.filter(function (r) { return r && r.handle === handle; })[0];
+    if (live !== undefined && typeof live.title === 'string' && tcNamed(orders, [live.title])) {
+      const same = rows.filter(function (r) { return r && typeof r.title === 'string' && r.title.toLowerCase() === live.title.toLowerCase(); }).length;
+      if (same === 1) return null;
+      ambiguous = true;
+    }
+  }
+  // (a) a tab this session opened, idle now
+  if (rec === undefined) return { why: ambiguous ? 'ambiguous' : 'no_proof', handle: handle };
+  const rows = env.rows(ah.cfg('tab_close.op_terminal_list')), agents = env.rows(ah.cfg('tab_close.op_agent_list'));
+  const row = rows === null ? undefined : rows.filter(function (r) { return r && r.handle === handle; })[0];
+  if (row === undefined || agents === null || typeof row.tab_id !== 'string' || row.tab_id === '' || typeof row.last_output_at !== 'number') return { why: 'unknown', handle: handle };
+  const busy = ah.cfg('tab_close.busy_states'), prefix = row.tab_id + ah.cfg('tab_close.pane_sep');
+  if (agents.some(function (a) { return a && typeof a.pane_key === 'string' && a.pane_key.indexOf(prefix) === 0 && busy.indexOf(a.state) >= 0; })) return { why: 'not_idle', handle: handle };
+  if (env.now() - row.last_output_at < ah.cfgNum('tab_close.quiet_ms')) return { why: 'not_idle', handle: handle };
+  return null;
+}
+// The open records of one session (the file tab-open-record.js keeps), the ones inside tab_close.record_ttl_ms.
+function tcReadRecords(session) {
+  const home = spawn.osHome();
+  if (home === null) return [];
+  const txt = ah.fs.readText(home + '/' + tcRecordRel(session), ah.cfgNum('script.read_max_bytes'));
+  if (txt === null) return [];
+  const r = jx.parse(txt);
+  if (r.unsure || r.invalid || !Array.isArray(r.v)) return [];
+  const now = ah.clock.now(), ttl = ah.cfgNum('tab_close.record_ttl_ms');
+  return r.v.filter(function (e) { return e && typeof e.handle === 'string' && typeof e.at === 'number' && now - e.at <= ttl; });
+}
+function tcRecordRel(session) {
+  return ah.cfg('paths.base_dir') + '/' + ah.cfg('paths.state_dir') + '/' + ah.cfg('tab_close.record_dir') + '/' + session.slice(0, ah.cfgNum('tab_close.session_chars')) + '.json';
+}
+function tcLiveEnv(harness) {
+  return {
+    subagent: function (p) { return LIB['./coordinator-detect.js'].isSubagentByPayload(p); },
+    role: function () { return guarded(function () { return harness.role(); }); },
+    records: tcReadRecords,
+    prompt: function (session) {
+      try { return JSON.parse(ahHost.ownerPrompt(session)); } catch (e) { return null; }
+    },
+    rows: tcRows,
+    now: function () { return ah.clock.now(); },
+  };
+}
+// Test entry (host_seat.rs rows): each case {command, payload, role, subagent, prompt, records, terminals, agents, now} through tcVerdict with stubbed sources.
+function tabCloseCases(args) {
+  cmdTables();
+  return args.cases.map(function (c) {
+    const env = {
+      subagent: function () { return c.subagent === true; },
+      role: function () { return c.role; },
+      records: function () { return c.records || []; },
+      prompt: function () { return c.prompt === undefined ? null : c.prompt; },
+      rows: function (op) { return op === ah.cfg('tab_close.op_terminal_list') ? (c.terminals === undefined ? null : c.terminals) : (c.agents === undefined ? null : c.agents); },
+      now: function () { return c.now; },
+    };
+    const v = tcVerdict(c.command, c.payload, env);
+    return v === null ? null : { why: v.why, line: tcLine(v.why, v.handle) };
+  });
 }
 
 // The order of a refused typed send: the mail command with the recipient filled in.
@@ -1316,9 +1478,28 @@ function hostGuardMailOrder(send) {
   return ah.cfg('command.msg_hostcmd_typed_instead').replace('{to}', () => send.to || ah.cfg('command.hostcmd_typed_to')).replace('{on}', () => on);
 }
 
+// The safe form of a consumed read on the serving host (command.hostcmd_peek_hint), its wait bound read from the harness op's own default
+// (command.hostcmd_peek_timeout): null when this host has none, or the bound cannot be read.
+function hostPeekHint(target) {
+  return guarded(() => {
+    const name = ah.harness.name(), hints = ah.cfg('command.hostcmd_peek_hint');
+    if (!name || typeof hints[name] !== 'string') return null;
+    const src = ah.cfg('command.hostcmd_peek_timeout'), ms = ah.harness.opDefault(src.op, src.arg);
+    if (ms === null) return null;
+    if (target === null) { // a mailbox was named that the hint cannot restate: generic guidance that keeps it
+      const gen = ah.cfg('command.hostcmd_peek_hint_named'), own = ah.cfg('command.hostcmd_peek_target')[name];
+      return typeof gen[name] === 'string' && own ? gen[name].replace('{flag}', () => own.flag).replace('{timeout_ms}', ms) : null;
+    }
+    return hints[name].replace('{target}', () => target || '').replace('{timeout_ms}', ms);
+  }) || null;
+}
+
 function buildHostCommandReason(hit) {
+  const peek = hit.kind === 'consuming_read' ? hostPeekHint(hit.target) : null;
+  const consumingInstead = peek === null ? ah.cfg('command.msg_hostcmd_consuming_instead') : ah.cfg('command.msg_hostcmd_consuming_instead_peek').replace('{peek}', peek);
+  const flaggedInstead = peek === null ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_flagged_instead_peek').replace('{peek}', peek);
   const t = hit.kind === 'consuming_read'
-    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_consuming_instead')]
+    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? flaggedInstead : consumingInstead]
     : hit.kind === 'destructive'
       ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why'), ah.cfg('command.msg_hostcmd_destructive_instead')]
       : hit.kind === 'interrupt'
@@ -3588,7 +3769,6 @@ function mainFlow(payload) {
   // a command over the classify cap is judged in parts by the Node hook (a head/tail scan the engine does not reproduce): defer it
   // before any parsing (the edit prefilter is false for it, so a gate behind that prefilter never fired)
   // a command over the classify cap is judged in parts (the edit gate below scans its head and tail); the heavy-command gates skip it, as in Node
-  const bm = LIB['./lib/block-message.js'];
   let hit;
   // GH #802: no agent writes a session transcript (every agent, inside or outside the session project, even when the command is otherwise allowed)
   hit = guarded(() => {
@@ -3635,6 +3815,12 @@ function mainFlow(payload) {
       }
       // the DevSwarm detectors above own the verbs of command.devswarm_cli_verbs: a harness anchored there is never matched twice
       const hostHit = rules && !(rules.cli_verbs || []).some((v) => T.devswarmVerbs.has(v)) ? detectHostCommandGuard(command, rules, 0, ah.harness, hostGuardOpts(ah.harness)) : null;
+      if (hostHit && hostHit.kind === 'destructive' && hostHit.entry === ah.cfg('tab_close.entry') && ah.settings.bool('tab_close.sw_main')) {
+        // build #1169: the main session may close an idle tab it opened, or a tab the owner ordered closed; every other close stays refused
+        const v = tcVerdict(command, payload, tcLiveEnv(ah.harness));
+        if (v === null) return undefined;
+        return blockExact(bm().blockMessage({ guard: ah.cfg('command.hostcmd_guard'), what: ah.cfg('tab_close.msg_what').replace('{cmd}', hostHit.entry), why: tcLine(v.why, v.handle), instead: ah.cfg('tab_close.msg_instead'), override: ah.cfg('tab_close.msg_override') }));
+      }
       if (hostHit) return blockExact(buildHostCommandReason(hostHit));
     }
     return undefined;
