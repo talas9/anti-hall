@@ -311,6 +311,7 @@ unit = "bytes"
 doc = "Minimum heap charge for the backing storage of a nonempty JSON object in a transcript fact, excluding string contents. A single-key serde_json BTreeMap leaf on the 64-bit engine uses 632 bytes. Zero disables the minimum."
 value = 632
 min = 0
+max = 65536
 unit = "bytes"
 
 [transcript.fact_text_max_bytes]

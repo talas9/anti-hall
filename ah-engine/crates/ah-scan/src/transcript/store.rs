@@ -93,6 +93,8 @@ pub struct Cfg {
     pub permits: usize,
     /// Fixed bytes charged per fact.
     pub fact_fixed: usize,
+    /// Backing allocation estimate per JSON object node.
+    pub object_min: usize,
     /// Unused fact slots to leave after folding, if the plugin specifies a limit.
     pub fact_spare: Option<usize>,
     /// Longest text a fact keeps.
@@ -148,6 +150,7 @@ impl Cfg {
             global_budget: num("transcript.global_budget_bytes") as usize,
             wait: defaults::millis("transcript.wait_ms"),
             permits: num("transcript.cold_build_permits") as usize,
+            object_min: super::facts::object_min(),
             fact_fixed: num("transcript.fact_fixed_bytes") as usize,
             fact_spare: defaults::has("transcript.fact_spare_bytes").then(|| num("transcript.fact_spare_bytes") as usize / size_of::<Fact>()),
             text_max: num("transcript.fact_text_max_bytes") as usize,
@@ -297,6 +300,8 @@ pub(super) struct Session {
     pub(super) agents: FifoMap<AgentRow>,
     pub(super) task_ids: FifoMap<String>,
     pub(super) fact_bytes: usize,
+    /// Charges and budget used for the resident facts, including on an unchanged file.
+    pub(super) accounting: Option<(usize, usize, usize)>,
     pub(super) map_bytes: usize,
     /// The agent-scan digests (their own horizon, budget and coverage mark).
     pub(super) agent: AgentState,
@@ -306,6 +311,16 @@ pub(super) struct Session {
 }
 
 impl Session {
+    fn reprice(&mut self, cfg: &Cfg) {
+        let terms = Some((cfg.fact_fixed, cfg.object_min, cfg.session_budget));
+        if self.accounting != terms {
+            self.accounting = terms;
+            self.agent.recount(cfg.fact_fixed);
+            self.fact_bytes = self.facts.iter().map(|f| f.charged_bytes(cfg.fact_fixed, cfg.object_min)).sum();
+            self.trim(cfg, self.seen_size);
+        }
+    }
+
     /// What the snapshot of this session depends on: where it stands in the file and the stamps the snapshot is validated by.
     pub(super) fn persist_key(&self) -> [u64; 8] {
         [
@@ -337,7 +352,8 @@ impl Session {
     }
 
     fn pending_bytes_estimate(&self) -> usize {
-        self.pending.iter().map(|f| f.bytes(0)).sum()
+        let (fixed, leaf, _) = self.accounting.unwrap_or_default();
+        self.pending.iter().map(|f| f.charged_bytes(fixed, leaf)).sum()
     }
 
     fn clear(&mut self) {
@@ -352,7 +368,7 @@ impl Session {
 
     fn push_fact(&mut self, cfg: &Cfg, off: u64, kind: FactKind) {
         let f = Fact { off, kind };
-        self.fact_bytes += f.bytes(cfg.fact_fixed);
+        self.fact_bytes += f.charged_bytes(cfg.fact_fixed, cfg.object_min);
         self.facts.push_back(f);
     }
 
@@ -387,7 +403,7 @@ impl Session {
 
     fn pop_front_fact(&mut self, cfg: &Cfg) {
         if let Some(f) = self.facts.pop_front() {
-            self.fact_bytes = self.fact_bytes.saturating_sub(f.bytes(cfg.fact_fixed));
+            self.fact_bytes = self.fact_bytes.saturating_sub(f.charged_bytes(cfg.fact_fixed, cfg.object_min));
             self.covered_from = self.covered_from.max(f.off + 1);
         }
     }
@@ -1048,6 +1064,9 @@ impl Store {
             s.clear();
             return Err(Unsure::Missing);
         }
+        if s.built {
+            s.reprice(cfg);
+        }
         let mut plan = self.plan(s, &file, &meta, cfg).map_err(|e| Unsure::Io(e.kind()))?;
         if plan == Plan::Cold && self.try_snapshot(s, path, &file, &meta, cfg) {
             plan = if size == s.seen_size && size >= s.offset { Plan::Unchanged } else { Plan::Append };
@@ -1111,11 +1130,9 @@ impl Store {
             return false;
         }
         cand.recount_maps();
-        cand.fact_bytes = cand.facts.iter().map(|f| f.bytes(cfg.fact_fixed)).sum();
-        cand.agent.recount(cfg.fact_fixed);
-        // Older snapshots may have used a smaller inline record estimate.
-        cand.trim(cfg, cand.seen_size);
         cand.persisted = Some(cand.persist_key());
+        // A snapshot may predate the current inline record estimate.
+        cand.reprice(cfg);
         *s = cand;
         self.stats.snapshot_loads.fetch_add(1, Relaxed);
         true
@@ -1125,6 +1142,7 @@ impl Store {
         let size = meta.len();
         let kept = keep_maps.then(|| (std::mem::take(&mut s.tasks), std::mem::take(&mut s.agents), std::mem::take(&mut s.task_ids)));
         s.clear();
+        s.reprice(cfg);
         if let Some((tasks, agents, ids)) = kept {
             (s.tasks, s.agents, s.task_ids) = (tasks, agents, ids);
             s.recount_maps();
@@ -1361,6 +1379,45 @@ mod tests {
         assert!(bytes(&input) >= leaf + "command".len() + "ls".len());
         assert!(bytes(&serde_json::json!({"nested":[input]})) >= 2 * leaf + size_of::<serde_json::Value>());
         assert_eq!(bytes(&serde_json::json!({})), 0);
+        let split = (0..=leaf / size_of::<(String, serde_json::Value)>()).map(|n| (n.to_string(), serde_json::Value::Null)).collect();
+        assert!(bytes(&serde_json::Value::Object(split)) >= 3 * leaf, "two children and their root");
+    }
+
+    #[test]
+    fn reloading_json_charges_reprices_unchanged_facts_in_both_directions() {
+        let d = Dir::new("reprice");
+        let path = d.0.join("s.jsonl");
+        let row = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","id":"b","input":{"command":"ls"}}]}}"#;
+        std::fs::write(&path, format!("{row}\n")).unwrap();
+        let mut store = Store::with_cfg(cfg_with_budget(1 << 20), None);
+        let mut size = |leaf| {
+            store.cfg.as_mut().unwrap().object_min = leaf;
+            store.with(&path, 0, |v| v.bytes()).unwrap()
+        };
+        let original = size(512);
+        assert_eq!(size(1024), original + 512);
+        assert_eq!(size(512), original);
+        assert_eq!(store.stats().cold_builds, 1);
+    }
+
+    #[test]
+    fn an_over_budget_snapshot_reports_partial_coverage_after_repricing() {
+        let d = Dir::new("snapshot-reprice");
+        let path = d.0.join("s.jsonl");
+        let cache = d.0.join("snaps");
+        std::fs::write(&path, (0..20).map(|i| line(i, 50)).collect::<String>()).unwrap();
+        let writer = Store::with_cfg(cfg_with_budget(1 << 20), Some(cache.clone()));
+        writer.with(&path, 0, |_| ()).unwrap();
+        assert_eq!(writer.persist_all(), 1);
+        let reader = Store::with_cfg(cfg_with_budget(1024), Some(cache));
+        reader
+            .with(&path, 0, |v| {
+                assert!(v.covered_from() > 0);
+                assert!(matches!(v.check(u64::MAX, Cut::Exact), Err(Unsure::Partial { .. })));
+                assert!(v.bytes() <= 1024);
+            })
+            .unwrap();
+        assert_eq!(reader.stats().snapshot_loads, 1);
     }
 
     /// The peak the session reaches while one big append is folded must stay within the budget: the per-line trim, not

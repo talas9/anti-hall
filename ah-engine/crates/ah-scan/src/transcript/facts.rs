@@ -61,42 +61,60 @@ pub struct Fact {
     pub kind: FactKind,
 }
 
+pub(super) fn object_min() -> usize {
+    use crate::defaults;
+    if defaults::has("transcript.json_object_min_bytes") { defaults::num("transcript.json_object_min_bytes") as usize } else { 0 }
+}
+
 /// Estimate owned allocations, excluding the inline Value already charged
 /// to its parent. Even a singleton serde_json map allocates a whole leaf.
 pub fn value_bytes(v: &Value) -> usize {
-    use crate::defaults;
-    fn owned(v: &Value, leaf: usize) -> usize {
-        match v {
-            Value::String(s) => s.capacity(),
-            Value::Array(a) => a.capacity() * size_of::<Value>() + a.iter().map(|item| owned(item, leaf)).sum::<usize>(),
-            Value::Object(m) if !m.is_empty() => {
-                let slots = m.len() * size_of::<(String, Value)>();
-                slots.max(leaf) + m.iter().map(|(k, v)| k.capacity() + owned(v, leaf)).sum::<usize>()
-            }
-            _ => 0,
+    owned(v, object_min())
+}
+
+fn owned(v: &Value, leaf: usize) -> usize {
+    match v {
+        Value::String(s) => s.capacity(),
+        Value::Array(a) => a.capacity() * size_of::<Value>() + a.iter().map(|item| owned(item, leaf)).sum::<usize>(),
+        Value::Object(m) if !m.is_empty() => {
+            let pair = size_of::<(String, Value)>();
+            let slots = leaf / pair;
+            // B-tree splits leave half-full nodes. Beyond the first leaf
+            // estimate that occupancy and allow room for child pointers.
+            let storage = if slots == 0 {
+                m.len() * pair
+            } else if m.len() <= slots {
+                leaf
+            } else {
+                m.len().div_ceil((slots / 2).max(1)) * (leaf + (slots + 1) * size_of::<usize>())
+            };
+            storage + m.iter().map(|(k, v)| k.capacity() + owned(v, leaf)).sum::<usize>()
         }
+        _ => 0,
     }
-    let leaf = if defaults::has("transcript.json_object_min_bytes") { defaults::num("transcript.json_object_min_bytes") as usize } else { 0 };
-    owned(v, leaf)
 }
 
 fn opt_str(s: &Option<String>) -> usize {
     s.as_ref().map_or(0, String::capacity)
 }
 
-fn tool_use_bytes(u: &ToolUse) -> usize {
-    opt_str(&u.id) + u.name.capacity() + value_bytes(&u.input) + opt_str(&u.msg_id)
+fn tool_use_bytes(u: &ToolUse, leaf: usize) -> usize {
+    opt_str(&u.id) + u.name.capacity() + owned(&u.input, leaf) + opt_str(&u.msg_id)
 }
 
 impl Fact {
     /// Bytes this fact holds; `fixed` is `transcript.fact_fixed_bytes`.
     pub fn bytes(&self, fixed: usize) -> usize {
+        self.charged_bytes(fixed, object_min())
+    }
+
+    pub(super) fn charged_bytes(&self, fixed: usize, leaf: usize) -> usize {
         fixed.max(size_of::<Fact>())
             + match &self.kind {
                 FactKind::Prompt(p) => p.text.capacity(),
                 FactKind::Assistant(a) | FactKind::AssistantLegacy(a) => a.text.capacity(),
-                FactKind::ToolUse(u) => tool_use_bytes(u),
-                FactKind::Task(TaskEvent::Use(u)) => tool_use_bytes(u),
+                FactKind::ToolUse(u) => tool_use_bytes(u, leaf),
+                FactKind::Task(TaskEvent::Use(u)) => tool_use_bytes(u, leaf),
                 FactKind::Task(TaskEvent::Result { tool_use_id, text, .. }) => tool_use_id.capacity() + text.capacity(),
                 FactKind::Notification(n) => opt_str(&n.task_id) + opt_str(&n.status) + opt_str(&n.idle_task_id) + opt_str(&n.idle_tool_use_id),
                 FactKind::TaskStatus(t) => t.task_id.capacity() + t.status.capacity() + t.output_file.capacity() + t.description.capacity(),
