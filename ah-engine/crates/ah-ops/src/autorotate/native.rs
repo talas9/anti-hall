@@ -22,6 +22,8 @@ pub enum Reply {
     Cleared,
     /// Nothing was cleared: not sent, or Orca refused it.
     Failed(String),
+    /// Nothing was sent and nothing ever will be: the chat no longer runs the session that asked.
+    Ended(String),
     /// Sent, but no answer that settles it ([`confirmed`] asks Orca's record later).
     Doubt(String),
 }
@@ -65,6 +67,11 @@ pub fn confirmed(dir: &Path, id: &str, op: &str) -> bool {
     matches!(query(dir, cfg("confirm_query"), &[id, op]), Ok(Some((Some(state), _))) if state == cfg("done_state"))
 }
 
+/// Whether Orca's record says that a clear of chat `id` was completed after `since_ms` (the handover the request names).
+fn cleared_since(dir: &Path, id: &str, since_ms: f64) -> bool {
+    matches!(query(dir, cfg("cleared_query"), &[id, cfg("command")]), Ok(Some((Some(state), Some(at)))) if state == cfg("done_state") && at as f64 > since_ms)
+}
+
 /// A fresh operation id: `<epoch ms>-<32 hex digits>`.
 pub fn operation_id(now_ms: u64) -> Option<String> {
     let mut b = u128::MIN.to_ne_bytes();
@@ -89,17 +96,24 @@ pub fn replaced(dir: &Path, id: &str, previous: Option<&str>) -> bool {
 }
 
 /// Clear chat `id`, which must still run the native session `native` (Orca's own record says so): the request that names a chat proves
-/// with it that it came from that chat.
-pub fn clear(dir: &Path, id: &str, native: &str, op: &str) -> Reply {
+/// with it that it came from that chat. A chat that runs another session ends the request ([`Reply::Ended`]); so does one with no native
+/// session at all, but only once Orca completed a clear after `since_ms` (without one the session may simply not be adopted yet).
+pub fn clear(dir: &Path, id: &str, native: &str, since_ms: Option<f64>, op: &str) -> Reply {
     let shape = || defaults::text("auto_rotate.msg_native_shape").to_string();
     let record = match query(dir, cfg("record_query"), &[id]) {
         Ok(r) => r,
         Err(e) => return Reply::Failed(e),
     };
-    let Some((Some(owner), Some(fence))) = record else { return Reply::Failed(shape()) };
-    if native.is_empty() || owner != native {
-        return Reply::Failed(defaults::text("auto_rotate.msg_native_owner").to_string());
+    let Some((owner, fence)) = record else { return Reply::Failed(shape()) };
+    let other = || defaults::text("auto_rotate.msg_native_owner").to_string();
+    match owner.as_deref().filter(|o| !o.is_empty()) {
+        Some(o) if !native.is_empty() && o != native => return Reply::Ended(other()),
+        Some(_) if native.is_empty() => return Reply::Failed(other()),
+        Some(_) => {}
+        None if since_ms.is_some_and(|since| cleared_since(dir, id, since)) => return Reply::Ended(other()),
+        None => return Reply::Failed(shape()),
     }
+    let Some(fence) = fence else { return Reply::Failed(shape()) };
     let file = dir.join(cfg("runtime_file"));
     if !private(&file) {
         return Reply::Failed(shape());
