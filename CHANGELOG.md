@@ -14,6 +14,7 @@ the update.
 - Under Orca, the child Stop gate and the host command guard name the command that clears native mail, `orca orchestration check ... --json --full` run by itself. The gate fills in the address of the session. `inbox pull` only copies that mail, so following the old text never ended the block.
 - The Orca inbox is listed with a row limit of 1000 (Orca's own default is 100), and a page below the limit whose mail is all handled counts as no unread mail. A busy workspace no longer falls back to a probe that may be refused.
 - The child Stop gate names only the duties whose reminder budget is left, in the headline and in the text. The warning about an inbox probe that fails is given once, also when the report turns stale later, and its text says so.
+- `mesh register` over an existing Orca workspace moves the recorded mailbox to the caller when the caller is in that workspace and the old terminal is closed. Otherwise the mailbox stays and the answer says why (`updated_mailbox_kept` with `live`, `foreign` or `unknown`). `mesh ensure --id <ws>` names the form that works.
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 

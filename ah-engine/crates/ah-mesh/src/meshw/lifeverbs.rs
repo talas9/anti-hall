@@ -35,6 +35,15 @@ pub(crate) fn bad_id() -> Answer {
     answer(2, o.done())
 }
 
+/// `ensure --id X` / `register --id X`: the id is the word after the verb, so the error shows the command that works. `None` when the call
+/// named an id word (an unsafe one) or no `--id` value that could be one.
+fn id_flag_refusal(a: &Args, op: &str) -> Option<Answer> {
+    let id = a.one(defaults::text("devswarm_cli.flag_id")).filter(|v| a.positionals.len() < 2 && is_safe_id(v))?;
+    let mut o = Obj::default();
+    o.put("ok", OVal::Bool(false)).put("error", s(&defaults::render("devswarm_cli.msg_id_flag", &[("verb", &op), ("id", &id)])));
+    Some(answer(2, o.done()))
+}
+
 /// `storeOwnerKeyFor(id, ctx)`: the project's key for the caller's cwd, else the id's own legacy hash bucket.
 fn store_owner_key(inv: &Inv, id: &str) -> String {
     repo_key_for_cwd(inv).unwrap_or_else(|| crate::meshw::send::hash_from_workspace_id(id))
@@ -595,13 +604,13 @@ fn register_verb(inv: &Inv, a: &Args, require_new: bool) -> R<Answer> {
 /// (`withIdLockHeld`).
 fn register_core(inv: &Inv, a: &Args, require_new: bool, primary: Option<&str>, held: Option<idlock::IdLock>) -> R<Answer> {
     let id = a.positionals.get(1).map(String::as_str).unwrap_or("");
+    let op = if require_new { defaults::text("devswarm_cli.verb_ensure") } else { defaults::text("devswarm_cli.verb_register") };
     if !is_safe_id(id) {
         if let Some(l) = held {
             l.release();
         }
-        return Ok(bad_id());
+        return Ok(id_flag_refusal(a, op).unwrap_or_else(bad_id));
     }
-    let op = if require_new { defaults::text("devswarm_cli.verb_ensure") } else { defaults::text("devswarm_cli.verb_register") };
     let f = reg_flags(a);
     if primary.is_none()
         && let Some(refusal) = child_label_refusal(inv, id, filled(&f.worktree))
@@ -707,6 +716,7 @@ fn register_locked(inv: &Inv, id: &str, op: &str, f: &RegFlags, require_new: boo
     let current = repo_key_for_cwd(inv);
     let fresh = |d: &OVal| fresh_key_of(d.get("worktreePath"));
     let mut rehomed: Option<crate::dssup::recon::rehome::Moved> = None;
+    let mut mailbox_kept = None;
     let (mut out_desc, mut rewrite, action, create) = if let (true, Some(ex0)) = (require_new, existing.as_ref()) {
         // ensure over a descriptor that exists: idempotent, only backfilling what is proven
         let mut ex = ex0.clone();
@@ -804,7 +814,15 @@ fn register_locked(inv: &Inv, id: &str, op: &str, f: &RegFlags, require_new: boo
             desc.set("repoKey", s_val(cur));
         }
         desc.set("ownerKey", s_val(&current.clone().unwrap_or_else(|| crate::meshw::send::hash_from_workspace_id(id))));
-        let action = if existing.is_some() { defaults::text("devswarm_cli.action_updated") } else { defaults::text("devswarm_cli.action_registered") };
+        // an explicit register of an existing record; a Primary's seat has its own live-holder check
+        if existing.is_some() && primary.is_none() {
+            mailbox_kept = crate::meshw::rebind::settle(inv, id, &mut desc);
+        }
+        let action = match (&existing, &mailbox_kept) {
+            (None, _) => defaults::text("devswarm_cli.action_registered"),
+            (Some(_), None) => defaults::text("devswarm_cli.action_updated"),
+            (Some(_), Some(_)) => defaults::text("devswarm_cli.action_mailbox_kept"),
+        };
         (desc, true, action, true)
     };
     if let Some(instance) = &instance_identity {
@@ -889,6 +907,9 @@ fn register_locked(inv: &Inv, id: &str, op: &str, f: &RegFlags, require_new: boo
             .put("worktree", s(wt))
             .put("descriptor", out_desc),
     };
+    if let Some((why, handle)) = &mailbox_kept {
+        o.put("reason", s(why.word())).put("note", s(&why.note(id, handle)));
+    }
     if let Some(m) = rehomed.as_ref().filter(|m| m.rehomed) {
         let mut r = Obj::default();
         r.put("movedMessages", crate::meshw::common::n(m.moved_messages as f64)).put("movedRegistry", OVal::Bool(m.moved_registry));
@@ -1747,6 +1768,60 @@ mod tests {
         assert!(mismatch(&lead, "other", &foreign).is_some());
         lead.env.insert("ORCA_AGENT_SESSION_ID".into(), "chat-old".into());
         assert!(mismatch(&lead, &id, &registered).is_some());
+    }
+
+    /// T-1169: the lead's new terminal under the same session id. An explicit register over the record moves the mailbox when the old
+    /// terminal is closed (the fixture CLI lists only `term_live`), and otherwise keeps it and says why; ensure never moves it.
+    #[test]
+    fn an_explicit_register_moves_the_mailbox_of_a_closed_terminal_only() {
+        if !crate::harness_fixture::activate_orca_with_workspace_lookup() {
+            return;
+        }
+        let home = scratch("orca-rebind");
+        let mut lead = inv(&home);
+        lead.cwd = home.display().to_string();
+        lead.env.insert("ORCA_TERMINAL_HANDLE".into(), "term_new".into());
+        let id = crate::harness::load::sha256_hex(format!("repo::{}", std::fs::canonicalize(&home).unwrap().display()).as_bytes());
+        let rel = |id: &str| format!(".anti-hall/devswarm/workspaces/{id}.json");
+        let run = |verb: &str, id: &str, recorded: &str| {
+            // the owner key a register outside a repository writes: the id's own legacy bucket
+            let owner = crate::meshw::send::hash_from_workspace_id(id);
+            let desc = serde_json::json!({"id": id, "worktreePath": home, "sessionId": "same", "ownerKey": owner, "mailboxHandle": recorded});
+            put(&home, &rel(id), &desc.to_string());
+            let args = argv(&[verb, id, "--worktree", home.to_str().unwrap(), "--session", "same"]);
+            let answered = if verb == "ensure" { ensure(&lead, &args) } else { register(&lead, &args) };
+            let out = json(&answered.unwrap());
+            let saved = OVal::parse(&std::fs::read_to_string(home.join(rel(id))).unwrap()).unwrap();
+            let text = |o: &OVal, k: &str| o.get(k).map(js_text).unwrap_or_default();
+            assert_eq!(out.get("ok"), Some(&OVal::Bool(true)), "{}", out.stringify());
+            (text(&out, "action"), text(&out, "reason"), text(&saved, "mailboxHandle"))
+        };
+        let answer = |a: &str, r: &str, h: &str| (a.to_string(), r.to_string(), h.to_string());
+        let kept = defaults::text("devswarm_cli.action_mailbox_kept");
+        assert_eq!(run("register", &id, "term_gone"), answer("updated", "", "term_new"));
+        assert_eq!(run("register", &id, "term_live"), answer(kept, "live", "term_live"));
+        assert_eq!(run("register", &id, "chat-old"), answer(kept, "unknown", "chat-old"));
+        assert_eq!(run("register", "other", "term_gone"), answer(kept, "foreign", "term_gone"));
+        assert_eq!(run("register", &id, "term_new"), answer("updated", "", "term_new"));
+        assert_eq!(run("ensure", &id, "term_gone"), answer("exists", "", "term_gone"), "an ensure never moves a mailbox");
+    }
+
+    /// `ensure --id X` names the positional form that works; an unsafe or missing id keeps the plain error.
+    #[test]
+    fn an_id_given_as_a_flag_is_refused_with_the_positional_form() {
+        defaults::init().unwrap();
+        let i = inv(&scratch("id-flag"));
+        let error = |words: &[&str]| {
+            let answered = if words[0] == "ensure" { ensure(&i, &argv(words)) } else { register(&i, &argv(words)) };
+            let out = json(&answered.unwrap());
+            let Some(OVal::Str(e)) = out.get("error") else { panic!("no error: {}", out.stringify()) };
+            e.clone()
+        };
+        assert!(error(&["ensure", "--id", "ws-1"]).contains("mesh ensure ws-1"));
+        assert!(error(&["register", "--id=ws-1"]).contains("mesh register ws-1"));
+        for plain in [&["ensure"][..], &["ensure", "--id", "../x"], &["ensure", "a/b", "--id", "ws-1"]] {
+            assert_eq!(error(plain), defaults::text("devswarm_cli.msg_bad_id"), "{plain:?}");
+        }
     }
 
     // ---- migrate-owner-keys: the shapes that used to be Node's ----
