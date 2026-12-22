@@ -96,8 +96,9 @@ mod tests {
         let cmd = sampler(child.id()).unwrap();
         let now = Instant::now();
         let saved = capture(cmd, now + Duration::from_secs(5), &target, "stack-", 1, defaults::num("daemon.stack_bytes") as usize);
-        let _ = child.kill();
+        let stopped = child.kill();
         child.wait().unwrap();
+        stopped.expect("stop the scratch sampler target");
         eprintln!("sample of scratch child took {:?}", now.elapsed());
         assert!(saved);
         assert!(String::from_utf8_lossy(&std::fs::read(&target).unwrap()).contains("Call graph:"));
