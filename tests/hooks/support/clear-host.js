@@ -18,8 +18,11 @@ const stat = (p, l) => { try { return l ? fs.lstatSync(p) : fs.statSync(p); } ca
 // ('chat' | 'terminal'), child (a child workspace), overlay (config keys).
 function session(opts = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ah-clear-')));
-  const home = path.join(root, 'home'), proj = path.join(root, 'proj'), sid = opts.sid || 'sess-1';
-  const tp = path.join(home, '.claude', 'projects', 'p', sid + '.jsonl');
+  const home = path.join(root, 'home'), proj = path.join(root, 'proj'), sid0 = opts.sid || 'sess-1';
+  let sid = sid0;
+  let tp = path.join(home, '.claude', 'projects', 'p', sid + '.jsonl');
+  // opts.codexVerb: the verb's lookup finds no transcript of this session (a Codex shell)
+  const tpVerb = tp;
   for (const d of [path.dirname(tp), proj, path.join(proj, '.git')]) fs.mkdirSync(d, { recursive: true });
   let now = Date.now();
   const cfg = { ...base, ...opts.overlay }, metrics = [];
@@ -91,7 +94,12 @@ function session(opts = {}) {
   }
 
   const s = {
-    root, home, proj, sid, tp, cfg, env, metrics,
+    root, home, proj, cfg, env, metrics,
+    get sid() { return sid; },
+    // a new session in the same home, project and chat (what a clear leaves behind)
+    become(next) { sid = next; env.CLAUDE_CODE_SESSION_ID = next; tp = path.join(path.dirname(tp), next + '.jsonl'); row({ type: 'user', message: { role: 'user', content: 'hello' } }); usage(1000); },
+    put(name, obj) { writeAtomic(path.join('.anti-hall', 'auto-rotate', name), JSON.stringify(obj)); },
+    pretool(tool, input) { const v = call('fresh-pretool.js', s.payload({ tool_name: tool, tool_input: input }), 'PreToolUse'); return v === 'allow' ? v : JSON.stringify(v); },
     now: () => now,
     // time passes for the engine and for the files written afterwards
     advance(ms) { now += ms; },
@@ -107,7 +115,7 @@ function session(opts = {}) {
       const p = s.payload({ stop_hook_active: false, background_tasks: [], ...extra });
       return { nag: reason(call('auto-handover-pause-nag.js', p)), rotate: reason(call('auto-rotate.js', p)) };
     },
-    cli(args, payload) { const v = call('handover-hygiene.js', { cwd: proj, args, json: false, ...payload }, cfg['handovers.cli_event']); return { code: v.exact.code, out: v.exact.out + v.exact.err }; },
+    cli(args, payload) { if (opts.codexVerb && args[0] === 'clear') fs.renameSync(tpVerb, tpVerb + '.hidden'); try { const v = call('handover-hygiene.js', { cwd: proj, args, json: false, ...payload }, cfg['handovers.cli_event']); return { code: v.exact.code, out: v.exact.out + v.exact.err }; } finally { if (opts.codexVerb && args[0] === 'clear') fs.renameSync(tpVerb + '.hidden', tpVerb); } },
     // ---- files ----
     handover(name = 'HANDOVER.md', body = '# Handover\n\n## Next action\n\nGo on with the work.\n' + 'x'.repeat(400) + '\n') {
       const f = path.join(proj, '.anti-hall', 'handovers', new Date(now).toISOString().slice(0, 10), sid, name);

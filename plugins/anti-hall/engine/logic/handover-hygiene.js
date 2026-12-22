@@ -947,7 +947,9 @@ function opClear(payload) {
     return out(0, true, ah.cfg(had ? 'ctxbudget.clear_cancelled' : 'ctxbudget.clear_none'), { cancelled: had });
   }
   // a Codex shell without a known rollout cannot tell its surface: the Stop check, which has it, gives the order
-  var r = cb.demandClear(p, 'verb', !transcript && !!ah.env.get(ah.cfg('auto_rotate.clear_codex_env')));
+  // the same while a recorded handover exists: the call that runs this verb is still open there, so only the Stop can tell whether it is current
+  var codexShell = !!ah.env.get(ah.cfg('auto_rotate.clear_codex_env'));
+  var r = cb.demandClear(p, 'verb', codexShell && (!transcript || cb.recordedHandover(p) !== null));
   var t = cb.demandText(r, p);
   return out(r.kind === 'unwritten' ? 1 : 0, r.kind !== 'unwritten', t.full, { next: r.kind, handover: r.path });
 }

@@ -727,6 +727,19 @@ var cb = {
     var dir = cb.cwdOf(p);
     return cb.isFresh(ah.fs.tailLines(at, cb.n('ctxbudget.tail_bytes'), false), mtime, dir === null ? null : ah.fs.realpath(dir) || dir) === true;
   },
+  // Arms the order for a live request. `firedAt` is always now (a new order: an earlier give-up or agent hold is not this one's);
+  // `current`, a saved handover nothing followed, is taken by its own time (`accepted`, read by cb.savedHandover).
+  armAsked: function (p, cfg, surface, current) {
+    var tag = cb.sessionTag(p), latch = cb.readLatch(tag), now = ah.clock.now(), next;
+    if (latch.fired === true) next = Object.assign({}, latch, { firedAt: now });
+    else {
+      var reading = cb.cheapReading(p.session_id), pct = reading && isFinite(reading.pct) ? reading.pct : undefined;
+      next = { fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_asked'), lastNagPct: pct, lastNagAt: now, softFired: false, child: cfg.child === true, demanded: true };
+    }
+    if (current !== null) next.accepted = current.mtimeMs; else delete next.accepted;
+    if (surface === cb.c('ctxbudget.fresh_surfaces').chat) next.chatNotice = cb.chatNotice(null, cfg, current !== null ? 'saved' : 'write');
+    cb.writeLatch(tag, next);
+  },
   // The one function behind every way to ask (the verb, the skill that runs it, the typed words): marks the request, accepts the saved
   // handover or arms the order, and says what comes next: {kind: off | unwritten | later | child | saved | write, path, chat}. `later`: the
   // caller could not tell the session's surface (no transcript), so the Stop check gives the order when the turn ends.
@@ -737,17 +750,15 @@ var cb = {
     if (rel !== null) cb.atomic(rel, { sessionId: String(p.session_id), askedAt: now, source: word });
     if (!cb.demanded(p)) return { kind: 'unwritten', path: path, chat: false };
     cb.demandMetric(word);
-    if (later === true) return { kind: 'later', path: path, chat: false };
+    if (later === true) {
+      // the Stop check, which has the rollout, takes the recorded handover or gives the order
+      cb.writeLatch(tag, { fired: false });
+      return { kind: 'later', path: path, chat: false };
+    }
     var surfaces = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg.child === true), chat = surface === surfaces.chat && cb.canClear(p);
     var latch = cb.readLatch(tag), h = latch.fired === true ? cb.savedHandover(p, latch) : cb.recordedHandover(p);
     var current = h !== null && cb.currentHandover(p, h.mtimeMs) ? h : null;
-    if (latch.fired !== true) {
-      var reading = cb.cheapReading(p.session_id), pct = reading && isFinite(reading.pct) ? reading.pct : undefined;
-      // `firedAt` of an accepted handover is its own time, so every later look (cb.savedHandover) takes it
-      var next = { fired: true, firedAt: current !== null ? current.mtimeMs : now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_asked'), lastNagPct: pct, lastNagAt: now, softFired: false, child: cfg.child === true, demanded: true };
-      if (surface === surfaces.chat) next.chatNotice = cb.chatNotice(null, cfg, current !== null ? 'saved' : 'write');
-      cb.writeLatch(tag, next);
-    }
+    cb.armAsked(p, cfg, surface, current);
     return { kind: surface === surfaces.child ? 'child' : current !== null ? 'saved' : 'write', path: current !== null ? current.filePath : path, chat: chat };
   },
   // The text of an answer of demandClear: {brief, full} (`brief` fits a visible line).
@@ -755,7 +766,7 @@ var cb = {
     var path = r.path || cb.c('ctxbudget.ah_suffix_no_path'), line = cb.clearLine(p, path);
     var key = r.kind === 'write' || r.kind === 'saved' ? r.kind + (r.chat ? '_chat' : '_owner') : r.kind;
     var vars = { path: path, line: line, skill: cb.words(p).skill, stop: r.chat ? cb.stopOwn(p) : '', done: r.kind === 'child' ? cb.doneCmd() : cb.handoverDoneCmd(r.path, p) };
-    return { brief: cb.c('ctxbudget.clear_brief')[key], full: cb.r('ctxbudget.clear_' + key, vars) };
+    return { what: cb.c('ctxbudget.clear_what')[key], brief: cb.c('ctxbudget.clear_brief')[key], full: cb.r('ctxbudget.clear_' + key, vars) };
   },
   // Ends a live request: the mark, the order it armed and a request still waiting for the job. False when there was none.
   cancelClear: function (p) {
@@ -771,7 +782,9 @@ var cb = {
   // This session's newest complete handover written since the order (`latch`), or null (the one recorded with its done signal is one candidate among the others).
   savedHandover: function (p, latch) {
     if (!latch || latch.fired !== true) return null;
-    var since = (typeof latch.firedAt === 'number' ? latch.firedAt : 0) - cb.n('ctxbudget.ah_mtime_slack_ms');
+    var from = typeof latch.firedAt === 'number' ? latch.firedAt : 0;
+    if (typeof latch.accepted === 'number') from = Math.min(from, latch.accepted);
+    var since = from - cb.n('ctxbudget.ah_mtime_slack_ms');
     // the newest complete one since the order, whichever place it lies in: the recorded one never wins over a newer handover of the session
     var c = cb.sessionHandovers(p, true);
     for (var i = 0; i < c.length; i++) if (c[i].mtimeMs >= since && cb.complete(c[i].real)) return { filePath: c[i].filePath, mtimeMs: c[i].mtimeMs };

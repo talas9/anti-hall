@@ -47,7 +47,8 @@ test('the typed words order the handover and say the owner asked', () => {
   for (const words of ['clear session', 'Clear this session.', 'clear the session now', 'handover and clear', 'ok, clear session please']) {
     run({}, (s) => {
       const out = s.prompt(words);
-      assert.match(out, /the owner asked to clear this session/, words);
+      assert.match(out, /clear asked/, words);
+      assert.ok(out.split(' (details:')[0].length <= 115, out);
       assert.doesNotMatch(out, /context is/);
       assert.equal(s.latch().demanded, true);
       save(s);
@@ -155,9 +156,86 @@ test('a request expires', () => run({}, (s) => {
 
 test('a new session id does not inherit the request', () => run({}, (s) => {
   s.cli(['clear']);
-  const other = s.payload({ session_id: 'sess-2', prompt: 'hello', stop_hook_active: false });
-  assert.equal(s.state('demand-sess-1.json').sessionId, 'sess-1');
-  assert.equal(s.state('demand-' + other.session_id + '.json'), null);
+  save(s);
+  const sid = s.sid;
+  s.become('sess-2');
+  assert.equal(s.prompt('hello'), '');
+  assert.deepEqual(s.stop(), { nag: '', rotate: '' });
+  assert.equal(s.request(), null);
+  assert.equal(s.latch().fired === true, false);
+  assert.equal(s.state('demand-' + sid + '.json').sessionId, sid);
+}));
+
+test('a request below the point never blocks a tool call', () => run({}, (s) => {
+  s.cli(['clear']);
+  assert.equal(s.pretool('Write', { file_path: s.proj + '/a.js' }), 'allow');
+  s.advance(120000);
+  assert.equal(s.pretool('Bash', { command: 'make' }), 'allow');
+}));
+
+test('asking again after a given-up clear is a new order', () => run({}, (s) => {
+  s.cli(['clear']);
+  save(s);
+  s.stop();
+  s.put('marker-chat-0001.json', { sessionId: s.sid, gaveUpAt: s.now() + 1000 });
+  s.put('request-chat-0001.json', {});
+  s.advance(60000);
+  s.stop();
+  assert.equal(s.request().handover, undefined, 'given up for that order');
+  s.cli(['clear']);
+  s.stop();
+  assert.ok(s.request().handover);
+}));
+
+test('cancel then ask again: the agent wait starts anew', () => run({}, (s) => {
+  const agent = { id: 'a1', type: 'local_agent', description: 'build it' };
+  s.cli(['clear']);
+  save(s);
+  s.stop({ background_tasks: [agent] });
+  s.stop({ background_tasks: [agent] });
+  s.cli(['clear', '--cancel']);
+  s.advance(base['auto_rotate.agent_wait_ms'] + 60000);
+  s.cli(['clear']);
+  s.stop({ background_tasks: [agent] });
+  s.stop({ background_tasks: [agent] });
+  const req = s.request();
+  assert.ok(req.notBefore - req.requestedAt >= base['auto_rotate.agent_wait_ms'] - 1000);
+}));
+
+test('typed words take a current recorded handover as it is', () => run({}, (s) => {
+  const { file } = save(s);
+  s.advance(10000);
+  assert.match(s.prompt('clear session'), /handover is current: end your turn/);
+  s.stop();
+  assert.equal(s.request().handover, file);
+}));
+
+test('a Codex shell without a known rollout leaves the order to the Stop check, which takes a current handover', () => {
+  run({ env: { CODEX_THREAD_ID: 'sess-1' }, codexVerb: true }, (s) => {
+    const { file } = save(s);
+    s.advance(10000);
+    assert.match(s.cli(['clear']).out, /The clear is noted/);
+    const out = s.stop();
+    assert.equal(out.nag, '');
+    assert.equal(s.request().handover, file);
+  });
+  run({ env: { CODEX_THREAD_ID: 'sess-1' }, codexVerb: true }, (s) => {
+    assert.match(s.cli(['clear']).out, /The clear is noted/);
+    const out = s.stop();
+    assert.match(out.nag, /./);
+    assert.equal(s.latch().demanded, true);
+  });
+});
+
+test('at the point, without any request, the order and done answer are as before', () => run({ used: 450000 }, (s) => {
+  const out = s.prompt('go on');
+  assert.match(out, /handover/);
+  assert.doesNotMatch(out, /asked/);
+  assert.equal(s.latch().demanded, undefined);
+  const { file, answer } = save(s);
+  assert.match(answer.out, /the chat is cleared after it/);
+  s.stop();
+  assert.equal(s.request().handover, file);
 }));
 
 test('the idle recheck asks for a demanded clear only while the request is live', () => run({}, (s) => {

@@ -50,13 +50,20 @@ function decide(p) {
     // the one freshness decision (GH #1356); open tasks and AFK never hold the order back (GH #1442): they go on in the next context
     var fr = cb.freshness(p, result, cfg), over = fr.via;
     if ((over === cb.c('ctxbudget.ah_via_pct') || over === cb.c('ctxbudget.ah_via_tokens') || over === cb.c('ctxbudget.ah_via_workspace') || over === cb.c('ctxbudget.ah_via_asked'))) {
-      var hp = cb.orderPath(p);
-      var suffix = cb.decisiveSuffixFor(p, cfg, linesOf());
-      var pct = result ? result.pct : undefined;
-      w.latch = Object.assign({ fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: pct, lastNagAt: now, softFired: latch.softFired === true, child: cfg.child === true, demanded: over === cb.c('ctxbudget.ah_via_asked') });
-      if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) w.latch.chatNotice = cb.chatNotice(result, fr.cfg, 'write');
-      reason = cb.fire(result, over, p, fr.cfg, hp) + suffix;
-      ah.metric('auto_handover_fired', ['via', w.latch.firedVia]);
+      // a clear asked for where the order was left to this Stop (a Codex shell): a recorded handover nothing followed is taken as it is
+      var kept = cb.demanded(p) ? cb.recordedHandover(p) : null;
+      if (kept !== null && cb.currentHandover(p, kept.mtimeMs)) {
+        cb.armAsked(p, fr.cfg, fr.surface, kept);
+        if (!cb.canClear(p)) reason = cb.clearLine(p, kept.filePath);
+      } else {
+        var hp = cb.orderPath(p);
+        var suffix = cb.decisiveSuffixFor(p, cfg, linesOf());
+        var pct = result ? result.pct : undefined;
+        w.latch = Object.assign({ fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: pct, lastNagAt: now, softFired: latch.softFired === true, child: cfg.child === true, demanded: over === cb.c('ctxbudget.ah_via_asked') });
+        if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) w.latch.chatNotice = cb.chatNotice(result, fr.cfg, 'write');
+        reason = cb.fire(result, over, p, fr.cfg, hp) + suffix;
+        ah.metric('auto_handover_fired', ['via', w.latch.firedVia]);
+      }
     }
   } else if (cfg.nag || cb.surface(p) === cb.c('ctxbudget.fresh_surfaces').chat) {
     result = cb.getContextPct(tp, p.session_id, w);

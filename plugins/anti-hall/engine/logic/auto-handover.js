@@ -58,7 +58,7 @@ function ahClearWords(p) {
 
 function ahAsked(p) {
   var r = cb.demandClear(p, 'words'), t = cb.demandText(r, p);
-  return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.c('ctxbudget.ah_what_asked'), why: cb.c('ctxbudget.ah_fire_why_asked'), instead: t.brief, extra: [t.full], details: true }, p.session_id);
+  return text.message('order', cb.c('ctxbudget.ah_guard'), { what: t.what, why: cb.c('ctxbudget.ah_fire_why_asked'), instead: t.brief, extra: [t.full], details: true }, p.session_id);
 }
 
 // Node's os.homedir() for this call: false when there is none or it is the real home under a test marker (Node's own guard then writes
