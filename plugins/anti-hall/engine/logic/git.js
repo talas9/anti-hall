@@ -117,6 +117,7 @@ var TB = null;
 
 function gitFreshState(raw, cwd, session) {
   return {
+    shellReading: false, anotherReading: false,
     raw: raw, procCwd: cwd, session: session, home: '', overflow: false, wrapperUnsure: false, repls: [],
     launcherFsBudget: ah.cfg('git.budget_launcher_fs'), launcherCmdText: '',
     handoverQueryBudget: ah.cfg('git.budget_handover_queries'), handoverSkipped: 0, handoverEvalBudget: ah.cfg('git.budget_handover_evals'),
@@ -221,9 +222,17 @@ function isBraceGroupWord(blank, empty, endsWs, c, c2) {
   return c === '}' ? blank : (empty || endsWs);
 }
 
+// Keep the original reading first, including its conservative holds. If shell or env parsing changes a word,
+// revisit the command once as a whole. Never combine segments from different readings (cd, variables, staging).
+function gitReading(original, parsed) {
+  if (S.shellReading) return parsed;
+  if (parsed !== original) S.anotherReading = true;
+  return original;
+}
+
 function splitSegments(cmd) {
   let r = SEG_MEMO.get(cmd);
-  if (r === undefined) { r = splitSegmentsUncached(cmd); SEG_MEMO.set(cmd, r); }
+  if (r === undefined) { r = splitSegmentsUncached(gitReading(cmd, shellScan.normalize(cmd))); SEG_MEMO.set(cmd, r); }
   return r.slice();
 }
 function splitSegmentsUncached(cmd) {
@@ -370,7 +379,9 @@ function wrapperReadings(tokens) {
       for (const split of cand.splits) {
         const words = tokenize(split);
         const body = words.length === 1 && words[0].quotedOnly ? words[0].text : split;
-        const payload = body + (tail ? ' ' + tail : '');
+        // Only env splits its value again. Shell -c text and the arguments after the split retain their own quoting.
+        const value = append ? gitReading(body, envBlanks(body)) : body;
+        const payload = value + (tail ? ' ' + tail : '');
         if (append) envPayloads.push(payload);
         verbs.push({ verb: 'sh', args: [{ text: '-c', quotedOnly: false }, { text: payload, quotedOnly: false }] });
       }
@@ -3494,7 +3505,17 @@ function decideScan(p, opts, event) {
   S.abs = (q) => (q.charAt(0) === '/' ? q : posix.resolveIn(cwdIn, [q]));
   S.pluginRoot = (opts && typeof opts.plugin_root === 'string' && opts.plugin_root) || ah.env.get(ah.cfg('env.plugin_root')) || '';
   shellScan.reset();
-  const scannedHit = pushPrepass(cmd, cwdIn) || scanCommand(cmd, 0, cwdIn);
+  let scannedHit = pushPrepass(cmd, cwdIn) || scanCommand(cmd, 0, cwdIn);
+  if (!scannedHit && !S.wrapperUnsure && S.anotherReading) {
+    // Share the request's query budgets, caches and original acknowledgement key. Rebuild only the
+    // affected parses and the staging history. Nested shell scripts use this same pass, never a fork per level.
+    S.shellReading = true;
+    S.handoverAdds = [];
+    SEG_MEMO.clear();
+    WRAPPER_MEMO.clear();
+    shellScan.reset();
+    scannedHit = pushPrepass(cmd, cwdIn) || scanCommand(cmd, 0, cwdIn);
+  }
   const hit = S.wrapperUnsure ? gmKey('msg_wrapper_ambiguous') : scannedHit;
   if (hit) countBlock(hit);
   if (hit) return { block: looksLikeFileWriteShape(cmd) ? hit + ah.cfg('git.file_write_tip') : hit };

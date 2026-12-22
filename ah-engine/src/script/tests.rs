@@ -941,6 +941,34 @@ fn git_joins_continued_words_and_reads_env_split_strings() {
         }
     }
     assert!(missed.is_empty(), "expected {refusal:?}, got {missed:?}");
+    for sep in ["\t", "\r", "\x0b", "\x0c", "\n", r"\_"] {
+        for cmd in [
+            format!("env -S'git{sep}push' --force origin main"),
+            format!("nice env -iS'git{sep}push{sep}--force' origin main"),
+            format!("env --split-string='git{sep}push{sep}--force' origin main"),
+            format!("env --split-string 'git{sep}push{sep}--force' origin main"),
+        ] {
+            assert_eq!(run(&cmd), refusal, "{cmd:?}");
+        }
+    }
+    for cmd in [
+        "sh -c 'git pu\\\nsh --force origin main'",
+        "env -S \"gi\\\nt\\_push\" --force origin main",
+        // Preserve the original conservative reading even when joining the words would produce a different verb.
+        "git\\\npush --force origin main",
+    ] {
+        assert_eq!(run(cmd), refusal, "{cmd:?}");
+    }
+    for cmd in [
+        "printf '%s' 'git pu\\\nsh --force'",
+        "git 'pu\\\nsh' --force origin main",
+        "env -S 'printf \"%s\" \"git\\_push\\_--force\"'",
+        "env -S 'git' 'push\\_--force'",
+        "env -S 'git status' --short",
+        "cat <<'EOF'\ngit pu\\\nsh --force\nEOF",
+    ] {
+        assert_eq!(run(cmd), Some(Some(Verdict::Allow)), "{cmd:?}");
+    }
 }
 
 #[test]
