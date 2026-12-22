@@ -16,11 +16,10 @@ fn file_name(key: &str) -> Option<&'static str> {
 fn sampler(pid: u32) -> Option<Command> {
     let tool = defaults::shipped_if_present("daemon.stack_tool")?.as_array()?;
     let (program, args) = tool.split_first()?;
-    let mut cmd = Command::new(program.as_str()?);
+    let pid = pid.to_string();
+    let args = args.iter().map(|arg| arg.as_str().map(|s| s.replace("{pid}", &pid))).collect::<Option<Vec<_>>>()?;
+    let mut cmd = crate::schedule::configured_command(program.as_str()?, &args);
     cmd.env_clear();
-    for arg in args {
-        cmd.arg(arg.as_str()?.replace("{pid}", &pid.to_string()));
-    }
     Some(cmd)
 }
 
