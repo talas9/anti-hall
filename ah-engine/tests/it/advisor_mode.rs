@@ -1704,6 +1704,10 @@ fn a_code_change_brief_or_a_named_role_agent_is_not_steered() {
 
 #[test]
 fn a_review_negated_or_editing_brief_is_not_steered() {
+    for brief in ["Rebase the branch and push the branch", "Resolve the conflicts, then run the tests", "Cherry-pick the fix and open a PR"] {
+        assert_eq!(steer_target(brief, None), None, "{brief}: a history rewrite or a conflict is worker work");
+    }
+    assert_eq!(steer_target("Push the branch", None).as_deref(), Some("AH-shipper"), "a plain push still steers");
     assert_eq!(steer_target("Review the release diff", None), None, "a review brief is the reviewer's job, not the deployer's");
     assert_eq!(steer_target("Review PR 12 and run the tests", None), None, "a test run inside a review brief is not the verifier's job");
     assert_eq!(steer_target("audit the deploy script, do not deploy", None), None, "a forbidden deploy does not steer to the deployer");

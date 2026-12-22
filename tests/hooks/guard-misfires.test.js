@@ -126,3 +126,11 @@ test('parent gate: flagged children block once per child signature, so A, B, A b
   flags('A', 'I'); assert.equal(run(), true, 'a new child I blocks');
   flags('A'); assert.equal(run(), false, 'A was flagged in the last block, so it is not re-blocked next turn');
 });
+
+test('model_routing: rebase, resolve and cherry-pick keep a brief away from the verifier and the shipper', () => {
+  const src = fs.readFileSync(path.join(ENGINE, 'defaults/small_guards.toml'), 'utf8');
+  for (const agent of ['AH-verifier', 'AH-shipper']) {
+    const row = src.split('\n').find((l) => l.includes('agent = "anti-hall:' + agent + '"'));
+    for (const v of ['rebase', 'resolve', 'cherry pick']) assert.ok(row.slice(row.indexOf('veto =')).includes('"' + v + '"'), agent + ' ' + v);
+  }
+});
