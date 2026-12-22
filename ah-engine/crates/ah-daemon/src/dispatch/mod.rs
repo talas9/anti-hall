@@ -654,7 +654,8 @@ fn fail_open_result(e: &table::Entry, event: &str, payload: &Value) -> combine::
     // the notice rides this entry's stdout (a systemMessage) unless the session and event family were already told; the stamp is set
     // after the combine ([`deliver_notice`]), so a block that drops this stdout never consumes it
     let owed = OWED_NOTICE.with(|o| o.borrow().is_some()); // one entry per call carries it: never one line per unanswered check
-    if r.out.is_empty() && !owed && !session.is_empty() && !health::told_in_session(session, &notice_tag(event)) {
+    // a block (the role guard holding a subagent's owner call) did not let anything through: no "went unchecked" notice
+    if r.code != Some(2) && r.out.is_empty() && !owed && !session.is_empty() && !health::told_in_session(session, &notice_tag(event)) {
         let msg = guard_down_text(check);
         r.out = format!("{}\n", serde_json::json!({ defaults::text("script.notice_key"): msg }));
         owe_notice(session, msg, true);
