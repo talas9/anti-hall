@@ -426,13 +426,22 @@ function cgNative(ctx) {
   return n;
 }
 
-// Bind the mailbox to the serving terminal's env-backed handle when available. An unfinished probe means unknown.
+// The session's own native mailbox: {address, chat}. The terminal handle, else on the native harness the chat's session id with its
+// selector prefix: the CLI answers a BARE session id with an empty listing, which would read as "no mail". address is null for neither.
+// The env-backed fields only: no identity lookup runs.
+function cgMailbox() {
+  var handle = ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle'));
+  if (handle !== null || ah.harness.name() !== ah.cfg('mesh_write.native_harness')) return { address: handle, chat: false };
+  var session = ah.harness.envIdentity(ah.cfg('harness.field_session_id'));
+  return { address: session === null ? null : ah.cfg('harness.mailbox_session_prefix') + session, chat: session !== null };
+}
+
+// Bind the mailbox to the session's own address when it has one. An unfinished probe means unknown.
 function cgNativeOther(ctx) {
-  var args = {}, mb = ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle')); // the env-backed handle only: no other identity field is resolved
-  if (mb !== null) args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = mb;
+  var args = {}, own = cgMailbox();
+  if (own.address !== null) args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = own.address;
   var orca = ah.harness.name() === ah.cfg('mesh_write.native_harness');
-  // A chat session id cannot address an inbox.
-  if (mb !== null && orca) {
+  if (own.address !== null && orca) {
     var inbox = ah.harness.run(ah.cfg('devswarm_gates.cg_inbox_op'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
     var field = ah.cfg('devswarm_gates.cg_inbox_read_field');
     // An empty listing is conclusive. A nonempty page of handled rows may hide older unread mail.
@@ -444,6 +453,8 @@ function cgNativeOther(ctx) {
       ctx.native = 1; // cgHasUnread only needs evidence of one unread message
       return ctx.native;
     }
+    // a chat has no older reading to fall back to: a listing that failed or was cut short is unknown
+    if (own.chat && !(inbox && inbox.ok && !inbox.truncated)) { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; return null; }
   }
   if (orca) {
     // Orca's msg.count includes every peek row, even copies already handled through the mesh.

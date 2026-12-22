@@ -6,6 +6,12 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## Unreleased (plugin)
+
+### Workspace mail gate (T-1169)
+
+- The child Stop gate reads the Orca inbox of a chat, not only of a terminal: it addresses the chat by its prefixed session id. An empty inbox is no longer reported as "inbox state unreadable", unread mail holds the Stop, and a listing that fails stays unknown.
+
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 
 ### Owner settings (#1552, #1554)
