@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 // formatted by the engine's rustfmt.toml, not the launcher's
 #[rustfmt::skip]
+#[allow(dead_code)] // Only per-setting validation is needed here. The engine reports the diagnostics.
 #[path = "../../ah-engine/crates/ah-scan/src/owner_schema.rs"]
 mod owner_schema;
 #[rustfmt::skip]
@@ -64,8 +65,6 @@ pub struct Settings {
     wrappers: std::sync::OnceLock<Cfg>,
     wrappers_path: std::path::PathBuf,
     effective_wrappers: std::sync::OnceLock<Result<Cfg, String>>,
-    discarded_wrappers: std::sync::OnceLock<Result<Cfg, String>>,
-    uncertain_wrappers: std::sync::OnceLock<bool>,
     /// `doctor.toml`, loaded only by the doctor (`with_doctor`): the hook path never pays for parsing it.
     doctor: Cfg,
     /// `nodeback.toml`, loaded only by the Node fallback (`with_nodeback`).
@@ -121,60 +120,6 @@ fn merge_value(default: &mut toml::Value, value: &toml::Value) {
     }
 }
 
-fn schema_error(error: owner_schema::Error) -> String {
-    match error {
-        owner_schema::Error::Unknown(key) => format!("unknown owner setting {key}"),
-        owner_schema::Error::Locked(key) => format!("locked owner setting {key}"),
-        owner_schema::Error::Type {
-            key,
-            expected,
-            found,
-        } => format!("{key}: {} {}", expected.message_key(), found.message_key()),
-        owner_schema::Error::Range {
-            key,
-            value,
-            min,
-            max,
-        } => format!("{key}: {value} [{min},{max}]"),
-        owner_schema::Error::Unsupported(key) => format!("unsupported:{key}"),
-        owner_schema::Error::Schema(message) => message,
-    }
-}
-
-fn validate_owner_shell(cfg: &Cfg, table: &toml::Table, prefix: &str) -> Result<(), String> {
-    for (key, value) in table {
-        let full = if prefix.is_empty() {
-            key.clone()
-        } else {
-            format!("{prefix}.{key}")
-        };
-        if full != "shell" && !full.starts_with("shell.") {
-            continue;
-        }
-        if let Some(entry) = cfg.entry(&full).filter(|e| e.contains_key("value")) {
-            let default = &entry["value"];
-            let outside_range = value.as_integer().is_some_and(|n| {
-                entry
-                    .get("min")
-                    .and_then(toml::Value::as_integer)
-                    .is_some_and(|min| n < min)
-                    || entry
-                        .get("max")
-                        .and_then(toml::Value::as_integer)
-                        .is_some_and(|max| n > max)
-            });
-            if !same_shape(default, value) || outside_range {
-                return Err(format!("invalid owner setting {full}"));
-            }
-        } else if let Some(nested) = value.as_table() {
-            validate_owner_shell(cfg, nested, &full)?;
-        } else {
-            return Err(format!("unknown owner setting {full}"));
-        }
-    }
-    Ok(())
-}
-
 impl Settings {
     /// Reads the three core files of `dir`. An empty `dir` (no plugin root found) is all built-in.
     pub fn load(dir: &Path) -> Settings {
@@ -204,8 +149,6 @@ impl Settings {
             wrappers: std::sync::OnceLock::new(),
             wrappers_path,
             effective_wrappers: std::sync::OnceLock::new(),
-            discarded_wrappers: std::sync::OnceLock::new(),
-            uncertain_wrappers: std::sync::OnceLock::new(),
             doctor: Cfg::default(),
             nodeback: Cfg::default(),
             bad_files: bad,
@@ -345,46 +288,26 @@ impl Settings {
     }
 
     /// The owner's effective shell setting. The capacity fallback cannot use shipped values after an owner-file read failed.
-    pub fn wrapper_value(&self, key: &str, owner: bool) -> Option<&toml::Value> {
-        self.effective_wrappers(owner).as_ref().ok()?.value(key)
+    pub fn wrapper_value(&self, key: &str) -> Option<&toml::Value> {
+        self.effective_wrappers().as_ref().ok()?.value(key)
     }
 
-    pub fn wrapper_num(&self, key: &str, owner: bool) -> u64 {
-        self.wrapper_value(key, owner)
-            .and_then(nonneg)
-            .unwrap_or_default()
+    pub fn wrapper_num(&self, key: &str) -> u64 {
+        self.wrapper_value(key).and_then(nonneg).unwrap_or_default()
     }
 
     /// A failed grammar or owner-layer read. Missing owner files are empty layers, as in the engine.
     pub fn wrapper_error(&self) -> Option<&str> {
-        self.effective_wrappers(true)
-            .as_ref()
-            .err()
-            .map(String::as_str)
+        self.effective_wrappers().as_ref().err().map(String::as_str)
     }
 
-    pub fn wrapper_user_uncertain(&self) -> bool {
-        let _ = self.effective_wrappers(true);
-        self.uncertain_wrappers.get().copied().unwrap_or_default()
+    fn effective_wrappers(&self) -> &Result<Cfg, String> {
+        self.effective_wrappers
+            .get_or_init(|| self.load_effective_wrappers())
     }
 
-    fn effective_wrappers(&self, owner: bool) -> &Result<Cfg, String> {
-        let cache = if owner {
-            &self.effective_wrappers
-        } else {
-            &self.discarded_wrappers
-        };
-        cache.get_or_init(|| self.load_effective_wrappers(owner))
-    }
-
-    fn owner_schema(
-        &self,
-        key: &str,
-        wrappers: &Cfg,
-        meta: &Cfg,
-    ) -> Result<Option<owner_schema::Schema>, String> {
-        let locked = meta
-            .value("config.locked")
+    fn wrapper_locked(meta: &Cfg, key: &str) -> bool {
+        meta.value("config.locked")
             .and_then(toml::Value::as_array)
             .is_some_and(|a| {
                 a.iter().filter_map(toml::Value::as_str).any(|name| {
@@ -396,73 +319,10 @@ impl Settings {
                         key == name
                     }
                 })
-            });
-        let entry = |cfg: &Cfg| {
-            cfg.entry(key).and_then(|e| {
-                Some(owner_schema::Schema {
-                    value: e.get("value")?.clone(),
-                    min: e.get("min").and_then(toml::Value::as_integer),
-                    max: e.get("max").and_then(toml::Value::as_integer),
-                    locked,
-                })
             })
-        };
-        for cfg in [wrappers, meta, &self.engine, &self.dispatch, &self.messages] {
-            if let Some(schema) = entry(cfg) {
-                return Ok(Some(schema));
-            }
-        }
-        if !key.contains('.') {
-            return Ok(None);
-        }
-        let dir = self.wrappers_path.parent().unwrap_or_else(|| Path::new(""));
-        let index = Cfg::load_why(&dir.join(builtin::CFG_MARKER_FILE))?;
-        let mut files = index
-            .doc
-            .get("files")
-            .and_then(toml::Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(toml::Value::as_str)
-                    .map(|name| dir.join(name))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        if let Some(extra) = index.doc.get("extra_dir").and_then(toml::Value::as_str) {
-            match std::fs::read_dir(dir.join(extra)) {
-                Ok(rows) => {
-                    let mut extra_files = Vec::new();
-                    for row in rows {
-                        let path = row.map_err(|e| e.to_string())?.path();
-                        if path.extension() == Path::new(builtin::CFG_CONFIG_FILE).extension() {
-                            extra_files.push(path);
-                        }
-                    }
-                    extra_files.sort();
-                    files.extend(extra_files);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        let header = format!("[{key}]");
-        for path in files {
-            // Only parse the file containing this setting. Whole-file reads remain bounded to one shipped file at a time.
-            if let Some(text) = read_optional(&path)?
-                && text.contains(&header)
-            {
-                let cfg = Cfg {
-                    doc: text.parse::<toml::Table>().map_err(|e| e.to_string())?,
-                };
-                if let Some(schema) = entry(&cfg) {
-                    return Ok(Some(schema));
-                }
-            }
-        }
-        Ok(None)
     }
 
-    fn load_effective_wrappers(&self, owner: bool) -> Result<Cfg, String> {
+    fn load_effective_wrappers(&self) -> Result<Cfg, String> {
         let mut cfg = Cfg::load_why(&self.wrappers_path)?;
         let meta_path = self.wrappers_path.with_file_name(builtin::CFG_CONFIG_FILE);
         let meta = match read_optional(&meta_path)? {
@@ -497,39 +357,10 @@ impl Settings {
             env_path("env.config").unwrap_or_else(|| state.join(text("config.user_file")));
         let settings_path =
             env_path("env.settings").or_else(|| base.map(|p| p.join(text("config.settings_file"))));
-        let mut user = read_optional(&user_path)?
+        let user = read_optional(&user_path)?
             .map(|s| s.parse::<toml::Table>().map_err(|e| e.to_string()))
             .transpose()?
             .unwrap_or_default();
-        validate_owner_shell(&cfg, &user, "")?;
-        let has_wrappers = [
-            "shell.wrapper_grammar",
-            "shell.wrapper_grammar_max_cands",
-            "shell.wrapper_grammar_max_depth",
-            "shell.wrapper_split_append",
-        ]
-        .iter()
-        .any(|key| toml_lookup(&user, key).is_some());
-        let events = user.remove("events");
-        let entries = user.remove("entries");
-        let mut user_values = std::collections::BTreeMap::new();
-        if has_wrappers {
-            let mut schema = |key: &str| self.owner_schema(key, &cfg, &meta);
-            let retired = meta
-                .value("config.retired_keys")
-                .and_then(toml::Value::as_array)
-                .map(|a| a.iter().filter_map(toml::Value::as_str).collect::<Vec<_>>())
-                .unwrap_or_default();
-            owner_schema::flatten("", &user, &mut user_values, &mut schema, &retired)
-                .map_err(schema_error)?;
-        }
-        if owner {
-            // Dynamic hook predicates need the live engine validator. Both possible wrapper settings must agree
-            // before the independent timeout fallback passes a call from such a file.
-            let _ = self
-                .uncertain_wrappers
-                .set(has_wrappers && (events.is_some() || entries.is_some()));
-        }
         let settings = settings_path
             .as_deref()
             .map(read_optional)
@@ -562,9 +393,22 @@ impl Settings {
             if !valid {
                 return Err(format!("invalid shipped setting {key}"));
             }
+            // A bad hook row or unrelated setting cannot invalidate a wrapper
+            // override. Validate the same atomic setting the cold engine reads.
+            if Self::wrapper_locked(&meta, key) {
+                continue;
+            }
             let mut value = default.clone();
-            if let Some(raw) = user_values.get(key).filter(|_| owner) {
-                merge_value(&mut value, raw);
+            if let Some(raw) = toml_lookup(&user, key) {
+                let schema = owner_schema::Schema {
+                    value: default.clone(),
+                    min: entry.get("min").and_then(toml::Value::as_integer),
+                    max: entry.get("max").and_then(toml::Value::as_integer),
+                    locked: false,
+                };
+                if owner_schema::check(key, &schema, raw).is_ok() {
+                    merge_value(&mut value, raw);
+                }
             }
             let (section, name) = key
                 .split_once('.')

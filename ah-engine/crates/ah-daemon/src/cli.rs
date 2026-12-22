@@ -781,9 +781,11 @@ fn cmd_config(p: &Parsed) -> i32 {
                     emit(p, msg.clone(), json!({"valid": true, "path": file, "settings": n}));
                     0
                 }
-                Err(e) => {
-                    let msg = defaults::render("msg.cfg_invalid_cli", &[("err", &e)]);
-                    emit(p, msg.clone(), json!({"valid": false, "path": file, "code": e.code(), "error": e.to_string()}));
+                Err(errors) => {
+                    let msg = errors.iter().map(|e| defaults::render("msg.cfg_invalid_cli", &[("err", e)])).collect::<Vec<_>>().join("\n");
+                    let details: Vec<_> = errors.iter().map(|e| json!({"code": e.code(), "error": e.to_string()})).collect();
+                    // Keep the first error fields for existing consumers.
+                    emit(p, msg, json!({"valid": false, "path": file, "code": details[0]["code"], "error": details[0]["error"], "errors": details}));
                     1
                 }
             },
@@ -888,6 +890,9 @@ fn config_text(v: &Value) -> String {
     }
     if let Some(e) = v["last_error"].as_str() {
         out.push(defaults::render("msg.cfg_show_error", &[("err", &e)]));
+    }
+    for skipped in v["skipped"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        out.push(crate::cfgstore::skipped_message(skipped));
     }
     if let Some(p) = v["pending_restart"].as_array().filter(|p| !p.is_empty()) {
         out.push(defaults::render("msg.cfg_show_pending", &[("keys", &p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))]));
