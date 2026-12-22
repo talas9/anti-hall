@@ -352,8 +352,17 @@ fn the_statusline_window_size_prefers_the_documented_key_and_falls_back_to_the_o
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         eprintln!("{case} after {:?}, {}, stderr={stderr:?}, stdout={stdout:?}", start.elapsed(), output.status);
-        sent.unwrap();
-        assert!(output.status.success() && stdout.contains(expected), "{case}, expected {expected:?} on a successful exit");
+        // A render deadline exits successfully with partial or empty output. Read the scratch log on failure before Home drops it.
+        let event_log = || {
+            ah_engine::init();
+            ah_engine::defaults::init().unwrap();
+            std::fs::read_to_string(h.dir.join("state").join(ah_engine::health::log_name()))
+        };
+        assert!(
+            sent.is_ok() && output.status.success() && stdout.contains(expected),
+            "{case}, expected {expected:?} on a successful exit, stdin={sent:?}, event log={:?}",
+            event_log()
+        );
     };
     check(
         serde_json::json!({"used_percentage": 50, "used_tokens": 100000, "context_window_size": 1000000, "max_tokens": 200000}),
