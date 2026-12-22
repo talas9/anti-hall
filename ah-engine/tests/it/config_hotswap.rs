@@ -188,6 +188,17 @@ fn layered_config_hot_swaps_without_dropping_requests() {
     let (code, out) = cli(&root, &["config", "validate", bad.to_str().unwrap(), "--json"]);
     assert_eq!(code, 1);
     assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["code"], "unknown_key");
+    put(&bad, "[daemon]\nnope = 1\nqueue = 'bad'\n[events.MissingEvent]\nmode = 'off'\n");
+    let (code, out) = cli(&root, &["config", "validate", bad.to_str().unwrap(), "--json"]);
+    assert_eq!(code, 1);
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["errors"].as_array().unwrap().len(), 3, "{out}");
+    put(&toml, &format!("[daemon]\nqueue = {q1}\nold_switch = 9\n"));
+    assert!(client::ctl("reload").is_some());
+    let (code, out) = cli(&root, &["config", "--json"]);
+    assert_eq!(code, 0);
+    let report = serde_json::from_str::<Value>(&out).unwrap();
+    assert!(report["skipped"][0].as_str().unwrap().contains("daemon.old_switch"));
+    assert!(report["last_error"].is_null());
     assert_eq!(cli(&root, &["config", "validate"]).0, 64);
     assert_eq!(cli(&root, &["config", "rollback"]).0, 64, "rollback is planned (D18)");
 

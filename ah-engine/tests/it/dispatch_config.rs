@@ -160,7 +160,7 @@ fn order_and_max_rules_decide_which_entries_run() {
 #[test]
 fn an_off_event_answers_neutral_and_starts_nothing() {
     let e = Env::new("off");
-    e.config("[events.PostToolUse]\nenabled = false\n");
+    e.config(include_str!("../fixtures/owner_partial.toml"));
     assert_eq!(e.run("PostToolUse", &post("ls", &e.dir), &[]), (0, String::new(), String::new()));
     assert!(e.plan("ran").is_empty());
     assert!(e.log().contains("off=[merge-side-pick:post"), "{}", e.log());

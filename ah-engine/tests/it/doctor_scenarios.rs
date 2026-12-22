@@ -1155,6 +1155,11 @@ fn cf_06_07_the_users_own_config_and_settings_files() {
     d.has("warn", &["config.toml", "ignored, the plugin defaults apply"]);
     d.has("warn", &["settings.json is unreadable", "settings fall back to defaults"]);
     assert_eq!(d.code, 0);
+    fs::write(sc.state().join("config.toml"), "[daemon]\nqueue = 77\nremoved_name = 42\n[events.MissingEvent]\nmode = 'off'\n").unwrap();
+    let mixed = sc.doctor(&[]);
+    mixed.has("warn", &["Skipped owner override", "daemon.removed_name"]);
+    mixed.has("warn", &["Skipped owner override", "MissingEvent"]);
+    mixed.lacks("ignored, the plugin defaults apply");
 }
 
 #[test]
