@@ -2024,12 +2024,13 @@ mod sibling {
                 let mut p = stop(&h, &t, CAUSE);
                 p["hook_event_name"] = json!(event);
                 p["session_id"] = json!(format!("{tag}-{event}"));
-                let started = std::time::Instant::now();
+                // the script runs on this thread: its CPU time is what script.time_limit_ms is enforced on (a slow disk flush is not)
+                let cpu = crate::limits::thread_cpu_us();
                 let v = go(&h, &p);
-                let took = started.elapsed();
+                let took = std::time::Duration::from_micros(crate::limits::thread_cpu_us().saturating_sub(cpu));
                 assert!(is_adv(&v), "{tag} {event}: the reminder, not a script failure (which fails open): {v:?}");
                 if !cfg!(debug_assertions) {
-                    // wall time, not CPU time: a loaded CI runner stretches it, so CI sets AH_TEST_TIME_SCALE (default 1)
+                    // a slow CI core stretches CPU time too, so CI sets AH_TEST_TIME_SCALE (default 1)
                     let scale: u128 = std::env::var("AH_TEST_TIME_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
                     assert!(took.as_millis() < u128::from(defaults::num("script.time_limit_ms")) * scale, "{tag} {event}: {took:?} (scale {scale})");
                 }
