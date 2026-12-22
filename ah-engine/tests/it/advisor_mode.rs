@@ -1871,8 +1871,8 @@ fn a_read_only_role_may_write_temp_files_that_are_in_no_git_checkout() {
     std::fs::write(root.join("worktree/.git"), "gitdir: elsewhere").unwrap();
     std::fs::write(root.join("plain/log"), "l").unwrap();
     std::fs::write(root.join("repo/src/a"), "a").unwrap();
-    let _ = std::os::unix::fs::symlink(root.join("repo/src"), root.join("plain/intorepo"));
-    let _ = std::os::unix::fs::symlink(root.join("gone/x"), root.join("plain/dangling"));
+    std::os::unix::fs::symlink(root.join("repo/src"), root.join("plain/intorepo")).unwrap();
+    std::os::unix::fs::symlink(root.join("gone/x"), root.join("plain/dangling")).unwrap();
     let tp = transcript("ro-scratch", &[USER, WORK]);
     let r = root.to_string_lossy().to_string();
     let tmpdir = format!("{r}/tmpd/");
@@ -1905,7 +1905,7 @@ fn a_read_only_role_may_write_temp_files_that_are_in_no_git_checkout() {
         format!("ln -s {r}/repo {r}/plain/l && echo x > {r}/plain/l/f"),
         format!("git clone /x {r}/plain/c && echo x > {r}/plain/c/f"),
         format!("echo x > {r}/plain/$(date)"),
-        format!("unset TMPDIR; echo x > $TMPDIR/f"),
+        "unset TMPDIR; echo x > $TMPDIR/f".to_string(),
         format!("X={r}/repo; false && X={r}/plain; echo x > $X/f"),
         format!("cd /nonexistent; cd {r}/plain; echo x > f"),
         format!("rm -rf {r}/plain"),
