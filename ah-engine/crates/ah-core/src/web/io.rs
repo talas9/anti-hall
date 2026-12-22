@@ -15,7 +15,7 @@ use crate::defaults;
 use crate::error::{DbError, DbKind};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -71,6 +71,26 @@ struct ErrorCount {
     last_ms: AtomicU64,
 }
 
+impl ErrorCount {
+    fn record(&self) {
+        self.last_ms.fetch_max(crate::health::now_ms(), Relaxed);
+        self.count.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+
+    fn count(&self) -> u64 {
+        self.count.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+/// SQLite returns nonzero result codes on failure. Zero denotes a free slot.
+/// A slot is claimed once and never recycled, so a snapshot cannot mislabel counts.
+#[derive(Default)]
+struct SqliteRow {
+    code: AtomicI32,
+    reads: ErrorCount,
+    writer_jobs: ErrorCount,
+}
+
 #[derive(Default)]
 struct StoreRow {
     reads: AtomicU64,
@@ -97,6 +117,8 @@ type DbErrors = [ErrorCount; DbKind::ALL.len()];
 
 struct Reg {
     db_errors: DbErrors,
+    sqlite: Vec<SqliteRow>,
+    sqlite_overflow: ErrorCount,
     ids: Vec<&'static str>,
     needles: Vec<(usize, &'static str)>,
     stores: Vec<StoreRow>,
@@ -130,7 +152,10 @@ fn build() -> Option<Reg> {
     }
     ids.push(defaults::text("io.other_id"));
     let nclients = defaults::num("io.max_clients") as usize;
+    let codes = if defaults::has("io.max_sqlite_codes") { defaults::num("io.max_sqlite_codes") as usize } else { 0 };
     let mem_bytes = std::mem::size_of::<DbErrors>()
+        + std::mem::size_of::<ErrorCount>()
+        + codes * std::mem::size_of::<SqliteRow>()
         + ids.len() * std::mem::size_of::<StoreRow>()
         + nclients * (std::mem::size_of::<ClientRow>() + defaults::num("io.client_name_max") as usize);
     if mem_bytes as u64 > defaults::num("io.mem_hard_kb") * 1024 {
@@ -139,6 +164,8 @@ fn build() -> Option<Reg> {
     }
     Some(Reg {
         db_errors: DbErrors::default(),
+        sqlite: (0..codes).map(|_| SqliteRow::default()).collect(),
+        sqlite_overflow: ErrorCount::default(),
         stores: ids.iter().map(|_| StoreRow::default()).collect(),
         clients: (0..nclients).map(|_| ClientRow::default()).collect(),
         names: Mutex::new(vec![String::new(); nclients]),
@@ -153,6 +180,16 @@ fn fnv(s: &str) -> u64 {
 }
 
 impl Reg {
+    fn sqlite_error(&self, code: i32, writer: bool) {
+        for row in &self.sqlite {
+            if !row.code.compare_exchange(0, code, Relaxed, Relaxed).is_err_and(|taken| taken != code) {
+                if writer { &row.writer_jobs } else { &row.reads }.record();
+                return;
+            }
+        }
+        self.sqlite_overflow.record();
+    }
+
     fn by_id(&self, id: &str) -> usize {
         self.ids.iter().position(|x| *x == id).unwrap_or(self.ids.len() - 1)
     }
@@ -188,11 +225,22 @@ pub fn store_op(id: &str, bytes: u64, ok: bool, write: bool) {
 pub fn hot_db_op(error: Option<&DbError>, write: bool) {
     let Some(r) = reg() else { return };
     let i = r.by_id(defaults::text("io.id_hot_db"));
-    r.store(i, 0, error.is_none(), write, None);
+    // As in log_commit, refusing an operation at a store cap is a normal response.
+    r.store(i, 0, matches!(error, None | Some(DbError::Rejected(_))), write, None);
     if let Some(error) = error {
-        let row = &r.db_errors[error.kind() as usize];
-        row.last_ms.fetch_max(crate::health::now_ms(), Relaxed);
-        row.count.fetch_add(1, std::sync::atomic::Ordering::Release);
+        r.db_errors[error.kind() as usize].record();
+        if !write && let Some(code) = error.sqlite_code() {
+            r.sqlite_error(code, false);
+        }
+    }
+}
+
+/// Record the actual writer result once per failed job, including asynchronous
+/// submissions and writes whose callers have already timed out. This is a
+/// separate dimension from request errors, never another request or write.
+pub fn hot_db_writer_error(code: i32) {
+    if let Some(r) = reg() {
+        r.sqlite_error(code, true);
     }
 }
 
@@ -274,13 +322,24 @@ pub fn snapshot(args: &str) -> Value {
     let hot = r.by_id(defaults::text("io.id_hot_db"));
     let stores: Vec<Value> = r.stores.iter().enumerate().filter(|(i, _)| want("store=").is_none_or(|w| r.ids[*i] == w)).map(|(i, s)| {
         let h = s.hist.counts();
-        let by_kind: Vec<_> = DbKind::ALL.into_iter().filter(|_| i == hot).filter_map(|kind| {
-            let entry = &r.db_errors[kind as usize];
-            let count = entry.count.load(std::sync::atomic::Ordering::Acquire);
-            (count != 0).then(|| json!({"kind": kind.code(), "count": count, "last_ms": entry.last_ms.load(Relaxed)}))
-        }).collect();
-        json!({"id": r.ids[i], "errors_by_kind": by_kind, "reads": s.reads.load(Relaxed), "writes": s.writes.load(Relaxed), "bytes_in": s.bytes_in.load(Relaxed), "bytes_out": s.bytes_out.load(Relaxed),
-            "errors": s.errors.load(Relaxed), "last_ms": s.last_ms.load(Relaxed), "p50_us": quantile_us(&h, 50).0, "p50_over": quantile_us(&h, 50).1, "p95_us": quantile_us(&h, 95).0, "p95_over": quantile_us(&h, 95).1})
+        let mut store = json!({"id": r.ids[i], "reads": s.reads.load(Relaxed), "writes": s.writes.load(Relaxed), "bytes_in": s.bytes_in.load(Relaxed), "bytes_out": s.bytes_out.load(Relaxed),
+            "errors": s.errors.load(Relaxed), "last_ms": s.last_ms.load(Relaxed), "p50_us": quantile_us(&h, 50).0, "p50_over": quantile_us(&h, 50).1, "p95_us": quantile_us(&h, 95).0, "p95_over": quantile_us(&h, 95).1});
+        if i == hot {
+            store["errors_by_kind"] = Value::Array(DbKind::ALL.into_iter().filter_map(|kind| {
+                let entry = &r.db_errors[kind as usize];
+                let count = entry.count();
+                (count != 0 && !matches!(kind, DbKind::Rejected)).then(|| json!({"kind": kind.code(), "count": count, "last_ms": entry.last_ms.load(Relaxed)}))
+            }).collect());
+            store["refusals"] = json!(r.db_errors[DbKind::Rejected as usize].count());
+            store["sqlite_errors"] = Value::Array(r.sqlite.iter().filter_map(|row| {
+                let reads = row.reads.count();
+                let writer_jobs = row.writer_jobs.count();
+                (reads + writer_jobs != 0).then(|| json!({"code": row.code.load(Relaxed), "reads": reads, "writer_jobs": writer_jobs,
+                    "last_ms": row.reads.last_ms.load(Relaxed).max(row.writer_jobs.last_ms.load(Relaxed))}))
+            }).collect());
+            store["sqlite_overflow"] = json!(r.sqlite_overflow.count());
+        }
+        store
     }).collect();
     let names = r.names.lock().map(|n| n.clone()).unwrap_or_default();
     let clients: Vec<Value> = r.clients.iter().enumerate().filter(|(i, c)| c.key.load(Relaxed) != 0 && want("client=").is_none_or(|w| names[*i] == w)).map(|(i, c)| {

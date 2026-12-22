@@ -488,7 +488,11 @@ impl Db {
         let (tx, rx) = mpsc::sync_channel(1);
         let _wait = crate::deadline::waiting(defaults::text("storage.wait_label"), op.kind());
         let queued = self.enqueue(Job { op, reply: Some(tx) });
-        let done = queued.and_then(|()| rx.recv_timeout(defaults::millis("storage.ack_timeout_ms")).unwrap_or(Err(DbError::Timeout)));
+        let done = queued.and_then(|()| match rx.recv_timeout(defaults::millis("storage.ack_timeout_ms")) {
+            Ok(result) => result,
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(DbError::Timeout),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(DbError::Unavailable),
+        });
         crate::web::io::hot_db_op(done.as_ref().err(), true);
         done
     }
@@ -733,6 +737,8 @@ fn commit_batch(conn: &mut Connection, batch: Vec<Job>, mem: &Mem, gate: &mut Co
     for (j, r) in batch.iter_mut().zip(&results) {
         if r.is_ok() {
             mem.committed(&j.op);
+        } else if let Some(code) = r.as_ref().err().and_then(DbError::sqlite_code) {
+            crate::web::io::hot_db_writer_error(code);
         }
         if let Some(tx) = j.reply.take() {
             crate::discard::harmless(tx.send(r.clone())); // keep: the receiver is gone; nobody is waiting for the result
@@ -917,21 +923,52 @@ mod tests {
         ImpactEvent { ts_ms: 7, kind: kind.into(), check: "git".into(), reason: "r".into(), project: "p".into() }
     }
 
+    fn hot_snapshot() -> serde_json::Value {
+        crate::web::io::snapshot(&format!("store={}", defaults::text("io.id_hot_db")))["stores"][0].clone()
+    }
+
+    #[test]
+    fn a_full_mailbox_refuses_writes_without_a_database_failure() {
+        let d = TempDir::new("refused-writes");
+        let db = Db::open(&d.0).unwrap();
+        let mut c = Connection::open(d.0.join("hot.db")).unwrap();
+        let tx = c.transaction().unwrap();
+        for _ in 0..cap("mailbox_cap") {
+            tx.execute(sql::MAIL_PUT, params!["full", "value", 1]).unwrap();
+        }
+        tx.commit().unwrap();
+        let before = hot_snapshot();
+        for _ in 0..4 {
+            let op = Op::Proj { project: "full".into(), write_id: String::new(), verb: ProjVerb::Put("refused".into()) };
+            assert_eq!(db.write(op), Err(DbError::Rejected(StoreError::MailboxFull)));
+        }
+        let after = hot_snapshot();
+        assert_eq!(after["writes"], before["writes"].as_u64().unwrap() + 4);
+        assert_eq!(after["errors"], before["errors"]);
+        assert_eq!(after["refusals"], before["refusals"].as_u64().unwrap() + 4);
+        assert_eq!(after["sqlite_errors"], before["sqlite_errors"]);
+    }
+
     #[test]
     fn hot_db_errors_retain_kind_count_and_time_across_successful_operations() {
         let d = TempDir::new("io-errors");
         let db = Db::open(&d.0).unwrap();
-        let snapshot = || crate::web::io::snapshot(&format!("store={}", defaults::text("io.id_hot_db")))["stores"][0].clone();
+        let snapshot = hot_snapshot;
         let before = snapshot();
         let start = crate::health::now_ms();
-        let sql = db.read::<()>(|_| Err(rusqlite::Error::InvalidParameterName("private parameter".into()))).unwrap_err();
+        let sql = db.read(|c| c.execute_batch("SELECT * FROM private_missing_table")).unwrap_err();
         let failed = snapshot();
         assert_eq!(failed["errors"].as_u64().unwrap(), before["errors"].as_u64().unwrap() + 1);
         let row = &failed["errors_by_kind"][0];
         assert_eq!(row["kind"], sql.code());
         assert_eq!(row["count"], 1);
         assert!((start..=crate::health::now_ms()).contains(&row["last_ms"].as_u64().unwrap()));
-        assert!(!failed.to_string().contains("private parameter"));
+        assert!(!failed.to_string().contains("private_missing_table"));
+        let sqlite = &failed["sqlite_errors"][0];
+        assert_eq!(sqlite["code"], rusqlite::ffi::SQLITE_ERROR);
+        assert_eq!(sqlite["reads"], 1);
+        assert_eq!(sqlite["writer_jobs"], 0);
+        assert!((start..=crate::health::now_ms()).contains(&sqlite["last_ms"].as_u64().unwrap()));
 
         assert!(db.read::<()>(|_| Err(rusqlite::Error::QueryReturnedNoRows)).is_err());
         db.read(|_| Ok(())).unwrap();
@@ -1147,6 +1184,15 @@ mod tests {
         }
         held.execute_batch("ROLLBACK").unwrap();
         assert!(lines.iter().any(named), "the failure names its code and kinds: {lines:?}");
+        let stats = hot_snapshot();
+        assert_eq!(stats["errors"], 1, "do not count the commit failure twice");
+        assert_eq!(stats["errors_by_kind"][0]["kind"], r.unwrap_err().code());
+        let sqlite = &stats["sqlite_errors"][0];
+        assert_eq!(sqlite["code"], rusqlite::ffi::SQLITE_BUSY);
+        assert_eq!(sqlite["reads"], 0);
+        assert_eq!(sqlite["writer_jobs"], 1);
+        assert!(sqlite["last_ms"].as_u64().unwrap() >= since);
+        eprintln!("writer lock: {stats}");
     }
 
     fn some_batch() -> Vec<Job> {
