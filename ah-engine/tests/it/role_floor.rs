@@ -405,7 +405,15 @@ fn a_failing_role_guard_judges_only_what_the_shell_would_run() {
         r#"gh issue create --body "x && ah-engine reset""#,
         "cat > n.md <<'EOF'\nah-engine restore x\nEOF",
         r#"bash -c "grep 'ah-engine stop' f""#,
+        "git commit -m \"$(cat <<'EOF'\nfix ah-engine update\nEOF\n)\"",
+        "cat > n.md <<'EOF'\nah-engine restore x\nEOF\nbash <<'X'\nls\nX",
     ];
+    // many shell heredocs: each body is read once, so this finishes; the last one holds the only owner call, after many lines
+    let many = "bash <<'E'\nls\nE\n".repeat(12);
+    let (code, out) = p.check(&format!("{many}true"), sub);
+    assert_eq!(code, 0, "{out}");
+    let late = format!("{}bash <<'E'\n{}ah-engine stop\nE", many, "ls\n".repeat(20));
+    assert_eq!(p.check(&late, sub).0, 2, "a call late in a heredoc body, after other heredocs");
     let (code, out) = p.check(&text.join("\n"), sub);
     assert_eq!(code, 0, "{out}");
     for cmd in [
@@ -425,6 +433,10 @@ fn a_failing_role_guard_judges_only_what_the_shell_would_run() {
         "echo `ah-engine reset`",
         "bash <<'EOF'\nah-engine stop\nEOF",
         "bash <<< 'ah-engine stop'",
+        r#"bash -c 'echo "$(ah-engine reset)"'"#,
+        r#"eval 'echo "$(ah-engine reset)"'"#,
+        "bash <<'EOF'\necho \"$(ah-engine reset)\"\nEOF",
+        "cd x\nls\npwd\nls\npwd\nls\npwd\nls\npwd\nls\nbash <<'EOF'\nah-engine stop\nEOF",
     ] {
         assert_eq!(p.check(cmd, sub).0, 2, "{cmd}");
     }
