@@ -105,6 +105,7 @@ struct Rec {
 #[derive(Clone)]
 struct Kept {
     gen_: u64,
+    stamp: (u64, i64, i64, i64, i64),
     dev: u64,
     ino: u64,
     base: u64,
@@ -262,7 +263,15 @@ pub fn digests(path: &str, q: &DigestQuery) -> Result<Option<Digests>, Aborted> 
     let _turn = crate::transcript::scan::permit();
     let size = m.len();
     let truncated = size > q.window;
-    let fls = if truncated {
+    let key = format!("{path}\0{}\0{}", q.window, q.key);
+    let kept = cache().remove(&key);
+    // A clipped first row can fill most of the window. Reuse its boundary only for
+    // an unchanged file, and still check the fingerprints and rotating records.
+    let stamp = (size, m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+    let unchanged = kept.as_ref().filter(|k| k.dev == m.dev() && k.ino == m.ino() && k.stamp == stamp);
+    let fls = if let Some(k) = unchanged {
+        k.base
+    } else if truncated {
         match crate::transcript::jsonl::first_line_start(&f, size - q.window, size) {
             None => return Ok(None),
             // the window holds no newline: its one piece is the cut first line, which is dropped
@@ -272,9 +281,9 @@ pub fn digests(path: &str, q: &DigestQuery) -> Result<Option<Digests>, Aborted> 
     } else {
         0
     };
-    let key = format!("{path}\0{}\0{}", q.window, q.key);
     let fresh = || Kept {
         gen_: defaults::generation(),
+        stamp,
         dev: m.dev(),
         ino: m.ino(),
         base: fls,
@@ -286,9 +295,11 @@ pub fn digests(path: &str, q: &DigestQuery) -> Result<Option<Digests>, Aborted> 
         lines: VecDeque::new(),
         over: VecDeque::new(),
     };
-    let mut k = match cache().remove(&key) {
+    let mut validated = None;
+    let mut k = match kept {
         Some(mut k) => match miss_reason(&mut k, &f, &m, fls) {
             None => {
+                validated = Some((k.base, k.parsed_to));
                 crate::load::note_count("transcript_cache", "result", if size == k.parsed_to { "hit" } else { "append" });
                 k
             }
@@ -311,6 +322,7 @@ pub fn digests(path: &str, q: &DigestQuery) -> Result<Option<Digests>, Aborted> 
         k.over.pop_front();
     }
     k.base = fls;
+    k.stamp = stamp;
     let mut trimmed = 0usize;
     while k.recs.front().is_some_and(|r| r.start + r.len <= fls) {
         k.recs.pop_front();
@@ -390,12 +402,13 @@ pub fn digests(path: &str, q: &DigestQuery) -> Result<Option<Digests>, Aborted> 
     let fits = max_paths > 0 && (weight(&k) + sealing_cost(k.parsed_to.saturating_sub(sealed_from), block as u64)) as u64 <= entry_max;
     let sealed = fits && (k.parsed_to <= sealed_from || seal(&mut k.recs, &f, sealed_from, k.parsed_to, block as u64));
     let w = weight(&k);
-    if sealed
-        && w as u64 <= entry_max
-        && let (Some(head), Some(back)) = (crate::transcript::jsonl::digest_at(&f, k.base, n), crate::transcript::jsonl::digest_at(&f, k.parsed_to - n, n))
-    {
-        k.head = head;
-        k.back = back;
+    if sealed && w as u64 <= entry_max {
+        if validated != Some((k.base, k.parsed_to)) {
+            let digest = crate::transcript::jsonl::digest_at;
+            let (Some(head), Some(back)) = (digest(&f, k.base, n), digest(&f, k.parsed_to - n, n)) else { return Ok(Some(found)) };
+            k.head = head;
+            k.back = back;
+        }
         let ttl = defaults::num("transcript.view_idle_ms");
         let exp = (ttl > 0).then(|| crate::health::now_ms().saturating_add(ttl));
         cache().insert_with_ttl(key, k, w, exp);
@@ -516,6 +529,22 @@ mod tests {
         parity(&p, 1_000_000, false, 0);
         std::fs::OpenOptions::new().write(true).open(&p).unwrap().write_all_at(b"zzzzz needle\n", 0).unwrap();
         parity(&p, 1_000_000, false, 0);
+    }
+
+    #[test]
+    fn an_unchanged_clipped_window_does_not_scan_the_discarded_row_again() {
+        let p = dir("clipped").join("t.jsonl").to_string_lossy().to_string();
+        let pad = "x".repeat(crate::transcript::scan::block_bytes());
+        let data = format!("{pad}\nneedle\n");
+        let window = data.len() as u64 - 1;
+        std::fs::write(&p, &data).unwrap();
+        let first = ask(&p, window, false, 0).unwrap();
+        assert_eq!(first.lines, ["needle"]);
+        crate::load::take_check_scan();
+        assert_eq!(ask(&p, window, false, 0), Some(first));
+        assert_eq!(crate::load::take_check_scan(), 0);
+        append(&p, "next needle\n");
+        parity(&p, window, false, 0);
     }
 
     /// The point of the view: after the first call, a call that follows one appended turn reads about the appended bytes, not the window.
