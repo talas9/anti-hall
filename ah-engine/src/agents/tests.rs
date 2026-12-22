@@ -9037,46 +9037,124 @@ fn guard_projection_keeps_partial_lines_pending_and_recomputes_undated_activity(
 }
 
 #[test]
-#[ignore = "matched cold and warm guard_rows CPU measurement"]
+#[ignore = "matched cold, warm, registry change and tracker save CPU measurement"]
 fn guard_projection_live_size_cpu() {
+    // Synthetic fixture only. Match the observed serialized sizes while keeping
+    // the cost of the nested strings and their Vec storage in both copies.
+    const ROWS: usize = 1098;
+    const SELECTED: usize = 65;
+    const ROUNDS: u64 = 10;
     let h = home("guard-cpu");
     let e = env(&h, now0());
+    let folder = h.to_string_lossy().into_owned();
     let mut st = State::default();
-    for i in 0..813 {
+    for i in 0..ROWS {
         let id = format!("agent-{i}");
         let path = sess(&h, &id);
-        if i < 3 {
-            write(&path, &vec![prompt(e.now_ms, "work"); 8000]);
+        if i < SELECTED {
+            // Keep tail sizes independent of the scratch directory name.
+            write(&path, &vec![prompt(e.now_ms, ""); if i < 3 { 8000 } else { 25 }]);
         }
-        st.agents.insert(
-            id.clone(),
-            Agent {
-                id,
-                parent: if i < 65 { "s" } else { "other" }.into(),
-                kind: kind_name("subagent").into(),
-                path: path.to_string_lossy().into_owned(),
-                ..Default::default()
-            },
-        );
+        let mut a = Agent {
+            id: id.clone(),
+            parent: "other".into(),
+            cwd: if i < SELECTED { folder.clone() } else { String::new() },
+            kind: kind_name("subagent").into(),
+            path: path.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        a.recent = (0..30).map(|j| (format!("Read:{j:016x}"), String::new(), false, e.now_ms)).collect();
+        let labels = 3_600_000 / ROWS - serde_json::to_vec(&a.recent).unwrap().len();
+        let n = a.recent.len();
+        for (j, (_, label, _, _)) in a.recent.iter_mut().enumerate() {
+            *label = "r".repeat(labels / n + usize::from(j < labels % n));
+        }
+        a.work = vec![String::new(); 256];
+        let words = 3_100_000 / ROWS - serde_json::to_vec(&a.work).unwrap().len();
+        let n = a.work.len();
+        for (j, word) in a.work.iter_mut().enumerate() {
+            *word = "w".repeat(words / n + usize::from(j < words % n));
+        }
+        st.agents.insert(id, a);
     }
-    let padding = (12_249_335 - serde_json::to_vec(&st).unwrap().len()) / st.agents.len();
-    for a in st.agents.values_mut() {
-        a.last_reply = "x".repeat(padding);
+    let selected_bytes = |st: &State| {
+        let rows: BTreeMap<_, _> = st.agents.iter().filter(|(_, a)| a.cwd == folder).collect();
+        serde_json::to_vec(&rows).unwrap().len()
+    };
+    // Fill the remaining volume with retained file paths. Neither set of
+    // rows relies on last_reply, which the guard projection discards.
+    let pad = |a: &mut Agent, extra: usize| {
+        a.files = vec!["f".repeat((extra + 1) / 32 - 3); 32];
+    };
+    let extra = (1_150_000 - selected_bytes(&st)) / SELECTED;
+    for a in st.agents.values_mut().filter(|a| a.cwd == folder) {
+        pad(a, extra);
     }
-    let mut cold = 0;
-    let mut warm = 0;
-    for _ in 0..10 {
-        save_state(&e, &st);
+    let extra = (17_100_000 - serde_json::to_vec(&st).unwrap().len()) / (ROWS - SELECTED);
+    for a in st.agents.values_mut().filter(|a| a.cwd != folder) {
+        pad(a, extra);
+    }
+    let bytes = serde_json::to_vec(&st).unwrap().len();
+    let selected = selected_bytes(&st);
+    assert!(bytes.abs_diff(17_100_000) < ROWS * 32 && selected.abs_diff(1_150_000) < SELECTED * 32);
+    let cap = defaults::num("agent_tracker.guard_cache_entry_bytes") as usize;
+    let read = || {
         let start = crate::limits::thread_cpu_us();
-        let expected = guard_rows(&e, "s", "", "");
-        let mid = crate::limits::thread_cpu_us();
-        let actual = guard_rows(&e, "s", "", "");
-        cold += mid - start;
-        warm += crate::limits::thread_cpu_us() - mid;
-        assert_eq!(actual, expected);
-        assert_eq!(actual.len(), 65);
+        let rows = guard_rows(&e, "s", "", &folder);
+        (crate::limits::thread_cpu_us() - start, rows)
+    };
+    let snapshot = || guard_probe::snapshot(&e, "s", "", &folder).expect("the selected rows must fit");
+    let (mut cold, mut warm, mut registry, mut save, mut advanced) = (0, 0, 0, 0, 0);
+    let mut peak = 0;
+    for _ in 0..ROUNDS {
+        register(&h, std::process::id(), "other-session", "busy", e.now_ms);
+        save_state(&e, &st);
+        guard_probe::evict(&e, "s", "", &folder);
+        let (us, expected) = read();
+        cold += us;
+        assert_eq!(expected.len(), SELECTED);
+        let first = snapshot();
+        peak = peak.max(first.bytes());
+        assert_eq!(first.tails(), SELECTED, "entry {} of {cap} bytes", first.bytes());
+        let (us, rows) = read();
+        warm += us;
+        assert_eq!(rows, expected);
+        register(&h, std::process::id(), "other-session", "idle", e.now_ms);
+        let (us, rows) = read();
+        registry += us;
+        assert_eq!(rows, expected);
+        assert!(first.same_projection(&snapshot()));
+        let a = st.agents.get_mut("agent-0").unwrap();
+        a.seen += MIN;
+        save_state(&e, &st);
+        let (us, rows) = read();
+        save += us;
+        assert_eq!(rows, expected);
+        assert!(first.same_tail(&snapshot(), "agent-0"));
+        // A tick that actually consumed one transcript changes its seed.
+        // The other large tail must still survive this save.
+        let mut tick = st.clone();
+        facts::ingest(tick.agents.get_mut("agent-0").unwrap(), e.now_ms);
+        save_state(&e, &tick);
+        let (us, rows) = read();
+        advanced += us;
+        assert_eq!(rows, expected);
+        let next = snapshot();
+        peak = peak.max(next.bytes());
+        assert_eq!(next.tails(), SELECTED);
+        assert!(!first.same_tail(&next, "agent-0"));
+        assert!(first.same_tail(&next, "agent-1"));
     }
-    eprintln!("{} bytes, 813 agents, CPU us/call cold={} warm={}", serde_json::to_vec(&st).unwrap().len(), cold / 10, warm / 10);
+    assert!(peak <= cap);
+    eprintln!("{bytes} bytes, {ROWS} agents, {selected} selected bytes, {SELECTED} transcripts, peak entry {peak}/{cap} bytes, {ROUNDS} rounds");
+    eprintln!(
+        "CPU us/call cold={} warm={} unrelated_registry={} tracker_save={} advanced_offset={}",
+        cold / ROUNDS,
+        warm / ROUNDS,
+        registry / ROUNDS,
+        save / ROUNDS,
+        advanced / ROUNDS
+    );
 }
 
 #[test]
