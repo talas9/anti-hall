@@ -183,6 +183,8 @@ function arRecheck(p, id, latch, tp, why, result, cfg, tasks) {
   var rec = { chatId: id, sessionId: String(p.session_id || ''), cwd: cb.cwdOf(p), transcript: tp, orderedAt: latch.firedAt, writtenAt: ah.clock.now(), reason: arC('auto_rotate.recheck_reasons')[why], role: cb.doneRole(), pastHard: cb.past(result, cfg, 'hardTokens') === true, pastClear: cb.past(result, cfg, 'clearTokens') === true, pct: isFinite(result.pct) ? Math.round(result.pct) : null };
   if (cb.codexPayload(p)) { rec.codex = true; rec.workspace = cb.childWorkspace(); }
   rec.tasks = arTaskEvidence(rec, tasks);
+  // below the point only the request for a clear stands behind this record: it ends with that request
+  if (latch.demanded === true && !cb.overThreshold(result, cfg)) rec.asked = true;
   try { ah.state.writeAtomic(cb.rotFile('auto_rotate.recheck_prefix', id), JSON.stringify(rec)); } catch (e) { ah.unable('auto-rotate:recheck_write'); }
 }
 
@@ -194,7 +196,10 @@ function arRequest(p, tp, lines) {
   var tag = cb.sessionTag(p);
   if (!tag) return false;
   var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w, { fromTranscript: cb.codexPayload(p) || p.ar_from_transcript === true });
-  if (!result || !isFinite(result.pct) || (cb.codexPayload(p) && cb.orcaChat(p) && result.source !== 'codex-transcript')) return false;
+  // a clear asked for needs no usable reading (early in a session there is none)
+  var asked = cb.demanded(p);
+  if (!asked && (!result || !isFinite(result.pct) || (cb.codexPayload(p) && cb.orcaChat(p) && result.source !== 'codex-transcript'))) return false;
+  if (!result || !isFinite(result.pct)) result = { pct: NaN };
   var f = cb.freshness(p, result, cfg), acts = cb.c('ctxbudget.fresh_actions'); // the one point (GH #1442), the action by what the surface can do
   if (f.action === acts.none) return false;
   if (f.action === acts.finish) { arChildFinish(tag); return false; } // nothing can clear this child: its fire ordered handover + DONE

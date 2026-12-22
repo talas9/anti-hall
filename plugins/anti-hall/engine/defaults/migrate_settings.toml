@@ -16,6 +16,7 @@ value = [
   "{\"section\":\"autoHandover\",\"key\":\"maxTokens\",\"type\":\"number\",\"default\":400000,\"min\":0,\"env\":\"ANTIHALL_AUTO_HANDOVER_MAX_TOKENS\",\"pluginOption\":\"auto_handover_max_tokens\"}",
   "{\"section\":\"autoHandover\",\"key\":\"workspaceMaxTokens\",\"type\":\"number\",\"default\":0,\"min\":0,\"env\":\"ANTIHALL_AUTO_HANDOVER_WORKSPACE_MAX_TOKENS\"}",
   "{\"section\":\"autoHandover\",\"key\":\"contextPctFromHooks\",\"type\":\"boolean\",\"default\":true}",
+  "{\"section\":\"autoHandover\",\"key\":\"clearWords\",\"type\":\"boolean\",\"default\":true}",
   "{\"section\":\"autoHandover\",\"key\":\"preToolCheck\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_AUTO_HANDOVER_PRETOOL\"}",
   "{\"section\":\"autoHandover\",\"key\":\"preToolBlock\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK\"}",
   "{\"section\":\"autoHandover\",\"key\":\"preToolBlockPct\",\"type\":\"number\",\"default\":105,\"min\":50,\"max\":130,\"env\":\"ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK_PCT\"}",
