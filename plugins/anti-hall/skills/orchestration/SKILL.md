@@ -167,7 +167,7 @@ L3  Workers
 >
 > **Never reuse a workspace after its task is done.** A Primary may fold several *related*
 > tasks into one workspace, but only before it reports done. Once the task is done (the child ran
-> `devswarm done` and its branch is merged, or the workspace is archived) the Primary closes it
+> `workspace done` and its branch is merged, or the workspace is archived) the Primary closes it
 > (archive; the checkout is removed only when clean and pushed) and starts a **fresh** workspace for
 > the next task, with a tighter brief. A send of new work to a finished workspace is held by
 > `workspace-reuse-guard` (`guards.workspaceNoReuse`); a reply to a question the workspace asked is

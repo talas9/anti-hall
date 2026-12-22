@@ -26,12 +26,15 @@ open tasks: 3 (oldest in_progress subject: "wire up the parser") — update or c
 
 ## Two checks when the turn ends
 
-| Check | Asks | Blocks when |
+| Check | Asks | Speaks up when |
 |---|---|---|
 | `task-guard` | "You declared tasks. Are they finished?" | The session is about to stop with tasks still `pending` or `in_progress`. |
 | `tasklist-guard` | "You did real work. Was it tracked?" | At least 3 file-changing actions happened, and there is no task activity, more than one task in progress, or no fresh progress file. |
 
-Both are loop-safe: `task-guard` does not block again on the same unchanged set of open
+By default `task-guard` shows a note and lets the turn end, and it stays silent in Orca
+chat; it blocks only where `task_guard.host_mode` says `block`. `tasklist-guard` blocks.
+
+Both are loop-safe: `task-guard` does not repeat itself on the same unchanged set of open
 tasks, and `tasklist-guard` blocks at most 3 times per session. If either check hits an
 error, it lets the turn end.
 

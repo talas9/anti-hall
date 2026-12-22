@@ -17,7 +17,7 @@ Ships engine 0.3.61 and hook client 0.3.4.
 - Generic workspace features are now named `workspace`: the `engine-workspace` and `engine-workspace-supervisor` skills (Claude and Codex), the `workspace_*.toml` defaults files and the message text. DevSwarm app support keeps its name, and `devswarm.*` settings and `DEVSWARM_*` variables are unchanged.
 - `ah-engine workspace <verb>` runs the generic verbs. `ah-engine devswarm <verb>` still works for them and prints a one-line deprecation notice.
 - A defaults file you edited under an old name is still read after the update.
-- The `mesh`, `workspace` and `devswarm` spellings apply the same role rules to owner-level verbs. Under Orca, a verified Primary can run its workspace verbs, and a child workspace can ask to archive itself.
+- The `mesh`, `workspace` and `devswarm` spellings apply the same role rules to owner-level verbs. Under Orca, a verified Primary can run its routine workspace verbs, and a child workspace can archive itself once the daemon confirms which workspace it is.
 
 ### Workspaces, tabs and lanes
 
