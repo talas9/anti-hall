@@ -11,7 +11,7 @@ value = { args = "--from <file> [--sha256 <x>] [--yes] | --channel <stable|dev> 
 
 [job.engine_update]
 doc = "Automatic engine update check: runs `ah-engine engine-update --auto --json` as a subprocess. A no-op unless the setting engine.autoUpdate is stable or dev; the script limits itself to one check a day. Off when engine_update.every_ms is 0."
-value = { kind = "engine", action = "engine_update", every_key = "engine_update.every_ms", jitter_ms = 600000, timeout_ms = 900000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "skip", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "engine_update", every_key = "engine_update.every_ms", jitter_ms = 600000, timeout_ms = 900000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "skip", persist = false }
 
 [engine_update.every_ms]
 doc = "How often the job starts the updater's automatic check; the script's own daily limit decides whether it does any work. 0 turns the job off."

@@ -293,6 +293,20 @@ fn settle(
     None
 }
 
+fn schedule_pressure(status: &serde_json::Value) -> Option<String> {
+    let pressure = status.get("schedule_pressure")?;
+    let since = pressure.get("since_ms")?.as_u64()?;
+    if !defaults::has("doctor_msg.schedule_pressure") {
+        return None;
+    }
+    let seconds = crate::health::now_ms().saturating_sub(since) / 1000;
+    let names = |key: &str| pressure[key].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str).collect::<Vec<_>>().join(", ");
+    Some(defaults::render(
+        "doctor_msg.schedule_pressure",
+        &[("since", &since), ("seconds", &seconds), ("held", &names("held_jobs")), ("slowed", &names("slowed_jobs"))],
+    ))
+}
+
 /// DMN-01..12: the daemon, the pid files, the cooldowns, the recorded failure.
 pub fn daemon_section(doc: &mut Doc, home: &str, root: Option<&Path>) {
     doc.head(defaults::text("doctor_msg.head_engine"));
@@ -316,6 +330,9 @@ pub fn daemon_section(doc: &mut Doc, home: &str, root: Option<&Path>) {
         (Some(r), _) => {
             doc.ok(defaults::render("doctor_msg.daemon_up", &[("reply", &js_trim(r))]));
             let status = crate::client::ctl_json("status");
+            if let Some(message) = status.as_ref().and_then(schedule_pressure) {
+                doc.warnl(message);
+            }
             // #312: an answer of an essential reminder (diagnostics.shed_never) that was shed is a delivery failure the owner should see
             let essential_shed = status.as_ref().and_then(|st| st.pointer("/delivery/essential_shed").and_then(serde_json::Value::as_u64)).unwrap_or(0);
             if essential_shed > 0 {
@@ -409,6 +426,18 @@ pub fn daemon_section(doc: &mut Doc, home: &str, root: Option<&Path>) {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    #[test]
+    fn schedule_pressure_reports_the_start_and_affected_jobs_only_while_active() {
+        assert!(schedule_pressure(&serde_json::json!({})).is_none());
+        let warning = schedule_pressure(&serde_json::json!({"schedule_pressure": {
+            "since_ms": 123456, "held_jobs": ["metrics_snapshot"], "slowed_jobs": ["devswarm_supervisor"]
+        }}))
+        .unwrap();
+        for field in ["123456", "metrics_snapshot", "devswarm_supervisor"] {
+            assert!(warning.contains(field), "{warning}");
+        }
+    }
 
     #[test]
     fn settle_waits_for_a_restarting_daemon_but_only_when_the_lock_is_held() {

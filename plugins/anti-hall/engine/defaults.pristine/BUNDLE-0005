@@ -2239,7 +2239,7 @@ doc = "Workspace-activity changes seen by the DevSwarm advisory, by result (emit
 value = { kind = "counter", unit = "changes", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-diagnostics.toml	65573	f9638dd7e8ce45c6ab08b2b94f7884e4bc7b3a1f7b3e0d5fa73faf3d9f5d6ffd
+diagnostics.toml	65627	f68981017346eb0264fee56048f0494217ee31de31af01a4ed81d5d2321b84b4
 # ah-engine shipped defaults for memory diagnostics (issue #21). Format: see the header of engine.toml.
 #
 # Two files in the state directory answer "where does the daemon's memory go": a per-request NDJSON log (resident set and allocator
@@ -2394,7 +2394,7 @@ min = 0
 unit = "%"
 
 [diagnostics.budget_cpu_hard_pct]
-doc = "HARD CPU limit of the daemon, percent of one core (25; was 20 until 2026-12-06. 2026-12-06 re-base: 1431 one-minute daemon snapshots over the last 24 h gave CPU p50 3.8, p90 10.6, p95 13.3, p99 18.1 percent (max 33.1); after 0.3.48 (n=41) p50 10.3, p90 16.2, p95 16.7. 25 is above the 24 h p99. Was 10 until 2026-11-21: over a day of engine-log windows (n=729) p50 was 6.7, p90 16.2, p95 19.3, p99 25.8 percent, and 10 was crossed in more than 10 percent of normal windows, which shed work), measured over the same daemon.cpu_check_ms windows and the same diagnostics.budget_cpu_windows count as the soft bar (diagnostics.budget_cpu_pct, which only warns and counts). Once it is crossed the daemon sheds OPTIONAL work and nothing else: scheduled and background duties are delayed (the schedule.cpu_backoff_ms backoff, renewed every window), the checks of events that cannot block (everything outside dispatch.guard_events) are not run only when diagnostics.shed_checks is 1 (shipped 0), and Jev is not consulted (every caller gets its baseline). Guards and block decisions never stop. The event is logged and counted (status budget: cpu_hard_breaches, shed_skipped). Shedding ends by itself on the first window under the soft limit (15). 0 turns the hard limit off."
+doc = "HARD CPU limit of the daemon, percent of one core (25; was 20 until 2026-12-06. 2026-12-06 re-base: 1431 one-minute daemon snapshots over the last 24 h gave CPU p50 3.8, p90 10.6, p95 13.3, p99 18.1 percent (max 33.1); after 0.3.48 (n=41) p50 10.3, p90 16.2, p95 16.7. 25 is above the 24 h p99. Was 10 until 2026-11-21: over a day of engine-log windows (n=729) p50 was 6.7, p90 16.2, p95 19.3, p99 25.8 percent, and 10 was crossed in more than 10 percent of normal windows, which shed work), measured over the same daemon.cpu_check_ms windows and the same diagnostics.budget_cpu_windows count as the soft bar (diagnostics.budget_cpu_pct, which only warns and counts). Once it is crossed the daemon sheds OPTIONAL work and nothing else: optional scheduled jobs wait, costly jobs can run less frequently and essential jobs keep running (the schedule.cpu_backoff_ms backoff, renewed every window), the checks of events that cannot block (everything outside dispatch.guard_events) are not run only when diagnostics.shed_checks is 1 (shipped 0), and Jev is not consulted (every caller gets its baseline). Guards and block decisions never stop. The event is logged and counted (status budget: cpu_hard_breaches, shed_skipped). Shedding ends by itself on the first window under the soft limit (15). 0 turns the hard limit off."
 value = 25
 min = 0
 unit = "%"

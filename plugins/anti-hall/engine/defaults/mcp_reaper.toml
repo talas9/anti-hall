@@ -190,7 +190,7 @@ value = { args = "run [--dry-run]", read_only = false, status = "implemented" }
 
 [job.mcp_reaper]
 doc = "The standalone MCP orphan reaper (the companion's 60 s background job): one `ah-engine mcp-reaper run` per interval, as a subprocess in its own process group. The run itself decides whether the reaper is on (maintenance.mcpReaperJob)."
-value = { kind = "engine", action = "mcp_reaper", every_key = "mcp_reaper.job_every_ms", jitter_ms = 0, timeout_ms = 60000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
+value = { cpu_periods = 1, kind = "engine", action = "mcp_reaper", every_key = "mcp_reaper.job_every_ms", jitter_ms = 0, timeout_ms = 60000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
 
 [mcp_reaper.job_every_ms]
 doc = "Interval of the mcp_reaper job (the Node unit's StartInterval was 60 s); 0 turns the job off."

@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-account_usage.toml	5494	0f8c472a47a1583d36be273a1dc96a3d18315c2dd22ab52b605b4d865ca34366
+account_usage.toml	5511	f77f9ac374c4b64a6a66e6bd18e193db0089ea987a28200dec7bfb72670f5d08
 # ah-engine shipped defaults for the scheduled job `account_usage`: it asks Orca for the account's own rate-limit figure and keeps
 # one usage snapshot file current (in the usage-cache shape the usage readers share). Format: see the header of engine.toml.
 #
@@ -17,7 +17,7 @@ value = { args = "run", read_only = false, status = "implemented" }
 
 [job.account_usage]
 doc = "Keep the Orca usage snapshot current: one `ah-engine account-usage run` per interval, as a subprocess in its own process group, so a hanging host CLI is killed with its group and never blocks the daemon. Off when account_usage.job_every_ms is 0."
-value = { kind = "engine", action = "account_usage", every_key = "account_usage.job_every_ms", jitter_ms = 0, timeout_ms = 30000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
+value = { cpu_periods = 1, kind = "engine", action = "account_usage", every_key = "account_usage.job_every_ms", jitter_ms = 0, timeout_ms = 30000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
 
 [account_usage.job_every_ms]
 doc = "Interval of the account_usage job; 0 turns it off."

@@ -1455,7 +1455,7 @@ doc = "Printed when a `.git` file does not name a git directory; {path} is fille
 value = "{path} is not a valid gitdir file."
 |AH-END
 |AH-ENTRY-0
-github_rt.toml	21863	3a89b10d59d57511423cfec9f09cbd4f96506e899038f028329ce86f7275296f
+github_rt.toml	21880	3c1dca57146e7b04161a5f13f56c378b5002b6f8a294a219873e6d46fd3fa4e7
 # ah-engine shipped defaults for GitHub realtime (feature #20, the `ghrt` module, `ah-engine gh`, the scheduled job `gh_poll`).
 # Format: see the header of engine.toml. It is INDEPENDENT of DevSwarm: the repos watched are the git repos of the working
 # directories of the user's live sessions (every hook payload carries `cwd`; the daemon records the directories it sees), with or
@@ -1479,7 +1479,7 @@ unit = "ms"
 
 [job.gh_poll]
 doc = "GitHub realtime tick: for each repo of a recent session, notice a push (HEAD or branch refs changed), poll what is due within the rate budget and record the edges (CI red or green, PR merged, changes requested). Runs as a subprocess so a timeout kills it and every gh call it started."
-value = { kind = "engine", action = "gh_poll", every_key = "schedule.gh_poll_ms", jitter_ms = 2000, timeout_ms = 120000, retries = 3, backoff_ms = 20000, backoff_max_ms = 120000, cooldown_ms = 300000, catch_up = "skip", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "gh_poll", every_key = "schedule.gh_poll_ms", jitter_ms = 2000, timeout_ms = 120000, retries = 3, backoff_ms = 20000, backoff_max_ms = 120000, cooldown_ms = 300000, catch_up = "skip", persist = false }
 
 # ---- cadence ----------------------------------------------------------------------------------------------
 

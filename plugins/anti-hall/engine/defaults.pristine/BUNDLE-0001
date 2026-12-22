@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-agent_tracker.toml	97296	14440a7786337b4f28ca139271c11a329ee482669e772a52bc9ce8989fdec8e5
+agent_tracker.toml	97313	afb1339027c911baeee2a3cfae2ab70bc68787d04674d397c4a230b599758cde
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
 # subagents and background tasks, workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
@@ -11,7 +11,7 @@ agent_tracker.toml	97296	14440a7786337b4f28ca139271c11a329ee482669e772a52bc9ce89
 
 [job.agent_tick]
 doc = "One agent-tracker tick: read what each agent did since the last tick, raise or clear signals, deliver reminders, record telemetry. Runs as a subprocess so a timeout kills it and anything it started; 0 turns it off."
-value = { kind = "engine", action = "agent_tick", every_key = "schedule.agent_tick_ms", jitter_ms = 5000, timeout_ms = 120000, retries = 1, backoff_ms = 30000, backoff_max_ms = 300000, cooldown_ms = 300000, catch_up = "skip", persist = false }
+value = { cpu_periods = 1, kind = "engine", action = "agent_tick", every_key = "schedule.agent_tick_ms", jitter_ms = 5000, timeout_ms = 120000, retries = 1, backoff_ms = 30000, backoff_max_ms = 300000, cooldown_ms = 300000, catch_up = "skip", persist = false }
 
 [schedule.agent_tick_ms]
 doc = "Interval of the agent_tick job; 0 turns the tracker's ticks off."
@@ -881,7 +881,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	47212	716cfbdd8615f46a918b191b640c613acf8363476460473979ce6a2347ba66d8
+auto_rotate.toml	47229	0fe09ba076a1920a01f5db8d1a4e044249ebcab3f83d8612b150da5722946ac0
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -902,7 +902,7 @@ value = { args = "[--home <dir>]", read_only = false, status = "implemented" }
 
 [job.auto_rotate]
 doc = "Handle the auto-rotate requests (T-321): runs `ah-engine auto-rotate --json` as a subprocess. Only started when a request or an unconfirmed rotation is pending. Off when auto_rotate.tick_ms is 0."
-value = { kind = "engine", action = "auto_rotate", every_key = "auto_rotate.tick_ms", jitter_ms = 0, timeout_ms = 60000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 30000, catch_up = "skip", persist = false }
+value = { cpu_periods = 1, kind = "engine", action = "auto_rotate", every_key = "auto_rotate.tick_ms", jitter_ms = 0, timeout_ms = 60000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 30000, catch_up = "skip", persist = false }
 
 [auto_rotate.tick_ms]
 doc = "How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay."

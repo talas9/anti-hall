@@ -2194,16 +2194,16 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.backup` | `11 entries` |  |  | A scrubbed backup of both databases (D27); off until schedule.backup_ms is set. Runs as a subprocess. |
-| `job.devswarm_reconcile` | `11 entries` |  |  | The safety net under the DevSwarm file-event layer: re-read every DevSwarm source, diff against the live state and run the action sweeps. Does nothing (and starts nothing) where DevSwarm is absent. |
-| `job.devswarm_supervisor` | `11 entries` |  |  | The DevSwarm supervisor duties the Node supervisor job used to run (liveness sweep, reconcile, deferred stage, app sync, retention, housekeeping, log rotation). Does nothing unless devswarm_sup.mode is `engine`, and stands down while the Node supervisor is still running. |
-| `job.handovers` | `11 entries` |  |  | Keep the handover brief trees (BRIEF.md and BRIEF.json per day, plus the root brief) of every registered project current: rebuilds only the days whose handover files changed, writes only files whose bytes change, never edits a handover and never deletes. Runs `ah-engine handovers index --registered` as a subprocess; off when schedule.handovers_ms is 0. |
-| `job.maintain` | `11 entries` |  |  | Size control (D26): move inactive rows to archive.db, prune derived data, checkpoint and VACUUM; runs as a subprocess so a timeout can kill it. |
-| `job.metrics_snapshot` | `11 entries` |  |  | Keep a snapshot of the metrics counters and histograms in hot.db and its rollups in archive.db (D51). |
-| `job.procwatch` | `11 entries` |  |  | Process watch: sample the processes of live Claude sessions (CPU, memory), look for processes left by ended sessions every procwatch.scan_every_s, stop the ones whose class is in kill mode, and write the report the advisory reads. Reporting is the default; it never stops an agent. |
-| `job.shadow_report` | `11 entries` |  |  | Pair the engine rows and the Node rows of the shadow ledger and write the agreement report (shadow-compare, nodeback.report_file); cheap and idempotent. |
-| `job.spool_drain` | `11 entries` |  |  | Apply writes clients spooled while the engine was down or busy (D24); the daemon also drains on start and before each project write. |
-| `job.telemetry_rollup` | `11 entries` |  |  | Roll complete days of telemetry counters up into archive.db and apply the telemetry retention (D78); idempotent, so a repeat or a catch-up changes nothing. |
+| `job.backup` | `12 entries` |  |  | A scrubbed backup of both databases (D27); off until schedule.backup_ms is set. Runs as a subprocess. |
+| `job.devswarm_reconcile` | `12 entries` |  |  | The safety net under the DevSwarm file-event layer: re-read every DevSwarm source, diff against the live state and run the action sweeps. Does nothing (and starts nothing) where DevSwarm is absent. |
+| `job.devswarm_supervisor` | `12 entries` |  |  | The DevSwarm supervisor duties the Node supervisor job used to run (liveness sweep, reconcile, deferred stage, app sync, retention, housekeeping, log rotation). Does nothing unless devswarm_sup.mode is `engine`, and stands down while the Node supervisor is still running. |
+| `job.handovers` | `12 entries` |  |  | Keep the handover brief trees (BRIEF.md and BRIEF.json per day, plus the root brief) of every registered project current: rebuilds only the days whose handover files changed, writes only files whose bytes change, never edits a handover and never deletes. Runs `ah-engine handovers index --registered` as a subprocess; off when schedule.handovers_ms is 0. |
+| `job.maintain` | `12 entries` |  |  | Size control (D26): move inactive rows to archive.db, prune derived data, checkpoint and VACUUM; runs as a subprocess so a timeout can kill it. |
+| `job.metrics_snapshot` | `12 entries` |  |  | Keep a snapshot of the metrics counters and histograms in hot.db and its rollups in archive.db (D51). |
+| `job.procwatch` | `12 entries` |  |  | Process watch: sample the processes of live Claude sessions (CPU, memory), look for processes left by ended sessions every procwatch.scan_every_s, stop the ones whose class is in kill mode, and write the report the advisory reads. Reporting is the default; it never stops an agent. |
+| `job.shadow_report` | `12 entries` |  |  | Pair the engine rows and the Node rows of the shadow ledger and write the agreement report (shadow-compare, nodeback.report_file); cheap and idempotent. |
+| `job.spool_drain` | `12 entries` |  |  | Apply writes clients spooled while the engine was down or busy (D24); the daemon also drains on start and before each project write. |
+| `job.telemetry_rollup` | `12 entries` |  |  | Roll complete days of telemetry counters up into archive.db and apply the telemetry retention (D78); idempotent, so a repeat or a catch-up changes nothing. |
 
 ### schedules.toml / schedule
 
@@ -2214,7 +2214,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `schedule.backoff_shift_max` | `30` |  |  | The largest doubling exponent of a failed job's retry delay (backoff_ms times 2^(failures-1), at most this power), before the job's backoff_max_ms cap; it keeps the shift from overflowing. |
 | `schedule.backup_ms` | `0` | `AH_ENGINE_BACKUP_MS` | ms | Interval of the backup job (D27); 0 (the default) turns it off. |
 | `schedule.child_counts_env` | `AH_ENGINE_CHILD_COUNTS` |  |  | Name of the environment variable through which the daemon names the counts file of a scheduled subprocess job to the job (`files.telemetry_child_counts`). Its value is `<daemon pid>:<path>`; the job accepts it only while its parent process is that pid, so a process the job starts in turn ignores it. |
-| `schedule.cpu_backoff_ms` | `60000` |  | ms | How long scheduled jobs pause after the daemon sustained-CPU self-check warns; 0 logs only. |
+| `schedule.cpu_backoff_ms` | `60000` |  | ms | How long job.cpu_periods applies after a sustained CPU warning or a hard CPU window. Renewed while shedding. 0 logs only. |
 | `schedule.detail_max` | `2000` |  | chars | Longest result detail kept with a run in the history (longer text is cut). |
 | `schedule.handovers_ms` | `600000` | `AH_ENGINE_HANDOVERS_MS` | ms | Interval of the handovers job; 0 turns it off. |
 | `schedule.history_default` | `50` |  |  | Runs `schedule history` lists unless asked for more. |
@@ -3255,7 +3255,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.jev_sweep` | `11 entries` |  |  | Gather the evidence of each live child workspace and put the supervisor's Jev questions (is a quiet child stuck or waiting, is it looping, which plan step does a summary describe) through the evidence gate. Runs as a subprocess so a timeout kills it and every model call it started; 0 turns it off. The modes of the three integrations decide whether any child is looked at. |
+| `job.jev_sweep` | `12 entries` |  |  | Gather the evidence of each live child workspace and put the supervisor's Jev questions (is a quiet child stuck or waiting, is it looping, which plan step does a summary describe) through the evidence gate. Runs as a subprocess so a timeout kills it and every model call it started; 0 turns it off. The modes of the three integrations decide whether any child is looked at. |
 
 ### jev_sweep.toml / schedule
 
@@ -3319,7 +3319,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.jev_arrival` | `11 entries` |  |  | Drain the Jev arrival queue: label the direct messages that were sent since the last run, in small batches under the drain lock and the batch, wall-time and attempt caps of [jev_arrival.limits]. Runs as a subprocess (`ah-engine jev arrival`) so a timeout kills it and every model call it started; skipped while the queue is empty; 0 turns it off. |
+| `job.jev_arrival` | `12 entries` |  |  | Drain the Jev arrival queue: label the direct messages that were sent since the last run, in small batches under the drain lock and the batch, wall-time and attempt caps of [jev_arrival.limits]. Runs as a subprocess (`ah-engine jev arrival`) so a timeout kills it and every model call it started; skipped while the queue is empty; 0 turns it off. |
 
 ### jev_arrival.toml / schedule
 
@@ -8492,6 +8492,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.row_ok` | `✅` |  |  | The marker in front of a passing finding. |
 | `doctor_msg.row_prefix_info` | `i` |  |  | The marker in front of an informational finding. |
 | `doctor_msg.row_warn` | `⚠️` |  |  | The marker in front of a warning. |
+| `doctor_msg.schedule_pressure` | `CPU pressure since {since} ({seconds} s ago). Held jobs [{held}]. Slower jobs...` |  |  | CPU pressure is delaying scheduled work. The start is in Unix milliseconds, and elapsed time is in seconds. Held and slowed list the affected enabled jobs. |
 | `doctor_msg.sock_not_socket` | `{sock} exists but is not a socket ({kind}); the daemon cannot start - Fix: mv...` |  |  | DMN-05. Placeholders: {sock}, {kind}. |
 | `doctor_msg.sock_stale` | `socket {sock} exists but no daemon holds the lock; a leftover from a crash - ...` |  |  | DMN-04. Placeholder: {sock}. |
 | `doctor_msg.spool_quarantined` | `{n} spool file(s) were quarantined in {dir} - Fix: inspect them; they are kept` |  |  | LG-05. Placeholders: {n}, {dir}. |
@@ -10192,7 +10193,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.mcp_reaper` | `11 entries` |  |  | The standalone MCP orphan reaper (the companion's 60 s background job): one `ah-engine mcp-reaper run` per interval, as a subprocess in its own process group. The run itself decides whether the reaper is on (maintenance.mcpReaperJob). |
+| `job.mcp_reaper` | `12 entries` |  |  | The standalone MCP orphan reaper (the companion's 60 s background job): one `ah-engine mcp-reaper run` per interval, as a subprocess in its own process group. The run itself decides whether the reaper is on (maintenance.mcpReaperJob). |
 
 ### mcp_reaper.toml / mcp_reaper
 
@@ -10296,7 +10297,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.account_usage` | `11 entries` |  |  | Keep the Orca usage snapshot current: one `ah-engine account-usage run` per interval, as a subprocess in its own process group, so a hanging host CLI is killed with its group and never blocks the daemon. Off when account_usage.job_every_ms is 0. |
+| `job.account_usage` | `12 entries` |  |  | Keep the Orca usage snapshot current: one `ah-engine account-usage run` per interval, as a subprocess in its own process group, so a hanging host CLI is killed with its group and never blocks the daemon. Off when account_usage.job_every_ms is 0. |
 
 ### devswarm_rt.toml / devswarm_rt
 
@@ -11941,7 +11942,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.agent_tick` | `11 entries` |  |  | One agent-tracker tick: read what each agent did since the last tick, raise or clear signals, deliver reminders, record telemetry. Runs as a subprocess so a timeout kills it and anything it started; 0 turns it off. |
+| `job.agent_tick` | `12 entries` |  |  | One agent-tracker tick: read what each agent did since the last tick, raise or clear signals, deliver reminders, record telemetry. Runs as a subprocess so a timeout kills it and anything it started; 0 turns it off. |
 
 ### agent_tracker.toml / nudges
 
@@ -14548,7 +14549,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.gh_poll` | `11 entries` |  |  | GitHub realtime tick: for each repo of a recent session, notice a push (HEAD or branch refs changed), poll what is due within the rate budget and record the edges (CI red or green, PR merged, changes requested). Runs as a subprocess so a timeout kills it and every gh call it started. |
+| `job.gh_poll` | `12 entries` |  |  | GitHub realtime tick: for each repo of a recent session, notice a push (HEAD or branch refs changed), poll what is due within the rate budget and record the edges (CI red or green, PR merged, changes requested). Runs as a subprocess so a timeout kills it and every gh call it started. |
 
 ### github_rt.toml / schedule
 
@@ -14999,7 +15000,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.refresh` | `11 entries` |  |  | Handle the session-cache refresh requests (L06): runs `ah-engine refresh --json` as a subprocess, so a timeout kills it and every probe it started. Off when refresh.every_ms is 0. |
+| `job.refresh` | `12 entries` |  |  | Handle the session-cache refresh requests (L06): runs `ah-engine refresh --json` as a subprocess, so a timeout kills it and every probe it started. Off when refresh.every_ms is 0. |
 
 ### refresh.toml / refresh
 
@@ -15235,7 +15236,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.auto_rotate` | `11 entries` |  |  | Handle the auto-rotate requests (T-321): runs `ah-engine auto-rotate --json` as a subprocess. Only started when a request or an unconfirmed rotation is pending. Off when auto_rotate.tick_ms is 0. |
+| `job.auto_rotate` | `12 entries` |  |  | Handle the auto-rotate requests (T-321): runs `ah-engine auto-rotate --json` as a subprocess. Only started when a request or an unconfirmed rotation is pending. Off when auto_rotate.tick_ms is 0. |
 
 ### engine_update.toml / engine_update
 
@@ -15259,7 +15260,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.engine_update` | `11 entries` |  |  | Automatic engine update check: runs `ah-engine engine-update --auto --json` as a subprocess. A no-op unless the setting engine.autoUpdate is stable or dev; the script limits itself to one check a day. Off when engine_update.every_ms is 0. |
+| `job.engine_update` | `12 entries` |  |  | Automatic engine update check: runs `ah-engine engine-update --auto --json` as a subprocess. A no-op unless the setting engine.autoUpdate is stable or dev; the script limits itself to one check a day. Off when engine_update.every_ms is 0. |
 
 ### engine_currency.toml / engine_currency
 
@@ -15302,7 +15303,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.engine_currency` | `11 entries` |  |  | Engine currency: compare the running engine's commit and plugin files with the branch tip of the checkout named by diagnostics.engineCurrencyCheckout and report the difference. Report only: never fetches, deploys or rebuilds. Does nothing until the checkout is set. |
+| `job.engine_currency` | `12 entries` |  |  | Engine currency: compare the running engine's commit and plugin files with the branch tip of the checkout named by diagnostics.engineCurrencyCheckout and report the difference. Report only: never fetches, deploys or rebuilds. Does nothing until the checkout is set. |
 
 ### post_update.toml / post_update
 
@@ -16142,7 +16143,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `diagnostics.allocator` | `jemalloc` |  |  | Allocator for the daemon the client spawns: jemalloc (default) or system. The client passes it on as AH_ENGINE_ALLOCATOR unless that is already set. Changing it requires a daemon restart. |
 | `diagnostics.allocator_choices` | `jemalloc, system` |  |  | Allocator names the client accepts from diagnostics.allocator; any other value is logged and the daemon starts with jemalloc. |
 | `diagnostics.allocator_env` | `AH_ENGINE_ALLOCATOR` |  |  | Environment variable the client sets on the daemon it spawns to select the allocator (the daemon reads it before its first allocation). An existing value in the client's own environment wins. |
-| `diagnostics.budget_cpu_hard_pct` | `25` |  | % | HARD CPU limit of the daemon, percent of one core (25; was 20 until 2026-12-06. 2026-12-06 re-base: 1431 one-minute daemon snapshots over the last 24 h gave CPU p50 3.8, p90 10.6, p95 13.3, p99 18.1 percent (max 33.1); after 0.3.48 (n=41) p50 10.3, p90 16.2, p95 16.7. 25 is above the 24 h p99. Was 10 until 2026-11-21: over a day of engine-log windows (n=729) p50 was 6.7, p90 16.2, p95 19.3, p99 25.8 percent, and 10 was crossed in more than 10 percent of normal windows, which shed work), measured over the same daemon.cpu_check_ms windows and the same diagnostics.budget_cpu_windows count as the soft bar (diagnostics.budget_cpu_pct, which only warns and counts). Once it is crossed the daemon sheds OPTIONAL work and nothing else: scheduled and background duties are delayed (the schedule.cpu_backoff_ms backoff, renewed every window), the checks of events that cannot block (everything outside dispatch.guard_events) are not run only when diagnostics.shed_checks is 1 (shipped 0), and Jev is not consulted (every caller gets its baseline). Guards and block decisions never stop. The event is logged and counted (status budget: cpu_hard_breaches, shed_skipped). Shedding ends by itself on the first window under the soft limit (15). 0 turns the hard limit off. |
+| `diagnostics.budget_cpu_hard_pct` | `25` |  | % | HARD CPU limit of the daemon, percent of one core (25; was 20 until 2026-12-06. 2026-12-06 re-base: 1431 one-minute daemon snapshots over the last 24 h gave CPU p50 3.8, p90 10.6, p95 13.3, p99 18.1 percent (max 33.1); after 0.3.48 (n=41) p50 10.3, p90 16.2, p95 16.7. 25 is above the 24 h p99. Was 10 until 2026-11-21: over a day of engine-log windows (n=729) p50 was 6.7, p90 16.2, p95 19.3, p99 25.8 percent, and 10 was crossed in more than 10 percent of normal windows, which shed work), measured over the same daemon.cpu_check_ms windows and the same diagnostics.budget_cpu_windows count as the soft bar (diagnostics.budget_cpu_pct, which only warns and counts). Once it is crossed the daemon sheds OPTIONAL work and nothing else: optional scheduled jobs wait, costly jobs can run less frequently and essential jobs keep running (the schedule.cpu_backoff_ms backoff, renewed every window), the checks of events that cannot block (everything outside dispatch.guard_events) are not run only when diagnostics.shed_checks is 1 (shipped 0), and Jev is not consulted (every caller gets its baseline). Guards and block decisions never stop. The event is logged and counted (status budget: cpu_hard_breaches, shed_skipped). Shedding ends by itself on the first window under the soft limit (15). 0 turns the hard limit off. |
 | `diagnostics.budget_cpu_pct` | `15` |  | % | SOFT CPU limit of the daemon (15 percent of one core; was 10 until 2026-12-06. 2026-12-06 re-base: 1431 one-minute daemon snapshots over the last 24 h gave CPU p50 3.8, p90 10.6, p95 13.3, p99 18.1 percent (max 33.1); after 0.3.48 (n=41) p50 10.3, p90 16.2, p95 16.7. 15 sits just above the 24 h p95 and near the post-0.3.48 p90. Was 5 until 2026-11-21, when a day of engine-log windows (n=729, 30 s each) showed p50 6.7, p90 16.2, p95 19.3, p99 25.8 percent, so 5 sat inside normal load; the 25 percent hard bar is web.pulse_cpu_bad_permille). A limit, not a target. CPU budget of the daemon, percent of one core. A breach is reported when the CPU over diagnostics.budget_cpu_windows consecutive daemon.cpu_check_ms windows stays at or above it; 0 turns the CPU budget off. |
 | `diagnostics.budget_cpu_windows` | `2` |  |  | Consecutive daemon.cpu_check_ms windows over the CPU budget that make a breach (one busy window is a burst, not a breach). |
 | `diagnostics.budget_mem_mb` | `200` |  | MB | SOFT memory limit of the daemon (200 MB, the same figure as mem.global_soft_bytes; was 150 until 2026-12-06: footprint over the last 24 h n=57115 p50 170.6, p90 180.9, p95 183.2, p99 187.3 MB, after 0.3.48 n=4753 p50 152.1, p95 158.4, max 183.4; hard is mem.global_hard_bytes). Memory budget of the daemon in MB, measured with the figure daemon.mem_metric selects. A breach is reported while the daemon is over it; 0 turns the memory budget off. |
@@ -17683,7 +17684,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.workspace_orders` | `11 entries` |  |  | Order the Primary to close finished, clean workspaces: runs `ah-engine workspace orders --json` as a subprocess. Skipped when no installed host removes checkouts. Off when workspace.orders_ms is 0. |
+| `job.workspace_orders` | `12 entries` |  |  | Order the Primary to close finished, clean workspaces: runs `ah-engine workspace orders --json` as a subprocess. Skipped when no installed host removes checkouts. Off when workspace.orders_ms is 0. |
 
 ### harness.toml / workspace
 

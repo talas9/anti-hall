@@ -150,4 +150,4 @@ value = { kind = "counter", unit = "checks", labels = ["result"] }
 
 [job.engine_currency]
 doc = "Engine currency: compare the running engine's commit and plugin files with the branch tip of the checkout named by diagnostics.engineCurrencyCheckout and report the difference. Report only: never fetches, deploys or rebuilds. Does nothing until the checkout is set."
-value = { kind = "engine", action = "engine_currency", every_key = "engine_currency.every_ms", jitter_ms = 60000, timeout_ms = 60000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 600000, catch_up = "skip", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "engine_currency", every_key = "engine_currency.every_ms", jitter_ms = 60000, timeout_ms = 60000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 600000, catch_up = "skip", persist = false }

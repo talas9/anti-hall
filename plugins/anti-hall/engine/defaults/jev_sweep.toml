@@ -7,7 +7,7 @@
 
 [job.jev_sweep]
 doc = "Gather the evidence of each live child workspace and put the supervisor's Jev questions (is a quiet child stuck or waiting, is it looping, which plan step does a summary describe) through the evidence gate. Runs as a subprocess so a timeout kills it and every model call it started; 0 turns it off. The modes of the three integrations decide whether any child is looked at."
-value = { kind = "engine", action = "jev_sweep", every_key = "schedule.jev_sweep_ms", jitter_ms = 60000, timeout_ms = 900000, retries = 1, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 900000, catch_up = "skip", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "jev_sweep", every_key = "schedule.jev_sweep_ms", jitter_ms = 60000, timeout_ms = 900000, retries = 1, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 900000, catch_up = "skip", persist = false }
 
 [schedule.jev_sweep_ms]
 doc = "Interval of the jev_sweep job; 0 turns it off."

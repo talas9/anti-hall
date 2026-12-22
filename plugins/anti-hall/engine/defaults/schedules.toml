@@ -5,6 +5,8 @@
 #   kind          "engine" (runs inside the engine) or "agent" (delivered to a session's mailbox: planned, D45)
 #   action        what it does: maintain | backup | metrics_snapshot | spool_drain | telemetry_rollup | noop
 #   every_key     the numeric setting (ms) that holds its interval, so it is tunable and env-overridable; 0 disables it
+#   cpu_periods   under CPU pressure, 0 holds the job, 1 preserves its interval (also for older rows without this field),
+#                 larger values space starts by at least that many normal periods. The ordinary deadline stays intact.
 #   jitter_ms     a random delay of up to this much is added to every next run, so jobs do not run in step
 #   timeout_ms    a run taking longer is stopped (a subprocess is killed) and counted as failed
 #   retries       failed runs retried before the job cools down; backoff_ms doubles per retry up to backoff_max_ms
@@ -17,42 +19,42 @@
 
 [job.maintain]
 doc = "Size control (D26): move inactive rows to archive.db, prune derived data, checkpoint and VACUUM; runs as a subprocess so a timeout can kill it."
-value = { kind = "engine", action = "maintain", every_key = "schedule.maintain_ms", jitter_ms = 600000, timeout_ms = 600000, retries = 2, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = true }
+value = { cpu_periods = 0, kind = "engine", action = "maintain", every_key = "schedule.maintain_ms", jitter_ms = 600000, timeout_ms = 600000, retries = 2, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = true }
 
 [job.backup]
 doc = "A scrubbed backup of both databases (D27); off until schedule.backup_ms is set. Runs as a subprocess."
-value = { kind = "engine", action = "backup", every_key = "schedule.backup_ms", jitter_ms = 600000, timeout_ms = 600000, retries = 2, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = true }
+value = { cpu_periods = 0, kind = "engine", action = "backup", every_key = "schedule.backup_ms", jitter_ms = 600000, timeout_ms = 600000, retries = 2, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = true }
 
 [job.metrics_snapshot]
 doc = "Keep a snapshot of the metrics counters and histograms in hot.db and its rollups in archive.db (D51)."
-value = { kind = "engine", action = "metrics_snapshot", every_key = "telemetry.snapshot_ms", jitter_ms = 0, timeout_ms = 10000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "metrics_snapshot", every_key = "telemetry.snapshot_ms", jitter_ms = 0, timeout_ms = 10000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
 
 [job.spool_drain]
 doc = "Apply writes clients spooled while the engine was down or busy (D24); the daemon also drains on start and before each project write."
-value = { kind = "engine", action = "spool_drain", every_key = "spool.drain_ms", jitter_ms = 0, timeout_ms = 30000, retries = 1, backoff_ms = 1000, backoff_max_ms = 30000, cooldown_ms = 30000, catch_up = "skip", persist = false }
+value = { cpu_periods = 1, kind = "engine", action = "spool_drain", every_key = "spool.drain_ms", jitter_ms = 0, timeout_ms = 30000, retries = 1, backoff_ms = 1000, backoff_max_ms = 30000, cooldown_ms = 30000, catch_up = "skip", persist = false }
 
 [job.telemetry_rollup]
 doc = "Roll complete days of telemetry counters up into archive.db and apply the telemetry retention (D78); idempotent, so a repeat or a catch-up changes nothing."
-value = { kind = "engine", action = "telemetry_rollup", every_key = "schedule.telemetry_rollup_ms", jitter_ms = 600000, timeout_ms = 300000, retries = 2, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = true }
+value = { cpu_periods = 0, kind = "engine", action = "telemetry_rollup", every_key = "schedule.telemetry_rollup_ms", jitter_ms = 600000, timeout_ms = 300000, retries = 2, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = true }
 
 [job.shadow_report]
 doc = "Pair the engine rows and the Node rows of the shadow ledger and write the agreement report (shadow-compare, nodeback.report_file); cheap and idempotent."
-value = { kind = "engine", action = "shadow_report", every_key = "schedule.shadow_report_ms", jitter_ms = 600000, timeout_ms = 60000, retries = 1, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "shadow_report", every_key = "schedule.shadow_report_ms", jitter_ms = 600000, timeout_ms = 60000, retries = 1, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = false }
 
 [job.handovers]
 doc = "Keep the handover brief trees (BRIEF.md and BRIEF.json per day, plus the root brief) of every registered project current: rebuilds only the days whose handover files changed, writes only files whose bytes change, never edits a handover and never deletes. Runs `ah-engine handovers index --registered` as a subprocess; off when schedule.handovers_ms is 0."
-value = { kind = "engine", action = "handovers", every_key = "schedule.handovers_ms", jitter_ms = 60000, timeout_ms = 120000, retries = 1, backoff_ms = 30000, backoff_max_ms = 300000, cooldown_ms = 900000, catch_up = "skip", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "handovers", every_key = "schedule.handovers_ms", jitter_ms = 60000, timeout_ms = 120000, retries = 1, backoff_ms = 30000, backoff_max_ms = 300000, cooldown_ms = 900000, catch_up = "skip", persist = false }
 
 [job.procwatch]
 doc = "Process watch: sample the processes of live Claude sessions (CPU, memory), look for processes left by ended sessions every procwatch.scan_every_s, stop the ones whose class is in kill mode, and write the report the advisory reads. Reporting is the default; it never stops an agent."
-value = { kind = "engine", action = "procwatch", every_key = "schedule.procwatch_ms", jitter_ms = 2000, timeout_ms = 120000, retries = 1, backoff_ms = 10000, backoff_max_ms = 120000, cooldown_ms = 300000, catch_up = "skip", persist = false }
+value = { cpu_periods = 1, kind = "engine", action = "procwatch", every_key = "schedule.procwatch_ms", jitter_ms = 2000, timeout_ms = 120000, retries = 1, backoff_ms = 10000, backoff_max_ms = 120000, cooldown_ms = 300000, catch_up = "skip", persist = false }
 [job.devswarm_reconcile]
 doc = "The safety net under the DevSwarm file-event layer: re-read every DevSwarm source, diff against the live state and run the action sweeps. Does nothing (and starts nothing) where DevSwarm is absent."
-value = { kind = "engine", action = "devswarm_reconcile", every_key = "devswarm_rt.reconcile_ms", jitter_ms = 0, timeout_ms = 120000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
+value = { cpu_periods = 1, kind = "engine", action = "devswarm_reconcile", every_key = "devswarm_rt.reconcile_ms", jitter_ms = 0, timeout_ms = 120000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
 
 [job.devswarm_supervisor]
 doc = "The DevSwarm supervisor duties the Node supervisor job used to run (liveness sweep, reconcile, deferred stage, app sync, retention, housekeeping, log rotation). Does nothing unless devswarm_sup.mode is `engine`, and stands down while the Node supervisor is still running."
-value = { kind = "engine", action = "devswarm_supervisor", every_key = "devswarm_sup.tick_ms", jitter_ms = 0, timeout_ms = 1800000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
+value = { cpu_periods = 3, kind = "engine", action = "devswarm_supervisor", every_key = "devswarm_sup.tick_ms", jitter_ms = 0, timeout_ms = 1800000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
 
 # ---- scheduler ------------------------------------------------------------------------------------------
 
@@ -64,7 +66,7 @@ unit = "ms"
 min = 10
 
 [schedule.cpu_backoff_ms]
-doc = "How long scheduled jobs pause after the daemon sustained-CPU self-check warns; 0 logs only."
+doc = "How long job.cpu_periods applies after a sustained CPU warning or a hard CPU window. Renewed while shedding. 0 logs only."
 value = 60000
 unit = "ms"
 min = 0

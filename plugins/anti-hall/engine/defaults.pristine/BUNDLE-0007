@@ -3409,7 +3409,7 @@ doc = "Schema version of the failure file's JSON object, so a newer or older eng
 value = 1
 |AH-END
 |AH-ENTRY-0
-engine_currency.toml	7726	4bcd240c5ad34c568f7df7b97d69b4e48473a8e6f09dcf632651367e3b85540b
+engine_currency.toml	7743	faa746dd4d1bc400fa8dc776c21f2b79d8e3585272690b6a9a01ed18fd626b03
 # ah-engine shipped defaults for the `engine_currency` scheduler job (issue #541): the engine reports when it lags the source checkout.
 #
 # Report only. The job reads two things from the checkout and one from the live plugin tree: the commit a branch ref points at,
@@ -3562,10 +3562,10 @@ value = { kind = "counter", unit = "checks", labels = ["result"] }
 
 [job.engine_currency]
 doc = "Engine currency: compare the running engine's commit and plugin files with the branch tip of the checkout named by diagnostics.engineCurrencyCheckout and report the difference. Report only: never fetches, deploys or rebuilds. Does nothing until the checkout is set."
-value = { kind = "engine", action = "engine_currency", every_key = "engine_currency.every_ms", jitter_ms = 60000, timeout_ms = 60000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 600000, catch_up = "skip", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "engine_currency", every_key = "engine_currency.every_ms", jitter_ms = 60000, timeout_ms = 60000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 600000, catch_up = "skip", persist = false }
 |AH-END
 |AH-ENTRY-0
-engine_update.toml	4620	97f79279d2774755b3ff1f070772ba982e14da5a4d45d1d096a4be0b64472513
+engine_update.toml	4637	26fb4fc463b854ec02ea45c86fa458d2ae4654959bf08ee3bb69144df5779a77
 # ah-engine shipped defaults for `ah-engine engine-update` and the `engine_update` scheduler job (issue #140). Format: see the header of engine.toml.
 #
 # The engine has no network code. `engine-update` only hands its arguments to the thin client's updater (`ah-engine update`), so a
@@ -3579,7 +3579,7 @@ value = { args = "--from <file> [--sha256 <x>] [--yes] | --channel <stable|dev> 
 
 [job.engine_update]
 doc = "Automatic engine update check: runs `ah-engine engine-update --auto --json` as a subprocess. A no-op unless the setting engine.autoUpdate is stable or dev; the script limits itself to one check a day. Off when engine_update.every_ms is 0."
-value = { kind = "engine", action = "engine_update", every_key = "engine_update.every_ms", jitter_ms = 600000, timeout_ms = 900000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "skip", persist = false }
+value = { cpu_periods = 0, kind = "engine", action = "engine_update", every_key = "engine_update.every_ms", jitter_ms = 600000, timeout_ms = 900000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "skip", persist = false }
 
 [engine_update.every_ms]
 doc = "How often the job starts the updater's automatic check; the script's own daily limit decides whether it does any work. 0 turns the job off."

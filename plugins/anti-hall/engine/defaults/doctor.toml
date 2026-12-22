@@ -2382,6 +2382,10 @@ value = "Jev call failed via {transport}: {why} (after {ms} ms)"
 doc = "Finding: Jev is enabled but no API key resolves for its transport, so the test call was not made. Placeholder: {transport}."
 value = "Jev is enabled but has no API key for {transport}"
 
+[doctor_msg.schedule_pressure]
+doc = "CPU pressure is delaying scheduled work. The start is in Unix milliseconds, and elapsed time is in seconds. Held and slowed list the affected enabled jobs."
+value = "CPU pressure since {since} ({seconds} s ago). Held jobs [{held}]. Slower jobs [{slowed}]."
+
 [doctor_msg.delivery_shed]
 doc = "Finding: answers of checks that must never be shed (diagnostics.shed_never) were shed. Placeholder: {n}."
 value = "{n} answer(s) of essential reminders were shed under load; see `ah-engine status` (delivery) and the event log"
