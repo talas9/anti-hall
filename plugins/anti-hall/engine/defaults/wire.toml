@@ -18,6 +18,26 @@ value = "wire-ack"
 doc = "Marker inside the request head line's version suffix that announces an ack-mode request; the digits after it are the byte length of the request body, so the daemon needs no end-of-stream to know the request is complete."
 value = "-w1."
 
+[wire.attempt_tag]
+doc = "Version suffix before wire.head_tag carrying a numeric hook request ID and zero-based retry number. Diagnostic only. Older clients omit it and older daemons ignore it."
+value = "-r1."
+
+[wire.trace_file]
+doc = "State directory log of lost, late and retried hook attempts, independent of the health log trim lock. Join hook_client and hook_daemon by request_id and retry. daemon_id joins daemon-local failure records. The hook result cannot prove external command execution."
+value = "hook-attempts.ndjson"
+
+[wire.trace_max_bytes]
+doc = "Rotate the hook attempt log at this size. Zero disables tracing."
+value = 1048576
+unit = "bytes"
+min = 0
+
+[wire.trace_keep]
+doc = "Number of rotated hook attempt logs to keep in addition to the active one."
+value = 1
+min = 1
+max = 8
+
 [wire.ack_magic]
 doc = "First word of an ack line (ACK(req) from the daemon, ACK(res) from the client); the digit is the ack protocol version."
 value = "AHK1"

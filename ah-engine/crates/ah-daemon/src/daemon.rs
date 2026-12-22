@@ -1852,6 +1852,15 @@ pub static SLOW_REPLIES: AtomicU64 = AtomicU64::new(0);
 /// Replies the daemon could not write to their client (the client then falls back to Node).
 pub static REPLY_WRITE_ERRORS: AtomicU64 = AtomicU64::new(0);
 
+// A departed, queued client can still have a complete header waiting. Read at
+// most one configured chunk, without waiting for a body or evaluating anything.
+fn abandoned_attempt(s: &mut UnixStream) -> Option<crate::wire::Attempt> {
+    s.set_nonblocking(true).ok()?;
+    let mut header = vec![0; defaults::num("io.small_chunk_bytes") as usize];
+    let n = s.read(&mut header).ok()?;
+    crate::wire::Attempt::parse(header.get(..n)?)
+}
+
 fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) -> After {
     s.set_nonblocking(false).ok_logged("daemon_socket_blocking");
     let started = Instant::now();
@@ -1871,6 +1880,9 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
         if peer_gone(&s) {
             sh.stats.probes.fetch_add(1, SeqCst);
         } else {
+            if let Some(id) = abandoned_attempt(&mut s) {
+                id.log("hook_daemon", "client_gone", "queue", wait.as_millis(), "not_started");
+            }
             sh.stats.gone_skipped.fetch_add(1, SeqCst);
             sh.telemetry.with_metrics(|m| m.inc("client_gone_skipped", &[]));
         }
@@ -1907,11 +1919,15 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
         crate::deadline::end();
         return After::Continue;
     }
+    let attempt = wire.then(|| crate::wire::Attempt::parse(&req)).flatten();
     if wire {
         // ACK(req): the request is read and will be judged. A client that already gave up (it closed after its ack timeout and
         // resent) refuses the write, and then nothing is judged: the resend is the only judging of that request.
         let gone = if peer_gone(&s) { Err(defaults::text("wire.why_closed").to_string()) } else { Ok(()) };
         if let Err(why) = gone.and_then(|()| write_line(&mut s, &crate::wire::ack_req(wait.as_micros() as u64), &cfg)) {
+            if let Some(id) = attempt {
+                id.log("hook_daemon", "ack_failed", "ack", (wait + started.elapsed()).as_millis(), "not_started");
+            }
             sh.telemetry.with_metrics(|m| m.inc("wire_events", &[("kind", defaults::text("wire.kind_abandoned"))]));
             health::log_event("wire", defaults::text("wire.kind_abandoned"), &defaults::render("wire.msg_abandoned", &[("why", &why)]));
             crate::deadline::end();
@@ -2015,6 +2031,28 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
     crate::dispatch::recorders::settle(delivered && crate::deadline::in_time()); // #857 R7: the recorders of a delivered reply run after it
     crate::deadline::settle_staged(delivered);
     let res = wire.then(|| if delivered { wait_res(&mut s) } else { ResWait::Missing(defaults::text("wire.why_closed")) });
+    if let (Some(id), Some(receipt)) = (attempt, &res) {
+        let reason = if gone_skips > 0 {
+            "client_gone"
+        } else if crate::deadline::hard_drop() {
+            "hard_deadline"
+        } else if !delivered {
+            "write_failed"
+        } else if matches!(receipt, ResWait::Missing(_)) {
+            "unconfirmed"
+        } else if !fo_line.is_empty() {
+            "fail_open_reply"
+        } else {
+            "reply"
+        };
+        if reason != "reply" || id.retry > 0 || late || wait >= defaults::millis("wire.ack_timeout_ms") {
+            let result = match receipt {
+                ResWait::Got(..) => "confirmed",
+                ResWait::Missing(why) => why,
+            };
+            id.log("hook_daemon", reason, "reply", (wait + started.elapsed()).as_millis(), result);
+        }
+    }
     if late {
         // answered after the client's deadline: slow but healthy, which is not a failure of the engine
         SLOW_REPLIES.fetch_add(1, SeqCst);
@@ -3667,6 +3705,16 @@ mod tests {
             .any(|v| v["verb"] == "ping" && v["kind"] == "CTL" && v["ts"].as_u64().is_some_and(|t| t >= since));
         assert!(logged && !text.contains("secret"), "the memory log line carries the verb and no argument: {text}");
     }
+    #[test]
+    fn a_queued_hangup_retains_only_the_attempt_identity() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let mut attempt = crate::wire::Attempt::first();
+        attempt.retry = 1;
+        client.write_all(&attempt.tag(b"D 0.3.61\n{}\nprivate").unwrap()).unwrap();
+        drop(client);
+        assert_eq!(abandoned_attempt(&mut server), Some(attempt));
+    }
+
     /// A legacy client (no ack) that gave up and closed the connection while its request sat in the queue is dropped by the
     /// worker without a single check; one that only shut down its write side (every legacy client does) is still served.
     #[test]
@@ -3943,9 +3991,11 @@ mod tests {
         crate::deadline::begin(Instant::now() - Duration::from_millis(past));
         crate::deadline::client_window(defaults::num("client.deadline_ms"));
         let rows: Vec<serde_json::Value> = serde_json::from_str(ok(&handle_request(d.as_bytes(), &sh).0)).unwrap();
+        assert!(crate::deadline::hard_drop());
         // the end of the request as serve_conn ends it: the reply was written, past the hard deadline
         crate::delivery::settle(&sh.telemetry, crate::deadline::in_time());
         crate::deadline::end();
+        assert!(!crate::deadline::hard_drop());
         let row = rows.iter().find(|r| r[0] == check).expect("the cut check answers its entry");
         assert!(row[2].as_str().is_some_and(|s| !s.is_empty()), "precondition: the cut answered with its notice: {row}");
         let reason = |r: &str| crate::metrics::bumped_on_this_thread("delivery_lost", &[("check", check), ("reason", r)]);

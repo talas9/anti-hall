@@ -433,6 +433,64 @@ fn note_reply_fail_open(reason: &str, check: &str, request_id: Option<String>, c
     }
 }
 
+/// Only an exceptional exchange survives the handoff to the hook output path.
+/// The outer watchdog shares the current attempt with the socket thread.
+#[derive(Clone, Copy)]
+struct Trace {
+    attempt: crate::wire::Attempt,
+    phase: &'static str,
+    ack_timeout: bool,
+    fail_open: bool,
+}
+
+impl Trace {
+    fn new() -> Self {
+        Self { attempt: crate::wire::Attempt::first(), phase: "connect", ack_timeout: false, fail_open: false }
+    }
+
+    fn reason(self, reply: &Exch) -> &'static str {
+        match reply {
+            Exch::Reply(Kind::Ok, _) if self.fail_open => "fail_open_reply",
+            Exch::Reply(Kind::Ok, _) if self.ack_timeout => "late_ack_reply",
+            Exch::Reply(Kind::Ok, _) => "reply",
+            Exch::Reply(Kind::Busy, _) => "busy",
+            Exch::Reply(Kind::Err, _) => "error_reply",
+            Exch::Failed(_) => "exchange_failed",
+            Exch::Absent => "absent",
+            Exch::Hung(..) => "stale_heartbeat",
+            Exch::QueueIdle(_) => "queue_idle",
+            Exch::Slow(_) if self.phase == "progress" => "no_progress",
+            Exch::Slow(_) => "window_expired",
+        }
+    }
+}
+
+thread_local! {
+    static LAST_TRACE: Cell<Option<(Trace, &'static str, u128)>> = const { Cell::new(None) };
+}
+
+/// Log only after the reply was handed over. A hook that passes cannot prove the host ran the command.
+pub fn record_hook_outcome(o: &Outcome) {
+    let Some((trace, reason, elapsed)) = LAST_TRACE.take() else { return };
+    let result = if o.code == 2 || crate::hookcfg::combine::json_blocks(&o.out) {
+        "block"
+    } else if o.code == 0 {
+        "pass"
+    } else {
+        "other_exit"
+    };
+    trace.attempt.log("hook_client", reason, trace.phase, elapsed, result);
+}
+
+/// A timeout describes the socket before heartbeat reads or descheduling.
+/// Check it again just before abandoning it. Any bytes (including a partial
+/// ACK or a BUSY frame) belong to this attempt. Do not consume them here.
+fn reply_ready(s: &UnixStream) -> bool {
+    let mut fd = libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    // SAFETY: one initialized pollfd, borrowed live socket, no wait.
+    unsafe { libc::poll(&mut fd, 1, 0) > 0 && fd.revents & libc::POLLIN != 0 }
+}
+
 /// One attempt of an ack-mode exchange.
 enum Once {
     Done(Exch),
@@ -442,8 +500,9 @@ enum Once {
     Legacy,
 }
 
-fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, retries: u64) -> Once {
-    let Some(tagged) = crate::wire::tag_request(payload) else { return Once::Legacy };
+fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, trace: &mut Trace) -> Once {
+    let retries = trace.attempt.retry;
+    let Some(tagged) = trace.attempt.tag(payload) else { return Once::Legacy };
     let t0 = Instant::now();
     let mut s = match connect_checked(sock) {
         Ok(s) => s,
@@ -451,9 +510,11 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
     };
     let connect_us = t0.elapsed().as_micros() as u64;
     let io = |r: std::io::Result<()>, what: &str| r.map_err(|e| Exch::Failed(defaults::render("msg.client_io", &[("what", &what), ("err", &e)])));
+    trace.phase = "write";
     if let Err(e) = write_request(&mut s, &tagged, t0, deadline) {
         return Once::Done(e);
     }
+    trace.phase = "ack";
     let written = Instant::now();
     let (mut buf, mut chunk) = (Vec::new(), vec![0u8; defaults::num("io.small_chunk_bytes") as usize]);
     let mut acked: Option<Instant> = None;
@@ -474,12 +535,17 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
             Ok(n) => buf.extend_from_slice(chunk.get(..n).unwrap_or_default()),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                if !waiting {
+                    trace.ack_timeout = true;
+                    // Never wait on health.log's trim lock between a timeout and the retry decision.
+                }
+                let stale = stale_heartbeat();
                 let elapsed = t0.elapsed();
                 let left = window.saturating_sub(elapsed);
-                if !waiting {
-                    health::log_event("client_ack_timeout", "daemon", defaults::text("msg.client_ack_timeout"));
+                if !left.is_zero() && reply_ready(&s) {
+                    continue;
                 }
-                if let Some((hung, confirmed)) = stale_heartbeat() {
+                if let Some((hung, confirmed)) = stale {
                     return Once::Done(Exch::Hung(hung, confirmed));
                 }
                 if left.is_zero() {
@@ -499,6 +565,7 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
                 if elapsed >= deadline
                     && let Some(stall) = stalled(&mut idle_seen)
                 {
+                    trace.phase = "progress";
                     return Once::Done(stall.into_exch());
                 }
                 rearm_read_timeout(&s, left.min(defaults::millis("client.heartbeat_poll_ms")));
@@ -516,6 +583,7 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
             }
         }
     }
+    trace.phase = "reply";
     let req_ack_us = acked.map_or(0, |a| a.duration_since(written).as_micros() as u64);
     // ACK consumes the same attempt budget as the reply. A late ACK never
     // restarts the deadline or triggers a resend. Poll for progress until
@@ -542,6 +610,7 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
                 crate::wire::FoSeen::Fo { len, reason, check, request_id, command_class } => {
                     buf.drain(..len);
                     fo_checked = true;
+                    trace.fail_open = true;
                     note_reply_fail_open(&reason, &check, request_id, command_class, payload);
                 }
             }
@@ -582,6 +651,7 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
                     return Once::Done(Exch::Hung(hung, confirmed));
                 }
                 if let Some(stall) = stalled(&mut idle_seen) {
+                    trace.phase = "progress";
                     return Once::Done(stall.into_exch());
                 }
                 rearm_read_timeout(&s, left.min(defaults::millis("client.heartbeat_poll_ms")));
@@ -589,6 +659,7 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
         }
     }
     let ack_response_us = acked.unwrap_or(written).elapsed().as_micros() as u64;
+    trace.phase = "frame";
     match frame::decode(&buf) {
         Ok((k, body)) => {
             let launcher = std::env::var(defaults::text("launcher.stats_env")).unwrap_or_default();
@@ -600,25 +671,32 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
     }
 }
 
-/// An exchange under the ack protocol: no ACK(req) within `wire.ack_timeout_ms` means the daemon has not started on the request, so it
-/// is resent on a fresh connection (the first is closed, and the daemon refuses to judge a request whose client is gone) while the
-/// deadline allows; an acked request is never resent.
-fn exchange_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration) -> Exch {
+/// Retry only before any acknowledgment, within the original budget.
+fn traced_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, trace: &mut Trace, current: &std::sync::atomic::AtomicU64) -> Exch {
     let began = Instant::now();
-    let mut retries = 0;
     loop {
         let (dl, win) = (deadline.saturating_sub(began.elapsed()), window.saturating_sub(began.elapsed()));
         if dl.is_zero() || win.is_zero() {
-            // #1386: the daemon sends ACK(req) only once a worker takes the request, so a request still queued behind busy workers
-            // ends here too: the beat decides whether that is queue depth or a slow daemon, as at the end of `exchange_inner`
+            trace.phase = "retry";
             return window_expired(defaults::text("msg.client_ack_timeout").into());
         }
-        match once_ack(sock, payload, dl, win, retries) {
+        match once_ack(sock, payload, dl, win, trace) {
             Once::Done(e) => return e,
             Once::Legacy => return exchange_inner(sock, payload, deadline, window),
-            Once::NoAck => retries += 1,
+            Once::NoAck => {
+                trace.attempt.log("hook_client", "ack_timeout", "ack", began.elapsed().as_millis(), "retry");
+                trace.attempt.retry += 1;
+                current.store(trace.attempt.retry, std::sync::atomic::Ordering::Relaxed);
+                trace.ack_timeout = false;
+                trace.phase = "connect";
+            }
         }
     }
+}
+
+#[cfg(test)]
+fn exchange_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration) -> Exch {
+    traced_ack(sock, payload, deadline, window, &mut Trace::new(), &Default::default())
 }
 
 /// One exchange under a hard overall deadline (the work runs on a thread so even a blocking connect
@@ -635,15 +713,36 @@ fn exchange_for(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
     // the exchange runs on its own thread, whose thread-local call event starts empty: without this copy stalled() read the unscaled
     // progress bound (factor 1000) on every call, whatever the load (T-102)
     let event = CALL_EVENT.with(|e| e.borrow().clone());
+    let started = Instant::now();
+    let initial = Trace::new();
+    let current = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let worker = current.clone();
     std::thread::spawn(move || {
         set_call_event(&event);
-        crate::discard::harmless(tx.send(if ack {
-            exchange_ack(&sock, &payload, deadline, window)
-        } else {
-            exchange_inner(&sock, &payload, deadline, window)
-        })); // keep: the receiver is gone; nobody is waiting for the result
+        let mut trace = initial;
+        let result = if ack { traced_ack(&sock, &payload, deadline, window, &mut trace, &worker) } else { exchange_inner(&sock, &payload, deadline, window) };
+        crate::discard::harmless(tx.send((result, trace))); // keep: the receiver may have reached the outer deadline
     });
-    rx.recv_timeout(window + defaults::millis("client.deadline_slack_ms")).unwrap_or_else(|_| outer_window_end())
+    let received = rx.recv_timeout(window + defaults::millis("client.deadline_slack_ms"));
+    let elapsed = started.elapsed();
+    match received {
+        Ok((result, trace)) => {
+            if ack && (trace.attempt.retry > 0 || trace.ack_timeout || trace.fail_open || elapsed >= deadline || !matches!(result, Exch::Reply(Kind::Ok, _))) {
+                LAST_TRACE.set(Some((trace, trace.reason(&result), elapsed.as_millis())));
+            }
+            result
+        }
+        Err(e) => {
+            if ack {
+                let mut trace = initial;
+                trace.attempt.retry = current.load(std::sync::atomic::Ordering::Relaxed);
+                trace.phase = "watchdog";
+                let reason = if e == mpsc::RecvTimeoutError::Timeout { "outer_timeout" } else { "worker_disconnected" };
+                LAST_TRACE.set(Some((trace, reason, elapsed.as_millis())));
+            }
+            outer_window_end()
+        }
+    }
 }
 
 /// The class of an exchange whose outer timer (`exchange_for`) ended the window. #1386: the thread's own window starts only after it
@@ -1285,6 +1384,7 @@ fn risky_window(deadline: Duration) -> Duration {
 }
 
 fn attempt_core(payload: &[u8], cfg: &ClientConfig, cold: ColdStart, hold_wait_on_ok: bool, bypass: bool) -> Option<String> {
+    LAST_TRACE.set(None);
     LAST_NON_OK_REPLY.set(false);
     LAST_BUSY_REPLY.set(false);
     LAST_SLOW.set(false);
@@ -1903,6 +2003,8 @@ pub fn hook_main(args: &[String]) -> i32 {
             }
             crate::discard::harmless(so.flush()); // keep: a closed pipe leaves nobody to tell
         }
+        finish_ack();
+        record_hook_outcome(&o);
         o.code
     });
     res.unwrap_or_else(|_| panic_code(args))
@@ -2155,7 +2257,7 @@ mod tests {
         assert!(matches!(&r, Exch::Reply(Kind::Ok, b) if b == "verdict"), "{r:?}");
         finish_ack();
         let (head, phases) = h.join().unwrap();
-        assert!(head.starts_with("V 0.1.0-w1."), "{head}");
+        assert_eq!(crate::wire::Attempt::parse(head.as_bytes()).unwrap().retry, 0);
         assert_eq!(std::fs::read_to_string(marker).unwrap(), "reason=deadline_cut check=command request_id=123-4 command_class=git-destroy\n");
         assert!(health::events().iter().any(|e| e.kind == "client_fail_open" && e.detail.contains("request_id=123-4")));
         // SAFETY: the peer was joined and the test owns this environment.
@@ -2164,17 +2266,70 @@ mod tests {
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent file is the goal state
     }
 
+    fn attempts() -> Vec<serde_json::Value> {
+        std::fs::read_to_string(paths::dir().join(defaults::text("wire.trace_file"))).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn giving_up_after_ack_is_a_pass_without_a_reply_and_not_a_resend() {
+        let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = KickState::new("ack-then-silent");
+        let sock = paths::socket();
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let peer = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            read_tagged(&mut c);
+            c.write_all(&crate::wire::ack_req(0)).unwrap();
+            assert_eq!(c.read(&mut [0]).unwrap(), 0);
+            listener.set_nonblocking(true).unwrap();
+            assert!(listener.accept().is_err());
+        });
+        let window = defaults::millis("client.deadline_ms");
+        let result = exchange_for(&sock, b"D 0.1.0\n{}\n{}", window, window, true);
+        assert!(matches!(result, Exch::Slow(_)), "{result:?}");
+        record_hook_outcome(&Outcome { code: 0, out: String::new(), err: String::new() });
+        peer.join().unwrap();
+        let events = attempts();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0]["reason"].as_str(), Some("window_expired" | "outer_timeout")));
+        assert!(events[0]["retry"] == 0 && events[0]["result"] == "pass");
+    }
+
+    #[test]
+    fn a_buffered_ack_prefix_is_readable_without_consuming_it() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        assert!(!reply_ready(&client));
+        server.write_all(b"A").unwrap();
+        assert!(reply_ready(&client));
+        let mut byte = [0];
+        client.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"A");
+    }
+
     #[test]
     fn a_missing_ack_closes_the_connection_and_resends_on_a_fresh_one() {
         let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = KickState::new("trace-retry");
+        // An exclusive health-log trim must not delay either the resend or a refusal.
+        let lock = std::fs::File::create(paths::lock_for(&paths::dir().join(health::log_name()))).unwrap();
+        assert!(health::flock(&lock, libc::LOCK_EX));
+        let (release, done) = mpsc::channel();
+        let trim = std::thread::spawn(move || {
+            let released = done.recv_timeout(Duration::from_secs(5)).is_ok();
+            drop(lock);
+            released
+        });
         let dir = scratch("retry");
         let sock = dir.join("d.sock");
         let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let h = std::thread::spawn(move || {
             let (mut first, _) = l.accept().unwrap();
-            read_tagged(&mut first); // read, but never ack: a daemon whose queue has not reached it yet
+            let mut id = crate::wire::Attempt::parse(read_tagged(&mut first).as_bytes()).unwrap();
+            assert_eq!(id.retry, 0);
             let (mut second, _) = l.accept().unwrap();
-            read_tagged(&mut second);
+            id.retry += 1;
+            assert_eq!(crate::wire::Attempt::parse(read_tagged(&mut second).as_bytes()), Some(id));
             std::io::Write::write_all(&mut second, &crate::wire::ack_req(1)).unwrap();
             std::io::Write::write_all(&mut second, &frame::encode(Kind::Ok, "second")).unwrap();
             let res = read_res(&mut second);
@@ -2183,9 +2338,17 @@ mod tests {
             first.read_to_end(&mut rest).unwrap();
             (res, rest)
         });
-        let r = exchange_ack(&sock, b"V 0.1.0\nE {}\n{}", Duration::from_secs(3), Duration::from_secs(3));
+        let r = exchange_for(&sock, b"V 0.1.0\nE {}\n{}", Duration::from_secs(3), Duration::from_secs(3), true);
         assert!(matches!(&r, Exch::Reply(Kind::Ok, b) if b == "second"), "{r:?}");
         finish_ack();
+        record_hook_outcome(&Outcome { code: 2, out: String::new(), err: String::new() });
+        release.send(()).unwrap();
+        assert!(trim.join().unwrap(), "logging waited for the health log");
+        let events = attempts();
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[0]["request_id"], events[1]["request_id"]);
+        assert!(events[0]["retry"] == 0 && events[0]["result"] == "retry");
+        assert!(events[1]["retry"] == 1 && events[1]["result"] == "block");
         let (res, rest) = h.join().unwrap();
         assert_eq!(res.retries, 1, "the resend is reported");
         assert!(rest.is_empty());
@@ -2238,9 +2401,12 @@ mod tests {
         });
         assert!(health::heartbeat_of_lock_holder().is_none());
         let start = Instant::now();
-        let result = once_ack(&sock, b"V 0.1.0\nE {}\n{}", deadline, window, defaults::num("wire.max_retries"));
+        let mut trace = Trace::new();
+        trace.attempt.retry = defaults::num("wire.max_retries");
+        let result = once_ack(&sock, b"V 0.1.0\nE {}\n{}", deadline, window, &mut trace);
         let closed = peer.join().unwrap();
         assert!(closed.duration_since(start) >= deadline, "the final request was dropped before the stall gate");
+        assert_eq!(trace.phase, "progress");
         let Once::Done(Exch::Slow(reason)) = result else { panic!("missing heartbeat must yield a capacity hold") };
         assert!(reason.contains("unknown"), "the progress gate, not the outer window, ended the wait: {reason}");
     }
@@ -2276,7 +2442,9 @@ mod tests {
                 c.write_all(&frame::encode(Kind::Ok, "guard verdict")).unwrap();
                 read_res(&mut c)
             });
-            let result = once_ack(&sock, b"V 0.1.0\nE {}\n{}", deadline, window, defaults::num("wire.max_retries"));
+            let mut trace = Trace::new();
+            trace.attempt.retry = defaults::num("wire.max_retries");
+            let result = once_ack(&sock, b"V 0.1.0\nE {}\n{}", deadline, window, &mut trace);
             finish_ack();
             assert!(matches!(result, Once::Done(Exch::Reply(Kind::Ok, body)) if body == "guard verdict"));
             peer.join().unwrap()
