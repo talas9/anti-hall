@@ -37,6 +37,7 @@ mod owner_force;
 mod procwatch_sweep;
 mod registry;
 mod replies;
+mod role_floor;
 mod roles;
 mod routine_handoff;
 mod scan_upward;

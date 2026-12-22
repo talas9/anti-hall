@@ -1,0 +1,310 @@
+//! T-1150: a damaged, old or owner-edited role table, or a role guard whose script fails, never opens an owner-level call to a
+//! subagent; the main session and every call that is not owner-level answer as before.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
+
+use ah_engine::harness::detect::RequestHarness;
+use ah_engine::reqenv::RequestEnv;
+use ah_engine::{defaults, roles};
+use serde_json::{Value, json};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+fn plugin() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall")
+}
+
+/// Owner-level calls the shipped matrix refuses to a subagent: one or two per kind of row.
+const OWNER_CALLS: [&str; 11] = [
+    "ah-engine afk on",
+    "ah-engine back",
+    "ah-engine auto-rotate",
+    "ah-engine account-usage",
+    "ah-engine harness trust",
+    "ah-engine workspace archive x",
+    "ah-engine mesh dump",
+    "ah-engine mesh spawn x",
+    "ah-engine devswarm spawn x",
+    "ah-engine restore x",
+    "sh -c \"ah-engine settings set a b\"",
+];
+
+/// Calls that are not owner-level: every role keeps them whatever happens to the table or the guard.
+const OPEN_CALLS: [&str; 5] = ["ah-engine status", "ah-engine mesh read", "ah-engine devswarm status", "ah-engine version", "git status"];
+
+struct Plug {
+    dir: PathBuf,
+    root: PathBuf,
+}
+
+impl Plug {
+    fn new(tag: &str) -> Self {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("role-floor-{tag}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(dir.join("home/.anti-hall")).unwrap();
+        let root = dir.join("plugin");
+        copy_tree(&plugin().join("engine"), &root.join("engine"));
+        copy_tree(&plugin().join("hooks"), &root.join("hooks"));
+        Plug { dir, root }
+    }
+
+    fn roles_file(&self) -> PathBuf {
+        self.root.join("engine/defaults/roles.toml")
+    }
+
+    /// An owner-edited or older matrix: `rows` replace every row of the shipped one.
+    fn matrix(self, rows: &str) -> Self {
+        let text = std::fs::read_to_string(self.roles_file()).unwrap();
+        let at = text.find("[roles.matrix]").unwrap();
+        let value = at + text[at..].find("\nvalue = ").unwrap() + 1;
+        let end = value + text[value..].find('\n').unwrap();
+        let next = format!("{}value = {{ {rows} }}{}", &text[..value], &text[end..]);
+        std::fs::write(self.roles_file(), next).unwrap();
+        self
+    }
+
+    /// A matrix that predates every owner-level row.
+    fn old(tag: &str) -> Self {
+        Plug::new(tag).matrix(r#"status = { group = "resources", roles = ["subagent", "workspace", "codex", "main"] }"#)
+    }
+
+    /// Unreadable, with no last-known-good copy: the pinned fallback answers.
+    fn unreadable(tag: &str) -> Self {
+        let p = Plug::new(tag);
+        std::fs::write(p.roles_file(), "not valid TOML = [\n").unwrap();
+        p
+    }
+
+    fn guard_script(self, text: &str) -> Self {
+        std::fs::write(self.root.join("engine/logic/engine-role-guard.js"), text).unwrap();
+        self
+    }
+
+    fn run(&self, argv: &[&str], payload: &Value, env: &[(&str, &str)]) -> (i32, String) {
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(argv)
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", self.dir.join("home"))
+            .env("AH_ENGINE_DIR", self.dir.join("state"))
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
+            .env("ANTIHALL_INGEST_DRY_RUN", "1")
+            .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
+            .env("CLAUDE_PLUGIN_ROOT", &self.root)
+            .envs(env.iter().copied())
+            .current_dir(&self.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut ch = c.spawn().unwrap();
+        ch.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+        let o = ch.wait_with_output().unwrap();
+        (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    }
+
+    fn check(&self, cmd: &str, extra: &Value) -> (i32, String) {
+        self.run(&["check", "engine-role-guard"], &payload(cmd, extra), &[])
+    }
+
+    /// The command line's own judge on this plugin copy, as a caller of `role`.
+    fn cli(&self, role: &'static str, verb: &str, args: &[&str]) -> Result<(), String> {
+        judge_at(&self.root, role, verb, args)
+    }
+}
+
+impl Drop for Plug {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let (p, q) = (e.path(), to.join(e.file_name()));
+        if p.is_dir() {
+            copy_tree(&p, &q);
+        } else {
+            std::fs::copy(&p, &q).unwrap();
+        }
+    }
+}
+
+/// One (role, verb, arguments) question for the judge of the command line.
+type Call = (&'static str, String, Vec<String>);
+
+/// The answers of the plugin at `root`, all from one load of its files.
+fn judge_all(root: &Path, calls: &[Call]) -> Vec<Result<(), String>> {
+    defaults::init().unwrap();
+    let env = RequestEnv::from_pairs([("HOME", "/isolated-role-floor")]);
+    let one = |(role, verb, args): &Call| roles::check_for(role, verb, args, &env, &RequestHarness::default());
+    defaults::with_root(root, None, || calls.iter().map(one).collect()).unwrap()
+}
+
+fn judge_at(root: &Path, role: &'static str, verb: &str, args: &[&str]) -> Result<(), String> {
+    judge_all(root, &[(role, verb.to_string(), args.iter().map(|a| a.to_string()).collect())]).remove(0)
+}
+
+fn every_call(who: &[&'static str]) -> Vec<Call> {
+    shipped_calls().into_iter().flat_map(|(verb, args)| who.iter().map(move |r| (*r, verb.clone(), args.clone()))).collect()
+}
+
+const ALL_ROLES: &[&str] = &["subagent", "workspace", "unresolved", "codex", "main"];
+
+/// [`every_call`] cut to the owner-level ones: an owner argument, or any call of an owner-only row.
+fn owner_calls(who: &[&'static str]) -> Vec<Call> {
+    let bare: Vec<Call> = every_call(&["subagent", "workspace"]).into_iter().filter(|(_, _, a)| a.is_empty()).collect();
+    let refused: Vec<_> = bare.iter().zip(judge_all(&plugin(), &bare)).filter(|(_, got)| got.is_err()).map(|(c, _)| c).collect();
+    let only: Vec<&String> = refused.iter().filter(|c| refused.iter().filter(|o| o.1 == c.1).count() == 2).map(|c| &c.1).collect();
+    every_call(who).into_iter().filter(|(_, verb, args)| !args.is_empty() || only.contains(&verb)).collect()
+}
+
+fn payload(cmd: &str, extra: &Value) -> Value {
+    let mut p = json!({"session_id": "s1", "cwd": "/tmp", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}});
+    for (k, v) in extra.as_object().unwrap() {
+        p[k] = v.clone();
+    }
+    p
+}
+
+fn subagents() -> [Value; 2] {
+    [
+        json!({"agent_id": "a1", "agent_type": "general-purpose"}),
+        json!({"agent_id": "a1", "agent_type": "general-purpose", "turn_id": "t1", "model": "gpt-5-codex"}),
+    ]
+}
+
+/// Main-session payloads, the empty and null agent markers included.
+fn mains() -> [Value; 3] {
+    [json!({}), json!({"agent_id": null, "agent_type": null}), json!({"turn_id": "t1", "model": "gpt-5-codex"})]
+}
+
+/// Every (verb, arguments) the shipped matrix holds as owner-level: each owner argument, or the bare verb of an owner-only row.
+fn shipped_calls() -> Vec<(String, Vec<String>)> {
+    let text = std::fs::read_to_string(plugin().join("engine/defaults/roles.toml")).unwrap();
+    let doc: toml::Value = toml::from_str(&text).unwrap();
+    let mut out = Vec::new();
+    for (verb, row) in doc["roles"]["matrix"]["value"].as_table().unwrap() {
+        out.push((verb.clone(), Vec::new()));
+        for a in row.get("owner_args").and_then(|a| a.as_array()).into_iter().flatten() {
+            out.push((verb.clone(), vec![a.as_str().unwrap().to_string()]));
+        }
+    }
+    out
+}
+
+/// The subagent, child and unresolved answers of `root` that are looser than the shipped table's.
+fn looser_than_shipped(root: &Path, calls: &[Call]) -> Vec<String> {
+    let (shipped, other) = (judge_all(&plugin(), calls), judge_all(root, calls));
+    let looser = calls.iter().zip(shipped.iter().zip(&other)).filter(|(_, (s, o))| s.is_err() && o.is_ok());
+    looser.map(|((role, verb, args), _)| format!("{role}: {verb} {}", args.join(" "))).collect()
+}
+
+#[test]
+fn the_pinned_fallback_is_never_looser_than_the_shipped_matrix() {
+    let p = Plug::unreadable("pinned");
+    assert!(shipped_calls().len() > 60, "the shipped matrix was not read");
+    let looser = looser_than_shipped(&p.root, &every_call(ALL_ROLES));
+    assert!(looser.is_empty(), "{} looser answers: {looser:#?}", looser.len());
+}
+
+#[test]
+fn the_floor_equals_the_owner_level_rows_of_the_shipped_matrix() {
+    let read = |file: &str| -> toml::Value { toml::from_str(&std::fs::read_to_string(plugin().join("engine/defaults").join(file)).unwrap()).unwrap() };
+    let shipped = read("roles.toml");
+    let owner: Vec<&str> = shipped["roles"]["owner_roles"]["value"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+    let mut want = toml::Table::new();
+    for (verb, row) in shipped["roles"]["matrix"]["value"].as_table().unwrap() {
+        let owner_only = row["roles"].as_array().unwrap().iter().all(|r| owner.contains(&r.as_str().unwrap()));
+        if owner_only || row.get("owner_args").is_some() {
+            want.insert(verb.clone(), row.clone());
+        }
+    }
+    assert_eq!(read("roles_owner.toml")["roles"]["matrix_floor"]["value"], toml::Value::Table(want));
+}
+
+/// The owner calls refused to a subagent by the hook and by the command line's judge; open calls and the main session pass.
+fn holds_the_floor(p: &Plug) {
+    for sub in subagents() {
+        for cmd in OWNER_CALLS {
+            let (code, out) = p.check(cmd, &sub);
+            assert_eq!(code, 2, "subagent {sub}: {cmd}: {out}");
+            assert!(out.contains("is not available to subagent sessions"), "{cmd}: {out}");
+        }
+        // every call of one command is judged, so one run covers a whole list that must pass
+        let (code, out) = p.check(&OPEN_CALLS.join("; "), &sub);
+        assert_eq!(code, 0, "subagent {sub} keeps the calls that are not owner-level: {out}");
+    }
+    for main in mains() {
+        let (code, out) = p.check(&OWNER_CALLS.join("; "), &main);
+        assert_eq!(code, 0, "main {main}: {out}");
+    }
+}
+
+/// On an old matrix: every owner-level call answers no looser than shipped, and the owner's roles answer exactly as shipped.
+fn cli_holds_the_floor(p: &Plug) {
+    let looser = looser_than_shipped(&p.root, &owner_calls(ALL_ROLES));
+    assert!(looser.is_empty(), "{} looser answers: {looser:#?}", looser.len());
+    let calls = every_call(&["codex", "main"]);
+    for (call, (got, want)) in calls.iter().zip(judge_all(&p.root, &calls).into_iter().zip(judge_all(&plugin(), &calls))) {
+        assert_eq!(got, want, "{call:?}");
+    }
+}
+
+#[test]
+fn an_old_matrix_without_the_rows_refuses_a_subagent_the_owner_calls() {
+    let p = Plug::old("old");
+    cli_holds_the_floor(&p);
+    holds_the_floor(&p);
+}
+
+#[test]
+fn an_unreadable_matrix_without_a_last_known_good_copy_refuses_a_subagent_the_owner_calls() {
+    let p = Plug::unreadable("unreadable");
+    holds_the_floor(&p);
+}
+
+#[test]
+fn an_owners_explicit_row_wins_over_the_floor() {
+    let p = Plug::new("explicit").matrix(r#"afk = { group = "agents", roles = ["subagent", "codex", "main"] }"#);
+    assert_eq!(p.cli("subagent", "afk", &["on"]), Ok(()));
+    assert_eq!(p.check("ah-engine afk on", &subagents()[0]).0, 0);
+    assert_eq!(p.check("ah-engine back", &subagents()[0]).0, 2, "a row the edit dropped still holds");
+}
+
+const THROWS: &str = "function decide() { throw new Error('boom'); }\n";
+const UNLOADABLE: &str = "function decide( {\n";
+
+#[test]
+fn a_failing_role_guard_script_refuses_only_a_subagents_owner_calls() {
+    for (tag, script) in [("throws", THROWS), ("unloadable", UNLOADABLE)] {
+        let p = Plug::new(tag).guard_script(script);
+        holds_the_floor(&p);
+        for cmd in ["ah-engine 'restore' x", "cd x && ~/bin/ah-engine --plugin-root p stop; ls", "ah-hook update", "echo $(ah-engine reset)"] {
+            assert_eq!(p.check(cmd, &subagents()[0]).0, 2, "{tag}: {cmd}");
+        }
+        for cmd in ["ah-engine restore --help", "cargo test --workspace", "echo ah-engine-notes restore"] {
+            assert_eq!(p.check(cmd, &subagents()[0]).0, 0, "{tag}: {cmd}");
+        }
+        let off = p.run(&["check", "engine-role-guard"], &payload("ah-engine restore x", &subagents()[0]), &[("ANTIHALL_ROLE_GUARD", "0")]);
+        assert_eq!(off.0, 0, "{tag}: switched off: {}", off.1);
+        std::fs::write(p.dir.join("home/.anti-hall/skip.json"), r#"{"engine-role-guard": 99999999999999}"#).unwrap();
+        let (code, out) = p.check("ah-engine restore x", &subagents()[0]);
+        assert_eq!(code, 0, "{tag}: skipped: {out}");
+    }
+}
+
+/// The whole PreToolUse dispatch of both hosts, not only the one check.
+#[test]
+fn the_dispatcher_of_both_hosts_keeps_the_refusal_when_the_table_is_old_or_the_script_fails() {
+    for p in [Plug::old("disp-old"), Plug::new("disp-throws").guard_script(THROWS)] {
+        for (host, sub) in ["claude", "codex"].into_iter().zip(subagents()) {
+            let argv = ["hook", "--event", "PreToolUse", "--host", host];
+            let (code, out) = p.run(&argv, &payload("ah-engine afk on", &sub), &[]);
+            assert!(code == 2 && out.contains("subagent"), "{host}: {code}: {out}");
+            let (code, out) = p.run(&argv, &payload("ah-engine afk on", &json!({})), &[]);
+            assert_eq!(code, 0, "{host} main: {out}");
+        }
+    }
+}
