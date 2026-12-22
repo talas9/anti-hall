@@ -374,10 +374,15 @@ impl ALine {
                     Part::Notif(a) => a.len(),
                     Part::Idle(i) => size_of::<Idle>() + s(&i.id),
                     Part::Spawn(sp) => size_of::<(Spawn, Option<CallRef>)>() + s(&sp.0.name) + s(&sp.0.agent_id) + os(&sp.0.tuid),
-                    Part::Block(b) => size_of::<Block>() + os(&b.tuid) + b.texts.iter().map(text).sum::<usize>(),
+                    Part::Block(b) => {
+                        size_of::<Block>() + os(&b.tuid) + b.texts.iter().map(text).sum::<usize>() + (b.texts.capacity() - b.texts.len()) * size_of::<TextF>()
+                    }
                 }
         };
-        fixed + os(&self.sid) + self.parts.iter().map(part).sum::<usize>()
+        fixed.max(size_of::<Self>())
+            + os(&self.sid)
+            + self.parts.iter().map(part).sum::<usize>()
+            + (self.parts.capacity() - self.parts.len()) * size_of::<Part>()
     }
 }
 
@@ -499,8 +504,21 @@ impl AgentState {
         self.kept_bytes + self.calls.bytes + self.pending_bytes
     }
 
-    /// Recount the bytes held (after a snapshot load, and at every trim).
+    /// Charge spare slots to the global store, where evicting a session releases them.
+    /// The digest budget uses live bytes: dropping more rows cannot free a deque's backing array.
+    pub(super) fn resident_bytes(&self) -> usize {
+        let c = &self.calls;
+        let map_slots = (c.open.capacity() + c.answered.capacity()) * size_of::<(u128, CallEntry)>();
+        let order_slots = (c.open_order.capacity() + c.answered_order.capacity()) * size_of::<(u64, u128)>();
+        self.bytes()
+            + (map_slots + order_slots).saturating_sub(c.bytes)
+            + (self.lines.capacity() - self.lines.len()) * size_of::<ALine>()
+            + (self.spans.capacity() - self.spans.len() + self.pending_spans.capacity() - self.pending_spans.len()) * size_of::<Span>()
+    }
+
+    /// Recount the bytes held after a snapshot load or settings change.
     pub fn recount(&mut self, fixed: usize) {
+        self.calls.bytes = (self.calls.open.len() + self.calls.answered.len()) * defaults::num("transcript.agent_call_bytes") as usize;
         self.kept_bytes = self.lines.iter().map(|l| l.bytes(fixed)).sum::<usize>() + self.spans.len() * std::mem::size_of::<Span>();
         self.pending_bytes = self.pending.as_ref().map_or(0, |l| l.bytes(fixed)) + self.pending_spans.len() * std::mem::size_of::<Span>();
     }

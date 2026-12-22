@@ -3514,7 +3514,7 @@ doc = "The entry-path audit: `audit entry-paths` inventories every js/sh/wrong-e
 value = { args = "entry-paths [--json] [--root <dir>] [--home <dir>] [--no-live]", read_only = true, status = "implemented" }
 |AH-END
 |AH-ENTRY-0
-config.toml	6942	0b60d339846c867c43ecb4a60d8225d375361cb9fb9bc5612c367a5f2ccf9d93
+config.toml	7219	42fa434d075c5005f16e6deae89ab7b7871bce77f03c3e932e3eead5e39abd18
 # ah-engine config layering and hot-swap (D18, file part). Same format as engine.toml.
 
 [env.config]
@@ -3567,7 +3567,12 @@ value = ["env.", "config.user_file", "config.settings_file", "config.restart_onl
 
 [config.retired_keys]
 doc = "Settings that earlier versions shipped and later retired (no longer read). A user config.toml that still names one loads as before: the key is ignored instead of making the whole file invalid. Add a key here when a release removes it from the defaults."
-value = ["devswarm_role.engine_cli", "devswarm_role.engine_watcher"]
+value = [
+  "devswarm_role.engine_cli", "devswarm_role.engine_watcher",
+  "transcript.horizon_bytes", "transcript.session_budget_bytes", "transcript.fact_text_max_bytes",
+  "transcript.task_map_max", "transcript.agent_map_max", "transcript.task_ids_max",
+  "transcript.agent_tools", "transcript.task_create_tool", "transcript.task_created_re",
+]
 
 [msg.cfg_err_io]
 doc = "A config file could not be read."

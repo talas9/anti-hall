@@ -1482,6 +1482,29 @@ mod tests {
     }
 
     #[test]
+    fn retired_transcript_overrides_preserve_the_rest_of_the_owner_file() {
+        let user = parse_user(
+            Path::new("config.toml"),
+            r#"
+[transcript]
+horizon_bytes = 4000000
+session_budget_bytes = 200000
+fact_text_max_bytes = 512
+task_map_max = 10
+agent_map_max = 10
+task_ids_max = 10
+agent_tools = ["Agent"]
+task_create_tool = "TaskCreate"
+task_created_re = "created"
+[daemon]
+queue = 31
+"#,
+        )
+        .unwrap();
+        assert_eq!(user, BTreeMap::from([("daemon.queue".to_string(), Json::from(31))]));
+    }
+
+    #[test]
     fn a_user_file_with_the_retired_engine_cli_and_watcher_keys_still_loads_the_rest() {
         // #753: those two keys were dropped from the shipped schema once; a user override that still holds them must not discard the file
         let d = tmp("retired-keys");
