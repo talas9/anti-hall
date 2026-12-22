@@ -1214,6 +1214,33 @@ mod tests {
         assert!(got.iter().any(|(id, a)| id == "compact-declaration-guard" && matches!(a, Answer::Decided(..))), "{got:?}");
     }
 
+    #[test]
+    fn tiny_share_keeps_tasklist_guard_grace_before_the_stop_deadline() {
+        let stop = json!({"session_id":"s-1161","cwd":"/","hook_event_name":"Stop","transcript_path":"/nonexistent-1161.jsonl"});
+        let entries = table::select("claude", "Stop", &stop, None);
+        let first = entries.iter().position(|e| e.check.as_deref() == Some("tasklist-guard")).unwrap();
+        let ids = entries[first..].iter().map(|e| e.id.clone()).collect();
+        let m = Meta { event: "Stop".into(), only: Some(ids), ..meta() };
+        let held = [("tasklist-guard", std::time::Duration::from_millis(50), Some(r#"{"block":"1161 grace"}"#))];
+        crate::script::hold::set(&held);
+        let warm = evaluate_checks(&m, &stop, &|_| false, &|_, _, _| {});
+        assert!(blocks(&warm, &entries[first].id), "{warm:?}");
+        let window = crate::deadline::ceiling_ms("Stop") - crate::defaults::num("daemon.reply_slack_ms");
+        crate::deadline::begin(std::time::Instant::now() - std::time::Duration::from_millis(window - 10));
+        crate::deadline::set_event("Stop");
+        let cap = budget(&entries[first + 1..], "tasklist-guard", "Stop");
+        let got = evaluate_checks(&m, &stop, &|_| false, &|_, _, _| {});
+        crate::deadline::end();
+        crate::script::hold::set(&[]);
+        assert!(blocks(&got, &entries[first].id), "10 ms left, cap {cap:?}, lost tasklist block: {:?}", got.first());
+        assert_eq!(cap, None);
+    }
+
+    #[test]
+    fn tiny_share_still_caps_an_ordinary_guard_in_microseconds() {
+        assert_eq!(guard_share(std::time::Duration::from_millis(10), 300, 4500), Some(std::time::Duration::from_micros(625)));
+    }
+
     /// #763 review: a check that starts past the hard deadline but inside its `diagnostics.deadline_grace_ms` keeps that grace: no cap
     /// is set during grace, even with another cuttable guard after it.
     #[test]
