@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-task_guards.toml	149286	55444886754427bf834c9b17fe62257a232d37aadf0b2cb747ddfba861486b33
+task_guards.toml	149462	75d01fa641c1fd80c03d88b92419fb4cee359959c3a531fd2adb835fc9eab593
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -427,7 +427,7 @@ unit = "bytes"
 
 [task_guard.summary]
 doc = "One-line description of the task-guard check in the generated reference."
-value = "Stop gate: blocks a Stop while tasks are open (the idle-neglect block when dispatchable work has no running agent, else the generic block), with the loop state, the per-prompt budget and the OMC and live-agent steps aside of the Node hook; hands a Stop whose answer needs the DevSwarm app database to Node."
+value = "Stop check: open tasks are noted by default, not blocked (silent in Orca chat; held only where task_guard.host_mode says block). An ignored prune advisory or a priority tag outside P0-P3 still blocks a Stop, capped. The text is the idle-neglect one when dispatchable work has no running agent, else the generic one, with the loop state, the per-prompt budget and the OMC and live-agent steps aside of the Node hook; hands a Stop whose answer needs the DevSwarm app database to Node."
 
 [task_guard.guard_name]
 doc = "The guard id of task-guard (the skip key and the message prefix)."
