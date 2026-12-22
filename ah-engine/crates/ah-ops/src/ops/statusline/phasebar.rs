@@ -225,11 +225,11 @@ fn num_field(cw: &J, keys: &[&str]) -> Option<f64> {
     })
 }
 
-/// The tokens in the context as the host states them for the last request (`statusline.usage_key`, summed over `statusline.usage_fields`):
+/// The tokens in the context as the host states them for the last request (`statusline.current_usage_key`, summed over `statusline.current_usage_fields`):
 /// `None` when it states none (before the first response, or right after a compaction).
 fn current_tokens(cw: &J) -> Option<f64> {
-    let usage = cw.get(defaults::text("statusline.usage_key"))?;
-    let sum: f64 = defaults::list("statusline.usage_fields").iter().filter_map(|k| num_field(usage, &[*k])).sum();
+    let usage = cw.get(defaults::text("statusline.current_usage_key"))?;
+    let sum: f64 = defaults::list("statusline.current_usage_fields").iter().filter_map(|k| num_field(usage, &[*k])).sum();
     (sum > 0.0).then_some(sum)
 }
 
