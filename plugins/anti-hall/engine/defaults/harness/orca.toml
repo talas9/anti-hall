@@ -80,8 +80,8 @@ proof_unique_sid = true
 proof_sid_env = "ORCA_AGENT_SESSION_ID"
 # Beyond the archive forms: the workspace work a Primary does for its children, under each spelling that runs the verb. Never here:
 # prune, plan-prune, recover, skip and the other guard switches, `mesh dump`, `mesh migrate` (held like top-level `migrate`), and
-# `merge` (it merges the branch of the checkout it runs in into its source: a child's step for its own work, not the Primary's work
-# for its children; see also [ops."workspace.merge"]). `create` is the other name of `spawn`.
+# `merge` (it takes no child id: it acts on the checkout it runs in, and it runs through [ops."workspace.merge"], unavailable on this
+# host, so there is nothing to lift). `create` is the other name of `spawn`.
 proven_primary_verbs = ["devswarm archive", "workspace archive", "mesh archive", "mesh unarchive", "devswarm unarchive", "mesh spawn", "devswarm spawn", "mesh create", "devswarm create", "mesh respawn", "devswarm respawn", "mesh reap-orphans", "devswarm reap-orphans", "mesh reap-stale", "devswarm reap-stale", "mesh reconcile-active", "devswarm reconcile-active", "mesh correct", "devswarm correct", "workspace correct", "mesh nudge", "devswarm nudge", "mesh archive-request", "devswarm archive-request", "workspace archive-request", "mesh primary", "devswarm primary", "workspace primary", "mesh register-primary", "devswarm register-primary", "workspace register-primary", "mesh sync-ui", "devswarm sync-ui", "mesh app-sync", "devswarm app-sync", "mesh retention", "devswarm retention", "workspace retention", "mesh migrate-owner-keys", "devswarm migrate-owner-keys", "workspace migrate-owner-keys", "mesh reconcile"]
 # The session must be LIVE (`agent list --help`, 1.4.291: states working, blocked, waiting, done): a finished chat has no caller, so a
 # provider carrying its id was spawned by something else (P1-1). LIVE 2026-12-05: a chat mid tool call lists as working.
