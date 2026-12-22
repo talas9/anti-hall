@@ -1470,6 +1470,48 @@ mod tests {
     }
 
     #[test]
+    fn cold_owner_rejections_preserve_sibling_settings_and_hook_rows() {
+        let d = tmp("owner-partial");
+        let paths = Paths { user: d.join("config.toml"), settings: None };
+        let text = r#"
+[daemon]
+queue = 77
+removed_setting = 1
+workers = "bad"
+[config]
+watch_ms = -1
+user_file = "other.toml"
+[events.PostToolUse]
+max_rules = 2
+[events.PreToolUse]
+mode = "off"
+budget_ms = 1
+[events.RemovedEvent]
+mode = "off"
+[entries.removed_entry]
+mode = "off"
+[entries.invalid_date]
+when = 1979-05-27
+"#;
+        std::fs::write(&paths.user, text).unwrap();
+        let (layers, errors) = load_layers_cold(&paths);
+        assert_eq!(layers.user.get("daemon.queue"), Some(&json!(77)));
+        assert_eq!(layers.user.len(), 1);
+        let mut codes = errors.iter().map(ConfigError::code).collect::<Vec<_>>();
+        codes.sort_unstable();
+        assert_eq!(codes, ["hooks", "hooks", "hooks", "locked", "range", "type", "unknown_key", "unsupported"]);
+        let store = ConfigStore::load_from(paths);
+        let snap = store.snapshot();
+        assert_eq!(snap.hooks.event("PostToolUse").max_rules, 2);
+        let guard = snap.hooks.event("PreToolUse");
+        let shipped = crate::hookcfg::HookCfg::new(None, Default::default()).event("PreToolUse");
+        assert_eq!((guard.mode, guard.budget_ms), (shipped.mode, shipped.budget_ms));
+        assert_eq!(snap.queue, 77);
+        assert!(snap.last_error.is_none());
+        assert_eq!(store.report()["skipped"].as_array().unwrap().len(), errors.len());
+    }
+
+    #[test]
     fn an_invalid_engine_file_at_startup_runs_the_defaults() {
         let d = tmp("start-bad");
         let paths = Paths { user: d.join("config.toml"), settings: None };
