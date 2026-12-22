@@ -225,6 +225,9 @@ pub struct StoreRow {
     pub bytes_in: u64,
     pub bytes_out: u64,
     pub errors: u64,
+    /// Separate from database failures. An older engine may not report this.
+    #[serde(default)]
+    pub refusals: Option<u64>,
     pub last_ms: u64,
     pub p50_us: u64,
     pub p95_us: u64,

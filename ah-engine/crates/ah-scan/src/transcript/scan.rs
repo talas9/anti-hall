@@ -147,6 +147,18 @@ pub fn set_test_block(n: usize) {
 
 // ---- the window ----
 
+// One scan per traversal, even when it stops in the first block. Opening a window reads no content.
+#[derive(Default)]
+struct Scanned(u64);
+
+impl Drop for Scanned {
+    fn drop(&mut self) {
+        if self.0 > 0 {
+            crate::load::note_scan(self.0);
+        }
+    }
+}
+
 /// An open window: the last `len` bytes of a file of `size` bytes.
 #[derive(Debug)]
 pub struct Window {
@@ -166,7 +178,6 @@ impl Window {
         let file = std::fs::File::open(path).ok()?;
         let size = file.metadata().ok()?.len();
         let start = size.saturating_sub(max);
-        crate::load::note_scan(size - start);
         Some(Window { file, size, start, _turn: turn })
     }
 
@@ -194,6 +205,7 @@ impl Window {
     /// [`Window::lines`] that also says whether the line is the last element of the window (the one after the final newline): a reader
     /// of `\r?\n` lines strips a `\r` from every element but that one.
     pub fn lines_ex(&mut self, mut each: impl FnMut(&[u8], bool) -> Flow) -> std::io::Result<()> {
+        let mut scanned = Scanned::default();
         let block = block_bytes();
         self.file.seek(SeekFrom::Start(self.start))?;
         let mut left = self.len();
@@ -203,6 +215,7 @@ impl Window {
         while left > 0 {
             let n = (left as usize).min(block);
             self.file.read_exact(buf.get_mut(..n).unwrap_or_default())?;
+            scanned.0 += n as u64;
             left -= n as u64;
             let mut rest = buf.get(..n).unwrap_or_default();
             while let Some(i) = rest.iter().position(|b| *b == b'\n') {
@@ -239,6 +252,7 @@ impl Window {
     pub fn lines_rev_ex(&mut self, mut each: impl FnMut(&[u8], bool) -> Flow) -> std::io::Result<()> {
         let mut first = true;
         let mut each = move |l: &[u8]| each(l, std::mem::take(&mut first));
+        let mut scanned = Scanned::default();
         let block = block_bytes();
         let mut buf = vec![0u8; block];
         // the pieces, newest first, of the line whose start has not been reached yet
@@ -251,6 +265,7 @@ impl Window {
             pos -= n as u64;
             self.file.seek(SeekFrom::Start(pos))?;
             self.file.read_exact(buf.get_mut(..n).unwrap_or_default())?;
+            scanned.0 += n as u64;
             let mut end = n;
             while let Some(i) = buf.get(..end).unwrap_or_default().iter().rposition(|b| *b == b'\n') {
                 let after = buf.get(i + 1..end).unwrap_or_default();

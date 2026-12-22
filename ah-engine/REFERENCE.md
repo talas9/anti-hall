@@ -17145,6 +17145,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `io.id_hot_db` | `hot.db` |  |  | Id of the hot database store. |
 | `io.id_transcripts` | `transcripts` |  |  | Id of the store that counts the transcript scans of the checks. |
 | `io.max_clients` | `128` |  |  | Client rows; a new client replaces the least recently used one. |
+| `io.max_sqlite_codes` | `16` |  |  | Distinct SQLite extended result codes retained for hot.db. Each row counts failed reads and failed writer jobs, even after a client timeout. Excess events count in sqlite_overflow. These explain operations and do not add to the request error count. Policy refusals count separately. |
 | `io.max_stores` | `64` |  |  | Most store rows (the ids of `io.stores` plus the `other` row); ids past it are not given a row. |
 | `io.mem_hard_kb` | `128` |  |  | Hard limit of the registry's fixed memory, in KB: a table set larger than this is not built and the registry stays off. |
 | `io.mem_soft_kb` | `64` |  |  | Soft limit of the registry's fixed memory, in KB (reported against, not enforced). |

@@ -78,42 +78,7 @@ fn heredoc_at(cmd: &str, i: usize) -> Option<Vec<i64>> {
     })
 }
 
-/// `tailLines(path, window, crlf, needles)`: the lines of `readTail(path, window)` (so the window, the dropped partial first line and
-/// the lossy decoding are exactly `readTail`'s), as `text.split('\n')` gives them, or as `text.split(/\r?\n/)` gives them when `crlf`
-/// (a `\r` before a newline goes with the separator, a lone one stays). With `needles`, only the lines that contain at least one of
-/// them (a plain substring, as `indexOf`) come back, in order: a script that skips every other line anyway no longer pulls them
-/// into the interpreter. `None` where `readTail` answers `null`.
-pub fn tail_lines_matching(path: &str, window: u64, crlf: bool, needles: &[String]) -> Option<Vec<String>> {
-    use crate::transcript::scan::{Flow, Window};
-    // with needles the lines come from the shared incremental view (#953): only the bytes appended since the last call are read
-    if !needles.is_empty() && needles.iter().all(|n| !n.is_empty()) {
-        let head = format!("any\u{1f}{crlf}");
-        let parts: Vec<&str> = std::iter::once(head.as_str()).chain(needles.iter().map(String::as_str)).collect();
-        let key = crate::transcript::view::key_of(&parts);
-        let wants = |line: &str| Some(needles.iter().any(|n| line.contains(n.as_str())));
-        let q = crate::transcript::view::Query { key: &key, window, crlf, line_max: 0, wants: &wants };
-        return crate::transcript::view::matching(path, &q).ok().flatten().map(|f| f.lines);
-    }
-    let mut w = Window::open(path, window)?;
-    let mut out: Vec<String> = Vec::new();
-    let mut seen = false;
-    w.lines_ex(|piece, last| {
-        seen = true;
-        // the last piece of the split has no newline after it, so no `\r` goes with a separator
-        let piece = if crlf && !last { piece.strip_suffix(b"\r").unwrap_or(piece) } else { piece };
-        let line = String::from_utf8_lossy(piece);
-        if needles.is_empty() || needles.iter().any(|n| line.contains(n.as_str())) {
-            out.push(line.into_owned());
-        }
-        Flow::Next
-    })
-    .ok()?;
-    if !seen && (needles.is_empty() || needles.iter().any(|n| n.is_empty())) {
-        // a cut window with no newline in it: `readTail` answers the empty text, which splits into one empty piece
-        out.push(String::new());
-    }
-    Some(out)
-}
+pub use super::hostlib::tail_lines_matching;
 
 /// `tailLinesNewest(path, window, crlf, needles, max)`: the same lines as `tailLines`, newest first, at most `max` of them (`0` = no
 /// cap): a script that only wants the newest line of some kind no longer pulls every matching line of the window into the interpreter.
