@@ -7,7 +7,7 @@ description: "anti-hall DevSwarm integration: workspaces, supervisor, recovery, 
 
 ## When to use
 
-Explain and activate anti-hall's optional DevSwarm integration — the hivecontrol reference KB, the workspace-tier orchestration doctrine (a Primary's top fan-out tier is a child workspace, not a subagent — doctrine + guard redirects shipped, no mechanical classifier), and the shipped layered recovery model (child self-report → supervisor poke → escalate-to-parent, automatic path NEVER kills) plus the on-demand devswarm-recover CLI (the only path that ever kills). Use when the user asks "explain the anti-hall DevSwarm integration", "how do I activate the DevSwarm supervisor", "what DevSwarm addons does anti-hall have", "tune the liveness supervisor", "recover a stuck DevSwarm workspace", "here's a screenshot of my DevSwarm workspaces" / "sync my workspaces" (screenshot sync), "what does the DevSwarm app say", or anything about hivecontrol / DevSwarm workspaces from an anti-hall angle.
+Explain and activate anti-hall's optional DevSwarm integration — the hivecontrol reference KB, the workspace-tier orchestration doctrine (a Primary's top fan-out tier is a child workspace, not a subagent — doctrine + guard redirects shipped, no mechanical classifier), and the shipped layered recovery model (child self-report → supervisor poke → escalate-to-parent, automatic path NEVER kills) plus an on-demand recovery request that the engine always refuses. Use when the user asks "explain the anti-hall DevSwarm integration", "how do I activate the DevSwarm supervisor", "what DevSwarm addons does anti-hall have", "tune the liveness supervisor", "recover a stuck DevSwarm workspace", "here's a screenshot of my DevSwarm workspaces" / "sync my workspaces" (screenshot sync), "what does the DevSwarm app say", or anything about hivecontrol / DevSwarm workspaces from an anti-hall angle.
 
 anti-hall's DevSwarm support is **entirely optional and feature-detected** — the same
 model as its OMC/OMX integration. Nothing here changes behavior unless DevSwarm is
@@ -23,7 +23,7 @@ project is running DevSwarm, not to this plugin.
 | **hivecontrol reference KB** | Reference doc | `docs/KB-devswarm-hivecontrol.md` in the anti-hall source repository — the `hivecontrol` CLI surface, `.devswarm/config.json` schema, `DEVSWARM_*` env vars, and the async message-passing coordination model. Repo-clone-only (like all `docs/`, it does not ship with `/plugin install`). |
 | **Workspace-tier orchestration** | **Partially shipped: the DOCTRINE is live; mechanical enforcement is NOT built** | SHIPPED — a DevSwarm **Primary** is now told, proactively and at every dispatch point, that a **child workspace** is its top fan-out tier (above subagent/Explore/Workflow) and given the choice rule: `verify-first-orch` (rule W, SessionStart), `verify-first` + `task-tracker` (per turn), and the two guard redirects — `edit-guard` / `command-guard` now name `~/.anti-hall/ah-engine/bin/ah-engine devswarm spawn <branch> -p "<brief>"` as the Primary's exit instead of "spawn a subagent". Gated on `isDevswarmActive() && !isChildWorkspace()`, so a CHILD workspace and any non-DevSwarm session see byte-identical output to before. NOT BUILT — there is **no mechanical classifier**: nothing detects "this Agent spawn is workspace-scale" and blocks it (deliberate: false positives would break legitimate subagent use), and the fuller design in `docs/archive/superpowers/specs/2026-07-05-devswarm-orchestration-design.md` + `docs/archive/superpowers/plans/2026-07-06-devswarm-orchestration.md` (a `devswarm-guard.js` / `devswarm-children.js` enforcement layer) does not exist. Enforcement today = the existing guard BLOCK + a corrected redirect; the tier choice itself is the model's. |
 | **Liveness supervisor (detect → poke → escalate, never kills)** | **Shipped** | the engine supervisor duty (`ah-engine devswarm supervisor`), `devswarm-detect`, `devswarm-role`, `devswarm-child-role` (Node-era module names; the originals are in the retired Node backup directory). The automatic background sweep. See "The layered recovery model" below. |
-| **On-demand recovery CLI (the ONLY kill path)** | **Shipped** | `ah-engine devswarm recover`. Invoked explicitly, per workspace id, by an operator (or a parent orchestrator acting on an escalation). See "On-demand recovery" below. |
+| **On-demand recovery request** | **Refused by the engine** | `ah-engine devswarm recover` checks the request, then refuses it: it kills and resumes nothing. See "On-demand recovery" below. |
 
 ## command-guard's destructive-read redirect (shipped v0.53.0, later hardened to an unconditional block)
 
@@ -547,8 +547,8 @@ source-line citations + a worked lifecycle example: `docs/KB-devswarm-hivecontro
 Both installers are re-run automatically by the `update` skill whenever it detects an
 active DevSwarm session (idempotent refresh, not just first-install) — an agent normally
 never has to think about installing these by hand after first activation. The **on-demand
-`ah-engine devswarm recover` CLI** (the only path that ever kills a process — see "On-demand
-recovery" below) is a third, explicitly-invoked script, not a daemon.
+`ah-engine devswarm recover` verb** (always refused — see "On-demand
+recovery" below) is not a daemon.
 
 ### Every CLI verb — `ah-engine mesh`
 
@@ -878,8 +878,7 @@ also reads the project's mesh-store summary for a stale descriptor's `urgencyMax
 is `high`/`urgent`, the sweep fires a parent-store escalation notice immediately —
 independent of, and even when, the base poke/escalate cadence above (Layers 2–3) only
 nudged. `low`/`normal`/no-signal never forces anything (relies on the agent's own next
-turn). This is purely additive — it NEVER resolves a pid and NEVER kills; the on-demand
-`ah-engine devswarm recover` CLI (below) remains the only path that ever does.
+turn). This is purely additive — it NEVER resolves a pid and NEVER kills.
 
 **v0.67.1 — this path never delivered end-to-end until now.** Four stacked defects, any
 one of which alone silently swallowed the escalation: a missing `deriveSummary` call
@@ -919,8 +918,8 @@ in `codex/hooks/hooks.json`. A Codex agent in an active DevSwarm workspace is th
 mechanically prevented from sending a native message AND gets the proactive per-turn "use
 the mesh" reminder, same as a Claude session. What remains genuinely Claude-only: the
 liveness supervisor and its mesh-urgency escalation (it identity-binds to `claude --resume`
-processes specifically) and the on-demand `ah-engine devswarm recover` CLI's own target (a Codex
-operator can still invoke the script, but only against a `claude` workspace). The CLI verbs
+processes specifically) and the retired Node `devswarm-recover.js` script's own target (a Codex
+operator can still run it by hand, but only against a `claude` workspace). The CLI verbs
 themselves are `ah-engine devswarm` / `ah-engine mesh` verbs a Codex session can invoke directly via Bash — nothing
 agent-specific about the verbs.
 
@@ -1017,7 +1016,7 @@ A child workspace is supervised against the brief it was given, not only for liv
 - **Straying signals** (supervisor sweep, plan rows only, advisory, never a kill): `stall` — busy with no step progress for `devswarm.stepStallMin` (30) minutes; `off-scope` — `ready-check --allow <scope ∪ extras>` finds committed files outside the plan's scope; `idle` — the liveness verdict is stale/nudged/escalated; `burn` — more than `devswarm.burnTokensWarn` (2M) weighted tokens since the step last moved (input + output + cache writes + `devswarm.burnCacheReadPct`% of cache reads, 10% by default, read incrementally from the child's own session transcript). Each episode warns once; new episodes on the same step repeat up to `devswarm.strayWarnMax` (2; 0 = off).
 - **What the Primary sees.** One capped advisory `DEVSWARM STRAYING: <title>: step N <reason> (Jev: <verdict> <confidence>)` line on its Stop (shown once per warning per session, stable alert kind `devswarm-straying`, never a block), `STRAYING: <signals>` and `+N extras` on the table's finish cell, and `plan.straying` / `plan.tokens` / `plan.extras` on the roster row.
 - **Correction.** `correct <id> [--dry-run]` (Primary, seat-gated) sends "step N '<text>': <reasons>. Return to step N or reply BLOCKED <why>" as a mesh direct and records `warned_at` (the stall clock restarts from it) only after the send succeeds. Never automatic.
-- **Respawn (Primary-run, never automatic).** `respawn <id> [--dry-run]` refuses unless the caller holds the Primary seat, the plan has `warned_at` (a `correct` was sent) and `devswarm.respawnGraceMin` (20) minutes have passed since it. Then: (a) it asks the child to commit and push its WIP and waits up to `devswarm.respawnWipWaitSec` (120 s); (b) anything still dirty or unpushed is committed through a private index onto a new `park/<branch>-<ts>` branch and pushed — the child's worktree, index and branch are untouched, nothing is stashed or discarded, and a failed park or push aborts the respawn; (c) it writes `plans/<id>.handover.md` (steps done, remaining steps, last summary, scope, extras, park branch); (d) it spawns `<branch>-r<N>` with `-s <default branch>` (never `-s <old branch>`, which would make the old branch the merge target), step 1 merging the old or park branch, then the remaining steps, carrying scope and extras; (e) it archives the old id and asks the owner to close its app tab. `--dry-run` prints the plan and changes nothing. Respawn never kills; `ah-engine devswarm recover` stays the only kill path. Plan-file writes (child verbs, `correct`, `respawn`, the sweep) are serialized under one lock, so no step update is lost.
+- **Respawn (Primary-run, never automatic).** `respawn <id> [--dry-run]` refuses unless the caller holds the Primary seat, the plan has `warned_at` (a `correct` was sent) and `devswarm.respawnGraceMin` (20) minutes have passed since it. Then: (a) it asks the child to commit and push its WIP and waits up to `devswarm.respawnWipWaitSec` (120 s); (b) anything still dirty or unpushed is committed through a private index onto a new `park/<branch>-<ts>` branch and pushed — the child's worktree, index and branch are untouched, nothing is stashed or discarded, and a failed park or push aborts the respawn; (c) it writes `plans/<id>.handover.md` (steps done, remaining steps, last summary, scope, extras, park branch); (d) it spawns `<branch>-r<N>` with `-s <default branch>` (never `-s <old branch>`, which would make the old branch the merge target), step 1 merging the old or park branch, then the remaining steps, carrying scope and extras; (e) it archives the old id and asks the owner to close its app tab. `--dry-run` prints the plan and changes nothing. Respawn never kills. Plan-file writes (child verbs, `correct`, `respawn`, the sweep) are serialized under one lock, so no step update is lost.
 - **Extra work the user asked for.** The child records it with `scope add <id> --glob '<paths>' --note '<what the user asked>'` (idempotent; the child-turn hook tells a planned child to do this). Tagged globs stop counting as off-scope; the Primary sees the note and can challenge it.
 - **Jev recommendations** (`jevIntegrations.devswarmOnBrief`, `devswarmExtraSanctioned`, `devswarmWaitKind`, `devswarmLoop`, `devswarmStepMap`; default `on` = recommendation, `shadow` = logged only, `off`): asked detached from the sweep only when a deterministic precondition fires, answer read from the cache on the next sweep. The verdict and confidence ride on the warning as a recommendation; Jev never suppresses a warning, never blocks, never kills. The Primary makes the final call.
 - **Effectiveness.** `~/.anti-hall/logs/devswarm-supervision.ndjson` (bounded, 1 MB × 5, daily rollups in `devswarm-supervision-daily/`): warnings by signal, repeats, corrections followed by step progress within `stepStallMin`, extras tagged, time-to-done and steps done vs planned, tokens per workspace and per step, burn warnings and their corrected rate, per Jev integration its agreement with the deterministic signal plus how often the Primary followed or overrode it, and respawns (WIP parked or not, aborted, time to first step progress in the new workspace, finished). `supervision-report [--days N] [--json]` prints it; `doctor` adds a one-line 7-day summary.
@@ -1105,7 +1104,13 @@ session.
 ~/.anti-hall/ah-engine/bin/ah-engine devswarm recover --id <workspace-id> --request <request-id>
 ```
 
-This is **the only place in DevSwarm that ever kills a process.** It reads the named
+**This engine verb stops nothing.** It checks the request (main session only, not an automated
+caller, safe id, new request id, a published descriptor, recovery cap not reached) and then always
+refuses it: no process is looked at, killed or resumed.
+
+The kill-and-resume exists only in the retired Node script `devswarm-recover.js`
+(`plugins/anti-hall-node/companion/` in the anti-hall repository, not part of the installed plugin),
+run by hand. **What follows describes that script, not the engine verb.** It reads the named
 workspace's published descriptor, resolves the target `claude` process, and — if exactly
 one candidate confirms — kills it (SIGTERM, then SIGKILL after a grace window if it
 survives and still re-confirms) plus its process group, then resumes it headless
@@ -1257,7 +1262,7 @@ is what session-side consumers (`devswarm-detect`, `ah-engine doctor`,
   noisy in `ah-engine doctor`).
 - `escalated` is a **terminal** verdict (the sweep stops re-targeting it once written) —
   reset it by deleting `~/.anti-hall/devswarm/liveness/<id>.json` once resolved (either by
-  running `ah-engine devswarm recover --id <id> --request <request-id>`, or after a human has otherwise handled it).
+  running the Node `devswarm-recover.js` by hand, or after a human has otherwise handled it).
 
 ## Config / tuning env
 
@@ -1281,8 +1286,8 @@ through it):
 | `ANTIHALL_DEVSWARM_NUDGE_COOLDOWN_SEC` | `120` (min 0) | Minimum gap between successive pokes. |
 | `ANTIHALL_SUPERVISOR_SWEEP_BUDGET_MS` | `20000` (ms, not seconds) | v0.96.1: per-pass budget for the supervisor's deferred post-update sweep — one of `fold-all-stores` / `heal-orphan-partitions` / `fold-archived-rows` / `heal-registry-rows` (the last added v0.102.1) is run per pass, rotating via a persisted cursor at `~/.anti-hall/devswarm/deferred-sweep-state.json`, only when that stage's own resume marker shows real pending work. The supervisor's JSON output line carries this as `deferredSweep: {stage, ran, ...}`. |
 
-**On-demand CLI** (`ah-engine devswarm recover` resolves these itself, decoupled from the
-sweep's env — the automatic path no longer carries them at all since it never kills):
+**On-demand Node script** (`devswarm-recover.js`, run by hand, resolves these itself; the
+engine's `ah-engine devswarm recover` is always refused and the automatic path never kills):
 
 | Var | Default | Effect |
 |---|---|---|
@@ -1300,7 +1305,7 @@ sweep's env — the automatic path no longer carries them at all since it never 
 - Single-flight: a process-wide sweep lock prevents overlapping sweeps from stacking
   (a cron fallback doesn't coalesce ticks the way launchd/systemd do).
 
-**On-demand CLI (all the precise-kill safety, headless-OR-interactive):**
+**On-demand Node script (all the precise-kill safety, headless-OR-interactive):**
 - Precise single-target kill or abstain — never a broad `pkill`. A survivor must be the
   confirmed `claude` process (identity-bound: argv session id == descriptor `sessionId`),
   cwd-confirmed to `worktreePath`.

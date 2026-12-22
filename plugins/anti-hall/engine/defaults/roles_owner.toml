@@ -105,8 +105,8 @@ doc = "Repository scripts that only wrap one engine verb, by file name: the PreT
 value = { "engine-deploy.sh" = { verb = "update", modes = { "--deploy" = ["--from-local"], "--check" = ["--from-local", "--check"], "--rollback" = ["--rollback"] }, pass = ["--yes", "--force", "--allow-entry-leftovers"] } }
 
 [roles.session_forms]
-doc = "Per engine verb: the first arguments that act on the caller's own session. A subagent carries its parent's session id, so it would act on the parent: refused for it (roles.session_forms_deny)."
-value = { handovers = ["clear"] }
+doc = "Per engine verb: the forms refused to a subagent (roles.session_forms_deny), which the command line cannot tell from its parent (same session id, same process chain). A one-word form is the first argument (it would act on the parent's own session); a form of several words matches when every word is among the arguments, in any order (a `--flag` word also as `--flag=value`)."
+value = { handovers = ["clear"], agents = ["stop --force"] }
 
 [roles.session_forms_deny]
 doc = "The roles refused the roles.session_forms."
@@ -115,6 +115,10 @@ value = ["subagent"]
 [roles.msg_session_form]
 doc = "The refusal of a roles.session_forms call. Placeholders: {verb}, {form}."
 value = "`{verb} {form}` acts on the session itself, and a subagent shares its parent's: finish your task and report instead."
+
+[roles.session_forms_msg]
+doc = "Per engine verb: the refusal of its roles.session_forms calls where roles.msg_session_form does not fit. Placeholders: {verb}, {form}."
+value = { agents = "`{verb} {form}` is not for a subagent: it shares its Primary's process chain, so the engine cannot tell the two apart. Stop nothing; report the stuck session to your lead." }
 
 [roles.read_instead]
 doc = "Per engine verb that only refreshes what another verb reads: the line put in front of its role refusal, naming the read command every role may run."

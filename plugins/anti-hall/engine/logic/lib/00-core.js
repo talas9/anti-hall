@@ -920,6 +920,17 @@ var roles = {
     var help = ah.cfg('roles.help_args');
     return args.length > 0 && args.every(function (a) { return help.indexOf(a) >= 0; });
   },
+  // The roles.session_forms entry this call is, else null. One word: the first argument. Several: each word is among the arguments.
+  sessionForm: function (verb, args) {
+    var sf = ah.cfg('roles.session_forms');
+    if (!Object.prototype.hasOwnProperty.call(sf, verb)) return null;
+    var has = function (w) { return args.some(function (a) { return a === w || (w.charAt(0) === '-' && a.indexOf(w + '=') === 0); }); };
+    var hit = sf[verb].filter(function (f) {
+      var words = f.split(' ');
+      return words.length === 1 ? args[0] === f : words.every(has);
+    });
+    return hit.length > 0 ? hit[0] : null;
+  },
   // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
   // would have refused the call and the harness's allow list alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
   // `cmd` with the heredoc bodies no shell runs blanked (roles.self_text_*), for the self-target check only.
@@ -959,10 +970,12 @@ var roles = {
     // it is refused for every role and lifted only by owner force. Mirrors ah-engine roles::agent_owner_form on the arguments; the
     // home working-directory form (roles.agent_owner_home_verbs) only the command line can judge
     if (roles.agentOwnerForm(verb, args)) return { why: text.render(ah.cfg('roles.msg_agent_owner_form'), { verb: verb }), viaAllow: false };
-    // a form that acts on the caller's own session: a subagent would act on its parent's
-    var sf = ah.cfg('roles.session_forms');
-    if (ah.cfg('roles.session_forms_deny').indexOf(role) >= 0 && Object.prototype.hasOwnProperty.call(sf, verb) && sf[verb].indexOf(args[0]) >= 0 && !roles.helpOnly(args)) {
-      return { why: text.render(ah.cfg('roles.msg_session_form'), { verb: verb, form: args[0] }), viaAllow: false };
+    // a form closed to a caller that cannot be told from its parent (roles.session_forms)
+    var form = ah.cfg('roles.session_forms_deny').indexOf(role) >= 0 ? roles.sessionForm(verb, args) : null;
+    if (form !== null && !roles.helpOnly(args)) {
+      var own = ah.cfg('roles.session_forms_msg');
+      var msg = Object.prototype.hasOwnProperty.call(own, verb) ? own[verb] : ah.cfg('roles.msg_session_form');
+      return { why: text.render(msg, { verb: verb, form: form }), viaAllow: false };
     }
     var r = roles.rowFor(role, verb, args);
     if (r === null || roles.helpOnly(args)) return { why: null, viaAllow: false };
