@@ -1126,44 +1126,67 @@ pub enum Exp {
     Bare,
 }
 
-/// A brace list `pre{a,b}post` expanded the way bash does (nested lists too), at most `cap` words; a word with no list is itself.
+/// A brace list `pre{a,b}post` expanded the way bash does (nested lists too): the first `cap` words, in order; a word with no list is
+/// itself. The work is bounded by the word's length times `cap` (T-381: with only the result capped, a script line with some twenty
+/// lists held a worker for seconds), and nothing recurses.
 fn braces(word: &str, cap: usize) -> Vec<String> {
     let cs: Vec<char> = word.chars().collect();
-    for (open, _) in cs.iter().enumerate().filter(|(_, c)| **c == '{') {
-        let (mut depth, mut commas, mut close) = (0usize, Vec::new(), None);
-        for (k, c) in cs.iter().enumerate().skip(open) {
-            match c {
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        close = Some(k);
-                        break;
-                    }
-                }
-                ',' if depth == 1 => commas.push(k),
-                _ => {}
-            }
-        }
-        let Some(close) = close else { continue };
-        if commas.is_empty() {
-            continue;
-        }
-        let (pre, post): (String, String) = (cs[..open].iter().collect(), cs[close + 1..].iter().collect());
-        let mut out = Vec::new();
-        let mut from = open + 1;
-        for to in commas.into_iter().chain(std::iter::once(close)) {
-            let alt: String = cs[from..to].iter().collect();
-            for w in braces(&format!("{pre}{alt}{post}"), cap) {
-                if out.len() < cap {
-                    out.push(w);
+    // each list by its opening brace: the ends of its alternatives (its own commas, then its closing brace)
+    let mut lists: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+    let mut unclosed: Vec<(usize, Vec<usize>)> = Vec::new();
+    for (k, c) in cs.iter().enumerate() {
+        match c {
+            '{' => unclosed.push((k, Vec::new())),
+            ',' => {
+                if let Some((_, commas)) = unclosed.last_mut() {
+                    commas.push(k);
                 }
             }
-            from = to + 1;
+            '}' => {
+                if let Some((open, mut ends)) = unclosed.pop()
+                    && !ends.is_empty()
+                {
+                    ends.push(k);
+                    lists.insert(open, ends);
+                }
+            }
+            _ => {}
         }
-        return out;
     }
-    vec![word.to_string()]
+    if lists.is_empty() {
+        return vec![word.to_string()];
+    }
+    // a piece of the word still to read (from, to) and the piece that follows it
+    let mut pieces: Vec<(usize, usize, Option<usize>)> = vec![(0, cs.len(), None)];
+    // the words still to build: how much of `text` they keep, and the piece they go on with
+    let mut todo: Vec<(usize, usize)> = vec![(0, 0)];
+    let (mut text, mut out) = (String::new(), Vec::new());
+    while out.len() < cap {
+        let Some((keep, first)) = todo.pop() else { break };
+        text.truncate(keep);
+        let mut at = Some(first);
+        while let Some((from, to, next)) = at.and_then(|p| pieces.get(p).copied()) {
+            let Some((&open, ends)) = lists.range(from..to).next() else {
+                text.extend(&cs[from..to]);
+                at = next;
+                continue;
+            };
+            text.extend(&cs[from..open]);
+            let after = ends.last().map_or(to, |close| close + 1);
+            pieces.push((after, to, next));
+            let rest = Some(pieces.len() - 1);
+            let starts = std::iter::once(open + 1).chain(ends.iter().map(|end| end + 1));
+            let alternatives: Vec<(usize, usize)> = starts.zip(ends.iter().copied()).collect();
+            // the last one first: the next word to build is taken from the end of `todo`
+            for &(a, z) in alternatives.iter().rev() {
+                pieces.push((a, z, rest));
+                todo.push((text.len(), pieces.len() - 1));
+            }
+            at = todo.pop().map(|(_, p)| p);
+        }
+        out.push(text.clone());
+    }
+    out
 }
 
 /// A quoted or escaped separator character is data: a space stands in for it, so it can not end or hide a command.
@@ -3163,6 +3186,22 @@ mod tests {
         assert!(nested("git ls-remote --upload-pack x origin").is_empty(), "a separate-word value is an operand, left to the holds rows");
         assert!(nested("git ls-remote --heads origin").is_empty());
         assert!(nested("git fetch --unshallow origin").is_empty(), "not a prefix of an option that runs a command");
+    }
+
+    /// T-381: the cap bounds the work, not only the result. Before, each list doubled the time: forty never came back.
+    #[test]
+    fn brace_lists_cost_no_more_than_their_cap() {
+        assert_eq!(braces("a{b,c{d,e}}f", 64), ["abf", "acdf", "acef"]);
+        assert_eq!(braces("{a,b}{c,d}", 3), ["ac", "ad", "bc"], "the first words, in order");
+        assert_eq!(braces("{x{a,b}{y}", 64), ["{xa{y}", "{xb{y}"], "an unclosed brace and a list of one stay as written");
+        for plain in ["", "a,b", "{a}", "{a,b", "a}b,c{"] {
+            assert_eq!(braces(plain, 64), [plain]);
+        }
+        let many = braces(&"{a,b}".repeat(20_000), 64);
+        assert_eq!((many.len(), many[0].len()), (64, 20_000));
+        assert_eq!(braces(&("{a,".repeat(20_000) + &"}".repeat(20_000)), 64).len(), 64, "deep nesting does not recurse");
+        let script = format!("cat <<E\n$(x) {}\nE\n", "{a,b}".repeat(40));
+        assert!(normalise(&script, &cfg()).is_some(), "a script body with many lists is read");
     }
 
     fn cfg() -> Cfg {
