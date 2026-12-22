@@ -3446,7 +3446,10 @@ fn burn_breaker_a_commit_lifts_only_when_it_changed_the_tree_1533() {
     assert!(!lifts(&w, "git commit --amend --no-edit && git reset --hard HEAD~2", &reset), "a reset lifts nothing");
     // an amend that changes nothing: HEAD moved to a new commit with the same tree
     repo_change_before(&w, 2);
-    assert!(!lifts(&w, "git commit --amend --no-edit", &|| repo_git(&w, &["commit", "-q", "--amend", "--no-edit"])), "an amend with nothing staged lifts nothing");
+    assert!(
+        !lifts(&w, "git commit --amend --no-edit", &|| repo_git(&w, &["commit", "-q", "--amend", "--no-edit"])),
+        "an amend with nothing staged lifts nothing"
+    );
     // a call whose start was not recorded (another call's record stands there) lifts nothing: the tracker decides at its tick
     assert!(!call(("t1", "t2"), &w, "git commit -am 'work'", &|| repo_change(&w, 60)), "no start of this call, no lift");
     // a real change lifts
