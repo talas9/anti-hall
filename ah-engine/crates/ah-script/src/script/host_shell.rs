@@ -99,9 +99,6 @@ pub fn substitutions(text: &str) -> Vec<String> {
     found
 }
 
-/// The characters before a `(` that make it part of a word (`$(`, `<(`, `>(`, `a=(`, `@(`): the `#` after its `)` starts no comment.
-const WORD_PAREN: &str = "$<>=@*?+!";
-
 /// Whether an odd number of backslashes stands before `p`.
 fn escaped(s: &[char], p: usize) -> bool {
     s.get(..p).unwrap_or_default().iter().rev().take_while(|&&c| c == '\\').count() % 2 == 1
@@ -116,13 +113,14 @@ fn unjoined(s: &[char], mut at: usize) -> usize {
 }
 
 /// Whether the `(` at `at` opens a subshell, not part of a word.
-fn operator_paren(s: &[char], at: usize) -> bool {
-    let p = unjoined(s, at);
-    p == 0 || at_word_paren(s, p - 1).is_none()
+fn operator_paren(s: &[char], pos: usize) -> bool {
+    let p = unjoined(s, pos);
+    p == 0 || !at(s, p - 1).is_some_and(word_before_paren)
 }
 
-fn at_word_paren(s: &[char], p: usize) -> Option<char> {
-    at(s, p).filter(|c| WORD_PAREN.contains(*c))
+/// A character before a `(` that makes it part of a word (`$(`, `<(`, `>(`, `a=(`, `@(`): the `#` after its `)` starts no comment.
+fn word_before_paren(c: char) -> bool {
+    matches!(c, '$' | '<' | '>' | '=' | '@' | '*' | '?' | '+' | '!')
 }
 
 /// Whether the `#` at `hash` starts a comment: it starts a word, or follows a `)` that ended a subshell (`closed`: the index just after
