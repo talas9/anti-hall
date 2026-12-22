@@ -430,6 +430,106 @@ fn a_failing_role_guard_judges_only_what_the_shell_would_run() {
     }
 }
 
+impl Plug {
+    /// This copy recorded as the installed plugin, the way an install leaves it: the host's hooks name it and the record pins its
+    /// manifest. The engine's own settings stay the checkout's, so the role gate has to swap to the recorded copy.
+    fn installed(&self) {
+        crate::common::host_hooks(&self.dir.join("home"), &self.root);
+        let state = self.dir.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let pin = ah_engine::bootstrap::manifest_pin(&self.root).unwrap();
+        let record = json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: self.root, ah_engine::bootstrap::INSTALL_MANIFEST_FIELD: pin, "version": "0" });
+        std::fs::write(state.join(ah_engine::bootstrap::INSTALL_FILE), record.to_string()).unwrap();
+    }
+
+    /// The binary's own role gate (`gate`), for a workspace child (`child`) or the main session.
+    fn gate(&self, argv: &[&str], child: bool) -> (i32, String) {
+        let checkout = plugin();
+        let checkout = checkout.to_str().unwrap();
+        let mut env = vec![("AH_ENGINE_PLUGIN_ROOT", checkout), ("CLAUDE_PLUGIN_ROOT", checkout)];
+        if child {
+            env.push(("DEVSWARM_SOURCE_BRANCH", "main"));
+        }
+        self.run(argv, &json!({}), &env)
+    }
+}
+
+/// A row only the installed copy carries: a child refused `status` proves the gate judged that copy.
+const MARKED: &str = r#"status = { group = "resources", roles = ["codex", "main"] }"#;
+
+fn gate_holds_the_floor(p: &Plug) {
+    let refused = defaults::num("roles.refuse_exit") as i32;
+    let (code, out) = p.gate(&["status"], true);
+    assert_eq!(code, refused, "the installed copy was not judged: {out}");
+    let (code, out) = p.gate(&["restore", "nowhere"], true);
+    assert!(code == refused && out.contains("restore"), "a child's owner call: {code}: {out}");
+    let (code, out) = p.gate(&["restore", "--help"], true);
+    assert_ne!(code, refused, "help stays open: {out}");
+    let (code, out) = p.gate(&["restore", "nowhere"], false);
+    assert_ne!(code, refused, "the main session is not held: {out}");
+    assert!((0..64).contains(&code), "no abort: {code}: {out}");
+}
+
+#[test]
+fn the_binary_gate_holds_the_floor_on_an_installed_old_matrix() {
+    defaults::init().unwrap();
+    let p = Plug::new("gate-old").matrix(MARKED);
+    p.installed();
+    gate_holds_the_floor(&p);
+}
+
+/// A plugin from before roles_owner.toml: no floor, no held-call text, no help list of its own. The gate reads it as the older
+/// release it is, never aborts, and judges with its matrix.
+#[test]
+fn the_binary_gate_reads_a_plugin_without_the_owner_role_file() {
+    defaults::init().unwrap();
+    let p = Plug::new("gate-no-owner-file");
+    let text = std::fs::read_to_string(p.roles_file()).unwrap();
+    let at = text.find("[roles.matrix]").unwrap();
+    let value = at + text[at..].find("\nvalue = {").unwrap() + "\nvalue = {".len();
+    let row = &MARKED["status = ".len()..];
+    let status = value + text[value..].find("status = {").unwrap();
+    let end = status + text[status..].find('}').unwrap() + 1;
+    std::fs::write(p.roles_file(), format!("{}status = {row}{}", &text[..status], &text[end..])).unwrap();
+    std::fs::remove_file(p.root.join("engine/defaults/roles_owner.toml")).unwrap();
+    let index = p.root.join("engine/defaults/index.toml");
+    let listed = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(&index, listed.replace("    \"roles_owner.toml\",\n", "")).unwrap();
+    p.installed();
+    gate_holds_the_floor(&p);
+}
+
+/// The starved call (no core for the role guard) takes the same reading as the failing one.
+#[test]
+fn a_starved_role_guard_holds_only_a_subagents_owner_call() {
+    use ah_engine::checks::verdict::Verdict;
+    use ah_engine::script::{set_call, set_call_env, starved_verdict};
+    let p = Plug::new("starved");
+    // SAFETY: test-only; nextest runs each test in its own process
+    unsafe {
+        std::env::set_var("HOME", p.dir.join("home"));
+        std::env::set_var("AH_ENGINE_DIR", p.dir.join("state"));
+    }
+    defaults::init().unwrap();
+    let home = p.dir.join("home");
+    set_call_env(&RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]));
+    let held = |cmd: &str, extra: &Value| {
+        let call = payload(cmd, extra);
+        set_call(&call);
+        match starved_verdict("engine-role-guard", "PreToolUse", &call, "starved") {
+            Verdict::Block(text) => Some(text),
+            _ => None,
+        }
+    };
+    let sub = &subagents()[0];
+    let text = held("ah-engine restore x", sub).expect("an owner call is held");
+    assert!(text.contains(HELD), "{text}");
+    for cmd in [r#"git commit -m "fix ah-engine update""#, r#"grep "ah-engine stop" f"#, "ah-engine status"] {
+        assert_eq!(held(cmd, sub), None, "{cmd}");
+    }
+    assert_eq!(held("ah-engine restore x", &mains()[0]), None);
+}
+
 /// The whole PreToolUse dispatch of both hosts, not only the one check.
 #[test]
 fn the_dispatcher_of_both_hosts_keeps_the_refusal_when_the_table_is_old_or_the_script_fails() {
