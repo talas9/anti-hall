@@ -2289,6 +2289,68 @@ mod tests {
         crate::wire::parse_ack_res(&String::from_utf8(line).unwrap()).expect("ACK(res)")
     }
 
+    // Re-exec this test to hold the same exclusive lock as a trim. A thread
+    // in the client process is not an independent flock owner on every host.
+    #[test]
+    fn a_log_trim_cannot_cost_an_acked_block() {
+        if let Some(lock) = std::env::var_os("AH_TEST_TRIM_LOCK") {
+            let f = std::fs::File::create(lock).unwrap();
+            assert!(health::flock(&f, libc::LOCK_EX));
+            std::fs::write(std::env::var_os("AH_TEST_TRIM_READY").unwrap(), b"locked").unwrap();
+            let _ = std::io::stdin().read(&mut [0]);
+            return;
+        }
+        let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let state = KickState::new("trim");
+        let sock = paths::socket();
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let lock = paths::lock_for(&paths::dir().join(health::log_name()));
+        let ready = state.dir.join("ready");
+        let mut trim = Command::new(std::env::current_exe().unwrap())
+            .arg("a_log_trim_cannot_cost_an_acked_block")
+            .env("AH_TEST_TRIM_LOCK", &lock)
+            .env("AH_TEST_TRIM_READY", &ready)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while !ready.exists() {
+            assert!(trim.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let pid = std::process::id();
+        std::fs::write(paths::lock_for(&sock), pid.to_string()).unwrap();
+        crate::atomic::write(state_file("heartbeat"), format!("{pid}\nstart\nexe\ndir\n0000000000\n")).unwrap();
+        assert!(health::heartbeat_of_lock_holder().is_some());
+        let deadline = Duration::from_millis(200);
+        let window = Duration::from_millis(1400);
+        let peer = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            c.set_read_timeout(Some(window * 2)).unwrap();
+            read_tagged(&mut c);
+            c.write_all(&crate::wire::ack_req(1)).unwrap();
+            std::thread::sleep(deadline * 2);
+            let mut data = crate::wire::fail_open_line("deadline_cut", "advice", "123-4", "other");
+            data.extend(frame::encode(Kind::Ok, &format!("{}held", crate::hookio::EXIT2)));
+            c.write_all(&data).unwrap();
+            c
+        });
+        let begin = Instant::now();
+        let result = exchange_for(&sock, b"D 0.1.0\n{}\n{}", deadline, window, true);
+        let took = begin.elapsed();
+        drop(trim.stdin.take());
+        assert!(trim.wait().unwrap().success());
+        let mut conn = peer.join().unwrap();
+        assert!(
+            matches!(&result,Exch::Reply(Kind::Ok,body) if reply_outcome(body.clone()).is_some_and(|o| o.code==2 && o.err=="held")),
+            "lost block after {took:?}: {result:?}"
+        );
+        assert!(took < window, "late block: {took:?}");
+        eprintln!("delivered exit 2 in {took:?} while trim held the lock");
+        finish_ack();
+        assert_eq!(read_res(&mut conn).retries, 0);
+    }
+
     #[test]
     fn an_acked_exchange_returns_the_reply_and_confirms_it_after_the_verdict_is_handed_over() {
         let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
