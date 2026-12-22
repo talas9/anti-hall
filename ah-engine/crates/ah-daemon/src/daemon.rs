@@ -264,6 +264,8 @@ fn stuck_detail(i: usize, doing: &crate::deadline::Doing, silent_ms: u64, stack:
             ("wait", &wait),
             ("ms", &silent_ms),
             ("id", &doing.request_id),
+            ("client_id", &doing.attempt.map_or_else(|| unknown.to_string(), |a| a.id())),
+            ("retry", &doing.attempt.map_or_else(|| unknown.to_string(), |a| a.retry.to_string())),
             ("check", &doing.check.unwrap_or(unknown)),
             ("host", &doing.host.unwrap_or(unknown)),
             ("beat_cpu", &cpu(doing.cpu.beat_us)),
@@ -1976,7 +1978,7 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
     });
     let (request, event) = request_context(&req);
     let verb = control_verb(&req);
-    crate::deadline::serving(&request, if verb.is_empty() { &event } else { &verb });
+    crate::deadline::serving_attempt(&request, if verb.is_empty() { &event } else { &verb }, attempt);
     let _breadcrumb = crate::crash::enter("request", &request, &event, "", "");
     health::write_crash_breadcrumb(&request, &event, "", sh.started.elapsed().as_secs(), sh.memory());
     telemetry::stage_begin();
@@ -4070,8 +4072,11 @@ mod tests {
         };
         let line = stuck_detail(2, &doing, 8123, None);
         assert!(line.contains("worker 2") && line.contains("8123 ms") && line.contains("CTL telemetry") && line.contains("db write barrier"), "{line}");
-        let dispatch = crate::deadline::Doing { kind: "D".into(), what: "PreToolUse".into(), ..Default::default() };
-        assert!(stuck_detail(1, &dispatch, 9000, None).contains("D PreToolUse"), "a dispatch names its hook event");
+        let mut attempt = crate::wire::Attempt::first();
+        attempt.retry = 2;
+        let dispatch = crate::deadline::Doing { kind: "D".into(), what: "PreToolUse".into(), attempt: Some(attempt), ..Default::default() };
+        let detail = stuck_detail(1, &dispatch, 9000, None);
+        assert!(detail.contains("D PreToolUse") && detail.contains(&format!("client_request={} retry=2", attempt.id())), "{detail}");
         let idle = stuck_detail(0, &crate::deadline::Doing::default(), 9000, None);
         assert!(idle.contains(defaults::text("msg.stuck_wait_none")), "{idle}");
         assert_eq!(control_verb(b"CTL telemetry summary window=7d secret=abc\n"), "telemetry", "the verb only");

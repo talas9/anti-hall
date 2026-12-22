@@ -136,6 +136,8 @@ pub struct Doing {
     pub kind: String,
     /// The hook event or control verb of the request (never arguments); empty until known.
     pub what: String,
+    /// Parsed numeric client tag. A stuck worker may never write a final attempt row.
+    pub attempt: Option<crate::wire::Attempt>,
     /// Daemon request identifier, matching hook attempt records.
     pub request_id: String,
     /// Static registry names only, never payload fields.
@@ -169,7 +171,13 @@ fn with_doing(f: impl FnOnce(&mut Doing)) {
 
 /// The request this thread now serves: its kind and its hook event or control verb (both empty: none). Clears the wait.
 pub fn serving(kind: &str, what: &str) {
+    serving_attempt(kind, what, None);
+}
+
+/// Publish both identifiers before running any checks. No payload bytes are retained.
+pub fn serving_attempt(kind: &str, what: &str, attempt: Option<crate::wire::Attempt>) {
     with_doing(|d| {
+        d.attempt = attempt;
         d.kind = kind.to_string();
         d.what = what.to_string();
         d.request_id = if kind.is_empty() { String::new() } else { request_id() };
