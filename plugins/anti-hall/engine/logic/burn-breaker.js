@@ -225,7 +225,7 @@ function bbExemptSeg(seg) {
     a++;
   }
   for (var w = 0; w < words.length; w++) {
-    var msg = w > 0 && x.message_flags.indexOf(words[w - 1]) >= 0;
+    var msg = w > 0 && ah.re.test(x.message_flag_re, 'r', words[w - 1]);
     out.push(msg || !ah.re.test(x.word_re, 'r', words[w]) ? x.placeholder : words[w]);
   }
   var line = out.join(' ');

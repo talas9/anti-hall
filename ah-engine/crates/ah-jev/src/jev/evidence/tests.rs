@@ -225,6 +225,27 @@ fn an_answer_that_cites_no_real_line_is_discarded_and_a_low_confidence_is_not_ac
     assert_eq!((low.label.as_deref(), low.reason.as_deref(), low.actionable), (Some("waiting"), Some("low-confidence"), false));
 }
 
+/// T-1170: the signals only repeat the flag that raised the question, so stuck and looping cannot rest on them; busy can (a CI wait is
+/// listed there), and so can both labels on any other line.
+#[test]
+fn stuck_and_looping_cannot_rest_on_the_signals_alone_but_busy_can() {
+    let _g = MODEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let h = home("weak");
+    let req = json!({"id": "agentHealth", "child": "kid-1", "dur": "40m", "facts": {"tool_calls": 3},
+        "sections": {"tool_calls": ["Bash a", "Bash a", "Bash a"], "signals": ["looping: Bash a", "its latest calls wait on CI"]}});
+    let ask = |reply: &'static str| {
+        model_says(reply, Arc::new(Mutex::new(Vec::new())));
+        let o = evaluate(&h, &Env::from_pairs(ON), &req);
+        *TEST_MODEL.lock().unwrap() = None;
+        (o.label, o.reason, o.actionable)
+    };
+    let refused = (None, Some("weak-evidence-ref".to_string()), false);
+    assert_eq!(ask(r#"{"answer":"looping","confidence":0.95,"evidence_ref":"signals.1"}"#), refused);
+    assert_eq!(ask(r#"{"answer":"stuck","confidence":0.95,"evidence_ref":"[signals.1]"}"#), refused);
+    assert_eq!(ask(r#"{"answer":"busy","confidence":0.95,"evidence_ref":"signals.2"}"#), (Some("busy".into()), None, true));
+    assert_eq!(ask(r#"{"answer":"looping","confidence":0.95,"evidence_ref":"tool_calls.2"}"#), (Some("looping".into()), None, true));
+}
+
 #[test]
 fn the_daily_cap_stops_direct_haiku_calls_and_a_shadow_integration_is_never_actionable() {
     let _g = MODEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());

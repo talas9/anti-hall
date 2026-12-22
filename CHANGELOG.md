@@ -41,6 +41,21 @@ the update.
 - The Orca inbox is listed with a row limit of 1000 (Orca's own default is 100), and a page below the limit whose mail is all handled counts as no unread mail. A busy workspace no longer falls back to a probe that may be refused.
 - The child Stop gate names only the duties whose reminder budget is left, in the headline and in the text. The warning about an inbox probe that fails is given once, also when the report turns stale later, and its text says so.
 - `mesh register` over an existing Orca workspace moves the recorded mailbox to the caller when the caller is in that workspace and the old terminal is closed. Otherwise the mailbox stays and the answer says why (`updated_mailbox_kept` with `live`, `foreign` or `unknown`). `mesh ensure --id <ws>` names the form that works.
+## Unreleased (plugin)
+
+### Runaway-work breaker (T-1170)
+
+- A paused agent can commit with harmless flags joined to `-m` (`-qm`, `-aqm`, `-sm`) and with a literal `-- paths` tail. `-n` in such a cluster stays refused because it skips the commit hooks.
+- TaskStop and ToolSearch stay callable, and `adb -s <serial> shell locksettings clear --old <pin>` counts as a restore.
+- The pause message shows the working commit command itself. The text was too long before, so the agent only saw "follow the saved instructions".
+
+### Agent health (T-1170)
+
+- An in-progress task owned by `main` or `lead` (the session itself) is no longer reported as abandoned while the session has a running child.
+- An agent health message about a loop names the repeated call and how often it ran. A message with no reason to give is no longer sent; it is counted as `no_evidence` in `agent_nudge_suppressed`.
+- A health message about a helper is dropped when the same prompt already reports that the helper has ended.
+- Repeated calls count as a loop only after the agent's last outcome. Looking at one's own running background job and a timed wait for Orca mail no longer count.
+- The health judge may not call an agent stuck or looping by citing only the signal that raised the question.
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 

@@ -335,6 +335,87 @@ fn varied_commands_are_not_a_loop() {
     assert!(!agent(&st, "s1").flags.contains_key("looping"));
 }
 
+/// Six equal calls of `command` one minute apart after the `head` rows: whether the loop signal is up.
+fn loops_after(tag: &str, head: impl Fn(u64) -> Vec<String>, name: &str, input: Value, error: Option<&str>) -> bool {
+    let h = home(tag);
+    let n = now0();
+    let mut l = vec![prompt(n - 30 * MIN, "/w")];
+    l.extend(head(n));
+    for i in 0..6u64 {
+        let (id, at) = (format!("u{i}"), n - (7 - i) * MIN);
+        l.push(tool(at, &format!("m{i}"), 5, &id, name, input.clone()));
+        l.push(result(at + 1000, &id, error.unwrap_or("nothing new"), error.is_some()));
+    }
+    write(&sess(&h, "s1"), &l);
+    let mut st = State::default();
+    ticks(&h, &mut st, &[n]);
+    let up = agent(&st, "s1").flags.contains_key("looping");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    up
+}
+
+/// The rows of a background job started `ago` minutes before `n`.
+fn bg_job(n: u64, ago: u64) -> Vec<String> {
+    vec![
+        tool(n - ago * MIN, "mbg", 5, "bg", "Bash", json!({"command": "./gate.sh", "run_in_background": true})),
+        result(n - ago * MIN + 500, "bg", "Command running in background with ID: bg1", false),
+    ]
+}
+
+/// T-1170: looking at one's own running job is no loop. Without a job, with one that ended or started later than the calls, and for an
+/// equal error, the repeats still are.
+#[test]
+fn t1170_polling_a_live_background_job_is_not_a_loop() {
+    let poll = || json!({"command": "tail -3 /tmp/gate.log"});
+    let ended = |n: u64| {
+        let mut l = bg_job(n, 9);
+        let note = "<task-notification>\n<task-id>bg1</task-id>\n<status>completed</status>\n</task-notification>";
+        l.push(json!({"type": "user", "timestamp": iso(n - 8 * MIN), "message": {"role": "user", "content": note}}).to_string());
+        l
+    };
+    assert!(!loops_after("t1170-bg", |n| bg_job(n, 9), "Bash", poll(), None), "the job runs");
+    assert!(loops_after("t1170-nobg", |_| vec![], "Bash", poll(), None), "no job");
+    assert!(loops_after("t1170-bgdone", ended, "Bash", poll(), None), "the job has ended");
+    assert!(loops_after("t1170-bgerr", |n| bg_job(n, 9), "Bash", poll(), Some("tail: no such file")), "the same error over and over");
+}
+
+/// T-1170: a timed wait for mail repeats by design; a plain mailbox check and a wait chained to work do not.
+#[test]
+fn t1170_a_timed_wait_for_mail_is_not_a_loop() {
+    let sh = |c: &str| loops_after("t1170-mail", |_| vec![], "Bash", json!({"command": c}), None);
+    assert!(!sh("orca orchestration check --wait --timeout-ms 60000 --json 2>&1 | tail -5"));
+    assert!(!sh("cd /w && orca orchestration check --timeout-ms 60000 --peek --wait"));
+    assert!(sh("orca orchestration check --peek --json"), "no wait");
+    assert!(sh("orca orchestration check --wait"), "not timed");
+    assert!(sh("orca orchestration check --wait --timeout-ms 5; cat a.log"), "chained to work");
+}
+
+/// T-1170: only calls after the last outcome make a loop, by the time of the transcript row that earned it.
+#[test]
+fn t1170_repeats_before_the_last_outcome_are_no_loop() {
+    let h = home("t1170-outcome");
+    let n = now0();
+    let run = |from: u64, k: u64| {
+        let id = format!("u{from}-{k}");
+        let at = n - (from - k) * MIN;
+        [tool(at, &format!("m{id}"), 5, &id, "Bash", json!({"command": "cat plan.txt"})), result(at + 1000, &id, "text", false)]
+    };
+    let mut l = vec![prompt(n - 30 * MIN, "/w")];
+    l.extend((0..4).flat_map(|k| run(9, k)));
+    let edit_at = n - 5 * MIN;
+    l.extend([tool(edit_at, "me", 5, "e1", "Edit", json!({"file_path": "/w/new.rs"})), result(edit_at + 1000, "e1", "ok", false)]);
+    l.extend((0..3).flat_map(|k| run(4, k)));
+    write(&sess(&h, "s1"), &l);
+    let mut st = State::default();
+    ticks(&h, &mut st, &[n]);
+    assert_eq!(agent(&st, "s1").outcome_ms / 1000, edit_at / 1000, "the row's time, not the tick's");
+    assert!(!agent(&st, "s1").flags.contains_key("looping"), "seven equal calls, three since the new file");
+    append(&sess(&h, "s1"), &(0..3).flat_map(|k| run(1, 0).map(|r| r.replace("u1-0", &format!("v{k}")))).collect::<Vec<_>>());
+    ticks(&h, &mut st, &[n + MIN]);
+    assert!(agent(&st, "s1").flags.contains_key("looping"), "six since the last outcome");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
 // ---- token waste --------------------------------------------------------------------------------------------
 
 #[test]
@@ -1949,6 +2030,27 @@ fn the_hook_check_delivers_queued_reminders_once_and_the_tick_sees_the_delivery(
     ticks(&h, &mut st, &[n + 2 * MIN]);
     assert_eq!(st.today(&env(&h, n)).delivered, 1);
     assert!(agent(&st, "s1").flags["hung"].delivered_at > 0);
+}
+
+/// T-1170: a nag about a child is dropped in the prompt that carries the child's completion notice; one about another child is delivered.
+#[test]
+fn t1170_a_nag_about_a_child_whose_completion_is_in_the_prompt_is_dropped() {
+    let h = home("done-child");
+    let e = env(&h, now0());
+    for (id, agent) in [("1", "abc"), ("2", "def")] {
+        let r = sinks::Reminder { id: id.into(), ts: e.now_ms, signal: "nudge".into(), agent: agent.into(), text: format!("{agent} looks unhealthy") };
+        sinks::Sink::deliver(&sinks::SessionQueue, &e, "s1", &r).unwrap();
+    }
+    let renv = RequestEnv::from_pairs([("HOME", h.to_str().unwrap())]);
+    let prompt = "<task-notification>\n<task-id>abc</task-id>\n<status>completed</status>\n<result>ok</result>\n</task-notification>";
+    let payload = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": prompt});
+    let ask = || crate::script::run_forced("agent-reminders", &payload, &Value::Null, "UserPromptSubmit", &renv).expect("a shipped script").expect("a verdict");
+    let first = ask();
+    let second = ask();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    let crate::checks::Verdict::Advisory(j) = first else { panic!("the other child's nag is delivered") };
+    assert!(j.contains("def looks unhealthy") && !j.contains("abc looks unhealthy"), "{j}");
+    assert!(matches!(second, crate::checks::Verdict::Allow), "the dropped nag does not come back");
 }
 
 #[test]
@@ -4518,6 +4620,40 @@ fn an_idle_workspace_primary_and_an_orphaned_in_progress_task_count_as_dispatcha
     assert!(compliance::dispatchable(&compliance::session_tasks(&e, SID), &st2, &st2.agents[SID], e.now_ms).len() == 1);
 }
 
+/// T-1170: an in-progress task owned by "main" (the session itself) is worked on while a child of the session runs. A finished agent as
+/// owner, an unknown owner, a child that really carries the name, and "main" with nothing running stay reported.
+#[test]
+fn t1170_a_task_owned_by_the_session_itself_is_not_orphaned_while_its_children_run() {
+    let h = home("owner-main");
+    let e = env(&h, now0());
+    let found = |owner: &str, kids: Vec<Agent>| {
+        let mut st = State::default();
+        let main = Agent { id: SID.into(), kind: "main".into(), ..Default::default() };
+        for a in kids.into_iter().chain([main]) {
+            st.agents.insert(a.id.clone(), a);
+        }
+        let t = compliance::Task { id: "1".into(), subject: "Ship".into(), status: "in_progress".into(), owner: owner.into(), ..Default::default() };
+        !compliance::dispatchable(&[t], &st, &st.agents[SID], e.now_ms).is_empty()
+    };
+    let kid = |id: &str, name: &str, running: bool| {
+        let mut a = agent_with(id, SID, &[]);
+        (a.name, a.running) = (name.into(), running);
+        a
+    };
+    for owner in ["main", "Main", "team-lead", ""] {
+        assert!(!found(owner, vec![kid("k1", "builder", true)]), "a child runs: {owner:?}");
+        assert!(found(owner, vec![kid("k1", "builder", false)]), "nothing runs: {owner:?}");
+        assert!(found(owner, vec![]), "no child at all: {owner:?}");
+    }
+    assert!(found("ghost", vec![kid("k1", "builder", true)]), "an owner nobody knows");
+    assert!(found("old", vec![kid("k1", "builder", true), kid("k2", "old", false)]), "a finished agent as owner");
+    assert!(found("lead", vec![kid("k1", "builder", true), kid("k2", "lead", false)]), "a finished child that is really named lead");
+    let mut other = kid("k1", "builder", true);
+    other.parent = "another-session".into();
+    assert!(found("main", vec![other]), "a child of another session covers nothing");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
 // ---- the signals up now on one session's agents (the nudge ladder's fact check) ----
 
 fn put_state(h: &Path, agents: Vec<Agent>, raw: Option<&str>) {
@@ -6137,6 +6273,36 @@ fn n923_a_fresh_child_gets_no_health_nudge_but_an_old_one_and_a_loop_do() {
     let mut st3 = State::default();
     raise_and_nudge(&h3, &mut st3, "idle_open_task", n3 + 30 * MIN, n3 + 31 * MIN);
     assert!(st3.nudges.contains_key("abc"), "a long-idle child with an open task must be nudged");
+}
+
+/// T-1170: a nudge always says why. A loop is named by its call and count even while the child keeps writing output; with nothing to say
+/// no nudge opens, and that is counted once.
+#[test]
+fn t1170_a_loop_nudge_names_the_loop_and_a_nudge_with_no_reason_is_not_sent() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let run = |tag: &str, text: &str| {
+        let (h, n, _child) = nudge_home(tag);
+        drained();
+        let mut st = State::default();
+        let e = nudge_env(&h, n + MIN, &[]);
+        arm_wake(&e, "parent");
+        tick(&e, &mut st);
+        let a = st.agents.get_mut("abc").expect("the child is tracked");
+        a.last_output_ms = n + 2 * MIN; // it writes all the time: neither idle nor stuck
+        a.flags.insert("looping".into(), Flag { since: n + MIN, evidence: 6, text: text.into(), ..Flag::default() });
+        let e = nudge_env(&h, n + 2 * MIN, &[]);
+        arm_wake(&e, "parent");
+        nudge::tick(&e, &mut st);
+        nudge::tick(&nudge_env(&h, n + 3 * MIN, &[]), &mut st);
+        let ev = st.nudges.get("abc").map(|x| x.ev_text.clone());
+        crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+        ev
+    };
+    let ev = run("t1170-loop", "Bash cargo test -p demo").expect("a loop is nudged");
+    assert!(ev.contains("6 times") && ev.contains("cargo test -p demo"), "{ev}");
+    let before = supp("no_evidence");
+    assert_eq!(run("t1170-empty", ""), None, "no reason, no nudge");
+    assert_eq!(supp("no_evidence"), before + 1, "counted once");
 }
 
 /// #923 item 1: past the minimum age a child with no outcome yet still gets the first-outcome grace.
