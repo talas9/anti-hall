@@ -14,6 +14,10 @@ the update.
 - TaskStop and ToolSearch stay callable, and `adb -s <serial> shell locksettings clear --old <pin>` counts as a restore.
 - The pause message shows the working commit command itself. The text was too long before, so the agent only saw "follow the saved instructions".
 
+### Agent health (T-1170)
+
+- An in-progress task owned by `main` or `lead` (the session itself) is no longer reported as abandoned while the session has a running child.
+
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 
 ### Owner settings (#1552, #1554)

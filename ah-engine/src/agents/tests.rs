@@ -4518,6 +4518,40 @@ fn an_idle_workspace_primary_and_an_orphaned_in_progress_task_count_as_dispatcha
     assert!(compliance::dispatchable(&compliance::session_tasks(&e, SID), &st2, &st2.agents[SID], e.now_ms).len() == 1);
 }
 
+/// T-1170: an in-progress task owned by "main" (the session itself) is worked on while a child of the session runs. A finished agent as
+/// owner, an unknown owner, a child that really carries the name, and "main" with nothing running stay reported.
+#[test]
+fn t1170_a_task_owned_by_the_session_itself_is_not_orphaned_while_its_children_run() {
+    let h = home("owner-main");
+    let e = env(&h, now0());
+    let found = |owner: &str, kids: Vec<Agent>| {
+        let mut st = State::default();
+        let main = Agent { id: SID.into(), kind: "main".into(), ..Default::default() };
+        for a in kids.into_iter().chain([main]) {
+            st.agents.insert(a.id.clone(), a);
+        }
+        let t = compliance::Task { id: "1".into(), subject: "Ship".into(), status: "in_progress".into(), owner: owner.into(), ..Default::default() };
+        !compliance::dispatchable(&[t], &st, &st.agents[SID], e.now_ms).is_empty()
+    };
+    let kid = |id: &str, name: &str, running: bool| {
+        let mut a = agent_with(id, SID, &[]);
+        (a.name, a.running) = (name.into(), running);
+        a
+    };
+    for owner in ["main", "Main", "team-lead", ""] {
+        assert!(!found(owner, vec![kid("k1", "builder", true)]), "a child runs: {owner:?}");
+        assert!(found(owner, vec![kid("k1", "builder", false)]), "nothing runs: {owner:?}");
+        assert!(found(owner, vec![]), "no child at all: {owner:?}");
+    }
+    assert!(found("ghost", vec![kid("k1", "builder", true)]), "an owner nobody knows");
+    assert!(found("old", vec![kid("k1", "builder", true), kid("k2", "old", false)]), "a finished agent as owner");
+    assert!(found("lead", vec![kid("k1", "builder", true), kid("k2", "lead", false)]), "a finished child that is really named lead");
+    let mut other = kid("k1", "builder", true);
+    other.parent = "another-session".into();
+    assert!(found("main", vec![other]), "a child of another session covers nothing");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
 // ---- the signals up now on one session's agents (the nudge ladder's fact check) ----
 
 fn put_state(h: &Path, agents: Vec<Agent>, raw: Option<&str>) {

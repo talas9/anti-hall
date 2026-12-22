@@ -208,12 +208,19 @@ fn held_now(t: &Task, st: &State, a: &Agent) -> bool {
     t.held && !owner_done(st, a, &t.owner)
 }
 
-/// An in-progress task nobody works on: its owner is not a running agent (no owner at all: no lane of the session runs either).
+/// The owner says only "the session itself" (`agent_tracker.report_to.names`: main, lead, ...) and no child of the session carries that
+/// name: like no owner at all, the task may be worked on by any lane the session runs (T-1170).
+fn owner_is_session(st: &State, a: &Agent, owner: &str) -> bool {
+    super::facts::lead_name(owner) && !st.agents.values().any(|s| super::is_child(s) && s.parent == a.id && (s.name == owner || s.id == owner))
+}
+
+/// An in-progress task nobody works on: its owner is not a running agent (no owner, or only the session itself as owner: no lane of the
+/// session runs either).
 fn orphaned(t: &Task, st: &State, a: &Agent) -> bool {
     !held_now(t, st, a)
         && t.status == defaults::raw("nudges.compliance_cfg").str_field("in_progress")
         && !owner_live(st, a, &t.owner)
-        && (!t.owner.is_empty() || !running_children(st, a))
+        && (!running_children(st, a) || !(t.owner.is_empty() || owner_is_session(st, a, &t.owner)))
 }
 
 /// Open tasks whose blockers are all closed (or gone) that nobody works on: pending with no owner, or in progress and orphaned, with no
