@@ -150,6 +150,10 @@ pub fn evaluate(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, observe:
 }
 
 fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, observe: &dyn Fn(&Entry, &Answer, u64)) -> Vec<(String, Answer)> {
+    crate::transcript::shared::during(p.get("transcript_path").and_then(Value::as_str), || evaluate_in_event(meta, p, over_cpu, observe))
+}
+
+fn evaluate_in_event(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, observe: &dyn Fn(&Entry, &Answer, u64)) -> Vec<(String, Answer)> {
     // one dispatch of the prompt event is one turn of the session, which is what the injection gate counts keepalives in
     if meta.event == crate::defaults::text("inject_gate.ups_event")
         && let Some(sid) = p.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty())
@@ -627,6 +631,36 @@ mod tests {
         }
         let again = evaluate(&meta(), &p, &|_| false, &|_, _, _| {});
         assert!(again.iter().any(|(id, a)| id == "git-guard" && matches!(a, Answer::Decided(r, _) if r.code == Some(2))), "in time it decides");
+    }
+
+    #[test]
+    fn stop_dispatch_shares_the_claim_ledger_window_and_still_refuses_an_unchecked_claim() {
+        let home = crate::tmpsweep::scratch("ah-stop-share-", "claims");
+        let path = home.join("session.jsonl");
+        let reply = "X is now live";
+        let rows = [
+            json!({"type":"user","message":{"role":"user","content":"Status?"}}),
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"ls"}}]}}),
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b","content":"ok"}]}}),
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]}}),
+        ];
+        let body = rows.iter().map(|row| format!("{row}\n")).collect::<String>();
+        std::fs::write(&path, &body).unwrap();
+        let stop = Meta {
+            event: "Stop".into(),
+            root: None,
+            env: crate::reqenv::RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]),
+            only: Some(vec!["claim-ledger".into(), "claim-evidence-guard".into()]),
+            ..meta()
+        };
+        let payload = json!({"hook_event_name":"Stop","session_id":"shared-stop","cwd":home,"transcript_path":path,"last_assistant_message":reply});
+        crate::load::take_scan();
+        let answers = evaluate(&stop, &payload, &|_| false, &|_, _, _| {});
+        let fetched = crate::load::take_scan();
+        assert_eq!(answers.len(), 2, "{answers:?}");
+        assert!(matches!(&answers[0].1, Answer::Decided(r, _) if r.code==Some(0)), "{answers:?}");
+        assert!(matches!(&answers[1].1, Answer::Decided(r, _) if r.code==Some(2) || super::super::combine::json_blocks(&r.out)), "{answers:?}");
+        assert_eq!(fetched, body.len() as u64, "{answers:?}");
     }
 
     /// #684: on a loaded host a Stop request spends its wall time waiting for a core (and on child processes), not computing. Past

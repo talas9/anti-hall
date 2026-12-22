@@ -14,7 +14,7 @@ use crate::defaults;
 use crate::mem::{BoundedCache, Spec};
 use crate::transcript::jsonl::{digest_at, first_line_start};
 use std::collections::VecDeque;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
 use std::sync::OnceLock;
 
 /// One complete line of the transcript: where it starts, what it contributes, and whether only JavaScript can read it.
@@ -215,8 +215,10 @@ fn read_through(file: &std::fs::File, k: &mut Kept, size: u64) -> Option<Vec<u8>
     let mut at = k.parsed_to;
     while at < size {
         let n = ((size - at) as usize).min(block);
-        file.read_exact_at(buf.get_mut(..n).unwrap_or_default(), at).ok()?;
-        crate::load::note_scan(n as u64);
+        let fetched = crate::transcript::shared::read_at(file, at, buf.get_mut(..n).unwrap_or_default()).ok()?;
+        if fetched > 0 {
+            crate::load::note_scan(fetched);
+        }
         at += n as u64;
         let mut rest = buf.get(..n).unwrap_or_default();
         while let Some(i) = rest.iter().position(|b| *b == b'\n') {

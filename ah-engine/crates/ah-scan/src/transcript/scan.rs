@@ -17,7 +17,6 @@
 //! wants `\r?\n` strips one `\r` itself.
 use crate::defaults;
 use std::cell::Cell;
-use std::io::{Read, Seek, SeekFrom};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -207,15 +206,13 @@ impl Window {
     pub fn lines_ex(&mut self, mut each: impl FnMut(&[u8], bool) -> Flow) -> std::io::Result<()> {
         let mut scanned = Scanned::default();
         let block = block_bytes();
-        self.file.seek(SeekFrom::Start(self.start))?;
         let mut left = self.len();
         let mut buf = vec![0u8; block];
         let mut line: Vec<u8> = Vec::new();
         let mut skip_first = self.truncated();
         while left > 0 {
             let n = (left as usize).min(block);
-            self.file.read_exact(buf.get_mut(..n).unwrap_or_default())?;
-            scanned.0 += n as u64;
+            scanned.0 += super::shared::read_at(&self.file, self.size - left, buf.get_mut(..n).unwrap_or_default())?;
             left -= n as u64;
             let mut rest = buf.get(..n).unwrap_or_default();
             while let Some(i) = rest.iter().position(|b| *b == b'\n') {
@@ -263,9 +260,7 @@ impl Window {
         while pos > self.start {
             let n = ((pos - self.start) as usize).min(block);
             pos -= n as u64;
-            self.file.seek(SeekFrom::Start(pos))?;
-            self.file.read_exact(buf.get_mut(..n).unwrap_or_default())?;
-            scanned.0 += n as u64;
+            scanned.0 += super::shared::read_at(&self.file, pos, buf.get_mut(..n).unwrap_or_default())?;
             let mut end = n;
             while let Some(i) = buf.get(..end).unwrap_or_default().iter().rposition(|b| *b == b'\n') {
                 let after = buf.get(i + 1..end).unwrap_or_default();

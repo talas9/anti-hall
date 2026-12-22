@@ -17,7 +17,7 @@
 use crate::defaults;
 use crate::mem::{BoundedCache, Spec};
 use std::collections::VecDeque;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
 use std::sync::OnceLock;
 
 /// What a reader asks for.
@@ -339,10 +339,10 @@ pub fn digests(path: &str, q: &DigestQuery) -> Result<Option<Digests>, Aborted> 
     let line_max = q.line_max;
     while pos < size {
         let n = ((size - pos) as usize).min(block);
-        if f.read_exact_at(buf.get_mut(..n).unwrap_or_default(), pos).is_err() {
-            return Ok(None);
+        let Ok(fetched) = super::shared::read_at(&f, pos, buf.get_mut(..n).unwrap_or_default()) else { return Ok(None) };
+        if fetched > 0 {
+            crate::load::note_scan(fetched);
         }
-        crate::load::note_scan(n as u64);
         pos += n as u64;
         let mut rest = buf.get(..n).unwrap_or_default();
         loop {
@@ -421,6 +421,7 @@ mod tests {
     use super::*;
     use crate::transcript::scan::{Flow, Window};
     use std::io::Write;
+    use std::os::unix::fs::FileExt;
 
     fn dir(tag: &str) -> std::path::PathBuf {
         crate::tmpsweep::scratch("ah-view-", tag)

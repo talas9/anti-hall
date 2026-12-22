@@ -122,6 +122,49 @@ mod tests {
         serde_json::from_str(&r).unwrap()
     }
 
+    // The Stop order is tasklist (narrow work scan), claim-ledger (evidence),
+    // then claim-evidence (the tool lines used to join commands to results).
+    #[test]
+    fn stop_checks_share_overlapping_reads_but_keep_their_own_answers() {
+        use crate::transcript::{shared, view};
+        let small = defaults::num("tasklist_guard.window_bytes");
+        let wide = defaults::num("claim_ledger.window_bytes");
+        let row = format!("{{\"type\":\"user\",\"message\":{{\"content\":\"{}\"}}}}\n", "x".repeat(4096));
+        let mut body = row.repeat((wide as usize - row.len()) / row.len());
+        body.push_str("{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]}}\n");
+        assert!(body.len() as u64 > small);
+        let run = |tag, share| {
+            let path = file(tag, &body);
+            let read = || {
+                let tools = tool_use_scan(&path, small as f64, &needles(), &keys());
+                let ev = crate::script::host_ts::evidence(&path, wide as f64);
+                let q = view::Query {
+                    window: wide,
+                    key: "stop-commands",
+                    crlf: true,
+                    line_max: 0,
+                    wants: &|line| Some(line.contains("tool_use") || line.contains("tool_result")),
+                };
+                let commands = view::matching(&path, &q).unwrap().unwrap();
+                (tools, ev, commands)
+            };
+            crate::load::take_scan();
+            let then = std::time::Instant::now();
+            let results = if share { shared::during(Some(&path), read) } else { read() };
+            let bytes = crate::load::take_scan();
+            eprintln!("Stop readers share={share}, {bytes} bytes, {:?}", then.elapsed());
+            assert!(results.0.contains("Bash"));
+            assert_eq!(results.2.lines.len(), 1);
+            std::fs::remove_file(path).unwrap();
+            (results, bytes)
+        };
+        let (before, repeated) = run("before", false);
+        let (after, once) = run("after", true);
+        assert_eq!(before, after);
+        assert_eq!(repeated, small + 2 * body.len() as u64);
+        assert_eq!(once, body.len() as u64);
+    }
+
     #[test]
     fn replay_rows_beyond_the_parser_depth_do_not_make_the_scan_unsure() {
         let depth = defaults::num("taskstate.js_parse_max_depth") as usize + 1;

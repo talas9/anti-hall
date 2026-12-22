@@ -3125,7 +3125,7 @@ doc = "Use authoritative tasks for post-tool pairing. Switch guards.pairPostAuth
 value = { section = "guards", key = "pairPostAuthoritativeTasks", env = "ANTIHALL_PAIR_POST_AUTHORITATIVE_TASKS", default = true }
 |AH-END
 |AH-ENTRY-0
-transcript.toml	21328	058ba9e031807e816f8c1003d3f11984e0ad1bfd858e56ab42e1dd214dead366
+transcript.toml	21673	cc8df6f13616b12784c879c4f21a0117ff383f12995832eba0a4cfa5bf34af8e
 # ah-engine transcript index defaults (X1, D22). Format: see the header of engine.toml.
 #
 # The index reads a session transcript (JSONL) incrementally and keeps a bounded set of facts the hooks ask for.
@@ -3549,6 +3549,12 @@ unit = "bytes"
 doc = "The most one transcript reader may hold at once while it reads a window of 16 MiB or more: a block (transcript.read_block_bytes) plus the line being assembled, not the window. A test gate (tests/transcript_scan_blocks.rs), not a runtime limit."
 value = 2097152
 min = 262144
+unit = "bytes"
+
+[transcript.request_cache_bytes]
+doc = "Maximum suffix of the event transcript whose raw bytes can be shared across checks on one worker. Only requested ranges are kept. File identity, length and modification and change times must match. Release the bytes at the end of the event. Zero disables sharing."
+value = 2097152
+min = 0
 unit = "bytes"
 
 [transcript.read_block_bytes]

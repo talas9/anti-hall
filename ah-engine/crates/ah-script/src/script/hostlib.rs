@@ -4,19 +4,18 @@
 
 /// Reads up to `window` bytes from the end of the file at `path`.
 pub fn read_tail(path: &str, window: u64) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
     let _turn = crate::transcript::scan::permit();
-    let mut f = std::fs::File::open(path).ok()?;
+    let f = std::fs::File::open(path).ok()?;
     let size = f.metadata().ok()?.len();
-    crate::load::note_scan(size.min(window));
-    let mut buf = Vec::new();
-    if size <= window {
-        f.read_to_end(&mut buf).ok()?;
-        return Some(crate::checks::guardkit::text::lossy_owned(buf));
+    let mut buf = vec![0; size.min(window) as usize];
+    let fetched = crate::transcript::shared::read_at(&f, size.saturating_sub(window), &mut buf).ok()?;
+    if fetched > 0 {
+        crate::load::note_scan(fetched);
     }
-    f.seek(SeekFrom::Start(size - window)).ok()?;
-    f.take(window).read_to_end(&mut buf).ok()?;
     let text = crate::checks::guardkit::text::lossy_owned(buf);
+    if size <= window {
+        return Some(text);
+    }
     Some(text.split_once('\n').map_or(String::new(), |(_, rest)| rest.to_string()))
 }
 

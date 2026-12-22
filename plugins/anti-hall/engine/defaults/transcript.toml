@@ -423,6 +423,12 @@ value = 2097152
 min = 262144
 unit = "bytes"
 
+[transcript.request_cache_bytes]
+doc = "Maximum suffix of the event transcript whose raw bytes can be shared across checks on one worker. Only requested ranges are kept. File identity, length and modification and change times must match. Release the bytes at the end of the event. Zero disables sharing."
+value = 2097152
+min = 0
+unit = "bytes"
+
 [transcript.read_block_bytes]
 doc = "Bytes a transcript reader holds at once (transcript::scan). A window of the transcript, of any size, is read in blocks of this size and folded into a small state line by line, so the heap a read raises is one block plus the one line being assembled, never the window. Measured 2026-11: readers that held a whole 12-64 MiB window raised the heap 40-90 MB for half a second when a few requests read one 300 MB transcript, enough to pass the RSS cap."
 value = 262144

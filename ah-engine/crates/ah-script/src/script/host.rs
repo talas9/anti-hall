@@ -1314,6 +1314,25 @@ enum ReadMode {
     RangeEntries,
 }
 
+/// Let the streaming reader share already fetched bytes, including read-ahead.
+struct RangeInput {
+    file: std::fs::File,
+    at: u64,
+    size: u64,
+    fetched: u64,
+}
+
+impl std::io::Read for RangeInput {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let n = (self.size - self.at).min(out.len() as u64) as usize;
+        if n != 0 {
+            self.fetched += crate::transcript::shared::read_at(&self.file, self.at, out.split_at_mut(n).0)?;
+            self.at += n as u64;
+        }
+        Ok(n)
+    }
+}
+
 /// The bounded line reader: from `from` (else the last window), at most `window` bytes and `max_lines` lines; a line over
 /// `line_max` is never buffered in full. Entry reads skip configured replays, raw reads keep all lines.
 /// Tail reads include the last line without a newline. A forward read leaves it for the next call.
@@ -1326,12 +1345,11 @@ fn range_scan(
     max_lines: usize,
     mut each: impl FnMut(u64, Option<String>),
 ) -> Option<ScanInfo> {
-    use std::io::{Read, Seek, SeekFrom};
     let cap = defaults::num("script.tail_max_bytes");
     let window = if window.is_finite() && window > 0.0 { (window as u64).min(cap) } else { cap };
     let line_max = if line_max.is_finite() && line_max > 0.0 { line_max as usize } else { usize::MAX / 2 };
     let _turn = crate::transcript::scan::permit();
-    let mut f = std::fs::File::open(path).ok()?;
+    let f = std::fs::File::open(path).ok()?;
     let size = f.metadata().ok()?.len();
     if let Some(at) = from
         && at > size
@@ -1344,19 +1362,18 @@ fn range_scan(
         None => (size.saturating_sub(window), false),
     };
     // a forward read starting on a line boundary keeps its first line; a tail window or a jump drops the partial one
+    let mut input = RangeInput { file: f, at: start, size, fetched: 0 };
     let mut first = match from {
         None => start > 0,
         Some(_) if start == 0 => false,
         Some(_) => {
             let mut b = [0u8];
-            f.seek(SeekFrom::Start(start - 1)).ok()?;
-            f.read_exact(&mut b).ok()?;
+            input.fetched += crate::transcript::shared::read_at(&input.file, start - 1, &mut b).ok()?;
             b[0] != b'\n'
         }
     };
-    f.seek(SeekFrom::Start(start)).ok()?;
     let mut replay_bytes = 0u64;
-    let mut r = std::io::BufReader::with_capacity(defaults::num("script.tail_buf_bytes") as usize, f.take(size - start));
+    let mut r = std::io::BufReader::with_capacity(defaults::num("script.tail_buf_bytes") as usize, input);
     let mut offset = start;
     let mut buf: Vec<u8> = Vec::new();
     let partial_last = !matches!(mode, ReadMode::RangeEntries);
@@ -1433,7 +1450,7 @@ fn range_scan(
     }
     // Count bytes actually fetched, including buffered read-ahead and the boundary probe.
     // The logical cursor still advances over replays without charging them to the caller.
-    let fetched = size - start - r.get_ref().limit() + u64::from(from.is_some() && start > 0);
+    let fetched = r.get_ref().fetched;
     if fetched > 0 {
         crate::load::note_scan(fetched);
     }
