@@ -28,6 +28,7 @@ function roleGate(harness) {
   ctx.ah = full; // the core library declares its own `ah` over the engine host: this one stands in for both
   ctx.spawn = { harness: () => harness, selfId: () => '' };
   ctx.roles.forceMintBatch = () => false;
+  ctx.realDetect = ctx.roles.detect;
   ctx.roles.detect = (p) => p.role;
   ctx.run = (command, role) => {
     const v = ctx.decide({ role, tool_input: { command } });
@@ -72,8 +73,16 @@ test('a force-stop is refused to a subagent and left to the main session; a plai
       }
     }
   }
+  // the role read from the payload itself, not the stub: a subagent's payload is a subagent for both hosts
+  const real = roleGate(null);
+  real.roles.detect = real.realDetect;
+  const force = ENGINE_BIN + ' agents stop ' + id + ' --force';
+  const decide = (payload) => real.decide({ ...payload, tool_input: { command: force } });
+  assert.equal(real.realDetect({ agent_id: 'a1' }, 'codex'), 'subagent');
+  assert.notEqual(decide({ agent_id: 'a1' }), 'allow');
+  assert.equal(decide({}), 'allow');
   const gate = roleGate(null);
-  for (const rest of ['agents stop ' + id, 'agents stop ' + id + ' --reason "no --force here"', 'agents send ' + id + ' --stop-request', 'agents status']) {
+  for (const rest of ['agents stop ' + id,'agents stop ' + id + ' --reason "no --force here"', 'agents send ' + id + ' --stop-request', 'agents status']) {
     assert.equal(gate.run(ENGINE_BIN + ' ' + rest, 'subagent'), null, rest);
   }
 });
