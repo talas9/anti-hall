@@ -367,7 +367,7 @@ fn a_fresh_rebuild_that_ignores_the_saved_store_is_blocked() {
     std::fs::write(s.store_path(OLD), prev.to_string()).unwrap();
     let out = s.create("Fix the login bug");
     assert!(blocked(&out), "unformatted create refused: {out}");
-    assert!(out.contains("T-<n> [P<0-3>]") && out.contains("T-3 [P0] Owner ask: release notes"), "names the expected form and the saved subject: {out}");
+    assert!(out.contains("not loaded yet") && out.contains("T-3 [P0] Owner ask: release notes"), "names the saved subject: {out}");
     let out = s.create("T-10 [P1] Fix the login bug");
     assert!(blocked(&out) && out.contains("T-3 [P0] Owner ask: release notes"), "drift: load the saved window first: {out}");
     let st = s.store();

@@ -60,7 +60,6 @@ test('2a: a long title is cut at a word end within the subject limit, and the wh
   assert.ok(subject.length <= SUBJECT_MAX, subject);
   assert.ok(long.startsWith(subject.replace('T-1 [P1] ', '') + ' '), 'cut at a word end: ' + subject);
   assert.ok(r.instead.endsWith(cfg['task_window.instead_desc']));
-  assert.ok(r.instead.length <= 115, 'the command stays visible');
   assert.ok(r.extra.join(' ').includes(long));
   assert.equal(h.create(subject), null, 'the suggested subject is accepted');
 });
@@ -109,6 +108,22 @@ test('2d: an id behind the priority leaves the title and is kept while it is fre
   assert.equal(told(t.create('[P0] T-54 X')), 'T-55 [P0] X', 'a taken id is not kept');
   t.ctx.liveTasks = [{ id: '1', content: 'T-54 [P1] taken', status: 'pending', owner: '' }];
   assert.equal(told(t.rename('1', '[P0] T-54 X')), 'T-54 [P0] X', 'a rename keeps its own number');
+  assert.equal(told(context().create('[P0] T-54: rotate keys')), 'T-54 [P0] rotate keys');
+});
+
+test('2b: a rename keeps the priority and title it asks for, not the saved row\'s', () => {
+  const h = context();
+  h.seed('s1', [row(5, 'Foo', { state: 'window', id: '1' })]);
+  h.ctx.liveTasks = [{ id: '1', content: 'T-5 [P2] Foo', status: 'pending', owner: '' }];
+  assert.equal(told(h.rename('1', '[P0] foo')), 'T-5 [P0] foo');
+});
+
+test('2c: a carried id is told once, and an automatic number steps over it', () => {
+  const h = context();
+  h.seed('s1', [row(53, 'Old')]);
+  assert.equal(told(h.create('[P0] T-54 X')), 'T-54 [P0] X');
+  assert.equal(told(h.create('Y')), 'T-55 [P1] Y');
+  assert.equal(told(h.create('[P0] T-54 Z')), 'T-56 [P0] Z');
 });
 
 test('2e: a row the predecessor never loaded is imported as backlog; a loaded open one is still demanded', () => {
@@ -121,4 +136,30 @@ test('2e: a row the predecessor never loaded is imported as backlog; a loaded op
   assert.deepEqual(h.saved('s1').tasks.map((t) => [t.n, t.state]), [[1, 'window'], [2, 'backlog']]);
   const dup = h.create('T-2 [P1] something else');
   assert.ok(dup.what, 'a duplicate number stays refused');
+});
+
+// The whole refusal as the agent reads it, through the shipped text.message and a session id of the real length.
+function rendered(h, subject) {
+  const core = fs.readFileSync(path.join(ENGINE, 'logic/lib/00-core.js'), 'utf8'), start = core.indexOf('var text = {');
+  vm.runInContext(core.slice(start, core.indexOf('\n};\n', start) + 4), h.ctx);
+  h.ctx.tk.refusedClear = () => {};
+  h.ctx.tk.refusedSet = () => {};
+  const sid = '0a1b2c3d-1111-2222-3333-444455556666';
+  const r = h.ctx.decide({ tool_name: 'TaskCreate', tool_input: { subject }, session_id: sid, transcript_path: '/t', cwd: '/r' }, null, 'PreToolUse');
+  return JSON.parse(r.exact.out).reason;
+}
+const hygiene = (h) => { h.ctx.ah.settings.enum = () => 'advisory'; h.ctx.ah.settings.skipped = () => false; return h; };
+
+test('the rendered refusal of a long title holds the whole command', () => {
+  const h = hygiene(context());
+  const reason = rendered(h, 'Investigate why the nightly import job writes duplicate rows into the ledger table');
+  assert.match(reason, /TaskCreate subject="T-1 \[P1\] [^"]+", rest in description/);
+  assert.ok(Object.values(h.files).some((f) => f.includes('into the ledger table')), 'the whole title is saved');
+});
+
+test('the rendered refusal of a resumed session holds the saved subject, also a long one', () => {
+  const h = hygiene(context());
+  const title = 'Rebuild the settlement report exporter for the new tax';
+  h.seed('0a1b2c3d-1111-2222-3333-444455556666', [row(3, title, { state: 'window' })], { resumed: true });
+  assert.ok(rendered(h, 'carry on').includes('TaskCreate subject="T-3 [P2] ' + title + '"'));
 });

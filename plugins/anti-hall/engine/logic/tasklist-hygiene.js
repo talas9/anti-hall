@@ -48,24 +48,32 @@ function twTitleOf(subject, max) {
   return { title: title, p: p };
 }
 
-// The number a refused create is told to use: the first free one (`base`), moved past every number already suggested to this session within
-// task_window.hint_ttl_ms, so several creates refused in one message get different numbers. The hint is kept under the session store lock
-// (parallel hooks); a session without a usable id, or a lock that cannot be taken, gets `base` as it is.
-function twHintN(sid, base) {
-  var rel = sid === '' ? null : twR('hint_rel', { sid: sid });
-  if (rel === null) return base;
-  var lock = twLock(sid);
-  if (lock === null) return base;
-  try { return twHintHeld(sid, base); } finally { ah.state.unlock(lock); }
+// The number a refused create is told to use: the id `own` its subject carries, unless that number was already told for another title,
+// else the first free one (`base`), moved past every number told to this session within task_window.hint_ttl_ms. So several creates
+// refused in one message get different numbers. `title` is the normalised title the number is told for. The hint is kept under the
+// session store lock (parallel hooks); a session without a usable id, or a lock that cannot be taken, gets `own` or `base` as it is.
+function twHintN(sid, base, title, own) {
+  var lock = sid === '' ? null : twLock(sid);
+  if (lock === null) return own !== null && own !== undefined ? own : base;
+  try { return twHintHeld(sid, base, title, own); } finally { ah.state.unlock(lock); }
 }
 
 // twHintN for a caller that already holds the session store lock.
-function twHintHeld(sid, base) {
-  if (sid === '') return base;
-  var rel = twR('hint_rel', { sid: sid }), rec = null, now = ah.clock.now(), n = base;
+function twHintHeld(sid, base, title, own) {
+  if (sid === '') return own !== null && own !== undefined ? own : base;
+  var rel = twR('hint_rel', { sid: sid }), rec = null, now = ah.clock.now();
   try { var raw = ah.state.readText(rel); rec = raw === null ? null : JSON.parse(raw); } catch (e) { rec = null; }
-  if (rec !== null && typeof rec === 'object' && typeof rec.n === 'number' && typeof rec.at === 'number' && now - rec.at < ah.cfgNum('task_window.hint_ttl_ms') && rec.n >= n) n = rec.n + 1;
-  try { ah.state.writeAtomic(rel, JSON.stringify({ at: now, n: n })); } catch (e) { /* the number is still told */ }
+  if (rec === null || typeof rec !== 'object' || typeof rec.n !== 'number' || typeof rec.at !== 'number' || now - rec.at >= ah.cfgNum('task_window.hint_ttl_ms')) rec = { n: 0, told: {} };
+  var told = jx.isObj(rec.told) ? rec.told : {}, last = rec.n;
+  var free = function (k) { return told[k] === undefined || told[k] === title; };
+  var n = own !== null && own !== undefined && free(own) ? own : null;
+  if (n === null) {
+    n = Math.max(base, last + 1);
+    while (!free(n)) n++;
+    last = n;
+  }
+  told[n] = title;
+  try { ah.state.writeAtomic(rel, JSON.stringify({ at: now, n: last, told: told })); } catch (e) { /* the number is still told */ }
   return n;
 }
 
@@ -98,13 +106,16 @@ function twFit(title, n, p) {
 function twSuggest(st, live, raw, keep, ownId, hint) {
   var full = twTitleOf(raw, Number.MAX_SAFE_INTEGER), dflt = ah.cfgNum('task_guard.priority_default_rank');
   var p = full.p === null ? dflt : full.p;
-  var titles = [twNorm(full.title), twNorm(twFit(full.title, twNextN(st, live), p))];
-  var saved = twSavedAs(st, live, titles, ownId), own = jx.re('task_window.id_re', 'i').exec(String(raw || ''));
-  var n = keep !== null ? keep : null;
-  if (saved !== null) { p = saved.p; if (n === null) n = saved.n; }
-  if (n === null && own !== null && twFreeFor(st, live, parseInt(own[1], 10), titles, ownId)) n = parseInt(own[1], 10);
-  if (n === null) n = hint(twNextN(st, live));
-  var title = saved !== null ? saved.title : twFit(full.title, n, p);
+  // a rename keeps its own number, priority and title as asked: only a create (or an unnumbered task) reads a saved row
+  var titles = [twNorm(full.title)], saved = keep === null ? twSavedAs(st, live, titles, ownId) : null;
+  var own = jx.re('task_window.id_re', 'i').exec(String(raw || '')), n = keep;
+  if (saved !== null) { n = saved.n; p = saved.p; }
+  if (n === null) {
+    var carried = own === null ? null : parseInt(own[1], 10);
+    if (carried !== null && !twFreeFor(st, live, carried, titles, ownId)) carried = null;
+    n = hint(twNextN(st, live), titles[0], carried);
+  }
+  var title = twFit(saved !== null ? saved.title : full.title, n, p);
   return { n: n, p: p, title: title, full: full.title, cut: twNorm(title) !== twNorm(full.title) };
 }
 
@@ -114,10 +125,10 @@ function twUnloaded(st, liveN) {
   return st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && liveN[it.n] !== true && !it.id; });
 }
 
-// The refusal that names the saved subjects to load.
-function twDrift(st, missing, action, what) {
+// The refusal that names the saved subjects to load; `instead` is the instruction key that carries the first of them.
+function twDrift(st, missing, action, what, instead) {
   var subs = missing.map(function (it) { return twSubject(it.n, it.p, it.title); });
-  return twBlock(action, what, twR('instead_drift', { subject: subs[0] }), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st)]);
+  return twBlock(action, what, twR(instead, { subject: subs[0] }), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st)]);
 }
 
 function twSid(p) {
@@ -538,11 +549,13 @@ function twPreRun(p, tool, inp, box) {
     // a resumed session with saved tasks still to load is told their subjects, not a new number (unless this is one of them)
     var missing = isCreate && base.resumed === true ? twUnloaded(base, twLiveNs((live || []).filter(tk.isOpen))) : [];
     var full = twNorm(twTitleOf(subject, Number.MAX_SAFE_INTEGER).title);
-    if (missing.length > 0 && twSavedAs(base, live, [full], id) === null) return twDrift(base, missing, 'block_format', whatFormat);
-    var s = twSuggest(base, live, subject, keepN !== null ? keepN.n : null, isCreate ? '' : id, function (b) { return twHintN(sid, b); });
+    if (missing.length > 0 && twSavedAs(base, live, [full], id) === null) return twDrift(base, missing, 'block_format', twR('what_drift', { missing: String(missing.length) }), 'instead_create');
+    var s = twSuggest(base, live, subject, keepN !== null ? keepN.n : null, isCreate ? '' : id, function (b, t, own) { return twHintN(sid, b, t, own); });
     var want = twSubject(s.n, s.p, s.title);
     var instead = isCreate ? twR('instead_create', { subject: want }) : twR('instead_rename', { id: id, subject: want });
-    return twBlock('block_format', whatFormat, s.cut ? instead + twC('instead_desc') : instead, s.cut ? [twR('desc_detail', { title: s.full })] : []);
+    var refusal = twBlock('block_format', whatFormat, s.cut ? instead + twC('instead_desc') : instead, s.cut ? [twR('desc_detail', { title: s.full })] : []);
+    refusal.inline = true; // the command must be read in the line itself: the whole title only goes to the saved details
+    return refusal;
   }
   // a second backlog line
   if (backlog && live !== null) {
@@ -593,7 +606,7 @@ function twPreRun(p, tool, inp, box) {
       var newSub = typeof inp.subject === 'string' ? twParse(inp.subject) : null;
       var tpr = newSub !== null ? newSub : twParse(target.content);
       if (tpr === null) {
-        var sg = twSuggest(st, live, typeof inp.subject === 'string' && inp.subject !== '' ? inp.subject : target.content, null, id, function (b) { return twHintHeld(sid, b); });
+        var sg = twSuggest(st, live, typeof inp.subject === 'string' && inp.subject !== '' ? inp.subject : target.content, null, id, function (b, t, own) { return twHintHeld(sid, b, t, own); });
         tpr = { n: sg.n, p: sg.p, title: sg.title };
       }
       var reason = bo !== '' ? bo : inp.addBlockedBy.join(' ');
@@ -639,7 +652,7 @@ function twPreRun(p, tool, inp, box) {
       write();
       // a LIVE holder is renamed (or the whole list rewritten once); a store-only holder keeps the free-number step
       var dupWhat = twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) });
-      var nextSub = twSubject(twHintHeld(sid, twNextN(st, live)), pr.p, pr.title);
+      var nextSub = twSubject(twHintHeld(sid, twNextN(st, live), twNorm(pr.title), null), pr.p, pr.title);
       return holder !== '' ? twBlock('block_dup', dupWhat, twR('instead_dup_holder', { holder: holder }), [twR('dup_holder_detail', { next: nextSub })]) : twBlock('block_dup', dupWhat, twR('instead_create', { subject: nextSub }));
     }
     // T-331: a saved row of this task whose native id is live under ANOTHER number: the create would be a second native task of it
@@ -661,7 +674,7 @@ function twPreRun(p, tool, inp, box) {
       if (missing.length === 0) { st.resumed = false; dirty = true; }
       else if (!missing.some(function (it) { return it.n === pr.n; })) {
         write(); // the refused create itself is not saved
-        return twDrift(st, missing, 'block_drift', twR('what_drift', { missing: String(missing.length) }));
+        return twDrift(st, missing, 'block_drift', twR('what_drift', { missing: String(missing.length) }), 'instead_drift');
       }
     }
     var size = ah.settings.num('task_window.size_setting'), agents = twAgentRows(p);
@@ -848,7 +861,7 @@ function decide(p, opts, event) {
     }
     if (tw !== null && tw.notice) return { advisory: text.advisoryJson('PreToolUse', tw.notice) };
     if (tw !== null) {
-      var twReason = text.message('block', guard, { what: tw.what, instead: tw.instead, extra: tw.extra, details: tw.extra.length > 0, detailsKey: ah.sha1(JSON.stringify(tw)).slice(0, ah.cfgNum('task_window.details_hash_chars')) }, sid);
+      var twReason = text.message('block', guard, { what: tw.what, instead: tw.instead, extra: tw.extra, details: tw.extra.length > 0 && !tw.inline, detailsKey: ah.sha1(JSON.stringify(tw)).slice(0, ah.cfgNum('task_window.details_hash_chars')) }, sid);
       return { exact: { code: 2, out: text.blockJson(twReason), err: '' } };
     }
     return 'allow';

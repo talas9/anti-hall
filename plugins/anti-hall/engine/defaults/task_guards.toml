@@ -2180,7 +2180,7 @@ value = '^\s*P([0-3])\s+(\S[\s\S]*)$'
 
 [task_window.title_strip_re]
 doc = "JavaScript regex source (case-insensitive) removed from the start of a malformed subject to get its title: a `T-<n>`/`#<n>` id and bracketed tags."
-value = '^\s*(?:(?:T-\S+|#\d+)\s*)?(?:(?:\[[^\]]*\]|T-\d+(?![\w-]))\s*)*'
+value = '^\s*(?:(?:T-\S+|#\d+)\s*)?(?:(?:\[[^\]]*\]|T-\d+(?![\w-]):?)\s*)*'
 
 [task_window.id_re]
 doc = "JavaScript regex source (case-insensitive) of the task number a malformed subject carries, before or behind its bracketed tags: group 1 is the digits. The suggested subject keeps that number when it is free or the task's own."

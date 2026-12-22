@@ -125,6 +125,10 @@ pub fn upfront_due(env: &RequestEnv, event: &str, p: &Value) -> bool {
     if !defaults::list("upfront.events").contains(&event) {
         return false;
     }
+    // a subagent shares its parent's session id and is told nothing: it must not use up the parent's interval
+    if defaults::list("coordinator_work.agent_markers").iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
+        return false;
+    }
     let session = session_of(p);
     if session.is_empty() || !get_bool(&Settings::from_env(env), defaults::raw("upfront.setting")) {
         return false;
