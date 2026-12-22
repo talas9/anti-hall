@@ -3517,6 +3517,34 @@ fn burn_breaker_only_the_shells_blanks_separate_words_1533() {
     assert!(paused.is_empty(), "must pass: {paused:#?}");
 }
 
+/// T-1148: the shell joins a word split by a backslash-newline, so a denied option split that way is still denied.
+#[test]
+fn burn_breaker_an_option_split_by_a_backslash_newline_is_still_denied_t1148() {
+    let h = home("burn-breaker-t1148-join");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let blocked = |c: &str| {
+        let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let open: Vec<&str> = [
+        "git commit -m x && git log --out\\\nput=/w/x",
+        "git commit -m x && git log \"--out\\\nput=/w/x\"",
+        "git commit -m x && git push --rece\\\nive-pack=/w/x origin",
+    ]
+    .into_iter()
+    .filter(|c| !blocked(c))
+    .collect();
+    let paused: Vec<&str> =
+        ["git commit \\\n -m x", "git commit -m 'two \\\nlines'", "git add -A && \\\ngit commit -m x"].into_iter().filter(|c| blocked(c)).collect();
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
+}
+
 /// PR #1533: every `git -c` commit is refused, an identity (`user.name`, `user.email`) too, and a look-alike inside a quoted argument
 /// hides no other option.
 #[test]

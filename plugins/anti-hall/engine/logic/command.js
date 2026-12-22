@@ -933,6 +933,10 @@ function tokenizeQuotedJs(segment, rawWords) {
   for (let i = 0; i < str.length; i++) {
     const c = str[i];
     if (!any) start = i;
+    if (c === '\\' && q !== "'") {
+      if (str[i + 1] === '\n') { i++; continue; }
+      if (str[i + 1] === '\\') { cur.push('\\\\'); any = true; i++; continue; }
+    }
     if (q) { if (c === q) { q = ''; } else cur.push(c); any = true; continue; }
     if (c === "'" || c === '"') { q = c; any = true; continue; }
     if (cmdWs(c)) { if (any) { tokens.push(rawWords ? str.slice(start, i) : cur.join('')); cur = []; any = false; } continue; }

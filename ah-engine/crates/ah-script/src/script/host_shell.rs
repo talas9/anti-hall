@@ -31,7 +31,20 @@ fn shell_blank(c: char) -> bool {
 pub fn tokenize(segment: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let (mut cur, mut q, mut any) = (String::new(), None::<char>, false);
-    for c in segment.chars() {
+    let mut chars = segment.chars().peekable();
+    while let Some(c) = chars.next() {
+        // outside single quotes the shell takes out a backslash-newline, joining the lines; `\\` is a literal backslash, so the
+        // newline after it stays
+        if c == '\\' && q != Some('\'') {
+            if chars.next_if_eq(&'\n').is_some() {
+                continue;
+            }
+            if chars.next_if_eq(&'\\').is_some() {
+                cur.push_str("\\\\");
+                any = true;
+                continue;
+            }
+        }
         if let Some(open) = q {
             if c == open {
                 q = None;
@@ -62,13 +75,16 @@ pub fn tokenize(segment: &str) -> Vec<String> {
     tokens
 }
 
-/// `extractSubstitutionsRaw`: the walk that reads comments as text, plus whatever only a second walk that skips them finds (an
-/// apostrophe in a comment opens a quote in the first one and hides every substitution after it). The union only ever adds.
+/// `extractSubstitutionsRaw`: the walk that reads comments as text, plus whatever only another walk finds: one that skips
+/// comments (an apostrophe in a comment opens a quote in the first walk and hides every substitution after it), and both again on
+/// the text with each backslash-newline taken out (`$\<NL>(cmd)`). The union only ever adds.
 pub fn substitutions(text: &str) -> Vec<String> {
     let mut found = substitutions_walk(text, false);
-    if text.contains('#') {
+    let joined = text.contains("\\\n").then(|| text.replace("\\\n", ""));
+    for (t, comments) in [(Some(text), true), (joined.as_deref(), false), (joined.as_deref(), true)] {
+        let Some(t) = t.filter(|t| !comments || t.contains('#')) else { continue };
         let mut have = found.clone();
-        for s in substitutions_walk(text, true) {
+        for s in substitutions_walk(t, comments) {
             match have.iter().position(|h| *h == s) {
                 Some(i) => {
                     have.swap_remove(i);
@@ -283,8 +299,13 @@ pub fn split_detailed(text: &str) -> (Vec<String>, Vec<&'static str>) {
             continue;
         }
         if c == '\\' && (c2 == Some('\n') || (c2 == Some('\r') && cmd.get(i + 2) == Some(&'\n'))) {
-            sp.cur.push(' ');
-            i += if c2 == Some('\r') { 3 } else { 2 };
+            // a backslash-newline is taken out, as the shell does; the CR LF form keeps its old reading (a blank)
+            if c2 == Some('\r') {
+                sp.cur.push(' ');
+                i += 3;
+            } else {
+                i += 2;
+            }
             esc_end = i as i64;
             continue;
         }
@@ -523,6 +544,19 @@ mod tests {
         for cmd in ["echo a#'$(no)'", "echo \\ #'$(no)'", "echo \"# \" '$(no)'", "echo ${#x} '$(no)'"] {
             assert!(substitutions(cmd).is_empty(), "{cmd:?}: {:?}", substitutions(cmd));
         }
+    }
+
+    /// A backslash-newline joins the two lines into one word outside single quotes, as the shell does.
+    #[test]
+    fn a_backslash_newline_joins_the_word() {
+        let cmd = "git push --fo\\\nrce && x \"a\\\nb\" 'c\\\nd' $\\\n(sub) e\\\\\nf";
+        let (segs, _) = split_detailed(cmd);
+        assert_eq!(tokenize(&segs[0]), ["git", "push", "--force"]);
+        assert_eq!(tokenize("x \"a\\\nb\" 'c\\\nd'"), ["x", "ab", "c\\\nd"]);
+        assert_eq!(tokenize("--fo\\\nrce a \\\n b"), ["--force", "a", "b"]);
+        assert_eq!(tokenize("e\\\\\nf"), ["e\\\\", "f"]);
+        assert!(substitutions(cmd).contains(&"sub".to_string()), "{:?}", substitutions(cmd));
+        assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree");
     }
 
     /// Words split on the shell's blanks only (space, tab, newline): sh, bash and zsh keep CR, VT, FF, a no-break space and every

@@ -2986,15 +2986,18 @@ function cmdBuildTables() {
 
 var parseHeredocAt = shellScan.parseHeredocAt;
 
-// The walk that reads comments as text, plus whatever only a second walk that skips them finds (host_shell.rs substitutions).
+// The walk that reads comments as text, plus whatever only another walk finds (host_shell.rs substitutions).
 function extractSubstitutionsJs(s) {
   const found = extractSubstitutionsWalkJs(s, false);
-  if (s.indexOf('#') < 0) return found;
-  const have = found.slice();
-  for (const x of extractSubstitutionsWalkJs(s, true)) {
-    const i = have.indexOf(x);
-    if (i < 0) found.push(x);
-    else have.splice(i, 1);
+  const joined = s.indexOf('\\\n') < 0 ? null : s.split('\\\n').join('');
+  for (const [t, comments] of [[s, true], [joined, false], [joined, true]]) {
+    if (t === null || (comments && t.indexOf('#') < 0)) continue;
+    const have = found.slice();
+    for (const x of extractSubstitutionsWalkJs(t, comments)) {
+      const i = have.indexOf(x);
+      if (i < 0) found.push(x);
+      else have.splice(i, 1);
+    }
   }
   return found;
 }
@@ -3117,9 +3120,10 @@ function splitSegmentsDetailedJs(cmd) {
     if (c === "'") { inSingle = true; cp.push(c); i++; continue; }
     if (c === '"') { inDouble = true; cp.push(c); i++; continue; }
 
-    // Line continuation: backslash-newline joins lines.
+    // Line continuation: a backslash-newline is taken out, as the shell does; the CR LF form keeps its old reading (a blank).
     if (c === '\\' && (c2 === '\n' || (c2 === '\r' && cmd[i + 2] === '\n'))) {
-      cp.push(' '); i += (c2 === '\r') ? 3 : 2; escEnd = i; continue;
+      if (c2 === '\r') { cp.push(' '); i += 3; } else i += 2;
+      escEnd = i; continue;
     }
     // Outside quotes a backslash escapes the NEXT character: `\"`/`\'` are
     // literal quote chars (no quote state change) and `\;`/`\|`/`\&` are

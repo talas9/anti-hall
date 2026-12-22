@@ -135,7 +135,8 @@ function bbQuotes(text) {
     var s = text.slice(spans[i][0], spans[i][1]), lead = text.slice(at, spans[i][0]);
     if (s.charAt(0) === '\\') escaped = true;
     if (s.charAt(0) === '$') s = s.slice(1).replace(/\\[\s\S]/g, '__');
-    else if (s.charAt(0) === '"') s = s.replace(/\\[\s\S]/g, '__');
+    // a backslash-newline inside double quotes is taken out, so a word split that way is one (T-1148)
+    else if (s.charAt(0) === '"') s = s.replace(/\\([\s\S])/g, function (m, next) { return next === '\n' ? '' : '__'; });
     bare += lead + 'x';
     words += lead + s;
     at = spans[i][1];
