@@ -154,6 +154,7 @@ test('the rendered refusal of a long title holds the whole command', () => {
   const h = hygiene(context());
   const reason = rendered(h, 'Investigate why the nightly import job writes duplicate rows into the ledger table');
   assert.match(reason, /TaskCreate subject="T-1 \[P1\] [^"]+", rest in description/);
+  assert.ok(reason.includes('(max ' + SUBJECT_MAX + ' characters)'), 'the limit is named: ' + reason);
   assert.ok(Object.values(h.files).some((f) => f.includes('into the ledger table')), 'the whole title is saved');
 });
 

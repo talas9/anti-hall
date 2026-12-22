@@ -2337,8 +2337,8 @@ min = 8
 max = 40
 
 [task_window.what_format]
-doc = "Block: the subject is not in the window form; `{subject}` is the subject given (cut)."
-value = "task subject \"{subject}\" is not `T-<n> [P<0-3>] title`."
+doc = "Block: the subject is not in the window form; `{subject}` is the subject given (cut), `{max}` the longest subject allowed (handover.taskSubjectMax)."
+value = "task subject \"{subject}\" is not `T-<n> [P<0-3>] title` (max {max} characters)."
 
 [task_window.instead_format]
 doc = "The step that clears the malformed-subject block, as the generated rules reference lists it (the block itself shows instead_create or instead_rename with the exact subject)."

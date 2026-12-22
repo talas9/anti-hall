@@ -545,7 +545,7 @@ function twPreRun(p, tool, inp, box) {
     }
     // a subject within the limit and a real priority: it is ready to paste (a rename keeps the task's own number)
     var base = st0 || twNew(sid), keepN = !isCreate && target !== null ? twParse(target.content) : null;
-    var whatFormat = twR('what_format', { subject: tk.oneLine(subject, ah.cfgNum('task_window.title_max')) });
+    var whatFormat = twR('what_format', { subject: tk.oneLine(subject, ah.cfgNum('task_window.title_max')), max: ah.settings.num('ctxbudget.set_h_task_subject') });
     // a resumed session with saved tasks still to load is told their subjects, not a new number (unless this is one of them)
     var missing = isCreate && base.resumed === true ? twUnloaded(base, twLiveNs((live || []).filter(tk.isOpen))) : [];
     var full = twNorm(twTitleOf(subject, Number.MAX_SAFE_INTEGER).title);
