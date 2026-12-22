@@ -467,8 +467,6 @@ function twSaveRow(st, pr, state, extra, now, live) {
   return { row: it, changed: changed };
 }
 
-function twSave(st, pr, state, extra, now, live) { return twSaveRow(st, pr, state, extra, now, live).changed; }
-
 // The resume check of a session with no store yet: the predecessor's store (adopted), or the predecessor's markdown snapshot (to be
 // imported by tasks-reconcile). {adopt: store} | {importPath} | null.
 function twResume(sp, sid, now) {
