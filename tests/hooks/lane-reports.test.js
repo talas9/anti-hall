@@ -59,6 +59,25 @@ test('an agent may ask for a clear of its own session; a subagent, which shares 
   assert.equal(gate.run(ENGINE_BIN + ' handovers search clear', 'subagent'), null);
 });
 
+test('a force-stop is refused to a subagent and left to the main session; a plain stop is as before', () => {
+  const full = '/Users/x/.anti-hall/ah-engine/bin/' + ENGINE_BIN, id = 'sess-1';
+  for (const harness of [null, { ownerAgentLock: true }]) {
+    const gate = roleGate(harness);
+    for (const bin of [ENGINE_BIN, full]) {
+      for (const rest of ['agents stop ' + id + ' --force --reason "stuck"', 'agents stop --force ' + id + ' --reason stuck',
+        'agents --force stop ' + id, 'agents --json stop ' + id + ' --force', 'agents stop ' + id + ' --force=true']) {
+        const c = bin + ' ' + rest;
+        assert.match(gate.run(c, 'subagent') || '', /report the stuck session to your lead/, c);
+        assert.equal(gate.run(c, 'main'), null, 'main: ' + c);
+      }
+    }
+  }
+  const gate = roleGate(null);
+  for (const rest of ['agents stop ' + id, 'agents stop ' + id + ' --reason "no --force here"', 'agents send ' + id + ' --stop-request', 'agents status']) {
+    assert.equal(gate.run(ENGINE_BIN + ' ' + rest, 'subagent'), null, rest);
+  }
+});
+
 test('a hook client call of only a version or help flag feeds no hook event', () => {
   const HOOK = 'ah-' + 'hook', gate = roleGate(null), bin = '~/.anti-hall/bin/' + HOOK;
   for (const ok of [bin + ' --version', HOOK + ' --help', bin + ' --version 2>&1 | head -1', 'ls && ' + HOOK + ' --version', HOOK + ' doctor']) {
