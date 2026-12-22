@@ -34,6 +34,21 @@ fn a_failed_continuation_reports_once() {
     check_rotation("resume_failed");
 }
 
+#[test]
+fn a_worker_reply_survives_job_restarts_without_replaying_input() {
+    check_rotation("reply");
+}
+
+#[test]
+fn a_worker_busy_after_the_prompt_is_resumed() {
+    check_rotation("working");
+}
+
+#[test]
+fn an_idle_worker_fails_once_only_after_a_readable_observation() {
+    check_rotation("idle");
+}
+
 fn check_rotation(case: &str) {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     let w = World::new(case);
@@ -82,6 +97,77 @@ fn check_rotation(case: &str) {
     };
     let done = json!({"sessionId":sid,"cwd":wt,"handover":h,"doneAt":mtime,"mtimeMs":mtime});
     std::fs::write(dir.join(format!("done-{sid}.json")), done.to_string()).unwrap();
+    let outcomes = || {
+        let log = dir.join(ah_engine::defaults::text("auto_rotate.ledger_file"));
+        std::fs::read_to_string(log)
+            .unwrap()
+            .lines()
+            .map(|l| {
+                let row: Value = serde_json::from_str(l).unwrap();
+                assert_eq!(row["chatId"], worker_id());
+                row["outcome"].as_str().unwrap().to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    if matches!(case, "reply" | "working" | "idle") {
+        let next = "99999999-aaaa-4444-bbbb-000000000001";
+        let marker = dir.join(format!("marker-{}.json", worker_id()));
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&marker).unwrap()).unwrap();
+        let write = |m: &Value| std::fs::write(&marker, m.to_string()).unwrap();
+        // Each job runs in a fresh process, including duplicate ticks at the boundaries.
+        request(true);
+        job();
+        assert_eq!(outcomes(), ["sent"]);
+        session(next);
+        job();
+        job();
+        assert_eq!(outcomes(), ["sent", "verified", "resume_sent"]);
+        assert!(ah_engine::autorotate::has_pending(&w.home));
+        let mut m = read();
+        assert_eq!(m["resumeSessionId"], next);
+        let poked = m["pokedAt"].as_u64().unwrap();
+        let projects = w.dir.join("profile/projects/worker");
+        std::fs::create_dir_all(&projects).unwrap();
+        let activity = |id: &str, ts: u64| {
+            let row = json!({"type":"assistant","sessionId":id,"timestamp":ts,"message":{"role":"assistant","content":"working"}});
+            std::fs::write(projects.join(format!("{id}.jsonl")), format!("{row}\n")).unwrap();
+        };
+        if case == "idle" {
+            m["pokedAt"] = json!(poked - ah_engine::defaults::num("auto_rotate.marker_max_age_ms") - 1);
+            write(&m);
+            session(sid);
+            job();
+            assert_eq!(outcomes(), ["sent", "verified", "resume_sent"]);
+            assert!(w.primary_notices().is_empty());
+            session(next);
+            let mut retry = read();
+            assert!(retry["listFailedAt"].is_number());
+            retry["listFailedAt"] = json!(0);
+            write(&retry);
+            job();
+            job();
+            notices("resume_failed");
+            assert_eq!(outcomes(), ["sent", "verified", "resume_sent", "resume_failed"]);
+        } else {
+            activity(sid, poked + 1);
+            activity(next, poked - 1);
+            job();
+            assert_eq!(outcomes(), ["sent", "verified", "resume_sent"]);
+            if case == "working" {
+                std::fs::write(w.dir.join("busy"), "").unwrap();
+            } else {
+                activity(next, poked + 1);
+            }
+            job();
+            job();
+            assert_eq!(outcomes(), ["sent", "verified", "resume_sent", "resumed"]);
+            assert_eq!(ah_engine::autorotate::last_rotation(&w.home).unwrap().0, "resumed");
+        }
+        assert!(!ah_engine::autorotate::has_pending(&w.home));
+        assert_eq!(w.calls().matches("terminal send").count(), 2);
+        assert_eq!(w.calls().matches("--text Continue from").count(), 1);
+        return;
+    }
     if case != "clear" {
         let out = request(true);
         assert!(w.calls().contains("--text /clear --enter"), "{out}");
@@ -98,6 +184,12 @@ fn check_rotation(case: &str) {
         assert!(out.contains(case), "{out}");
         job();
         notices(case);
+        if case == "resume_failed" {
+            assert_eq!(outcomes(), ["sent", "verified", "resume_failed"]);
+        } else {
+            assert_eq!(outcomes(), ["sent", "unverified"]);
+        }
+        assert!(!ah_engine::autorotate::has_pending(&w.home));
         assert_eq!(w.calls().matches("terminal send").count(), if case == "unverified" { 1 } else { 2 });
         return;
     }

@@ -330,7 +330,9 @@ fn prompt(id: &str, text: &str, base_env: &HashMap<String, String>) -> Full {
 /// The marker of a new context that got its prompt and has not been seen to reply.
 fn awaiting_reply(m: Option<&Map<String, Value>>) -> bool {
     m.is_some_and(|m| {
-        !m.contains_key("workerId")
+        // Older terminal markers have no confirmed replacement identity. Never
+        // attach an old prompt (including an already reported failure) to a new worker.
+        (!m.contains_key("workerId") || m.contains_key("resumeSessionId"))
             && m.contains_key("pokedAt")
             && !m.contains_key("resumedAt")
             && !m.contains_key("gaveUpAt")
@@ -347,6 +349,36 @@ fn reply_due(m: Option<&Map<String, Value>>, now_ms: u64) -> bool {
         })
 }
 
+enum ReplyState {
+    Active,
+    Idle,
+    Gone,
+}
+
+fn chat_reply(home: &Path, id: &str, m: &Map<String, Value>, poked: u64, base_env: &HashMap<String, String>) -> Option<ReplyState> {
+    let list = op_full(defaults::text("auto_rotate.op_list"), &[], &op_env(id, base_env), None, Caller::Agent);
+    let row = list.rows.iter().find(|r| r.get("session_id").and_then(Value::as_str) == Some(id));
+    if !list.call.ok || (list.truncated && row.is_none()) {
+        return None;
+    }
+    let Some(r) = row else { return Some(ReplyState::Gone) };
+    let idle = defaults::list("auto_rotate.idle_states").contains(&r.get("state").and_then(Value::as_str).unwrap_or_default());
+    let moved = r.get("updated_at").and_then(time_ms).is_some_and(|u| u > poked as f64);
+    // Activity on the old thread does not acknowledge a Codex resume.
+    let replaced = m.get("codex") != Some(&Value::Bool(true))
+        || native::user_dir(home, base_env).is_some_and(|d| native::replaced(&d, id, m.get("sessionId").and_then(Value::as_str)));
+    Some(if (!idle || moved) && replaced { ReplyState::Active } else { ReplyState::Idle })
+}
+
+fn worker_reply(home: &Path, id: &str, m: &Map<String, Value>, poked: u64) -> Option<ReplyState> {
+    let session = m.get("resumeSessionId")?.as_str()?;
+    if m.get("workerId")?.as_str()? != id || session == m.get("sessionId")?.as_str()? {
+        return None;
+    }
+    let active = crate::agents::cmw::rotation_reply(home, id, m.get("cwd")?.as_str()?, session, poked)?;
+    Some(if active { ReplyState::Active } else { ReplyState::Idle })
+}
+
 /// Record `resumed` (`resumedAt`) for a new context that took its prompt: its chat row is not idle (a first turn that is still running
 /// counts) or it was updated after the prompt (a reply, or any activity of the new session). `resume_failed` (`gaveUpAt`, in sight of the
 /// owner) only when the list answered, the chat is there, it is idle, nothing moved since the prompt and `auto_rotate.marker_max_age_ms`
@@ -357,35 +389,31 @@ fn replies(home: &Path, dir: &Path, now_ms: u64, base_env: &HashMap<String, Stri
     for (id, path) in marker_files(dir) {
         let Some(m) = read_object(&path).filter(|m| reply_due(Some(m), now_ms)) else { continue };
         let poked = m.get("pokedAt").and_then(Value::as_u64).unwrap_or(0);
-        let list = op_full(defaults::text("auto_rotate.op_list"), &[], &op_env(&id, base_env), None, Caller::Agent);
-        let row = list.rows.iter().find(|r| r.get("session_id").and_then(Value::as_str) == Some(id.as_str()));
-        if !list.call.ok || (list.truncated && row.is_none()) {
-            // the chat's state is unknown: no verdict either way. The next look waits `auto_rotate.reply_list_backoff_ms`, and a list that
-            // still fails `auto_rotate.reply_unknown_after_ms` after the prompt ends the watch as unknown: no notice, no second prompt
+        let worker = m.contains_key("workerId");
+        let at = if worker {
+            if now_ms <= poked {
+                continue; // do not inspect the screen in the tick that typed the continuation
+            }
+            let Some(at) = m.get("requestedAt").and_then(Value::as_f64) else { continue };
+            at
+        } else {
+            now_ms as f64
+        };
+        let state = if worker { worker_reply(home, &id, &m, poked) } else { chat_reply(home, &id, &m, poked, base_env) };
+        let Some(state) = state else {
+            // Unknown state backs off, then ends silently. It never authorizes more input.
             let mut marker = Value::Object(m);
             let ended = now_ms.saturating_sub(poked) > defaults::num("auto_rotate.reply_unknown_after_ms");
             set(&mut marker, if ended { "unknownAt" } else { "listFailedAt" }, json!(now_ms));
             crate::discard::harmless(write_file(&path, &marker.to_string())); // keep: unwritten, the next tick looks again and writes it then
             continue;
-        }
+        };
         let aged = now_ms.saturating_sub(poked) > defaults::num("auto_rotate.marker_max_age_ms");
-        let (key, mark) = match row {
-            Some(r) => {
-                let idle = defaults::list("auto_rotate.idle_states").contains(&r.get("state").and_then(Value::as_str).unwrap_or_default());
-                let moved = r.get("updated_at").and_then(time_ms).is_some_and(|u| u > poked as f64);
-                // Activity on the old thread does not acknowledge a Codex resume.
-                let replaced = m.get("codex") != Some(&Value::Bool(true))
-                    || native::user_dir(home, base_env).is_some_and(|d| native::replaced(&d, &id, m.get("sessionId").and_then(Value::as_str)));
-                if (!idle || moved) && replaced {
-                    ("resumed", "resumedAt")
-                } else if aged {
-                    ("resume_failed", "gaveUpAt")
-                } else {
-                    continue;
-                }
-            }
-            None if aged => ("", "goneAt"),
-            None => continue,
+        let (key, mark) = match state {
+            ReplyState::Active => ("resumed", "resumedAt"),
+            ReplyState::Idle if aged => ("resume_failed", "gaveUpAt"),
+            ReplyState::Gone if aged => ("", "goneAt"),
+            _ => continue,
         };
         let mut marker = Value::Object(m);
         set(&mut marker, mark, json!(now_ms));
@@ -396,7 +424,10 @@ fn replies(home: &Path, dir: &Path, now_ms: u64, base_env: &HashMap<String, Stri
             continue;
         }
         let d = Done { id, outcome: outcome(key), detail: String::new() };
-        record(dir, &d, now_ms as f64, now_ms);
+        record(dir, &d, at, now_ms);
+        if worker && key == "resume_failed" {
+            worker_notice(home, &d, at);
+        }
         out.push(d);
     }
     out
@@ -548,7 +579,7 @@ fn handle(
             return done("in_flight", String::new());
         }
         let mut sent = false;
-        let send = crate::agents::cmw::rotate_terminal(home, id, cwd, session, None, || {
+        let send = crate::agents::cmw::rotate_terminal(home, id, cwd, session, None, |_| {
             if unsettled(handover, crate::health::now_ms()).is_some()
                 || req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_none_or(|m| m > at + slack)
                 || read_object(&dir.join(file_name("auto_rotate.request_prefix", id))).as_ref() != Some(req)
@@ -715,17 +746,31 @@ fn resume_terminals(home: &Path, dir: &Path, now: u64, timeout: u64) -> Vec<Done
             }
             let cwd = req.get("cwd").and_then(Value::as_str).unwrap_or_default();
             let mut attempted = false;
-            let result = crate::agents::cmw::rotate_terminal(home, &id, cwd, old, Some(&file), || {
-                m.insert("clearedAt".into(), json!(now));
-                m.insert("pokedAt".into(), json!(now));
+            let result = crate::agents::cmw::rotate_terminal(home, &id, cwd, old, Some(&file), |current| {
+                // The callback runs only after proving a new session on this exact process.
+                let poked = crate::health::now_ms();
+                m.insert("clearedAt".into(), json!(poked));
+                m.insert("pokedAt".into(), json!(poked));
+                m.insert("resumeSessionId".into(), json!(current));
                 attempted = write_file(&path, &Value::Object(m.clone()).to_string()).is_ok();
                 attempted
             });
             if !attempted {
                 continue;
             }
-            key = if result.is_ok() { "resume_sent" } else { "resume_failed" };
-            detail = result.err().unwrap_or_default();
+            let verified = Done { id: id.clone(), outcome: outcome("verified"), detail: String::new() };
+            record(dir, &verified, at, now);
+            out.push(verified);
+            if let Err(why) = result {
+                key = "resume_failed";
+                detail = why;
+                m.insert("gaveUpAt".into(), json!(now));
+                if write_file(&path, &Value::Object(m).to_string()).is_err() {
+                    continue; // the durable prompt intent still prevents any replay
+                }
+            } else {
+                key = "resume_sent";
+            }
         } else {
             m.insert("unverifiedAt".into(), json!(now));
             if write_file(&path, &Value::Object(m).to_string()).is_err() {

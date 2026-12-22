@@ -993,9 +993,101 @@ fn verify_target(ctx: &Ctx, rec: &cm::Record) -> Result<(), Failed> {
     Ok(())
 }
 
+/// A blank prompt can still have a busy indicator. A stale screen, draft or
+/// later cursor is inconclusive for both the send gate and the reply watch.
+fn rotation_busy(rows: &[Value]) -> Option<bool> {
+    let screen = live_screen(rows)?;
+    if screen.get("draft").is_some_and(|draft| draft.as_str() != Some("")) {
+        return None;
+    }
+    let lines = tail_text(screen.get("tail")?)?;
+    let prompt = regex::Regex::new(defaults::shipped("auto_rotate.terminal_prompt_re").as_str()?).ok()?;
+    let status = lines.get(prompt.find_iter(&lines).last()?.end()..)?;
+    if status.contains(defaults::text("auto_rotate.terminal_cursor")) {
+        return None;
+    }
+    Some(status.contains(defaults::text("auto_rotate.terminal_busy")))
+}
+
+/// A completed first turn may be idle by the time the scheduler runs. Look
+/// under the bound process's profile, never the scheduler's. Metadata writes
+/// and the continuation prompt itself are not evidence of an assistant turn.
+fn worker_replied(pid: u32, session: &str, poked: u64) -> Option<bool> {
+    use std::io::Read as _;
+    let t = defaults::shipped("cm.transcript");
+    let projects = crate::meshw::cm_proof::config_dir(pid)?.join(t.str_field("projects"));
+    let name = format!("{session}{}", t.str_field("ext"));
+    let dirs = match std::fs::read_dir(projects) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(false),
+        other => other.ok()?,
+    };
+    for dir in dirs {
+        let dir = dir.ok()?;
+        if !dir.file_type().ok()?.is_dir() {
+            continue;
+        }
+        let path = dir.path().join(&name);
+        let meta = match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            other => other.ok()?,
+        };
+        if !meta.is_file() {
+            return None;
+        }
+        let cap = u64::try_from(t.get("head_bytes")?.as_integer()?).ok()?;
+        let mut head = Vec::new();
+        std::fs::File::open(path).ok()?.take(cap).read_to_end(&mut head).ok()?;
+        for line in head.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+            let row = serde_json::from_slice::<Value>(line).ok()?;
+            if row[t.str_field("session_field")].as_str() == Some(session)
+                && row[t.str_field("type_field")].as_str() == Some(defaults::text("transcript.ev_role_assistant"))
+            {
+                let ts = &row["timestamp"];
+                if ts.as_f64().or_else(|| ah_core::isotime::iso_ms(ts.as_str()?))? > poked as f64 {
+                    return Some(true);
+                }
+            }
+        }
+        // An incomplete read cannot establish inactivity.
+        return (meta.len() == head.len() as u64).then_some(false);
+    }
+    Some(false)
+}
+
+/// Observe only the session confirmed before the continuation. Never send
+/// input or use a workspace heartbeat (which can belong to another session).
+pub fn rotation_reply(home: &Path, id: &str, cwd: &str, session: &str, poked: u64) -> Option<bool> {
+    let rec = cm::read(home, id)?;
+    if rec.cwd != cwd || rec.state != defaults::text("cm.state_running") {
+        return None;
+    }
+    let p = rec.process.as_ref()?;
+    let binding = crate::meshw::cm_proof::Binding { pid: p.pid, start: p.start, session_uuid: rec.session_uuid.clone() };
+    let current = || crate::meshw::cm_proof::current_session(&binding, &rec).as_deref() == Some(session);
+    if !current() {
+        return None;
+    }
+    let replied = worker_replied(p.pid, session, poked);
+    if replied == Some(true) {
+        return replied;
+    }
+    let mut ctx = Ctx::current().ok()?;
+    if ctx.home() != home {
+        return None;
+    }
+    ctx.recorded = Some(rec.adapter.clone());
+    verify_target(&ctx, &rec).ok()?;
+    let rows = ctx.op("terminal.read", &[("id", rec.handle.as_deref()?)], &[], Caller::Agent, cwd).ok()?;
+    let busy = rotation_busy(&rows)?;
+    if !current() {
+        return None;
+    }
+    if busy { Some(true) } else { replied }
+}
+
 /// Submit only the two rotation inputs. The scheduler durably records intent in before_send.
 /// A successful /clear alone never authorizes the continuation. A different live session is required.
-pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handover: Option<&str>, before_send: impl FnOnce() -> bool) -> Result<(), String> {
+pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handover: Option<&str>, before_send: impl FnOnce(&str) -> bool) -> Result<(), String> {
     let denied = || defaults::text("auto_rotate.terminal_refused").to_string();
     let mut ctx = Ctx::current().map_err(|e| e.1)?;
     if ctx.home() != home || !cm::valid_id(id) {
@@ -1033,22 +1125,13 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
         return Err(denied());
     }
     let screen = ctx.op("terminal.read", &[("id", handle)], &[], Caller::Agent, cwd).map_err(|e| e.1)?;
-    let screen = live_screen(&screen).ok_or_else(denied)?;
-    if screen.get("draft").is_some_and(|draft| draft.as_str() != Some("")) {
-        return Err(denied());
-    }
-    let tail = screen.get("tail").ok_or_else(denied)?;
-    let lines = tail_text(tail).ok_or_else(denied)?;
-    let prompt = regex::Regex::new(defaults::shipped("auto_rotate.terminal_prompt_re").as_str().ok_or_else(denied)?).map_err(|_| denied())?;
-    let empty = prompt.find_iter(&lines).last().ok_or_else(denied)?;
-    let status = &lines[empty.end()..];
-    if status.contains(defaults::text("auto_rotate.terminal_cursor")) || status.contains(defaults::text("auto_rotate.terminal_busy")) {
+    if rotation_busy(&screen) != Some(false) {
         return Err(denied());
     }
     let generation = rec.process.as_ref().ok_or_else(denied)?;
     let binding = crate::meshw::cm_proof::Binding { pid: generation.pid, start: generation.start, session_uuid: rec.session_uuid.clone() };
     let current = crate::meshw::cm_proof::current_session(&binding, &rec).ok_or_else(denied)?;
-    if (current == previous) != handover.is_none() || !before_send() {
+    if (current == previous) != handover.is_none() || !before_send(&current) {
         return Err(denied());
     }
     ctx.op(method.str_field("op"), &[("id", handle), ("text", &text)], &[], Caller::Automatic(method.str_field("kind").to_string()), cwd)
