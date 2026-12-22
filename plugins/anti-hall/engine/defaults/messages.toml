@@ -1056,7 +1056,7 @@ doc = "Selftest reason: the wall-clock backstop could not be armed."
 value = "cannot arm the wall-clock backstop"
 
 [msg.client_ack_timeout]
-doc = "Health-log and exchange text: the daemon did not acknowledge a request within wire.ack_timeout_ms."
+doc = "Exchange timeout when the daemon did not acknowledge a request within wire.ack_timeout_ms."
 value = "no ACK(req) from the daemon"
 
 [msg.reply_busy_detail]

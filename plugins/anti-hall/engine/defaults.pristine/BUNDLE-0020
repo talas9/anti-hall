@@ -649,7 +649,7 @@ doc = "The environment variable naming who asked for a write (the web server set
 value = "AH_WEB_ACTOR"
 |AH-END
 |AH-ENTRY-0
-wire.toml	12894	90adeec744f10c82774c4f08a82662e4fc4f459cda9ea9cde074ca280251ddb3
+wire.toml	13108	e06f6a349256515205568bd950f34ccdebed2aec433d1af0d9cde25e56c51c59
 # The ack protocol between the hook client (the process the launcher starts) and the daemon, and the phase telemetry it carries.
 # A request that opts in sends its byte length in the head line's pre-release suffix (old daemons ignore everything after the first `-`
 # of the version, so they stay compatible); the daemon answers ACK(req) as soon as the request is read and parsed, the client answers
@@ -683,6 +683,13 @@ doc = "Rotate the hook attempt log at this size. Zero disables tracing."
 value = 1048576
 unit = "bytes"
 min = 0
+
+[wire.trace_wait_ms]
+doc = "Maximum client wait for the entire diagnostic batch after handing over a hook verdict. A slow writer is abandoned. Zero skips the client trace."
+value = 10
+unit = "ms"
+min = 0
+max = 50
 
 [wire.trace_keep]
 doc = "Number of rotated hook attempt logs to keep in addition to the active one."

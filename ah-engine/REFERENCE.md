@@ -16593,6 +16593,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `wire.trace_file` | `hook-attempts.ndjson` |  |  | State directory log of lost, late and retried hook attempts, independent of the health log trim lock. Join hook_client and hook_daemon by request_id and retry. daemon_id joins daemon-local failure records. The hook result cannot prove external command execution. |
 | `wire.trace_keep` | `1` |  |  | Number of rotated hook attempt logs to keep in addition to the active one. |
 | `wire.trace_max_bytes` | `1048576` |  | bytes | Rotate the hook attempt log at this size. Zero disables tracing. |
+| `wire.trace_wait_ms` | `10` |  | ms | Maximum client wait for the entire diagnostic batch after handing over a hook verdict. A slow writer is abandoned. Zero skips the client trace. |
 | `wire.why_closed` | `closed` |  |  | Why text: the client closed the connection without ACK(res). |
 | `wire.why_garbled` | `garbled` |  |  | Why text: the bytes after the reply were not an ACK(res) line. |
 | `wire.why_timeout` | `timeout` |  |  | Why text: no ACK(res) arrived within wire.res_wait_ms. |
@@ -17853,7 +17854,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.cli_reply_failed` | Printed in place of a report when a daemon is running but its reply could not be read (too large, cut off or late); `--json` output carries running=true, reply=false. |
 | `msg.cli_unknown` | Printed to stderr for an unknown command. Placeholder: {command}. |
 | `msg.cli_usage` | Usage text for an unknown or missing subcommand. The command list is generated from the command registry. |
-| `msg.client_ack_timeout` | Health-log and exchange text: the daemon did not acknowledge a request within wire.ack_timeout_ms. |
+| `msg.client_ack_timeout` | Exchange timeout when the daemon did not acknowledge a request within wire.ack_timeout_ms. |
 | `msg.client_bad_frame` | Exchange failure when the reply frame was damaged. Placeholder: {err}. |
 | `msg.client_bad_socket` | Exchange failure when the socket path is not a socket owned by this user. |
 | `msg.client_closed_before_ack` | Exchange text: the daemon closed the connection before it acknowledged the request. |

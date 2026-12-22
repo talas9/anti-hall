@@ -435,8 +435,16 @@ fn note_reply_fail_open(reason: &str, check: &str, request_id: Option<String>, c
 
 /// Only an exceptional exchange survives the handoff to the hook output path.
 /// The outer watchdog shares the current attempt with the socket thread.
-#[derive(Clone, Copy)]
+#[derive(Default)]
+struct Sent {
+    last: Option<crate::wire::Attempt>,
+    // At most wire.max_retries entries, no filesystem operations on the resend path.
+    retries: Vec<(crate::wire::Attempt, u128)>,
+}
+
+#[derive(Clone)]
 struct Trace {
+    sent: std::sync::Arc<std::sync::Mutex<Sent>>,
     attempt: crate::wire::Attempt,
     phase: &'static str,
     ack_timeout: bool,
@@ -445,10 +453,10 @@ struct Trace {
 
 impl Trace {
     fn new() -> Self {
-        Self { attempt: crate::wire::Attempt::first(), phase: "connect", ack_timeout: false, fail_open: false }
+        Self { sent: Default::default(), attempt: crate::wire::Attempt::first(), phase: "connect", ack_timeout: false, fail_open: false }
     }
 
-    fn reason(self, reply: &Exch) -> &'static str {
+    fn reason(&self, reply: &Exch) -> &'static str {
         match reply {
             Exch::Reply(Kind::Ok, _) if self.fail_open => "fail_open_reply",
             Exch::Reply(Kind::Ok, _) if self.ack_timeout => "late_ack_reply",
@@ -470,8 +478,21 @@ thread_local! {
 }
 
 /// Log only after the reply was handed over. A hook that passes cannot prove the host ran the command.
-pub fn record_hook_outcome(o: &Outcome) {
-    let Some((trace, reason, elapsed)) = LAST_TRACE.take() else { return };
+pub fn record_hook_outcome(o: &Outcome) -> i32 {
+    finish_trace(o, |id, reason, phase, elapsed, result| id.log("hook_client", reason, phase, elapsed, result))
+}
+
+// The launcher must receive the verdict even when the filesystem stalls.
+// Detach the writer after a single short wait for the entire batch.
+fn finish_trace(o: &Outcome, emit: impl Fn(crate::wire::Attempt, &str, &str, u128, &str) + Send + 'static) -> i32 {
+    let Some((trace, reason, elapsed)) = LAST_TRACE.take() else { return o.code };
+    if !defaults::has("wire.trace_wait_ms") {
+        return o.code;
+    }
+    let wait = defaults::millis("wire.trace_wait_ms");
+    if wait.is_zero() {
+        return o.code;
+    }
     let result = if o.code == 2 || crate::hookcfg::combine::json_blocks(&o.out) {
         "block"
     } else if o.code == 0 {
@@ -479,7 +500,22 @@ pub fn record_hook_outcome(o: &Outcome) {
     } else {
         "other_exit"
     };
-    trace.attempt.log("hook_client", reason, trace.phase, elapsed, result);
+    let (tx, rx) = mpsc::channel();
+    let start = Instant::now();
+    let writer = std::thread::Builder::new().spawn(move || {
+        let sent = std::mem::take(&mut *trace.sent.lock().unwrap_or_else(|e| e.into_inner()));
+        for (id, ms) in sent.retries {
+            emit(id, "ack_timeout", "ack", ms, "retry");
+        }
+        if let Some(id) = sent.last {
+            emit(id, reason, trace.phase, elapsed, result);
+        }
+        crate::discard::harmless(tx.send(())); // keep: the client may already have exited
+    });
+    if writer.is_ok() {
+        crate::discard::harmless(rx.recv_timeout(wait.saturating_sub(start.elapsed()))); // keep: prefer a missing diagnostic to a late refusal
+    }
+    o.code
 }
 
 /// A timeout describes the socket before heartbeat reads or descheduling.
@@ -501,6 +537,18 @@ enum Once {
 }
 
 fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, trace: &mut Trace) -> Once {
+    once_ack_with(sock, payload, deadline, window, trace, defaults::millis("wire.ack_timeout_ms"), stale_heartbeat)
+}
+
+fn once_ack_with(
+    sock: &Path,
+    payload: &[u8],
+    deadline: Duration,
+    window: Duration,
+    trace: &mut Trace,
+    ack_wait: Duration,
+    heartbeat: impl Fn() -> Option<(String, bool)>,
+) -> Once {
     let retries = trace.attempt.retry;
     let Some(tagged) = trace.attempt.tag(payload) else { return Once::Legacy };
     let t0 = Instant::now();
@@ -516,9 +564,11 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, t
     }
     trace.phase = "ack";
     let written = Instant::now();
+    // Legacy requests and envelopes too full for the diagnostic suffix have no joinable ID.
+    trace.sent.lock().unwrap_or_else(|e| e.into_inner()).last = crate::wire::Attempt::parse(&tagged);
     let (mut buf, mut chunk) = (Vec::new(), vec![0u8; defaults::num("io.small_chunk_bytes") as usize]);
     let mut acked: Option<Instant> = None;
-    if let Err(e) = io(set_read_timeout_if_open(&s, defaults::millis("wire.ack_timeout_ms").min(window)), defaults::text("msg.client_what_timeout")) {
+    if let Err(e) = io(set_read_timeout_if_open(&s, ack_wait.min(window)), defaults::text("msg.client_what_timeout")) {
         return Once::Done(e);
     }
     let mut waiting = false;
@@ -539,7 +589,7 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, t
                     trace.ack_timeout = true;
                     // Never wait on health.log's trim lock between a timeout and the retry decision.
                 }
-                let stale = stale_heartbeat();
+                let stale = heartbeat();
                 let elapsed = t0.elapsed();
                 let left = window.saturating_sub(elapsed);
                 if !left.is_zero() && reply_ready(&s) {
@@ -672,7 +722,7 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, t
 }
 
 /// Retry only before any acknowledgment, within the original budget.
-fn traced_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, trace: &mut Trace, current: &std::sync::atomic::AtomicU64) -> Exch {
+fn traced_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, trace: &mut Trace) -> Exch {
     let began = Instant::now();
     loop {
         let (dl, win) = (deadline.saturating_sub(began.elapsed()), window.saturating_sub(began.elapsed()));
@@ -684,9 +734,11 @@ fn traced_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration,
             Once::Done(e) => return e,
             Once::Legacy => return exchange_inner(sock, payload, deadline, window),
             Once::NoAck => {
-                trace.attempt.log("hook_client", "ack_timeout", "ack", began.elapsed().as_millis(), "retry");
+                let mut sent = trace.sent.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(id) = sent.last.take() {
+                    sent.retries.push((id, began.elapsed().as_millis()));
+                }
                 trace.attempt.retry += 1;
-                current.store(trace.attempt.retry, std::sync::atomic::Ordering::Relaxed);
                 trace.ack_timeout = false;
                 trace.phase = "connect";
             }
@@ -696,7 +748,7 @@ fn traced_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration,
 
 #[cfg(test)]
 fn exchange_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration) -> Exch {
-    traced_ack(sock, payload, deadline, window, &mut Trace::new(), &Default::default())
+    traced_ack(sock, payload, deadline, window, &mut Trace::new())
 }
 
 /// One exchange under a hard overall deadline (the work runs on a thread so even a blocking connect
@@ -714,13 +766,14 @@ fn exchange_for(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
     // progress bound (factor 1000) on every call, whatever the load (T-102)
     let event = CALL_EVENT.with(|e| e.borrow().clone());
     let started = Instant::now();
+    // Supplementary requests such as G (injection) share the hook but have
+    // no ACK tag. They must never replace the pending D/V verdict trace.
+    let ack = ack && (payload.starts_with(b"D ") || payload.starts_with(b"V "));
     let initial = Trace::new();
-    let current = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let worker = current.clone();
+    let mut trace = initial.clone();
     std::thread::spawn(move || {
         set_call_event(&event);
-        let mut trace = initial;
-        let result = if ack { traced_ack(&sock, &payload, deadline, window, &mut trace, &worker) } else { exchange_inner(&sock, &payload, deadline, window) };
+        let result = if ack { traced_ack(&sock, &payload, deadline, window, &mut trace) } else { exchange_inner(&sock, &payload, deadline, window) };
         crate::discard::harmless(tx.send((result, trace))); // keep: the receiver may have reached the outer deadline
     });
     let received = rx.recv_timeout(window + defaults::millis("client.deadline_slack_ms"));
@@ -728,14 +781,14 @@ fn exchange_for(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
     match received {
         Ok((result, trace)) => {
             if ack && (trace.attempt.retry > 0 || trace.ack_timeout || trace.fail_open || elapsed >= deadline || !matches!(result, Exch::Reply(Kind::Ok, _))) {
-                LAST_TRACE.set(Some((trace, trace.reason(&result), elapsed.as_millis())));
+                let reason = trace.reason(&result);
+                LAST_TRACE.set(Some((trace, reason, elapsed.as_millis())));
             }
             result
         }
         Err(e) => {
             if ack {
                 let mut trace = initial;
-                trace.attempt.retry = current.load(std::sync::atomic::Ordering::Relaxed);
                 trace.phase = "watchdog";
                 let reason = if e == mpsc::RecvTimeoutError::Timeout { "outer_timeout" } else { "worker_disconnected" };
                 LAST_TRACE.set(Some((trace, reason, elapsed.as_millis())));
@@ -1384,7 +1437,9 @@ fn risky_window(deadline: Duration) -> Duration {
 }
 
 fn attempt_core(payload: &[u8], cfg: &ClientConfig, cold: ColdStart, hold_wait_on_ok: bool, bypass: bool) -> Option<String> {
-    LAST_TRACE.set(None);
+    if payload.starts_with(b"D ") || payload.starts_with(b"V ") {
+        LAST_TRACE.set(None);
+    }
     LAST_NON_OK_REPLY.set(false);
     LAST_BUSY_REPLY.set(false);
     LAST_SLOW.set(false);
@@ -2004,8 +2059,7 @@ pub fn hook_main(args: &[String]) -> i32 {
             crate::discard::harmless(so.flush()); // keep: a closed pipe leaves nobody to tell
         }
         finish_ack();
-        record_hook_outcome(&o);
-        o.code
+        record_hook_outcome(&o)
     });
     res.unwrap_or_else(|_| panic_code(args))
 }
@@ -2285,15 +2339,81 @@ mod tests {
             listener.set_nonblocking(true).unwrap();
             assert!(listener.accept().is_err());
         });
-        let window = defaults::millis("client.deadline_ms");
-        let result = exchange_for(&sock, b"D 0.1.0\n{}\n{}", window, window, true);
-        assert!(matches!(result, Exch::Slow(_)), "{result:?}");
+        let window = Duration::from_secs(2);
+        let mut trace = Trace::new();
+        let result = once_ack_with(&sock, b"D 0.1.0\n{}\n{}", window, window, &mut trace, window, stale_heartbeat);
+        let Once::Done(reply @ Exch::Slow(_)) = result else { panic!("expected silence after ACK") };
+        assert_eq!(trace.phase, "reply");
+        let reason = trace.reason(&reply);
+        LAST_TRACE.set(Some((trace, reason, window.as_millis())));
         record_hook_outcome(&Outcome { code: 0, out: String::new(), err: String::new() });
         peer.join().unwrap();
         let events = attempts();
         assert_eq!(events.len(), 1);
         assert!(matches!(events[0]["reason"].as_str(), Some("window_expired" | "outer_timeout")));
         assert!(events[0]["retry"] == 0 && events[0]["result"] == "pass");
+    }
+
+    #[test]
+    fn a_blocked_trace_writer_cannot_hold_an_exit_two_refusal() {
+        // A real request has already loaded defaults before it gets a verdict.
+        // Measure only the post-verdict path against the launcher's margin.
+        let init = Instant::now();
+        let margin = defaults::millis("client.wrapper_extra_ms");
+        assert!(defaults::millis("wire.trace_wait_ms") < margin);
+        eprintln!("load defaults: {:?}", init.elapsed());
+        for retry in [false, true] {
+            let trace = Trace::new();
+            let mut sent = trace.sent.lock().unwrap();
+            if retry {
+                sent.retries.push((trace.attempt, 100));
+            }
+            let mut last = trace.attempt;
+            last.retry = u64::from(retry);
+            sent.last = Some(last);
+            drop(sent);
+            LAST_TRACE.set(Some((trace, "reply", 150)));
+            let (release, hold) = mpsc::channel();
+            let (started, observe) = mpsc::channel();
+            let outcome = reply_outcome(format!("{}refused", crate::hookio::EXIT2)).unwrap();
+            let start = Instant::now();
+            let code = finish_trace(&outcome, move |_, _, _, _, result| {
+                if result == if retry { "retry" } else { "block" } {
+                    started.send(()).unwrap();
+                    hold.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
+            });
+            assert_eq!(code, 2);
+            let elapsed = start.elapsed();
+            eprintln!("retry={retry}, blocked trace return: {elapsed:?}");
+            assert!(elapsed < margin, "return took {elapsed:?}, margin {margin:?}");
+            observe.recv_timeout(Duration::from_secs(2)).unwrap();
+            release.send(()).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_ack_arriving_during_the_heartbeat_read_prevents_resend() {
+        let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = KickState::new("ack-in-gap");
+        let sock = paths::socket();
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let mut trace = Trace::new();
+        let window = Duration::from_secs(3);
+        let (tx, rx) = mpsc::channel();
+        let result = once_ack_with(&sock, b"D 0.1.0\n{}\n{}", window, window, &mut trace, defaults::millis("wire.ack_timeout_ms"), || {
+            // The first read already timed out. Queue both frames before the socket recheck.
+            let (mut c, _) = listener.accept().unwrap();
+            read_tagged(&mut c);
+            c.write_all(&crate::wire::ack_req(0)).unwrap();
+            c.write_all(&frame::encode(Kind::Ok, "original")).unwrap();
+            tx.send(c).unwrap();
+            None
+        });
+        assert!(trace.ack_timeout);
+        assert!(matches!(result, Once::Done(Exch::Reply(Kind::Ok, body)) if body == "original"));
+        finish_ack();
+        assert_eq!(read_res(&mut rx.recv().unwrap()).retries, 0);
     }
 
     #[test]
@@ -2338,12 +2458,26 @@ mod tests {
             first.read_to_end(&mut rest).unwrap();
             (res, rest)
         });
-        let r = exchange_for(&sock, b"V 0.1.0\nE {}\n{}", Duration::from_secs(3), Duration::from_secs(3), true);
+        let r = exchange_for(&sock, b"D 0.1.0\n{}\n{}", Duration::from_secs(3), Duration::from_secs(3), true);
         let Exch::Reply(Kind::Ok, body) = r else { panic!("retry lost the refusal: {r:?}") };
         let outcome = reply_outcome(body).unwrap();
         assert_eq!((outcome.code, outcome.err.as_str()), (2, "second"));
         finish_ack();
-        record_hook_outcome(&outcome);
+        // No disk trace on the retry path, and a subsequent untagged
+        // injection request cannot consume or replace the D request's ID.
+        assert!(!paths::dir().join(defaults::text("wire.trace_file")).exists());
+        let listener = std::os::unix::net::UnixListener::bind(paths::socket()).unwrap();
+        crate::wire::announce();
+        let inject = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            let mut raw = Vec::new();
+            c.read_to_end(&mut raw).unwrap();
+            assert_eq!(raw, b"G 0.1.0\n{}");
+            c.write_all(&frame::encode(Kind::Err, "no injection")).unwrap();
+        });
+        assert!(attempt(b"G 0.1.0\n{}", &ClientConfig::from_env(), true).is_none());
+        inject.join().unwrap();
+        assert_eq!(record_hook_outcome(&outcome), 2);
         release.send(()).unwrap();
         assert!(trim.join().unwrap(), "logging waited for the health log");
         let events = attempts();

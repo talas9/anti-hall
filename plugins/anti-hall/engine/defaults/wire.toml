@@ -32,6 +32,13 @@ value = 1048576
 unit = "bytes"
 min = 0
 
+[wire.trace_wait_ms]
+doc = "Maximum client wait for the entire diagnostic batch after handing over a hook verdict. A slow writer is abandoned. Zero skips the client trace."
+value = 10
+unit = "ms"
+min = 0
+max = 50
+
 [wire.trace_keep]
 doc = "Number of rotated hook attempt logs to keep in addition to the active one."
 value = 1
