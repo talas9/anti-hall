@@ -152,10 +152,14 @@ fn layered_config_hot_swaps_without_dropping_requests() {
     wait_for("the parse error", || status().is_some_and(|s| s["config"]["last_error"].as_str().is_some_and(|e| e.starts_with("parse"))));
     assert_eq!(queue_cap(), Some(q1));
 
+    // Exercise the reply text on a single reload, even when parsing all
+    // defaults under background priority exceeds the ordinary client wait.
+    ah_engine::defaults::set_overlay(&[("client.ctl_timeout_ms", json!(common::READY_CEILING.as_millis() as u64))]);
     put(&toml, "daemon.queue = -987654");
     assert_eq!(client::ctl("reload").as_deref(), Some("range: daemon.queue"));
     put(&toml, "daemon.queue = 'private-source-line");
     assert_eq!(client::ctl("reload").as_deref(), Some("parse"));
+    ah_engine::defaults::set_overlay(&[]);
     assert_eq!(queue_cap(), Some(q1));
 
     let invalid = ah_engine::health::events().into_iter().filter(|e| e.kind == "config_invalid").collect::<Vec<_>>();

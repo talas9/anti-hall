@@ -173,8 +173,8 @@ impl ConfigError {
         }
     }
 
-    // Public daemon replies must not echo a TOML source line or rejected value.
-    fn brief(&self) -> String {
+    /// Reason and key for replies and logs, without source lines or rejected values.
+    pub fn brief(&self) -> String {
         match self.key() {
             Some(key) => format!("{}: {key}", self.code()),
             None => self.code().to_string(),
