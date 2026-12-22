@@ -2064,7 +2064,7 @@ doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regul
 value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
 |AH-END
 |AH-ENTRY-0
-chain_of_command.toml	11067	244d773e8d270db2d9225d97680195029396338ddca4828730ddc8836e31da40
+chain_of_command.toml	11087	f935d733beaa4ba7c2a5c07502b8c4a9f459145b28eee6b52eb980af481d4872
 # ah-engine shipped defaults for the "chain-of-command-guard" check (GH #1449, T-388): PreToolUse on Bash and on the file-edit tools.
 # Two parts, one switch (guards.chainOfCommand):
 #  1. Before a new workspace starts: if the new brief is part of the SAME unfinished job as a live workspace, the start is refused and
@@ -2102,7 +2102,7 @@ value = "DEVSWARM_SOURCE_BRANCH"
 
 [chain_of_command.spawn_sets]
 doc = "Word sets that make a Bash command a workspace start (every word of a set, ASCII case-insensitive). The branch is the first non-flag word after the set's last word. Same-job starts are refused."
-value = [["mesh", "spawn"], ["devswarm", "create"], ["devswarm", "spawn"]]
+value = [["mesh", "spawn"], ["mesh", "create"], ["devswarm", "create"], ["devswarm", "spawn"]]
 
 [chain_of_command.warn_sets]
 doc = "Word sets of workspace starts on a host with no done signal (Orca): shared files only warn, nothing is refused."
