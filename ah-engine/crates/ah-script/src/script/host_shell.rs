@@ -914,7 +914,7 @@ mod tests {
     fn comment_marks_around_parentheses_and_joined_lines_t1148() {
         for (cmd, want) in [
             ("( (:) )# it's\nnpm test", vec![":", "npm test"]),
-            (": \\\n(:)# it's\nnpm test", vec![": ", ":", "npm test"]),
+            (": && \\\n(:)# it's\nnpm test", vec![": ", ":", "npm test"]),
             (": # tail\\\n(:)# it's\nnpm test", vec![": ", ":", "npm test"]),
             ("f () (:)# it's\nnpm test", vec!["f ", ":", "npm test"]),
             ("echo $(:)#b; npm test", vec!["echo ", ":", "#b", " npm test"]),
