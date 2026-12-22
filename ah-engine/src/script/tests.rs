@@ -3532,6 +3532,57 @@ fn burn_breaker_an_identity_look_alike_hides_no_option_1533() {
     assert!(paused.is_empty(), "must pass: {paused:#?}");
 }
 
+/// PR #1533, third review: `git -C` follows the rules a `cd` follows (the home words expanded, nothing else that is not literal), a commit
+/// is found behind the wrappers of shell.wrapper_grammar, and a directory that cannot be resolved, or that an option or a variable
+/// moves elsewhere, is unknown.
+#[test]
+fn the_directory_a_commit_runs_in_1533() {
+    crate::defaults::init().unwrap();
+    let home = std::path::Path::new("/h/u");
+    let at = |c: &str| crate::script::host_git::commit_dir("/w", c, Some(home)).map(|d| d.to_string_lossy().into_owned());
+    let mut wrong = Vec::new();
+    for (cmd, want) in [
+        ("git commit -m y", Some("/w")),
+        ("git -C ~/clone commit -m y", Some("/h/u/clone")),
+        ("git -C ~ commit -m y", Some("/h/u")),
+        ("git -C $HOME/clone commit -m y", Some("/h/u/clone")),
+        ("git -C sub commit -m y", Some("/w/sub")),
+        ("git -C /abs -C sub commit -m y", Some("/abs/sub")),
+        ("cd \"$W\" && git -C /abs commit -m y", Some("/abs")),
+        ("git -C ~other/x commit -m y", None),
+        ("git -C $W commit -m y", None),
+        ("git -C 'a*' commit -m y", None),
+        ("lockf F git commit -m y", Some("/w")),
+        ("lockf -k -t 60 F git -C ~/clone commit -m y", Some("/h/u/clone")),
+        ("nice git commit -m y", Some("/w")),
+        ("nice -n 19 git commit -m y", Some("/w")),
+        ("env A=1 git commit -m y", Some("/w")),
+        ("taskpolicy -c utility nice -n 19 git commit -m y", Some("/w")),
+        ("cd /x && time git commit -m y", Some("/x")),
+        ("if true; then git commit -m y; fi", Some("/w")),
+        ("bash -c 'cd sub && git commit -m y'", Some("/w/sub")),
+        ("bash -c 'cd sub'; git commit -m y", Some("/w")),
+        // unknown: no credit
+        ("cd \"$W\" && git commit -m y", None),
+        ("cd \"$W\" && nice git commit -m y", None),
+        ("env -C /x git commit -m y", None),
+        ("env --chdir=/x git commit -m y", None),
+        ("GIT_DIR=/x/.git git commit -m y", None),
+        ("env GIT_WORK_TREE=/x git commit -m y", None),
+        // no commit
+        ("nice git status", None),
+        ("echo git commit -m y", None),
+        ("command -v git commit", None),
+        ("env", None),
+    ] {
+        let got = at(cmd);
+        if got.as_deref() != want {
+            wrong.push(format!("{cmd}: {got:?}, not {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// PR #1533, third review: the pause lifts on a commit in the clone `git -C ~/clone` names, and on the first commit of a new repository,
 /// which has no earlier HEAD; a first commit of an empty tree is no outcome.
 #[test]

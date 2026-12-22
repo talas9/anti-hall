@@ -594,11 +594,15 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
             |i: usize| delims.iter().take(i).all(|d| before.contains(d)) && delims.iter().take(segs.len().saturating_sub(1)).skip(i).all(|d| after.contains(d));
         let ran_hit = |k: &str| pat(k).is_some_and(|r| unq.iter().enumerate().any(|(i, s)| r.is_match(s) && ran(i)));
         push = seg_hit("push");
-        if seg_hit("commit") {
+        // the commands the call runs, each behind its keywords, assignments and wrappers (script::shell_runs, PR #1533): the one reading of
+        // the commit and the test class and of the directory a commit runs in
+        let base = if cwd.is_empty() { a.cwd.as_str() } else { cwd };
+        let home = crate::bootstrap::owner_home();
+        let runs: Vec<String> = crate::script::shell_runs::runs(raw_cmd, base, home.as_deref()).iter().map(crate::script::shell_runs::Run::line).collect();
+        let run_hit = |k: &str| pat(k).is_some_and(|r| runs.iter().any(|s| r.is_match(s)));
+        if run_hit("commit") {
             class = "commit".into();
             // where the commit runs (its `cd`s and `git -C` followed): its HEAD tree decides the credit at the result (PR #1533)
-            let base = if cwd.is_empty() { a.cwd.as_str() } else { cwd };
-            let home = crate::bootstrap::owner_home();
             commit_dir = crate::script::host_git::commit_dir(base, raw_cmd, home.as_deref()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
         } else if ran_hit("merge") {
             // per segment, like commit and push: the merge and deploy patterns are anchored at the program a segment runs, so matched
@@ -607,7 +611,7 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         } else if ran_hit("deploy") {
             class = "deploy".into();
         } else if seg_hit("test") {
-            // per segment at the program it runs, like check (PR #1533): `long_job && echo jest` runs no test
+            // at the program a command runs (PR #1533): `long_job && echo jest` runs no test
             class = "test".into();
         } else if pat("build").is_some_and(|r| r.is_match(arg)) {
             class = "build".into();
@@ -627,8 +631,6 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         );
         let deny = cf.str_field("non_literal");
         let homes = cf.get("home").map(V::strings).unwrap_or_default();
-        let home = crate::bootstrap::owner_home();
-        let base = if cwd.is_empty() { a.cwd.as_str() } else { cwd };
         let mut dir = (!base.is_empty()).then(|| std::path::PathBuf::from(base));
         for (i, s) in segs.iter().enumerate() {
             let toks = crate::script::host_shell::tokenize(s);
@@ -900,6 +902,9 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
         // one that cannot be judged is counted, never credited; agent_waste's HEAD watch has the same judge, so a move of HEAD that is
         // no commit here is none there either
         a.commits += 1;
+        if landed.is_none() {
+            a.waste.unjudged += 1; // the HEAD watch may still find it in the agent's own work tree
+        }
         if landed == Some(true) {
             a.changes += 1;
             a.progress += weight("commit");

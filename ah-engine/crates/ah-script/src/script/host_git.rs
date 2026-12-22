@@ -51,46 +51,38 @@ fn resolve_dir(t: &str, dir: Option<PathBuf>, non_literal: &str, homes: &[&str],
     if Path::new(t).is_absolute() { Some(PathBuf::from(t)) } else { dir.map(|b| b.join(t)) }
 }
 
-/// The directory the git commit of `cmd` runs in, started in `cwd`: the `cd`s before it followed (agent_tracker.cd_follow, as the
-/// tracker follows them), then the commit segment's own `git -C <dir>` options. The commit segment is the first whose words are
-/// `git`, its options, then repo_state.commit_word, after leading assignments. None when no such segment is found, a directory
-/// change before it cannot be followed, or the directory is not absolute.
+/// The directory the git commit of `cmd` runs in, started in `cwd`: its `cd`s followed and its wrappers taken off
+/// ([`super::shell_runs::runs`]), then the commit's own `git -C <dir>` options, read with the rules of a `cd`. The commit is the first
+/// command whose words are `git`, its options, then repo_state.commit_word. None when there is none, or when where it runs is not known:
+/// a directory change that cannot be followed (`cd "$W" && git commit`), or an option or variable that points git at another repository.
+/// The call's own directory is NOT taken instead: subagents often share it, so a commit that landed there while the call ran may be another
+/// agent's, and this judge would lift the pause at once for a call that produced nothing. No credit costs little: a commit in the agent's
+/// own work tree is still seen by the HEAD watch (agent_waste, by its own rule) at the next tick, and a literal directory is judged here.
 pub fn commit_dir(cwd: &str, cmd: &str, home: Option<&Path>) -> Option<PathBuf> {
-    let cf = defaults::raw("agent_tracker.cd_follow");
-    let (cds, lost, dls, homes) = (list(cf, "commands"), list(cf, "unfollowed"), list(cf, "delims"), list(cf, "home"));
-    let deny = cf.str_field("non_literal");
-    let rs = cfg();
-    let (git, word, dir_flag, opt_args) = (rs.str_field("git"), rs.str_field("commit_word"), rs.str_field("dir_flag"), list(rs, "git_opts_with_value"));
-    let (segs, delims) = super::host_shell::split_detailed(cmd);
-    let mut dir = Some(PathBuf::from(cwd)).filter(|d| d.is_absolute());
-    for (i, s) in segs.iter().enumerate() {
-        let toks = super::host_shell::tokenize(s);
-        let head = toks.first().map_or("", String::as_str);
-        if cds.contains(&head) {
-            let d = delims.get(i).copied().unwrap_or("");
-            dir = if dls.contains(&d) { follow_cd(&toks, dir, deny, &homes, home) } else { None };
-            continue;
-        }
-        if lost.contains(&head) {
-            dir = None;
-        }
-        let mut w = toks.iter().skip_while(|t| t.contains('=') && !t.starts_with('-') && !t.starts_with('='));
-        if w.next().map(String::as_str) != Some(git) {
-            continue;
-        }
-        let mut at = dir.clone();
-        while let Some(t) = w.next() {
-            if t == dir_flag {
-                at = resolve_dir(w.next()?, at, deny, &homes, home);
-            } else if opt_args.contains(&t.as_str()) {
-                w.next()?;
-            } else if t.starts_with('-') {
-                continue;
-            } else if t == word {
-                return at.filter(|d| d.is_absolute());
-            } else {
-                break;
-            }
+    super::shell_runs::runs(cmd, cwd, home).into_iter().find_map(|r| commit_in(r, home)).flatten().filter(|d| d.is_absolute())
+}
+
+/// The directory of one command when it is a git commit (`Some(None)`: one whose directory is not known), else None.
+fn commit_in(run: super::shell_runs::Run, home: Option<&Path>) -> Option<Option<PathBuf>> {
+    let (cf, rs) = (defaults::raw("agent_tracker.cd_follow"), cfg());
+    let (homes, deny) = (list(cf, "home"), cf.str_field("non_literal"));
+    let (word, dir_flag, opt_args, elsewhere) =
+        (rs.str_field("commit_word"), rs.str_field("dir_flag"), list(rs, "git_opts_with_value"), list(rs, "elsewhere_opts"));
+    let mut at = run.dir;
+    let mut w = run.words.iter().map(String::as_str);
+    if w.next() != Some(rs.str_field("git")) {
+        return None;
+    }
+    let mut lost = false;
+    while let Some(t) = w.next() {
+        if t == dir_flag {
+            at = resolve_dir(w.next()?, at, deny, &homes, home);
+        } else if opt_args.contains(&t) {
+            w.next()?;
+        } else if t.starts_with('-') {
+            lost |= elsewhere.contains(&t.split('=').next().unwrap_or(t));
+        } else {
+            return (t == word).then_some(at.filter(|_| !lost));
         }
     }
     None

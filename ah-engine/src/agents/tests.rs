@@ -460,6 +460,15 @@ fn a_commit_that_changes_nothing_earns_no_credit_1533() {
     };
     assert!(!run("c1533-tmp", &t, &scratch_change, "git commit -am 'work'"), "a commit in a scratch repository under a temp directory earns nothing");
     assert!(!run("c1533-nowhere", Path::new("/w"), &|at| change(5, at), "git commit -am 'work'"), "no repository: nothing");
+    // behind the wrappers of shell.wrapper_grammar (one helper reads them for the commit and the test class)
+    let at_w = format!("git -C {} commit -am 'work'", w.display());
+    for (k, wrap) in ["lockf /x/F", "nice", "env A=1", "taskpolicy -c utility nice -n 19"].iter().enumerate() {
+        assert!(run(&format!("c1533-wrap{k}"), Path::new("/"), &|at| change(20 + k, at), &format!("{wrap} {at_w}")), "`{wrap}` keeps the credit");
+    }
+    // a directory that cannot be resolved earns nothing by itself: a commit found in the call's own directory may be another agent's.
+    // The HEAD watch still sees it when it moved the agent's own work tree.
+    assert!(!run("c1533-var", Path::new("/"), &|at| change(30, at), "cd \"$W\" && git commit -am 'work'"), "an unknown directory earns nothing");
+    assert!(run("c1533-var-own", &w, &|at| change(31, at), "cd \"$W\" && git commit -am 'work'"), "the agent's own work tree moved: the HEAD watch credits it");
     // the first commit of a new repository
     let fresh = w.join("fresh");
     std::fs::create_dir_all(&fresh).unwrap();
