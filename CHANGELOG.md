@@ -6,28 +6,59 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
-## Unreleased
+## 0.316.0
 
-- Telemetry now prices Claude Opus 5.6 ($4/$20), Sonnet 5.6 ($2/$10) and Fable 5.2 ($8/$40) at their
-  own price rows. Previously `claude-opus-5-6` matched the `opus-5` row ($5/$25) and `claude-sonnet-5-6`
-  matched `sonnet-5`, so model-routing savings used the wrong rates. A version row such as `opus-5` now
-  prices only that version, with an optional date, provider-version or `[1m]` suffix
-  (`telemetry.price_version_row_re`, `telemetry.price_version_tail_re`); an unknown newer minor falls
-  to its family row (`opus`). The `fable` alias row now carries Fable 5.2 rates.
+Ships engine 0.3.61 and hook client 0.3.4.
 
-- The command guard now blocks refused Orca tab closes and explains why.
-  Previously a local variable hid the message function. The guard caught
-  the resulting error and let the command continue to later checks, so a
-  refused close could run.
+<!-- PENDING before release: #1533, #1536. Add each entry here once merged, then remove this line. -->
 
-- Claude and Codex now wait for a cold daemon on `SessionStart` so the first
-  request can reset prompt deduplication after compaction or resume. The wait
-  is bounded and can be disabled with an empty `dispatch.cold_wait_events` list.
+### Workspace names (#1530)
 
-- The transcript reader `rangeEntries` now leaves an oversized final row pending
-  until its newline arrives. Previously it advanced the cursor and returned
-  `null` before the writer finished. Completed oversized conversation rows
-  still return `null`.
+- Generic workspace features are now named `workspace`: the `engine-workspace` and `engine-workspace-supervisor` skills (Claude and Codex), the `workspace_*.toml` defaults files and the message text. DevSwarm app support keeps its name, and `devswarm.*` settings and `DEVSWARM_*` variables are unchanged.
+- `ah-engine workspace <verb>` runs the generic verbs. `ah-engine devswarm <verb>` still works for them and prints a one-line deprecation notice.
+- A defaults file you edited under an old name is still read after the update.
+- The `mesh`, `workspace` and `devswarm` spellings apply the same role rules to owner-level verbs. Under Orca, a verified Primary can run its workspace verbs, and a child workspace can ask to archive itself.
+
+### Workspaces, tabs and lanes
+
+- A new chain-of-command guard (switch `guards.chainOfCommand`, on by default) refuses a new workspace for work that belongs to a live lane's unfinished job and names its lead, and holds the Primary's own edits inside a live lane's checkout. Fresh tasks, unclear cases, dead or silent leads and overrides with a reason go through. The owner's latest turn lifts it, and the Primary's own checkout never counts as a lane (#1462, #1467, #1501, #1511).
+- The main session may close an idle terminal tab that it opened itself, or one the owner just asked it to close (`guards.closeOwnTabs`, on by default). A refused close is blocked and explained (#1462, #1529, #1532).
+- Code Mode workers: a proven Primary or parent agent can close an idle worker; spawn timeouts, inbox reads, the Stop gate, identity and context hard-stop handover are fixed (#1455-#1458, #1460).
+- The owner's standing yes lets the Primary run a local install (`update --from-local`), and a refusal now says why the standing yes did not apply (`context.standingOwnerForms`) (#1459, #1463).
+- Inbox warnings, the Primary's inbox path, an empty Orca inbox and a replacement lead's mailbox are handled correctly; Python test files and colour maps are no longer treated as credential files (#1462).
+
+### Fewer false stops and interruptions
+
+- The task-pair and open or idle task checks now show a note instead of blocking, and stay silent in Orca chat (`task_guard.host_mode`, `pair_rule.host_mode`) (#1482, #1496).
+- The weekly usage stop now defaults to 90% (`guards.weeklyStopPct`) (#1469).
+- Questions are no longer read as unverified claims, and a question or a promise to check no longer excuses a later claim (#1503, #1514, #1517).
+- Replayed request rows in a transcript are no longer counted as new tool calls; an unfinished oversized last row is read once it is complete (#1515, #1517).
+- Orca mail text that only mentions an owner-level command is no longer refused (#1510).
+- An anti-hall problem report is always allowed: `ah-engine defect dogfood` (#1468).
+
+### Handover and context limits
+
+- A 1M-context Codex lane is no longer told to hand over at about 155K: the fallback now follows the window (`ctxbudget.codex_lane_fallback_pct`), also while the Orca role is still being looked up (#1526, #1528).
+- A failed or slow role lookup no longer mislabels a session or skips the workspace hard limit, and the context check no longer waits on Orca during a hook call (#1481, #1500).
+
+### Reliability and speed
+
+- A cold start now waits, within a limit, for the daemon on `SessionStart` (`dispatch.cold_wait_events`), and a late guard verdict is no longer dropped. A call held during startup says why (#1489, #1497, #1520).
+- A busy socket is retried within the time budget instead of being reported as a daemon failure (#1504).
+- Crash recovery keeps its evidence and combines repeated rollback requests; handover advice and task-owner advice are corrected (#1478, #1488).
+- Lower memory use at startup (#1523). Workspace stall checks run on the first silent tick (#1521, #1525). Retiring ingest workers finish without waiting out their timeout (#1492, #1512).
+- Event and agent logs keep spare room when trimmed, so they are no longer rewritten on every line (`health.log_low_water_pct`) (#1534).
+- `update` and deploy no longer abort when the installed plugin predates a new message (#1465, #1507).
+- `doctor` warns when a Codex hook is registered twice and tells project files from global ones (#1505).
+
+### Telemetry
+
+- Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 are priced at their own rates. A version row such as `opus-5` now prices only that version (#1535).
+
+### Build, tests and dependencies
+
+- macOS local release builds work again, and SQLite bindings are updated (#1485, #1486).
+- Test, CI, documentation and dependency maintenance (#1461, #1464, #1466, #1470, #1473-#1476, #1493, #1518, #1527).
 
 ## 0.315.0
 
@@ -41,23 +72,9 @@ Ships engine 0.3.60.
 - Main sessions are told when and how to use a Code Mode worker: one line in the orchestration text (session start, after compaction and at the first spawn; never for child workspaces or subagents; keys `verify_first_orch.cm_line` and `cm_line_short`, empty turns it off) and a section "Code Mode workers" in the orchestration skill, Claude and Codex copies. It names the use (large mechanical sweeps), the non-use (small jobs, judgement, reviews, browser work), the steps from the task file to merge and close, and what to do when the spawn is refused. The measured gain is third-party only (17 to 37 % fewer input tokens, no speed gain); no figure of our own yet. To keep the text size close to what it was, three of the other orchestration lines were shortened.
 - After handover, automatic clear waits for background work to stop and checks the worker's Claude profile and live, empty prompt. It continues only in a new session and notifies the parent if rotation fails.
 
-### Defect fixes (#1060)
-
-- Cap parent inbox warnings at the live reader count for each child and folded mailbox when available.
-
-- Supply a missing Primary inbox path at registration so scheduled ticks can read it, retaining custom paths.
-
-- Accept a successful empty Orca inbox as zero unread and identify the serving host when the native probe fails.
-
-- Exclude Python test files and brand colour maps from credential filename checks while keeping authentication paths protected.
-
-- Refresh the Orca mailbox when a replacement lead registers in its own workspace.
-
 ### Workspace closing, no reuse, agent mail
 
 - Orca Codex leads check each helper’s own turn before clearing, accept handover writes at the hard stop and notify the Primary if a stalled clear needs compaction. Prolonged helper waits trigger one order to the Orca lead or, for a single verified `codex exec` process, its launching session. Shared app-server sessions have no verified launcher. Doctor reports spawn checks without fresh Codex usage (#1165).
-- The main session of a project may close a terminal tab (`orca terminal close --terminal term_<id> [--tab]`, build #1169, switch `guards.closeOwnTabs`, on by default) when it is an idle tab that session opened itself (a record made when it ran `terminal create --json` or `agent launch --json` alone in a command) or a tab the owner named in this session, recently, together with an order to close it (the owner-force consent record is read, no grant is spent; a question or a refusal is no order). Subagents, child workspaces, `--all`, `--worktree`, remote servers, other sessions' and the owner's tabs, working tabs and every form but one literal handle stay refused, with one line saying what is missing. New `tab-open-record` check (PostToolUse on Bash, Claude and Codex), `defaults/tab_close.toml`. Generated files (defaults pristine bundles, rule digests, the engine-rules skill lists, REFERENCE.md) follow with the next regeneration.
-
 
 - A new engine updating an installed plugin that predates a release no longer aborts (exit 134, `defaults key "harness.retire_upgrade" is not shipped`) while it still reads the older plugin's settings: a missing retirement-upgrade table now means nothing to upgrade.
 - Updating from 0.3.59 no longer aborts on the missing `cm.session_flag` setting.
