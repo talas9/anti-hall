@@ -12,7 +12,7 @@
 //!   Only an entry with a string `ts` or at least one use is listed (the loop's timestamp check can defer even with no use).
 //!
 //! A line that is blank or that JSON rejects is left out (the loop skips it). `null` instead of an array: the file is unreadable.
-use super::hostlib::read_tail;
+use super::hostlib::{read_tail, tail_lines_matching};
 use crate::checks::replykit::io::truthy;
 use crate::checks::replykit::transcript::prop;
 use crate::checks::taskstate::parse::{Line, parse_line};
@@ -46,14 +46,11 @@ fn collect(node: &Value, keys: &[String], out: &mut Vec<Value>) {
     }
 }
 
-/// The items of `text` (the tail the host read), as the compact JSON array text.
-fn items_of(text: &str, needles: &[String], keys: &[String]) -> String {
+/// The lines have already been split with readTail's CRLF semantics.
+fn items_of<'a>(lines: impl Iterator<Item = &'a str>, needles: &[String], keys: &[String]) -> String {
     let replays = super::host::ReplayRows::new();
-    let pieces: Vec<&str> = text.split('\n').collect();
-    let last = pieces.len().saturating_sub(1);
     let mut items: Vec<Value> = Vec::new();
-    for (i, piece) in pieces.into_iter().enumerate() {
-        let line = if i != last { piece.strip_suffix('\r').unwrap_or(piece) } else { piece };
+    for line in lines {
         if !needles.iter().any(|n| line.contains(n.as_str())) || replays.contains(line) {
             continue;
         }
@@ -86,10 +83,27 @@ fn items_of(text: &str, needles: &[String], keys: &[String]) -> String {
 /// `toolUseScan(path, window, needles, keys)`: JSON text, see the module doc. A line is read only when it holds one of `needles`
 /// (none: no line is).
 pub fn tool_use_scan(path: &str, window: f64, needles: &[String], keys: &[String]) -> String {
-    match read_tail(path, window.max(0.0) as u64) {
-        None => "null".into(),
-        Some(text) => items_of(&text, needles, keys),
+    let bytes = window.max(0.0) as u64;
+    // ceTurnCalls reads the union first. Its tool-only fallback can reuse
+    // that exact tracked view, then apply the caller's narrower predicate in
+    // items_of (even a result with a timestamp must stay out of the scan).
+    let pair;
+    let candidates = if matches!(needles, [one] if one == defaults::text("transcript.ev_type_tool_use")) {
+        pair = [defaults::text("transcript.ev_type_tool_use").to_string(), defaults::text("transcript.ev_type_tool_result").to_string()];
+        pair.as_slice()
+    } else {
+        needles
+    };
+    if !needles.is_empty()
+        && needles.iter().all(|n| !n.is_empty())
+        && let Some(lines) = tail_lines_matching(path, bytes, true, candidates)
+    {
+        return items_of(lines.iter().map(String::as_str), needles, keys);
     }
+    // A concurrent truncation may prevent an exact positional read. Retry
+    // through the streaming tail so a short read still supplies its rows.
+    let Some(text) = read_tail(path, bytes) else { return "null".into() };
+    items_of(text.lines(), needles, keys)
 }
 
 /// Add the scan to `ahHost`.
@@ -120,6 +134,98 @@ mod tests {
         let r = tool_use_scan(&p, window, &needles(), &keys());
         std::fs::remove_file(&p).ok();
         serde_json::from_str(&r).unwrap()
+    }
+
+    #[test]
+    fn a_tool_scan_reuses_tail_lines_and_not_a_replacement_file() {
+        let row = |command| format!("{{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{{\"command\":\"{command}\"}}}}\r\n");
+        let result = r#"{"type":"tool_result","timestamp":"excluded"}"#;
+        let p = file("reused", &format!("{result}\n{}", row("ls")));
+        let selectors = vec!["tool_use".to_string()];
+        let w = defaults::num("claim_ledger.window_bytes");
+        let scan = || tool_use_scan(&p, w as f64, &selectors, &keys());
+        let warm = tail_lines_matching(&p, w, true, &["tool_use".into(), "tool_result".into()]).unwrap();
+        assert_eq!(warm.len(), 2);
+        crate::load::take_scan();
+        let answer = scan();
+        assert!(answer.contains("\"ls\""));
+        assert!(!answer.contains("excluded"));
+        assert_eq!(crate::load::take_scan(), 0, "reused existing view");
+        let replacement = file("replace", &row("ps"));
+        std::fs::rename(replacement, &p).unwrap();
+        assert!(scan().contains("\"ps\""));
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn codex_rollout_tool_scan_matches_the_plain_tail_across_appends() {
+        use std::io::Write;
+        let row = r#"{"timestamp":"2026-01-01T00:00:00Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"tool_use"}}"#;
+        let p = file("rollout", row);
+        let w = defaults::num("tasklist_guard.window_bytes");
+        let selectors = vec!["response_item".to_string()];
+        for extra in ["", "\n", row] {
+            std::fs::OpenOptions::new().append(true).open(&p).unwrap().write_all(extra.as_bytes()).unwrap();
+            let plain = read_tail(&p, w).unwrap();
+            let got = tool_use_scan(&p, w as f64, &selectors, &keys());
+            assert_eq!(got, items_of(plain.lines(), &selectors, &keys()));
+            assert!(got.contains("2026-01-01"));
+        }
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn warm_tool_scans_read_only_appended_content() {
+        let w = defaults::num("claim_ledger.window_bytes");
+        let row = format!("{{\"type\":\"user\",\"message\":{{\"content\":\"{}\"}}}}\n", "x".repeat(4096));
+        let mut body = row.repeat((w as usize - row.len()) / row.len());
+        body.push_str("{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}\n");
+        let p = file("warm", &body);
+        let selectors = vec!["tool_use".to_string()];
+        let read = |cached: bool| {
+            crate::load::take_scan();
+            let start = std::time::Instant::now();
+            let result = if cached {
+                tool_use_scan(&p, w as f64, &selectors, &keys())
+            } else {
+                let plain = read_tail(&p, w).unwrap();
+                items_of(plain.lines(), &selectors, &keys())
+            };
+            (result, crate::load::take_scan(), start.elapsed())
+        };
+        let expected = read(true).0;
+        assert!(expected.contains("Bash"));
+        // The scan counter excludes verification reads. Report the full
+        // transcript I/O delta separately, outside the timed samples.
+        let fetched = || {
+            let query = format!("store={}", defaults::text("io.id_transcripts"));
+            crate::web::io::snapshot(&query)["stores"][0]["bytes_in"].as_u64().unwrap()
+        };
+        for cached in [false, true] {
+            let before = fetched();
+            assert_eq!(read(cached).0, expected);
+            eprintln!("warm tool scan cached={cached} bytes fetched including verification: {}", fetched() - before);
+        }
+        let mut timings = [Vec::new(), Vec::new()];
+        for i in 0..20 {
+            for cached in [i % 2 == 0, i % 2 != 0] {
+                let (actual, bytes, elapsed) = read(cached);
+                assert_eq!(actual, expected);
+                assert_eq!(bytes, if cached { 0 } else { body.len() as u64 });
+                timings[usize::from(cached)].push(elapsed);
+            }
+        }
+        for (kind, mut samples) in ["plain", "view"].into_iter().zip(timings) {
+            samples.sort();
+            eprintln!("warm tool scan {kind}: {} byte input, median {:?}, p95 {:?}", body.len(), samples[9], samples[18]);
+        }
+        use std::io::Write;
+        let more = b"{\"type\":\"tool_use\",\"name\":\"Edit\"}\n";
+        std::fs::OpenOptions::new().append(true).open(&p).unwrap().write_all(more).unwrap();
+        let (got, bytes, _) = read(true);
+        assert!(got.contains("Edit"));
+        assert_eq!(bytes, more.len() as u64);
+        std::fs::remove_file(p).unwrap();
     }
 
     #[test]

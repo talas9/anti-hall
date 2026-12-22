@@ -3,7 +3,7 @@
 //!
 //! * per store (`io.stores`: `id|needle` rows, matched against a file path; a store without a file, such as the database, is named
 //!   directly): `reads, writes, bytes_in, bytes_out, errors, last_ms`, and a 16-bucket log2 latency histogram for the operations that
-//!   are timed (the atomic file write);
+//!   are timed (the atomic file write). Database errors also retain a count and last timestamp per stable code;
 //! * per client (a hook session, `io.max_clients` rows, least-recently-used replacement): `calls, timeouts, fail_open, cold_starts,
 //!   last_ms` and the same histogram. A cold start is the first call the daemon sees from a client row (a new client, or one that
 //!   was evicted and came back).
@@ -12,9 +12,10 @@
 //! transcript scan counter); no call site changes. Budget (`io.toml`): memory at most `io.mem_hard_kb`, per-op cost at most
 //! `io.op_ns_hard` (measured by `CTL io bench=1`); above a hard limit the registry switches itself off for this daemon run.
 use crate::defaults;
+use crate::error::{DbError, DbKind};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -65,6 +66,32 @@ fn quantile_us(counts: &[u64], pct: u64) -> (u64, bool) {
 }
 
 #[derive(Default)]
+struct ErrorCount {
+    count: AtomicU64,
+    last_ms: AtomicU64,
+}
+
+impl ErrorCount {
+    fn record(&self) {
+        self.last_ms.fetch_max(crate::health::now_ms(), Relaxed);
+        self.count.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+
+    fn count(&self) -> u64 {
+        self.count.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+/// SQLite returns nonzero result codes on failure. Zero denotes a free slot.
+/// A slot is claimed once and never recycled, so a snapshot cannot mislabel counts.
+#[derive(Default)]
+struct SqliteRow {
+    code: AtomicI32,
+    reads: ErrorCount,
+    writer_jobs: ErrorCount,
+}
+
+#[derive(Default)]
 struct StoreRow {
     reads: AtomicU64,
     writes: AtomicU64,
@@ -86,7 +113,13 @@ struct ClientRow {
     hist: Hist,
 }
 
+type DbErrors = [ErrorCount; DbKind::all().len()];
+
 struct Reg {
+    db_errors: DbErrors,
+    sqlite: Vec<SqliteRow>,
+    sqlite_overflow: ErrorCount,
+    uncoded_writer: ErrorCount,
     ids: Vec<&'static str>,
     needles: Vec<(usize, &'static str)>,
     stores: Vec<StoreRow>,
@@ -120,12 +153,21 @@ fn build() -> Option<Reg> {
     }
     ids.push(defaults::text("io.other_id"));
     let nclients = defaults::num("io.max_clients") as usize;
-    let mem_bytes = ids.len() * std::mem::size_of::<StoreRow>() + nclients * (std::mem::size_of::<ClientRow>() + defaults::num("io.client_name_max") as usize);
+    let codes = if defaults::has("io.max_sqlite_codes") { defaults::num("io.max_sqlite_codes") as usize } else { 0 };
+    let mem_bytes = std::mem::size_of::<DbErrors>()
+        + std::mem::size_of::<[ErrorCount; 2]>()
+        + codes * std::mem::size_of::<SqliteRow>()
+        + ids.len() * std::mem::size_of::<StoreRow>()
+        + nclients * (std::mem::size_of::<ClientRow>() + defaults::num("io.client_name_max") as usize);
     if mem_bytes as u64 > defaults::num("io.mem_hard_kb") * 1024 {
         crate::health::log_event("io", "disabled", &defaults::render("io.msg_mem_hard", &[("bytes", &mem_bytes)]));
         return None;
     }
     Some(Reg {
+        db_errors: DbErrors::default(),
+        sqlite: (0..codes).map(|_| SqliteRow::default()).collect(),
+        sqlite_overflow: ErrorCount::default(),
+        uncoded_writer: ErrorCount::default(),
         stores: ids.iter().map(|_| StoreRow::default()).collect(),
         clients: (0..nclients).map(|_| ClientRow::default()).collect(),
         names: Mutex::new(vec![String::new(); nclients]),
@@ -140,6 +182,16 @@ fn fnv(s: &str) -> u64 {
 }
 
 impl Reg {
+    fn sqlite_error(&self, code: i32, writer: bool) {
+        for row in &self.sqlite {
+            if !row.code.compare_exchange(0, code, Relaxed, Relaxed).is_err_and(|taken| taken != code) {
+                if writer { &row.writer_jobs } else { &row.reads }.record();
+                return;
+            }
+        }
+        self.sqlite_overflow.record();
+    }
+
     fn by_id(&self, id: &str) -> usize {
         self.ids.iter().position(|x| *x == id).unwrap_or(self.ids.len() - 1)
     }
@@ -167,6 +219,35 @@ impl Reg {
 pub fn store_op(id: &str, bytes: u64, ok: bool, write: bool) {
     if let Some(r) = reg() {
         r.store(r.by_id(id), bytes, ok, write, None);
+    }
+}
+
+/// A hot.db operation. Only a failure updates the per-kind timestamps, so subsequent
+/// successes cannot hide when the problem occurred. Async submission measures enqueue only.
+pub fn hot_db_op(error: Option<&DbError>, write: bool) {
+    let Some(r) = reg() else { return };
+    let i = r.by_id(defaults::text("io.id_hot_db"));
+    // As in log_commit, refusing an operation at a store cap is a normal response.
+    r.store(i, 0, matches!(error, None | Some(DbError::Rejected(_))), write, None);
+    if let Some(error) = error {
+        if let Some(row) = r.db_errors.get(error.kind() as usize) {
+            row.record();
+        }
+        if !write && let Some(code) = error.sqlite_code() {
+            r.sqlite_error(code, false);
+        }
+    }
+}
+
+/// Record the actual writer result once per failed job, including asynchronous
+/// submissions and writes whose callers have already timed out. This is a
+/// separate dimension from request errors, never another request or write.
+pub fn hot_db_writer_error(error: &DbError) {
+    let Some(r) = reg() else { return };
+    if let Some(code) = error.sqlite_code() {
+        r.sqlite_error(code, true);
+    } else if !matches!(error, DbError::Rejected(_)) {
+        r.uncoded_writer.record();
     }
 }
 
@@ -245,10 +326,29 @@ pub fn snapshot(args: &str) -> Value {
     let want = |k: &str| args.split_whitespace().find_map(|a| a.strip_prefix(k).map(str::to_string));
     let bench = want("bench=").is_some_and(|b| b != "0").then(bench);
     let Some(r) = reg() else { return json!({"enabled": false, "bench": bench}) };
+    let hot = r.by_id(defaults::text("io.id_hot_db"));
     let stores: Vec<Value> = r.stores.iter().enumerate().filter(|(i, _)| want("store=").is_none_or(|w| r.ids[*i] == w)).map(|(i, s)| {
         let h = s.hist.counts();
-        json!({"id": r.ids[i], "reads": s.reads.load(Relaxed), "writes": s.writes.load(Relaxed), "bytes_in": s.bytes_in.load(Relaxed), "bytes_out": s.bytes_out.load(Relaxed),
-            "errors": s.errors.load(Relaxed), "last_ms": s.last_ms.load(Relaxed), "p50_us": quantile_us(&h, 50).0, "p50_over": quantile_us(&h, 50).1, "p95_us": quantile_us(&h, 95).0, "p95_over": quantile_us(&h, 95).1})
+        let mut store = json!({"id": r.ids[i], "reads": s.reads.load(Relaxed), "writes": s.writes.load(Relaxed), "bytes_in": s.bytes_in.load(Relaxed), "bytes_out": s.bytes_out.load(Relaxed),
+            "errors": s.errors.load(Relaxed), "last_ms": s.last_ms.load(Relaxed), "p50_us": quantile_us(&h, 50).0, "p50_over": quantile_us(&h, 50).1, "p95_us": quantile_us(&h, 95).0, "p95_over": quantile_us(&h, 95).1});
+        if i == hot && let Some(fields) = store.as_object_mut() {
+            let kinds = DbKind::all().into_iter().zip(&r.db_errors).filter_map(|(kind, entry)| {
+                let count = entry.count();
+                (count != 0 && !matches!(kind, DbKind::Rejected)).then(|| json!({"kind": kind.code(), "count": count, "last_ms": entry.last_ms.load(Relaxed)}))
+            }).collect();
+            fields.insert("errors_by_kind".into(), Value::Array(kinds));
+            fields.insert("refusals".into(), json!(r.db_errors.get(DbKind::Rejected as usize).map(ErrorCount::count)));
+            let codes = r.sqlite.iter().filter_map(|row| {
+                let reads = row.reads.count();
+                let writer_jobs = row.writer_jobs.count();
+                (reads + writer_jobs != 0).then(|| json!({"code": row.code.load(Relaxed), "reads": reads, "writer_jobs": writer_jobs,
+                    "last_ms": row.reads.last_ms.load(Relaxed).max(row.writer_jobs.last_ms.load(Relaxed))}))
+            }).collect();
+            fields.insert("sqlite_errors".into(), Value::Array(codes));
+            fields.insert("uncoded_writer_errors".into(), json!({"count": r.uncoded_writer.count(), "last_ms": r.uncoded_writer.last_ms.load(Relaxed)}));
+            fields.insert("sqlite_overflow".into(), json!(r.sqlite_overflow.count()));
+        }
+        store
     }).collect();
     let names = r.names.lock().map(|n| n.clone()).unwrap_or_default();
     let clients: Vec<Value> = r.clients.iter().enumerate().filter(|(i, c)| c.key.load(Relaxed) != 0 && want("client=").is_none_or(|w| names[*i] == w)).map(|(i, c)| {
@@ -258,4 +358,19 @@ pub fn snapshot(args: &str) -> Value {
     }).collect();
     json!({"enabled": true, "at_ms": crate::health::now_ms(), "mem_bytes": r.mem_bytes, "budget": {"mem_soft_kb": defaults::num("io.mem_soft_kb"), "mem_hard_kb": defaults::num("io.mem_hard_kb"),
         "op_ns_soft": defaults::num("io.op_ns_soft"), "op_ns_hard": defaults::num("io.op_ns_hard")}, "bench": bench, "stores": stores, "clients": clients})
+}
+
+#[cfg(test)]
+#[test]
+#[allow(clippy::panic)] // Missing registry slots are a fixture failure.
+fn sqlite_overflow_preserves_existing_codes() {
+    let Some(mut r) = build() else { panic!("registry disabled") };
+    r.sqlite.truncate(1);
+    r.sqlite_error(rusqlite::ffi::SQLITE_BUSY, true);
+    r.sqlite_error(rusqlite::ffi::SQLITE_FULL, true);
+    r.sqlite_error(rusqlite::ffi::SQLITE_BUSY, false);
+    assert_eq!(r.sqlite_overflow.count(), 1);
+    let Some(row) = r.sqlite.first() else { panic!("no slot") };
+    assert_eq!(row.code.load(Relaxed), rusqlite::ffi::SQLITE_BUSY);
+    assert_eq!((row.reads.count(), row.writer_jobs.count()), (1, 1));
 }

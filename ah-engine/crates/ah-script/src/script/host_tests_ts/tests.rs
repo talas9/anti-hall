@@ -71,11 +71,24 @@ fn replay_rows_advance_the_range_cursor_without_taking_a_slot() {
     let page = read(0.0);
     assert_eq!(page["lines"], serde_json::json!([[REPLAY.len() + 1, {"id":1}]]));
     assert_eq!(page["next"], first.len());
+    assert_eq!(page["read"], REAL.len() + 1);
     let page = read(page["next"].as_f64().unwrap());
     assert_eq!(page["lines"], serde_json::json!([[first.len() + REPLAY.len() + 1, {"id":3}]]));
     let page = read(page["next"].as_f64().unwrap());
     assert_eq!(page["lines"], serde_json::json!([]));
+    assert_eq!(page["read"], 0);
     assert_eq!(page["next"], page["size"].as_u64().unwrap() - 1, "leave the partial row for the next read");
+}
+
+#[test]
+fn a_one_row_range_charges_only_the_buffer_it_fetched() {
+    let block = crate::defaults::num("script.tail_buf_bytes") as usize;
+    let p = file("range-probe", &format!("{}\n{}", REAL, "x".repeat(2 * block)));
+    crate::load::take_scan();
+    let result = crate::script::host::range_entries(&p, 0.0, 0.0, 0.0, r#"[["id"]]"#, 1.0).unwrap();
+    let page: serde_json::Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(page["read"], REAL.len() + 1);
+    assert_eq!(crate::load::take_scan(), block as u64);
 }
 
 #[test]
@@ -90,6 +103,7 @@ fn oversized_replay_rows_stream_past_line_max_without_losing_the_next_row() {
     let keep = r#"[["id"]]"#;
     let range: Value = serde_json::from_str(&crate::script::host::range_entries(&p, 0.0, 0.0, 16.0, keep, 3.0).unwrap()).unwrap();
     assert_eq!(range["lines"], json!([[0,null],[malformed.len() + replay.len(),{"id":3}]]));
+    assert_eq!(range["read"], malformed.len() + real.len());
     assert_eq!(range["next"], prefix.len(), "the oversized unfinished row is still pending");
     let unfinished = format!(r#"{{"type":"assistant","text":"{big}"}}"#);
     let partial = file("real-partial", &format!("{real}{unfinished}"));

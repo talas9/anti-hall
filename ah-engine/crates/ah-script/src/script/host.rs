@@ -1278,7 +1278,7 @@ impl<'de> serde::de::Visitor<'de> for Cut<'_> {
 /// dropped), so one call never reads more than the window. A last line with no newline yet is left for the next call. `from`
 /// below 0 reads the last window (as `tailEntries`). JSON `{"lines":[[offset, value], ...], "start", "next", "size", "jumped",
 /// "shrunk", "read", "peak"}`: `next` the offset to pass next time, `shrunk` true (nothing read) when `from` is past the end of
-/// the file (rewritten: start again), `read` the bytes read, `peak` the largest line buffer held. `null` when the file cannot
+/// the file (rewritten: start again), `read` the bytes consumed excluding replays, `peak` the largest line buffer held. `null` when the file cannot
 /// be read or `keep` is not a list of paths.
 pub fn range_entries(path: &str, from: f64, window: f64, line_max: f64, keep: &str, max_lines: f64) -> Option<String> {
     let trie = KeepNode::parse(keep)?;
@@ -1291,7 +1291,7 @@ pub fn range_entries(path: &str, from: f64, window: f64, line_max: f64, keep: &s
     })?;
     Some(
         serde_json::json!({ "lines": lines, "start": info.start, "next": info.next, "size": info.size, "jumped": info.jumped,
-            "shrunk": info.shrunk, "read": info.next.saturating_sub(info.start), "peak": info.peak })
+            "shrunk": info.shrunk, "read": info.next.saturating_sub(info.start) - info.replay_bytes, "peak": info.peak })
         .to_string(),
     )
 }
@@ -1299,6 +1299,7 @@ pub fn range_entries(path: &str, from: f64, window: f64, line_max: f64, keep: &s
 /// Where a [`range_scan`] read: its first byte, the offset after its last whole line, the file size, whether it jumped past
 /// unread bytes or found the file shorter than `from`, and the largest line buffer it held (bytes).
 struct ScanInfo {
+    replay_bytes: u64,
     start: u64,
     next: u64,
     size: u64,
@@ -1335,7 +1336,7 @@ fn range_scan(
     if let Some(at) = from
         && at > size
     {
-        return Some(ScanInfo { start: at, next: at, size, jumped: false, shrunk: true, peak: 0 });
+        return Some(ScanInfo { replay_bytes: 0, start: at, next: at, size, jumped: false, shrunk: true, peak: 0 });
     }
     let (start, jumped) = match from {
         Some(at) if size - at > window => (size - window, true),
@@ -1354,7 +1355,7 @@ fn range_scan(
         }
     };
     f.seek(SeekFrom::Start(start)).ok()?;
-    crate::load::note_scan(size - start);
+    let mut replay_bytes = 0u64;
     let mut r = std::io::BufReader::with_capacity(defaults::num("script.tail_buf_bytes") as usize, f.take(size - start));
     let mut offset = start;
     let mut buf: Vec<u8> = Vec::new();
@@ -1408,6 +1409,7 @@ fn range_scan(
         }
         offset += total as u64;
         if replay {
+            replay_bytes += total as u64;
             continue;
         }
         if first {
@@ -1423,12 +1425,19 @@ fn range_scan(
         if let (Some(filter), Some(line)) = (&replays, &text)
             && filter.contains(line)
         {
+            replay_bytes += total as u64;
             continue;
         }
         emitted += 1;
         each(at, text);
     }
-    Some(ScanInfo { start, next: offset, size, jumped, shrunk: false, peak })
+    // Count bytes actually fetched, including buffered read-ahead and the boundary probe.
+    // The logical cursor still advances over replays without charging them to the caller.
+    let fetched = size - start - r.get_ref().limit() + u64::from(from.is_some() && start > 0);
+    if fetched > 0 {
+        crate::load::note_scan(fetched);
+    }
+    Some(ScanInfo { replay_bytes, start, next: offset, size, jumped, shrunk: false, peak })
 }
 
 /// `deadlineLeftMs()`: milliseconds left of the request the engine is answering (the caller is not waiting past it), or `null`
