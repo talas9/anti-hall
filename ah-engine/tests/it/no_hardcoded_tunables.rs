@@ -33,6 +33,11 @@ use std::path::{Path, PathBuf};
 /// (file suffix, substring of the offending line, reason it is structural).
 const ALLOW: &[(&str, &str, &str)] = &[
     (
+        "crates/ah-core/src/error.rs",
+        "pub(crate) const fn all() -> [Self; 7]",
+        "the DbKind variants define the length and order of the per-kind I/O counters, independent of the configurable SQLite code capacity",
+    ),
+    (
         "crates/ah-mesh/src/dswire/watching.rs",
         "static ACTION_WAIT: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };",
         "the test-only observation of the watcher thread's last selected wait starts empty and supplies no timeout",

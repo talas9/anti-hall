@@ -15,6 +15,12 @@ doc = "Most store rows (the ids of `io.stores` plus the `other` row); ids past i
 value = 64
 min = 2
 
+[io.max_sqlite_codes]
+doc = "Distinct SQLite extended result codes retained for hot.db. Each row counts failed reads and failed writer jobs, even after a client timeout. Excess events count in sqlite_overflow. These explain operations and do not add to the request error count. Policy refusals count separately."
+value = 16
+min = 0
+max = 256
+
 [io.max_clients]
 doc = "Client rows; a new client replaces the least recently used one."
 value = 128

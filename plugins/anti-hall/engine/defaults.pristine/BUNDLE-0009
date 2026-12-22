@@ -2734,7 +2734,7 @@ doc = "R-inline stand-downs (guards.inlineRule on): calls a block would have sto
 value = { kind = "counter", unit = "calls", labels = ["guard"] }
 |AH-END
 |AH-ENTRY-0
-io.toml	8978	9f25c5830539843dcd0f12cfcc4db05f74e70da71ec87f67e01d2e86ed2437a5
+io.toml	9321	e3a35e3c5f3f6ec7691a7a625cc943a2c0303952bfd42d9e93b23e32c76bd6a2
 # ah-engine shipped defaults for the I/O and connection registry (`CTL io`, src/web/io.rs) and the dashboard's engine action verbs
 # (`agents send`, `proc`, src/web/actions.rs, src/agents/ctl.rs). Format: see the header of engine.toml.
 #
@@ -2751,6 +2751,12 @@ max = 1
 doc = "Most store rows (the ids of `io.stores` plus the `other` row); ids past it are not given a row."
 value = 64
 min = 2
+
+[io.max_sqlite_codes]
+doc = "Distinct SQLite extended result codes retained for hot.db. Each row counts failed reads and failed writer jobs, even after a client timeout. Excess events count in sqlite_overflow. These explain operations and do not add to the request error count. Policy refusals count separately."
+value = 16
+min = 0
+max = 256
 
 [io.max_clients]
 doc = "Client rows; a new client replaces the least recently used one."
