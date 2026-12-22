@@ -149,9 +149,9 @@ fn wait_window(deadline: Duration) -> Duration {
 /// Re-arm the read timeout for the rest of the wait window. macOS refuses SO_RCVTIMEO (EINVAL) once the daemon has replied and
 /// closed, while its reply is still buffered: that is no failure, so the refusal is logged and the previous timeout stays; the
 /// next read returns the buffered reply (or EOF), and the window check in the caller bounds the wait.
-fn rearm_read_timeout(s: &UnixStream, left: Duration) {
+fn rearm_read_timeout(s: &UnixStream, left: Duration, notes: &mut ReplyNotes) {
     if let Err(e) = s.set_read_timeout(Some(left)) {
-        health::log_event("client_rearm", "daemon", &defaults::render("msg.client_io", &[("what", &defaults::text("msg.client_what_timeout")), ("err", &e)]));
+        notes.rearm = Some(defaults::render("msg.client_io", &[("what", &defaults::text("msg.client_what_timeout")), ("err", &e)]));
     }
 }
 
@@ -353,7 +353,15 @@ fn send_until(s: &mut UnixStream, mut bytes: &[u8], start: Instant, deadline: Du
     Ok(())
 }
 
+#[cfg(test)]
 fn exchange_inner(sock: &Path, payload: &[u8], deadline: Duration, window: Duration) -> Exch {
+    let mut notes = ReplyNotes::default();
+    let result = legacy_exchange(sock, payload, deadline, window, &mut notes);
+    notes.emit(payload);
+    result
+}
+
+fn legacy_exchange(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, notes: &mut ReplyNotes) -> Exch {
     // Resolve lazy defaults before measuring socket I/O, as tag_request does for ACK calls.
     let timeout = defaults::text("msg.client_what_timeout");
     let start = Instant::now();
@@ -370,7 +378,6 @@ fn exchange_inner(sock: &Path, payload: &[u8], deadline: Duration, window: Durat
     }
     let mut buf = Vec::new();
     let max_reply = defaults::num("client.max_reply");
-    let mut late = false;
     let mut idle_seen = None;
     // read_to_end keeps the bytes read before an error, so a timeout resumes the same reply instead of restarting it
     while let Err(e) = (&mut s).take(max_reply.saturating_sub(buf.len() as u64)).read_to_end(&mut buf) {
@@ -380,19 +387,28 @@ fn exchange_inner(sock: &Path, payload: &[u8], deadline: Duration, window: Durat
         }
         let left = window.saturating_sub(start.elapsed());
         if left.is_zero() {
-            return window_expired(why);
+            // Legacy replies normally end with EOF. At the hard boundary a
+            // complete frame suffices even if the peer has not closed yet.
+            if frame::total_len(&buf).is_some_and(|n| buf.len() >= n) {
+                break;
+            }
+            let expired = window_expired(why);
+            if reply_ready(&s) && s.set_nonblocking(true).is_ok() {
+                continue;
+            }
+            return expired;
         }
-        if !late {
-            late = true;
-            health::log_event("client_late", "daemon", &why); // past the deadline but still waiting for the daemon's own reply
+        notes.late.get_or_insert(why);
+        let stop = stale_heartbeat().map(|(why, confirmed)| Stall::Hung(why, confirmed)).or_else(|| stalled(&mut idle_seen));
+        if frame::total_len(&buf).is_some_and(|n| buf.len() >= n) {
+            break;
         }
-        if let Some((hung, confirmed)) = stale_heartbeat() {
-            return Exch::Hung(hung, confirmed);
-        }
-        if let Some(stall) = stalled(&mut idle_seen) {
+        if let Some(stall) = stop
+            && !reply_ready(&s)
+        {
             return stall.into_exch();
         }
-        rearm_read_timeout(&s, left.min(defaults::millis("client.heartbeat_poll_ms")));
+        rearm_read_timeout(&s, left.min(defaults::millis("client.heartbeat_poll_ms")), notes);
     }
     match frame::decode(&buf) {
         Ok((k, body)) => Exch::Reply(k, body),
@@ -415,14 +431,13 @@ static PENDING: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
 pub fn finish_ack() {
     let Some(Pending { mut stream, phases }) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     if let Err(e) = stream.set_write_timeout(Some(defaults::millis("wire.res_wait_ms"))).and_then(|_| stream.write_all(&crate::wire::ack_res(&phases))) {
-        health::log_event("client_ack_res", "write_failed", &e.to_string());
+        health::log_event_if_unlocked("client_ack_res", "write_failed", &e.to_string());
     }
 }
 
 /// The daemon said the reply is a fail-open: log it, and hand it to the launcher through the file it named (`env.fail_open_file`).
 fn note_reply_fail_open(reason: &str, check: &str, request_id: Option<String>, class: Option<String>, payload: &[u8]) {
     let request_id = request_id.unwrap_or_else(crate::deadline::request_id);
-    health::log_event("client_fail_open", reason, &defaults::render("fail_open.msg_log", &[("check", &check), ("request_id", &request_id), ("detail", &"")]));
     if let Some(p) = defaults::env_var("fail_open_file").filter(|p| !p.is_empty()) {
         let class = class.unwrap_or_else(|| crate::capcore::request_command_class(payload));
         let mut line =
@@ -430,6 +445,38 @@ fn note_reply_fail_open(reason: &str, check: &str, request_id: Option<String>, c
         line.push('\n');
         let r = std::fs::OpenOptions::new().create(true).append(true).open(&p).and_then(|mut f| f.write_all(line.as_bytes()));
         crate::discard::logged("fail_open_file_write", r);
+    }
+    health::log_event_if_unlocked(
+        "client_fail_open",
+        reason,
+        &defaults::render("fail_open.msg_log", &[("check", &check), ("request_id", &request_id), ("detail", &"")]),
+    );
+}
+
+// Keep at most one note of each kind. Neither the log nor the launcher's
+// marker file belongs between reading the ACK and decoding the verdict.
+#[derive(Clone, Default)]
+struct ReplyNotes {
+    late: Option<String>,
+    rearm: Option<String>,
+    fail_open: Option<crate::wire::FoSeen>,
+}
+
+impl ReplyNotes {
+    fn is_empty(&self) -> bool {
+        self.late.is_none() && self.rearm.is_none() && self.fail_open.is_none()
+    }
+
+    fn emit(self, payload: &[u8]) {
+        if let Some(crate::wire::FoSeen::Fo { reason, check, request_id, command_class, .. }) = self.fail_open {
+            note_reply_fail_open(&reason, &check, request_id, command_class, payload);
+        }
+        if let Some(why) = self.late {
+            health::log_event_if_unlocked("client_late", "daemon", &why);
+        }
+        if let Some(why) = self.rearm {
+            health::log_event_if_unlocked("client_rearm", "daemon", &why);
+        }
     }
 }
 
@@ -449,11 +496,19 @@ struct Trace {
     phase: &'static str,
     ack_timeout: bool,
     fail_open: bool,
+    notes: ReplyNotes,
 }
 
 impl Trace {
     fn new() -> Self {
-        Self { sent: Default::default(), attempt: crate::wire::Attempt::first(), phase: "connect", ack_timeout: false, fail_open: false }
+        Self {
+            sent: Default::default(),
+            attempt: crate::wire::Attempt::first(),
+            phase: "connect",
+            ack_timeout: false,
+            fail_open: false,
+            notes: ReplyNotes::default(),
+        }
     }
 
     fn reason(&self, reply: &Exch) -> &'static str {
@@ -575,6 +630,13 @@ fn once_ack_with(
     let mut idle_seen = None;
     // ACK(req) first (the reply may follow in the same read, or an error frame may come instead of an ack)
     loop {
+        // A partial ACK found by a final poll does not buy another read timeout.
+        if t0.elapsed() >= window && !reply_ready(&s) {
+            let expired = window_expired(defaults::text("msg.client_ack_timeout").into());
+            if !reply_ready(&s) {
+                return Once::Done(expired);
+            }
+        }
         match s.read(&mut chunk) {
             Ok(0) => {
                 return Once::Done(Exch::Failed(defaults::render(
@@ -592,14 +654,18 @@ fn once_ack_with(
                 let stale = heartbeat();
                 let elapsed = t0.elapsed();
                 let left = window.saturating_sub(elapsed);
-                if !left.is_zero() && reply_ready(&s) {
+                if reply_ready(&s) {
                     continue;
                 }
                 if let Some((hung, confirmed)) = stale {
                     return Once::Done(Exch::Hung(hung, confirmed));
                 }
                 if left.is_zero() {
-                    return Once::Done(window_expired(defaults::text("msg.client_ack_timeout").into()));
+                    let expired = window_expired(defaults::text("msg.client_ack_timeout").into());
+                    if reply_ready(&s) {
+                        continue;
+                    }
+                    return Once::Done(expired);
                 }
                 if !waiting
                     && buf.is_empty()
@@ -615,10 +681,14 @@ fn once_ack_with(
                 if elapsed >= deadline
                     && let Some(stall) = stalled(&mut idle_seen)
                 {
+                    // stalled() itself reads the heartbeat after the first poll.
+                    if reply_ready(&s) {
+                        continue;
+                    }
                     trace.phase = "progress";
                     return Once::Done(stall.into_exch());
                 }
-                rearm_read_timeout(&s, left.min(defaults::millis("client.heartbeat_poll_ms")));
+                rearm_read_timeout(&s, left.min(defaults::millis("client.heartbeat_poll_ms")), &mut trace.notes);
                 continue;
             }
             Err(e) => return Once::Done(Exch::Failed(defaults::render("msg.client_io", &[("what", &"read"), ("err", &e)]))),
@@ -640,14 +710,14 @@ fn once_ack_with(
     // the reply arrives, the stall gate trips or the hard window closes.
     let max_reply = defaults::num("client.max_reply") as usize;
     let left = window.saturating_sub(t0.elapsed());
-    if left.is_zero() {
-        return Once::Done(window_expired(defaults::text("msg.client_timeout").into()));
-    }
+    // The ACK read may already include the complete frame, even at the
+    // window boundary. Drain only readable bytes after that boundary.
     let remaining = deadline.saturating_sub(t0.elapsed());
     let reply_timeout = if remaining.is_zero() { defaults::millis("client.heartbeat_poll_ms") } else { remaining };
-    let mut late = false;
     let mut idle_seen = None;
-    if let Err(e) = io(set_read_timeout_if_open(&s, reply_timeout.min(left)), defaults::text("msg.client_what_timeout")) {
+    if !left.is_zero()
+        && let Err(e) = io(set_read_timeout_if_open(&s, reply_timeout.min(left)), defaults::text("msg.client_what_timeout"))
+    {
         return Once::Done(e);
     }
     let mut fo_checked = false;
@@ -657,11 +727,11 @@ fn once_ack_with(
             match crate::wire::parse_fail_open(&buf) {
                 crate::wire::FoSeen::Need => {}
                 crate::wire::FoSeen::No => fo_checked = true,
-                crate::wire::FoSeen::Fo { len, reason, check, request_id, command_class } => {
+                fo @ crate::wire::FoSeen::Fo { len, .. } => {
                     buf.drain(..len);
                     fo_checked = true;
                     trace.fail_open = true;
-                    note_reply_fail_open(&reason, &check, request_id, command_class, payload);
+                    trace.notes.fail_open = Some(fo);
                 }
             }
         }
@@ -674,6 +744,12 @@ fn once_ack_with(
         if buf.len() > max_reply {
             break;
         }
+        if t0.elapsed() >= window && !reply_ready(&s) {
+            let expired = window_expired(defaults::text("msg.client_timeout").into());
+            if !reply_ready(&s) {
+                return Once::Done(expired);
+            }
+        }
         match s.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => buf.extend_from_slice(chunk.get(..n).unwrap_or_default()),
@@ -685,26 +761,30 @@ fn once_ack_with(
                 }
                 let left = window.saturating_sub(t0.elapsed());
                 if left.is_zero() {
-                    return Once::Done(window_expired(why));
+                    let expired = window_expired(why);
+                    if reply_ready(&s) {
+                        continue;
+                    }
+                    return Once::Done(expired);
                 }
                 let remaining = deadline.saturating_sub(t0.elapsed());
                 if !remaining.is_zero() {
-                    rearm_read_timeout(&s, remaining.min(left));
+                    rearm_read_timeout(&s, remaining.min(left), &mut trace.notes);
                     continue;
                 }
-                if !late {
-                    late = true;
-                    health::log_event("client_late", "daemon", &why);
-                }
-                // as in the original exchange: a daemon that acked and then stopped beating is hung, not slow
-                if let Some((hung, confirmed)) = stale_heartbeat() {
-                    return Once::Done(Exch::Hung(hung, confirmed));
-                }
-                if let Some(stall) = stalled(&mut idle_seen) {
-                    trace.phase = "progress";
+                trace.notes.late.get_or_insert(why);
+                let stop = heartbeat().map(|(why, confirmed)| Stall::Hung(why, confirmed)).or_else(|| stalled(&mut idle_seen));
+                if let Some(stall) = stop {
+                    // A heartbeat or progress read can race the actual verdict.
+                    if reply_ready(&s) {
+                        continue;
+                    }
+                    if !matches!(stall, Stall::Hung(..)) {
+                        trace.phase = "progress";
+                    }
                     return Once::Done(stall.into_exch());
                 }
-                rearm_read_timeout(&s, left.min(defaults::millis("client.heartbeat_poll_ms")));
+                rearm_read_timeout(&s, left.min(defaults::millis("client.heartbeat_poll_ms")), &mut trace.notes);
             }
         }
     }
@@ -732,7 +812,7 @@ fn traced_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration,
         }
         match once_ack(sock, payload, dl, win, trace) {
             Once::Done(e) => return e,
-            Once::Legacy => return exchange_inner(sock, payload, deadline, window),
+            Once::Legacy => return legacy_exchange(sock, payload, deadline, window, &mut trace.notes),
             Once::NoAck => {
                 let mut sent = trace.sent.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(id) = sent.last.take() {
@@ -748,7 +828,14 @@ fn traced_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration,
 
 #[cfg(test)]
 fn exchange_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration) -> Exch {
-    traced_ack(sock, payload, deadline, window, &mut Trace::new())
+    // Real hook clients have loaded the plugin by the time a request
+    // starts. A cold parse in this fixture can outlast the whole retry
+    // window, leaving a scripted peer waiting for a second connection.
+    defaults::millis("wire.ack_timeout_ms");
+    let mut trace = Trace::new();
+    let result = traced_ack(sock, payload, deadline, window, &mut trace);
+    trace.notes.emit(payload);
+    result
 }
 
 /// One exchange under a hard overall deadline (the work runs on a thread so even a blocking connect
@@ -773,13 +860,30 @@ fn exchange_for(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
     let mut trace = initial.clone();
     std::thread::spawn(move || {
         set_call_event(&event);
-        let result = if ack { traced_ack(&sock, &payload, deadline, window, &mut trace) } else { exchange_inner(&sock, &payload, deadline, window) };
-        crate::discard::harmless(tx.send((result, trace))); // keep: the receiver may have reached the outer deadline
+        let result =
+            if ack { traced_ack(&sock, &payload, deadline, window, &mut trace) } else { legacy_exchange(&sock, &payload, deadline, window, &mut trace.notes) };
+        // The caller owns the verdict before any diagnostic I/O. Reuse the
+        // exchange thread so a slow filesystem cannot hold up the handoff.
+        let notes = std::mem::take(&mut trace.notes);
+        if notes.is_empty() {
+            crate::discard::harmless(tx.send((result, trace, None))); // keep: the outer timer may have fired
+        } else {
+            let (done, wait) = mpsc::channel();
+            crate::discard::harmless(tx.send((result, trace, Some(wait)))); // keep: still report a fail-open after a timeout
+            notes.emit(&payload);
+            crate::discard::harmless(done.send(())); // keep: the client may already be gone
+        }
     });
     let received = rx.recv_timeout(window + defaults::millis("client.deadline_slack_ms"));
     let elapsed = started.elapsed();
     match received {
-        Ok((result, trace)) => {
+        Ok((result, trace, wait)) => {
+            if let Some(wait) = wait {
+                // Give the launcher marker a chance to land before process exit.
+                // Never extend the window or wait longer than the existing slack.
+                let budget = defaults::millis("client.deadline_slack_ms").min(window.saturating_sub(started.elapsed()));
+                crate::discard::harmless(wait.recv_timeout(budget)); // keep: late diagnostics cannot replace the verdict
+            }
             if ack && (trace.attempt.retry > 0 || trace.ack_timeout || trace.fail_open || elapsed >= deadline || !matches!(result, Exch::Reply(Kind::Ok, _))) {
                 let reason = trace.reason(&result);
                 LAST_TRACE.set(Some((trace, reason, elapsed.as_millis())));
@@ -2289,9 +2393,72 @@ mod tests {
         crate::wire::parse_ack_res(&String::from_utf8(line).unwrap()).expect("ACK(res)")
     }
 
+    // Re-exec this test to hold the same exclusive lock as a trim. A thread
+    // in the client process is not an independent flock owner on every host.
+    #[test]
+    fn a_log_trim_cannot_cost_an_acked_block() {
+        if let Some(lock) = std::env::var_os("AH_TEST_TRIM_LOCK") {
+            let f = std::fs::File::create(lock).unwrap();
+            assert!(health::flock(&f, libc::LOCK_EX));
+            std::fs::write(std::env::var_os("AH_TEST_TRIM_READY").unwrap(), b"locked").unwrap();
+            let _ = std::io::stdin().read(&mut [0]);
+            return;
+        }
+        let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let state = KickState::new("trim");
+        let sock = paths::socket();
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let lock = paths::lock_for(&paths::dir().join(health::log_name()));
+        let ready = state.dir.join("ready");
+        let mut trim = Command::new(std::env::current_exe().unwrap())
+            .arg("a_log_trim_cannot_cost_an_acked_block")
+            .env("AH_TEST_TRIM_LOCK", &lock)
+            .env("AH_TEST_TRIM_READY", &ready)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while !ready.exists() {
+            assert!(trim.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let pid = std::process::id();
+        std::fs::write(paths::lock_for(&sock), pid.to_string()).unwrap();
+        crate::atomic::write(state_file("heartbeat"), format!("{pid}\nstart\nexe\ndir\n0000000000\n")).unwrap();
+        assert!(health::heartbeat_of_lock_holder().is_some());
+        let deadline = Duration::from_millis(200);
+        let window = Duration::from_millis(1400);
+        let peer = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            c.set_read_timeout(Some(window * 2)).unwrap();
+            read_tagged(&mut c);
+            c.write_all(&crate::wire::ack_req(1)).unwrap();
+            std::thread::sleep(deadline * 2);
+            let mut data = crate::wire::fail_open_line("deadline_cut", "advice", "123-4", "other");
+            data.extend(frame::encode(Kind::Ok, &format!("{}held", crate::hookio::EXIT2)));
+            c.write_all(&data).unwrap();
+            c
+        });
+        let begin = Instant::now();
+        let result = exchange_for(&sock, b"D 0.1.0\n{}\n{}", deadline, window, true);
+        let took = begin.elapsed();
+        drop(trim.stdin.take());
+        assert!(trim.wait().unwrap().success());
+        let mut conn = peer.join().unwrap();
+        assert!(
+            matches!(&result,Exch::Reply(Kind::Ok,body) if reply_outcome(body.clone()).is_some_and(|o| o.code==2 && o.err=="held")),
+            "lost block after {took:?}: {result:?}"
+        );
+        assert!(took < window, "late block: {took:?}");
+        eprintln!("delivered exit 2 in {took:?} while trim held the lock");
+        finish_ack();
+        assert_eq!(read_res(&mut conn).retries, 0);
+    }
+
     #[test]
     fn an_acked_exchange_returns_the_reply_and_confirms_it_after_the_verdict_is_handed_over() {
         let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = KickState::new("ack-marker");
         let dir = scratch("ok");
         let marker = dir.join("failopen");
         let key = defaults::env_name("fail_open_file");
@@ -2414,6 +2581,32 @@ mod tests {
         assert!(matches!(result, Once::Done(Exch::Reply(Kind::Ok, body)) if body == "original"));
         finish_ack();
         assert_eq!(read_res(&mut rx.recv().unwrap()).retries, 0);
+    }
+
+    #[test]
+    fn a_block_arriving_during_the_post_ack_heartbeat_read_wins_over_stale() {
+        let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = KickState::new("reply-in-gap");
+        let sock = paths::socket();
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let mut trace = Trace::new();
+        let peer = std::cell::RefCell::new(None::<UnixStream>);
+        let poll = Duration::from_millis(100);
+        let result = once_ack_with(&sock, b"D 0.1.0\n{}\n{}", poll, Duration::from_secs(3), &mut trace, poll, || {
+            let mut peer = peer.borrow_mut();
+            if let Some(c) = peer.as_mut() {
+                c.write_all(&frame::encode(Kind::Ok, &format!("{}held", crate::hookio::EXIT2))).unwrap();
+                return Some(("stale".into(), true));
+            }
+            let (mut c, _) = listener.accept().unwrap();
+            read_tagged(&mut c);
+            c.write_all(&crate::wire::ack_req(0)).unwrap();
+            *peer = Some(c);
+            None
+        });
+        assert!(matches!(result,Once::Done(Exch::Reply(Kind::Ok,body)) if body==format!("{}held",crate::hookio::EXIT2)));
+        finish_ack();
+        assert_eq!(read_res(&mut peer.into_inner().unwrap()).retries, 0);
     }
 
     #[test]
@@ -2581,6 +2774,7 @@ mod tests {
             let mut trace = Trace::new();
             trace.attempt.retry = defaults::num("wire.max_retries");
             let result = once_ack(&sock, b"V 0.1.0\nE {}\n{}", deadline, window, &mut trace);
+            trace.notes.emit(&[]);
             finish_ack();
             assert!(matches!(result, Once::Done(Exch::Reply(Kind::Ok, body)) if body == "guard verdict"));
             peer.join().unwrap()
@@ -2623,17 +2817,12 @@ mod tests {
         let dir = scratch("noresend");
         let sock = dir.join("d.sock");
         let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-        l.set_nonblocking(true).unwrap();
         let ack_ms = defaults::millis("wire.ack_timeout_ms");
         let h = std::thread::spawn(move || {
-            let c = loop {
-                match l.accept() {
-                    Ok((c, _)) => break c,
-                    Err(_) => std::thread::sleep(Duration::from_millis(2)),
-                }
-            };
-            let mut c = c;
-            c.set_nonblocking(false).unwrap();
+            // Polling for the first connection with a sleep can delay
+            // the ACK past its own deadline under background scheduling.
+            let (mut c, _) = l.accept().unwrap();
+            l.set_nonblocking(true).unwrap();
             read_tagged(&mut c);
             std::io::Write::write_all(&mut c, &crate::wire::ack_req(1)).unwrap();
             std::thread::sleep(ack_ms * 2); // judging takes longer than the ack timeout: still no resend
@@ -2700,7 +2889,7 @@ mod tests {
         std::io::Write::write_all(&mut b, b"reply").unwrap();
         drop(b);
         std::thread::sleep(Duration::from_millis(50));
-        rearm_read_timeout(&a, Duration::from_millis(100)); // EINVAL on macOS here; must neither panic nor fail the exchange
+        rearm_read_timeout(&a, Duration::from_millis(100), &mut ReplyNotes::default()); // EINVAL on macOS here; must neither panic nor fail the exchange
         let mut got = Vec::new();
         a.read_to_end(&mut got).unwrap();
         assert_eq!(got, b"reply");

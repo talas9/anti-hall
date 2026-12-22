@@ -1539,7 +1539,15 @@ fn scripted_daemon(e: &Env, script: Vec<(u64, ah_engine::frame::Kind, &'static s
 
 fn scripted_daemon_gated(e: &Env, script: Vec<(u64, ah_engine::frame::Kind, &'static str)>, wait_for_late: bool) -> ScriptedDaemon {
     std::fs::create_dir_all(e.state()).unwrap();
-    let log = e.state().join(ah_engine::health::log_name());
+    // The late note is now written after the exchange. Synchronize with
+    // the client's progress read instead. A FIFO writer can open only when
+    // stalled() has reached peer_progress after the read timeout.
+    let peers = e.state().join(ah_engine::defaults::text("files.heartbeat_peers"));
+    if wait_for_late {
+        let path = std::ffi::CString::new(peers.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a live, NUL-terminated path in this fixture's private state.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    }
     let sock = ah_engine::paths::socket_in(&e.state());
     ah_engine::discard::harmless(std::fs::remove_file(&sock));
     let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
@@ -1566,21 +1574,30 @@ fn scripted_daemon_gated(e: &Env, script: Vec<(u64, ah_engine::frame::Kind, &'st
                 Ok((mut stream, _)) => {
                     let i = s.fetch_add(1, Ordering::AcqRel);
                     let (delay, kind, body) = script[i.min(script.len() - 1)];
-                    let log = log.clone();
+                    let peers = peers.clone();
                     std::thread::spawn(move || {
                         stream.set_nonblocking(false).unwrap();
                         let mut req = Vec::new();
                         ah_engine::discard::harmless(stream.read_to_end(&mut req));
-                        if wait_for_late {
+                        let progress = if wait_for_late {
+                            use std::os::unix::fs::OpenOptionsExt;
                             let until = Instant::now() + common::scaled(Duration::from_secs(5));
-                            while !std::fs::read_to_string(&log).is_ok_and(|s| s.contains("\tclient_late\t")) {
-                                assert!(Instant::now() < until, "client never reached its late-reply wait");
-                                std::thread::yield_now();
+                            loop {
+                                match std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&peers) {
+                                    Ok(writer) => break Some(writer),
+                                    Err(err) if err.raw_os_error() == Some(libc::ENXIO) && Instant::now() < until => {
+                                        std::thread::sleep(Duration::from_millis(1));
+                                    }
+                                    Err(err) => panic!("waiting for the client progress read: {err}"),
+                                }
                             }
                         } else {
                             std::thread::sleep(Duration::from_millis(delay));
-                        }
+                            None
+                        };
                         ah_engine::discard::harmless(stream.write_all(&ah_engine::frame::encode(kind, body)));
+                        // Release the reader only after the verdict is buffered.
+                        drop(progress);
                     });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),

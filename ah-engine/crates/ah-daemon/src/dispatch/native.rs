@@ -153,6 +153,9 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
     // one dispatch of the prompt event is one turn of the session, which is what the injection gate counts keepalives in
     if meta.event == crate::defaults::text("inject_gate.ups_event")
         && let Some(sid) = p.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty())
+        // The ACK may have crossed a client timeout. Do not charge the
+        // abandoned copy before the per-entry disconnect checks below.
+        && !crate::deadline::watched_peer_gone()
     {
         crate::gate::global().turn(sid);
     }
@@ -804,6 +807,10 @@ mod tests {
         use std::os::fd::AsRawFd;
         let p = json!({"session_id": "s", "cwd": "/", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git push --force origin main"}});
         let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        // As in run_chain, load the plugin before starting the request.
+        // Otherwise a cold debug parse alone exhausts the advisory surplus
+        // and quiet answers take precedence over the disconnect probe.
+        crate::deadline::ceiling_ms("PreToolUse");
         crate::deadline::begin(std::time::Instant::now());
         crate::deadline::watch_peer(ours.as_raw_fd());
         let started = std::cell::Cell::new(0usize);
@@ -816,6 +823,38 @@ mod tests {
         assert!(!gone.is_empty() && gone.iter().all(|(_, a)| matches!(a, Answer::Defer)), "no entry is run for a client that has gone");
         assert_eq!(crate::deadline::take_client_gone_skips(), gone.len() as u64, "each skipped entry is counted");
         assert!(!crate::deadline::client_gone(), "outside a request nothing is watched");
+    }
+
+    #[test]
+    fn a_disconnected_prompt_and_its_retry_advance_the_gate_once() {
+        use std::os::fd::AsRawFd;
+        let sid = "t1157-prompt";
+        let gate = crate::gate::global();
+        gate.reset(sid);
+        let event = crate::defaults::text("inject_gate.ups_event");
+        let m = Meta { event: event.into(), only: Some(vec![]), ..meta() };
+        let p = json!({"session_id":sid,"hook_event_name":event,"prompt":"same prompt"});
+        let run = || {
+            let _ = evaluate_checks(&m, &p, &|_| false, &|_, _, _| {});
+            let report = gate.report();
+            report["per_session"].as_array().unwrap().iter().find(|r| r["session"] == sid).map_or(0, |r| r["turn"].as_u64().unwrap())
+        };
+        let (dead, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        crate::deadline::begin(std::time::Instant::now());
+        crate::deadline::watch_peer(dead.as_raw_fd());
+        drop(peer);
+        assert_eq!(run(), 0);
+        assert_eq!(crate::deadline::take_client_gone_skips(), 0);
+        crate::deadline::end();
+        let (live, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        crate::deadline::begin(std::time::Instant::now());
+        crate::deadline::watch_peer(live.as_raw_fd());
+        assert_eq!(run(), 1);
+        crate::deadline::end();
+        // Identical text in a genuine next submission, including a legacy
+        // request with no watched peer, is still another turn.
+        assert_eq!(run(), 2);
+        gate.reset(sid);
     }
 
     /// Past the client's fail-fast wait (the SOFT deadline) every entry still runs and decides; only the hard deadline cuts.
