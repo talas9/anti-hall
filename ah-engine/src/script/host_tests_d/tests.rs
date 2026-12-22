@@ -271,20 +271,7 @@ fn every_ahhost_function_the_api_scripts_call_is_registered() {
             used.insert(name);
         }
     }
-    let mut registered = BTreeSet::new();
-    for e in crate::repo::source_dirs("script").iter().flat_map(|d| std::fs::read_dir(d).unwrap().flatten()) {
-        if e.path().extension().is_some_and(|x| x == "rs") {
-            let text = std::fs::read_to_string(e.path()).unwrap();
-            let mut rest = text.as_str();
-            while let Some(i) = rest.find("h.set(") {
-                rest = &rest[i + 6..];
-                let tail = rest.trim_start();
-                if let Some(q) = tail.strip_prefix('"') {
-                    registered.insert(q.chars().take_while(|c| *c != '"').collect::<String>());
-                }
-            }
-        }
-    }
+    let registered = super::tests_host::registered_host_functions();
     let missing: Vec<_> = used.difference(&registered).collect();
     assert!(missing.is_empty(), "ahHost functions the API scripts call but the engine never registers: {missing:?}");
     assert!(used.len() > 40, "the scan found the API ({} names)", used.len());

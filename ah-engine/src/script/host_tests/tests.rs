@@ -3,6 +3,17 @@
 use super::*;
 use serde_json::json;
 
+/// Inspect the callable surface in a fresh context, including the host installers wired by the engine.
+pub(super) fn registered_host_functions() -> std::collections::BTreeSet<String> {
+    let runtime = Runtime::new().unwrap();
+    let context = Context::full(&runtime).unwrap();
+    context.with(|ctx| {
+        host::install(&ctx).unwrap();
+        let names: Vec<String> = ctx.eval("Object.getOwnPropertyNames(ahHost).filter(name => typeof ahHost[name] === 'function')").unwrap();
+        names.into_iter().collect()
+    })
+}
+
 fn home(tag: &str) -> String {
     let d = crate::testtmp::path(format!("ah-hostapi-{tag}-{}", std::process::id()));
     crate::discard::harmless(std::fs::remove_dir_all(&d)); // keep: cleanup that raced; an absent dir is the goal state
