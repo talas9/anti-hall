@@ -222,16 +222,11 @@ impl Facts for LiveFacts {
     }
 }
 
-/// The hook configuration of one occurrence: the engine's user file, then the project file under the payload's cwd. An
-/// invalid file is logged and read as empty (a cold start has no earlier good config to keep).
+/// Hook configuration for a one-shot dispatch, using the same owner rows as a cold daemon.
 pub fn load_config(cwd: &str) -> HookCfg {
-    let user = match crate::cfgstore::load_layers(&crate::cfgstore::Paths::from_env()) {
-        Ok(l) => l.hooks,
-        Err(e) => {
-            crate::health::log_event("config_invalid", e.code(), &e.to_string());
-            Default::default()
-        }
-    };
+    let (layers, errors) = crate::cfgstore::load_layers_cold(&crate::cfgstore::Paths::from_env());
+    crate::cfgstore::log_cold_errors(&errors);
+    let user = layers.hooks;
     // the project layer is found from the project root (not the raw cwd) and cached per project, tighten-only (layers.rs)
     let project = crate::layers::project(cwd).map(|p| p.hooks.clone());
     HookCfg::new(project, user)

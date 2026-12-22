@@ -160,7 +160,7 @@ fn order_and_max_rules_decide_which_entries_run() {
 #[test]
 fn an_off_event_answers_neutral_and_starts_nothing() {
     let e = Env::new("off");
-    e.config("[events.PostToolUse]\nenabled = false\n");
+    e.config(include_str!("../fixtures/owner_partial.toml"));
     assert_eq!(e.run("PostToolUse", &post("ls", &e.dir), &[]), (0, String::new(), String::new()));
     assert!(e.plan("ran").is_empty());
     assert!(e.log().contains("off=[merge-side-pick:post"), "{}", e.log());
@@ -215,7 +215,7 @@ fn an_invalid_user_file_runs_the_defaults_and_says_so() {
     e.config("[events.PostToolUse]\nmode = \"loud\"\n");
     let (code, _, err) = e.run("PostToolUse", &post("ls", &e.dir), &[]);
     assert_eq!(code, 0, "{err}");
-    assert!(e.log().contains("config_invalid"), "{}", e.log());
+    assert!(e.log().contains("config_skipped") && !e.log().contains("config_invalid"), "{}", e.log());
     assert!(!e.log().contains("dispatch_plan"), "the defaults ran, so no plan event: {}", e.log());
 }
 

@@ -358,6 +358,21 @@ fn a_successful_install_clears_the_update_failure_record() {
     assert!(!lock.exists(), "the lock the run took is released");
 }
 
+#[test]
+fn a_removed_owner_setting_does_not_roll_back_the_install() {
+    let lab = Lab::new("skipped-owner");
+    let path = lab.state.join("config.toml");
+    let owner = "[daemon]\nqueue = 77\nremoved_setting = 1\n";
+    std::fs::write(&path, owner).unwrap();
+    let (code, report, text) = lab.install_as(Who::Human, &lab.top.join("transaction"), &[], &[]);
+    assert_eq!(code, 0, "{text}");
+    assert!(report.get("rolled_back").is_none(), "{report}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), owner);
+    let log = std::fs::read_to_string(lab.state.join(ah_engine::defaults::text("files.log"))).unwrap();
+    assert!(log.lines().any(|l| l.contains("\tconfig_skipped\t") && l.contains("daemon.removed_setting")), "{log}");
+    assert!(!log.contains("\tconfig_invalid\t"), "{log}");
+}
+
 /// The install routine run from inside an agent session (its identity variables in the caller's environment) starts and validates
 /// the daemon: the daemon it starts carries none of the session's identity, so its `serve` role gate is not judged on the caller's
 /// session, and the result says nothing about a role refusal. (The process-ancestry side of the live failure is covered by the

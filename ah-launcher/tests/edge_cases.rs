@@ -438,8 +438,6 @@ fn capacity_fallback_holds_reads_when_owner_wrapper_layers_are_unreadable() {
         "settings-directory",
         "settings-root",
         "user-invalid",
-        "user-shell-scalar",
-        "user-shell-unknown",
         "metadata-invalid",
     ] {
         let env = Env::new(&format!("e-wrapper-owner-bad-{tag}"));
@@ -459,14 +457,6 @@ fn capacity_fallback_holds_reads_when_owner_wrapper_layers_are_unreadable() {
                 std::fs::write(env.home.join(".anti-hall/settings.json"), "[]").unwrap()
             }
             "user-invalid" => std::fs::write(env.state.join("config.toml"), "[invalid").unwrap(),
-            "user-shell-scalar" => {
-                std::fs::write(env.state.join("config.toml"), "shell = 'bad'").unwrap()
-            }
-            "user-shell-unknown" => std::fs::write(
-                env.state.join("config.toml"),
-                "[shell]\nunknown_wrapper_setting = 1",
-            )
-            .unwrap(),
             "metadata-invalid" => {
                 std::fs::write(env.root.join("engine/defaults/config.toml"), "[invalid").unwrap()
             }
@@ -525,7 +515,7 @@ fn capacity_fallback_reads_owner_wrapper_path_overrides() {
 }
 
 #[test]
-fn capacity_owner_toml_is_validated_whole_before_wrapper_overrides() {
+fn capacity_owner_toml_keeps_valid_wrapper_siblings() {
     let long_read = format!("{}ls", "sudo ".repeat(9));
     for (tag, other, want) in [
         (
@@ -533,10 +523,11 @@ fn capacity_owner_toml_is_validated_whole_before_wrapper_overrides() {
             "[client]\ndeadline_ms = 200\n[command]\nmax_depth = 3\n",
             0,
         ),
-        ("unknown", "[client]\nunknown_capacity_setting = 1\n", 2),
-        ("wrong-type", "[client]\ndeadline_ms = 'bad'\n", 2),
-        ("out-of-range", "[client]\ndeadline_ms = 301\n", 2),
-        ("locked", "[env]\nconfig = 'other.toml'\n", 2),
+        ("unknown", "[client]\nunknown_capacity_setting = 1\n", 0),
+        ("wrong-type", "[client]\ndeadline_ms = 'bad'\n", 0),
+        ("out-of-range", "[client]\ndeadline_ms = 301\n", 0),
+        ("locked", "[env]\nconfig = 'other.toml'\n", 0),
+        ("bad-sibling", "wrapper_grammar_max_cands = 'bad'\n", 0),
         ("retired", "[devswarm_role]\nengine_cli = 'legacy'\n", 0),
     ] {
         let env = Env::new(&format!("e-wrapper-owner-whole-{tag}"));
@@ -563,20 +554,21 @@ fn capacity_owner_toml_is_validated_whole_before_wrapper_overrides() {
         );
         assert_eq!(
             out.code, want,
-            "{tag}: a rejected whole file cannot loosen the shipped cap: {}",
+            "{tag}: only the rejected setting is skipped: {}",
             out.err
         );
     }
 }
 
 #[test]
-fn capacity_owner_hook_sections_require_both_wrapper_readings_to_pass() {
+fn capacity_owner_hook_rows_do_not_change_wrapper_validation() {
     let long_read = format!("{}ls", "sudo ".repeat(9));
-    for hooks in [
-        "[events.PostToolUse]\nbudget_ms = 1\n",
-        "events = 'invalid'\n",
+    for user in [
+        include_str!("../../ah-engine/tests/fixtures/owner_partial.toml"),
+        "[shell]\nwrapper_grammar_max_depth = 16\n[events.PostToolUse]\nbudget_ms = 1\n",
+        "events = 'invalid'\n[shell]\nwrapper_grammar_max_depth = 16\n",
     ] {
-        for (command, want) in [("ls", 0), (long_read.as_str(), 2)] {
+        for (command, want) in [("ls", 0), (long_read.as_str(), 0)] {
             let env = Env::new("e-wrapper-owner-hook-readings");
             env.set("client.risky_wait_ms", "0");
             let until = std::time::SystemTime::now()
@@ -586,12 +578,6 @@ fn capacity_owner_hook_sections_require_both_wrapper_readings_to_pass() {
                 + 600_000;
             std::fs::create_dir_all(&env.state).unwrap();
             std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
-            // Put root hook scalars before [shell]; a valid hook table may follow the wrapper table.
-            let user = if hooks.starts_with('[') {
-                format!("[shell]\nwrapper_grammar_max_depth = 16\n{hooks}")
-            } else {
-                format!("{hooks}[shell]\nwrapper_grammar_max_depth = 16\n")
-            };
             std::fs::write(env.state.join("config.toml"), user).unwrap();
             let engine = engine(&env, "echo should-not-run");
             let payload = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":command}});
@@ -601,7 +587,7 @@ fn capacity_owner_hook_sections_require_both_wrapper_readings_to_pass() {
                 Some(&engine),
                 &[],
             );
-            assert_eq!(out.code, want, "{hooks}: {command}: {}", out.err);
+            assert_eq!(out.code, want, "{user}: {command}: {}", out.err);
         }
     }
 }
@@ -609,7 +595,14 @@ fn capacity_owner_hook_sections_require_both_wrapper_readings_to_pass() {
 #[test]
 fn capacity_owner_toml_without_wrapper_inputs_keeps_the_shipped_reading() {
     let long_read = format!("{}ls", "sudo ".repeat(9));
-    for user in ["unrelated_unknown_setting = 1\n", "events = 'invalid'\n"] {
+    for user in [
+        "unrelated_unknown_setting = 1\n",
+        "events = 'invalid'\n",
+        "shell = 'bad'",
+        "[shell]\nunknown_wrapper_setting = 1",
+        "[shell]\nwrapper_grammar_max_depth = 'bad'",
+        "[shell]\nwrapper_grammar_max_depth = -1",
+    ] {
         let env = Env::new("e-wrapper-owner-irrelevant");
         env.set("client.risky_wait_ms", "0");
         let until = std::time::SystemTime::now()
