@@ -15,7 +15,7 @@
 // is an unknown count, a PATH entry that is not absolute resolves against the stand-in, and the gate settings follow the settings chain. Mirrors hooks/devswarm-child-gate.js (`main` and its helpers),
 // hooks/lib/stop-policy.js, hooks/lib/devswarm-role.js `isChildWorkspaceCorroborated`, hooks/lib/devswarm-wake.js `wakeReassert`,
 // hooks/lib/block-message.js `frame` and hooks/lib/skip-cmd.js. Builds on devswarm-child-role.js (script.includes). Keys and texts:
-// devswarm_gates.toml (devswarm_gates.*), devswarm_role.toml.
+// workspace_gates.toml (devswarm_gates.*), workspace_role.toml.
 'use strict';
 
 function dgNonEmpty(name) { var v = ah.env.get(name); return v !== null && v.trim() !== ''; }

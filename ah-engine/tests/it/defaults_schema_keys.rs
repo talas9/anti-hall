@@ -87,3 +87,108 @@ fn a_newer_plugin_with_extra_keys_loads() {
     }
     ah_engine::discard::harmless(std::fs::remove_dir_all(root.parent().unwrap()));
 }
+
+/// An update keeps an owner-edited defaults file, so a file a release renamed (`[renamed_files]` in the index) can sit under its
+/// old name beside the new, shipped one: the load reads the edited old copy as the new file. A new file the owner edited wins.
+#[test]
+fn an_owner_edited_file_kept_under_its_old_name_is_read_as_the_renamed_file() {
+    let root = plugin_copy("renamed");
+    let base = root.join(bootstrap::DEFAULTS_DIR);
+    let (new, old) = (base.join("workspace_gates.toml"), base.join("devswarm_gates.toml"));
+    let shipped = std::fs::read_to_string(&new).unwrap();
+    let edited = shipped.replacen("One-line description of the devswarm-child-gate check", "Owner wording of the devswarm-child-gate check", 1);
+    assert_ne!(edited, shipped);
+    std::fs::write(&old, &edited).unwrap();
+    let clean = |root: &Path| load_from(root, None, None).unwrap().report().clean.iter().find(|(f, _)| f == "workspace_gates.toml").map(|(_, t)| t.clone());
+    // no pristine copy in this tree: the new file is absent, so the old one stands in for it
+    std::fs::remove_file(&new).unwrap();
+    assert_eq!(clean(&root).as_deref(), Some(edited.as_str()), "the old-name copy is the new file's text");
+    // the new file present and edited by the owner: it wins over the old name
+    let newer = shipped.replacen("One-line description", "Newest wording", 1);
+    std::fs::write(&new, &newer).unwrap();
+    assert_eq!(clean(&root), Some(newer), "an edited new file is not replaced");
+    ah_engine::discard::harmless(std::fs::remove_dir_all(root.parent().unwrap()));
+}
+
+/// [`plugin_copy`] with the pristine directory and its manifest, so the shipped bytes of every file are known.
+fn plugin_copy_with_pristine(tag: &str) -> PathBuf {
+    let root = plugin_copy(tag);
+    let src = ah_engine::repo::root().join("../plugins/anti-hall").join(bootstrap::PRISTINE_DIR);
+    let to = root.join(bootstrap::PRISTINE_DIR);
+    std::fs::create_dir_all(&to).unwrap();
+    for e in std::fs::read_dir(&src).unwrap().flatten() {
+        assert!(e.path().is_file(), "the pristine directory is flat: {}", e.path().display());
+        std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+    }
+    root
+}
+
+/// The main case after an update: the new file is the shipped copy (the manifest says so) and the owner's edits sit under the old
+/// name. The load reads the old-name text as the new file.
+#[test]
+fn the_shipped_new_file_gives_way_to_the_owner_edited_old_name_copy() {
+    let root = plugin_copy_with_pristine("renamed-shipped");
+    let base = root.join(bootstrap::DEFAULTS_DIR);
+    let (new, old) = (base.join("workspace_gates.toml"), base.join("devswarm_gates.toml"));
+    let shipped = std::fs::read_to_string(&new).unwrap();
+    assert!(ah_engine::defaults::Manifest::load(&root).unwrap().matches("workspace_gates.toml", shipped.as_bytes()), "the new file is the shipped copy");
+    let edited = shipped.replacen("One-line description of the devswarm-child-gate check", "Owner wording of the devswarm-child-gate check", 1);
+    assert_ne!(edited, shipped);
+    std::fs::write(&old, &edited).unwrap();
+    let d = load_from(&root, None, None).unwrap();
+    let clean = d.report().clean.iter().find(|(f, _)| f == "workspace_gates.toml").map(|(_, t)| t.clone());
+    assert_eq!(clean.as_deref(), Some(edited.as_str()), "the owner's old-name copy is read, not the shipped new file");
+    ah_engine::discard::harmless(std::fs::remove_dir_all(root.parent().unwrap()));
+}
+
+/// Review round 2: a heal of a setting the release added, while the owner's edits sit under the old name and the new file is absent,
+/// writes into the old-name file. Writing a new file holding only the added block would make the new file win from then on, and the
+/// owner's old-name edits would be silently ignored.
+#[test]
+fn a_heal_writes_into_the_old_name_copy_the_load_reads() {
+    let root = plugin_copy_with_pristine("renamed-heal");
+    let base = root.join(bootstrap::DEFAULTS_DIR);
+    let (new, old) = (base.join("workspace_gates.toml"), base.join("devswarm_gates.toml"));
+    let shipped = std::fs::read_to_string(&new).unwrap();
+    std::fs::rename(&new, &old).unwrap();
+    // the owner's edit, and a setting the release added that the old copy does not have
+    let key = "devswarm_gates.child_drain_summary";
+    replace_table(&root, "devswarm_gates.toml", key, "");
+    let edited = std::fs::read_to_string(&old).unwrap().replacen("One-line description of the devswarm-child-gate check", "Owner wording", 1);
+    std::fs::write(&old, &edited).unwrap();
+    let d = load_from(&root, None, None).unwrap();
+    assert_eq!(d.report().missing.get("workspace_gates.toml"), Some(&vec![key.to_string()]), "{:?}", d.report().missing);
+    let done = ah_engine::defaults::heal(&root, d.report(), true);
+    assert!(matches!(&done[..], [ah_engine::defaults::Healed::Added { keys, .. }] if keys == &[key.to_string()]), "{done:?}");
+    assert!(!new.exists(), "no new-name file holding only the added block");
+    let healed = std::fs::read_to_string(&old).unwrap();
+    assert!(healed.starts_with(&edited) && healed.contains(&format!("\n[{key}]\n")), "the block is added to the old-name copy");
+    let d = load_from(&root, None, None).unwrap();
+    assert!(d.report().missing.is_empty(), "{:?}", d.report().missing);
+    let clean = d.report().clean.iter().find(|(f, _)| f == "workspace_gates.toml").map(|(_, t)| t.clone()).unwrap();
+    assert!(clean.contains("Owner wording") && clean.contains(&format!("[{key}]")), "the owner's edits are still the ones read");
+    assert_ne!(clean, shipped);
+    ah_engine::discard::harmless(std::fs::remove_dir_all(root.parent().unwrap()));
+}
+
+/// Review round 2: a `[renamed_files]` name is checked like a `files` entry (a safe relative `.toml` path), so an index can never
+/// make the load read, or a heal write, a file outside the defaults directory.
+#[test]
+fn a_renamed_files_entry_outside_the_defaults_directory_is_refused() {
+    for bad in [
+        r#""workspace_gates.toml" = "../outside.toml""#,
+        r#""workspace_gates.toml" = "/etc/x.toml""#,
+        r#""../x.toml" = "devswarm_gates.toml""#,
+        r#""workspace_gates.toml" = "notes.txt""#,
+        r#""workspace_gates.toml" = 3"#,
+    ] {
+        let root = plugin_copy("renamed-bad");
+        let index = root.join(bootstrap::DEFAULTS_DIR).join(bootstrap::INDEX_FILE);
+        let text = std::fs::read_to_string(&index).unwrap();
+        let at = text.find("[renamed_files]\n").unwrap();
+        std::fs::write(&index, format!("{}[renamed_files]\n{bad}\n", &text[..at])).unwrap();
+        let e = load_from(&root, None, None).err().unwrap_or_else(|| panic!("{bad} must be refused"));
+        assert_eq!((e.code, e.key.as_str()), ("index", "renamed_files"), "{bad}: {e}");
+        ah_engine::discard::harmless(std::fs::remove_dir_all(root.parent().unwrap()));
+    }
+}

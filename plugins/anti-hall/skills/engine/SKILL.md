@@ -14,13 +14,13 @@ Open an area as `/anti-hall:<skill>`.
 - Agents `engine-agents`: Subagent, delegation and routing guards.
 - Questions, advisor and AFK `engine-ask-afk`: Questions to the owner, the advisor, AFK mode.
 - Claims and notices `engine-claims`: API, claim, Stop and plan checks, notices.
-- DevSwarm `engine-devswarm`: The DevSwarm role, gate and wake guards.
-- DevSwarm supervisor `engine-devswarm-supervisor`: Supervisor sweep: auto-archive, pokes, app sync, retention, reconcile, housekeeping.
+- Workspace `engine-workspace`: The workspace role, gate and wake guards.
+- Workspace supervisor `engine-workspace-supervisor`: Supervisor sweep: auto-archive, pokes, app sync, retention, reconcile, housekeeping.
 - Doctor and repair `engine-doctor`: Health check, repair, migrations, capability scans.
 - Git and GitHub `engine-github`: Git, merge and release guards.
 - Guards `engine-guards`: What the guards check and how to read a block.
 - Handovers and compaction `engine-handovers`: Handover, resume and compaction guards.
-- Mesh `engine-mesh`: Read the DevSwarm message store and mailboxes.
+- Mesh `engine-mesh`: Read the workspace message store and mailboxes.
 - Process, resource and disk watch `engine-processes`: Leftover processes, runaway CPU or memory, low disk.
 - Reply length `engine-replies`: The final-reply length guard and its limits.
 - Resources and state `engine-resources`: Daemon status, metrics, backups, schedules and limits.
@@ -33,7 +33,7 @@ Open an area as `/anti-hall:<skill>`.
 
 - `main`: the main session (Primary / coordinator): owns the repo, the settings and the other agents
 - `codex`: a Codex top-level session: the main seat on that platform
-- `workspace`: a DevSwarm workspace child: works on its own task and reports through the mesh
+- `workspace`: a workspace child: works on its own task and reports through the mesh
 - `subagent`: a subagent or background task: does one assigned job and reports back
 
 Your role is in the note injected at session start. A role marked `*` in a Roles cell may only name its own workspace; owner args need the main session (or the Codex main seat).

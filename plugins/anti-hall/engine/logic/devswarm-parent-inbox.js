@@ -13,7 +13,7 @@
 // still owed its repeat, a seat or identity it cannot resolve, a summary that is empty or unreadable, and a mesh answer or setting the host
 // cannot give exactly add nothing that turn; the owner's held partitions, a row the supervisor's auto-archive owns, the Jev labels of the
 // broadcast feed and the reader-identity correction are not applied. Keys and texts:
-// small_guards.toml (devswarm_prompt.*), devswarm_parent.toml, mesh_write.toml (the plan labels).
+// small_guards.toml (devswarm_prompt.*), workspace_parent.toml, mesh_write.toml (the plan labels).
 'use strict';
 
 // ---- shared small readers ----------------------------------------------------------------------------------------------

@@ -86,7 +86,7 @@ pub fn run_with(p: &Parsed, env: &dyn Fn(&str) -> Option<String>) -> i32 {
         return fail(p, defaults::render("devswarm_wire.msg_role_refused", &[("verb", &verb), ("role", &r)]), usage);
     }
     if compat {
-        return compat_run(p);
+        return compat_run(p, r, usage);
     }
     if verb == defaults::text("wake_watch.verb") {
         return crate::meshup::run_merged(p, true);
@@ -149,14 +149,26 @@ pub fn run_with(p: &Parsed, env: &dyn Fn(&str) -> Option<String>) -> i32 {
 
 /// A `devswarm.js` verb ported to the engine (`devswarm_wire.compat_verbs`): the same argv as `node scripts/devswarm.js`, the same
 /// front as `ah-engine mesh <argv>` (which keeps `--json` and every word in place: `parseArgs` lets a flag swallow its neighbour).
-fn compat_run(p: &Parsed) -> i32 {
+/// The verb the front runs is read from the whole line (a flag before it may take a word as its value), so the matrix judges that
+/// verb too, not only the first word after the JSON flag.
+fn compat_run(p: &Parsed, role: &str, usage: i32) -> i32 {
     let mut args = std::env::args_os();
-    let from_process = args.nth(1).is_some_and(|w| w.to_str() == Some(defaults::text("devswarm_wire.command_word")));
+    let from_process = args.nth(1).is_some_and(|w| {
+        w.to_str().is_some_and(|w| w == defaults::text("devswarm_wire.command_word") || w == defaults::text("devswarm_wire.alias_command_word"))
+    });
     let raw: Vec<std::ffi::OsString> = if from_process {
         args.collect()
     } else {
         p.rest.iter().cloned().chain(p.json.then(|| defaults::text("devswarm_cli.json_word").to_string())).map(Into::into).collect()
     };
+    let words: Vec<String> = raw.iter().filter_map(|a| a.to_str().map(str::to_string)).collect();
+    let a = crate::meshw::args::parse(&words);
+    if !a.is_help()
+        && let Some(v) = a.positionals.first()
+        && !allowed(role, v)
+    {
+        return fail(p, defaults::render("devswarm_wire.msg_role_refused", &[("verb", &v), ("role", &role)]), usage);
+    }
     crate::meshw::run_front(&raw)
 }
 

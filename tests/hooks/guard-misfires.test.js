@@ -70,7 +70,7 @@ test('command guard: a script whose only output sink is tail/head is light, an u
 });
 
 test('parent gate: flagged children block once per child signature, so A, B, A blocks A once', () => {
-  const cfg = Object.assign({}, toml('devswarm_role.toml'), toml('devswarm_parent.toml'), {
+  const cfg = Object.assign({}, toml('workspace_role.toml'), toml('workspace_parent.toml'), {
     'devswarm_parent.flag_record_fresh_ms': 1e9, 'devswarm_parent.flag_list_max': 5,
   });
   const files = new Map(), fx = { err: '', extra: [] };

@@ -510,7 +510,7 @@ doc = "Advise instead of blocking Stop when a non-coordinator task owner names a
 value = true
 
 [task_guard.lane_owner]
-doc = "true (default): a task whose owner names another live session of the host's session registry (agent_tracker.paths.sessions) counts as owned at Stop, like a live DevSwarm workspace: the owner matches that session's name, its working folder's name, or the end of its working path, and its process must be alive. A dead, unknown or unreadable lane stays unowned. False: only this session's own agents and DevSwarm workspaces count."
+doc = "true (default): a task whose owner names another live session of the host's session registry (agent_tracker.paths.sessions) counts as owned at Stop, like a live workspace: the owner matches that session's name, its working folder's name, or the end of its working path, and its process must be alive. A dead, unknown or unreadable lane stays unowned. False: only this session's own agents and workspaces count."
 value = true
 
 [task_guard.lane_owner_min]
@@ -533,7 +533,7 @@ value = 65536
 min = 256
 
 [task_guard.advise_unmatched_owners]
-doc = "Advise instead of blocking Stop when a non-coordinator task owner names no agent, tracked agent or live DevSwarm workspace this session can see. False (the default) blocks such a task like any open task, as the Node task-guard did."
+doc = "Advise instead of blocking Stop when a non-coordinator task owner names no agent, tracked agent or live workspace this session can see. False (the default) blocks such a task like any open task, as the Node task-guard did."
 value = false
 
 [task_guard.unresolved_owner_advisory]
@@ -552,7 +552,7 @@ doc = "JavaScript regex source (case-insensitive) of an owner that is the orches
 value = '^(main|orchestrator|coordinator)$'
 
 [task_guard.workspace_prefix_re]
-doc = "JavaScript regex source (case-insensitive) of the prefix removed from an owner before it is looked up as a DevSwarm workspace."
+doc = "JavaScript regex source (case-insensitive) of the prefix removed from an owner before it is looked up as a workspace."
 value = '^(workspace|ws|devswarm)\s*[:#]\s*'
 
 [task_guard.priority_rank_re]
@@ -732,7 +732,7 @@ value = "Work that could run in parallel is sitting idle."
 
 [task_guard.devswarm_hint]
 doc = "The DevSwarm sentence added to the idle-neglect block's do-instead line while the app database shows a live workspace; `{upd}` is the task update tool."
-value = " If a DevSwarm workspace has it, set the owner ({upd} owner) to that workspace's title."
+value = " If a workspace has it, set the owner ({upd} owner) to that workspace's title."
 
 [task_guard.idle_instead]
 doc = "The do-instead line of the idle-neglect block; `{cap}` is the parallel cap, `{upd}` the task update tool, `{devswarm}` the DevSwarm sentence (or nothing)."

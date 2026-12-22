@@ -19,7 +19,7 @@ fn devswarm_fixture(w: &World, cfg: &toml::Table) {
 
 /// Which duty a recorded Node argv ran: the duty whose snippet (or witness snippet) the argv contains.
 fn duty_of(w: &World, argv: &str) -> String {
-    let defaults = std::fs::read_to_string(w.plugin.join("engine/defaults/devswarm_sup.toml")).unwrap();
+    let defaults = std::fs::read_to_string(w.plugin.join("engine/defaults/workspace_sup.toml")).unwrap();
     let t: toml::Table = defaults.parse().unwrap();
     let flat = |s: &str| s.split_whitespace().collect::<String>();
     let argv = flat(argv);

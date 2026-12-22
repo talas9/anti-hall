@@ -789,7 +789,7 @@ Invoke via slash command:
   says a window slot is free or the window is full. Codex: `anti-hall-tasks-reconcile`.
 - **`/anti-hall:engine`** and its sub-skills — the engine's own guide: `engine` is the
   short entry point and one sub-skill per area explains the verbs, settings and rules
-  (`engine-agents`, `engine-devswarm`, `engine-devswarm-supervisor`, `engine-doctor`,
+  (`engine-agents`, `engine-workspace`, `engine-workspace-supervisor`, `engine-doctor`,
   `engine-github`, `engine-guards`, `engine-handovers`, `engine-mesh`, `engine-processes`,
   `engine-replies` (reply-length guard), `engine-resources`, `engine-rules` (the exact
   wording and fix of a named guard rule), `engine-settings`, `engine-tasks` (task list,

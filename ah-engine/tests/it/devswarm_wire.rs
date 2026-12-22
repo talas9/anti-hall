@@ -1318,6 +1318,28 @@ fn a_subagent_calling_an_owner_action_is_refused_before_anything_is_read() {
     // `merge` is a devswarm.js verb the engine now runs itself (covered by tests/devswarm_dsB_parity.rs against a recording hivecontrol stub); it is not called here, where the real hivecontrol would be
 }
 
+#[test]
+fn the_workspace_front_forwards_only_generic_verbs_the_wire_knows() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let forward = ah_engine::defaults::list("workspace.forward_verbs");
+    assert!(!forward.is_empty());
+    let known = ah_engine::defaults::raw("workspace.verbs");
+    let compat = ah_engine::defaults::list("devswarm_wire.compat_verbs");
+    for verb in &forward {
+        assert!(compat.contains(verb), "{verb} is a verb of the registry front");
+        assert!(known.get(verb).is_none(), "{verb} is a workspace verb of its own and is never forwarded");
+        assert!(ah_engine::defaults::raw("devswarm_wire.role_matrix").get(verb).is_some(), "{verb} has a role row");
+    }
+    // the verbs that drive the host app's own CLI stay under `devswarm`
+    for app in ["create", "spawn", "respawn", "merge", "archive", "auto-archive", "reap-stale", "reconcile-active", "reconcile-registry", "wake-watch"] {
+        assert!(!forward.contains(&app), "{app} drives the host app and is not forwarded");
+    }
+    // the role matrix holds under the new spelling: a subagent may not switch a guard off
+    let p = Parsed { command: "workspace".into(), json: true, rest: vec!["skip".into(), "x".into()], raw: vec!["skip".into(), "x".into()] };
+    assert_eq!(cli::run_with(&p, &env_of(&[("ANTIHALL_CALLER", "agent")])), 64);
+}
+
 // ---- facts -----------------------------------------------------------------------------------------------------------------
 
 #[test]

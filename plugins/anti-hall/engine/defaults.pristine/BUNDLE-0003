@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-ctxbudget.toml	86026	306ab095578551cb0a45f7fff856fd89ccd3800a640b4a663367da515926a63e
+ctxbudget.toml	86008	8278fe85d1d7de073a81aa02945a222e2a7a8e87afee76fbc4166beaf2b46b2f
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -688,7 +688,7 @@ value = "ask whether to save the work for after {reset}."
 
 [ctxbudget.ah_gate_allowed]
 doc = "The gate's Allowed line."
-value = "a quick question, finishing the in-flight task the handover names, or spawning a DevSwarm workspace (it runs in its own context)."
+value = "a quick question, finishing the in-flight task the handover names, or spawning a workspace (it runs in its own context)."
 
 [ctxbudget.ah_gate_override]
 doc = "The gate's override line."
@@ -759,7 +759,7 @@ doc = "Context readings the hook writer stored (GH #1310, autoHandover.contextPc
 value = { kind = "counter", unit = "writes", labels = ["source"] }
 
 [metric.auto_handover_fired]
-doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the PreToolUse-side prefix (ctxbudget.ah_via_pretool_prefix) when fresh-pretool fired it mid-turn, or with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
+doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the PreToolUse-side prefix (ctxbudget.ah_via_pretool_prefix) when fresh-pretool fired it mid-turn, or with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
 value = { kind = "counter", unit = "fires", labels = ["via"] }
 
 [ctxbudget.ah_gate_profile]

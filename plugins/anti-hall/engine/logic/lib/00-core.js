@@ -916,11 +916,15 @@ var roles = {
     if (roles.standingLift(role, verb, args, r, spawn.harness())) return { why: null, viaAllow: false };
     var ownerRoles = ah.cfg('roles.owner_roles');
     var ownerArgs = r.owner_args || [];
-    var owner;
-    if (r.owner_first_word === true) { // the verb is the first word once --json (mesh strips it before picking its verb) and a bare `--` are set aside
-      var jsonFlag = ah.cfg('mesh_write.roles_json_flag'), verbWord = args.filter(function (a) { return a !== jsonFlag && a !== '--'; })[0];
-      owner = verbWord !== undefined && ownerArgs.indexOf(verbWord) >= 0;
-    } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
+    // the verb as each executor reads it for an owner_first_word row (roles.verbCandidates, the twin of roles::verb_candidates)
+    var words = (r.owner_first_word === true ? roles.verbCandidates(args) : args).filter(function (w) { return ownerArgs.indexOf(w) >= 0; });
+    // a self form (`self_owner_args`) of a self-only role is not owner-level: the self check below holds it to the caller's own id
+    // (mirrors roles::self_owner_form)
+    var selfArgs = r.self_owner_args || [];
+    var selfForm = (r.self_only || []).indexOf(role) >= 0 && words.length > 0 && words.every(function (w) { return selfArgs.indexOf(w) >= 0; });
+    var owner = words.length > 0 && !selfForm;
+    // the owner-verb lock below judges the call itself, not the role (as roles::lock_applies): a self form is still owner-level there
+    var ownerCall = words.length > 0;
     // a harness that locks owner-level verbs against agents (Orca: only the daemon's hardened process proof lifts it, for listed forms): every hook caller is an agent
     var h = spawn.harness();
     // `agentOwnerAllow` lists the "verb arg" owner forms a Primary may still run (every owner argument present must be listed). Mirrors ah-engine
@@ -930,11 +934,14 @@ var roles = {
     // unresolved caller is never lifted: its forced call is a refused one and needs the owner's grant like any other
     var allowed = false;
     var mayLift = h !== null && (h.proofActive === true ? h.child !== true && h.unresolved !== true : h.primary === true && h.requireResolvedLookup === true);
-    if (mayLift && owner && ownerArgs.length > 0) {
+    if (mayLift && ownerCall && ownerArgs.length > 0) {
       var present = ownerArgs.filter(function (o) { return args.indexOf(o) >= 0; });
       allowed = present.length > 0 && present.every(function (o) { return h.agentOwnerAllow.indexOf(verb + ' ' + o) >= 0; });
     }
-    var lockable = h !== null && h.ownerAgentLock === true && (owner || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }));
+    var lockable = h !== null && h.ownerAgentLock === true && (ownerCall || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }));
+    // a harness child's own archive (roles.selfFormOfChild): the hook cannot run the process proof, so the call goes on to the command
+    // line, which runs it only for a session proven to be that workspace's; it is no Primary lift, so it never mints a grant (viaAllow)
+    if (lockable && selfForm && roles.selfFormOfChild(args, selfArgs, h)) lockable = false;
     if (lockable && !allowed) return { why: text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb }), viaAllow: false };
     var lifted = lockable && allowed;
     // a listed read-only form (`form_roles`: form -> roles) is the call's one argument: it admits its extra roles and nothing else
@@ -972,6 +979,14 @@ var roles = {
     }
     return { why: null, viaAllow: lifted };
   },
+  // Whether the call is exactly a self verb and the child's own id (the JSON flag aside), under a harness whose process proof runs.
+  // Mirrors roles::child_self_form; `selfForm` in judge already held the role to a self-only one (never a subagent).
+  selfFormOfChild: function (args, selfArgs, h) {
+    if (h.child !== true || h.unresolved === true || h.proofActive !== true) return false;
+    var json = ah.cfg('mesh_write.roles_json_flag'), me = spawn.selfId(ah.cfg('roles.builder_env'));
+    var words = args.filter(function (a) { return a !== json; });
+    return me !== null && words.length === 2 && selfArgs.indexOf(words[0]) >= 0 && words[1] === me;
+  },
   // Whether `args` carry `flag` (`--flag` or `--flag=value`).
   carries: function (args, flag) { return args.some(function (a) { return a === flag || a.indexOf(flag + '=') === 0; }); },
   // Whether the call is a roles.standing_forms form (every `require` argument, no `refuse` one) and the standing yes is on.
@@ -1001,7 +1016,19 @@ var roles = {
     var flags = forms[verb];
     return args.some(function (a) { return flags.some(function (f) { return a === f || a.indexOf(f + '=') === 0; }); });
   },
-  // The words that are not flags, split as the mesh command line splits them (mesh_write.value_required_flags / boolean_only_flags).
+  // The words an owner_first_word row judges as the verb (mirrors roles::verb_candidates in roles.rs): the store reader and the workspace
+  // front take the first word once --json and a bare `--` are set aside, the mesh front the first word once every flag has taken its
+  // value (bareWords); each reading's first word counts, and the word after a help verb too.
+  verbCandidates: function (args) {
+    var json = ah.cfg('mesh_write.roles_json_flag'), help = ah.cfg('mesh_write.verb_help');
+    var out = [];
+    [args.filter(function (a) { return a !== json && a !== '--'; }), roles.bareWords(args)].forEach(function (words) {
+      out = out.concat(words.slice(0, words[0] === help ? 2 : 1));
+    });
+    return out;
+  },
+  // The words that are not flags, split as the mesh command line splits them (mesh_write.value_required_flags / boolean_only_flags;
+  // mirrors roles::mesh_tokens, the splitter the mesh front's parser uses).
   bareWords: function (args) {
     var required = ah.cfg('mesh_write.value_required_flags'), boolean = ah.cfg('mesh_write.boolean_only_flags');
     var words = [];
