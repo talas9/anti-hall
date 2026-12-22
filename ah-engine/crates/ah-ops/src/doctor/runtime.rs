@@ -300,7 +300,9 @@ fn schedule_pressure(status: &serde_json::Value) -> Option<String> {
         return None;
     }
     let seconds = crate::health::now_ms().saturating_sub(since) / 1000;
-    let names = |key: &str| pressure[key].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str).collect::<Vec<_>>().join(", ");
+    let names = |key: &str| {
+        pressure.get(key).and_then(serde_json::Value::as_array).into_iter().flatten().filter_map(serde_json::Value::as_str).collect::<Vec<_>>().join(", ")
+    };
     Some(defaults::render(
         "doctor_msg.schedule_pressure",
         &[("since", &since), ("seconds", &seconds), ("held", &names("held_jobs")), ("slowed", &names("slowed_jobs"))],

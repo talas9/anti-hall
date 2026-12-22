@@ -497,7 +497,7 @@ impl Scheduler {
     // nor ticks slide the due time, and the extra delay never enters persisted state.
     fn spaced_due(&self, spec: &JobSpec, due: u64) -> u64 {
         let last = lk(&self.last);
-        match last.get(&spec.name).and_then(|l| l.result["started_ms"].as_u64()) {
+        match last.get(&spec.name).and_then(|l| l.result.get("started_ms")?.as_u64()) {
             Some(start) => due.max(start.saturating_add(spec.every_ms.saturating_mul(spec.cpu_periods))),
             None => due,
         }
