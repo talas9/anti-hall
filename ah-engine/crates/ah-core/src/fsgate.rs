@@ -2,8 +2,8 @@
 //!
 //! In a macOS privacy-protected folder (`fsgate.places`), `open` blocks until the user answers the system's prompt. A worker that
 //! blocks there is restarted by the watchdog, and enough restarts pause the engine for everyone. So inside such a place the open
-//! runs on a helper thread and the worker waits `fsgate.wait_ms` for it (stretched on a loaded machine); outside one it runs
-//! inline, with no thread. A path that leads into such a place through a link is gated too: `stat` and `realpath` do not block
+//! runs on a helper thread and the worker waits `fsgate.wait_ms` for it (stretched on a loaded machine, and never past the time
+//! its request has left); outside one it runs inline, with no thread. A path that leads into such a place through a link is gated too: `stat` and `realpath` do not block
 //! there.
 //!
 //! Folders below `fsgate.volume_roots` are waited for the same way, but nothing is promised for a volume that does not answer:
@@ -248,10 +248,11 @@ fn wait_limit() -> Duration {
 }
 
 /// Runs `op`, which opens or lists `path`. Outside a guarded place it runs here; inside one, on a helper thread that is waited for
-/// at most `fsgate.wait_ms` (see [`wait_limit`]).
+/// at most `fsgate.wait_ms` (see [`wait_limit`]), and no longer than the request has left ([`crate::deadline::clamp`]).
 ///
 /// # Errors
-/// [`Blocked::Waiting`] when the helper did not answer in time, or the place is marked blocked, or too many helpers are stuck.
+/// [`Blocked::Waiting`] when the helper did not answer in time, or the place is marked blocked, or too many helpers are stuck, or
+/// the request has no time left (then nothing is tried and nothing is marked).
 pub fn run<T: Send + 'static>(path: &Path, op: impl FnOnce() -> T + Send + 'static) -> Result<T, Blocked> {
     match guarded(path) {
         Some((place, real)) => helper(place, &real, op),
@@ -261,6 +262,11 @@ pub fn run<T: Send + 'static>(path: &Path, op: impl FnOnce() -> T + Send + 'stat
 
 /// The helper side of [`run`], for a path already known to lead to `place`.
 fn helper<T: Send + 'static>(place: Place, real: &Path, op: impl FnOnce() -> T + Send + 'static) -> Result<T, Blocked> {
+    let wait = crate::deadline::clamp(wait_limit());
+    // with no time left there is no answer to wait for: a helper would only be counted stuck and its place marked
+    if wait.is_zero() {
+        return Err(Blocked::Waiting(place));
+    }
     let retry = {
         let mut g = gate();
         if closed(&g, &place) {
@@ -297,7 +303,7 @@ fn helper<T: Send + 'static>(place: Place, real: &Path, op: impl FnOnce() -> T +
     }
     let got = {
         let _wait = crate::deadline::waiting(defaults::text("fsgate.wait_label"), "");
-        rx.recv_timeout(wait_limit())
+        rx.recv_timeout(wait)
     };
     if let Ok(v) = got {
         return Ok(v);
@@ -560,6 +566,31 @@ mod tests {
         until_clear(&root);
         assert_eq!(read_when_clear(&file), "x");
         drop(writer);
+    }
+
+    #[test]
+    fn a_request_with_no_time_left_is_answered_blocked_and_marks_nothing() {
+        let _one = TEST_SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        let (root, pipe) = place("late");
+        let file = root.join("f");
+        // arrived long ago: past every ceiling
+        crate::deadline::begin(Instant::now().checked_sub(Duration::from_secs(3600)).unwrap());
+        let got = blocked(&file);
+        let marked = is_marked(&file);
+        crate::deadline::end();
+        assert!(matches!(got, Some(Blocked::Waiting(_))));
+        assert!(!marked, "a call that waited for nothing marked its place");
+        // the pipe was never needed: no helper was started, so the next call is admitted and reads once the answer is in
+        let writer = approve(&pipe);
+        assert_eq!(read_when_clear(&file), "x");
+        drop(writer);
+    }
+
+    #[test]
+    fn the_longest_wait_fits_the_clients_deadline() {
+        let longest = crate::loadscale::scale(defaults::num("fsgate.wait_ms"), defaults::num("fsgate.load_scale_max_permille"));
+        assert!(longest <= 250, "{longest}");
+        assert!(longest < defaults::num("client.deadline_ms"));
     }
 
     #[test]
