@@ -1,7 +1,8 @@
 //! The on-demand kill-and-resume of ONE workspace's session, native: `companion/lib/target-session.js` (`findTarget`,
 //! `verifyTarget`) and `companion/lib/recovery.js` (`recover`) with Node's confirmations, sequence, recovery log lines and liveness
-//! verdicts. It is the ONLY code in DevSwarm that signals a process, and it only runs for `ah-engine devswarm recover` (the
-//! engine's gate in [`super::recover`] has refused automated callers, bad ids, repeated requests and exhausted workspaces first).
+//! verdicts. It is the ONLY code in DevSwarm that signals a process, and it was written to run for the recover verb only, behind
+//! the gate in [`super::recover`]. That gate now refuses every request, so nothing here runs from it. The engine never stops a
+//! session on its own; `agents stop --force` does not come here (it asks Orca to cancel and sends no signal).
 //!
 //! SAFETY, each point proven by a test:
 //! * exactly one confirmed target or it ABSTAINS (no match, several, an interactive session by default is left alone unless the
