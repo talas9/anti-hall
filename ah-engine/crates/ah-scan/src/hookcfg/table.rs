@@ -315,7 +315,7 @@ fn node_script(command: &str) -> Option<Option<String>> {
 
 fn readable_file(path: &str) -> bool {
     let p = Path::new(path);
-    p.is_file() && std::fs::File::open(p).is_ok()
+    p.is_file() && crate::fsgate::open(p).is_ok()
 }
 
 /// Whether `command` can run here: it is not empty, every `${NAME}` / `$NAME` variable it names is set, and generated
