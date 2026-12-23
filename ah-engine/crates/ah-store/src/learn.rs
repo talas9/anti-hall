@@ -14,11 +14,12 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
-/// What the learner remembers: when each (session, guard) pair was last blocked, which pairs were already shown the allowed forms,
+/// What the learner remembers: when each (session, guard) pair (and cause, see `repeat.by_cause`) was last blocked, which pairs were already shown the allowed forms,
 /// how many repeats each guard had, and when each session's up-front check last ran.
 #[derive(Default)]
 struct Learner {
-    seen: HashMap<(String, String), VecDeque<u64>>,
+    /// Keyed by (session, check, cause); the cause is empty for a check not listed in `repeat.by_cause`.
+    seen: HashMap<(String, String, String), VecDeque<u64>>,
     hinted: HashSet<(String, String)>,
     repeats: BTreeMap<String, u64>,
     last_notice: HashMap<String, u64>,
@@ -51,9 +52,6 @@ pub fn repeat_blocks() -> BTreeMap<String, u64> {
 fn session_of(p: &Value) -> String {
     crate::telemetry::Who::of(p).session
 }
-
-/// Joins a check name and the cause of one of its blocks in the key of `Learner::seen`.
-const CAUSE_SEP: char = '\u{1f}';
 
 /// The cause of a block of a guard listed in `repeat.by_cause` (one guard, several unrelated reasons): the headline up to
 /// `repeat.cause_end`, digits taken out so a changed count is the same cause.
@@ -90,9 +88,8 @@ pub fn annotate(env: &RequestEnv, p: &Value, check: &str, blocked: bool, code: O
         per_guard("min_blocks", "repeat.min_blocks").max(defaults::num("repeat.min_blocks_floor")),
     );
     let now = crate::health::now_ms();
-    let by_cause = defaults::list("repeat.by_cause").contains(&check);
-    let counted = if by_cause { format!("{check}{CAUSE_SEP}{}", cause_of(code, out, err)) } else { check.to_string() };
-    let key = (session.clone(), counted);
+    let cause = if defaults::list("repeat.by_cause").contains(&check) { cause_of(code, out, err) } else { String::new() };
+    let key = (session.clone(), check.to_string(), cause);
     let (n, first) = {
         let mut l = lock();
         let q = l.seen.entry(key.clone()).or_default();
@@ -105,7 +102,7 @@ pub fn annotate(env: &RequestEnv, p: &Value, check: &str, blocked: bool, code: O
             let oldest = l.seen.iter().filter(|(k, _)| **k != key).min_by_key(|(_, q)| q.back().copied().unwrap_or(0)).map(|(k, _)| k.clone());
             if let Some(k) = oldest {
                 l.seen.remove(&k);
-                l.hinted.remove(&(k.0, k.1.split(CAUSE_SEP).next().unwrap_or("").to_string()));
+                l.hinted.remove(&(k.0, k.1));
             }
         }
         if n < min {

@@ -662,7 +662,9 @@ function tlFire(f) {
     details = { rel: dp.rel, body: dbody };
     if (scan.sawTaskActivity && !stale) detailsPath = '~/' + dp.rel;
   }
-  var base = text.message('block', tlT('guard_name'), { what: what, why: why, instead: instead, override: tlT('ack_human'), skipSave: !!details, savedDetails: detailsPath, details: !!detailsPath }, session);
+  // the progress order names a long path: kept whole past the line bound, or it would cut the headline
+  var keep = !reduced && scan.sawTaskActivity && !stale;
+  var base = text.message('block', tlT('guard_name'), { what: what, why: why, instead: instead, keepInstead: keep, override: tlT('ack_human'), skipSave: !!details, savedDetails: detailsPath, details: !!detailsPath }, session);
   var reason = tlSanitize(base);
   var omc = tlOmcActive(p, home, f.now);
   var advisory = null;

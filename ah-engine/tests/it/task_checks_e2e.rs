@@ -1935,7 +1935,7 @@ fn a_resumed_handover_is_asked_at_the_first_stop_and_only_a_line_of_its_own_veri
         ("no-colon", "- resume-verified 2030-01-01 -- ok\n", false),
     ] {
         let w = World::new(&format!("resume-{tag}"));
-        let home = std::fs::canonicalize(w.path("home")).unwrap();
+        let home = w.path("home"); // the same spelling the hook gets as HOME, so the file is named `~/h.md`
         std::fs::create_dir_all(home.join(".anti-hall")).unwrap();
         std::fs::write(home.join("h.md"), body).unwrap();
         std::fs::write(home.join(".anti-hall/handover-resume-state-s1.json"), serde_json::json!({"handoverFile": home.join("h.md")}).to_string()).unwrap();
@@ -1978,6 +1978,19 @@ fn a_write_through_a_scratch_variable_is_no_project_work_and_other_variables_sti
         let out = stop_run_env(&w, "tasklist-guard", &payload, &[("ORCA_CHAT_SCRATCH_DIR", scratch.to_str().unwrap())]).1;
         assert_eq!(out.contains("\"decision\":\"block\""), blocked, "{tag}: {out}");
     }
+}
+
+#[test]
+fn with_a_long_session_id_the_progress_order_keeps_its_headline_and_path() {
+    let w = World::new("prog-long-id");
+    let cwd = std::fs::canonicalize(w.path("proj")).unwrap();
+    std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+    let sid = "0a1b2c3d-1111-2222-3333-444455556666";
+    let edit = |n: u32| serde_json::json!({"type": "assistant", "timestamp": iso_ago(60_000 - n as u64), "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "Edit", "input": {"file_path": format!("{}/f{n}.js", cwd.display())}}]}});
+    std::fs::write(w.path("t.jsonl"), format!("{}{}\n{}\n{}\n", task_lines("completed"), edit(1), edit(2), edit(3))).unwrap();
+    let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": sid, "cwd": cwd, "transcript_path": w.path("t.jsonl")}).to_string();
+    let out = stop_run(&w, "tasklist-guard", &payload).1;
+    assert!(out.contains("progress is missing or stale.") && out.contains(&format!("/{sid}.md, then stop again.")), "{out}");
 }
 
 #[test]
