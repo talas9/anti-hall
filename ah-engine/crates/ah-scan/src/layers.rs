@@ -93,7 +93,7 @@ fn read_file(path: &Path, origin: Origin) -> Result<Option<String>, String> {
         return Err(r("msg.layer_why_size", &[("max", &max)]));
     }
     let mut text = String::new();
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let file = crate::fsgate::open(path).map_err(|e| e.to_string())?;
     file.take(max + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
     if text.len() as u64 > max {
         return Err(r("msg.layer_why_size", &[("max", &max)]));
