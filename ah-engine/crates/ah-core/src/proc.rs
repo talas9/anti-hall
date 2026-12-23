@@ -308,9 +308,23 @@ enum Limit {
     By(Instant),
 }
 
+/// Whether the working directory of `cmd`, or an absolute path among its arguments (alone or after `=`), is in a place that is
+/// marked blocked ([`crate::fsgate::is_marked`]).
+fn blocked_place(cmd: &Command) -> bool {
+    let args = cmd.get_args().filter_map(|a| a.to_str()).filter_map(|a| {
+        let value = if a.starts_with('/') { a } else { a.split_once('=')?.1 };
+        value.starts_with('/').then(|| std::path::Path::new(value))
+    });
+    cmd.get_current_dir().into_iter().chain(args).any(crate::fsgate::is_marked)
+}
+
 fn run_inner(mut cmd: Command, stdin: Stdio, what: &str, limit: Limit, poll: Duration) -> Result<Captured, Error> {
     // a duration too long to be added to an Instant has no deadline that could be kept: refused before anything starts, never a panic
     if matches!(limit, Limit::After(t) if Instant::now().checked_add(t).is_none()) {
+        return Err(Error::Timeout);
+    }
+    // T-1181: a child sent into a place already known to be blocked would only hang to its timeout: that answer comes at once
+    if blocked_place(&cmd) {
         return Err(Error::Timeout);
     }
     apply_git_env(&mut cmd);
