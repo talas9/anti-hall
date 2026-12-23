@@ -565,7 +565,8 @@ fn at_critical_a_heavy_command_is_warned_about_and_blocking_is_an_opt_in() {
     publish(&mut disk_host(2.5), &h);
     assert_eq!(advise(&env, "PreToolUse", &light), Verdict::Allow, "a light command is not warned about");
     assert!(text_of(&h, &advise(&env, "PreToolUse", &heavy)).contains("writes a lot of data"));
-    write_settings(&h, json!({"diskWatch": {"blockAtCritical": true}}));
+    // T-1170: a block reads the volume again, now, so the floor here holds on any real machine (the report's path is the scratch home)
+    write_settings(&h, json!({"diskWatch": {"blockAtCritical": true, "criticalPercent": 101}}));
     let b = advise(&env, "PreToolUse", &heavy);
     assert!(matches!(&b, Verdict::Block(t) if t.contains("this command is blocked")), "{b:?}");
     assert_eq!(advise(&env, "PreToolUse", &light), Verdict::Allow);

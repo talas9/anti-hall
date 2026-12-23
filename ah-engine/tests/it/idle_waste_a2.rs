@@ -512,10 +512,18 @@ fn the_critical_block_reads_the_free_space_again() {
             "disk": {"volumes": [{"path": path, "dev": 7, "free": "1.0 GB", "pct": "1", "level": "critical"}], "growth": []}});
         std::fs::write(h.home().join(".anti-hall/ah-engine/procwatch-report.json"), r.to_string()).unwrap();
     };
+    // a block is exit 2 with its text on stderr
+    let blocked = |env: &[(&str, &str)]| {
+        let o = h.run("procwatch-advisory", &cmd, env);
+        let err = String::from_utf8_lossy(&o.stderr).to_string();
+        let blocked = o.status.code() == Some(2) && err.contains("is blocked");
+        assert!(blocked || o.status.success(), "neither a block nor a pass: {:?} {err}", o.status);
+        blocked
+    };
     report("/no-such-volume");
-    assert!(h.check("procwatch-advisory", &cmd, &healthy).contains("block"), "an unreadable volume keeps the block");
+    assert!(blocked(&healthy), "an unreadable volume keeps the block");
     report(h.home().to_str().unwrap());
-    assert!(!h.check("procwatch-advisory", &cmd, &healthy).contains("block"), "live space above the floors passes");
+    assert!(!blocked(&healthy), "live space above the floors passes");
     let full = [on, ("ANTIHALL_DISK_WATCH_CRITICAL_PCT", "101")];
-    assert!(h.check("procwatch-advisory", &cmd, &full).contains("block"), "a volume critical right now still blocks");
+    assert!(blocked(&full), "a volume critical right now still blocks");
 }
