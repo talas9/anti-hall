@@ -1259,6 +1259,29 @@ fn a_script_in_a_linked_project_folder_is_held_as_blocked() {
     assert!(format!("{out}{err}").contains("not letting ah-engine read ~/Documents"), "{out} {err}{}", e.diag());
 }
 
+/// The engine's whole answer to `npm publish` run in `cwd`. Sent as a rules request (`hook` without `--event`): the regex rules,
+/// and with them the project layers, are applied to that request only, never to a `--event` dispatch.
+fn publish_answer(e: &Env, cwd: &Path) -> String {
+    let (out, err, code, _) = e.hook(&bash_in("npm publish", cwd), false);
+    format!("{code} {out} {err}")
+}
+
+/// Checks that the project rule of `cwd` is not in force and that this is because its folder is blocked, opens the folder, and
+/// waits for the rule. Returns the writer that keeps the folder open.
+fn rule_applies_after_the_answer(e: &Env, cwd: &Path) -> std::fs::File {
+    let first = publish_answer(e, cwd);
+    assert!(!first.contains("no publish"), "the layer was read while its folder is blocked: {first}{}", e.diag());
+    assert!(wait_for(|| e.health_log().contains("fsgate_blocked")), "the folder was never found blocked: {first}{}", e.diag());
+    let writer = approve(e);
+    let mut last = String::new();
+    let applied = wait_for(|| {
+        last = publish_answer(e, cwd);
+        last.contains("no publish")
+    });
+    assert!(applied, "the project rule never applied after the answer; first answer: {first}; last answer: {last}{}", e.diag());
+    writer
+}
+
 /// The rules of a project in a blocked folder are not remembered as absent: they apply once the folder opens.
 #[test]
 fn the_project_layer_of_a_blocked_folder_applies_after_the_approval() {
@@ -1269,13 +1292,7 @@ fn the_project_layer_of_a_blocked_folder_applies_after_the_approval() {
     std::fs::write(rules.join("p.toml"), "[[rules]]\nid = \"p-publish\"\npattern = \"npm publish\"\naction = \"deny\"\nmessage = \"no publish\"\n").unwrap();
     e.warm();
     let old = e.pid().unwrap();
-    let denied = || {
-        let (out, err, _) = e.dispatch("PreToolUse", &bash_in("npm publish", &project));
-        format!("{out}{err}").contains("no publish")
-    };
-    assert!(!denied(), "the layer was read while its folder is blocked{}", e.diag());
-    let _writer = approve(&e);
-    assert!(wait_for(denied), "the project rule never applied after the answer{}", e.diag());
+    let _writer = rule_applies_after_the_answer(&e, &project);
     assert_eq!(e.pid(), Some(old), "the daemon restarted{}", e.diag());
 }
 
@@ -1305,19 +1322,13 @@ fn the_rules_of_a_linked_worktree_stay_while_its_git_file_is_blocked() {
     std::fs::write(rules.join("p.toml"), "[[rules]]\nid = \"p-publish\"\npattern = \"npm publish\"\naction = \"deny\"\nmessage = \"no publish\"\n").unwrap();
     e.warm();
     let old = e.pid().unwrap();
-    let denied = || {
-        let (out, err, _) = e.dispatch("PreToolUse", &bash_in("npm publish", &wt));
-        format!("{out}{err}").contains("no publish")
-    };
-    assert!(!denied(), "the layer was read while its folder is blocked{}", e.diag());
-    let writer = approve(&e);
-    assert!(wait_for(denied), "the project rule never applied after the answer{}", e.diag());
-    drop(writer);
+    drop(rule_applies_after_the_answer(&e, &wt));
     // past layers.recheck_ms: the root and the layer are looked at again, against a folder that no longer opens
     std::thread::sleep(Duration::from_millis(1000));
     let (out, err, _) = e.dispatch("PreToolUse", &bash_as("s-fsk-again", "./run.sh", &wt));
     assert!(format!("{out}{err}").contains("not letting ah-engine read ~/Documents"), "the folder is not blocked again: {out} {err}{}", e.diag());
-    assert!(denied(), "the project rule lapsed while the folder is blocked{}", e.diag());
+    let kept = publish_answer(&e, &wt);
+    assert!(kept.contains("no publish"), "the project rule lapsed while the folder is blocked: {kept}{}", e.diag());
     assert_eq!(e.pid(), Some(old), "the daemon restarted{}", e.diag());
 }
 
