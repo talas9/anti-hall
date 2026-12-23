@@ -2494,7 +2494,7 @@ value = "TaskCreate subject=\"{subject}\" (load the saved window first)"
 
 [task_window.drift_detail]
 doc = "Details line: the saved window subjects to create, in order; `{list}` joined by task_window.drift_sep."
-value = "Load these saved window tasks first, then the backlog line: {list}"
+value = "Load these saved window tasks first: {list}\nCreate no backlog line: it is written for you."
 
 [task_window.drift_sep]
 doc = "Separator of the saved window subjects in the drift details."
@@ -2519,6 +2519,14 @@ value = "a backlog line already exists (task {id})."
 [task_window.instead_backlog_dup]
 doc = "Do instead: update the existing backlog line; `{id}` its task id."
 value = "TaskUpdate taskId={id} with the new backlog subject"
+
+[task_window.what_backlog_kept]
+doc = "Block: a second backlog line while the one the guard writes is in the list and current; `{id}` its task id."
+value = "the backlog line is already in the list and current (task {id})."
+
+[task_window.instead_backlog_kept]
+doc = "Do instead for task_window.what_backlog_kept: nothing, the guard rewrites the line after each task call."
+value = "go on without it: it is rewritten for you after each task call."
 
 [task_window.slot_free]
 doc = "Order after a window task was finished or deleted while the backlog holds tasks; `{skill}` the reconcile skill, `{next}` the top backlog task."

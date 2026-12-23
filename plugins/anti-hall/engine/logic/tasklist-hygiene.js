@@ -167,9 +167,9 @@ function twUnloaded(st, liveN, session) {
 }
 
 // The refusal that names the saved subjects to load; `instead` is the instruction key that carries the first of them.
-function twDrift(st, missing, action, what, instead) {
+function twDrift(st, liveN, missing, action, what, instead) {
   var subs = missing.map(function (it) { return twSubject(it.n, it.p, it.title); });
-  var refusal = twBlock(action, what, twR(instead, { subject: subs[0] }), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st)]);
+  var refusal = twBlock(action, what, twR(instead, { subject: subs[0] }), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st, liveN)]);
   refusal.keepInstead = true; // T-1184: the saved subject is read in the line itself, whole
   return refusal;
 }
@@ -287,8 +287,15 @@ function twTop(st, exceptN) {
   return best;
 }
 
-function twBacklogLine(st) {
-  var waiting = st.tasks.filter(twWaiting), byP = {}, counts = [];
+// The waiting rows the reader does not see in the list: a blocked task that is still live there is no backlog on top of it. `liveN` the
+// numbers of the live open tasks. A live backlog row counts: it is on its way out.
+function twHidden(st, liveN) {
+  var S = twStates();
+  return st.tasks.filter(function (it) { return twWaiting(it) && !(it.state === S.blocked && it.archived !== true && liveN[it.n] === true); });
+}
+
+function twBacklogLine(st, liveN) {
+  var waiting = twHidden(st, liveN), byP = {}, counts = [];
   waiting.forEach(function (it) { byP[it.p] = (byP[it.p] || 0) + 1; });
   Object.keys(byP).sort().forEach(function (k) { counts.push(twR('backlog_count', { n: String(byP[k]), p: k })); });
   var top = twTop(st, null);
@@ -608,9 +615,9 @@ function twPreRun(p, tool, inp, box) {
     var base = st0 || twNew(sid), keepN = !isCreate && target !== null ? twParse(target.content) : null;
     var whatFormat = twR('what_format', { subject: tk.oneLine(subject, ah.cfgNum('task_window.title_max')), max: ah.settings.num('ctxbudget.set_h_task_subject') });
     // a resumed session with saved tasks still to load is told their subjects, not a new number (unless this is one of them)
-    var missing = isCreate && base.resumed === true ? twUnloaded(base, twLiveNs((live || []).filter(tk.isOpen)), p.session_id) : [];
+    var openN = twLiveNs((live || []).filter(tk.isOpen)), missing = isCreate && base.resumed === true ? twUnloaded(base, openN, p.session_id) : [];
     var full = twNorm(twTitleOf(subject, Number.MAX_SAFE_INTEGER).title);
-    if (missing.length > 0 && twSavedAs(base, live, [full], id) === null) return twDrift(base, missing, 'block_format', twR('what_drift', { missing: String(missing.length) }), 'instead_create');
+    if (missing.length > 0 && twSavedAs(base, live, [full], id) === null) return twDrift(base, openN, missing, 'block_format', twR('what_drift', { missing: String(missing.length) }), 'instead_create');
     var s = twSuggest(base, live, subject, keepN !== null ? keepN.n : null, isCreate ? '' : id, function (b, t, own) { return twHintN(sid, b, t, own); });
     var want = twSubject(s.n, s.p, s.title);
     var instead = isCreate ? twR('instead_create', { subject: want }) : twR('instead_rename', { id: id, subject: want });
@@ -622,6 +629,9 @@ function twPreRun(p, tool, inp, box) {
   if (backlog && live !== null) {
     var other = null;
     live.forEach(function (t) { if (String(t.id) !== id && twIsBacklog(t.content) && ah.cfg('taskstate.open_statuses').indexOf(tk.statusLc(t)) >= 0) other = t; });
+    // the line the projection keeps is told as such: nothing is left to do about it
+    var seen = other === null ? null : twSeen(p, sid, now);
+    if (seen !== null && other.content === twBacklogLine(seen, twLiveNs(live.filter(tk.isOpen)))) return twBlock('block_backlog_dup', twR('what_backlog_kept', { id: String(other.id) }), twC('instead_backlog_kept'));
     if (other !== null) return twBlock('block_backlog_dup', twR('what_backlog_dup', { id: String(other.id) }), twR('instead_backlog_dup', { id: String(other.id) }));
   }
   if (!isCreate && target !== null && twIsBacklog(target.content)) return null; // the backlog line's own updates
@@ -716,7 +726,7 @@ function twPreRun(p, tool, inp, box) {
       var left = holder === '' && st.resumed === true ? twUnloaded(st, liveN, p.session_id) : [];
       if (left.length > 0) {
         left.sort(function (a, b) { return (a.n === pr.n ? 0 : 1) - (b.n === pr.n ? 0 : 1); });
-        return twDrift(st, left, 'block_drift', twR('what_drift', { missing: String(left.length) }), 'instead_drift');
+        return twDrift(st, liveN, left, 'block_drift', twR('what_drift', { missing: String(left.length) }), 'instead_drift');
       }
       // a LIVE holder is renamed (or the whole list rewritten once); a store-only holder keeps the free-number step
       var dupWhat = twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) });
@@ -742,7 +752,7 @@ function twPreRun(p, tool, inp, box) {
       if (saved0.length === 0) { st.resumed = false; dirty = true; }
       else if (missing.length > 0 && !saved0.some(function (it) { return it.n === pr.n; })) {
         write(); // the refused create itself is not saved
-        return twDrift(st, missing, 'block_drift', twR('what_drift', { missing: String(missing.length) }), 'instead_drift');
+        return twDrift(st, liveN, missing, 'block_drift', twR('what_drift', { missing: String(missing.length) }), 'instead_drift');
       }
     }
     var size = ah.settings.num('task_window.size_setting'), agents = twAgentRows(p);
@@ -771,10 +781,10 @@ function twPreRun(p, tool, inp, box) {
       if (back !== null && !back.absent) back.v.tasks.forEach(function (it) { if (it.n === saved.row.n && it.archived !== true && it.title === pr.title && twWaiting(it)) kept = true; });
       if (!kept) { twMetric('save_unverified'); return twBlock('block_full_unsaved', twR('what_backlog_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_backlog_unsaved', { n: String(pr.n) })); }
       twMetric('saved_backlog');
-      return { notice: [twR('what_full', { n: String(saved.row.n), k: String(st.tasks.filter(twWaiting).length), open: String(Math.min(count, size)), max: String(size) }), twR('instead_full', { n: String(saved.row.n), skill: twC('reconcile_skill') }), twBacklogLine(st), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };
+      return { notice: [twR('what_full', { n: String(saved.row.n), k: String(twHidden(st, liveN).length), open: String(Math.min(count, size)), max: String(size) }), twR('instead_full', { n: String(saved.row.n), skill: twC('reconcile_skill') }), twBacklogLine(st, liveN), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };
     }
     twMetric('reserved');
-    if (live.some(function (t) { var q = twParse(t.content), it = q === null ? null : twFind(st, q.n); return it !== null && it.state === S.backlog; })) return { notice: [twR('what_ranked', { n: String(pr.n), k: String(st.tasks.filter(twWaiting).length) }), twBacklogLine(st), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };
+    if (live.some(function (t) { var q = twParse(t.content), it = q === null ? null : twFind(st, q.n); return it !== null && it.state === S.backlog; })) return { notice: [twR('what_ranked', { n: String(pr.n), k: String(twHidden(st, liveN).length) }), twBacklogLine(st, liveN), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };
     var notice = [priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join'));
     return notice === '' ? null : { notice: notice };
   } finally { ah.state.unlock(lock); }
@@ -791,7 +801,7 @@ function twProject(p, sp, st, live) {
   });
   var ns = twLiveNs(live.filter(tk.isOpen)), now = ah.clock.now(), ttl = ah.cfgNum('task_window.reserve_ttl_ms');
   var restore = st.tasks.filter(function (it) { return it.archived !== true && it.createdBy === p.session_id && !!it.id && it.state === S.window && ns[it.n] !== true && !(typeof it.reservedAt === 'number' && now - it.reservedAt < ttl); }).map(function (it) { return { n: it.n, id: String(it.id || ''), subject: twSubject(it.n, it.p, it.title) }; });
-  var request = { remove: remove, restore: restore, backlog: st.tasks.some(twWaiting) ? twBacklogLine(st) : null };
+  var request = { remove: remove, restore: restore, backlog: twHidden(st, ns).length > 0 ? twBacklogLine(st, ns) : null };
   try {
     var result = JSON.parse(ahHost.tasksProjectNative(ah.home(), p.session_id, sp.root + '/' + sp.rel, JSON.stringify(request)));
     if (result.ok !== true) { twMetric('projection_failed'); return result.foreign_store === true ? twR('what_projection_foreign') : twR('what_projection_failed', { skill: twC('reconcile_skill') }); }

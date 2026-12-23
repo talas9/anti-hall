@@ -278,3 +278,29 @@ test('T-1184: the length limit spares the backlog line and a saved title being l
   assert.equal(sub('TaskCreate', saved, false), null);
   assert.ok(sub('TaskCreate', fresh, false) > SUBJECT_MAX, 'the row a new task just made is not a saved one');
 });
+
+test('T-1184: a second backlog line is refused with nothing to do while the guard keeps the first, else with the update', () => {
+  const h = context();
+  h.seed('s1', [row(7, 'Later')]);
+  const kept = h.ctx.twBacklogLine(h.saved('s1'), {});
+  h.ctx.liveTasks = [{ id: '8', content: kept, status: 'pending' }];
+  const r = h.create('T-∞ Backlog: my own words');
+  assert.equal(r.instead, cfg['task_window.instead_backlog_kept']);
+  assert.ok(r.what.includes('8'));
+  h.ctx.liveTasks = [{ id: '8', content: INDEX, status: 'pending' }];
+  assert.ok(h.create(kept).instead.includes('taskId=8'));
+});
+
+test('T-1184: the backlog line counts what the list does not show: a visible blocked task is only named as blocked', () => {
+  const h = context();
+  const st = { tasks: [row(1, 'Seen', { state: 'blocked', id: '1' }), row(2, 'Gone', { state: 'blocked' }), row(3, 'Later')] };
+  assert.match(h.ctx.twBacklogLine(st, { 1: true }), /^T-∞ Backlog: 2 more \(2 P2\) · 2 blocked · next: T-3 /);
+  assert.match(h.ctx.twBacklogLine(st, {}), /^T-∞ Backlog: 3 more /);
+  // only a visible blocked task waits: there is no line to write
+  let request = null;
+  h.ctx.ahHost.tasksProjectNative = (home, sid, rel, json) => { request = JSON.parse(json); return JSON.stringify({ ok: true }); };
+  h.seed('s1', [row(1, 'Seen', { state: 'blocked', id: '1' })]);
+  h.ctx.liveTasks = [{ id: '1', content: 'T-1 [P2] Seen', status: 'pending', owner: '' }];
+  post(h, 'TaskUpdate', { taskId: '1' });
+  assert.equal(request.backlog, null);
+});
