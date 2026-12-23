@@ -1833,8 +1833,9 @@ var shellScan = (function () {
       if (c === '$' && c2 === '(' && cmd[j + 2] === '(') { stack.push('A'); st.j = j + 3; continue; }
       if (c === '$' && c2 === '[') { stack.push('B'); st.j = j + 2; continue; }
       if (c === '$' && c2 === '(') { stack.push('C'); st.j = j + 2; continue; }
-      // a `((` in the text of a double-quoted string (no substitution opened since its quote) is text, not arithmetic
-      if (c === '(' && c2 === '(' && top !== 'A' && top !== 'B' && !(st.inDouble && stack.length === st.quoteDepth)) { stack.push('A'); st.j = j + 2; continue; }
+      // parentheses in the text of a double-quoted string (no substitution opened since its quote) are text: `"a(b((c"` opens nothing
+      if (st.inDouble && (c === '(' || c === ')') && stack.length <= st.quoteDepth) { st.j = j + 1; continue; }
+      if (c === '(' && c2 === '(' && top !== 'A' && top !== 'B') { stack.push('A'); st.j = j + 2; continue; }
       if (c === '(') { stack.push('P'); st.j = j + 1; continue; }
       if (c === ')') {
         if (top === 'A' && c2 === ')') { stack.pop(); st.j = j + 2; continue; }
