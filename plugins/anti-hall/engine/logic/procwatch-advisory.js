@@ -48,11 +48,18 @@ function pwSave(st, nowS) {
 
 function pwMore(n, shown) { return n > shown ? text.render(ah.cfg('procwatch.msg_more'), { m: n - shown }) : ''; }
 
-function pwMsg(kind, what, why, instead) {
-  return text.message(kind, ah.cfg('procwatch.guard_name'), { what: what, why: why, instead: instead });
+function pwMsg(kind, what, why, instead, details) {
+  return text.message(kind, ah.cfg('procwatch.guard_name'), { what: what, why: why, instead: instead, details: details === true });
 }
 
 function pwProcLine(f) { return 'pid ' + f.pid + ' ' + String(f.cmd || '') + ' [' + String(f.class || '') + ']'; }
+
+// Whether the process runs in another project's checkout: nothing this session may act on.
+function pwForeign(f, root) {
+  if (!root || typeof f.cwd !== 'string' || f.cwd === '') return false;
+  var project = pwProjectRoot(f.cwd);
+  return project.checkout && project.root !== root;
+}
 
 // The directory a process runs in, appended when the report knows it (which project owns the process).
 function pwProjectRoot(cwd) {
@@ -81,16 +88,18 @@ function pwOrphans(r, sid, nowS, st, parts, root) {
   var cooldown = ah.cfgNum('procwatch.orphan_cooldown_s');
   // a given process is reported once per session (acknowledged in the state file): a process of another project that this session
   // cannot act on is not repeated every cooldown
-  var listed = (Array.isArray(o.listed) ? o.listed : []).filter(function (f) { return st.last['orphan-ack:' + sid + ':' + f.pid + ':' + f.cmd] === undefined; });
+  var others = ah.settings.bool('procwatch.sw_other_projects');
+  var listed = (Array.isArray(o.listed) ? o.listed : []).filter(function (f) { return st.last['orphan-ack:' + sid + ':' + f.pid + ':' + f.cmd] === undefined && (others || !pwForeign(f, root)); });
   var unlisted = Math.max(0, count - (Array.isArray(o.listed) ? o.listed.length : 0));
   if (listed.length > 0 && pwFire(st, 'orphans:' + sid, nowS, cooldown)) {
     var max = ah.cfgNum('procwatch.orphan_max_named'), shown = listed.slice(0, max);
-    shown.forEach(function (f) { st.last['orphan-ack:' + sid + ':' + f.pid + ':' + f.cmd] = nowS; });
+    listed.forEach(function (f) { st.last['orphan-ack:' + sid + ':' + f.pid + ':' + f.cmd] = nowS; });
     var modes = r.modes && typeof r.modes === 'object' ? Object.keys(r.modes).map(function (k) { return k + '=' + r.modes[k]; }).join(', ') : '';
     var n = listed.length + unlisted;
     parts.push(pwMsg('warn',
       text.render(ah.cfg('procwatch.msg_orphans_what'), { n: n, list: shown.map(function (f) { return pwProcOwned(f, root); }).join('; '), more: pwMore(n, shown.length) }),
-      text.render(ah.cfg('procwatch.msg_orphans_why'), { modes: modes }), ah.cfg('procwatch.msg_orphans_instead')));
+      text.render(ah.cfg('procwatch.msg_orphans_why'), { modes: modes }),
+      text.render(ah.cfg('procwatch.msg_orphans_instead'), { pids: listed.map(function (f) { return f.pid; }).join(',') }), true));
   }
   var stopped = (Array.isArray(r.kills) ? r.kills : []).filter(function (e) { return e.outcome !== 'gone' && typeof e.ts_s === 'number' && e.ts_s + cooldown > nowS; });
   if (stopped.length > 0 && pwFire(st, 'killed:' + sid, nowS, cooldown)) {
@@ -104,30 +113,44 @@ function pwAge(sec) { return sec >= 86400 ? Math.floor(sec / 86400) + 'd ' + Mat
 function pwBrokers(r, sid, nowS, st, parts) {
   var b = pwObj(r.broker_leaks), listed = Array.isArray(b.listed) ? b.listed : [];
   var count = typeof b.count === 'number' ? b.count : listed.length;
-  if (count <= 0 || listed.length === 0 || !pwFire(st, 'brokers:' + sid, nowS, ah.cfgNum('procwatch.broker_cooldown_s'))) return;
+  // once per state: the same trees are not named again, a new one is
+  var trees = listed.map(function (l) { return l.pid; }).sort().join(',');
+  if (count <= 0 || listed.length === 0 || !pwFire(st, 'brokers:' + sid + ':' + trees, nowS, Infinity)) return;
   var items = listed.map(function (l) {
-    return text.render(ah.cfg('procwatch.msg_broker_item'), { pid: l.pid, cwd: l.cwd || '?', children: l.children, mem: l.mem, age: pwAge(typeof l.age_s === 'number' ? l.age_s : 0), cmd: l.stop_cmd });
+    return text.render(ah.cfg('procwatch.msg_broker_item'), { pid: l.pid, cwd: l.cwd || '?', children: l.children, mem: l.mem, age: pwAge(typeof l.age_s === 'number' ? l.age_s : 0) });
   });
   parts.push(pwMsg('warn', text.render(ah.cfg('procwatch.msg_broker_what'), { n: count, list: items.join('; '), more: pwMore(count, listed.length) }),
-    text.render(ah.cfg('procwatch.msg_broker_why'), { mode: b.mode || '' }), ah.cfg('procwatch.msg_broker_instead')));
+    text.render(ah.cfg('procwatch.msg_broker_why'), { mode: b.mode || '' }),
+    text.render(ah.cfg('procwatch.msg_broker_instead'), { cmds: listed.map(function (l) { return l.stop_cmd; }).join(' ; ') }), true));
 }
 
+// One warning per state: a process (kind and pid) or a system condition (kind, and the pressure level) is named once while the report
+// keeps listing it, whatever its usage figure; once it left the report, its return warns again.
 function pwResource(r, sid, myPid, st, parts) {
-  var key = ah.cfg('procwatch.resource_shown_key') + ':' + sid + ':' + myPid;
-  var since = typeof st.last[key] === 'number' ? st.last[key] : 0, newest = since, lines = [];
+  var prefix = ah.cfg('procwatch.resource_shown_key') + ':' + sid + ':' + myPid + ':', present = {}, lines = [], pids = [], system = false;
   (Array.isArray(r.resource) ? r.resource : []).forEach(function (w) {
-    var ts = typeof w.ts_s === 'number' ? w.ts_s : 0, sp = typeof w.session_pid === 'number' ? w.session_pid : 0;
+    var sp = typeof w.session_pid === 'number' ? w.session_pid : 0;
     var mine = sp === 0 || (myPid !== 0 && sp === myPid) || (sid !== '' && w.session === sid);
-    if (ts <= since || !mine) return;
-    if (ts > newest) newest = ts;
+    if (!mine) return;
+    var sys = w.kind === 'swap' || w.kind === 'pressure';
+    var level = w.kind === 'pressure' ? ah.re.find(ah.cfg('resource_watch.level_re'), '', String(w.usage)) : null;
+    var key = prefix + w.kind + ':' + (sys ? (level === null ? '' : String(w.usage)) : w.pid + ':' + w.name);
+    var told = present[key] === true || st.last[key] !== undefined;
+    present[key] = true;
+    if (told) return;
+    st.last[key] = typeof w.ts_s === 'number' ? w.ts_s : 0;
+    st.dirty = true;
     if (w.kind === 'swap') lines.push(text.render(ah.cfg('resource_watch.msg_swap'), { used: w.usage, limit: w.limit }));
     else if (w.kind === 'pressure') lines.push(text.render(ah.cfg('resource_watch.msg_pressure'), { value: w.usage, limit: w.limit }));
-    else lines.push(text.render(ah.cfg('resource_watch.msg_proc_what'), { name: w.name, pid: w.pid, session: sp, usage: w.usage, limit: w.limit }));
+    else { lines.push(text.render(ah.cfg('resource_watch.msg_proc_what'), { name: w.name, pid: w.pid, session: sp, usage: w.usage, limit: w.limit })); pids.push(w.pid); }
+    if (sys) system = true;
   });
+  Object.keys(st.last).forEach(function (k) { if (k.indexOf(prefix) === 0 && !present[k]) { delete st.last[k]; st.dirty = true; } });
   if (lines.length === 0) return;
-  st.last[key] = newest;
-  st.dirty = true;
-  parts.push(pwMsg('warn', text.render(ah.cfg('resource_watch.msg_what'), { list: lines.join('; ') }), ah.cfg('resource_watch.msg_why'), ah.cfg('resource_watch.msg_instead')));
+  var instead = [];
+  if (pids.length > 0) instead.push(text.render(ah.cfg('resource_watch.msg_instead'), { pids: pids.join(',') }));
+  if (system) instead.push(ah.cfg('resource_watch.msg_instead_system'));
+  parts.push(pwMsg('warn', text.render(ah.cfg('resource_watch.msg_what'), { list: lines.join('; ') }), ah.cfg('resource_watch.msg_why'), instead.join(' '), true));
 }
 
 // The free space of a volume line ("38.0 GB", "512 MB") in GB, or NaN.

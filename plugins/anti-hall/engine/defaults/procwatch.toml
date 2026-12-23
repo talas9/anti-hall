@@ -144,7 +144,7 @@ value = "They keep using ports, CPU and memory after their session ended. Modes:
 
 [procwatch.msg_orphans_instead]
 doc = "What to do about orphans."
-value = "check the process owners before stopping any."
+value = "Look at them with `ps -o pid,etime,command -p {pids}`; stop only the ones that are yours."
 
 [procwatch.msg_killed]
 doc = "Line added when a sweep stopped orphans; {n} count, {list} the stopped ones."
@@ -343,13 +343,17 @@ doc = "Least time between two leaked-broker advisories to the same session."
 value = 3600
 unit = "s"
 
+[procwatch.sw_other_projects]
+doc = "Also name leftover processes that run in another project's checkout (procwatch.otherProjects, default off: this session cannot act on them)."
+value = { section = "procwatch", key = "otherProjects", env = "ANTIHALL_PROCWATCH_OTHER_PROJECTS", aliases = [], option = "", default = false }
+
 [procwatch.msg_broker_what]
 doc = "Leaked-broker summary line; {n} trees, {list} the named ones, {more} the remainder note."
 value = "{n} leaked Codex broker tree(s): {list}{more}."
 
 [procwatch.msg_broker_item]
-doc = "One leaked tree in the summary; {pid} the broker, {cwd} its workspace, {children} descendants, {mem} memory, {age} age, {cmd} the stop command."
-value = "broker pid {pid} in {cwd}: {children} child processes, {mem}, up {age}. Stop it with: {cmd}"
+doc = "One leaked tree in the summary; {pid} the broker, {cwd} its workspace, {children} descendants, {mem} memory, {age} age."
+value = "broker pid {pid} in {cwd}: {children} child processes, {mem}, up {age}"
 
 [procwatch.msg_broker_why]
 doc = "Why a leaked broker tree matters; {mode} is the broker check's mode."
@@ -357,7 +361,7 @@ value = "The tree outlives its Codex job and holds memory and swap. Mode: {mode}
 
 [procwatch.msg_broker_instead]
 doc = "What to do about a leaked broker tree."
-value = "check that no Codex job runs in that workspace, then run the listed stop command."
+value = "Check that no Codex job runs in that workspace, then run: {cmds}"
 
 [procwatch.msg_broker_cut]
 doc = "Appended to a stop command whose pid list was cut at the bound."
