@@ -29,7 +29,8 @@ use std::time::{Duration, UNIX_EPOCH};
 struct Target {
     native: String,
     claim: String,
-    fence: i64,
+    /// The lease's runtime fence; `None` when the record has none.
+    fence: Option<i64>,
     pid: u32,
     /// The process start in the lease: whole seconds, as ms.
     start_ms: u64,
@@ -50,7 +51,7 @@ impl Target {
         Target {
             native: text("native"),
             claim: text("claim"),
-            fence: v.get("fence").and_then(Value::as_i64).unwrap_or_default(),
+            fence: v.get("fence").and_then(Value::as_i64),
             pid: num("pid").and_then(|p| u32::try_from(p).ok()).unwrap_or_default(),
             start_ms: num("startMs").unwrap_or_default(),
             workspace: text("workspace"),
@@ -341,6 +342,9 @@ fn first_look(h: &dyn Host, ask: &Ask) -> Result<Look, String> {
     if !target.owned() {
         return Err(defaults::render("force_stop.msg_not_running", &[("id", &id)]));
     }
+    if ask.force && target.fence.is_none() {
+        return Err(defaults::render("force_stop.msg_fence", &[("id", &id)]));
+    }
     let above = h.is_ancestor(target.pid);
     if ask.force && above == Some(true) {
         return Err(defaults::render("force_stop.msg_self", &[("id", &id)]));
@@ -441,7 +445,7 @@ fn send(h: &dyn Host, dir: &Path, ask: &Ask, look: &Look, against: &[String]) ->
     let id = ask.id.as_str();
     let was = &look.target;
     let now = h.target(id)?.filter(|t| t.owned() && t.pid == was.pid && t.start_ms == was.start_ms && t.workspace == was.workspace && t.turns == was.turns);
-    let Some(now) = now else { return Err(defaults::render("force_stop.msg_changed", &[("id", &id)])) };
+    let Some((now, fence)) = now.and_then(|t| t.fence.map(|f| (t, f))) else { return Err(defaults::render("force_stop.msg_changed", &[("id", &id)])) };
     let file = dir.join(defaults::text("force_stop.audit_file"));
     let audit = |e: std::io::Error| defaults::render("force_stop.msg_audit", &[("error", &e)]);
     let count = recent_stops(&file, id, h.now_ms()).map_err(audit)?;
@@ -456,7 +460,7 @@ fn send(h: &dyn Host, dir: &Path, ask: &Ask, look: &Look, against: &[String]) ->
         .filter_map(|p| Some(Child { pid: p.pid, start: h.start(p.pid)?, name: program(&p.cmd) }))
         .collect();
     let row = json!({
-        "ts": h.now_ms(), "phase": "ask", "op": op, "chatId": id, "turnId": look.turn, "pid": now.pid, "start": look.start, "fence": now.fence,
+        "ts": h.now_ms(), "phase": "ask", "op": op, "chatId": id, "turnId": look.turn, "pid": now.pid, "start": look.start, "fence": fence,
         "workspace": now.workspace, "who": look.who.word(), "by": ask.by, "reason": ask.reason, "stuck": against.is_empty(), "against": against,
         "children": children.iter().map(|c| json!([c.pid, c.start])).collect::<Vec<_>>(),
     });
@@ -465,8 +469,8 @@ fn send(h: &dyn Host, dir: &Path, ask: &Ask, look: &Look, against: &[String]) ->
         ended(h, dir, id, &op, "refused");
         return Err(wrong_process(id, now.pid));
     }
-    let answer = h.cancel(id, &look.turn, now.fence, &op);
-    Ok(Asked { op, fence: now.fence, children, answer })
+    let answer = h.cancel(id, &look.turn, fence, &op);
+    Ok(Asked { op, fence, children, answer })
 }
 
 /// One row of the audit file. It starts on a line of its own even after a row that was cut short.
@@ -520,7 +524,7 @@ fn settle(h: &dyn Host, dir: &Path, id: &str, look: &Look, asked: Asked) -> Repo
     let (gone, lease_state) = loop {
         let gone = gone(h, pid, look.start);
         let lease_state = match h.target(id) {
-            Ok(Some(t)) if t.claim == lease("released") || t.fence > asked.fence => "given_up",
+            Ok(Some(t)) if t.claim == lease("released") || t.fence.is_some_and(|f| f > asked.fence) => "given_up",
             Ok(Some(_)) => "held",
             Ok(None) | Err(_) => "unknown",
         };

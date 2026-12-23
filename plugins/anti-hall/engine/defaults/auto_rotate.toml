@@ -971,6 +971,10 @@ value = "No Orca data directory was found, so no chat can be stopped."
 doc = "Refusal of a forced stop: Orca has no such chat. Placeholder: {id}."
 value = "Orca has no chat {id}. A Code Mode worker is stopped with `ah-engine agents stop <worker id>` (no --force); a plain terminal is closed by the owner with `orca terminal close --terminal <handle>`."
 
+[force_stop.msg_fence]
+doc = "Refusal of a forced stop: the chat's lease has no runtime fence. Placeholder: {id}."
+value = "Chat {id}: Orca's lease has no runtime fence, so the end of a stop could not be proven. Nothing was stopped."
+
 [force_stop.msg_not_running]
 doc = "Refusal of a forced stop: no process owns the chat. Placeholder: {id}."
 value = "Chat {id} has no running process: there is nothing to stop."

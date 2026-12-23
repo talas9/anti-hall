@@ -587,6 +587,19 @@ fn with_the_switch_off_the_command_answers_as_before() {
     }
 }
 
+/// A lease without a runtime fence is not stopped: the end of the stop could not be told from it.
+#[test]
+fn a_lease_without_a_runtime_fence_is_refused() {
+    let f = Fake::new("taken");
+    f.sql("UPDATE agent_session_records SET record_json = json_remove(record_json, '$.lease.runtimeFence')");
+    f.refused(&defaults::render("force_stop.msg_fence", &[("id", &ID)]));
+    assert!(f.audit().is_empty());
+    // the same between the first look and the send
+    let f = Fake::new("taken");
+    *f.meanwhile.borrow_mut() = Some("UPDATE agent_session_records SET record_json = json_remove(record_json, '$.lease.runtimeFence')");
+    f.refused(&text("force_stop.msg_changed"));
+}
+
 #[test]
 fn the_command_line_needs_one_id_and_a_reason_with_force() {
     let ok = parse(&["stop".into(), "--reason".into(), "a long why".into(), "--force".into(), ID.into()]).unwrap();
