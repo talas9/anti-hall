@@ -36,7 +36,8 @@ impl World {
         let root = dir.join("plugin");
         let shipped = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
         assert!(Command::new("cp").arg("-R").arg(&shipped).arg(&root).status().unwrap().success());
-        let current = json!({"ok": true, "result": {"worktree": {"id": format!("repo::{}", repo.display()), "isMainWorktree": false, "parentWorktreeId": "parent"}}});
+        let current =
+            json!({"ok": true, "result": {"worktree": {"id": format!("repo::{}", repo.display()), "isMainWorktree": false, "parentWorktreeId": "parent"}}});
         let stub = dir.join("orca");
         std::fs::write(
             &stub,
@@ -111,8 +112,15 @@ impl World {
     /// One prompt of `session` in the terminal `terminal`; how long it took.
     fn turn(&self, session: &str, terminal: &str) -> Duration {
         let home = self.dir.join("home").display().to_string();
-        // an Orca child has no DevSwarm variable (with one, two harnesses would claim the request): its id is the workspace's own
-        let pairs = [("HOME", home.as_str()), ("ORCA_TERMINAL_HANDLE", terminal)];
+        // the shipped check runs only with DevSwarm's child variables; the pin makes Orca serve the request (without it two harnesses
+        // claim it and none is used), so the child's id is the workspace's own
+        let pairs = [
+            ("HOME", home.as_str()),
+            ("ORCA_TERMINAL_HANDLE", terminal),
+            ("DEVSWARM_REPO_ID", "r1"),
+            ("DEVSWARM_SOURCE_BRANCH", "feat/x"),
+            (ah_engine::defaults::text("harness.active_env"), "orca"),
+        ];
         let env = ah_engine::reqenv::RequestEnv::from_pairs(pairs);
         let repo = self.repo();
         // the daemon holds the session's workspace row from an earlier hook: a cold one would leave the turn without an id
