@@ -1257,6 +1257,51 @@ mod swarm {
         }
     }
 
+    /// Writers given different checkouts (a worktree each, a submodule each) get no note; writers in one checkout still do, and the note
+    /// names the running agent and the path.
+    #[test]
+    fn the_shared_tree_note_compares_the_checkouts_the_briefs_give() {
+        let note = |tag: &str, running: &str, new: &str| {
+            let h = swarm_home(tag);
+            for sub in ["", "sub-a", "sub-b"] {
+                std::fs::create_dir_all(format!("{h}/{sub}")).unwrap();
+                let o = std::process::Command::new("git").current_dir(format!("{h}/{sub}")).args(["init", "-q"]).output().unwrap();
+                assert!(o.status.success(), "git init {sub}");
+            }
+            std::fs::create_dir_all(format!("{h}/src")).unwrap();
+            let t = transcript(&h, json!({"subagent_type": "general-purpose", "name": "fixer-a", "prompt": running.replace("{h}", &h)}));
+            let p = json!({"tool_name": "Agent", "tool_input": {"subagent_type": "general-purpose", "prompt": new.replace("{h}", &h)},
+                "transcript_path": t, "cwd": h});
+            advisory(call(&h, &p, T0, Some(8.0 * GB), 16.0 * GB))
+        };
+        for (i, (running, new)) in [
+            ("git worktree add -b x {h}/.wt-one main, then fix it", "fix it"),
+            ("Worktree: {h}/.wt-a. Fix it.", "Worktree: {h}/.wt-b. Fix it."),
+            ("Your worktree, yours alone: $W/.wt/a. Fix it.", "Your worktree, yours alone: $W/.wt/b. Fix it."),
+            ("Repo: {h}/sub-a. Fix it.", "Repo: {h}/sub-b. Fix it."),
+            ("Repo: {h}/sub-a. Fix it.", "fix it"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(note(&format!("sw-apart-{i}"), running, new), None, "{running} | {new}");
+        }
+        for (i, (running, new)) in [
+            ("Worktree: {h}/.wt-a. Fix it.", "Worktree: {h}/.wt-a. Test it."),
+            ("Repo: {h}/sub-a. Fix it.", "Repo: {h}/sub-a. Test it."),
+            ("fix it", "Repo: {h}/src. Fix it."),
+            ("fix it", "Do not use your worktree {h}/.wt-b. Fix it."),
+            ("fix it", "Compare with the main worktree {h}/.wt-b and fix it."),
+            ("fix it", "git worktree add {h}/.wt-c, then merge into the main checkout."),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let a = note(&format!("sw-together-{i}"), running, new).unwrap_or_else(|| panic!("no note: {running} | {new}"));
+            assert!(a.contains("fixer-a is already writing in "), "{a}");
+        }
+    }
+
     /// GH #484: each spawn denied over `guards.maxConcurrentAgents` bumps `spawns_denied_over_cap`; an allowed spawn does not.
     #[test]
     fn a_spawn_denied_over_the_cap_is_counted_and_an_allowed_one_is_not() {
@@ -1295,7 +1340,7 @@ mod swarm {
         let t = transcript(&h, json!({"subagent_type": "general-purpose", "prompt": "fix it"}));
         let writer = json!({"tool_name": "Agent", "tool_input": {"subagent_type": "general-purpose"}, "transcript_path": t, "cwd": h});
         let a = advisory(call(&h, &writer, T0, Some(8.0 * GB), 16.0 * GB)).expect("advisory");
-        assert!(a.contains("shared tree: another agent is already writing in this working tree.") && a.contains("give the new agent its own worktree"), "{a}");
+        assert!(a.contains("shared tree: ") && a.contains("is already writing in ") && a.contains("give the new agent its own worktree"), "{a}");
         assert_eq!(std::fs::read_to_string(format!("{h}/.anti-hall/swarm-spawns.log")).unwrap().lines().count(), 1, "an advisory spawn is recorded once");
         std::fs::write(format!("{h}/CLAUDE.md"), "Rules: no worktrees here.\n").unwrap();
         // a repo rule that forbids worktrees makes the hint moot (guards.sharedTreeQuietNoWorktrees, default on)
