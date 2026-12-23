@@ -57,7 +57,8 @@ impl Drop for Fake {
 }
 
 impl Fake {
-    /// A stuck chat whose Orca answers in `mode`: taken, nothing, silent, refused (an error that echoes the key).
+    /// A stuck chat whose Orca answers in `mode`: taken, nothing, bare_nothing, bare_taken (no turn id), silent, refused (an
+    /// error that echoes the key).
     fn new(mode: &'static str) -> Fake {
         static N: AtomicU32 = AtomicU32::new(0);
         // a short path: a unix socket path holds about 100 bytes
@@ -165,6 +166,8 @@ fn serve(mut stream: std::os::unix::net::UnixStream, mode: &str, seen: &Mutex<Ve
     seen.lock().unwrap().push(v.clone());
     let reply = match mode {
         "silent" => return,
+        "bare_nothing" | "bare_taken" => json!({"id": v["id"], "ok": true, "_meta": {"runtimeId": "rt1"},
+                    "result": {"ok": true, "value": {"cancelled": mode == "bare_taken"}}}),
         "refused" => json!({"id": v["id"], "ok": false, "error": {"code": "denied", "message": format!("bad key {KEY}")}}),
         _ => json!({"id": v["id"], "ok": true, "_meta": {"runtimeId": "rt1"},
                     "result": {"ok": true, "value": {"turnId": v["params"]["turnId"], "cancelled": mode == "taken"}}}),
@@ -299,6 +302,9 @@ fn cancelled_false_stopped_nothing() {
     let r = f.force();
     assert_eq!((r.outcome, r.code(), r.lines[0].as_str()), (outcome("nothing"), 1, text("force_stop.msg_nothing").as_str()));
     assert_eq!(f.audit()[1]["outcome"], outcome("nothing"));
+    // with no turn id in the answer too; an answer that claims a cancel without one settles nothing
+    assert_eq!(Fake::new("bare_nothing").force().outcome, outcome("nothing"));
+    assert_eq!(Fake::new("bare_taken").force().outcome, outcome("doubt"));
 }
 
 #[test]
@@ -344,9 +350,16 @@ fn every_sign_of_life_counts_against_stuck() {
     let f = Fake::new("taken");
     *f.tables.borrow_mut() = vec![vec![]];
     assert_eq!(why(&f), word("procs_unknown", ""));
-    // CPU of a child, and a child that went away
+    // CPU use within the slack is an idle process
+    let slack = defaults::num("force_stop.cpu_slack_ms");
+    let f = Fake::new("taken");
+    let mut idle = quiet_table();
+    idle[1].cpu_ms += slack;
+    *f.tables.borrow_mut() = vec![quiet_table(), idle];
+    assert_eq!(run(&f, &f.dir, &ask(false)).against, Some(vec![]));
+    // CPU of a child past the slack, and a child that went away
     let mut moved = quiet_table();
-    moved[1].cpu_ms += 10;
+    moved[1].cpu_ms += slack + 1;
     for second in [moved, vec![proc_of(PID, 1, 100, "/opt/claude --resume")]] {
         let f = Fake::new("taken");
         *f.tables.borrow_mut() = vec![quiet_table(), second];

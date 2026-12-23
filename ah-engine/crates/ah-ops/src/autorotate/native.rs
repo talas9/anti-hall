@@ -158,8 +158,10 @@ pub fn cancel(dir: &Path, id: &str, turn: &str, fence: i64, op: &str) -> Cancel 
     let params = json!({"envelope": envelope(id, op, fence, &cancel_fingerprint(id, turn)), "turnId": turn});
     let settle = |result: &Value| {
         let value = result.get("value")?;
+        let cancelled = value.get("cancelled").and_then(Value::as_bool)?;
+        // "nothing cancelled" stands on its own; only an answer that claims a cancel must name the turn that was asked for
         let same = value.get("turnId").and_then(Value::as_str) == Some(turn);
-        value.get("cancelled").and_then(Value::as_bool).filter(|_| same).map(Ok::<bool, String>)
+        (same || !cancelled).then_some(Ok::<bool, String>(cancelled))
     };
     match send(dir, op, defaults::text("force_stop.method"), &params, defaults::num("force_stop.timeout_ms"), &settle) {
         Sent::Done(true) => Cancel::Taken,
