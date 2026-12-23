@@ -6,7 +6,7 @@
 pub fn read_tail(path: &str, window: u64) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let _turn = crate::transcript::scan::permit();
-    let mut f = std::fs::File::open(path).ok()?;
+    let mut f = crate::fsgate::open(std::path::Path::new(path)).ok()?;
     let size = f.metadata().ok()?.len();
     crate::load::note_scan(size.min(window));
     let mut buf = Vec::new();

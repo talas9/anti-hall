@@ -31,6 +31,7 @@
 //! | `lstat(path)` | JSON `{kind,size,mtimeMs,mode}` of the path itself (links not followed), or `null`: see [`lstat`] |
 //! | `realpathEx(path)` | JSON `{path}` or `{error}`: the canonical path, or why there is none: see [`realpath_ex`] |
 //! | `uid()` / `fileSha256(path)` / `readHeadHex(path, n)` | the numeric user id; SHA-256 hex of a regular file; the first bytes of a regular file as hex |
+//! | `fsBlocked(path)` | the guarded place that keeps `path` from being read, or `null`: see [`fs_blocked`] |
 //! | `readRangeHex(path, from, n)` | `n` bytes of a regular file from byte `from` as hex (fewer at its end): see [`read_range_hex`] |
 //! | `rangeSha1Hex(path, from, n)` | SHA-1 hex of the lowercase-hex text of exactly `n` bytes from byte `from`, `null` when fewer exist: see [`range_sha1_hex`] |
 //! | `isDir(path)` | whether `path` is a directory (links followed) |
@@ -470,7 +471,7 @@ pub fn lstat(path: &str) -> String {
 /// when it is absent, not a regular file, over the cap or unreadable.
 pub fn file_sha256(path: &str) -> Option<String> {
     use std::os::unix::fs::OpenOptionsExt;
-    let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path).ok()?;
+    let mut f = crate::fsgate::open_with(Path::new(path), std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW)).ok()?;
     let m = f.metadata().ok().filter(std::fs::Metadata::is_file)?;
     if m.len() > defaults::num("script.read_max_bytes") {
         return None;
@@ -489,7 +490,7 @@ pub fn disk_space(path: &str) -> String {
 /// `readHeadHex(path, n)`: the first `n` bytes (at most `script.read_max_bytes`) of a regular file as lowercase hex, or `null`.
 pub fn read_head_hex(path: &str, n: f64) -> Option<String> {
     let want = (n.max(0.0) as u64).min(defaults::num("script.read_max_bytes"));
-    let f = std::fs::File::open(path).ok()?;
+    let f = crate::fsgate::open(Path::new(path)).ok()?;
     f.metadata().ok().filter(std::fs::Metadata::is_file)?;
     let mut b = Vec::new();
     f.take(want).read_to_end(&mut b).ok()?;
@@ -503,7 +504,7 @@ pub fn read_range_hex(path: &str, from: f64, n: f64) -> Option<String> {
     use std::os::unix::fs::FileExt;
     let want = (n.max(0.0) as u64).min(defaults::num("script.read_max_bytes"));
     let start = from.max(0.0) as u64;
-    let f = std::fs::File::open(path).ok()?;
+    let f = crate::fsgate::open(Path::new(path)).ok()?;
     f.metadata().ok().filter(std::fs::Metadata::is_file)?;
     let mut b = vec![0u8; want as usize];
     let mut got = 0usize;
@@ -529,7 +530,7 @@ pub fn range_sha1_hex(path: &str, from: f64, n: f64) -> Option<String> {
         return None;
     }
     let start = from.max(0.0) as u64;
-    let f = std::fs::File::open(path).ok()?;
+    let f = crate::fsgate::open(Path::new(path)).ok()?;
     f.metadata().ok().filter(std::fs::Metadata::is_file)?;
     let mut b = vec![0u8; want as usize];
     let mut got = 0usize;
@@ -559,12 +560,18 @@ pub fn realpath_ex(path: &str) -> String {
     }
 }
 
+/// `fsBlocked(path)`: the guarded place that keeps the real path of `path` from being read ([`crate::fsgate::blocked`]), or `null`.
+pub fn fs_blocked(path: &str) -> Option<String> {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+    crate::fsgate::blocked(&real).map(|b| b.place().to_string())
+}
+
 /// `readdir(path)`: the entry names of a directory (not `.` and `..`), sorted bytewise, at most `script.readdir_max`; `null`
 /// when it is not a readable directory, or holds more entries than the cap (a partial listing is never returned as a whole).
 pub fn readdir(path: &str) -> Option<Vec<String>> {
     let cap = defaults::num("script.readdir_max") as usize;
     let mut names = Vec::new();
-    for e in std::fs::read_dir(path).ok()? {
+    for e in crate::fsgate::read_dir(Path::new(path)).ok()? {
         names.push(e.ok()?.file_name().to_string_lossy().into_owned());
         if names.len() > cap {
             return None;
@@ -1338,7 +1345,7 @@ fn range_scan(
     let window = if window.is_finite() && window > 0.0 { (window as u64).min(cap) } else { cap };
     let line_max = if line_max.is_finite() && line_max > 0.0 { line_max as usize } else { usize::MAX / 2 };
     let _turn = crate::transcript::scan::permit();
-    let mut f = std::fs::File::open(path).ok()?;
+    let mut f = crate::fsgate::open(Path::new(path)).ok()?;
     let size = f.metadata().ok()?.len();
     if let Some(at) = from
         && at > size
@@ -1612,7 +1619,8 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
         let cap = defaults::num("script.read_max_bytes");
         let n = if max.is_finite() && max > 0.0 { (max as u64).min(cap) } else { cap };
         use std::os::unix::fs::OpenOptionsExt;
-        let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(p).ok()?;
+        let flags = libc::O_NONBLOCK | libc::O_NOCTTY;
+        let f = crate::fsgate::open_with(Path::new(&p), std::fs::OpenOptions::new().read(true).custom_flags(flags)).ok()?;
         f.metadata().ok().filter(std::fs::Metadata::is_file)?;
         let mut buf = Vec::new();
         f.take(n).read_to_end(&mut buf).ok()?;
@@ -1745,6 +1753,7 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     bind(c, &h, "isDir", |p: String| std::fs::metadata(p).is_ok_and(|m| m.is_dir()))?;
     bind(c, &h, "lstat", |p: String| lstat(&p))?;
     bind(c, &h, "readdir", |p: String| readdir(&p))?;
+    bind(c, &h, "fsBlocked", |p: String| fs_blocked(&p))?;
     bind(c, &h, "uid", || crate::checks::jsport::home::uid() as f64)?;
     bind(c, &h, "fileSha256", |p: String| file_sha256(&p))?;
     bind(c, &h, "readHeadHex", |p: String, n: f64| read_head_hex(&p, n))?;

@@ -181,6 +181,9 @@ var ah = {
     sha256File: function (p) { return ahNull(ahHost.fileSha256(p)); },
     // The first `n` bytes of a regular file as lowercase hex, or null.
     readHeadHex: function (p, n) { return ahNull(ahHost.readHeadHex(p, n)); },
+    // The guarded place (macOS privacy folder, mounted volume) that keeps `p` from being read, or null. An engine older than
+    // these scripts has no such function: nothing is reported blocked there.
+    blocked: function (p) { return ahHost.fsBlocked ? ahNull(ahHost.fsBlocked(p)) : null; },
   },
   // The numeric user id of the engine's process (the hook runs as the same user).
   uid: function () { return ahHost.uid(); },
