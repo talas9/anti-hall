@@ -1281,6 +1281,78 @@ fn the_project_layer_of_a_blocked_folder_applies_after_the_approval() {
     assert_eq!(e.pid(), Some(old), "the daemon restarted{}", e.diag());
 }
 
+/// One commit in `project` and a linked worktree of it at `at`.
+fn linked_worktree(e: &Env, project: &Path, at: &Path) {
+    git_in(e, project, &["init", "-q"]);
+    git_in(e, project, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-q", "-m", "init"]);
+    git_in(e, project, &["worktree", "add", "-q", at.to_str().unwrap()]);
+}
+
+/// The pipe of a [`blocked_documents`] engine: a writer on it releases every held open, and dropping it holds the next ones again.
+fn approve(e: &Env) -> std::fs::File {
+    let answer = e.extra.iter().find(|(k, _)| k == "AH_ENGINE_TEST_FS_HOLD").map(|(_, v)| v.clone()).unwrap();
+    std::fs::OpenOptions::new().write(true).open(answer).unwrap()
+}
+
+/// A linked worktree names its repository in a `.git` file. While that file is blocked the rules last read for the worktree stay.
+#[test]
+fn the_rules_of_a_linked_worktree_stay_while_its_git_file_is_blocked() {
+    let (e, project) = blocked_documents("fsk");
+    let wt = project.parent().unwrap().join("wt");
+    linked_worktree(&e, &project, &wt);
+    std::fs::write(wt.join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+    let rules = wt.join(".anti-hall/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(rules.join("p.toml"), "[[rules]]\nid = \"p-publish\"\npattern = \"npm publish\"\naction = \"deny\"\nmessage = \"no publish\"\n").unwrap();
+    e.warm();
+    let old = e.pid().unwrap();
+    let denied = || {
+        let (out, err, _) = e.dispatch("PreToolUse", &bash_in("npm publish", &wt));
+        format!("{out}{err}").contains("no publish")
+    };
+    assert!(!denied(), "the layer was read while its folder is blocked{}", e.diag());
+    let writer = approve(&e);
+    assert!(wait_for(denied), "the project rule never applied after the answer{}", e.diag());
+    drop(writer);
+    // past layers.recheck_ms: the root and the layer are looked at again, against a folder that no longer opens
+    std::thread::sleep(Duration::from_millis(1000));
+    let (out, err, _) = e.dispatch("PreToolUse", &bash_as("s-fsk-again", "./run.sh", &wt));
+    assert!(format!("{out}{err}").contains("not letting ah-engine read ~/Documents"), "the folder is not blocked again: {out} {err}{}", e.diag());
+    assert!(denied(), "the project rule lapsed while the folder is blocked{}", e.diag());
+    assert_eq!(e.pid(), Some(old), "the daemon restarted{}", e.diag());
+}
+
+/// A linked worktree outside, its git directory in a blocked place: the Primary's identity is not known, so an edit inside a live
+/// lane goes through; after the approval the same daemon knows it (nothing was remembered as "not a repository") and holds it.
+#[test]
+fn an_edit_from_a_linked_worktree_is_held_once_its_blocked_git_dir_opens() {
+    let (e, project) = blocked_documents("fsw");
+    let home = std::fs::canonicalize(e.dir.join("home")).unwrap();
+    let project = std::fs::canonicalize(project).unwrap();
+    let (wt, lane) = (home.join("wt"), home.join("ws-1"));
+    linked_worktree(&e, &project, &wt);
+    std::fs::create_dir_all(&lane).unwrap();
+    let key = ah_engine::meshw::ident::repo_key_for_worktree(project.to_str().unwrap()).unwrap().unwrap();
+    let summaries = home.join(".anti-hall/devswarm/summaries");
+    std::fs::create_dir_all(&summaries).unwrap();
+    let summary = serde_json::json!({"workspaces": {"LEAD1": {"id": "LEAD1", "worktreePath": lane, "gates": {}, "working_on": "work"}}});
+    std::fs::write(summaries.join(format!("{key}.json")), summary.to_string()).unwrap();
+    let edit = serde_json::json!({"hook_event_name": "PreToolUse", "session_id": "s-fsw", "tool_name": "Edit", "cwd": wt,
+        "tool_input": {"file_path": lane.join("src/a.rs"), "old_string": "a", "new_string": "b"}})
+    .to_string();
+    e.warm();
+    let old = e.pid().unwrap();
+    let held = || {
+        let (out, err, _) = e.dispatch("PreToolUse", &edit);
+        format!("{out}{err}").contains("chain-of-command")
+    };
+    assert!(!held(), "the identity was answered from a blocked git directory{}", e.diag());
+    assert_eq!(e.pid(), Some(old), "{}", e.diag());
+    let _writer = approve(&e);
+    assert!(wait_for(held), "the edit was never held after the answer{}", e.diag());
+    assert_eq!(e.pid(), Some(old), "the daemon restarted{}", e.diag());
+}
+
 #[test]
 fn stalled_loop_triggers_clean_exit_and_next_client_respawns() {
     let e = Env::new("stall", &[("AH_ENGINE_STALL_MS", "500"), ("AH_ENGINE_WATCHDOG_TICK_MS", "100")]);

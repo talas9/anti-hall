@@ -654,3 +654,53 @@ fn copy_dir(from: &Path, to: &Path) {
         }
     }
 }
+
+/// T-1181: an index run over a tree that does not open (the pipe stands for an unanswered macOS privacy prompt) says so and writes
+/// nothing, instead of indexing an empty tree. The same run in another project writes the index.
+#[test]
+fn an_index_run_in_a_blocked_folder_writes_nothing() {
+    let w = World::new("blocked");
+    let project = w.dir.join("home/Documents/proj");
+    let tree = project.join(".anti-hall/handovers");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::create_dir_all(tree.join("2026-01-02/s1")).unwrap();
+    std::fs::write(tree.join("2026-01-02/s1/handover.md"), "# Handover\n").unwrap();
+    let pipe = w.dir.join("answer");
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let o = w.cmd().env("AH_ENGINE_TEST_FS_HOLD", &pipe).current_dir(&project).args(["handovers", "index"]).output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(75), "{err}");
+    assert!(err.contains("cannot be read"), "{err}");
+    let names: Vec<_> = std::fs::read_dir(&tree).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("2026-01-02")], "something was written: {err}");
+    std::fs::create_dir_all(w.hdir().join("2026-01-02/s1")).unwrap();
+    std::fs::write(w.hdir().join("2026-01-02/s1/handover.md"), "# Handover\n").unwrap();
+    assert!(w.index()["written"].as_u64().unwrap() > 0, "the control run wrote nothing");
+}
+
+/// T-1181: a history file that is there but does not read may hold the progress file already, so the prune appends and removes
+/// nothing. With the same file readable it archives and removes.
+#[test]
+fn a_prune_leaves_a_progress_file_whose_history_does_not_read() {
+    use std::os::unix::fs::PermissionsExt;
+    for (mode, pruned) in [(0o600, true), (0o200, false)] {
+        let w = World::new("prune");
+        let progress = w.proj().join(".anti-hall/progress/2020-01-01/s1.md");
+        let history = w.proj().join(".anti-hall/history/2020-01-01/s1.md");
+        std::fs::create_dir_all(progress.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(history.parent().unwrap()).unwrap();
+        std::fs::write(&progress, "- step\n").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+        std::fs::OpenOptions::new().write(true).open(&progress).unwrap().set_modified(old).unwrap();
+        std::fs::write(&history, "before\n").unwrap();
+        std::fs::set_permissions(&history, std::fs::Permissions::from_mode(mode)).unwrap();
+        let mut ch = w.cmd().args(["check", "progress-prune"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let payload = serde_json::json!({"hook_event_name": "SessionStart", "session_id": "s2", "cwd": w.proj()}).to_string();
+        ch.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        let o = ch.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        std::fs::set_permissions(&history, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(!progress.exists(), pruned, "mode {mode:o}: {err}");
+        assert_eq!(std::fs::read_to_string(&history).unwrap() != "before\n", pruned, "mode {mode:o}: {err}");
+    }
+}
