@@ -1320,7 +1320,7 @@ doc = "The outcomes of the metric stop_channel, in the order the telemetry summa
 value = ["emitted", "over_k", "over_total", "limit_clamped", "no_background_field", "background_pending", "transcript_unreadable", "over_length", "blocked_kept"]
 |AH-END
 |AH-ENTRY-0
-stopmemo.toml	3385	756573d44cc291f33ed202c556b851acca4c3ebd47e8bb56e4dc59f72a77a5ad
+stopmemo.toml	3358	aaaa349e247c9e6bd8882cc15da954f73d4b4132e6260cd9114c0e202dc287e5
 # #857 R5/R6: the Stop memo (src/dispatch/stopmemo.rs). A Stop dispatch whose every check answered quiet (allow, no output) is
 # remembered per session by a key of the request and the state it read; a repeated Stop with an unchanged key returns that answer
 # without running the checks. Any new transcript bytes, a changed task or settings file, a config reload or the ttl miss. A block or an
@@ -1331,7 +1331,6 @@ doc = "1 = a repeated Stop whose key is unchanged and whose last answer was quie
 value = 0
 min = 0
 max = 1
-env = "AH_ENGINE_STOPMEMO"
 
 [stopmemo.max_dir_entries]
 doc = "The most entries of one directory in stopmemo.stamp_paths that are stamped. A directory holding more makes the memo not apply to that Stop: a partial stamp could repeat an outdated answer."
