@@ -23,6 +23,9 @@ patterns = [
   "File::options",
   "OpenOptions::",
   ".open(",
+  "libc::open",
+  # lists or stats the directory it is given (the watcher's baseline)
+  "DirState::new",
 ]
 
 # Looked for as a bare call in a file that imports the name from std::fs.
@@ -661,7 +664,26 @@ reason = "not traced (the callers of its path argument were not followed); expec
 [[allow]]
 file = "crates/ah-core/src/watch/poll.rs"
 functions = ["current"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "lists a watched directory, which can be a workspace checkout's: only Watcher::add starts one, after asking fsgate, and it was readable then"
+
+[[allow]]
+file = "crates/ah-core/src/watch/mod.rs"
+function = "add"
+text = "DirState::new("
+needs = "crate::fsgate::blocked(dir)"
+reason = "the poll baseline of a directory fsgate was asked about above"
+
+[[allow]]
+file = "crates/ah-core/src/watch/kq.rs"
+function = "watch"
+text = "DirState::new("
+reason = "the events baseline: reached only through Watcher::add, which asks fsgate about the directory first"
+
+[[allow]]
+file = "crates/ah-core/src/watch/kq.rs"
+function = "open_evt"
+text = "libc::open("
+reason = "a directory Watcher::add asked fsgate about, or a file in one: the grant that made the directory readable covers it"
 
 [[allow]]
 file = "crates/ah-core/src/wire.rs"
