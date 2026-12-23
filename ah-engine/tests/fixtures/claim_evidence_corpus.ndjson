@@ -303,3 +303,8 @@
 {"text": "It depends on caching and tests pass.", "expect": "block", "source": "stated-condition"}
 {"text": "It depends on the config, and the tests pass.", "expect": "block", "source": "stated-condition"}
 {"text": "The approval depends on the review. The listed tests are passing.", "expect": "block", "source": "stated-condition"}
+{"text": "According to the server lane, the review approved it and the tests passed.", "expect": "allow", "source": "lane-wording"}
+{"text": "According to my worker all tests pass.", "expect": "block", "source": "lane-wording"}
+{"text": "According to the log the worker is live and tests pass.", "expect": "block", "source": "lane-wording"}
+{"text": "These are the lane's own figures.\n\n- 2,865 passed", "expect": "block", "source": "lane-wording"}
+{"text": "2,865 tests passing according to the server lane.", "expect": "block", "source": "lane-wording"}

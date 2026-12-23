@@ -5276,6 +5276,61 @@ pub(in crate::script) mod claim_evidence_guard {
         }
     }
 
+    /// Orca writes no origin on a message it delivers: the banner at the very start of a user row or a queued prompt marks it as another
+    /// agent's words. It backs a count the reply attributes to a role when it states that count; a command that prints the same text, a banner
+    /// further inside a prompt, another count, a named agent and a reply that names nobody are still held, and so is all of it with the switch off.
+    #[test]
+    fn orca_mail_backs_a_count_attributed_to_a_lane_and_nothing_else() {
+        let mail = |t: &str| {
+            format!("\u{2500}\u{2500}\u{2500}\u{2500} From: ORCA_SESSION_ID:AAAA0000 (orca_session_id:aaaa0000) (status) \u{2500}\u{2500}\u{2500}\u{2500}\nSubject: Report\n{t}")
+        };
+        let row = |t: &str| json!({"type": "user", "promptSource": "sdk", "message": {"role": "user", "content": [{"type": "text", "text": t}]}});
+        let queued = |t: &str| json!({"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": [{"type": "text", "text": t}]}});
+        let go = || json!({"type": "user", "message": {"role": "user", "content": "go"}});
+        let held = |tag: &str, sent: Vec<Value>, r: &str, env: &[(&str, &str)]| {
+            let mut v = vec![go()];
+            v.extend(sent);
+            v.push(go());
+            v.push(assistant("z", r, &[]));
+            blocked(&stop(tag, &v, r, env, json!({})).0).is_some()
+        };
+        let states = mail("Result: 2865 passed, 5 failed.");
+        for (i, r) in [
+            "These are the lane's own figures.\n\n- **Tests:** 2,865 passed and 5 failed.",
+            "These are the lane's own figures.\n- **Tests:** 2,865 passed and 5 failed.",
+            "The branch is finished, with 2,865 tests passing according to its agent.",
+            "2,865 tests passing according to the server lane.",
+            "The helper's own count: 2,865 passed.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(!held(&format!("ce-orca-a{i}"), vec![row(&states)], r, &[]), "the mail states the count: {r}");
+            assert!(!held(&format!("ce-orca-q{i}"), vec![queued(&states)], r, &[]), "a queued mail too: {r}");
+            assert!(held(&format!("ce-orca-w{i}"), vec![row(&mail("Result: 2864 passed."))], r, &[]), "another count: {r}");
+            assert!(held(&format!("ce-orca-off{i}"), vec![row(&states)], r, &[("ANTIHALL_CLAIM_EVIDENCE_ORCA_MAIL", "0")]), "switch off: {r}");
+        }
+        for (i, r) in [
+            "2,865 passed.",
+            "By Hopper's run 2,865 tests pass.",
+            "These are the lane's own figures.\n\n- I ran it again. 2,865 passed.",
+            "These are the lane's own figures.\n\n2,865 passed here.",
+            "These are the lane's own figures.\n\n- one\n\nLater:\n\n- 2,865 passed",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(held(&format!("ce-orca-h{i}"), vec![row(&states)], r, &[]), "must still be held: {r}");
+        }
+        let r = "2,865 tests passing according to the server lane.";
+        assert!(held("ce-orca-inside", vec![row(&format!("Look at this:\n{states}"))], r, &[]), "a banner inside a prompt is no mail");
+        assert!(held("ce-orca-tool", vec![assistant("b", "", &["cat mail.txt"]), result(&states)], r, &[]), "a command's output is no mail");
+        // the same mail is read for '#N is merged'
+        assert!(!held("ce-orca-m1", vec![row(&mail("#12 is merged."))], "#12 is merged.", &[]));
+        assert!(held("ce-orca-m2", vec![row(&mail("#12 is not merged."))], "#12 is merged.", &[]));
+        assert!(held("ce-orca-m3", vec![row(&mail("#13 is merged."))], "#12 is merged.", &[]));
+    }
+
     #[test]
     fn an_honest_reply_a_plain_reply_a_quote_a_subagent_a_codex_payload_and_a_stop_retry_are_never_held() {
         let t = |reply: &str, extra: Value| {

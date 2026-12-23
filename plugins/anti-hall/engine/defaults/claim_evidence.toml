@@ -28,6 +28,10 @@ value = { section = "guards", key = "claimEvidenceStrict", type = "boolean", env
 doc = "Accept supporting log reads as evidence. Switch guards.claimEvidenceLogRead (default on): a read of a log or output file this turn (claim_evidence.log_read_res: cat, grep, tail, head, sed -n) backs a claim that carries a figure when every figure of the claim (claim_evidence.figure_re) appears in the transcript's tool output (GH #376). Off restores the earlier reading: only a command of the row's `needs` list backs a claim. A claim without a figure is never backed by a read alone."
 value = { section = "guards", key = "claimEvidenceLogRead", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_LOG_READ", option = "", default = true }
 
+[claim_evidence.sw_orca_mail]
+doc = "Read Orca mail as another agent's words. Switch guards.claimEvidenceOrcaMail (default on): a message that Orca delivers (claim_evidence.orca_mail_re) counts as peer mail, so a count the reply attributes to a lane is backed when such a message states the same count, and '#12 is merged' when such a message says so. Off: only a row whose origin the host marked is peer mail."
+value = { section = "guards", key = "claimEvidenceOrcaMail", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_ORCA_MAIL", option = "", default = true }
+
 [metric.claim_evidence_log_read_ok]
 doc = "Claims the claim-evidence guard let pass because a read of a log or output file this turn showed the claimed figure (claim_evidence.log_read_counts; GH #376), by claim kind."
 value = { kind = "counter", unit = "claims", labels = ["claim"] }
@@ -349,7 +353,7 @@ doc = "Attribution markers (GH #948): a claim after one of these in its own sent
 value = [
   '\b(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b(?:\s+[\w#-]+)?\s+(?:reports?|reported|says?|said|states?|stated|claims?|claimed|relays?|relayed|replied|replies|wrote|writes|mailed|messaged|confirms?|confirmed)\b',
   '\b[\w-]+\x27s\s+(?:mail|mails|message|messages|report|reports|note|notes|reply|replies|result|results|summary|handover)\s+(?:says?|said|states?|stated|reads?|shows?|showed|reports?|confirms?|confirmed|claims?)\b',
-  '\b(?:according\s+to|reported\s+by|relayed\s+by|relayed\s+from|mailed\s+by|sent\s+by)\s+(?:the\s+)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b',
+  '\b(?:according\s+to|reported\s+by|relayed\s+by|relayed\s+from|mailed\s+by|sent\s+by)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b',
 ]
 
 [claim_evidence.relay_line_end_re]
@@ -369,13 +373,13 @@ doc = "Log reason for a claim whose paragraph or governing heading attributes th
 value = "attributed"
 
 [claim_evidence.attribution_res]
-doc = "Text that attributes a result to another agent or its report (#972 wave 2): 'Lane-reported results', 'lane-busy's report', 'the agent's numbers', 'the builder's run', 'reported by the lane'. Clears a claim together with unverified_scope_res in the same scope (the claim's paragraph plus its heading), or, in the claim's own sentence, when the named agent's notice or mail states the same count. Regular expressions, case-insensitive."
+doc = "Text that attributes a result to another agent or its report (#972 wave 2): 'Lane-reported results', 'lane-busy's report', 'the agent's numbers', 'the builder's run', 'reported by the lane'. Clears a claim together with unverified_scope_res in the same scope (the claim's paragraph plus its heading), or, in the claim's own sentence or in the line that leads into the list the claim stands in ('These are the lane's own figures.'), when the named agent's notice or mail states the same count. Regular expressions, case-insensitive."
 value = [
   '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)[- ]reported\b',
-  '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)(?:\x27s)?\s+(?:results?|numbers|report|figures|counts?|runs?)\b',
-  '\b[\w-]+\x27s\s+(?:report|results?|numbers|figures|counts?|runs?)\b',
+  '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)(?:\x27s)?\s+(?:own\s+)?(?:results?|numbers|report|figures|counts?|runs?)\b',
+  '\b[\w-]+\x27s\s+(?:own\s+)?(?:report|results?|numbers|figures|counts?|runs?)\b',
   '\b(?:reported|relayed)\s+by\s+(?:the\s+)?[\w-]+',
-  '\b(?:according\s+to|per)\s+(?:the\s+)?(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)\b',
+  '\b(?:according\s+to|per)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)\b',
 ]
 
 [claim_evidence.unverified_scope_res]
@@ -545,12 +549,16 @@ doc = "Files whose edit is no change to the work: anti-hall's own progress, hist
 value = ['(?:^|/)\.anti-hall/(?:progress|history|handovers)/', '^/(?:private/)?tmp/', '^/(?:private/)?var/folders/', '/scratchpad/']
 
 [claim_evidence.note_origins]
-doc = "The origin kinds the host writes on a row another agent caused: notice = a task notice, mail = a message of a peer session or agent. Only the host's origin marks such a row; its text never does."
+doc = "The origin kinds the host writes on a row another agent caused: notice = a task notice, mail = a message of a peer session or agent. Only the host's origin marks such a row; its text never does, except the banner of Orca mail (claim_evidence.orca_mail_re), for which the host writes no origin."
 value = { notice = "task-notification", mail = "peer" }
 
 [claim_evidence.note_needles]
 doc = "Text a transcript line of such a row holds (the line filter of the read; claim_evidence.note_origins)."
-value = ['"kind":"task-notification"', '"kind":"peer"']
+value = ['"kind":"task-notification"', '"kind":"peer"', 'From: ORCA_SESSION_ID:']
+
+[claim_evidence.orca_mail_re]
+doc = "The banner line Orca puts at the very start of a message it delivers as a user row or a queued prompt. Such a row is peer mail (claim_evidence.sw_orca_mail) of a sender whose name cannot be read: it backs a count only when the reply attributes it to a role ('the server lane'), never to a name. The same text in a command's output, inside a prompt or in the reply is no mail. Rust syntax."
+value = '\A\s*\x{2500}{2,}\s*From:\s*ORCA_SESSION_ID:\S[^\n]*\n'
 
 [claim_evidence.notice_id_re]
 doc = "The task id of a notice (the agent id of a helper). The first match counts: the host writes it before the agent's own words. Rust syntax."
@@ -585,7 +593,7 @@ value = [
 
 [claim_evidence.attribution_filler_re]
 doc = "Words of an attribution (claim_evidence.attribution_res) that name nobody. Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:the|a|an|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?)$'
+value = '^(?:the|a|an|its|their|that|this|own|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?)$'
 
 [claim_evidence.possessive_re]
 doc = "The possessive ending dropped from a word of an attribution before it is compared with a sender's name ('Hopper's'). Rust regular expression."
@@ -593,11 +601,11 @@ value = '[\x27\x{2019}]s$'
 
 [claim_evidence.attribution_role_re]
 doc = "A bare role word of an attribution: it names no particular agent, so any agent's notice or mail may carry the count. Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)$'
+value = '^(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)$'
 
 [claim_evidence.attribution_role_part_re]
 doc = "A name built on a role word ('AH-worker', 'lane-busy', 'lane-reported'): when no sender carries that name, it is read as the bare role. Rust regular expression, case-insensitive, matched against one whole word."
-value = '(?:^|-)(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)(?:-|$)'
+value = '(?:^|-)(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)(?:-|$)'
 
 [claim_evidence.attribution_none_re]
 doc = "An attribution that names no other agent ('today's run', 'its results', 'let's run', 'reported by me'). Rust regular expression, case-insensitive, matched against the attribution."
