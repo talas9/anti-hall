@@ -1145,7 +1145,7 @@ pub fn sync_ui(inv: &Inv, a: &Args) -> R<Answer> {
     }
     let file = a.one(defaults::text("devswarm_cli.flag_titles_json")).filter(|f| !f.is_empty());
     let raw = match file {
-        Some(f) => match std::fs::read(f) {
+        Some(f) => match crate::fsgate::read(std::path::Path::new(f)) {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
             Err(e) => {
                 let why = crate::migrate::node_err(&e, defaults::text("mesh_write.hb_syscall_open"), Path::new(f));

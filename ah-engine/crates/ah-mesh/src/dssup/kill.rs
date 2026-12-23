@@ -241,10 +241,10 @@ pub fn verify_target(sys: &dyn Sys, home: &Path, worktree: &str, session: &str, 
 /// `unreadBacklog(inbox, cursor)`: the inbox lines after the cursor; empty when either file is unusable.
 pub fn unread_backlog(inbox: Option<&str>, cursor: Option<&str>) -> Vec<String> {
     let Some(inbox) = inbox else { return vec![] };
-    let Ok(text) = std::fs::read(inbox).map(|b| String::from_utf8_lossy(&b).into_owned()) else { return vec![] };
+    let Ok(text) = crate::fsgate::read(std::path::Path::new(inbox)).map(|b| String::from_utf8_lossy(&b).into_owned()) else { return vec![] };
     let all: Vec<&str> = text.split('\n').filter(|l| !l.trim().is_empty()).collect();
     let Some(cursor) = cursor else { return vec![] };
-    let Ok(raw) = std::fs::read(cursor).map(|b| String::from_utf8_lossy(&b).trim().to_string()) else { return vec![] };
+    let Ok(raw) = crate::fsgate::read(std::path::Path::new(cursor)).map(|b| String::from_utf8_lossy(&b).trim().to_string()) else { return vec![] };
     let n = if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
         raw.parse::<f64>().ok()
     } else {

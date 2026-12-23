@@ -400,7 +400,7 @@ fn js_parse_int(x: &str) -> Option<i64> {
 
 /// `submodulePathsFor(cwd)`: the `path = ...` of every submodule `.gitmodules` declares, `None` when there is none.
 fn submodule_paths(cwd: &str) -> Option<Vec<String>> {
-    let text = std::fs::read_to_string(Path::new(cwd).join(t("devswarm_cli.sp_gitmodules"))).ok()?;
+    let text = crate::fsgate::read_to_string(&Path::new(cwd).join(t("devswarm_cli.sp_gitmodules"))).ok()?;
     let paths: Vec<String> =
         jsre::compile_multiline(t("devswarm_cli.sp_gitmodules_path_re"), false).captures_iter(&text).map(|c| cap(&c, 1).to_string()).collect();
     (!paths.is_empty()).then_some(paths)
@@ -409,7 +409,7 @@ fn submodule_paths(cwd: &str) -> Option<Vec<String>> {
 /// `submoduleGitDir(common, wt, S)`: the submodule's own git dir, keyed by its name (usually its path).
 fn submodule_git_dir(common: &str, wt: &str, sub: &str) -> PathBuf {
     let modules = PathBuf::from(common).join(t("devswarm_cli.sp_modules_dir"));
-    if let Ok(text) = std::fs::read_to_string(Path::new(wt).join(t("devswarm_cli.sp_gitmodules"))) {
+    if let Ok(text) = crate::fsgate::read_to_string(&Path::new(wt).join(t("devswarm_cli.sp_gitmodules"))) {
         let path_re = jsre::compile_multiline(t("devswarm_cli.sp_gitmodules_path_re"), false);
         for c in re("devswarm_cli.sp_gitmodules_section_re", false).captures_iter(&text) {
             if path_re.captures(cap(&c, 2)).is_some_and(|p| cap(&p, 1) == sub) {
@@ -635,6 +635,10 @@ fn repair_one(runner: &dyn Runner, f: &Failure, text: &str, branch: &str, sub_pa
     }
     let wt = p.get(..p.len().saturating_sub(sub.len() + 1)).unwrap_or("");
     let Some(common) = common_dir(wt) else { return Ok(None) };
+    // T-1181: the repair reads and moves things in the checkout and its git folder: nothing is touched in a blocked place
+    if [p, wt, common.as_str()].iter().any(|d| crate::fsgate::blocked(Path::new(d)).is_some()) {
+        return Ok(None);
+    }
     let mod_git = submodule_git_dir(&common, wt, sub);
     let mod_git_s = mod_git.to_string_lossy().to_string();
     let link = Path::new(p).join(t("devswarm_cli.sp_git_dir_name"));
@@ -673,7 +677,7 @@ fn repair_one(runner: &dyn Runner, f: &Failure, text: &str, branch: &str, sub_pa
     }
     let mut aside: Option<String> = None;
     if meta.is_some() {
-        let empty = std::fs::read_dir(p).map(|mut r| r.next().is_none()).map_err(|e| e.to_string())?;
+        let empty = crate::fsgate::read_dir(Path::new(p)).map(|mut r| r.next().is_none()).map_err(|e| e.to_string())?;
         if empty {
             std::fs::remove_dir(p).map_err(|e| e.to_string())?;
         } else {
@@ -735,7 +739,8 @@ fn repair_one(runner: &dyn Runner, f: &Failure, text: &str, branch: &str, sub_pa
         let mut warnings: Vec<String> = Vec::new();
         let mut leftover: Option<String> = None;
         if let Some(a) = aside.take() {
-            let names: Vec<String> = std::fs::read_dir(&a).map_err(|e| e.to_string())?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+            let names: Vec<String> =
+                crate::fsgate::read_dir(Path::new(&a)).map_err(|e| e.to_string())?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
             for e in names {
                 let src = Path::new(&a).join(&e);
                 let dest = Path::new(p).join(&e);
@@ -746,7 +751,7 @@ fn repair_one(runner: &dyn Runner, f: &Failure, text: &str, branch: &str, sub_pa
                 }
                 let same = match (std::fs::symlink_metadata(&src), std::fs::symlink_metadata(&dest)) {
                     (Ok(x), Ok(y)) if x.is_file() && y.is_file() => {
-                        std::fs::read(&src).ok().is_some_and(|bx| std::fs::read(&dest).ok().is_some_and(|by| bx == by))
+                        crate::fsgate::read(&src).ok().is_some_and(|bx| crate::fsgate::read(&dest).ok().is_some_and(|by| bx == by))
                     }
                     _ => false,
                 };
@@ -765,8 +770,9 @@ fn repair_one(runner: &dyn Runner, f: &Failure, text: &str, branch: &str, sub_pa
                 conflicts.push(c.done());
             }
             if std::fs::remove_dir(&a).is_err() {
-                let names: Vec<String> =
-                    std::fs::read_dir(&a).map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+                let names: Vec<String> = crate::fsgate::read_dir(Path::new(&a))
+                    .map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect())
+                    .unwrap_or_default();
                 let secret = re("devswarm_cli.sp_secret_like_re", true);
                 let like: Vec<String> = names.into_iter().filter(|nm| secret.is_match(nm)).collect();
                 if !like.is_empty() {

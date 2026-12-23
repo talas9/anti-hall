@@ -331,18 +331,20 @@ fn head_of(cwd: &str) -> Option<String> {
         }
         dir = dir.parent()?;
     };
-    let common = match std::fs::read_to_string(gitdir.join(spec.str_field("commondir"))).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+    // T-1181: these are the files of the agent's own checkout; a blocked one leaves the head unknown
+    let read = |p: std::path::PathBuf| crate::fsgate::read_to_string(&p);
+    let common = match read(gitdir.join(spec.str_field("commondir"))).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
         Some(rel) => gitdir.join(rel),
         None => gitdir.clone(),
     };
-    let head = std::fs::read_to_string(gitdir.join(spec.str_field("head"))).ok()?;
+    let head = read(gitdir.join(spec.str_field("head"))).ok()?;
     let head = head.trim();
     let Some(name) = head.strip_prefix(spec.str_field("ref_prefix")) else { return Some(head.to_string()) };
     let name = name.trim();
-    if let Ok(t) = std::fs::read_to_string(common.join(name)) {
+    if let Ok(t) = read(common.join(name)) {
         return Some(t.trim().to_string());
     }
-    let packed = std::fs::read_to_string(common.join(spec.str_field("packed"))).ok()?;
+    let packed = read(common.join(spec.str_field("packed"))).ok()?;
     packed.lines().find_map(|l| l.split_once(' ').filter(|(_, r)| *r == name).map(|(sha, _)| sha.to_string()))
 }
 

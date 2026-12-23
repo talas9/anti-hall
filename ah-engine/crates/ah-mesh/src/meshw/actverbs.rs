@@ -532,7 +532,7 @@ fn read_receipt(inv: &Inv, id: &str, rid: &str) -> Option<OVal> {
 
 /// `fs.readFileSync(path, 'utf8')`: the text, or Node's message for the error.
 fn read_text_file(path: &str) -> Result<String, String> {
-    match std::fs::read(path) {
+    match crate::fsgate::read(std::path::Path::new(path)) {
         Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
         Err(e) => {
             let table = defaults::raw("devswarm_cli.send_fs_errors");

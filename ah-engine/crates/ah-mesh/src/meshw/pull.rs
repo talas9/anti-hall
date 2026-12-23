@@ -961,7 +961,8 @@ pub fn write_descriptor(inv: &Inv, id: &str, d: &OVal) -> std::io::Result<()> {
 
 /// `precreateCursorAndInbox(desc)`: the cursor at `0` (exclusive: never clobbered), the inbox by an empty append.
 pub fn precreate(d: &OVal) {
-    if let Some(c) = field_str(d, defaults::text("mesh_write.field_cursor_path")) {
+    // T-1181: a descriptor may name a path anywhere; nothing is created in a blocked place
+    if let Some(c) = field_str(d, defaults::text("mesh_write.field_cursor_path")).filter(|c| crate::fsgate::blocked(Path::new(c)).is_none()) {
         let p = Path::new(&c);
         if let Some(dir) = p.parent() {
             crate::discard::harmless(std::fs::create_dir_all(dir)); // keep: best effort, as Node's try/catch
@@ -970,7 +971,7 @@ pub fn precreate(d: &OVal) {
             crate::discard::harmless(f.write_all(defaults::text("mesh_write.cursor_initial").as_bytes())); // keep: best effort
         }
     }
-    if let Some(i) = field_str(d, defaults::text("mesh_write.field_inbox_path")) {
+    if let Some(i) = field_str(d, defaults::text("mesh_write.field_inbox_path")).filter(|i| crate::fsgate::blocked(Path::new(i)).is_none()) {
         let p = Path::new(&i);
         if let Some(dir) = p.parent() {
             crate::discard::harmless(std::fs::create_dir_all(dir)); // keep: best effort
@@ -981,7 +982,7 @@ pub fn precreate(d: &OVal) {
 
 fn lacks_trailing_newline(file: &Path) -> bool {
     use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut f) = std::fs::File::open(file) else { return false };
+    let Ok(mut f) = crate::fsgate::open(file) else { return false };
     let Ok(len) = f.metadata().map(|m| m.len()) else { return false };
     if len == 0 || f.seek(SeekFrom::Start(len - 1)).is_err() {
         return false;

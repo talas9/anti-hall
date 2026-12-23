@@ -325,6 +325,10 @@ pub fn read_cursor(p: &Path) -> f64 {
 /// `ackTo(path, n)` without an inbox clamp: raise the cursor file to `n` (never lower it) with a staged write.
 pub(crate) fn ack_to(p: &Path, target: f64) -> std::io::Result<()> {
     let target = if target.is_finite() && target >= 0.0 { target.floor() } else { 0.0 };
+    // T-1181: a descriptor may name a cursor anywhere; a blocked one is not read as 0 and nothing is written there
+    if let Some(b) = crate::fsgate::blocked(p) {
+        return Err(b.into());
+    }
     let t = target.max(read_cursor(p));
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
@@ -406,6 +410,9 @@ pub(crate) fn log_path(home: &Path, repo_key: Option<&str>) -> PathBuf {
 /// deleted for it).
 pub(crate) fn append_older(older: &Path, text: &str) -> std::io::Result<()> {
     use std::io::{Read, Seek, SeekFrom, Write};
+    if let Some(b) = crate::fsgate::blocked(older) {
+        return Err(b.into());
+    }
     if let Some(d) = older.parent() {
         std::fs::create_dir_all(d)?;
     }

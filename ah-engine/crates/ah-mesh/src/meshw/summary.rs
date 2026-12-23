@@ -254,7 +254,7 @@ fn recent_runs(st: &MeshStore, id: &str, cap: usize, aliases: &[(String, String)
 }
 
 fn read_text(p: &Path) -> Option<String> {
-    std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    crate::fsgate::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 fn read_json(p: &Path) -> Option<OVal> {

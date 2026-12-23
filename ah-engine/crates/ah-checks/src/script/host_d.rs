@@ -443,7 +443,8 @@ fn read_end(path: &str, bytes: f64) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let cap = defaults::num("script.tail_max_bytes");
     let want = if bytes.is_finite() && bytes > 0.0 { (bytes as u64).min(cap) } else { cap };
-    let mut f = std::fs::File::open(path).ok()?;
+    // T-1181: a script names any path here; a blocked one answers null like any unreadable file
+    let mut f = crate::fsgate::open(std::path::Path::new(path)).ok()?;
     let size = f.metadata().ok()?.len();
     let len = size.min(want);
     f.seek(SeekFrom::Start(size - len)).ok()?;
@@ -519,7 +520,7 @@ fn newest_file(path: &str, prefix: &str, suffix: &str, depth: f64, excluded: &st
         newest: &mut Option<(std::time::SystemTime, std::path::PathBuf)>,
         excluded: &[String],
     ) -> std::io::Result<()> {
-        for entry in std::fs::read_dir(dir)? {
+        for entry in crate::fsgate::read_dir(dir)? {
             let entry = entry?;
             let kind = entry.file_type()?;
             if kind.is_dir() && depth > 0 {

@@ -34,7 +34,8 @@ type Stamp = (u64, u64, i64, i64);
 fn head_stamp(dir: &Path) -> Option<Stamp> {
     let dot_git = dir.ancestors().map(|d| d.join(defaults::text("gitcache.dot_git"))).find(|g| g.exists())?;
     let git_dir = if dot_git.is_file() {
-        let text = std::fs::read_to_string(&dot_git).ok()?;
+        // T-1181: the caller's checkout; a blocked one has no stamp
+        let text = crate::fsgate::read_to_string(&dot_git).ok()?;
         let named = text.lines().find_map(|l| l.strip_prefix(defaults::text("gitcache.gitdir_prefix")))?.trim();
         dot_git.parent()?.join(named)
     } else {

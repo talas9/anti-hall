@@ -345,7 +345,7 @@ fn ndjson_lines(home: &Path, id: &str, registry_inbox: Option<&str>) -> HashSet<
     }
     let mut set = HashSet::new();
     for p in paths {
-        let Ok(bytes) = std::fs::read(&p) else { continue };
+        let Ok(bytes) = crate::fsgate::read(std::path::Path::new(&p)) else { continue };
         for line in String::from_utf8_lossy(&bytes).split('\n') {
             if !js_trim(line).is_empty() {
                 set.insert(line.to_string());

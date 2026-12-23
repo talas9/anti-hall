@@ -269,7 +269,7 @@ fn parse_spawn(rest: &[String]) -> Result<Ask, Failed> {
             f if f == defaults::text("act.flag_text") => a.task = Some(value(&mut it)?),
             f if f == defaults::text("cm.flag_task_file") => {
                 let path = value(&mut it)?;
-                a.task = Some(std::fs::read_to_string(&path).map_err(|e| refuse("cm.msg_io", &[("error", &e)]))?);
+                a.task = Some(crate::fsgate::read_to_string(std::path::Path::new(&path)).map_err(|e| refuse("cm.msg_io", &[("error", &e)]))?);
             }
             f if f == defaults::text("cm.flag_json") => {}
             other => return Err(refuse("cm.msg_unknown_flag", &[("flag", &other)])),
