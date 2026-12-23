@@ -543,7 +543,8 @@ mod tests {
         std::fs::write(&inbox, "one\n").unwrap();
         assert!(plan().is_err());
         // the answer: the held helper returns
-        let _answer = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+        // read and write: a write-only open would wait for a reader, and hang the test when no helper is held
+        let _answer = std::fs::OpenOptions::new().read(true).write(true).open(&pipe).unwrap();
         crate::discard::harmless(std::fs::remove_dir_all(&home)); // keep: cleanup of a scratch directory
     }
 

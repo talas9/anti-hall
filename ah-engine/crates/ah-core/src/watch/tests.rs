@@ -331,7 +331,8 @@ both!(a_blocked_directory_is_not_watched_and_is_taken_after_the_answer, |b| {
     assert!(matches!(d.reason, Reason::Blocked(_)), "{:?}", d.reason);
     assert_eq!(w.event_fds(), 0);
     // the answer: every held and later open of the pipe returns while the write end is kept
-    let writer = fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+    // read and write: a write-only open would wait for a reader, and hang the test when no helper is held
+    let writer = fs::OpenOptions::new().read(true).write(true).open(&pipe).unwrap();
     let limit = Instant::now() + Duration::from_secs(30);
     while w.add(&dir, Filter::All).backend == Backend::Unwatched {
         assert!(Instant::now() < limit, "never watched after the answer");

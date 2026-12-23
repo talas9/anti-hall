@@ -1274,9 +1274,7 @@ fn the_project_layer_of_a_blocked_folder_applies_after_the_approval() {
         format!("{out}{err}").contains("no publish")
     };
     assert!(!denied(), "the layer was read while its folder is blocked{}", e.diag());
-    // the answer: a writer on the pipe releases every held open
-    let answer = e.extra.iter().find(|(k, _)| k == "AH_ENGINE_TEST_FS_HOLD").map(|(_, v)| v.clone()).unwrap();
-    let _writer = std::fs::OpenOptions::new().write(true).open(answer).unwrap();
+    let _writer = approve(&e);
     assert!(wait_for(denied), "the project rule never applied after the answer{}", e.diag());
     assert_eq!(e.pid(), Some(old), "the daemon restarted{}", e.diag());
 }
@@ -1289,9 +1287,10 @@ fn linked_worktree(e: &Env, project: &Path, at: &Path) {
 }
 
 /// The pipe of a [`blocked_documents`] engine: a writer on it releases every held open, and dropping it holds the next ones again.
+/// Opened for reading too: a write-only open waits for a reader, so with no helper held it would hang the test.
 fn approve(e: &Env) -> std::fs::File {
     let answer = e.extra.iter().find(|(k, _)| k == "AH_ENGINE_TEST_FS_HOLD").map(|(_, v)| v.clone()).unwrap();
-    std::fs::OpenOptions::new().write(true).open(answer).unwrap()
+    std::fs::OpenOptions::new().read(true).write(true).open(answer).unwrap()
 }
 
 /// A linked worktree names its repository in a `.git` file. While that file is blocked the rules last read for the worktree stay.

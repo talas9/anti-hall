@@ -998,7 +998,8 @@ mod tests {
         assert_eq!(capacity_decide(&payload).rule.as_deref(), Some("script-blocked"));
         assert!(started.elapsed() < Duration::from_secs(5));
         // the answer: every held open returns, and the script is read again
-        let writer = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+        // read and write: a write-only open would wait for a reader, and hang the test when no helper is held
+        let writer = std::fs::OpenOptions::new().read(true).write(true).open(&pipe).unwrap();
         let limit = std::time::Instant::now() + Duration::from_secs(10);
         while crate::fsgate::is_marked(&root.join("run.sh")) {
             assert!(std::time::Instant::now() < limit, "the mark never cleared");

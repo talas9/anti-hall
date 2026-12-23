@@ -467,9 +467,10 @@ mod tests {
         (root, pipe)
     }
 
-    /// Opens the write end and keeps it: every held and later open of the pipe then returns.
+    /// Opens the write end and keeps it: every held and later open of the pipe then returns. For reading too: a write-only open
+    /// waits for a reader, so with no helper held it would hang the test instead of letting it fail.
     fn approve(pipe: &Path) -> File {
-        OpenOptions::new().write(true).open(pipe).unwrap()
+        OpenOptions::new().read(true).write(true).open(pipe).unwrap()
     }
 
     fn until_clear(root: &Path) {
@@ -580,7 +581,7 @@ mod tests {
         crate::deadline::end();
         assert!(matches!(got, Some(Blocked::Waiting(_))));
         assert!(!marked, "a call that waited for nothing marked its place");
-        // outside the request the next call starts a helper; it must run before the pipe is opened, which waits for a reader
+        // outside the request the next call starts a helper
         assert!(blocked(&file).is_some());
         let writer = approve(&pipe);
         until_clear(&root);

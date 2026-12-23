@@ -425,7 +425,8 @@ fn a_blocked_git_directory_is_not_recorded_and_is_watched_after_the_answer() {
     watching::sync(&wire, &watcher, &mut have);
     assert!(!have.contains_key(&git), "a blocked directory is not recorded: {have:?}");
     assert!(!have.is_empty(), "the other directories are watched");
-    let writer = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+    // read and write: a write-only open would wait for a reader, and hang the test when no helper is held
+    let writer = std::fs::OpenOptions::new().read(true).write(true).open(&pipe).unwrap();
     let t0 = Instant::now();
     while !have.contains_key(&git) {
         assert!(t0.elapsed() < Duration::from_secs(30), "never watched after the answer: {have:?}");
