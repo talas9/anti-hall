@@ -635,9 +635,11 @@ function tlFire(f) {
   // the block names what it counted: the in-progress tasks when it is about a stall, else the files written
   var named = scan.names, namedTotal = scan.nameTotal;
   if (stale && scan.sawTaskActivity) { var tn = tlTaskNames(scan.inProgress); named = tn.slice(0, tlN('counted_max')); namedTotal = tn.length; }
+  var counted = '';
   if (named.length > 0 && ah.settings.bool('tasklist_guard.name_counted_setting')) {
     var more = namedTotal > named.length ? text.render(tlT('counted_more'), { n: String(namedTotal - named.length) }) : '';
-    what += text.render(tlT('counted_text'), { list: named.join(tlT('counted_sep')), more: more });
+    counted = text.render(tlT('counted_text'), { list: named.join(tlT('counted_sep')), more: more });
+    what += counted;
   }
   var instead;
   if (reduced) {
@@ -655,6 +657,7 @@ function tlFire(f) {
     var dp = tlDetailsPath(hm, session);
     var dbody = tlT('details_head') + '\n\n' + text.render(tlT('instead_files'), { progress: progressPath, header: header, history: historyPath, append: codex ? tlT('append_codex') : tlT('append_claude') });
     if (priorPath) dbody += '\n\n' + text.render(tlT('prior_detail'), { path: priorPath });
+    if (counted) dbody += '\n\n' + counted.trim(); // the short message has a length bound and may cut the list
     dbody += '\n\n' + tlT('ack_human') + '\n\n' + text.render(tlT('ack_hint'), { key: ackKey, now: String(ah.clock.now()), path: tlAckPath(hm, session) }) + '\n';
     details = { rel: dp.rel, body: dbody };
     if (scan.sawTaskActivity && !stale) detailsPath = '~/' + dp.rel;

@@ -1980,6 +1980,20 @@ fn a_write_through_a_scratch_variable_is_no_project_work_and_other_variables_sti
     }
 }
 
+#[test]
+fn the_details_file_keeps_the_counted_list_the_short_message_may_cut() {
+    let w = World::new("counted-details");
+    let cwd = std::fs::canonicalize(w.path("proj")).unwrap();
+    std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+    let edit = |n: u32| serde_json::json!({"type": "assistant", "timestamp": iso_ago(60_000 - n as u64), "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "Edit", "input": {"file_path": format!("{}/a_rather_long_directory_name_for_file_number_{n}/module.js", cwd.display())}}]}});
+    std::fs::write(w.path("t.jsonl"), format!("{}\n{}\n{}\n", edit(1), edit(2), edit(3))).unwrap();
+    let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": cwd, "transcript_path": w.path("t.jsonl")}).to_string();
+    let out = stop_run(&w, "tasklist-guard", &payload).1;
+    let dir = w.path("home/.anti-hall");
+    let details = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).filter(|e| e.path().is_dir()).flat_map(|e| std::fs::read_dir(e.path()).unwrap().filter_map(Result::ok)).map(|e| read(&e.path())).collect::<String>();
+    assert!(details.contains("file_number_3/module.js"), "{out}\n{details}");
+}
+
 /// The real hook must see the owner's partial host table, including the
 /// higher-priority settings.json layer, without editing the plugin snapshot.
 #[test]
