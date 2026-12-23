@@ -89,6 +89,17 @@ function decide(p, opts) {
   for (var c = 0; c < calls.length; c++) if (!textOnly[c] && !fileText[c]) literal[calls[c].verb] = (literal[calls[c].verb] || 0) + 1;
   for (var m = 0; m < norm.length; m++) {
     var x = norm[m];
+    // a form closed to this role (roles.session_forms) is judged on every call the shell will run, also one a literal call stands for
+    // and one whose program the shell builds
+    var named = x.verb !== null, verb = named ? x.verb : x.args[0], rest = named ? x.args : x.args.slice(1);
+    var closed = roles.builtForm(role, verb, roles.forceStrip(rest), x.split);
+    if (closed !== null) {
+      var asked = rest.indexOf(roles.forceFlag()) >= 0;
+      // a forced call the command line spells the same way, and refuses for the same form, is judged and minted below as any other
+      var spelled = asked && named && roles.sessionForm(verb, roles.forceStrip(rest)) !== null
+        && calls.some(function (k) { return key(k) === key(x); });
+      if (!spelled) return block(closed + ' ' + tail(asked));
+    }
     if (x.verb === null || x.dynamic) continue;
     if (literal[x.verb] > 0) { literal[x.verb]--; continue; }
     var xForced = x.args.indexOf(roles.forceFlag()) >= 0;

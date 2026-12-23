@@ -87,6 +87,29 @@ test('a force-stop is refused to a subagent and left to the main session; a plai
   }
 });
 
+test('a force-stop the shell builds from variables or expansions is refused to a subagent too', () => {
+  const gate = roleGate(null), E = ENGINE_BIN, id = 'sess-1';
+  const built = ['F=--force; E agents stop X $F --reason y', 'S=stop; E agents $S X --force', 'E agents stop X $FF', 'E agents stop X --{force,reason} y',
+    'set -- --force; E agents stop X "$@"', 'for f in --force; do E agents stop X $f; done', 'E agents stop X `echo --force`',
+    'F="--force --reason y"; E agents stop X $F', 'S="stop X --force"; E agents $S', 'ID="X --force"; E agents stop $ID', 'E agents stop {X,--force}',
+    'E agents stop $@', 'P=$(command -v E); $P agents stop X --force', 'sh -c "S=stop; E agents \\$S X --force"',
+    "cat > n.sh <<'EOF'\nx\nEOF\nS=stop; E agents $S X --force"];
+  const run = (c, role) => gate.run(c.replace(/\bE\b/g, E), role);
+  for (const c of built) {
+    assert.match(run(c, 'subagent') || '', /report the stuck session to your lead/, c);
+    assert.equal(run(c, 'main'), null, 'main: ' + c);
+  }
+  for (const c of ['E agents status', 'E agents stop ' + id, 'E agents stop $ID', 'E agents stop ${ID} --json', 'ID=sess-2; E agents stop $ID',
+    'E agents send ' + id + ' --text "$MSG"', 'M="please stop"; E agents send ' + id + ' --text "$M"', 'E agents stop ' + id + ' --reason "no --force here"',
+    "cat > notes.md <<'EOF'\nS=stop; E agents $S X --force\nEOF", 'git commit -m "refuse E agents stop X $F"']) {
+    assert.equal(run(c, 'subagent'), null, c);
+  }
+  // the owner's flag: a call the command line spells the same way is still minted for, a built one has nothing to mint
+  gate.roles.forceMintBatch = () => true;
+  assert.equal(run('E agents stop X --force --owner-force', 'subagent'), null);
+  for (const c of ['F=--force; E agents stop X $F --owner-force', 'E agents stop X $FF --owner-force']) assert.ok(run(c, 'subagent'), c);
+});
+
 test('a hook client call of only a version or help flag feeds no hook event', () => {
   const HOOK = 'ah-' + 'hook', gate = roleGate(null), bin = '~/.anti-hall/bin/' + HOOK;
   for (const ok of [bin + ' --version', HOOK + ' --help', bin + ' --version 2>&1 | head -1', 'ls && ' + HOOK + ' --version', HOOK + ' doctor']) {

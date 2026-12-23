@@ -931,6 +931,34 @@ var roles = {
     });
     return hit.length > 0 ? hit[0] : null;
   },
+  // The refusal text of a roles.session_forms call.
+  formText: function (verb, form) {
+    var own = ah.cfg('roles.session_forms_msg');
+    var msg = Object.prototype.hasOwnProperty.call(own, verb) ? own[verb] : ah.cfg('roles.msg_session_form');
+    return text.render(msg, { verb: verb, form: form });
+  },
+  // The roles.session_forms refusal of a call as the shell will run it (roles.engineCalls), else null. `split`: a variable of the call
+  // stands for text the shell would cut into several words. For `agents`, a call that can be the stop is also refused when the guard
+  // cannot read it: a split, or a word that still holds `$`, a backtick or a brace (the chat id alone may be a plain variable).
+  // Not seen: arguments xargs or a script file supplies, a variable assigned again after the call, and a chat id variable set by
+  // something other than a plain assignment (`read`, a loop) to text that holds the force flag.
+  builtForm: function (role, verb, args, split) {
+    if (ah.cfg('roles.session_forms_deny').indexOf(role) < 0 || roles.helpOnly(args)) return null;
+    var form = roles.sessionForm(verb, args);
+    if (form !== null) return roles.formText(verb, form);
+    if (verb !== 'agents') return null;
+    var built = function (w) { return /[$`{}]/.test(w); };
+    var words = []; // where the words that are no flag and no reason text stand: the subcommand, then the chat id
+    for (var i = 0; i < args.length; i++) {
+      if (args[i] === '--reason') i++;
+      else if (args[i].charAt(0) !== '-') words.push(i);
+    }
+    var head = args.slice(0, words.length > 0 ? words[0] + 1 : args.length);
+    if (args.indexOf('stop') < 0 && !head.some(function (w) { return built(w) || /\s/.test(w); })) return null;
+    var id = words.length > 1 && args[words[0]] === 'stop' ? words[1] : -1;
+    var unread = split || args.some(function (w, at) { return built(w) && !(at === id && /^\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)$/.test(w)); });
+    return unread ? roles.formText(verb, ah.cfg('roles.session_forms')[verb][0]) : null;
+  },
   // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
   // would have refused the call and the harness's allow list alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
   // `cmd` with the heredoc bodies no shell runs blanked (roles.self_text_*), for the self-target check only.
@@ -972,11 +1000,7 @@ var roles = {
     if (roles.agentOwnerForm(verb, args)) return { why: text.render(ah.cfg('roles.msg_agent_owner_form'), { verb: verb }), viaAllow: false };
     // a form closed to a caller that cannot be told from its parent (roles.session_forms)
     var form = ah.cfg('roles.session_forms_deny').indexOf(role) >= 0 ? roles.sessionForm(verb, args) : null;
-    if (form !== null && !roles.helpOnly(args)) {
-      var own = ah.cfg('roles.session_forms_msg');
-      var msg = Object.prototype.hasOwnProperty.call(own, verb) ? own[verb] : ah.cfg('roles.msg_session_form');
-      return { why: text.render(msg, { verb: verb, form: form }), viaAllow: false };
-    }
+    if (form !== null && !roles.helpOnly(args)) return { why: roles.formText(verb, form), viaAllow: false };
     var r = roles.rowFor(role, verb, args);
     if (r === null || roles.helpOnly(args)) return { why: null, viaAllow: false };
     // the owner's standing yes (roles.standing_forms, switch roles.sw_standing): mirrors ah-engine roles::standing_lift
@@ -1427,13 +1451,15 @@ var roles = {
         }
         var words = cmds[i].words.map(function (w) { return roles.expandVars(w, vars); });
         if (words.length === 0) continue;
+        // a word a variable fills with blanks is one word here, and several to a shell that reads it unquoted
+        var split = cmds[i].words.some(function (w, at) { return words[at] !== w && /\s/.test(words[at]); });
         var prog = words[0], base = shellScan.basename(prog);
         var engine = roles.isEngineProgram(prog) && !roles.dynamicWord(base);
         // a repository script that wraps one engine verb (roles.engine_scripts) is judged as that call
         var wrapped = engine ? null : roles.scriptCall(words, shells, flagRe);
         if (wrapped !== null) { out.push(wrapped); continue; }
         if (!engine) {
-          if (roles.dynamicWord(prog)) out.push({ program: prog, verb: null, args: words.slice(1), hook: false, dynamic: true });
+          if (roles.dynamicWord(prog)) out.push({ program: prog, verb: null, args: words.slice(1), hook: false, dynamic: true, split: split });
           continue;
         }
         var rest = laneWaste.stripRedirects(words.slice(1));
@@ -1441,7 +1467,7 @@ var roles = {
         while (k < rest.length && rest[k].charAt(0) === '-') k += roles.takesValue(rest[k]) ? 2 : 1;
         var verb = k < rest.length ? rest[k] : '';
         var launcherEvent = base === launcher && (k >= rest.length || !ah.re.test(verbRe, 'r', verb)) && !(depth === 0 && roles.flagsOnly(cmd, cmds[i].words));
-        out.push({ program: prog, verb: verb, args: rest.slice(k + 1), hook: launcherEvent || verb === hookVerb, dynamic: roles.dynamicWord(verb) });
+        out.push({ program: prog, verb: verb, args: rest.slice(k + 1), hook: launcherEvent || verb === hookVerb, dynamic: roles.dynamicWord(verb), split: split });
       }
       var subs = ahHost.shellSubstitutions(text).concat(hd.runs);
       for (var j = 0; j < subs.length; j++) visit(subs[j], depth + 1, vars);
