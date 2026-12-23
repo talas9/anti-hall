@@ -353,3 +353,44 @@ test('T-1184: a saved create says when it will take the place of a listed task',
   assert.ok(full(1).includes(cfg['task_window.full_displaces']));
   assert.ok(!full(3).includes(cfg['task_window.full_displaces']));
 });
+
+// One PostToolUse of the whole check with the shipped renderer: what the agent reads.
+function read(h, tool, input, id) {
+  rendered(hygiene(h), 'x'); // loads the shipped text.message into the context
+  const seen = h.ctx.toldKinds || (h.ctx.toldKinds = {});
+  h.ctx.dord = { view: () => {}, on: () => false };
+  h.ctx.adv = { decide: (kind, sid, content) => ({ emit: seen[kind] !== content, kind, content }), commit: (d) => { seen[d.kind] = d.content; } };
+  const r = h.ctx.decide({ tool_name: tool, tool_input: input, tool_response: id ? { task: { id, subject: input.subject } } : undefined, session_id: 's1', transcript_path: '/t', cwd: '/r' }, null, 'PostToolUse');
+  return r === 'allow' ? '' : JSON.parse(r.advisory).hookSpecificOutput.additionalContext;
+}
+
+test('T-1184: a list of another store is told once with an action; a failed projection is told each time', () => {
+  const h = context();
+  h.seed('s1', [row(1, 'Seen', { state: 'window', id: '1' })]);
+  h.ctx.liveTasks = [{ id: '1', content: 'T-1 [P2] Seen', status: 'pending', owner: '' }];
+  h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: false, foreign_store: true });
+  const first = read(h, 'TaskUpdate', { taskId: '1' });
+  assert.ok(first.includes('belongs to another project store') && first.includes(cfg['task_window.instead_projection_foreign']), first);
+  assert.equal(first.split('\n').length, 2);
+  assert.equal(read(h, 'TaskUpdate', { taskId: '1' }), '');
+  h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: false });
+  for (let i = 0; i < 2; i++) assert.ok(read(h, 'TaskUpdate', { taskId: '1' }).includes('native window update'));
+});
+
+test('T-1184: a task the full window moved out is named with the id that no longer answers', () => {
+  const h = context();
+  h.seed('s1', [1, 2, 3, 4, 5, 6].map((k) => row(k, 'Task ' + k, { state: 'window', id: String(k), createdBy: 's1' })));
+  h.ctx.liveTasks = [1, 2, 3, 4, 5, 6].map((k) => ({ id: String(k), content: `T-${k} [P2] Task ${k}`, status: 'pending', owner: '' }));
+  h.ctx.ahHost.tasksProjectNative = (home, sid, rel, json) => JSON.stringify({ ok: true, removed: JSON.parse(json).remove.map((r) => r.id) });
+  const out = read(h, 'TaskUpdate', { taskId: '1' });
+  assert.ok(out.includes('T-6 (id 6)') && out.includes(cfg['task_window.instead_moved']), out);
+  h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: true, removed: [] });
+  assert.equal(read(h, 'TaskUpdate', { taskId: '1' }), '', 'nothing moved, nothing told');
+});
+
+test('T-1184: a cut title leaves no open bracket and no dangling separator', () => {
+  const h = context();
+  assert.equal(told(h.create('[P1] T-10 Build plan for the app and several phones (ONE.md, TWO.md)')), 'T-10 [P1] Build plan for the app and several phones');
+  assert.ok(told(h.create('[P1] T-11 Build plan (first draft) for the app and several new phones, tablets')).includes('(first draft)'), 'a closed bracket stays');
+  assert.notEqual(told(h.create('[P1] T-12 (' + 'x'.repeat(90))), 'T-12 [P1] ', 'never an empty title');
+});

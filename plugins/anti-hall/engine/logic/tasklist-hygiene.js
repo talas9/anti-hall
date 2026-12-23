@@ -98,7 +98,9 @@ function twFit(title, n, p) {
   var chars = Array.from(title), room = Math.min(ah.cfgNum('task_window.suggest_title_max'), ah.settings.num('ctxbudget.set_h_task_subject') - twSubject(n, p, '').length);
   if (room < 1 || chars.length <= room) return title;
   var head = chars.slice(0, room + 1).join(''), space = head.lastIndexOf(' ');
-  return space > 0 ? head.slice(0, space).replace(/\s+$/, '') : chars.slice(0, room).join('');
+  var cut = space > 0 ? head.slice(0, space).replace(/\s+$/, '') : chars.slice(0, room).join('');
+  // no bracket left open and no dangling separator at the cut
+  return cut.replace(jx.re('task_window.cut_tail_re'), '') || cut;
 }
 
 // The number, priority and title a suggested subject names for `raw`. The number, in this order: `keep` (a rename keeps the task's own);
@@ -811,7 +813,8 @@ function twPreRun(p, tool, inp, box) {
 }
 
 // Mirror the durable selection into the native list without losing the original native records.
-// The host checks saved rows again and takes the native list/task locks before moving anything.
+// The host checks saved rows again and takes the native list/task locks before moving anything. Returns what the agent must know, as
+// {what, instead, once} (`once`: told one time a session), or null.
 function twProject(p, sp, st, live) {
   var S = twStates(), remove = [];
   live.forEach(function (t) {
@@ -822,14 +825,19 @@ function twProject(p, sp, st, live) {
   var ns = twLiveNs(live.filter(tk.isOpen)), now = ah.clock.now(), ttl = ah.cfgNum('task_window.reserve_ttl_ms');
   var restore = st.tasks.filter(function (it) { return it.archived !== true && it.createdBy === p.session_id && !!it.id && it.state === S.window && ns[it.n] !== true && !(typeof it.reservedAt === 'number' && now - it.reservedAt < ttl); }).map(function (it) { return { n: it.n, id: String(it.id || ''), subject: twSubject(it.n, it.p, it.title) }; });
   var request = { remove: remove, restore: restore, backlog: twHidden(st, ns).length > 0 ? twBacklogLine(st, ns) : null };
+  var failed = { what: twC('what_projection_failed'), instead: twR('instead_projection_failed', { skill: twC('reconcile_skill') }), once: false };
   try {
     var result = JSON.parse(ahHost.tasksProjectNative(ah.home(), p.session_id, sp.root + '/' + sp.rel, JSON.stringify(request)));
-    if (result.ok !== true) { twMetric('projection_failed'); return result.foreign_store === true ? twR('what_projection_foreign') : twR('what_projection_failed', { skill: twC('reconcile_skill') }); }
+    if (result.ok !== true) { twMetric('projection_failed'); return result.foreign_store === true ? { what: twC('what_projection_foreign'), instead: twC('instead_projection_foreign'), once: true } : failed; }
     var changed = false;
     (result.restored || []).forEach(function (r) { var it = twFind(st, r.n); if (it !== null && it.id !== String(r.id)) { it.id = String(r.id); changed = true; } });
-    return !changed || twWrite(sp, st) ? '' : twR('what_projection_failed', { skill: twC('reconcile_skill') });
+    if (changed && !twWrite(sp, st)) return failed;
+    // a task that left the list keeps no usable id: an update of it answers "not found"
+    var gone = (result.removed || []).map(String), moved = remove.filter(function (r) { return gone.indexOf(r.id) >= 0; });
+    if (moved.length === 0) return null;
+    return { what: twR('what_moved', { list: moved.map(function (r) { return twR('moved_item', { n: String(twParse(r.subject).n), id: r.id }); }).join(twC('backlog_count_sep')) }), instead: twC('instead_moved'), once: false };
   }
-  catch (e) { twMetric('projection_failed'); return twR('what_projection_failed', { skill: twC('reconcile_skill') }); }
+  catch (e) { twMetric('projection_failed'); return failed; }
 }
 
 // Creation proof comes only from this session's successful tool response and the exact live native record.
@@ -851,7 +859,7 @@ function twConfirmCreate(st, p, tool, inp, live) {
   return true;
 }
 
-// The PostToolUse side: mirror the call into the store; the slot-free order text when a window task was finished or deleted while the
+// The PostToolUse side: mirror the call into the store (what the agent must know of it goes to `notices`, twProject's shape); the slot-free order text when a window task was finished or deleted while the
 // backlog holds tasks ('' otherwise).
 function twPost(p, tool, inp, notices) {
   if (!twOn()) return '';
@@ -888,9 +896,9 @@ function twPost(p, tool, inp, notices) {
     if (twRank(st, open, agents, p.session_id, shared)) dirty = true;
     if (rd.absent && st.tasks.length === 0) return ''; // nothing to keep yet
     ah.commit();
-    if (dirty && !twWrite(sp, st)) { notices.push(twR('what_projection_failed', { skill: twC('reconcile_skill') })); return ''; }
+    if (dirty && !twWrite(sp, st)) { notices.push({ what: twC('what_projection_failed'), instead: twR('instead_projection_failed', { skill: twC('reconcile_skill') }), once: false }); return ''; }
     var projectionNotice = twProject(p, sp, st, live);
-    if (projectionNotice !== '') notices.push(projectionNotice);
+    if (projectionNotice !== null) notices.push(projectionNotice);
     // a list over the window has no free slot after one task less
     var top = freed && twWindowCount(st, open, agents, shared) < ah.settings.num('task_window.size_setting') ? twTop(st, null, true) : null;
     if (top === null) return '';
@@ -1023,13 +1031,20 @@ function decide(p, opts, event) {
   }
   // the task window: the store mirrors the call; a freed slot with a waiting backlog orders tasks-reconcile, folded into the done order
   // when there is one (one order per message)
-  var next = twPost(p, tool, inp, whats);
+  var notices = [], next = twPost(p, tool, inp, notices);
   if (next !== '') {
     var slot = { skill: twC('reconcile_skill'), next: next };
     if (orderLine !== '') orderLine += twR('slot_free_then', slot);
     else orderLine = text.message('order', guard, { what: twR('slot_free', slot) }, sid);
   }
-  if (whats.length === 0 && orderLine === '') return 'allow';
+  // each notice is its own message: it has its own action, which the tip below would replace
+  var told = notices.filter(function (n) {
+    if (!n.once) return true;
+    var once = adv.decide(ah.cfg('advisory.kind_tasklist_foreign'), sid, n.what);
+    if (once.emit) { ah.commit(); adv.commit(once); }
+    return once.emit;
+  }).map(function (n) { return text.message('tip', guard, { what: n.what, instead: n.instead }, sid); });
+  if (whats.length === 0 && orderLine === '' && told.length === 0) return 'allow';
   var tip = whats.length === 0 ? '' : text.message('tip', guard, { what: whats.join(ah.cfg('tasklist_hygiene.join')), instead: instead, extra: doneNote ? [ah.cfg('tasklist_hygiene.detail_done')] : [], details: doneNote }, sid);
-  return { advisory: text.advisoryJson('PostToolUse', [orderLine, tip].filter(function (x) { return x !== ''; }).join(ah.cfg('tasklist_hygiene.order_joiner'))) };
+  return { advisory: text.advisoryJson('PostToolUse', [orderLine].concat(told, [tip]).filter(function (x) { return x !== ''; }).join(ah.cfg('tasklist_hygiene.order_joiner'))) };
 }
