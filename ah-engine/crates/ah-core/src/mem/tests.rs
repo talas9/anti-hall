@@ -41,6 +41,37 @@ fn soft_eviction_goes_down_to_the_low_water_mark_oldest_first() {
 }
 
 #[test]
+fn refreshing_two_large_entries_only_charges_growth() {
+    let (reg, events) = registry(&CACHE_BASE);
+    let c = BoundedCache::new(&reg, SPEC);
+    assert!(c.insert(1, 10, 440_000));
+    assert!(c.insert(2, 20, 440_000));
+    let initial = c.bytes();
+    for i in 1..=4 {
+        assert!(c.insert(1, 10 + i, 440_000 + i * 1000));
+        assert_eq!(c.get(&2), Some(20 + i - 1));
+        assert!(c.insert(2, 20 + i, 440_000));
+        assert_eq!(c.get(&1), Some(10 + i));
+        assert_eq!(c.bytes(), initial + i * 1000);
+    }
+    assert!(kinds(&events).is_empty());
+    assert!(c.insert(1, 15, 600_000));
+    assert_eq!(c.get(&2), None, "real growth still evicts the older entry");
+    assert_eq!(kinds(&events), vec![Kind::Soft]);
+}
+
+#[test]
+fn a_shrink_that_evicts_the_replaced_entry_removes_its_admission_credit() {
+    let (reg, _) = registry(&CACHE_BASE);
+    let c = BoundedCache::new(&reg, SPEC);
+    assert!(c.insert(1, 10, 400_000));
+    // The increase alone fits under hard, but shrinking evicts the original.
+    assert!(!c.insert(1, 11, 2_100_000));
+    assert_eq!(reg.snapshot()["holders"][0]["refused"], 1);
+    assert!(c.is_empty());
+}
+
+#[test]
 fn a_hard_refusal_still_serves_the_request_and_recycles_the_holder() {
     let (reg, events) = registry(&[("t.soft", 200_000), ("t.hard", 300_000), ("t.low", 80), ("mem.global_log_min_interval_ms", 0)]);
     let c: BoundedCache<u32, String> = BoundedCache::new(&reg, SPEC);
@@ -289,6 +320,18 @@ fn an_instance_holder_under_its_per_instance_soft_limit_is_not_flagged_by_the_le
 
 fn held_extra(v: &Arc<AtomicUsize>) -> usize {
     v.load(SeqCst)
+}
+
+#[test]
+fn replacement_keeps_measured_scratch_separate_from_the_entry_weight() {
+    let (reg, events) = registry(&CACHE_BASE);
+    let c = BoundedCache::with_extra(&reg, SPEC, Some(held_extra));
+    assert!(c.insert(1, Arc::new(AtomicUsize::new(150_000)), 350_000));
+    assert!(c.insert(2, Arc::new(AtomicUsize::new(50_000)), 350_000));
+    assert!(c.insert(1, Arc::new(AtomicUsize::new(100_000)), 360_000));
+    assert_eq!(c.len(), 2);
+    assert_eq!(c.reported_bytes(), c.bytes() + 150_000);
+    assert!(kinds(&events).is_empty());
 }
 
 /// The registry's soft target is on the figure the holder REPORTS, weights plus the measured extra: a shrink that evicted by weight alone

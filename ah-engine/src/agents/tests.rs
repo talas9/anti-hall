@@ -2393,9 +2393,13 @@ fn the_wake_watch_prints_each_row_once_and_marks_the_session_armed() {
 
 /// A registry file of the host: one live (or dead) session process.
 fn register(h: &Path, pid: u32, sid: &str, status: &str, started: u64) {
+    register_in(h, pid, sid, status, started, "/w");
+}
+
+fn register_in(h: &Path, pid: u32, sid: &str, status: &str, started: u64, cwd: &str) {
     let dir = h.join(".claude/sessions");
     std::fs::create_dir_all(&dir).unwrap();
-    let rec = json!({"pid": pid, "sessionId": sid, "cwd": "/w", "startedAt": started, "kind": "interactive", "status": status});
+    let rec = json!({"pid": pid, "sessionId": sid, "cwd": cwd, "startedAt": started, "kind": "interactive", "status": status});
     std::fs::write(dir.join(format!("{pid}.json")), rec.to_string()).unwrap();
 }
 
@@ -8864,4 +8868,423 @@ fn n1323_a_report_to_the_primary_is_an_outcome() {
     ticks(&h, &mut st, &[n]);
     let a = agent(&st, "w1");
     assert_eq!((a.reports, a.progress), (1, weight("report")), "a report to the primary counts (case-insensitive)");
+}
+
+fn warm_worker(tag: &str) -> (Env, State, PathBuf) {
+    let h = home(tag);
+    let e = env(&h, now0());
+    let path = sess(&h, "w");
+    write(&path, &[prompt(e.now_ms, "")]);
+    let mut st = State::default();
+    st.agents.insert(
+        "w".into(),
+        Agent { id: "w".into(), parent: "s".into(), kind: kind_name("subagent").into(), path: path.to_string_lossy().into_owned(), ..Default::default() },
+    );
+    save_state(&e, &st);
+    (e, st, path)
+}
+
+#[test]
+fn guard_projection_hits_across_unrelated_registry_changes_and_reuses_only_matching_seeds_on_save() {
+    let (e, mut st, _) = warm_worker("guard-hit");
+    register(&e.home, std::process::id(), "other", "busy", e.now_ms);
+    let read = || guard_rows(&e, "s", "", "");
+    let expected = read();
+    let first = guard_probe::snapshot(&e, "s", "", "").unwrap();
+    assert_eq!(first.tails(), 1);
+    register(&e.home, std::process::id(), "other", "idle", e.now_ms);
+    assert_eq!(read(), expected);
+    assert!(first.same_projection(&guard_probe::snapshot(&e, "s", "", "").unwrap()));
+    st.agents.get_mut("w").unwrap().seen = e.now_ms + MIN;
+    save_state(&e, &st);
+    assert_eq!(read(), expected);
+    let next = guard_probe::snapshot(&e, "s", "", "").unwrap();
+    assert!(!first.same_projection(&next));
+    assert!(first.same_tail(&next, "w"));
+    st.agents.get_mut("w").unwrap().finished = true;
+    save_state(&e, &st);
+    assert_eq!(read()[0]["state"], state_name("done"));
+    assert!(!next.same_tail(&guard_probe::snapshot(&e, "s", "", "").unwrap(), "w"));
+}
+
+#[test]
+fn guard_projection_joins_current_registry_status_without_reparsing_the_tracker() {
+    let (e, mut st, _) = warm_worker("guard-live");
+    st.agents.get_mut("w").unwrap().kind = kind_name("main").into();
+    save_state(&e, &st);
+    let read = || guard_rows(&e, "w", "", "");
+    register(&e.home, std::process::id(), "w", "busy", e.now_ms);
+    assert_eq!(read()[0]["state"], state_name("running"));
+    let first = guard_probe::snapshot(&e, "w", "", "").unwrap();
+    register(&e.home, std::process::id(), "w", "idle", e.now_ms);
+    assert_eq!(read()[0]["state"], state_name("waiting"));
+    let next = guard_probe::snapshot(&e, "w", "", "").unwrap();
+    assert!(first.same_seeds(&next));
+    assert!(!first.same_tail(&next, "w"));
+}
+
+#[test]
+fn guard_projection_sees_a_session_end_while_the_registry_stays_live() {
+    let (e, mut st, _) = warm_worker("guard-ended");
+    st.agents.get_mut("w").unwrap().kind = kind_name("main").into();
+    save_state(&e, &st);
+    let pid = std::process::id();
+    register(&e.home, pid, "w", "busy", e.now_ms);
+    assert_eq!(guard_rows(&e, "w", "", "")[0]["state"], state_name("running"));
+    let live = guard_probe::snapshot(&e, "w", "", "").unwrap();
+    assert_eq!(live.agent("w").unwrap().pid, pid);
+
+    // The process now belongs to a different session. The transcript is unchanged.
+    register(&e.home, pid, "other", "busy", e.now_ms);
+    assert_eq!(guard_rows(&e, "w", "", "")[0]["state"], state_name("done"));
+    let ended = guard_probe::snapshot(&e, "w", "", "").unwrap();
+    assert!(live.same_seeds(&ended));
+    assert!(!live.same_tail(&ended, "w"));
+    let row = ended.agent("w").unwrap();
+    assert!(row.gone);
+    assert_eq!(row.pid, 0);
+}
+
+#[test]
+fn guard_projection_rejoins_a_session_registered_in_a_different_directory() {
+    let (e, mut st, _) = warm_worker("guard-reregistered");
+    st.agents.get_mut("w").unwrap().kind = kind_name("main").into();
+    save_state(&e, &st);
+    let pid = std::process::id();
+    let read = || guard_rows(&e, "w", "", "");
+    register(&e.home, pid, "w", "busy", e.now_ms);
+    let expected = read();
+    let first = guard_probe::snapshot(&e, "w", "", "").unwrap();
+    assert_eq!(first.agent("w").unwrap().cwd, "/w");
+
+    // Only the registered directory changes, even the host status is identical.
+    let cwd = e.home.to_string_lossy();
+    register_in(&e.home, pid, "w", "busy", e.now_ms, &cwd);
+    assert_eq!(read(), expected);
+    let next = guard_probe::snapshot(&e, "w", "", "").unwrap();
+    assert!(first.same_seeds(&next));
+    assert!(!first.same_tail(&next, "w"));
+    assert_eq!(next.agent("w").unwrap().cwd, cwd.as_ref());
+}
+
+#[test]
+fn guard_projection_is_shared_by_warm_threads() {
+    let (e, _, _) = warm_worker("guard-share");
+    let expected = guard_rows(&e, "s", "", "");
+    let first = guard_probe::snapshot(&e, "s", "", "").unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let read = || {
+            barrier.wait();
+            assert_eq!(guard_rows(&e, "s", "", ""), expected);
+            assert!(first.same_projection(&guard_probe::snapshot(&e, "s", "", "").unwrap()));
+        };
+        let other = scope.spawn(read);
+        read();
+        other.join().unwrap();
+    });
+}
+
+#[test]
+fn guard_projection_generation_change_discards_seeds_and_tails() {
+    let (e, _, _) = warm_worker("guard-generation");
+    let expected = guard_rows(&e, "s", "", "");
+    let first = guard_probe::snapshot(&e, "s", "", "").unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
+    defaults::with_root(&root, None, || {
+        assert_eq!(guard_rows(&e, "s", "", ""), expected);
+        let next = guard_probe::snapshot(&e, "s", "", "").unwrap();
+        assert!(!first.same_seeds(&next));
+        assert!(!first.same_tail(&next, "w"));
+    })
+    .unwrap();
+}
+
+#[test]
+fn guard_projection_over_the_entry_cap_still_gives_the_whole_answer() {
+    let (e, mut st, path) = warm_worker("guard-cap");
+    let cap = defaults::num("agent_tracker.guard_cache_entry_bytes") as usize;
+    st.agents.get_mut("w").unwrap().work.push("w".repeat(cap));
+    save_state(&e, &st);
+    assert_eq!(guard_rows(&e, "s", "", "")[0]["state"], state_name("running"));
+    assert!(guard_probe::snapshot(&e, "s", "", "").is_none());
+    append(&path, &[asst(e.now_ms + 1, "last", 0, 0, json!([]), Some("end_turn"))]);
+    assert_eq!(guard_rows(&e, "s", "", "")[0]["state"], state_name("done"));
+    assert!(guard_probe::snapshot(&e, "s", "", "").is_none());
+}
+
+#[test]
+fn guard_projection_incremental_tail_matches_a_full_replay() {
+    let (e, _, path) = warm_worker("guard-replay");
+    append(&path, &[tool(e.now_ms, "a", 10, "t", "Read", json!({"file_path":"foo"}))]);
+    let read = || guard_rows(&e, "s", "", "");
+    assert_eq!(read()[0]["state"], state_name("running"));
+    let pos = std::fs::metadata(&path).unwrap().len();
+    append(&path, &[result(e.now_ms + 1, "t", "ok", false), asst(e.now_ms + 2, "b", 10, 2, json!([]), Some("end_turn"))]);
+    let advanced = read();
+    let hit = guard_probe::snapshot(&e, "s", "", "").unwrap();
+    assert_eq!(hit.read_from("w"), Some(pos));
+    guard_probe::evict(&e, "s", "", "");
+    assert_eq!(read(), advanced);
+    let cold = guard_probe::snapshot(&e, "s", "", "").unwrap();
+    assert_eq!(cold.read_from("w"), Some(0));
+    assert_eq!(hit.agent("w"), cold.agent("w"));
+}
+
+#[test]
+fn guard_projection_tracks_appends_rotations_truncations_and_registry_changes() {
+    let h = home("guard-projection");
+    let mut e = env(&h, now0());
+    let p = sess(&h, "worker");
+    let read = |e: &Env| guard_rows(e, "s", "parent.jsonl", "");
+    let mut st = State::default();
+    save_state(&e, &st);
+    assert!(read(&e).is_empty());
+    let worker =
+        Agent { id: "worker".into(), parent: "s".into(), kind: kind_name("subagent").into(), path: p.to_string_lossy().into_owned(), ..Default::default() };
+    st.agents.insert(worker.id.clone(), worker);
+    let running = prompt(e.now_ms, "");
+    let done = asst(e.now_ms, "a", 0, 0, json!([]), Some("end_turn"));
+    write(&p, std::slice::from_ref(&running));
+    save_state(&e, &st);
+    assert_eq!(read(&e)[0]["state"], state_name("running"));
+    append(&p, std::slice::from_ref(&done));
+    assert_eq!(read(&e)[0]["state"], state_name("done"));
+    write(&p, std::slice::from_ref(&running));
+    assert_eq!(read(&e)[0]["state"], state_name("running"));
+    let next = sess(&h, "next");
+    write(&next, &[done]);
+    std::fs::rename(next, &p).unwrap();
+    assert_eq!(read(&e)[0]["state"], state_name("done"));
+    assert_eq!(read(&e)[0]["known"], true);
+    e.now_ms += lim("active_window_ms") + 1;
+    assert_eq!(read(&e)[0]["known"], false);
+    st.agents.clear();
+    st.agents.insert("s".into(), Agent { id: "s".into(), kind: kind_name("main").into(), path: p.to_string_lossy().into_owned(), ..Default::default() });
+    save_state(&e, &st);
+    assert_eq!(read(&e)[0]["state"], state_name("waiting"));
+    std::fs::create_dir_all(h.join(pth("sessions"))).unwrap();
+    assert_eq!(read(&e)[0]["state"], state_name("dead"));
+}
+
+#[test]
+fn guard_projection_keeps_partial_lines_pending_and_recomputes_undated_activity() {
+    let h = home("guard-partial");
+    let mut e = env(&h, now0());
+    let p = sess(&h, "s");
+    let mut st = State::default();
+    st.agents.insert("s".into(), Agent { id: "s".into(), kind: kind_name("main").into(), path: p.to_string_lossy().into_owned(), ..Default::default() });
+    save_state(&e, &st);
+    let read = |e: &Env| guard_rows(e, "s", "", "");
+    std::fs::write(&p, format!("{}\n{{\"type\":", prompt(e.now_ms, ""))).unwrap();
+    assert_eq!(read(&e)[0]["known"], false);
+    append(&p, &["\"assistant\"}".into()]);
+    assert_eq!(read(&e)[0]["known"], true);
+    e.now_ms += lim("active_window_ms") + 1;
+    assert_eq!(read(&e)[0]["lastSeenMs"], e.now_ms);
+}
+
+#[test]
+#[ignore = "matched cold, warm, registry change, tracker save and two-folder CPU measurement"]
+fn guard_projection_live_size_cpu() {
+    // Synthetic fixture only. Match the observed serialized sizes while keeping
+    // the cost of the nested strings and their Vec storage in both copies.
+    const ROWS: usize = 1098;
+    const SELECTED: usize = 65;
+    const ROUNDS: u64 = 10;
+    let h = home("guard-cpu");
+    let e = env(&h, now0());
+    let folders = [h.join("a"), h.join("b")].map(|path| {
+        std::fs::create_dir_all(&path).unwrap();
+        path.to_string_lossy().into_owned()
+    });
+    let [folder, peer] = &folders;
+    let scoped = folders.len() * SELECTED;
+    let mut st = State::default();
+    for i in 0..ROWS {
+        let id = format!("agent-{i}");
+        let path = sess(&h, &id);
+        if i < scoped {
+            // Keep tail sizes independent of the scratch directory name.
+            write(&path, &vec![prompt(e.now_ms, ""); if i % SELECTED < 3 { 8000 } else { 25 }]);
+        }
+        let mut a = Agent {
+            id: id.clone(),
+            parent: "other".into(),
+            cwd: folders.get(i / SELECTED).cloned().unwrap_or_default(),
+            kind: kind_name("subagent").into(),
+            path: path.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        a.recent = (0..30).map(|j| (format!("Read:{j:016x}"), String::new(), false, e.now_ms)).collect();
+        let labels = 3_600_000 / ROWS - serde_json::to_vec(&a.recent).unwrap().len();
+        let n = a.recent.len();
+        for (j, (_, label, _, _)) in a.recent.iter_mut().enumerate() {
+            *label = "r".repeat(labels / n + usize::from(j < labels % n));
+        }
+        a.work = vec![String::new(); 256];
+        let words = 3_100_000 / ROWS - serde_json::to_vec(&a.work).unwrap().len();
+        let n = a.work.len();
+        for (j, word) in a.work.iter_mut().enumerate() {
+            *word = "w".repeat(words / n + usize::from(j < words % n));
+        }
+        st.agents.insert(id, a);
+    }
+    let selected_bytes = |st: &State, folder: &str| {
+        let rows: BTreeMap<_, _> = st.agents.iter().filter(|(_, a)| a.cwd == folder).collect();
+        serde_json::to_vec(&rows).unwrap().len()
+    };
+    // Fill the remaining volume with retained file paths. Neither set of
+    // rows relies on last_reply, which the guard projection discards.
+    let pad = |a: &mut Agent, extra: usize| {
+        a.files = vec!["f".repeat((extra + 1) / 32 - 3); 32];
+    };
+    for scope in &folders {
+        let extra = (1_150_000 - selected_bytes(&st, scope)) / SELECTED;
+        for a in st.agents.values_mut().filter(|a| a.cwd == *scope) {
+            pad(a, extra);
+        }
+        assert!(selected_bytes(&st, scope).abs_diff(1_150_000) < SELECTED * 32);
+    }
+    let extra = (17_100_000 - serde_json::to_vec(&st).unwrap().len()) / (ROWS - scoped);
+    for a in st.agents.values_mut().filter(|a| a.cwd.is_empty()) {
+        pad(a, extra);
+    }
+    let bytes = serde_json::to_vec(&st).unwrap().len();
+    let selected = selected_bytes(&st, folder);
+    assert!(bytes.abs_diff(17_100_000) < ROWS * 32);
+    let cap = defaults::num("agent_tracker.guard_cache_entry_bytes") as usize;
+    let read = |folder: &str| {
+        let start = crate::limits::thread_cpu_us();
+        let rows = guard_rows(&e, "s", "", folder);
+        (crate::limits::thread_cpu_us() - start, rows)
+    };
+    let snapshot = |folder: &str| guard_probe::snapshot(&e, "s", "", folder).expect("the selected rows must fit");
+    let (mut cold, mut warm, mut registry, mut save, mut advanced) = (0, 0, 0, 0, 0);
+    let mut peak = 0;
+    for _ in 0..ROUNDS {
+        register(&h, std::process::id(), "other-session", "busy", e.now_ms);
+        save_state(&e, &st);
+        guard_probe::evict(&e, "s", "", folder);
+        let (us, expected) = read(folder);
+        cold += us;
+        assert_eq!(expected.len(), SELECTED);
+        let first = snapshot(folder);
+        peak = peak.max(first.bytes());
+        assert_eq!(first.tails(), SELECTED, "entry {} of {cap} bytes", first.bytes());
+        let (us, rows) = read(folder);
+        warm += us;
+        assert_eq!(rows, expected);
+        register(&h, std::process::id(), "other-session", "idle", e.now_ms);
+        let (us, rows) = read(folder);
+        registry += us;
+        assert_eq!(rows, expected);
+        assert!(first.same_projection(&snapshot(folder)));
+        let a = st.agents.get_mut("agent-0").unwrap();
+        a.seen += MIN;
+        save_state(&e, &st);
+        let (us, rows) = read(folder);
+        save += us;
+        assert_eq!(rows, expected);
+        assert!(first.same_tail(&snapshot(folder), "agent-0"));
+        // A tick that actually consumed one transcript changes its seed.
+        // The other large tail must still survive this save.
+        let mut tick = st.clone();
+        facts::ingest(tick.agents.get_mut("agent-0").unwrap(), e.now_ms);
+        save_state(&e, &tick);
+        let (us, rows) = read(folder);
+        advanced += us;
+        assert_eq!(rows, expected);
+        let next = snapshot(folder);
+        peak = peak.max(next.bytes());
+        assert_eq!(next.tails(), SELECTED);
+        assert!(!first.same_tail(&next, "agent-0"));
+        assert!(first.same_tail(&next, "agent-1"));
+    }
+    // Both scopes fit together. Counting the old and new A at once would
+    // cross soft and evict B. Check identity as well as the returned rows.
+    save_state(&e, &st);
+    let (_, expected) = read(folder);
+    let (_, expected_peer) = read(peer);
+    assert_eq!(expected_peer.len(), SELECTED);
+    let second = snapshot(peer);
+    assert_eq!(second.tails(), SELECTED);
+    let soft = defaults::num("mem.guard_rows_soft_bytes") as usize;
+    let path = sess(&h, "agent-3");
+    let (mut refresh, mut untouched) = (0, 0);
+    for _ in 0..ROUNDS {
+        let first = snapshot(folder);
+        let pos = std::fs::metadata(&path).unwrap().len();
+        append(&path, &[prompt(e.now_ms, "")]);
+        let (us, rows) = read(folder);
+        refresh += us;
+        assert_eq!(rows, expected);
+        let updated = snapshot(folder);
+        let pair = updated.bytes() + second.bytes();
+        assert!(pair < soft && pair + first.bytes() >= soft, "pair {pair}, replaced {}, soft {soft}", first.bytes());
+        assert!(first.same_seeds(&updated));
+        assert_eq!(updated.read_from("agent-3"), Some(pos));
+        assert!(!first.same_tail(&updated, "agent-3"));
+        let (us, rows) = read(peer);
+        untouched += us;
+        assert_eq!(rows, expected_peer);
+        assert!(second.same_projection(&snapshot(peer)), "refreshing one folder evicted its peer");
+        peak = peak.max(updated.bytes()).max(second.bytes());
+    }
+    assert!(peak <= cap);
+    eprintln!("two-folder CPU us/call append={} unchanged={} peer_bytes={}", refresh / ROUNDS, untouched / ROUNDS, second.bytes());
+    eprintln!("{bytes} bytes, {ROWS} agents, {selected} selected bytes, {SELECTED} transcripts, peak entry {peak}/{cap} bytes, {ROUNDS} rounds");
+    eprintln!(
+        "CPU us/call cold={} warm={} unrelated_registry={} tracker_save={} advanced_offset={}",
+        cold / ROUNDS,
+        warm / ROUNDS,
+        registry / ROUNDS,
+        save / ROUNDS,
+        advanced / ROUNDS
+    );
+}
+
+#[test]
+fn guard_projection_codex_tail_and_quiet_time_follow_the_current_call() {
+    let h = home("guard-codex");
+    let mut e = env(&h, now0());
+    let p = sess(&h, "cx");
+    let mut st = State::default();
+    st.agents.insert("cx".into(), Agent { id: "cx".into(), kind: kind_name("codex").into(), path: p.to_string_lossy().into_owned(), ..Default::default() });
+    save_state(&e, &st);
+    write(&p, &[r#"{"type":"session_meta","payload":{"originator":"codex_exec"}}"#.into(), r#"{"type":"task_started"}"#.into()]);
+    let read = |e: &Env| guard_rows(e, "cx", "", "");
+    let source_time = crate::checks::agent_scan::mtime_ms(&p).unwrap() as u64;
+    e.now_ms = source_time;
+    assert_eq!(read(&e)[0]["state"], state_name("running"));
+    e.now_ms += lim("codex_done_after_ms") + 1;
+    assert_eq!(read(&e)[0]["state"], state_name("done"));
+    e.now_ms = source_time;
+    assert_eq!(read(&e)[0]["state"], state_name("running"));
+    append(&p, &[r#"{"type":"task_complete"}"#.into()]);
+    assert_eq!(read(&e)[0]["state"], state_name("done"));
+    append(&p, &[r#"{"type":"task_started"}"#.into()]);
+    assert_eq!(read(&e)[0]["state"], state_name("running"));
+}
+
+#[test]
+fn guard_projection_rejects_a_regrown_transcript_with_the_same_last_row() {
+    let h = home("guard-regrow");
+    let e = env(&h, now0());
+    let p = sess(&h, "worker");
+    let mut st = State::default();
+    st.agents.insert(
+        "w".into(),
+        Agent { id: "w".into(), parent: "s".into(), kind: kind_name("subagent").into(), path: p.to_string_lossy().into_owned(), ..Default::default() },
+    );
+    save_state(&e, &st);
+    let guard = || guard_rows(&e, "s", "", "");
+    let filler = json!({"padding":"x".repeat(defaults::num("agent_scan.cache_fingerprint_bytes") as usize)}).to_string();
+    let done = asst(e.now_ms, "a", 0, 0, json!([]), Some("end_turn"));
+    let running = format!("{:width$}", prompt(e.now_ms, ""), width = done.len());
+    assert_eq!(running.len(), done.len());
+    write(&p, &[running, filler.clone()]);
+    assert_eq!(guard()[0]["state"], state_name("running"));
+    write(&p, &[done, filler, "{}".into()]);
+    assert_eq!(guard()[0]["state"], state_name("done"));
 }

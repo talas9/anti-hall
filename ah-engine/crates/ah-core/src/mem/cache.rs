@@ -167,11 +167,24 @@ impl<K: Hash + Eq + Clone + Send + 'static, V: Clone + Send + 'static> BoundedCa
 
     /// Store `v` with an optional absolute expiry timestamp in milliseconds.
     pub fn insert_with_ttl(&self, k: K, v: V, weight: usize, expires_ms: Option<u64>) -> bool {
-        if self.budget.admit(weight) == Admit::Refused {
+        // Tiered replaces the old weight. Map storage and any measured extra
+        // stay in the owner's usage until observe measures the result.
+        let credit = self.core.lock().weight(&k).min(weight);
+        if self.budget.admit(weight - credit) == Admit::Refused {
             return false;
         }
         let max = self.budget.max_entries();
         let mut t = self.core.lock();
+        // Admission can shrink this tier, and another thread can remove or
+        // downsize the entry. Without the credit, require full admission.
+        // Never hold the tier lock across a shrink or recycle callback.
+        if credit > 0 && t.weight(&k) < credit {
+            drop(t);
+            if self.budget.admit(weight) == Admit::Refused {
+                return false;
+            }
+            t = self.core.lock();
+        }
         while max > 0 && t.len() >= max && !t.contains(&k) && t.pop_lru().is_some() {}
         t.insert(k.clone(), v, weight, expires_ms);
         self.core.bytes.store(t.retained_bytes(), SeqCst);

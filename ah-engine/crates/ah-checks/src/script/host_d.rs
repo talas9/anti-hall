@@ -15,7 +15,7 @@
 //! | `repoRoot(cwd)` | the git work tree around an absolute directory (the directory itself when there is none), or `null`: see [`repo_root`] |
 //! | `dateParse(text)` | what V8's `Date.parse` makes of a text under the request's time zone: `{ms}`, `{nan}` or `{unsure}`: see [`date_parse`] |
 //! | `newestFile(path, prefix, suffix, depth, excluded)` | newest regular file by mtime in a depth-bounded tree, skipping directory links and JSON-listed paths |
-//! | `readEnd(path, bytes)` | the last `bytes` bytes of a file as text, no line handling: see [`read_end`] |
+//! | `readEnd(path, bytes, needle?)` | bounded text tail, optionally just the lines containing a substring, shared within this request |
 //! | `isExecutable(path)` | a regular file this process may execute |
 //! | `uid()` | the process's user id (`process.getuid()`) |
 //! | `cores()` | the CPU count as Node's `os.availableParallelism()` reads it, or `null` when the engine cannot read it the same way |
@@ -453,6 +453,62 @@ fn read_end(path: &str, bytes: f64) -> Option<String> {
     Some(crate::checks::guardkit::text::lossy_owned(buf))
 }
 
+// Only the latest opt-in projection is held. The configured read cap bounds
+// its input. Ordinary readEnd users always see the current file.
+struct MatchingTail {
+    path: String,
+    bytes: f64,
+    needle: String,
+    lines: Option<String>,
+}
+
+#[derive(Default)]
+struct Request {
+    tail: Option<MatchingTail>,
+}
+
+thread_local! {
+    static REQUEST: std::cell::RefCell<Option<Request>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Share matching tail lines across synchronous checks, including the late
+/// notice. Drop the projection on return or unwind, even on a reused worker.
+pub fn request_tail_scope() -> impl Drop {
+    struct Restore(Option<Request>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REQUEST.set(self.0.take());
+        }
+    }
+    Restore(REQUEST.replace(Some(Request::default())))
+}
+
+fn matching_end(path: &str, bytes: f64, needle: &str) -> Option<String> {
+    // A cached miss is distinct from a projection we have not read yet.
+    if let Some(hit) = REQUEST.with_borrow(|slot| {
+        let t = slot.as_ref()?.tail.as_ref()?;
+        (t.path == path && t.bytes == bytes && t.needle == needle).then(|| t.lines.clone())
+    }) {
+        return hit;
+    }
+    let lines = read_end(path, bytes).map(|text| {
+        let mut out = String::new();
+        for line in text.split('\n').filter(|line| line.contains(needle)) {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(line);
+        }
+        out
+    });
+    REQUEST.with_borrow_mut(|slot| {
+        if let Some(request) = slot {
+            request.tail = Some(MatchingTail { path: path.into(), bytes, needle: needle.into(), lines: lines.clone() });
+        }
+    });
+    lines
+}
+
 /// Newest regular file by modification time in a depth-bounded tree. Directory links are skipped so the search stays in its root.
 fn newest_file(path: &str, prefix: &str, suffix: &str, depth: f64, excluded: &str) -> Option<String> {
     fn visit(
@@ -521,7 +577,10 @@ pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
     bind(c, h, "projectRoot", |cwd: String| project_root(&cwd))?;
     bind(c, h, "repoRoot", |cwd: String| repo_root(&cwd))?;
     bind(c, h, "dateParse", |text: String| date_parse(&text))?;
-    bind(c, h, "readEnd", |path: String, bytes: f64| read_end(&path, bytes))?;
+    bind(c, h, "readEnd", |path: String, bytes: f64, needle: rquickjs::function::Opt<String>| match needle.0 {
+        Some(s) if !s.is_empty() => matching_end(&path, bytes, &s),
+        _ => read_end(&path, bytes),
+    })?;
     bind(c, h, "newestFile", |path: String, prefix: String, suffix: String, depth: f64, excluded: String| {
         newest_file(&path, &prefix, &suffix, depth, &excluded)
     })?;
@@ -534,6 +593,39 @@ pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
 mod keep_tests {
     use super::*;
     use crate::checks::taskstate::parse::Facts;
+
+    #[test]
+    fn shared_tail_reads_once_per_dispatch_and_discards_misses_between_requests() {
+        let home = crate::testkit::TempDir::new("shared-tail");
+        let file = home.0.join("rollout");
+        let path = file.to_str().unwrap();
+        let first = "other\nlimits one\nignore\nlimits two";
+        std::fs::write(&file, first).unwrap();
+        let read = || matching_end(path, 1024.0, "limits");
+        {
+            let _request = request_tail_scope();
+            crate::load::take_check_scan();
+            assert_eq!(read().as_deref(), Some("limits one\nlimits two"));
+            assert_eq!(crate::load::take_check_scan(), first.len() as u64);
+            std::fs::write(&file, "limits three").unwrap();
+            assert_eq!(read().as_deref(), Some("limits one\nlimits two"));
+            assert_eq!(crate::load::take_check_scan(), 0);
+            assert_eq!(read_end(path, 1024.0).as_deref(), Some("limits three"));
+            assert_eq!(matching_end(path, 5.0, "limits").as_deref(), Some(""));
+            assert_eq!(matching_end(path, 1024.0, "absent").as_deref(), Some(""));
+        }
+        let missing = home.0.join("missing");
+        let other = missing.to_str().unwrap();
+        {
+            let _request = request_tail_scope();
+            assert_eq!(read().as_deref(), Some("limits three"));
+            assert_eq!(matching_end(other, 1024.0, "limits"), None);
+            std::fs::write(&missing, "limits available").unwrap();
+            assert_eq!(matching_end(other, 1024.0, "limits"), None);
+        }
+        let _request = request_tail_scope();
+        assert_eq!(matching_end(other, 1024.0, "limits").as_deref(), Some("limits available"));
+    }
 
     #[test]
     fn only_a_complete_successful_reconstruction_is_kept_in_the_memo() {

@@ -222,6 +222,7 @@ pub fn cli_main(name: &str) -> i32 {
         prompt: p.get("prompt").and_then(Value::as_str),
     };
     let opts = serde_json::json!({ "payload_sha1": emit_dedupe::sha1_hex(raw.as_bytes()) });
+    let _tails = crate::script::host_d::request_tail_scope();
     crate::script::set_call(&p);
     match run_env_guarded(check, &subject, &p, &opts, &RequestEnv::capture()) {
         None | Some(Verdict::Allow) => 0,

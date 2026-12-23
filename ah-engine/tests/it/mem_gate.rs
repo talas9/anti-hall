@@ -60,6 +60,7 @@ fn retained_entries_fit_below_each_cache_low_water_mark() {
         ("transcript_view", "transcript.toml", "transcript.view_entry_max_bytes"),
         ("tasks_cache", "transcript.toml", "transcript.tasks_cache_entry_max_bytes"),
         ("agent_scan_walk", "agent_controls.toml", "agent_scan.cache_max_bytes"),
+        ("guard_rows", "agent_tracker.toml", "agent_tracker.guard_cache_entry_bytes"),
         ("evidence_walk", "transcript.toml", "transcript.evidence_max_bytes"),
     ] {
         let entry = num(file, key);
