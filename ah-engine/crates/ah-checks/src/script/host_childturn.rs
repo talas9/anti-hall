@@ -44,8 +44,6 @@ pub struct Plan {
     row: Option<RegistryRow>,
     /// The project key of the worktree and the store it names (none: the hook registers no row).
     store: Option<(String, Store)>,
-    /// The mailbox question the turn leaves for after its write.
-    mailbox: Option<pull::Follow>,
 }
 
 /// The project's store as the plan found it.
@@ -230,7 +228,7 @@ pub fn plan(inv: &Inv, asked: &str, session: &str) -> R<Planned> {
     };
     desc.set("id", common::s(&id));
     desc.set(defaults::text("mesh_write.field_worktree_path"), common::s(&top));
-    let mailbox = pull::register_mailbox_on_turn(inv, &id, &mut desc, Some(session));
+    pull::register_mailbox_on_turn(inv, &id, &mut desc, Some(session));
     desc.set(defaults::text("mesh_write.field_session_id"), common::s(session));
     let repo_id = inv.env.get(defaults::text("devswarm_prompt.repo_env")).filter(|r| !r.is_empty());
     desc.set("repoId", repo_id.map_or(OVal::Null, |r| common::s(r)));
@@ -272,7 +270,7 @@ pub fn plan(inv: &Inv, asked: &str, session: &str) -> R<Planned> {
             },
         }
     }
-    Ok(Planned::Go(Box::new(Plan { asked: asked.to_string(), id, top, desc, proto, row, store, mailbox })))
+    Ok(Planned::Go(Box::new(Plan { asked: asked.to_string(), id, top, desc, proto, row, store })))
 }
 
 /// `registerStoreDescriptor`'s same-worktree test for the registry's id-collision guard (`sameRegistryWorktree`): the paths are equal,
@@ -342,10 +340,6 @@ pub fn perform(inv: &Inv, p: Plan) {
     }
     if written && let Some((key, _)) = &p.store {
         retire_phantoms(inv, key, &p.id, &p.top);
-    }
-    // last: the mailbox question is judged against the descriptor this turn wrote (T-1178)
-    if written && let Some(follow) = p.mailbox {
-        follow.launch();
     }
 }
 

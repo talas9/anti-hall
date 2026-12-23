@@ -1811,12 +1811,11 @@ mod tests {
         assert_eq!(run_from("older", "register", &id, "term_gone"), answer("updated", "", "term_new"));
         assert_eq!(run_from("older", "register", &id, "term_live"), answer(kept, "live", "term_live"), "another session never takes a live mailbox");
         assert_eq!(run_from("older", "register", &id, "chat-old"), answer("updated", "", "term_new"), "a replacement lead still replaces a chat");
-        // a turn never moves a terminal's mailbox itself, open or closed: it leaves the question for after its write
+        // a turn never moves a terminal's mailbox, open or closed: the register above is what moves the closed one
         for recorded in ["term_live", "term_gone"] {
             let mut d = OVal::parse(&serde_json::json!({"sessionId": "older", "mailboxHandle": recorded}).to_string()).unwrap();
-            let follow = crate::meshw::pull::register_mailbox_on_turn(&lead, &id, &mut d, Some("same"));
+            crate::meshw::pull::register_mailbox_on_turn(&lead, &id, &mut d, Some("same"));
             assert_eq!(d.get("mailboxHandle").map(js_text).as_deref(), Some(recorded));
-            assert!(follow.is_some(), "{recorded}");
         }
     }
 

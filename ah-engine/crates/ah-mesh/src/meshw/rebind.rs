@@ -6,17 +6,10 @@
 //! Otherwise the binding stays and the answer says why. A session transition (`pull::register_mailbox`) does not override this for a
 //! terminal's handle: another session of the same workspace must not take the mailbox of an open terminal. Only the recorded handle changes: imported mail lives in the workspace's own inbox
 //! file and store partition, and the import dedupe hash is taken under the workspace, so nothing already imported is lost or counted twice.
-//!
-//! A turn of a running session never asks the host for its terminals: it keeps the handle and leaves a [`Follow`], which judges it on a
-//! thread of its own after the turn's write.
 use crate::checks::guardkit::ojson::OVal;
 use crate::defaults;
 use crate::meshw::common::Inv;
-use crate::meshw::idlock::{self, devswarm_root};
 use crate::meshw::{hivecontrol, pull};
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
 
 /// What becomes of the recorded handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,82 +124,6 @@ pub(super) fn settle(inv: &Inv, id: &str, existing: &OVal, desc: &mut OVal) -> O
             desc.set(key, OVal::Str(recorded.clone()));
             Some((why, recorded))
         }
-    }
-}
-
-/// What a turn leaves to be judged after its write: whether the mailbox of `id` may move to this caller (T-1178).
-#[derive(Debug)]
-pub struct Follow {
-    inv: Inv,
-    id: String,
-    /// The record as the turn found it: the recorded handle and the session before the turn's.
-    prior: OVal,
-    /// The session id the turn writes.
-    session: String,
-    /// The caller's own mailbox.
-    own: String,
-}
-
-/// One mailbox question: the workspace, the recorded handle and the caller's handle.
-type Question = (String, String, String);
-
-/// When each question was last judged; rows older than the interval are dropped.
-fn attempts() -> &'static Mutex<HashMap<Question, Instant>> {
-    static ATTEMPTS: OnceLock<Mutex<HashMap<Question, Instant>>> = OnceLock::new();
-    ATTEMPTS.get_or_init(Mutex::default)
-}
-
-impl Follow {
-    pub(super) fn new(inv: &Inv, id: &str, prior: OVal, session: &str, own: String) -> Follow {
-        Follow { inv: inv.clone(), id: id.to_string(), prior, session: session.to_string(), own }
-    }
-
-    /// Judge on a thread of its own, at most once per `devswarm_cli.mailbox_check_interval_ms` for the same question; `false` when
-    /// nothing started. No worker a client waits for runs the host call, and no lock is held during it.
-    pub fn launch(self) -> bool {
-        let recorded = pull::field_str(&self.prior, defaults::text("mesh_write.field_mailbox_handle")).unwrap_or_default();
-        {
-            let every = Duration::from_millis(defaults::num("devswarm_cli.mailbox_check_interval_ms"));
-            let mut all = attempts().lock().unwrap_or_else(|e| e.into_inner());
-            all.retain(|_, at| at.elapsed() < every);
-            let key = (self.id.clone(), recorded, self.own.clone());
-            if all.contains_key(&key) {
-                return false;
-            }
-            all.insert(key, Instant::now());
-        }
-        let started = crate::threads::spawn_named(defaults::text("devswarm_cli.mailbox_check_thread").to_string(), move || self.judge());
-        crate::discard::logged_ok("mailbox_check_thread", started).is_some()
-    }
-
-    fn judge(self) {
-        let key = defaults::text("mesh_write.field_mailbox_handle");
-        let session_key = defaults::text("mesh_write.field_session_id");
-        let Some(recorded) = pull::field_str(&self.prior, key) else { return };
-        let mut next = self.prior.clone();
-        pull::register_mailbox(&self.inv, &self.id, &mut next, Some(&self.session));
-        if let Some((Kept::Unknown, _)) = settle(&self.inv, &self.id, &self.prior, &mut next) {
-            crate::discard::note("mailbox_unknown", &self.id);
-        }
-        let Some(handle) = pull::field_str(&next, key).filter(|h| *h != recorded) else { return };
-        let Some(lock) = idlock::acquire(&self.inv.home, &self.id) else {
-            crate::discard::note("mailbox_lock_busy", &self.id);
-            return;
-        };
-        let file = devswarm_root(&self.inv.write_home)
-            .join(defaults::text("mesh_write.dir_workspaces"))
-            .join(format!("{}{}", self.id, defaults::text("mesh_write.json_suffix")));
-        // read again under the lock: a handle or session another turn or a register wrote meanwhile wins
-        if let Some(mut now) = std::fs::read_to_string(file).ok().and_then(|t| OVal::parse(&t))
-            && pull::field_str(&now, key).as_deref() == Some(recorded.as_str())
-            && pull::field_str(&now, session_key).as_deref() == Some(self.session.as_str())
-        {
-            now.set(key, OVal::Str(handle));
-            if let Err(e) = pull::write_descriptor(&self.inv, &self.id, &now) {
-                crate::discard::note("mailbox_write", &e.to_string());
-            }
-        }
-        lock.release();
     }
 }
 

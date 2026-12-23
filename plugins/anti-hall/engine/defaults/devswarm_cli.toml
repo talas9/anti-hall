@@ -2143,19 +2143,8 @@ doc = "How an Orca terminal handle starts. Only such a handle can be proven clos
 value = "term_"
 
 [devswarm_cli.op_terminal_list]
-doc = "The read op of the native harness that lists every open terminal, asked by a register, or after a child's turn, that finds another terminal's mailbox handle in the record."
+doc = "The read op of the native harness that lists every open terminal, asked by a register that finds another terminal's mailbox handle in the record."
 value = "terminal.list"
-
-[devswarm_cli.mailbox_check_interval_ms]
-doc = "Milliseconds between two terminal lists asked for the same mailbox question (workspace, recorded handle, caller's handle) after a child's turn. Kept in memory by the running daemon."
-value = 60000
-min = 1000
-max = 3600000
-unit = "ms"
-
-[devswarm_cli.mailbox_check_thread]
-doc = "The name of the thread that judges a recorded mailbox after a child's turn (what `status --threads` and a stack sample call it)."
-value = "ah-mailbox-check"
 
 [devswarm_cli.field_terminal_row_handle]
 doc = "The field of a devswarm_cli.op_terminal_list row that holds the terminal's handle."
