@@ -966,14 +966,20 @@ var roles = {
   // would have refused the call and the harness's allow list alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
   // `cmd` with the heredoc bodies no shell runs blanked (roles.self_text_*), for the self-target check only.
   selfText: function (cmd) {
+    var keep, opener, runs;
+    try {
+      keep = new RegExp(ah.cfg('roles.self_text_keep_re'));
+      opener = new RegExp(ah.cfg('roles.self_text_opener_re'));
+      runs = new RegExp(ah.cfg('roles.self_text_runs_re'));
+    } catch (e) { return cmd; } // without the full policy (a pinned roles.toml fallback) every body is read
     var docs = roles.quotedSpans(cmd).filter(function (q) { return q.kind === 'h'; }), skeleton = cmd, out = cmd;
     var blank = function (t, a, z) { return t.slice(0, a) + t.slice(a, z).replace(/[^\n]/g, ' ') + t.slice(z); };
     docs.forEach(function (q) { skeleton = blank(skeleton, q.b, q.e); });
-    if (new RegExp(ah.cfg('roles.self_text_keep_re')).test(skeleton)) return cmd;
+    if (keep.test(skeleton)) return cmd;
     docs.forEach(function (q) {
       var from = skeleton.lastIndexOf('\n', q.s) + 1, to = skeleton.indexOf('\n', q.s), line = skeleton.slice(from, to < 0 ? skeleton.length : to);
       var body = cmd.slice(q.b, q.e);
-      if (!new RegExp(ah.cfg('roles.self_text_opener_re')).test(line) || (!q.quoted && /\$\(|`/.test(body)) || new RegExp(ah.cfg('roles.self_text_runs_re')).test(body)) return;
+      if (!opener.test(line) || (!q.quoted && /\$\(|`/.test(body)) || runs.test(body)) return;
       // a file the body is written to and the command names again may be run
       var file = />>?\s*([^\s<>]+)/.exec(line), rest = skeleton.slice(0, from) + skeleton.slice(from + line.length);
       if (file !== null && rest.indexOf(file[1].slice(file[1].lastIndexOf('/') + 1)) >= 0) return;
