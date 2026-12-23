@@ -284,9 +284,14 @@ fn mark_breaker(env: &Env, a: &Agent, burn: Option<&Raised>) {
         (None, false) => None,
     };
     // GH #458: a build still in flight, or a recent soft outcome within the cap, holds off the pause; the hard flag and its nudge stay.
-    // Counted per held tick by reason.
+    // So does waiting on a running command (wait_hold), and, for the waste sensor's mark only, a recent commit: the token line already
+    // restarts at a commit, so spend past it after one is real. Counted per held tick by reason.
     let doubt = defaults::raw("burn.doubt");
-    let body = match (body, hold_reason(a, env.now_ms)) {
+    let held = (burn.is_none() && committed_recently(env, a))
+        .then(|| doubt.str_field("committed"))
+        .or_else(|| hold_reason(a, env.now_ms))
+        .or_else(|| env.switch("burn.wait_hold").then(|| wait_hold(a, env.now_ms)).flatten());
+    let body = match (body, held) {
         (Some(_), Some(reason)) => {
             crate::metrics::bump(doubt.str_field("metric"), &[(doubt.str_field("label"), reason)]);
             None
@@ -326,6 +331,37 @@ pub fn hold_reason(a: &Agent, now: u64) -> Option<&'static str> {
     }
     let last = a.soft_ts.iter().max().copied().unwrap_or(0);
     (last >= now.saturating_sub(n("hold_ms"))).then(|| doubt.str_field("soft"))
+}
+
+/// Whether the pause is held off at `now` (hold_reason, or wait_hold when `waits`): the reminder then claims no pause.
+fn held_at(a: &Agent, now: u64, waits: bool) -> bool {
+    hold_reason(a, now).is_some() || (waits && wait_hold(a, now).is_some())
+}
+
+/// Whether the agent's last landed commit is younger than burn.recent_commit_setting minutes (0 turns the hold off).
+fn committed_recently(env: &Env, a: &Agent) -> bool {
+    let min = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("burn.recent_commit_setting")).max(0.0) as u64;
+    a.commit_at > 0 && env.now_ms.saturating_sub(a.commit_at) < min.saturating_mul(fmtn("ms_per_s") * 60)
+}
+
+/// The agent waits on a running command, past the soft episode's clock (a stall mark only goes hard after it): a build or test call
+/// in flight, or a background one, or any other background command it has spent little since (burn.wait_hold_max_spend: a server or a
+/// sleep left running shields no work). Each job counts for burn.doubt.max_ms at most, and the episode's event cap still ends the hold,
+/// so an endless chain of launches is paused.
+fn wait_hold(a: &Agent, now: u64) -> Option<&'static str> {
+    let doubt = defaults::raw("burn.doubt");
+    let cap = defaults::raw("burn.soft_hold").get("cap").and_then(V::as_integer).unwrap_or(0).max(0) as u64;
+    let (base, start, count) = a.soft_episode;
+    if base != a.progress || start == 0 || count > cap {
+        return None;
+    }
+    if building(a, now) {
+        return Some(doubt.str_field("building"));
+    }
+    let from = now.saturating_sub(doubt.get("max_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64);
+    let (max, spent) = (defaults::num("burn.wait_hold_max_spend"), total_spent(a));
+    let waiting = a.bg_ids.iter().any(|(id, t)| *t >= from && a.bg_spent.get(id).is_some_and(|at| spent.saturating_sub(*at) <= max));
+    waiting.then(|| doubt.str_field("background"))
 }
 
 /// A background build counts while its task has no end notice; both bounded by burn.doubt.max_ms.
@@ -1022,7 +1058,7 @@ pub enum Target {
     Owner,
 }
 
-fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64) -> String {
+fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64, waits: bool) -> String {
     let who = label(a);
     let kind: &str = &a.kind;
     let t = match sig {
@@ -1037,7 +1073,7 @@ fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64) -> String {
             &[("agent", &who), ("kind", &kind), ("tokens", &sinks::count(f.evidence)), ("window", &age(lim("waste_window_ms")))],
         ),
         "burn_hard" => defaults::render(
-            match (hold_reason(a, a.samples.last().map_or(f.since, |x| x.t)).is_some(), super::waste::formula::read_heavy(&a.name)) {
+            match (held_at(a, a.samples.last().map_or(f.since, |x| x.t), waits), super::waste::formula::read_heavy(&a.name)) {
                 (true, false) => "burn.msg_hard_withheld",
                 (true, true) => "burn.msg_hard_withheld_readonly",
                 (false, false) => "burn.msg_hard",
@@ -1282,7 +1318,7 @@ fn remind(env: &Env, st: &mut State, a: &mut Agent, sig: &str, queued: &mut u64,
         let (t, listed) = compliance::hold_render(a, now);
         (capped(&t), listed)
     } else {
-        (text_for(a, sig, &flag, now), Vec::new())
+        (text_for(a, sig, &flag, now, env.switch("burn.wait_hold")), Vec::new())
     };
     // a hold reminder that lists no task tells the session nothing: never sent, so it neither counts nor starts the cooldown
     if sig == "hold_expired" && hold_listed.is_empty() {
@@ -1587,7 +1623,7 @@ pub fn burn_hard_for_tests(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
 #[cfg(any(test, feature = "test-hooks"))]
 /// Test hook: the reminder text of signal `sig` raised on the agent.
 pub fn text_for_tests(a: &Agent, sig: &str, f: &Flag, now: u64) -> String {
-    text_for(a, sig, f, now)
+    text_for(a, sig, f, now, true)
 }
 
 #[cfg(any(test, feature = "test-hooks"))]

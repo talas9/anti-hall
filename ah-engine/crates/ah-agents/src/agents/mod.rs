@@ -557,6 +557,14 @@ pub struct Agent {
     /// Background shell tasks it started and has not seen end: task id, when it started.
     #[serde(default)]
     pub bg_ids: BTreeMap<String, u64>,
+    /// The agent's total spend (`signals::total_spent`) when each background task among `bg_ids` started: what it spent since tells a
+    /// wait on the task from work that only happens to have one running (burn.wait_hold_max_spend).
+    #[serde(default)]
+    pub bg_spent: BTreeMap<String, u64>,
+    /// When the last commit that changed the tree landed (0 = none seen): the waste sensor's pause is held off after it
+    /// (burn.recent_commit_setting).
+    #[serde(default)]
+    pub commit_at: u64,
     /// Background tasks among `bg_ids` whose command is of a doubt class (burn.doubt.classes: a build), GH #458.
     #[serde(default)]
     pub bg_builds: Vec<String>,

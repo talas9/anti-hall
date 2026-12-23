@@ -373,6 +373,7 @@ pub fn note_head(env: &Env, a: &mut Agent) {
         a.waste.seen_commits += 1;
     }
     a.waste.reset_at = env.now_ms;
+    a.commit_at = env.now_ms;
     rec(env, word("class"), word("head_outcome"), Outcome::Advise, base(a).tok("kind", &a.kind));
 }
 

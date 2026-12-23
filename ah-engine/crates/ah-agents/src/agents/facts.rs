@@ -404,6 +404,7 @@ fn task_ends(a: &mut Agent, content: Option<&Value>, ts: u64) {
         let st = st_re.captures(body).and_then(|c| c.get(1)).map_or("", |m| m.as_str());
         if a.bg_ids.contains_key(id) && terminal.iter().any(|w| w.eq_ignore_ascii_case(st)) {
             a.bg_ids.remove(id);
+            a.bg_spent.remove(id);
             a.exited.push((id.to_string(), ts));
             // PR #472: a background check or shell write earns its HARD outcome only now, when it ended with success
             let call = a.bg_starts.remove(id);
@@ -862,12 +863,20 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
             a.bg_outcomes.insert(id.clone(), (p.class == "check", p.writes.clone()));
             a.bg_starts.insert(id.clone(), (p.ts, p.cwd.clone()));
         }
+        // a background command that is no build, test, check, probe or write is still one event of the burn episode, so a chain of
+        // them spends its cap (the other kinds are counted where their class or their soft outcome is)
+        let counted = defaults::raw("burn.doubt").get("classes").map(V::strings).unwrap_or_default().iter().any(|c| *c == p.class);
+        if !counted && p.class != "check" && p.class != "probe" && p.writes.is_empty() {
+            episode_event(a, ts);
+        }
+        a.bg_spent.insert(id.clone(), super::signals::total_spent(a));
         a.bg_ids.insert(id, ts);
         while a.bg_ids.len() > lim("loop_window") as usize {
             let Some(k) = a.bg_ids.iter().min_by_key(|(_, t)| **t).map(|(k, _)| k.clone()) else { break };
             a.bg_ids.remove(&k);
         }
         let live = &a.bg_ids;
+        a.bg_spent.retain(|k, _| live.contains_key(k));
         a.bg_outcomes.retain(|k, _| live.contains_key(k));
         a.bg_starts.retain(|k, _| live.contains_key(k));
     }
@@ -930,6 +939,7 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
             a.changes += 1;
             a.progress += weight("commit");
             a.waste.reset_at = ts; // a commit in any repo the command ran git in starts the waste window afresh
+            a.commit_at = ts;
         }
     } else if p.class == "build" {
         if pat("build_pass").is_some_and(|r| r.is_match(&text)) && !pat("build_fail").is_some_and(|r| r.is_match(&text)) {
