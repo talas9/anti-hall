@@ -3095,8 +3095,10 @@ var dord = {
     // returns false for it before this is asked).
     return own['n:' + owner.trim().toLowerCase()] === true;
   },
+  // Completed and deleted in one turn: the delete's hook can run first, so the task is already gone from an exactly read store.
+  gone: function (v, id) { return v.store && v.exact && v.owners !== null && !Object.prototype.hasOwnProperty.call(v.owners, String(id)); },
   // May this task, just marked completed, be ordered deleted (the gate of `fresh`)?
-  orderable: function (sid, id, own) { return dord.may(dord.view(sid, id), id, own); },
+  orderable: function (sid, id, own) { var v = dord.view(sid, id); return !dord.gone(v, id) && dord.may(v, id, own); },
   key: function (c, id) { return c.list === '' ? String(id) : c.list + '/' + id; },
   num: function (v) { return typeof v === 'number' && isFinite(v) && v >= 0 ? v : 0; },
   // `tasks`: the session's task list (a read that is exact). Returns {rel, due: [ids], lingering, followed, next, changed}; nothing is written.
@@ -3162,7 +3164,7 @@ var dord = {
   },
   fresh: function (sid, id, now, p) {
     var v = dord.view(sid, id);
-    if (!dord.may(v, id, dord.ownNames(p))) return '';
+    if (dord.gone(v, id) || !dord.may(v, id, dord.ownNames(p))) return '';
     v.rec.ids[dord.key(v.c, id)] = { first: now, count: 1, lastAt: now };
     if (!dord.save(v.rel, v.rec)) return '';
     dord.count('emitted', 1);
