@@ -20,6 +20,7 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 - `ctxbudget.lc` (skill): limit conservation is active (...). Why: Usage is near a plan limit. Instead: route routine execution to Codex or cheaper Claude helpers.
 - `ctxbudget.ah_point` (skill): context is ~...K tokens..., at the ...K point of this session (set by ...): write the ah handover and pause all actions.
 - `ctxbudget.ah_pct` (skill): context is at ~...%...: write the ah handover and pause all actions.
+- `ctxbudget.ah_asked` (skill): a clear of this session was asked for. Instead: write the handover, run the done command the order names, then end your turn.
 - `ctxbudget.fresh_rt` (skill): this workspace session has run ... min (warn at ... min); long-running workspaces drift and are never reused Why: a workspace past its runtime cap is closed and replaced by a fresh one, never extended (GH #1129) Instead: Wrap up: finish and push the current PR, write a handover and report DONE so a fresh workspace takes the next task. Do not start new scope here. Nothing is killed.
 - `ctxbudget.ah_nag` (skill): context is now ~...% (handover already saved earlier this session). Instead: remind the user to ....
 - `ctxbudget.ah_soft` (skill): context looks high (~...%, ESTIMATED). Why: This session's context window is unknown, so treat this as a soft heads-up. Instead: offer to save a handover.

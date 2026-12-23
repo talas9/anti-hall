@@ -2596,7 +2596,7 @@ index_metadata = "native backlog metadata is not an object"
 home_differs = "native task home differs"
 |AH-END
 |AH-ENTRY-0
-task_tracker.toml	24311	99920350f85d58b126fb96bf2414d97ef6e7e77ea3da65c1e1c469c81bfcb2ce
+task_tracker.toml	24756	c1aa10721562c8b9792e5c895762b225302b9a6782e172e482e26183fdb8a8b6
 # ah-engine shipped defaults for the `task-tracker` check: the UserPromptSubmit task-list discipline
 # reminder. Format: see the header of engine.toml.
 #
@@ -2688,6 +2688,10 @@ value = ".json"
 [task_tracker.prune_prefix]
 doc = "The prefix the sweep of stale per-session state files is stamped under."
 value = "task-tracker"
+
+[task_tracker.own_tick_res]
+doc = "Prompts of the engine's own scheduled mail tick. They are on notice_turn.non_owner_prompt_res (never the owner), but unlike another agent's message the tracker still handles them: a tick with an unchanged task list is quiet and counted as waste (task_tracker.sw_skip_scheduled). Regular expressions, case-insensitive, anchored at the start of the prompt."
+value = ['^\s*\S*ah-engine\s+mesh\s+inbox\s+tick\b']
 
 [task_tracker.session_hash_len]
 doc = "How many hexadecimal digits of the working directory's hash name a session that has no id."

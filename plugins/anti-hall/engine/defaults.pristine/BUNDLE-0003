@@ -115,7 +115,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	92692	6b83e19a32ab27bc515896987f3f223eff1ee6d19418c304ba45080a705a4bf6
+ctxbudget.toml	92913	d0f4318265f7cff14613c1fb3c22ff6b655e79e37d67d5265bcfc960ddeccf67
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -1485,6 +1485,10 @@ value = { words = "words", verb = "verb", cancelled = "cancelled", off = "off" }
 [metric.auto_handover_clear_asked]
 doc = "Requests for a clear of a session on demand, by reason (ctxbudget.clear_demand_reasons)."
 value = { kind = "counter", unit = "requests", labels = ["reason"] }
+
+[ctxbudget.ah_instead_asked]
+doc = "The step that clears the order given because a clear was asked for, as the rule lists show it."
+value = "write the handover, run the done command the order names, then end your turn."
 
 [ctxbudget.ah_what_asked]
 doc = "The first line of an order given because a clear was asked for."
