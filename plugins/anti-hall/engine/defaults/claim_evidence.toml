@@ -195,8 +195,12 @@ doc = "An instruction or check request that opens the claim's own clause (rule 1
 value = ['\bmake\s+sure(?:\s+(?:that|if|whether))?\b|\bensure(?:\s+(?:that|if|whether))?\b|(?:^|[,;:]\s*|\b(?:then|please|to)\s+)(?:verify|check)\s+(?:that|if|whether)\b']
 
 [claim_evidence.cond_coord_res]
-doc = "A claim that is the second part of a condition or intent clause (rule 1): 'merge as soon as its work is reviewed and tests pass', 'once the PR is approved or CI is green'. The text before the claim opens with a condition word (as soon as, once, when, after, until, if ...), has a short subject (at most 3 words), a present-tense verb (is, are, be, get, has, have) and at most 2 more words, and ends with 'and' or 'or' right before the claim. A past-tense clause ('when CI started and tests pass') has no such verb and stays a claim. Empty list turns the row off. Regular expressions, case-insensitive, matched against the clause before the claim; each must end with $."
-value = ['\b(?:as soon as|once|when|whenever|after|until|if|unless|before|assuming|provided)\b(?:\s+[\w#\x27-]+){0,3}?\s+(?:is|are|be|gets?|has|have)\b(?:\s+[\w#\x27-]+){0,2}?\s+(?:and|or)\s+$']
+doc = "A claim that is the second part of a condition or intent clause (rule 1): 'merge as soon as its work is reviewed and tests pass', 'once the PR is approved or CI is green'. The text before the claim opens with a condition word (as soon as, once, when, after, until, if ...), has a short subject (at most 3 words), a present-tense verb (is, are, be, get, has, have) and at most 2 more words, and ends with 'and' or 'or' right before the claim. A past-tense clause ('when CI started and tests pass') has no such verb and stays a claim. The same holds for a stated condition: 'on condition that the analysis and the owed tests pass', 'depends only on the listed tests passing'; only the condition's own short subject may stand between its opener and the claim, so 'on condition that X is done because the tests pass' stays a claim. Empty list turns the row off. Regular expressions, case-insensitive, matched against the clause before the claim; each must end with $."
+value = [
+  '\b(?:as soon as|once|when|whenever|after|until|if|unless|before|assuming|provided)\b(?:\s+[\w#\x27-]+){0,3}?\s+(?:is|are|be|gets?|has|have)\b(?:\s+[\w#\x27-]+){0,2}?\s+(?:and|or)\s+$',
+  '\bon\s+(?:the\s+)?condition\s+that\s+(?:(?:the|all|both|its|their)\s+)?(?:[\w#\x27-]+\s+){0,2}(?:(?:and|or)\s+(?:(?:the|all|both|its|their)\s+)?(?:[\w#\x27-]+\s+)?)?$',
+  '\bdepends?\s+(?:only\s+|solely\s+)?on\s+(?:(?:the|all|both|its|their)\s+)?(?:[\w#\x27-]+\s+)?$',
+]
 
 [claim_evidence.user_line_needle]
 doc = "Text a transcript line of a user message holds (the line filter of the tool count since the last owner prompt: claim-evidence-guard counts tool uses after the last user prompt that is not injected text, block_cap.injected_re)."

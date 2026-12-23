@@ -296,3 +296,10 @@
 {"text": "The rules are now live in the config file.", "expect": "block", "source": "kept-in"}
 {"text": "Status now live in the document.", "expect": "block", "source": "kept-in"}
 {"text": "They now live in the document and tests pass.", "expect": "block", "source": "kept-in"}
+{"text": "The review says go, on condition that the code analysis and the owed tests pass.", "expect": "allow", "source": "stated-condition"}
+{"text": "The approval depends only on the listed tests passing.", "expect": "allow", "source": "stated-condition"}
+{"text": "It is approved on condition that X is done because the tests pass.", "expect": "block", "source": "stated-condition"}
+{"text": "It ships on condition that it lands because tests pass.", "expect": "block", "source": "stated-condition"}
+{"text": "It depends on caching and tests pass.", "expect": "block", "source": "stated-condition"}
+{"text": "It depends on the config, and the tests pass.", "expect": "block", "source": "stated-condition"}
+{"text": "The approval depends on the review. The listed tests are passing.", "expect": "block", "source": "stated-condition"}
