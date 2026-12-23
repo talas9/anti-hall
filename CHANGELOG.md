@@ -6,7 +6,7 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
-## Unreleased (engine 0.3.65)
+## Unreleased (engine 0.3.65, hook client 0.3.6)
 
 - The engine no longer stalls on a script with many brace lists (T-381): the expansion capped its result but not its work, so a hook for `node --check` on one 193 KB file held a worker for 5 to 8 seconds and the watchdog restarted the engine. The words read are unchanged.
 - The size of a Claude chat is read from its transcript (T-1175). The statusline's percentage is of the auto-compact window, not of the model window stored beside it, so with a 450000 window on a 1M model the handover order and the hard stop came at about 170K tokens. The stored percentage now only answers when the transcript gives nothing, converted with the auto-compact window; before a tool call it is checked against the transcript before anything is ordered or refused. Usage older than a compaction no longer counts. The statusline writer now stores the token count (needs engine 0.3.65).
