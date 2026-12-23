@@ -880,13 +880,25 @@ function thLive(p) {
   return r.tasks.filter(function (t) { return done.indexOf(String(t.status)) < 0 && (self === '' || String(t.id) !== self); });
 }
 
+// True for a create that loads a saved row under its own title: the guard orders that subject word for word, so its length is no breach.
+// After the call (`pre` false) the row of a new task is there too: only a row older than the call's reservation was saved before.
+function thLoads(p, tool, subject, pre) {
+  if (tool !== ah.cfg('tasklist_hygiene.create_tool') || !twOn()) return false;
+  var S = twStates(), st = twSeen(p, twSid(p), ah.clock.now());
+  if (st === null) return false;
+  var pr = twParse(subject) || twParse(twSavedForm(st, [], subject)), it = pr === null ? null : twFind(st, pr.n);
+  if (it === null || it.title !== pr.title || [S.window, S.backlog, S.blocked].indexOf(it.state) < 0) return false;
+  return pre || (typeof it.reservedAt === 'number' && it.at < it.reservedAt);
+}
+
 // The breaches of the call as {sub, subMax, open, budget}; a field is null when not breached or not known.
 function thBreach(p, tool, pre) {
   var inp = jx.isObj(p.tool_input) ? p.tool_input : {};
   var out = { sub: null, open: null }, subject = inp.subject;
   var subMax = ah.settings.num('ctxbudget.set_h_task_subject'), budget = ah.settings.num('ctxbudget.set_h_task_budget');
   out.subMax = subMax; out.budget = budget;
-  if (typeof subject === 'string' && thLen(subject) > subMax) out.sub = thLen(subject);
+  // the backlog line has its own form, written by the guard: no length limit applies to it
+  if (typeof subject === 'string' && thLen(subject) > subMax && !twIsBacklog(subject) && !thLoads(p, tool, subject, pre)) out.sub = thLen(subject);
   // with the task window on, its size is the open-task limit (enforced at PreToolUse), not handover.taskListBudget
   if (tool === ah.cfg('tasklist_hygiene.create_tool') && !twOn()) {
     var live = thLive(p);

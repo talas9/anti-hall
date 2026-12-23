@@ -257,3 +257,24 @@ test('T-1184: a saved row that carries a tool call id can be created and survive
   assert.equal(r.create('T-9 [P1] New'), null);
   assert.deepEqual(r.saved('s1').tasks.map((t) => [t.n, t.state]), [[5, 'backlog'], [9, 'window']]);
 });
+
+test('T-1184: the length limit spares the backlog line and a saved title being loaded, never a new long title', () => {
+  const h = context();
+  const p = (subject) => ({ session_id: 's1', transcript_path: '/t', cwd: '/r', tool_input: { subject } });
+  const sub = (tool, subject, pre) => h.ctx.thBreach(p(subject), tool, pre).sub;
+  const long = 'Rebuild the settlement report exporter for the new tax rules of the coming year and its archive';
+  const saved = 'T-3 [P2] ' + long, fresh = 'T-9 [P1] ' + long + ' too';
+  h.seed('s1', [row(3, long)]);
+  for (const pre of [true, false]) {
+    assert.equal(sub('TaskCreate', INDEX + ' '.repeat(SUBJECT_MAX), pre), null);
+    assert.equal(sub('TaskUpdate', INDEX + ' '.repeat(SUBJECT_MAX), pre), null);
+  }
+  assert.equal(sub('TaskCreate', saved, true), null, 'also with taskListEnforce = block, which judges the length before the load order');
+  assert.equal(sub('TaskCreate', long, true), null, 'the bare saved title');
+  assert.ok(sub('TaskCreate', fresh, true) > SUBJECT_MAX);
+  assert.ok(sub('TaskCreate', 'T-3 [P2] ' + long + ' reworded', true) > SUBJECT_MAX);
+  assert.equal(h.create(saved), null);
+  assert.equal(h.create(fresh), null);
+  assert.equal(sub('TaskCreate', saved, false), null);
+  assert.ok(sub('TaskCreate', fresh, false) > SUBJECT_MAX, 'the row a new task just made is not a saved one');
+});
