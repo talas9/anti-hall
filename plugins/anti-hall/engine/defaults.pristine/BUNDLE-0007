@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	183342	db721fb07e8c3b5551d470151d4789f71d670af9155ad9e9b626ebf6b658f0a0
+engine.toml	184685	fe622140ba04b1eb1c866e2c07b3f70229e257bb8afa0d8c19077088d12dda53
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -567,6 +567,38 @@ doc = "A worker that makes no progress on its request for longer than this trips
 value = 8000
 env = "AH_ENGINE_STUCK_MS"
 unit = "ms"
+
+[daemon.step_breadcrumb]
+doc = "How the stuck-worker line names a step before the first check: writing the crash breadcrumb."
+value = "writing the crash breadcrumb"
+
+[daemon.step_consent]
+doc = "How the stuck-worker line names a step before the first check: recording the owner's turn."
+value = "recording the owner's turn"
+
+[daemon.step_spawn]
+doc = "How the stuck-worker line names a step before the first check: linking an agent launch."
+value = "linking an agent launch"
+
+[daemon.step_project]
+doc = "How the stuck-worker line names a step before the first check: finding the project of the directory."
+value = "finding the project of the directory"
+
+[daemon.step_ghrt]
+doc = "How the stuck-worker line names a step before the first check: noting the directory for the GitHub poller."
+value = "noting the directory for the GitHub poller"
+
+[daemon.step_transcript]
+doc = "How the stuck-worker line names a step before the first check: reading the transcript size."
+value = "reading the transcript size"
+
+[daemon.step_delivery]
+doc = "How the stuck-worker line names a step before the first check: noting the reaction to a delivery."
+value = "noting the reaction to a delivery"
+
+[daemon.step_stopmemo]
+doc = "How the stuck-worker line names a step before the first check: computing the Stop memo key."
+value = "computing the Stop memo key"
 
 [daemon.stall_ms]
 doc = "An accept loop silent for longer than this trips a drain and exit. R0: multiplied by the watchdog's load factor (daemon.watchdog_load_scale_max_permille), as daemon.stuck_ms is."

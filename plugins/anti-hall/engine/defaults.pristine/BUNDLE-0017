@@ -1320,17 +1320,24 @@ doc = "The outcomes of the metric stop_channel, in the order the telemetry summa
 value = ["emitted", "over_k", "over_total", "limit_clamped", "no_background_field", "background_pending", "transcript_unreadable", "over_length", "blocked_kept"]
 |AH-END
 |AH-ENTRY-0
-stopmemo.toml	2789	f2be8606181516cc00500ec2b9ab340044690d72570dbec0f53cc88ff071471d
+stopmemo.toml	3385	756573d44cc291f33ed202c556b851acca4c3ebd47e8bb56e4dc59f72a77a5ad
 # #857 R5/R6: the Stop memo (src/dispatch/stopmemo.rs). A Stop dispatch whose every check answered quiet (allow, no output) is
 # remembered per session by a key of the request and the state it read; a repeated Stop with an unchanged key returns that answer
 # without running the checks. Any new transcript bytes, a changed task or settings file, a config reload or the ttl miss. A block or an
 # advisory is never remembered (a repeated block escalates). Every value lives here.
 
 [stopmemo.enabled]
-doc = "1 = a repeated Stop whose key is unchanged and whose last answer was quiet is answered from the memo; 0 = every Stop runs its checks."
-value = 1
+doc = "1 = a repeated Stop whose key is unchanged and whose last answer was quiet is answered from the memo; 0 = every Stop runs its checks and no key is computed. Off since T-381: the key stats every entry of the stamp paths before the first check, a cold walk of one folder of 6,566 files took 5.2 s, and the live counter metric.stopmemo held 40,582 misses, 18,518 stored answers and no hit, so the memo only cost."
+value = 0
 min = 0
 max = 1
+env = "AH_ENGINE_STOPMEMO"
+
+[stopmemo.max_dir_entries]
+doc = "The most entries of one directory in stopmemo.stamp_paths that are stamped. A directory holding more makes the memo not apply to that Stop: a partial stamp could repeat an outdated answer."
+value = 512
+min = 1
+max = 100000
 
 [stopmemo.events]
 doc = "The events the memo applies to."
@@ -1359,7 +1366,7 @@ doc = "The environment variable that names the home directory the stamp paths st
 value = "HOME"
 
 [stopmemo.stamp_paths]
-doc = "Paths whose state is part of the key ({home}, {session_id}). A directory is stamped by the name, size and modification time of each entry in it, a file by its size and modification time; a missing path stamps as absent. Task lists, anti-hall settings, and the state the Stop checks that can block read outside the transcript: the runtime escalations and the runtime block counts (silent-agent-nudge), the devswarm summaries and parent-gate replies (devswarm-parent-gate)."
+doc = "Paths whose state is part of the key ({home}, {session_id}). A directory is stamped by the name, size and modification time of each entry in it (at most stopmemo.max_dir_entries), a file by its size and modification time; a missing path stamps as absent. Task lists, anti-hall settings, and the state the Stop checks that can block read outside the transcript: the runtime escalations and the runtime block counts (silent-agent-nudge), the devswarm summaries and parent-gate replies (devswarm-parent-gate)."
 value = ["{home}/.claude/tasks/{session_id}", "{home}/.claude/tasks/session-{session_id}", "{home}/.anti-hall/settings.json", "{home}/.claude/settings.json", "{home}/.anti-hall/agent-tracker/runtime-escalations.json", "{home}/.anti-hall/ah-engine/runtime-block-stops.json", "{home}/.anti-hall/devswarm/summaries", "{home}/.anti-hall/devswarm/parent-gate"]
 
 [stopmemo.outcome_hit]

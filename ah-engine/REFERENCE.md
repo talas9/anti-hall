@@ -324,6 +324,7 @@ Every `AH_ENGINE_*` variable the engine or its wrappers read. A variable that ov
 | `AH_ENGINE_STALL_MS` | `daemon.stall_ms` | An accept loop silent for longer than this trips a drain and exit. R0: multiplied by the watchdog's load factor (daemon.watchdog_load_scale_max_permille), as daemon.stuck_ms is. |
 | `AH_ENGINE_START_STALL_MS` | `daemon.start_stall_ms` | How long a starting daemon may take from its start to the accept loop's first round (database open, spool drain, scheduler and wiring start) before the watchdog calls it stalled and restarts it. Longer than daemon.stall_ms because start-up work is not the accept loop and a loaded machine slows it; once the loop has run, daemon.stall_ms applies, and a loop that has returned (a clean drain) is never judged. R0: multiplied by the watchdog load factor (daemon.watchdog_load_scale_max_permille), as daemon.stall_ms is. |
 | `AH_ENGINE_STATUSLINE_DEADLINE_MS` | `statusline.total_deadline_ms` | Longest the whole status line run may take, input wait included, in milliseconds. Past it the first line already rendered is printed and the run ends, and every step's own limit (git, base command) is cut to what is left, so a loaded machine costs a late second line, never a status line the host has stopped waiting for. Set it just under the host's own wait. |
+| `AH_ENGINE_STOPMEMO` | `stopmemo.enabled` | 1 = a repeated Stop whose key is unchanged and whose last answer was quiet is answered from the memo; 0 = every Stop runs its checks and no key is computed. Off since T-381: the key stats every entry of the stamp paths before the first check, a cold walk of one folder of 6,566 files took 5.2 s, and the live counter metric.stopmemo held 40,582 misses, 18,518 stored answers and no hit, so the memo only cost. |
 | `AH_ENGINE_STUCK_MS` | `daemon.stuck_ms` | A worker that makes no progress on its request for longer than this trips a drain and exit (a hung worker). Progress is a check starting or finishing and the script interpreter running, so a worker a loaded machine only slows down is not stuck; the time without progress is what a blocked host call (a lock, a child process, a disk sync) adds. R0: multiplied by the watchdog's load factor (daemon.watchdog_load_scale_max_permille); an exit taken under load (health.load_exit_per_core_permille) does not count toward the crash-loop rule. |
 | `AH_ENGINE_TELEMETRY_FLUSH_MS` | `telemetry.flush_ms` | How often the recorder's counters and events are stored in hot.db, and at shutdown. A kill -9 loses at most this much (the data recorded since the last flush). |
 | `AH_ENGINE_TELEMETRY_ROLLUP_MS` | `schedule.telemetry_rollup_ms` | Interval of the telemetry rollup job (D78); 0 turns it off. |
@@ -656,6 +657,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `daemon.stall_ms` | `5000` | `AH_ENGINE_STALL_MS` | ms | An accept loop silent for longer than this trips a drain and exit. R0: multiplied by the watchdog's load factor (daemon.watchdog_load_scale_max_permille), as daemon.stuck_ms is. |
 | `daemon.start_fail_exit_code` | `78` |  |  | Exit status when the daemon cannot start (sysexits EX_CONFIG, 78). |
 | `daemon.start_stall_ms` | `60000` | `AH_ENGINE_START_STALL_MS` | ms | How long a starting daemon may take from its start to the accept loop's first round (database open, spool drain, scheduler and wiring start) before the watchdog calls it stalled and restarts it. Longer than daemon.stall_ms because start-up work is not the accept loop and a loaded machine slows it; once the loop has run, daemon.stall_ms applies, and a loop that has returned (a clean drain) is never judged. R0: multiplied by the watchdog load factor (daemon.watchdog_load_scale_max_permille), as daemon.stall_ms is. |
+| `daemon.step_breadcrumb` | `writing the crash breadcrumb` |  |  | How the stuck-worker line names a step before the first check: writing the crash breadcrumb. |
+| `daemon.step_consent` | `recording the owner's turn` |  |  | How the stuck-worker line names a step before the first check: recording the owner's turn. |
+| `daemon.step_delivery` | `noting the reaction to a delivery` |  |  | How the stuck-worker line names a step before the first check: noting the reaction to a delivery. |
+| `daemon.step_ghrt` | `noting the directory for the GitHub poller` |  |  | How the stuck-worker line names a step before the first check: noting the directory for the GitHub poller. |
+| `daemon.step_project` | `finding the project of the directory` |  |  | How the stuck-worker line names a step before the first check: finding the project of the directory. |
+| `daemon.step_spawn` | `linking an agent launch` |  |  | How the stuck-worker line names a step before the first check: linking an agent launch. |
+| `daemon.step_stopmemo` | `computing the Stop memo key` |  |  | How the stuck-worker line names a step before the first check: computing the Stop memo key. |
+| `daemon.step_transcript` | `reading the transcript size` |  |  | How the stuck-worker line names a step before the first check: reading the transcript size. |
 | `daemon.stuck_ms` | `8000` | `AH_ENGINE_STUCK_MS` | ms | A worker that makes no progress on its request for longer than this trips a drain and exit (a hung worker). Progress is a check starting or finishing and the script interpreter running, so a worker a loaded machine only slows down is not stuck; the time without progress is what a blocked host call (a lock, a child process, a disk sync) adds. R0: multiplied by the watchdog's load factor (daemon.watchdog_load_scale_max_permille); an exit taken under load (health.load_exit_per_core_permille) does not count toward the crash-loop rule. |
 | `daemon.thread_restart_backoff_ms` | `100` |  | ms | Sleep before a supervised daemon service thread restarts after a panic. |
 | `daemon.thread_restart_max` | `3` |  |  | Panics a daemon service thread may recover from before the daemon requests a clean restart. |
@@ -13335,6 +13344,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.log_none_label` | `(none)` |  |  | The roll-up key of an entry without a component or a level. |
 | `devswarm_cli.log_rotated_file` | `devswarm.jsonl.1` |  |  | The rotated shared log file under the logs directory. |
 | `devswarm_cli.logs_default_limit` | `50` |  |  | How many entries a logs call returns without --limit. |
+| `devswarm_cli.mailbox_check_interval_ms` | `60000` |  | ms | Milliseconds between two terminal lists asked for the same mailbox question (workspace, recorded handle, caller's handle) after a child's turn. Kept in memory by the running daemon. |
+| `devswarm_cli.mailbox_check_thread` | `ah-mailbox-check` |  |  | The name of the thread that judges a recorded mailbox after a child's turn (what `status --threads` and a stack sample call it). |
 | `devswarm_cli.merge_error_default` | `merge-into-source failed` |  |  | The `error` of a failed merge that carries no text of its own. |
 | `devswarm_cli.merge_error_unknown` | `unknown error` |  |  | The text after the colon in the broadcast of a failed merge that carries no error. |
 | `devswarm_cli.merge_summary_failed` | `merge-into-source failed: {error}` |  |  | The broadcast text after a failed merge. {error}. |
@@ -13491,7 +13502,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.notice_walk_levels` | `64` |  |  | How many directory levels up from the working directory the maintainer-notice post looks for the anti-hall plugin manifest. |
 | `devswarm_cli.op_promoted` | `unclaimed-session-promoted` |  |  | The central-log operation of a promotion of an unclaimed session to a real one. |
 | `devswarm_cli.op_send_cc` | `send-cc-primary` |  |  | The central-log operation of the copy to the Primary. |
-| `devswarm_cli.op_terminal_list` | `terminal.list` |  |  | The read op of the native harness that lists every open terminal, asked by a register that finds another terminal's mailbox handle in the record. |
+| `devswarm_cli.op_terminal_list` | `terminal.list` |  |  | The read op of the native harness that lists every open terminal, asked by a register, or after a child's turn, that finds another terminal's mailbox handle in the record. |
 | `devswarm_cli.plan_bullet_chars` | `-*` |  |  | The characters that may bullet a numbered step line (`- 1. text`). |
 | `devswarm_cli.plan_event_extra` | `extra` |  |  | The supervision event recorded when `scope add` changes the extras. |
 | `devswarm_cli.plan_event_plan` | `plan` |  |  | The supervision event recorded when `plan set` creates a plan. |
@@ -16513,14 +16524,15 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `stopmemo.enabled` | `1` |  |  | 1 = a repeated Stop whose key is unchanged and whose last answer was quiet is answered from the memo; 0 = every Stop runs its checks. |
+| `stopmemo.enabled` | `0` | `AH_ENGINE_STOPMEMO` |  | 1 = a repeated Stop whose key is unchanged and whose last answer was quiet is answered from the memo; 0 = every Stop runs its checks and no key is computed. Off since T-381: the key stats every entry of the stamp paths before the first check, a cold walk of one folder of 6,566 files took 5.2 s, and the live counter metric.stopmemo held 40,582 misses, 18,518 stored answers and no hit, so the memo only cost. |
 | `stopmemo.events` | `Stop` |  |  | The events the memo applies to. |
 | `stopmemo.home_env` | `HOME` |  |  | The environment variable that names the home directory the stamp paths start from. |
+| `stopmemo.max_dir_entries` | `512` |  |  | The most entries of one directory in stopmemo.stamp_paths that are stamped. A directory holding more makes the memo not apply to that Stop: a partial stamp could repeat an outdated answer. |
 | `stopmemo.max_sessions` | `64` |  |  | How many sessions the memo keeps (the oldest is dropped past it). |
 | `stopmemo.outcome_hit` | `hit` |  |  | Metric stopmemo outcome label: a Stop was answered from the memo. |
 | `stopmemo.outcome_miss` | `miss` |  |  | Metric stopmemo outcome label: a Stop ran its checks (no memo, or its key changed). |
 | `stopmemo.outcome_stored` | `stored` |  |  | Metric stopmemo outcome label: a quiet Stop answer was remembered. |
-| `stopmemo.stamp_paths` | `8 items` |  |  | Paths whose state is part of the key ({home}, {session_id}). A directory is stamped by the name, size and modification time of each entry in it, a file by its size and modification time; a missing path stamps as absent. Task lists, anti-hall settings, and the state the Stop checks that can block read outside the transcript: the runtime escalations and the runtime block counts (silent-agent-nudge), the devswarm summaries and parent-gate replies (devswarm-parent-gate). |
+| `stopmemo.stamp_paths` | `8 items` |  |  | Paths whose state is part of the key ({home}, {session_id}). A directory is stamped by the name, size and modification time of each entry in it (at most stopmemo.max_dir_entries), a file by its size and modification time; a missing path stamps as absent. Task lists, anti-hall settings, and the state the Stop checks that can block read outside the transcript: the runtime escalations and the runtime block counts (silent-agent-nudge), the devswarm summaries and parent-gate replies (devswarm-parent-gate). |
 | `stopmemo.tail_bytes` | `65536` |  |  | How many bytes at the end of the transcript are hashed into the key (its length is always part of it). |
 | `stopmemo.ttl_ms` | `30000` |  |  | How long one remembered answer stays valid, in milliseconds (state no stamp covers, such as time passing, cannot outlive this). |
 
