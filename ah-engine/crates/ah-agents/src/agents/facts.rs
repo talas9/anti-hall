@@ -74,6 +74,7 @@ pub(super) fn ingest_open(a: &mut Agent, now: u64, mut f: &std::fs::File, len: u
             kind: a.kind.clone(),
             parent: a.parent.clone(),
             name: a.name.clone(),
+            alias: a.alias.clone(),
             path: a.path.clone(),
             source: a.source.clone(),
             first_seen: a.first_seen,

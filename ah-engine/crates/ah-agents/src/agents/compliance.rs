@@ -185,8 +185,37 @@ pub fn running_jobs(a: &Agent, now: u64) -> bool {
     a.bg_ids.values().any(|t| age_within(now, *t, lim("bg_bash_ms")))
 }
 
+/// The names a task's owner text holds: the whole text, then each part of it split at `nudges.owner_match.separators` with any
+/// parenthesized note dropped ("reader (delta check)", "a, b").
+fn owner_names(owner: &str) -> Vec<String> {
+    let seps = defaults::raw("nudges.owner_match").get("separators").map(V::strings).unwrap_or_default();
+    let mut bare = String::new();
+    let mut depth = 0u32;
+    for ch in owner.chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => bare.push(ch),
+            _ => {}
+        }
+    }
+    let mut parts = vec![bare];
+    for sep in seps {
+        parts = parts.iter().flat_map(|p| p.split(sep)).map(str::to_string).collect();
+    }
+    let mut out = vec![owner.trim().to_string()];
+    out.extend(parts.iter().map(|p| p.trim().to_string()));
+    out.retain(|p| !p.is_empty());
+    out
+}
+
+/// Whether a task owner text names agent `s`, by its shown name, its launch name or its id (whole names only, never a substring).
+pub(super) fn answers_to(s: &Agent, owner: &str) -> bool {
+    owner_names(owner).iter().any(|p| *p == s.name || *p == s.id || *p == s.alias)
+}
+
 fn owner_live(st: &State, a: &Agent, owner: &str) -> bool {
-    !owner.is_empty() && st.agents.values().any(|s| s.id != a.id && !s.gone && !s.dead && running(s) && (s.name == owner || s.id == owner))
+    st.agents.values().any(|s| s.id != a.id && !s.gone && !s.dead && running(s) && answers_to(s, owner))
 }
 
 fn running_children(st: &State, a: &Agent) -> bool {
@@ -196,11 +225,12 @@ fn running_children(st: &State, a: &Agent) -> bool {
 /// A child of the session named `owner` has finished (state done): a task it owns has nobody on it, and a `blockedOn` reason that
 /// waits on it is stale (the 2026-11-23 incident: every open task carried a reason naming lanes that had finished, so nothing spoke for 8 h).
 pub fn owner_done(st: &State, a: &Agent, owner: &str) -> bool {
-    !owner.is_empty()
+    // a live agent of that name beats a finished one (a lane started again under the same name)
+    !owner_live(st, a, owner)
         && st
             .agents
             .values()
-            .any(|s| super::is_child(s) && s.parent == a.id && (s.name == owner || s.id == owner) && super::signals::state_of(s) == super::state_name("done"))
+            .any(|s| super::is_child(s) && s.parent == a.id && answers_to(s, owner) && super::signals::state_of(s) == super::state_name("done"))
 }
 
 /// A task held by a stated `blockedOn` reason, unless its owner is a finished child of the session (then the reason cannot still hold).
@@ -211,7 +241,7 @@ fn held_now(t: &Task, st: &State, a: &Agent) -> bool {
 /// The owner says only "the session itself" (`agent_tracker.report_to.names`: main, lead, ...) and no child of the session carries that
 /// name: like no owner at all, the task may be worked on by any lane the session runs (T-1170).
 fn owner_is_session(st: &State, a: &Agent, owner: &str) -> bool {
-    super::facts::lead_name(owner) && !st.agents.values().any(|s| super::is_child(s) && s.parent == a.id && (s.name == owner || s.id == owner))
+    super::facts::lead_name(owner) && !st.agents.values().any(|s| super::is_child(s) && s.parent == a.id && answers_to(s, owner))
 }
 
 /// An in-progress task nobody works on: its owner is not a running agent (no owner, or only the session itself as owner: no lane of the

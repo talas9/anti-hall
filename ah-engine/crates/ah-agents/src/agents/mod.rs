@@ -366,6 +366,9 @@ pub struct Agent {
     pub parent: String,
     /// A readable name.
     pub name: String,
+    /// The name its launch gave it (a subagent's `name` is its description): a task owner may use either.
+    #[serde(default)]
+    pub alias: String,
     /// Its working directory.
     pub cwd: String,
     /// Its transcript.

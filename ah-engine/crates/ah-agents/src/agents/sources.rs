@@ -32,6 +32,8 @@ pub struct Found {
     pub parent: String,
     /// Name of the entry.
     pub name: String,
+    /// The name its launch gave it, when the entry is shown by another text (a subagent is shown by its description).
+    pub alias: String,
     /// Path of the entry on disk.
     pub path: String,
     /// Last-modified time of the entry.
@@ -95,6 +97,7 @@ fn discover(
                         kind: kind_name("main"),
                         parent: stem.to_string(),
                         name: String::new(),
+                        alias: String::new(),
                         path: f.to_string_lossy().to_string(),
                         mtime: m,
                         team: String::new(),
@@ -116,6 +119,7 @@ fn discover(
                         kind: if mate { kind_name("teammate") } else { kind_name("subagent") },
                         parent: name.clone(),
                         name: if mate { text(mf.str_field("name")) } else { text(super::tr("description")) },
+                        alias: text(mf.str_field("name")),
                         path,
                         mtime: m,
                         team: text(mf.str_field("team")),
@@ -670,6 +674,9 @@ pub fn refresh(env: &Env, st: &mut State) -> Listing {
         }
         if !f.name.is_empty() {
             a.name = f.name;
+        }
+        if !f.alias.is_empty() {
+            a.alias = f.alias;
         }
         if f.kind == kind_name("codex") {
             a.kind = f.kind.into();

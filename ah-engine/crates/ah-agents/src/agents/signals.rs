@@ -430,7 +430,7 @@ fn drift(a: &Agent, st: &State, tasks: &[Task]) -> Option<Raised> {
     let task = (!a.step_task.is_empty()).then(|| tasks.iter().find(|t| t.id == a.step_task)).flatten();
     if let Some(t) = task
         && !t.owner.is_empty()
-        && st.agents.values().any(|o| super::is_child(o) && o.parent == a.id && !o.gone && !o.dead && !o.finished && (o.name == t.owner || o.id == t.owner))
+        && st.agents.values().any(|o| super::is_child(o) && o.parent == a.id && !o.gone && !o.dead && !o.finished && compliance::answers_to(o, &t.owner))
     {
         crate::metrics::bump("agent_signal_exempt", &[("signal", "drift"), ("reason", "step_owned_elsewhere")]);
         return None;
