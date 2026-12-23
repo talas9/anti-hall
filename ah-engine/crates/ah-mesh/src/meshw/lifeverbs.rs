@@ -1811,6 +1811,14 @@ mod tests {
         assert_eq!(run_from("older", "register", &id, "term_gone"), answer("updated", "", "term_new"));
         assert_eq!(run_from("older", "register", &id, "term_live"), answer(kept, "live", "term_live"), "another session never takes a live mailbox");
         assert_eq!(run_from("older", "register", &id, "chat-old"), answer("updated", "", "term_new"), "a replacement lead still replaces a chat");
+        // the turn hook's session transition keeps the same rule
+        let turn = |recorded: &str| {
+            let mut d = OVal::parse(&serde_json::json!({"sessionId": "older", "mailboxHandle": recorded}).to_string()).unwrap();
+            crate::meshw::pull::register_mailbox_on_turn(&lead, &id, &mut d, Some("same"));
+            d.get("mailboxHandle").map(js_text).unwrap_or_default()
+        };
+        assert_eq!(turn("term_live"), "term_live", "a turn never takes a live mailbox");
+        assert_eq!(turn("term_gone"), "term_new");
     }
 
     /// `ensure --id X` names the positional form that works; an unsafe or missing id keeps the plain error.
