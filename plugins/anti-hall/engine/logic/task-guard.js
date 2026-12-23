@@ -471,6 +471,7 @@ function tgDecideCore(p, mode, pending) {
   var stateRel = ah.cfg('paths.base_dir') + '/' + ah.cfg('task_guard.state_prefix') + safeSession;
   tgAtSid = given === '' ? undefined : given;
   var tasks = tk.tasks(transcript, home, given === '' ? undefined : given);
+  pending.tasks = tasks; // read once per Stop: `tgEnforce` takes this list
   // the prune-the-list advisory is NOT here: a Stop hook's stderr at exit 0 never reaches the model (KB-claude-code-hooks.md, Stop row), so
   // it is delivered by task-tracker on UserPromptSubmit (additionalContext) instead
   var out = '';
@@ -581,7 +582,7 @@ function tgIdleRuleCount(idle, listed, skips, now) {
 // ---- the task-list enforcement at Stop: a capped block for an ignored prune advisory, and for a priority slot that is not P0-P3 ----
 // State: one small file per session, {prune: {n, blocks}, prio: {hash, blocks}}; a changed count or tag set starts a new window. A state
 // that cannot be written or read exactly lets the Stop through (fail-open: a block that cannot be counted could never end).
-function tgEnforce(p, out) {
+function tgEnforce(p, out, seen) {
   var pruneOn = ah.settings.bool('task_guard.prune_block_setting'), prioOn = ah.settings.bool('task_guard.priority_check_setting');
   // GH #762: completed tasks left in the list past the age are ordered deleted; at Stop that is a block, only with handover.taskListEnforce = block
   var orderOn = dord.on() && ah.settings.enum('ctxbudget.set_h_task_enforce') === 'block';
@@ -591,7 +592,7 @@ function tgEnforce(p, out) {
   var given = p.session_id ? String(p.session_id) : '';
   var sessionId = given === '' ? ah.sha1(transcript).slice(0, ah.cfgNum('task_guard.session_hash_len')) : given;
   tgAtSid = given === '' ? undefined : given;
-  var tasks = tk.tasks(transcript, home, given === '' ? undefined : given);
+  var tasks = seen !== undefined ? seen : tk.tasks(transcript, home, given === '' ? undefined : given);
   if (tasks.unsure) return null;
   var stateRel = ah.cfg('paths.base_dir') + '/' + ah.cfg('task_guard.enforce_state_prefix') + tk.safeKey(sessionId);
   var st = { prune: { n: -1, blocks: 0 }, prio: { hash: '', blocks: 0 } }, raw = null;
@@ -657,7 +658,7 @@ function decide(p) {
   var pending = {};
   var r = mode === 'off' ? 'allow' : tgDecideCore(p, mode, pending);
   if (r !== 'allow' && !pending.save && !(jx.isObj(r) && r.exact && !r.exact.out)) return r; // the open-task block stands first; a note does not
-  var e = tgEnforce(jx.isObj(p) ? p : {}, r === 'allow' ? '' : r.exact.err);
+  var e = tgEnforce(jx.isObj(p) ? p : {}, r === 'allow' ? '' : r.exact.err, pending.tasks);
   if (e !== null) return e;
   if (pending.save && !pending.save()) return tgExact(r.exact.err);
   return r;
