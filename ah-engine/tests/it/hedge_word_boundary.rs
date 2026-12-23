@@ -86,7 +86,7 @@ fn a_must_be_with_a_deadline_or_a_needed_ability_is_a_duty() {
         "The machine must be quiet before the run.",
         "The change must be live before any customer gets codes.",
         "The correction must be possible to undo. The gap is known because we measured it.",
-        "Crew must be able to add one there too.",
+        "Users must be able to add one there too.",
     ] {
         assert!(!hedged(text), "a duty: {text}");
     }
@@ -102,6 +102,63 @@ fn a_must_be_with_a_deadline_or_a_needed_ability_is_a_duty() {
         "It should be able to connect now.",
     ] {
         assert!(hedged(text), "a guess: {text}");
+    }
+}
+
+/// A time estimate says when something is expected. It needs a clock time or a duration, and a future word or a state something reaches.
+#[test]
+fn a_time_estimate_is_a_forecast_and_a_guess_beside_it_is_not() {
+    for text in [
+        "The code should be ready at about 23:15.",
+        "The build should be ready for the phones at about 19:50.",
+        "The build should be on TestFlight a little after 04:00.",
+        "All three should be done about 21:07.",
+        "It should be ready to merge at about **20:37** (the lane's estimate).",
+        "The run should be finished in 20 minutes.",
+        "The checks will probably finish later than 22:30 (my estimate).",
+        "The build will probably take 20 minutes.",
+        "I'll send the figures as soon as the run ends, probably around 02:35 to 02:40.",
+    ] {
+        assert!(!hedged(text), "a forecast: {text}");
+    }
+    for text in [
+        "The code should be ready.",
+        "It should be done by now.",
+        "The bug should be fixed in 0.3.67.",
+        "The bug should be fixed at 20:15.",
+        "The server should be live since 23:15.",
+        "The cache should be warm at 20:15.",
+        "It crashed, probably around 18:47.",
+        "It crashed as soon as the run started, probably around 18:47.",
+        "It will not come back: it died, probably around 18:47.",
+        "I'll explain why it died, probably around 18:47.",
+        "I'll say it plainly, the lock failed, probably at 20:15.",
+        "It will probably fail after 30 minutes.",
+        "The final size will probably be close to 65 mm.",
+        "The code should be ready at about 23:15; the cache is probably stale.",
+    ] {
+        assert!(hedged(text), "a guess: {text}");
+    }
+}
+
+/// guards.speculationForecast off: a time estimate is held like any hedge.
+#[test]
+fn a_time_estimate_is_held_with_the_forecast_switch_off() {
+    let text = "The code should be ready at about 23:15.";
+    for (value, held) in [("0", true), ("1", false)] {
+        let home = testtmp::path(format!("ah-forecast-{}-{value}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let tp = home.join("transcript.jsonl");
+        let user = json!({"type":"user","message":{"role":"user","content":"When?"}});
+        let assistant = json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":text}]}});
+        std::fs::write(&tp, format!("{user}\n{assistant}\n")).unwrap();
+        let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap()), ("ANTIHALL_SPECULATION_FORECAST", value)]);
+        let payload = json!({"session_id":"forecast","last_assistant_message":text,"transcript_path":tp});
+        let got = script::run_forced("speculation-guard", &payload, &json!({}), "Stop", &env).expect("shipped script").expect("script verdict");
+        // keep: scratch test directory only
+        std::fs::remove_dir_all(home).unwrap();
+        let blocked = matches!(&got, Verdict::Block(_)) || matches!(&got, Verdict::Exact(e) if e.out.contains("\"block\""));
+        assert_eq!(blocked, held, "switch {value}: {got:?}");
     }
 }
 

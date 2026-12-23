@@ -308,7 +308,7 @@
 {"text": "According to the log the worker is live and tests pass.", "expect": "block", "source": "lane-wording"}
 {"text": "These are the lane's own figures.\n\n- 2,865 passed", "expect": "block", "source": "lane-wording"}
 {"text": "2,865 tests passing according to the server lane.", "expect": "block", "source": "lane-wording"}
-{"text": "Endpoint tests passed (worker report: analyze clean, 28 Dart + 5 Python); the review is running.", "expect": "allow", "source": "reporter-after"}
+{"text": "Endpoint tests passed (worker report: lint clean, two suites); the review is running.", "expect": "allow", "source": "reporter-after"}
 {"text": "Its tests pass on simulated phones, according to the helper.", "expect": "allow", "source": "reporter-after"}
 {"text": "The server change was live at 19:55, according to the #17 lane.", "expect": "allow", "source": "reporter-after"}
 {"text": "PR 12 is merged, the lane reports.", "expect": "allow", "source": "reporter-after"}

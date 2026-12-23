@@ -91,6 +91,18 @@ function sgObligation(text, start, end) {
   return sgT('speculation_guard.requirement_line_re', 'i', text.slice(ls, le < 0 ? text.length : le));
 }
 
+// A time estimate (speculation_guard.sw_forecast): the hedge at [start, end] speaks of when something is expected, by a row of
+// speculation_guard.forecast_rows on the clause before it and the rest of its sentence.
+function sgForecast(text, start, end) {
+  if (!ah.settings.bool('speculation_guard.sw_forecast')) return false;
+  var hedge = text.slice(start, end), rest = sgSentenceRest(text, end), before = text.slice(0, start);
+  var cuts = ah.re.findAll(ah.cfg('speculation_guard.forecast_cut_re'), 'i', before);
+  if (cuts.length) before = before.slice(cuts[cuts.length - 1][1]);
+  return ah.cfg('speculation_guard.forecast_rows').some(function (r) {
+    return ah.re.test(r.hedge, 'i', hedge) && ah.re.test(r.after, 'i', rest) && (r.before === '' || ah.re.test(r.before, 'i', before));
+  });
+}
+
 // An unhedged completion claim (speculation_guard.claim_markers): true when any pattern matches.
 function sgClaim(text) {
   var cl = ah.cfg('speculation_guard.claim_markers');
@@ -130,6 +142,7 @@ function sgHit(text) {
       // A question exempts only this occurrence. A later assertion can use the same words.
       if (sgQuestion(text, all[j][0], all[j][1])) continue;
       if (isModal && sgObligation(text, all[j][0], all[j][1])) continue;
+      if (sgForecast(text, all[j][0], all[j][1])) continue;
       if (sgLocalAck(text, all[j][1])) continue; // a hedge its own sentence labels honest, after it, is not a guess
       var hit = { text: text.slice(all[j][0], all[j][1]), at: all[j][0], promised: all[j][1] <= lastPromise };
       if (!hit.promised) return hit;
