@@ -1,6 +1,7 @@
 'use strict';
 // T-1136, T-1180: the order to prune completed tasks counts only what this session may delete (dord in lib/73-state.js): a task already
-// completed when the session first saw its list is an earlier session's; everything completed later is its own.
+// completed when the session first saw its list is an earlier session's; everything completed later is its own. In a shared list a hook of
+// this session must also have seen the task itself: an unowned one completed or created, an own agent's one created, updated or completed.
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const vm = require('node:vm');
@@ -212,7 +213,7 @@ test('in a shared list an unowned task another session completes is neither coun
 test('in a shared list an unowned task this session\'s subagent completes is ordered, and only that one', () => {
   const s = sharedOpen();
   s.list = tasks(2);
-  s.see('1', '1'); // the subagent\'s TaskUpdate, under this session id
+  s.see('1', '1'); // the subagent's TaskUpdate, under this session id
   assert.equal(s.count(s.list, 0.5), 1);
   assert.deepEqual(s.due(), ['1']);
 });
@@ -231,7 +232,7 @@ test('in a shared list an unowned task this session created stays its own, also 
   s.see(undefined, '1');
   s.list = tasks(2);
   assert.deepEqual(s.due(), ['1']);
-  s.forget('1'); // deleted: a reused id is not this session\'s
+  s.forget('1'); // deleted: a reused id is not this session's
   assert.deepEqual(s.due(), []);
 });
 
