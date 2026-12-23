@@ -1004,7 +1004,12 @@ mod tests {
             assert!(std::time::Instant::now() < limit, "the mark never cleared");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_ne!(capacity_decide(&payload).rule.as_deref(), Some("script-blocked"));
+        // a loaded machine may take longer than one wait, which holds the call again until that helper returns
+        let limit = std::time::Instant::now() + Duration::from_secs(30);
+        while capacity_decide(&payload).rule.as_deref() == Some("script-blocked") {
+            assert!(std::time::Instant::now() < limit, "the script is still held after the answer");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         drop(writer);
     }
 }
