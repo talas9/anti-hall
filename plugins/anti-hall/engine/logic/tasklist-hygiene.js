@@ -221,15 +221,18 @@ function twReadAbs(abs, sid) {
   if (raw === null) { twMetric('store_unreadable'); return null; }
   var r = jx.parse(raw);
   if (r.unsure || r.invalid || !jx.isObj(r.v) || r.v.format !== ah.cfgNum('task_window.store_format') || !Array.isArray(r.v.tasks)) { twMetric('store_unreadable'); return null; }
-  // a row bound to a tool call id (written before twLive left them out) was never tied to a task: read as a saved row without an id
+  // a row bound to a tool call id (written before twLive left them out) was never tied to a task: read as a saved row without an id,
+  // and saved so by the next caller that writes the store (`adopted`)
+  var healed = false;
   r.v.tasks.forEach(function (it) {
     if (!jx.isObj(it) || !it.id || twNative(it.id)) return;
     it.id = '';
+    healed = true;
     delete it.reservedAt;
     delete it.reservedBy;
     delete it.reservedIds;
   });
-  return { absent: false, v: r.v };
+  return { absent: false, v: r.v, adopted: healed };
 }
 
 // Each joining session merges its legacy store once. The source file remains intact.

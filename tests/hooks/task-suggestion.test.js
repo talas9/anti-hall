@@ -392,5 +392,26 @@ test('T-1184: a cut title leaves no open bracket and no dangling separator', () 
   const h = context();
   assert.equal(told(h.create('[P1] T-10 Build plan for the app and several phones (ONE.md, TWO.md)')), 'T-10 [P1] Build plan for the app and several phones');
   assert.ok(told(h.create('[P1] T-11 Build plan (first draft) for the app and several new phones, tablets')).includes('(first draft)'), 'a closed bracket stays');
+  assert.equal(told(h.create('[P1] T-13 Build plan for the app and the phones, (ONE.md, TWO.md)')), 'T-13 [P1] Build plan for the app and the phones');
   assert.notEqual(told(h.create('[P1] T-12 (' + 'x'.repeat(90))), 'T-12 [P1] ', 'never an empty title');
+});
+
+test('T-1184: seven creates of saved tasks in one message all pass, also over call ids an older engine stored; a refused one leaves nothing', () => {
+  const numbers = [1, 2, 3, 4, 5, 6, 7], subjects = numbers.map((n) => `T-${n} [P2] Saved ${n}`);
+  for (const stored of ['', PENDING]) {
+    const h = context();
+    h.seed('s1', numbers.map((n) => row(n, 'Saved ' + n, { state: n <= 5 ? 'window' : 'backlog', id: stored && stored + n })), { resumed: true });
+    // the transcript already shows all seven calls, and an eighth that is refused
+    h.ctx.liveTasks = subjects.concat('T-3 [P2] Reworded').map((content, i) => ({ id: PENDING + i, content, status: 'pending' }));
+    assert.ok(h.create('T-3 [P2] Reworded').what, 'a reworded title is still refused');
+    assert.deepEqual(h.saved('s1').tasks.map((t) => [t.n, t.title]), numbers.map((n) => [n, 'Saved ' + n]), 'no row added or renamed');
+    assert.ok(h.saved('s1').tasks.every((t) => !String(t.id).startsWith('toolu_') && !t.reservedAt));
+    for (const s of subjects) {
+      const r = h.create(s);
+      assert.ok(r === null || r.notice, s + ': ' + JSON.stringify(r));
+      // the first create makes the native list: the six others are judged against it, no longer against the transcript
+      if (s === subjects[0]) h.ctx.liveTasks = [{ id: '1', content: s, status: 'pending', owner: '' }];
+    }
+    assert.deepEqual(h.saved('s1').tasks.map((t) => t.id), ['1', '', '', '', '', '', '']);
+  }
 });

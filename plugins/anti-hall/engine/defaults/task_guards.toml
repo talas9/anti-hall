@@ -2208,7 +2208,7 @@ value = ", rest in description"
 
 [task_window.cut_tail_re]
 doc = "Regex source removed from the end of a title that was cut to fit: a bracket left open with what follows it, and separators."
-value = '\s*(?:\([^()]*|\[[^\[\]]*|[,;:&·–-]+)$'
+value = '(?:\s*(?:\([^()]*|\[[^\[\]]*|[,;:&·–-]))+$'
 
 [task_window.desc_detail]
 doc = "Saved-details line of a refusal whose title was cut; `{title}` the whole title."
@@ -2437,11 +2437,11 @@ doc = "Do instead for task_window.what_live_as; `{n}` the created number, `{m}` 
 value = "update T-{m} (taskId={id}) instead of creating T-{n}."
 
 [task_window.what_projection_failed]
-doc = "Advisory fallback when projection fails or protected native tasks exceed the cap. All native records remain recoverable and the native list may exceed taskWindowSize until reconciliation succeeds. `{skill}` is the reconciliation skill."
+doc = "Advisory fallback when projection fails or protected native tasks exceed the cap. All native records remain recoverable and the native list may exceed taskWindowSize until reconciliation succeeds."
 value = "Task store saved; native window update is pending."
 
 [task_window.instead_projection_failed]
-doc = "Action for the projection failed task-window notice."
+doc = "Action for the projection failed task-window notice; `{skill}` is the reconciliation skill."
 value = "Run {skill} to retry the native window update."
 
 [task_window.what_backlog_unsaved]
@@ -2518,7 +2518,7 @@ value = "TaskCreate subject=\"{subject}\" (load the saved window first)"
 
 [task_window.drift_detail]
 doc = "Details line: the saved window subjects to create, in order; `{list}` joined by task_window.drift_sep."
-value = "Load these saved window tasks first: {list}\nCreate no backlog line: it is written for you."
+value = "Load these saved window tasks first: {list}\nCreate no backlog line: the guard writes it after the first task call, unless a notice tells you to keep it."
 
 [task_window.drift_sep]
 doc = "Separator of the saved window subjects in the drift details."
