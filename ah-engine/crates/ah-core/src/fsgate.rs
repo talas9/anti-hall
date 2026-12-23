@@ -161,6 +161,11 @@ fn guarded(path: &Path) -> Option<(Place, PathBuf)> {
     place_of(&real).map(|place| (place, real))
 }
 
+/// Whether an open of `path` is gated: it leads into a guarded place.
+pub fn guards(path: &Path) -> bool {
+    guarded(path).is_some()
+}
+
 /// The state of one place that has had a stuck helper.
 struct Mark {
     stuck: u64,
