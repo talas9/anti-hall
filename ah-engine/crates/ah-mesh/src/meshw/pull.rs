@@ -269,6 +269,17 @@ pub fn register_mailbox(inv: &Inv, id: &str, desc: &mut OVal, session: Option<&s
     }
 }
 
+/// [`register_mailbox`] for a turn of a running session: the same, but a session transition never takes a terminal's mailbox that is
+/// open or cannot be proven closed (T-1178). The explicit register does this itself, after its own flags.
+pub fn register_mailbox_on_turn(inv: &Inv, id: &str, desc: &mut OVal, session: Option<&str>) {
+    let key = defaults::text("mesh_write.field_mailbox_handle");
+    let before = desc.clone();
+    register_mailbox(inv, id, desc, session);
+    if field_str(&before, key) != field_str(desc, key) {
+        crate::meshw::rebind::settle(inv, id, &before, desc);
+    }
+}
+
 /// Refuse an Orca pull unless a caller mailbox or its resolved workspace matches the registered handle.
 pub(super) fn mailbox_mismatch(inv: &Inv, id: &str, ensured: &OVal) -> Option<OVal> {
     let harness = hivecontrol::harness_for(&inv.env).filter(|h| h.name == defaults::text("mesh_write.native_harness"))?;

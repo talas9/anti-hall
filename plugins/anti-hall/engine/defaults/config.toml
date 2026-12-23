@@ -125,6 +125,18 @@ value = "Config file {path}: {key}: {detail}"
 doc = "Event-log detail when a new config version became active."
 value = "config version {version} active ({changed} settings changed)"
 
+[msg.cfg_log_root_moved]
+doc = "Event-log detail when the daemon's plugin root moved. Placeholders: {old}, {new}, {named} (the root the request named), {request}."
+value = "plugin root moved from {old} to {new}; {named} was named by {request}"
+
+[msg.cfg_log_root_request]
+doc = "How a hook request is named in msg.cfg_log_root_moved. Placeholders: {event}, {session}, {pid}."
+value = "a {event} hook request (session {session}, pid {pid})"
+
+[msg.cfg_log_root_start]
+doc = "How a daemon start is named in msg.cfg_log_root_moved. Placeholder: {reason}."
+value = "the daemon start ({reason})"
+
 [msg.cfg_log_pending]
 doc = "Event-log detail when an edit changed settings that only apply at the next start."
 value = "restart needed for: {keys}"

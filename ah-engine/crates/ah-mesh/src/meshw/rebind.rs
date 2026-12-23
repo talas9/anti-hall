@@ -1,9 +1,10 @@
-//! Which mailbox a `mesh register` over an existing record leaves in it (T-1169).
+//! Which mailbox a `mesh register` over an existing record leaves in it (T-1169, T-1178).
 //!
 //! A lead that comes back in a new terminal has a new Orca mailbox handle, and the record keeps the old one while the session id is the
 //! same (`pull::register_mailbox` changes a binding on a session transition only), so the mail pull refuses it and mail goes to a closed
 //! terminal. An explicit register moves the binding when the caller stands in that very workspace and the old terminal is proven closed.
-//! Otherwise the binding stays and the answer says why. Only the recorded handle changes: imported mail lives in the workspace's own inbox
+//! Otherwise the binding stays and the answer says why. A session transition (`pull::register_mailbox`) does not override this for a
+//! terminal's handle: another session of the same workspace must not take the mailbox of an open terminal. Only the recorded handle changes: imported mail lives in the workspace's own inbox
 //! file and store partition, and the import dedupe hash is taken under the workspace, so nothing already imported is lost or counted twice.
 use crate::checks::guardkit::ojson::OVal;
 use crate::defaults;
@@ -99,22 +100,30 @@ fn open_terminals(h: &crate::harness::Harness) -> Option<Vec<String>> {
     out.rows.iter().map(|r| r.get(field).and_then(serde_json::Value::as_str).map(str::to_string)).collect()
 }
 
-/// Settle the mailbox handle of `desc`, the record of `id` as an explicit register is about to write it: the caller's own handle when the
-/// verdict is to rebind, else unchanged. Returns why a different handle was kept, with that handle.
-pub(super) fn settle(inv: &Inv, id: &str, desc: &mut OVal) -> Option<(Kept, String)> {
+/// Settle the mailbox handle of `desc`, the record of `id` as an explicit register is about to write it over `existing`: the caller's
+/// own handle when the verdict is to rebind; the recorded one, also over a session transition that already replaced a terminal's handle,
+/// when it is to be kept. Returns why a different handle was kept, with that handle.
+pub(super) fn settle(inv: &Inv, id: &str, existing: &OVal, desc: &mut OVal) -> Option<(Kept, String)> {
     let key = defaults::text("mesh_write.field_mailbox_handle");
     let harness = hivecontrol::harness_for(&inv.env).filter(|h| h.name == defaults::text("mesh_write.native_harness"))?;
-    let recorded = pull::field_str(desc, key)?;
+    let recorded = pull::field_str(existing, key)?;
+    let prefix = defaults::text("devswarm_cli.terminal_handle_prefix");
+    // only a terminal can be proven open or closed; a session transition's move of any other handle stands
+    if pull::field_str(desc, key).as_deref() != Some(recorded.as_str()) && !recorded.starts_with(prefix) {
+        return None;
+    }
     let caller = crate::harness::detect::for_request_current_in(&inv.env, Some(&inv.cwd));
     let own: Vec<&str> = harness.file.mailbox_identity.iter().filter_map(|field| hivecontrol::identity_of(&caller, field)).collect();
-    let prefix = defaults::text("devswarm_cli.terminal_handle_prefix");
     match verdict(Some(&recorded), &own, caller.workspace_id(), id, prefix, || open_terminals(&harness)) {
         Verdict::Same => None,
         Verdict::Rebind => {
             desc.set(key, OVal::Str((*own.first()?).to_string()));
             None
         }
-        Verdict::Keep(why) => Some((why, recorded)),
+        Verdict::Keep(why) => {
+            desc.set(key, OVal::Str(recorded.clone()));
+            Some((why, recorded))
+        }
     }
 }
 

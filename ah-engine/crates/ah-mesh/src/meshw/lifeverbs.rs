@@ -815,8 +815,10 @@ fn register_locked(inv: &Inv, id: &str, op: &str, f: &RegFlags, require_new: boo
         }
         desc.set("ownerKey", s_val(&current.clone().unwrap_or_else(|| crate::meshw::send::hash_from_workspace_id(id))));
         // an explicit register of an existing record; a Primary's seat has its own live-holder check
-        if existing.is_some() && primary.is_none() {
-            mailbox_kept = crate::meshw::rebind::settle(inv, id, &mut desc);
+        if let Some(before) = existing.as_ref()
+            && primary.is_none()
+        {
+            mailbox_kept = crate::meshw::rebind::settle(inv, id, before, &mut desc);
         }
         let action = match (&existing, &mailbox_kept) {
             (None, _) => defaults::text("devswarm_cli.action_registered"),
@@ -1783,10 +1785,10 @@ mod tests {
         lead.env.insert("ORCA_TERMINAL_HANDLE".into(), "term_new".into());
         let id = crate::harness::load::sha256_hex(format!("repo::{}", std::fs::canonicalize(&home).unwrap().display()).as_bytes());
         let rel = |id: &str| format!(".anti-hall/devswarm/workspaces/{id}.json");
-        let run = |verb: &str, id: &str, recorded: &str| {
+        let run_from = |was: &str, verb: &str, id: &str, recorded: &str| {
             // the owner key a register outside a repository writes: the id's own legacy bucket
             let owner = crate::meshw::send::hash_from_workspace_id(id);
-            let desc = serde_json::json!({"id": id, "worktreePath": home, "sessionId": "same", "ownerKey": owner, "mailboxHandle": recorded});
+            let desc = serde_json::json!({"id": id, "worktreePath": home, "sessionId": was, "ownerKey": owner, "mailboxHandle": recorded});
             put(&home, &rel(id), &desc.to_string());
             let args = argv(&[verb, id, "--worktree", home.to_str().unwrap(), "--session", "same"]);
             let answered = if verb == "ensure" { ensure(&lead, &args) } else { register(&lead, &args) };
@@ -1796,6 +1798,7 @@ mod tests {
             assert_eq!(out.get("ok"), Some(&OVal::Bool(true)), "{}", out.stringify());
             (text(&out, "action"), text(&out, "reason"), text(&saved, "mailboxHandle"))
         };
+        let run = |verb: &str, id: &str, recorded: &str| run_from("same", verb, id, recorded);
         let answer = |a: &str, r: &str, h: &str| (a.to_string(), r.to_string(), h.to_string());
         let kept = defaults::text("devswarm_cli.action_mailbox_kept");
         assert_eq!(run("register", &id, "term_gone"), answer("updated", "", "term_new"));
@@ -1804,6 +1807,18 @@ mod tests {
         assert_eq!(run("register", "other", "term_gone"), answer(kept, "foreign", "term_gone"));
         assert_eq!(run("register", &id, "term_new"), answer("updated", "", "term_new"));
         assert_eq!(run("ensure", &id, "term_gone"), answer("exists", "", "term_gone"), "an ensure never moves a mailbox");
+        // T-1178: a new session (the register's `--session` differs from the record's) takes a closed terminal's mailbox, never an open one's
+        assert_eq!(run_from("older", "register", &id, "term_gone"), answer("updated", "", "term_new"));
+        assert_eq!(run_from("older", "register", &id, "term_live"), answer(kept, "live", "term_live"), "another session never takes a live mailbox");
+        assert_eq!(run_from("older", "register", &id, "chat-old"), answer("updated", "", "term_new"), "a replacement lead still replaces a chat");
+        // the turn hook's session transition keeps the same rule
+        let turn = |recorded: &str| {
+            let mut d = OVal::parse(&serde_json::json!({"sessionId": "older", "mailboxHandle": recorded}).to_string()).unwrap();
+            crate::meshw::pull::register_mailbox_on_turn(&lead, &id, &mut d, Some("same"));
+            d.get("mailboxHandle").map(js_text).unwrap_or_default()
+        };
+        assert_eq!(turn("term_live"), "term_live", "a turn never takes a live mailbox");
+        assert_eq!(turn("term_gone"), "term_new");
     }
 
     /// `ensure --id X` names the positional form that works; an unsafe or missing id keeps the plain error.
