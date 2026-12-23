@@ -1160,8 +1160,8 @@ doc = "The last step where only the owner can clear. Placeholder: {line} (ctxbud
 value = "end your reply with exactly this line: {line}"
 
 [ctxbudget.ah_agent_what]
-doc = "The hand-back order of a subagent (GH #1442). Placeholders: {usedK}, {k} (the point, thousands of tokens)."
-value = "your context is ~{usedK}K tokens, close to the {k}K limit of a subagent: hand back now."
+doc = "The start of the hand-back order of a subagent (GH #1442); an order cuts it to 20 characters, so the order itself is in ctxbudget.ah_agent_instead. Placeholders: {usedK}, {k} (the point, thousands of tokens)."
+value = "~{usedK}K of {k}K:"
 
 [ctxbudget.ah_agent_refusal]
 doc = "The refusal of a subagent at the point. Placeholders: {usedK}, {k}, {tool}."
@@ -1172,8 +1172,16 @@ doc = "Why a subagent hands back."
 value = "A subagent cannot be cleared and is never compacted; its parent starts a fresh one from your report."
 
 [ctxbudget.ah_agent_instead]
-doc = "What a subagent does then."
-value = "finish the step in hand, commit (and push, if that is your task) what is done, then reply with your final report and stop. Start it with \"HANDED BACK (context limit):\" and give: what is done (files, commits), what is left, the exact next step, and what a fresh agent must know. An anti-hall report always passes: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line, text in single quotes)."
+doc = "What a subagent does then, kept whole in the message (Read is refused at the point). Placeholders: {file}."
+value = "hand back now. Save unsaved work with Write to {file}. Commit with one command per call, no cd, && or heredoc: git -C <dir> add <path>, then git -C <dir> commit -m '<msg>'. Then reply \"HANDED BACK (context limit):\" done, left, next step, and stop. Report a wrong anti-hall message: ah-engine defect dogfood --check <check> --text '<quote + contradicting fact>'."
+
+[ctxbudget.ah_agent_save_file]
+doc = "File name of a subagent's save file in its session's handovers folder; {id} is the sanitized agent id. It must not match handovers.handover_re, so it never counts as the session's handover."
+value = "agent-{id}.md"
+
+[ctxbudget.ah_agent_no_path]
+doc = "What names the save file when the handovers folder is not known."
+value = "a file in this session's .anti-hall/handovers folder"
 
 [ctxbudget.ah_via_agent]
 doc = "The crossing label of a subagent's order in metric.auto_handover_fired."

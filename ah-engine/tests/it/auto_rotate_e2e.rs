@@ -1794,7 +1794,7 @@ fn a_subagent_hands_back_before_the_point() {
     let web = || serde_json::json!({"query": "x"});
     assert!(!call(130_000, "WebSearch", web()).1.contains("hand back"), "under 90% of the 146K point");
     let (code, out) = call(135_000, "WebSearch", web());
-    assert!(code == 0 && out.contains("hand back now") && out.contains("HANDED BACK"), "{code} {out}");
+    assert!(code == 0 && out.contains("hand back now") && out.contains("HANDED BACK") && out.contains("agent-a1.md"), "{code} {out}");
     assert_eq!(call(140_000, "WebSearch", web()).0, 0, "told once, then free until the point");
     let (code, out) = call(147_000, "WebSearch", web());
     assert!(code == 2 && out.contains("at the 146K limit of a subagent"), "{code} {out}");
@@ -1808,6 +1808,26 @@ fn a_subagent_hands_back_before_the_point() {
     assert!(!out.contains("limit of a subagent"), "{code} {out}");
     let (code, out) = call(147_000, "Edit", serde_json::json!({"file_path": e.repo.join("src.rs"), "old_string": "a", "new_string": "b"}));
     assert!(code == 2 && out.contains("limit of a subagent"), "a normal edit at the point: {code} {out}");
+    // T-1191: finished work can still be saved (its own handovers folder, a commit); new work stays refused
+    assert!(out.contains("agent-a1.md") && !out.contains("follow the saved"), "the order is whole and names the save file: {out}");
+    let dir = e.repo.join(".anti-hall/handovers/2026-01-02");
+    let own = dir.join(SID).join("agent-a1.md");
+    let (code, out) = call(147_000, "Write", serde_json::json!({"file_path": own, "content": "x"}));
+    assert_ne!(code, 2, "its save file: {out}");
+    for command in [format!("git -C {} add notes.md", e.repo.display()), format!("git -C {} commit -m 'save'", e.repo.display())] {
+        let (code, out) = call(147_000, "Bash", serde_json::json!({ "command": command }));
+        assert_ne!(code, 2, "{command}: {out}");
+    }
+    for (tool, input) in [
+        ("Write", serde_json::json!({"file_path": dir.join("other-session/agent-a1.md"), "content": "x"})),
+        ("Write", serde_json::json!({"file_path": dir.join(SID).join("../../../src.rs"), "content": "x"})),
+        ("Read", serde_json::json!({"file_path": own})),
+        ("WebSearch", web()),
+        ("Bash", serde_json::json!({"command": "cd /tmp && git commit -m 'x'"})),
+    ] {
+        let (code, out) = call(147_000, tool, input.clone());
+        assert!(code == 2 && out.contains("limit of a subagent"), "new work stays refused: {tool} {input} {code} {out}");
+    }
     e.assert_no_script_error();
 }
 

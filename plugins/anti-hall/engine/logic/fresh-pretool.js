@@ -389,19 +389,27 @@ function fpAgent(p, cfg, event) {
   }
   if (st.order !== true) return 'allow';
   var facts = { usedK: Math.round(st.used / 1000), k: Math.round(st.point / 1000), tool: text.clean(fpStr(p.tool_name)) };
+  // the action is kept whole (keepInstead): Read is refused at the point, so a subagent cannot open a saved-details file
+  var hp = cb.orderPath(p);
+  var file = hp === null ? cb.c('ctxbudget.ah_agent_no_path') : ah.path.join(hp.slice(0, hp.lastIndexOf('/')), cb.r('ctxbudget.ah_agent_save_file', { id: cb.sanitizeTag(p.agent_id) }));
+  var say = function (kind, key) {
+    return text.message(kind, cb.c('ctxbudget.ah_guard'), { what: cb.r(key, facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.r('ctxbudget.ah_agent_instead', { file: file }), keepInstead: true, detailsKey: cb.c('ctxbudget.ah_via_agent'), override: kind === 'block' ? cb.c('ctxbudget.ah_block_override') : undefined }, p.session_id);
+  };
   if (!told) {
     // the order is given once, by the call that recorded it
     if (!reserved) return 'allow';
     ah.metric('auto_handover_fired', ['via', cb.c('ctxbudget.ah_via_agent')]);
-    return { advisory: text.advisoryJson(event, text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_agent_what', facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.c('ctxbudget.ah_agent_instead') })) };
+    return { advisory: text.advisoryJson(event, say('order', 'ctxbudget.ah_agent_what')) };
   }
   if (!(st.used >= st.point) || !ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
   var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   if (cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0 || cb.c('ctxbudget.fresh_block_wrapper_tools').indexOf(tool) >= 0 || (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0 && fpShellAllowed(ti.command))) return 'allow';
-  // an anti-hall report to the dogfood inbox passes at the point too
-  if (cb.c('ctxbudget.fresh_block_write_tools').claude.indexOf(tool) >= 0 && fpInbox(ti.file_path)) return 'allow';
+  // saving finished work passes at the point: a write to this session's handovers folder, progress or history notes, and an anti-hall
+  // report to the dogfood inbox (fpAllowed, write tools only: reading stays refused)
+  var wt = cb.c('ctxbudget.fresh_block_write_tools');
+  if ((wt.claude.indexOf(tool) >= 0 || tool === wt.patch || (cb.codexPayload(p) && tool === cb.c('agent_nudge.rollout').wrapper)) && fpAllowed(p, false)) return 'allow';
   if (fpReport(p, cb.sanitizeTag(p.agent_id), null)) return 'allow';
-  return fpRefuse(p, text.message('block', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_agent_refusal', facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.c('ctxbudget.ah_agent_instead'), override: cb.c('ctxbudget.ah_block_override') }));
+  return fpRefuse(p, say('block', 'ctxbudget.ah_agent_refusal'));
 }
 
 // The fire claim of one evaluation: every call of a batch read the same stamp, so they name the same claim (the last evaluation time,
