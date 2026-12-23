@@ -3509,9 +3509,6 @@ mod tests {
         assert_eq!(block_text_of(&hook(2, r#"{"decision":"block","reason":"same"}"#, "same\n")), "same");
     }
 
-    /// R0 (#969 hardening): at load 80 on 16 cores a host call blocked past stuck_ms produced a watchdog exit that counted as a
-    /// crash; client.crash_n of them within client.crash_window_s latched the engine off for client.crash_cooldown_s, every guard
-    /// passing meanwhile. Exits taken under load must not latch; the same exits on an idle machine still must.
     /// T-381: a worker stalled in a step before the first check is named by that step. The stall is real: the memo key opens the
     /// transcript, a pipe nobody writes to yet.
     #[test]
@@ -3565,6 +3562,9 @@ mod tests {
         assert_eq!(slot.lock().unwrap().wait, None, "the step ends with its scope");
     }
 
+    /// R0 (#969 hardening): at load 80 on 16 cores a host call blocked past stuck_ms produced a watchdog exit that counted as a
+    /// crash; client.crash_n of them within client.crash_window_s latched the engine off for client.crash_cooldown_s, every guard
+    /// passing meanwhile. Exits taken under load must not latch; the same exits on an idle machine still must.
     #[test]
     fn watchdog_exits_under_load_never_latch_the_crash_loop_but_idle_ones_still_do() {
         let _turn = health::STATE_TURN.lock().unwrap_or_else(|e| e.into_inner());
