@@ -683,7 +683,7 @@ reason = "the events baseline: reached only through Watcher::add, which asks fsg
 file = "crates/ah-core/src/watch/kq.rs"
 function = "open_evt"
 text = "libc::open("
-reason = "a directory Watcher::add asked fsgate about, or a file in one: the grant that made the directory readable covers it"
+reason = "a directory Watcher::add asked fsgate about, or a file in one: the grant that made the directory readable covers it. A file there that is a link is followed and its target is not asked about"
 
 [[allow]]
 file = "crates/ah-core/src/wire.rs"

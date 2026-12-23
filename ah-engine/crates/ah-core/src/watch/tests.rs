@@ -324,8 +324,6 @@ both!(a_blocked_directory_is_not_watched_and_is_taken_after_the_answer, |b| {
     assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
     crate::fsgate::test_place(&dir, &pipe);
     let w = Watcher::start(bk(b, 20));
-    let missing = w.add(&dir.join("later"), Filter::All);
-    assert!(missing.backend == Backend::Unwatched, "{missing:?}");
     let started = Instant::now();
     let d = w.add(&dir, Filter::All);
     assert!(started.elapsed() < Duration::from_secs(5));
@@ -342,6 +340,9 @@ both!(a_blocked_directory_is_not_watched_and_is_taken_after_the_answer, |b| {
     let f = dir.join("a.json");
     fs::write(&f, "1").unwrap();
     assert!(paths(&drain(&w, ms(300))).contains(&f), "a watched directory reports");
+    // a directory that is not there is not polled in a guarded place
+    let missing = w.add(&dir.join("later"), Filter::All);
+    assert_eq!((missing.backend, missing.reason), (Backend::Unwatched, Reason::Missing));
     drop(writer);
 });
 

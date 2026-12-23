@@ -378,6 +378,8 @@ impl Watcher {
             Some(b) => {
                 let place = b.place().to_string();
                 if lock(&self.told_blocked).insert(place.clone()) {
+                    // the log line is rate-limited per code, so a second place may get none: the counter is per place
+                    crate::threads::tally(&format!("watch_blocked.{place}"), 1);
                     crate::discard::note("watch_blocked", &place);
                 }
                 Some(Reason::Blocked(b))

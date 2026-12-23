@@ -209,6 +209,11 @@ fn git_sig(wt: &str, class: GitClass) -> Option<GitSig> {
 
 impl Git<'_> {
     fn run(&self, wt: &str, args: &[&str]) -> RunResult {
+        // T-1181: a git child sent into a blocked checkout would only hang to its time limit, once per fact and per sweep; it
+        // reads as that timeout at once (not proven, never remembered)
+        if crate::fsgate::blocked(Path::new(wt)).is_some() {
+            return RunResult { timed_out: true, ..RunResult::default() };
+        }
         GIT_RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut a = vec!["-C".to_string(), wt.to_string()];
         a.extend(args.iter().map(|s| s.to_string()));
