@@ -175,18 +175,49 @@ fn minutes(key: &str) -> u64 {
     Duration::from_millis(defaults::num(key)).as_secs() / 60
 }
 
-/// `agents stop` when it is about an Orca chat: `--force` or `--reason` is given, or Orca has a chat with that id. `None`: any other
-/// `agents` call, which goes on as before.
-pub fn routed(p: &Parsed) -> Option<i32> {
-    wants(&p.rest, &has_chat).then(|| run_cmd(p))
+/// Where an `agents` call goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Route {
+    /// On to the agents command, as before this one existed.
+    Before,
+    /// A stop that is about an Orca chat.
+    Stop,
+    /// A forced stop of this Orca chat while the switch is off: only the switch is named.
+    Off(String),
 }
 
-fn wants(rest: &[String], has_chat: &dyn Fn(&str) -> bool) -> bool {
+/// `agents stop` when it is about an Orca chat and `agents.forceStop` is on: `--force` or `--reason` is given, or Orca has a chat with
+/// that id. With the switch off only a `--force` for an Orca chat is answered here, by naming the switch. `None`: any other `agents`
+/// call, which goes on as before.
+pub fn routed(p: &Parsed) -> Option<i32> {
+    match route(&p.rest, &switched_on, &has_chat) {
+        Route::Before => None,
+        Route::Stop => Some(run_cmd(p)),
+        Route::Off(id) => Some(say(p, &refuse(&id, defaults::text("force_stop.msg_off").to_string()))),
+    }
+}
+
+/// The switch is read for a stop alone, and the chat store only when the answer can depend on it.
+fn route(rest: &[String], enabled: &dyn Fn() -> bool, has_chat: &dyn Fn(&str) -> bool) -> Route {
     if rest.first().map(String::as_str) != Some(defaults::text("cm.verb_stop")) {
-        return false;
+        return Route::Before;
     }
     let (force, reason) = (defaults::text("force_stop.flag_force"), defaults::text("force_stop.flag_reason"));
-    rest.iter().any(|a| a == force || a == reason) || rest.iter().skip(1).find(|a| !a.starts_with("--")).is_some_and(|id| has_chat(id))
+    let forced = rest.iter().any(|a| a == force);
+    let mut plain = rest.iter().skip(1).filter(|a| !a.starts_with("--"));
+    if enabled() {
+        let ours = forced || rest.iter().any(|a| a == reason) || plain.next().is_some_and(|id| has_chat(id));
+        return if ours { Route::Stop } else { Route::Before };
+    }
+    match forced.then(|| plain.find(|id| has_chat(id))).flatten() {
+        Some(id) => Route::Off(id.clone()),
+        None => Route::Before,
+    }
+}
+
+/// The switch `agents.forceStop`; off where it cannot be read.
+fn switched_on() -> bool {
+    crate::agents::Env::current().is_some_and(|env| env.switch("force_stop.set_enabled"))
 }
 
 /// A chat Orca has on record; a store that is not there or cannot be read has none, and the call goes the way it always went.
@@ -234,6 +265,10 @@ fn run_cmd(p: &Parsed) -> i32 {
             run(&live, &super::dir_of(&live.home), &Ask { enabled, by, lock_wait_ms: defaults::num("force_stop.lock_wait_ms"), ..ask })
         }
     };
+    say(p, &report)
+}
+
+fn say(p: &Parsed, report: &Report) -> i32 {
     if p.json {
         println!("{}", report.json());
     } else if report.code() == 0 {

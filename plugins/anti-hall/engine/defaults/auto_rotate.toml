@@ -851,7 +851,7 @@ unit = "ms"
 min = 1000
 
 [force_stop.set_enabled]
-doc = "The agents.forceStop setting: `ah-engine agents stop <orca session id> --force` may end a stuck Orca chat. Default OFF. It gates the stop alone: without --force the command only prints whether the chat looks stuck. The engine never stops a chat on its own."
+doc = "The agents.forceStop setting: `ah-engine agents stop <orca session id> --force` may end a stuck Orca chat. Default OFF. Off: the command behaves as it did before the forced stop existed, save that --force on an Orca chat names this setting. On: without --force it prints whether an Orca chat looks stuck. The engine never stops a chat on its own."
 value = { section = "agents", key = "forceStop", kind = "bool", env = "", aliases = [], option = "", manifest_default = "false", default = false }
 
 [force_stop.target_query]

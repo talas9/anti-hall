@@ -545,7 +545,7 @@ fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_string).collect()
 }
 
-/// Only a stop that names a force flag or an Orca chat comes here; the store is not even asked for any other call.
+/// Switch on: only a stop that names a force flag, a reason or an Orca chat comes here; the store is not even asked for any other call.
 #[test]
 fn every_other_agents_call_goes_the_way_it_always_went() {
     let asked = Cell::new(0);
@@ -553,13 +553,38 @@ fn every_other_agents_call_goes_the_way_it_always_went() {
         asked.set(asked.get() + 1);
         id == ID
     };
-    for line in ["", "status", "tick", "wake-watch", "spawn --code-mode", "send chat-aaaa1111 --stop", "status --force", "stop"] {
-        assert!(!wants(&words(line), &chat), "{line}");
+    let to = |line: &str, on: bool| route(&words(line), &|| on, &chat);
+    for on in [true, false] {
+        for line in ["", "status", "tick", "wake-watch", "spawn --code-mode", "send chat-aaaa1111 --stop", "status --force", "stop"] {
+            assert_eq!(to(line, on), Route::Before, "{on} {line}");
+        }
     }
     assert_eq!(asked.get(), 0);
-    assert!(!wants(&words("stop cm-worker-1"), &chat));
-    assert!(wants(&words("stop chat-aaaa1111"), &chat));
-    assert!(wants(&words("stop cm-worker-1 --force"), &chat) && wants(&words("stop cm-worker-1 --reason x"), &chat));
+    assert_eq!(to("stop cm-worker-1", true), Route::Before);
+    for line in ["stop chat-aaaa1111", "stop cm-worker-1 --force", "stop cm-worker-1 --reason x"] {
+        assert_eq!(to(line, true), Route::Stop, "{line}");
+    }
+}
+
+/// Switch off: nothing new is reachable. Only a forced stop of an Orca chat is answered here, to name the switch.
+#[test]
+fn with_the_switch_off_the_command_answers_as_before() {
+    let asked = Cell::new(0);
+    let chat = |id: &str| {
+        asked.set(asked.get() + 1);
+        id == ID
+    };
+    let to = |line: &str| route(&words(line), &|| false, &chat);
+    for line in ["stop chat-aaaa1111", "stop chat-aaaa1111 --reason x"] {
+        assert_eq!(to(line), Route::Before, "{line}");
+    }
+    assert_eq!(asked.get(), 0, "no forced stop, no look at Orca");
+    for line in ["stop cm-worker-1 --force", "stop cm-worker-1 --reason x", "stop cm-worker-1 --force --reason x"] {
+        assert_eq!(to(line), Route::Before, "{line}");
+    }
+    for line in ["stop chat-aaaa1111 --force", "stop --reason x chat-aaaa1111 --force"] {
+        assert_eq!(to(line), Route::Off(ID.to_string()), "{line}");
+    }
 }
 
 #[test]
