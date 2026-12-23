@@ -790,7 +790,9 @@ var cb = {
     var path = r.path || cb.c('ctxbudget.ah_suffix_no_path'), line = cb.clearLine(p, path);
     var key = r.kind === 'write' || r.kind === 'saved' ? r.kind + (r.chat ? '_chat' : '_owner') : r.kind;
     var vars = { path: path, line: line, skill: cb.words(p).skill, stop: r.chat ? cb.stopOwn(p) : '', done: r.kind === 'child' ? cb.doneCmd() : cb.handoverDoneCmd(r.path, p) };
-    return { what: cb.c('ctxbudget.clear_what')[key], brief: cb.c('ctxbudget.clear_brief')[key], full: cb.r('ctxbudget.clear_' + key, vars) };
+    // each full text's key is spelled out: the defaults check reads the literal keys a script names
+    var fullKeys = { off: 'ctxbudget.clear_off', unwritten: 'ctxbudget.clear_unwritten', later: 'ctxbudget.clear_later', child: 'ctxbudget.clear_child', write_chat: 'ctxbudget.clear_write_chat', write_owner: 'ctxbudget.clear_write_owner', saved_chat: 'ctxbudget.clear_saved_chat', saved_owner: 'ctxbudget.clear_saved_owner' };
+    return { what: cb.c('ctxbudget.clear_what')[key], brief: cb.c('ctxbudget.clear_brief')[key], full: cb.r(fullKeys[key], vars) };
   },
   // Ends a live request: the mark, the order it armed and a request still waiting for the job. False when there was none.
   cancelClear: function (p) {
