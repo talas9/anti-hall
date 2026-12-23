@@ -540,6 +540,12 @@ fn a_starved_role_guard_holds_only_a_subagents_owner_call() {
         assert_eq!(held(cmd, sub), None, "{cmd}");
     }
     assert_eq!(held("ah-engine restore x", &mains()[0]), None);
+    // a form closed to a subagent is held too, though no argument of it is owner-level (T-1174)
+    let stop = "ah-engine agents stop x --force --reason y";
+    let text = held(stop, sub).expect("a subagent's force-stop is held");
+    assert!(text.contains(HELD), "{text}");
+    assert_eq!(held(stop, &mains()[0]), None);
+    assert_eq!(held("ah-engine agents stop x", sub), None);
 }
 
 /// The whole PreToolUse dispatch of both hosts, not only the one check.
