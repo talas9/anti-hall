@@ -2906,6 +2906,14 @@ value = "read_bounded"
 doc = "The reason a mesh file read was skipped: the path is no regular file (a FIFO, socket or device)."
 value = "not-a-regular-file"
 
+[mesh_write.read_why_blocked]
+doc = "The reason a mesh file read was skipped: its place does not answer (fsgate, T-1181)."
+value = "blocked-place"
+
+[mesh_write.msg_blocked_place]
+doc = "The reason of a deferred identity or mesh read whose place does not answer (fsgate, T-1181): {path} the file. Nothing is answered from such a read and nothing remembers it."
+value = "cannot read {path}: its place does not answer (a macOS privacy folder); allow access in System Settings, then try again"
+
 [mesh_write.read_why_over_hard]
 doc = "The reason a mesh file read was skipped: the file is past `file_read_hard_max_bytes`."
 value = "file-over-hard-cap"

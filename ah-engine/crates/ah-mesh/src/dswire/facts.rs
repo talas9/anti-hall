@@ -176,11 +176,19 @@ impl GitClass {
 }
 
 /// The directory that holds the refs of a worktree's repository: the linked worktree's `commondir`, else its git directory.
-fn common_dir(gitdir: &Path) -> PathBuf {
-    let spec = defaults::text("devswarm_wire.git_commondir_file");
-    match std::fs::read_to_string(gitdir.join(spec)).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
-        Some(rel) => gitdir.join(rel),
-        None => gitdir.to_path_buf(),
+/// `None` when the file is there and its place does not answer (T-1181).
+fn common_dir(gitdir: &Path) -> Option<PathBuf> {
+    let file = gitdir.join(defaults::text("devswarm_wire.git_commondir_file"));
+    let read = match std::fs::symlink_metadata(&file) {
+        Ok(_) => crate::fsgate::read_to_string(&file),
+        Err(e) => Err(e),
+    };
+    if read.as_ref().is_err_and(|e| crate::meshw::ident::blocked_read(&file, e)) {
+        return None;
+    }
+    match read.ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+        Some(rel) => Some(gitdir.join(rel)),
+        None => Some(gitdir.to_path_buf()),
     }
 }
 
@@ -188,7 +196,7 @@ fn common_dir(gitdir: &Path) -> PathBuf {
 fn git_sig(wt: &str, class: GitClass) -> Option<GitSig> {
     use std::os::unix::fs::MetadataExt;
     let gitdir = git_dir(wt)?;
-    let common = common_dir(&gitdir);
+    let common = common_dir(&gitdir)?;
     let stat = |p: PathBuf| std::fs::metadata(p).ok().map(|m| (m.mtime() * 1_000_000_000 + m.mtime_nsec(), m.len()));
     let mut sig = GitSig::new();
     for (key, base) in class.files().into_iter().zip([Path::new(wt).to_path_buf(), gitdir, common]) {
@@ -455,7 +463,8 @@ pub fn git_dir(wt: &str) -> Option<PathBuf> {
     if p.is_dir() {
         return Some(p);
     }
-    let line = std::fs::read_to_string(&p).ok()?;
+    // T-1181: a blocked file is an unknown git directory, so nothing is remembered or decided from it
+    let line = crate::fsgate::read_to_string(&p).ok()?;
     let target = line.lines().next()?.strip_prefix(spec.str_field("prefix"))?.trim();
     let t = Path::new(target);
     Some(if t.is_absolute() { t.to_path_buf() } else { Path::new(wt).join(t) })
