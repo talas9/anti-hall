@@ -825,7 +825,7 @@ fn t1180_chained_background_jobs_share_one_allowance() {
     append(&p, &[asst(n - 20 * MIN, "m1", 3_500_000, 10, json!([{"type": "text", "text": "planning"}]), None)]);
     for (k, paused) in [false, false, true].into_iter().enumerate() {
         let t = n - (18 - 5 * k as u64) * MIN;
-        let id = k.to_string();
+        let id = format!("c{k}");
         append(&p, &bg_launch(t, &id, "sleep 600"));
         append(&p, &[asst(t + MIN, &format!("w{k}"), 900_000, 10, json!([{"type": "text", "text": "waiting"}]), None)]);
         ticks(&h, &mut st, &[t + 2 * MIN]);
