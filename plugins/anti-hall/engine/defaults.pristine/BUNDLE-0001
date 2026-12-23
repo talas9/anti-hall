@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-agent_tracker.toml	98734	7b2dc2e9e2373f1869d7f7eb98a9c2cfdc96d582a085c3a4d1232b600040d5d6
+agent_tracker.toml	98994	2770a3b9a32957acca6b4e5abe09bc859babc3af09a22af47e571e9c397b53cd
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
 # subagents and background tasks, workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
@@ -737,6 +737,12 @@ value = "Your Codex job {lead} has waited {age} on helpers. Collect the availabl
 [agent_tracker.registry_dirs]
 doc = "Further live-session registries read beside agent_tracker.paths.sessions, so a session that runs under another Claude configuration directory (a profile) is still seen as live. patterns: home-relative directories, where a path part equal to wildcard matches any one directory. config_env: the variable naming this process's own configuration directory; config_sessions: its registry sub-directory. Duplicates (same real directory, same pid and session) count once."
 value = { patterns = ["Library/Application Support/orca/claude-profiles/*/home/sessions"], wildcard = "*", config_env = "CLAUDE_CONFIG_DIR", config_sessions = "sessions" }
+
+[agent_tracker.guard_cache_entry_bytes]
+doc = "Largest estimated projection of a session, its children and its working directory kept between guard calls. Larger requests still get the full answer. Zero disables reuse."
+value = 4194304
+min = 0
+unit = "bytes"
 |AH-END
 |AH-ENTRY-0
 agent_waste.toml	17760	a2b79de78b84c5e39682d9331adc3586b5e2b2f8c9c780f2497c9e66b2323572
