@@ -708,6 +708,12 @@ function ceClaimCount(quote) {
   return f.length === 0 ? null : { n: f[0], of: f.length > 1 ? f[1] : null };
 }
 
+// What the headline calls a claim: its row id, or claim_evidence.part_label for a count below its total ('261 of 263 tests passed').
+function ceClaimLabel(claim) {
+  var c = claim.row.counts === true ? ceClaimCount(claim.quote) : null;
+  return c !== null && c.of !== null && c.n < c.of ? ah.cfg('claim_evidence.part_label') : claim.row.id;
+}
+
 // The pass ratios (claim_evidence.ratio_re) of a text: {full: {N} for N/N, part: {'N/M'} for unequal ones, rest: the text without them}, so
 // '57/60 passed' is read neither as 60 nor as 57 passed.
 function ceRatios(t) {
@@ -948,7 +954,7 @@ function decide(p) {
       if (tools > 0 && cmds === null && claims[q].row.needs.length > 0) cmds = ceCommandsErr(st, tools);
       if (ceBacked(claims[q], st, tools, cmds, recap)) continue;
       claim = claims[q];
-      what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: claim.row.id, quote: text.clean(claim.quote) });
+      what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: ceClaimLabel(claim), quote: text.clean(claim.quote) });
     }
   }
   if (what === null) return 'allow';

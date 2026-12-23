@@ -5462,6 +5462,23 @@ pub(in crate::script) mod claim_evidence_guard {
         blocked(&stop(tag, &lines, reply, &[], json!({})).0).is_some()
     }
 
+    /// A count below its total reports failures: it stays held without a run that shows it, but the headline does not call it 'tests pass'.
+    #[test]
+    fn a_count_below_its_total_is_held_under_its_own_label() {
+        for (i, (r, label)) in [
+            ("The build failed: 261 of 263 tests passed.", "partial test count"),
+            ("263 of 263 tests passed.", "tests pass"),
+            ("263 tests passed.", "tests pass"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let lines = [json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("m1", r, &[])];
+            let out = blocked(&stop(&format!("ce-part{i}"), &lines, r, &[], json!({})).0).unwrap_or_else(|| panic!("must be held: {r}"));
+            assert!(out.contains(&format!("({label})")), "{r}: {out}");
+        }
+    }
+
     #[test]
     fn a_negated_claim_is_not_held_but_an_affirmative_one_beside_it_still_is() {
         for (i, r) in [

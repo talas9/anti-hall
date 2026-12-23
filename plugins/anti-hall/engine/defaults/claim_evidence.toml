@@ -434,8 +434,12 @@ value = [
 ]
 
 [claim_evidence.msg_claim_what]
-doc = "Rule 1 headline. Placeholders: {claim} the claim kind, {quote} the words found."
+doc = "Rule 1 headline. Placeholders: {claim} the claim kind (claim_evidence.part_label for a pass count below its total), {quote} the words found."
 value = "\"{quote}\" ({claim}) has no matching check run this turn."
+
+[claim_evidence.part_label]
+doc = "What the rule 1 headline calls a pass count below its total ('261 of 263 tests passed'), in place of the claim row's id: such a reply reports failures, it does not say that the tests pass."
+value = "partial test count"
 
 [claim_evidence.msg_claim_instead]
 doc = "Rule 1 advice."
