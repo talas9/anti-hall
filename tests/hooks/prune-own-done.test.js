@@ -13,20 +13,23 @@ const ids = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => String
 
 // One session over a task store held in memory. `list`: the store's tasks (null: no store); `gaps`: files that could not be read.
 function session({ list = [], shared = false, ambiguous = false, ownOnly = true, agents = [], gaps = 0, files = new Map(), max = 200 } = {}) {
-  const env = { list, gaps, storeReads: 0 };
+  const env = { list, gaps, storeReads: 0, commits: 0, dir: shared ? 'team' : 'session-s', broken: false };
   const ctx = vm.createContext({
     ah: {
-      sha1, commit: () => {}, home: () => '/h',
+      sha1, commit: () => { env.commits++; }, home: () => '/h',
       cfg: (k) => (k === 'done_order.steps_min' ? [1] : k),
       cfgNum: (k) => (k === 'done_order.max_entries' ? max : 9),
       settings: { bool: (k) => (k === 'done_order.sw_own_only' ? ownOnly : k === 'done_order.sw_own_owners'), num: () => 0 },
-      state: { readText: (r) => (files.has(r) ? files.get(r) : null), writeAtomic: (r, t) => { files.set(r, t); return true; } },
+      state: {
+        readText: (r) => { if (env.broken) throw new Error('refused'); return files.has(r) ? files.get(r) : null; },
+        writeAtomic: (r, t) => { if (env.broken) throw new Error('refused'); files.set(r, t); return true; },
+      },
     },
     gk: { pruneStale: () => {} },
     text: { render: (t) => String(t) },
     tk: {
       isDone: (t) => t.status === 'completed',
-      storeDirs: () => ['/h/' + (shared ? 'team' : 'session-s')],
+      storeDirs: () => ['/h/' + env.dir],
       storeTasks: (_h, _s, g) => { env.storeReads++; g.n += env.gaps; return env.list; },
     },
   });
@@ -39,7 +42,7 @@ function session({ list = [], shared = false, ambiguous = false, ownOnly = true,
   const d = ctx.dord;
   return Object.assign(env, {
     files,
-    see: (completed) => d.view('s', completed),
+    see: (completed, made) => d.view('s', completed, made),
     count: (listed = env.list, limit = LIMIT) => d.ownDone(p, listed, limit),
     due: (listed = env.list) => { const pl = d.plan('s', listed, 1000, d.ownNames(p)); d.apply(pl); return [...pl.due]; },
     fresh: (id) => d.fresh('s', id, 1000, p),
@@ -146,6 +149,46 @@ test('in a shared list only unowned tasks and own agents\' completions are count
   assert.equal(s.count(s.list, 0.5), 2);
 });
 
+test('an own agent\'s task the session created or updated is its own once completed, another list\'s ids are not', () => {
+  const open = [task(1, 'pending', 'worker'), task(2, 'pending', 'worker')];
+  const s = session({ list: open, shared: true, agents: ['worker'] });
+  s.see();
+  s.see(undefined, '1'); // created or updated by this session; its agent completes it where no hook of this session sees it
+  s.list = open.map((t) => ({ ...t, status: 'completed' }));
+  assert.deepEqual(s.due(), ['1']);
+  // a mark never overrides the first sight
+  const old = session({ list: [task(1, 'completed', 'worker')], shared: true, agents: ['worker'] });
+  old.see(undefined, '1');
+  assert.deepEqual(old.due(), []);
+});
+
+test('marks of one list do not carry over to the list a pointer switches to', () => {
+  const s = session({ list: [task(1, 'pending')] });
+  s.see();
+  s.list = [task(1)];
+  s.see('1');
+  s.dir = 'other-list';
+  s.see();
+  assert.deepEqual(s.due(), []);
+});
+
+test('a state directory that refuses reads and writes throws nothing and orders nothing', () => {
+  const s = session({ list: tasks(9) });
+  s.broken = true;
+  s.see('1', '1');
+  s.forget('1');
+  assert.equal(s.fresh('1'), '');
+  assert.equal(s.count(), 0); // nothing can be kept, so everything completed by now is an earlier session's
+  assert.doesNotThrow(() => s.due());
+  assert.equal(s.commits, 0);
+});
+
+test('with the switch off a named list counts what it would order', () => {
+  const s = session({ list: [task(1, 'completed', 'mate'), task(2), task(3)], shared: true, ownOnly: false });
+  assert.equal(s.count(s.list, 1), 2);
+  assert.deepEqual(s.due(), ['2', '3']);
+});
+
 test('the switch off counts and orders every completed task', () => {
   const s = session({ list: tasks(9), ownOnly: false });
   assert.equal(s.count(), 9);
@@ -165,5 +208,5 @@ test('the Stop check and the prompt note use this count, and the first prompt an
   assert.ok(tracker.indexOf('dord.view(p.session_id)') > 0 && tracker.indexOf('dord.view(p.session_id)') < tracker.indexOf('promptFrom.notOwner('));
   const hygiene = read('tasklist-hygiene.js');
   assert.match(hygiene, /if \(event === 'PreToolUse'\) \{\n\s+dord\.view\(sid\);/);
-  assert.match(hygiene, /dord\.view\(sid, tool === [^\n]*done_trigger[^\n]*taskId : undefined\);/);
+  assert.match(hygiene, /dord\.view\(sid, tool === [^\n]*done_trigger[^\n]*taskId : undefined,\n\s+made /);
 });

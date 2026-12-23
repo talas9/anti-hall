@@ -1691,7 +1691,7 @@ doc = "Off switch (guards.doneOrderSkipLogged, default on, GH #794). On: when th
 value = { section = "guards", key = "doneOrderSkipLogged", env = "ANTIHALL_DONE_ORDER_SKIP_LOGGED", default = true }
 
 [done_order.sw_own_only]
-doc = "Switch guards.doneOwnOnly (default on). On: a completed task is counted toward the prune block and ordered deleted only when a hook of this session (its subagents' included) saw it completed, or it was not yet completed when the session first saw its task list (that first sight is kept in the session's done_order.dir record; a task already completed then is an earlier session's, never counted, never ordered). In a named list the task also has no owner, or is held by an agent of this session and was seen completed by a hook of this session. With no record yet, or none that can be read, everything completed by then counts as an earlier session's. Off: every completed task is counted and ordered; other owners' tasks of a named list are still not ordered."
+doc = "Switch guards.doneOwnOnly (default on). On: a completed task is counted toward the prune block and ordered deleted only when a hook of this session (its subagents' included) saw it completed, or it was not yet completed when the session first saw its task list (that first sight is kept in the session's done_order.dir record; a task already completed then is an earlier session's, never counted, never ordered). In a named list the task also has no owner, or is held by an agent of this session and was seen created, updated or completed by a hook of this session. With no record yet, or none that can be read, everything completed by then counts as an earlier session's. Off: every completed task is counted and ordered; other owners' tasks of a named list are still not ordered."
 value = { section = "guards", key = "doneOwnOnly", env = "ANTIHALL_DONE_OWN_ONLY", default = true }
 
 [done_order.sw_own_owners]
@@ -1715,11 +1715,11 @@ doc = "Most orders given for one completed task; after that it is left alone."
 value = 6
 
 [done_order.dir]
-doc = "The state directory (under the home directory) of the completed-task records: one file per session holding {ids: {<task id>: {first, count, lastAt}}, before: {<list>: {<task id>: true}}, here: {<task id>: true}} (before and here: done_order.sw_own_only)."
+doc = "The state directory (under the home directory) of the completed-task records: one file per session holding {ids: {<task id>: {first, count, lastAt}}, before: {<list>: {<task id>: true}}, here: {<task id>: true}, made: {<task id>: true}, list: <list last seen>} (before, here, made, list: done_order.sw_own_only)."
 value = ".anti-hall/done-orders"
 
 [done_order.max_entries]
-doc = "Most order records (and most completed-here marks) kept in one session's completed-task file; past it the oldest (by last order, else first seen) are dropped on the next write. The first-sight list is not cut (the task store bounds it). The file prune by age (7 days) only drops whole stale files."
+doc = "Most order records (and most marks of each kind) kept in one session's completed-task file; past it the oldest (by last order, else first seen) are dropped on the next write. The first-sight list is not cut (the task store bounds it). The file prune by age (7 days) only drops whole stale files."
 value = 200
 min = 1
 

@@ -914,8 +914,10 @@ function decide(p, opts, event) {
   }
   var whats = [], instead = '', doneNote = false, mk = ah.cfg('metric.tasklist_hygiene').advisory_kind;
   var orderOn = dord.on(), orderLine = '', taskId = inp.taskId === undefined || inp.taskId === null ? '' : String(inp.taskId);
-  // T-1180: what this session completes (its subagents' calls too) is its own, whatever else this check decides
-  dord.view(sid, tool === ah.cfg('tasklist_hygiene.update_tool') && ah.cfg('tasklist_hygiene.done_trigger').indexOf(String(inp.status)) >= 0 ? taskId : undefined);
+  // T-1180: what this session (its subagents' calls too) creates, updates or completes is marked, whatever else this check decides
+  var made = tool === ah.cfg('tasklist_hygiene.create_tool') ? (jx.isObj(p.tool_response) && jx.isObj(p.tool_response.task) ? p.tool_response.task.id : undefined) : taskId;
+  dord.view(sid, tool === ah.cfg('tasklist_hygiene.update_tool') && ah.cfg('tasklist_hygiene.done_trigger').indexOf(String(inp.status)) >= 0 ? taskId : undefined,
+    made === undefined || made === null ? '' : String(made));
   if (tool === ah.cfg('tasklist_hygiene.update_tool') && ah.cfg('tasklist_hygiene.delete_trigger').indexOf(String(inp.status)) >= 0) {
     ah.advisory(mk, ah.cfg('tasklist_hygiene.event_deleted'));
     if (orderOn && taskId !== '') dord.forget(sid, taskId); // an ordered task that is deleted: the order was followed
