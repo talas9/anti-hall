@@ -1523,7 +1523,7 @@ Derived from the settings schema; if a row disagrees with `settings show --all`,
 | `agents.reminders` | `true` | `ANTIHALL_AGENT_REMINDERS` | agent-reminders (UserPromptSubmit, PostToolUse): deliver the tracker's queued reminders to the agent that owns them; off, signals are recorded but nothing is queued. |
 | `agents.wakeWatch` | `true` | `ANTIHALL_AGENT_WAKE_WATCH` | session wake-watch (Monitor armed at SessionStart): wakes an idle session when an agent it launched goes idle with open work, loops, burns tokens or a watched process ends; off, nothing is armed. |
 | `agents.ownerNotify` | `false` | `ANTIHALL_AGENT_OWNER_NOTIFY` | agent tracker owner notices: also append hung / looping / token-waste advisories to the owner notices file. |
-| `agents.forceStop` | `false` | — | force-stop of a stuck Claude or Codex chat in Orca (`ah-engine agents stop <orca session id> --force --reason <text>`); off by default, not yet proven live. |
+| `agents.forceStop` safety | `false` | — | SAFETY (confirm to change — see settings.js set/reset). force-stop of a stuck Claude or Codex chat in Orca (`ah-engine agents stop <orca session id> --force --reason <text>`); off by default, not yet proven live. |
 | `versionAlerts.antiHall` | `true` | `ANTIHALL_VERSION_ALERT` | Alert when a newer anti-hall version is available. |
 | `versionAlerts.claudeCli` | `true` | `ANTIHALL_CLAUDE_CLI_VERSION_ALERT` | Alert when a newer Claude CLI version is available. |
 | `versionAlerts.devswarm` | `true` | `ANTIHALL_DEVSWARM_VERSION_ALERT` | Alert when a newer DevSwarm/hivecontrol version is available. |
