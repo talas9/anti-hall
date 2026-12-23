@@ -23,6 +23,21 @@ var ho = {
     var t = ah.clock.local(ah.clock.now());
     return t.year + '-' + pad(t.month) + '-' + pad(t.day);
   },
+  // The day folders that can hold a file written "today": agents name them by local time, the engine's own writers by UTC. Local first; one
+  // entry when the two are the same day or the local date is not known.
+  dayNames: function () {
+    var utc = new Date(ah.clock.now()).toISOString().slice(0, 10), local = ho.localDate();
+    return local === null || local === utc ? [utc] : [local, utc];
+  },
+  // Of the folders `base/<day>` for `days`, the day whose `name` is the newest non-empty file, or null when none has one.
+  dayOf: function (base, name, days) {
+    var best = null, bestM = -1;
+    for (var i = 0; i < days.length; i++) {
+      var st = ah.fs.lstat(base + '/' + days[i] + '/' + name);
+      if (st && st.kind === 'file' && st.size > 0 && st.mtimeMs > bestM) { bestM = st.mtimeMs; best = days[i]; }
+    }
+    return best;
+  },
   // `repoRoot(cwd)`: the git top level, or cwd itself when there is none or it is the home directory. null: the host cannot say.
   // The checkout around a directory the way hooks/lib/handover-find.js asks for it: a path that does not exist has none (the host's
   // own answer would look at its nearest existing ancestor, which Node's default does not).
