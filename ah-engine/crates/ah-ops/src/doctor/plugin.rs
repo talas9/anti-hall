@@ -245,6 +245,8 @@ pub fn registry_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>, version: 
             installs.push((key.clone(), PathBuf::from(path), e.get("version").and_then(Value::as_str).unwrap_or("").to_string()));
         }
     }
+    // two records of one key at one path (two scopes) are one install: each line about it is printed once
+    installs.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
     name_clash(doc, plugins, &enabled, prefix);
     let file = reg_file.display().to_string();
     if installs.is_empty() {
