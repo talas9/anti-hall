@@ -25,6 +25,7 @@ modules = [
   "crates/ah-scan/src/checks/guardkit/settings.rs",
   "crates/ah-scan/src/transcript",
   "crates/ah-tasks/src/checks/agent_scan",
+  "crates/ah-agents/src/agents/repo.rs",
   "crates/ah-core/src/capcore.rs",
   "crates/ah-core/src/atomic.rs",
 ]
