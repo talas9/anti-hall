@@ -1919,6 +1919,12 @@ fn a_progress_update_in_the_transcript_counts_only_while_the_file_exists_with_co
     }
 }
 
+#[test]
+fn the_missing_progress_block_names_the_file_to_write() {
+    let out = progress_stop("prog-named", None, None);
+    assert!(out.contains("update .anti-hall/progress/") && out.contains("/s1.md, then stop again."), "the order names the path: {out}");
+}
+
 /// The real hook must see the owner's partial host table, including the
 /// higher-priority settings.json layer, without editing the plugin snapshot.
 #[test]

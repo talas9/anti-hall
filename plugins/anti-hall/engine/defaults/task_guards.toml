@@ -1583,7 +1583,7 @@ value = ["p2", "low", "deferred"]
 
 [tasklist_guard.instead_progress]
 doc = "Compact guard message text."
-value = "update the progress file, then stop again."
+value = "update {path}, then stop again."
 
 [tasklist_guard.resume_instead]
 doc = "Compact guard message text."

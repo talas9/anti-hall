@@ -3150,12 +3150,15 @@ var dord = {
     var root = task.sessionProjectRoot(cwd, ah.home());
     if (root === null) root = ho.sessionProjectRoot(cwd);
     if (root === null) return false;
-    var date = new Date(ah.clock.now()).toISOString().slice(0, 10);
-    var abs = root + '/' + ah.cfg('task_lifecycle_log.history_dir').join('/') + '/' + date + '/' + task.sessionPathId(sid) + ah.cfg('task_lifecycle_log.ledger_ext');
-    var size = ah.fs.size(abs);
-    if (size === null || size > ah.cfgNum('script.read_max_bytes')) return false;
-    var t = ah.fs.readText(abs);
-    return t !== null && new RegExp(text.render(ah.cfg('done_order.entry_re'), { id: String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }), 'm').test(t);
+    // both day folders: the agent writes its entry under the local date, the engine appends its own rows under the UTC date
+    var re = new RegExp(text.render(ah.cfg('done_order.entry_re'), { id: String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }), 'm');
+    return ho.dayNames().some(function (date) {
+      var abs = root + '/' + ah.cfg('task_lifecycle_log.history_dir').join('/') + '/' + date + '/' + task.sessionPathId(sid) + ah.cfg('task_lifecycle_log.ledger_ext');
+      var size = ah.fs.size(abs);
+      if (size === null || size > ah.cfgNum('script.read_max_bytes')) return false;
+      var t = ah.fs.readText(abs);
+      return t !== null && re.test(t);
+    });
   },
   fresh: function (sid, id, now, p) {
     var v = dord.view(sid, id);
@@ -3285,9 +3288,10 @@ var nostop = {
     if (cwd !== null && ssid) {
       var root = ah.project.root(cwd);
       if (root === null) root = cwd;
-      var segs = ah.cfg('tasklist_guard.progress_dir').concat([new Date(ah.clock.now()).toISOString().slice(0, 10), ssid + '.md']);
-      var pm = ah.fs.mtimeMs(root + '/' + segs.join('/'));
-      if (typeof pm === 'number' && pm > best) best = pm;
+      ho.dayNames().forEach(function (date) {
+        var pm = ah.fs.mtimeMs(root + '/' + ah.cfg('tasklist_guard.progress_dir').concat([date, ssid + '.md']).join('/'));
+        if (typeof pm === 'number' && pm > best) best = pm;
+      });
     }
     return best;
   },
