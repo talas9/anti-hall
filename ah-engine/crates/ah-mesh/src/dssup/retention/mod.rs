@@ -521,6 +521,33 @@ mod tests {
     }
 
     #[test]
+    fn an_inbox_in_a_blocked_place_defers_the_plan_and_an_absent_one_does_not() {
+        crate::defaults::init().unwrap();
+        let home = scratch("inbox");
+        std::fs::create_dir_all(home.join("guarded")).unwrap();
+        // canonical, so a path reached through a link compares equal
+        let root = std::fs::canonicalize(home.join("guarded")).unwrap();
+        let (inbox, pipe) = (root.join("in.ndjson"), home.join("answer"));
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        crate::fsgate::test_place(&root, &pipe);
+        store(
+            &home,
+            &format!(
+                "INSERT INTO registry VALUES ('w1','{}'); INSERT INTO messages VALUES (1,'w1',1000,1,0,0,'a','b','t',NULL,'one','h1',NULL,NULL);",
+                inbox.display()
+            ),
+        );
+        let plan = || plan::plan_store(&home, HASH, plan::Rules { days: 30.0, keep: 0 }, 10_000_000_000.0, &[]);
+        let absent = plan();
+        assert!(absent.is_ok(), "{:?}", absent.err());
+        std::fs::write(&inbox, "one\n").unwrap();
+        assert!(plan().is_err());
+        // the answer: the held helper returns
+        let _answer = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+        crate::discard::harmless(std::fs::remove_dir_all(&home)); // keep: cleanup of a scratch directory
+    }
+
+    #[test]
     fn a_state_whose_stores_is_an_array_reads_as_no_entries() {
         let home = scratch("state");
         let p = state_path(&home);

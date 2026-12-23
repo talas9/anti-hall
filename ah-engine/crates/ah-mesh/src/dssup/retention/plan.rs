@@ -15,7 +15,7 @@
 use crate::checks::guardkit::ojson::OVal;
 use crate::checks::guardkit::text::{js_number_of_str, js_trim};
 use crate::defaults;
-use crate::meshw::ident::R;
+use crate::meshw::ident::{R, blocked_place, blocked_read};
 use crate::meshw::idlock::{devswarm_root, is_safe_id};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, params};
@@ -329,8 +329,9 @@ pub fn sql_bound(c: &Connection, partition: &str) -> Option<f64> {
     Some(if m.is_nan() { m } else { m.max(0.0) })
 }
 
-/// `ndjsonLineSet(home, desc)`: the non-blank lines of the partition's NDJSON inbox(es), untrimmed.
-fn ndjson_lines(home: &Path, id: &str, registry_inbox: Option<&str>) -> HashSet<String> {
+/// `ndjsonLineSet(home, desc)`: the non-blank lines of the partition's NDJSON inbox(es), untrimmed. An inbox whose place is
+/// blocked is a [`Defer`] (T-1181): an empty set would make the rows it keeps candidates for deletion.
+fn ndjson_lines(home: &Path, id: &str, registry_inbox: Option<&str>) -> R<HashSet<String>> {
     let mut paths: Vec<String> = Vec::new();
     if let Some(p) = registry_inbox.filter(|p| !p.is_empty()) {
         paths.push(p.to_string());
@@ -345,14 +346,23 @@ fn ndjson_lines(home: &Path, id: &str, registry_inbox: Option<&str>) -> HashSet<
     }
     let mut set = HashSet::new();
     for p in paths {
-        let Ok(bytes) = crate::fsgate::read(std::path::Path::new(&p)) else { continue };
+        let p = Path::new(&p);
+        // absent is asked first (a look never waits): a missing inbox has no lines, a refused open is not a missing file
+        if std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            continue;
+        }
+        let bytes = match crate::fsgate::read(p) {
+            Ok(bytes) => bytes,
+            Err(e) if blocked_read(p, &e) => return blocked_place(p),
+            Err(_) => continue,
+        };
         for line in String::from_utf8_lossy(&bytes).split('\n') {
             if !js_trim(line).is_empty() {
                 set.insert(line.to_string());
             }
         }
     }
-    set
+    Ok(set)
 }
 
 /// `heldIds(state, hash, now)` as plain ranges.
@@ -477,7 +487,7 @@ pub fn plan_store(home: &Path, hash: &str, rules: Rules, now: f64, holds: &[Hold
             bound = reader_bound(&c, home, &partition, &names)?;
             st.bound = Some(bound);
         }
-        let lines = if is_broadcast { None } else { Some(ndjson_lines(home, &partition, registry.get(&partition).and_then(|x| x.as_deref()))) };
+        let lines = if is_broadcast { None } else { Some(ndjson_lines(home, &partition, registry.get(&partition).and_then(|x| x.as_deref()))?) };
         // the candidates, in order
         let mut pending: Vec<Cand> = Vec::new();
         {

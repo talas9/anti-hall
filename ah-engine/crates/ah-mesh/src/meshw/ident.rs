@@ -226,7 +226,7 @@ pub(crate) fn blocked_read(path: &Path, e: &std::io::Error) -> bool {
 }
 
 /// The deferral of a read whose place is blocked: nothing is known, so no identity is answered from it.
-fn blocked_place<T>(path: &Path) -> R<T> {
+pub(crate) fn blocked_place<T>(path: &Path) -> R<T> {
     Err(Defer::reason(defaults::render("mesh_write.msg_blocked_place", &[("path", &path.display())])))
 }
 
