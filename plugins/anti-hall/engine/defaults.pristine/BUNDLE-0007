@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	184685	fe622140ba04b1eb1c866e2c07b3f70229e257bb8afa0d8c19077088d12dda53
+engine.toml	185120	7b3cc89fd38158e52fa2d2560e8bc7f617175419e004555a75651b5ee7d35c7e
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -1383,6 +1383,20 @@ value = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/Library/Developer/Comm
 doc = "After a helper process (git, ps, vm_stat, a scheduled job) exits, the least time its output may take to reach end of file (it may also use what is left of the command's own timeout, as Node's spawnSync does); a process it left behind that still holds a pipe is then killed with its group and the output counts as unread, never as a whole answer."
 value = 500
 min = 1
+unit = "ms"
+
+[proc.reap_wait_ms]
+doc = "Longest a worker waits for a helper process it killed to end. One that does not (stuck in a system call in a folder macOS guards, or on a volume that does not answer) is left behind and reaped by a later run."
+value = 500
+min = 0
+max = 10000
+unit = "ms"
+
+[proc.reap_poll_ms]
+doc = "How often the wait of proc.reap_wait_ms looks whether the killed process has ended."
+value = 5
+min = 1
+max = 100
 unit = "ms"
 
 [health.rss_probe]

@@ -1223,7 +1223,7 @@ doc = "Block heading when wrapper candidates exceed the configured cap. Placehol
 value = "wrapper parse ambiguous: {cmd}"
 |AH-END
 |AH-ENTRY-0
-layers.toml	10045	5046ff1154775798894a50ec09af213ea3cd640aacf4bd307548a6c6734cba68
+layers.toml	10385	2222fd25a6c4f5d617cb90bd44f61156a6ce653ab1d4a35ba7222b5ce16068f0
 # ah-engine rule and settings layers (shipped < user < project). Same format as engine.toml.
 #
 # Layers, lowest first: the shipped plugin files, the user (host) files under the base directory (`~/.anti-hall`), then the project
@@ -1300,6 +1300,12 @@ doc = "Most project layers kept in memory at once (the least recently used is dr
 value = 64
 min = 1
 max = 4096
+
+[layers.max_known_roots]
+doc = "Most working directories whose last resolved project root is kept in memory, the oldest dropped first: it stays in force while the directory's .git file cannot be read where macOS guards it (T-1181), so the project's rules do not lapse. A restarted daemon starts with none."
+value = 512
+min = 1
+max = 65536
 
 [layers.rule_fields]
 doc = "Fields a rule may have in a rule file; any other field makes the file invalid."

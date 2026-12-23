@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-mesh_write.toml	143349	5e33c9266e28f85bdaba98e78de1e899f9fa9293efa1c3f787be84069c20ad92
+mesh_write.toml	143840	62a1f6344da734361ace6d1c4643298198c2eed1d45cbae5e7a7a769c5ded8fc
 # ah-engine shipped mesh-writer defaults (D45, stage 2): the mesh CLI verbs that WRITE the per-repo DevSwarm store
 # (`ah-engine mesh <mesh verb argv>`), with Node's schema, statements, locking and output. Format: see the header of
 # engine.toml. Every name, path, text and limit the mesh write verbs
@@ -2909,6 +2909,14 @@ value = "read_bounded"
 [mesh_write.read_why_not_regular]
 doc = "The reason a mesh file read was skipped: the path is no regular file (a FIFO, socket or device)."
 value = "not-a-regular-file"
+
+[mesh_write.read_why_blocked]
+doc = "The reason a mesh file read was skipped: its place does not answer (fsgate, T-1181)."
+value = "blocked-place"
+
+[mesh_write.msg_blocked_place]
+doc = "The reason of a deferred identity or mesh read whose place does not answer (fsgate, T-1181): {path} the file. Nothing is answered from such a read and nothing remembers it."
+value = "cannot read {path}: its place does not answer (a macOS privacy folder); allow access in System Settings, then try again"
 
 [mesh_write.read_why_over_hard]
 doc = "The reason a mesh file read was skipped: the file is past `file_read_hard_max_bytes`."

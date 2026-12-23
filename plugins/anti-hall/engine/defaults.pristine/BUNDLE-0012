@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-messages.toml	108350	65c7000fa420714f29d5966273ba0aae5221cf4034368fbbe3740e5a09fabafc
+messages.toml	108816	bdb874291b97960d9f818cb0851d75c1e54873e4f5741e75d3057f511cbb3052
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -228,6 +228,14 @@ value = "Worker stack unavailable."
 [msg.stuck_unknown]
 doc = "Missing check, host, CPU or stack information in a watchdog report."
 value = "unknown"
+
+[msg.log_stuck_blocked]
+doc = "Put before msg.log_stuck in the same event line when the stuck worker itself was waiting for a guarded file open (T-1181). Placeholders: {places}."
+value = "cause=blocked_place (macOS privacy): {places};"
+
+[msg.log_stuck_also_blocked]
+doc = "Put before msg.log_stuck in the same event line when places are marked blocked but the stuck worker was not waiting on one (T-1181). Placeholders: {places}."
+value = "also blocked: {places};"
 
 [msg.log_stuck]
 doc = "Log detail when a worker is stuck. Placeholders: {i}, {request} (the request kind and verb or hook event it served, never arguments), {wait} (what it was waiting on, or none), {ms} (how long it made no progress), {id} (daemon request), {client_id} and {retry} (numeric client request ID and retry when tagged), {check} and {host} (registry names), {beat_cpu} and {trip_cpu} (worker CPU microseconds), {stack} (intended stack report path)."
