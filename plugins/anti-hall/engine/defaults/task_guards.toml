@@ -1690,6 +1690,10 @@ value = { section = "guards", key = "doneOrder", env = "ANTIHALL_DONE_ORDER", de
 doc = "Off switch (guards.doneOrderSkipLogged, default on, GH #794). On: when the session's history ledger already holds a written entry for a task that was just marked completed (a heading matching done_order.entry_re), the completion line only orders the task deleted; it no longer tells the agent to log the outcome it already logged. Off: every completion gets the log-then-delete line."
 value = { section = "guards", key = "doneOrderSkipLogged", env = "ANTIHALL_DONE_ORDER_SKIP_LOGGED", default = true }
 
+[done_order.sw_own_only]
+doc = "Switch guards.doneOwnOnly (default on). On: a completed task is counted toward the prune block and ordered deleted only when a hook of this session (its subagents' included) saw it completed, or it was not yet completed when the session first saw its task list (that first sight is kept in the session's done_order.dir record; a task already completed then is an earlier session's, never counted, never ordered). In a named list a hook of this session must also have seen the task itself: one with no owner completed or created (an update alone, such as a rename, is not enough), one held by an agent of this session created, updated or completed; any other owner's task is never counted or ordered. With no record yet, or none that can be read, everything completed by then counts as an earlier session's. Off: every completed task is counted and ordered; other owners' tasks of a named list are still not ordered."
+value = { section = "guards", key = "doneOwnOnly", env = "ANTIHALL_DONE_OWN_ONLY", default = true }
+
 [done_order.sw_own_owners]
 doc = "Off switch (guards.doneOrderOwnOwners, default on, GH #794). In a NAMED task list (CLAUDE_CODE_TASK_LIST_ID) a completed task whose owner is an agent this session launched (a row of the agent tracker, by name or id) or the coordinator is the session's own and is ordered deleted; one whose owner is anyone else stays untouched (another session's). Off: any task with an owner is left alone, so with the pairing rule (every task owned by an agent name) nothing in a named list was ever ordered."
 value = { section = "guards", key = "doneOrderOwnOwners", env = "ANTIHALL_DONE_ORDER_OWN_OWNERS", default = true }
@@ -1711,11 +1715,11 @@ doc = "Most orders given for one completed task; after that it is left alone."
 value = 6
 
 [done_order.dir]
-doc = "The state directory (under the home directory) of the completed-task records: one file per session holding {ids: {<task id>: {first, count, lastAt}}}."
+doc = "The state directory (under the home directory) of the completed-task records: one file per session holding {ids: {<task id>: {first, count, lastAt}}, before: {<list>: {<task id>: true}}, here: {<task id>: true}, made: {<task id>: true}, created: {<task id>: true}, list: <list last seen>} (before, here, made, created, list: done_order.sw_own_only)."
 value = ".anti-hall/done-orders"
 
 [done_order.max_entries]
-doc = "Most task records kept in one session's completed-task file; past it the oldest (by last order, else first seen) are dropped on the next write. The file prune by age (7 days) only drops whole stale files."
+doc = "Most order records (and most marks of each kind) kept in one session's completed-task file; past it the oldest (by last order, else first seen) are dropped on the next write. The first-sight list is not cut (the task store bounds it). The file prune by age (7 days) only drops whole stale files."
 value = 200
 min = 1
 

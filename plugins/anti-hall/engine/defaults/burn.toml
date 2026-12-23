@@ -26,15 +26,27 @@ doc = "Hard line: tokens spent since the last outcome, within the waste window, 
 value = 3000000
 
 [burn.doubt]
-doc = "Classification doubt (GH #458): while a tool call of one of these classes (agent_tracker.patterns: a build waiting on or holding the build lock, or a test run, which is class `test` and spends minutes in a compile and a suite) is still in flight the agent waits on work, so the tracker withholds the pause marker; the hard flag and its nudge stay. max_ms: a call (or a background build task with no end notice yet) older than this no longer counts, so an interrupted call cannot withhold the pause for ever. metric/label/building: the counter, its label and the reason value it is counted under. In the breaker check an error while judging a call allows it (counted as burn_breaker_bypass kind=doubt)."
-value = { classes = ["build", "test"], metric = "burn_pause_withheld", label = "reason", building = "building", soft = "soft", max_ms = 2700000 }
+doc = "Classification doubt (GH #458): while a tool call of one of these classes (agent_tracker.patterns: a build waiting on or holding the build lock, or a test run, which is class `test` and spends minutes in a compile and a suite) is still in flight the agent waits on work, so the tracker withholds the pause marker; the hard flag and its nudge stay. max_ms: a call (or a background build task with no end notice yet) older than this no longer counts, so an interrupted call cannot withhold the pause for ever. Only a call in the foreground is free of a spend limit: a background build or test withholds the pause within burn.wait_hold_max_spend. metric/label/building: the counter, its label and the reason value it is counted under. In the breaker check an error while judging a call allows it (counted as burn_breaker_bypass kind=doubt)."
+value = { classes = ["build", "test"], metric = "burn_pause_withheld", label = "reason", building = "building", soft = "soft", background = "background", committed = "committed", max_ms = 2700000 }
 
 [burn.soft_hold]
-doc = "The burn episode (PR #472): it starts at the last hard outcome (progress: a commit, push, passing test or check, finished step, new file, a file the shell wrote for the first time) or when the agent is first seen. Inside a live episode a build still in flight (burn.doubt) or a soft outcome within hold_ms (a completed live probe, a shell write to a file already written; agent_tracker.patterns probe, shell_write) holds off the pause (the hard flag and its nudge stay). Every soft outcome and every build launch is one event of the episode; once it has had more than cap events or lasted episode_ms the pause fires whatever follows, until a hard outcome starts a new episode (a polling loop or an endless chain of builds of any pace is paused)."
+doc = "The burn episode (PR #472): it starts at the last hard outcome (progress: a commit, push, passing test or check, finished step, new file, a file the shell wrote for the first time) or when the agent is first seen. Inside a live episode a build still in flight (burn.doubt; a background one within burn.wait_hold_max_spend) or a soft outcome within hold_ms (a completed live probe, a shell write to a file already written; agent_tracker.patterns probe, shell_write) holds off the pause (the hard flag and its nudge stay). Every soft outcome and every build launch is one event of the episode; once it has had more than cap events or lasted episode_ms the pause fires whatever follows, until a hard outcome starts a new episode (a polling loop or an endless chain of builds of any pace is paused)."
 value = { hold_ms = 600000, cap = 6, episode_ms = 1800000 }
 
+[burn.wait_hold]
+doc = "Switch agents.burnHoldBackground (default on): no pause while the subagent waits on a running command, also after burn.soft_hold.episode_ms has passed: a build or test in the foreground, or a background command within burn.wait_hold_max_spend. A job counts for burn.doubt.max_ms at most and the episode's cap (burn.soft_hold.cap) still ends the hold; background commands that are no build, test, check, probe or write have the same cap of their own."
+value = { section = "agents", key = "burnHoldBackground", env = "ANTIHALL_BURN_HOLD_BACKGROUND", option = "", default = true }
+
+[burn.wait_hold_max_spend]
+doc = "Most tokens (weighted like burn.soft_tokens_no_outcome) a subagent may spend and still count as waiting on a background command, a build or test included: since that command started, and since a background command first withheld the pause after the last outcome (one allowance for chained commands). More is work, and the running command holds nothing. Applies with burn.wait_hold off too."
+value = 1500000
+
+[burn.recent_commit_setting]
+doc = "Setting agents.burnRecentCommitMinutes (default 20, 0 = off, at most 30): after a commit that changed the tree, the waste sensor's hard mark pauses nothing for this many minutes. The token line is not affected: it restarts at the commit."
+value = { section = "agents", key = "burnRecentCommitMinutes", env = "ANTIHALL_BURN_RECENT_COMMIT_MINUTES", option = "", min = 0, max = 30, default = 20 }
+
 [metric.burn_pause_withheld]
-doc = "Ticks the agent tracker held the hard burn flag but withheld the pause marker, by reason (building: a build call still in flight; soft: a recent soft outcome within burn.soft_hold). The nudge still goes out (GH #458)."
+doc = "Ticks the agent tracker held the hard burn flag but withheld the pause marker, by reason (building: a build or test still in flight; soft: a recent soft outcome within burn.soft_hold; background: waiting on a running background command (burn.wait_hold); committed: a commit within burn.recent_commit_setting, waste sensor only). The nudge still goes out (GH #458)."
 value = { kind = "counter", unit = "ticks", labels = ["reason"] }
 
 [metric.burn_breaker_paused]
@@ -163,11 +175,11 @@ value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {
 
 [burn.msg_hard_withheld_readonly]
 doc = "Hard advisory of a read-only role while the pause is withheld because a build is still in flight (burn.doubt): the read-only twin of burn.msg_hard_withheld. Placeholders: {agent}, {kind}, {tokens}, {window}."
-value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build or test run is still in flight or it just produced output, so its tool calls are not paused yet; report findings soon."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build, test or background command is still running or it just produced output, so its tool calls are not paused yet; report findings soon."
 
 [burn.msg_hard_withheld]
 doc = "Hard advisory while the pause is withheld because a build is still in flight (burn.doubt): delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
-value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. A build or test run is still in flight or it just produced output, so its tool calls are not paused yet; commit what works soon."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. A build, test or background command is still running or it just produced output, so its tool calls are not paused yet; commit what works soon."
 
 [burn.msg_what]
 doc = "Heading of the block. Placeholders: {tokens} the tokens spent since the last outcome."

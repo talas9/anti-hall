@@ -1896,6 +1896,80 @@ fn codex_project_node_entries_name_the_project_installer() {
     d.lacks("install-codex --global");
 }
 
+/// T-1180: with current global Codex hooks a project's Node-era entries are to be removed, and only the repair run removes those that
+/// are anti-hall's and whose script is missing; a foreign entry, a chained command, a script still on disk and a `$` path stay.
+#[test]
+fn t1180_repair_removes_only_dead_anti_hall_entries_of_a_project_codex_file() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    let hooks_dir = sc.home.join(".claude/plugins/marketplaces/anti-hall/plugins/anti-hall/hooks");
+    let (dead, alive) = (hooks_dir.join("gone.js"), hooks_dir.join("kept.js"));
+    fs::create_dir_all(&hooks_dir).unwrap();
+    fs::write(&alive, "").unwrap();
+    sc.put(".claude/plugins/marketplaces/anti-hall/.claude-plugin/marketplace.json", b"{}");
+    // the whole old marketplace folder is gone: dead. A version directory with no manifest (half-swapped), a script whose
+    // directory's parent is absent (an unmounted volume) and a second line are not.
+    fs::create_dir_all(sc.home.join(".codex/plugins/marketplaces")).unwrap();
+    let removed = sc.home.join(".codex/plugins/marketplaces/anti-hall/plugins/anti-hall/hooks/gone.js");
+    let swapping = sc.home.join(".claude/plugins/cache/mp/anti-hall/1.0.0");
+    fs::create_dir_all(&swapping).unwrap();
+    let unmounted = sc.home.join("unmounted/volume/plugins/anti-hall/hooks/gone.js");
+    let kept = [
+        format!("node \"{}\"", swapping.join("hooks/gone.js").display()),
+        format!("node \"{}\"", unmounted.display()),
+        format!("node \"{}\"\n/usr/bin/true", dead.display()),
+        format!("node \"{}\"", alive.display()),
+        format!("node \"{}\" && /usr/bin/true", dead.display()),
+        "node /x/anti-hall/tools/mine.js".to_string(),
+        "node \"$REPO/plugins/anti-hall/hooks/gone.js\"".to_string(),
+        "/usr/bin/true".to_string(),
+    ];
+    let hooks: Vec<serde_json::Value> = [format!("node \"{}\"", dead.display()), format!("node '{}'", removed.display())]
+        .into_iter()
+        .chain(kept.iter().cloned())
+        .map(|c| serde_json::json!({"type": "command", "command": c}))
+        .collect();
+    let file = sc.cwd.join(".codex/hooks.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = serde_json::json!({"hooks": {"Stop": [{"hooks": hooks}]}}).to_string();
+    fs::write(&file, &text).unwrap();
+    // current global hooks: the shipped registration with the hooks feature on
+    sc.put(".codex/hooks.json", &fs::read(sc.plugin.join("codex/hooks/hooks.json")).unwrap());
+    sc.put(".codex/config.toml", b"[features]\nhooks = true\n");
+    let d = sc.doctor(&[]);
+    d.has("bad", &["Node-era anti-hall hook", "remove these entries"]);
+    assert_eq!(fs::read_to_string(&file).unwrap(), text, "a plain run changes nothing");
+    // `doctor` adds --check, which mutates nothing: the repair runs without it
+    sc.doctor_raw(&["--repair", "--only", "codex-dead-hooks"]);
+    let after: serde_json::Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let left: Vec<&str> = after["hooks"]["Stop"][0]["hooks"].as_array().unwrap().iter().map(|h| h["command"].as_str().unwrap()).collect();
+    assert_eq!(left, kept.iter().map(String::as_str).collect::<Vec<_>>());
+    let backups = fs::read_dir(file.parent().unwrap()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains(".bak-")).count();
+    assert_eq!(backups, 1, "the old file is kept");
+}
+
+/// T-1180: the repair never writes through a link: a symlinked hooks file stays a link with its target unchanged, and is reported.
+#[test]
+fn t1180_repair_leaves_a_symlinked_project_codex_file_alone() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    sc.put(".claude/plugins/marketplaces/anti-hall/.claude-plugin/marketplace.json", b"{}");
+    let dead = sc.home.join(".claude/plugins/marketplaces/anti-hall/plugins/anti-hall/hooks/gone.js");
+    let command = format!("node \"{}\"", dead.display());
+    let text = serde_json::json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}).to_string();
+    let target = sc.home.join("shared-hooks.json");
+    fs::write(&target, &text).unwrap();
+    let file = sc.cwd.join(".codex/hooks.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    symlink(&target, &file).unwrap();
+    sc.put(".codex/hooks.json", &fs::read(sc.plugin.join("codex/hooks/hooks.json")).unwrap());
+    sc.put(".codex/config.toml", b"[features]\nhooks = true\n");
+    let d = sc.doctor_raw(&["--repair", "--only", "codex-dead-hooks"]);
+    d.has("bad", &["codex-dead-hooks", "symbolic link"]);
+    assert!(fs::symlink_metadata(&file).unwrap().file_type().is_symlink(), "the link is still a link");
+    assert_eq!(fs::read_to_string(&target).unwrap(), text, "its target is unchanged");
+}
+
 #[test]
 fn codex_same_hooks_file_is_only_reported_as_global() {
     let mut sc = Sc::new();

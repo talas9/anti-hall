@@ -363,7 +363,8 @@ var text = {
     return t.replace(/\{([^{}]*)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(args, n) ? String(args[n]) : m; });
   },
   // Visible text has one leading icon, at most two lines and at most 250 UTF-16 units.
-  // Full context, exceptions and consent instructions belong only in the saved details.
+  // Full context, exceptions and consent instructions belong only in the saved details. One exception: a message with p.keepInstead
+  // (the task load order, T-1184) keeps its action whole and may run past the length bound.
   plain: function (s) {
     return text.clean(s).replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u2300-\u27BF\uFE0F\u200D]/g, '').replace(/`/g, '').trim();
   },
@@ -407,15 +408,18 @@ var text = {
     var icons = ah.cfg('guardkit.icons'), labels = ah.cfg('guardkit.msg_labels');
     var names = ah.cfg('guardkit.plain_names');
     var name = text.short(text.plain(names[guard] || String(guard).replace(/-/g, ' ')), 40);
-    var what = text.plain(p.what || ''), action = text.plain(p.instead || '');
+    // p.keepInstead (T-1184): the action carries text the agent must paste exactly (a saved task subject), so it is neither
+    // stripped of characters nor swapped for the pointer to the details file, whatever its length
+    var keep = p.keepInstead === true;
+    var what = text.plain(p.what || ''), action = keep ? text.clean(p.instead || '') : text.plain(p.instead || '');
     // GH #764: the order form is the one single-line form of the idle orders (prompt_emit.toml idle_order.msg_*): icon, "Do now:" and
     // the action in one template, guardkit.order_form (placeholders {name}, {what}, {action}).
     var ordered = kind === 'order', form = ordered ? ah.cfg('guardkit.order_form') : '';
     var prefix = ordered ? '' : (icons[kind] || icons.tip) + ' ' + name + ': ';
     var needsDetails = !!p.details || action.length > 115 || ah.cfg('guardkit.details_actions').indexOf(action) !== -1;
     var path = p.skipSave ? p.savedDetails : text.saveDetails(guard, p, session);
-    if (action.length > 115) action = path ? 'follow the saved instructions.' : 'restore access to the details folder and retry.';
-    if (needsDetails && !path) action = 'restore access to the details folder and retry.';
+    if (!keep && action.length > 115) action = path ? 'follow the saved instructions.' : 'restore access to the details folder and retry.';
+    if (!keep && needsDetails && !path) action = 'restore access to the details folder and retry.';
     if (needsDetails && path) action += ' (details: ' + path + ')';
     var second = action ? '\n' + labels.instead + action : '';
     if (ordered) {
@@ -424,6 +428,7 @@ var text = {
     }
     // Bound dynamic claims, lists and names without cutting executable instructions or file paths.
     var room = 250 - prefix.length - second.length;
+    if (keep) room = Infinity;// the kept action may run past the line budget; the claim keeps its own bound
     if (room < 20) {
       action = path ? 'follow the saved instructions. (details: ' + path + ')' : 'restore access to the details folder and retry.';
       second = '\n' + labels.instead + action;

@@ -97,6 +97,8 @@ other enabled plugins' `hooks.json`/skills against anti-hall's own; only plugin 
 event + matcher + hook basename are ever reported (never full command strings or file
 contents).
 
+Dead project hooks: with current global Codex hooks, a project's Node-era anti-hall entries are reported for removal; `doctor --repair` run from the project root removes those whose script is gone for good (the old file is kept beside it; a symbolic link is never edited). `maintenance.codexDeadHookCleanup` turns it off.
+
 Then verify Codex-specific surfaces:
 
 ```bash

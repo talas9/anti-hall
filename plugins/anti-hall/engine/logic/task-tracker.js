@@ -507,6 +507,8 @@ function decide(p) {
     p = {};
   }
   if (ah.settings.skipped(ttT('guard_name'))) return 'allow';
+  // T-1180: the first prompt of a session is its first sight of the task list (the transcript may not exist yet, so the store is read)
+  if (typeof p.session_id === 'string' && p.session_id !== '') dord.view(p.session_id);
   // A prompt that is not the owner typing (another agent's message, a task notification) is no new user request: no task-capture directive.
   // The engine's own mail tick (task_tracker.own_tick_res, on that list too) goes on: the scheduled-turn rule below quiets it and counts the waste.
   if (promptFrom.notOwner(p.prompt) && !ah.cfg('task_tracker.own_tick_res').some(function (r) { return ah.re.test(r, 'i', p.prompt); })) return 'allow';

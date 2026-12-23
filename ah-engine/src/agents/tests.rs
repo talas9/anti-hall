@@ -728,6 +728,167 @@ fn a_test_run_in_flight_holds_off_the_pause_like_a_build_1531() {
     assert!(marker.exists(), "a command that is no test runner holds nothing off");
 }
 
+/// T-1180: a subagent waiting on a running background command is not paused, also after the soft episode's clock ran out; spending
+/// heavily while the job runs, the job ending, or the switch off pauses it.
+#[test]
+fn t1180_waiting_on_a_background_command_holds_the_pause_and_working_beside_it_does_not() {
+    for (tag, spend, ended, off, paused) in [
+        ("t1180-wait", 10_000u64, false, false, false),
+        ("t1180-busy", 2_000_000, false, false, true),
+        ("t1180-ended", 10_000, true, false, true),
+        ("t1180-off", 10_000, false, true, true),
+    ] {
+        let h = home(tag);
+        let n = now0();
+        let p = sess(&h, "s1");
+        let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("s1.json");
+        write(&p, &[prompt(n - 40 * MIN, "/w"), asst(n - 39 * MIN, "m0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+        let mut st = State::default();
+        // the second sample is inside the waste window at the last tick, so the spend after it is counted
+        ticks(&h, &mut st, &[n - 39 * MIN, n - 14 * MIN]);
+        append(
+            &p,
+            &[
+                asst(n - 12 * MIN, "m1", 3_500_000, 10, json!([{"type": "text", "text": "planning"}]), None),
+                tool(n - 11 * MIN, "m2", 10, "u2", "Bash", json!({"command": "./scripts/throttled-tests.sh", "run_in_background": true})),
+                result(n - 11 * MIN, "u2", "Command running in background with ID: bgt", false),
+                asst(n - MIN, "m3", spend, 10, json!([{"type": "text", "text": "still running"}]), None),
+            ],
+        );
+        if ended {
+            append(&p, &[notice(n - MIN, "bgt", "failed")]);
+        }
+        let mut e = env(&h, n);
+        if off {
+            e.settings.env.insert("ANTIHALL_BURN_HOLD_BACKGROUND".into(), "false".into());
+        }
+        arm_all(&e);
+        tick(&e, &mut st);
+        assert!(agent(&st, "s1").flags.contains_key("burn_hard"), "{tag}: the hard flag stands either way");
+        assert_eq!(marker.exists(), paused, "{tag}");
+    }
+}
+
+/// A background launch and its acknowledgment: the two rows of task `bg{id}`.
+fn bg_launch(ts: u64, id: &str, cmd: &str) -> [String; 2] {
+    let call = format!("u{id}");
+    [
+        tool(ts, &format!("m{id}"), 10, &call, "Bash", json!({"command": cmd, "run_in_background": true})),
+        result(ts, &call, &format!("Command running in background with ID: bg{id}"), false),
+    ]
+}
+
+/// T-1180: a background test run is under the background spend limit too, inside the burn episode's clock and past it, so a test in
+/// watch mode hides no unlimited spending; a worker that only waits on it is not paused.
+#[test]
+fn t1180_heavy_spend_beside_a_background_test_run_is_paused() {
+    for (tag, first_min, spend, off, paused) in [
+        ("t1180-bgt-wait", 39u64, 10_000u64, false, false),
+        ("t1180-bgt-busy-late", 39, 2_000_000, false, true),
+        ("t1180-bgt-wait-early", 20, 10_000, true, false),
+        ("t1180-bgt-busy-early", 20, 2_000_000, true, true),
+    ] {
+        let h = home(tag);
+        let n = now0();
+        let p = sess(&h, "s1");
+        let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("s1.json");
+        let first = n - first_min * MIN;
+        write(&p, &[prompt(first - MIN, "/w"), asst(first, "m0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+        let mut st = State::default();
+        // the second sample is inside the waste window at the last tick, so the spend after it is counted
+        ticks(&h, &mut st, &[first, n - 14 * MIN]);
+        append(&p, &[asst(n - 12 * MIN, "m1", 3_500_000, 10, json!([{"type": "text", "text": "planning"}]), None)]);
+        append(&p, &bg_launch(n - 11 * MIN, "t", "cargo test -j4"));
+        append(&p, &[asst(n - MIN, "m3", spend, 10, json!([{"type": "text", "text": "still running"}]), None)]);
+        let mut e = env(&h, n);
+        if off {
+            e.settings.env.insert("ANTIHALL_BURN_HOLD_BACKGROUND".into(), "false".into());
+        }
+        arm_all(&e);
+        tick(&e, &mut st);
+        assert!(agent(&st, "s1").flags.contains_key("burn_hard"), "{tag}: the hard flag stands either way");
+        assert_eq!(marker.exists(), paused, "{tag}");
+    }
+}
+
+/// T-1180: chained background jobs share one allowance in an episode: each stays under burn.wait_hold_max_spend on its own, together
+/// they pass it and the pause fires.
+#[test]
+fn t1180_chained_background_jobs_share_one_allowance() {
+    let h = home("t1180-chain");
+    let n = now0();
+    let p = sess(&h, "s1");
+    let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("s1.json");
+    write(&p, &[prompt(n - 26 * MIN, "/w"), asst(n - 25 * MIN, "m0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+    let mut st = State::default();
+    ticks(&h, &mut st, &[n - 25 * MIN]);
+    append(&p, &[asst(n - 20 * MIN, "m1", 3_500_000, 10, json!([{"type": "text", "text": "planning"}]), None)]);
+    for (k, paused) in [false, false, true].into_iter().enumerate() {
+        let t = n - (18 - 5 * k as u64) * MIN;
+        let id = format!("c{k}");
+        append(&p, &bg_launch(t, &id, "sleep 600"));
+        append(&p, &[asst(t + MIN, &format!("w{k}"), 900_000, 10, json!([{"type": "text", "text": "waiting"}]), None)]);
+        ticks(&h, &mut st, &[t + 2 * MIN]);
+        assert_eq!(marker.exists(), paused, "job {k}");
+        append(&p, &[notice(t + 3 * MIN, &format!("bg{id}"), "failed")]);
+    }
+}
+
+/// T-1180: quick background jobs spend their own cap, not the one a test run is held under; on their own, past that cap, they hold
+/// nothing.
+#[test]
+fn t1180_quick_background_jobs_do_not_cancel_the_hold_of_a_test_run() {
+    for (tag, test_run, paused) in [("t1180-quick-test", true, false), ("t1180-quick-only", false, true)] {
+        let h = home(tag);
+        let n = now0();
+        let p = sess(&h, "s1");
+        let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("s1.json");
+        write(&p, &[prompt(n - 40 * MIN, "/w"), asst(n - 39 * MIN, "m0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+        let mut st = State::default();
+        ticks(&h, &mut st, &[n - 39 * MIN, n - 21 * MIN]);
+        append(&p, &[asst(n - 20 * MIN, "m1", 3_500_000, 10, json!([{"type": "text", "text": "planning"}]), None)]);
+        for k in 0..7u64 {
+            let t = n - (19 - k) * MIN;
+            let id = format!("q{k}");
+            append(&p, &bg_launch(t, &id, "sleep 1"));
+            // the jobs stay running when there is no test run: the cap alone must end their hold
+            if test_run {
+                append(&p, &[notice(t, &format!("bg{id}"), "failed")]);
+            }
+        }
+        if test_run {
+            append(&p, &bg_launch(n - 11 * MIN, "t", "cargo test -j4"));
+        }
+        ticks(&h, &mut st, &[n]);
+        assert!(agent(&st, "s1").flags.contains_key("burn_hard"), "{tag}");
+        assert_eq!(marker.exists(), paused, "{tag}");
+    }
+}
+
+/// T-1180: after a landed commit the waste sensor's hard mark pauses nothing for burn.recent_commit_setting minutes; a subagent that
+/// goes on spending with no outcome is paused after that.
+#[test]
+fn t1180_a_recent_commit_holds_off_the_waste_pause_only_for_its_window() {
+    let h = home("t1180-commit");
+    let w = work_repo("t1180-commit");
+    let n = now0();
+    write(&sess(&h, "parent"), &[prompt(n - 30 * MIN, "/w"), asst(n - 29 * MIN, "p1", 5, 5, json!([{"type": "text", "text": "waiting"}]), None)]);
+    let child = h.join(".claude/projects/p/parent/subagents/agent-abc.jsonl");
+    let commit = landed_commit(&w, 1, n);
+    write(&child, &[prompt(n - MIN, "/w"), tool(n, "c1", 10, "u1", "Bash", json!({"command": commit})), result(n, "u1", "ok", false)]);
+    let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("abc.json");
+    let mut st = State::default();
+    ticks(&h, &mut st, &[n + MIN]);
+    append(&child, &[asst(n + 11 * MIN, "c2", 900_000, 10, json!([{"type": "text", "text": "waiting on the tests"}]), None)]);
+    ticks(&h, &mut st, &[n + 12 * MIN]);
+    assert_eq!(agent(&st, "abc").waste.action, "hard", "the sensor marks it either way");
+    assert!(!marker.exists(), "a commit 12 minutes old holds off the pause");
+    append(&child, &[asst(n + 24 * MIN, "c3", 900_000, 10, json!([{"type": "text", "text": "still nothing"}]), None)]);
+    ticks(&h, &mut st, &[n + 25 * MIN]);
+    assert!(marker.exists(), "past the window the runaway is paused");
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+}
+
 /// PR #1533 review (P3): a test run is matched per top-level segment with its quoted strings blanked, at the program the segment runs
 /// (agent_tracker.patterns.test), like a check: a word in an argument (`echo jest`, `rg 'cargo test' src`) is no test run and holds
 /// nothing off, while a runner behind a `cd`, an assignment or a lock/nice wrapper still does.

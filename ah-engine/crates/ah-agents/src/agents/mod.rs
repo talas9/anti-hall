@@ -557,6 +557,22 @@ pub struct Agent {
     /// Background shell tasks it started and has not seen end: task id, when it started.
     #[serde(default)]
     pub bg_ids: BTreeMap<String, u64>,
+    /// The agent's total spend (`signals::total_spent`) when each background task among `bg_ids` started: what it spent since tells a
+    /// wait on the task from work that only happens to have one running (burn.wait_hold_max_spend).
+    #[serde(default)]
+    pub bg_spent: BTreeMap<String, u64>,
+    /// Background launches of this burn episode (`soft_episode`) that are no build, test, check, probe or write: burn.soft_hold.cap
+    /// caps the hold they give, apart from the episode's events, so quick jobs never cancel the hold of a test run (T-1180).
+    #[serde(default)]
+    pub bg_launches: u64,
+    /// The agent's total spend at the first pause a background job held off in this burn episode: one allowance
+    /// (burn.wait_hold_max_spend) for all its jobs, so chained jobs do not each get their own (T-1180).
+    #[serde(default)]
+    pub bg_anchor: Option<u64>,
+    /// When the last commit that changed the tree landed (0 = none seen): the waste sensor's pause is held off after it
+    /// (burn.recent_commit_setting).
+    #[serde(default)]
+    pub commit_at: u64,
     /// Background tasks among `bg_ids` whose command is of a doubt class (burn.doubt.classes: a build), GH #458.
     #[serde(default)]
     pub bg_builds: Vec<String>,

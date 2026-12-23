@@ -144,6 +144,7 @@ function rendered(h, subject) {
   vm.runInContext(core.slice(start, core.indexOf('\n};\n', start) + 4), h.ctx);
   h.ctx.tk.refusedClear = () => {};
   h.ctx.tk.refusedSet = () => {};
+  h.ctx.dord = { view: () => {} }; // the first sight of the list (T-1180) is another file's job
   const sid = '0a1b2c3d-1111-2222-3333-444455556666';
   const r = h.ctx.decide({ tool_name: 'TaskCreate', tool_input: { subject }, session_id: sid, transcript_path: '/t', cwd: '/r' }, null, 'PreToolUse');
   return JSON.parse(r.exact.out).reason;

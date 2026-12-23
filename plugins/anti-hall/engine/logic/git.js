@@ -2563,6 +2563,8 @@ function scriptFileVerdict(tok, cdDir, byPath) {
   // where a program is (byPath), but bash takes `release=nightly.sh` as the script name
   if (new RegExp(ah.cfg('git.script_redirect_re')).test(raw0)) return null;
   if (byPath && new RegExp(ah.cfg('git.script_assign_re')).test(raw0)) return null;
+  // T-1184: a word ending in "/" names a folder (or a `//` comment line of a rescanned string): nothing there can be executed
+  if (byPath && tok.text && tok.text.endsWith('/')) return null;
   // a program run directly by a path that is not literal is named only when it looks like a script (an extension of git.script_ext_re): a
   // binary behind a variable ($B/ah-engine) is no script; an interpreter (bash x.sh, source x) always names the script it runs
   if (/[$`*?[]/.test(raw) || !tok.text) {
