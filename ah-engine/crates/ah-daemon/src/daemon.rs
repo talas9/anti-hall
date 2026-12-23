@@ -2520,12 +2520,15 @@ fn watchdog(sh: Arc<Shared>) {
                 };
                 let target = watchdog_stack::start();
                 let mut detail = stuck_detail(i, &doing, now.saturating_sub(since - 1), target.as_deref());
-                // T-1181: name the cause when a guarded place is blocked. In the one line of this exit (a second line would count
-                // twice toward the crash loop), and first, where a long line is not cut.
+                // T-1181: a blocked place is the cause only when this worker was waiting on the gate; one marked by others is just
+                // mentioned. In the one line of this exit (a second line would count twice toward the crash loop), and first, where a
+                // long line is not cut.
+                let own = doing.wait.is_some_and(|(l, _)| Some(l) == defaults::text_if_shipped("fsgate.wait_label"));
                 let places = crate::fsgate::marked();
-                if !places.is_empty() || doing.wait.is_some_and(|(l, _)| Some(l) == defaults::text_if_shipped("fsgate.wait_label")) {
+                if own || !places.is_empty() {
+                    let key = if own { "msg.log_stuck_blocked" } else { "msg.log_stuck_also_blocked" };
                     let places = places.join(", ");
-                    detail = format!("{} {detail}", defaults::render("msg.log_stuck_blocked", &[("places", &places)]));
+                    detail = format!("{} {detail}", defaults::render(key, &[("places", &places)]));
                 }
                 let kind = watchdog_exit(load, "stuck", &detail, defaults::text("msg.failure_stuck"));
                 sh.telemetry.with_metrics(|m| m.inc("watchdog_exits", &[("kind", kind), ("code", "stuck")]));
