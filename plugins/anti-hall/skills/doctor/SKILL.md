@@ -33,6 +33,7 @@ changes nothing.
 - **Phantom Primary rows:** report-only detection of Primary registrations keyed by a submodule cwd; only `--repair` archives them (nothing is deleted).
 - **Handover format:** warns (report-only, nothing moved) about handover files tracked by git or sitting outside `.anti-hall/handovers/<date>/<session_id>/`, each with its canonical destination.
 - **Statusline:** whether an older anti-hall `statusLine` remains and can be cleaned up.
+- **Dead Codex hooks:** with current global Codex hooks, a project's Node-era anti-hall entries are reported for removal; `doctor --repair` run from the project root removes those whose script is gone for good (the old file is kept beside it; a symbolic link is never edited). `maintenance.codexDeadHookCleanup` turns it off.
 - **DevSwarm RUNTIME health** (when the DevSwarm gate is active — same gate as the
   liveness supervisor section): store/journal health (sqlite `quick_check` via an
   isolated `--no-warnings` read-only probe, journal torn-line scan, store↔summary
