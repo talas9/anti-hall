@@ -36,7 +36,8 @@ function csPick(readings, pct, resets) {
   var newest = pool.reduce(function (a, b) { return b.ts > a.ts ? b : a; });
   return pool.filter(function (r) {
     if (r.id && newest.id && r.id !== newest.id) return false;
-    return at(r) === null || at(newest) === null || Math.abs(at(r) - at(newest)) <= tol;
+    // only a reading known to be of the same window may outrank the newest one
+    return r === newest || (at(r) !== null && at(newest) !== null && Math.abs(at(r) - at(newest)) <= tol);
   }).reduce(function (a, b) { return b.data[pct] > a.data[pct] || (b.data[pct] === a.data[pct] && b.ts > a.ts) ? b : a; });
 }
 
@@ -76,9 +77,10 @@ function csEvaluate(input) {
   try {
     var home = input.home, mode = input.mode;
     var src = input.modeSource === 'env' ? 'env' : 'settings';
-    var readings = csReadings(home);
+    var readings = [];
+    try { readings = csReadings(home); } catch (e) { /* no readings: a forced mode is still honoured below */ }
     var pcts = ah.cfg('ctxbudget.lc_bucket_pct'), resets = ah.cfg('ctxbudget.lc_bucket_resets'), names = ah.cfg('ctxbudget.lc_bucket_trip');
-    var picks = pcts.map(function (k, i) { return csPick(readings, k, resets[i]); });
+    var picks = pcts.map(function (k, i) { try { return csPick(readings, k, resets[i]); } catch (e) { return null; } });
     var value = function (key) { var i = pcts.indexOf(key); return i >= 0 && picks[i] ? picks[i].data[key] : null; };
     var week = picks[pcts.indexOf(ah.cfg('spawn_usage.weekly_stop_pct_field'))] || null;
     var result = {
