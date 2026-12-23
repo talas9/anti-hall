@@ -40,6 +40,7 @@ use crate::meshw::common::{Inv, Obj, s};
 use crate::meshw::hivecontrol;
 use crate::meshw::ident::{self, R};
 use crate::meshw::idlock::{self, devswarm_root};
+pub use crate::meshw::rebind::Follow;
 use crate::meshw::store::{CursorPut, MeshStore, RegistryRow};
 use crate::meshw::{summary, tick, union};
 use std::io::Write;
@@ -269,15 +270,37 @@ pub fn register_mailbox(inv: &Inv, id: &str, desc: &mut OVal, session: Option<&s
     }
 }
 
-/// [`register_mailbox`] for a turn of a running session: the same, but a session transition never takes a terminal's mailbox that is
-/// open or cannot be proven closed (T-1178). The explicit register does this itself, after its own flags.
-pub fn register_mailbox_on_turn(inv: &Inv, id: &str, desc: &mut OVal, session: Option<&str>) {
+/// The mailbox rule for a turn of a running session (T-1178). It never waits: no terminal list and no synchronous lookup. An unbound
+/// record takes the caller's mailbox. A terminal's handle that is not the caller's stays for this turn, whatever the session id says,
+/// and the returned [`Follow`] judges it after the turn's write. Any other handle (a chat) keeps the session-transition rule, from the
+/// held workspace row, or from the follow-up when the daemon holds none yet.
+#[must_use]
+pub fn register_mailbox_on_turn(inv: &Inv, id: &str, desc: &mut OVal, session: Option<&str>) -> Option<Follow> {
     let key = defaults::text("mesh_write.field_mailbox_handle");
-    let before = desc.clone();
-    register_mailbox(inv, id, desc, session);
-    if field_str(&before, key) != field_str(desc, key) {
-        crate::meshw::rebind::settle(inv, id, &before, desc);
+    let harness = hivecontrol::harness_for(&inv.env).filter(|h| h.name == defaults::text("mesh_write.native_harness"))?;
+    let caller = crate::harness::detect::for_request_cached_current(&inv.env, Some(&inv.cwd)).harness;
+    let own = harness.file.mailbox_identity.iter().find_map(|field| hivecontrol::identity_of(&caller, field))?.to_string();
+    if matches!(desc.get(key), None | Some(OVal::Null)) {
+        desc.set(key, s(&own));
+        return None;
     }
+    let recorded = field_str(desc, key).unwrap_or_default();
+    if recorded == own {
+        return None;
+    }
+    let session = session.filter(|s| !s.is_empty())?;
+    if !recorded.starts_with(defaults::text("devswarm_cli.terminal_handle_prefix")) {
+        if field_str(desc, defaults::text("mesh_write.field_session_id")).as_deref() == Some(session) {
+            return None;
+        }
+        if let Some(workspace) = caller.workspace_id() {
+            if workspace == id {
+                desc.set(key, s(&own));
+            }
+            return None;
+        }
+    }
+    Some(Follow::new(inv, id, desc.clone(), session, own))
 }
 
 /// Refuse an Orca pull unless a caller mailbox or its resolved workspace matches the registered handle.
