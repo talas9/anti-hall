@@ -254,7 +254,13 @@ fn defaults_are_read_at_run_time_hot_swapped_and_never_defaulted() {
     put(&live_hooks, &serde_json::json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":command}]}]}}).to_string());
     hook(&plugin); // older than the active root, and it is the installed one: the daemon goes back to it
     wait_for("the daemon back on the installed root", || queue_cap() == Some(q3));
-    wait_for("the logged move", || ah_engine::health::events().iter().any(|e| e.kind == "root_moved"));
+    // the old root, the new root (canonical, so only its last component is compared) and the request; the earlier move onto
+    // `plugin-moved` is logged too, so the direction tells the two apart
+    wait_for("the logged move with both roots and the request", || {
+        ah_engine::health::events()
+            .iter()
+            .any(|e| e.kind == "root_moved" && ["plugin-moved to ", "/plugin; ", "Stop hook request", "session s1"].iter().all(|part| e.detail.contains(part)))
+    });
     hook(&moved); // newer, but not the installed one: a request does not move the daemon there
     std::thread::sleep(Duration::from_millis(600));
     wait_for("the daemon to answer a status call", || queue_cap().is_some());
