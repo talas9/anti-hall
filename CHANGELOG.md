@@ -6,13 +6,10 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
-## Unreleased (engine)
+## Unreleased (engine 0.3.65, hook client 0.3.6)
 
 - The engine no longer stalls on a script with many brace lists (T-381): the expansion capped its result but not its work, so a hook for `node --check` on one 193 KB file held a worker for 5 to 8 seconds and the watchdog restarted the engine. The words read are unchanged.
-
-## Unreleased (plugin)
-
-- The size of a Claude chat is read from its transcript (T-1175). The statusline's percentage is of the auto-compact window, not of the model window stored beside it, so with a 450000 window on a 1M model the handover order and the hard stop came at about 170K tokens. The stored percentage now only answers when the transcript gives nothing, converted with the auto-compact window; before a tool call it is checked against the transcript before anything is ordered or refused. Usage older than a compaction no longer counts. The statusline writer now stores the token count (needs the next engine build).
+- The size of a Claude chat is read from its transcript (T-1175). The statusline's percentage is of the auto-compact window, not of the model window stored beside it, so with a 450000 window on a 1M model the handover order and the hard stop came at about 170K tokens. The stored percentage now only answers when the transcript gives nothing, converted with the auto-compact window; before a tool call it is checked against the transcript before anything is ordered or refused. Usage older than a compaction no longer counts. The statusline writer now stores the token count (needs engine 0.3.65).
 - The order to delete completed tasks counts only tasks this session created or updated. Tasks an earlier session left in the shared list no longer hold a Stop that nothing allowed could clear (T-1136).
 - The line that answers a handover request in a prompt now says it comes from the words of the message, not from a context limit (T-1170).
 - Clear a session on demand (T-1173): `ah-engine handovers clear`, the `clear` skill, or the typed words "clear session" / "handover and clear" start the same sequence as at the context point (handover, done, clear, resume). `handovers clear --cancel` or "don't clear" takes it back; a request ends with the session or after two hours. A complete handover that nothing followed is reused. New setting `autoHandover.clearWords` (default on). Claude and Codex agents may ask for their own session too; a subagent is refused, because it shares its parent's session.
@@ -78,6 +75,18 @@ the update.
 - "#12 and #13 are merged" passes when peer mail or a tool result calls each number merged.
 - A count from an earlier turn, or from before a task notice, passes when it stands on a runner line of that run and no Edit, Write, `sed -i` or failed run came after it (a commit, and anti-hall's own notes or temp files, change nothing). A recap that repeats a test result needs the same, where any earlier test command used to be enough.
 - Every claim of a reply is judged, so an invented figure behind a proven one is held.
+
+## Unreleased (engine 0.3.64)
+
+### Git guard (#1560)
+
+- The git guard now recognizes a force push when a backslash and newline split a word or `env -S` splits the command into arguments.
+
+### Scheduled jobs under CPU pressure (#1562)
+
+- Session clears and other time-sensitive jobs keep running when the daemon sheds work or warns about sustained CPU use. Optional jobs wait and the DevSwarm supervisor runs less often.
+- Each schedule row has a `cpu_periods` field. Zero pauses the job during pressure, one keeps its usual interval, and larger values space starts by that many intervals. Older rows without the field keep their usual interval.
+- `status`, `schedule --json` and `doctor` show when the slowdown began and which jobs are waiting or running less often.
 
 ## Unreleased (engine 0.3.63, hook client 0.3.5)
 

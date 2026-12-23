@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-prompt_emit.toml	42034	9aa1e767fa0cffac9bdadd0e1036f7b593351969c46a6ae20413fba68fc5624a
+prompt_emit.toml	42024	5c351b7fb83bfdd5f5e472a19eb166fc4f82765fd8484faf47332b43def8e206
 # ah-engine shipped defaults for the prompt-emission checks ported from Node: verify-first, idle-agent-sweep and
 # emit-dedupe-reset, and the per-session emit-dedupe store they share.
 #
@@ -543,7 +543,7 @@ value = "idle waste: ~{tokens} tokens saved in {m} min by {cat} rules (level {le
 
 [waste.msg_instead]
 doc = "The order that follows the waste advisory."
-value = "end turns that have no new state; delete a cron only when nothing is running: a fallback wake cron stays while agents run."
+value = "end turns with no new state; delete a cron only when nothing runs: keep the fallback wake cron while agents run."
 
 [emit_dedupe.record_needles]
 doc = "The strings a transcript line must hold to be read when the engine decides whether the prompt now submitted is a scheduled turn (every user and assistant record, so a prompt's record can be told from what follows it)."
@@ -1960,7 +1960,7 @@ doc = "The whole in a percentage."
 value = 100
 |AH-END
 |AH-ENTRY-0
-response_guards.toml	34103	3af39510090b43b57030ee5968a1f8f945271ab636be5e6654dbf308d315a01b
+response_guards.toml	34697	1edc2c8c7f7327133212c4100073d4f9cb5350f43dd2ef9ac1e561b8e6c1c15b
 # ah-engine shipped defaults for the response-correctness checks ported from Node: speculation-guard, speculation-judge,
 # claim-ledger and output-verify-guard, and the helpers they share (checks::replykit). Format: see the header of
 # engine.toml. Regex sources use JavaScript syntax (the Node hooks are the authority) and are translated by
@@ -2180,8 +2180,8 @@ doc = "A direct question joining two regular past participles under one modal. A
 value = '^\s*(?:what|which)\s+(?:must|should|could|can)\s+be\s+[a-z]+ed\s+and\s+[a-z]+ed\s*\?'
 
 [speculation_guard.obligation_re]
-doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess."
-value = '^\s+(?:(?:measured|verified|tested|checked|reviewed|documented|validated|approved|confirmed|updated|run|shown|proven|demonstrated)\b|(?:(?:under|exactly|no\s+(?:more|less|fewer)\s+than)\s+\d|at\s+(?:least|most)\s+\d|(?:zero|empty|none)\b|\d+(?:\.\d+)?\s*(?:[;)]|\.(?:\s|$)|$)))'
+doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess. An action participle (included, excluded, blocked, allowed, kept, removed, added, deleted, fixed, merged, rebased, rejected, refused, reported, preserved, replaced) counts too, unless a cause or a place follows it (by the, by a, in, on, at, from, upstream, already, because, when), perhaps after an adverb: that is a claim about what happened."
+value = '^\s+(?:(?:included|excluded|blocked|allowed|kept|removed|added|deleted|fixed|merged|rebased|rejected|refused|reported|preserved|replaced)\b(?![\s,]+(?:(?:[a-z]+ly|just|now|also)[\s,]+){0,2}(?:by\s+(?:the|an?)|in|on|at|from|upstream|already|because|when)\b)|(?:measured|verified|tested|checked|reviewed|documented|validated|approved|confirmed|updated|run|shown|proven|demonstrated)\b|(?:(?:under|exactly|no\s+(?:more|less|fewer)\s+than)\s+\d|at\s+(?:least|most)\s+\d|(?:zero|empty|none)\b|\d+(?:\.\d+)?\s*(?:[;)]|\.(?:\s|$)|$)))'
 
 [speculation_guard.obligation_window]
 doc = "How many UTF-16 units after a must-be or should-be are read for the obligation word."
@@ -2646,7 +2646,7 @@ doc = "Advisory advice."
 value = "read the full output before reporting the result."
 |AH-END
 |AH-ENTRY-0
-roles_owner.toml	15444	cec402e81495e9458d757845644a2313ffb21f1ef4e48b058e0da21a6e7f43a9
+roles_owner.toml	16295	8ea6beaabf4dd37f6b4ba53af90ab174a732e8bdebdd4e584995e6dae3c1c644
 # ah-engine shipped defaults for the role gate settings added after the pinned roles.toml fallback was released (help_args, tty_device,
 # the agent owner-only forms and their refusal texts). They live here, not in roles.toml, so the pristine copy carries them: the engine
 # reads each by a literal key, and a pristine roles.toml (immutable by SHA) that lacks them would make the engine reject the fallback.
@@ -2752,6 +2752,22 @@ value = "role_standing_grant"
 [roles.engine_scripts]
 doc = "Repository scripts that only wrap one engine verb, by file name: the PreToolUse engine-role-guard judges a command that runs one (as the program, or as the script of a listed shell, lane_waste.shells) as that engine call, so the hook payload's role (a subagent, a workspace child) applies to it like to a plain call. The command line cannot tell a subagent from its Primary (same process chain, same session): without this a subagent could run the standing form (roles.standing_forms) through the script. `modes`: the script's mode word and the engine arguments it stands for; `pass`: script flags passed on unchanged. Other words (paths, --dir, --hook) do not change who may run it and are not judged. Text-level defence: it reads the words the shell would run after normalisation (roles.engineCalls)."
 value = { "engine-deploy.sh" = { verb = "update", modes = { "--deploy" = ["--from-local"], "--check" = ["--from-local", "--check"], "--rollback" = ["--rollback"] }, pass = ["--yes", "--force", "--allow-entry-leftovers"] } }
+
+[roles.session_forms]
+doc = "Per engine verb: the first arguments that act on the caller's own session. A subagent carries its parent's session id, so it would act on the parent: refused for it (roles.session_forms_deny)."
+value = { handovers = ["clear"] }
+
+[roles.session_forms_deny]
+doc = "The roles refused the roles.session_forms."
+value = ["subagent"]
+
+[roles.msg_session_form]
+doc = "The refusal of a roles.session_forms call. Placeholders: {verb}, {form}."
+value = "`{verb} {form}` acts on the session itself, and a subagent shares its parent's: finish your task and report instead."
+
+[roles.read_instead]
+doc = "Per engine verb that only refreshes what another verb reads: the line put in front of its role refusal, naming the read command every role may run."
+value = { "account-usage" = "To read usage, run: ah-engine codex-limit-status" }
 |AH-END
 |AH-ENTRY-0
 routine.toml	48682	a10c57fbbce835614fd311147734bcd004b9ca843361e082490ca281b2df2fa0

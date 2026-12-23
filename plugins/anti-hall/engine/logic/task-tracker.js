@@ -508,7 +508,8 @@ function decide(p) {
   }
   if (ah.settings.skipped(ttT('guard_name'))) return 'allow';
   // A prompt that is not the owner typing (another agent's message, a task notification) is no new user request: no task-capture directive.
-  if (promptFrom.notOwner(p.prompt)) return 'allow';
+  // The engine's own mail tick (task_tracker.own_tick_res, on that list too) goes on: the scheduled-turn rule below quiets it and counts the waste.
+  if (promptFrom.notOwner(p.prompt) && !ah.cfg('task_tracker.own_tick_res').some(function (r) { return ah.re.test(r, 'i', p.prompt); })) return 'allow';
   var sh = spawn.stateHome();
   // a guarded or unknown state home keeps no state (Node's metrics home refuses it); the directive state then lives under the passwd home
   var home = sh.ok !== undefined ? sh.ok : (ah.env.passwdHome() || spawn.osHome());

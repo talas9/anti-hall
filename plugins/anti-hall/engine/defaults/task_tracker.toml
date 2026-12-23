@@ -90,6 +90,10 @@ value = ".json"
 doc = "The prefix the sweep of stale per-session state files is stamped under."
 value = "task-tracker"
 
+[task_tracker.own_tick_res]
+doc = "Prompts of the engine's own scheduled mail tick. They are on notice_turn.non_owner_prompt_res (never the owner), but unlike another agent's message the tracker still handles them: a tick with an unchanged task list is quiet and counted as waste (task_tracker.sw_skip_scheduled). Regular expressions, case-insensitive, anchored at the start of the prompt."
+value = ['^\s*\S*ah-engine\s+mesh\s+inbox\s+tick\b']
+
 [task_tracker.session_hash_len]
 doc = "How many hexadecimal digits of the working directory's hash name a session that has no id."
 value = 16
