@@ -1925,6 +1925,28 @@ fn the_missing_progress_block_names_the_file_to_write() {
     assert!(out.contains("update .anti-hall/progress/") && out.contains("/s1.md, then stop again."), "the order names the path: {out}");
 }
 
+#[test]
+fn a_resumed_handover_is_asked_at_the_first_stop_and_only_a_line_of_its_own_verifies_it() {
+    for (tag, body, asked) in [
+        ("missing", "notes\n", true),
+        ("mentioned", "remember to add resume-verified: later\n", true),
+        ("template", "resume-verified: <ISO timestamp> -- <summary>\n", true),
+        ("colon", "resume-verified: 2030-01-01 -- ok\n", false),
+        ("no-colon", "- resume-verified 2030-01-01 -- ok\n", false),
+    ] {
+        let w = World::new(&format!("resume-{tag}"));
+        let home = std::fs::canonicalize(w.path("home")).unwrap();
+        std::fs::create_dir_all(home.join(".anti-hall")).unwrap();
+        std::fs::write(home.join("h.md"), body).unwrap();
+        std::fs::write(home.join(".anti-hall/handover-resume-state-s1.json"), serde_json::json!({"handoverFile": home.join("h.md")}).to_string()).unwrap();
+        std::fs::write(w.path("t.jsonl"), "").unwrap();
+        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+        let out = stop_run(&w, "tasklist-guard", &payload).1;
+        assert_eq!(out.contains("add the line `resume-verified: <time> -- <summary>` to ~/h.md"), asked, "{tag}: {out}");
+        assert!(!stop_run(&w, "tasklist-guard", &payload).1.contains("not verified"), "{tag}: asked once");
+    }
+}
+
 /// The real hook must see the owner's partial host table, including the
 /// higher-priority settings.json layer, without editing the plugin snapshot.
 #[test]

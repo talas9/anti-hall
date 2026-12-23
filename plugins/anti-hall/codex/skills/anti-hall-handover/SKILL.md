@@ -168,9 +168,9 @@ consolidated schema):
     <one-line git-status/pwd/smoke summary>` line to this file — this is what
     proves the checklist actually ran, not just that it was written down.
     `tasklist-guard` backs this up mechanically (v0.75.0): when
-    `handover-resume` injected this session's own fresh handover (not a reference-only line) and this
-    session then makes file-changing actions with no `resume-verified:` line
-    ever landing in the referenced file, one capped Stop-hook nudge fires.
+    `handover-resume` injected this session's own fresh handover (not a reference-only line) and the
+    referenced file has no `resume-verified:` line at the first Stop after that,
+    one capped Stop-hook nudge fires.
     Then the **receiver read-back**: before any new work, tell the user in your
     own words (not a paste) the goal, the single next action and every active
     session rule, and invite corrections — the incoming side restating the

@@ -245,22 +245,24 @@ function tlScanWork(path, progressAbs, cx) {
 // A state stamp lands only once the reply was delivered (an undelivered nudge/block stays unsent and is sent again).
 function tlStamp(home, rel, text) { return ah.state.op(home, 'after_reply', rel, text); }
 
-function tlResume(home, sid, work, threshold, now) {
-  if (!home || !sid || work < threshold) return '';
+// {text, file (as the short line names it)} or null. Asked at the first Stop after the resume, whatever the work count.
+function tlResume(home, sid, now) {
+  if (!home || !sid) return null;
   var base = ah.cfg('paths.base_dir');
   var f = jx.read(home + '/' + base + '/' + tlT('resume_marker_prefix') + sid + '.json');
-  if (f.big) { ah.unable('tasklist-guard:resume_marker_big'); return ''; }
-  if (f.text === undefined) return '';
+  if (f.big) { ah.unable('tasklist-guard:resume_marker_big'); return null; }
+  if (f.text === undefined) return null;
   var m = jx.parse(f.text);
-  if (m.unsure) { ah.unable('tasklist-guard:resume_marker_unsure'); return ''; }
-  if (m.invalid || !m.v || typeof m.v.handoverFile !== 'string' || !m.v.handoverFile) return '';
+  if (m.unsure) { ah.unable('tasklist-guard:resume_marker_unsure'); return null; }
+  if (m.invalid || !m.v || typeof m.v.handoverFile !== 'string' || !m.v.handoverFile) return null;
   var h = jx.read(m.v.handoverFile);
-  if (h.text === undefined) { if (h.big) ah.unable('tasklist-guard:resume_handover_big'); return ''; }
-  if (h.text.indexOf(tlT('resume_verified_marker')) >= 0) return '';
+  if (h.text === undefined) { if (h.big) ah.unable('tasklist-guard:resume_handover_big'); return null; }
+  if (new RegExp(tlT('resume_verified_re'), 'm').test(h.text)) return null;
   var firedRel = base + '/' + tlT('resume_nudged_prefix') + sid + '.json';
-  if (ah.fs.kind(home + '/' + firedRel) !== null) return '';
-  if (!tlStamp(home, firedRel, JSON.stringify({ nudged: true, ts: now }))) return '';
-  return text.render(tlT('resume_text'), { file: m.v.handoverFile });
+  if (ah.fs.kind(home + '/' + firedRel) !== null) return null;
+  if (!tlStamp(home, firedRel, JSON.stringify({ nudged: true, ts: now }))) return null;
+  var file = m.v.handoverFile;
+  return { text: text.render(tlT('resume_text'), { file: file }), file: file.indexOf(home + '/') === 0 ? '~' + file.slice(home.length) : file };
 }
 
 function tlSafe(s) { return s.replace(/[^A-Za-z0-9_.-]/g, '_'); }
@@ -790,9 +792,10 @@ function decide(p, opts) {
   // the history index is kept whenever the session's own history file exists
   if (root !== null) days.forEach(function (d) { var hs = ah.fs.lstat(tlJoin(root, tlT('history_dir').concat([d, sid + '.md']))); if (hs && hs.kind === 'file') tlIndex(root, d, sid, 'history'); });
   // the resume-verification nudge: independent of the block decision below
-  var resume = tlResume(home, sid, scan.work, threshold, now);
+  var resume = tlResume(home, sid, now);
   if (resume) {
-    var rr = text.message('block', tlT('guard_name'), { what: 'the resumed handover is not verified.', instead: tlT('resume_instead'), extra: [resume], details: true }, sid);
+    // keepInstead: the line to add and the file are pasted as they stand, never swapped for the pointer to the details file
+    var rr = text.message('block', tlT('guard_name'), { what: tlT('resume_what'), instead: text.render(tlT('resume_instead'), { file: resume.file }), keepInstead: true, extra: [resume.text], details: true }, sid);
     return { exact: { code: 0, out: JSON.stringify({ decision: 'block', reason: rr }) + '\n', err: '' } };
   }
   if (scan.work < threshold) {

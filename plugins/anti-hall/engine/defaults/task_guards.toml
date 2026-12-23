@@ -1184,9 +1184,13 @@ value = "handover-resume-state-"
 doc = "Prefix of the per-session file that records the one resume-verification nudge."
 value = "resume-verify-nudged-"
 
-[tasklist_guard.resume_verified_marker]
-doc = "The text a resumed handover must contain once its resume has been verified."
-value = "resume-verified:"
+[tasklist_guard.resume_verified_re]
+doc = "JavaScript regex source (multiline) of the line a resumed handover must contain once its resume has been verified: a line that starts with resume-verified (list, quote, heading and emphasis marks allowed, the colon optional). The unfilled template line (a `<` after it) does not count."
+value = '^[ \t>*#`-]*(?:\[[xX]\][ \t]*)?resume-verified\b(?![:*` \t]*<)'
+
+[tasklist_guard.resume_what]
+doc = "Block headline when a resumed handover was never verified."
+value = "the resumed handover is not verified."
 
 [tasklist_guard.resume_text]
 doc = "The resume-verification nudge; `{file}` is the handover file."
@@ -1587,7 +1591,7 @@ value = "update {path}, then stop again."
 
 [tasklist_guard.resume_instead]
 doc = "Compact guard message text."
-value = "verify the handover and record the result."
+value = "run git status, then add the line `resume-verified: <time> -- <summary>` to {file}"
 
 # ---- tasklist-hygiene ------------------------------------------------------------------------
 
