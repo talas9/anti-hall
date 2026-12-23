@@ -1947,6 +1947,25 @@ fn a_resumed_handover_is_asked_at_the_first_stop_and_only_a_line_of_its_own_veri
     }
 }
 
+#[test]
+fn a_session_that_just_resumed_a_handover_is_not_told_that_none_was_saved() {
+    for (tag, age_ms, told) in [("fresh", Some(60_000u64), false), ("old", Some(7_200_000), true), ("none", None, true)] {
+        let w = World::new(&format!("resume-quiet-{tag}"));
+        let cwd = std::fs::canonicalize(w.path("proj")).unwrap();
+        std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+        if let Some(age) = age_ms {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+            std::fs::write(w.path("h.md"), "resume-verified: ok\n").unwrap();
+            std::fs::write(w.path("home/.anti-hall/handover-resume-state-s1.json"), serde_json::json!({"handoverFile": w.path("h.md"), "ts": now - age}).to_string()).unwrap();
+        }
+        let edit = |n: u32| serde_json::json!({"type": "assistant", "timestamp": iso_ago(60_000 - n as u64), "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "Edit", "input": {"file_path": format!("{}/f{n}.js", cwd.display())}}]}});
+        std::fs::write(w.path("t.jsonl"), format!("{}\n{}\n{}\n", edit(1), edit(2), edit(3))).unwrap();
+        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": cwd, "transcript_path": w.path("t.jsonl")}).to_string();
+        let out = stop_run(&w, "tasklist-guard", &payload).1;
+        assert_eq!(w.path("home/.anti-hall").read_dir().unwrap().filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().contains("handover-advisory")), told, "{tag}: {out}");
+    }
+}
+
 /// The real hook must see the owner's partial host table, including the
 /// higher-priority settings.json layer, without editing the plugin snapshot.
 #[test]

@@ -460,11 +460,22 @@ function tlCarriedProgress(root, date, sid) {
   return best === null ? null : tlT('progress_dir').concat([best, sid + '.md']);
 }
 
+// Whether the handover this session resumed (another session's) is still fresh news: its file exists and the resume marker is younger
+// than tasklist_guard.resume_quiet_ms. Such a session has a saved handover, so nobody is told that none was saved.
+function tlJustResumed(f) {
+  var quiet = tlN('resume_quiet_ms');
+  var m = jx.read(f.home + '/' + ah.cfg('paths.base_dir') + '/' + tlT('resume_marker_prefix') + f.sid + '.json');
+  if (quiet <= 0 || m.text === undefined) return false;
+  var p = jx.parse(m.text);
+  return !p.unsure && !p.invalid && jx.isObj(p.v) && typeof p.v.handoverFile === 'string' && typeof p.v.ts === 'number' && f.now - p.v.ts < quiet && ah.fs.kind(p.v.handoverFile) === 'file';
+}
+
 // The handover advisory that rides this block, if one is due: {marker (relative to the home), body, text} or null (none).
 function tlHandover(f, state, safe, reason) {
   var ext = tlT('state_ext');
   var dirs = f.days.map(function (d) { return f.root + '/' + tlT('handovers_dir').concat([d, f.sid]).join('/'); }).filter(function (d) { return ah.fs.isDir(d); });
   if (dirs.length === 0) {
+    if (tlJustResumed(f)) return null; // nothing is stamped: the advisory can still come after the quiet time
     var marker = ah.cfg('paths.base_dir') + '/' + tlT('advisory_prefix') + safe + ext;
     if (ah.fs.kind(f.home + '/' + marker) !== null) return null;
     return { marker: marker, body: tlT('advisory_body'), text: reason, reminder: tlT('advisory_text') };

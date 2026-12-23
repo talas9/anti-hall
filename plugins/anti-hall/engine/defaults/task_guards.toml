@@ -1188,6 +1188,12 @@ value = "resume-verify-nudged-"
 doc = "JavaScript regex source (multiline) of the line a resumed handover must contain once its resume has been verified: a line that starts with resume-verified (list, quote, heading and emphasis marks allowed, the colon optional). The unfilled template line (a `<` after it) does not count."
 value = '^[ \t>*#`-]*(?:\[[xX]\][ \t]*)?resume-verified\b(?![:*` \t]*<)'
 
+[tasklist_guard.resume_quiet_ms]
+doc = "How long after a resumed handover the 'no handover has been saved yet' advisory stays quiet (0 turns the quiet time off)."
+value = 1800000
+unit = "ms"
+min = 0
+
 [tasklist_guard.resume_what]
 doc = "Block headline when a resumed handover was never verified."
 value = "the resumed handover is not verified."
