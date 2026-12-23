@@ -78,7 +78,7 @@ fn log_notices(notes: &[Notice]) {
 
 /// Whether `e`, from opening or listing `path`, says its place is blocked (T-1181), not that something is wrong with the file:
 /// such a read tells nothing about the layer, so nothing built from it may be kept.
-fn blocked_read(path: &Path, e: &std::io::Error) -> bool {
+pub(crate) fn blocked_read(path: &Path, e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::WouldBlock || (e.kind() == std::io::ErrorKind::PermissionDenied && crate::fsgate::guards(path))
 }
 
@@ -408,6 +408,9 @@ struct Entry {
 struct Cache {
     projects: HashMap<PathBuf, Entry>,
     roots: HashMap<String, (Instant, Option<PathBuf>)>,
+    /// The last root each working directory resolved to from a readable `.git`, with when: it stays in force while that file
+    /// cannot be read (T-1181), so the project's rules do too. At most `layers.max_known_roots`, the oldest dropped first.
+    known_roots: HashMap<String, (Instant, PathBuf)>,
     /// Projects whose blocked layer was already logged: it is loaded again on every call, but told once.
     told_blocked: std::collections::HashSet<PathBuf>,
 }
@@ -418,7 +421,8 @@ fn cache() -> &'static Mutex<Cache> {
 }
 
 /// The project root of `cwd`: the git top level the engine's canonical resolver names. `None` outside a repository, and for the
-/// user's own base directory (a repository at `$HOME` must not read the user layer as a project layer).
+/// user's own base directory (a repository at `$HOME` must not read the user layer as a project layer). A `.git` file in a
+/// blocked place (a linked worktree) answers the last root this `cwd` resolved to, and that answer is not cached.
 pub fn project_root(cwd: &str) -> Option<PathBuf> {
     if cwd.is_empty() {
         return None;
@@ -429,14 +433,37 @@ pub fn project_root(cwd: &str) -> Option<PathBuf> {
     {
         return root.clone();
     }
-    let top = crate::checks::jsport::ident::resolve_context(cwd, true, &crate::reqenv::RequestEnv::default()).toplevel.map(PathBuf::from);
-    let top = top.filter(|t| defaults::env_var("home").is_none_or(|h| Path::new(&h) != t.as_path()));
+    let ctx = crate::checks::jsport::ident::resolve_context(cwd, true, &crate::reqenv::RequestEnv::default());
+    let top = ctx.toplevel.map(PathBuf::from).filter(|t| defaults::env_var("home").is_none_or(|h| Path::new(&h) != t.as_path()));
     let mut c = lk(cache());
+    if top.is_none() && ctx.blocked {
+        return c.known_roots.get(cwd).map(|(_, root)| root.clone());
+    }
+    match &top {
+        Some(root) => remember_root(&mut c, cwd, root),
+        None => {
+            c.known_roots.remove(cwd);
+        }
+    }
     if c.roots.len() >= defaults::num("layers.max_projects") as usize * 8 {
         c.roots.clear();
     }
     c.roots.insert(cwd.to_string(), (Instant::now(), top.clone()));
     top
+}
+
+/// Keep `root` as the last known root of `cwd`. A plugin that ships no `layers.max_known_roots` keeps none.
+fn remember_root(c: &mut Cache, cwd: &str, root: &Path) {
+    if defaults::shipped_if_present("layers.max_known_roots").is_none() {
+        return;
+    }
+    if c.known_roots.len() >= defaults::num("layers.max_known_roots") as usize && !c.known_roots.contains_key(cwd) {
+        let oldest = c.known_roots.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone());
+        if let Some(k) = oldest {
+            c.known_roots.remove(&k);
+        }
+    }
+    c.known_roots.insert(cwd.to_string(), (Instant::now(), root.to_path_buf()));
 }
 
 fn project_files(root: &Path) -> (PathBuf, PathBuf) {

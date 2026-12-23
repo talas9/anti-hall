@@ -19,14 +19,14 @@ doc = "Mount roots whose opens are waited for like those of a guarded folder: ea
 value = ["/Volumes"]
 
 [fsgate.wait_ms]
-doc = "Longest a worker waits for an open inside a guarded place before the place counts as blocked; a loaded machine stretches it by at most fsgate.load_scale_max_permille."
+doc = "Longest a worker waits for an open inside a guarded place before the place counts as blocked; a loaded machine stretches it by at most fsgate.load_scale_max_permille. Inside a request it is also cut to the time the request has left; with none left nothing is tried."
 value = 150
 min = 10
 max = 2000
 
 [fsgate.load_scale_max_permille]
-doc = "The most a loaded machine stretches fsgate.wait_ms, in permille (4000 = four times): the 1-minute load average per core, clamped to [1000, this] and rounded down to daemon.load_scale_step_permille, as for the watchdog limits. 1000 (or less) = off."
-value = 4000
+doc = "The most a loaded machine stretches fsgate.wait_ms, in permille (1500 = one and a half times): the 1-minute load average per core, clamped to [1000, this] and rounded down to daemon.load_scale_step_permille, as for the watchdog limits. 1000 (or less) = off. Keep fsgate.wait_ms times this below about 250 ms: one gated call must fit the client's fail-fast wait (client.deadline_ms)."
+value = 1500
 min = 0
 max = 10000
 unit = "permille"
