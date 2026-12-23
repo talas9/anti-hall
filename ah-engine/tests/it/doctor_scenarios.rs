@@ -1266,6 +1266,18 @@ fn pl_04_05_two_enabled_and_an_old_node_build() {
 }
 
 #[test]
+fn pl_04_one_key_with_two_install_records_is_one_plugin() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    let (p, v) = (sc.plugin.clone(), plugin_version(&sc));
+    let record = |scope: &str| format!("{{\"scope\":\"{scope}\",\"installPath\":\"{}\",\"version\":\"{v}\"}}", p.display());
+    let reg = format!("{{\"version\":2,\"plugins\":{{\"anti-hall@anti-hall\":[{},{}]}}}}", record("user"), record("project"));
+    sc.put(".claude/plugins/installed_plugins.json", reg.as_bytes());
+    enabled(&sc, &[("anti-hall@anti-hall", true)]);
+    sc.doctor(&[]).lacks("every hook runs twice");
+}
+
+#[test]
 fn pl_07_the_registered_install_path_is_gone() {
     let mut sc = Sc::new();
     sc.own_plugin();
