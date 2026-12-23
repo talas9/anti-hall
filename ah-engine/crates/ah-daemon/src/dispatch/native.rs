@@ -140,7 +140,11 @@ pub fn evaluate(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, observe:
     if !super::stopmemo::applies(meta, p) {
         return evaluate_checks(meta, p, over_cpu, observe);
     }
-    let k = super::stopmemo::key(meta, p);
+    let k = {
+        let _step = crate::deadline::waiting(crate::defaults::text("daemon.step_stopmemo"), "");
+        super::stopmemo::key(meta, p)
+    };
+    let Some(k) = k else { return evaluate_checks(meta, p, over_cpu, observe) };
     if let Some(hit) = super::stopmemo::recall(meta, p, k) {
         return hit;
     }

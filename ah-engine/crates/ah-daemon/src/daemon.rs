@@ -1024,6 +1024,7 @@ fn test_verb(t: &str, sh: &Shared) -> (Reply, After) {
 }
 
 fn project_key(sh: &Shared, cwd: &str) -> String {
+    let _step = crate::deadline::waiting(defaults::text("daemon.step_project"), "");
     lk(&sh.keys).key(cwd)
 }
 
@@ -1294,6 +1295,7 @@ fn hook(body: &str, env: &crate::reqenv::RequestEnv, sh: &Shared, cfg: &Config) 
 /// bound to the harness process of the request's sender, and only when the payload names the event it was sent for and the sender
 /// resolves as the main session or a harness's Primary (`ownerforce::record_consent`; the request environment carries the socket peer).
 fn owner_consent(meta: &crate::dispatch::native::Meta, p: &serde_json::Value) {
+    let _step = crate::deadline::waiting(defaults::text("daemon.step_consent"), "");
     // every turn boundary of a session (a prompt of any kind, a stop, a session start) is marked first: a prompt recorded before it
     // is no longer the session's current turn (chain-of-command's owner lift reads only the current one)
     if defaults::list("owner_force.turn_events").contains(&meta.event.as_str())
@@ -1475,7 +1477,10 @@ fn dispatch(body: &str, sh: &Shared, cfg: &Config) -> Reply {
         return Reply::Busy;
     }
     // an agent launch that finished: what it ran on and used, linked to its routing decision by the spawn key
-    sh.telemetry.observe_spawn(&meta.event, &p, crate::health::now_ms());
+    {
+        let _step = crate::deadline::waiting(defaults::text("daemon.step_spawn"), "");
+        sh.telemetry.observe_spawn(&meta.event, &p, crate::health::now_ms());
+    }
     // D87: what the client's plan did to each entry (ran, skipped by predicate or cap or budget, shadowed, off), by event and entry
     sh.telemetry.with_metrics(|m| {
         for (id, outcome) in &meta.plan {
@@ -1488,9 +1493,12 @@ fn dispatch(body: &str, sh: &Shared, cfg: &Config) -> Reply {
         }
     });
     let checks_us = std::cell::Cell::new(0u64);
-    crate::load::set_transcript_size(
-        p.get("transcript_path").and_then(|v| v.as_str()).filter(|t| !t.is_empty()).and_then(|t| std::fs::metadata(t).ok()).map(|m| m.len()),
-    );
+    {
+        let _step = crate::deadline::waiting(defaults::text("daemon.step_transcript"), "");
+        crate::load::set_transcript_size(
+            p.get("transcript_path").and_then(|v| v.as_str()).filter(|t| !t.is_empty()).and_then(|t| std::fs::metadata(t).ok()).map(|m| m.len()),
+        );
+    }
     let observe = |e: &crate::dispatch::table::Entry, a: &crate::dispatch::native::Answer, micros: u64| {
         use crate::checks::Verdict;
         use crate::dispatch::native::Answer;
@@ -1560,7 +1568,10 @@ fn dispatch(body: &str, sh: &Shared, cfg: &Config) -> Reply {
     // #312: the agent's reaction to what was delivered; B1: any event can advance an armed window (a turn end, a prompt)
     let (tool, command) = crate::delivery::call_fields(&p);
     let reply = p.get("last_assistant_message").and_then(|v| v.as_str()).unwrap_or("");
-    crate::delivery::observe_full(&sh.telemetry, session, &meta.event, tool, command, reply);
+    {
+        let _step = crate::deadline::waiting(defaults::text("daemon.step_delivery"), "");
+        crate::delivery::observe_full(&sh.telemetry, session, &meta.event, tool, command, reply);
+    }
     let answers =
         crate::harness::lookup_cache::with_hook(p.get("cwd").and_then(|v| v.as_str()), || crate::dispatch::native::evaluate(&meta, &p, &over, &observe));
     if tripped.get() {
@@ -1992,7 +2003,10 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
     let verb = control_verb(&req);
     crate::deadline::serving_attempt(&request, if verb.is_empty() { &event } else { &verb }, attempt);
     let _breadcrumb = crate::crash::enter("request", &request, &event, "", "");
-    health::write_crash_breadcrumb(&request, &event, "", sh.started.elapsed().as_secs(), sh.memory());
+    {
+        let _step = crate::deadline::waiting(defaults::text("daemon.step_breadcrumb"), "");
+        health::write_crash_breadcrumb(&request, &event, "", sh.started.elapsed().as_secs(), sh.memory());
+    }
     telemetry::stage_begin();
     crate::failopen::begin_request();
     crate::burst::begin();
@@ -3498,6 +3512,64 @@ mod tests {
     /// R0 (#969 hardening): at load 80 on 16 cores a host call blocked past stuck_ms produced a watchdog exit that counted as a
     /// crash; client.crash_n of them within client.crash_window_s latched the engine off for client.crash_cooldown_s, every guard
     /// passing meanwhile. Exits taken under load must not latch; the same exits on an idle machine still must.
+    /// T-381: a worker stalled in a step before the first check is named by that step. The stall is real: the memo key opens the
+    /// transcript, a pipe nobody writes to yet.
+    #[test]
+    fn a_stall_in_a_labelled_step_names_the_step_in_the_watchdog_line() {
+        let switch = "AH_ENGINE_STOPMEMO";
+        if std::env::var_os(switch).is_none() {
+            let name = std::thread::current().name().expect("a named test thread").to_string();
+            let out = std::process::Command::new(std::env::current_exe().unwrap()).args([name.as_str(), "--exact"]).env(switch, "1").output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}\n{}", String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        crate::defaults::init().unwrap();
+        let dir = crate::testtmp::path(format!("ah-step-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale scratch directory
+        std::fs::create_dir_all(&dir).unwrap();
+        let pipe = dir.join("t.jsonl");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let slot = Arc::new(Mutex::new(crate::deadline::Doing::default()));
+        let worker = {
+            let (slot, pipe) = (slot.clone(), pipe.clone());
+            std::thread::spawn(move || {
+                crate::deadline::set_doing(slot);
+                let meta = crate::dispatch::native::Meta {
+                    host: "claude".into(),
+                    event: "Stop".into(),
+                    tool: None,
+                    root: None,
+                    env: Default::default(),
+                    only: Some(Vec::new()),
+                    plan: vec![],
+                    cfg: String::new(),
+                    payload_sha1: None,
+                    deadline_ms: None,
+                    load_permille: None,
+                    notice: None,
+                };
+                let p = serde_json::json!({"session_id": "s-step", "hook_event_name": "Stop", "transcript_path": pipe});
+                crate::dispatch::native::evaluate(&meta, &p, &|_| false, &|_, _, _| {});
+            })
+        };
+        let label = defaults::text("daemon.step_stopmemo");
+        let limit = Instant::now() + Duration::from_secs(10);
+        let doing = loop {
+            let d = slot.lock().unwrap().clone();
+            if d.wait.is_some_and(|(l, _)| l == label) {
+                break d;
+            }
+            assert!(Instant::now() < limit, "the step was never published: {d:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let line = stuck_detail(0, &doing, 9000, None);
+        assert!(line.contains(label), "{line}");
+        drop(std::fs::OpenOptions::new().write(true).open(&pipe).unwrap()); // ends the worker's read
+        worker.join().unwrap();
+        assert_eq!(slot.lock().unwrap().wait, None, "the step ends with its scope");
+    }
+
     #[test]
     fn watchdog_exits_under_load_never_latch_the_crash_loop_but_idle_ones_still_do() {
         let _turn = health::STATE_TURN.lock().unwrap_or_else(|e| e.into_inner());
