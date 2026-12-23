@@ -763,6 +763,9 @@ function decide(p, opts) {
     if (carried !== null) { progressSegs = carried; progressAbs = tlJoin(root, progressSegs); ah.advisory('suppressed', 'tasklist_progress_carried'); }
   }
   var cx = { tmp: wd.tmpdir(), cwd: cwd !== null && cwd.charAt(0) === '/' ? cwd : null, skipIntegration: ah.settings.bool('tasklist_guard.integration_skip_setting'), integrationSkipped: 0, root: null, projectOnly: false, countFiles: ah.settings.bool('tasklist_guard.file_count_setting') };
+  // a write to `"$VAR/..."` is judged where it lands when the variable names a directory the request carries (tasklist_guard.env_path_vars)
+  cx.vars = {};
+  tlT('env_path_vars').forEach(function (n) { var v = ah.env.get(n); if (v) cx.vars[n] = v; });
   // with a known project, only a file inside it (its root, or the session directory) counts as work (guards.tasklistProjectOnly)
   if (root !== null) { cx.root = root; cx.projectOnly = ah.settings.bool('tasklist_guard.project_only_setting'); }
   var work;

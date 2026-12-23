@@ -1194,6 +1194,10 @@ value = 1800000
 unit = "ms"
 min = 0
 
+[tasklist_guard.env_path_vars]
+doc = "Environment variables that name a directory: a Bash write to a path that starts with one of them is judged where it lands (a scratch folder outside the project counts nothing). Each must be in request_env.allow. An unknown variable still counts as a project file."
+value = ["TMPDIR", "ORCA_CHAT_SCRATCH_DIR"]
+
 [tasklist_guard.resume_what]
 doc = "Block headline when a resumed handover was never verified."
 value = "the resumed handover is not verified."

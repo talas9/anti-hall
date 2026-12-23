@@ -1966,6 +1966,20 @@ fn a_session_that_just_resumed_a_handover_is_not_told_that_none_was_saved() {
     }
 }
 
+#[test]
+fn a_write_through_a_scratch_variable_is_no_project_work_and_other_variables_still_count() {
+    for (tag, target, in_project, blocked) in [("scratch", "$ORCA_CHAT_SCRATCH_DIR", false, false), ("into-project", "$ORCA_CHAT_SCRATCH_DIR", true, true), ("unknown", "$SOMEWHERE", false, true)] {
+        let w = World::new(&format!("env-path-{tag}"));
+        let cwd = std::fs::canonicalize(w.path("proj")).unwrap();
+        let scratch = if in_project { cwd.join("out") } else { std::path::PathBuf::from("/opt/scratch-folder") };
+        let run = |n: u32| serde_json::json!({"type": "assistant", "timestamp": iso_ago(60_000 - n as u64), "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "Bash", "input": {"command": format!("D=\"{target}\"; cp /x/{n}.png \"$D/{n}.png\"")}}]}});
+        std::fs::write(w.path("t.jsonl"), format!("{}\n{}\n{}\n", run(1), run(2), run(3))).unwrap();
+        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": cwd, "transcript_path": w.path("t.jsonl")}).to_string();
+        let out = stop_run_env(&w, "tasklist-guard", &payload, &[("ORCA_CHAT_SCRATCH_DIR", scratch.to_str().unwrap())]).1;
+        assert_eq!(out.contains("\"decision\":\"block\""), blocked, "{tag}: {out}");
+    }
+}
+
 /// The real hook must see the owner's partial host table, including the
 /// higher-priority settings.json layer, without editing the plugin snapshot.
 #[test]
