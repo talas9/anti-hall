@@ -2476,6 +2476,14 @@ value = "T-{bn} [P{bp}] in the backlog outranks T-{n} [P{p}]."
 doc = "Advisory accompanying priority selection of a saved backlog task."
 value = "The higher-priority task enters the window automatically."
 
+[task_window.instead_order_saved]
+doc = "Action for task_window.what_order when the higher row was saved by an earlier session: only a create brings it into the window; `{subject}` its exact subject."
+value = "Load it next: TaskCreate subject=\"{subject}\""
+
+[task_window.full_displaces]
+doc = "Added to task_window.what_full when the new task ranks above a pending one of this session: after the create it takes that place."
+value = "It ranks higher than a listed task and takes its place once created."
+
 [task_window.what_owner]
 doc = "Advice for an in-progress task with no owner; `{id}` the task id."
 value = "task {id} goes in progress with no owner."
@@ -2493,8 +2501,12 @@ doc = "Keep the complete native record when a blocked update exceeds the advisor
 value = "Keep task {id} live and apply the requested blocked update."
 
 [task_window.what_drift]
-doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet. Only a row with no saved native id is counted (T-331): a row with one is loaded while its id is live under any number, and otherwise task_window.what_existing takes its create, so the drift check never demands a create that is refused."
-value = "resumed list: {missing} saved window task(s) not loaded yet."
+doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet, `{list}` their numbers. Only a row with no saved native id is counted (T-331): a row with one is loaded while its id is live under any number, and otherwise task_window.what_existing takes its create, so the drift check never demands a create that is refused."
+value = "resumed list: {missing} saved window task(s) not loaded yet ({list})."
+
+[task_window.drift_number]
+doc = "One saved task in `{list}` of task_window.what_drift; `{n}` its number. Joined by task_window.backlog_count_sep."
+value = "T-{n}"
 
 [task_window.instead_drift]
 doc = "Do instead: load the saved window; `{subject}` the first saved window subject."

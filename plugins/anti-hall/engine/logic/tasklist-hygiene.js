@@ -166,10 +166,15 @@ function twUnloaded(st, liveN, session) {
   });
 }
 
+// What a resumed list still misses: how many rows and every number.
+function twDriftWhat(missing) {
+  return twR('what_drift', { missing: String(missing.length), list: missing.map(function (it) { return twR('drift_number', { n: String(it.n) }); }).join(twC('backlog_count_sep')) });
+}
+
 // The refusal that names the saved subjects to load; `instead` is the instruction key that carries the first of them.
-function twDrift(st, liveN, missing, action, what, instead) {
+function twDrift(st, liveN, missing, action, instead) {
   var subs = missing.map(function (it) { return twSubject(it.n, it.p, it.title); });
-  var refusal = twBlock(action, what, twR(instead, { subject: subs[0] }), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st, liveN)]);
+  var refusal = twBlock(action, twDriftWhat(missing), twR(instead, { subject: subs[0] }), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st, liveN)]);
   refusal.keepInstead = true; // T-1184: the saved subject is read in the line itself, whole
   return refusal;
 }
@@ -276,6 +281,15 @@ function twFind(st, n) {
 }
 
 function twWaiting(it) { var S = twStates(); return it.state === S.backlog || it.state === S.blocked; }
+
+// True when the confirmed new task `pr` will push one of this session's unowned pending tasks out of the full window.
+function twDisplaces(st, pr, open, session) {
+  if (!ah.settings.bool('task_window.priority_setting')) return false;
+  return open.some(function (t) {
+    var q = twParse(t.content), it = q === null ? null : twFind(st, q.n);
+    return it !== null && it.state === twStates().window && !twProtected(it, [t], session) && (it.p > pr.p || (it.p === pr.p && it.n > pr.n));
+  });
+}
 
 // The top task of the backlog that can be worked (not blocked), by priority then number; null when none. `toCreate`: only a row a create
 // can load; one with a native id comes back from its archive.
@@ -618,7 +632,7 @@ function twPreRun(p, tool, inp, box) {
     // a resumed session with saved tasks still to load is told their subjects, not a new number (unless this is one of them)
     var openN = twLiveNs((live || []).filter(tk.isOpen)), missing = isCreate && base.resumed === true ? twUnloaded(base, openN, p.session_id) : [];
     var full = twNorm(twTitleOf(subject, Number.MAX_SAFE_INTEGER).title);
-    if (missing.length > 0 && twSavedAs(base, live, [full], id) === null) return twDrift(base, openN, missing, 'block_format', twR('what_drift', { missing: String(missing.length) }), 'instead_create');
+    if (missing.length > 0 && twSavedAs(base, live, [full], id) === null) return twDrift(base, openN, missing, 'block_format', 'instead_create');
     var s = twSuggest(base, live, subject, keepN !== null ? keepN.n : null, isCreate ? '' : id, function (b, t, own) { return twHintN(sid, b, t, own); });
     var want = twSubject(s.n, s.p, s.title);
     var instead = isCreate ? twR('instead_create', { subject: want }) : twR('instead_rename', { id: id, subject: want });
@@ -727,7 +741,7 @@ function twPreRun(p, tool, inp, box) {
       var left = holder === '' && st.resumed === true ? twUnloaded(st, liveN, p.session_id) : [];
       if (left.length > 0) {
         left.sort(function (a, b) { return (a.n === pr.n ? 0 : 1) - (b.n === pr.n ? 0 : 1); });
-        return twDrift(st, liveN, left, 'block_drift', twR('what_drift', { missing: String(left.length) }), 'instead_drift');
+        return twDrift(st, liveN, left, 'block_drift', 'instead_drift');
       }
       // a LIVE holder is renamed (or the whole list rewritten once); a store-only holder keeps the free-number step
       var dupWhat = twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) });
@@ -755,12 +769,15 @@ function twPreRun(p, tool, inp, box) {
       if (saved0.length === 0) { st.resumed = false; dirty = true; }
       else if (missing.length > 0 && !saved0.some(function (it) { return it.n === pr.n; })) {
         write(); // the refused create itself is not saved
-        return twDrift(st, liveN, missing, 'block_drift', twR('what_drift', { missing: String(missing.length) }), 'instead_drift');
+        return twDrift(st, liveN, missing, 'block_drift', 'instead_drift');
       }
     }
     var size = ah.settings.num('task_window.size_setting'), agents = twAgentRows(p);
-    var priorTop = ah.settings.bool('task_window.priority_setting') ? twTop(st, pr.n) : null;
-    var priorityNote = priorTop !== null && priorTop.p < pr.p ? twR('what_order', { n: String(pr.n), p: String(pr.p), bn: String(priorTop.n), bp: String(priorTop.p) }) + ' ' + twR('instead_order') : '';
+    // a create that loads a saved row follows the load order: it is not told that another row outranks it. A row this session made is
+    // ranked into the window by itself; any other one only enters with a create
+    var priorTop = mine === null && ah.settings.bool('task_window.priority_setting') ? twTop(st, pr.n) : null;
+    var priorityNote = priorTop !== null && priorTop.p < pr.p ? twR('what_order', { n: String(pr.n), p: String(pr.p), bn: String(priorTop.n), bp: String(priorTop.p) }) + ' ' +
+      (twOwnedElsewhere(priorTop, p.session_id) && !priorTop.id ? twR('instead_order_saved', { subject: twSubject(priorTop.n, priorTop.p, priorTop.title) }) : twR('instead_order')) : '';
     if (twRank(st, open, agents, p.session_id, sid !== p.session_id)) dirty = true;
     var count = twWindowCount(st, open, agents, sid !== p.session_id);
     var waitingBlocked = mine !== null && mine.state === S.blocked;
@@ -784,7 +801,7 @@ function twPreRun(p, tool, inp, box) {
       if (back !== null && !back.absent) back.v.tasks.forEach(function (it) { if (it.n === saved.row.n && it.archived !== true && it.title === pr.title && twWaiting(it)) kept = true; });
       if (!kept) { twMetric('save_unverified'); return twBlock('block_full_unsaved', twR('what_backlog_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_backlog_unsaved', { n: String(pr.n) })); }
       twMetric('saved_backlog');
-      return { notice: [twR('what_full', { n: String(saved.row.n), k: String(twHidden(st, liveN).length), open: String(Math.min(count, size)), max: String(size) }), twR('instead_full', { n: String(saved.row.n), skill: twC('reconcile_skill') }), twBacklogLine(st, liveN), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };
+      return { notice: [twR('what_full', { n: String(saved.row.n), k: String(twHidden(st, liveN).length), open: String(Math.min(count, size)), max: String(size) }), twR('instead_full', { n: String(saved.row.n), skill: twC('reconcile_skill') }), twDisplaces(st, pr, open, p.session_id) ? twC('full_displaces') : '', twBacklogLine(st, liveN), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };
     }
     twMetric('reserved');
     if (live.some(function (t) { var q = twParse(t.content), it = q === null ? null : twFind(st, q.n); return it !== null && it.state === S.backlog; })) return { notice: [twR('what_ranked', { n: String(pr.n), k: String(twHidden(st, liveN).length) }), twBacklogLine(st, liveN), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };

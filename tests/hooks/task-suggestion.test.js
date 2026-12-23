@@ -325,3 +325,31 @@ test('T-1184: a create of a task the window moved out is told that it comes back
   assert.ok(h.create('T-7 [P2] Mine').instead.includes('comes back by itself'));
   assert.ok(h.create('T-8 [P2] Other').instead.includes(cfg['task_window.reconcile_skill']));
 });
+
+test('T-1184: the resumed block names every saved number', () => {
+  const h = context();
+  h.seed('s1', [row(3, 'Ship', { state: 'window' }), row(12, 'Dock', { state: 'window' })], { resumed: true });
+  for (const subject of ['T-20 [P1] New', 'New']) assert.match(h.create(subject).what, /T-3, T-12/);
+});
+
+test('T-1184: a higher saved task is ordered by its create, never while a saved one is being loaded', () => {
+  const h = context();
+  h.seed('s1', [row(8, 'Urgent', { p: 0 }), row(9, 'Calm')]);
+  assert.equal(h.create('T-9 [P2] Calm'), null);
+  assert.ok(h.create('T-20 [P2] New').notice.includes('TaskCreate subject="T-8 [P0] Urgent"'));
+  const own = context();
+  own.seed('s1', [row(8, 'Urgent', { p: 0, id: '4', createdBy: 's1' })]);
+  own.ctx.liveTasks = [1, 2, 3, 5, 6].map((k) => ({ id: String(k), content: `T-${k} [P0] Busy ${k}`, status: 'in_progress' }));
+  assert.ok(own.create('T-20 [P2] New').notice.includes(cfg['task_window.instead_order']), 'a task of this session enters by itself');
+});
+
+test('T-1184: a saved create says when it will take the place of a listed task', () => {
+  const full = (p) => {
+    const h = context();
+    h.seed('s1', [1, 2, 3, 4, 5].map((k) => row(k, 'Task ' + k, { state: 'window', id: String(k), createdBy: 's1' })));
+    h.ctx.liveTasks = [1, 2, 3, 4, 5].map((k) => ({ id: String(k), content: `T-${k} [P2] Task ${k}`, status: 'pending', owner: '' }));
+    return h.create(`T-20 [P${p}] New`).notice;
+  };
+  assert.ok(full(1).includes(cfg['task_window.full_displaces']));
+  assert.ok(!full(3).includes(cfg['task_window.full_displaces']));
+});
