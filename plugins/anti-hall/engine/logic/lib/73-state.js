@@ -742,6 +742,31 @@ var cb = {
   demandMetric: function (word) { ah.metric(cb.c('ctxbudget.clear_demand_metric'), ['reason', cb.c('ctxbudget.clear_demand_reasons')[word]]); },
   // The done record of this session when its handover is complete, else null.
   recordedHandover: function (p) { var d = cb.doneHandover(p); return d !== null && cb.complete(d.filePath) ? d : null; },
+  // The handover a request may take as it is when no order was given yet: the newest complete one the session wrote, done signal or not
+  // (the done signal comes last, so a clear asked for right after the write has none), else the recorded one. An unrecorded one counts
+  // only while the transcript window reaches back to it, so no work can have left the window unseen. A worker's clear needs its done
+  // signal (auto-rotate arRequest), so only the recorded one serves it.
+  foundHandover: function (p) {
+    var done = cb.recordedHandover(p);
+    if (cb.ownWorker(p) !== null) return done;
+    var newest = cb.sessionHandovers(p, true)[0];
+    if (!newest || (done !== null && done.filePath === newest.real) || !cb.complete(newest.real) || !cb.tailReaches(p, newest.mtimeMs)) return done;
+    return { filePath: newest.filePath, mtimeMs: newest.mtimeMs };
+  },
+  // Whether the transcript window holds an entry from before `mtime` (a Codex rollout is proven from its beginning instead).
+  tailReaches: function (p, mtime) {
+    var tp = typeof p.transcript_path === 'string' && p.transcript_path ? p.transcript_path : null;
+    if (tp === null) return false;
+    if (cb.codexPayload(p)) return true;
+    var lines = ah.fs.tailLines(hookProc.open(p, tp), cb.n('ctxbudget.tail_bytes'), false) || [], key = cb.c('agent_nudge.codex_turn').ts;
+    for (var i = 0; i < lines.length; i++) {
+      var r = lines[i] ? jx.parse(lines[i]) : null;
+      if (r === null || r.invalid || r.unsure || !r.v || typeof r.v[key] !== 'string') continue;
+      var ts = jx.isoMs(r.v[key]);
+      if (isFinite(ts)) return ts <= mtime + cb.n('ctxbudget.ah_freshness_grace_ms');
+    }
+    return false;
+  },
   // Whether no work is known to have followed a handover of `mtime` (cb.isFresh; a Codex rollout by its proof). Unknown is not current.
   currentHandover: function (p, mtime) {
     var tp = typeof p.transcript_path === 'string' && p.transcript_path ? p.transcript_path : null;
@@ -780,7 +805,7 @@ var cb = {
       return { kind: 'later', path: path, chat: false };
     }
     var surfaces = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg.child === true), chat = surface === surfaces.chat && cb.canClear(p);
-    var latch = cb.readLatch(tag), h = latch.fired === true ? cb.savedHandover(p, latch) : cb.recordedHandover(p);
+    var latch = cb.readLatch(tag), h = latch.fired === true ? cb.savedHandover(p, latch) : cb.foundHandover(p);
     var current = h !== null && cb.currentHandover(p, h.mtimeMs) ? h : null;
     cb.armAsked(p, cfg, surface, current);
     return { kind: surface === surfaces.child ? 'child' : current !== null ? 'saved' : 'write', path: current !== null ? current.filePath : path, chat: chat };

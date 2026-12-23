@@ -12,6 +12,7 @@ the update.
 
 ## Unreleased (plugin)
 
+- A clear asked for after a handover was written and before its done signal takes that handover instead of ordering a second one (T-1177). Only a complete one nothing followed counts, within the transcript the engine reads; a worker session still needs the done signal.
 - The role check no longer refuses a command whose heredoc only writes text naming an engine call to a file (`cat > file <<EOF`, T-1177). A body a shell, `eval`, `source`, the written file itself or an unlisted program can run is judged as before, as is one beside an interpreter when the body can start a program. Keys `roles.file_text_*`.
 - The shared-tree note stays quiet for a brief that orders the agent's own clone by its command (`your own clone: git clone SRC DST`) with a destination outside the session tree (T-1177). A clone without a destination, into the session tree, negated, or beside work in the session repo still warns.
 - The size of a Claude chat is read from its transcript (T-1175). The statusline's percentage is of the auto-compact window, not of the model window stored beside it, so with a 450000 window on a 1M model the handover order and the hard stop came at about 170K tokens. The stored percentage now only answers when the transcript gives nothing, converted with the auto-compact window; before a tool call it is checked against the transcript before anything is ordered or refused. Usage older than a compaction no longer counts. The statusline writer now stores the token count (needs the next engine build).

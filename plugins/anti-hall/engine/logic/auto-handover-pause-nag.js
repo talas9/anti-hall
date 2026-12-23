@@ -50,8 +50,8 @@ function decide(p) {
     // the one freshness decision (GH #1356); open tasks and AFK never hold the order back (GH #1442): they go on in the next context
     var fr = cb.freshness(p, result, cfg), over = fr.via;
     if ((over === cb.c('ctxbudget.ah_via_pct') || over === cb.c('ctxbudget.ah_via_tokens') || over === cb.c('ctxbudget.ah_via_workspace') || over === cb.c('ctxbudget.ah_via_asked'))) {
-      // a clear asked for where the order was left to this Stop (a Codex shell): a recorded handover nothing followed is taken as it is
-      var kept = cb.demanded(p) ? cb.recordedHandover(p) : null;
+      // a clear asked for where the order was left to this Stop (a Codex shell): a saved handover nothing followed is taken as it is
+      var kept = cb.demanded(p) ? cb.foundHandover(p) : null;
       if (kept !== null && cb.currentHandover(p, kept.mtimeMs)) {
         cb.armAsked(p, fr.cfg, fr.surface, kept);
         if (!cb.canClear(p)) reason = cb.clearLine(p, kept.filePath);
