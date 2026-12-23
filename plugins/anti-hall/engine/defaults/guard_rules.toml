@@ -62,6 +62,8 @@ value = [
   { id = "devswarm_role.pg_warning", setting = "devswarm.childRole", tier = "skill", source = "devswarm_role.pg_warning_what" },
   { id = "disk_watch.msg", setting = "diskWatch.enabled", tier = "skill", source = "disk_watch.msg_what" },
   { id = "git.launcher", setting = "", tier = "skill", source = "git.msg_launcher" },
+  { id = "git.repo_blocked", setting = "", tier = "skill", source = "git.msg_repo_blocked" },
+  { id = "git.script_blocked", setting = "", tier = "skill", source = "git.msg_script_blocked" },
   { id = "git.wrapper_ambiguous", setting = "", tier = "skill", source = "git.msg_wrapper_ambiguous" },
   { id = "git.reused_message", setting = "", tier = "skill", source = "git.msg_reused_message" },
   { id = "git.gh_credit", setting = "", tier = "skill", source = "git.msg_gh_credit" },

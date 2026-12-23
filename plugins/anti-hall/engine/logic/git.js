@@ -122,7 +122,7 @@ function gitFreshState(raw, cwd, session) {
     launcherFsBudget: ah.cfg('git.budget_launcher_fs'), launcherCmdText: '',
     handoverQueryBudget: ah.cfg('git.budget_handover_queries'), handoverSkipped: 0, handoverEvalBudget: ah.cfg('git.budget_handover_evals'),
     handoverQueryCache: new Map(), handoverAdds: [], handoverOn: null,
-    keyOf: new Map(), pushChecks: new Map(), pushUnchecked: false, scriptUnchecked: null, creditCache: new Map(), jevMemo: new Map(), jevSpentMs: 0,
+    keyOf: new Map(), pushChecks: new Map(), pushUnchecked: false, scriptUnchecked: null, scriptBlocked: null, repoBlocked: null,creditCache: new Map(), jevMemo: new Map(), jevSpentMs: 0,
     quotedLiteralsCache: null, stdinCandidateCache: null, hdOn: null, aliasOn: null, reuseOn: null,
     gitCache: new Map(), aliasCache: new Map(), shellDefsCache: new Map(), depthGuard: 0,
   };
@@ -2429,22 +2429,68 @@ function unreadCommitMessage(ev, sub, rest, dir, seg) {
   return TB.sameCallNeedMsg.has(sub) && !msg ? sub : null;
 }
 
+// T-1181: macOS (or a volume that does not answer) may keep the engine from a repository the call's own shell can reach. A call
+// that can reach a shared remote (git.blocked_repo_subs, or a subcommand git does not have, which may be an alias of one) cannot
+// be checked there: git.push_blocked_action decides it ('block', else an advisory)
+function blockedRepoVerdict(ev, sub, lastCdDir) {
+  if (sub === null || (TB.gitBuiltins.has(sub) && ah.cfg('git.blocked_repo_subs').indexOf(sub) < 0)) return null;
+  let dir = lastCdDir || S.procCwd;
+  // the prepass joins a `cd ~/x` target to the directory before it as written: the home is meant
+  const tilde = dir.lastIndexOf('/~/');
+  if (tilde >= 0) dir = homePath(dir.slice(tilde + 1));
+  const named = [];
+  const repoOpts = ah.cfg('git.push_repo_opts');
+  for (let k = 0; k < ev.args.length; k++) {
+    const t = ev.args[k].text;
+    const eq = t.indexOf('=');
+    const opt = repoOpts.includes(t) ? t : (t.startsWith('--') && eq > 0 && repoOpts.includes(t.slice(0, eq)) ? t.slice(0, eq) : null);
+    if (opt !== null) {
+      if (opt === t && k + 1 >= ev.args.length) break;
+      const val = homePath(opt === t ? ev.args[++k].text : t.slice(eq + 1));
+      if (opt === '-C') dir = posix.resolveIn(S.procCwd, [dir, val]);
+      else named.push(val);
+      continue;
+    }
+    if (t === '-c' || t === '--namespace' || t === '--config-env') { k++; continue; }
+    if (t.startsWith('-')) continue;
+    break;
+  }
+  for (const key of ah.cfg('git.push_repo_env_names')) {
+    if (ev.env && ev.env[key]) named.push(homePath(String(ev.env[key])));
+  }
+  for (const p of [dir].concat(named.map((n) => posix.resolveIn(S.procCwd, [dir, n])))) {
+    const at = posix.resolveIn(S.procCwd, [p]);
+    const place = ah.fs.blocked(at);
+    if (place === null) continue;
+    const args = { sub: sub, dir: at, place: place };
+    if (ah.cfg('git.push_blocked_action') === 'block') return gmKey('msg_repo_blocked', args);
+    S.repoBlocked = text.render(ah.cfg('git.repo_blocked_advisory'), args);
+    return null;
+  }
+  return null;
+}
+
 // PR #469: before the scan spends the call's git-query budget, every push of the call is checked (cached for the scan), and a
 // commit whose message layer 1 cannot read is refused together with a push in the same call: it would be published first, and a
 // published commit cannot be reworded without a force push.
 function pushPrepass(cmd, cwd) {
   const pushes = [], unread = [];
+  let blocked = null;
   try {
     forEachGitCommand(cmd, cwd, 0, (ev, sub, rest, dir, seg) => {
       if (sub === null) return;
+      // before any query of the repository: one that cannot be read answers here, not by timing out
+      blocked = blocked || blockedRepoVerdict(ev, sub, dir);
+      if (blocked) return;
       if (sub === 'push') { pushes.push({ ev: ev, dir: dir }); return; }
       const u = unreadCommitMessage(ev, sub, rest, dir, seg);
       if (u) unread.push(u);
     });
   } catch (e) {
     if (gitFatal(e)) throw e;
-    return null;
+    return blocked;
   }
+  if (blocked) return blocked;
   if (gitSettingOn('git.setting_push_credit')) {
     // an unquoted substitution in the repository path cuts the segment before the push: matched on the whole command
     const dm = new RegExp(ah.cfg('git.push_dynamic_repo_cmd_re')).exec(cmd);
@@ -2504,6 +2550,15 @@ function scriptFileVerdict(tok, cdDir, byPath) {
   const cap = Math.min(ah.cfgNum('git.script_scan_max_bytes'), ah.cfgNum('script.read_max_bytes'));
   let body = size === null || size > cap ? null : ah.fs.readText(path, cap);
   if (body === null) {
+    // T-1181: a script in a place the engine is kept from reading is said so (before the head probe, which would read nothing
+    // either and pass it in silence); git.script_blocked_action decides it
+    const place = size === null ? null : ah.fs.blocked(path);
+    if (place !== null) {
+      const args = { file: tok.text, place: place };
+      if (ah.cfg('git.script_blocked_action') === 'block') return gmKey('msg_script_blocked', args);
+      S.scriptBlocked = text.render(ah.cfg('git.script_blocked_advisory'), args);
+      return null;
+    }
     // a program run by path that is no script (a binary over the cap) is not reported
     const head = size !== null && byPath ? ah.fs.readText(path, 2) : '#!';
     if (head === '#!') S.scriptUnchecked = tok.text;
@@ -3159,6 +3214,9 @@ function gitVerdict(ev, d, cmd, heredocBodies, lastCdDir, useJev) {
   const { sub, rest } = gitSubcommand(ev.args);
   if (sub === null) return null;
 
+  const blockedRepo = blockedRepoVerdict(ev, sub, lastCdDir);
+  if (blockedRepo) return blockedRepo;
+
   const aliasHit = aliasGitVerdict(ev.args, sub, rest, lastCdDir, d, ev.env, (c, dir) => scanCommand(c, d + 1, dir));
   if (aliasHit) return aliasHit;
 
@@ -3527,6 +3585,8 @@ function decideScan(p, opts, event) {
   const notes = [];
   if (S.pushUnchecked) notes.push(ah.cfg('git.push_unchecked_advisory'));
   if (S.scriptUnchecked !== null) notes.push(text.render(ah.cfg('git.script_unchecked_advisory'), { file: S.scriptUnchecked }));
+  if (S.scriptBlocked) notes.push(S.scriptBlocked);
+  if (S.repoBlocked) notes.push(S.repoBlocked);
   if (S.pushAckNote) notes.push(S.pushAckNote);
   if (TB.badExpansion.length) {
     const bad = badExpansionAdvisory(session, TB.badExpansion);
