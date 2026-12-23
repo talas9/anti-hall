@@ -1342,9 +1342,16 @@ fn an_edit_from_a_linked_worktree_is_held_once_its_blocked_git_dir_opens() {
     .to_string();
     e.warm();
     let old = e.pid().unwrap();
+    // chain_of_command.msg_edit_what; a long order is cut on the block line and saved whole in the details file
     let held = || {
         let (out, err, _) = e.dispatch("PreToolUse", &edit);
-        format!("{out}{err}").contains("chain-of-command")
+        let details = std::fs::read_dir(home.join(".anti-hall/block-details"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|f| std::fs::read_to_string(f.path()).ok())
+            .collect::<String>();
+        format!("{out}{err}{details}").contains("a live lane")
     };
     assert!(!held(), "the identity was answered from a blocked git directory{}", e.diag());
     assert_eq!(e.pid(), Some(old), "{}", e.diag());
