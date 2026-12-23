@@ -253,6 +253,11 @@ fn orphaned(t: &Task, st: &State, a: &Agent) -> bool {
         && (!running_children(st, a) || !(t.owner.is_empty() || owner_is_session(st, a, &t.owner)))
 }
 
+/// Whether an item's wording says it is set aside (`nudges.parallel_parked`): no work to dispatch.
+pub(super) fn parked(text: &str) -> bool {
+    defaults::list("nudges.parallel_parked").into_iter().any(|p| regex::Regex::new(p).is_ok_and(|r| r.is_match(text)))
+}
+
 /// Open tasks whose blockers are all closed (or gone) that nobody works on: pending with no owner, or in progress and orphaned, with no
 /// background job or Monitor covering the session.
 pub fn dispatchable<'a>(tasks: &'a [Task], st: &State, a: &Agent, now: u64) -> Vec<&'a Task> {
@@ -264,6 +269,7 @@ pub fn dispatchable<'a>(tasks: &'a [Task], st: &State, a: &Agent, now: u64) -> V
         .iter()
         .filter(|t| {
             !held_now(t, st, a)
+                && !parked(&t.subject)
                 && t.blocked.iter().all(shut)
                 && ((open.contains(&t.status.as_str()) && (t.owner.is_empty() || owner_done(st, a, &t.owner))) || (!cover && orphaned(t, st, a)))
         })

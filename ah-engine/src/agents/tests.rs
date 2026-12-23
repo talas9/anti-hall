@@ -4554,6 +4554,47 @@ fn an_idle_coordinator_under_the_cap_with_reply_gaps_not_in_the_task_list_is_tol
     assert!(t.contains("wire the codex port") && !t.contains("add the docs page") && t.contains("only 1 agent(s) running") && t.contains("in parallel"), "{t}");
 }
 
+/// Items set aside (parked, deferred, waiting for the owner) are no work to dispatch, from the reply or from the task list; work that
+/// only mentions such a word still counts.
+#[test]
+fn set_aside_items_are_not_offered_for_parallel_dispatch() {
+    let n = now0();
+    let run = |tag: &str, reply: &str, subject: &str| {
+        let h = home(tag);
+        main_session(&h, "s1", n, 5, reply);
+        if !subject.is_empty() {
+            task_file(&h, "s1", json!({"id": "1", "subject": subject, "status": "pending", "owner": "", "blockedBy": []}));
+        }
+        running_sub(&h, "s1", n, 1);
+        let mut st = State::default();
+        ticks(&h, &mut st, &[n, n + MIN]);
+        queue(&h, "s1").into_iter().filter(|r| r["signal"] == "underparallel").filter_map(|r| r["text"].as_str().map(str::to_string)).collect::<Vec<_>>()
+    };
+    for (i, item) in [
+        "Parked: the codex port",
+        "**Deferred** - the codex port",
+        "the codex port (parked until the demo)",
+        "the codex port: on hold",
+        "the codex port is deferred",
+        "the codex port, waiting for the owner",
+        "the codex port waits: needs your approval",
+        "the codex port for the next session",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(run(&format!("aside-{i}"), &format!("Still open:\n- {item}"), "").is_empty(), "{item}");
+    }
+    assert!(run("aside-head", "Still open (your call):\n- the codex port", "").is_empty(), "a set-aside heading opens no list");
+    assert!(run("aside-task", "done", "Parked: the codex port").is_empty(), "a parked task");
+    for (i, item) in ["port the deferred hook events", "drop the parked-workspace sweep", "show the owner name in the roster"].iter().enumerate() {
+        let q = run(&format!("live-{i}"), &format!("Still open:\n- Parked: something else\n- {item}"), "");
+        assert_eq!(q.len(), 1, "{item}");
+        assert!(q[0].contains(item) && !q[0].contains("something else"), "{q:?}");
+    }
+    assert_eq!(run("live-task", "done", "Port the deferred hook events").len(), 1, "a task about deferred things still counts");
+}
+
 /// T-385: an armed Monitor is no work in progress for the underparallel reminder (a lead told to keep a wake cron or Monitor would never
 /// hear it otherwise); a running background job still is, and leaves the lead alone.
 #[test]

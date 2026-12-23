@@ -887,13 +887,15 @@ fn gap_items(reply: &str) -> Vec<String> {
     let (mut out, mut on) = (Vec::new(), false);
     for l in reply.lines().map(str::trim) {
         if phrases.iter().any(|p| l.to_lowercase().contains(&p.to_lowercase())) {
-            on = true;
+            on = !compliance::parked(l);
             continue;
         }
         if !on || l.is_empty() {
             continue;
         }
         match bullet(l) {
+            // judged before the cut and the line limit, so a set-aside item takes no place from a live one
+            Some(i) if compliance::parked(&i) => {}
             Some(i) if !i.is_empty() && (out.len() as u64) < num(c, "gap_lines_max") => out.push(i.chars().take(num(c, "item_chars") as usize).collect()),
             Some(_) => {}
             None => on = false,
