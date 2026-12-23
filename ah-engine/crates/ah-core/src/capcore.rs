@@ -538,10 +538,38 @@ pub fn capacity_script(
             inspected.push(path.clone());
             continue;
         }
+        // T-1181: a script in a place macOS guards (or on a volume) is opened off this thread; one that cannot be read there is
+        // held under its own rule, whatever else the command names, so the call never counts as read-only
+        let guarded = shellwords::script_file(&path, &dirs, home)
+            .filter(|_| int("max_bytes") > 0)
+            .map(|(full, _)| std::fs::canonicalize(&full).unwrap_or(full))
+            .filter(|real| crate::fsgate::place_of(real).is_some());
+        let blocked = || {
+            Some(Decision {
+                rule: Some(text("rule_blocked").to_string()),
+                normalised: true,
+                text_exempt: false,
+                via: Some("script_blocked"),
+                exempt: Vec::new(),
+            })
+        };
+        if guarded.as_deref().is_some_and(|real| crate::fsgate::blocked(real).is_some()) {
+            return blocked();
+        }
         // #928: a script on the trusted list (its repo-relative path matches an entry's glob AND its content hash is the entry's) is
         // not matched; any edit changes the hash and the script is checked like any other
         if !trusted.is_empty() {
-            let id = shellwords::script_identity(&path, &dirs, home, int("trusted_max_bytes"), &ncfg.repo_marker);
+            let max = int("trusted_max_bytes");
+            let id = match &guarded {
+                None => shellwords::script_identity(&path, &dirs, home, max, &ncfg.repo_marker),
+                Some(real) => {
+                    let (p, d, h, marker) = (path.clone(), dirs.clone(), home.map(std::ffi::OsStr::to_os_string), ncfg.repo_marker.clone());
+                    match crate::fsgate::run(real, move || shellwords::script_identity(&p, &d, h.as_deref(), max, &marker)) {
+                        Ok(id) => id,
+                        Err(_) => return blocked(),
+                    }
+                }
+            };
             if let Some((rel, bytes)) = id {
                 let sha = crate::hex::sha256_hex(&bytes);
                 if trusted.iter().any(|(g, h)| shellwords::glob_match(g, &rel) && h.eq_ignore_ascii_case(&sha)) {
@@ -553,7 +581,18 @@ pub fn capacity_script(
                 }
             }
         }
-        match shellwords::read_script(&path, &dirs, home, int("max_bytes"), int("scan_bytes")) {
+        let (cap, scan) = (int("max_bytes"), int("scan_bytes"));
+        let script = match &guarded {
+            None => shellwords::read_script(&path, &dirs, home, cap, scan),
+            Some(real) => {
+                let (p, d, h) = (path.clone(), dirs.clone(), home.map(std::ffi::OsStr::to_os_string));
+                match crate::fsgate::run(real, move || shellwords::read_script(&p, &d, h.as_deref(), cap, scan)) {
+                    Ok(script) => script,
+                    Err(_) => return blocked(),
+                }
+            }
+        };
+        match script {
             shellwords::Script::Text(body) => {
                 let norm = shellwords::normalise(&body, ncfg);
                 if required && norm.is_none() {
@@ -939,5 +978,33 @@ mod tests {
         assert!(held.err.contains("paused after repeated restarts") && held.err.contains("resumes in about 15 min"), "{}", held.err);
         assert!(held.err.contains("read-only and local verbs") && held.err.contains("checks are off"), "{}", held.err);
         assert!(!held.err.contains("irreversible") && !held.err.contains("too busy"), "{}", held.err);
+    }
+
+    /// T-1181: a script run by path in a guarded place that does not open holds the call under its own rule, so it is never read
+    /// as a read-only call, and the worker is not left waiting.
+    #[test]
+    fn a_script_that_cannot_be_opened_is_held_as_blocked() {
+        let _one = crate::fsgate::TEST_SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = crate::testtmp::path(format!("ah-capfs-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(dir.join("guarded")).unwrap();
+        let root = std::fs::canonicalize(dir.join("guarded")).unwrap();
+        std::fs::write(root.join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+        let pipe = dir.join("answer");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        crate::fsgate::test_place(&root, &pipe);
+        let payload = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "./run.sh"}, "cwd": root});
+        let started = std::time::Instant::now();
+        assert_eq!(capacity_decide(&payload).rule.as_deref(), Some("script-blocked"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // the answer: every held open returns, and the script is read again
+        let writer = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+        let limit = std::time::Instant::now() + Duration::from_secs(10);
+        while crate::fsgate::is_marked(&root.join("run.sh")) {
+            assert!(std::time::Instant::now() < limit, "the mark never cleared");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_ne!(capacity_decide(&payload).rule.as_deref(), Some("script-blocked"));
+        drop(writer);
     }
 }
