@@ -240,6 +240,7 @@ value = [
   "{\"section\":\"context\",\"key\":\"stopTotalContinuationLimit\",\"type\":\"number\",\"default\":8,\"min\":0,\"max\":8,\"integer\":true,\"rejectBelowMin\":true,\"env\":\"ANTIHALL_STOP_TOTAL_CONTINUATION_LIMIT\"}",
   "{\"section\":\"context\",\"key\":\"injectGateNoSpill\",\"type\":\"boolean\",\"default\":false,\"env\":\"ANTIHALL_CTX_NO_SPILL\"}",
   "{\"section\":\"maintenance\",\"key\":\"repairOnReload\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_REPAIR_ON_RELOAD\",\"pluginOption\":\"maintenance_repair_on_reload\"}",
+  "{\"section\":\"maintenance\",\"key\":\"codexDeadHookCleanup\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_CODEX_DEAD_HOOK_CLEANUP\"}",
   "{\"section\":\"maintenance\",\"key\":\"progressPrune\",\"type\":\"boolean\",\"default\":true,\"pluginOption\":\"maintenance_progress_prune\"}",
   "{\"section\":\"maintenance\",\"key\":\"precompactSnapshot\",\"type\":\"boolean\",\"default\":true,\"pluginOption\":\"maintenance_precompact_snapshot\"}",
   "{\"section\":\"maintenance\",\"key\":\"taskLifecycleLog\",\"type\":\"boolean\",\"default\":true,\"pluginOption\":\"maintenance_task_lifecycle_log\"}",

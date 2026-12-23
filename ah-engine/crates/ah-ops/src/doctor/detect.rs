@@ -1,7 +1,7 @@
 //! What else is installed beside anti-hall: the oh-my-claudecode plugin and its autonomous loops, the Codex port, and other
 //! enabled plugins whose hooks or skills compete with anti-hall's own. Read-only; every unreadable file is skipped (fail-open),
 //! as in the Node doctor.
-use super::Doc;
+use super::{Doc, Fix, codex_dead};
 use crate::checks::jsport::json::J;
 use crate::defaults;
 use crate::migrate::{self, Ctx};
@@ -364,9 +364,25 @@ fn codex_clients(value: &J, home: &str) -> std::collections::BTreeSet<(String, S
     clients
 }
 
+/// The project's Codex directories as spelled on disk (`name` in any letter case); `<cwd>/<name>` when the listing shows none.
+fn project_dirs(cwd: &str, name: &str) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(cwd)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.eq_ignore_ascii_case(name)) && e.path().is_dir())
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    if dirs.is_empty() {
+        dirs.push(Path::new(cwd).join(name));
+    }
+    dirs
+}
+
 /// The Codex findings; a section of its own only when a Codex `config.toml` exists.
 /// Returns the "not detected" note when there is no Codex configuration.
-pub fn codex_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) -> Option<&'static str> {
+pub fn codex_section(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx, root: Option<&Path>) -> Option<&'static str> {
     let expected = codex_events(root);
     let re = crate::checks::lit_re(defaults::text("doctor.codex_hooks_enabled_re"));
     let dir = defaults::text("codex_install.dir");
@@ -376,11 +392,14 @@ pub fn codex_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) -> Option<&'
     let global_dir = Path::new(&ctx.home).join(dir);
     let global_hooks = global_dir.join(defaults::text("codex_install.hooks_file"));
     let same_path = |a: &Path, b: &Path| a == b || a.canonicalize().is_ok_and(|path| b.canonicalize().is_ok_and(|other| path == other));
-    for (label, base, fix, global) in [
-        (defaults::text("doctor_msg.codex_label_project"), &ctx.cwd, defaults::text("doctor_msg.codex_project_fix"), false),
-        (defaults::text("doctor_msg.codex_label_global"), &ctx.home, defaults::text("doctor_msg.codex_global_fix"), true),
-    ] {
-        let d = Path::new(base).join(dir);
+    // every spelling of the directory the project really has (`.codex`, `.Codex`): they are one on a case-folding file system, two
+    // elsewhere, and the finding names the one on disk
+    let mut layers: Vec<(&str, PathBuf, &str, bool)> = project_dirs(&ctx.cwd, dir)
+        .into_iter()
+        .map(|d| (defaults::text("doctor_msg.codex_label_project"), d, defaults::text("doctor_msg.codex_project_fix"), false))
+        .collect();
+    layers.push((defaults::text("doctor_msg.codex_label_global"), Path::new(&ctx.home).join(dir), defaults::text("doctor_msg.codex_global_fix"), true));
+    for (label, d, fix, global) in layers {
         let cfg = d.join(defaults::text("codex_install.config_file"));
         let hooks = d.join(defaults::text("codex_install.hooks_file"));
         // Shared hooks get global advice once. A separate project config can
@@ -405,11 +424,12 @@ pub fn codex_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) -> Option<&'
             if global {
                 duplicates.extend(project.intersection(&clients).map(|(event, _, _)| event.clone()));
             } else {
-                project = clients;
+                project.extend(clients);
             }
         }
         let node = if defaults::num("doctor.codex_node_entries") == 1 { codex_node_entries(json.as_ref()) } else { (0, String::new()) };
-        found.push((label, enabled, shared, codex_wired(json.as_ref(), &expected), missing, node, hooks, fix));
+        let dead = if global { 0 } else { json.as_ref().map_or(0, |v| codex_dead::dead_count(v, &ctx.home)) };
+        found.push((label, enabled, shared, codex_wired(json.as_ref(), &expected), missing, node, hooks, fix, global, dead));
     }
     if found.is_empty() {
         return Some(defaults::text("doctor_msg.codex_none"));
@@ -419,7 +439,13 @@ pub fn codex_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) -> Option<&'
         let events = duplicates.into_iter().collect::<Vec<_>>().join(", ");
         doc.warnl(defaults::render("doctor_msg.codex_duplicates", &[("events", &events)]));
     }
-    for (label, enabled, shared, wired, missing, node, hooks, fix) in found {
+    // the global registration is current: a project's own Node-era entries are then only to be removed, not installed again
+    let current =
+        found.iter().any(|(_, enabled, _, wired, missing, node, _, _, global, _)| *global && *enabled && *wired == Some(true) && !*missing && node.0 == 0);
+    let st = crate::checks::git::util::Settings { home: ctx.home.clone(), env: ctx.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect() };
+    let cleanup = crate::checks::guardkit::settings::get_bool(&st, defaults::raw("doctor.codex_dead_setting"));
+    for (label, enabled, shared, wired, missing, node, hooks, fix, global, dead) in found {
+        let remove = cleanup && current && !global;
         if enabled {
             doc.ok(defaults::render("doctor_msg.codex_hooks_on", &[("label", &label)]));
         } else {
@@ -435,6 +461,10 @@ pub fn codex_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) -> Option<&'
         if node.0 > 0 {
             // This file needs migration even if another layer still runs the engine.
             crate::metrics::bump_shared("doctor_codex_node_entries", &[]);
+            let fix = if remove { defaults::text("doctor_msg.codex_project_remove") } else { fix };
+            if remove && dead > 0 {
+                fixes.push(Fix::CodexDead(hooks.clone(), ctx.home.clone()));
+            }
             doc.bad(defaults::render(
                 "doctor_msg.codex_node_entries",
                 &[("label", &label), ("file", &hooks.display()), ("n", &node.0), ("first", &node.1), ("fix", &fix)],
