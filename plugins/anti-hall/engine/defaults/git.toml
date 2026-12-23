@@ -1246,7 +1246,7 @@ doc = "Block of a push, merge or other call of blocked_repo_subs whose repositor
 value = { what = "git {sub} held: the repository at {dir} could not be read.", why = "macOS is not letting ah-engine read {place}.", instead = "allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}.", override = "" }
 
 [git.push_repo_opts]
-doc ="git options before the subcommand whose value is the repository a push runs in; a value the shell expands at run time refuses the push (msg_push_dynamic_repo)."
+doc = "git options before the subcommand whose value is the repository a push runs in; a value the shell expands at run time refuses the push (msg_push_dynamic_repo)."
 value = ["-C", "--git-dir", "--work-tree"]
 
 [git.push_dynamic_path_res]

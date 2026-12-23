@@ -40,7 +40,7 @@ doc = "Watchdog label of a worker waiting for a guarded open."
 value = "guarded file open"
 
 [io.enabled]
-doc ="1 = the registry counts calls and store operations; 0 = it counts nothing (`CTL io` then says it is disabled)."
+doc = "1 = the registry counts calls and store operations; 0 = it counts nothing (`CTL io` then says it is disabled)."
 value = 1
 min = 0
 max = 1
