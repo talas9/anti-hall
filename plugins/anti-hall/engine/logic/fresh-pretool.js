@@ -349,7 +349,8 @@ function fpBlock(p, cfg, tag, latch, role, pending) {
   var reason = text.message('block', cb.c('ctxbudget.ah_guard'), {
     what: cb.r('ctxbudget.ah_block_what', { usedK: Math.round(used / 1000), k: Math.round(fit.hardTokens / 1000), tool: text.clean(fpStr(p.tool_name)) }),
     why: cb.c('ctxbudget.ah_block_why'),
-    instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat,
+    // past the latest rotation point the saved details cannot be read, so the action stays in the message
+    instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat, keepInstead: late && !chat,
     override: cb.c('ctxbudget.ah_block_override'),
   }, p.session_id);
   return fpRefuse(p, reason);

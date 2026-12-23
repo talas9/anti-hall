@@ -713,7 +713,9 @@ fn every_step_comes_before_the_real_compaction() {
     let (code, out) = call(389_500, "WebSearch", web());
     assert!(code == 2 && out.contains("389K hard stop"), "{code} {out}");
     assert!(!call(389_500, "Read", read()).1.contains("is refused"), "reading for the handover");
-    assert_eq!(call(407_000, "Read", read()).0, 2, "past the latest rotation");
+    let (code, out) = call(407_000, "Read", read());
+    assert_eq!(code, 2, "past the latest rotation");
+    assert!(!out.contains("follow the saved"), "reading is refused, so the order is in the message: {out}");
     let own = serde_json::json!({"file_path": dir.join(format!("2026-12-12/{SID}/HANDOVER.md")), "content": "x"});
     assert!(!call(407_000, "Write", own).1.contains("is refused"), "its handover can always be written");
     e.assert_no_script_error();
