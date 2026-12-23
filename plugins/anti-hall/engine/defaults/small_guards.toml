@@ -93,6 +93,10 @@ value = ".anti-hall"
 doc = "Leading icon of a block or advisory message, by kind."
 value = { block = "⛔", warn = "⚠️", tip = "💡", ok = "💡", update = "💡", error = "⛔" }
 
+[guardkit.limits]
+doc = "Length limits of a visible message, in UTF-16 units: line = the two lines together (a soft bound), what = the most the description gets, what_min = the least it is shortened to when the order takes the line, order = the longest action shown whole; over it, whole leading sentences and a link to the saved details are shown. An order is never cut inside a sentence."
+value = { line = 250, what = 115, what_min = 60, order = 800 }
+
 [guardkit.order_form]
 doc = "The order form: a message that asks the agent for an action, in the single-line shape of the idle orders (idle_order.msg_*): one icon, then `Do now:`. Placeholders: {name} the guard's plain name, {what} the claim, {action} the one action."
 value = "⚠️ Do now: {name}: {what} {action}"
