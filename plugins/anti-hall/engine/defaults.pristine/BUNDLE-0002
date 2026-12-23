@@ -3672,7 +3672,7 @@ doc = "The entry-path audit: `audit entry-paths` inventories every js/sh/wrong-e
 value = { args = "entry-paths [--json] [--root <dir>] [--home <dir>] [--no-live]", read_only = true, status = "implemented" }
 |AH-END
 |AH-ENTRY-0
-config.toml	8335	ba7e348ad7b4e257a29cdaf70b2445def02592e0e5188e175bb1796c4d730738
+config.toml	8926	1d552fa5d5e4e341e5fa2caa3184f5cd088ba8e2b43d650abb6567e161daefba
 # ah-engine config layering and hot-swap (D18, file part). Same format as engine.toml.
 
 [env.config]
@@ -3799,6 +3799,18 @@ value = "Config file {path}: {key}: {detail}"
 [msg.cfg_log_applied]
 doc = "Event-log detail when a new config version became active."
 value = "config version {version} active ({changed} settings changed)"
+
+[msg.cfg_log_root_moved]
+doc = "Event-log detail when the daemon's plugin root moved. Placeholders: {old}, {new}, {named} (the root the request named), {request}."
+value = "plugin root moved from {old} to {new}; {named} was named by {request}"
+
+[msg.cfg_log_root_request]
+doc = "How a hook request is named in msg.cfg_log_root_moved. Placeholders: {event}, {session}, {pid}."
+value = "a {event} hook request (session {session}, pid {pid})"
+
+[msg.cfg_log_root_start]
+doc = "How a daemon start is named in msg.cfg_log_root_moved. Placeholder: {reason}."
+value = "the daemon start ({reason})"
 
 [msg.cfg_log_pending]
 doc = "Event-log detail when an edit changed settings that only apply at the next start."
