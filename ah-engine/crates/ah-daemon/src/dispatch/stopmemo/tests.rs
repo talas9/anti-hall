@@ -120,17 +120,48 @@ fn a_non_stop_event_or_no_session_does_not_apply() {
     assert!(!applies(&meta(), &json!({"hook_event_name": "Stop"})));
 }
 
-/// The memo ships off: this runs the calling test again with it switched on and returns `true` in that run.
-fn switched_on() -> bool {
-    let switch = "AH_ENGINE_STOPMEMO";
-    if std::env::var_os(switch).is_some() {
+/// The memo ships off and has no environment override: this runs the calling test again in a child that reads a scratch plugin copy
+/// with `stopmemo.enabled` on (and its own state directory), and returns `true` in that child.
+pub(crate) fn switched_on() -> bool {
+    let child = "AH_TEST_STOPMEMO_ON";
+    if std::env::var_os(child).is_some() {
+        crate::defaults::init().unwrap();
+        assert_eq!(crate::defaults::num("stopmemo.enabled"), 1, "the scratch plugin copy was not loaded");
         return true;
     }
     let name = std::thread::current().name().expect("a named test thread").to_string();
-    let out = std::process::Command::new(std::env::current_exe().unwrap()).args([name.as_str(), "--exact"]).env(switch, "1").output().unwrap();
+    let dir = crate::testtmp::path(format!("ah-stopmemo-on-{}-{}", std::process::id(), name.replace("::", "-")));
+    crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale scratch directory
+    let root = dir.join("plugin");
+    copy_dir(&crate::repo::root().join("../plugins/anti-hall/engine"), &root.join("engine"));
+    let file = root.join("engine/defaults/stopmemo.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let at = text.find("[stopmemo.enabled]").unwrap();
+    let on = text[at..].replacen("\nvalue = 0\n", "\nvalue = 1\n", 1);
+    std::fs::write(&file, format!("{}{on}", &text[..at])).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name.as_str(), "--exact"])
+        .env(child, "1")
+        .env("AH_ENGINE_PLUGIN_ROOT", &root)
+        .env("AH_ENGINE_DIR", dir.join("state"))
+        .output()
+        .unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success() && said.contains("1 passed"), "with the memo on:\n{said}\n{}", String::from_utf8_lossy(&out.stderr));
     false
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let (p, q) = (e.path(), to.join(e.file_name()));
+        if p.is_dir() {
+            copy_dir(&p, &q);
+        } else {
+            std::fs::copy(&p, &q).unwrap();
+        }
+    }
 }
 
 #[test]

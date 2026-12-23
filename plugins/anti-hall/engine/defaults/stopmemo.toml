@@ -8,7 +8,6 @@ doc = "1 = a repeated Stop whose key is unchanged and whose last answer was quie
 value = 0
 min = 0
 max = 1
-env = "AH_ENGINE_STOPMEMO"
 
 [stopmemo.max_dir_entries]
 doc = "The most entries of one directory in stopmemo.stamp_paths that are stamped. A directory holding more makes the memo not apply to that Stop: a partial stamp could repeat an outdated answer."

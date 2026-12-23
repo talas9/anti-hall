@@ -3516,12 +3516,7 @@ mod tests {
     /// transcript, a pipe nobody writes to yet.
     #[test]
     fn a_stall_in_a_labelled_step_names_the_step_in_the_watchdog_line() {
-        let switch = "AH_ENGINE_STOPMEMO";
-        if std::env::var_os(switch).is_none() {
-            let name = std::thread::current().name().expect("a named test thread").to_string();
-            let out = std::process::Command::new(std::env::current_exe().unwrap()).args([name.as_str(), "--exact"]).env(switch, "1").output().unwrap();
-            let said = String::from_utf8_lossy(&out.stdout);
-            assert!(out.status.success() && said.contains("1 passed"), "{said}\n{}", String::from_utf8_lossy(&out.stderr));
+        if !crate::dispatch::stopmemo::tests::switched_on() {
             return;
         }
         crate::defaults::init().unwrap();

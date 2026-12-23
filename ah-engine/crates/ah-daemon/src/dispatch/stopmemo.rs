@@ -151,4 +151,4 @@ pub fn store(meta: &Meta, p: &Value, k: u64, answers: &Answers) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
