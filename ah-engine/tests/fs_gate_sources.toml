@@ -1,81 +1,109 @@
-# Data of tests/it/fs_gate_sources.rs (T-1181): the modules that handle paths a payload or a project names, the calls that open,
-# list or write without going through fsgate, and the places where such a call is right, each with its reason. An entry is one
-# file, function and piece of the line, so a new raw call beside an old one is not covered by it.
+# Data of tests/it/fs_gate_sources.rs (T-1181): the source that handles paths a payload, a project or a descriptor names, the calls
+# that open, list or write without going through fsgate, and the places where such a call is right, each with its reason.
+#
+# `modules` are scanned. `[[exclude]]` leaves a path out, with the reason; of a module and an exclude that both hold a file, the
+# longer path wins. Every source file of every workspace crate is under one of the two, or the test fails.
+# `[[allow]]` lists raw calls of a scanned file: by `function` and `text` (a piece of the line), optionally with `needs` (lines that
+# must stand earlier in the same function, so taking the probe out fails the test), or by `functions` when every raw call of each
+# of them is right for the same reason. An entry that matches nothing any more fails the test.
 
-# Paths under ah-engine; a directory means every Rust file below it (tests and golden files left out). The task store and the
-# script libraries (host_tasks.rs, owner_libs.rs, script/mod.rs) work on the engine home and the plugin, not on payload paths.
-modules = [
-  "crates/ah-script/src/script/host.rs",
-  "crates/ah-script/src/script/host_io.rs",
-  "crates/ah-script/src/script/hostlib.rs",
-  "crates/ah-script/src/script/host_transcript.rs",
-  "crates/ah-script/src/script/host_ts.rs",
-  "crates/ah-script/src/script/host_git.rs",
-  "crates/ah-script/src/script/host_proc.rs",
-  "crates/ah-script/src/script/host_spawn.rs",
-  "crates/ah-script/src/script/host_shell.rs",
-  "crates/ah-script/src/script/evidence_cache.rs",
-  "crates/ah-script/src/script/evidence_walk.rs",
-  "crates/ah-script/src/script/tool_use_scan.rs",
-  "crates/ah-script/src/script/shell_runs.rs",
-  "crates/ah-script/src/script/install_check.rs",
-  "crates/ah-scan/src/layers.rs",
-  "crates/ah-scan/src/checks/jsport",
-  "crates/ah-scan/src/checks/taskkit",
-  "crates/ah-scan/src/checks/guardkit/settings.rs",
-  "crates/ah-scan/src/transcript",
-  "crates/ah-tasks/src/checks/agent_scan",
-  "crates/ah-agents/src/agents/repo.rs",
-  "crates/ah-core/src/capcore.rs",
-  "crates/ah-core/src/atomic.rs",
-]
-
-# A line that holds one of these is a raw call. `.open(` catches the builder form (`OpenOptions...open`, `o.open`).
+# A call that ends in a name is that name only, and needs no `(` (a function passed as a value counts).
 patterns = [
-  "fs::read(",
-  "fs::read_to_string(",
-  "fs::read_dir(",
-  "fs::write(",
-  "fs::create_dir(",
-  "fs::create_dir_all(",
-  "fs::rename(",
-  "fs::copy(",
-  "File::open(",
-  "File::create(",
-  "OpenOptions::new()",
+  "fs::read",
+  "fs::read_to_string",
+  "fs::read_dir",
+  "fs::write",
+  "fs::create_dir",
+  "fs::create_dir_all",
+  "fs::rename",
+  "fs::copy",
+  "File::open",
+  "File::create",
+  "File::create_new",
+  "File::options",
+  "OpenOptions::",
   ".open(",
 ]
 
-# An entry may set `needs`: a text that must stand earlier in the same function (the probe that makes the call safe), so taking
-# the probe out fails the test. A line that names `fsgate::` is gated and needs no entry.
+# Looked for as a bare call in a file that imports the name from std::fs.
+imported = ["read", "read_to_string", "read_dir", "write", "create_dir", "create_dir_all", "rename", "copy"]
+
+modules = [
+  "crates/ah-mesh/src",
+  "crates/ah-checks/src",
+  "crates/ah-shellwords/src",
+  "crates/ah-scan/src",
+  "crates/ah-script/src",
+  "crates/ah-tasks/src",
+  "crates/ah-core/src",
+  "crates/ah-agents/src",
+  "crates/ah-harness/src",
+  "crates/ah-daemon/src/dispatch",
+]
+
+[[exclude]]
+path = "crates/ah-core/src/fsgate.rs"
+reason = "the gate itself"
+
+[[exclude]]
+path = "crates/ah-daemon"
+reason = "the daemon outside dispatch: not audited (gitcache reads a .git file raw; no caller of it was found outside that module)"
+
+[[exclude]]
+path = "crates/ah-ipc"
+reason = "the client process: not audited"
+
+[[exclude]]
+path = "crates/ah-jev"
+reason = "not audited"
+
+[[exclude]]
+path = "crates/ah-store"
+reason = "not audited"
+
+[[exclude]]
+path = "crates/ah-installrec"
+reason = "not audited"
+
+[[exclude]]
+path = "crates/ah-ops"
+reason = "not audited"
+
+[[exclude]]
+path = "crates/ah-loadscale"
+reason = "not audited"
+
+[[exclude]]
+path = "src"
+reason = "the root package (command-line entry points and their helpers): not audited"
 
 [[allow]]
 file = "crates/ah-script/src/script/host.rs"
 function = "append_file"
 text = "std::fs::OpenOptions::new().append(true)"
 needs = "scoped_target("
-reason = "a write never runs on a helper: scoped_target answers None for a blocked place first"
+reason = "scoped_target answers None for a blocked place first"
 
 [[allow]]
 file = "crates/ah-script/src/script/host.rs"
 function = "scoped"
 text = "std::fs::rename(from, to)"
-needs = "scoped_target("
+needs = "Op::Rename => {\nlet Some(from) = scoped_existing("
 reason = "both ends passed scoped_existing / scoped_target, which answer None for a blocked place"
 
 [[allow]]
 file = "crates/ah-script/src/script/host.rs"
 function = "scoped"
 text = "create_new(true)"
-needs = "scoped_target("
+needs = "Op::Create => {\nlet Some(path) = scoped_target("
 reason = "behind scoped_target"
 
 [[allow]]
 file = "crates/ah-script/src/script/host.rs"
 function = "scoped"
 text = "std::fs::File::open(&path).and_then(|f| f.set_times"
-needs = "scoped_target("
-reason = "the touch of a file scoped_existing just allowed; the open is part of the write"
+needs = "Op::Touch => {\nlet Some(path) = scoped_existing("
+reason = "the touch of a file scoped_existing just allowed"
 
 [[allow]]
 file = "crates/ah-script/src/script/host.rs"
@@ -98,6 +126,162 @@ needs = "scoped_target("
 reason = "a watched file scoped_target returned"
 
 [[allow]]
+file = "crates/ah-script/src/script/host.rs"
+function = "file_sha256"
+text = "crate::fsgate::open_with("
+reason = "gated: the options are handed to fsgate"
+
+[[allow]]
+file = "crates/ah-script/src/script/host.rs"
+function = "install"
+text = "crate::fsgate::open_with("
+reason = "gated: the options are handed to fsgate"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/ident.rs"
+function = "read_with_site"
+text = "crate::fsgate::open_with("
+reason = "gated: the options are handed to fsgate"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/ident.rs"
+function = "scratch"
+text = "std::fs::create_dir_all(&dir)"
+reason = "test support (the `test-hooks` module fifo_kit)"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/heartbeat.rs"
+function = "running_version"
+text = "std::fs::read(p)"
+needs = "defaults::root()"
+reason = "the plugin's own manifest"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/rostertail.rs"
+function = "apply"
+text = "self.open("
+reason = "not a file call: a method of the tail's own state"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/kill.rs"
+function = "spawn_resume"
+text = "open(&out_file)"
+needs = "std::env::temp_dir()"
+reason = "the resume's own log in the temporary directory"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/kill.rs"
+function = "spawn_resume"
+text = "read_to_string(&out_file)"
+needs = "std::env::temp_dir()"
+reason = "the resume's own log in the temporary directory"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/spawnverb.rs"
+function = "repair_one"
+text = "std::fs::rename(p, &cand)"
+needs = "crate::fsgate::blocked(Path::new(d))"
+reason = "a write never runs on a helper: a blocked place is refused first"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/spawnverb.rs"
+function = "repair_one"
+text = "std::fs::rename(&src, &dest)"
+needs = "crate::fsgate::blocked(Path::new(d))"
+reason = "a write never runs on a helper: a blocked place is refused first"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/spawnverb.rs"
+function = "repair_one"
+text = "std::fs::rename(a, p)"
+needs = "crate::fsgate::blocked(Path::new(d))"
+reason = "a write never runs on a helper: a blocked place is refused first"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/pull.rs"
+function = "precreate"
+text = "std::fs::create_dir_all(dir)"
+needs = "crate::fsgate::blocked(Path::new(c))"
+reason = "a descriptor path: a write never runs on a helper: a blocked place is refused first"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/pull.rs"
+function = "precreate"
+text = "create_new(true).open(p)"
+needs = "crate::fsgate::blocked(Path::new(c))"
+reason = "a descriptor path: a write never runs on a helper: a blocked place is refused first"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/pull.rs"
+function = "precreate"
+text = "append(true).create(true).open(p)"
+needs = "crate::fsgate::blocked(Path::new(i))"
+reason = "a descriptor path: a write never runs on a helper: a blocked place is refused first"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/pull.rs"
+function = "ingest_normalized_raw"
+text = "std::fs::create_dir_all(d)"
+needs = "inbox_hashes(&p.inbox)"
+reason = "the inbox was just read through the gate (inbox_hashes), which fails for a blocked one"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/pull.rs"
+function = "ingest_normalized_raw"
+text = "open(&p.inbox)"
+needs = "inbox_hashes(&p.inbox)"
+reason = "the inbox was just read through the gate (inbox_hashes), which fails for a blocked one"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/pull.rs"
+function = "ingest_normalized_raw"
+text = "std::fs::File::open(&p.inbox)"
+needs = "inbox_hashes(&p.inbox)"
+reason = "the fsync of the append above"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/cursors.rs"
+function = "ack_to"
+text = "std::fs::"
+needs = "crate::fsgate::blocked(p)"
+reason = "a descriptor may name the cursor: a write never runs on a helper: a blocked place is refused first"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/cursors.rs"
+function = "append_older"
+text = "std::fs::"
+needs = "crate::fsgate::blocked(older)"
+reason = "a write never runs on a helper: a blocked place is refused first"
+
+[[allow]]
+file = "crates/ah-harness/src/harness/retire/save.rs"
+function = "copy"
+text = "fs::copy(from, to)"
+needs = "crate::fsgate::blocked(from)"
+reason = "a write never runs on a helper: a blocked place is refused first"
+
+[[allow]]
+file = "crates/ah-harness/src/harness/retire/save.rs"
+function = "take"
+text = "fs::rename(from, dest)"
+needs = "crate::fsgate::blocked(from)"
+reason = "a write never runs on a helper: a blocked place is refused first"
+
+[[allow]]
+file = "crates/ah-harness/src/harness/retire/save.rs"
+function = "take"
+text = "fs::create_dir(from)"
+needs = "crate::fsgate::blocked(from)"
+reason = "the empty folder left in place of the one just moved"
+
+[[allow]]
+file = "crates/ah-harness/src/harness/retire/save.rs"
+function = "back"
+text = "fs::rename(is, was)"
+needs = "was.parent().and_then(crate::fsgate::blocked)"
+reason = "a write never runs on a helper: a blocked place is refused first"
+
+[[allow]]
 file = "crates/ah-script/src/script/host_proc.rs"
 function = "proc_managed"
 text = "std::fs::read_to_string(path)"
@@ -110,28 +294,22 @@ text = "fs::create_dir_all"
 reason = "no caller in the engine; a caller must ask fsgate::blocked first"
 
 [[allow]]
-file = "crates/ah-scan/src/transcript/persist.rs"
-function = "write"
-text = "std::fs::create_dir_all(dir)"
-reason = "the engine own state directory"
+file = "crates/ah-shellwords/src/dispatch/shellwords.rs"
+function = "read_script"
+text = "std::fs::File::open(&full)"
+reason = "capcore calls it through fsgate::run for a file in a guarded place"
 
 [[allow]]
-file = "crates/ah-scan/src/transcript/persist.rs"
-function = "read"
-text = "std::fs::read(&file)"
-reason = "the engine own state directory"
-
-[[allow]]
-file = "crates/ah-scan/src/transcript/persist.rs"
-function = "sweep"
-text = "std::fs::read_dir(dir)"
-reason = "the engine own state directory"
+file = "crates/ah-shellwords/src/dispatch/shellwords.rs"
+function = "script_identity"
+text = "std::fs::File::open(&real)"
+reason = "capcore calls it through fsgate::run for a file in a guarded place; the other caller is the capacity-hashes command"
 
 [[allow]]
 file = "crates/ah-core/src/atomic.rs"
 function = "stage"
 text = "std::fs::OpenOptions::new()"
-reason = "the write half of an atomic write: scripted writes reach it behind scoped_target, the rest write engine state"
+reason = "the write half of an atomic write: callers write engine state, or a scripted target behind scoped_target"
 
 [[allow]]
 file = "crates/ah-core/src/atomic.rs"
@@ -146,19 +324,1001 @@ text = "std::fs::rename(tmp.as_ref(), path.as_ref())"
 reason = "a rename of a file stage just made"
 
 [[allow]]
-file = "crates/ah-core/src/atomic.rs"
-function = "append_line"
-text = "std::fs::create_dir_all(d)"
-reason = "action logs in the engine state directory"
+file = "crates/ah-agents/src/agents/closing.rs"
+functions = ["at_work", "orders"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/cmw.rs"
+functions = ["transcript_code_mode", "worker_replied"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex), or the agents' state there"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/codex_wait.rs"
+functions = ["deliver", "refresh"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex), or the agents' state there"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/compliance.rs"
+functions = ["note_task_list", "session_tasks", "store_dirs"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/ctl.rs"
+functions = ["heartbeat"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/facts.rs"
+functions = ["ingest", "replay_turns"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex), or the agents' state there"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/guard_cache.rs"
+functions = ["project", "refresh"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex), or the agents' state there"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/live.rs"
+functions = ["codex_turns", "first_line", "tail"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex), or the agents' state there"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/lockwatch.rs"
+functions = ["lock_files"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/mod.rs"
+functions = ["delivered_since", "live_flags", "load_state", "save_state"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/native_wake.rs"
+functions = ["last_wake", "wake_outcome"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/nudge.rs"
+functions = ["publish_escalations", "take_answers"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/signals.rs"
+functions = ["mark_breaker", "series", "series_trim_reserves_space_even_if_expiry_alone_would_clear_the_trigger", "sweep_markers", "take_deliveries", "trim_series_file"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/sinks.rs"
+functions = ["append", "backlog", "compact_dir", "has_pending", "lines_in"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/sources.rs"
+functions = ["headless_head", "json_of", "live_plan", "read_dir", "tail_of"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex), or the agents' state there"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/wake.rs"
+functions = ["acquire", "drain", "drain_count", "held_elsewhere", "stamp"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-checks/src/checks/account_usage.rs"
+functions = ["sweep"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-checks/src/checks/compact_decl/mod.rs"
+functions = ["read_tail"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+
+[[allow]]
+file = "crates/ah-checks/src/checks/emit_dedupe/mod.rs"
+functions = ["prune_stale", "read_state", "write_entries"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-checks/src/script/host_b3.rs"
+functions = ["state_probe"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-checks/src/script/host_childturn.rs"
+functions = ["archive_phantom", "json_of", "retire_phantoms", "settle_backend", "write_marker"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-checks/src/script/host_d.rs"
+functions = ["plugin_versions"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-checks/src/script/host_mesh.rs"
+functions = ["names", "open_store"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-checks/src/script/host_parentinbox.rs"
+functions = ["archived_closed", "derive_text", "gate_superseded", "markers_naming", "read_val"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-checks/src/script/host_port.rs"
+functions = ["jev_key_notice"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/atomic.rs"
-function = "append_line"
-text = "std::fs::OpenOptions::new()"
-reason = "action logs in the engine state directory"
+functions = ["append_line", "write_atomic"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
-file = "crates/ah-core/src/atomic.rs"
-function = "write_atomic"
-text = "std::fs::create_dir_all(d)"
-reason = "engine state files"
+file = "crates/ah-core/src/bootstrap.rs"
+functions = ["installed_root", "manifest_pin"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/buildid.rs"
+functions = ["of_file"]
+reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/burst.rs"
+functions = ["dump"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/burstsym.rs"
+functions = ["dump_files", "image_of", "list", "scan", "symbolize"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/dbglog.rs"
+functions = ["write"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/defaults/bundle.rs"
+functions = ["index", "paths", "walk"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/defaults/load.rs"
+functions = ["cache_root", "check_rows", "file_list_text", "has_backup", "heal_file_with", "log_start_failure", "new", "old_name_copy", "read", "renamed_files", "stamp", "walk", "write_lkg"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/defaults/manifest.rs"
+functions = ["load", "read_verified", "walk"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/handoff.rs"
+functions = ["token_of"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/health.rs"
+functions = ["advisory", "append_locked", "degraded_notice_in", "diagnostics_from", "events_from", "first_in_session", "halted", "heartbeat", "heartbeat_of_lock_holder", "log_lock", "peer_progress", "process_command", "prune_advised", "read_json", "read_suspicion", "reap_marker_at", "trim_log"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/health/exits.rs"
+functions = ["lock_ring", "snapshot"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/health/starts.rs"
+functions = ["rows"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/health/update_failure.rs"
+functions = ["read_in", "record_in"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/limits.rs"
+functions = ["boot_time_ms", "ensure_private_dir", "footprint_kb", "open_fds", "rss_kb", "thread_count", "vm_data_kb"]
+reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/mem/leak.rs"
+functions = ["write_evidence"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/procid.rs"
+functions = ["args", "read_hop"]
+reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/procwatch/broker.rs"
+functions = ["job_active", "read_json"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/procwatch/host.rs"
+functions = ["pressure"]
+reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/procwatch/mod.rs"
+functions = ["run_with"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/procwatch/orphan.rs"
+functions = ["extra_classes"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/procwatch/table.rs"
+functions = ["cmdline", "environ", "new", "pids", "ram", "sample", "swap_used"]
+reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/release_inventory.rs"
+functions = ["read", "scan_paths"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/repo.rs"
+functions = ["source_roots"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/rotate.rs"
+functions = ["rotate_if_over"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/threads.rs"
+functions = ["snapshot"]
+reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/tmpsweep.rs"
+functions = ["scratch", "sweep"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/watch/fstype.rs"
+functions = ["platform"]
+reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/watch/poll.rs"
+functions = ["current"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/wire.rs"
+functions = ["append_trace", "withdraw"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-daemon/src/dispatch/digest.rs"
+functions = ["apply"]
+reason = "the daemon's own spool, spill, shadow and guard-mark files in its state or temporary directory"
+
+[[allow]]
+file = "crates/ah-daemon/src/dispatch/ladder.rs"
+functions = ["guard_mark_of", "load", "prune"]
+reason = "the daemon's own spool, spill, shadow and guard-mark files in its state or temporary directory"
+
+[[allow]]
+file = "crates/ah-daemon/src/dispatch/mod.rs"
+functions = ["create_anonymous_payload", "mark_done", "sweep_stale_spool"]
+reason = "the daemon's own spool, spill, shadow and guard-mark files in its state or temporary directory"
+
+[[allow]]
+file = "crates/ah-daemon/src/dispatch/prefilter.rs"
+functions = ["shadow_result"]
+reason = "the daemon's own spool, spill, shadow and guard-mark files in its state or temporary directory"
+
+[[allow]]
+file = "crates/ah-daemon/src/dispatch/shrink.rs"
+functions = ["apply"]
+reason = "the daemon's own spool, spill, shadow and guard-mark files in its state or temporary directory"
+
+[[allow]]
+file = "crates/ah-daemon/src/dispatch/spill.rs"
+functions = ["apply", "sweep"]
+reason = "the daemon's own spool, spill, shadow and guard-mark files in its state or temporary directory"
+
+[[allow]]
+file = "crates/ah-daemon/src/dispatch/stopmemo.rs"
+functions = ["key", "stamp_path"]
+reason = "the transcript and the stamp paths of `stopmemo.stamp_paths`, all under the home folder"
+
+[[allow]]
+file = "crates/ah-harness/src/harness/detect.rs"
+functions = ["saved"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-harness/src/harness/load.rs"
+functions = ["edited_bytes", "fingerprint", "load_with", "names_in"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-harness/src/harness/probe.rs"
+functions = ["probe"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-harness/src/harness/retire.rs"
+functions = ["record", "retirement_markers"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-harness/src/harness/safety.rs"
+functions = ["trust", "trust_records"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-harness/src/harness/tele.rs"
+functions = ["append"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-harness/src/hcguard.rs"
+functions = ["declared_in"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/devswarm_rt/detect.rs"
+functions = ["detect_with"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/devswarm_rt/linefile.rs"
+functions = ["write"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/devswarm_rt/shadow.rs"
+functions = ["append", "read"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/devswarm_rt/sources.rs"
+functions = ["json", "plan_files", "read_json", "unread"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dsact/audit.rs"
+functions = ["lines"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dsact/exec.rs"
+functions = ["archived_keys", "delete_confirmed", "node_records", "plan_prune"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dsact/ledger.rs"
+functions = ["begin", "finish", "lines"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dsact/nag.rs"
+functions = ["nag_state", "owned_by_auto_archive", "take_pending"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dsact/pokecmd.rs"
+functions = ["note_legacy"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dsact/shadow.rs"
+functions = ["node_actions"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dsact/tele.rs"
+functions = ["report", "seen"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/appsync/mod.rs"
+functions = ["pass_inner"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/appsync/plan.rs"
+functions = ["archived_dir_checked", "plan_marks", "plan_retire", "read_json_dir", "retire_marker", "retired_dir_checked", "write_marker"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/appsync/snap.rs"
+functions = ["app_version", "transcript_cwd_matches"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/appsync/state.rs"
+functions = ["build", "read_name", "refresh_names", "write_name"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/deferred.rs"
+functions = ["duty_with", "read"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/gate.rs"
+functions = ["dir_entries"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/housekeep.rs"
+functions = ["retire_beats", "walk", "write_state"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/ingest/drain.rs"
+functions = ["legacy_holders", "log_line", "new", "quarantine", "write_heartbeat"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/ingest/mod.rs"
+functions = ["active_repo_keys", "discover_readonly", "discover_with", "read_json", "registered", "status", "write_owner"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/ingest/wal.rs"
+functions = ["absorb_spill", "adopt_for_worktree", "capture_raw_for_harness", "fsync_append", "lacks_trailing_newline", "maybe_rotate", "pending", "spill_pending", "writable", "write_new"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/jevnotes.rs"
+functions = ["recent_prompts"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/kill.rs"
+functions = ["recoveries_of"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/liveness.rs"
+functions = ["compute", "heartbeat_ts", "needs_tail", "parked_notices", "read_descriptors", "session_state", "session_worktree_coherent", "summary_entry", "sweep", "write_verdict"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/apply.rs"
+functions = ["rotate_tail", "run_op"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/archive.rs"
+functions = ["path_state", "plan_retire_identity_family", "read_family_resume", "read_rows_resume", "restore_ops", "sorted_names"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/capprobe.rs"
+functions = ["app_version", "ensure", "fill"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/fold.rs"
+functions = ["instance_conflict"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/mirror.rs"
+functions = ["copy_dir", "copy_file", "copy_store", "make", "rebase"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/norm.rs"
+functions = ["walk"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/orphans.rs"
+functions = ["archived_gate", "archived_index", "read_object"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/rehome.rs"
+functions = ["open_store"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/side.rs"
+functions = ["file_json"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/stage.rs"
+functions = ["read_state", "write_state"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/sweep.rs"
+functions = ["duty", "marker_archived", "read_descriptors"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/view.rs"
+functions = ["backend_of", "pre_of", "store_floor"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recover.rs"
+functions = ["already_ran", "decide"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/retention/apply.rs"
+functions = ["append_archive", "fsync_dir", "log_event"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/retention/cli.rs"
+functions = ["restore", "skipped_why"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/retention/dry.rs"
+functions = ["phase"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/retention/fold.rs"
+functions = ["ineligible", "one"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/retention/mod.rs"
+functions = ["held_back", "read_state", "sqlite_stores", "stamp_held", "write_state"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/retention/plan.rs"
+functions = ["legacy_inst", "ndjson_lines", "plan_store"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/suplog.rs"
+functions = ["highest_generation", "rotate_if_needed", "write_daily_rollups"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/tail.rs"
+functions = ["read_obj", "usage_update", "write_json"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/tick.rs"
+functions = ["last_action", "last_run_at", "notify_escalation", "rotate_one"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/verdict.rs"
+functions = ["append_log", "drain_notices", "mirror_escalate", "persist", "read_undelivered", "write_intent"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dswire/consume.rs"
+functions = ["load", "prune_old", "read_marker", "write_seen"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dswire/facts.rs"
+functions = ["descriptor_at", "descriptors_with", "idle_uncertain", "reader", "summary"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dswire/live.rs"
+functions = ["archived_since"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dswire/nudges.rs"
+functions = ["load"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/ghrt/finished.rs"
+functions = ["read", "track"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/ghrt/poll.rs"
+functions = ["load", "read_edges", "save", "write_edges"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/ghrt/ready.rs"
+functions = ["claim", "ledger_add", "ledger_keys"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/ghrt/repos.rs"
+functions = ["note", "recent"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/mesh.rs"
+functions = ["open"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/actverbs.rs"
+functions = ["archive_ready", "descriptor_ids_for_mesh", "has_fresh_heartbeat", "poke_or_escalate", "resolve_archive_id_found", "tokens_total"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/appdb.rs"
+functions = ["perform", "read_cache"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/appverbs.rs"
+functions = ["app_state_with", "watched"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/archiveverb.rs"
+functions = ["cap_from_cache", "cmd_archive_locked", "log_override", "read_json_descriptors", "tombstone_is_orphaned"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/clog.rs"
+functions = ["warn_due", "write_line"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/cm.rs"
+functions = ["read", "read_all"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/cm_proof.rs"
+functions = ["current_session"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/common.rs"
+functions = ["init_new_store", "jev_record_answered", "open_store", "pin_backend", "project_registered", "read_json", "resolve_backend", "self_heal_mark", "write_alias", "write_send_receipt"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/cursors.rs"
+functions = ["log_cursor_write"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/diagverbs.rs"
+functions = ["session_authored_heartbeat"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/dsbverbs.rs"
+functions = ["park_wip", "respawn", "verdict_status"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/heartbeat.rs"
+functions = ["append_caller_log", "open_reader", "run", "write_atomic", "write_attempt"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/hivecontrol.rs"
+functions = ["cap_verb", "gate_cached", "loose_twin", "resolve_bin"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/ident.rs"
+functions = ["native_start_ms", "read_descriptor"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/inbox.rs"
+functions = ["apply_ack", "mark_drain"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/inboxcmd.rs"
+functions = ["load_through", "save_through"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/instance.rs"
+functions = ["alias_document"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/lifeverbs.rs"
+functions = ["archived_counterpart", "migrate_owner_keys", "migration_items", "note_file", "read_descriptor_file", "read_stray", "retire"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/mod.rs"
+functions = ["mark_committed", "shadow_log", "verify_log"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/orphan.rs"
+functions = ["archived", "index", "read_object"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/plan.rs"
+functions = ["note_log", "read_plan", "record", "write_atomic"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/pull.rs"
+functions = ["adopt_foreign", "foreign_open_batches", "write_descriptor"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/readprimary.rs"
+functions = ["note_summary", "owns_row", "promote_full", "prune_receipts", "read_retired_redirect", "run_inner", "write_descriptor"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/reportverbs.rs"
+functions = ["gather", "log_files", "read_rows", "write_ui_marker"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/reuse.rs"
+functions = ["record_warned"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/rosterrows.rs"
+functions = ["build", "marker_archived", "read_obj", "session_authored_heartbeat"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/rostertail.rs"
+functions = ["read_window", "transcript_file"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/send.rs"
+functions = ["descriptor_mesh_id", "descriptor_prefix_ids"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/simple.rs"
+functions = ["notice_post", "stage_and_rename"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/spawnverb.rs"
+functions = ["wake_warning"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/store.rs"
+functions = ["open"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/summary.rs"
+functions = ["archive_complete_ids", "list", "write_atomic"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/tick.rs"
+functions = ["heartbeat_beat", "previous_seq", "probe_reader", "write_cron_found_mail", "write_heartbeat", "write_marker", "write_staged"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/tickarm.rs"
+functions = ["record_rearm_cue", "wal_alerts"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/watcher.rs"
+functions = ["lock_live"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/wsverbs.rs"
+functions = ["note_summary", "rehome_stranded"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/cursorhyg.rs"
+functions = ["run"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/mod.rs"
+functions = ["devswarm_state_present", "lines_capped", "mark_applied", "read_capped", "read_dir_sorted"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/poststages.rs"
+functions = ["archive_index"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/promote.rs"
+functions = ["beat_session"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/readercur.rs"
+functions = ["adopt_legacy_marker", "descriptor_of", "list_legacy", "live_sessions", "session_files_by_pid", "sqlite_store"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/settings.rs"
+functions = ["backup_corrupt", "legacy_key_opt_in_pass", "set", "write_store"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/splitmerge.rs"
+functions = ["merge_store_with", "read_all"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/state.rs"
+functions = ["auto_archived_append", "copy_one", "rewrite_replies"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/sweeps.rs"
+functions = ["stale_summaries", "walk"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/seatverdict.rs"
+functions = ["head_cwd", "holder_liveness", "sessions_uncached"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/wakew/read.rs"
+functions = ["write_atomic"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/wakew/stale.rs"
+functions = ["check"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/wakew/who.rs"
+functions = ["read_rows"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/binguard.rs"
+functions = ["cooldown_binary_replaced", "healthy_sha", "last_rollback", "on_crashloop_trip", "sha256_file"]
+reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/cfgstore.rs"
+functions = ["changed_on_disk", "read_text"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/checks/guardkit/filelock.rs"
+functions = ["acquire", "inspect", "publish", "reclaim", "release"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/checks/guardkit/fsio.rs"
+functions = ["prune_stale", "write_atomic"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/checks/guardkit/nodelock.rs"
+functions = ["acquire_core", "fence_sweep", "fenced_write_if", "inspect", "owns", "publish", "reclaim", "refresh_locked", "release_unguarded", "uptime_s"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/checks/guardkit/state.rs"
+functions = ["get", "update"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/checks/guardkit/tail.rs"
+functions = ["tail_lines_bounded"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+
+[[allow]]
+file = "crates/ah-scan/src/checks/replykit/io.rs"
+functions = ["prune_stale", "read_window"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex), or a sweep stamp in the engine state"
+
+[[allow]]
+file = "crates/ah-scan/src/checks/session/mod.rs"
+functions = ["read_text"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/failopen.rs"
+functions = ["with_notice"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/hookcfg/table.rs"
+functions = ["commands", "load", "trigger_only"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/install.rs"
+functions = ["owning"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/roles.rs"
+functions = ["has_terminal"]
+reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/rules.rs"
+functions = ["load"]
+reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/transcript/persist.rs"
+functions = ["read", "sweep", "write"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-script/src/script/host_tasks.rs"
+functions = ["acquire", "archive", "project", "read", "refresh", "safe_join"]
+reason = "the task stores under the home folder"
+
+[[allow]]
+file = "crates/ah-script/src/script/mod.rs"
+functions = ["ensure_module", "lib_listing", "load_check", "load_libs", "retired_lib_names"]
+reason = "script libraries of the plugin and of the owner under the home folder"
+
+[[allow]]
+file = "crates/ah-script/src/script/owner_libs.rs"
+functions = ["discover", "load", "save_new", "saved"]
+reason = "script libraries of the plugin and of the owner under the home folder"
+
+[[allow]]
+file = "crates/ah-script/src/script/sysmem.rs"
+functions = ["available", "total"]
+reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+
+[[allow]]
+file = "crates/ah-tasks/src/checks/taskstate/backfill.rs"
+functions = ["scan_back", "scan_back_reference"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+
+[[allow]]
+file = "crates/ah-tasks/src/checks/taskstate/memo.rs"
+functions = ["key_of"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+
+[[allow]]
+file = "crates/ah-tasks/src/checks/taskstate/scanview.rs"
+functions = ["has_task_activity_in_file_uncached"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+
+[[allow]]
+file = "crates/ah-tasks/src/checks/taskstate/store.rs"
+functions = ["statuses"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-tasks/src/checks/taskstate/tail.rs"
+functions = ["read_tail"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+
+[[allow]]
+file = "crates/ah-tasks/src/checks/taskstate/unknown.rs"
+functions = ["apply", "prune_stale", "unknown_note_plan"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-tasks/src/script/tasks_cache.rs"
+functions = ["kept", "wide_activity"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
