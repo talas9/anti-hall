@@ -5282,10 +5282,13 @@ pub(in crate::script) mod claim_evidence_guard {
     #[test]
     fn orca_mail_backs_a_count_attributed_to_a_lane_and_nothing_else() {
         let mail = |t: &str| {
-            format!("\u{2500}\u{2500}\u{2500}\u{2500} From: ORCA_SESSION_ID:AAAA0000 (orca_session_id:aaaa0000) (status) \u{2500}\u{2500}\u{2500}\u{2500}\nSubject: Report\n{t}")
+            format!(
+                "\u{2500}\u{2500}\u{2500}\u{2500} From: ORCA_SESSION_ID:AAAA0000 (orca_session_id:aaaa0000) (status) \u{2500}\u{2500}\u{2500}\u{2500}\nSubject: Report\n{t}"
+            )
         };
         let row = |t: &str| json!({"type": "user", "promptSource": "sdk", "message": {"role": "user", "content": [{"type": "text", "text": t}]}});
-        let queued = |t: &str| json!({"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": [{"type": "text", "text": t}]}});
+        let queued =
+            |t: &str| json!({"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": [{"type": "text", "text": t}]}});
         let go = || json!({"type": "user", "message": {"role": "user", "content": "go"}});
         let held = |tag: &str, sent: Vec<Value>, r: &str, env: &[(&str, &str)]| {
             let mut v = vec![go()];
