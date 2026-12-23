@@ -473,6 +473,14 @@ fn with_the_switch_off_or_missing_nothing_is_sent() {
     assert!(enabled(), "the setting the plugin registers is the one read here");
 }
 
+/// Turning the switch on takes the owner's confirmation; turning it off does not.
+#[test]
+fn the_switch_is_protected_against_being_turned_on() {
+    let entry = crate::migrate::settings::find("agents", "forceStop").unwrap();
+    assert!(entry.locked);
+    assert_eq!(entry.safety_direction.as_deref(), Some("on"));
+}
+
 #[test]
 fn the_third_stop_in_an_hour_is_refused_and_one_that_stopped_nothing_does_not_count() {
     let f = Fake::new("nothing");

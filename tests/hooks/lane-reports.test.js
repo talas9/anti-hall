@@ -110,6 +110,16 @@ test('a force-stop the shell builds from variables or expansions is refused to a
   for (const c of ['F=--force; E agents stop X $F --owner-force', 'E agents stop X $FF --owner-force']) assert.ok(run(c, 'subagent'), c);
 });
 
+// `settings set` asks for the owner's confirmation when a locked switch moves in its safetyDirection
+test('agents.forceStop is a protected switch: turning it on needs the owner', () => {
+  const row = (key) => cfg[key].map((s) => JSON.parse(s)).find((r) => r.section === 'agents' && r.key === 'forceStop');
+  const schema = row('migrate.settings_schema');
+  assert.deepEqual([schema.default, schema.locked, schema.safetyDirection], [false, true, 'on']);
+  const shown = row('settings_cli.items');
+  assert.equal(shown.locked, true);
+  assert.ok(shown.safetyNote && shown.description.startsWith('SAFETY (confirm to change'), shown.description);
+});
+
 test('a hook client call of only a version or help flag feeds no hook event', () => {
   const HOOK = 'ah-' + 'hook', gate = roleGate(null), bin = '~/.anti-hall/bin/' + HOOK;
   for (const ok of [bin + ' --version', HOOK + ' --help', bin + ' --version 2>&1 | head -1', 'ls && ' + HOOK + ' --version', HOOK + ' doctor']) {
