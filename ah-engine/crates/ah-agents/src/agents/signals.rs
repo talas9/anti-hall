@@ -263,7 +263,7 @@ fn burn(env: &Env, a: &Agent, now: u64, soft: bool) -> Option<Raised> {
 
 /// Mirror the hard flag into the small marker file the `burn-breaker` check reads on every tool call (one file per agent key, so
 /// the hot path never parses the tracker state). Removed when the flag is down; a stale one expires by `burn.marker_ttl_ms`.
-fn mark_breaker(env: &Env, a: &Agent, burn: Option<&Raised>) {
+fn mark_breaker(env: &Env, a: &mut Agent, burn: Option<&Raised>) {
     if !env.act {
         return;
     }
@@ -293,6 +293,11 @@ fn mark_breaker(env: &Env, a: &Agent, burn: Option<&Raised>) {
         .or_else(|| env.switch("burn.wait_hold").then(|| wait_hold(a, env.now_ms)).flatten());
     let body = match (body, held) {
         (Some(_), Some(reason)) => {
+            // the first pause a background job holds off starts the episode's one allowance for background spend
+            let by_job = reason == doubt.str_field("background") || (reason == doubt.str_field("building") && !foreground_build(a, env.now_ms));
+            if by_job && a.bg_anchor.is_none() {
+                a.bg_anchor = Some(total_spent(a));
+            }
             crate::metrics::bump(doubt.str_field("metric"), &[(doubt.str_field("label"), reason)]);
             None
         }
@@ -326,7 +331,7 @@ pub fn hold_reason(a: &Agent, now: u64) -> Option<&'static str> {
     if !live {
         return None;
     }
-    if building(a, now) {
+    if build_holds(a, now) {
         return Some(doubt.str_field("building"));
     }
     let last = a.soft_ts.iter().max().copied().unwrap_or(0);
@@ -341,13 +346,36 @@ fn held_at(a: &Agent, now: u64, waits: bool) -> bool {
 /// Whether the agent's last landed commit is younger than burn.recent_commit_setting minutes (0 turns the hold off).
 fn committed_recently(env: &Env, a: &Agent) -> bool {
     let min = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("burn.recent_commit_setting")).max(0.0) as u64;
-    a.commit_at > 0 && env.now_ms.saturating_sub(a.commit_at) < min.saturating_mul(fmtn("ms_per_s") * 60)
+    min > 0 && a.commit_at > 0 && age_within(env.now_ms, a.commit_at, min.saturating_mul(fmtn("ms_per_s") * 60))
 }
 
-/// The agent waits on a running command, past the soft episode's clock (a stall mark only goes hard after it): a build or test call
-/// in flight, or a background one, or any other background command it has spent little since (burn.wait_hold_max_spend: a server or a
-/// sleep left running shields no work). Each job counts for burn.doubt.max_ms at most, and the episode's event cap still ends the hold,
-/// so an endless chain of launches is paused.
+/// Whether a doubt-class call (a build or test) is running in the foreground: the agent can do nothing else, so no spend limit applies.
+fn foreground_build(a: &Agent, now: u64) -> bool {
+    let doubt = defaults::raw("burn.doubt");
+    let classes = doubt.get("classes").map(V::strings).unwrap_or_default();
+    let max = doubt.get("max_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64;
+    a.pending.values().any(|p| !p.bg && age_within(now, p.ts, max) && classes.iter().any(|c| *c == p.class))
+}
+
+/// Whether a background job among those `counts` accepts holds the pause off: started within burn.doubt.max_ms, and the agent has
+/// spent at most burn.wait_hold_max_spend both since it started and since a background job first held the pause off in this episode.
+fn job_holds(a: &Agent, now: u64, counts: impl Fn(&String) -> bool) -> bool {
+    let max_ms = defaults::raw("burn.doubt").get("max_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64;
+    let (max, spent) = (defaults::num("burn.wait_hold_max_spend"), total_spent(a));
+    let little = |at: u64| spent.saturating_sub(at) <= max;
+    a.bg_anchor.is_none_or(little)
+        && a.bg_ids.iter().any(|(id, t)| counts(id) && age_within(now, *t, max_ms) && a.bg_spent.get(id).is_some_and(|at| little(*at)))
+}
+
+/// A build or test holds the pause off: in the foreground, or in the background within its spend limit ([`job_holds`]).
+fn build_holds(a: &Agent, now: u64) -> bool {
+    foreground_build(a, now) || job_holds(a, now, |id| a.bg_builds.contains(id))
+}
+
+/// The agent waits on a running command, past the soft episode's clock (a stall mark only goes hard after it): a build or test
+/// ([`build_holds`]), or any other background command it has spent little since (a server or a sleep left running shields no work).
+/// Each job counts for burn.doubt.max_ms at most; the episode's event cap still ends the hold, and the other commands are held under
+/// the same cap on their own launches, so an endless chain of launches is paused.
 fn wait_hold(a: &Agent, now: u64) -> Option<&'static str> {
     let doubt = defaults::raw("burn.doubt");
     let cap = defaults::raw("burn.soft_hold").get("cap").and_then(V::as_integer).unwrap_or(0).max(0) as u64;
@@ -355,13 +383,10 @@ fn wait_hold(a: &Agent, now: u64) -> Option<&'static str> {
     if base != a.progress || start == 0 || count > cap {
         return None;
     }
-    if building(a, now) {
+    if build_holds(a, now) {
         return Some(doubt.str_field("building"));
     }
-    let from = now.saturating_sub(doubt.get("max_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64);
-    let (max, spent) = (defaults::num("burn.wait_hold_max_spend"), total_spent(a));
-    let waiting = a.bg_ids.iter().any(|(id, t)| *t >= from && a.bg_spent.get(id).is_some_and(|at| spent.saturating_sub(*at) <= max));
-    waiting.then(|| doubt.str_field("background"))
+    (a.bg_launches <= cap && job_holds(a, now, |_| true)).then(|| doubt.str_field("background"))
 }
 
 /// A background build counts while its task has no end notice; both bounded by burn.doubt.max_ms.
@@ -1587,7 +1612,7 @@ pub fn evaluate_all(env: &Env, st: &mut State) {
         compliance::update_waiting(env, &mut a, st, tasks, now);
         compliance::update_held(env, &mut a, &all, now);
         let raised = raise(env, &a, st, tasks, &all, now);
-        mark_breaker(env, &a, raised.get("burn_hard"));
+        mark_breaker(env, &mut a, raised.get("burn_hard"));
         apply(env, st, &mut a, raised, &mut queued);
         super::codex_wait::tick(env, &mut a);
         if env.act && !a.flags.is_empty() {

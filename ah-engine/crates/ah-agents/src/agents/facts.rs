@@ -863,11 +863,13 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
             a.bg_outcomes.insert(id.clone(), (p.class == "check", p.writes.clone()));
             a.bg_starts.insert(id.clone(), (p.ts, p.cwd.clone()));
         }
-        // a background command that is no build, test, check, probe or write is still one event of the burn episode, so a chain of
-        // them spends its cap (the other kinds are counted where their class or their soft outcome is)
+        // a background command that is no build, test, check, probe or write is counted on its own: a chain of them spends the cap of
+        // the background hold, never the cap a build or test is held under (the other kinds are counted where their class or their
+        // soft outcome is)
         let counted = defaults::raw("burn.doubt").get("classes").map(V::strings).unwrap_or_default().iter().any(|c| *c == p.class);
         if !counted && p.class != "check" && p.class != "probe" && p.writes.is_empty() {
-            episode_event(a, ts);
+            episode_sync(a, ts);
+            a.bg_launches += 1;
         }
         a.bg_spent.insert(id.clone(), super::signals::total_spent(a));
         a.bg_ids.insert(id, ts);
@@ -976,6 +978,7 @@ pub fn episode_event(a: &mut Agent, ts: u64) {
 pub fn episode_sync(a: &mut Agent, ts: u64) {
     if a.soft_episode.0 != a.progress || a.soft_episode.1 == 0 {
         a.soft_episode = (a.progress, ts, 0);
+        (a.bg_launches, a.bg_anchor) = (0, None);
     }
 }
 
