@@ -151,6 +151,10 @@ max = 5000000
 doc = "Lower-cased hedge matches that may state a requirement instead of a guess; each occurrence is judged on its own."
 value = ["must be", "should be"]
 
+[speculation_guard.modal_must]
+doc = "The entry of modal_markers, lower-cased, that must_duty_re speaks of; the other one is judged by should_result_re."
+value = "must be"
+
 [speculation_guard.ack_ci]
 doc = "Regex sources (case-insensitive) of the acknowledgments that make hedging honest: any one in the reply lifts the block. The last two rows cover a hedge word that only describes someone else's content (GH #933): a hypothesis the reply rules out ('rules out X as the likely cause') and what another agent will report ('will report ... the likely code'). Each needs the whole shape in one line, so a bare 'the likely cause is X' is still a guess."
 value = [
@@ -219,6 +223,14 @@ value = '^\s*(?:what|which)\s+(?:must|should|could|can)\s+be\s+[a-z]+ed\s+and\s+
 [speculation_guard.obligation_re]
 doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess. An action participle (included, excluded, blocked, allowed, kept, removed, added, deleted, fixed, merged, rebased, rejected, refused, reported, preserved, replaced) counts too, unless a cause or a place follows it (by the, by a, in, on, at, from, upstream, already, because, when), perhaps after an adverb: that is a claim about what happened."
 value = '^\s+(?:(?:included|excluded|blocked|allowed|kept|removed|added|deleted|fixed|merged|rebased|rejected|refused|reported|preserved|replaced)\b(?![\s,]+(?:(?:[a-z]+ly|just|now|also)[\s,]+){0,2}(?:by\s+(?:the|an?)|in|on|at|from|upstream|already|because|when)\b)|(?:measured|verified|tested|checked|reviewed|documented|validated|approved|confirmed|updated|run|shown|proven|demonstrated)\b|(?:(?:under|exactly|no\s+(?:more|less|fewer)\s+than)\s+\d|at\s+(?:least|most)\s+\d|(?:zero|empty|none)\b|\d+(?:\.\d+)?\s*(?:[;)]|\.(?:\s|$)|$)))'
+
+[speculation_guard.must_duty_re]
+doc = "Regex source (case-insensitive) of what follows a must-be, up to the end of its sentence, that makes it a deadline or a needed ability: a state to reach before something else ('must be settled before building', 'must be live before any customer gets it'), a state due by a clock time ('must be ready by 19:40'), and 'must be able to' or 'must be possible to' unless a reason follows in the sentence ('must be able to reach it, because the log shows an answer' is an inference). Only must-be: 'should be able to connect now' is a guess."
+value = '^\s+(?:(?:ready|quiet|live|settled|closed|finished|done|complete|completed|resolved|decided|signed|released|deployed|lifted|cleared|answered)\s+(?:before\b|(?:by|until)\s+(?:about\s+|around\s+)?\d{1,2}:\d{2}\b)|(?:able|possible)\s+to\b(?!.*\b(?:because|since|as|given|judging)\b))'
+
+[speculation_guard.should_result_re]
+doc = "Regex source (case-insensitive) of what follows a should-be that reports a result nobody checked, although obligation_re knows the word: 'it should be fixed now'. 'must be fixed now' stays a duty."
+value = '^\s+fixed\s+now\b'
 
 [speculation_guard.obligation_window]
 doc = "How many UTF-16 units after a must-be or should-be are read for the obligation word."

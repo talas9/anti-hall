@@ -73,6 +73,55 @@ fn must_be_fixed_before_is_a_priority_statement() {
     assert!(script::call_fn("speculation-guard", "sgHit", &json!("The bug must be in the cache.")).unwrap().is_object());
 }
 
+/// sgHit finds a hedge in the text.
+fn hedged(text: &str) -> bool {
+    script::call_fn("speculation-guard", "sgHit", &json!(text)).unwrap().is_object()
+}
+
+#[test]
+fn a_must_be_with_a_deadline_or_a_needed_ability_is_a_duty() {
+    for text in [
+        "Two points must be settled before building.",
+        "Must be ready by 19:40, or they come after the release.",
+        "The machine must be quiet before the run.",
+        "The change must be live before any customer gets codes.",
+        "The correction must be possible to undo. The gap is known because we measured it.",
+        "Crew must be able to add one there too.",
+    ] {
+        assert!(!hedged(text), "a duty: {text}");
+    }
+    for text in [
+        "It must be cached before the hook runs.",
+        "It must be done by now.",
+        "It must be closed by the watchdog.",
+        "It must be ready.",
+        "It must be live by accident.",
+        "The phone must be able to reach the server, because the log shows its answer.",
+        "The bug must be possible to hit, since two users saw it.",
+        "It must be the index. The app must be able to read it.",
+        "It should be able to connect now.",
+    ] {
+        assert!(hedged(text), "a guess: {text}");
+    }
+}
+
+#[test]
+fn a_should_be_fixed_now_is_an_unchecked_result_and_a_must_be_fixed_now_a_duty() {
+    assert!(hedged("It should be fixed now."));
+    assert!(!hedged("It must be fixed now."));
+    assert!(!hedged("It should be fixed before the release."));
+}
+
+/// GH #1491: the hedge words inside a question the reader has to answer are no claim; the same words in an assertion are.
+#[test]
+fn a_must_be_inside_an_embedded_question_is_no_claim() {
+    assert!(!hedged("Tell the reviewer what must be fixed before release."));
+    assert!(!hedged("The reviewer answers what must be fixed before release."));
+    assert!(!hedged("Find out which tests must be rerun."));
+    assert!(hedged("Tell the reviewer that it must be the cache."));
+    assert!(hedged("What must be fixed? It must be the cache."));
+}
+
 #[test]
 fn literal_phrase_boundaries_and_offsets() {
     for text in ["épending review", "pending review界", "pending reviews", "needs reviews"] {

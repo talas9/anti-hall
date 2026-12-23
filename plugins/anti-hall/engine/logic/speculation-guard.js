@@ -25,8 +25,7 @@ function sgHasAck(t) {
 // sentence, or inside a description of another subject ('The ticket is unconfirmed; ... probably DNS') covers nothing. The sentence cut is
 // speculation_guard.ack_scope_re: the text after the hedge is cut at its first match before the label is looked for.
 function sgLocalAck(text, end) {
-  var rest = text.slice(end), list = ah.cfg('speculation_guard.ack_local_ci'), cut = ah.re.find(ah.cfg('speculation_guard.ack_scope_re'), '', rest);
-  if (cut) rest = rest.slice(0, cut[0]);
+  var rest = sgSentenceRest(text, end), list = ah.cfg('speculation_guard.ack_local_ci');
   for (var i = 0; i < list.length; i++) if (ah.re.find(list[i], 'i', rest)) return true;
   return false;
 }
@@ -74,8 +73,18 @@ function sgCites(reply, lines) {
   return hits >= ah.cfgNum('speculation_guard.cite_min_hits');
 }
 
-// A "must be" / "should be" that states a duty, not a claim: the 40 units after it read as an obligation, or its line is a requirement.
+// The text from `end` to the end of its sentence (speculation_guard.ack_scope_re).
+function sgSentenceRest(text, end) {
+  var rest = text.slice(end), cut = ah.re.find(ah.cfg('speculation_guard.ack_scope_re'), '', rest);
+  return cut ? rest.slice(0, cut[0]) : rest;
+}
+
+// A "must be" / "should be" that states a duty, not a claim: the 40 units after it read as an obligation, its line is a requirement, or a
+// "must be" names a deadline or a needed ability (must_duty_re). A "should be fixed now" (should_result_re) is an unchecked result.
 function sgObligation(text, start, end) {
+  if (text.slice(start, end).toLowerCase() === ah.cfg('speculation_guard.modal_must')) {
+    if (jx.re('speculation_guard.must_duty_re', 'i').test(sgSentenceRest(text, end))) return true;
+  } else if (sgT('speculation_guard.should_result_re', 'i', text.slice(end))) return false;
   // obligation_re has a lookahead, which ah.re (the engine's linear regex) cannot compile: it runs as a JavaScript RegExp
   if (jx.re('speculation_guard.obligation_re', 'i').test(jx.sliceUnits(text.slice(end), ah.cfgNum('speculation_guard.obligation_window')))) return true;
   var ls = start === 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1, le = text.indexOf('\n', start);
