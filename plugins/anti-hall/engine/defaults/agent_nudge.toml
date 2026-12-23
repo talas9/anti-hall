@@ -38,8 +38,8 @@ doc = "Token counts in nudge texts: thousands and millions, and their suffixes."
 value = { k = 1000, m = 1000000, k_word = "k", m_word = "M" }
 
 [agent_nudge.evidence_fmt]
-doc = "The evidence fragments of a nudge, joined by join. idle ({min}), stuck ({step}: the call in flight or the signal's step), waste ({tokens} spent with no outcome since it was flagged, {since} the age of the flag, {outcomes} the agent's lifetime outcomes, cache reads weighted at {cache_pct}: agent_tracker.limits.cache_read_pct percent, so the figure is not the raw cumulative count), building (a build call still in flight: shown instead of waste, GH #458), loop ({count}, {what}: the call or error a looping child repeated, T-1170), ci_wait (its latest calls check or watch CI: a legitimate wait), owner ({min}: the outcomes line the judge reads says when the owner last spoke), judge ({label}, {ref}: the agentHealth verdict and the evidence line it cited)."
-value = { idle = "no output for {min} min", stuck = "stuck on: {step}", loop = "repeated {count} times: {what}", waste = "{tokens} tokens (cache reads count {cache_pct}%), no new outcome since flagged ({since} ago), {outcomes} outcomes in its lifetime", judge = "judge: {label} ({ref})", ci_wait = "its latest calls wait on CI (gh run/pr checks), so quiet is expected", building = "a build call is still in flight (it waits on or holds the build lock), so its spend is not counted as waste", owner = ", owner spoke {min} min ago", join = "; " }
+doc = "The evidence fragments of a nudge, joined by join. idle ({min}), stuck ({step}: the call in flight or the signal's step), waste ({tokens} spent with no new outcome, {last} waste_last with {age} the time since the last outcome, empty when there is none or it is under a minute old, {outcomes} the agent's lifetime outcomes, cache reads weighted at {cache_pct}: agent_tracker.limits.cache_read_pct percent, so the figure is not the raw cumulative count), building (a build call still in flight: shown instead of waste, GH #458), loop ({count}, {what}: the call or error a looping child repeated, T-1170), ci_wait (its latest calls check or watch CI: a legitimate wait), owner ({min}: the outcomes line the judge reads says when the owner last spoke), judge ({label}, {ref}: the agentHealth verdict and the evidence line it cited)."
+value = { idle = "no output for {min} min", stuck = "stuck on: {step}", loop = "repeated {count} times: {what}", waste = "{tokens} tokens (cache reads count {cache_pct}%), no new outcome{last}, {outcomes} outcomes in its lifetime", waste_last = " (last one {age} ago)", judge = "judge: {label} ({ref})", ci_wait = "its latest calls wait on CI (gh run/pr checks), so quiet is expected", building = "a build call is still in flight (it waits on or holds the build lock), so its spend is not counted as waste", owner = ", owner spoke {min} min ago", join = "; " }
 
 [agent_nudge.outcomes_line]
 doc = "The outcomes section line sent to the agentHealth judge. Placeholders: {commits}, {steps}, {checks}, {files}, {reports} (subagent results and report files), {owner} (the evidence_fmt owner text, empty when the owner has not spoken in the window)."
@@ -143,7 +143,7 @@ value = "uptime_s"
 
 [msg.agent_nudge]
 doc = "The nudge to the direct parent. Placeholders: {kind}, {name}, {dur} (how long the child has run), {tokens} (k/M), {evidence}, {walked} (empty, or msg.agent_nudge_walked), {answer} (msg.agent_nudge_answer)."
-value = "⚠️ agent health: {kind} '{name}' looks unhealthy, running {dur}, {tokens}: {evidence}.{walked}\nDo now: stop it, message it, or snooze it with a stated reason. {answer}"
+value = "⚠️ agent health: {kind} '{name}' looks unhealthy (running {dur}, {tokens} tokens in all): {evidence}.{walked}\nDo now: stop it, message it, or snooze it with a stated reason. {answer}"
 
 [msg.agent_nudge_repeat]
 doc = "A repeat of an unanswered nudge (short). Placeholders: {n} (the reminder number), {kind}, {name}, {evidence}, {answer}."
