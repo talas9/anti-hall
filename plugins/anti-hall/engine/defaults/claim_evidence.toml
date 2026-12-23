@@ -356,6 +356,18 @@ value = [
   '\b(?:according\s+to|reported\s+by|relayed\s+by|relayed\s+from|mailed\s+by|sent\s+by)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b',
 ]
 
+[claim_evidence.relay_after_res]
+doc = "Attribution markers that FOLLOW a claim in its own sentence: '(worker report: analyze clean)', ', according to the helper', ', the lane reports.'. They cover only the claim nearest before them, only when nothing of claim_evidence.relay_break_res or relay_after_gap_res stands between, and only a claim without a test count: a count needs the named agent's own message (claim_evidence.attribution_res). The marker must end its clause, so '(worker report pending)' and '(no worker report)' cover nothing. Empty list turns it off. Regular expressions, case-insensitive, matched against the sentence text after the claim."
+value = [
+  '\((?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:\x27s)?\s+(?:reports?|mail|message|notes?|results?)\s*[:,)]',
+  '(?:^|[,\s(])\s*(?:as\s+)?(?:according\s+to|per|reported\s+by|relayed\s+by)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:\x27s\s+(?:report|mail|message))?\s*(?:[.,;)]|$)',
+  ',\s*(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\s+(?:reports?|reported|says?|said|states?|stated|writes?|wrote|confirms?|confirmed)\s*(?:[.,;)]|$)',
+]
+
+[claim_evidence.relay_after_gap_res]
+doc = "Text between a claim and a marker that follows it (relay_after_res) that ends the marker's cover, beside relay_break_res: a joining word, a negation or a break, after which the marker speaks of something else ('Tests pass and PR 12 is merged, according to the lane' covers the merge only). Regular expressions, case-insensitive."
+value = ['\b(?:and|or|not|no|never)\b', '[,;()]|:(?:\s|$)']
+
 [claim_evidence.relay_line_end_re]
 doc = "What may follow a relay marker (relay_res) at the end of a heading or lead-in line for that line to cover the paragraph under it (GH #1333): only a colon, markup or space ('Lane A reports:', '## Lane A reports'). A verdict after the verb ('Codex review says GO with 2 nits:') makes the line the replier's own summary, not a relay heading. Rust regular expression, matched against the text after the marker."
 value = '^[\s:*_)\x60]*$'

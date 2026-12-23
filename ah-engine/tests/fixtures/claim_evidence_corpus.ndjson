@@ -308,3 +308,26 @@
 {"text": "According to the log the worker is live and tests pass.", "expect": "block", "source": "lane-wording"}
 {"text": "These are the lane's own figures.\n\n- 2,865 passed", "expect": "block", "source": "lane-wording"}
 {"text": "2,865 tests passing according to the server lane.", "expect": "block", "source": "lane-wording"}
+{"text": "Endpoint tests passed (worker report: analyze clean, 28 Dart + 5 Python); the review is running.", "expect": "allow", "source": "reporter-after"}
+{"text": "Its tests pass on simulated phones, according to the helper.", "expect": "allow", "source": "reporter-after"}
+{"text": "The server change was live at 19:55, according to the #17 lane.", "expect": "allow", "source": "reporter-after"}
+{"text": "PR 12 is merged, the lane reports.", "expect": "allow", "source": "reporter-after"}
+{"text": "Endpoint tests passed (no worker report).", "expect": "block", "source": "reporter-after"}
+{"text": "Endpoint tests passed (my report: clean).", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass and PR 12 is merged, according to the lane.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass, but not according to the lane.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass. The worker report is late.", "expect": "block", "source": "reporter-after"}
+{"text": "57 tests passed (worker report: clean).", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass, I checked, according to the lane.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests passed (worker report pending).", "expect": "block", "source": "reporter-after"}
+{"text": "PR 12 is merged, PR 13 is deployed, according to the lane.", "expect": "block", "source": "reporter-after"}
+{"text": "All tests pass, and that is what I saw per the lane.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass (the lane is still running).", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass, the lane says it is slow.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass per the plan.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass, reported by me.", "expect": "block", "source": "reporter-after"}
+{"text": "PR 12 is merged. According to the lane, it is late.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass, unlike the worker reported.", "expect": "block", "source": "reporter-after"}
+{"text": "CI is green (see worker report).", "expect": "block", "source": "reporter-after"}
+{"text": "All tests pass, reported by the worker.", "expect": "allow", "source": "reporter-after"}
+{"text": "CI is green (according to the lane).", "expect": "allow", "source": "reporter-after"}

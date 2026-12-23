@@ -242,6 +242,17 @@ function ceRelayed(sent, a, scan, at) {
   return last >= 0 && ceAny(brk, text.slice(last)) === null;
 }
 
+// True when an attribution right after the claim names who reported it (claim_evidence.relay_after_res): '... (worker report: ...)', '...,
+// according to the helper'. Only a claim without a test count, and only the claim nearest before the marker (relay_break_res, relay_after_gap_res).
+function ceRelayedAfter(sent, hit, row) {
+  if (row.counts === true && ceClaimCount(sent.slice(hit[0], hit[1])) !== null) return false;
+  var tail = sent.slice(hit[1]), brk = ah.cfg('claim_evidence.relay_break_res').concat(ah.cfg('claim_evidence.relay_after_gap_res'));
+  return ah.cfg('claim_evidence.relay_after_res').some(function (re) {
+    var m = ah.re.find(re, 'i', tail);
+    return m !== null && ceAny(brk, tail.slice(0, m[0])) === null;
+  });
+}
+
 // True when a relay marker (claim_evidence.relay_res) ends `line` (only claim_evidence.relay_line_end_re may follow it).
 function ceLineRelay(line, marks) {
   var end = ah.cfg('claim_evidence.relay_line_end_re');
@@ -279,7 +290,7 @@ function ceFindClaims(scan, seen, max) {
         if (scoped === null) scoped = ceAttributedUnverified(ceScope(scan, at[k].at));
         if (scoped) why = { reason: ah.cfg('claim_evidence.attributed_reason'), chain: false };
       }
-      if (why === null && ceRelayed(sents[k], hits[h][0], scan, at[k].at)) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
+      if (why === null && (ceRelayed(sents[k], hits[h][0], scan, at[k].at) || ceRelayedAfter(sents[k], hits[h], row))) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
       if (why === null) {
         // words two rows share ('the process is live') are one claim: the first row's
         if (out.some(function (c) { return c.at === k && c.hit[1] > hits[h][0]; })) continue;
