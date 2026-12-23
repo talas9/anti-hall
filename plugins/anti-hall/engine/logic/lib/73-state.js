@@ -3000,11 +3000,14 @@ var dord = {
     return own;
   },
   // The agents of this session by lower-case name and id (its own tracker rows, `ownRows`); null when it cannot be read.
+  // Its `m:<id>` keys are the tasks this session created or completed (`mine`); the `n:`/`t:` keys exist only for the owner rule above.
   ownNames: function (p) {
-    if (!ah.settings.bool('done_order.sw_own_owners') || !p || typeof p !== 'object') return null;
-    var rows = dord.ownRows(p);
-    if (rows === null) return null;
+    if (!p || typeof p !== 'object') return null;
     var set = {};
+    Object.keys(dord.mine(p)).forEach(function (id) { set['m:' + id] = true; });
+    if (!ah.settings.bool('done_order.sw_own_owners')) return set;
+    var rows = dord.ownRows(p);
+    if (rows === null) return set;
     rows.forEach(function (r) {
       if (typeof r.name === 'string' && r.name !== '') set['n:' + r.name.trim().toLowerCase()] = true;
       if (typeof r.id === 'string' && r.id !== '') set['n:' + r.id.toLowerCase()] = true;
@@ -3023,12 +3026,24 @@ var dord = {
     if (r && !r.unreadable && Array.isArray(r.created)) r.created.forEach(function (n) { ids[String(n)] = true; });
     return ids;
   },
-  // How many completed tasks this session may delete: those it created or updated. One an earlier session left in the list is not its own
-  // (it must never delete it), so it never counts toward an order to prune. The transcript is read only when the whole count is over `limit`.
+  // The completed tasks this session may delete (T-1180): those its own transcript created, or set to a done status. An update that only
+  // renames or re-ranks a task another session completed does not make it this session's. Empty when the transcript cannot be read.
+  mine: function (p) {
+    var ids = {}, tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
+    if (tp === '' || !ah.fs.size(tp)) return ids;
+    var r = ah.transcript.tasks(tp, 'state', ah.cfgNum('taskstate.tail_bytes'), 0, typeof p.session_id === 'string' ? p.session_id : '');
+    if (!r || r.unreadable) return ids;
+    if (Array.isArray(r.tasks)) r.tasks.forEach(function (t) { if (t && t.id !== undefined && t.id !== null && tk.isDone(t)) ids[String(t.id)] = true; });
+    if (Array.isArray(r.created)) r.created.forEach(function (n) { ids[String(n)] = true; });
+    return ids;
+  },
+  // How many completed tasks this session may delete (`mine`; with guards.doneOwnOnly off, every task it created or updated). One an
+  // earlier session left in the list is not its own (it must never delete it), so it never counts toward an order to prune. The
+  // transcript is read only when the whole count is over `limit`.
   ownDone: function (p, tasks, limit) {
     var done = tasks.filter(tk.isDone);
     if (!(isFinite(limit) && limit > 0 && done.length > limit)) return done.length;
-    var mine = dord.touched(p);
+    var mine = ah.settings.bool('done_order.sw_own_only') ? dord.mine(p) : dord.touched(p);
     return done.filter(function (t) { return mine[String(t.id)] === true; }).length;
   },
   isOwn: function (owner, own) {
@@ -3049,7 +3064,7 @@ var dord = {
     var rel = dord.rel(sid), prev = dord.read(rel), next = {}, due = [], lingering = 0;
     var after = ah.settings.num('done_order.num_after_min') * ah.cfgNum('done_order.ms_per_minute');
     var steps = ah.cfg('done_order.steps_min'), max = ah.cfgNum('done_order.max_orders'), perMin = ah.cfgNum('done_order.ms_per_minute');
-    var present = {}, c = dord.ctx(), owners = c.shared ? dord.owners(sid) : null;
+    var present = {}, c = dord.ctx(), owners = c.shared ? dord.owners(sid) : null, ownOnly = ah.settings.bool('done_order.sw_own_only');
     tasks.forEach(function (t) { present[dord.key(c, t.id)] = true; });
     tasks.filter(tk.isDone).forEach(function (t) {
       var id = dord.key(c, t.id), rec = prev[id] && typeof prev[id] === 'object' ? prev[id] : {};
@@ -3058,6 +3073,9 @@ var dord = {
       var first = rec.first > 0 ? rec.first : now, count = dord.num(rec.count), last = dord.num(rec.lastAt);
       next[id] = { first: first, count: count, lastAt: last };
       if (foreign) return;
+      // T-1180: only a task this session created or completed is ordered, in its own list too (the store keeps the completed tasks of
+      // earlier sessions across a /clear); in a shared list a task an agent of this session holds (`foreign` above) is its own as well
+      if (ownOnly && !(own && own['m:' + String(t.id)] === true) && !(c.shared && owners !== null && owners[String(t.id)] !== '')) return;
       if (now - first < after) return;
       lingering++;
       if (count >= max) return;

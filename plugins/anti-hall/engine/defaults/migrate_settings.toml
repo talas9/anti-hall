@@ -169,6 +169,7 @@ value = [
   "{\"section\":\"guards\",\"key\":\"pruneStopBlockMax\",\"type\":\"number\",\"default\":2,\"min\":1,\"env\":\"ANTIHALL_PRUNE_STOP_BLOCK_MAX\"}",
   "{\"section\":\"guards\",\"key\":\"doneOrder\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_DONE_ORDER\"}",
   "{\"section\":\"guards\",\"key\":\"doneOrderAfterMin\",\"type\":\"number\",\"default\":10,\"min\":1,\"env\":\"ANTIHALL_DONE_ORDER_AFTER_MIN\"}",
+  "{\"section\":\"guards\",\"key\":\"doneOwnOnly\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_DONE_OWN_ONLY\"}",
   "{\"section\":\"guards\",\"key\":\"priorityTagCheck\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_PRIORITY_TAG_CHECK\"}",
   "{\"section\":\"guards\",\"key\":\"priorityTagBlockMax\",\"type\":\"number\",\"default\":2,\"min\":1,\"env\":\"ANTIHALL_PRIORITY_TAG_BLOCK_MAX\"}",
   "{\"section\":\"guards\",\"key\":\"taskGuard\",\"type\":\"boolean\",\"default\":true,\"pluginOption\":\"guards_task_guard\"}",

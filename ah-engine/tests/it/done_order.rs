@@ -51,6 +51,18 @@ impl Scratch {
         p
     }
 
+    /// `transcript("completed")` with the session also completing the tasks `ids`.
+    fn transcript_completing(&self, ids: &[&str]) -> PathBuf {
+        let p = self.transcript("completed");
+        let mut t = std::fs::read_to_string(&p).unwrap();
+        for id in ids {
+            let call = json!({"type": "tool_use", "id": format!("tc{id}"), "name": "TaskUpdate", "input": {"taskId": id, "status": "completed"}});
+            t.push_str(&format!("{}\n", json!({"type": "assistant", "message": {"id": format!("mc{id}"), "role": "assistant", "content": [call]}})));
+        }
+        std::fs::write(&p, t).unwrap();
+        p
+    }
+
     /// `ah-engine check <name>` on `payload` in the scratch HOME; stdout.
     fn check(&self, name: &str, payload: &Value, env: &[(&str, &str)]) -> String {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
@@ -305,7 +317,7 @@ fn a_private_completed_id_never_orders_the_delete_of_a_teammates_pending_task_in
 fn in_a_shared_list_a_completed_task_another_owner_holds_is_not_ordered_but_an_unowned_one_is() {
     let s = Scratch::new("do-shared-owner");
     s.named_list("team-a", &[("completed", "mate"), ("completed", "")]);
-    let tr = s.transcript("completed");
+    let tr = s.transcript_completing(&["2"]);
     let now = now_ms();
     let rec = json!({"ids": {"team-a/1": {"first": (now - 30 * MIN) as u64, "count": 0, "lastAt": 0}, "team-a/2": {"first": (now - 30 * MIN) as u64, "count": 0, "lastAt": 0}}});
     std::fs::create_dir_all(s.record_path().parent().unwrap()).unwrap();
@@ -329,7 +341,7 @@ fn in_a_shared_list_a_completed_task_whose_owner_is_not_a_string_is_not_ordered_
         }
         std::fs::write(dir.join(format!("{n}.json")), rec.to_string()).unwrap();
     }
-    let tr = s.transcript("completed");
+    let tr = s.transcript_completing(&["3"]);
     let now = now_ms();
     let first = |_: u32| json!({"first": (now - 30 * MIN) as u64, "count": 0, "lastAt": 0});
     let rec = json!({"ids": {"team-a/1": first(1), "team-a/2": first(2), "team-a/3": first(3)}});
@@ -516,6 +528,19 @@ impl Scratch {
     }
 }
 
+/// T-1180: the store keeps the completed tasks of earlier sessions across a /clear; only what this session created or completed is ordered.
+#[test]
+fn a_completed_task_of_an_earlier_session_is_never_ordered_deleted() {
+    let s = Scratch::new("do-earlier");
+    s.store(&["completed", "completed"]); // #2 is not in this session's transcript
+    let tr = s.transcript("completed");
+    let first = json!({"first": (now_ms() - 30 * MIN) as u64, "count": 0, "lastAt": 0});
+    std::fs::create_dir_all(s.record_path().parent().unwrap()).unwrap();
+    std::fs::write(s.record_path(), json!({"ids": {"1": first, "2": first}}).to_string()).unwrap();
+    let out = s.prompt(&tr);
+    assert!(out.contains(ORDER) && !out.contains("#2"), "{out}");
+}
+
 /// GH #794 (bug 6): the coordinator's NAMED list (CLAUDE_CODE_TASK_LIST_ID) holds tasks owned by the agents it launched (the pairing rule makes
 /// every owner an agent name). Those are the session's own and are ordered deleted; a task owned by a name the session never launched is
 /// another session's and is left alone, a coordinator-named owner (`main`) included (another session's coordinator uses that name too).
@@ -524,7 +549,7 @@ fn in_a_named_list_a_completed_task_owned_by_an_agent_of_this_session_is_ordered
     let s = Scratch::new("do-own-owner");
     s.named_list("anti-hall", &[("completed", "fix-df1"), ("completed", "someone-elses-agent"), ("completed", "main"), ("completed", "")]);
     s.track_agents(&[("a000000000000001", "fix-df1")]);
-    let tr = s.transcript("completed");
+    let tr = s.transcript_completing(&["4"]);
     let now = now_ms();
     let first = json!({"first": (now - 30 * MIN) as u64, "count": 0, "lastAt": 0});
     let rec = json!({"ids": {"anti-hall/1": first, "anti-hall/2": first, "anti-hall/3": first, "anti-hall/4": first}});
