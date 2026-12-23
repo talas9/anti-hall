@@ -11,6 +11,23 @@ function arSafe(id) {
   return out.join('');
 }
 
+// The ids of the agents whose completion opens this prompt: the first task id of each notice with an ending status after it.
+function arEnded(prompt) {
+  var out = {};
+  if (typeof prompt !== 'string' || !ah.re.test(ah.cfg('notice_turn.kinds').notification, 'r', prompt)) return out;
+  var ends = ah.cfg('transcript.terminal_statuses').split(' ');
+  var inner = function (src, t) {
+    var at = ah.re.find(src, 'r', t);
+    return at === null ? null : { text: t.slice(t.indexOf('>', at[0]) + 1, t.lastIndexOf('<', at[1])).trim(), end: at[1] };
+  };
+  ah.re.findAll(ah.cfg('agent_scan.re_notification_block'), 'r', prompt).forEach(function (b) {
+    var body = prompt.slice(b[0], b[1]), id = inner(ah.cfg('agent_scan.re_task_id'), body);
+    var status = id === null ? null : inner(ah.cfg('agent_scan.re_status'), body.slice(id.end));
+    if (status !== null && ends.indexOf(status.text.toLowerCase()) >= 0) out['#' + id.text] = true;
+  });
+  return out;
+}
+
 function decide(p) {
   if (p === null || typeof p !== 'object') return 'allow';
   var f = ah.cfg('agent_reminders.fields'), event = typeof p[f.event] === 'string' ? p[f.event] : '';
@@ -34,6 +51,7 @@ function decide(p) {
   if (taken >= lines.length) return 'allow';
   var session = typeof p[f.session] === 'string' ? p[f.session] : '';
   var liveWatcher = sess.wakeWatchLive(home, session, ah.clock.now());
+  var ended = arEnded(p[f.prompt]), nags = ah.cfg('agent_reminders.done_signals');
   var limit = ah.cfg('agent_tracker.spam').max_per_delivery, items = [], rows = [];
   for (var i = taken; i < lines.length && items.length < limit; i++) {
     taken = i + 1;
@@ -42,6 +60,8 @@ function decide(p) {
     if (r === null || typeof r !== 'object' || typeof r.text !== 'string') continue;
     // A queued re-arm order can outlive the missing watcher. Consume only this obsolete nag; real events still deliver.
     if (r.signal === ah.cfg('agent_reminders.monitor_signal') && liveWatcher) continue;
+    // T-1170: the child's completion is in this very prompt, so a nag to stop, message or snooze it is out of date.
+    if (r.agent !== key && ended['#' + r.agent] === true && nags.indexOf(r.signal) >= 0) continue;
     items.push(r.text);
     rows.push(JSON.stringify({ id: r.id, key: name, signal: r.signal, agent: r.agent, ts: Date.now() }));
   }

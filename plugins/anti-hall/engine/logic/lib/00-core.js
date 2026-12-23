@@ -158,6 +158,8 @@ var ah = {
   fs: {
     isFile: function (p) { return ahHost.isFile(p); },
     size: function (p) { return ahNull(ahHost.fileSize(p)); },
+    // {free, total} bytes of the volume `p` is on, read now, or null.
+    space: function (p) { return JSON.parse(ahHost.diskSpace(p)); },
     realpath: function (p) { return ahNull(ahHost.realpath(p)); },
     // {kind: 'file'|'dir'|'link'|'other', size, mtimeMs, mode} of the path itself (links not followed), or null.
     // {kind: 'error', code} when it exists but cannot be examined; null when it does not exist.
@@ -920,11 +922,48 @@ var roles = {
   },
   // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
   // would have refused the call and the harness's allow list alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
-  judge: function (role, verb, args) {
+  // `cmd` with the heredoc bodies no shell runs blanked (roles.self_text_*), for the self-target check only.
+  selfText: function (cmd) {
+    var docs = roles.quotedSpans(cmd).filter(function (q) { return q.kind === 'h'; }), skeleton = cmd, out = cmd;
+    var blank = function (t, a, z) { return t.slice(0, a) + t.slice(a, z).replace(/[^\n]/g, ' ') + t.slice(z); };
+    docs.forEach(function (q) { skeleton = blank(skeleton, q.b, q.e); });
+    if (new RegExp(ah.cfg('roles.self_text_keep_re')).test(skeleton)) return cmd;
+    docs.forEach(function (q) {
+      var from = skeleton.lastIndexOf('\n', q.s) + 1, to = skeleton.indexOf('\n', q.s), line = skeleton.slice(from, to < 0 ? skeleton.length : to);
+      var body = cmd.slice(q.b, q.e);
+      if (!new RegExp(ah.cfg('roles.self_text_opener_re')).test(line) || (!q.quoted && /\$\(|`/.test(body)) || new RegExp(ah.cfg('roles.self_text_runs_re')).test(body)) return;
+      // a file the body is written to and the command names again may be run
+      var file = />>?\s*([^\s<>]+)/.exec(line), rest = skeleton.slice(0, from) + skeleton.slice(from + line.length);
+      if (file !== null && rest.indexOf(file[1].slice(file[1].lastIndexOf('/') + 1)) >= 0) return;
+      out = blank(out, q.b, q.e);
+    });
+    return out;
+  },
+  // The value a self-target word stands for: `$NAME` alone is read through when the command surely assigns it a plain literal
+  // (wd.plainVar); anything else stays as written.
+  selfValue: function (cmd, word) {
+    var m = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))$/.exec(word);
+    if (m === null) return word;
+    var body = cmd.indexOf('<<') >= 0 ? wd.stripHeredocBodies(cmd) : cmd;
+    var value = body === null ? null : wd.plainVar(wd.stripComments(body), m[1] || m[2], ah.cfg('workdetect.plain_value_re'));
+    return value === null ? word : value;
+  },
+  // `self` (engine-role-guard): {cmd, textOnly}, for the self-target check alone.
+  judge: function (role, verb, args, self) {
+    var res = roles.judgeRole(role, verb, args, self), read = ah.cfg('roles.read_instead');
+    if (res.why !== null && Object.prototype.hasOwnProperty.call(read, verb)) res.why = read[verb] + '\n' + res.why;
+    return res;
+  },
+  judgeRole: function (role, verb, args, self) {
     // an owner-only form for every agent under every harness (roles.agent_owner_forms, #1282 R7): every hook caller is an agent, so
     // it is refused for every role and lifted only by owner force. Mirrors ah-engine roles::agent_owner_form on the arguments; the
     // home working-directory form (roles.agent_owner_home_verbs) only the command line can judge
     if (roles.agentOwnerForm(verb, args)) return { why: text.render(ah.cfg('roles.msg_agent_owner_form'), { verb: verb }), viaAllow: false };
+    // a form that acts on the caller's own session: a subagent would act on its parent's
+    var sf = ah.cfg('roles.session_forms');
+    if (ah.cfg('roles.session_forms_deny').indexOf(role) >= 0 && Object.prototype.hasOwnProperty.call(sf, verb) && sf[verb].indexOf(args[0]) >= 0 && !roles.helpOnly(args)) {
+      return { why: text.render(ah.cfg('roles.msg_session_form'), { verb: verb, form: args[0] }), viaAllow: false };
+    }
     var r = roles.rowFor(role, verb, args);
     if (r === null || roles.helpOnly(args)) return { why: null, viaAllow: false };
     // the owner's standing yes (roles.standing_forms, switch roles.sw_standing): mirrors ah-engine roles::standing_lift
@@ -973,7 +1012,8 @@ var roles = {
         why: ah.cfg(owner ? 'roles.msg_why_owner' : 'roles.msg_why_other'),
       }), viaAllow: false };
     }
-    if ((r.self_only || []).indexOf(role) >= 0) {
+    if ((r.self_only || []).indexOf(role) >= 0 && !(self && self.textOnly)) {
+      var read = function (w) { return self ? roles.selfValue(self.cmd, w) : w; };
       // the caller's own id from the one resolver (#1270: an Orca child has no DevSwarm builder variable; its id is the harness's mesh identity)
       var me = spawn.selfId(ah.cfg('roles.builder_env')) || '';
       var flags = ah.cfg('roles.self_flags');
@@ -982,14 +1022,14 @@ var roles = {
         var eq = args[i].indexOf('='), named = null;
         if (eq > 0 && flags.indexOf(args[i].slice(0, eq)) >= 0) named = args[i].slice(eq + 1);
         else if (flags.indexOf(args[i]) >= 0 && i + 1 < args.length) named = args[i + 1];
-        if (named !== null && named !== me) {
+        if (named !== null && (named = read(named)) !== me) {
           return { why: text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: named, self: me }), viaAllow: false };
         }
       }
       // the same check for a workspace id given as a bare word (`mesh read ws-2`)
       var bare = roles.bareTargets(verb, args);
       for (var j = 0; j < bare.length; j++) {
-        if (bare[j] !== me) return { why: text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: bare[j], self: me }), viaAllow: false };
+        if (read(bare[j]) !== me) return { why: text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: bare[j], self: me }), viaAllow: false };
       }
     }
     return { why: null, viaAllow: lifted };
@@ -1387,7 +1427,7 @@ var roles = {
         var k = 0;
         while (k < rest.length && rest[k].charAt(0) === '-') k += roles.takesValue(rest[k]) ? 2 : 1;
         var verb = k < rest.length ? rest[k] : '';
-        var launcherEvent = base === launcher && (k >= rest.length || !ah.re.test(verbRe, 'r', verb));
+        var launcherEvent = base === launcher && (k >= rest.length || !ah.re.test(verbRe, 'r', verb)) && !(depth === 0 && roles.flagsOnly(cmd, cmds[i].words));
         out.push({ program: prog, verb: verb, args: rest.slice(k + 1), hook: launcherEvent || verb === hookVerb, dynamic: roles.dynamicWord(verb) });
       }
       var subs = ahHost.shellSubstitutions(text).concat(hd.runs);
@@ -1395,6 +1435,20 @@ var roles = {
     };
     visit(cmd, 0, {});
     return out;
+  },
+  // A launcher call that carries only the flags of owner_force.launcher_info_flags (a version or help request) and reads nothing: no hook
+  // event. `words` are the call's words; `cmd` the whole command. Proven only for a call written out as its own simple command: no
+  // input redirection or heredoc anywhere in `cmd`, and no pipe into it (a wrapper, a group, `sh -c` or a variable stays refused).
+  flagsOnly: function (cmd, words) {
+    var flags = ah.cfg('owner_force.launcher_info_flags'), args = laneWaste.stripRedirects(words.slice(1));
+    if (args.length === 0 || !args.every(function (a) { return flags.indexOf(a) >= 0; }) || cmd.indexOf('<') >= 0) return false;
+    var segs = laneWaste.split(cmd), pipes = ah.cfg('owner_force.pipe_operators'), key = JSON.stringify(words), found = false;
+    for (var i = 0; i < segs.length; i++) {
+      if (JSON.stringify(segs[i].words) !== key) continue;
+      if (i > 0 && pipes.indexOf(segs[i - 1].next) >= 0) return false;
+      found = true;
+    }
+    return found;
   },
   // The engine call a command's words stand for when they run a roles.engine_scripts script (as the program, or as the script of a
   // listed shell; `sh -c` bodies are read as commands elsewhere), else null. Its path may still hold a variable: the file name decides.
@@ -2089,6 +2143,12 @@ var laneWaste = {
 // scan saw is folded into the state (fold), so "advisor seen" and the newest offsets survive past the tail window. Every name,
 // size and pattern: advisor.* in advisor.toml. Reads fail open (null).
 'use strict';
+// Who sent a prompt: the one test for "this is not the owner typing" (notice_turn.non_owner_prompt_res, notice_turn.orca_mail_res).
+var promptFrom = {
+  orcaMail: function (t) { return typeof t === 'string' && ah.cfg('notice_turn.orca_mail_res').some(function (r) { return ah.re.test(r, 'i', t); }); },
+  notOwner: function (t) { return typeof t === 'string' && (promptFrom.orcaMail(t) || ah.cfg('notice_turn.non_owner_prompt_res').some(function (r) { return ah.re.test(r, 'i', t); })); },
+};
+
 var advisorKit = {
   // The tool names in `p`'s tool-list fields.
   payloadTools: function (p) {
@@ -2154,9 +2214,9 @@ var advisorKit = {
     if (e[ah.cfg('advisor.owner_skip_meta')] === true) return false;
     if (jx.isObj(e.origin) && typeof e.origin.kind === 'string' && ah.cfg('advisor.owner_origin_kinds').indexOf(e.origin.kind) < 0) return false;
     var c = e.message.content, skip = ah.cfg('advisor.non_owner_text_re');
-    if (typeof c === 'string') return c !== '' && !ah.re.test(skip, 'r', c);
+    if (typeof c === 'string') return c !== '' && !ah.re.test(skip, 'r', c) && !promptFrom.notOwner(c);
     if (!Array.isArray(c)) return false;
-    for (var k = 0; k < c.length; k++) if (jx.isObj(c[k]) && c[k].type === 'text' && typeof c[k].text === 'string' && !ah.re.test(skip, 'r', c[k].text)) return true;
+    for (var k = 0; k < c.length; k++) if (jx.isObj(c[k]) && c[k].type === 'text' && typeof c[k].text === 'string' && !ah.re.test(skip, 'r', c[k].text) && !promptFrom.notOwner(c[k].text)) return true;
     return false;
   },
   ts: function (e) { var t = typeof e.timestamp === 'string' ? Date.parse(e.timestamp) : NaN; return isFinite(t) ? t : -1; },

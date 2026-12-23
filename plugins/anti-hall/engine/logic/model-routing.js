@@ -202,7 +202,8 @@ function mrRouted(v, p, input, cls, recommended, outcome) {
 
 // The handover-delegation advisory: once per session, independent of the model table. A verdict, or null when it does not apply.
 function mrHandover(p, corpus) {
-  if (!mrT('model_routing.handover_noun_re', corpus) || !mrT('model_routing.handover_verb_re', corpus)) return null;
+  // JavaScript RegExp (jx.re), not mrT: the patterns need lookaheads
+  if (!jx.re('model_routing.handover_object_re', 'i').test(corpus) && !jx.re('model_routing.handover_path_re', 'i').test(corpus)) return null;
   var home = ah.home();
   if (!home) return null;
   var sid = p.session_id !== undefined && p.session_id !== null ? String(p.session_id) : '';
@@ -237,9 +238,27 @@ function mrJevRelaxes(corpus, p) {
   return r === false;
 }
 
+// Each distinct review spawn (type, model, description, prompt) is blocked once and its identical retry passes. No session cap: with one,
+// part of a batch of equal spawns was blocked and the rest passed. A state that cannot be saved lets the spawn pass, never a loop.
+function mrReviewFirst(p, spawn) {
+  return advisorKit.locked(p, function () {
+    var st = advisorKit.load(p), seen = jx.isObj(st.reviewed) ? st.reviewed : {};
+    var first = seen[spawn] === undefined;
+    if (first) {
+      seen[spawn] = ah.clock.now();
+      advisorKit.trim(seen);
+      st.reviewed = seen;
+      first = advisorKit.save(p, st) !== false;
+    }
+    adv.metric(ah.cfg('advisor.kind_review'), 'flagged');
+    adv.metric(ah.cfg('advisor.kind_review'), first ? 'injected' : 'suppressed');
+    return first;
+  }, false);
+}
+
 // The advisor-mode review rule: the block verdict, or null (rule off, no advisor tool, not review-shaped, flagship or unknown model,
 // already blocked once for this spawn, a Stop continuation). Fails open.
-function mrAdvisorReview(p, model, omitted, description, subagentType, flagship) {
+function mrAdvisorReview(p, model, omitted, description, prompt, subagentType, flagship) {
   try {
     if (!ah.settings.bool('advisor.sw_review') || p.stop_hook_active === true) return null;
     // an implementation or mechanical agent (the shipped worker and mechanic) is review-shaped only when its description LEADS with a review word
@@ -262,8 +281,7 @@ function mrAdvisorReview(p, model, omitted, description, subagentType, flagship)
       return has;
     }, false);
     if (!ok) return null;
-    var key = typeof p.session_id === 'string' ? p.session_id : '';
-    if (!advisorKit.gate('advisor.kind_review', p, key + '|' + (typeof p.agent_id === 'string' ? p.agent_id : '') + '|' + description)) return null;
+    if (!mrReviewFirst(p, ah.sha1(JSON.stringify([subagentType, model, description, prompt])))) return null;
     var shown = omitted ? text.render(ah.cfg('advisor.unknown_model_label'), { model: tier }) : model;
     return mrBlock(text.message('block', ah.cfg('advisor.guard_name'), {
       what: text.render(ah.cfg('advisor.msg_review_what'), { model: shown }), why: ah.cfg('advisor.msg_why'),
@@ -321,11 +339,11 @@ function decide(p) {
   var flagship = ah.cfg('model_routing.flagship_models').indexOf(model) >= 0;
 
   // Advisor mode (GH #404): a review-shaped spawn on a non-flagship model is blocked once when the session has an advisor tool.
-  var advisorReview = mrAdvisorReview(p, model, omitted, description, subagentType, flagship);
+  var advisorReview = mrAdvisorReview(p, model, omitted, description, prompt, subagentType, flagship);
   if (advisorReview !== null) return mrRouted(advisorReview, p, input, 'planning', tierOpus, 'up');
 
   // write/exec shape is judged first: a read-only research brief (a GET or a list) is no deploy work, whatever deploy words it carries
-  var writeShaped = mrT('model_routing.write_phrase_re', corpus) || mrT('model_routing.commit_phrase_re', corpus.replace(jx.re('model_routing.negated_commit_re', 'gi'), ' ')) ||
+  var writeShaped = jx.re('model_routing.write_lead_re', 'i').test(description) || mrT('model_routing.write_phrase_re', corpus) || mrT('model_routing.commit_phrase_re', corpus.replace(jx.re('model_routing.negated_commit_re', 'gi'), ' ')) ||
     mrT('model_routing.strong_write_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) ||
     mrT('model_routing.delete_re', corpus.replace(jx.re('model_routing.negated_delete_re', 'gi'), ' ')) || // #965: deleting or cleaning up is write work
     (!mrT('model_routing.readonly_override_re', corpus) && (mrT('model_routing.write_re', corpus) || mrT('model_routing.write_imperative_re', corpus)));

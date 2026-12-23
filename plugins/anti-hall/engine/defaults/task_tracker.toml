@@ -90,6 +90,10 @@ value = ".json"
 doc = "The prefix the sweep of stale per-session state files is stamped under."
 value = "task-tracker"
 
+[task_tracker.own_tick_res]
+doc = "Prompts of the engine's own scheduled mail tick. They are on notice_turn.non_owner_prompt_res (never the owner), but unlike another agent's message the tracker still handles them: a tick with an unchanged task list is quiet and counted as waste (task_tracker.sw_skip_scheduled). Regular expressions, case-insensitive, anchored at the start of the prompt."
+value = ['^\s*\S*ah-engine\s+mesh\s+inbox\s+tick\b']
+
 [task_tracker.session_hash_len]
 doc = "How many hexadecimal digits of the working directory's hash name a session that has no id."
 value = 16
@@ -240,17 +244,6 @@ value = "assign the feature, fix or deploy to a child workspace."
 [task_tracker.primary_key]
 doc = "The emit-dedupe key of the Primary block, rationed apart from the reminder."
 value = "task-tracker-primary"
-
-[task_tracker.peer_prompt_re]
-doc = "Regex source (case-insensitive) of a prompt that is another Claude session's message, not a person typing: the tracker stays silent for it (task-tracker.js, the cross-session test). Matched against the first peer_prompt_chars characters."
-value = '^\s*<cross-session-message\b|Another Claude session sent a message'
-
-[task_tracker.peer_prompt_chars]
-doc = "How many characters at the start of a prompt are tested against peer_prompt_re."
-value = 400
-unit = "chars"
-min = 40
-max = 5000
 
 # ---- the per-turn DISPATCH NOW line and the running-agent proof -----------------------------
 

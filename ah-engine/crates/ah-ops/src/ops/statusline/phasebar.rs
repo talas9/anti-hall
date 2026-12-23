@@ -225,6 +225,14 @@ fn num_field(cw: &J, keys: &[&str]) -> Option<f64> {
     })
 }
 
+/// The tokens in the context as the host states them for the last request (`statusline.current_usage_key`, summed over `statusline.current_usage_fields`):
+/// `None` when it states none (before the first response, or right after a compaction).
+fn current_tokens(cw: &J) -> Option<f64> {
+    let usage = cw.get(defaults::text("statusline.current_usage_key"))?;
+    let sum: f64 = defaults::list("statusline.current_usage_fields").iter().filter_map(|k| num_field(usage, &[*k])).sum();
+    (sum > 0.0).then_some(sum)
+}
+
 /// `contextLine(input)`
 fn context_line(input: &str) -> Option<String> {
     let data = parse(input)?;
@@ -330,7 +338,7 @@ fn persist_context_pct(cx: &Ctx, input: &str) {
     let Some(cw) = data.get("context_window").filter(|c| matches!(c, J::Obj(_) | J::Arr(_))) else { return };
     let Some(pct) = context_pct(cw) else { return };
     let pct = pct.clamp(0.0, 100.0);
-    let used = num_field(cw, &defaults::list("statusline.used_keys"));
+    let used = current_tokens(cw);
     let max = num_field(cw, &defaults::list("statusline.max_keys"));
     let tag = match data.get("session_id") {
         Some(J::Str(s)) if !trim(s).is_empty() => {
@@ -380,5 +388,20 @@ pub fn run(cx: &Ctx, input: &str) -> Option<String> {
         Phase::Threw => None,
         Phase::Line(l) => Some(l),
         Phase::None => activity_line(cx, input).or_else(|| context_line(input)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stored_token_count_is_the_last_requests_context() {
+        let cw = |t: &str| parse(t).expect("json");
+        let usage = r#"{"current_usage":{"input_tokens":2,"cache_creation_input_tokens":480,"cache_read_input_tokens":255000,"output_tokens":900}}"#;
+        assert_eq!(current_tokens(&cw(usage)), Some(255_482.0));
+        assert_eq!(current_tokens(&cw(r#"{"current_usage":null}"#)), None);
+        assert_eq!(current_tokens(&cw(r#"{"current_usage":{"input_tokens":0}}"#)), None);
+        assert_eq!(current_tokens(&cw("{}")), None);
     }
 }

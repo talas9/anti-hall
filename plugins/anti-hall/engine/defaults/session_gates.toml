@@ -211,6 +211,10 @@ value = "\U0001F4A1 anti-hall \u00B7 jev-review: review due for {list}.\nDo inst
 doc = "Ends a review line that is still over the limit after naming one integration."
 value = "\u2026"
 
+[jev_review.due_kind]
+doc = "Advisory kind that latches the \"review due\" line: it is shown once per session, not again at a resume or compaction."
+value = "jev_review_due"
+
 [jev_review.line_joiner]
 doc = "Between the notices of the session start (the legacy-key notice, the recommend notice and the review line)."
 value = "\n"

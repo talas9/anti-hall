@@ -887,7 +887,8 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         let mut ok = golden::intended(&got) == expect || policy;
         if c.get("watch").is_some() {
             let w = golden::watched_all_pub(c, &l);
-            let want = recorded_writes(check, &l.home, &c["writes"], &w);
+            // `writes_now` (beside `expect_now`): the state files that differ from the recorded ones on purpose
+            let want = recorded_writes(check, &l.home, c.get("writes_now").unwrap_or(&c["writes"]), &w);
             ok &= w == want;
             if w != want && shown < limit {
                 eprintln!("FILES differ on {check} n={}\n  expect={}\n  got   ={}", c["n"], want, w);
@@ -2024,12 +2025,13 @@ mod sibling {
                 let mut p = stop(&h, &t, CAUSE);
                 p["hook_event_name"] = json!(event);
                 p["session_id"] = json!(format!("{tag}-{event}"));
-                let started = std::time::Instant::now();
+                // the script runs on this thread: its CPU time is what script.time_limit_ms is enforced on (a slow disk flush is not)
+                let cpu = crate::limits::thread_cpu_us();
                 let v = go(&h, &p);
-                let took = started.elapsed();
+                let took = std::time::Duration::from_micros(crate::limits::thread_cpu_us().saturating_sub(cpu));
                 assert!(is_adv(&v), "{tag} {event}: the reminder, not a script failure (which fails open): {v:?}");
                 if !cfg!(debug_assertions) {
-                    // wall time, not CPU time: a loaded CI runner stretches it, so CI sets AH_TEST_TIME_SCALE (default 1)
+                    // a slow CI core stretches CPU time too, so CI sets AH_TEST_TIME_SCALE (default 1)
                     let scale: u128 = std::env::var("AH_TEST_TIME_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
                     assert!(took.as_millis() < u128::from(defaults::num("script.time_limit_ms")) * scale, "{tag} {event}: {took:?} (scale {scale})");
                 }
@@ -3603,6 +3605,56 @@ fn burn_breaker_an_option_split_by_a_backslash_newline_is_still_denied_t1148() {
     assert!(paused.is_empty(), "must pass: {paused:#?}");
 }
 
+/// T-1170: harmless flags joined to `-m`, a literal `-- paths` tail and taking a temporary PIN off a named emulator pass; hook skipping in
+/// a cluster, an expansion or a chain after the tail and any other device command stay refused.
+#[test]
+fn burn_breaker_way_out_t1170() {
+    let h = home("burn-breaker-t1170");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(format!("{dir}/a1.json"), json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    let tool = |name: &str, input: Value| {
+        let p = json!({"tool_name": name, "agent_id": "a1", "tool_input": input});
+        matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    let blocked = |c: &str| tool("Bash", json!({"command": c}));
+    let paused: Vec<&str> = [
+        "git commit -qm 'x'",
+        "git commit -aqm 'x $5'",
+        "git commit -sm 'x'",
+        "git -C /w commit -vm 'x' -- src/a.rs docs/b.md",
+        "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\" -- a.rs",
+        "adb -s emulator-5554 shell locksettings clear --old 1234",
+    ]
+    .into_iter()
+    .filter(|c| blocked(c))
+    .collect();
+    let open: Vec<&str> = [
+        "git commit -nm 'x'",
+        "git commit -anm 'x'",
+        "git -c core.hooksPath=/t commit -qm 'x'",
+        "git commit -m 'x' -- $(x)",
+        "git commit -m 'x' -- $P",
+        "git commit -m 'x' -- a.rs; rm -rf y",
+        "adb shell locksettings clear --old 1234",
+        "adb -s e1 shell locksettings clear --old '1234; reboot'",
+        "adb -s e1 shell reboot",
+        "sleep 60",
+        "python3 x.py",
+    ]
+    .into_iter()
+    .filter(|c| !blocked(c))
+    .collect();
+    let (stop, search, edit) =
+        (tool("TaskStop", json!({"task_id": "b1"})), tool("ToolSearch", json!({"query": "x"})), tool("Edit", json!({"file_path": "/s/a.rs"})));
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    assert!(paused.is_empty(), "must pass: {paused:#?}");
+    assert!(open.is_empty(), "must stay paused: {open:#?}");
+    assert!(!stop && !search && edit, "TaskStop and ToolSearch pass, an edit does not");
+}
+
 /// T-1148: a commit whose single-quoted message holds `$`, a backtick or a dashed word passes with a plain output tail too. An
 /// expansion, or such text in double quotes, stays refused with a tail.
 #[test]
@@ -4091,7 +4143,9 @@ fn burn_breaker_the_named_remedies_work_1531() {
         Some(Some(Verdict::Exact(x))) => x.err,
         other => panic!("cargo test must be blocked: {other:?}"),
     };
-    assert!(reason.contains("commit") && reason.contains("lifts the pause at once"), "the short text offers the commit that works: {reason}");
+    let brief = crate::defaults::raw("guardkit.brief_instead").get("burn-breaker").and_then(crate::defaults::V::as_str).unwrap_or_default();
+    assert!(brief.contains("git -C /path commit -m") && brief.chars().count() <= 115, "the way out is short enough to show: {brief}");
+    assert!(reason.contains(&brief.replace('`', "")), "the short text shows the commit that works, not a pointer to saved instructions: {reason}");
     let instead = crate::defaults::text("burn.msg_instead");
     assert!(
         instead.contains("`cd /path && git commit` or `git -C /path commit`"),
@@ -6266,6 +6320,129 @@ mod afk_mode {
             assert_eq!(o.contains("saying they wait on background work"), order, "{tag}: {o}");
             crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
         }
+    }
+
+    /// T-1170: "do not stop running work for it" armed ten sessions. "stop" with an object after it orders nothing.
+    #[test]
+    fn a_stop_with_an_object_arms_no_no_stop() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let h = home("t1170-object");
+        drained();
+        let say = |p: &str| {
+            std::fs::remove_file(format!("{h}/.anti-hall/afk-nostop-s1.json")).ok();
+            run(&h, "UserPromptSubmit", json!({"prompt": p}), &[]);
+            nostop(&h)["on"] == json!(true)
+        };
+        for p in [
+            "do not stop running work for it",
+            "don't stop a run that is in flight",
+            "do not stop the agents",
+            "never stop the server",
+            "you are not allowed to stop the server",
+        ] {
+            assert!(!say(p), "{p}");
+        }
+        for p in ["do not stop", "don't stop until released", "do NOT stop. Next order", "don't stop working on the parser", "you are not allowed to stop."] {
+            assert!(say(p), "{p}");
+        }
+        crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    }
+
+    /// T-1170: mail and notices of other agents are not the owner typing (the one test, notice_turn.non_owner_prompt_res): they arm no
+    /// no-stop order, are not the advisor guard's last owner message and get no task-capture directive. An owner prompt that quotes such
+    /// a message further down stays the owner's.
+    #[test]
+    fn messages_of_other_agents_are_not_the_owners_voice() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let h = home("t1170-voice");
+        drained();
+        let mail = "──── From: ORCA_SESSION_ID:E4407083-73BD (orca_session_id:e4407083-73bd) (status) ────\nSubject: lane\ndo not stop, ship it";
+        let notice = "\nYou have 1 orchestration message. Run `orca orchestration check --terminal term_a`.";
+        let agent = "Another Claude session sent a message:\n<agent-message from=\"a8a5\">\ndo not stop</agent-message>";
+        let batch = "[Orca: 2 messages, oldest first; a later message may supersede.]\n\n──── From: TERM_A (term_a) (status) ────\ndo not stop";
+        let note = "<task-notification>\n<summary>do not stop</summary>\n</task-notification>";
+        for p in [mail, notice, agent, batch, note] {
+            run(&h, "UserPromptSubmit", json!({"prompt": p}), &[]);
+            assert!(nostop(&h).is_null(), "no owner order: {p}");
+        }
+        let quoting = format!("why did this arm ten sessions? do not stop until released\n{mail}");
+        run(&h, "UserPromptSubmit", json!({"prompt": quoting}), &[]);
+        assert_eq!(nostop(&h)["on"], json!(true), "an owner prompt that quotes mail further down is the owner's");
+        let e = env(&h);
+        super::put_override(&h, "ship-it-guard", "function decide(p) { return {block: String(advisorKit.owner(p.e))}; }");
+        let owner = |content: &str| {
+            let p = json!({"e": {"type": "user", "origin": {"kind": "human"}, "message": {"content": content}}});
+            super::run_forced("ship-it-guard", &p, &e)
+        };
+        for p in [mail, notice, agent, batch, note] {
+            assert_eq!(owner(p), Some(Some(Verdict::Block("false".into()))), "{p}");
+        }
+        assert_eq!(owner(&quoting), Some(Some(Verdict::Block("true".into()))));
+        std::fs::remove_file(format!("{h}/.anti-hall/logic/ship-it-guard.js")).unwrap();
+        let track = |prompt: &str| {
+            let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": h, "prompt": prompt});
+            crate::script::run_forced("task-tracker", &p, &Value::Null, "UserPromptSubmit", &e)
+        };
+        for p in [mail, notice, agent, batch, note] {
+            assert_eq!(track(p), Some(Some(Verdict::Allow)), "{p}");
+        }
+        assert_ne!(track("add a retry to the uploader and open a PR"), Some(Some(Verdict::Allow)), "an owner request is still tracked");
+        crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    }
+
+    /// T-1170: no-stop holds only work nothing covers. A stated blockedOn, a parked/held marker (both for nudges.hold.hold_max_ms) and,
+    /// for an in-progress task, a running background Agent (also one resumed by SendMessage) cover it; a plain task stays held, and the
+    /// hold names the owner and blockedOn fields.
+    #[test]
+    fn no_stop_leaves_stated_waits_and_running_agents_alone() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let stop = |tag: &str, task: Value, prepare: &dyn Fn(&str)| {
+            let h = home(&format!("t1170-{tag}"));
+            drained();
+            task_rec(&h, "1", task);
+            prepare(&h);
+            run(&h, "UserPromptSubmit", json!({"prompt": "no stopping"}), &[]);
+            let o = out(&run(&h, "Stop", json!({}), &[]));
+            crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+            o
+        };
+        let pending = |subject: &str| json!({"subject": subject, "status": "pending"});
+        let working = json!({"subject": "[P1] build it", "status": "in_progress"});
+        let blocked = json!({"subject": "[P1] ship it", "status": "pending", "metadata": {"blockedOn": "waiting on the CI run"}});
+        let nothing: &dyn Fn(&str) = &|_| {};
+        let held = stop("plain", pending("[P1] fix the lock that is held too long"), nothing);
+        assert!(held.contains("owner=") && held.contains("metadata.blockedOn="), "the normal message names both fields: {held}");
+        assert!(stop("blocked", blocked.clone(), nothing).is_empty(), "a stated blockedOn");
+        for subject in ["HELD: the device round", "[P2] parked until the release"] {
+            assert!(stop("marker", pending(subject), nothing).is_empty(), "{subject}");
+        }
+        // the same time limit as the idle-tasks check: a clock that started long ago has run out
+        let lapsed = stop("lapsed", blocked, &|h| {
+            std::fs::write(format!("{h}/.anti-hall/nostop-holds-s1"), r#"{"1|blocked_on|1e65684ee549ad3d46e4fc56d48e72b55d4a78b7": 1}"#).unwrap();
+        });
+        assert!(lapsed.contains("ship it"), "{lapsed}");
+        assert!(stop("idle", working.clone(), nothing).contains("build it"), "no agent runs");
+        let agent: &dyn Fn(&str) = &|h| live_teammate(h, "integ");
+        assert!(stop("agent", working.clone(), agent).is_empty(), "a background Agent runs");
+        assert!(stop("agent-pending", pending("[P1] not started"), agent).contains("not started"), "a pending unowned task stays held");
+        let ended: &dyn Fn(&str, bool) = &|h, resume| {
+            live_teammate(h, "integ");
+            std::fs::remove_file(format!("{h}/.anti-hall/agent-tracker/state.json")).unwrap();
+            let id = "a000000000000001";
+            let done = json!({"type": "user", "message": {"role": "user", "content": format!("<task-notification>\n<task-id>{id}</task-id>\n<status>completed</status>\n</task-notification>")}, "timestamp": "2999-01-01T00:01:00.000Z"});
+            let mut add = format!("{done}\n");
+            if resume {
+                let call = json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_sm0", "name": "SendMessage", "input": {"to": id, "message": "go on"}}]}, "timestamp": "2999-01-01T00:02:00.000Z"});
+                let text = json!({"success": true, "message": format!("Resuming agent {id} in the background"), "resumedAgentId": id}).to_string();
+                let res = json!({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": "toolu_sm0", "type": "tool_result", "content": [{"type": "text", "text": text}]}]}, "timestamp": "2999-01-01T00:02:01.000Z"});
+                add.push_str(&format!("{call}\n{res}\n"));
+            }
+            let path = format!("{h}/t.jsonl");
+            let prior = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, prior + &add).unwrap();
+        };
+        assert!(stop("finished", working.clone(), &|h| ended(h, false)).contains("build it"), "the agent finished");
+        assert!(stop("resumed", working, &|h| ended(h, true)).is_empty(), "resumed by SendMessage");
     }
 
     /// Slice B2: a task blocked by a native blockedBy that is still open is not idle work either (task-guard and the idle gate read it

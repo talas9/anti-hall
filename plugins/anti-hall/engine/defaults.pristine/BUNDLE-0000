@@ -714,7 +714,7 @@ doc = "What to do instead for the plan-scenarios rule (the advisory's order, the
 value = "Do now: before finalizing, simulate what could break the plan: concurrency and ordering, boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy), failure mid-way (crash, timeout, half-written state), interaction with other rules and agents. For each, give the expected outcome AND its error handling: detection, the code's response (retry, fail closed or open, roll back), what the user or agent sees, how state recovers. Scale depth with blast radius; name what you skipped."
 |AH-END
 |AH-ENTRY-0
-advisory.toml	5589	ae28564f1f5fc09d6e637255082534e0696d039203b49f4a945003523e0146a9
+advisory.toml	5569	75454b243ad05ec35e7d648db809e8899937df32d726c1bb07fe83c773898fa9
 # ah-engine shipped defaults for the advisory layer (GitHub #225): how often an advisory may reach the model.
 # Format: see the header of engine.toml.
 #
@@ -771,7 +771,7 @@ value = { task_open_line = 12, task_demand_line = 12 }
 
 [advisory.cap_hard_by_kind]
 doc = "Per-kind override of advisory.cap_hard_default."
-value = { task_open_line = 60, task_demand_line = 60, advisor_review = 3, advisor_plan = 3, advisor_retry = 3, plan_scenarios = 3 }
+value = { task_open_line = 60, task_demand_line = 60, advisor_plan = 3, advisor_retry = 3, plan_scenarios = 3 }
 
 [advisory.fallback_per_session]
 doc = "How many times per session the rule-only fallback of a judgment advisory may fire when Jev cannot confirm it (error, no key, too slow)."
@@ -823,7 +823,7 @@ doc = "The advisory kind name of the task-list hygiene line (a subject over hand
 value = "tasklist_budget"
 |AH-END
 |AH-ENTRY-0
-afk.toml	34128	29b9654e930a409f77d7170f399e35269e6a7d321abe813c696214bd3b5a13d8
+afk.toml	34540	58a65b8fdcf3b99a6254a212d422a2c428fc793f2a124f808f2c2657ad8681c2
 # AFK mode (GH #425): silent work with a bullet digest while the owner is away. One check, `afk-mode` (engine-only, no Node twin),
 # runs on UserPromptSubmit, PreToolUse, PostToolUse and Stop (Claude) and on SessionStart, UserPromptSubmit, PostToolUse and Stop
 # (Codex; there Stop only holds a question):
@@ -866,7 +866,7 @@ doc = "The afk.idleMinutes setting: minutes without an owner prompt (any session
 value = { section = "afk", key = "idleMinutes", kind = "num", env = "", aliases = [], option = "", manifest_default = "", default = 20, min = 1, max = 1440 }
 
 [afk.set_present_minutes]
-doc = "The afk.presentMinutes setting: minutes an owner prompt lifts its session's question block. While AFK is on, an owner prompt typed in a session suspends that session's question block for this long (the question tool passes, a turn ending on a question is not held), so a live owner can be asked; other sessions stay blocked. AFK itself stays on; a prompt that is not the owner (afk.non_owner_prompt_res, a scheduled turn) never counts, and the prompt that turned AFK on does not. 0 = off."
+doc = "The afk.presentMinutes setting: minutes an owner prompt lifts its session's question block. While AFK is on, an owner prompt typed in a session suspends that session's question block for this long (the question tool passes, a turn ending on a question is not held), so a live owner can be asked; other sessions stay blocked. AFK itself stays on; a prompt that is not the owner (notice_turn.non_owner_prompt_res, a scheduled turn) never counts, and the prompt that turned AFK on does not. 0 = off."
 value = { section = "afk", key = "presentMinutes", kind = "num", env = "", aliases = [], option = "", manifest_default = "", default = 10, min = 0, max = 1440 }
 
 [afk.where_pre]
@@ -1015,10 +1015,6 @@ value = ["back", "stop afk", "afk off", "end afk", "exit afk", "i'm back", "im b
 [afk.words_progress]
 doc = "Prompts that print the digest without changing the mode."
 value = ["progress"]
-
-[afk.non_owner_prompt_res]
-doc = "Prompts that are not the owner typing (harness notifications, injected reminders): they neither record presence nor end an idle-entered AFK. Regular expressions, case-insensitive."
-value = ["^\\s*<task-notification>", "^\\s*<system-reminder>", "^\\s*<teammate-message", "^\\s*<cross-session-message\\b", "Another (?:Claude|Codex) session sent a message", "^\\s*<user-prompt-submit-hook", "^\\s*Stop hook feedback:", "^\\s*\\S*ah-engine\\s+mesh\\s+inbox\\s+tick\\b", "^\\s*Goal check-in:"]
 
 [afk.ups_block]
 doc = "The stdout line of a UserPromptSubmit that answers a typed command itself: the prompt is not sent to the model and {reason} (JSON-quoted) is shown to the owner."
@@ -1347,9 +1343,13 @@ value = { section = "afk", key = "noStop", kind = "bool", env = "", aliases = []
 doc = "Prefix of the per-session no-stop state file under the per-user state directory (the sanitised session id and the JSON extension follow)."
 value = "afk-nostop-"
 
+[afk.nostop_hold_prefix]
+doc = "Prefix of the per-session file (under the anti-hall state directory) holding the clocks of the stated waits the no-stop hold honours (blockedOn, parked and clock markers; time limit nudges.hold.hold_max_ms), kept apart from task-guard's."
+value = "nostop-holds-"
+
 [afk.nostop_on_res]
-doc = "Owner prompts that order the session not to stop (regular expressions, case-insensitive; an unmatched prompt changes nothing). A match turns the session's no-stop state on."
-value = ["\\bno\\s+(?:more\\s+)?stopp?ing\\b", "\\b(?:you\\s+)?(?:are\\s+)?not\\s+(?:allowed|permitted)\\s+to\\s+(?:decide\\b.{0,40}\\bstopp?ing\\b|stop\\b)", "\\b(?:u|you)\\s+stop\\s+only\\s+when\\s+(?:i|we)\\b", "\\b(?:don'?t|do\\s+not|never)\\s+(?:you\\s+)?stop\\b", "\\bno\\s+blocking\\s+questions\\b.{0,80}\\b(?:stopp?ing|until)\\b", "\\bno\\s+more\\s+questions\\b.{0,60}\\badvisor\\b", "\\balways\\s+ask\\s+(?:the\\s+)?advisor\\b.{0,40}\\b(?:don'?t|do\\s+not)\\s+decide\\b"]
+doc = "Owner prompts that order the session not to stop (regular expressions, case-insensitive; an unmatched prompt changes nothing). A match turns the session's no-stop state on. A \"stop\" with an object after it (stop the server, stop running work) is no order."
+value = ["\\bno\\s+(?:more\\s+)?stopp?ing\\b", "\\b(?:you\\s+)?(?:are\\s+)?not\\s+(?:allowed|permitted)\\s+to\\s+(?:decide\\b.{0,40}\\bstopp?ing\\b|stop(?:\\s+working\\b|(?!\\w)(?=\\s*(?:$|[.!?,;:)\"'—–*-]|(?:until|till|unless|before|after|and|or|then|at|for|when|while|even|now|here|early|please|to\\s+(?:ask|wait|check)|asking|waiting|on\\s+your\\s+own)\\b))))", "\\b(?:u|you)\\s+stop\\s+only\\s+when\\s+(?:i|we)\\b", "\\b(?:don'?t|do\\s+not|never)\\s+(?:you\\s+)?stop(?:\\s+working\\b|(?!\\w)(?=\\s*(?:$|[.!?,;:)\"'—–*-]|(?:until|till|unless|before|after|and|or|then|at|for|when|while|even|now|here|early|please|to\\s+(?:ask|wait|check)|asking|waiting|on\\s+your\\s+own)\\b)))", "\\bno\\s+blocking\\s+questions\\b.{0,80}\\b(?:stopp?ing|until)\\b", "\\bno\\s+more\\s+questions\\b.{0,60}\\badvisor\\b", "\\balways\\s+ask\\s+(?:the\\s+)?advisor\\b.{0,40}\\b(?:don'?t|do\\s+not)\\s+decide\\b"]
 
 [afk.nostop_off_res]
 doc = "Owner prompts that end the no-stop state (regular expressions, case-insensitive): a stop or pause the owner allows. A prompt that also matches afk.nostop_on_res keeps the state on."
@@ -1399,7 +1399,7 @@ max = 500
 
 [afk.msg_nostop_stop]
 doc = "The reason of a Stop held by no-stop; {subject} is the next open task's subject (the in-progress one first)."
-value = "Do now: continue the work plan: {subject}; consult the advisor if unsure."
+value = "Do now: continue the work plan: {subject}; consult the advisor if unsure. If it waits, say so: TaskUpdate owner=<the running agent> status=in_progress, or metadata.blockedOn=<who or what it waits on>."
 
 [afk.nostop_subject_none]
 doc = "The {subject} of the hold when the open task has no readable subject."
@@ -2337,7 +2337,7 @@ doc = "Bounded plugin-owned publisher observation clocks under the tracker direc
 value = { file = "runtime-stop-first-seen.json", max_bytes = 32768, max_rows = 256, ttl_ms = 86400000, skew_ms = 2000, initial_window_ms = 5000, future_allowance_ms = 2000, backdate_max_ms = 60000 }
 |AH-END
 |AH-ENTRY-0
-agent_nudge.toml	35057	50611352c593c971966180451a258feaacfaf2e4ebc5922bcfd05cd0e9297ed5
+agent_nudge.toml	35411	a73feb6e59a2c8c285506861f696b702a41616d60565969e35003979560fa324
 # ah-engine shipped defaults for the nudge loop (`src/agents/nudge.rs`, task #207). Format: see the header of engine.toml.
 # When a child agent (subagent, teammate, workspace, one-shot Codex run) looks unhealthy, its DIRECT parent is asked in
 # plain words whether to do something about it; the parent answers with one verb (or prose, classified by Jev); the engine
@@ -2378,8 +2378,8 @@ doc = "Token counts in nudge texts: thousands and millions, and their suffixes."
 value = { k = 1000, m = 1000000, k_word = "k", m_word = "M" }
 
 [agent_nudge.evidence_fmt]
-doc = "The evidence fragments of a nudge, joined by join. idle ({min}), stuck ({step}: the call in flight or the signal's step), waste ({tokens} spent with no outcome since it was flagged, {since} the age of the flag, {outcomes} the agent's lifetime outcomes, cache reads weighted at {cache_pct}: agent_tracker.limits.cache_read_pct percent, so the figure is not the raw cumulative count), building (a build call still in flight: shown instead of waste, GH #458), ci_wait (its latest calls check or watch CI: a legitimate wait), owner ({min}: the outcomes line the judge reads says when the owner last spoke), judge ({label}, {ref}: the agentHealth verdict and the evidence line it cited)."
-value = { idle = "no output for {min} min", stuck = "stuck on: {step}", waste = "{tokens} tokens (cache reads count {cache_pct}%), no new outcome since flagged ({since} ago), {outcomes} outcomes in its lifetime", judge = "judge: {label} ({ref})", ci_wait = "its latest calls wait on CI (gh run/pr checks), so quiet is expected", building = "a build call is still in flight (it waits on or holds the build lock), so its spend is not counted as waste", owner = ", owner spoke {min} min ago", join = "; " }
+doc = "The evidence fragments of a nudge, joined by join. idle ({min}), stuck ({step}: the call in flight or the signal's step), waste ({tokens} spent with no outcome since it was flagged, {since} the age of the flag, {outcomes} the agent's lifetime outcomes, cache reads weighted at {cache_pct}: agent_tracker.limits.cache_read_pct percent, so the figure is not the raw cumulative count), building (a build call still in flight: shown instead of waste, GH #458), loop ({count}, {what}: the call or error a looping child repeated, T-1170), ci_wait (its latest calls check or watch CI: a legitimate wait), owner ({min}: the outcomes line the judge reads says when the owner last spoke), judge ({label}, {ref}: the agentHealth verdict and the evidence line it cited)."
+value = { idle = "no output for {min} min", stuck = "stuck on: {step}", loop = "repeated {count} times: {what}", waste = "{tokens} tokens (cache reads count {cache_pct}%), no new outcome since flagged ({since} ago), {outcomes} outcomes in its lifetime", judge = "judge: {label} ({ref})", ci_wait = "its latest calls wait on CI (gh run/pr checks), so quiet is expected", building = "a build call is still in flight (it waits on or holds the build lock), so its spend is not counted as waste", owner = ", owner spoke {min} min ago", join = "; " }
 
 [agent_nudge.outcomes_line]
 doc = "The outcomes section line sent to the agentHealth judge. Placeholders: {commits}, {steps}, {checks}, {files}, {reports} (subagent results and report files), {owner} (the evidence_fmt owner text, empty when the owner has not spoken in the window)."
@@ -2554,8 +2554,8 @@ doc = "Telemetry words of a nudge held back by the scope rules (class agent_nudg
 value = { event = "suppressed", judge_done = "judge_done", answered = "answered" }
 
 [agent_nudge.grace]
-doc = """Misfire guards of the health and runtime nudges (GH #923). min_age_ms: a child younger than this gets no health nudge of a trigger in triggers (a fresh child has had no time to be unhealthy). first_outcome_ms: a child with no outcome yet and younger than this gets none either (the first outcome of a normal lane takes a while). triggers: the trigger kinds these two rules hold back; a looping child is a true positive at any age, so it is not listed. stuck_ms: the evidence says 'stuck on: <step>' only when the oldest open call has run this long (or, with no call open, the child has been silent this long); a normal short command is not stuck. stop_hold_ms: a child whose launching session just issued a stop that is not yet answered gets no nudge for this long. The other rules are counted in agent_nudge_suppressed by reason (the words below)."""
-value = { min_age_ms = 600000, first_outcome_ms = 900000, triggers = ["hung", "idle", "waste"], stuck_ms = 300000, stop_hold_ms = 120000, reason_young = "young", reason_first_outcome = "first_outcome", reason_snoozed = "snoozed", reason_stopped = "stop_pending" }
+doc = """Misfire guards of the health and runtime nudges (GH #923). min_age_ms: a child younger than this gets no health nudge of a trigger in triggers (a fresh child has had no time to be unhealthy). first_outcome_ms: a child with no outcome yet and younger than this gets none either (the first outcome of a normal lane takes a while). triggers: the trigger kinds these two rules hold back; a looping child is a true positive at any age, so it is not listed. stuck_ms: the evidence says 'stuck on: <step>' only when the oldest open call has run this long (or, with no call open, the child has been silent this long); a normal short command is not stuck. stop_hold_ms: a child whose launching session just issued a stop that is not yet answered gets no nudge for this long. A nudge with nothing to say about why (no evidence text) is not sent and is looked at again after limits.health_recheck_ms (reason_no_evidence, T-1170). The other rules are counted in agent_nudge_suppressed by reason (the words below)."""
+value = { min_age_ms = 600000, first_outcome_ms = 900000, triggers = ["hung", "idle", "waste"], stuck_ms = 300000, stop_hold_ms = 120000, reason_young = "young", reason_first_outcome = "first_outcome", reason_snoozed = "snoozed", reason_stopped = "stop_pending", reason_no_evidence = "no_evidence" }
 
 [agent_nudge.runtime_escalation]
 doc = "Escalation of a long-running child whose nudges keep repeating (GH #484). after_reminders: nudges about one child (the first included) after which it counts as escalated if it has not finished or been stopped (0 = off). file: where the open escalations are published for the coordinator's Stop check, under the tracker's directory."
@@ -2570,7 +2570,7 @@ doc = "Nudges opened and delivered (or escalated to the owner when no parent is 
 value = { kind = "counter", unit = "nudges", labels = ["trigger"] }
 
 [metric.agent_nudge_suppressed]
-doc = "Nudges held back by the scope rules (agents.nudgeScope), by reason: young, first_outcome (a fresh child, agent_nudge.grace), snoozed (a recorded snooze still running held a runtime step), stop_pending (the launching session just stopped the child), judge_done (the agentHealth judge said the child's work is finished, so the done hold starts; the hold then keeps suppressing without a judge call or another count until it runs out or the child writes) and answered (the parent answered after the last send, so the wake fallback does not queue it again)."
+doc = "Nudges held back by the scope rules (agents.nudgeScope), by reason: young, first_outcome (a fresh child, agent_nudge.grace), snoozed (a recorded snooze still running held a runtime step), stop_pending (the launching session just stopped the child), no_evidence (the engine had no reason to give), judge_done (the agentHealth judge said the child's work is finished, so the done hold starts; the hold then keeps suppressing without a judge call or another count until it runs out or the child writes) and answered (the parent answered after the last send, so the wake fallback does not queue it again)."
 value = { kind = "counter", unit = "nudges", labels = ["reason"] }
 
 [metric.agent_nudge_done_hold_released]

@@ -28,17 +28,37 @@ function ahConsultJev(p, cfg, result) {
 
 // GH #981: a prompt that asks for a handover in plain words (ctxbudget.handover_hint_res) gets one line naming the anti-hall handover
 // skill and the exact path, so instruction text of another plugin (".omc/handoffs/") does not pick the place. '' when off or no match.
+// A prompt that is not the owner never asks, except an order in Orca mail to a child workspace (ctxbudget.handover_hint_order_res).
 function ahHandoverHint(p) {
   if (!ah.settings.bool('ctxbudget.handover_hint_setting') || typeof p.prompt !== 'string') return '';
   var prompt = p.prompt.slice(0, ah.cfgNum('ctxbudget.handover_hint_prompt_max'));
   var test = function (r) { return ah.re.test(r, 'i', prompt); };
-  if (!ah.cfg('ctxbudget.handover_hint_res').some(test) || ah.cfg('ctxbudget.handover_hint_skip_res').some(test)) return '';
+  var asked = promptFrom.notOwner(prompt)
+    ? promptFrom.orcaMail(prompt) && ah.cfg('ctxbudget.handover_hint_order_res').some(test) && cb.childWorkspace()
+    : ah.cfg('ctxbudget.handover_hint_res').some(test);
+  if (!asked || ah.cfg('ctxbudget.handover_hint_skip_res').some(test)) return '';
   var rel = null;
   try { rel = cb.orderPath(p); } catch (e) { rel = null; }
   if (rel === null) return '';
   var codex = coordinator.isCodexPayload(p);
   ah.metric('auto_handover_hint', ['host', codex ? ah.cfg('ctxbudget.handover_hint_host_codex') : ah.cfg('ctxbudget.handover_hint_host_claude')]);
   return text.render(ah.cfg('ctxbudget.handover_hint_msg'), { skill: ah.cfg(codex ? 'ctxbudget.handover_hint_skill_codex' : 'ctxbudget.handover_hint_skill_claude'), path: rel });
+}
+
+// The owner's typed request for a clear, or its cancel: 'ask', 'cancel' or null. Only a short prompt that is nothing but the phrase
+// counts (the patterns are anchored at both ends), and never a prompt that is not the owner's (mail, another agent, a notification).
+function ahClearWords(p) {
+  if (!ah.settings.bool('ctxbudget.set_ah_clear_words') || typeof p.prompt !== 'string') return null;
+  var t = p.prompt.trim();
+  if (t === '' || t.length > ah.cfgNum('ctxbudget.ah_clear_words_max') || promptFrom.notOwner(p.prompt)) return null;
+  var test = function (r) { return ah.re.test(r, 'i', t); };
+  if (ah.cfg('ctxbudget.ah_clear_cancel_res').some(test)) return 'cancel';
+  return ah.cfg('ctxbudget.ah_clear_ask_res').some(test) ? 'ask' : null;
+}
+
+function ahAsked(p) {
+  var r = cb.demandClear(p, 'words'), t = cb.demandText(r, p);
+  return text.message('order', cb.c('ctxbudget.ah_guard'), { what: t.what, why: cb.c('ctxbudget.ah_fire_why_asked'), instead: t.brief, extra: [t.full], details: true }, p.session_id);
 }
 
 // Node's os.homedir() for this call: false when there is none or it is the real home under a test marker (Node's own guard then writes
@@ -59,6 +79,9 @@ function decide(p) {
   if (!p || typeof p !== 'object' || ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return ahEmpty();
   if (!ahAdopt(p)) return ahEmpty();
   if (ah.settings.skipped(ah.cfg('ctxbudget.skip_auto_handover'))) return ahEmpty();
+  var said = ahClearWords(p);
+  if (said === 'cancel' && cb.cancelClear(p)) return ahOut(cb.c('ctxbudget.clear_cancelled'));
+  if (said === 'ask') return ahOut(ahAsked(p));
   var hint = ahHandoverHint(p);
   var cfg = cb.resolveEffective(), tag = cb.sessionTag(p);
   if (!tag) return ahOut(hint);
@@ -87,6 +110,7 @@ function decide(p) {
         ah.metric('auto_handover_fired', ['via', over]);
         // the role it fired under: fresh-pretool's hard stop applies the same ceiling while the role is cold
         w.latch = { fired: true, firedAt: now, firedPct: result.pct, firedVia: over, lastNagPct: result.pct, lastNagAt: now, softFired: false, child: cfg.child === true };
+        if (over === cb.c('ctxbudget.ah_via_asked')) w.latch.demanded = true;
         if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) w.latch.chatNotice = cb.chatNotice(result, cfg, 'write');
       }
     } else if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) {

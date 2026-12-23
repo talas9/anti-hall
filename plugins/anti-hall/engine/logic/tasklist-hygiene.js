@@ -37,29 +37,135 @@ function twIsBacklog(subject) { return typeof subject === 'string' && jx.re('tas
 function twNorm(s) { return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
 function twSubject(n, p, title) { return twR('subject_form', { n: String(n), p: p === null ? twC('p_unknown') : String(p), title: title }); }
 
-// The title of a malformed subject (its id and tags removed) and the priority its tag names, if a valid one.
+// The title of a malformed subject (its id and tags removed) and the priority its tag names, if a valid one. A bare leading
+// P0-P3 counts as the tag when there is none; one that disagrees with the tag stays in the title.
 function twTitleOf(subject, max) {
   var s = String(subject || ''), m = jx.re('task_guard.priority_slot_re').exec(s), p = null;
   if (m && jx.re('task_guard.priority_ok_re', 'i').test(m[1].trim())) p = parseInt(m[1].trim().slice(1), 10);
-  var title = tk.oneLine(s.replace(jx.re('task_window.title_strip_re', 'i'), ''), max || ah.cfgNum('task_window.title_max'));
+  var strip = jx.re('task_window.title_strip_re', 'i'), rest = s.replace(strip, ''), bare = jx.re('task_window.bare_priority_re', 'i').exec(rest);
+  if (bare && (p === null || p === parseInt(bare[1], 10))) { p = parseInt(bare[1], 10); rest = bare[2].replace(strip, ''); }
+  var title = tk.oneLine(rest, max || ah.cfgNum('task_window.title_max'));
   return { title: title, p: p };
 }
 
-// The number a refused create is told to use: the first free one (`base`), moved past every number already suggested to this session within
-// task_window.hint_ttl_ms, so several creates refused in one message get different numbers. The hint is kept under the session store lock
-// (parallel hooks); a session without a usable id, or a lock that cannot be taken, gets `base` as it is.
-function twHintN(sid, base) {
-  var rel = sid === '' ? null : twR('hint_rel', { sid: sid });
-  if (rel === null) return base;
-  var lock = twLock(sid);
-  if (lock === null) return base;
-  try {
-    var rec = null, now = ah.clock.now(), n = base;
-    try { var raw = ah.state.readText(rel); rec = raw === null ? null : JSON.parse(raw); } catch (e) { rec = null; }
-    if (rec !== null && typeof rec === 'object' && typeof rec.n === 'number' && typeof rec.at === 'number' && now - rec.at < ah.cfgNum('task_window.hint_ttl_ms') && rec.n >= n) n = rec.n + 1;
-    try { ah.state.writeAtomic(rel, JSON.stringify({ at: now, n: n })); } catch (e) { /* the number is still told */ }
-    return n;
-  } finally { ah.state.unlock(lock); }
+// The number a refused create is told to use: the id `own` its subject carries, unless that number was already told for another title,
+// else the first free one (`base`), moved past every number told to this session within task_window.hint_ttl_ms. So several creates
+// refused in one message get different numbers. `title` is the normalised title the number is told for. The hint is kept under the
+// session store lock (parallel hooks); a session without a usable id, or a lock that cannot be taken, gets `own` or `base` as it is.
+function twHintN(sid, base, title, own) {
+  var lock = sid === '' ? null : twLock(sid);
+  if (lock === null) return own !== null && own !== undefined ? own : base;
+  try { return twHintHeld(sid, base, title, own); } finally { ah.state.unlock(lock); }
+}
+
+// twHintN for a caller that already holds the session store lock.
+function twHintHeld(sid, base, title, own) {
+  if (sid === '') return own !== null && own !== undefined ? own : base;
+  var rel = twR('hint_rel', { sid: sid }), rec = null, now = ah.clock.now();
+  try { var raw = ah.state.readText(rel); rec = raw === null ? null : JSON.parse(raw); } catch (e) { rec = null; }
+  if (rec === null || typeof rec !== 'object' || typeof rec.n !== 'number' || typeof rec.at !== 'number' || now - rec.at >= ah.cfgNum('task_window.hint_ttl_ms')) rec = { n: 0, told: {} };
+  var told = jx.isObj(rec.told) ? rec.told : {}, last = rec.n;
+  var free = function (k) { return told[k] === undefined || told[k] === title; };
+  var n = own !== null && own !== undefined && free(own) ? own : null;
+  if (n === null) {
+    n = Math.max(base, last + 1);
+    while (!free(n)) n++;
+    last = n;
+  }
+  told[n] = title;
+  try { ah.state.writeAtomic(rel, JSON.stringify({ at: now, n: last, told: told })); } catch (e) { /* the number is still told */ }
+  return n;
+}
+
+// True when no live task other than `ownId` and no unfinished saved row of another title holds number `n`.
+function twFreeFor(st, live, n, titles, ownId) {
+  var S = twStates(), it = twFind(st, n);
+  if (it !== null && [S.done, S.dropped].indexOf(it.state) < 0 && titles.indexOf(twNorm(it.title)) < 0) return false;
+  return !(live || []).some(function (t) { var q = twParse(t.content); return q !== null && q.n === n && !tk.isDone(t) && String(t.id) !== ownId; });
+}
+
+// The unfinished saved row of exactly one of these titles whose number is free, else null.
+function twSavedAs(st, live, titles, ownId) {
+  var S = twStates(), out = null;
+  st.tasks.forEach(function (it) {
+    if (out === null && it.archived !== true && [S.window, S.backlog, S.blocked].indexOf(it.state) >= 0 && titles.indexOf(twNorm(it.title)) >= 0 && twFreeFor(st, live, it.n, titles, ownId)) out = it;
+  });
+  return out;
+}
+
+// The title cut at a word end so the whole subject stays within handover.taskSubjectMax (and task_window.suggest_title_max).
+function twFit(title, n, p) {
+  var chars = Array.from(title), room = Math.min(ah.cfgNum('task_window.suggest_title_max'), ah.settings.num('ctxbudget.set_h_task_subject') - twSubject(n, p, '').length);
+  if (room < 1 || chars.length <= room) return title;
+  var head = chars.slice(0, room + 1).join(''), space = head.lastIndexOf(' ');
+  return space > 0 ? head.slice(0, space).replace(/\s+$/, '') : chars.slice(0, room).join('');
+}
+
+// The number, priority and title a suggested subject names for `raw`. The number, in this order: `keep` (a rename keeps the task's own);
+// the saved row of the same title; the id the subject carries, when free or its own; the next free number, reserved with `hint`.
+function twSuggest(st, live, raw, keep, ownId, hint) {
+  var full = twTitleOf(raw, Number.MAX_SAFE_INTEGER), dflt = ah.cfgNum('task_guard.priority_default_rank');
+  var p = full.p === null ? dflt : full.p;
+  // a rename keeps its own number, priority and title as asked: only a create (or an unnumbered task) reads a saved row
+  var titles = [twNorm(full.title)], saved = keep === null ? twSavedAs(st, live, titles, ownId) : null;
+  var own = jx.re('task_window.id_re', 'i').exec(String(raw || '')), n = keep;
+  if (saved !== null) { n = saved.n; p = saved.p; }
+  if (n === null) {
+    var carried = own === null ? null : parseInt(own[1], 10);
+    if (carried !== null && !twFreeFor(st, live, carried, titles, ownId)) carried = null;
+    n = hint(twNextN(st, live), titles[0], carried);
+  }
+  var title = twFit(saved !== null ? saved.title : full.title, n, p);
+  return { n: n, p: p, title: title, full: full.title, cut: twNorm(title) !== twNorm(full.title) };
+}
+
+// The store a create is judged against: this session's, or the predecessor's it is about to adopt.
+function twSeen(p, sid, now) {
+  var sp = twStorePath(p, sid);
+  if (sp === null) return null;
+  var r = twReadAbs(sp.root + '/' + sp.rel, sid);
+  if (r === null) return null;
+  if (!r.absent) return r.v;
+  var a = twResume(sp, sid, now);
+  return a !== null && a.adopt ? a.adopt : null;
+}
+
+// A create under the bare title of exactly one unfinished saved row is that task: it is accepted as written (the harness keeps the
+// title) and read as the row's window form, `T-<n> [P<p>] title`. A title that differs in any way is told the form as before.
+// The window form such a title stands for, else null: one unfinished row of exactly that title, with a priority, whose number no
+// other live task holds.
+function twSavedForm(st, live, title) {
+  var S = twStates();
+  if (st === null) return null;
+  var hits = st.tasks.filter(function (it) { return it.archived !== true && it.p !== null && it.title === title && [S.window, S.backlog, S.blocked].indexOf(it.state) >= 0; });
+  if (hits.length !== 1 || !twFreeFor(st, live, hits[0].n, [twNorm(title)], '')) return null;
+  return twSubject(hits[0].n, hits[0].p, hits[0].title);
+}
+
+// Read the live tasks made under a bare saved title as their row's window form: the row holds the task's native id, or (before the
+// create is confirmed) is this session's reservation. `bare` keeps the title the harness holds.
+function twNameSaved(st, live, session) {
+  var S = twStates();
+  (live || []).forEach(function (t, i) {
+    if (st === null || twParse(t.content) !== null) return;
+    var hits = st.tasks.filter(function (it) {
+      return it.archived !== true && it.p !== null && it.state !== S.dropped && it.title === t.content && (it.id === String(t.id) || (!it.id && it.reservedBy === session));
+    });
+    // a copy: the reader's own rows keep the harness's title
+    if (hits.length === 1) live[i] = Object.assign({}, t, { bare: t.content, content: twSubject(hits[0].n, hits[0].p, hits[0].title) });
+  });
+}
+
+// The saved window rows a resumed session has still to load.
+function twUnloaded(st, liveN) {
+  var S = twStates();
+  return st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && liveN[it.n] !== true && !it.id; });
+}
+
+// The refusal that names the saved subjects to load; `instead` is the instruction key that carries the first of them.
+function twDrift(st, missing, action, what, instead) {
+  var subs = missing.map(function (it) { return twSubject(it.n, it.p, it.title); });
+  return twBlock(action, what, twR(instead, { subject: subs[0] }), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st)]);
 }
 
 function twSid(p) {
@@ -74,7 +180,7 @@ function twLive(p) {
   if (typeof tp !== 'string' || tp === '') return null;
   var r = tk.tasksOf(ah.home(), p.session_id, tp, 'state');
   if (!r || r.unsure || r.unreadable || !Array.isArray(r.tasks)) return null;
-  return r.tasks;
+  return r.tasks.slice();
 }
 
 // {root, rel} of the session's store, or null (no absolute working directory, no project root, no usable session id).
@@ -409,8 +515,6 @@ function twSaveRow(st, pr, state, extra, now, live) {
   return { row: it, changed: changed };
 }
 
-function twSave(st, pr, state, extra, now, live) { return twSaveRow(st, pr, state, extra, now, live).changed; }
-
 // The resume check of a session with no store yet: the predecessor's store (adopted), or the predecessor's markdown snapshot (to be
 // imported by tasks-reconcile). {adopt: store} | {importPath} | null.
 function twResume(sp, sid, now) {
@@ -427,7 +531,8 @@ function twResume(sp, sid, now) {
     st.from = old; st.resumed = true;
     prev.v.tasks.forEach(function (it) {
       if (!jx.isObj(it) || twUnconfirmed(it) || typeof it.n !== 'number' || [S.window, S.backlog, S.blocked].indexOf(it.state) < 0) return;
-      st.tasks.push({ n: it.n, p: it.p, title: it.title, state: it.state, id: '', owner: it.owner || '', blockedOn: it.blockedOn || '', at: typeof it.at === 'number' ? it.at : now });
+      // a row without a native id was never loaded into the predecessor's list: it waits in the backlog and is not demanded
+      st.tasks.push({ n: it.n, p: it.p, title: it.title, state: it.state === S.window && !it.id ? S.backlog : it.state, id: '', owner: it.owner || '', blockedOn: it.blockedOn || '', at: typeof it.at === 'number' ? it.at : now });
     });
     return { adopt: st };
   }
@@ -463,6 +568,11 @@ function twPreRun(p, tool, inp, box) {
   if (!isCreate && shrinks) return null; // finishing or deleting a task is never refused
   var subject = isCreate ? (typeof inp.subject === 'string' ? inp.subject : '') : (typeof inp.subject === 'string' ? inp.subject : null);
   var live = twLive(p), id = inp.taskId === undefined || inp.taskId === null ? '' : String(inp.taskId);
+  if ((live || []).some(function (t) { return twParse(t.content) === null; })) twNameSaved(twSeen(p, sid, now), live, p.session_id);
+  if (isCreate && subject !== '' && !twIsBacklog(subject) && twParse(subject) === null) {
+    var form = twSavedForm(twSeen(p, sid, now), live, subject);
+    if (form !== null) { subject = form; twMetric('saved_title'); }
+  }
   var target = null;
   if (!isCreate && live !== null) live.forEach(function (t) { if (String(t.id) === id) target = t; });
   var backlog = subject !== null && twIsBacklog(subject);
@@ -475,11 +585,19 @@ function twPreRun(p, tool, inp, box) {
       // a resumed session numbers on from the predecessor's store it is about to adopt (read only here)
       if (r0 !== null && r0.absent) { var a0 = twResume(sp0, sid, now); if (a0 !== null && a0.adopt) st0 = a0.adopt; }
     }
-    // the whole title and a real priority: the subject told is ready to paste (a rename keeps the task's own number)
-    var tp = twTitleOf(subject, ah.cfgNum('task_window.suggest_title_max')), keepN = !isCreate && target !== null ? twParse(target.content) : null;
-    var n = keepN !== null ? keepN.n : twHintN(sid, twNextN(st0 || twNew(sid), live));
-    var want = twSubject(n, tp.p === null ? ah.cfgNum('task_guard.priority_default_rank') : tp.p, tp.title);
-    return twBlock('block_format', twR('what_format', { subject: tk.oneLine(subject, ah.cfgNum('task_window.title_max')) }), isCreate ? twR('instead_create', { subject: want }) : twR('instead_rename', { id: id, subject: want }));
+    // a subject within the limit and a real priority: it is ready to paste (a rename keeps the task's own number)
+    var base = st0 || twNew(sid), keepN = !isCreate && target !== null ? twParse(target.content) : null;
+    var whatFormat = twR('what_format', { subject: tk.oneLine(subject, ah.cfgNum('task_window.title_max')), max: ah.settings.num('ctxbudget.set_h_task_subject') });
+    // a resumed session with saved tasks still to load is told their subjects, not a new number (unless this is one of them)
+    var missing = isCreate && base.resumed === true ? twUnloaded(base, twLiveNs((live || []).filter(tk.isOpen))) : [];
+    var full = twNorm(twTitleOf(subject, Number.MAX_SAFE_INTEGER).title);
+    if (missing.length > 0 && twSavedAs(base, live, [full], id) === null) return twDrift(base, missing, 'block_format', twR('what_drift', { missing: String(missing.length) }), 'instead_create');
+    var s = twSuggest(base, live, subject, keepN !== null ? keepN.n : null, isCreate ? '' : id, function (b, t, own) { return twHintN(sid, b, t, own); });
+    var want = twSubject(s.n, s.p, s.title);
+    var instead = isCreate ? twR('instead_create', { subject: want }) : twR('instead_rename', { id: id, subject: want });
+    var refusal = twBlock('block_format', whatFormat, s.cut ? instead + twC('instead_desc') : instead, s.cut ? [twR('desc_detail', { title: s.full })] : []);
+    refusal.inline = true; // the command must be read in the line itself: the whole title only goes to the saved details
+    return refusal;
   }
   // a second backlog line
   if (backlog && live !== null) {
@@ -528,8 +646,11 @@ function twPreRun(p, tool, inp, box) {
       if (target === null) return null;
       // a call that renames the task saves it under its NEW subject (the number it is about to hold), else under its current one
       var newSub = typeof inp.subject === 'string' ? twParse(inp.subject) : null;
-      var tpr = newSub !== null ? newSub : twParse(target.content), tt = twTitleOf(typeof inp.subject === 'string' && inp.subject !== '' ? inp.subject : target.content);
-      if (tpr === null) tpr = { n: twNextN(st, live), p: tt.p === null ? ah.cfgNum('task_guard.priority_default_rank') : tt.p, title: tt.title };
+      var tpr = newSub !== null ? newSub : twParse(target.content);
+      if (tpr === null) {
+        var sg = twSuggest(st, live, typeof inp.subject === 'string' && inp.subject !== '' ? inp.subject : target.content, null, id, function (b, t, own) { return twHintHeld(sid, b, t, own); });
+        tpr = { n: sg.n, p: sg.p, title: sg.title };
+      }
       var reason = bo !== '' ? bo : inp.addBlockedBy.join(' ');
       // Preserve every owned or in-progress native task and every task without this session's creation proof.
       var agentRows = null;
@@ -573,7 +694,7 @@ function twPreRun(p, tool, inp, box) {
       write();
       // a LIVE holder is renamed (or the whole list rewritten once); a store-only holder keeps the free-number step
       var dupWhat = twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) });
-      var nextSub = twSubject(twNextN(st, live), pr.p, pr.title);
+      var nextSub = twSubject(twHintHeld(sid, twNextN(st, live), twNorm(pr.title), null), pr.p, pr.title);
       return holder !== '' ? twBlock('block_dup', dupWhat, twR('instead_dup_holder', { holder: holder }), [twR('dup_holder_detail', { next: nextSub })]) : twBlock('block_dup', dupWhat, twR('instead_create', { subject: nextSub }));
     }
     // T-331: a saved row of this task whose native id is live under ANOTHER number: the create would be a second native task of it
@@ -591,13 +712,11 @@ function twPreRun(p, tool, inp, box) {
     if (st.resumed === true) {
       // T-331: only a row a create can load is demanded. A row with a saved native id is loaded while that id is live (under any
       // number); when it is not, the saved-record refusal above takes its create and tasks-reconcile or its archive restores it.
-      var missing = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && liveN[it.n] !== true && !it.id; });
+      var missing = twUnloaded(st, liveN);
       if (missing.length === 0) { st.resumed = false; dirty = true; }
       else if (!missing.some(function (it) { return it.n === pr.n; })) {
-        if (mine === null) dirty = twSave(st, pr, S.backlog, null, now, live) || dirty;
-        write();
-        var subs = missing.map(function (it) { return twSubject(it.n, it.p, it.title); });
-        return twBlock('block_drift', twR('what_drift', { missing: String(missing.length) }), twR('instead_drift', { subject: subs[0] }), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st)]);
+        write(); // the refused create itself is not saved
+        return twDrift(st, missing, 'block_drift', twR('what_drift', { missing: String(missing.length) }), 'instead_drift');
       }
     }
     var size = ah.settings.num('task_window.size_setting'), agents = twAgentRows(p);
@@ -641,7 +760,8 @@ function twProject(p, sp, st, live) {
   var S = twStates(), remove = [];
   live.forEach(function (t) {
     var pr = twParse(t.content), it = pr === null ? null : twFind(st, pr.n);
-    if (it !== null && !twProtected(it, [t], p.session_id) && it.state === S.backlog && it.id === String(t.id) && twNorm(it.title) === twNorm(pr.title)) remove.push({ id: String(t.id), subject: t.content, status: t.status, owner: t.owner || '', ownerUnknown: !!t.ownerUnknown, blockedBy: t.blockedBy || [], blockedOn: t.blockedOn });
+    // a task held under its bare title is never projected out: the host restores only window-form records
+    if (t.bare === undefined && it !== null && !twProtected(it, [t], p.session_id) && it.state === S.backlog && it.id === String(t.id) && twNorm(it.title) === twNorm(pr.title)) remove.push({ id: String(t.id), subject: t.content, status: t.status, owner: t.owner || '', ownerUnknown: !!t.ownerUnknown, blockedBy: t.blockedBy || [], blockedOn: t.blockedOn });
   });
   var ns = twLiveNs(live.filter(tk.isOpen)), now = ah.clock.now(), ttl = ah.cfgNum('task_window.reserve_ttl_ms');
   var restore = st.tasks.filter(function (it) { return it.archived !== true && it.createdBy === p.session_id && !!it.id && it.state === S.window && ns[it.n] !== true && !(typeof it.reservedAt === 'number' && now - it.reservedAt < ttl); }).map(function (it) { return { n: it.n, id: String(it.id || ''), subject: twSubject(it.n, it.p, it.title) }; });
@@ -662,8 +782,9 @@ function twConfirmCreate(st, p, tool, inp, live) {
   var response = jx.isObj(p.tool_response) ? p.tool_response : null;
   var task = response !== null && jx.isObj(response.task) ? response.task : null;
   if (task === null || task.id === undefined || task.id === null || task.subject !== inp.subject) return false;
-  var id = String(task.id), confirmed = live.some(function (t) { return String(t.id) === id && t.content === task.subject; });
-  var pr = twParse(task.subject), it = pr === null ? null : twFind(st, pr.n);
+  var id = String(task.id), mine = live.filter(function (t) { return String(t.id) === id && (t.bare || t.content) === task.subject; })[0];
+  var confirmed = mine !== undefined;
+  var pr = confirmed ? twParse(mine.content) : null, it = pr === null ? null : twFind(st, pr.n);
   if (!confirmed || id === '' || it === null || it.id !== id || twNorm(it.title) !== twNorm(pr.title)) return false;
   if (it.reservedBy !== p.session_id || typeof it.reservedAt !== 'number' || ah.clock.now() - it.reservedAt >= ah.cfgNum('task_window.reserve_ttl_ms') || !Array.isArray(it.reservedIds) || it.reservedIds.indexOf(id) >= 0) return false;
   if (it.createdBy === p.session_id) return false;
@@ -688,6 +809,7 @@ function twPost(p, tool, inp, notices) {
     var rd = twReadStore(sp, p, sid);
     if (rd === null) return '';
     var st = rd.v, prior = {};
+    twNameSaved(st, live, p.session_id);
     st.tasks.forEach(function (it) { if (it.id) prior[it.id] = it.state; });
     var dirty = twSync(st, live, now) || rd.adopted === true, freed = false;
     if (twConfirmCreate(st, p, tool, inp, live)) dirty = true;
@@ -784,7 +906,7 @@ function decide(p, opts, event) {
     }
     if (tw !== null && tw.notice) return { advisory: text.advisoryJson('PreToolUse', tw.notice) };
     if (tw !== null) {
-      var twReason = text.message('block', guard, { what: tw.what, instead: tw.instead, extra: tw.extra, details: tw.extra.length > 0, detailsKey: ah.sha1(JSON.stringify(tw)).slice(0, ah.cfgNum('task_window.details_hash_chars')) }, sid);
+      var twReason = text.message('block', guard, { what: tw.what, instead: tw.instead, extra: tw.extra, details: tw.extra.length > 0 && !tw.inline, detailsKey: ah.sha1(JSON.stringify(tw)).slice(0, ah.cfgNum('task_window.details_hash_chars')) }, sid);
       return { exact: { code: 2, out: text.blockJson(twReason), err: '' } };
     }
     return 'allow';

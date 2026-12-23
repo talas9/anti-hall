@@ -359,14 +359,20 @@ fn a_fresh_rebuild_that_ignores_the_saved_store_is_blocked() {
     let s = Scratch::new("incident");
     s.resumed_from(OLD);
     s.seed_store(OLD, &[(3, 0, "Owner ask: release notes", "window"), (7, 1, "Wire the reaper", "window"), (9, 2, "Old idea", "backlog")]);
+    // the window rows were loaded by the predecessor: they carry a native id
+    let mut prev: Value = serde_json::from_slice(&std::fs::read(s.store_path(OLD)).unwrap()).unwrap();
+    for row in prev["tasks"].as_array_mut().unwrap().iter_mut().filter(|r| r["state"] == "window") {
+        row["id"] = json!(row["n"].to_string());
+    }
+    std::fs::write(s.store_path(OLD), prev.to_string()).unwrap();
     let out = s.create("Fix the login bug");
     assert!(blocked(&out), "unformatted create refused: {out}");
-    assert!(out.contains("T-<n> [P<0-3>]") && out.contains("T-10 [P1] Fix the login bug"), "names the expected form with the next free number: {out}");
+    assert!(out.contains("not loaded yet") && out.contains("T-3 [P0] Owner ask: release notes"), "names the saved subject: {out}");
     let out = s.create("T-10 [P1] Fix the login bug");
     assert!(blocked(&out) && out.contains("T-3 [P0] Owner ask: release notes"), "drift: load the saved window first: {out}");
     let st = s.store();
     assert_eq!(st["from"], OLD, "the predecessor's store was adopted");
-    assert_eq!(item(&st, 10)["state"], "backlog", "the new request is kept, not lost");
+    assert!(item(&st, 10).is_null(), "a refused create is not saved: {st}");
     assert!(!blocked(&s.create("T-3 [P0] Owner ask: release notes")), "loading a saved window task passes");
 }
 
@@ -1922,4 +1928,34 @@ fn rank_large_task_store_within_the_script_cpu_limit() {
         let states = c.eval::<String, _>("[st.tasks[0],st.tasks[1],st.tasks[2047],last].map(r=>r.state).join('')").unwrap();
         assert_eq!(states, "wbwb");
     });
+}
+
+#[test]
+fn a_bare_leading_priority_is_kept_in_the_suggested_subject() {
+    let s = Scratch::new("bareprio");
+    let out = s.create("P0 Confidential duties");
+    assert!(blocked(&out) && out.contains("[P0] Confidential duties") && !out.contains("] P0 Confidential"), "{out}");
+    let out = s.create("Fix the login bug");
+    assert!(blocked(&out) && out.contains("[P1] Fix the login bug"), "{out}");
+}
+
+#[test]
+fn the_suggested_subject_fits_the_limit_and_keeps_a_task_id_that_stands_behind_the_priority() {
+    let s = Scratch::new("suggest");
+    let long = "Investigate why the nightly import job writes duplicate rows into the ledger table";
+    let out = s.create(long);
+    assert!(blocked(&out) && out.contains("rest in description") && !out.contains("ledger table\""), "cut, and where the rest goes: {out}");
+    assert!(s.details().contains(long), "the whole title is kept");
+    let out = s.create("[P0] T-54 Confidential duties");
+    assert!(blocked(&out) && out.contains("T-54 [P0] Confidential duties"), "{out}");
+}
+
+#[test]
+fn a_predecessor_row_that_was_never_loaded_is_backlog_and_not_demanded() {
+    let s = Scratch::new("never-loaded");
+    s.resumed_from(OLD);
+    s.seed_store(OLD, &[(3, 0, "Never loaded", "window")]);
+    let out = s.create("T-10 [P1] Fix the login bug");
+    assert!(!blocked(&out), "nothing to load first: {out}");
+    assert_eq!(item(&s.store(), 3)["state"], "backlog");
 }

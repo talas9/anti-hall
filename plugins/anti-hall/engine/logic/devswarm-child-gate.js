@@ -106,16 +106,37 @@ function cgHeadline(kinds) {
   return list.length === 0 ? ah.cfg('devswarm_gates.cg_headline') : text.render(ah.cfg('devswarm_gates.cg_headline_duties'), { duties: list.join(ah.cfg('devswarm_gates.cg_duty_sep')) });
 }
 
+// The command that clears an owed report, with this child's id filled in: the first form of cg_report_cmds whose whole "Do instead"
+// line fits cg_line_max, else the last one. '' when the id is not known.
+function cgReportCmd() {
+  var id = cgResolvedId();
+  if (id === ah.cfg('devswarm_role.id_placeholder')) return '';
+  var args = { bin: dwEngineCmd('devswarm_role.engine_bin', ah.cfg('devswarm_gates.cg_report_home')), verb: ah.cfg('devswarm_role.engine_verb'), id: id };
+  var forms = ah.cfg('devswarm_gates.cg_report_cmds'), max = ah.cfgNum('devswarm_gates.cg_line_max') - ah.cfg('guardkit.msg_labels').instead.length, cmd = '';
+  for (var i = 0; i < forms.length; i++) { cmd = text.render(forms[i], args); if (cmd.length <= max) break; }
+  return cmd;
+}
+
+// The block with the command whole on its own "Do instead" line: the saved instructions are named on the line after it, so the two
+// together never turn the command into a link.
+function cgCommandMessage(guard, msg, cmd, sid) {
+  var path = text.saveDetails(guard, Object.assign({}, msg, { instead: cmd }), sid);
+  var head = text.message('block', guard, Object.assign({}, msg, { instead: cmd, details: false, skipSave: true }), sid);
+  return path ? head + '\n' + ah.cfg('guardkit.msg_labels').details + path : head;
+}
+
 function cgFrame(body, ctx, kinds) {
   var guard = ah.cfg('devswarm_gates.child_gate_guard_name');
   var cli = dwEngineCmd('devswarm_role.engine_bin', ah.env.get(ah.cfg('env.home')) || '');
   var skip = text.render(ah.cfg('devswarm_role.pg_skip_cmd'), { cli: dwShWord(cli), verb: ah.cfg('devswarm_role.engine_verb'), guard: guard });
-  var reason = text.message('block', guard, {
+  var msg = {
     what: cgHeadline(kinds),
     instead: ah.cfg('devswarm_gates.cg_short_instead'),
     why: ah.cfg('devswarm_gates.cg_why'), override: skip,
     extra: [body], details: true,
-  }, ctx.sid);
+  };
+  var cmd = (kinds || []).indexOf(ah.cfg('devswarm_gates.cg_kind_report')) >= 0 ? cgReportCmd() : '';
+  var reason = cmd === '' ? text.message('block', guard, msg, ctx.sid) : cgCommandMessage(guard, msg, cmd, ctx.sid);
   var reply = stopReblock.finish(guard, ctx.p, { exact: { code: 0, out: text.blockJson(reason), err: '' } }, { body: body, workspace: cgBuilder(), durable: ctx.durable, native: ctx.native });
   ctx.err += reply.exact.err;
   return reply.exact.out;
@@ -150,18 +171,19 @@ function cgBuckets(ctx) {
 }
 function cgKey(ctx, kind) { return ctx.sid + '|' + ah.cfg('devswarm_gates.cg_hook') + '|' + kind; }
 
-// `consume(home, sessionId, hook, kinds, cap, now)`: {block, persisted}. The write is planned; its failure is handled at apply time.
-function cgConsume(ctx, kinds, cap) {
+// `consume(home, sessionId, hook, kinds, cap, now)`: {block, persisted, open}. `capOf(kind)` is the budget of one kind; `open` lists the
+// kinds that still had budget, the only ones this block may name (a spent kind has yielded). The write is planned; its failure is handled at apply time.
+function cgConsume(ctx, kinds, capOf) {
   var buckets = cgBuckets(ctx), counts = {}, open = [];
   // a budget that cannot be updated exactly is not persisted: the gate fails open, as it does for a budget the disk refuses (no loop)
-  if (buckets === null) return { block: false, persisted: false };
+  if (buckets === null) return { block: false, persisted: false, open: [] };
   kinds.forEach(function (k) {
     if (Object.prototype.hasOwnProperty.call(counts, k)) return;
     var b = buckets[cgKey(ctx, k)];
     counts[k] = b && cgFinite(b.count) ? b.count : 0;
-    if (counts[k] < cap) open.push(k);
+    if (counts[k] < capOf(k)) open.push(k);
   });
-  if (!open.length) return { block: false, persisted: true };
+  if (!open.length) return { block: false, persisted: true, open: [] };
   open.forEach(function (k) {
     counts[k] += 1;
     buckets[cgKey(ctx, k)] = { count: counts[k], lastAt: ctx.now };
@@ -170,10 +192,10 @@ function cgConsume(ctx, kinds, cap) {
   var rel = cgPolicyRel(ctx), body = JSON.stringify(buckets);
   var before = Object.prototype.hasOwnProperty.call(ctx.files, rel) ? ctx.files[rel] : null;
   ah.commit();
-  if (ah.state.writeAtomic(rel, body)) { cgForget(ctx, rel); return { block: true, persisted: true }; }
+  if (ah.state.writeAtomic(rel, body)) { cgForget(ctx, rel); return { block: true, persisted: true, open: open }; }
   // the disk refused: no block, and the budget file as an earlier clear of this run left it (Node wrote that one first)
   if (before === null || ah.state.writeAtomic(rel, before)) cgForget(ctx, rel);
-  return { block: false, persisted: false };
+  return { block: false, persisted: false, open: [] };
 }
 
 // A planned write that has been made (or can no longer be made): later reads go to the disk.
@@ -426,24 +448,59 @@ function cgNative(ctx) {
   return n;
 }
 
-// Bind the mailbox to the serving terminal's env-backed handle when available. An unfinished probe means unknown.
+// The session's own native mailbox: {address, chat}. The terminal handle, else on the native harness the chat's session id with its
+// selector prefix: the CLI answers a BARE session id with an empty listing, which would read as "no mail". address is null for neither.
+// The env-backed fields only: no identity lookup runs.
+function cgMailbox() {
+  var handle = ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle'));
+  if (handle !== null || ah.harness.name() !== ah.cfg('mesh_write.native_harness')) return { address: handle, chat: false };
+  var session = ah.harness.envIdentity(ah.cfg('harness.field_session_id'));
+  return { address: session === null ? null : ah.cfg('harness.mailbox_session_prefix') + session, chat: session !== null };
+}
+
+// The command that clears the session's native mail, as the block texts name it: {read, act, clears}. On a harness with a
+// devswarm_gates.cg_native_read row and an address of its own it is that harness's consuming check of the own mailbox (`inbox pull` only
+// copies native mail there, T-1169), else the mesh pull.
+function cgNativeRead(args) {
+  var name = ah.harness.name(), reads = ah.cfg('devswarm_gates.cg_native_read'), acts = ah.cfg('devswarm_gates.cg_native_act');
+  var own = name !== null && Object.prototype.hasOwnProperty.call(reads, name) ? cgMailbox().address : null;
+  var row = own === null ? ah.cfg('devswarm_gates.cg_native_default') : name;
+  return { read: text.render(reads[row], { cli: args.cli, id: args.id, address: own === null ? '' : own }), act: acts[row], clears: own !== null };
+}
+
+// The inbound line for known unread mail: the mesh commands for mesh mail, and the harness's own check for native mail where the mesh
+// commands cannot clear it. Mesh mail found first leaves the native count unread, so both are named then.
+function cgPendingText(ctx, args) {
+  var native = cgNativeRead(args), d = cgDurable(ctx), mesh = d.known && d.count > 0;
+  if (!native.clears) return text.render(ah.cfg('devswarm_gates.cg_inbox_pending'), args);
+  return (mesh ? text.render(ah.cfg('devswarm_gates.cg_inbox_pending'), args) : ah.cfg('devswarm_gates.cg_inbox_native_lead'))
+    + text.render(ah.cfg('devswarm_gates.cg_inbox_native_clear'), native);
+}
+
+// Bind the mailbox to the session's own address when it has one. An unfinished probe means unknown.
 function cgNativeOther(ctx) {
-  var args = {}, mb = ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle')); // the env-backed handle only: no other identity field is resolved
-  if (mb !== null) args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = mb;
+  var args = {}, own = cgMailbox();
+  if (own.address !== null) args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = own.address;
   var orca = ah.harness.name() === ah.cfg('mesh_write.native_harness');
-  // A chat session id cannot address an inbox.
-  if (mb !== null && orca) {
+  if (own.address !== null && orca) {
     var inbox = ah.harness.run(ah.cfg('devswarm_gates.cg_inbox_op'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
     var field = ah.cfg('devswarm_gates.cg_inbox_read_field');
-    // An empty listing is conclusive. A nonempty page of handled rows may hide older unread mail.
-    if (inbox && inbox.ok && !inbox.truncated && inbox.rows.length === 0) {
-      ctx.native = 0;
-      return ctx.native;
+    if (inbox && inbox.ok && !inbox.truncated) {
+      if (inbox.rows.some(function (row) { return (row[field] === false || row[field] === 0) && !cgOrderCopy(row); })) {
+        ctx.native = 1; // cgHasUnread only needs evidence of one unread message
+        return ctx.native;
+      }
+      // The whole mailbox was listed when the page is shorter than the row limit the op asked for: with every row handled that is a
+      // conclusive 0. A page at the limit may hide older unread mail, and a harness file that names no limit proves only an empty page.
+      var limit = parseInt(ah.harness.opDefault(ah.cfg('devswarm_gates.cg_inbox_op'), ah.cfg('devswarm_gates.cg_inbox_limit_arg')), 10);
+      var handled = inbox.rows.every(function (row) { return row[field] === true || cgFinite(row[field]) && row[field] !== 0 || cgOrderCopy(row); });
+      if (inbox.rows.length === 0 || handled && inbox.rows.length < limit) {
+        ctx.native = 0;
+        return ctx.native;
+      }
     }
-    if (inbox && inbox.ok && !inbox.truncated && inbox.rows.some(function (row) { return (row[field] === false || row[field] === 0) && !cgOrderCopy(row); })) {
-      ctx.native = 1; // cgHasUnread only needs evidence of one unread message
-      return ctx.native;
-    }
+    // a chat has no older reading to fall back to: a listing that failed or was cut short is unknown
+    if (own.chat && !(inbox && inbox.ok && !inbox.truncated)) { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; return null; }
   }
   if (orca) {
     // Orca's msg.count includes every peek row, even copies already handled through the mesh.
@@ -599,7 +656,7 @@ function cgSession(p) {
 function cgArchivedStop(ctx) {
   var path = cb.expectedHandoverPath({ cwd: ctx.p.cwd, session_id: ctx.sid });
   if (!path) path = ah.cfg('devswarm_gates.cg_archived_path_fallback');
-  if (cgConsume(ctx, [ah.cfg('devswarm_gates.cg_kind_archived')], ah.cfgNum('devswarm_gates.cg_archived_cap')).block) {
+  if (cgConsume(ctx, [ah.cfg('devswarm_gates.cg_kind_archived')], function () { return ah.cfgNum('devswarm_gates.cg_archived_cap'); }).block) {
     var ask = text.render(ah.cfg('devswarm_gates.cg_archived_ask'), { path: path });
     ctx.out = cgFrame(text.render(ah.cfg('devswarm_gates.cg_archived_block'), { ask: ask, path: path }), ctx);
   }
@@ -644,7 +701,7 @@ function cgGate(p, root, l) {
     var metric = cgCronMetric(ctx);
     // CronList (the payload's cron list) already shows no inbox-tick job: the order to create it is given once per episode (cleared when
     // the job exists again), not every Stop up to the lifetime cap; the age-based text, which cannot see the list, keeps the cap
-    if (cgConsume(ctx, [kCron], ctx.cronListedMissing === true ? 1 : MAX).block) {
+    if (cgConsume(ctx, [kCron], function () { return ctx.cronListedMissing === true ? 1 : MAX; }).block) {
       cgPut(ctx, metric.rel, metric.body);
       state.lastCheckAt = ctx.now;
       cgWriteState(ctx, state);
@@ -687,15 +744,18 @@ function cgGate(p, root, l) {
   var heartbeatSatisfied = !!(reported || tickFresh);
   var outboundSatisfied = !!(reported || drop || tickFresh);
   var nativeOnlyUnknown = outboundSatisfied && pending === 'unknown' && !durableUnknown;
-  var kinds = (nativeOnlyUnknown || heartbeatSatisfied) ? [] : [ah.cfg('devswarm_gates.cg_kind_report')];
-  if (pending === true) kinds.push(ah.cfg('devswarm_gates.cg_kind_inbox'));
-  else if (durableUnknown || pending === 'unknown') kinds.push(ah.cfg('devswarm_gates.cg_kind_unknown'));
+  var kReport = ah.cfg('devswarm_gates.cg_kind_report'), kInbox = ah.cfg('devswarm_gates.cg_kind_inbox'), kUnknown = ah.cfg('devswarm_gates.cg_kind_unknown');
+  var kinds = (nativeOnlyUnknown || heartbeatSatisfied) ? [] : [kReport];
+  if (pending === true) kinds.push(kInbox);
+  else if (durableUnknown || pending === 'unknown') kinds.push(kUnknown);
   if (kinds.length === 0) {
-    cgClear(ctx, [ah.cfg('devswarm_gates.cg_kind_report'), ah.cfg('devswarm_gates.cg_kind_inbox'), ah.cfg('devswarm_gates.cg_kind_unknown')]);
+    cgClear(ctx, [kReport, kInbox, kUnknown]);
     cgWriteState(ctx, state);
     return ctx;
   }
-  var decision = cgConsume(ctx, kinds, nativeOnlyUnknown ? 1 : MAX);
+  // a native probe that fails is said once, with or without another duty beside it: the session cannot repair the probe
+  var nativeUnknown = pending === 'unknown' && !durableUnknown;
+  var decision = cgConsume(ctx, kinds, function (k) { return nativeUnknown && k === kUnknown ? ah.cfgNum('devswarm_gates.cg_native_unknown_cap') : MAX; });
   if (!decision.block) {
     if (decision.persisted && !state.lifetimeCapLogged) {
       cgWriteState(ctx, Object.assign({}, state, { lifetimeCapLogged: true }));
@@ -705,21 +765,26 @@ function cgGate(p, root, l) {
   }
   cgWriteState(ctx, Object.assign({}, state, { lastBlockAt: ctx.now, lifetimeCapLogged: false }));
 
+  // the headline and the body name the duties this block was consumed for, never one whose budget is spent
+  var open = decision.open, mailOpen = open.indexOf(kInbox) >= 0 || open.indexOf(kUnknown) >= 0, reportOpen = open.indexOf(kReport) >= 0;
   var cli = l.cli, rid = cgResolvedId(), args = { cli: cli, id: rid };
-  if (pending === 'unknown' && !durableUnknown) {
+  if (nativeUnknown) {
     var host = ah.harness.name();
     args.probe = host !== null && ah.cfg('devswarm_gates.cg_probe_harnesses').indexOf(host) < 0
       ? host : [ah.cfg('devswarm_gates.cg_probe_program')].concat(ah.cfg('devswarm_gates.cg_probe_args')).join(' ');
+    var native = cgNativeRead(args);
+    args.read = native.read;
+    args.act = native.act;
   }
-  var prefix = pending === true ? text.render(ah.cfg('devswarm_gates.cg_inbox_pending'), args)
+  var prefix = !mailOpen ? '' : pending === true ? cgPendingText(ctx, args)
     : durableUnknown ? text.render(ah.cfg('devswarm_gates.cg_inbox_durable_unknown'), { cli: cli, id: rid, reason: cgDurable(ctx).reason })
     : pending === 'unknown' ? text.render(ah.cfg(nativeOnlyUnknown ? 'devswarm_gates.cg_inbox_native_only' : 'devswarm_gates.cg_inbox_native_unknown'), args)
     : '';
   var wakeLine = cgWakeLine(l);
   var outbound = drop ? text.render(ah.cfg('devswarm_gates.cg_heartbeat_drop'), { drop: cgDescribeDrop(drop) })
     : text.render(ah.cfg('devswarm_gates.cg_heartbeat'), args);
-  var reason = nativeOnlyUnknown ? prefix.trim() : heartbeatSatisfied ? prefix + wakeLine : prefix + outbound + wakeLine;
-  ctx.out = cgFrame(reason, ctx, kinds);
+  var reason = nativeOnlyUnknown ? prefix.trim() : reportOpen ? prefix + outbound + wakeLine : prefix + wakeLine;
+  ctx.out = cgFrame(reason, ctx, open);
   return ctx;
 }
 

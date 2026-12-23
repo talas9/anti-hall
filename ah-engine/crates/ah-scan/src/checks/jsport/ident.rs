@@ -188,7 +188,7 @@ pub fn resolve_context(cwd: &str, ancestor: bool, env: &RequestEnv) -> Ctx {
             // A linked worktree of a submodule hops to the submodule checkout named by core.worktree; when the common
             // directory's config names one, this port does not follow it.
             if let Some(cfg) = fsx::read_utf8(&format!("{}/config", ri.common))
-                && cfg.lines().any(|l| l.trim_start().starts_with(defaults::text("codex_handover.core_worktree_key")))
+                && crate::checks::taskkit::root::core_section_names_worktree(&cfg)
             {
                 ctx.unsure = true;
             }

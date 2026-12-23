@@ -9,7 +9,7 @@ use regex::Regex;
 use serde_json::Value;
 use std::io::{Seek, SeekFrom};
 
-fn pat(k: &str) -> Option<Regex> {
+pub(super) fn pat(k: &str) -> Option<Regex> {
     static C: crate::defaults::Cache<Vec<(String, Option<Regex>)>> = crate::defaults::Cache::new();
     let all = C.get_or_init(|| {
         defaults::raw("agent_tracker.patterns")
@@ -130,6 +130,7 @@ pub fn ingest(a: &mut Agent, now: u64) {
 }
 
 fn line(a: &mut Agent, v: &Value, now: u64) {
+    let before = a.progress;
     let nw = defaults::raw("agent_tracker.no_work");
     if nw.get("agent_type_fields").map(V::strings).unwrap_or_default().iter().any(|k| str_of(v, k) == nw.str_field("rescue_type")) {
         a.codex_rescue = true;
@@ -228,6 +229,9 @@ fn line(a: &mut Agent, v: &Value, now: u64) {
                 tool_result(a, b, ts);
             }
         }
+    }
+    if a.progress != before {
+        a.outcome_ms = a.outcome_ms.max(ts);
     }
 }
 
@@ -511,11 +515,17 @@ fn note_call(a: &mut Agent, name: &str) {
 /// carries at least `min_chars` characters (field `body_field`).
 fn report_to(input: &Value) -> bool {
     let r = defaults::raw("agent_tracker.report_to");
-    let to = str_of(input, r.str_field("field")).trim().to_lowercase();
+    let to = str_of(input, r.str_field("field"));
     let body = str_of(input, r.str_field("body_field")).trim().chars().count() as u64;
     let min = r.get("min_chars").and_then(V::as_integer).unwrap_or(0).max(0) as u64;
     // a short ping ("still working") is no report: it would reset the runtime ladder and the waste window every time
-    !to.is_empty() && body >= min && r.get("names").map(V::strings).unwrap_or_default().iter().any(|n| n.to_lowercase() == to)
+    body >= min && lead_name(to)
+}
+
+/// Whether `name` is a word for the session itself (`agent_tracker.report_to.names`, any case), not the name of one agent.
+pub(super) fn lead_name(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    !name.is_empty() && defaults::raw("agent_tracker.report_to").get("names").map(V::strings).unwrap_or_default().iter().any(|n| n.to_lowercase() == name)
 }
 
 fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {

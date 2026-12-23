@@ -72,6 +72,18 @@ value = "DEVSWARM_BUILDER_ID"
 doc = "Command-line flags whose value names a workspace; a workspace child may only name itself there."
 value = ["--id", "--workspace", "--builder"]
 
+[roles.self_text_opener_re]
+doc = "A heredoc opener line whose body is only text for the workspace self-target check: cat or python reading it, with at most a file redirect, and nothing else on the line. The owner-verb and role checks read every heredoc body."
+value = '''(?:^\s*|(?:&&|;)\s*)(?:cat|python3?)\b[^;&<>$\\]*(?:>>?\s*[^\s;&<>$'"]+\s*)?<<-?\s*(?:'[A-Za-z_]\w*'|"[A-Za-z_]\w*"|[A-Za-z_]\w*)\s*(?:>>?\s*[^\s;&<>$'"]+\s*)?$'''
+
+[roles.self_text_keep_re]
+doc = "With one of these outside the heredoc bodies (a pipe, a group or subshell, a substitution, eval, source or a shell), a body may still be run: the self-target check reads it like any command."
+value = '''[|(){}`]|\b(?:eval|source|exec|sh|bash|zsh|dash|ksh|xargs)\b|(?:^|[;&\n]\s*)\.\s'''
+
+[roles.self_text_runs_re]
+doc = "A heredoc body holding one of these may start a program, so the self-target check reads it."
+value = '''\b(?:subprocess|system|popen|exec\w*|eval|spawn\w*|pty|posix|multiprocessing|ctypes|__import__|importlib|getattr)\b'''
+
 [roles.bash_re]
 doc = "Finds an engine invocation (`ah-engine`, or `ah-hook <verb>` which runs it) in a Bash command (engine syntax), also as the first word of a quoted script or a command substitution; the words after the match are the verb and its arguments, up to the next shell operator. A match inside quoted text counts unless that text is a known program's text argument (roles.text_programs)."
 value = "(?:^|[\\s;&|(\"'`])(?:\\S*/)?(?:ah-engine|ah-hook)(?:[\\s\"'`)]|$)"

@@ -1,6 +1,7 @@
 // check = "switch-notice" (UserPromptSubmit and PreToolUse, engine-only dispatch row). Tells
 // the agent ONE short line when the set of session-wide switches changes: the spawn-usage stop, limit conserve, and a guard skip set
-// or just expired in ~/.anti-hall/skip.json. The line is a state table of the advisory layer (lib/73-state.js (79-advisory)), so the same state
+// or just expired in ~/.anti-hall/skip.json. Main thread only: subagents share the parent's session id, and telling both would make
+// every alternating call look like a change. Only session-wide state is told (no spawn ceiling, no per-task routing refusal). The line is a state table of the advisory layer (lib/73-state.js (79-advisory)), so the same state
 // is never told twice and a change (including back to normal) is told once, at whichever of the two events comes first.
 // Keys and texts: session_switches.toml (upfront.*, standdown.*).
 'use strict';
@@ -31,18 +32,20 @@ function decide(p, opts, event) {
   if (!jx.isObj(p) || !ah.settings.bool('upfront.setting')) return 'allow';
   if (ah.cfg('upfront.events').indexOf(event) < 0) return 'allow';
   var sid = typeof p.session_id === 'string' ? p.session_id : '';
-  if (sid === '') return 'allow';
+  if (sid === '' || coordinator.subagentByPayload(p)) return 'allow';
   var home = hookProc.home(p);
   if (home === null) return 'allow';
-  var lines = [], availability = sd.can_spawn(p), stop = availability.stop, conserve = lcSessionConserving(p, { w: null }), skips = snSkips(home, sid), join = ah.cfg('upfront.guards_join');
+  var lines = [], availability = sd.can_spawn(p, { sessionOnly: true }), stop = availability.stop, conserve = lcSessionConserving(p, { w: null }), skips = snSkips(home, sid), join = ah.cfg('upfront.guards_join');
   if (stop !== null) lines.push(text.render(ah.cfg('upfront.msg_spawn_stop'), { reason: sd.reason(stop) }));
   if (conserve !== null) lines.push(text.render(ah.cfg('upfront.msg_conserve'), { reason: conserve.reason }));
   if (skips.live.length) lines.push(text.render(ah.cfg('upfront.msg_skip_set'), { guards: skips.live.join(join) }));
   if (skips.expired.length) lines.push(text.render(ah.cfg('upfront.msg_skip_expired'), { guards: skips.expired.join(join) }));
   var kind = ah.cfg('upfront.kind'), content = lines.join(ah.cfg('upfront.join'));
+  // What makes a new state: which switches are on, not the percentages and times their lines carry ('' when none is on).
+  var state = lines.length ? JSON.stringify([stop && [stop.kind, stop.name || stop.host || ''], conserve && conserve.reason, skips.live, skips.expired]) : '';
   // The usage-source notice has its own once-per-state memory (usage.notice), apart from the switch lines: its text carries an age.
   var pend = { w: null }, usageNote = usage.notice(sid, home, p, pend), out = [];
-  var d = adv.decide(kind, sid, content);
+  var d = adv.decide(kind, sid, state);
   // nothing active and nothing was ever told: silent; nothing active after a told state: the all-clear line, once
   var told = !(content === '' && d.e.n === 0) && d.emit;
   if (!told && usageNote === '') { if (pend.w) pend.w(); return 'allow'; } // nothing shown: nothing to lose to a cut

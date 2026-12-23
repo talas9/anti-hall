@@ -383,7 +383,7 @@ function ttFresh(home, tp, sessionRaw, p) {
   var tr = ttTrack(home, sessionRaw, tp, tasks);
   plan.track = tr.apply;
   // the prune-the-list note: a state table keyed on the done-count, so it reaches the model once per list change, not every prompt
-  var pruneLine = '', pruneAfter = ah.settings.num('task_guard.prune_setting'), doneCount = tasks.filter(tk.isDone).length;
+  var pruneLine = '', pruneAfter = ah.settings.num('task_guard.prune_setting'), doneCount = dord.ownDone(p, tasks, pruneAfter);
   if (isFinite(pruneAfter) && pruneAfter > 0 && doneCount > pruneAfter) pruneLine = text.render(ttT('prune_line'), { n: doneCount, limit: String(pruneAfter) });
   var open = tasks.filter(tk.isOpen);
   if (open.length === 0) return { tasks: tasks, open: 0, demand: '', openLine: '', pruneLine: pruneLine, plan: plan };
@@ -507,8 +507,9 @@ function decide(p) {
     p = {};
   }
   if (ah.settings.skipped(ttT('guard_name'))) return 'allow';
-  // A message from another Claude session (not a person typing) is no new user request: no task-capture directive for it.
-  if (typeof p.prompt === 'string' && ah.re.test(ah.cfg('task_tracker.peer_prompt_re'), 'i', p.prompt.slice(0, ah.cfgNum('task_tracker.peer_prompt_chars')))) return 'allow';
+  // A prompt that is not the owner typing (another agent's message, a task notification) is no new user request: no task-capture directive.
+  // The engine's own mail tick (task_tracker.own_tick_res, on that list too) goes on: the scheduled-turn rule below quiets it and counts the waste.
+  if (promptFrom.notOwner(p.prompt) && !ah.cfg('task_tracker.own_tick_res').some(function (r) { return ah.re.test(r, 'i', p.prompt); })) return 'allow';
   var sh = spawn.stateHome();
   // a guarded or unknown state home keeps no state (Node's metrics home refuses it); the directive state then lives under the passwd home
   var home = sh.ok !== undefined ? sh.ok : (ah.env.passwdHome() || spawn.osHome());

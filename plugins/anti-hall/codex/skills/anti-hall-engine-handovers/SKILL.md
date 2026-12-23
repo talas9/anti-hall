@@ -11,7 +11,7 @@ Handover, resume and compaction guards.
 
 | Verb | What it does | Roles |
 |---|---|---|
-| `ah-engine handovers` | `<index\|check\|search\|done> [query\|path] [--role <role>] [--project <dir>] [--registered] [--force] [--limit <n>]` The handover brief tree: `index` rebuilds the root brief and the per-day briefs (BRIEF.md plus a... | main, codex, workspace, subagent (owner args: --registered, --force) |
+| `ah-engine handovers` | `<index\|check\|search\|done\|clear> [query\|path] [--cancel] [--role <role>] [--project <dir>] [--registered] [--force] [--limit <n>]` The handover brief tree: `index` rebuilds the root brief and the per-day briefs (BRIEF.md plus a... | main, codex, workspace, subagent (owner args: --registered, --force) |
 | `ah-engine auto-rotate` | `[--home <dir>]` Handle the pending auto-rotate requests the Stop check wrote (T-321): for each request past its... | main, codex |
 
 ## Guards
@@ -31,6 +31,7 @@ Handover, resume and compaction guards.
 - `guards.handoverCommitGuard` = true: git-guard: block a `git commit` whose paths include a session handover (.anti-hall/handovers/**...
 - `guards.compactDeclarationGuard` = true: compact-declaration-guard (PreToolUse — opt-in in 0.116.0 pending false-positive fixes on...
 - `autoHandover.agentPct` = 90: Where a subagent is told to hand back to its parent, in percent of the context point; at the...
+- `autoHandover.clearWords` = true: Typed words such as 'clear session' ask for a handover and a clear now; 'don't clear' takes it back
 - `autoHandover.decisivePrompt` = true: At a Stop (turn-ending) point once this session's handover exists and is fresh, tell the agent...
 - `autoHandover.enabled` = true: Write an automatic handover before context runs out
 - `autoHandover.gateNewWork` = true: Post-handover new-work gate: once context is past the threshold and this session's handover is...

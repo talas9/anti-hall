@@ -480,6 +480,10 @@ fn evidence(a: &Agent, sig: &str, f: &super::Flag, now: u64, why: &str) -> (Stri
     if !step.is_empty() && is_stuck && trigger_of(sig) != Some(defaults::raw("agent_nudge.triggers").str_field("agent_waste")) {
         parts.push(defaults::fill(ef.str_field("stuck"), &[("step", &step)]));
     }
+    // a loop is named by what was repeated and how often (T-1170: without this a loop that kept writing output sent an empty reason)
+    if !f.text.is_empty() && trigger_of(sig) == Some(defaults::raw("agent_nudge.triggers").str_field("looping")) {
+        parts.push(defaults::fill(ef.str_field("loop"), &[("count", &f.evidence), ("what", &super::cap(&f.text, lim("step_cap")))]));
+    }
     if super::signals::building(a, now) {
         parts.push(ef.str_field("building").to_string());
     } else if spent > 0 && a.progress == f.base_progress {
@@ -921,6 +925,12 @@ fn open_new(env: &Env, st: &mut State, budget: &mut u64) {
             }
         }
         let (ev_text, idle_min, _, step) = evidence(&a, &sig, &flag, now, &why);
+        // a nudge that cannot say why is not sent (T-1170); re-checked later, so the judge is not asked again on every tick meanwhile
+        if ev_text.is_empty() {
+            st.nudge_hold.insert(id.clone(), now + lim("health_recheck_ms"));
+            suppressed(env, st, &a, "reason_no_evidence", trig);
+            continue;
+        }
         let (direct, to, walked) = target(env, st, &a);
         let mut n = Nudge {
             id: format!("{:x}", crate::health::fnv(&format!("{}{now}", a.id))),

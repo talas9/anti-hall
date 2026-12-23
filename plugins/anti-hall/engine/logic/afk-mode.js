@@ -272,11 +272,11 @@ function afkSessPresent(p, f, now) {
   afkWrite(se.rel, se.s);
 }
 
-// Whether a prompt is the owner typing: not a harness, teammate or hook text (afk.non_owner_prompt_res) and not a turn the host
+// Whether a prompt is the owner typing: not a harness, teammate or hook text (notice_turn.non_owner_prompt_res) and not a turn the host
 // scheduler delivered (a cron tick, any text; emit_dedupe.uncounted_origins).
 function afkOwnerPrompt(p) {
   var prompt = typeof p.prompt === 'string' ? p.prompt : '';
-  if (ah.cfg('afk.non_owner_prompt_res').some(function (r) { return ah.re.test(r, 'i', prompt); })) return false;
+  if (promptFrom.notOwner(prompt)) return false;
   return !dedupe.scheduledTurn(p.transcript_path, prompt);
 }
 
@@ -399,7 +399,8 @@ function afkQuestionHold(p, f, now, reply, on) {
 function afkNoStopCapture(p, now) {
   if (!ah.settings.bool('afk.set_nostop') || ah.settings.skipped(ah.cfg('afk.guard_name'))) return;
   var prompt = typeof p.prompt === 'string' ? p.prompt.slice(0, ah.cfgNum('afk.nostop_prompt_max')) : '';
-  var test = function (r) { return ah.re.test(r, 'i', prompt); };
+  // nostop_on_res has lookaheads, which ah.re (the engine's linear regex) cannot compile: these run as JavaScript RegExps
+  var test = function (r) { return new RegExp(r, 'i').test(prompt); };
   var on = ah.cfg('afk.nostop_on_res').some(test), off = !on && ah.cfg('afk.nostop_off_res').some(test), cur = nostop.session(p);
   if (on) {
     if (cur === null || cur.holds !== 0 || typeof cur.quietUntil === 'number') { // an owner phrase also ends an escalation's quiet (#844)

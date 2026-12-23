@@ -217,8 +217,8 @@ doc = "A direct question joining two regular past participles under one modal. A
 value = '^\s*(?:what|which)\s+(?:must|should|could|can)\s+be\s+[a-z]+ed\s+and\s+[a-z]+ed\s*\?'
 
 [speculation_guard.obligation_re]
-doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess."
-value = '^\s+(?:(?:measured|verified|tested|checked|reviewed|documented|validated|approved|confirmed|updated|run|shown|proven|demonstrated)\b|(?:(?:under|exactly|no\s+(?:more|less|fewer)\s+than)\s+\d|at\s+(?:least|most)\s+\d|(?:zero|empty|none)\b|\d+(?:\.\d+)?\s*(?:[;)]|\.(?:\s|$)|$)))'
+doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess. An action participle (included, excluded, blocked, allowed, kept, removed, added, deleted, fixed, merged, rebased, rejected, refused, reported, preserved, replaced) counts too, unless a cause or a place follows it (by the, by a, in, on, at, from, upstream, already, because, when), perhaps after an adverb: that is a claim about what happened."
+value = '^\s+(?:(?:included|excluded|blocked|allowed|kept|removed|added|deleted|fixed|merged|rebased|rejected|refused|reported|preserved|replaced)\b(?![\s,]+(?:(?:[a-z]+ly|just|now|also)[\s,]+){0,2}(?:by\s+(?:the|an?)|in|on|at|from|upstream|already|because|when)\b)|(?:measured|verified|tested|checked|reviewed|documented|validated|approved|confirmed|updated|run|shown|proven|demonstrated)\b|(?:(?:under|exactly|no\s+(?:more|less|fewer)\s+than)\s+\d|at\s+(?:least|most)\s+\d|(?:zero|empty|none)\b|\d+(?:\.\d+)?\s*(?:[;)]|\.(?:\s|$)|$)))'
 
 [speculation_guard.obligation_window]
 doc = "How many UTF-16 units after a must-be or should-be are read for the obligation word."

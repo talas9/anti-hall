@@ -85,8 +85,8 @@ All three are dispatched **in the SAME message** so they run truly in parallel.
   ship-it.workflow.js (`reviewerAgent`'s `tryFable` branch) and
   deadly-loop.workflow.js (`buildFormation`'s `reviewerModel` branch) route the
   Reviewer seat to Fable when the flag is true — see the re-enabled note above.
-- **Effort:** `xhigh`. `effort` defaults to `high`; `xhigh` is the recommended
-  max for agentic/review work. **NEVER use effort `max` for this seat inside
+- **Effort:** `xhigh`, always set explicitly: the default differs per model (Opus 5.6
+  defaults to `medium`). `xhigh` is the recommended max for agentic/review work. **NEVER use effort `max` for this seat inside
   loops** — model TTFT at `max` is ~163 s and is cost-prohibitive at loop
   scale. If the resolved model does not support `xhigh`, fall back to `high`
   (never silently degrade below `high` for review).

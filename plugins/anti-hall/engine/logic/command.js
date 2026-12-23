@@ -1499,10 +1499,13 @@ function hostPeekHint(target) {
 
 function buildHostCommandReason(hit) {
   const peek = hit.kind === 'consuming_read' ? hostPeekHint(hit.target) : null;
-  const consumingInstead = peek === null ? ah.cfg('command.msg_hostcmd_consuming_instead') : ah.cfg('command.msg_hostcmd_consuming_instead_peek').replace('{peek}', peek);
-  const flaggedInstead = peek === null ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_flagged_instead_peek').replace('{peek}', peek);
+  const consumingInstead = peek !== null ? ah.cfg('command.msg_hostcmd_consuming_instead_peek')
+    : ah.cfg(hit.flagged ? 'command.msg_hostcmd_flagged_instead' : 'command.msg_hostcmd_consuming_instead');
+  // the visible line has room for one command: the peek form goes to the saved details
+  const extra = peek === null ? [] : (hit.flagged ? [ah.cfg('command.msg_hostcmd_flagged_detail_peek')] : [])
+    .concat(ah.cfg('command.msg_hostcmd_consuming_detail_peek').replace('{peek}', () => peek));
   const t = hit.kind === 'consuming_read'
-    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? flaggedInstead : consumingInstead]
+    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), consumingInstead]
     : hit.kind === 'destructive'
       ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why'), ah.cfg('command.msg_hostcmd_destructive_instead')]
       : hit.kind === 'interrupt'
@@ -1520,6 +1523,8 @@ function buildHostCommandReason(hit) {
     why: t[1],
     instead: t[2],
     override: ah.cfg('command.msg_hostcmd_override'),
+    details: extra.length > 0,
+    extra,
   }) + order;
 }
 
@@ -3893,8 +3898,8 @@ function mainFlow(payload) {
     if (t === '') return undefined;
     const bare = t.slice(t.lastIndexOf(':') + 1).toLowerCase();
     if (!ah.cfg('edit_guard.read_only_agent_types').some(function (a) { return a.toLowerCase() === bare; })) return undefined;
-    const cx = { cwd: payload && typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : null };
-    if (!wd.bashWrites(command, cx).some(function (w) { return w.abs === null || wd.countablePath(w.abs, cx); })) return undefined;
+    // a temp or scratch target in no git checkout passes (wd.roleBlocked, the same rule as for the edit tools)
+    if (!wd.roleBlocked(command, payload && typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : null)) return undefined;
     return blockExact(text.message('block', ah.cfg('edit_guard.guard_name'), {
       what: text.render(ah.cfg('edit_guard.msg_read_only_what'), { agent: t, tool: 'Bash' }), why: ah.cfg('edit_guard.msg_read_only_why'),
       instead: ah.cfg('edit_guard.msg_read_only_instead'),

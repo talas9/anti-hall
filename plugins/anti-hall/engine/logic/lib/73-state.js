@@ -389,7 +389,7 @@ var cb = {
     if (!raw || cb.isHookRecord(raw) || typeof raw.pct !== 'number' || !isFinite(raw.pct)) return null;
     var ts = typeof raw.ts === 'number' ? raw.ts : 0;
     if (!ts || (ah.clock.now() - ts) > maxAge) return null;
-    return { pct: raw.pct, usedTokens: typeof raw.usedTokens === 'number' ? raw.usedTokens : null, maxTokens: typeof raw.maxTokens === 'number' ? raw.maxTokens : null };
+    return { pct: raw.pct, usedTokens: typeof raw.usedTokens === 'number' && raw.usedTokens > 0 ? raw.usedTokens : null, maxTokens: typeof raw.maxTokens === 'number' ? raw.maxTokens : null, ts: ts };
   },
   readSticky: function (tag) {
     var raw = cb.readObj(cb.rel(cb.c('ctxbudget.pct_dir'), tag + '.json'));
@@ -400,14 +400,23 @@ var cb = {
   inferredRel: function (tag) { return cb.rel(cb.c('ctxbudget.pct_dir'), tag + cb.c('ctxbudget.inferred_suffix')); },
   readInferred: function (tag) { var o = cb.readObj(cb.inferredRel(tag)); return !!(o && o.inferred === true); },
   writeInferred: function (tag) { cb.atomic(cb.inferredRel(tag), { inferred: true, ts: ah.clock.now() }); },
-  // `side`: the transcript is a subagent's own, whose rows are all sidechain rows.
+  // `side`: the transcript is a subagent's own, whose rows are all sidechain rows. A compaction newer than every usage row leaves no reading
+  // (the older rows measure the context that was compacted away); its time is left in cb.compactedAt.
   lastUsage: function (lines, side) {
+    var mark = cb.c('ctxbudget.compact_marker');
     for (var i = lines.length - 1; i >= 0; i--) {
       var line = lines[i];
-      if (!line || line.indexOf(cb.c('ctxbudget.usage_marker')) === -1) continue;
+      var boundary = !!line && line.indexOf(mark) !== -1;
+      if (!line || (!boundary && line.indexOf(cb.c('ctxbudget.usage_marker')) === -1)) continue;
       var e;
       try { e = JSON.parse(line); } catch (x) { continue; }
-      if (!e || typeof e !== 'object' || e.type !== 'assistant' || (e.isSidechain === true && side !== true)) continue;
+      if (!e || typeof e !== 'object' || (e.isSidechain === true && side !== true)) continue;
+      if (boundary && e.type === 'system' && e.subtype === mark) {
+        var at = typeof e.timestamp === 'string' ? ah.date.parse(e.timestamp) : null;
+        cb.compactedAt = at && isFinite(at.ms) ? at.ms : Infinity; // an undated boundary: no stored reading is known to follow it
+        return null;
+      }
+      if (e.type !== 'assistant') continue;
       var u = e.message && e.message.usage;
       if (!u || typeof u !== 'object') continue;
       var input = typeof u.input_tokens === 'number' ? u.input_tokens : 0, cc = typeof u.cache_creation_input_tokens === 'number' ? u.cache_creation_input_tokens : 0, cr = typeof u.cache_read_input_tokens === 'number' ? u.cache_read_input_tokens : 0;
@@ -460,11 +469,9 @@ var cb = {
     }
     return null;
   },
-  // `getContextPct(transcriptPath, env, {home, sessionId})`: {pct, used, max, source, estimated, windowKnown, windowLabel} or null.
-  // `tp` is the path to open (a relative payload path joined to the hook's directory by the caller, hookProc.open), so it is read as
-  // Node's process reads it. `writes.inferred` is set when the inferred window must be recorded. `opts.fromTranscript` measures from the
-  // transcript first (a caller that already found the stored reading may be one turn old); the stored reading answers only when that
-  // measure has no known window (the same window the stored reading carries: readSticky, the env or the inferred mark).
+  // A context reading: {pct, used, max, source, estimated, windowKnown, windowLabel} or null. `tp` is the path to open (a relative payload path
+  // joined to the hook's directory by the caller, hookProc.open), so it is read as Node's process reads it. `writes.inferred` is set when the
+  // inferred window must be recorded.
   explicitWindow: function () {
     var raw = ah.env.get(cb.c('ctxbudget.context_window_env'));
     // A partial number (for example 1_000_000) is not a one-token window.
@@ -480,28 +487,45 @@ var cb = {
     reading.windowLabel = 'env';
     return reading;
   },
-  getContextPct: function (tp, sessionId, writes, opts) {
+  // A statusline reading as a reading in tokens. Its percent is of Claude Code's auto-compact window when one is set (else of the stated
+  // window), never of the window size stored beside it; a stored token count is taken as it is. null when the two cannot be related.
+  storedReading: function (stored) {
+    var used = stored.usedTokens, stated = stored.maxTokens, explicit = cb.explicitWindow();
+    if (used === null && stated > 0) {
+      var raw = ah.env.get(cb.c('ctxbudget.compact_window_env')), win = raw === null ? NaN : parseInt(raw, 10);
+      used = (stored.pct * (isFinite(win) && win > 0 ? Math.min(win, stated) : stated)) / 100;
+    }
+    var max = explicit !== null ? explicit : stated;
+    if (used === null || !(max > 0)) return cb.withExplicitWindow({ pct: stored.pct, used: used, max: stated, source: 'statusline', estimated: false, windowKnown: true, windowLabel: null });
+    return { pct: Math.max(0, Math.min(100, (used / max) * 100)), used: used, max: max, source: 'statusline', estimated: false, windowKnown: true, windowLabel: explicit !== null ? 'env' : null };
+  },
+  // The transcript's newest usage decides (on both hosts); the statusline's reading answers only when the transcript gives no usage and no
+  // compaction followed that reading.
+  getContextPct: function (tp, sessionId, writes) {
     var tag = cb.tagFromSessionId(sessionId);
     var codex = tp && cb.codexPayload({ transcript_path: tp });
-    if ((opts && opts.fromTranscript === true) || codex) {
-      var measured = cb.estimate(tp, tag, writes);
-      if (codex && (!measured || measured.source !== 'codex-transcript')) return null;
-      if (measured && isFinite(measured.pct) && measured.windowKnown !== false) return measured;
-    }
-    if (tag) {
-      var stored = cb.readStore(tag, cb.n('ctxbudget.pct_fresh_ms'));
-      if (stored) return cb.withExplicitWindow({ pct: stored.pct, used: stored.usedTokens, max: stored.maxTokens, source: 'statusline', estimated: false, windowKnown: true, windowLabel: null }) || cb.estimate(tp, tag, writes);
-    }
-    return cb.estimate(tp, tag, writes);
+    var measured = cb.estimate(tp, tag, writes);
+    if (codex && (!measured || measured.source !== 'codex-transcript')) return null;
+    if (measured) return measured; // with a stored window size it is already measured against it (readSticky)
+    var stored = tag ? cb.readStore(tag, cb.n('ctxbudget.pct_fresh_ms')) : null;
+    return stored && !(cb.compactedAt !== null && stored.ts <= cb.compactedAt) ? cb.storedReading(stored) : null;
+  },
+  // A statusline reading may state only a ceiling (a percent of the auto-compact window against the model window) or describe the previous
+  // turn: before it orders a handover or refuses a tool, the session is measured (getContextPct). Any other reading is returned as it is.
+  confirmed: function (p, reading) {
+    if (!reading || reading.source !== 'statusline') return reading;
+    var tp = typeof p.transcript_path === 'string' && p.transcript_path ? hookProc.open(p, p.transcript_path) : null;
+    return cb.getContextPct(tp, p.session_id, null);
   },
   // The transcript-based estimate of getContextPct (also what the hook writer stores, #1310): {pct, used, max, source, estimated, windowKnown,
   // windowLabel} or null. `writes.inferred` is set when the inferred window must be recorded.
   estimate: function (tp, tag, writes, side) {
+    cb.compactedAt = null;
     if (typeof tp !== 'string' || !tp) return null;
     var size = ah.fs.size(tp);
     if (size === null || size <= 0) return null;
     // both readers below look at the newest line holding their marker and skip every other, so only those lines are fetched
-    var lines = ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false, [cb.c('ctxbudget.token_count_marker'), cb.c('ctxbudget.usage_marker')]);
+    var lines = ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false, [cb.c('ctxbudget.token_count_marker'), cb.c('ctxbudget.usage_marker'), cb.c('ctxbudget.compact_marker')]);
     if (lines === null) return null;
     var codex = cb.lastCodex(lines);
     if (codex) return { pct: Math.max(0, Math.min(100, (codex.used / codex.max) * 100)), used: codex.used, max: codex.max, source: 'codex-transcript', estimated: false, windowKnown: true, windowLabel: null };
@@ -702,12 +726,91 @@ var cb = {
   freshness: function (p, result, cfg) {
     var a = cb.c('ctxbudget.fresh_actions'), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg && typeof cfg.child === 'boolean' ? cfg.child : undefined);
     var fit = result ? cb.fit(cfg, result, p) : cfg, via = cb.overThreshold(result, fit);
+    // a live request for a clear (cb.demanded) counts below the point too; the marks of fit (hard stop, latest rotation) stay tied to usage
+    if (cfg && cfg.enabled && (via === null || via === 'pct-unknown-window') && cb.demanded(p)) via = cb.c('ctxbudget.ah_via_asked');
     return { surface: surface, action: !via ? a.none : surface === s.child ? a.finish : surface === s.chat && cb.canClear(p) ? a.rotate : a.advise, via: via, cfg: fit };
+  },
+  // ---- a clear asked for ----
+  // The mark is its own small file per session (the latch is rewritten whole in several places). A new session id never reads it.
+  demandRel: function (p) { var sid = p && p.session_id ? ho.sanitize(p.session_id) : ''; return sid ? cb.rotFile('auto_rotate.demand_prefix', sid) : null; },
+  demanded: function (p) {
+    var rel = cb.demandRel(p), m = rel === null ? null : cb.readObj(rel);
+    if (m === null || m.sessionId !== String(p.session_id) || m.cancelledAt !== undefined || typeof m.askedAt !== 'number') return false;
+    var age = ah.clock.now() - m.askedAt;
+    return age >= 0 && age <= cb.n('ctxbudget.clear_demand_max_age_ms');
+  },
+  demandMetric: function (word) { ah.metric(cb.c('ctxbudget.clear_demand_metric'), ['reason', cb.c('ctxbudget.clear_demand_reasons')[word]]); },
+  // The done record of this session when its handover is complete, else null.
+  recordedHandover: function (p) { var d = cb.doneHandover(p); return d !== null && cb.complete(d.filePath) ? d : null; },
+  // Whether no work is known to have followed a handover of `mtime` (cb.isFresh; a Codex rollout by its proof). Unknown is not current.
+  currentHandover: function (p, mtime) {
+    var tp = typeof p.transcript_path === 'string' && p.transcript_path ? p.transcript_path : null;
+    if (tp === null) return false;
+    var at = hookProc.open(p, tp);
+    if (cb.codexPayload(p)) { var proof = cb.rolloutProof(Object.assign({}, p, { transcript_path: at }), mtime); return !!proof && proof.fresh === true && proof.tasks.length === 0; }
+    var dir = cb.cwdOf(p);
+    return cb.isFresh(ah.fs.tailLines(at, cb.n('ctxbudget.tail_bytes'), false), mtime, dir === null ? null : ah.fs.realpath(dir) || dir) === true;
+  },
+  // Arms the order for a live request. `firedAt` is always now (a new order: an earlier give-up or agent hold is not this one's);
+  // `current`, a saved handover nothing followed, is taken by its own time (`accepted`, read by cb.savedHandover).
+  armAsked: function (p, cfg, surface, current) {
+    var tag = cb.sessionTag(p), latch = cb.readLatch(tag), now = ah.clock.now(), next;
+    if (latch.fired === true) next = Object.assign({}, latch, { firedAt: now });
+    else {
+      var reading = cb.confirmed(p, cb.cheapReading(p.session_id)), pct = reading && isFinite(reading.pct) ? reading.pct : undefined;
+      next = { fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_asked'), lastNagPct: pct, lastNagAt: now, softFired: false, child: cfg.child === true, demanded: true };
+    }
+    if (current !== null) next.accepted = current.mtimeMs; else delete next.accepted;
+    if (surface === cb.c('ctxbudget.fresh_surfaces').chat) next.chatNotice = cb.chatNotice(null, cfg, current !== null ? 'saved' : 'write');
+    cb.writeLatch(tag, next);
+  },
+  // The one function behind every way to ask (the verb, the skill that runs it, the typed words): marks the request, accepts the saved
+  // handover or arms the order, and says what comes next: {kind: off | unwritten | later | child | saved | write, path, chat}. `later`: the
+  // caller could not tell the session's surface (no transcript), so the Stop check gives the order when the turn ends.
+  demandClear: function (p, word, later) {
+    var cfg = cb.resolveEffective(), tag = cb.sessionTag(p), path = cb.orderPath(p);
+    if (!cfg.enabled || !tag || ah.settings.skipped(cb.c('ctxbudget.skip_auto_handover'))) { cb.demandMetric('off'); return { kind: 'off', path: path, chat: false }; }
+    var rel = cb.demandRel(p), now = ah.clock.now();
+    if (rel !== null) cb.atomic(rel, { sessionId: String(p.session_id), askedAt: now, source: word });
+    if (!cb.demanded(p)) return { kind: 'unwritten', path: path, chat: false };
+    cb.demandMetric(word);
+    if (later === true) {
+      // the Stop check, which has the rollout, takes the recorded handover or gives the order
+      cb.writeLatch(tag, { fired: false });
+      return { kind: 'later', path: path, chat: false };
+    }
+    var surfaces = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg.child === true), chat = surface === surfaces.chat && cb.canClear(p);
+    var latch = cb.readLatch(tag), h = latch.fired === true ? cb.savedHandover(p, latch) : cb.recordedHandover(p);
+    var current = h !== null && cb.currentHandover(p, h.mtimeMs) ? h : null;
+    cb.armAsked(p, cfg, surface, current);
+    return { kind: surface === surfaces.child ? 'child' : current !== null ? 'saved' : 'write', path: current !== null ? current.filePath : path, chat: chat };
+  },
+  // The text of an answer of demandClear: {brief, full} (`brief` fits a visible line).
+  demandText: function (r, p) {
+    var path = r.path || cb.c('ctxbudget.ah_suffix_no_path'), line = cb.clearLine(p, path);
+    var key = r.kind === 'write' || r.kind === 'saved' ? r.kind + (r.chat ? '_chat' : '_owner') : r.kind;
+    var vars = { path: path, line: line, skill: cb.words(p).skill, stop: r.chat ? cb.stopOwn(p) : '', done: r.kind === 'child' ? cb.doneCmd() : cb.handoverDoneCmd(r.path, p) };
+    // each full text's key is spelled out: the defaults check reads the literal keys a script names
+    var fullKeys = { off: 'ctxbudget.clear_off', unwritten: 'ctxbudget.clear_unwritten', later: 'ctxbudget.clear_later', child: 'ctxbudget.clear_child', write_chat: 'ctxbudget.clear_write_chat', write_owner: 'ctxbudget.clear_write_owner', saved_chat: 'ctxbudget.clear_saved_chat', saved_owner: 'ctxbudget.clear_saved_owner' };
+    return { what: cb.c('ctxbudget.clear_what')[key], brief: cb.c('ctxbudget.clear_brief')[key], full: cb.r(fullKeys[key], vars) };
+  },
+  // Ends a live request: the mark, the order it armed and a request still waiting for the job. False when there was none.
+  cancelClear: function (p) {
+    if (!cb.demanded(p)) return false;
+    var rel = cb.demandRel(p), now = ah.clock.now(), tag = cb.sessionTag(p);
+    cb.atomic(rel, Object.assign({}, cb.readObj(rel), { cancelledAt: now }));
+    if (tag && cb.readLatch(tag).demanded === true) cb.writeLatch(tag, { fired: false });
+    var id = cb.rotationId(p), file = id === null ? null : cb.rotFile('auto_rotate.request_prefix', id), req = file === null ? null : cb.readObj(file);
+    if (req !== null && req.sessionId === String(p.session_id) && typeof req.cancelledAt !== 'number') cb.atomic(file, Object.assign({}, req, { cancelledAt: now }));
+    cb.demandMetric('cancelled');
+    return true;
   },
   // This session's newest complete handover written since the order (`latch`), or null (the one recorded with its done signal is one candidate among the others).
   savedHandover: function (p, latch) {
     if (!latch || latch.fired !== true) return null;
-    var since = (typeof latch.firedAt === 'number' ? latch.firedAt : 0) - cb.n('ctxbudget.ah_mtime_slack_ms');
+    var from = typeof latch.firedAt === 'number' ? latch.firedAt : 0;
+    if (typeof latch.accepted === 'number') from = Math.min(from, latch.accepted);
+    var since = from - cb.n('ctxbudget.ah_mtime_slack_ms');
     // the newest complete one since the order, whichever place it lies in: the recorded one never wins over a newer handover of the session
     var c = cb.sessionHandovers(p, true);
     for (var i = 0; i < c.length; i++) if (c[i].mtimeMs >= since && cb.complete(c[i].real)) return { filePath: c[i].filePath, mtimeMs: c[i].mtimeMs };
@@ -828,6 +931,8 @@ var cb = {
   // ---- the mid-turn freshness check (GH #1356 slice 2: fresh-pretool) ----
   // The cheap context reading: the session's small context file only (an exact statusline reading or a hook-writer record), never the
   // transcript, younger than ctxbudget.fresh_pretool_max_age_ms. Shaped as getContextPct's result; null when absent, stale or empty.
+  // A statusline percent without tokens is a ceiling here (its real window is at most the stated one): under a limit it settles the call,
+  // at or over one the caller measures (cb.confirmed).
   // A hook record of an unknown window has no percent (pct NaN, windowKnown false) but keeps its tokens.
   cheapReading: function (sessionId) {
     var tag = cb.tagFromSessionId(sessionId);
@@ -1058,11 +1163,13 @@ var cb = {
   fire: function (result, via, p, cfg, hp) {
     var codex = cb.codexPayload(p), w = cb.words(p), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg && typeof cfg.child === 'boolean' ? cfg.child : undefined), used = cb.usedOf(result);
     var k = function (n) { return Math.round((n || 0) / 1000); }, label = '';
+    result = result || {};
     // Transcript usage can be estimated even when the window is known.
     if (result.estimated && result.windowLabel === 'inferred-1m') label = cb.c('ctxbudget.ah_label_inferred');
     else if (result.estimated && result.windowKnown === false) label = cb.c('ctxbudget.ah_label_estimated');
     // the key that set the point is named, so a session (or its Primary) sees where to change it (GH #1427)
-    var what = cfg && cfg.pointTokens > 0 && used !== null
+    var asked = via === cb.c('ctxbudget.ah_via_asked');
+    var what = asked ? cb.c('ctxbudget.ah_what_asked') : cfg && cfg.pointTokens > 0 && used !== null
       ? cb.r('ctxbudget.ah_what_point', { usedK: k(used), k: k(cfg.pointTokens), key: cb.pointKey(cfg, via), label: label })
       : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     if (surface === s.child) return cb.childFire(what, p, hp);
@@ -1070,7 +1177,7 @@ var cb = {
     var end = surface === s.chat && cb.canClear(p) ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
     var full = text.render(codex && cb.canClear(p) ? cb.c('ctxbudget.codex_chat').step : cb.c('ctxbudget.ah_fire_step1'), { skill: w.skill, file: file }) + end, chat = surface === s.chat && cb.canClear(p);
     // the details file is the session's own: it names its handover path
-    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c('ctxbudget.ah_fire_why'), instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat }, p.session_id);
+    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c(asked ? 'ctxbudget.ah_fire_why_asked' : 'ctxbudget.ah_fire_why'), instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat }, p.session_id);
   },
   // The stop of the session's own background work before its clear (Orca refuses to clear a chat that still has any).
   briefChat: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').brief : cb.c('ctxbudget.ah_brief_chat'); },
@@ -2318,7 +2425,8 @@ var sd = {
   reason: function (stop) {
     return text.render(ah.cfg('standdown.reasons')[stop.kind], stop);
   },
-  can_spawn: function (p) {
+  // `o.sessionOnly`: only what holds for the whole session, for the switch notice: no agent scan (spawn ceiling), no per-task routing.
+  can_spawn: function (p, o) {
     p = jx.isObj(p) ? p : {};
     var opts = ah.request || {}, host = opts.host || p.host || (coordinator.isCodexPayload(p) ? ah.cfg('standdown.codex_host') : ah.cfg('dispatch.default_host'));
     var hosts = ah.cfg('standdown.hosts'), policy = hosts[host], tools = null;
@@ -2339,7 +2447,7 @@ var sd = {
     var codex = host === ah.cfg('standdown.codex_host');
     if (stop === null && (!codex || (cb.codexPayload(p) && cb.orcaChat(p))) && ah.settings.bool('swarm_guard.setting') && !ah.settings.skipped(ah.cfg('swarm_guard.guard_name'))) {
       stop = sd.spawnStop(p);
-      if (!codex && stop === null && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'))) {
+      if (!codex && stop === null && !(o && o.sessionOnly) && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'))) {
         var home = hookProc.home(p), run = swgRunning(p);
         if (home !== null && run !== null) {
           var ceiling = swgCeiling(swgFullest(swgUsageBuckets(home)));
@@ -2347,7 +2455,7 @@ var sd = {
         }
       }
     }
-    if (stop === null && host !== ah.cfg('standdown.codex_host') && mrSpawnBan(p)) stop = { kind: 'routing' };
+    if (stop === null && !(o && o.sessionOnly) && host !== ah.cfg('standdown.codex_host') && mrSpawnBan(p)) stop = { kind: 'routing' };
     return { allowed: stop === null, stop: stop };
   },
   // The usage hard stop for this call as {name, pct, resets}, or null when spawning is allowed (the guard is off or skipped, no
@@ -2867,15 +2975,27 @@ var dord = {
       if (typeof r.name === 'string' && r.name !== '') set['n:' + r.name.trim().toLowerCase()] = true;
       if (typeof r.id === 'string' && r.id !== '') set['n:' + r.id.toLowerCase()] = true;
     });
-    // the task ids this session's own transcript created or updated (TaskCreate result / TaskUpdate tool use): the only tasks of a shared list
-    // it may adopt by owner name
-    var tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
-    if (tp !== '' && ah.fs.size(tp)) {
-      var r = ah.transcript.tasks(tp, 'state', ah.cfgNum('taskstate.tail_bytes'), 0, typeof p.session_id === 'string' ? p.session_id : '');
-      if (r && !r.unreadable && Array.isArray(r.tasks)) r.tasks.forEach(function (t) { if (t && t.id !== undefined && t.id !== null) set['t:' + String(t.id)] = true; });
-      if (r && !r.unreadable && Array.isArray(r.created)) r.created.forEach(function (n) { set['t:' + String(n)] = true; });
-    }
+    // the only tasks of a shared list it may adopt by owner name
+    Object.keys(dord.touched(p)).forEach(function (id) { set['t:' + id] = true; });
     return set;
+  },
+  // The task ids this session's own transcript created or updated (TaskCreate result / TaskUpdate tool use), as {id: true}. Empty when the
+  // transcript cannot be read.
+  touched: function (p) {
+    var ids = {}, tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
+    if (tp === '' || !ah.fs.size(tp)) return ids;
+    var r = ah.transcript.tasks(tp, 'state', ah.cfgNum('taskstate.tail_bytes'), 0, typeof p.session_id === 'string' ? p.session_id : '');
+    if (r && !r.unreadable && Array.isArray(r.tasks)) r.tasks.forEach(function (t) { if (t && t.id !== undefined && t.id !== null) ids[String(t.id)] = true; });
+    if (r && !r.unreadable && Array.isArray(r.created)) r.created.forEach(function (n) { ids[String(n)] = true; });
+    return ids;
+  },
+  // How many completed tasks this session may delete: those it created or updated. One an earlier session left in the list is not its own
+  // (it must never delete it), so it never counts toward an order to prune. The transcript is read only when the whole count is over `limit`.
+  ownDone: function (p, tasks, limit) {
+    var done = tasks.filter(tk.isDone);
+    if (!(isFinite(limit) && limit > 0 && done.length > limit)) return done.length;
+    var mine = dord.touched(p);
+    return done.filter(function (t) { return mine[String(t.id)] === true; }).length;
   },
   isOwn: function (owner, own) {
     // a coordinator-looking name (`main`) is NOT adopted: in a shared named list another session's coordinator holds tasks under that name too,
@@ -3017,7 +3137,8 @@ var nostop = {
   },
   // The open tasks of `tasks` that no live agent, DevSwarm workspace or running background job is working, read from the same rows
   // and rules as the idle-tasks check (tk.coverRows, #844): an owner that names a live agent (id, launch name or description), a
-  // blockedOn that names a live agent or the owner, an in-progress task while a background shell, Monitor or tracked job runs.
+  // blockedOn that names a live agent or the owner, an in-progress task while a background Agent, shell, Monitor or tracked job runs, and
+  // a task that states its wait (holdClock.waitReason: the same markers and time limit as the idle-tasks check).
   uncovered: function (p, open) {
     if (open.length === 0) return [];
     var tracked = [], scan = null, tp = p && typeof p.transcript_path === 'string' ? p.transcript_path : '';
@@ -3025,16 +3146,20 @@ var nostop = {
     if (tp !== '') { try { scan = ah.transcript.agents(tp); } catch (e) { scan = null; } }
     var rows = tk.coverRows(scan, tracked);
     var coord = new RegExp(ah.cfg('task_guard.coordinator_owner_re'), 'i');
-    var bgLive = tk.bgLive(rows);
+    var bgLive = tk.bgLive(rows) || tk.agentRuns(rows);
     var inProg = ah.cfg('taskstate.in_progress_statuses');
-    return open.filter(function (t) {
+    holdClock.open(ah.home(), ah.cfg('paths.base_dir') + '/' + ah.cfg('afk.nostop_hold_prefix') + nostop.sid(p), ah.clock.now(), tp);
+    var left = open.filter(function (t) {
       var o = typeof t.owner === 'string' ? t.owner.trim() : '';
       if (tk.openBlocked(t, open)) return false; // waits on an open blocker: nothing to continue yet (as task-guard and the idle gate read it)
       if (o !== '' && !coord.test(o) && (tk.attendedOwner(o, rows) || tk.childAttended(o))) return false;
       if (tk.ownerHeld(t) || tk.blockedOnLive(t, rows)) return false;
       if (bgLive && inProg.indexOf(tk.statusLc(t)) >= 0) return false;
-      return true;
+      return holdClock.waitReason(t) === '';
     });
+    holdClock.close();
+    holdClock.state = null;
+    return left;
   },
   // The task to name next: an in-progress one first, then the lowest id.
   next: function (list) {

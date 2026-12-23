@@ -499,3 +499,31 @@ fn orchestration_delivery_returns_after_compaction_clear_and_resume() {
         assert_eq!(h.check("orch-on-spawn", &p, &[]), "", "{source}: only once in this context");
     }
 }
+
+/// T-1170: the block of a critical report is checked against the space read now; a path that cannot be read keeps the report's word.
+#[test]
+fn the_critical_block_reads_the_free_space_again() {
+    let h = Home::new("live");
+    let on = ("ANTIHALL_DISK_WATCH_BLOCK", "true");
+    let healthy = [on, ("ANTIHALL_DISK_WATCH_CRITICAL_GB", "0"), ("ANTIHALL_DISK_WATCH_CRITICAL_PCT", "0")];
+    let cmd = serde_json::json!({"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": "/tmp", "tool_name": "Bash", "tool_input": {"command": "cargo build --release"}});
+    let report = |path: &str| {
+        let r = serde_json::json!({"ts_s": now_s(), "orphans": {"count": 0, "listed": []}, "kills": [], "resource": [],
+            "disk": {"volumes": [{"path": path, "dev": 7, "free": "1.0 GB", "pct": "1", "level": "critical"}], "growth": []}});
+        std::fs::write(h.home().join(".anti-hall/ah-engine/procwatch-report.json"), r.to_string()).unwrap();
+    };
+    // a block is exit 2 with its text on stderr
+    let blocked = |env: &[(&str, &str)]| {
+        let o = h.run("procwatch-advisory", &cmd, env);
+        let err = String::from_utf8_lossy(&o.stderr).to_string();
+        let blocked = o.status.code() == Some(2) && err.contains("is blocked");
+        assert!(blocked || o.status.success(), "neither a block nor a pass: {:?} {err}", o.status);
+        blocked
+    };
+    report("/no-such-volume");
+    assert!(blocked(&healthy), "an unreadable volume keeps the block");
+    report(h.home().to_str().unwrap());
+    assert!(!blocked(&healthy), "live space above the floors passes");
+    let full = [on, ("ANTIHALL_DISK_WATCH_CRITICAL_PCT", "101")];
+    assert!(blocked(&full), "a volume critical right now still blocks");
+}

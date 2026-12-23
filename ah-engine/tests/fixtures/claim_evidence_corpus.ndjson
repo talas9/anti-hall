@@ -275,3 +275,14 @@
 {"text": "Lane A reports the tree is clean but PR 12 is merged.", "expect": "block", "source": "gh-948"}
 {"text": "Lane A reports the tree is clean. PR 12 is merged.", "expect": "block", "source": "gh-948"}
 {"text": "My rerun shows tests pass.", "expect": "block", "source": "gh-948"}
+{"text": "The status is still not published to the app.", "expect": "allow", "source": "t1170"}
+{"text": "Nothing on main is deployed.", "expect": "allow", "source": "t1170"}
+{"text": "Nothing new is merged.", "expect": "allow", "source": "t1170"}
+{"text": "Scenes 2 and 3 passed.", "expect": "allow", "source": "t1170"}
+{"text": "A second user's password check passed on 12-21.", "expect": "allow", "source": "t1170"}
+{"text": "Nothing blocks it and CI is green.", "expect": "block", "source": "t1170"}
+{"text": "Nothing on hold and CI is green.", "expect": "block", "source": "t1170"}
+{"text": "CI run 18234567 passed.", "expect": "block", "source": "t1170"}
+{"text": "Scenes 2 and 3 are in and 57 tests passed.", "expect": "block", "source": "t1170"}
+{"text": "63 of 82 tests green by the builder's run.", "expect": "block", "source": "t1170"}
+{"text": "57 tests passed, reported by the worker.", "expect": "block", "source": "t1170"}

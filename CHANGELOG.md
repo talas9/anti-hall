@@ -6,6 +6,76 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## Unreleased (engine 0.3.65, hook client 0.3.6)
+
+- The engine no longer stalls on a script with many brace lists (T-381): the expansion capped its result but not its work, so a hook for `node --check` on one 193 KB file held a worker for 5 to 8 seconds and the watchdog restarted the engine. The words read are unchanged.
+- The size of a Claude chat is read from its transcript (T-1175). The statusline's percentage is of the auto-compact window, not of the model window stored beside it, so with a 450000 window on a 1M model the handover order and the hard stop came at about 170K tokens. The stored percentage now only answers when the transcript gives nothing, converted with the auto-compact window; before a tool call it is checked against the transcript before anything is ordered or refused. Usage older than a compaction no longer counts. The statusline writer now stores the token count (needs engine 0.3.65).
+- The order to delete completed tasks counts only tasks this session created or updated. Tasks an earlier session left in the shared list no longer hold a Stop that nothing allowed could clear (T-1136).
+- The line that answers a handover request in a prompt now says it comes from the words of the message, not from a context limit (T-1170).
+- Clear a session on demand (T-1173): `ah-engine handovers clear`, the `clear` skill, or the typed words "clear session" / "handover and clear" start the same sequence as at the context point (handover, done, clear, resume). `handovers clear --cancel` or "don't clear" takes it back; a request ends with the session or after two hours. A complete handover that nothing followed is reused. New setting `autoHandover.clearWords` (default on). Claude and Codex agents may ask for their own session too; a subagent is refused, because it shares its parent's session.
+- `handovers done` no longer says the chat is cleared after it when no clear follows (below the context point and none asked for); it names the command that asks for one.
+- Two texts fit the Opus 5.6 prompting guide (T-1171): a new file the task needs no longer asks for a confirmation as "new scope", and the model policy no longer says that effort defaults to high (it differs per model; Opus 5.6 defaults to medium).
+- A task created under the exact title of one saved task is no longer refused for its form: it is that task, with its number and priority (T-1170).
+- A child workspace stopped for a missing heartbeat is shown the whole command that clears it, with its workspace id filled in (T-1170).
+- The shared-tree note stays quiet for a brief that sends its agent to its own nested worktree (`.wt/x` and similar); a path only mentioned still counts as shared (T-1170).
+- The claim check reads "After that, X gets pushed and deployed to Y" as a plan, not as a claim that Y was deployed (T-1170).
+- A version or help call of the hook client (`ah-hook --version`, `--help`) is no longer refused as feeding the engine a hook event (T-1170).
+- The refusal of `account-usage` now starts with the command that reads the usage, `ah-engine codex-limit-status`; who may run either verb is unchanged (T-1170).
+- The merge check no longer pauses `git merge --ff-only origin/<branch>` (or upstream/): it only takes in work that is already pushed (T-1170).
+- Four guard false positives (T-1168): "must be fixed before/first" is no longer flagged as a guess; "never contact or deploy" no longer steers to the deployer; a bare leading `P0` to `P3` in a task subject is kept as the priority of the suggested subject; the ship-it gate ignores scratch and temp files outside the repository on edit and patch calls, as it already did for shell writes.
+- The session-switch notice (T-1170) is for the main thread only, is told once per set of active switches (not again as a usage figure moves), no longer runs the agent-ceiling scan, and sessions that had used up its cap hear it again. A subagent's calls no longer use up the main thread's interval between notices.
+- Task-window suggestions (T-1170): the suggested subject is cut to fit handover.taskSubjectMax (the rest goes in the description); a saved title gets its own number and priority back; a resumed session is told the saved subjects to load; each refusal of one batch gets its own number; a `T-<n>` behind the priority is kept as the number, not as title text; a predecessor row that was never loaded is imported as backlog; a refused create is not saved. The refusal names the character limit.
+- The critical-disk block (T-1170, diskWatch.blockAtCritical) reads the free space again before it blocks: a saved report up to an hour old no longer blocks a command after the space came back.
+- The Jev "review due" line (T-1170) is shown once per session, not again at each resume or compaction.
+- The idle-waste order (T-1170) is short enough to be shown instead of turning into a cut details link; a test stops new over-long instructions.
+- Role steering no longer sends a brief that says rebase, resolve or cherry-pick to the verifier or the shipper (T-1170).
+- "must be / should be included, blocked, removed, ..." reads as a requirement, not a guess, unless a cause or place follows ("removed by the cron") (T-1170).
+- The shared-tree note treats "do not touch or edit the main checkout" and "never edit or commit in the main checkout" as negated (T-1170).
+- The "this spawn writes a session handover" advisory fires only when a write verb takes the handover (or a .anti-hall/handovers/ path) as its object (T-1170).
+- A spawn whose description starts with a write verb is no longer sent to Explore because one step says "read-only" (T-1170).
+- The review-on-a-cheap-model block applies to every distinct spawn once, no longer only to the first three of a session (T-1170).
+- A shell comment is no longer read as a command: `# ... -> keep` was taken for a write to the file "keep" (T-1170).
+- Read-only roles may write temp and scratch files (test logs, reports, $TMPDIR) that lie in no git checkout, in Bash and with the edit tools; repositories, clones and worktrees under /tmp, links out of temp space and unknown targets stay blocked, and so does a clone inside a scratchpad, which Bash allowed before (T-1170).
+- The engine role guard reads a workspace id through a variable the same command assigns once to a plain literal, and a cat or python heredoc that no shell runs no longer counts as a call on another workspace; the owner-verb check is unchanged (T-1170).
+
+- Engine: `worktreeConfig = true` in a repository's config was read as a `core.worktree` key, so in every linked worktree the handover path fell back to the current subfolder. Only `worktree = …` in `[core]` counts now (T-1170).
+- Messages of other agents (Orca mail and its announcement line, cross-session and agent messages, task notifications) are no longer read as the owner's: they arm no no-stop order, do not count as presence, are not the advisor guard's last owner message and get no task-capture directive. One rule now decides it (`notice_turn.non_owner_prompt_res`, `notice_turn.orca_mail_res`; `afk.non_owner_prompt_res` and `task_tracker.peer_prompt_re` are gone). "Handover asked" no longer fires on them, except for an order to write a handover in Orca mail to a child workspace (T-1170).
+- A "stop" with an object after it ("do not stop running work for it") no longer turns the no-stop state on (T-1170).
+- The no-stop hold leaves alone a task that states its wait (`blockedOn`, or a parked, blocked, waiting or `HELD` marker, for the same time limit as the idle-tasks check) and an in-progress task while a background Agent runs, and its message names the `owner` and `blockedOn` fields (T-1170).
+
+### Workspace mail gate (T-1169)
+
+- The child Stop gate reads the Orca inbox of a chat, not only of a terminal: it addresses the chat by its prefixed session id. An empty inbox is no longer reported as "inbox state unreadable", unread mail holds the Stop, and a listing that fails stays unknown.
+- Under Orca, the child Stop gate and the host command guard name the command that clears native mail, `orca orchestration check ... --json --full` run by itself. The gate fills in the address of the session. `inbox pull` only copies that mail, so following the old text never ended the block. The command itself is in the visible line; how to look without consuming is in the details.
+- The Orca inbox is listed with a row limit of 1000 (Orca's own default is 100), and a page below the limit whose mail is all handled counts as no unread mail. A busy workspace no longer falls back to a probe that may be refused.
+- The child Stop gate names only the duties whose reminder budget is left, in the headline and in the text. The warning about an inbox probe that fails is given once, also when the report turns stale later, and its text says so.
+- `mesh register` over an existing Orca workspace moves the recorded mailbox to the caller when the caller is in that workspace and the old terminal is closed. Otherwise the mailbox stays and the answer says why (`updated_mailbox_kept` with `live`, `foreign` or `unknown`). `mesh ensure --id <ws>` names the form that works.
+
+### Runaway-work breaker (T-1170)
+
+- A paused agent can commit with harmless flags joined to `-m` (`-qm`, `-aqm`, `-sm`) and with a literal `-- paths` tail. `-n` in such a cluster stays refused because it skips the commit hooks.
+- TaskStop and ToolSearch stay callable, and `adb -s <serial> shell locksettings clear --old <pin>` counts as a restore.
+- The pause message shows the working commit command itself. The text was too long before, so the agent only saw "follow the saved instructions".
+
+### Agent health (T-1170)
+
+- An in-progress task owned by `main` or `lead` (the session itself) is no longer reported as abandoned while the session has a running child.
+- An agent health message about a loop names the repeated call and how often it ran. A message with no reason to give is no longer sent; it is counted as `no_evidence` in `agent_nudge_suppressed`.
+- A health message about a helper is dropped when the same prompt already reports that the helper has ended.
+- Repeated calls count as a loop only after the agent's last outcome. Looking at one's own running background job and a timed wait for Orca mail no longer count.
+- The health judge may not call an agent stuck or looping by citing only the signal that raised the question.
+
+### Claim evidence guard (T-1170)
+
+- "is still not published", "nothing on main is deployed", "nothing new is merged", scene numbers ("scenes 2 and 3 passed") and "password check passed" are no longer read as result claims.
+- "63 of 82 tests green" is read as 63 of 82. A "57/60 passed" in an output backs neither 60 nor a full pass.
+- Flutter, jest, vitest, mocha, the node spec reporter and "57/57 passed" lines count as test runner output.
+- A figure is backed by the last test run in the transcript of a helper that sent a task notice, unless the work changed after the notice. The notice's own prose never backs it.
+- A figure attributed in its sentence ("63 of 82 tests green by the builder's run", "reported by AH-worker") passes when that agent's notice or mail states the same count. The block text now offers this.
+- "#12 and #13 are merged" passes when peer mail or a tool result calls each number merged.
+- A count from an earlier turn, or from before a task notice, passes when it stands on a runner line of that run and no Edit, Write, `sed -i` or failed run came after it (a commit, and anti-hall's own notes or temp files, change nothing). A recap that repeats a test result needs the same, where any earlier test command used to be enough.
+- Every claim of a reply is judged, so an invented figure behind a proven one is held.
+
 ## Unreleased (engine 0.3.64)
 
 ### Git guard (#1560)

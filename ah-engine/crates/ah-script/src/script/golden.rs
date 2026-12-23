@@ -493,7 +493,8 @@ pub fn assert_script_matches(check: &str) -> BTreeMap<String, usize> {
         let got = verdict_json(&got, &l);
         assert_eq!(
             intended(&got),
-            intended(&c["expect"]),
+            // `expect_now` (beside an `accept` reason): an answer that differs from the recorded one on purpose
+            intended(c.get("expect_now").unwrap_or(&c["expect"])),
             "{check}: script differs from the compiled port on case {}: {} (script errors: {:?})",
             c["n"],
             c["payload"],

@@ -81,7 +81,7 @@ fn common_dir_names_worktree(g: &Path) -> bool {
 /// True when the first `[core]` section of a git config holds a `worktree = <value>` line.
 /// Where the key is present but its value does not resolve, Node does not climb; the engine still reports it present, which
 /// only means more deferrals.
-fn core_section_names_worktree(cfg: &str) -> bool {
+pub(crate) fn core_section_names_worktree(cfg: &str) -> bool {
     let section_start = |l: &str| js_trim(l).starts_with('[');
     let mut lines = cfg.split('\n').map(|l| l.trim_end_matches('\r'));
     if !lines.any(|l| js_trim(l) == "[core]") {

@@ -98,3 +98,32 @@ fn review_scan_memory_does_not_grow_with_the_decision_log() {
     let bound = 2 * scan_hard_bytes();
     assert!(growth <= bound, "review-due peak RSS grew by {growth} bytes on a 28 MB log (small log {base}, large {big}); bound {bound}");
 }
+
+/// T-1170: SessionStart also fires on resume and compaction, and the due line is for once per session.
+#[test]
+fn the_review_due_line_is_shown_once_per_session() {
+    let home = TempDir::at(crate::common::testtmp::path(format!("ah-jrs-once-{}", std::process::id())));
+    home_with_rows(&home, 200);
+    let start = |sid: &str, source: &str| {
+        let mut c = crate::common::engine_command(BIN)
+            .args(["check", "jev-review-reminder"])
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap())
+            .env("HOME", &*home)
+            .env("AH_ENGINE_DIR", home.join("eng"))
+            .env("AH_ENGINE_PLUGIN_ROOT", plugin_src())
+            .env("ANTIHALL_JEV_REVIEW_MIN_DECISIONS", "0")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let p = serde_json::json!({"hook_event_name": "SessionStart", "session_id": sid, "source": source, "cwd": &*home});
+        c.stdin.take().unwrap().write_all(p.to_string().as_bytes()).unwrap();
+        String::from_utf8_lossy(&c.wait_with_output().unwrap().stdout).into_owned()
+    };
+    assert!(start("s1", "startup").contains("devswarmStepMap"), "the first due reminder is shown");
+    assert!(!start("s1", "resume").contains("devswarmStepMap"));
+    assert!(!start("s1", "compact").contains("devswarmStepMap"));
+    assert!(start("s2", "startup").contains("devswarmStepMap"), "a new session is told");
+}

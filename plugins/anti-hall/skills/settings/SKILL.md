@@ -268,6 +268,7 @@ detector `tasklist-guard` uses), the reminder says to refresh the handover first
 | `autoHandover.enabled` | `true` | the whole trigger |
 | `autoHandover.pct` | `70` | context point as a percent of the real window, 1-99 (env `ANTIHALL_AUTO_HANDOVER_PCT`; env `0` = off for that process) |
 | `autoHandover.maxTokens` | `400000` | the context point in tokens on a large window (env `ANTIHALL_AUTO_HANDOVER_MAX_TOKENS`); the point is the lowest of this, `pct` and the compaction gap; `0` = only `pct` and the gap count |
+| `autoHandover.clearWords` | `true` | typed words ("clear session", "handover and clear") ask for a handover and a clear now; "don't clear" takes it back. `ah-engine handovers clear` works either way |
 | `autoHandover.nag` | `true` | follow-up reminders |
 | `autoHandover.nagStepPct` | `5` | milestone step, in points |
 | `autoHandover.nagQuietMin` | `15` | minutes between pause reminders |

@@ -2110,6 +2110,54 @@ value = "exists"
 doc = "The `action` a register over an existing descriptor reports."
 value = "updated"
 
+[devswarm_cli.action_mailbox_kept]
+doc = "The `action` of a register that updated an existing descriptor but left another mailbox handle in it (Orca): `reason` says why, `note` in a sentence."
+value = "updated_mailbox_kept"
+
+[devswarm_cli.reason_mailbox_live]
+doc = "The `reason` when the recorded handle was kept because its terminal is open."
+value = "live"
+
+[devswarm_cli.reason_mailbox_foreign]
+doc = "The `reason` when the recorded handle was kept because the caller stands in another workspace."
+value = "foreign"
+
+[devswarm_cli.reason_mailbox_unknown]
+doc = "The `reason` when the recorded handle was kept because nothing proves its terminal closed (a chat, a failed or cut terminal list) or which workspace the caller stands in."
+value = "unknown"
+
+[devswarm_cli.msg_mailbox_live]
+doc = "The `note` for reason_mailbox_live: {handle}, {id}."
+value = "kept mailbox {handle}: its terminal is still open."
+
+[devswarm_cli.msg_mailbox_foreign]
+doc = "The `note` for reason_mailbox_foreign: {handle}, {id}."
+value = "kept mailbox {handle}: only a session inside that workspace can replace it."
+
+[devswarm_cli.msg_mailbox_unknown]
+doc = "The `note` for reason_mailbox_unknown: {handle}, {id}."
+value = "kept mailbox {handle}: it could not be proven closed."
+
+[devswarm_cli.terminal_handle_prefix]
+doc = "How an Orca terminal handle starts. Only such a handle can be proven closed by its absence from the terminal list; any other recorded mailbox (a chat session id) is kept."
+value = "term_"
+
+[devswarm_cli.op_terminal_list]
+doc = "The read op of the native harness that lists every open terminal, asked by a register that finds another terminal's mailbox handle in the record."
+value = "terminal.list"
+
+[devswarm_cli.field_terminal_row_handle]
+doc = "The field of a devswarm_cli.op_terminal_list row that holds the terminal's handle."
+value = "handle"
+
+[devswarm_cli.flag_id]
+doc = "The flag some callers of `ensure` and `register` give the workspace id with. It is not accepted: devswarm_cli.msg_id_flag shows the positional form."
+value = "id"
+
+[devswarm_cli.msg_id_flag]
+doc = "The error of `ensure --id <id>` or `register --id <id>`: {verb}, {id}."
+value = "the workspace id is a word, not --id: ah-engine mesh {verb} {id}"
+
 [devswarm_cli.action_registered]
 doc = "The `action` a register of a new workspace reports."
 value = "registered"

@@ -112,6 +112,25 @@ function targetPaths(ti) {
   return out;
 }
 
+// Edit and patch targets without the scratch and temp files outside the project, judged by the same resolveWriteTarget that
+// marks a shell write as scratch. A file inside the repository (or the session project when there is none) still counts, also
+// when that lies under a temp root. A target that cannot be resolved is kept.
+function dropScratch(files, p, cwdAbs) {
+  if (!files.length) return files;
+  var real = LIB['./lib/scratchpad.js'].realpathOrSelf(cwdAbs), payload = Object.assign({}, p, { cwd: cwdAbs });
+  var rootOf = projectRootResolver(payload);
+  return files.filter(function (f) {
+    try {
+      var w = resolveWriteTarget(f, { cwd: real }, payload, rootOf);
+      return !w || !w.scratch || w.inBase;
+    } catch (e) {
+      if (cmdFatal(e) && !e.unsure) throw e;
+      if (e && e.unsure && S) S.unsure = false;
+      return true;
+    }
+  });
+}
+
 // The files the call writes: [files, kind] with kind 'edit', 'shell' or 'patch'; null when the shell-write switch is off.
 function writeTargets(p, cwdAbs) {
   var tool = p.tool_name, ti = p.tool_input;
@@ -128,9 +147,9 @@ function writeTargets(p, cwdAbs) {
   }
   if (tool === ah.cfg('api_guard.tool_patch')) {
     var parsed = applyPatch.parse(ti && ti.command);
-    return [parsed.ok ? applyPatch.targetPaths(parsed.files, cwdAbs) : [], 'patch'];
+    return [parsed.ok ? dropScratch(applyPatch.targetPaths(parsed.files, cwdAbs), p, cwdAbs) : [], 'patch'];
   }
-  return [targetPaths(ti), 'edit'];
+  return [dropScratch(targetPaths(ti), p, cwdAbs), 'edit'];
 }
 
 function decideInner(p) {

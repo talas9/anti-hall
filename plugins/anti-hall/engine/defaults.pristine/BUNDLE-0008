@@ -1815,7 +1815,7 @@ doc = "How merge readiness names itself in the action log: the feature, its two 
 value = { feature = "merge_ready", notify = "notify", merge = "merge", mistake_reverted = "merged_then_reverted", detail_reverted = "a commit on the base branch reverts the merged pull request", mistake_ci = "base_ci_red_after_merge", detail_ci = "checks of the merge commit failed on the base branch", out_of_scope = "not a DevSwarm workspace pull request (github_rt.ready_auto_merge_scope = workspaces)", live_recheck_failed = "a ready condition no longer held at the live re-check", head_moved = "the head commit changed since the ready edge" }
 |AH-END
 |AH-ENTRY-0
-guard_rules.toml	48416	6bbbc8a7e63f6ac0c7057d007ddf4994fec4847f0143fc043aa55ae2ebc80669
+guard_rules.toml	48515	3a8f3bdce2bf78511dd680f43d2db344aa8d5c381a3acffd935bdb918cc596b8
 [guard_rules.rules]
 doc = "Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test."
 value = [
@@ -1865,6 +1865,7 @@ value = [
   { id = "ctxbudget.lc", setting = "", tier = "skill", source = "ctxbudget.lc_what" },
   { id = "ctxbudget.ah_point", setting = "", tier = "skill", source = "ctxbudget.ah_what_point" },
   { id = "ctxbudget.ah_pct", setting = "", tier = "skill", source = "ctxbudget.ah_what_pct" },
+  { id = "ctxbudget.ah_asked", setting = "", tier = "skill", source = "ctxbudget.ah_what_asked" },
   { id = "ctxbudget.fresh_rt", setting = "", tier = "skill", source = "ctxbudget.fresh_rt_what_warn" },
   { id = "ctxbudget.ah_nag", setting = "", tier = "skill", source = "ctxbudget.ah_nag_what" },
   { id = "ctxbudget.ah_soft", setting = "", tier = "skill", source = "ctxbudget.ah_soft_what" },
@@ -3014,7 +3015,7 @@ doc = "The order in which the host writes the keys of a tool output object (Clau
 value = ["stdout", "stderr", "interrupted", "isImage", "noOutputExpected", "backgroundTaskId", "timedOutAfterMs", "backgroundCwdHint", "bashEditDiff"]
 |AH-END
 |AH-ENTRY-0
-handovers.toml	24925	379eefc0f1c2465f98525a426ea44b4a6b2f773752e96fd10632d2d8491bccdb
+handovers.toml	25008	f5a6c41dc43d4ffa49925038804e2710d448eb60b9565e96daeb08683cd04226
 # ah-engine shipped defaults for handover hygiene (`ah-engine handovers`, the `handover-hygiene` SessionStart check and the
 # `handovers` scheduled job). Format: see the header of engine.toml.
 #
@@ -3426,7 +3427,7 @@ value = "... and {n} more (run `ah-engine handovers check`)"
 
 [handovers.verbs]
 doc = "The sub-commands of `ah-engine handovers`."
-value = ["index", "check", "search", "done", "recheck"]
+value = ["index", "check", "search", "done", "recheck", "clear"]
 
 [handovers.registered_flag]
 doc = "The flag that makes `index` walk every registered project instead of one."
@@ -3469,7 +3470,7 @@ min = 20
 
 [handovers.msg_usage]
 doc = "Printed for `ah-engine handovers` without a known verb."
-value = "usage: ah-engine handovers index [--project DIR] [--registered] [--force] | check [--project DIR] | search <query> [--project DIR] [--limit N] | done <handover path> --role <primary|sub-orchestrator|teammate> (the last step after saving a handover: records it for this session). Query words must all match; filters: date:YYYY-MM[-DD] from:DATE to:DATE session:ID kind:KIND file:PATH commit:HASH decision:WORD pref:WORD."
+value = "usage: ah-engine handovers index [--project DIR] [--registered] [--force] | check [--project DIR] | search <query> [--project DIR] [--limit N] | done <handover path> --role <primary|sub-orchestrator|teammate> (the last step after saving a handover: records it for this session) | clear [--cancel] (ask for a clear of this session now, or take it back). Query words must all match; filters: date:YYYY-MM[-DD] from:DATE to:DATE session:ID kind:KIND file:PATH commit:HASH decision:WORD pref:WORD."
 
 [handovers.msg_no_project]
 doc = "Printed when no handovers directory is found from the working directory upward."

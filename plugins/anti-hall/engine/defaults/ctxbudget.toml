@@ -89,7 +89,7 @@ value = 30000
 unit = "ms"
 
 [ctxbudget.pct_fresh_ms]
-doc = "How old a statusline context reading may be and still be used before the transcript is consulted instead."
+doc = "How old a statusline context reading may be and still be used: when the transcript gives no usage, and by the context-pct writer to leave that reading in place."
 value = 600000
 unit = "ms"
 
@@ -106,6 +106,10 @@ unit = "tokens"
 [ctxbudget.token_count_marker]
 doc = "Substring that a Codex rollout line must hold to be parsed as a token_count reading."
 value = "token_count"
+
+[ctxbudget.compact_marker]
+doc = "The subtype of the Claude transcript's system row that marks a compaction (and the substring such a line must hold). Usage rows older than it are not a context reading."
+value = "compact_boundary"
 
 [ctxbudget.usage_marker]
 doc = "Substring that a Claude transcript line must hold to be parsed as an assistant usage reading."
@@ -755,7 +759,7 @@ doc = "Context readings the hook writer stored (GH #1310, autoHandover.contextPc
 value = { kind = "counter", unit = "writes", labels = ["source"] }
 
 [metric.auto_handover_fired]
-doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the PreToolUse-side prefix (ctxbudget.ah_via_pretool_prefix) when fresh-pretool fired it mid-turn, or with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
+doc = "Auto-handover fires (the once-per-arm handover order), by via: asked (a clear asked for on demand), pct (the percent line), tokens (autoHandover.maxTokens), workspace (a workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the PreToolUse-side prefix (ctxbudget.ah_via_pretool_prefix) when fresh-pretool fired it mid-turn, or with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
 value = { kind = "counter", unit = "fires", labels = ["via"] }
 
 [ctxbudget.ah_gate_profile]
@@ -984,7 +988,7 @@ doc = "GH #1356 slice 2: least time between two freshness evaluations of fresh-p
 value = 20000
 
 [ctxbudget.fresh_pretool_max_age_ms]
-doc = "GH #1356 slice 2: how old the context file (statusline or hook record) may be for fresh-pretool to act on it, in milliseconds. Older, the check says nothing (the next prompt or Stop decides from the transcript)."
+doc = "GH #1356 slice 2: how old the context file (statusline or hook record) may be for fresh-pretool to act on it, in milliseconds. Older, the check says nothing (the next prompt or Stop decides from the transcript). A statusline record at or past a limit is measured from the transcript before an order or a refusal."
 value = 600000
 
 [ctxbudget.fresh_pretool_at_ext]
@@ -1318,3 +1322,108 @@ value = "codex_spawn"
 [doctor_msg.codex_usage_misses]
 doc = "Cumulative count of spawn checks that could not evaluate Codex usage."
 value = "Codex usage was missing or stale for {count} spawn checks. The usage gate allowed those requests."
+
+[ctxbudget.set_ah_clear_words]
+doc = "The autoHandover.clearWords setting: the owner's typed words (ctxbudget.ah_clear_ask_res) ask for a clear of the session now, and ctxbudget.ah_clear_cancel_res take it back. Default ON. Off: only `ah-engine handovers clear` and the clear skill ask."
+value = { section = "autoHandover", key = "clearWords", kind = "bool", env = "", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.ah_clear_ask_res]
+doc = "Prompts that ask for a clear now. Regular expressions (case ignored) anchored at both ends of the trimmed prompt, so a longer sentence, a question or a quoted phrase never matches."
+value = [
+  '''^(?:(?:ok|okay|now|please|pls)[, ]+)*clear (?:(?:the|this|my) )?(?:session|chat)(?:[, ]+(?:now|please))*\s*[.!]*$''',
+  '''^(?:(?:ok|okay|now|please|pls)[, ]+)*(?:(?:do|write|save)(?: a| the)? )?handover,? (?:and|then) clear(?: (?:(?:the|this|my) )?(?:session|chat))?(?:[, ]+(?:now|please))*\s*[.!]*$''',
+]
+
+[ctxbudget.ah_clear_cancel_res]
+doc = "Prompts that take a live request for a clear back. Same rules as ctxbudget.ah_clear_ask_res."
+value = [
+  '''^(?:please[, ]+)?(?:don['’]?t|do not) clear(?: (?:(?:the|this|my) )?(?:session|chat))?(?: (?:now|yet))?(?:[, ]+please)?\s*[.!]*$''',
+  '''^(?:please[, ]+)?cancel (?:the |that )?(?:session |chat )?clear(?:[, ]+please)?\s*[.!]*$''',
+]
+
+[ctxbudget.ah_clear_words_max]
+doc = "The longest prompt (trimmed, in characters) read as a request for a clear."
+value = 60
+min = 1
+
+[ctxbudget.clear_demand_max_age_ms]
+doc = "How long a request for a clear stays live. Past it the session is treated as if nobody asked."
+value = 7200000
+unit = "ms"
+min = 1
+
+[ctxbudget.ah_via_asked]
+doc = "The firedVia word of an order given because a clear was asked for."
+value = "asked"
+
+[ctxbudget.clear_demand_metric]
+doc = "The counter name (label `reason`, one of ctxbudget.clear_demand_reasons) of every request for a clear."
+value = "auto_handover_clear_asked"
+
+[ctxbudget.clear_demand_reasons]
+doc = "The reason words of ctxbudget.clear_demand_metric: words (typed by the owner), verb (the command), cancelled, off (automatic handover is off)."
+value = { words = "words", verb = "verb", cancelled = "cancelled", off = "off" }
+
+[metric.auto_handover_clear_asked]
+doc = "Requests for a clear of a session on demand, by reason (ctxbudget.clear_demand_reasons)."
+value = { kind = "counter", unit = "requests", labels = ["reason"] }
+
+[ctxbudget.ah_instead_asked]
+doc = "The step that clears the order given because a clear was asked for, as the rule lists show it."
+value = "write the handover, run the done command the order names, then end your turn."
+
+[ctxbudget.ah_what_asked]
+doc = "The first line of an order given because a clear was asked for."
+value = "a clear of this session was asked for."
+
+[ctxbudget.ah_fire_why_asked]
+doc = "Why the handover is ordered when a clear was asked for."
+value = "A clear was asked for: the handover carries the work, open tasks included, into a clean context."
+
+[ctxbudget.clear_what]
+doc = "The first words of the visible line that answers a request for a clear, by case."
+value = { off = "handover is off, so no clear.", unwritten = "the clear was not noted.", later = "clear noted.", child = "this session cannot be cleared.", write_chat = "clear asked.", write_owner = "clear asked.", saved_chat = "clear asked.", saved_owner = "clear asked." }
+
+[ctxbudget.clear_brief]
+doc = "The visible instruction of the answer to a request for a clear, by case (the full text is in the details file). With ctxbudget.clear_what it stays within 115 characters before the details path."
+value = { off = "save a handover; the owner clears.", unwritten = "tell the owner.", later = "end your turn; the order follows.", child = "save the handover, report done, stop.", write_chat = "save the handover, run done, end turn.", write_owner = "save the handover, then tell the owner.", saved_chat = "handover is current: end your turn.", saved_owner = "tell the owner how to clear." }
+
+[ctxbudget.clear_off]
+doc = "Answer to a request for a clear while automatic handover is off or skipped. Placeholders: {path}, {skill}, {line} (what the owner types)."
+value = "Automatic handover is off, so the engine does not clear this session. Save a handover with {skill} at {path}, then tell the owner: {line}"
+
+[ctxbudget.clear_unwritten]
+doc = "Answer when the request could not be noted. Placeholder: {line}."
+value = "The request could not be noted, so no clear follows. Save a handover, then tell the owner: {line}"
+
+[ctxbudget.clear_later]
+doc = "Answer when the session's surface is not known yet."
+value = "The clear is noted. End your turn now; the engine orders the handover when the turn ends."
+
+[ctxbudget.clear_child]
+doc = "Answer in a child workspace nothing can clear. Placeholders: {path}, {skill}, {done}."
+value = "This child workspace cannot be cleared. Save a handover with {skill} at {path}, report with `{done}` and stop: a fresh workspace continues from it."
+
+[ctxbudget.clear_write_chat]
+doc = "Answer where the engine clears the session and a handover is still to be written. Placeholders: {skill}, {path}, {stop}, {done}."
+value = "Save a handover now with {skill} at {path}; {stop}; as your very last step run `{done}`, then end your turn. The session is then cleared and goes on from the handover."
+
+[ctxbudget.clear_write_owner]
+doc = "Answer where the engine cannot clear the session. Placeholders: {skill}, {path}, {done}, {line}."
+value = "Save a handover now with {skill} at {path}, run `{done}`, then end your turn and tell the owner: {line}"
+
+[ctxbudget.clear_saved_chat]
+doc = "Answer where the engine clears the session and its handover is already complete and current. Placeholders: {path}, {stop}."
+value = "The handover {path} is complete and current, so no new one is needed: {stop}, then end your turn now. The session is then cleared and goes on from it."
+
+[ctxbudget.clear_saved_owner]
+doc = "Answer where the engine cannot clear the session and its handover is already complete and current. Placeholder: {line}."
+value = "The handover is complete and current. End your turn and tell the owner: {line}"
+
+[ctxbudget.clear_cancelled]
+doc = "Answer when a live request for a clear was taken back."
+value = "anti-hall: the clear is cancelled; this session goes on."
+
+[ctxbudget.clear_none]
+doc = "Answer to `handovers clear --cancel` with nothing to cancel."
+value = "there is no live request for a clear to cancel."

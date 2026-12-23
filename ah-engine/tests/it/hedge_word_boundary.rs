@@ -66,6 +66,14 @@ fn speculation_unicode_boundaries() {
 }
 
 #[test]
+fn must_be_fixed_before_is_a_priority_statement() {
+    for text in ["It must be fixed before 5.1.2.", "It must be fixed first.", "Kept flights must be included.", "These are the six sentences that must be blocked."] {
+        assert_eq!(script::call_fn("speculation-guard", "sgHit", &json!(text)), Some(serde_json::Value::Null), "{text}");
+    }
+    assert!(script::call_fn("speculation-guard", "sgHit", &json!("The bug must be in the cache.")).unwrap().is_object());
+}
+
+#[test]
 fn literal_phrase_boundaries_and_offsets() {
     for text in ["épending review", "pending review界", "pending reviews", "needs reviews"] {
         assert!(!merge(text, false), "{text}");

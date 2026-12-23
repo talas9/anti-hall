@@ -1,0 +1,208 @@
+'use strict';
+// T-1170: what a refused TaskCreate/TaskUpdate is told. tasklist-hygiene.js with the shipped config over an in-memory host.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+const { ENGINE, engineConfig } = require('./engine-config.js');
+
+const cfg = engineConfig();
+const SUBJECT_MAX = 60;
+
+function context() {
+  const files = {};
+  const ctx = vm.createContext({
+    ah: {
+      cfg: (k) => cfg[k], cfgNum: (k) => cfg[k], home: () => '/h', clock: { now: () => 1000 }, metric() {}, commit() {}, unable() {},
+      sha1: () => 'x',
+      settings: {
+        bool: (k) => k !== 'task_window.pair_boost_setting',
+        num: (k) => (k === 'ctxbudget.set_h_task_subject' ? SUBJECT_MAX : 5),
+      },
+      project: { repoRoot: () => '/r' },
+      fs: { kind: (p) => (p in files ? 'file' : null), size: (p) => (p in files ? files[p].length : null), readText: (p) => (p in files ? files[p] : null) },
+      state: {
+        readText: (r) => (r in files ? files[r] : null), writeAtomic: (r, s) => { files[r] = s; return true; },
+        op: (root, _o, rel, s) => { files[root + '/' + rel] = s; return true; }, flock: () => ({}), unlock() {},
+      },
+      transcript: { agents: () => null, trackedAgents: () => [] },
+    },
+    text: { render: (t, a) => t.replace(/\{(\w+)\}/g, (_, k) => String(a[k])) },
+    ahHost: { tasksStoreSession: () => null },
+    jx: { isObj: (x) => x !== null && typeof x === 'object' && !Array.isArray(x), parse: (s) => ({ v: JSON.parse(s) }), re: (k, f) => new RegExp(cfg[k], f) },
+    tk: {
+      oneLine: (s, m) => String(s).replace(/\s+/g, ' ').trim().slice(0, m), storeLive: () => true,
+      tasksOf: () => ({ tasks: ctx.liveTasks }), statusLc: (t) => t.status, isDone: (t) => t.status === 'completed',
+      isOpen: (t) => t.status !== 'completed', coverRows: () => [],
+    },
+    ho: { sanitize: (s) => s },
+  });
+  vm.runInContext(fs.readFileSync(path.join(ENGINE, 'logic/tasklist-hygiene.js'), 'utf8'), ctx);
+  ctx.liveTasks = [];
+  const store = (sid) => '/r/' + cfg['task_window.store_dir'].join('/') + '/' + sid + '.json';
+  const seed = (sid, tasks, extra) => { files[store(sid)] = JSON.stringify(Object.assign({ format: cfg['task_window.store_format'], session: sid, tasks }, extra)); };
+  const saved = (sid) => JSON.parse(files[store(sid)]);
+  const p = { session_id: 's1', transcript_path: '/t', cwd: '/r' };
+  const create = (subject) => ctx.twPre(p, 'TaskCreate', { subject });
+  const rename = (id, subject) => ctx.twPre(p, 'TaskUpdate', { taskId: id, subject });
+  return { ctx, files, seed, saved, create, rename };
+}
+
+const row = (n, title, extra) => Object.assign({ n, p: 2, title, state: 'backlog', id: '', owner: '', blockedOn: '', at: 1 }, extra);
+const told = (r) => /subject="([^"]*)"/.exec(r.instead)[1];
+
+test('2a: a long title is cut at a word end within the subject limit, and the whole title is kept', () => {
+  const h = context();
+  const long = 'Investigate why the nightly import job writes duplicate rows into the ledger table';
+  const r = h.create(long);
+  const subject = told(r);
+  assert.ok(subject.length <= SUBJECT_MAX, subject);
+  assert.ok(long.startsWith(subject.replace('T-1 [P1] ', '') + ' '), 'cut at a word end: ' + subject);
+  assert.ok(r.instead.endsWith(cfg['task_window.instead_desc']));
+  assert.ok(r.extra.join(' ').includes(long));
+  assert.equal(h.create(subject), null, 'the suggested subject is accepted');
+});
+
+test('2a: a short title is not cut and nothing about the description is added', () => {
+  const r = context().create('Fix login');
+  assert.equal(r.instead, 'TaskCreate subject="T-1 [P1] Fix login"');
+  assert.equal(r.extra.length, 0);
+});
+
+test('2b: a saved title gives back its own number and priority', () => {
+  const h = context();
+  h.seed('s1', [row(7, 'Fix login', { p: 0 }), row(9, 'Other')]);
+  assert.equal(told(h.create('fix  Login')), 'T-7 [P0] Fix login');
+  assert.equal(told(h.create('Fix logins')), 'T-10 [P1] Fix logins', 'only an exact title matches');
+});
+
+test('2b: a resumed session with saved tasks to load is told their subjects, not a new number', () => {
+  const h = context();
+  h.seed('s1', [row(3, 'Ship the report', { state: 'window' })], { resumed: true });
+  const r = h.create('Carry on with the work');
+  assert.equal(told(r), 'T-3 [P2] Ship the report');
+  assert.equal(h.create('Ship the report'), null, 'the exact saved title is the saved task itself');
+});
+
+test('2c: refused creates of one batch are told different numbers on every suggestion path, and a refused create is not saved', () => {
+  const h = context();
+  h.seed('s1', [row(3, 'Ship the report', { state: 'window' })], { resumed: true });
+  const drift = h.create('T-8 [P1] new work');
+  assert.ok(drift.what, 'refused while the saved window is not loaded');
+  assert.deepEqual(h.saved('s1').tasks.map((t) => t.n), [3]);
+
+  const d = context();
+  d.ctx.liveTasks = [{ id: '1', content: 'T-1 [P1] taken', status: 'pending', owner: '' }];
+  const next = (t) => /T-(\d+) \[P1\]/.exec(d.create('T-1 [P1] ' + t).extra[0])[1];
+  assert.deepEqual([next('a'), next('b')], ['2', '3']);
+});
+
+test('2d: an id behind the priority leaves the title and is kept while it is free or its own', () => {
+  const h = context();
+  assert.equal(told(h.create('[P0] T-54 Confidential duties')), 'T-54 [P0] Confidential duties');
+  assert.equal(told(h.create('P0 T-60 rotate keys')), 'T-60 [P0] rotate keys');
+  assert.equal(told(h.create('[P1] T-shirt order')), 'T-1 [P1] T-shirt order', 'a word is not an id');
+  const t = context();
+  t.ctx.liveTasks = [{ id: '1', content: 'T-54 [P1] taken', status: 'pending', owner: '' }, { id: '2', content: 'old', status: 'pending', owner: '' }];
+  assert.equal(told(t.create('[P0] T-54 X')), 'T-55 [P0] X', 'a taken id is not kept');
+  t.ctx.liveTasks = [{ id: '1', content: 'T-54 [P1] taken', status: 'pending', owner: '' }];
+  assert.equal(told(t.rename('1', '[P0] T-54 X')), 'T-54 [P0] X', 'a rename keeps its own number');
+  assert.equal(told(context().create('[P0] T-54: rotate keys')), 'T-54 [P0] rotate keys');
+});
+
+test('2b: a rename keeps the priority and title it asks for, not the saved row\'s', () => {
+  const h = context();
+  h.seed('s1', [row(5, 'Foo', { state: 'window', id: '1' })]);
+  h.ctx.liveTasks = [{ id: '1', content: 'T-5 [P2] Foo', status: 'pending', owner: '' }];
+  assert.equal(told(h.rename('1', '[P0] foo')), 'T-5 [P0] foo');
+});
+
+test('2c: a carried id is told once, and an automatic number steps over it', () => {
+  const h = context();
+  h.seed('s1', [row(53, 'Old')]);
+  assert.equal(told(h.create('[P0] T-54 X')), 'T-54 [P0] X');
+  assert.equal(told(h.create('Y')), 'T-55 [P1] Y');
+  assert.equal(told(h.create('[P0] T-54 Z')), 'T-56 [P0] Z');
+});
+
+test('2e: a row the predecessor never loaded is imported as backlog; a loaded open one is still demanded', () => {
+  const h = context();
+  h.files[cfg['codex_handover.state_dir'] + '/' + cfg['codex_handover.resume_state_prefix'] + 's1.json'] = JSON.stringify({ handoverFile: '/r/h/old/HANDOVER.md' });
+  h.seed('old', [row(1, 'Loaded open', { state: 'window', id: '11' }), row(2, 'Never loaded', { state: 'window' })]);
+  const r = h.create('T-9 [P1] new work');
+  assert.ok(r.extra[0].includes('T-1 [P2] Loaded open'));
+  assert.ok(!r.extra[0].includes('Never loaded'), r.extra[0]);
+  assert.deepEqual(h.saved('s1').tasks.map((t) => [t.n, t.state]), [[1, 'window'], [2, 'backlog']]);
+  const dup = h.create('T-2 [P1] something else');
+  assert.ok(dup.what, 'a duplicate number stays refused');
+});
+
+// The whole refusal as the agent reads it, through the shipped text.message and a session id of the real length.
+function rendered(h, subject) {
+  const core = fs.readFileSync(path.join(ENGINE, 'logic/lib/00-core.js'), 'utf8'), start = core.indexOf('var text = {');
+  vm.runInContext(core.slice(start, core.indexOf('\n};\n', start) + 4), h.ctx);
+  h.ctx.tk.refusedClear = () => {};
+  h.ctx.tk.refusedSet = () => {};
+  const sid = '0a1b2c3d-1111-2222-3333-444455556666';
+  const r = h.ctx.decide({ tool_name: 'TaskCreate', tool_input: { subject }, session_id: sid, transcript_path: '/t', cwd: '/r' }, null, 'PreToolUse');
+  return JSON.parse(r.exact.out).reason;
+}
+const hygiene = (h) => { h.ctx.ah.settings.enum = () => 'advisory'; h.ctx.ah.settings.skipped = () => false; return h; };
+
+test('the rendered refusal of a long title holds the whole command', () => {
+  const h = hygiene(context());
+  const reason = rendered(h, 'Investigate why the nightly import job writes duplicate rows into the ledger table');
+  assert.match(reason, /TaskCreate subject="T-1 \[P1\] [^"]+", rest in description/);
+  assert.ok(reason.includes('(max ' + SUBJECT_MAX + ' characters)'), 'the limit is named: ' + reason);
+  assert.ok(Object.values(h.files).some((f) => f.includes('into the ledger table')), 'the whole title is saved');
+});
+
+test('the rendered refusal of a resumed session holds the saved subject, also a long one', () => {
+  const h = hygiene(context());
+  const title = 'Rebuild the settlement report exporter for the new tax';
+  h.seed('0a1b2c3d-1111-2222-3333-444455556666', [row(3, title, { state: 'window' })], { resumed: true });
+  assert.ok(rendered(h, 'carry on').includes('TaskCreate subject="T-3 [P2] ' + title + '"'));
+});
+
+test('T-1170: an exact saved title is accepted, and the task it makes takes the saved number and priority', () => {
+  const h = context();
+  h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: true });
+  h.seed('s1', [row(7, 'Fix login', { p: 0 }), row(9, 'Other')], { resumed: true });
+  const p = (id, subject) => ({ session_id: 's1', transcript_path: '/t', cwd: '/r', tool_response: { task: { id, subject } } });
+  const load = (id, subject) => {
+    const r = h.create(subject);
+    assert.ok(r === null || !!r.notice, subject + ': ' + JSON.stringify(r));
+    h.ctx.liveTasks = h.ctx.liveTasks.concat([{ id, content: subject, status: 'pending' }]);
+    h.ctx.twPost(p(id, subject), 'TaskCreate', { subject }, []);
+  };
+  load('1', 'Fix login');
+  load('2', 'Other');
+  const rows = h.saved('s1').tasks;
+  assert.deepEqual(rows.map((r) => [r.n, r.p, r.title, r.id]).sort(), [[7, 0, 'Fix login', '1'], [9, 2, 'Other', '2']]);
+  // the loaded tasks are the rows: nothing is left to load, and a new task is judged like after any full resume
+  assert.equal(told(h.create('Something new')), 'T-10 [P1] Something new');
+  h.ctx.liveTasks[0].status = 'completed';
+  h.ctx.twPost(p('1', 'Fix login'), 'TaskUpdate', { taskId: '1', status: 'completed' }, []);
+  assert.equal(h.saved('s1').tasks.find((r) => r.n === 7).state, cfg['task_window.states'].done);
+});
+
+test('T-1170: a title that is not exactly one saved row is still told the form', () => {
+  const h = context();
+  h.seed('s1', [row(7, 'Fix login'), row(8, 'Twice'), row(9, 'Twice'), row(11, 'Old', { state: 'done' })]);
+  for (const subject of ['Fix  login', 'fix login', 'Twice', 'Old', 'Fix logins']) assert.ok(h.create(subject).instead, subject);
+});
+
+test('T-1170: a task held under its bare title is never projected out of the native list', () => {
+  const h = context();
+  let request = null;
+  h.ctx.ahHost.tasksProjectNative = (home, sid, rel, json) => { request = JSON.parse(json); return JSON.stringify({ ok: true }); };
+  const mine = { id: '1', createdBy: 's1', p: 2, state: 'window' };
+  h.seed('s1', [row(1, 'Low one', mine)]);
+  const urgent = [2, 3, 4, 5, 6].map((n) => ({ id: String(n), content: `T-${n} [P0] urgent ${n}`, status: 'pending' }));
+  h.ctx.liveTasks = [{ id: '1', content: 'Low one', status: 'pending' }, ...urgent];
+  h.ctx.twPost({ session_id: 's1', transcript_path: '/t', cwd: '/r' }, 'TaskUpdate', { taskId: '2' }, []);
+  assert.equal(h.saved('s1').tasks.find((r) => r.n === 1).state, cfg['task_window.states'].backlog, 'ranked out of the window');
+  assert.deepEqual([...request.remove, ...request.restore].filter((r) => r.id === '1'), []);
+  assert.equal(h.ctx.liveTasks[0].content, 'Low one', 'the reader\'s rows are not rewritten');
+});

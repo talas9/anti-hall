@@ -14,66 +14,10 @@ function tgRe(key, flags) { return jx.re(key, flags); }
 
 function tgCoordinator(owner) { return tgRe('task_guard.coordinator_owner_re', 'i').test(owner); }
 
-// ---- bounded holds (owner principle: no exemption lasts for ever) ----
-// Every marker exemption (owner decision, blockedOn reason, parked, clock) holds a task out of the rule for nudges.hold.hold_max_ms from
-// when the Stop first saw that marker text on that task; past it the exemption lapses and the normal rule applies. A changed marker
-// text restarts the clock. The first-seen times live in one small state file per session. Outside a decision (tgHolds null) nothing lapses.
-var tgHolds = null;
+var tgAtSid = null; // the session id of this Stop (tgChildAttended)
 
-function tgHoldsOpen(home, safeSession, now) {
-  var rel = ah.cfg('paths.base_dir') + '/' + ah.cfg('task_guard.hold_state_prefix') + safeSession, prior = {}, raw = ah.state.readText(rel);
-  if (raw !== null) {
-    var r = jx.parse(raw);
-    if (r.unsure) ah.unable('task-guard:hold_state_unsure');
-    else if (!r.invalid && r.v !== null && typeof r.v === 'object' && !Array.isArray(r.v)) prior = r.v;
-  }
-  tgHolds = { home: home, rel: rel, now: now, prior: prior, seen: {}, lapsed: {}, max: ah.cfg('nudges.hold').hold_max_ms };
-}
-
-// When this session's own transcript last wrote `blockedOn` of task `t` with a TaskUpdate (ms), else null. With a task store the list holds no
-// transcript facts, so the transcript is read once for them (the 'guard' variant of the shared reader).
-var tgAtPath = null, tgAtSid = null, tgAtMap = null;
-function tgBlockedOnAt(t) {
-  if (typeof t.blockedOnAtMs === 'number' && isFinite(t.blockedOnAtMs)) return t.blockedOnAtMs;
-  if (tgAtPath === null) return null;
-  if (tgAtMap === null) {
-    tgAtMap = {};
-    var r = ah.transcript.tasks(tgAtPath, 'guard', ah.cfgNum('taskstate.tail_bytes'), 0);
-    if (r && Array.isArray(r.tasks)) r.tasks.forEach(function (x) { if (typeof x.blockedOnAtMs === 'number' && isFinite(x.blockedOnAtMs)) tgAtMap[x.id] = x.blockedOnAtMs; });
-  }
-  return typeof tgAtMap[t.id] === 'number' ? tgAtMap[t.id] : null;
-}
-
-// Whether the `kind` exemption of task `t` (marker text `marker`) is still in force.
-function tgHeld(t, kind, marker) {
-  if (tgHolds === null) return true;
-  var key = t.id + '|' + kind + '|' + ah.sha1(marker), first = tgHolds.seen[key];
-  if (first === undefined) {
-    var was = tgHolds.prior[key];
-    first = typeof was === 'number' && isFinite(was) && was <= tgHolds.now ? was : tgHolds.now;
-    tgHolds.seen[key] = first;
-  }
-  // The session's own TaskUpdate that writes metadata.blockedOn again (even with the same text) is the re-confirmation the hint asks for: the
-  // hold runs from it. Only this transcript's tool calls count (blockedOnAtMs); a task file another session rewrites renews nothing.
-  var at = tgBlockedOnAt(t);
-  if (at !== null && at > first && at <= tgHolds.now) {
-    first = at;
-    tgHolds.seen[key] = first;
-  }
-  if (tgHolds.now - first < tgHolds.max) return true;
-  if (tgHolds.lapsed[key] === undefined) { tgHolds.lapsed[key] = kind; ah.metric('idle_rule_hold_lapsed', ['reason', kind]); }
-  return false;
-}
-
-// Save the clocks of the holds this Stop saw (the ones gone are dropped); written only when something changed.
-function tgHoldsClose() {
-  var h = tgHolds;
-  if (h === null) return;
-  var keys = Object.keys(h.seen), same = keys.length === Object.keys(h.prior).length && keys.every(function (k) { return h.prior[k] === h.seen[k]; });
-  if (same) return;
-  if (keys.length === 0) { ah.state.remove(h.rel); return; }
-  ah.state.op(h.home, 'after_reply', h.rel, JSON.stringify(h.seen));
-}
+// ---- bounded holds: the clock of every marker exemption is `holdClock` (lib/60-guards.js), shared with the no-stop hold. ----
+function tgHeld(t, kind, marker) { return holdClock.held(t, kind, marker); }
 
 // `isOwnerBlocked` of lib/dispatch-demand.js.
 function tgOwnerBlocked(t) {
@@ -124,14 +68,13 @@ function tgActionable(open, tasks, skips) {
 // With the switch off none of this runs and every answer is the one it always was.
 function tgIdleRuleOn() { return ah.settings.bool('task_guard.idle_rule_setting'); }
 
-// The text a task's marker is looked for in: its subject and the start of its description.
-function tgIrText(t) { return ((t.content || '') + '\n' + (t.description || '')).slice(0, ah.cfgNum('idle_rule.text_max')); }
+function tgIrText(t) { return holdClock.text(t); }
 
 // The tasks that are not idle, each with the reason it is skipped: {taskId: reason}. A live owner agent, an agent whose description (or
 // launch name) names the task, an owner decision, a blockedOn marker with a reason, an in-progress task while a background shell or Monitor runs, a parked/blocked/waiting marker that gives its reason,
 // a wait on a clock. A bare "BLOCKED" with no reason is not skipped. Reads only what the Stop already read (tasks, agent rows).
 function tgIdleSkips(open, rows) {
-  var out = {}, minReason = ah.cfgNum('idle_rule.blocked_on_min'), refRe = new RegExp(ah.cfg('task_guard.task_ref_re'), 'g'), covered = {};
+  var out = {}, refRe = new RegExp(ah.cfg('task_guard.task_ref_re'), 'g'), covered = {};
   (rows || []).forEach(function (r) {
     if (r.live === false) return; // the tracker knows it stopped
     var name = jx.isObj(r.spawnInput) && typeof r.spawnInput[ah.cfg('task_guard.owner_name_key')] === 'string' ? r.spawnInput[ah.cfg('task_guard.owner_name_key')] : '';
@@ -151,11 +94,9 @@ function tgIdleSkips(open, rows) {
   // a live background shell or Monitor is the work an in-progress task is waiting on: the session is not idle
   var bgLive = tk.bgLive(rows);
   open.forEach(function (t) {
-    var why = '';
+    var why = '', wait = '';
     if (tgOwnerBlocked(t)) why = ah.cfg('idle_rule.reason_owner');
-    else if (tk.blockedOnText(t).length >= minReason && tgHeld(t, ah.cfg('idle_rule.reason_blocked_on'), tk.blockedOnText(t))) why = ah.cfg('idle_rule.reason_blocked_on');
-    else if (tgRe('idle_rule.parked_re', 'i').test(tgIrText(t)) && tgHeld(t, ah.cfg('idle_rule.reason_parked'), tgIrText(t))) why = ah.cfg('idle_rule.reason_parked');
-    else if (tgRe('idle_rule.clock_re', 'i').test(tgIrText(t)) && tgHeld(t, ah.cfg('idle_rule.reason_clock'), tgIrText(t))) why = ah.cfg('idle_rule.reason_clock');
+    else if ((wait = holdClock.waitReason(t)) !== '') why = wait;
     else if (t.owner && !tgCoordinator(t.owner) && (tgLiveAgentOwner(t.owner, rows) || tgChildAttended(t.owner))) why = ah.cfg('idle_rule.reason_live_agent');
     else if (covered[t.id] === true) why = ah.cfg('idle_rule.reason_agent_ref');
     else if (bgLive && ah.cfg('taskstate.in_progress_statuses').indexOf(tk.statusLc(t)) >= 0) why = ah.cfg('idle_rule.reason_bg_job');
@@ -166,9 +107,9 @@ function tgIdleSkips(open, rows) {
 
 // Whether the Stop saw a hold of task `t` run out (its blockedOn or other marker): the task has a stated reason, it only needs confirming.
 function tgLapsed(t) {
-  if (tgHolds === null) return false;
+  if (holdClock.state === null) return false;
   var pre = t.id + '|';
-  return Object.keys(tgHolds.lapsed).some(function (k) { return k.indexOf(pre) === 0; });
+  return Object.keys(holdClock.state.lapsed).some(function (k) { return k.indexOf(pre) === 0; });
 }
 
 function tgIdleLabel(t) {
@@ -511,7 +452,7 @@ function tgQuiet(out, tasks, home, sessionId) {
 }
 
 function tgDecideCore(p, mode, pending) {
-  tgHolds = null;
+  holdClock.state = null;
   if (p === null || typeof p !== 'object') p = {};
   var transcript = p.transcript_path;
   if (!transcript || typeof transcript !== 'string') return 'allow';
@@ -528,7 +469,7 @@ function tgDecideCore(p, mode, pending) {
   var sessionId = given === '' ? ah.sha1(transcript).slice(0, ah.cfgNum('task_guard.session_hash_len')) : given;
   var safeSession = tk.safeKey(sessionId);
   var stateRel = ah.cfg('paths.base_dir') + '/' + ah.cfg('task_guard.state_prefix') + safeSession;
-  tgAtPath = transcript; tgAtSid = given === '' ? undefined : given; tgAtMap = null;
+  tgAtSid = given === '' ? undefined : given;
   var tasks = tk.tasks(transcript, home, given === '' ? undefined : given);
   // the prune-the-list advisory is NOT here: a Stop hook's stderr at exit 0 never reaches the model (KB-claude-code-hooks.md, Stop row), so
   // it is delivered by task-tracker on UserPromptSubmit (additionalContext) instead
@@ -558,7 +499,7 @@ function tgDecideCore(p, mode, pending) {
     rows = tk.coverRows(own, ah.transcript.trackedAgents(p));
     rows.scanUnknown = scanUnknown;
   }
-  tgHoldsOpen(home, safeSession, now);
+  holdClock.open(home, ah.cfg('paths.base_dir') + '/' + ah.cfg('task_guard.hold_state_prefix') + safeSession, now, transcript);
   var skips = rule ? tgIdleSkips(open, rows) : null;
   var actionable = tgActionable(open, tasks, skips);
   var haveAgents = tgAgentsRunning(home, now);
@@ -577,7 +518,7 @@ function tgDecideCore(p, mode, pending) {
   var unresolved = ah.cfg('task_guard.advise_unresolved_owners') ? open.filter(function (t) { return tgUnresolvedOwner(t, rows); }) : [];
   if (unresolved.length > 0) out += text.render(ah.cfg('task_guard.unresolved_owner_advisory'), { list: tgRenderList(unresolved) });
   var nudge = tgUnblocked(open, tasks, rows, skips);
-  tgHoldsClose();
+  holdClock.close();
   if (!idle && nudge.length === 0) return tgQuiet(out, tasks, home, sessionId);
 
   var sep = ah.cfg('task_guard.hash_sep');
@@ -649,7 +590,7 @@ function tgEnforce(p, out) {
   if (!transcript || typeof transcript !== 'string' || !home) return null;
   var given = p.session_id ? String(p.session_id) : '';
   var sessionId = given === '' ? ah.sha1(transcript).slice(0, ah.cfgNum('task_guard.session_hash_len')) : given;
-  tgAtPath = transcript; tgAtSid = given === '' ? undefined : given; tgAtMap = null;
+  tgAtSid = given === '' ? undefined : given;
   var tasks = tk.tasks(transcript, home, given === '' ? undefined : given);
   if (tasks.unsure) return null;
   var stateRel = ah.cfg('paths.base_dir') + '/' + ah.cfg('task_guard.enforce_state_prefix') + tk.safeKey(sessionId);
@@ -665,7 +606,7 @@ function tgEnforce(p, out) {
   }
   var reason = '';
   if (pruneOn) {
-    var limit = ah.settings.num('task_guard.prune_setting'), done = tasks.filter(tk.isDone).length;
+    var limit = ah.settings.num('task_guard.prune_setting'), done = dord.ownDone(p, tasks, limit);
     var shown = adv.load(sessionId).kinds[ah.cfg('advisory.kind_task_guard_prune')];
     var wasShown = jx.isObj(shown) && typeof shown.n === 'number' && shown.n > 0;
     if (isFinite(limit) && limit > 0 && done > limit && wasShown) {

@@ -340,15 +340,6 @@ function egMain(p) {
   var codexPatch = tool === ah.cfg('edit_guard.patch_tool');
   if (!codexPatch && ah.cfg('edit_guard.edit_tools').indexOf(tool) < 0) return 'allow';
 
-  // the read-only role agents (edit_guard.read_only_agent_types): the host stamps agent_type on a subagent's payload; none of them may edit
-  var roAgent = egReadOnlyAgent(p);
-  if (roAgent !== null) {
-    return egBlock(text.message('block', ah.cfg('edit_guard.guard_name'), {
-      what: text.render(ah.cfg('edit_guard.msg_read_only_what'), { agent: roAgent, tool: tool }), why: ah.cfg('edit_guard.msg_read_only_why'),
-      instead: ah.cfg('edit_guard.msg_read_only_instead'),
-    }), codexPatch);
-  }
-
   var ti = p.tool_input || {};
   var cwd = egStr(p.cwd);
   var paths, patchError = null;
@@ -364,6 +355,16 @@ function egMain(p) {
     } else patchError = parsed.error;
   } else {
     paths = [egStr(tool === ah.cfg('edit_guard.notebook_tool') ? ti.notebook_path : ti.file_path)];
+  }
+
+  // the read-only role agents (edit_guard.read_only_agent_types): the host stamps agent_type on a subagent's payload; they edit nothing but
+  // temp or scratch files in no git checkout (wd.scratchEdit), and those pass on to the checks below
+  var roAgent = egReadOnlyAgent(p);
+  if (roAgent !== null && (patchError !== null || !wd.scratchEdit(paths, cwd))) {
+    return egBlock(text.message('block', ah.cfg('edit_guard.guard_name'), {
+      what: text.render(ah.cfg('edit_guard.msg_read_only_what'), { agent: roAgent, tool: tool }), why: ah.cfg('edit_guard.msg_read_only_why'),
+      instead: ah.cfg('edit_guard.msg_read_only_instead'),
+    }), codexPatch);
   }
 
   // the launcher directory: every agent
