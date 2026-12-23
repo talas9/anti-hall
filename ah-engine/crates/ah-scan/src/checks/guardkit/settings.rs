@@ -530,7 +530,9 @@ fn migration_stamped(st: &Settings, plugin_root: &str) -> Result<bool, Undecidab
     if plugin_root.is_empty() {
         return Err(Undecidable);
     }
-    let version = std::fs::read_to_string(format!("{plugin_root}/{}", defaults::text("guardkit.plugin_manifest")))
+    let manifest = format!("{plugin_root}/{}", defaults::text("guardkit.plugin_manifest"));
+    // the plugin may be a directory source inside a folder macOS guards (T-1181)
+    let version = crate::fsgate::read_to_string(std::path::Path::new(&manifest))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v.get("version").and_then(Value::as_str).map(str::to_string));

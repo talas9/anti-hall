@@ -22,6 +22,7 @@ mod deploy_defaults_gate;
 mod deploy_install_e2e;
 mod dsb_auto_archive_host;
 mod event_budgets;
+mod fs_gate_sources;
 mod funnel_delivery;
 mod fw1_command;
 mod guard_conflicts;

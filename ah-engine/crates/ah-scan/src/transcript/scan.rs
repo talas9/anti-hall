@@ -175,7 +175,7 @@ impl Window {
     /// An empty file is a window of no bytes.
     pub fn open(path: &str, max: u64) -> Option<Window> {
         let turn = permit();
-        let file = std::fs::File::open(path).ok()?;
+        let file = crate::fsgate::open(std::path::Path::new(path)).ok()?;
         let size = file.metadata().ok()?.len();
         let start = size.saturating_sub(max);
         Some(Window { file, size, start, _turn: turn })

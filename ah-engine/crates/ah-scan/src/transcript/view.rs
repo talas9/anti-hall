@@ -255,7 +255,7 @@ pub fn matching(path: &str, q: &Query) -> Result<Option<Found>, Aborted> {
 /// The items [`DigestQuery::digest`] kept for the lines of the last `q.window` bytes of `path`, from the kept items plus what was
 /// appended. `Ok(None)`: the file cannot be opened or read. `Err`: the digest function aborted.
 pub fn digests(path: &str, q: &DigestQuery) -> Result<Option<Digests>, Aborted> {
-    let Ok(f) = std::fs::File::open(path) else { return Ok(None) };
+    let Ok(f) = crate::fsgate::open(std::path::Path::new(path)) else { return Ok(None) };
     let Ok(m) = f.metadata() else { return Ok(None) };
     if !m.is_file() {
         return Ok(None);

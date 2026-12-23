@@ -112,7 +112,7 @@ pub(super) fn with_lines<R>(path: &str, w: u64, f: impl FnOnce(&[&Line], bool, b
     if defaults::num("transcript.evidence_cache_max_paths") == 0 {
         return None;
     }
-    let file = std::fs::File::open(path).ok()?;
+    let file = crate::fsgate::open(std::path::Path::new(path)).ok()?;
     let m = file.metadata().ok()?;
     if !m.is_file() {
         return None;

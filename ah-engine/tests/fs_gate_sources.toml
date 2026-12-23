@@ -1,0 +1,163 @@
+# Data of tests/it/fs_gate_sources.rs (T-1181): the modules that handle paths a payload or a project names, the calls that open,
+# list or write without going through fsgate, and the places where such a call is right, each with its reason. An entry is one
+# file, function and piece of the line, so a new raw call beside an old one is not covered by it.
+
+# Paths under ah-engine; a directory means every Rust file below it (tests and golden files left out). The task store and the
+# script libraries (host_tasks.rs, owner_libs.rs, script/mod.rs) work on the engine home and the plugin, not on payload paths.
+modules = [
+  "crates/ah-script/src/script/host.rs",
+  "crates/ah-script/src/script/host_io.rs",
+  "crates/ah-script/src/script/hostlib.rs",
+  "crates/ah-script/src/script/host_transcript.rs",
+  "crates/ah-script/src/script/host_ts.rs",
+  "crates/ah-script/src/script/host_git.rs",
+  "crates/ah-script/src/script/host_proc.rs",
+  "crates/ah-script/src/script/host_spawn.rs",
+  "crates/ah-script/src/script/host_shell.rs",
+  "crates/ah-script/src/script/evidence_cache.rs",
+  "crates/ah-script/src/script/evidence_walk.rs",
+  "crates/ah-script/src/script/tool_use_scan.rs",
+  "crates/ah-script/src/script/shell_runs.rs",
+  "crates/ah-script/src/script/install_check.rs",
+  "crates/ah-scan/src/layers.rs",
+  "crates/ah-scan/src/checks/jsport",
+  "crates/ah-scan/src/checks/taskkit",
+  "crates/ah-scan/src/checks/guardkit/settings.rs",
+  "crates/ah-scan/src/transcript",
+  "crates/ah-tasks/src/checks/agent_scan",
+  "crates/ah-core/src/capcore.rs",
+  "crates/ah-core/src/atomic.rs",
+]
+
+# A line that holds one of these is a raw call. `.open(` catches the builder form (`OpenOptions...open`, `o.open`).
+patterns = [
+  "fs::read(",
+  "fs::read_to_string(",
+  "fs::read_dir(",
+  "fs::write(",
+  "fs::create_dir(",
+  "fs::create_dir_all(",
+  "fs::rename(",
+  "fs::copy(",
+  "File::open(",
+  "File::create(",
+  "OpenOptions::new()",
+  ".open(",
+]
+
+# An entry may set `needs`: a text that must stand earlier in the same function (the probe that makes the call safe), so taking
+# the probe out fails the test. A line that names `fsgate::` is gated and needs no entry.
+
+[[allow]]
+file = "crates/ah-script/src/script/host.rs"
+function = "append_file"
+text = "std::fs::OpenOptions::new().append(true)"
+needs = "scoped_target("
+reason = "a write never runs on a helper: scoped_target answers None for a blocked place first"
+
+[[allow]]
+file = "crates/ah-script/src/script/host.rs"
+function = "scoped"
+text = "std::fs::rename(from, to)"
+needs = "scoped_target("
+reason = "both ends passed scoped_existing / scoped_target, which answer None for a blocked place"
+
+[[allow]]
+file = "crates/ah-script/src/script/host.rs"
+function = "scoped"
+text = "create_new(true)"
+needs = "scoped_target("
+reason = "behind scoped_target"
+
+[[allow]]
+file = "crates/ah-script/src/script/host.rs"
+function = "scoped"
+text = "std::fs::File::open(&path).and_then(|f| f.set_times"
+needs = "scoped_target("
+reason = "the touch of a file scoped_existing just allowed; the open is part of the write"
+
+[[allow]]
+file = "crates/ah-script/src/script/host.rs"
+function = "scoped_target"
+text = "std::fs::create_dir_all(parent)"
+needs = "scoped_blocked("
+reason = "made only after the root was asked"
+
+[[allow]]
+file = "crates/ah-script/src/script/host.rs"
+function = "open_flock_file"
+text = ".open(path)"
+reason = "called by flock_acquire on a path scoped_target returned"
+
+[[allow]]
+file = "crates/ah-script/src/script/host.rs"
+function = "write_fenced"
+text = "std::fs::read_to_string(wp)"
+needs = "scoped_target("
+reason = "a watched file scoped_target returned"
+
+[[allow]]
+file = "crates/ah-script/src/script/host_proc.rs"
+function = "proc_managed"
+text = "std::fs::read_to_string(path)"
+reason = "a /proc control-group file on Linux, never a payload path"
+
+[[allow]]
+file = "crates/ah-scan/src/checks/jsport/fsx.rs"
+function = "mkdir_p"
+text = "fs::create_dir_all"
+reason = "no caller in the engine; a caller must ask fsgate::blocked first"
+
+[[allow]]
+file = "crates/ah-scan/src/transcript/persist.rs"
+function = "write"
+text = "std::fs::create_dir_all(dir)"
+reason = "the engine own state directory"
+
+[[allow]]
+file = "crates/ah-scan/src/transcript/persist.rs"
+function = "read"
+text = "std::fs::read(&file)"
+reason = "the engine own state directory"
+
+[[allow]]
+file = "crates/ah-scan/src/transcript/persist.rs"
+function = "sweep"
+text = "std::fs::read_dir(dir)"
+reason = "the engine own state directory"
+
+[[allow]]
+file = "crates/ah-core/src/atomic.rs"
+function = "stage"
+text = "std::fs::OpenOptions::new()"
+reason = "the write half of an atomic write: scripted writes reach it behind scoped_target, the rest write engine state"
+
+[[allow]]
+file = "crates/ah-core/src/atomic.rs"
+function = "stage"
+text = "o.open(tmp.as_ref())"
+reason = "as above"
+
+[[allow]]
+file = "crates/ah-core/src/atomic.rs"
+function = "replace"
+text = "std::fs::rename(tmp.as_ref(), path.as_ref())"
+reason = "a rename of a file stage just made"
+
+[[allow]]
+file = "crates/ah-core/src/atomic.rs"
+function = "append_line"
+text = "std::fs::create_dir_all(d)"
+reason = "action logs in the engine state directory"
+
+[[allow]]
+file = "crates/ah-core/src/atomic.rs"
+function = "append_line"
+text = "std::fs::OpenOptions::new()"
+reason = "action logs in the engine state directory"
+
+[[allow]]
+file = "crates/ah-core/src/atomic.rs"
+function = "write_atomic"
+text = "std::fs::create_dir_all(d)"
+reason = "engine state files"

@@ -263,7 +263,7 @@ impl Index {
 
     /// Bring the index up to date with the file, reading only what was appended since the last call.
     pub fn refresh(&mut self) -> Result<Refresh, TranscriptError> {
-        let file = match File::open(&self.path) {
+        let file = match crate::fsgate::open(&self.path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(self.missing()),
             Err(e) => return Err(self.io(e)),
