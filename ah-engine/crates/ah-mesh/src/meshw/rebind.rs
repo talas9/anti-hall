@@ -147,9 +147,12 @@ pub struct Follow {
     own: String,
 }
 
-/// When each (workspace, recorded handle, caller's handle) was last judged; rows older than the interval are dropped.
-fn attempts() -> &'static Mutex<HashMap<(String, String, String), Instant>> {
-    static ATTEMPTS: OnceLock<Mutex<HashMap<(String, String, String), Instant>>> = OnceLock::new();
+/// One mailbox question: the workspace, the recorded handle and the caller's handle.
+type Question = (String, String, String);
+
+/// When each question was last judged; rows older than the interval are dropped.
+fn attempts() -> &'static Mutex<HashMap<Question, Instant>> {
+    static ATTEMPTS: OnceLock<Mutex<HashMap<Question, Instant>>> = OnceLock::new();
     ATTEMPTS.get_or_init(Mutex::default)
 }
 
