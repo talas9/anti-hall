@@ -34,6 +34,8 @@ fn quiet_answers() -> Answers {
 }
 
 fn setup(tag: &str) -> (std::path::PathBuf, Value) {
+    // the key hashes the defaults generation: load before the first key, as `applies` does in the daemon
+    crate::defaults::init().unwrap();
     let d = crate::testtmp::path(format!("ah-stopmemo-{tag}-{}", std::process::id()));
     crate::discard::harmless(std::fs::remove_dir_all(&d));
     std::fs::create_dir_all(&d).unwrap();
