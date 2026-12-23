@@ -1386,6 +1386,22 @@ value = 1
 min = 1
 max = 100
 
+[failure_nudge.read_only_verbs]
+doc = "Commands that only read, each with the exit codes it gives for nothing found. A failed call made only of these (and expected_failure.trivial_verbs) that ends with such a code and no read_only_error gets no nudge."
+value = { cd = [], sort = [], uniq = [], cut = [], head = [1], tail = [1], wc = [1], stat = [1], cat = [1], ps = [1], ls = [1, 2], find = [1], grep = [1], egrep = [1], fgrep = [1], ugrep = [1], rg = [1], pgrep = [1], which = [1] }
+
+[failure_nudge.read_only_unsafe]
+doc = "A command matching this is not read-only: find actions that change or run things, and output redirected to a file other than /dev/null."
+value = '\s-(?:delete|exec|execdir|ok|okdir|fprint\w*)\b|(?<![<>=-])[0-9]?>>?(?![&>])(?!\s*/dev/null\b)'
+
+[failure_nudge.read_only_error]
+doc = "Output of a read-only command that shows a real error, not a plain 'nothing found': the nudge stays."
+value = '\bpermission denied\b|\boperation not permitted\b|\bcommand not found\b|\bsyntax error\b|\bparse error\b|\b(?:unrecognized|invalid|illegal|unknown) (?:option|predicate|primary)\b|\busage:|\bbad substitution\b|\bcd: '
+
+[failure_nudge.nothing_found]
+doc = "A line saying nothing was found; required for a read-only exit code other than 1."
+value = '\bno such file or directory\b|\bno matches found\b'
+
 [failure_nudge.gate_key]
 doc = "The turn-gate key under which the once-per-turn state of this advisory is kept."
 value = "failure-root-cause-nudge"
@@ -1415,6 +1431,10 @@ value = "`)"
 [failure_nudge.msg_what]
 doc = "Advisory headline; {cmd} is the shown command part or empty."
 value = "this command failed{cmd}."
+
+[failure_nudge.msg_what_part]
+doc = "The claim when the failing part is known (the last statement of several). Placeholder: {cmd}."
+value = "this part of the command failed{cmd}."
 
 [failure_nudge.msg_instead]
 doc = "Advisory advice."
