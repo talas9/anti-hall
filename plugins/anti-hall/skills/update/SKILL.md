@@ -281,8 +281,7 @@ Modes:
      refreshed the liveness supervisor to `<version>`"). Fail-open: an install/
      refresh failure is reported, never fatal to the update. If NOT inside a
      DevSwarm session, do **not** install — just note it's available. (Safe to
-     do unprompted: the supervisor's automatic sweep never kills — killing is
-     only the separate on-demand `devswarm-recover` CLI. Defense in depth: the
+     do unprompted: the supervisor's automatic sweep never kills. Defense in depth: the
      installed daemon is inert without work — it only ever acts on descriptors
      under `~/.anti-hall/devswarm/workspaces/`, so it no-ops when DevSwarm isn't
      actually running.)

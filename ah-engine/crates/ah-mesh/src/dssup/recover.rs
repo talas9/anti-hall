@@ -1,5 +1,6 @@
 //! `ah-engine devswarm recover --id <ws> --request <id>`: the on-demand kill-and-resume of ONE workspace's session is REFUSED by the
-//! engine (owner decision F: there is no Node rollback of a kill, so the engine never kills or resumes a session). A request is still
+//! engine: the engine never stops a session on its own. Since 2026-12-23 it may do so when the owner or an entitled agent asks,
+//! through `agents stop --force`; this verb stays refused. A request is still
 //! checked first, so the refusal names the real problem when there is one: a caller that is not the owner's own session (the role
 //! matrix, then the automated-caller rule), an id that is not a plain workspace id, a request id that already ran, a descriptor
 //! without a worktree and a session, a workspace already recovered `maxRecoveries` times. Every request that passes those checks gets
@@ -108,7 +109,8 @@ fn decide(at: &Place, st: &Settings, id: &str, request: &str) -> Result<(Value, 
     if done >= max {
         return Err(refuse("max", defaults::render("devswarm_sup.msg_recover_max", &[("id", &id), ("n", &done), ("max", &max)])));
     }
-    // Owner decision F: the engine never kills or resumes a session, and there is no rollback of a kill. The request is refused here,
+    // The engine never stops a session on its own (since 2026-12-23 it may when the owner or an entitled agent asks, through
+    // `agents stop --force`), and there is no rollback of a kill. This request is refused here,
     // before the ledger or any process is touched, whatever `devswarm_sup.duties_off` says (an opt-out list is no authorisation for a
     // native kill). The kill-and-resume stays the on-demand Node recovery.
     Err(refuse("native_refused", defaults::text("devswarm_sup.msg_recover_native_refused").into()))

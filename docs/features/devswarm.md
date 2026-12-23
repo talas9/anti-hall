@@ -24,7 +24,7 @@ handles the parts that go wrong when many agents run at once.
 | **Messages** | The Primary and its children talk through one mailbox per session, kept by anti-hall (`ah-hook mesh send`, `inbox`, `roster`). DevSwarm's own messaging is blocked so nothing is lost or read twice. |
 | **One Primary** | There is one Primary per project. A new session takes the seat only when the holder has closed. |
 | **Visibility** | Each turn, the Primary sees a table of its workspaces: title, state, pull request, unread messages. It is not allowed to stop with unread or unanswered questions. |
-| **Recovery** | A stuck child is handled in layers: the child reports itself, a supervisor nudges it, then the Primary is told. The automatic path never kills a session; only the on-demand `devswarm-recover` command does. |
+| **Recovery** | A stuck child is handled in layers: the child reports itself, a supervisor nudges it, then the Primary is told. The automatic path never kills a session, and `ah-engine devswarm recover` is always refused. |
 | **Finishing** | A child that is merged runs `ah-hook mesh done`. When the merge is proven (its commit is on the default branch), the workspace is archived automatically (DevSwarm 2.5.3 or newer). Deleting archived workspaces needs your approval. |
 | **Ground truth** | anti-hall reads the DevSwarm app's own database (read-only) to know which workspaces exist, are archived, or have a pull request. |
 

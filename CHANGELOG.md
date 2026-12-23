@@ -28,6 +28,7 @@ the update.
 - The shared-tree note stays quiet for a brief that sends its agent to its own nested worktree (`.wt/x` and similar); a path only mentioned still counts as shared (T-1170).
 - The claim check reads "After that, X gets pushed and deployed to Y" as a plan, not as a claim that Y was deployed (T-1170).
 - A version or help call of the hook client (`ah-hook --version`, `--help`) is no longer refused as feeding the engine a hook event (T-1170).
+- Force-stop of a stuck Orca chat (T-1174): `ah-engine agents stop <orca session id> --force --reason "<text>"`, switched off by default (`agents.forceStop`) and not yet proven live; a subagent is refused. The documents no longer say that `devswarm recover` kills a session: the engine always refuses it.
 - The refusal of `account-usage` now starts with the command that reads the usage, `ah-engine codex-limit-status`; who may run either verb is unchanged (T-1170).
 - The merge check no longer pauses `git merge --ff-only origin/<branch>` (or upstream/): it only takes in work that is already pushed (T-1170).
 - Four guard false positives (T-1168): "must be fixed before/first" is no longer flagged as a guess; "never contact or deploy" no longer steers to the deployer; a bare leading `P0` to `P3` in a task subject is kept as the priority of the suggested subject; the ship-it gate ignores scratch and temp files outside the repository on edit and patch calls, as it already did for shell writes.
