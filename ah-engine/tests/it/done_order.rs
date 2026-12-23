@@ -51,18 +51,6 @@ impl Scratch {
         p
     }
 
-    /// `transcript("completed")` with the session also completing the tasks `ids`.
-    fn transcript_completing(&self, ids: &[&str]) -> PathBuf {
-        let p = self.transcript("completed");
-        let mut t = std::fs::read_to_string(&p).unwrap();
-        for id in ids {
-            let call = json!({"type": "tool_use", "id": format!("tc{id}"), "name": "TaskUpdate", "input": {"taskId": id, "status": "completed"}});
-            t.push_str(&format!("{}\n", json!({"type": "assistant", "message": {"id": format!("mc{id}"), "role": "assistant", "content": [call]}})));
-        }
-        std::fs::write(&p, t).unwrap();
-        p
-    }
-
     /// `ah-engine check <name>` on `payload` in the scratch HOME; stdout.
     fn check(&self, name: &str, payload: &Value, env: &[(&str, &str)]) -> String {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
@@ -125,10 +113,11 @@ impl Scratch {
         self.home().join(format!(".anti-hall/done-orders/done-{SID}.json"))
     }
 
-    /// Seed the completed-task record: task `id` first seen done `age_min` minutes ago, ordered `count` times, last `last_min` minutes ago.
+    /// Seed the completed-task record: task `id` first seen done `age_min` minutes ago, ordered `count` times, last `last_min` minutes ago,
+    /// and completed by this session (`here`, T-1180).
     fn seed(&self, id: &str, age_min: u128, count: u32, last_min: u128) {
         let now = now_ms();
-        let rec = json!({"ids": {id: {"first": (now - age_min * MIN) as u64, "count": count, "lastAt": (now - last_min * MIN) as u64}}});
+        let rec = json!({"ids": {id: {"first": (now - age_min * MIN) as u64, "count": count, "lastAt": (now - last_min * MIN) as u64}}, "here": {id: true}});
         std::fs::create_dir_all(self.record_path().parent().unwrap()).unwrap();
         std::fs::write(self.record_path(), rec.to_string()).unwrap();
     }
@@ -317,9 +306,9 @@ fn a_private_completed_id_never_orders_the_delete_of_a_teammates_pending_task_in
 fn in_a_shared_list_a_completed_task_another_owner_holds_is_not_ordered_but_an_unowned_one_is() {
     let s = Scratch::new("do-shared-owner");
     s.named_list("team-a", &[("completed", "mate"), ("completed", "")]);
-    let tr = s.transcript_completing(&["2"]);
+    let tr = s.transcript("completed");
     let now = now_ms();
-    let rec = json!({"ids": {"team-a/1": {"first": (now - 30 * MIN) as u64, "count": 0, "lastAt": 0}, "team-a/2": {"first": (now - 30 * MIN) as u64, "count": 0, "lastAt": 0}}});
+    let rec = json!({"ids": {"team-a/1": {"first": (now - 30 * MIN) as u64, "count": 0, "lastAt": 0}, "team-a/2": {"first": (now - 30 * MIN) as u64, "count": 0, "lastAt": 0}}, "here": {"team-a/1": true, "team-a/2": true}});
     std::fs::create_dir_all(s.record_path().parent().unwrap()).unwrap();
     std::fs::write(s.record_path(), rec.to_string()).unwrap();
     let out = s.prompt_env(&tr, &[("CLAUDE_CODE_TASK_LIST_ID", "team-a")]);
@@ -341,10 +330,11 @@ fn in_a_shared_list_a_completed_task_whose_owner_is_not_a_string_is_not_ordered_
         }
         std::fs::write(dir.join(format!("{n}.json")), rec.to_string()).unwrap();
     }
-    let tr = s.transcript_completing(&["3"]);
+    let tr = s.transcript("completed");
     let now = now_ms();
     let first = |_: u32| json!({"first": (now - 30 * MIN) as u64, "count": 0, "lastAt": 0});
-    let rec = json!({"ids": {"team-a/1": first(1), "team-a/2": first(2), "team-a/3": first(3)}});
+    let rec =
+        json!({"ids": {"team-a/1": first(1), "team-a/2": first(2), "team-a/3": first(3)}, "here": {"team-a/1": true, "team-a/2": true, "team-a/3": true}});
     std::fs::create_dir_all(s.record_path().parent().unwrap()).unwrap();
     std::fs::write(s.record_path(), rec.to_string()).unwrap();
     let out = s.prompt_env(&tr, &[("CLAUDE_CODE_TASK_LIST_ID", "team-a")]);
@@ -369,7 +359,8 @@ fn the_completion_line_in_a_shared_list_skips_a_task_another_owner_holds() {
     let tr = s.transcript("completed");
     let out = s.task_update_env(&tr, &[("CLAUDE_CODE_TASK_LIST_ID", "team-a")]);
     assert!(!out.contains("status=deleted"), "a teammate's task is never ordered deleted at completion: {out}");
-    assert!(!s.record_path().exists(), "no record is started for it");
+    let rec: Value = serde_json::from_str(&std::fs::read_to_string(s.record_path()).unwrap()).unwrap();
+    assert!(rec["ids"].get("team-a/1").is_none(), "no order record is started for it: {rec}");
 }
 
 #[test]
@@ -528,15 +519,47 @@ impl Scratch {
     }
 }
 
-/// T-1180: the store keeps the completed tasks of earlier sessions across a /clear; only what this session created or completed is ordered.
+/// T-1180: the store keeps the completed tasks of earlier sessions across a /clear. A task already completed when this session first saw the
+/// list is never ordered; #1, which this session completed, still is. #2 has an old order record and nothing else (a missing first sight).
 #[test]
 fn a_completed_task_of_an_earlier_session_is_never_ordered_deleted() {
     let s = Scratch::new("do-earlier");
-    s.store(&["completed", "completed"]); // #2 is not in this session's transcript
+    s.store(&["completed", "completed"]);
     let tr = s.transcript("completed");
     let first = json!({"first": (now_ms() - 30 * MIN) as u64, "count": 0, "lastAt": 0});
     std::fs::create_dir_all(s.record_path().parent().unwrap()).unwrap();
-    std::fs::write(s.record_path(), json!({"ids": {"1": first, "2": first}}).to_string()).unwrap();
+    std::fs::write(s.record_path(), json!({"ids": {"1": first, "2": first}, "here": {"1": true}}).to_string()).unwrap();
+    let out = s.prompt(&tr);
+    assert!(out.contains(ORDER) && !out.contains("#2"), "{out}");
+}
+
+/// T-1180: 25 completed tasks of earlier sessions and no record yet give neither an order nor a prune hold at Stop.
+#[test]
+fn completed_tasks_found_at_the_first_sight_hold_nothing() {
+    let s = Scratch::new("do-first-sight");
+    s.store(&["completed"; 25]);
+    let tr = s.transcript("completed");
+    s.enforce_block();
+    let out = s.prompt(&tr);
+    assert!(!out.contains("status=deleted"), "{out}");
+    let out = s.check("task-guard", &stop(&s, &tr), &[]);
+    assert!(!out.contains("\"decision\":\"block\""), "{out}");
+}
+
+/// T-1180: after a /clear the first prompt (no transcript yet) takes the first sight; a subagent then completes the carried-over #1. It is
+/// this session's and is ordered once it is old enough; #2, completed before the first sight, is not.
+#[test]
+fn a_carried_over_task_a_subagent_completes_is_ordered_deleted() {
+    let s = Scratch::new("do-carried");
+    s.store(&["pending", "completed"]);
+    s.prompt(&s.dir.join("not-written-yet.jsonl"));
+    s.store(&["completed", "completed"]);
+    let tr = s.transcript("completed");
+    let p = json!({"hook_event_name": "PostToolUse", "tool_name": "TaskUpdate", "session_id": SID, "agent_id": "worker-1", "cwd": s.dir.join("proj"), "transcript_path": tr, "tool_input": {"taskId": "1", "status": "completed"}});
+    s.check("tasklist-hygiene", &p, &[]);
+    let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(s.record_path()).unwrap()).unwrap();
+    rec["ids"] = json!({"1": {"first": (now_ms() - 30 * MIN) as u64, "count": 0, "lastAt": 0}});
+    std::fs::write(s.record_path(), rec.to_string()).unwrap();
     let out = s.prompt(&tr);
     assert!(out.contains(ORDER) && !out.contains("#2"), "{out}");
 }
@@ -549,10 +572,11 @@ fn in_a_named_list_a_completed_task_owned_by_an_agent_of_this_session_is_ordered
     let s = Scratch::new("do-own-owner");
     s.named_list("anti-hall", &[("completed", "fix-df1"), ("completed", "someone-elses-agent"), ("completed", "main"), ("completed", "")]);
     s.track_agents(&[("a000000000000001", "fix-df1")]);
-    let tr = s.transcript_completing(&["4"]);
+    let tr = s.transcript("completed");
     let now = now_ms();
     let first = json!({"first": (now - 30 * MIN) as u64, "count": 0, "lastAt": 0});
-    let rec = json!({"ids": {"anti-hall/1": first, "anti-hall/2": first, "anti-hall/3": first, "anti-hall/4": first}});
+    let here = json!({"anti-hall/1": true, "anti-hall/2": true, "anti-hall/3": true, "anti-hall/4": true});
+    let rec = json!({"ids": {"anti-hall/1": first, "anti-hall/2": first, "anti-hall/3": first, "anti-hall/4": first}, "here": here});
     std::fs::create_dir_all(s.record_path().parent().unwrap()).unwrap();
     std::fs::write(s.record_path(), rec.to_string()).unwrap();
     let out = s.prompt_env(&tr, &[("CLAUDE_CODE_TASK_LIST_ID", "anti-hall")]);
@@ -574,22 +598,26 @@ fn in_a_named_list_a_completed_task_owned_by_an_agent_of_this_session_is_ordered
 #[test]
 fn a_task_owned_by_another_sessions_agent_in_the_same_project_is_never_ordered_deleted() {
     let s = Scratch::new("do-other-session");
-    // task #1 is the one this session's transcript created (`transcript`); #2 belongs to another session's agent
+    // #1 belongs to this session's agent, #2 to another session's agent
     s.named_list("anti-hall", &[("completed", "fix-df1"), ("completed", "executor")]);
     let proj = s.dir.join("proj").to_string_lossy().into_owned();
     s.track_rows(&[("a000000000000001", "executor", "OTHER-SESSION"), ("a000000000000002", "fix-df1", SID)], &proj);
     let tr = s.transcript("completed");
     let first = json!({"first": (now_ms() - 30 * MIN) as u64, "count": 0, "lastAt": 0});
     std::fs::create_dir_all(s.record_path().parent().unwrap()).unwrap();
-    std::fs::write(s.record_path(), json!({"ids": {"anti-hall/1": first, "anti-hall/2": first}}).to_string()).unwrap();
+    std::fs::write(
+        s.record_path(),
+        json!({"ids": {"anti-hall/1": first, "anti-hall/2": first}, "here": {"anti-hall/1": true, "anti-hall/2": true}}).to_string(),
+    )
+    .unwrap();
     let out = s.prompt_env(&tr, &[("CLAUDE_CODE_TASK_LIST_ID", "anti-hall")]);
     assert!(out.contains("1 completed task(s) still listed: TaskUpdate status=deleted #1"), "only this session's own agent's task: {out}");
     assert!(!out.contains("#2"), "another session's agent's task is not ours: {out}");
 }
 
 /// GH #794 review r3: a NAME is not ownership. Two sessions share one named list and each has an agent called `worker`; the tracker shows this
-/// session's `worker`, so a name check alone adopts the other session's `worker` task too. Only a task this session's own transcript created
-/// or updated (#1 here; #2 was made by the other session) is adopted.
+/// session's `worker`, so a name check alone adopts the other session's `worker` task too. Only a task a hook of this session saw completed
+/// (#1 here; #2 was completed by the other session) is adopted.
 #[test]
 fn a_same_named_agent_of_another_session_does_not_make_its_task_ours() {
     let s = Scratch::new("do-same-name");
@@ -598,8 +626,8 @@ fn a_same_named_agent_of_another_session_does_not_make_its_task_ours() {
     let tr = s.transcript("completed");
     let first = json!({"first": (now_ms() - 30 * MIN) as u64, "count": 0, "lastAt": 0});
     std::fs::create_dir_all(s.record_path().parent().unwrap()).unwrap();
-    std::fs::write(s.record_path(), json!({"ids": {"anti-hall/1": first, "anti-hall/2": first}}).to_string()).unwrap();
+    std::fs::write(s.record_path(), json!({"ids": {"anti-hall/1": first, "anti-hall/2": first}, "here": {"anti-hall/1": true}}).to_string()).unwrap();
     let out = s.prompt_env(&tr, &[("CLAUDE_CODE_TASK_LIST_ID", "anti-hall")]);
-    assert!(out.contains("1 completed task(s) still listed: TaskUpdate status=deleted #1"), "the task this session created: {out}");
+    assert!(out.contains("1 completed task(s) still listed: TaskUpdate status=deleted #1"), "the task this session completed: {out}");
     assert!(!out.contains("#2"), "the other session's same-named agent's task is not ours: {out}");
 }
