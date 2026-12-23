@@ -207,3 +207,53 @@ test('T-1170: a task held under its bare title is never projected out of the nat
   assert.deepEqual([...request.remove, ...request.restore].filter((r) => r.id === '1'), []);
   assert.equal(h.ctx.liveTasks[0].content, 'Low one', 'the reader\'s rows are not rewritten');
 });
+
+// T-1184: a session without a native list yet is read from its transcript, where a create without a result stands under its tool call id.
+const PENDING = 'toolu_01abc';
+const post = (h, tool, input, id) => {
+  const notices = [];
+  const next = h.ctx.twPost({ session_id: 's1', transcript_path: '/t', cwd: '/r', tool_response: id ? { task: { id, subject: input.subject } } : undefined }, tool, input, notices);
+  return { next, notices };
+};
+const INDEX = 'T-∞ Backlog: 1 more (1 P1) · next: none · run /anti-hall:tasks-reconcile';
+
+test('T-1184: a pending create is not a task: a backlog line does not meet itself, a real second one is still refused', () => {
+  const h = context();
+  h.ctx.liveTasks = [{ id: PENDING, content: INDEX, status: 'pending' }];
+  assert.equal(h.create(INDEX), null);
+  h.ctx.liveTasks = [{ id: '8', content: INDEX, status: 'pending' }];
+  assert.ok(h.create(INDEX).what.includes('8'));
+});
+
+test('T-1184: the first creates of a session bind no saved row to a tool call id, and the first task is proven as created here', () => {
+  const h = context();
+  h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: true });
+  h.seed('s1', [row(3, 'Ship', { state: 'window' }), row(4, 'Dock', { state: 'window' })], { resumed: true });
+  const batch = ['T-3 [P2] Ship', 'T-4 [P2] Dock', 'T-9 [P1] New'];
+  h.ctx.liveTasks = batch.map((content, i) => ({ id: PENDING + i, content, status: 'pending' }));
+  for (const subject of batch) assert.equal(h.create(subject), null, 'one message loads the saved tasks and adds one: ' + subject);
+  assert.deepEqual(h.saved('s1').tasks.map((t) => t.id), ['', '', '']);
+  assert.equal(h.saved('s1').resumed, true, 'loaded only when the tasks are really in the list');
+  h.ctx.liveTasks = [{ id: '1', content: batch[0], status: 'pending' }];
+  post(h, 'TaskCreate', { subject: batch[0] }, '1');
+  assert.equal(h.saved('s1').tasks[0].createdBy, 's1');
+});
+
+test('T-1184: a new task before any saved one is loaded is still refused', () => {
+  const h = context();
+  h.seed('s1', [row(3, 'Ship', { state: 'window' })], { resumed: true });
+  h.ctx.liveTasks = [{ id: PENDING, content: 'T-9 [P1] New', status: 'pending' }];
+  assert.equal(told(h.create('T-9 [P1] New')), 'T-3 [P2] Ship');
+});
+
+test('T-1184: a saved row that carries a tool call id can be created and survives a resume; a native id is still a saved record', () => {
+  const h = context();
+  h.seed('s1', [row(5, 'Stuck', { state: 'window', id: PENDING }), row(6, 'Real', { state: 'window', id: '7' })]);
+  assert.equal(h.create('T-5 [P2] Stuck'), null);
+  assert.ok(h.create('T-6 [P2] Real').what);
+  const r = context();
+  r.files[cfg['codex_handover.state_dir'] + '/' + cfg['codex_handover.resume_state_prefix'] + 's1.json'] = JSON.stringify({ handoverFile: '/r/h/old/HANDOVER.md' });
+  r.seed('old', [row(5, 'Stuck', { state: 'window', id: PENDING, reservedAt: 1, reservedBy: 'old' })]);
+  assert.equal(r.create('T-9 [P1] New'), null);
+  assert.deepEqual(r.saved('s1').tasks.map((t) => [t.n, t.state]), [[5, 'backlog'], [9, 'window']]);
+});

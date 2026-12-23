@@ -156,10 +156,14 @@ function twNameSaved(st, live, session) {
   });
 }
 
-// The saved window rows a resumed session has still to load.
-function twUnloaded(st, liveN) {
-  var S = twStates();
-  return st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && liveN[it.n] !== true && !it.id; });
+// The saved window rows a resumed session has still to load. With `session`, a row this session is creating right now (its reservation
+// is fresh) is left out: the creates of one message are judged before the first of them is in the list.
+function twUnloaded(st, liveN, session) {
+  var S = twStates(), now = ah.clock.now();
+  return st.tasks.filter(function (it) {
+    if (it.archived === true || it.state !== S.window || liveN[it.n] === true || it.id) return false;
+    return !(session !== undefined && it.reservedBy === session && twUnconfirmed(it) && !twExpired(it, now));
+  });
 }
 
 // The refusal that names the saved subjects to load; `instead` is the instruction key that carries the first of them.
@@ -176,13 +180,18 @@ function twSid(p) {
   try { return ahHost.tasksStoreSession(ah.home(), s) || s; } catch (e) { return s; }
 }
 
-// The session's live task list (finished ones included), or null when it cannot be read exactly.
+// True for an id the harness gave a task. A create still without a result stands in the transcript under its tool call id: this very
+// call and its neighbours of the same message, or a refused one. None of them is a task.
+function twNative(id) { return jx.re('task_window.native_id_re').test(String(id)); }
+
+// The session's live task list (finished ones included), or null when it cannot be read exactly. A session without a native list yet is
+// read from the transcript, so the creates without a result are left out here.
 function twLive(p) {
   var tp = p.transcript_path;
   if (typeof tp !== 'string' || tp === '') return null;
   var r = tk.tasksOf(ah.home(), p.session_id, tp, 'state');
   if (!r || r.unsure || r.unreadable || !Array.isArray(r.tasks)) return null;
-  return r.tasks.slice();
+  return r.tasks.filter(function (t) { return twNative(t.id); });
 }
 
 // {root, rel} of the session's store, or null (no absolute working directory, no project root, no usable session id).
@@ -205,6 +214,14 @@ function twReadAbs(abs, sid) {
   if (raw === null) { twMetric('store_unreadable'); return null; }
   var r = jx.parse(raw);
   if (r.unsure || r.invalid || !jx.isObj(r.v) || r.v.format !== ah.cfgNum('task_window.store_format') || !Array.isArray(r.v.tasks)) { twMetric('store_unreadable'); return null; }
+  // a row bound to a tool call id (written before twLive left them out) was never tied to a task: read as a saved row without an id
+  r.v.tasks.forEach(function (it) {
+    if (!jx.isObj(it) || !it.id || twNative(it.id)) return;
+    it.id = '';
+    delete it.reservedAt;
+    delete it.reservedBy;
+    delete it.reservedIds;
+  });
   return { absent: false, v: r.v };
 }
 
@@ -591,7 +608,7 @@ function twPreRun(p, tool, inp, box) {
     var base = st0 || twNew(sid), keepN = !isCreate && target !== null ? twParse(target.content) : null;
     var whatFormat = twR('what_format', { subject: tk.oneLine(subject, ah.cfgNum('task_window.title_max')), max: ah.settings.num('ctxbudget.set_h_task_subject') });
     // a resumed session with saved tasks still to load is told their subjects, not a new number (unless this is one of them)
-    var missing = isCreate && base.resumed === true ? twUnloaded(base, twLiveNs((live || []).filter(tk.isOpen))) : [];
+    var missing = isCreate && base.resumed === true ? twUnloaded(base, twLiveNs((live || []).filter(tk.isOpen)), p.session_id) : [];
     var full = twNorm(twTitleOf(subject, Number.MAX_SAFE_INTEGER).title);
     if (missing.length > 0 && twSavedAs(base, live, [full], id) === null) return twDrift(base, missing, 'block_format', twR('what_drift', { missing: String(missing.length) }), 'instead_create');
     var s = twSuggest(base, live, subject, keepN !== null ? keepN.n : null, isCreate ? '' : id, function (b, t, own) { return twHintN(sid, b, t, own); });
@@ -696,7 +713,7 @@ function twPreRun(p, tool, inp, box) {
       write();
       // T-1184: a saved row holds the number, no live task does, and rows are still to load: the load order below would refuse the next
       // free number, so that order answers here, this number's row first
-      var left = holder === '' && st.resumed === true ? twUnloaded(st, liveN) : [];
+      var left = holder === '' && st.resumed === true ? twUnloaded(st, liveN, p.session_id) : [];
       if (left.length > 0) {
         left.sort(function (a, b) { return (a.n === pr.n ? 0 : 1) - (b.n === pr.n ? 0 : 1); });
         return twDrift(st, left, 'block_drift', twR('what_drift', { missing: String(left.length) }), 'instead_drift');
@@ -721,9 +738,9 @@ function twPreRun(p, tool, inp, box) {
     if (st.resumed === true) {
       // T-331: only a row a create can load is demanded. A row with a saved native id is loaded while that id is live (under any
       // number); when it is not, the saved-record refusal above takes its create and tasks-reconcile or its archive restores it.
-      var missing = twUnloaded(st, liveN);
-      if (missing.length === 0) { st.resumed = false; dirty = true; }
-      else if (!missing.some(function (it) { return it.n === pr.n; })) {
+      var missing = twUnloaded(st, liveN, p.session_id), saved0 = twUnloaded(st, liveN);
+      if (saved0.length === 0) { st.resumed = false; dirty = true; }
+      else if (missing.length > 0 && !saved0.some(function (it) { return it.n === pr.n; })) {
         write(); // the refused create itself is not saved
         return twDrift(st, missing, 'block_drift', twR('what_drift', { missing: String(missing.length) }), 'instead_drift');
       }
@@ -858,8 +875,9 @@ function thLive(p) {
   if (typeof tp !== 'string' || tp === '') return null;
   var r = tk.tasksOf(ah.home(), p.session_id, tp, 'state');
   if (!r || r.unsure || r.unreadable || !Array.isArray(r.tasks)) return null;
-  var done = cb.c('ctxbudget.hb_done_statuses');
-  return r.tasks.filter(function (t) { return done.indexOf(String(t.status)) < 0; });
+  var done = cb.c('ctxbudget.hb_done_statuses'), self = typeof p.tool_use_id === 'string' ? p.tool_use_id : '';
+  // this create itself may already stand in the transcript under its tool call id: it is counted by the caller
+  return r.tasks.filter(function (t) { return done.indexOf(String(t.status)) < 0 && (self === '' || String(t.id) !== self); });
 }
 
 // The breaches of the call as {sub, subMax, open, budget}; a field is null when not breached or not known.

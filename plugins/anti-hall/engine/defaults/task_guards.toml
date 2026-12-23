@@ -2536,6 +2536,10 @@ value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene 
 doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_live_as, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy, pair_boost, dead_root, save_failed_allowed, saved_title)."
 value = { kind = "counter", unit = "events", labels = ["action"] }
 
+[task_window.native_id_re]
+doc = "Regex source of a task id the harness gives (a number). A create without a result yet, or a refused one, stands in the transcript under its tool call id: such an entry is not a task, takes no saved row and never counts as a second backlog line."
+value = '^\d+$'
+
 [task_window.native_store_owner_field]
 doc = "Native backlog-index metadata field identifying the owning canonical project task-store path. An index owned by another project makes native projection decline safely."
 value = "antiHallTaskStore"
