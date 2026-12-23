@@ -313,7 +313,7 @@ pub fn write_atomic_with(home: &str, rel: &str, text: &str, leave_temp: bool) ->
     let Some(cur) = scoped_target(home, rel, text.len(), false)? else {
         // a directory where the file goes: the Node writers stage their temporary file and fail at the rename, which leaves it behind
         let there = Path::new(home).join(rel);
-        if leave_temp && std::fs::symlink_metadata(&there).is_ok_and(|m| m.is_dir()) {
+        if leave_temp && std::fs::symlink_metadata(&there).is_ok_and(|m| m.is_dir()) && !scoped_blocked(home) {
             crate::discard::harmless(crate::atomic::write_styled(&there, text, style)); // keep: the rename is expected to fail
         }
         return Ok(false);
@@ -397,8 +397,16 @@ fn live_project_root(root: &str) -> bool {
     same(root, &home) || std::fs::symlink_metadata(Path::new(root).join(defaults::text("taskkit.git_entry"))).is_ok()
 }
 
-/// Validate a scoped write target and prepare its directory: `Err` for a policy violation, `Ok(None)` for an I/O failure,
-/// `Ok(Some(path))` for the file to write.
+/// Whether a scoped call under `home` would reach a guarded place that does not open (T-1181): asked before anything is created,
+/// opened or listed there, because a write is never run on a helper (an abandoned one would land later). The write root may be a
+/// link the owner set up, so it is asked as well.
+fn scoped_blocked(home: &str) -> bool {
+    let root = Path::new(home);
+    crate::fsgate::blocked(root).is_some() || crate::fsgate::blocked(&root.join(defaults::text("script.write_root"))).is_some()
+}
+
+/// Validate a scoped write target and prepare its directory: `Err` for a policy violation, `Ok(None)` for an I/O failure or a
+/// blocked place, `Ok(Some(path))` for the file to write.
 fn scoped_target(home: &str, rel: &str, len: usize, want_dir: bool) -> rquickjs::Result<Option<PathBuf>> {
     settings::file_cache_clear(); // a write under the state directory may change a settings file this call read
     if !paths::is_absolute(home) {
@@ -416,6 +424,9 @@ fn scoped_target(home: &str, rel: &str, len: usize, want_dir: bool) -> rquickjs:
     }
     if !live_project_root(home) {
         crate::discard::note("state.dead_root", &defaults::render("script.msg_dead_root", &[("root", &home)]));
+        return Ok(None);
+    }
+    if scoped_blocked(home) {
         return Ok(None);
     }
     let root: PathBuf = Path::new(home).join(parts[0]);
@@ -879,12 +890,16 @@ pub fn state_read(home: &str, rel: &str) -> rquickjs::Result<Option<String>> {
     if std::fs::metadata(&path).map_or(true, |m| !m.is_file() || m.len() > cap) {
         return Ok(None);
     }
-    Ok(std::fs::read(&path).ok().map(crate::checks::guardkit::text::lossy_owned))
+    Ok(crate::fsgate::read(&path).ok().map(crate::checks::guardkit::text::lossy_owned))
 }
 
 /// `stateRemove(rel)`: delete ONE regular file under the state root (the scoped path rules; a link, a directory or an absent
-/// file is left alone). `true` when the file is gone (an absent file is the goal state).
+/// file is left alone). `true` when the file is gone (an absent file is the goal state); `false` in a blocked place.
 pub fn state_remove(home: &str, rel: &str) -> rquickjs::Result<bool> {
+    // said here: a blocked place must not read as "the file is already gone"
+    if scoped_blocked(home) {
+        return Ok(false);
+    }
     let Some(path) = scoped_existing(home, rel)? else { return Ok(true) };
     match std::fs::symlink_metadata(&path) {
         Ok(m) if m.file_type().is_file() => Ok(std::fs::remove_file(&path).is_ok()),
@@ -903,7 +918,7 @@ pub fn state_sweep(home: &str, dir_rel: &str, prefix: &str, max_age_ms: f64, max
         return Err(refused(defaults::text("script.write_why_path")));
     }
     let Some(dir) = scoped_existing(home, dir_rel)? else { return Ok(0.0) };
-    let Ok(rd) = std::fs::read_dir(&dir) else { return Ok(0.0) };
+    let Ok(rd) = crate::fsgate::read_dir(&dir) else { return Ok(0.0) };
     let now = now_ms();
     let mut old: Vec<(f64, PathBuf)> = Vec::new();
     for e in rd.flatten() {
@@ -923,7 +938,7 @@ pub fn state_sweep(home: &str, dir_rel: &str, prefix: &str, max_age_ms: f64, max
 }
 
 /// The path of an EXISTING-or-not target under the state root, validated like [`scoped_target`] but creating nothing; a link at
-/// any existing part below the root is a refusal. `Ok(None)` when the path does not exist.
+/// any existing part below the root is a refusal. `Ok(None)` when the path does not exist or its place is blocked.
 fn scoped_existing(home: &str, rel: &str) -> rquickjs::Result<Option<PathBuf>> {
     settings::file_cache_clear();
     if !paths::is_absolute(home) {
@@ -935,6 +950,9 @@ fn scoped_existing(home: &str, rel: &str) -> rquickjs::Result<Option<PathBuf>> {
     let parts: Vec<&str> = rel.split('/').collect();
     if parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..") || parts[0] != defaults::text("script.write_root") {
         return Err(refused(defaults::text("script.write_why_path")));
+    }
+    if scoped_blocked(home) {
+        return Ok(None);
     }
     let mut cur = Path::new(home).join(parts[0]);
     for part in parts.iter().skip(1) {
