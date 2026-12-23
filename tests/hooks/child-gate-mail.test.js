@@ -28,7 +28,7 @@ function session(identity, s) {
   let out;
   const ah = {
     cfg: C, cfgNum: C, env: { get: (k) => (k === 'HOME' ? '/h' : null) }, unable() {}, metric() {}, commit() {}, sha1: (x) => x, clock: { now: () => now },
-    settings: { bool: () => true, num: (k) => C(k).default, enum: () => 'auto', skipped: () => false },
+    settings: { bool: (k) => !(s.off || []).includes(k), num: (k) => C(k).default, enum: () => 'auto', skipped: () => false },
     fs: { isFile: (p) => p in files, lstat: (p) => (p in files ? {} : null), realpath: (p) => p, readdir: () => [], isDir: () => false },
     path: { resolveAbs: (x) => x }, repo: { context: () => ({ root: null }) },
     state: { writeAtomic: (r, b) => { files['/h/' + r] = b; return true; } },
@@ -36,7 +36,13 @@ function session(identity, s) {
     harness: {
       name: () => 'orca', inWorkspace: () => true, envIdentity: (f) => identity[f] ?? null, opIs: () => false,
       opDefault: (op, arg) => ('opDefault' in s ? s.opDefault : op === 'msg.inbox' && arg in inboxOp.defaults ? String(inboxOp.defaults[arg]) : null),
-      run: (op) => { out.calls.push(op); return op === 'msg.inbox' ? s.inbox : s.peek || failed; },
+      run: (op) => {
+        // calls: the mailbox reads; lookups: the lineage and mail lookups
+        (op === 'msg.inbox' || op === 'msg.peek' ? out.calls : out.lookups).push(op);
+        if (op === 'msg.inbox') return s.inbox;
+        if (op === 'msg.peek') return s.peek || failed;
+        return s.ops && op in s.ops ? s.ops[op] : answer([]); // the lineage and mail lookups: nothing found
+      },
     },
   };
   const gate = load(['devswarm-child-gate.js'], {
@@ -54,7 +60,7 @@ function session(identity, s) {
   return () => {
     const beat = '/h/.anti-hall/devswarm/heartbeats/child.json';
     if (s.beat) files[beat] = JSON.stringify({ id: 'child', ts: now }); else delete files[beat];
-    out = { calls: [], what: '', body: '' };
+    out = { calls: [], lookups: [], what: '', body: '' };
     const r = gate.decide({ session_id: 's', cwd: '/w' }, { plugin_root: '/r' }, 'Stop');
     out.block = !!r.exact && r.exact.out !== '';
     return out;
@@ -143,4 +149,45 @@ test('unread mail keeps two reminders of its own, and an unreadable mesh store t
   assert.equal(stopLate().block, false);
   const store = session(CHAT, { inbox: answer([]), beat: true, durableUnknown: true });
   assert.deepEqual([store(), store(), store()].map((o) => o.block), [true, true, false]);
+});
+
+// T-1188: under Orca, mail to the parent is a report.
+const ago = (ms) => new Date(1.8e12 - ms).toISOString();
+const row = (id, from, to, at = 60000, thread = null) => ({ id, from, to, thread, at: ago(at) });
+const OWN = 'orca_session_id:c-1', DAD = 'orca_session_id:p-1';
+const lineage = (mail) => ({
+  'agent.list': answer([{ session_id: 'c-1', worktree_id: 'w-c' }, { session_id: 'p-1', worktree_id: 'w-p' }, { session_id: 's-1', worktree_id: 'w-s' }]),
+  'terminal.list': answer([{ handle: 'term_p', worktree_id: 'w-p' }]),
+  'workspace.info': answer([{ id: 'w-c', parent: 'w-p' }]),
+  'msg.log': mail,
+});
+const owed = (s) => session(CHAT, { inbox: answer([]), ...s })();
+
+test('a message or a threaded reply to the parent is a report', () => {
+  for (const mail of [
+    [row('a', OWN, DAD)],
+    [row('a', OWN, 'term_p')],
+    [row('b', OWN, 'run:r1', 60000, 'q'), row('q', DAD, OWN, 120000)],
+    [row('b', OWN, DAD, 60000, 'q'), row('q', DAD, OWN, 120000)],
+  ]) assert.equal(owed({ ops: lineage(answer(mail)) }).block, false, JSON.stringify(mail));
+});
+
+test('other mail is no report', () => {
+  for (const mail of [
+    [],
+    [row('a', OWN, 'orca_session_id:s-1')],
+    [row('a', OWN, 'run:r1')],
+    [row('a', OWN, DAD, 3600000)],
+    [row('a', DAD, OWN)],
+    [row('b', OWN, 'run:r1', 60000, 'q'), row('q', 'orca_session_id:s-1', OWN, 120000)],
+    [row('b', OWN, 'orca_session_id:s-1', 60000, 'q'), row('q', DAD, OWN, 120000)],
+  ]) assert.equal(owed({ ops: lineage(answer(mail)) }).what, 'workspace duty unfinished: no heartbeat or report sent.', JSON.stringify(mail));
+});
+
+test('a failed mail lookup does not hold the report duty; the setting off asks no lookup', () => {
+  assert.equal(owed({ ops: lineage(failed) }).block, false);
+  assert.equal(owed({ ops: { 'agent.list': failed } }).block, false);
+  const off = owed({ ops: lineage(answer([row('a', OWN, DAD)])), off: ['devswarm_gates.sw_orca_mail'] });
+  assert.equal(off.block, true);
+  assert.deepEqual(off.lookups, []);
 });
