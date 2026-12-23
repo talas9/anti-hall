@@ -26,8 +26,8 @@ ah-engine uninstall-statusline [--user|--project] [--purge-base]
 The uninstaller tries these cleanup strategies in order:
 
 1. If `~/.anti-hall/base-statusline.json` exists, restore that command as the
-   `statusLine.command` and remove the base config file unless `--purge-base`
-   says otherwise.
+   `statusLine.command`. The base config file is kept unless you pass
+   `--purge-base`.
 2. Else if `<settings>.bak-antihall` exists, restore the prior settings file.
 3. Else remove only the old anti-hall `statusLine` entry.
 

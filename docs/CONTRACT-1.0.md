@@ -10,46 +10,51 @@ right and this document gets a fix.
 
 | Surface | Count | Source of truth |
 |---|---|---|
-| Settings keys | 333 in 21 sections | `plugins/anti-hall/engine/defaults/settings_cli.toml` |
+| Settings keys | 523 in 26 sections | `plugins/anti-hall/engine/defaults/settings_cli.toml` |
 | `ah-hook mesh` verbs | 47 | `ah-hook mesh` (the `run()` switch; `help` lists it) |
 | Other user-facing CLIs | 6 | `settings.js`, `doctor.js`, `update.js`, `migrate-state.js`, `capability-scan.js` |
-| Hook scripts | 91 (119 registrations, 13 events; re-counted at 0.312.0) | `plugins/anti-hall/hooks/hooks.registry.json` (`hooks.json` itself is one thin trigger per event, generated from the engine's dispatch table) |
-| Codex hook scripts | 68 (82 registrations, 8 events; re-counted at 0.312.0) | `plugins/anti-hall/codex/hooks/hooks.registry.json` (`hooks.json`: one thin trigger per event) |
-| Skills | 38 Claude, 41 Codex (re-counted at 0.312.0) | `plugins/anti-hall/skills/`, `plugins/anti-hall/codex/skills/` |
+| Hook scripts | 97 (127 registrations, 13 events; re-counted at 0.316.0) | `plugins/anti-hall/hooks/hooks.registry.json` (`hooks.json` itself is one thin trigger per event, generated from the engine's dispatch table) |
+| Codex hook scripts | 73 (88 registrations, 8 events; re-counted at 0.316.0) | `plugins/anti-hall/codex/hooks/hooks.registry.json` (`hooks.json`: one thin trigger per event) |
+| Skills | 39 Claude, 42 Codex (re-counted at 0.316.0) | `plugins/anti-hall/skills/`, `plugins/anti-hall/codex/skills/` |
 
 ## 1. Settings keys
 
-**Schema:** `plugins/anti-hall/engine/defaults/settings_cli.toml`. Each entry has `key`, `type`
-(`boolean`, `number`, `string`, `enum`, `csv`, `object`), `default`, and optionally `env`,
-`values`, `min`/`max`, `legacy`, `pluginOption`, `advanced`, `locked`, `homeOnly`. A key is
+**Schema:** `plugins/anti-hall/engine/defaults/settings_cli.toml`. Each entry has `section`, `key`, `type`
+(`boolean`, `number`, `string`, `enum`, `csv`, `object`), `default`, `description`, and optionally `env`,
+`values`, `min`/`max`, `advanced`, `locked`, `safetyNote`. A key is
 addressed as `<section>.<key>` (for example `safety.gitGuard`, `devswarm.autoArchive.mode`).
 
 | Section | Label | Keys | Headline keys (keep a native `/config` row) |
 |---|---|---|---|
-| `autoHandover` | Auto Handover | 10 | `enabled`, `pct` |
-| `guards` | Guards | 75 | `modelRouting` |
+| `autoHandover` | Auto Handover | 20 | `enabled`, `pct` |
+| `autoRotate` | Auto Rotate | 4 | |
+| `guards` | Guards | 176 | `modelRouting` |
 | `safety` | Safety Guards | 4 | `gitGuard`, `commandGuard`, `editGuard`, `swarmGuard` |
-| `context` | Context Injections | 22 | |
+| `context` | Context Injections | 42 | |
 | `maintenance` | Maintenance | 5 | |
-| `agents` | Agent tracker | 4 | |
+| `agents` | Agent tracker | 17 | |
+| `nudges` | Nudge ladder | 5 | |
 | `versionAlerts` | Version Alerts | 3 | |
 | `updates` | Updates / Maintenance | 5 | |
-| `limitConserve` | Limit Conservation | 3 | `mode` |
-| `jev` | Jev (semantic decision engine) | 35 | `enabled` |
+| `limitConserve` | Limit Conservation | 4 | `mode` |
+| `jev` | Jev (semantic decision engine) | 37 | `enabled` |
 | `jevCascade` | Jev cascade | 21 | |
 | `jevIntegrations` | Jev integration | 21 | |
-| `devswarm` | DevSwarm | 93 | `supervisorMode` |
-| `statusline` | Statusline | 2 | |
+| `devswarm` | DevSwarm | 115 | `supervisorMode` |
+| `cm` | Code Mode workers | 1 | |
+| `statusline` | Statusline | 4 | |
 | `codexNudge` | Codex Nudge | 2 | |
 | `procwatch` | Process watch | 8 | |
-| `resourceWatch` | Resource watch | 9 | |
-| `diskWatch` | Disk watch | 7 | |
-| `engine` | Engine | 2 | |
+| `resourceWatch` | Resource watch | 10 | |
+| `diskWatch` | Disk watch | 11 | |
+| `install` | Installation | 1 | |
+| `engine` | Engine | 3 | |
+| `diagnostics` | Diagnostics | 2 | |
 | `defects` | Defects | 1 | |
 | `taskstate` | Task list | 1 | |
 
-Of the 333 keys: 176 are `advanced` (hidden from `settings.js show` without `--all`), 253
-have an env override, 14 are `locked` (safety keys), 3 are `homeOnly`. The full list with
+Of the 523 keys: 256 are `advanced` (hidden from `ah-hook settings show` without `--all`)
+and 18 are `locked` (safety keys). The full list with
 defaults is [GUIDE.md, "Every setting"](./GUIDE.md#every-setting).
 
 **Precedence** (the engine settings resolver, `ah-hook settings get`),
@@ -138,7 +143,7 @@ and so does the `unknown command:` error, so neither can drift from the dispatch
 | `ah-hook settings` | `show [--section K] [--all]`, `get <s.k>`, `set <s.k> <v> [--confirmed]`, `reset <s.k> [--confirmed]`, `judge on\|off\|status`, `trust-command-allow [<repo>]`, `trust-edit-allow [<repo>]` | `--json` on every verb; a gated write returns `{ok:false, needsConfirmation:true, warning}`; exit 1 on error |
 | `ah-hook doctor` | plain (read-only), `--check`, `--repair` (alias `--fix`), `--dry-run`, `--quiet`, `--migrations-only`, `--logs`, `--confirmed` (only with `--prune-cache`) | exit 0 when every check passes, 1 otherwise |
 | `ah-hook update` | plain (full update), `--check` (no pull, no writes) | first stdout line is one JSON status object (test-only `ANTIHALL_MARKETPLACE_DIR` aside) `{installed, latest, updated, cacheSynced, action, ingestHeal?, reconcile?, harnessRegistered?}`; exit 1 only on a hard STOP (dirty clone, non-fast-forward) |
-| `ah-hook migrate` | `[dir]`, `--planning`, `--mark-read`, `--restore-planning [--dir <wt>]` | copy-only; originals never deleted |
+| `ah-hook migrate` | `[--dry-run] [--home <dir>] [--cwd <dir>] [--plugin-root <dir>]` | the migration report; `--dry-run` writes nothing |
 | `ah-hook capability-scan` | plain (human), `--json` | `--json` prints only the JSON report |
 | `ah-hook coordinator-work-baseline` | `<transcript.jsonl> [--from-line N] [--cwd DIR] [--json]` | `--json` prints `{calls, work, share, attemptedShare, wouldNudge, wouldBlock}` |
 
@@ -147,8 +152,8 @@ and so does the `unknown command:` error, so neither can drift from the dispatch
 each with `--apply`); their names are stable, their report text is not.
 `update.js --post-pull-only` is an internal re-exec handshake, not a public flag.
 
-**Skill names** are stable too: `/anti-hall:<name>` for the 38 Claude skills and
-`anti-hall-<name>` for the 41 Codex skills. Renaming or removing one is MAJOR.
+**Skill names** are stable too: `/anti-hall:<name>` for the 39 Claude skills and
+`anti-hall-<name>` for the 42 Codex skills. Renaming or removing one is MAJOR.
 
 ## 3. Hook contracts
 
@@ -171,7 +176,7 @@ output). "Setting" is the key that turns the hook off (section 1). "Skip" is the
 | `verify-first-subagent` | SubagentStart | context | `context.verifyFirstSubagent` | `verify-first-subagent` | no |
 | `verify-first-full` | SessionStart | context | `context.verifyFirstSession` | — | yes |
 | `verify-first-orch` | SessionStart | context | `context.verifyFirstOrchestration` | — | yes |
-| `orch-on-spawn` | PreToolUse (Agent\|Task\|Workflow) | context | `context.verifyFirstOrchestration` | `orch-on-spawn` | no |
+| `orch-on-spawn` | PreToolUse (Agent\|Task\|Workflow; Codex: spawn_agent) | context | `context.verifyFirstOrchestration` | `orch-on-spawn` | yes (spawn_agent) |
 | `devswarm-child-role` | SessionStart | context | `devswarm.childRole` | — | yes |
 | `version-alert` | SessionStart | context | `versionAlerts.antiHall` | `version-alert` | yes |
 | `fable-availability` | SessionStart | context | none (not toggleable) | — | no |
@@ -207,7 +212,7 @@ output). "Setting" is the key that turns the hook off (section 1). "Skip" is the
 | `edit-guard` | PreToolUse(Write/Edit/MultiEdit/NotebookEdit; Codex: apply_patch) | block, context | `safety.editGuard` | `edit-guard` | yes (apply_patch) |
 | `inbox-read-guard` | PreToolUse(Read) | block | `devswarm.inboxReadGuard` | `devswarm-read-guard` | no |
 | `model-routing-guard` | PreToolUse(Agent), PreToolUse(Task) | block, context | `guards.modelRouting` | `model-routing-guard` | no |
-| `swarm-guard` | PreToolUse(Agent), PreToolUse(Task) | block, context | `safety.swarmGuard` | `swarm-guard` | no |
+| `swarm-guard` | PreToolUse(Agent), PreToolUse(Task); Codex: spawn_agent | block, context | `safety.swarmGuard` | `swarm-guard` | yes (spawn_agent) |
 | `phase-tracker` | PreToolUse(Agent), PreToolUse(Task) | record | none (not toggleable) | — | no |
 | `devswarm-comms-guard` | PreToolUse(SendMessage) | block, context | `devswarm.commsGuard` | `devswarm-comms-guard` | no |
 | `ask-guard` | PreToolUse(AskUserQuestion) | block, context | `guards.questionAgentsNote`, `guards.noBlockingQuestions` (opt-in), `guards.denyChildQuestions`, `guards.denyPrimaryQuestions` | `ask-guard` | no |
@@ -324,7 +329,7 @@ scripts** (`codex/hooks/hooks.json` points at `${PLUGIN_ROOT}/hooks/*.js`).
 
 | Difference | Reason |
 |---|---|
-| 18 hooks are Claude-only (the "no" rows in section 3) | Per-hook reasons: `codex-nudge` is self-referential inside Codex, `scan-throttle` is not yet ported, `coordinator-work-guard` waits on a verified Codex PostToolUse payload and coordinator detection, `output-verify-guard` reads Claude's `tool_response` shape. The rest follow from Codex surface gaps: it has no `TaskCreated`/`TaskCompleted`/`SessionEnd`/`PostToolUseFailure` event (it does fire `SubagentStart`, with `agent_id`/`agent_type`: a captured codex-cli 0.160.0 payload and `codex-rs/hooks/src/events/session_start.rs` at rust-v0.160.0; `verify-first-subagent` is not registered there yet because its Codex payload has no tests), reports file edits only as `apply_patch` (edit-guard, api-guard and ship-it-guard's existence gate run there; shell writes bypass them), and has no `Agent`, `Task`, `Read`, `SendMessage`, `AskUserQuestion` or `TaskStop` matcher |
+| 17 "no" rows in section 3 are Claude-only (24 of the 97 Claude hook scripts are not registered on Codex; not all have a row) | Per-hook reasons: `codex-nudge` is self-referential inside Codex, `scan-throttle` is not yet ported, `coordinator-work-guard` waits on a verified Codex PostToolUse payload and coordinator detection, `output-verify-guard` reads Claude's `tool_response` shape. The rest follow from Codex surface gaps: it has no `TaskCreated`/`TaskCompleted`/`SessionEnd`/`PostToolUseFailure` event (it does fire `SubagentStart`, with `agent_id`/`agent_type`: a captured codex-cli 0.160.0 payload and `codex-rs/hooks/src/events/session_start.rs` at rust-v0.160.0; `verify-first-subagent` is not registered there yet because its Codex payload has no tests), reports file edits only as `apply_patch` (edit-guard, api-guard and ship-it-guard's existence gate run there; shell writes bypass them), and its only agent-tool matcher is `spawn_agent` (none for `Task`, `Read`, `SendMessage`, `AskUserQuestion` or `TaskStop`) |
 | No `/config` on Codex | locked keys use `--confirmed` or the env var |
 | `deadly-loop-multi` is Claude-only | it multiplies the Claude trio |
 | Codex-only skills: `anti-hall-context-conserve`, `anti-hall-model-policy`, `anti-hall-omc`, `anti-hall-omx` | Codex-side orchestration and routing guidance |

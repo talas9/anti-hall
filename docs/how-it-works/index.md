@@ -36,7 +36,9 @@ engine client ──socket──▶ ah-engine (one resident process per user)
 This replaced one Node.js process per hook per tool call. The engine's design notes
 measured the nine pre-tool hooks of a Bash call at about 409 MB of memory combined and
 187 ms of CPU, most of it Node's own start-up. The engine answers from one long-lived
-process of about 5 MB, through a client of about 2 MB.
+process, through a client of about 2 MB. That daemon has grown since: its recorded
+median memory footprint over one day is 170.6 MB (the note on
+`diagnostics.budget_mem_mb`).
 
 ## The plugin owns the rules
 
