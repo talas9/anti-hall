@@ -866,6 +866,7 @@ function opAdvisory(payload) {
   if (ah.env.get(child) === ah.cfg('handovers.child_value')) return 'allow';
   if (!ah.settings.bool('handovers.setting')) return 'allow';
   if (!hhOpen(payload.cwd)) return 'allow';
+  if (ah.fs.blocked(hh.root) !== null) return 'allow'; // unreadable is not missing: no advisory about files that cannot be seen (T-1181)
   var now = hhNow(), reg = hhRegistry(), ent = reg.projects[hh.root], dirty = false;
   if (!ent || now - ent.seen >= ah.cfgNum('handovers.registry_refresh_ms')) { ent = reg.projects[hh.root] = { seen: now, advised: ent ? ent.advised : '' }; dirty = true; }
   var c = hhCheck(true), n = hhCountable(c.problems);

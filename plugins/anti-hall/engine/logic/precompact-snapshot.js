@@ -202,7 +202,12 @@ function psSnapshot(p, gap) {
     var size = ah.fs.size(tp), tail = size === null || size === 0 ? null : ah.fs.readTail(tp, ah.cfgNum('codex_handover.transcript_tail_bytes'));
     if (tail !== null) lines = tail.split('\n');
   }
-  var handover = ho.newestHandover(root, sessionId), dir = root + '/' + today + '/' + sessionId, n = 1, names = ah.fs.readdir(dir) || [];
+  var handover = ho.newestHandover(root, sessionId), dir = root + '/' + today + '/' + sessionId, n = 1, names = ah.fs.readdir(dir);
+  // a folder that is there but does not list (T-1181) could hold snapshots: no new name, so none is ever written over
+  if (names === null) {
+    if (ah.fs.isDir(dir)) { ah.unable('precompact-snapshot:unlisted', 'abandoned'); return null; }
+    names = [];
+  }
   for (var i = 0; i < names.length; i++) {
     var m = ho.precompactRe.exec(names[i]);
     if (m) {
@@ -224,6 +229,6 @@ function psSnapshot(p, gap) {
   // a cut through a surrogate pair leaves half of it; Node's file write turns a lone half into U+FFFD, and so does this
   body = body.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
   var name = today + '/' + sessionId + '/' + ah.cfg('codex_handover.precompact_prefix') + n + ah.cfg('codex_handover.md_suffix');
-  try { ah.state.op(repoRoot, 'write', ah.cfg('codex_handover.handovers_dir') + '/' + name, body); } catch (e) { return null; }
+  try { if (!ah.state.op(repoRoot, 'write', ah.cfg('codex_handover.handovers_dir') + '/' + name, body)) return null; } catch (e) { return null; }
   return root + '/' + name;
 }

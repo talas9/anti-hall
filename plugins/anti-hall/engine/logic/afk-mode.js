@@ -200,7 +200,8 @@ function afkSession(p, f, now) {
   var pr = afkProgress(p, sid, now), path = pr !== null ? pr.abs : '';
   if (pr !== null) {
     var mark = afkR(ah.cfg('afk.marker_text'), { epoch: f.epoch, iso: new Date(Number(f.since) || now).toISOString(), how: f.how });
-    try { ah.state.op(pr.root, 'append', pr.rel, mark); } catch (e) { path = ''; }
+    // a marker that was not written (a blocked place answers false) leaves no path to report
+    try { if (!ah.state.op(pr.root, 'append', pr.rel, mark)) path = ''; } catch (e) { path = ''; }
   }
   s = { epoch: f.epoch, progress: path, reminded: now, reminders: 0, nudge: null, nudged: false, blocks: 0 };
   afkWrite(rel, s);
