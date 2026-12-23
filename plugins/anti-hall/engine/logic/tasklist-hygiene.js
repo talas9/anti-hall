@@ -277,11 +277,12 @@ function twFind(st, n) {
 
 function twWaiting(it) { var S = twStates(); return it.state === S.backlog || it.state === S.blocked; }
 
-// The top task of the backlog that can be worked (not blocked), by priority then number; null when none.
-function twTop(st, exceptN) {
+// The top task of the backlog that can be worked (not blocked), by priority then number; null when none. `toCreate`: only a row a create
+// can load; one with a native id comes back from its archive.
+function twTop(st, exceptN, toCreate) {
   var S = twStates(), best = null;
   st.tasks.forEach(function (it) {
-    if (it.state !== S.backlog || it.n === exceptN) return;
+    if (it.state !== S.backlog || it.n === exceptN || (toCreate && it.id)) return;
     if (best === null || it.p < best.p || (it.p === best.p && it.n < best.n)) best = it;
   });
   return best;
@@ -742,6 +743,8 @@ function twPreRun(p, tool, inp, box) {
     // a saved record whose native id is archived or missing
     if (mine !== null && mine.id && holder === '' && twNorm(mine.title) === twNorm(pr.title)) {
       write();
+      // displaced by the window and archived whole: the projection restores it, a create would be a second task
+      if (mine.state === S.backlog && mine.createdBy === p.session_id) return twBlock('block_dup', twR('what_existing_waiting', { n: String(mine.n) }), twR('instead_existing_waiting', { n: String(mine.n) }));
       return twBlock('block_dup', twR('what_existing', { n: String(mine.n) }), twR('instead_existing', { skill: twC('reconcile_skill') }));
     }
     // a resumed session loads its saved window first
@@ -864,13 +867,15 @@ function twPost(p, tool, inp, notices) {
         });
       } else if (ah.cfg('taskstate.done_statuses').indexOf(status) >= 0) freed = prior[id] === S.window;
     }
-    if (twRank(st, live.filter(tk.isOpen), twAgentRows(p), p.session_id, sid !== p.session_id)) dirty = true;
+    var open = live.filter(tk.isOpen), agents = twAgentRows(p), shared = sid !== p.session_id;
+    if (twRank(st, open, agents, p.session_id, shared)) dirty = true;
     if (rd.absent && st.tasks.length === 0) return ''; // nothing to keep yet
     ah.commit();
     if (dirty && !twWrite(sp, st)) { notices.push(twR('what_projection_failed', { skill: twC('reconcile_skill') })); return ''; }
     var projectionNotice = twProject(p, sp, st, live);
     if (projectionNotice !== '') notices.push(projectionNotice);
-    var top = freed ? twTop(st, null) : null;
+    // a list over the window has no free slot after one task less
+    var top = freed && twWindowCount(st, open, agents, shared) < ah.settings.num('task_window.size_setting') ? twTop(st, null, true) : null;
     if (top === null) return '';
     twMetric('slot_free');
     return twSubject(top.n, top.p, top.title);

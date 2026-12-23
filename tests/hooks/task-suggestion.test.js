@@ -304,3 +304,24 @@ test('T-1184: the backlog line counts what the list does not show: a visible blo
   post(h, 'TaskUpdate', { taskId: '1' });
   assert.equal(request.backlog, null);
 });
+
+test('T-1184: a finished task orders the next saved one only when a slot is really free and a create can load it', () => {
+  const free = (n, tasks) => {
+    const h = context();
+    h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: true });
+    const busy = Array.from({ length: n }, (_, i) => i + 1);
+    h.seed('s1', busy.map((k) => row(k, 'Busy ' + k, { state: 'window', id: String(k), createdBy: 's1' })).concat(tasks));
+    h.ctx.liveTasks = busy.map((k) => ({ id: String(k), content: `T-${k} [P2] Busy ${k}`, status: k === n ? 'completed' : 'in_progress' }));
+    return post(h, 'TaskUpdate', { taskId: String(n), status: 'completed' }).next;
+  };
+  assert.equal(free(6, [row(20, 'Next')]), '', 'six in work, one done: the window is still full');
+  assert.equal(free(5, [row(20, 'Next')]), 'T-20 [P2] Next');
+  assert.equal(free(5, [row(20, 'Archived', { id: '40', createdBy: 'other' })]), '', 'a create of it would be refused');
+});
+
+test('T-1184: a create of a task the window moved out is told that it comes back; another saved record is still to be recovered', () => {
+  const h = context();
+  h.seed('s1', [row(7, 'Mine', { id: '5', createdBy: 's1' }), row(8, 'Other', { id: '6' })]);
+  assert.ok(h.create('T-7 [P2] Mine').instead.includes('comes back by itself'));
+  assert.ok(h.create('T-8 [P2] Other').instead.includes(cfg['task_window.reconcile_skill']));
+});

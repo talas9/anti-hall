@@ -2416,6 +2416,14 @@ value = "T-{n} already has a saved native task record."
 doc = "Recover the saved task through reconciliation instead of replacing its confirmed native identity."
 value = "Run {skill} to recover the existing task."
 
+[task_window.what_existing_waiting]
+doc = "Refusal of a create for a task this session made and the window moved to the backlog with its full native record; `{n}` the task."
+value = "T-{n} waits in the backlog with its full record."
+
+[task_window.instead_existing_waiting]
+doc = "Do instead for task_window.what_existing_waiting; `{n}` the task."
+value = "go on with the open tasks: T-{n} comes back by itself when a slot is free."
+
 [task_window.what_live_as]
 doc = "Refusal (T-331) when a create names a saved task whose native id is live under another number: the create would make a second native task of the live one. `{n}` the created number, `{m}` the live task's number (its native id when its subject has none)."
 value = "T-{n} is live as T-{m}."
