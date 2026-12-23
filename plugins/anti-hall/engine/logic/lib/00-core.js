@@ -359,7 +359,8 @@ var text = {
     return t.replace(/\{([^{}]*)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(args, n) ? String(args[n]) : m; });
   },
   // Visible text has one leading icon, at most two lines and at most 250 UTF-16 units.
-  // Full context, exceptions and consent instructions belong only in the saved details.
+  // Full context, exceptions and consent instructions belong only in the saved details. One exception: a message with p.keepInstead
+  // (the task load order, T-1184) keeps its action whole and may run past the length bound.
   plain: function (s) {
     return text.clean(s).replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u2300-\u27BF\uFE0F\u200D]/g, '').replace(/`/g, '').trim();
   },
