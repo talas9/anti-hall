@@ -9037,7 +9037,7 @@ fn guard_projection_keeps_partial_lines_pending_and_recomputes_undated_activity(
 }
 
 #[test]
-#[ignore = "matched cold, warm, registry change and tracker save CPU measurement"]
+#[ignore = "matched cold, warm, registry change, tracker save and two-folder CPU measurement"]
 fn guard_projection_live_size_cpu() {
     // Synthetic fixture only. Match the observed serialized sizes while keeping
     // the cost of the nested strings and their Vec storage in both copies.
@@ -9046,19 +9046,24 @@ fn guard_projection_live_size_cpu() {
     const ROUNDS: u64 = 10;
     let h = home("guard-cpu");
     let e = env(&h, now0());
-    let folder = h.to_string_lossy().into_owned();
+    let folders = [h.join("a"), h.join("b")].map(|path| {
+        std::fs::create_dir_all(&path).unwrap();
+        path.to_string_lossy().into_owned()
+    });
+    let [folder, peer] = &folders;
+    let scoped = folders.len() * SELECTED;
     let mut st = State::default();
     for i in 0..ROWS {
         let id = format!("agent-{i}");
         let path = sess(&h, &id);
-        if i < SELECTED {
+        if i < scoped {
             // Keep tail sizes independent of the scratch directory name.
-            write(&path, &vec![prompt(e.now_ms, ""); if i < 3 { 8000 } else { 25 }]);
+            write(&path, &vec![prompt(e.now_ms, ""); if i % SELECTED < 3 { 8000 } else { 25 }]);
         }
         let mut a = Agent {
             id: id.clone(),
             parent: "other".into(),
-            cwd: if i < SELECTED { folder.clone() } else { String::new() },
+            cwd: folders.get(i / SELECTED).cloned().unwrap_or_default(),
             kind: kind_name("subagent").into(),
             path: path.to_string_lossy().into_owned(),
             ..Default::default()
@@ -9077,7 +9082,7 @@ fn guard_projection_live_size_cpu() {
         }
         st.agents.insert(id, a);
     }
-    let selected_bytes = |st: &State| {
+    let selected_bytes = |st: &State, folder: &str| {
         let rows: BTreeMap<_, _> = st.agents.iter().filter(|(_, a)| a.cwd == folder).collect();
         serde_json::to_vec(&rows).unwrap().len()
     };
@@ -9086,66 +9091,100 @@ fn guard_projection_live_size_cpu() {
     let pad = |a: &mut Agent, extra: usize| {
         a.files = vec!["f".repeat((extra + 1) / 32 - 3); 32];
     };
-    let extra = (1_150_000 - selected_bytes(&st)) / SELECTED;
-    for a in st.agents.values_mut().filter(|a| a.cwd == folder) {
-        pad(a, extra);
+    for scope in &folders {
+        let extra = (1_150_000 - selected_bytes(&st, scope)) / SELECTED;
+        for a in st.agents.values_mut().filter(|a| a.cwd == *scope) {
+            pad(a, extra);
+        }
+        assert!(selected_bytes(&st, scope).abs_diff(1_150_000) < SELECTED * 32);
     }
-    let extra = (17_100_000 - serde_json::to_vec(&st).unwrap().len()) / (ROWS - SELECTED);
-    for a in st.agents.values_mut().filter(|a| a.cwd != folder) {
+    let extra = (17_100_000 - serde_json::to_vec(&st).unwrap().len()) / (ROWS - scoped);
+    for a in st.agents.values_mut().filter(|a| a.cwd.is_empty()) {
         pad(a, extra);
     }
     let bytes = serde_json::to_vec(&st).unwrap().len();
-    let selected = selected_bytes(&st);
-    assert!(bytes.abs_diff(17_100_000) < ROWS * 32 && selected.abs_diff(1_150_000) < SELECTED * 32);
+    let selected = selected_bytes(&st, folder);
+    assert!(bytes.abs_diff(17_100_000) < ROWS * 32);
     let cap = defaults::num("agent_tracker.guard_cache_entry_bytes") as usize;
-    let read = || {
+    let read = |folder: &str| {
         let start = crate::limits::thread_cpu_us();
-        let rows = guard_rows(&e, "s", "", &folder);
+        let rows = guard_rows(&e, "s", "", folder);
         (crate::limits::thread_cpu_us() - start, rows)
     };
-    let snapshot = || guard_probe::snapshot(&e, "s", "", &folder).expect("the selected rows must fit");
+    let snapshot = |folder: &str| guard_probe::snapshot(&e, "s", "", folder).expect("the selected rows must fit");
     let (mut cold, mut warm, mut registry, mut save, mut advanced) = (0, 0, 0, 0, 0);
     let mut peak = 0;
     for _ in 0..ROUNDS {
         register(&h, std::process::id(), "other-session", "busy", e.now_ms);
         save_state(&e, &st);
-        guard_probe::evict(&e, "s", "", &folder);
-        let (us, expected) = read();
+        guard_probe::evict(&e, "s", "", folder);
+        let (us, expected) = read(folder);
         cold += us;
         assert_eq!(expected.len(), SELECTED);
-        let first = snapshot();
+        let first = snapshot(folder);
         peak = peak.max(first.bytes());
         assert_eq!(first.tails(), SELECTED, "entry {} of {cap} bytes", first.bytes());
-        let (us, rows) = read();
+        let (us, rows) = read(folder);
         warm += us;
         assert_eq!(rows, expected);
         register(&h, std::process::id(), "other-session", "idle", e.now_ms);
-        let (us, rows) = read();
+        let (us, rows) = read(folder);
         registry += us;
         assert_eq!(rows, expected);
-        assert!(first.same_projection(&snapshot()));
+        assert!(first.same_projection(&snapshot(folder)));
         let a = st.agents.get_mut("agent-0").unwrap();
         a.seen += MIN;
         save_state(&e, &st);
-        let (us, rows) = read();
+        let (us, rows) = read(folder);
         save += us;
         assert_eq!(rows, expected);
-        assert!(first.same_tail(&snapshot(), "agent-0"));
+        assert!(first.same_tail(&snapshot(folder), "agent-0"));
         // A tick that actually consumed one transcript changes its seed.
         // The other large tail must still survive this save.
         let mut tick = st.clone();
         facts::ingest(tick.agents.get_mut("agent-0").unwrap(), e.now_ms);
         save_state(&e, &tick);
-        let (us, rows) = read();
+        let (us, rows) = read(folder);
         advanced += us;
         assert_eq!(rows, expected);
-        let next = snapshot();
+        let next = snapshot(folder);
         peak = peak.max(next.bytes());
         assert_eq!(next.tails(), SELECTED);
         assert!(!first.same_tail(&next, "agent-0"));
         assert!(first.same_tail(&next, "agent-1"));
     }
+    // Both scopes fit together. Counting the old and new A at once would
+    // cross soft and evict B. Check identity as well as the returned rows.
+    save_state(&e, &st);
+    let (_, expected) = read(folder);
+    let (_, expected_peer) = read(peer);
+    assert_eq!(expected_peer.len(), SELECTED);
+    let second = snapshot(peer);
+    assert_eq!(second.tails(), SELECTED);
+    let soft = defaults::num("mem.guard_rows_soft_bytes") as usize;
+    let path = sess(&h, "agent-3");
+    let (mut refresh, mut untouched) = (0, 0);
+    for _ in 0..ROUNDS {
+        let first = snapshot(folder);
+        let pos = std::fs::metadata(&path).unwrap().len();
+        append(&path, &[prompt(e.now_ms, "")]);
+        let (us, rows) = read(folder);
+        refresh += us;
+        assert_eq!(rows, expected);
+        let updated = snapshot(folder);
+        let pair = updated.bytes() + second.bytes();
+        assert!(pair < soft && pair + first.bytes() >= soft, "pair {pair}, replaced {}, soft {soft}", first.bytes());
+        assert!(first.same_seeds(&updated));
+        assert_eq!(updated.read_from("agent-3"), Some(pos));
+        assert!(!first.same_tail(&updated, "agent-3"));
+        let (us, rows) = read(peer);
+        untouched += us;
+        assert_eq!(rows, expected_peer);
+        assert!(second.same_projection(&snapshot(peer)), "refreshing one folder evicted its peer");
+        peak = peak.max(updated.bytes()).max(second.bytes());
+    }
     assert!(peak <= cap);
+    eprintln!("two-folder CPU us/call append={} unchanged={} peer_bytes={}", refresh / ROUNDS, untouched / ROUNDS, second.bytes());
     eprintln!("{bytes} bytes, {ROWS} agents, {selected} selected bytes, {SELECTED} transcripts, peak entry {peak}/{cap} bytes, {ROUNDS} rounds");
     eprintln!(
         "CPU us/call cold={} warm={} unrelated_registry={} tracker_save={} advanced_offset={}",
