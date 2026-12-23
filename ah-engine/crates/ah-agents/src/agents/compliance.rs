@@ -253,9 +253,14 @@ fn orphaned(t: &Task, st: &State, a: &Agent) -> bool {
         && (!running_children(st, a) || !(t.owner.is_empty() || owner_is_session(st, a, &t.owner)))
 }
 
-/// Whether an item's wording says it is set aside (`nudges.parallel_parked`): no work to dispatch.
-pub(super) fn parked(text: &str) -> bool {
-    defaults::list("nudges.parallel_parked").into_iter().any(|p| regex::Regex::new(p).is_ok_and(|r| r.is_match(text)))
+/// The patterns of `nudges.parallel_parked`. Compiled once per evaluation by the caller, never kept, so a changed config is read.
+pub(super) fn parked_patterns() -> Vec<regex::Regex> {
+    defaults::list("nudges.parallel_parked").into_iter().filter_map(|p| regex::Regex::new(p).ok()).collect()
+}
+
+/// Whether an item's wording says it is set aside: no work to dispatch.
+pub(super) fn parked(patterns: &[regex::Regex], text: &str) -> bool {
+    patterns.iter().any(|r| r.is_match(text))
 }
 
 /// Open tasks whose blockers are all closed (or gone) that nobody works on: pending with no owner, or in progress and orphaned, with no
@@ -265,13 +270,15 @@ pub fn dispatchable<'a>(tasks: &'a [Task], st: &State, a: &Agent, now: u64) -> V
     let (open, closed) = (c.get("open_statuses").map(V::strings).unwrap_or_default(), c.get("closed_statuses").map(V::strings).unwrap_or_default());
     let shut = |id: &String| tasks.iter().find(|t| t.id == *id).is_none_or(|t| closed.contains(&t.status.as_str()));
     let cover = covered(a, now);
+    // built only when a task gets past every cheaper test
+    let set_aside = std::cell::OnceCell::new();
     tasks
         .iter()
         .filter(|t| {
             !held_now(t, st, a)
-                && !parked(&t.subject)
                 && t.blocked.iter().all(shut)
                 && ((open.contains(&t.status.as_str()) && (t.owner.is_empty() || owner_done(st, a, &t.owner))) || (!cover && orphaned(t, st, a)))
+                && !parked(set_aside.get_or_init(parked_patterns), &t.subject)
         })
         .collect()
 }
