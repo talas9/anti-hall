@@ -894,6 +894,25 @@ fn a_home_path_program_is_not_advised_unchecked_but_a_home_path_script_is_still_
     assert!(code == 2 && err.contains("credited.sh"), "credited script under $HOME is blocked: code={code} stdout={out} stderr={err}");
 }
 
+/// T-1184: a string inside `python3 -c` that mentions a push is rescanned as shell, and its `//` comment lines read as programs run
+/// by path. A folder cannot be executed, so they draw no "not checked" advisory; a real push in the string and a script the call
+/// writes and runs are still judged.
+#[test]
+fn a_comment_line_in_a_rescanned_string_is_no_script() {
+    let e = Env::new("slashword");
+    let (work, _) = pushed_repo(&e);
+    let w = work.to_str().unwrap();
+    e.warm();
+    // the `>` matters: a word ending in "/" has an empty file name, which any redirection in the call used to match as "written here"
+    let cmd = format!("python3 -c 'x = len(\"\"\"{P} notes\n// first\n/// second\n/ third\n\"\"\") > 0'");
+    let (out, err, code) = e.hook_in(&cmd, w);
+    assert!(code == 0 && !out.contains("not checked") && err.is_empty(), "silent: code={code} stdout={out} stderr={err}");
+    let (out, err, code) = e.hook_in(&format!("python3 -c 'import os; os.system(\"git {P} --force\")'"), w);
+    assert_eq!(code, 2, "a forced push in the string is refused: stdout={out} stderr={err}");
+    let (out, err, code) = e.hook_in("cat > x.sh <<'EOF'\necho hi\nEOF\n./x.sh", w);
+    assert!(code == 0 && out.contains("not checked"), "a script this call writes is advised: code={code} stdout={out} stderr={err}");
+}
+
 /// An inert mention of credit text (a comment line, a grep of a pattern, a script that never commits or pushes) is no credit
 /// line: only a script that commits, tags, merges or pushes AND carries the text where it can reach a message is refused.
 #[test]
