@@ -2929,15 +2929,15 @@ var dord = {
   },
   event: function (name) { ah.advisory(ah.cfg('metric.tasklist_hygiene').advisory_kind, ah.cfg('done_order.events')[name]); },
   count: function (name, n) { for (var i = 0; i < n; i++) dord.event(name); },
-  // The record of one session: {ids, before, here, made, list}; anything missing or unreadable is empty, so the next `view` takes a new first
-  // sight.
+  // The record of one session: {ids, before, here, made, created, list}; anything missing or unreadable is empty, so the next `view` takes a new
+  // first sight.
   load: function (rel) {
     var o = null;
     var map = function (v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
     // a refused path or a state directory that cannot be read throws: the guards this call also runs must still answer
     try { var raw = ah.state.readText(rel); o = raw === null ? null : JSON.parse(raw); } catch (e) { o = null; }
     o = map(o);
-    return { ids: map(o.ids), before: map(o.before), here: map(o.here), made: map(o.made), list: typeof o.list === 'string' ? o.list : '' };
+    return { ids: map(o.ids), before: map(o.before), here: map(o.here), made: map(o.made), created: map(o.created), list: typeof o.list === 'string' ? o.list : '' };
   },
   save: function (rel, rec) {
     // bounded: the newest max_entries order records and marks are kept (the 7-day prune only drops whole stale files). `before` is never
@@ -2957,7 +2957,7 @@ var dord = {
       ids = kept;
     }
     var ok = false;
-    try { ok = ah.state.writeAtomic(rel, JSON.stringify({ ids: ids, before: rec.before, here: newest(rec.here), made: newest(rec.made), list: rec.list })); } catch (e) { ok = false; }
+    try { ok = ah.state.writeAtomic(rel, JSON.stringify({ ids: ids, before: rec.before, here: newest(rec.here), made: newest(rec.made), created: newest(rec.created), list: rec.list })); } catch (e) { ok = false; }
     if (ok) gk.pruneStale(ah.cfg('done_order.dir'), ah.cfg('done_order.file_prefix'));
     return ok;
   },
@@ -2972,16 +2972,17 @@ var dord = {
   },
   // What this session knows of its task list, from ONE read of the store, with the record brought up to date: the first sight of a list
   // puts its completed tasks into `before`; a task seen not done is a new life of its id and leaves `before` and `here`; `completed` (the
-  // id a hook of this session just saw completed) goes into `here`, `made` (one it saw created or updated) into `made`. Another list has ids
-  // of its own, so both marks are dropped when the list changes. Nothing is taken as a first sight from a read that is not exact (the
-  // list is ambiguous, or a file or directory cannot be read), from no store, or for no session id.
+  // id a hook of this session just saw completed) goes into `here`, `made` (one it saw created or updated) into `made`, and into `created` too
+  // when `isNew` says it was created. Another list has ids of its own, so all marks are dropped when the list changes. Nothing is taken as a
+  // first sight from a read that is not exact (the list is ambiguous, or a file or directory cannot be read), from no store, or for no
+  // session id.
   // Returns {c, rel, rec, list, store, exact, owners}; `owners` is {id: owner, null when unreadable}, or null when not exactly known.
-  view: function (sid, completed, made) {
+  view: function (sid, completed, made, isNew) {
     var c = dord.ctx(), rel = dord.rel(sid), rec = dord.load(rel), was = JSON.stringify(rec), gaps = { n: 0 };
     var st = c.ambiguous ? null : tk.storeTasks(ah.home(), sid, gaps), exact = !c.ambiguous && gaps.n === 0, list = '', owners = null;
     if (st !== null) {
       list = ah.sha1(tk.storeDirs(ah.home(), sid).join('\n')); // another list (named, or a pointer) has ids of its own
-      if (rec.list !== '' && rec.list !== list) { rec.here = {}; rec.made = {}; }
+      if (rec.list !== '' && rec.list !== list) { rec.here = {}; rec.made = {}; rec.created = {}; }
       rec.list = list;
       var done = {};
       st.filter(tk.isDone).forEach(function (t) { done[dord.key(c, t.id)] = true; });
@@ -3000,15 +3001,20 @@ var dord = {
         rec.here[key] = true;
         if (rec.before[list]) delete rec.before[list][key];
       }
-      if (made !== undefined && made !== '') rec.made[dord.key(c, made)] = true;
+      if (made !== undefined && made !== '') {
+        rec.made[dord.key(c, made)] = true;
+        if (isNew === true) rec.created[dord.key(c, made)] = true;
+      }
     }
     if (JSON.stringify(rec) !== was) dord.save(rel, rec);
     return { c: c, rel: rel, rec: rec, list: list, store: st !== null, exact: exact, owners: owners };
   },
   // May this session count task `id` and order it deleted? The one predicate of `ownDone`, `plan` and `fresh`. With guards.doneOwnOnly on,
   // the task was completed by this session (`here`) or after its first sight of the list (not in `before`; with no store at all the list is
-  // the session's own transcript). In a shared list it also has no owner, or is one an agent of this session holds (`own`, `ownNames`) that
-  // a hook of this session saw created, updated or completed: a name alone is not ownership (another session can hold a same-named agent).
+  // the session's own transcript). In a shared list a hook of this session must also have seen the task itself: one with no owner completed
+  // (`here`) or created (`created`), never only updated (a rename of a task another session completed is not ownership); one an agent of this
+  // session holds (`own`, `ownNames`) created, updated or completed, because a name alone is not ownership (another session can hold a
+  // same-named agent). With the switch off a task with no owner needs no such mark.
   may: function (v, id, own) {
     if (v.c.ambiguous) return false;
     var key = dord.key(v.c, id);
@@ -3019,7 +3025,7 @@ var dord = {
     if (!v.c.shared) return true;
     if (v.owners === null || !Object.prototype.hasOwnProperty.call(v.owners, String(id))) return false;
     var o = v.owners[String(id)];
-    if (o === '') return true;
+    if (o === '') return !ah.settings.bool('done_order.sw_own_only') || v.rec.here[key] === true || v.rec.created[key] === true;
     // null (an owner that could not be read) is another owner
     return typeof o === 'string' && !!own && dord.isOwn(o, own) && (v.rec.here[key] === true || v.rec.made[key] === true);
   },
@@ -3152,6 +3158,7 @@ var dord = {
     delete rec.ids[id];
     delete rec.here[id];
     delete rec.made[id];
+    delete rec.created[id];
     Object.keys(rec.before).forEach(function (list) { if (rec.before[list]) delete rec.before[list][id]; });
     if (JSON.stringify(rec) !== was && dord.save(rel, rec) && ordered) dord.count('followed', 1);
   },

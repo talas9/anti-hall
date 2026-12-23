@@ -636,3 +636,22 @@ fn a_same_named_agent_of_another_session_does_not_make_its_task_ours() {
     assert!(out.contains("1 completed task(s) still listed: TaskUpdate status=deleted #1"), "the task this session updated: {out}");
     assert!(!out.contains("#2"), "the other session's same-named agent's task is not ours: {out}");
 }
+
+/// T-1180: an unowned task of a shared list that another session completes after this session's first sight is not this session's, even
+/// after this session renames it.
+#[test]
+fn in_a_shared_list_an_unowned_task_another_session_completes_is_never_ordered_deleted() {
+    let s = Scratch::new("do-shared-unowned-theirs");
+    s.named_list("team-a", &[("pending", "")]);
+    let env = [("CLAUDE_CODE_TASK_LIST_ID", "team-a")];
+    s.prompt_env(&s.dir.join("not-written-yet.jsonl"), &env); // the first sight
+    s.named_list("team-a", &[("completed", "")]); // no hook of this session sees it
+    let tr = s.transcript("completed");
+    let p = json!({"hook_event_name": "PostToolUse", "tool_name": "TaskUpdate", "session_id": SID, "cwd": s.dir.join("proj"), "transcript_path": tr, "tool_input": {"taskId": "1", "subject": "renamed"}});
+    s.check("tasklist-hygiene", &p, &env);
+    let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(s.record_path()).unwrap()).unwrap();
+    rec["ids"] = json!({"team-a/1": {"first": (now_ms() - 30 * MIN) as u64, "count": 0, "lastAt": 0}});
+    std::fs::write(s.record_path(), rec.to_string()).unwrap();
+    let out = s.prompt_env(&tr, &env);
+    assert!(!out.contains("status=deleted"), "{out}");
+}

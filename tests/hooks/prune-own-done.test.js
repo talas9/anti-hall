@@ -42,7 +42,7 @@ function session({ list = [], shared = false, ambiguous = false, ownOnly = true,
   const d = ctx.dord;
   return Object.assign(env, {
     files,
-    see: (completed, made) => d.view('s', completed, made),
+    see: (completed, made, created) => d.view('s', completed, made, created),
     count: (listed = env.list, limit = LIMIT) => d.ownDone(p, listed, limit),
     due: (listed = env.list) => { const pl = d.plan('s', listed, 1000, d.ownNames(p)); d.apply(pl); return [...pl.due]; },
     fresh: (id) => d.fresh('s', id, 1000, p),
@@ -138,15 +138,15 @@ test('a completion a hook of this session saw is its own, even as the first sigh
   assert.equal(s.count(tasks(3), 0.5), 1);
 });
 
-test('in a shared list only unowned tasks and own agents\' completions are counted and ordered, by the same rule', () => {
+test('in a shared list only completions of unowned tasks and own agents this session saw are counted and ordered', () => {
   const open = [task(1, 'pending', 'worker'), task(2, 'pending', 'worker'), task(3, 'pending', 'mate'), task(4, 'pending')];
   const s = session({ list: open, shared: true, agents: ['worker'] });
   s.see();
   s.list = open.map((t) => ({ ...t, status: 'completed' }));
   s.see('1'); // the agent's own TaskUpdate; #2 was completed by no hook of this session (a same-named agent elsewhere)
-  s.see('3'); // another owner stays another owner
-  assert.deepEqual(s.due(), ['1', '4']);
-  assert.equal(s.count(s.list, 0.5), 2);
+  s.see('3'); // another owner stays another owner; #4 is unowned and completed by no hook of this session
+  assert.deepEqual(s.due(), ['1']);
+  assert.equal(s.count(s.list, 0.5), 1);
 });
 
 test('an own agent\'s task the session created or updated is its own once completed, another list\'s ids are not', () => {
@@ -195,6 +195,46 @@ test('the switch off counts and orders every completed task', () => {
   assert.deepEqual(s.due(), ids(1, 9));
 });
 
+// Ids of a named list are keyed <list>/<id>; #1 and #2 are open and unowned at the first sight and completed later.
+const sharedOpen = () => {
+  const s = session({ list: [task(1, 'pending'), task(2, 'pending')], shared: true });
+  s.see();
+  return s;
+};
+
+test('in a shared list an unowned task another session completes is neither counted nor ordered', () => {
+  const s = sharedOpen();
+  s.list = tasks(2);
+  assert.equal(s.count(s.list, 0.5), 0);
+  assert.deepEqual(s.due(), []);
+});
+
+test('in a shared list an unowned task this session\'s subagent completes is ordered, and only that one', () => {
+  const s = sharedOpen();
+  s.list = tasks(2);
+  s.see('1', '1'); // the subagent\'s TaskUpdate, under this session id
+  assert.equal(s.count(s.list, 0.5), 1);
+  assert.deepEqual(s.due(), ['1']);
+});
+
+test('in a shared list a rename does not make an unowned task another session completed this session\'s', () => {
+  const s = sharedOpen();
+  s.list = tasks(2);
+  s.see(undefined, '1'); // renamed here after the other session completed it
+  assert.equal(s.count(s.list, 0.5), 0);
+  assert.deepEqual(s.due(), []);
+});
+
+test('in a shared list an unowned task this session created stays its own, also after an update', () => {
+  const s = sharedOpen();
+  s.see(undefined, '1', true);
+  s.see(undefined, '1');
+  s.list = tasks(2);
+  assert.deepEqual(s.due(), ['1']);
+  s.forget('1'); // deleted: a reused id is not this session\'s
+  assert.deepEqual(s.due(), []);
+});
+
 test('under the limit the store is not read; open tasks never count', () => {
   const s = session({ list: tasks(9) });
   assert.equal(s.count(tasks(LIMIT)), LIMIT);
@@ -208,5 +248,5 @@ test('the Stop check and the prompt note use this count, and the first prompt an
   assert.ok(tracker.indexOf('dord.view(p.session_id)') > 0 && tracker.indexOf('dord.view(p.session_id)') < tracker.indexOf('promptFrom.notOwner('));
   const hygiene = read('tasklist-hygiene.js');
   assert.match(hygiene, /if \(event === 'PreToolUse'\) \{\n\s+dord\.view\(sid\);/);
-  assert.match(hygiene, /dord\.view\(sid, tool === [^\n]*done_trigger[^\n]*taskId : undefined,\n\s+made /);
+  assert.match(hygiene, /dord\.view\(sid, tool === [^\n]*done_trigger[^\n]*taskId : undefined,\n\s+made [^\n]*create_tool[^\n]*\);/);
 });
