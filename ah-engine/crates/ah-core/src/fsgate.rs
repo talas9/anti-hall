@@ -580,8 +580,10 @@ mod tests {
         crate::deadline::end();
         assert!(matches!(got, Some(Blocked::Waiting(_))));
         assert!(!marked, "a call that waited for nothing marked its place");
-        // the pipe was never needed: no helper was started, so the next call is admitted and reads once the answer is in
+        // outside the request the next call starts a helper; it must run before the pipe is opened, which waits for a reader
+        assert!(blocked(&file).is_some());
         let writer = approve(&pipe);
+        until_clear(&root);
         assert_eq!(read_when_clear(&file), "x");
         drop(writer);
     }
