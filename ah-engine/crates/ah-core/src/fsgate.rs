@@ -1,13 +1,18 @@
 //! Opens and listings that cannot hang a worker (T-1181).
 //!
-//! In a macOS privacy-protected folder (`fsgate.places`) or on a mounted volume (`fsgate.volume_roots`), `open` blocks until the
-//! user answers the system's prompt. A worker that blocks there is restarted by the watchdog, and enough restarts pause the engine
-//! for everyone. So inside such a place the open runs on a helper thread and the worker waits `fsgate.wait_ms` for it; outside one
-//! it runs inline, with no thread. `stat` and `realpath` do not block there, so they are not gated.
+//! In a macOS privacy-protected folder (`fsgate.places`), `open` blocks until the user answers the system's prompt. A worker that
+//! blocks there is restarted by the watchdog, and enough restarts pause the engine for everyone. So inside such a place the open
+//! runs on a helper thread and the worker waits `fsgate.wait_ms` for it (stretched on a loaded machine); outside one it runs
+//! inline, with no thread. A path that leads into such a place through a link is gated too: `stat` and `realpath` do not block
+//! there.
 //!
-//! A helper that did not answer in time marks its place blocked: later calls answer at once, one new attempt is allowed every
-//! `fsgate.retry_ms`, and at `fsgate.max_threads` stuck helpers every guarded call answers at once. A stuck helper that returns
-//! (the user answered) clears the mark itself.
+//! Folders below `fsgate.volume_roots` are waited for the same way, but nothing is promised for a volume that does not answer:
+//! resolving a path on it (`stat`, `realpath`) runs on the worker and can block there.
+//!
+//! A helper that did not answer in time marks its place blocked: later calls answer at once and one new attempt is allowed every
+//! `fsgate.retry_ms`. A place with `fsgate.max_place_threads` stuck helpers gets no new attempt until one returns. Once the stuck
+//! helpers of all places, counting no place for more than that, reach `fsgate.max_threads`, every guarded call answers at once.
+//! A stuck helper that returns (the user answered) clears the mark itself.
 
 use crate::defaults;
 use std::collections::HashMap;
@@ -17,7 +22,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// A guarded place: the configured root, or for a volume root the folder below it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +37,7 @@ impl std::fmt::Display for Place {
 /// Why a path in a guarded place could not be opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Blocked {
-    /// The open has not returned: the system is asking the user (or the volume does not answer).
+    /// The open has not returned: the system is asking the user.
     Waiting(Place),
     /// The system refused the open (the user said no).
     Denied(Place),
@@ -111,11 +116,15 @@ fn roots() -> Arc<Vec<Root>> {
     })
 }
 
+/// Whether the gate is on. Defaults older than this binary ship no gate: a missing key must not end the process.
+fn enabled() -> bool {
+    defaults::text_if_shipped("fsgate.wait_label").is_some() && defaults::num("fsgate.enabled") == 1
+}
+
 /// The guarded place `path` lies in, by its text alone (no I/O, case-insensitive). `None` for a relative path, a path outside
-/// every place, or with `fsgate.enabled` 0.
+/// every place, or with `fsgate.enabled` 0. A link into a place is not followed here: see [`guarded`].
 pub fn place_of(path: &Path) -> Option<Place> {
-    // defaults older than this binary ship no gate: a missing key must not end the process
-    if !path.is_absolute() || defaults::text_if_shipped("fsgate.wait_label").is_none() || defaults::num("fsgate.enabled") != 1 {
+    if !path.is_absolute() || !enabled() {
         return None;
     }
     let written = parts(path);
@@ -139,6 +148,19 @@ pub fn place_of(path: &Path) -> Option<Place> {
     None
 }
 
+/// The guarded place `path` leads to and the path that says so: by its text ([`place_of`]), else by its real path (of the file, or
+/// of its folder for a file that does not exist yet).
+fn guarded(path: &Path) -> Option<(Place, PathBuf)> {
+    if let Some(place) = place_of(path) {
+        return Some((place, path.to_path_buf()));
+    }
+    if !path.is_absolute() || !enabled() {
+        return None;
+    }
+    let real = std::fs::canonicalize(path).ok().or_else(|| Some(std::fs::canonicalize(path.parent()?).ok()?.join(path.file_name()?)))?;
+    place_of(&real).map(|place| (place, real))
+}
+
 /// The state of one place that has had a stuck helper.
 struct Mark {
     stuck: u64,
@@ -148,8 +170,6 @@ struct Mark {
 
 #[derive(Default)]
 struct Gate {
-    /// Helpers past their wait and not yet returned.
-    stuck: u64,
     places: HashMap<String, Mark>,
 }
 
@@ -162,7 +182,10 @@ fn gate() -> MutexGuard<'static, Gate> {
 /// Whether a call for `place` must answer blocked without trying.
 fn closed(g: &Gate, place: &Place) -> bool {
     let retry = defaults::millis("fsgate.retry_ms");
-    g.stuck >= defaults::num("fsgate.max_threads") || g.places.get(&place.0).is_some_and(|m| m.marked && m.tried.elapsed() < retry)
+    let each = defaults::num("fsgate.max_place_threads");
+    // a place counts for at most its own cap: one that never answers never closes the others
+    let all: u64 = g.places.values().map(|m| m.stuck.min(each)).sum();
+    all >= defaults::num("fsgate.max_threads") || g.places.get(&place.0).is_some_and(|m| m.stuck >= each || (m.marked && m.tried.elapsed() < retry))
 }
 
 /// The helper's side of one gated call. Its answer and the worker's "timed out" are both decided under the gate lock, so a mark
@@ -179,13 +202,15 @@ impl<T> Done<T> {
         let Some(tx) = self.tx.take() else { return };
         let mut g = gate();
         let answered = value.is_some();
-        if let Some(v) = value {
-            crate::discard::harmless(tx.send(v)); // keep: the worker stopped waiting
-        }
+        // set only under this lock, so it is final here
         let late = self.late.load(Ordering::Relaxed);
-        if late {
-            g.stuck = g.stuck.saturating_sub(1);
-        }
+        // a late answer is not sent (the worker stopped waiting): it is closed here, after the lock
+        let unsent = match value {
+            Some(v) if !late => tx.send(v).err().map(|e| e.0),
+            v => v,
+        };
+        // under the lock: the worker never sees a closed channel before the marks are settled
+        drop(tx);
         if let Some(m) = g.places.get_mut(&self.place.0) {
             if late {
                 m.stuck = m.stuck.saturating_sub(1);
@@ -194,6 +219,9 @@ impl<T> Done<T> {
                 m.marked = false;
             }
         }
+        drop(g);
+        // closing a file or a listing in a guarded place may itself wait: never under the gate lock
+        drop(unsent);
     }
 }
 
@@ -203,13 +231,31 @@ impl<T> Drop for Done<T> {
     }
 }
 
+/// `fsgate.wait_ms`, stretched on a loaded machine the way the watchdog's limits are, at most by
+/// `fsgate.load_scale_max_permille`.
+fn wait_limit() -> Duration {
+    let factor = crate::loadscale::factor_permille(
+        crate::loadscale::per_core(),
+        defaults::num("fsgate.load_scale_max_permille"),
+        defaults::num("daemon.load_scale_step_permille"),
+    );
+    Duration::from_millis(crate::loadscale::scale(defaults::num("fsgate.wait_ms"), factor))
+}
+
 /// Runs `op`, which opens or lists `path`. Outside a guarded place it runs here; inside one, on a helper thread that is waited for
-/// at most `fsgate.wait_ms`.
+/// at most `fsgate.wait_ms` (see [`wait_limit`]).
 ///
 /// # Errors
 /// [`Blocked::Waiting`] when the helper did not answer in time, or the place is marked blocked, or too many helpers are stuck.
 pub fn run<T: Send + 'static>(path: &Path, op: impl FnOnce() -> T + Send + 'static) -> Result<T, Blocked> {
-    let Some(place) = place_of(path) else { return Ok(op()) };
+    match guarded(path) {
+        Some((place, real)) => helper(place, &real, op),
+        None => Ok(op()),
+    }
+}
+
+/// The helper side of [`run`], for a path already known to lead to `place`.
+fn helper<T: Send + 'static>(place: Place, real: &Path, op: impl FnOnce() -> T + Send + 'static) -> Result<T, Blocked> {
     let retry = {
         let mut g = gate();
         if closed(&g, &place) {
@@ -228,7 +274,9 @@ pub fn run<T: Send + 'static>(path: &Path, op: impl FnOnce() -> T + Send + 'stat
     let late = Arc::new(AtomicBool::new(false));
     let mut done = Done { tx: Some(tx), late: Arc::clone(&late), place: place.clone(), retry };
     #[cfg(any(test, feature = "test-hooks"))]
-    let hold = hold_of(path);
+    let hold = hold_of(real);
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let _ = real;
     let spawned = crate::threads::spawn_named("ah-fsgate".to_string(), move || {
         #[cfg(any(test, feature = "test-hooks"))]
         {
@@ -244,7 +292,7 @@ pub fn run<T: Send + 'static>(path: &Path, op: impl FnOnce() -> T + Send + 'stat
     }
     let got = {
         let _wait = crate::deadline::waiting(defaults::text("fsgate.wait_label"), "");
-        rx.recv_timeout(defaults::millis("fsgate.wait_ms"))
+        rx.recv_timeout(wait_limit())
     };
     if let Ok(v) = got {
         return Ok(v);
@@ -255,7 +303,6 @@ pub fn run<T: Send + 'static>(path: &Path, op: impl FnOnce() -> T + Send + 'stat
         Err(mpsc::TryRecvError::Disconnected) => Err(Blocked::Waiting(place)),
         Err(mpsc::TryRecvError::Empty) => {
             late.store(true, Ordering::Relaxed);
-            g.stuck += 1;
             let m = g.places.entry(place.0.clone()).or_insert(Mark { stuck: 0, marked: false, tried: Instant::now() });
             m.stuck += 1;
             m.marked = true;
@@ -267,10 +314,13 @@ pub fn run<T: Send + 'static>(path: &Path, op: impl FnOnce() -> T + Send + 'stat
     }
 }
 
-/// Whether `path` lies in a place that is marked blocked: a helper is stuck on it and none has returned since. No I/O and no
-/// thread: for a caller about to hand the path to a child process.
+/// Whether `path` leads to a place that is marked blocked: a helper is stuck on it and none has returned since. No open and no
+/// thread (with a marked place, the path's links are resolved): for a caller about to hand the path to a child process.
 pub fn is_marked(path: &Path) -> bool {
-    place_of(path).is_some_and(|p| gate().places.get(&p.0).is_some_and(|m| m.marked))
+    if !gate().places.values().any(|m| m.marked) {
+        return false;
+    }
+    guarded(path).is_some_and(|(p, _)| gate().places.get(&p.0).is_some_and(|m| m.marked))
 }
 
 /// The places marked blocked, without ever waiting for the lock (the watchdog asks).
@@ -281,15 +331,35 @@ pub fn marked() -> Vec<String> {
     out
 }
 
+/// Whether the permission bits of `path` refuse this user the read by themselves (or a folder above it refuses the look), so a
+/// refused open says nothing about macOS privacy. Supplementary groups and access lists are not looked at.
+fn mode_refuses(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let m = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) => return e.raw_os_error() == Some(libc::EACCES),
+    };
+    // SAFETY: geteuid and getegid take nothing and cannot fail.
+    let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+    let read = if m.uid() == uid {
+        0o400
+    } else if m.gid() == gid {
+        0o040
+    } else {
+        0o004
+    };
+    uid != 0 && m.mode() & read == 0
+}
+
 /// Whether `path` cannot be read because of the place it is in: opens it (never waiting on a pipe) and reports a wait or a
-/// refusal. `None` outside every guarded place (nothing is opened) and for any other outcome.
+/// refusal the file mode does not explain. `None` outside every guarded place (nothing is opened) and for any other outcome.
 pub fn blocked(path: &Path) -> Option<Blocked> {
-    let place = place_of(path)?;
+    let (place, real) = guarded(path)?;
     let owned = path.to_path_buf();
     let probe = move || OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(owned).map(drop);
-    match run(path, probe) {
+    match helper(place.clone(), &real, probe) {
         Err(b) => Some(b),
-        Ok(Err(e)) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EACCES)) => Some(Blocked::Denied(place)),
+        Ok(Err(e)) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EACCES)) && !mode_refuses(&real) => Some(Blocked::Denied(place)),
         Ok(_) => None,
     }
 }
@@ -299,11 +369,9 @@ pub fn blocked(path: &Path) -> Option<Blocked> {
 /// # Errors
 /// The error of the open; `WouldBlock` when its place is blocked.
 pub fn open_with(path: &Path, options: &OpenOptions) -> io::Result<File> {
-    if place_of(path).is_none() {
-        return options.open(path);
-    }
+    let Some((place, real)) = guarded(path) else { return options.open(path) };
     let (owned, options) = (path.to_path_buf(), options.clone());
-    run(path, move || options.open(owned))?
+    helper(place, &real, move || options.open(owned))?
 }
 
 /// `File::open` through the gate.
@@ -339,11 +407,9 @@ pub fn read_to_string(path: &Path) -> io::Result<String> {
 /// # Errors
 /// As [`open_with`].
 pub fn read_dir(path: &Path) -> io::Result<ReadDir> {
-    if place_of(path).is_none() {
-        return std::fs::read_dir(path);
-    }
+    let Some((place, real)) = guarded(path) else { return std::fs::read_dir(path) };
     let owned = path.to_path_buf();
-    run(path, move || std::fs::read_dir(owned))?
+    helper(place, &real, move || std::fs::read_dir(owned))?
 }
 
 /// The environment variable naming the pipe that stands for the user's answer, for a daemon under test.
@@ -375,14 +441,14 @@ pub(crate) static TEST_SERIAL: Mutex<()> = Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     /// A guarded folder holding one file, with the pipe that stands for the user's answer.
     fn place(tag: &str) -> (PathBuf, PathBuf) {
         let dir = crate::testtmp::path(format!("ah-fsgate-{tag}-{}", std::process::id()));
         crate::discard::harmless(std::fs::remove_dir_all(&dir));
-        let root = dir.join("guarded");
-        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(dir.join("guarded")).unwrap();
+        // canonical, so a path reached through a link compares equal
+        let root = std::fs::canonicalize(dir.join("guarded")).unwrap();
         std::fs::write(root.join("f"), "x").unwrap();
         let pipe = dir.join("answer");
         assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
@@ -403,6 +469,19 @@ mod tests {
         }
     }
 
+    /// The read once it works: a loaded machine may take longer than one wait, which marks the place again until the helper
+    /// returns.
+    fn read_when_clear(file: &Path) -> String {
+        let limit = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Ok(text) = read_to_string(file) {
+                return text;
+            }
+            assert!(Instant::now() < limit, "the file was never readable");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_held_open_returns_within_the_limit_then_at_once_and_the_answer_clears_the_mark() {
         let _one = TEST_SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -416,7 +495,7 @@ mod tests {
         assert!(again.elapsed() < defaults::millis("fsgate.wait_ms"));
         let writer = approve(&pipe);
         until_clear(&root);
-        assert_eq!(read_to_string(&file).unwrap(), "x");
+        assert_eq!(read_when_clear(&file), "x");
         drop(writer);
     }
 
@@ -437,6 +516,45 @@ mod tests {
             until_clear(root);
         }
         drop(writers);
+    }
+
+    #[test]
+    fn one_place_that_never_answers_does_not_close_another() {
+        let _one = TEST_SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        let (dead, dead_pipe) = place("dead");
+        let (live, live_pipe) = place("live");
+        // as many calls at once as the total cap: they may all be admitted before the first one times out
+        let calls: Vec<_> = (0..defaults::num("fsgate.max_threads"))
+            .map(|_| {
+                let file = dead.join("f");
+                std::thread::spawn(move || blocked(&file))
+            })
+            .collect();
+        for call in calls {
+            assert!(call.join().unwrap().is_some());
+        }
+        let writer = approve(&live_pipe);
+        assert_eq!(read_when_clear(&live.join("f")), "x");
+        let release = approve(&dead_pipe);
+        until_clear(&dead);
+        drop((writer, release));
+    }
+
+    #[test]
+    fn a_link_into_a_guarded_place_is_gated() {
+        let _one = TEST_SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        let (root, pipe) = place("linked");
+        let link = root.parent().unwrap().join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let file = link.join("f");
+        assert_eq!(place_of(&file), None);
+        assert!(matches!(blocked(&file), Some(Blocked::Waiting(_))));
+        assert!(is_marked(&file));
+        assert_eq!(read_dir(&link).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        let writer = approve(&pipe);
+        until_clear(&root);
+        assert_eq!(read_when_clear(&file), "x");
+        drop(writer);
     }
 
     #[test]

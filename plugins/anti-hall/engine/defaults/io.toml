@@ -5,24 +5,37 @@
 # a soft limit (warn) and a hard limit (the registry switches itself off for that daemon run and logs it).
 
 [fsgate.enabled]
-doc = "1 = an open or listing inside a guarded place (fsgate.places, fsgate.volume_roots) runs on a helper thread the worker waits for at most fsgate.wait_ms (T-1181: macOS blocks such an open until the user answers its privacy prompt); 0 = every open runs on the worker."
+doc = "1 = an open or listing that leads into a guarded place (fsgate.places, fsgate.volume_roots) runs on a helper thread the worker waits for at most fsgate.wait_ms (T-1181: macOS blocks such an open until the user answers its privacy prompt); 0 = every open runs on the worker."
 value = 1
 min = 0
 max = 1
 
 [fsgate.places]
-doc = "Guarded folders, matched by path text without regard to case; `~/` is the engine's home directory. The place a block names is the entry itself."
+doc = "Guarded folders, matched without regard to case by path text, and by the real path of a link that leads into one; `~/` is the engine's home directory. The place a block names is the entry itself."
 value = ["~/Documents", "~/Desktop", "~/Downloads", "~/Library/Mobile Documents", "~/Library/CloudStorage"]
 
 [fsgate.volume_roots]
-doc = "Guarded mount roots: each folder directly below one is its own place; the root itself is not guarded."
+doc = "Mount roots whose opens are waited for like those of a guarded folder: each folder directly below one is its own place; the root itself is not guarded. Nothing is promised for a volume that does not answer: resolving a path on it (stat, realpath) still runs on the worker."
 value = ["/Volumes"]
 
 [fsgate.wait_ms]
-doc = "Longest a worker waits for an open inside a guarded place before the place counts as blocked."
+doc = "Longest a worker waits for an open inside a guarded place before the place counts as blocked; a loaded machine stretches it by at most fsgate.load_scale_max_permille."
 value = 150
 min = 10
 max = 2000
+
+[fsgate.load_scale_max_permille]
+doc = "The most a loaded machine stretches fsgate.wait_ms, in permille (4000 = four times): the 1-minute load average per core, clamped to [1000, this] and rounded down to daemon.load_scale_step_permille, as for the watchdog limits. 1000 (or less) = off."
+value = 4000
+min = 0
+max = 10000
+unit = "permille"
+
+[fsgate.max_place_threads]
+doc = "Most helper threads left waiting on one place; past it that place stays blocked until one returns, so a place that never answers never closes the others."
+value = 2
+min = 1
+max = 64
 
 [fsgate.retry_ms]
 doc = "While a place is blocked, one new open is tried this often; every other call answers blocked at once."
@@ -30,7 +43,7 @@ value = 60000
 min = 1000
 
 [fsgate.max_threads]
-doc = "Most helper threads left waiting at once; at this many, every guarded open answers blocked at once."
+doc = "Once this many helper threads are left waiting, counting no place for more than fsgate.max_place_threads, every guarded open answers blocked at once."
 value = 8
 min = 1
 max = 64
