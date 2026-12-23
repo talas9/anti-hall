@@ -4763,6 +4763,54 @@ fn inprogress_waiting_fires_with_nothing_running_and_stays_silent_under_lanes_a_
     assert!(compliance_rows(&h3, "inprogress_waiting").is_empty(), "a Monitor covers");
 }
 
+/// A subagent is shown by its description; a task's owner may use the name its launch gave it, alone, annotated or in a list. Free text
+/// naming no agent, or only part of a name, still leaves the task unattended.
+#[test]
+fn a_task_owned_by_a_running_agents_launch_name_is_not_unattended() {
+    let n = now0();
+    let run = |tag: &str, owner: &str| {
+        let h = home(tag);
+        task_file(&h, SID, json!({"id": "1", "subject": "Ship the gauge", "status": "in_progress", "owner": owner, "blockedBy": []}));
+        working_session(&h, n, reads(n - 5 * MIN, 2, "r"));
+        running_sub(&h, SID, n + 16 * MIN, 1);
+        std::fs::write(
+            h.join(format!(".claude/projects/p/{SID}/subagents/agent-w1.meta.json")),
+            r#"{"description":"gate worker","name":"fixer-a"}"#,
+        )
+        .unwrap();
+        let mut st = State::default();
+        ticks(&h, &mut st, &[n, n + 16 * MIN, n + 17 * MIN]);
+        assert_eq!((agent(&st, "w1").name.as_str(), agent(&st, "w1").alias.as_str()), ("gate worker", "fixer-a"));
+        compliance_rows(&h, "inprogress_waiting").len()
+    };
+    for (i, owner) in ["fixer-a", "gate worker", "fixer-a (delta check)", "reader-b, fixer-a", "reader-b + fixer-a"].iter().enumerate() {
+        assert_eq!(run(&format!("owner-named-{i}"), owner), 0, "{owner}");
+    }
+    for (i, owner) in ["4 fix workers", "fixer", "fixer-a2", "reader-b (with fixer-a)"].iter().enumerate() {
+        assert_eq!(run(&format!("owner-unknown-{i}"), owner), 1, "{owner}");
+    }
+}
+
+/// An agent started again under the name of a finished one is at work: the task is not up for dispatch until that one ends too.
+#[test]
+fn a_running_agent_beats_a_finished_one_of_the_same_name() {
+    let lead = Agent { id: "lead".into(), kind: kind_name("main").into(), ..Default::default() };
+    let child = |id: &str, finished: bool| Agent {
+        id: id.into(),
+        kind: kind_name("subagent").into(),
+        parent: "lead".into(),
+        alias: "fixer-a".into(),
+        running: !finished,
+        finished,
+        ..Default::default()
+    };
+    let mut st = State::default();
+    st.agents.insert("old".into(), child("old", true));
+    assert!(compliance::owner_done(&st, &lead, "fixer-a"), "only the finished one: nobody is on the task");
+    st.agents.insert("new".into(), child("new", false));
+    assert!(!compliance::owner_done(&st, &lead, "fixer-a"), "the second one runs");
+}
+
 #[test]
 fn an_idle_workspace_primary_and_an_orphaned_in_progress_task_count_as_dispatchable() {
     let n = now0();
