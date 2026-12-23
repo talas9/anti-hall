@@ -4,6 +4,55 @@
 // variables the command assigns, wrappers, `sh -c`, `eval`, `$(...)`), never on literal text. Texts, the matrix and the switch: roles.toml; the owner-force settings: owner_force.toml.
 'use strict';
 
+// `cmd` with the heredoc bodies blanked that are only written to a file nothing on the line can run (roles.file_text_*). Fail closed: a
+// body is kept (and judged) unless its opener is a plain `cat > file`, no quote or substitution holds it, an unquoted one has no `$(`,
+// the line has no substitution and every program of it is a listed one.
+function ergFileText(cmd) {
+  if (cmd.indexOf("$'") >= 0 || cmd.indexOf('\\\n') >= 0) return cmd;
+  var opener, passive, other, interpreter, launch, git, gitVerb, assign, deny;
+  try {
+    opener = new RegExp(ah.cfg('roles.file_text_opener_re'));
+    passive = new RegExp(ah.cfg('roles.file_text_passive_re'));
+    other = new RegExp(ah.cfg('roles.file_text_other_re'));
+    interpreter = new RegExp(ah.cfg('roles.file_text_interpreter_re'));
+    launch = new RegExp(ah.cfg('roles.file_text_launch_re'));
+    git = new RegExp(ah.cfg('roles.file_text_git_re'));
+    gitVerb = new RegExp(ah.cfg('roles.file_text_git_verb_re'));
+    assign = new RegExp(ah.cfg('roles.file_text_assign_re'));
+    deny = new RegExp(ah.cfg('roles.file_text_target_deny_re'));
+  } catch (e) { return cmd; } // without the full policy every body is judged
+  var spans = roles.quotedSpans(cmd), docs = spans.filter(function (q) { return q.kind === 'h'; });
+  if (docs.length === 0) return cmd;
+  var blank = function (t, a, z) { return t.slice(0, a) + t.slice(a, z).replace(/[^\n]/g, ' ') + t.slice(z); };
+  var skeleton = cmd, out = cmd;
+  docs.forEach(function (q) { skeleton = blank(blank(skeleton, q.s, q.o), q.b, q.e); });
+  // a command or process substitution on the line runs whatever it holds, under any program: not read further
+  if (/\$\(|`|[<>=]\(/.test(skeleton) || assign.test(skeleton)) return cmd;
+  var commands = laneWaste.commands(skeleton, 0);
+  docs.forEach(function (q) {
+    if (spans.some(function (x) { return x !== q && x.s < q.s && q.s < x.e; })) return;
+    var from = cmd.lastIndexOf('\n', q.s) + 1, line = cmd.slice(from, q.b);
+    var m = opener.exec(line), file = m === null ? undefined : m[1] || m[2], body = cmd.slice(q.b, q.e);
+    if (file === undefined || deny.test(file) || (!q.quoted && /\$\(|`/.test(body))) return;
+    var name = file.slice(file.lastIndexOf('/') + 1), interpreted = false;
+    var safe = commands.every(function (c) {
+      if (c.words.length === 0) return true;
+      var prog = c.words[0], named = c.words.join(' ').indexOf(name) >= 0;
+      if (interpreter.test(prog)) {
+        interpreted = true;
+        // an interpreter may name the written file only as the script itself: as an argument, another script may run it
+        var script = c.words.slice(1).filter(function (w) { return w.charAt(0) !== '-'; })[0];
+        return !named || (script !== undefined && script.slice(script.lastIndexOf('/') + 1) === name);
+      }
+      if (git.test(prog)) return c.words.length > 1 && gitVerb.test(c.words[1]);
+      if (passive.test(prog)) return true;
+      return other.test(prog) && !named;
+    });
+    if (safe && !(interpreted && (launch.test(body) || launch.test(skeleton)))) out = blank(out, q.b, q.e);
+  });
+  return out;
+}
+
 function decide(p, opts) {
   if (!ah.settings.bool('roles.sw_guard') || ah.settings.skipped(ah.cfg('roles.guard_name'))) return 'allow';
   var cmd = p && p.tool_input && typeof p.tool_input.command === 'string' ? p.tool_input.command : '';
@@ -33,7 +82,11 @@ function decide(p, opts) {
   var spoken = {}, key = function (k) { return JSON.stringify([k.verb, k.args]); };
   roles.invocations(roles.selfText(cmd)).forEach(function (k) { spoken[key(k)] = (spoken[key(k)] || 0) + 1; });
   var textOnly = calls.map(function (k) { if (spoken[key(k)] > 0) { spoken[key(k)]--; return false; } return true; });
-  for (var c = 0; c < calls.length; c++) if (!textOnly[c]) literal[calls[c].verb] = (literal[calls[c].verb] || 0) + 1;
+  // calls that are only text written to a file (ergFileText): no refusal, and they stand for no call normalisation finds
+  var run = {};
+  roles.invocations(ergFileText(cmd)).forEach(function (k) { run[key(k)] = (run[key(k)] || 0) + 1; });
+  var fileText = calls.map(function (k) { if (run[key(k)] > 0) { run[key(k)]--; return false; } return true; });
+  for (var c = 0; c < calls.length; c++) if (!textOnly[c] && !fileText[c]) literal[calls[c].verb] = (literal[calls[c].verb] || 0) + 1;
   for (var m = 0; m < norm.length; m++) {
     var x = norm[m];
     if (x.verb === null || x.dynamic) continue;
@@ -49,7 +102,7 @@ function decide(p, opts) {
     var isForced = calls[i].args.indexOf(roles.forceFlag()) >= 0;
     if (isForced) forced++;
     var args = roles.forceStrip(calls[i].args);
-    var judged = roles.judge(role, calls[i].verb, args, { cmd: cmd, textOnly: textOnly[i] });
+    var judged = fileText[i] && !isForced ? { why: null, viaAllow: false } : roles.judge(role, calls[i].verb, args, { cmd: cmd, textOnly: textOnly[i] });
     refusals.push({ verb: calls[i].verb, args: args, forced: isForced, why: judged.why, viaAllow: judged.viaAllow });
   }
   // a harness that locks owner verbs against agents also refuses a call that assigns or unsets a variable the lookups read (the hook caller is an agent).
