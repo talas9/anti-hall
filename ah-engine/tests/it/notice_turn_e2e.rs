@@ -3,7 +3,8 @@
 //!
 //! * Switch on and the prompt is a harness notice (task notification, mesh tick, goal check-in, peer or teammate message): the
 //!   task-tracker reminder is not in the answer (the verify-first reminder left the per-prompt dispatch table in #958).
-//! * Switch on and a human prompt, or switch off and a notice: both are there, as they always were.
+//! * Switch on and a human prompt: the reminder is there. Switch off and a notice: the switch drops nothing, and the tracker's own
+//!   rule decides (silent on a prompt that is not the owner typing, except the engine's mail tick).
 //!
 //! The counters are checked through a real daemon in `dispatch_e2e.rs` (`notice_turn_counters_reach_the_daemons_metrics_...`): the plan
 //! is made in the client and the daemon counts it, so this in-process dispatcher cannot show them. Each test has its own HOME and
@@ -93,9 +94,11 @@ fn notice_turn_a_notice_keeps_the_reminder_with_the_switch_off() {
             let r = Rig::new(&format!("off-{host}-{i}"));
             let (code, out, err) = r.prompt(host, notice, false);
             assert_eq!((code, err.as_str()), (0, ""), "{host}: {out}");
-            // task-tracker has a peer-message filter of its own, so it is silent on those two kinds even with the switch off
-            let tracker_quiet = notice.starts_with("<cross-session-message") || notice.starts_with("<teammate-message");
-            assert!(tracker_quiet || out.contains(TASK_TRACKER), "{host} {notice}: {out}");
+            // task-tracker itself gives no task-capture directive to a prompt that is not the owner typing (T-1170:
+            // notice_turn.non_owner_prompt_res and orca_mail_res), except the engine's own mail tick (task_tracker.own_tick_res).
+            // The wake-watch line and the loop wake are on neither list. So with the switch off exactly these three carry it
+            let speaks = notice.contains("ah-engine mesh inbox tick") || notice.starts_with("[wake-watch]") || notice.starts_with("<<autonomous-loop");
+            assert_eq!(out.contains(TASK_TRACKER), speaks, "{host} {notice}: {out}");
         }
     }
 }
