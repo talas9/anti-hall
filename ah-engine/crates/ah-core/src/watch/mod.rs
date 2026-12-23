@@ -16,6 +16,9 @@
 //!
 //! [`Decision`] reports which backend a directory got and why.
 //!
+//! A directory in a place the system is guarding (T-1181: [`crate::fsgate`]) is asked about through the gate before anything
+//! opens or lists it, and gets NO backend while the answer is no: the caller asks again later.
+//!
 //! # Bounds
 //!
 //! * Changes are coalesced per file over `realtime.debounce_ms`, with a ceiling of `realtime.max_delay_ms` for a file that
@@ -37,7 +40,7 @@ pub mod poll;
 
 use crate::defaults;
 use poll::{DirState, Filter};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -136,6 +139,8 @@ pub enum Backend {
     Events,
     /// Compare file signatures every poll interval.
     Poll,
+    /// Not watched at all, neither events nor poll (see [`Reason::Blocked`] and [`Reason::Missing`]).
+    Unwatched,
 }
 
 /// Why a directory got its backend.
@@ -149,6 +154,10 @@ pub enum Reason {
     LocalFs,
     /// The OS refused the watch (the text is its error): the directory is polled instead.
     EventsFailed(String),
+    /// The system is asking the user about its place, or refused it (T-1181): not touched.
+    Blocked(crate::fsgate::Blocked),
+    /// It is not there and its place is guarded: polling it would open it raw, for the first time, once it appears.
+    Missing,
 }
 
 /// The backend chosen for one directory, with the filesystem type that led to it.
@@ -318,6 +327,8 @@ pub struct Watcher {
     cfg: Config,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+    /// The blocked places already logged: a consumer asks again, but each place is told once.
+    told_blocked: Mutex<HashSet<String>>,
 }
 
 impl Watcher {
@@ -334,7 +345,7 @@ impl Watcher {
         let (s, poll, cap) = (Arc::clone(&shared), cfg.poll, cfg.max_entries);
         let thread =
             crate::discard::logged_ok("watch_thread_spawn", std::thread::Builder::new().name("ah-watch".into()).spawn(move || scan_loop(&s, poll, cap)));
-        Watcher { cfg, shared, thread }
+        Watcher { cfg, shared, thread, told_blocked: Mutex::new(HashSet::new()) }
     }
 
     /// The tunables this watcher runs with.
@@ -359,8 +370,23 @@ impl Watcher {
     }
 
     /// Watch `dir` (non-recursive) for the names `filter` selects. Only later changes are reported (a consumer reconciles
-    /// its source once at start). Returns the backend decision for the directory.
+    /// its source once at start). Returns the backend decision for the directory. [`Backend::Unwatched`] means nothing was
+    /// opened or listed and nothing is held: ask again later.
     pub fn add(&self, dir: &Path, filter: Filter) -> Decision {
+        // T-1181: ask before anything below opens or lists it
+        let refused = match crate::fsgate::blocked(dir) {
+            Some(b) => {
+                let place = b.place().to_string();
+                if lock(&self.told_blocked).insert(place.clone()) {
+                    crate::discard::note("watch_blocked", &place);
+                }
+                Some(Reason::Blocked(b))
+            }
+            None => (crate::fsgate::guards(dir) && !dir.is_dir()).then_some(Reason::Missing),
+        };
+        if let Some(reason) = refused {
+            return Decision { dir: dir.to_path_buf(), fstype: None, backend: Backend::Unwatched, reason };
+        }
         let mut decision = decide(&self.cfg, dir);
         if decision.backend == Backend::Events
             && let Err(e) = self.watch_events(dir, filter.clone())

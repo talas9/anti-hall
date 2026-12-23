@@ -41,7 +41,7 @@ use crate::checks::guardkit::nodelock::{self, Extra, Held, Refresh};
 use crate::defaults;
 use crate::meshw::idlock::devswarm_root;
 use crate::watch::poll::Filter;
-use crate::watch::{Config as WatchConfig, Watcher};
+use crate::watch::{Backend, Config as WatchConfig, Watcher};
 use edge::{Snapshot, State};
 use read::Hashes;
 use std::io::Write;
@@ -320,7 +320,7 @@ fn run_armed(p: &Proc, a: Armed, start_ppid: i32) -> i32 {
     }));
     install_signals(&cell);
     let poll = Duration::from_millis(p.poll_ms());
-    let watcher = make_watcher(p, &a);
+    let (watcher, unwatched) = make_watcher(p, &a);
     let mut run = Run {
         p,
         a: &a,
@@ -340,7 +340,7 @@ fn run_armed(p: &Proc, a: Armed, start_ppid: i32) -> i32 {
         window: p.window_ms(a.id.role()),
         quiet_arm: defaults::num("wake_watch.rebin_quiet") != 0 && p.env.contains_key(text("wake_watch.env_rebin")),
     };
-    let code = run.run_loop(&watcher);
+    let code = run.run_loop(&watcher, unwatched);
     cleanup(&cell, false);
     code
 }
@@ -352,21 +352,29 @@ fn archived_recheck(p: &Proc) -> Duration {
     )
 }
 
-/// The realtime layer over the files this watcher reads: the project's summary buckets and, for a child, its inbox.
-fn make_watcher(p: &Proc, a: &Armed) -> Watcher {
+/// The realtime layer over the files this watcher reads: the project's summary buckets and, for a child, its inbox. The second
+/// value holds the directories the watcher did not take (T-1181: a blocked place), for [`Run::run_loop`] to ask for again.
+fn make_watcher(p: &Proc, a: &Armed) -> (Watcher, Vec<(PathBuf, Filter)>) {
     let w = Watcher::start(WatchConfig::load());
+    let mut wanted = Vec::new();
     if let Some(h) = &a.hashes {
         let names: Vec<String> = [&h.repo_key, &h.fallback].into_iter().flatten().map(|k| format!("{k}{}", text("wake_watch.json_suffix"))).collect();
         if !names.is_empty() {
-            w.add(&devswarm_root(&p.home).join(text("wake_watch.dir_summaries")), Filter::names(names));
+            wanted.push((devswarm_root(&p.home).join(text("wake_watch.dir_summaries")), Filter::names(names)));
         }
     }
     if !a.id.primary
         && let (Some(dir), Some(name)) = (a.inbox.parent(), a.inbox.file_name())
     {
-        w.add(dir, Filter::names([name.to_string_lossy().into_owned()]));
+        wanted.push((dir.to_path_buf(), Filter::names([name.to_string_lossy().into_owned()])));
     }
-    w
+    add_each(&w, &mut wanted);
+    (w, wanted)
+}
+
+/// Watch each of `dirs`, leaving in it the ones the watcher did not take.
+fn add_each(w: &Watcher, dirs: &mut Vec<(PathBuf, Filter)>) {
+    dirs.retain(|(dir, filter)| w.add(dir, filter.clone()).backend == Backend::Unwatched);
 }
 
 struct Run<'a> {
@@ -402,8 +410,10 @@ enum Flow {
 }
 
 impl Run<'_> {
-    fn run_loop(&mut self, watcher: &Watcher) -> i32 {
+    fn run_loop(&mut self, watcher: &Watcher, mut unwatched: Vec<(PathBuf, Filter)>) -> i32 {
         loop {
+            // once per poll; until it is taken the tick reads without events from it
+            add_each(watcher, &mut unwatched);
             match self.tick() {
                 Flow::Stop(code) => return code,
                 Flow::Next => {}

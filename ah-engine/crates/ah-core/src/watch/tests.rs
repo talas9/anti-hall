@@ -314,6 +314,37 @@ both!(dropping_the_watcher_stops_its_thread_promptly, |b| {
     assert!(t0.elapsed() < ms(2000), "drop returned after {:?}", t0.elapsed());
 });
 
+both!(a_blocked_directory_is_not_watched_and_is_taken_after_the_answer, |b| {
+    let _one = crate::fsgate::TEST_SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = Tmp::new("blocked");
+    fs::create_dir_all(t.0.join("guarded")).unwrap();
+    // canonical, so the events backend reports the paths compared below
+    let dir = fs::canonicalize(t.0.join("guarded")).unwrap();
+    let pipe = t.0.join("answer"); // stands for the user's answer
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    crate::fsgate::test_place(&dir, &pipe);
+    let w = Watcher::start(bk(b, 20));
+    let missing = w.add(&dir.join("later"), Filter::All);
+    assert!(missing.backend == Backend::Unwatched, "{missing:?}");
+    let started = Instant::now();
+    let d = w.add(&dir, Filter::All);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(d.backend, Backend::Unwatched);
+    assert!(matches!(d.reason, Reason::Blocked(_)), "{:?}", d.reason);
+    assert_eq!(w.event_fds(), 0);
+    // the answer: every held and later open of the pipe returns while the write end is kept
+    let writer = fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+    let limit = Instant::now() + Duration::from_secs(30);
+    while w.add(&dir, Filter::All).backend == Backend::Unwatched {
+        assert!(Instant::now() < limit, "never watched after the answer");
+        std::thread::sleep(ms(5));
+    }
+    let f = dir.join("a.json");
+    fs::write(&f, "1").unwrap();
+    assert!(paths(&drain(&w, ms(300))).contains(&f), "a watched directory reports");
+    drop(writer);
+});
+
 // ---- backend choice ------------------------------------------------------------------------------------------------
 
 #[test]
