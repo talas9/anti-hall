@@ -29,6 +29,7 @@ pub mod dispatch_rows;
 pub mod envsnap;
 pub mod error;
 pub mod frame;
+pub mod fsgate;
 pub mod gate;
 pub mod handoff;
 pub mod health;
