@@ -8,6 +8,7 @@ the update.
 
 ## Unreleased (engine 0.3.65, hook client 0.3.6)
 
+- The automatic heal of the plugin's defaults no longer writes into a version-controlled checkout reached through a symbolic link, such as an `engine` folder linked into a repository (T-1178). The explicit heal command still writes there.
 - The doctor counts enabled anti-hall plugin keys, not install records: one plugin recorded for two scopes no longer reports that every hook runs twice (T-1178).
 - The engine's plugin root is chosen by the host's own files, never by a hook request: the installed root, or the one enabled Claude registry root when it holds a newer, different release. A request used to move the settings to a newer copy of the same release, which made a deploy's standing yes be refused with `not_installed_root`. Every move of the plugin root is logged (T-1178).
 - A new session that registers a workspace no longer takes over the mailbox of a terminal that is still open, or whose state cannot be read (T-1178). A child's prompt never reads the list of open terminals: it keeps a recorded terminal, and an explicit `mesh register` is what moves it.
