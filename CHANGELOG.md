@@ -12,6 +12,7 @@ the update.
 
 ## Unreleased (plugin)
 
+- A command-line flag no longer reads as a negation when the shared-tree note looks for the spawn's own tree (`git worktree add --no-checkout .wt/x`, T-1177). A real negation still warns.
 - A clear asked for after a handover was written and before its done signal takes that handover instead of ordering a second one (T-1177). Only a complete one nothing followed counts, within the transcript the engine reads; a worker session still needs the done signal.
 - The role check no longer refuses a command whose heredoc only writes text naming an engine call to a file (`cat > file <<EOF`, T-1177). A body a shell, `eval`, `source`, the written file itself or an unlisted program can run is judged as before, as is one beside an interpreter when the body can start a program. Keys `roles.file_text_*`.
 - The shared-tree note stays quiet for a brief that orders the agent's own clone by its command (`your own clone: git clone SRC DST`) with a destination outside the session tree (T-1177). A clone without a destination, into the session tree, negated, or beside work in the session repo still warns.

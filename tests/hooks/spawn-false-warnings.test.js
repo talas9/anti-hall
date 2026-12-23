@@ -44,3 +44,17 @@ test('a clone that gives no other working tree still shares it', () => {
     'Make your own clone: `git clone /home/u/work/src /home/u/work/dst`, but edit the files in the session repo.',
   ]) assert.equal(shares(shared), true, shared);
 });
+
+test('a flag such as --no-checkout negates nothing; a real negation beside a flag still warns', () => {
+  const nested = (t) => ctx.swgSharesTree({ prompt: t, subagent_type: 'general-purpose' }, tree);
+  assert.equal(nested('Setup: git worktree add --no-checkout .wt/x main then fix the bug there and commit.'), false);
+  for (const no of ['Do not git worktree add --no-checkout .wt/x, fix the bug here and commit.', 'No worktree: never cd into .wt/x, run git status --short and commit.',
+    'Do not make a worktree at .wt/x. Fix the bug and commit.']) assert.equal(nested(no), true, no);
+  const bool = ctx.ah.settings.bool;
+  ctx.ah.settings.bool = (k) => k === 'swarm_guard.named_tree_bare_setting' || bool(k);
+  try {
+    assert.equal(nested('Clone into /home/u/work/dst and run the tests with --no-cache.'), false);
+    assert.equal(nested('Never clone into /home/u/work/dst with --no-hardlinks, fix it here.'), true);
+    assert.equal(nested('No new clone into /home/u/work/dst, run with --no-cache and commit.'), true);
+  } finally { ctx.ah.settings.bool = bool; }
+});

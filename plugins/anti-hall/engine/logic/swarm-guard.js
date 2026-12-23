@@ -121,15 +121,18 @@ function swgBareClauseNegated(t, from, to, brk) {
   return ah.re.test(ah.cfg('swarm_guard.re_named_tree_bare_negation'), 'r', clause);
 }
 
+// `t` with command-line flags blanked by offset (swarm_guard.re_own_clone_flag), for the negation test: --no-checkout negates nothing.
+function swgBlankFlags(t) { return t.replace(new RegExp(ah.cfg('swarm_guard.re_own_clone_flag'), 'g'), function (f) { return ' '.repeat(f.length); }); }
+
 // For the bare matcher every exempting statement is collected (swgBareSpans, offsets into t): the in-place check blanks them all,
 // "use ~/x as the working copy" would otherwise trip the in-place word "working copy".
 function swgNamedTreeOutside(t, tree, key, home, bare) {
-  var hits = ah.re.findAll(ah.cfg(key), 'i', t), found = false, brk = null;
+  var hits = ah.re.findAll(ah.cfg(key), 'i', t), found = false, brk = null, said = null;
   for (var i = 0; i < hits.length; i++) {
     var m = t.slice(hits[i][0], hits[i][1]), at = ah.re.find(ah.cfg('swarm_guard.re_named_tree_path'), '', m);
     if (!at) continue;
     // a negated bare statement ("do not use ~/x as the working copy") names no tree of this agent's
-    if (bare) { if (brk === null) brk = swgBareBreaks(t); if (swgBareClauseNegated(t, hits[i][0], hits[i][1], brk)) continue; }
+    if (bare) { if (said === null) { said = swgBlankFlags(t); brk = swgBareBreaks(said); } if (swgBareClauseNegated(said, hits[i][0], hits[i][1], brk)) continue; }
     var raw = m.slice(at[0], at[1]), trim = ah.re.find(ah.cfg('swarm_guard.re_named_tree_trim'), '', raw);
     if (trim) raw = raw.slice(0, trim[0]);
     var tilde = ah.re.find(ah.cfg('swarm_guard.re_named_tree_home'), '', raw);
@@ -144,7 +147,7 @@ function swgNamedTreeOutside(t, tree, key, home, bare) {
 // True when the brief sends its agent to a nested worktree of the session tree: a path strictly below one of
 // swarm_guard.nested_worktree_dirs, given as its working place and not negated in that sentence.
 function swgNamesNestedTree(t, tree, home) {
-  var hits = ah.re.findAll(ah.cfg('swarm_guard.re_nested_tree'), 'i', t), dirs = ah.cfg('swarm_guard.nested_worktree_dirs'), brk = null;
+  var hits = ah.re.findAll(ah.cfg('swarm_guard.re_nested_tree'), 'i', t), dirs = ah.cfg('swarm_guard.nested_worktree_dirs'), brk = null, said = null;
   for (var i = 0; i < hits.length; i++) {
     var m = t.slice(hits[i][0], hits[i][1]), at = ah.re.find(ah.cfg('swarm_guard.re_nested_tree_path'), '', m);
     if (!at) continue;
@@ -154,15 +157,15 @@ function swgNamesNestedTree(t, tree, home) {
     var abs = ah.path.resolveAbs(ah.path.isAbsolute(raw) ? raw : ah.path.join(tree.dirs[0], raw)), real = ah.fs.realpath(abs) || abs;
     var below = function (a) { return tree.dirs.some(function (d) { return dirs.some(function (n) { var root = ah.path.join(d, n); return a !== root && swgUnder(a, root); }); }); };
     if (!below(abs) || !below(real)) continue;
-    if (brk === null) brk = swgBareBreaks(t);
-    if (!swgBareClauseNegated(t, hits[i][0], hits[i][1], brk)) return true;
+    if (said === null) { said = swgBlankFlags(t); brk = swgBareBreaks(said); }
+    if (!swgBareClauseNegated(said, hits[i][0], hits[i][1], brk)) return true;
   }
   return false;
 }
 
 // True when the brief orders the agent's own clone by its command (swarm_guard.re_own_clone) into a destination outside the session tree.
 function swgClonesElsewhere(t, tree, home) {
-  var hits = ah.re.findAll(ah.cfg('swarm_guard.re_own_clone'), 'i', t), brk = null, said = t;
+  var hits = ah.re.findAll(ah.cfg('swarm_guard.re_own_clone'), 'i', t), brk = null, said = null;
   for (var i = 0; i < hits.length; i++) {
     if (!ah.re.test(ah.cfg('swarm_guard.re_own_clone_end'), '', t.slice(hits[i][1]))) continue;
     var m = t.slice(hits[i][0], hits[i][1]), paths = ah.re.findAll(ah.cfg('swarm_guard.re_named_tree_path'), '', m);
@@ -172,10 +175,7 @@ function swgClonesElsewhere(t, tree, home) {
     var tilde = ah.re.find(ah.cfg('swarm_guard.re_named_tree_home'), '', raw);
     if (tilde) { if (!home) continue; raw = home + raw.slice(tilde[1]); }
     if (!ah.path.isAbsolute(raw) || swgInTree(ah.path.resolveAbs(raw), tree)) continue;
-    if (brk === null) {
-      said = t.replace(new RegExp(ah.cfg('swarm_guard.re_own_clone_flag'), 'g'), function (f) { return ' '.repeat(f.length); });
-      brk = swgBareBreaks(said);
-    }
+    if (said === null) { said = swgBlankFlags(t); brk = swgBareBreaks(said); }
     if (!swgBareClauseNegated(said, hits[i][0], hits[i][1], brk)) return true;
   }
   return false;

@@ -359,7 +359,7 @@ doc = "Regex source: what may follow the destination of a re_own_clone match: th
 value = '''^[\x60'"]?[.:)]?(?:\s*[,;]|\s+(?:&&|then\b|and\b)|[ \t]*(?:\n|$))'''
 
 [swarm_guard.re_own_clone_flag]
-doc = "Regex source: a command-line flag, blanked before the negation test of a re_own_clone sentence (git's --no-hardlinks negates nothing)."
+doc = "Regex source: a command-line flag, blanked before the negation test of a sentence that names the spawn's own tree: a re_own_clone order, a nested worktree (re_nested_tree) and a bare fresh clone (re_named_tree_bare). git's --no-checkout negates nothing."
 value = '''(?:^|\s)--[A-Za-z][\w-]*'''
 
 [swarm_guard.nested_worktree_dirs]
