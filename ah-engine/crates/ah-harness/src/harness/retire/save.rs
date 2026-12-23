@@ -210,15 +210,15 @@ impl Aside {
     pub fn back(&mut self) -> io::Result<()> {
         while self.moved > 0 {
             let (was, is, _) = self.moves.get(self.moved - 1).ok_or(io::ErrorKind::InvalidData)?;
+            // T-1181: as in `take`: where it goes back to is asked first, before its placeholder is touched
+            if let Some(b) = was.parent().and_then(crate::fsgate::blocked) {
+                return Err(b.into());
+            }
             match fs::symlink_metadata(was) {
                 Ok(m) if m.is_dir() => fs::remove_dir(was)?, // only an empty placeholder
                 Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
-            }
-            // T-1181: as in `take`: where it goes back to is asked first
-            if let Some(b) = was.parent().and_then(crate::fsgate::blocked) {
-                return Err(b.into());
             }
             fs::rename(is, was)?;
             self.moved -= 1;

@@ -325,7 +325,12 @@ reason = "a rename of a file stage just made"
 
 [[allow]]
 file = "crates/ah-agents/src/agents/closing.rs"
-functions = ["at_work", "orders"]
+functions = ["at_work"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/closing.rs"
+functions = ["orders"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
@@ -355,13 +360,23 @@ reason = "a session transcript or session record under the home folder (~/.claud
 
 [[allow]]
 file = "crates/ah-agents/src/agents/guard_cache.rs"
-functions = ["project", "refresh"]
+functions = ["project"]
+reason = "not traced (the callers of its path argument were not followed); expected: a session transcript or session record under the home folder (~/.claude, ~/.codex), or the agents' state there"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/guard_cache.rs"
+functions = ["refresh"]
 reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex), or the agents' state there"
 
 [[allow]]
 file = "crates/ah-agents/src/agents/live.rs"
-functions = ["codex_turns", "first_line", "tail"]
+functions = ["codex_turns"]
 reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex), or the agents' state there"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/live.rs"
+functions = ["first_line", "tail"]
+reason = "not traced (the callers of its path argument were not followed); expected: a session transcript or session record under the home folder (~/.claude, ~/.codex), or the agents' state there"
 
 [[allow]]
 file = "crates/ah-agents/src/agents/lockwatch.rs"
@@ -385,13 +400,23 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-agents/src/agents/signals.rs"
-functions = ["mark_breaker", "series", "series_trim_reserves_space_even_if_expiry_alone_would_clear_the_trigger", "sweep_markers", "take_deliveries", "trim_series_file"]
+functions = ["mark_breaker", "series", "sweep_markers", "take_deliveries", "trim_series_file"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/signals.rs"
+functions = ["series_trim_reserves_space_even_if_expiry_alone_would_clear_the_trigger"]
+reason = "a unit test function outside a test module"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/sinks.rs"
+functions = ["append", "backlog", "has_pending"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-agents/src/agents/sinks.rs"
-functions = ["append", "backlog", "compact_dir", "has_pending", "lines_in"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+functions = ["compact_dir", "lines_in"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-agents/src/agents/sources.rs"
@@ -400,8 +425,13 @@ reason = "a session transcript or session record under the home folder (~/.claud
 
 [[allow]]
 file = "crates/ah-agents/src/agents/wake.rs"
-functions = ["acquire", "drain", "drain_count", "held_elsewhere", "stamp"]
+functions = ["acquire"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-agents/src/agents/wake.rs"
+functions = ["drain", "drain_count", "held_elsewhere", "stamp"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-checks/src/checks/account_usage.rs"
@@ -411,7 +441,7 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 [[allow]]
 file = "crates/ah-checks/src/checks/compact_decl/mod.rs"
 functions = ["read_tail"]
-reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+reason = "not traced (the callers of its path argument were not followed); expected: a session transcript or session record under the home folder (~/.claude, ~/.codex)"
 
 [[allow]]
 file = "crates/ah-checks/src/checks/emit_dedupe/mod.rs"
@@ -425,17 +455,27 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-checks/src/script/host_childturn.rs"
-functions = ["archive_phantom", "json_of", "retire_phantoms", "settle_backend", "write_marker"]
+functions = ["archive_phantom", "json_of", "retire_phantoms", "settle_backend"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-checks/src/script/host_childturn.rs"
+functions = ["write_marker"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-checks/src/script/host_d.rs"
 functions = ["plugin_versions"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "the plugin's own manifests: ah.plugin.versions is given the plugin root"
 
 [[allow]]
 file = "crates/ah-checks/src/script/host_mesh.rs"
-functions = ["names", "open_store"]
+functions = ["names"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-checks/src/script/host_mesh.rs"
+functions = ["open_store"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
@@ -451,17 +491,22 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 [[allow]]
 file = "crates/ah-core/src/atomic.rs"
 functions = ["append_line", "write_atomic"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/bootstrap.rs"
-functions = ["installed_root", "manifest_pin"]
+functions = ["installed_root"]
 reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/bootstrap.rs"
+functions = ["manifest_pin"]
+reason = "not traced (the callers of its path argument were not followed); expected: the plugin's own files or the owner's settings under the home folder; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/buildid.rs"
 functions = ["of_file"]
-reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/burst.rs"
@@ -470,7 +515,12 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-core/src/burstsym.rs"
-functions = ["dump_files", "image_of", "list", "scan", "symbolize"]
+functions = ["dump_files", "scan", "symbolize"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/burstsym.rs"
+functions = ["image_of", "list"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
@@ -481,17 +531,22 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 [[allow]]
 file = "crates/ah-core/src/defaults/bundle.rs"
 functions = ["index", "paths", "walk"]
-reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: the plugin's own files or the owner's settings under the home folder; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/defaults/load.rs"
-functions = ["cache_root", "check_rows", "file_list_text", "has_backup", "heal_file_with", "log_start_failure", "new", "old_name_copy", "read", "renamed_files", "stamp", "walk", "write_lkg"]
+functions = ["cache_root", "check_rows", "file_list_text", "has_backup", "heal_file_with", "new", "old_name_copy", "read", "stamp", "walk"]
+reason = "not traced (the callers of its path argument were not followed); expected: the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/defaults/load.rs"
+functions = ["log_start_failure", "renamed_files", "write_lkg"]
 reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/defaults/manifest.rs"
 functions = ["load", "read_verified", "walk"]
-reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: the plugin's own files or the owner's settings under the home folder; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/handoff.rs"
@@ -516,12 +571,17 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 [[allow]]
 file = "crates/ah-core/src/health/update_failure.rs"
 functions = ["read_in", "record_in"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/limits.rs"
-functions = ["boot_time_ms", "ensure_private_dir", "footprint_kb", "open_fds", "rss_kb", "thread_count", "vm_data_kb"]
+functions = ["boot_time_ms", "footprint_kb", "open_fds", "rss_kb", "thread_count", "vm_data_kb"]
 reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/limits.rs"
+functions = ["ensure_private_dir"]
+reason = "not traced (the callers of its path argument were not followed); expected: system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/mem/leak.rs"
@@ -535,8 +595,13 @@ reason = "system files (/proc, a mounts or memory table, a device) and the engin
 
 [[allow]]
 file = "crates/ah-core/src/procwatch/broker.rs"
-functions = ["job_active", "read_json"]
+functions = ["job_active"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/procwatch/broker.rs"
+functions = ["read_json"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/procwatch/host.rs"
@@ -561,7 +626,7 @@ reason = "system files (/proc, a mounts or memory table, a device) and the engin
 [[allow]]
 file = "crates/ah-core/src/release_inventory.rs"
 functions = ["read", "scan_paths"]
-reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: the plugin's own files or the owner's settings under the home folder; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/repo.rs"
@@ -571,7 +636,7 @@ reason = "the plugin's own files or the owner's settings under the home folder; 
 [[allow]]
 file = "crates/ah-core/src/rotate.rs"
 functions = ["rotate_if_over"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/threads.rs"
@@ -580,13 +645,18 @@ reason = "system files (/proc, a mounts or memory table, a device) and the engin
 
 [[allow]]
 file = "crates/ah-core/src/tmpsweep.rs"
-functions = ["scratch", "sweep"]
+functions = ["scratch"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-core/src/tmpsweep.rs"
+functions = ["sweep"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/watch/fstype.rs"
 functions = ["platform"]
-reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
 
 [[allow]]
 file = "crates/ah-core/src/watch/poll.rs"
@@ -605,8 +675,13 @@ reason = "the daemon's own spool, spill, shadow and guard-mark files in its stat
 
 [[allow]]
 file = "crates/ah-daemon/src/dispatch/ladder.rs"
-functions = ["guard_mark_of", "load", "prune"]
+functions = ["guard_mark_of"]
 reason = "the daemon's own spool, spill, shadow and guard-mark files in its state or temporary directory"
+
+[[allow]]
+file = "crates/ah-daemon/src/dispatch/ladder.rs"
+functions = ["load", "prune"]
+reason = "not traced (the callers of its path argument were not followed); expected: the daemon's own spool, spill, shadow and guard-mark files in its state or temporary directory"
 
 [[allow]]
 file = "crates/ah-daemon/src/dispatch/mod.rs"
@@ -640,8 +715,13 @@ reason = "the plugin's own files or the owner's settings under the home folder; 
 
 [[allow]]
 file = "crates/ah-harness/src/harness/load.rs"
-functions = ["edited_bytes", "fingerprint", "load_with", "names_in"]
+functions = ["edited_bytes"]
 reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+
+[[allow]]
+file = "crates/ah-harness/src/harness/load.rs"
+functions = ["fingerprint", "load_with", "names_in"]
+reason = "not traced (the callers of its path argument were not followed); expected: the plugin's own files or the owner's settings under the home folder; no payload or project path"
 
 [[allow]]
 file = "crates/ah-harness/src/harness/probe.rs"
@@ -666,7 +746,7 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 [[allow]]
 file = "crates/ah-harness/src/hcguard.rs"
 functions = ["declared_in"]
-reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: the plugin's own files or the owner's settings under the home folder; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/devswarm_rt/detect.rs"
@@ -680,12 +760,22 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/devswarm_rt/shadow.rs"
-functions = ["append", "read"]
+functions = ["append"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
+file = "crates/ah-mesh/src/devswarm_rt/shadow.rs"
+functions = ["read"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
 file = "crates/ah-mesh/src/devswarm_rt/sources.rs"
-functions = ["json", "plan_files", "read_json", "unread"]
+functions = ["json", "read_json"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/devswarm_rt/sources.rs"
+functions = ["plan_files", "unread"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
@@ -720,7 +810,12 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/dsact/tele.rs"
-functions = ["report", "seen"]
+functions = ["report"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dsact/tele.rs"
+functions = ["seen"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
@@ -730,13 +825,23 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/appsync/plan.rs"
-functions = ["archived_dir_checked", "plan_marks", "plan_retire", "read_json_dir", "retire_marker", "retired_dir_checked", "write_marker"]
+functions = ["archived_dir_checked", "plan_marks", "plan_retire", "retire_marker", "retired_dir_checked", "write_marker"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/appsync/plan.rs"
+functions = ["read_json_dir"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/appsync/snap.rs"
+functions = ["app_version"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/appsync/snap.rs"
-functions = ["app_version", "transcript_cwd_matches"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+functions = ["transcript_cwd_matches"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/appsync/state.rs"
@@ -745,17 +850,27 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/deferred.rs"
-functions = ["duty_with", "read"]
+functions = ["duty_with"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/deferred.rs"
+functions = ["read"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/gate.rs"
 functions = ["dir_entries"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/housekeep.rs"
-functions = ["retire_beats", "walk", "write_state"]
+functions = ["retire_beats", "walk"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/housekeep.rs"
+functions = ["write_state"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
@@ -765,18 +880,28 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/ingest/mod.rs"
-functions = ["active_repo_keys", "discover_readonly", "discover_with", "read_json", "registered", "status", "write_owner"]
+functions = ["active_repo_keys", "discover_readonly", "discover_with", "registered", "status", "write_owner"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/ingest/mod.rs"
+functions = ["read_json"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/ingest/wal.rs"
+functions = ["absorb_spill", "adopt_for_worktree", "capture_raw_for_harness", "fsync_append", "lacks_trailing_newline", "maybe_rotate", "pending", "writable", "write_new"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/ingest/wal.rs"
-functions = ["absorb_spill", "adopt_for_worktree", "capture_raw_for_harness", "fsync_append", "lacks_trailing_newline", "maybe_rotate", "pending", "spill_pending", "writable", "write_new"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+functions = ["spill_pending"]
+reason = "home or engine state, and the engine's own temporary directory"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/jevnotes.rs"
 functions = ["recent_prompts"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/kill.rs"
@@ -785,17 +910,32 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/liveness.rs"
-functions = ["compute", "heartbeat_ts", "needs_tail", "parked_notices", "read_descriptors", "session_state", "session_worktree_coherent", "summary_entry", "sweep", "write_verdict"]
+functions = ["compute", "heartbeat_ts", "needs_tail", "parked_notices", "read_descriptors", "session_state", "sweep", "write_verdict"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
+file = "crates/ah-mesh/src/dssup/liveness.rs"
+functions = ["session_worktree_coherent", "summary_entry"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
 file = "crates/ah-mesh/src/dssup/recon/apply.rs"
-functions = ["rotate_tail", "run_op"]
+functions = ["rotate_tail"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/apply.rs"
+functions = ["run_op"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/recon/archive.rs"
-functions = ["path_state", "plan_retire_identity_family", "read_family_resume", "read_rows_resume", "restore_ops", "sorted_names"]
+functions = ["path_state", "sorted_names"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/recon/archive.rs"
+functions = ["plan_retire_identity_family", "read_family_resume", "read_rows_resume", "restore_ops"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
@@ -811,12 +951,12 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 [[allow]]
 file = "crates/ah-mesh/src/dssup/recon/mirror.rs"
 functions = ["copy_dir", "copy_file", "copy_store", "make", "rebase"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/recon/norm.rs"
 functions = ["walk"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/recon/orphans.rs"
@@ -855,8 +995,13 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/retention/apply.rs"
-functions = ["append_archive", "fsync_dir", "log_event"]
+functions = ["append_archive", "log_event"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/retention/apply.rs"
+functions = ["fsync_dir"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/retention/cli.rs"
@@ -885,17 +1030,32 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/suplog.rs"
-functions = ["highest_generation", "rotate_if_needed", "write_daily_rollups"]
+functions = ["highest_generation"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/suplog.rs"
+functions = ["rotate_if_needed", "write_daily_rollups"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/tail.rs"
-functions = ["read_obj", "usage_update", "write_json"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+functions = ["read_obj", "write_json"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/tail.rs"
+functions = ["usage_update"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
 
 [[allow]]
 file = "crates/ah-mesh/src/dssup/tick.rs"
-functions = ["last_action", "last_run_at", "notify_escalation", "rotate_one"]
+functions = ["last_action", "rotate_one"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dssup/tick.rs"
+functions = ["last_run_at", "notify_escalation"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
@@ -905,13 +1065,28 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/dswire/consume.rs"
-functions = ["load", "prune_old", "read_marker", "write_seen"]
+functions = ["load"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dswire/consume.rs"
+functions = ["prune_old", "read_marker", "write_seen"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dswire/facts.rs"
+functions = ["descriptor_at"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/dswire/facts.rs"
+functions = ["descriptors_with", "reader", "summary"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/dswire/facts.rs"
-functions = ["descriptor_at", "descriptors_with", "idle_uncertain", "reader", "summary"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+functions = ["idle_uncertain"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
 
 [[allow]]
 file = "crates/ah-mesh/src/dswire/live.rs"
@@ -921,7 +1096,7 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 [[allow]]
 file = "crates/ah-mesh/src/dswire/nudges.rs"
 functions = ["load"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/ghrt/finished.rs"
@@ -940,7 +1115,12 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/ghrt/repos.rs"
-functions = ["note", "recent"]
+functions = ["note"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/ghrt/repos.rs"
+functions = ["recent"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
@@ -955,8 +1135,13 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/appdb.rs"
-functions = ["perform", "read_cache"]
+functions = ["perform"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/appdb.rs"
+functions = ["read_cache"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/appverbs.rs"
@@ -965,8 +1150,13 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/archiveverb.rs"
-functions = ["cap_from_cache", "cmd_archive_locked", "log_override", "read_json_descriptors", "tombstone_is_orphaned"]
+functions = ["cap_from_cache", "cmd_archive_locked", "read_json_descriptors", "tombstone_is_orphaned"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/archiveverb.rs"
+functions = ["log_override"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/clog.rs"
@@ -985,8 +1175,13 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/common.rs"
-functions = ["init_new_store", "jev_record_answered", "open_store", "pin_backend", "project_registered", "read_json", "resolve_backend", "self_heal_mark", "write_alias", "write_send_receipt"]
+functions = ["init_new_store", "open_store", "project_registered", "self_heal_mark", "write_send_receipt"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/common.rs"
+functions = ["jev_record_answered", "pin_backend", "read_json", "resolve_backend", "write_alias"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/cursors.rs"
@@ -1000,22 +1195,42 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/dsbverbs.rs"
-functions = ["park_wip", "respawn", "verdict_status"]
+functions = ["park_wip"]
+reason = "home or engine state, and the engine's own temporary directory"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/dsbverbs.rs"
+functions = ["respawn", "verdict_status"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/heartbeat.rs"
-functions = ["append_caller_log", "open_reader", "run", "write_atomic", "write_attempt"]
+functions = ["append_caller_log", "open_reader", "run", "write_attempt"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/heartbeat.rs"
+functions = ["write_atomic"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/hivecontrol.rs"
+functions = ["cap_verb", "gate_cached", "resolve_bin"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/hivecontrol.rs"
-functions = ["cap_verb", "gate_cached", "loose_twin", "resolve_bin"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+functions = ["loose_twin"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/ident.rs"
-functions = ["native_start_ms", "read_descriptor"]
+functions = ["native_start_ms"]
+reason = "a system file (/proc) on Linux"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/ident.rs"
+functions = ["read_descriptor"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
@@ -1031,7 +1246,7 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 [[allow]]
 file = "crates/ah-mesh/src/meshw/instance.rs"
 functions = ["alias_document"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/lifeverbs.rs"
@@ -1045,28 +1260,53 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/orphan.rs"
-functions = ["archived", "index", "read_object"]
+functions = ["archived", "index"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/orphan.rs"
+functions = ["read_object"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/plan.rs"
+functions = ["note_log", "record"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/plan.rs"
-functions = ["note_log", "read_plan", "record", "write_atomic"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+functions = ["read_plan", "write_atomic"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/pull.rs"
-functions = ["adopt_foreign", "foreign_open_batches", "write_descriptor"]
+functions = ["adopt_foreign", "foreign_open_batches"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/pull.rs"
+functions = ["write_descriptor"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/readprimary.rs"
-functions = ["note_summary", "owns_row", "promote_full", "prune_receipts", "read_retired_redirect", "run_inner", "write_descriptor"]
+functions = ["note_summary", "owns_row", "promote_full", "read_retired_redirect", "run_inner", "write_descriptor"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/readprimary.rs"
+functions = ["prune_receipts"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/reportverbs.rs"
+functions = ["gather", "read_rows", "write_ui_marker"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/reportverbs.rs"
-functions = ["gather", "log_files", "read_rows", "write_ui_marker"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+functions = ["log_files"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/reuse.rs"
@@ -1080,8 +1320,13 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/rostertail.rs"
-functions = ["read_window", "transcript_file"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+functions = ["read_window"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/rostertail.rs"
+functions = ["transcript_file"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/send.rs"
@@ -1110,13 +1355,23 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/tick.rs"
-functions = ["heartbeat_beat", "previous_seq", "probe_reader", "write_cron_found_mail", "write_heartbeat", "write_marker", "write_staged"]
+functions = ["heartbeat_beat", "probe_reader", "write_cron_found_mail", "write_heartbeat", "write_marker"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/tick.rs"
+functions = ["previous_seq", "write_staged"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/meshw/tickarm.rs"
+functions = ["record_rearm_cue"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/tickarm.rs"
-functions = ["record_rearm_cue", "wal_alerts"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+functions = ["wal_alerts"]
+reason = "home or engine state, and the engine's own temporary directory"
 
 [[allow]]
 file = "crates/ah-mesh/src/meshw/watcher.rs"
@@ -1135,8 +1390,13 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/migrate/mod.rs"
-functions = ["devswarm_state_present", "lines_capped", "mark_applied", "read_capped", "read_dir_sorted"]
+functions = ["devswarm_state_present", "mark_applied"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/mod.rs"
+functions = ["lines_capped", "read_capped", "read_dir_sorted"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/migrate/poststages.rs"
@@ -1160,28 +1420,53 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-mesh/src/migrate/splitmerge.rs"
-functions = ["merge_store_with", "read_all"]
+functions = ["merge_store_with"]
+reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/splitmerge.rs"
+functions = ["read_all"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/state.rs"
+functions = ["auto_archived_append"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/migrate/state.rs"
-functions = ["auto_archived_append", "copy_one", "rewrite_replies"]
+functions = ["copy_one", "rewrite_replies"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/migrate/sweeps.rs"
+functions = ["stale_summaries"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/migrate/sweeps.rs"
-functions = ["stale_summaries", "walk"]
+functions = ["walk"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-mesh/src/seatverdict.rs"
+functions = ["head_cwd"]
+reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+
+[[allow]]
+file = "crates/ah-mesh/src/seatverdict.rs"
+functions = ["holder_liveness"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/seatverdict.rs"
-functions = ["head_cwd", "holder_liveness", "sessions_uncached"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+functions = ["sessions_uncached"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/wakew/read.rs"
 functions = ["write_atomic"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-mesh/src/wakew/stale.rs"
@@ -1195,27 +1480,47 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-scan/src/binguard.rs"
-functions = ["cooldown_binary_replaced", "healthy_sha", "last_rollback", "on_crashloop_trip", "sha256_file"]
+functions = ["cooldown_binary_replaced", "healthy_sha", "last_rollback", "on_crashloop_trip"]
 reason = "system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
 
 [[allow]]
+file = "crates/ah-scan/src/binguard.rs"
+functions = ["sha256_file"]
+reason = "not traced (the callers of its path argument were not followed); expected: system files (/proc, a mounts or memory table, a device) and the engine's own binary and state; no payload or project path"
+
+[[allow]]
 file = "crates/ah-scan/src/cfgstore.rs"
-functions = ["changed_on_disk", "read_text"]
-reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+functions = ["changed_on_disk"]
+reason = "the owner's settings under the home folder"
+
+[[allow]]
+file = "crates/ah-scan/src/cfgstore.rs"
+functions = ["read_text"]
+reason = "the owner's settings under the home folder; validate_file takes the file the config command line names, never a hook path"
 
 [[allow]]
 file = "crates/ah-scan/src/checks/guardkit/filelock.rs"
-functions = ["acquire", "inspect", "publish", "reclaim", "release"]
+functions = ["acquire", "inspect", "publish", "reclaim"]
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+
+[[allow]]
+file = "crates/ah-scan/src/checks/guardkit/filelock.rs"
+functions = ["release"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-scan/src/checks/guardkit/fsio.rs"
 functions = ["prune_stale", "write_atomic"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-scan/src/checks/guardkit/nodelock.rs"
-functions = ["acquire_core", "fence_sweep", "fenced_write_if", "inspect", "owns", "publish", "reclaim", "refresh_locked", "release_unguarded", "uptime_s"]
+functions = ["acquire_core", "fence_sweep", "fenced_write_if", "inspect", "owns", "publish", "reclaim", "refresh_locked", "release_unguarded"]
+reason = "lock or state files in the engine state or home folder; a script's lock path is one scoped_target returned (host.rs)"
+
+[[allow]]
+file = "crates/ah-scan/src/checks/guardkit/nodelock.rs"
+functions = ["uptime_s"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
@@ -1224,19 +1529,14 @@ functions = ["get", "update"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
-file = "crates/ah-scan/src/checks/guardkit/tail.rs"
-functions = ["tail_lines_bounded"]
-reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
-
-[[allow]]
 file = "crates/ah-scan/src/checks/replykit/io.rs"
 functions = ["prune_stale", "read_window"]
-reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex), or a sweep stamp in the engine state"
+reason = "not traced (the callers of its path argument were not followed); expected: a session transcript or session record under the home folder (~/.claude, ~/.codex), or a sweep stamp in the engine state"
 
 [[allow]]
 file = "crates/ah-scan/src/checks/session/mod.rs"
 functions = ["read_text"]
-reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
 file = "crates/ah-scan/src/failopen.rs"
@@ -1251,7 +1551,7 @@ reason = "the plugin's own files or the owner's settings under the home folder; 
 [[allow]]
 file = "crates/ah-scan/src/install.rs"
 functions = ["owning"]
-reason = "the plugin's own files or the owner's settings under the home folder; no payload or project path"
+reason = "not traced (the callers of its path argument were not followed); expected: the plugin's own files or the owner's settings under the home folder; no payload or project path"
 
 [[allow]]
 file = "crates/ah-scan/src/roles.rs"
@@ -1270,8 +1570,13 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 
 [[allow]]
 file = "crates/ah-script/src/script/host_tasks.rs"
-functions = ["acquire", "archive", "project", "read", "refresh", "safe_join"]
+functions = ["acquire", "project", "refresh"]
 reason = "the task stores under the home folder"
+
+[[allow]]
+file = "crates/ah-script/src/script/host_tasks.rs"
+functions = ["archive", "read", "safe_join"]
+reason = "not traced (the callers of its path argument were not followed); expected: the task stores under the home folder"
 
 [[allow]]
 file = "crates/ah-script/src/script/mod.rs"
@@ -1281,7 +1586,7 @@ reason = "script libraries of the plugin and of the owner under the home folder"
 [[allow]]
 file = "crates/ah-script/src/script/owner_libs.rs"
 functions = ["discover", "load", "save_new", "saved"]
-reason = "script libraries of the plugin and of the owner under the home folder"
+reason = "not traced (the callers of its path argument were not followed); expected: script libraries of the plugin and of the owner under the home folder"
 
 [[allow]]
 file = "crates/ah-script/src/script/sysmem.rs"
@@ -1291,17 +1596,17 @@ reason = "system files (/proc, a mounts or memory table, a device) and the engin
 [[allow]]
 file = "crates/ah-tasks/src/checks/taskstate/backfill.rs"
 functions = ["scan_back", "scan_back_reference"]
-reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+reason = "not traced (the callers of its path argument were not followed); expected: a session transcript or session record under the home folder (~/.claude, ~/.codex)"
 
 [[allow]]
 file = "crates/ah-tasks/src/checks/taskstate/memo.rs"
 functions = ["key_of"]
-reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+reason = "not traced (the callers of its path argument were not followed); expected: a session transcript or session record under the home folder (~/.claude, ~/.codex)"
 
 [[allow]]
 file = "crates/ah-tasks/src/checks/taskstate/scanview.rs"
 functions = ["has_task_activity_in_file_uncached"]
-reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+reason = "not traced (the callers of its path argument were not followed); expected: a session transcript or session record under the home folder (~/.claude, ~/.codex)"
 
 [[allow]]
 file = "crates/ah-tasks/src/checks/taskstate/store.rs"
@@ -1311,7 +1616,7 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 [[allow]]
 file = "crates/ah-tasks/src/checks/taskstate/tail.rs"
 functions = ["read_tail"]
-reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+reason = "not traced (the callers of its path argument were not followed); expected: a session transcript or session record under the home folder (~/.claude, ~/.codex)"
 
 [[allow]]
 file = "crates/ah-tasks/src/checks/taskstate/unknown.rs"
@@ -1321,4 +1626,4 @@ reason = "home or engine state: paths built from the home folder, the DevSwarm o
 [[allow]]
 file = "crates/ah-tasks/src/script/tasks_cache.rs"
 functions = ["kept", "wide_activity"]
-reason = "a session transcript or session record under the home folder (~/.claude, ~/.codex)"
+reason = "not traced (the callers of its path argument were not followed); expected: a session transcript or session record under the home folder (~/.claude, ~/.codex)"
