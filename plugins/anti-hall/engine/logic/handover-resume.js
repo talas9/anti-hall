@@ -63,7 +63,10 @@ function hrWriterLine(cwd, root, cand, home) {
 function hrCap(text, maxLines, maxChars) {
   var lines = text.split('\n'), cut = lines.length > maxLines, out = lines.slice(0, maxLines).join('\n');
   if (out.length > maxChars) {
-    out = out.slice(0, maxChars);
+    // end at a whole line, else a whole sentence, never in the middle of one
+    var head = out.slice(0, maxChars), end = head.lastIndexOf('\n');
+    if (end <= 0) { var m = /^[\s\S]*[.!?](?=\s)/.exec(head); end = m ? m[0].length : head.lastIndexOf(' '); }
+    out = end > 0 ? head.slice(0, end) : head;
     var last = out.charCodeAt(out.length - 1);
     if (last >= 0xD800 && last <= 0xDBFF) out = out.slice(0, -1); // never half of a surrogate pair
     cut = true;
@@ -93,13 +96,14 @@ function hrStale(cand) {
   return hrR('codex_handover.resume_stale', { path: cand.filePath, date: cand.date, sid: cand.sessionId });
 }
 
-function hrBuild(cand, outcome, prefix, freshness, writer) {
+function hrBuild(cand, outcome, prefix, freshness, writer, told) {
   var md = hrC('codex_handover.md_suffix'), seqLabel = cand.filePath.slice(cand.filePath.lastIndexOf('/') + 1); // a clear may resume from a PRECOMPACT snapshot
   var pred = cand.seq > 1 && ho.handoverRe.test(seqLabel) ? (cand.seq === 2 ? hrC('codex_handover.handover_plain') : hrC('codex_handover.handover_prefix') + '-' + (cand.seq - 1) + md) : null;
   var L = [hrR('codex_handover.resume_head', { prefix: prefix, path: cand.filePath, seq_label: seqLabel, pred: pred ? hrR('codex_handover.resume_pred', { pred: pred }) : '', date: cand.date, sid: cand.sessionId, outcome: outcome ? hrR('codex_handover.resume_outcome', { outcome: outcome }) : '' })];
   if (freshness) L.push(freshness);
   if (writer) L.push(writer);
-  var inline = hrInline(cand);
+  // `told`: the text goes on to order reading the whole file, so none of it is repeated here
+  var inline = told ? '' : hrInline(cand);
   if (inline) L.push('', inline);
   return L.join('\n');
 }
@@ -203,14 +207,14 @@ function decide(p) {
   if (!found || (!rot && (now - found.mtimeMs) > maxAge)) {
     if (snap) {
       return { advisory: text.advisoryJson(event, text.message('order', hrC('codex_handover.resume_guard'), {
-        what: hrR('codex_handover.snaponly_what', { path: snap.filePath, written: new Date(snap.mtimeMs).toISOString() }), why: hrC('codex_handover.snaponly_why'), instead: hrC('codex_handover.snaponly_instead'), details: true, extra: [snap.filePath],
+        what: hrR('codex_handover.snaponly_what', { written: new Date(snap.mtimeMs).toISOString() }), why: hrC('codex_handover.snaponly_why'), instead: hrR('codex_handover.snaponly_instead', { path: snap.filePath }), details: true, extra: [snap.filePath],
       })) };
     }
     return !found && compactOrClear ? hrNegative(event) : 'allow';
   }
   var prefix = compactOrClear ? hrC('codex_handover.prefix_continuation') : hrC('codex_handover.prefix_previous');
   var home = ah.home(), ownFresh = hrOwnFresh(p, found, want, rot, cwd);
-  var ctx = ownFresh ? hrBuild(found, hrIndexOutcome(root, found.date, found.sessionId, found.seq), prefix, hrFreshness(cwd, found.mtimeMs), hrWriterLine(cwd, root, found, home)) : hrStale(found);
+  var ctx = ownFresh ? hrBuild(found, hrIndexOutcome(root, found.date, found.sessionId, found.seq), prefix, hrFreshness(cwd, found.mtimeMs), hrWriterLine(cwd, root, found, home), !!rot) : hrStale(found);
   // a fresh handover of this session makes the mechanical snapshot noise: it is still written, just not advertised
   if (snap && !ownFresh) ctx += '\n\n' + hrR(snap.mtimeMs > found.mtimeMs ? 'codex_handover.snap_newer' : 'codex_handover.snap_older', { path: snap.filePath });
   // the verification rail (tasklist-guard) follows only a resume that injected the handover's own state; a reference-only line asks for nothing to verify
