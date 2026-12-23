@@ -889,6 +889,7 @@ function decide(p, opts, event) {
   var inp = jx.isObj(p.tool_input) ? p.tool_input : {};
   var sid = typeof p.session_id === 'string' ? p.session_id : '';
   if (event === 'PreToolUse') {
+    dord.view(sid); // T-1180: the first sight of the list, before this call can complete anything in it
     // a subject over the limit by no more than tasklist_hygiene.subject_slack characters is advice (the PostToolUse line), never a refusal
     var br = mode === 'block' ? thBreach(p, tool, true) : null;
     if (br !== null && br.sub !== null && br.sub - br.subMax <= ah.cfgNum('tasklist_hygiene.subject_slack')) { br.sub = null; ah.metric('task_window', ['action', 'advise_subject']); }
@@ -913,6 +914,10 @@ function decide(p, opts, event) {
   }
   var whats = [], instead = '', doneNote = false, mk = ah.cfg('metric.tasklist_hygiene').advisory_kind;
   var orderOn = dord.on(), orderLine = '', taskId = inp.taskId === undefined || inp.taskId === null ? '' : String(inp.taskId);
+  // T-1180: what this session (its subagents' calls too) creates, updates or completes is marked, whatever else this check decides
+  var made = tool === ah.cfg('tasklist_hygiene.create_tool') ? (jx.isObj(p.tool_response) && jx.isObj(p.tool_response.task) ? p.tool_response.task.id : undefined) : taskId;
+  dord.view(sid, tool === ah.cfg('tasklist_hygiene.update_tool') && ah.cfg('tasklist_hygiene.done_trigger').indexOf(String(inp.status)) >= 0 ? taskId : undefined,
+    made === undefined || made === null ? '' : String(made), tool === ah.cfg('tasklist_hygiene.create_tool'));
   if (tool === ah.cfg('tasklist_hygiene.update_tool') && ah.cfg('tasklist_hygiene.delete_trigger').indexOf(String(inp.status)) >= 0) {
     ah.advisory(mk, ah.cfg('tasklist_hygiene.event_deleted'));
     if (orderOn && taskId !== '') dord.forget(sid, taskId); // an ordered task that is deleted: the order was followed
