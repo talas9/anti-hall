@@ -1230,20 +1230,28 @@ doc = "The git subcommands push_blocked_action decides, besides any subcommand g
 value = ["push", "send-pack", "merge", "pull"]
 
 [git.script_blocked_advisory]
-doc = "Advisory when a script the call runs is in a place the engine is kept from reading. Placeholders: {file}, {place}."
-value = "anti-hall: the script {file} was not checked: macOS is not letting ah-engine read {place}. Allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}."
+doc = "Advisory when a script the call runs is in a place the engine is kept from reading. Placeholders: {file}, {place}, {retry}."
+value = "anti-hall: the script {file} was not checked: macOS is not letting ah-engine read {place}. {retry}Allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}."
 
 [git.msg_script_blocked]
-doc = "Block of the same case when script_blocked_action is 'block'. Placeholders: {file}, {place}."
-value = { what = "the script {file} could not be read.", why = "macOS is not letting ah-engine read {place}.", instead = "allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}.", override = "" }
+doc = "Block of the same case when script_blocked_action is 'block'. Placeholders: {file}, {place}, {retry}."
+value = { what = "the script {file} could not be read.", why = "macOS is not letting ah-engine read {place}.", instead = "{retry}allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}.", override = "" }
 
 [git.repo_blocked_advisory]
-doc = "Advisory when push_blocked_action lets a call with an unreadable repository through. Placeholders: {sub}, {dir}, {place}."
-value = "anti-hall: git {sub} was not checked, the repository at {dir} could not be read: macOS is not letting ah-engine read {place}. Allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}."
+doc = "Advisory when push_blocked_action lets a call with an unreadable repository through. Placeholders: {sub}, {dir}, {place}, {retry}."
+value = "anti-hall: git {sub} was not checked, the repository at {dir} could not be read: macOS is not letting ah-engine read {place}. {retry}Allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}."
 
 [git.msg_repo_blocked]
-doc = "Block of a push, merge or other call of blocked_repo_subs whose repository is in a place the engine is kept from reading. Placeholders: {sub}, {dir}, {place}."
-value = { what = "git {sub} held: the repository at {dir} could not be read.", why = "macOS is not letting ah-engine read {place}.", instead = "allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}.", override = "" }
+doc = "Block of a push, merge or other call of blocked_repo_subs whose repository is in a place the engine is kept from reading. Placeholders: {sub}, {dir}, {place}, {retry}."
+value = { what = "git {sub} held: the repository at {dir} could not be read.", why = "macOS is not letting ah-engine read {place}.", instead = "{retry}allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}. Without granting access, the owner can set git.push_blocked_action to 'advise': such calls then run unchecked, with a note.", override = "" }
+
+[git.blocked_retry_hint]
+doc = "Said ({retry} in the blocked-place texts) when the system has not answered yet, so a later try may work."
+value = "If macOS is asking for permission, answer it and retry in a moment. "
+
+[git.common_dir_file]
+doc = "The file in a linked worktree's git directory that names the common git directory."
+value = "commondir"
 
 [git.push_repo_opts]
 doc = "git options before the subcommand whose value is the repository a push runs in; a value the shell expands at run time refuses the push (msg_push_dynamic_repo)."

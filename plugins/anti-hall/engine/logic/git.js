@@ -2429,7 +2429,35 @@ function unreadCommitMessage(ev, sub, rest, dir, seg) {
   return TB.sameCallNeedMsg.has(sub) && !msg ? sub : null;
 }
 
-// T-1181: macOS (or a volume that does not answer) may keep the engine from a repository the call's own shell can reach. A call
+// The arguments of a blocked-place message: a place the system has not answered for also says that a retry may work.
+function blockedArgs(found, args) {
+  args.place = found.place;
+  args.retry = found.waiting ? ah.cfg('git.blocked_retry_hint') : '';
+  return args;
+}
+
+// The blocked place among those git reads for a repository at `at`: the directory, then the `.git` of the nearest directory
+// that has one and, for a linked worktree or submodule (a `.git` file), its git directory and common directory, which may sit
+// in another place (T-1181).
+function blockedRepo(at) {
+  let found = ah.fs.blocked(at);
+  for (let d = at; found === null && d !== ''; d = d.replace(/\/[^\/]*$/, '')) {
+    const dot = d.replace(/\/$/, '') + '/' + ah.cfg('taskkit.git_entry');
+    const kind = ah.fs.kind(dot);
+    if (kind === null) continue;
+    if (kind !== 'file') return ah.fs.blocked(dot);
+    const m = new RegExp(ah.cfg('taskkit.gitdir_line'), 'm').exec(ah.fs.readText(dot) || '');
+    if (m === null) return null;
+    const gitDir = posix.resolveIn(S.procCwd, [d, m[1]]);
+    found = ah.fs.blocked(gitDir);
+    if (found !== null) return found;
+    const common = (ah.fs.readText(gitDir + '/' + ah.cfg('git.common_dir_file')) || '').trim();
+    return common === '' ? null : ah.fs.blocked(posix.resolveIn(S.procCwd, [gitDir, common]));
+  }
+  return found;
+}
+
+// T-1181: macOS may keep the engine from a repository the call's own shell can reach. A call
 // that can reach a shared remote (git.blocked_repo_subs, or a subcommand git does not have, which may be an alias of one) cannot
 // be checked there: git.push_blocked_action decides it ('block', else an advisory)
 function blockedRepoVerdict(ev, sub, lastCdDir) {
@@ -2460,9 +2488,9 @@ function blockedRepoVerdict(ev, sub, lastCdDir) {
   }
   for (const p of [dir].concat(named.map((n) => posix.resolveIn(S.procCwd, [dir, n])))) {
     const at = posix.resolveIn(S.procCwd, [p]);
-    const place = ah.fs.blocked(at);
-    if (place === null) continue;
-    const args = { sub: sub, dir: at, place: place };
+    const found = blockedRepo(at);
+    if (found === null) continue;
+    const args = blockedArgs(found, { sub: sub, dir: at });
     if (ah.cfg('git.push_blocked_action') === 'block') return gmKey('msg_repo_blocked', args);
     S.repoBlocked = text.render(ah.cfg('git.repo_blocked_advisory'), args);
     return null;
@@ -2552,9 +2580,9 @@ function scriptFileVerdict(tok, cdDir, byPath) {
   if (body === null) {
     // T-1181: a script in a place the engine is kept from reading is said so (before the head probe, which would read nothing
     // either and pass it in silence); git.script_blocked_action decides it
-    const place = size === null ? null : ah.fs.blocked(path);
-    if (place !== null) {
-      const args = { file: tok.text, place: place };
+    const found = size === null ? null : ah.fs.blocked(path);
+    if (found !== null) {
+      const args = blockedArgs(found, { file: tok.text });
       if (ah.cfg('git.script_blocked_action') === 'block') return gmKey('msg_script_blocked', args);
       S.scriptBlocked = text.render(ah.cfg('git.script_blocked_advisory'), args);
       return null;

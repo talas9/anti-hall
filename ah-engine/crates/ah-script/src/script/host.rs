@@ -31,7 +31,7 @@
 //! | `lstat(path)` | JSON `{kind,size,mtimeMs,mode}` of the path itself (links not followed), or `null`: see [`lstat`] |
 //! | `realpathEx(path)` | JSON `{path}` or `{error}`: the canonical path, or why there is none: see [`realpath_ex`] |
 //! | `uid()` / `fileSha256(path)` / `readHeadHex(path, n)` | the numeric user id; SHA-256 hex of a regular file; the first bytes of a regular file as hex |
-//! | `fsBlocked(path)` | the guarded place that keeps `path` from being read, or `null`: see [`fs_blocked`] |
+//! | `fsBlocked(path)` | JSON `{place,waiting}` of the guarded place that keeps `path` from being read, or `null`: see [`fs_blocked`] |
 //! | `readRangeHex(path, from, n)` | `n` bytes of a regular file from byte `from` as hex (fewer at its end): see [`read_range_hex`] |
 //! | `rangeSha1Hex(path, from, n)` | SHA-1 hex of the lowercase-hex text of exactly `n` bytes from byte `from`, `null` when fewer exist: see [`range_sha1_hex`] |
 //! | `isDir(path)` | whether `path` is a directory (links followed) |
@@ -571,10 +571,12 @@ pub fn realpath_ex(path: &str) -> String {
     }
 }
 
-/// `fsBlocked(path)`: the guarded place that keeps the real path of `path` from being read ([`crate::fsgate::blocked`]), or `null`.
+/// `fsBlocked(path)`: what keeps `path` (links followed) from being read ([`crate::fsgate::blocked`]), or `null`: JSON
+/// `{"place":s,"waiting":bool}`, `waiting` when the open has not returned (a later try may work), false when the system refused it.
 pub fn fs_blocked(path: &str) -> Option<String> {
-    let real = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
-    crate::fsgate::blocked(&real).map(|b| b.place().to_string())
+    let blocked = crate::fsgate::blocked(Path::new(path))?;
+    let waiting = matches!(blocked, crate::fsgate::Blocked::Waiting(_));
+    Some(serde_json::json!({"place": blocked.place().to_string(), "waiting": waiting}).to_string())
 }
 
 /// `readdir(path)`: the entry names of a directory (not `.` and `..`), sorted bytewise, at most `script.readdir_max`; `null`
