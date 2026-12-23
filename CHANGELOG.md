@@ -12,6 +12,7 @@ the update.
 
 ## Unreleased (plugin)
 
+- The shared-tree note stays quiet for a brief that orders the agent's own clone by its command (`your own clone: git clone SRC DST`) with a destination outside the session tree (T-1177). A clone without a destination, into the session tree, negated, or beside work in the session repo still warns.
 - The size of a Claude chat is read from its transcript (T-1175). The statusline's percentage is of the auto-compact window, not of the model window stored beside it, so with a 450000 window on a 1M model the handover order and the hard stop came at about 170K tokens. The stored percentage now only answers when the transcript gives nothing, converted with the auto-compact window; before a tool call it is checked against the transcript before anything is ordered or refused. Usage older than a compaction no longer counts. The statusline writer now stores the token count (needs the next engine build).
 - The order to delete completed tasks counts only tasks this session created or updated. Tasks an earlier session left in the shared list no longer hold a Stop that nothing allowed could clear (T-1136).
 - The line that answers a handover request in a prompt now says it comes from the words of the message, not from a context limit (T-1170).

@@ -160,11 +160,33 @@ function swgNamesNestedTree(t, tree, home) {
   return false;
 }
 
+// True when the brief orders the agent's own clone by its command (swarm_guard.re_own_clone) into a destination outside the session tree.
+function swgClonesElsewhere(t, tree, home) {
+  var hits = ah.re.findAll(ah.cfg('swarm_guard.re_own_clone'), 'i', t), brk = null, said = t;
+  for (var i = 0; i < hits.length; i++) {
+    if (!ah.re.test(ah.cfg('swarm_guard.re_own_clone_end'), '', t.slice(hits[i][1]))) continue;
+    var m = t.slice(hits[i][0], hits[i][1]), paths = ah.re.findAll(ah.cfg('swarm_guard.re_named_tree_path'), '', m);
+    if (!paths.length) continue;
+    var last = paths[paths.length - 1], raw = m.slice(last[0], last[1]), trim = ah.re.find(ah.cfg('swarm_guard.re_named_tree_trim'), '', raw);
+    if (trim) raw = raw.slice(0, trim[0]);
+    var tilde = ah.re.find(ah.cfg('swarm_guard.re_named_tree_home'), '', raw);
+    if (tilde) { if (!home) continue; raw = home + raw.slice(tilde[1]); }
+    if (!ah.path.isAbsolute(raw) || swgInTree(ah.path.resolveAbs(raw), tree)) continue;
+    if (brk === null) {
+      said = t.replace(new RegExp(ah.cfg('swarm_guard.re_own_clone_flag'), 'g'), function (f) { return ' '.repeat(f.length); });
+      brk = swgBareBreaks(said);
+    }
+    if (!swgBareClauseNegated(said, hits[i][0], hits[i][1], brk)) return true;
+  }
+  return false;
+}
+
 function swgNamesOtherTree(t, tree) {
   if (!tree) return false;
   var home = ah.home();
   if (swgNamedTreeOutside(t, tree, 'swarm_guard.re_named_tree', home)) return true;
   if (swgNamesNestedTree(t, tree, home)) return true;
+  if (swgClonesElsewhere(t, tree, home)) return true;
   if (ah.settings.bool('swarm_guard.named_tree_bare_setting') && swgNamedTreeOutside(t, tree, 'swarm_guard.re_named_tree_bare', home, true)) { swgBareHit = true; return true; }
   return false;
 }
