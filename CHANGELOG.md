@@ -8,6 +8,7 @@ the update.
 
 ## Unreleased (engine 0.3.65, hook client 0.3.6)
 
+- A call on a file in a folder macOS protects (Documents, Desktop, Downloads, iCloud Drive) or on a volume that does not answer no longer hangs an engine worker until the watchdog restarts the daemon and, after four restarts, pauses the engine for everyone (T-1181). Such opens are now waited for briefly on a helper thread: a script that cannot be read holds under `script-blocked` when no check can answer and is otherwise noted (`git.script_blocked_action`), and a push or merge whose repository cannot be read is refused with how to allow it (`git.push_blocked_action`). Settings: `fsgate.*`.
 - The automatic heal of the plugin's defaults no longer writes into a version-controlled checkout reached through a symbolic link, such as an `engine` folder linked into a repository (T-1178). The explicit heal command still writes there.
 - The doctor counts enabled anti-hall plugin keys, not install records: one plugin recorded for two scopes no longer reports that every hook runs twice (T-1178).
 - The engine's plugin root is chosen by the host's own files, never by a hook request: the installed root, or the one enabled Claude registry root when it holds a newer, different release. A request used to move the settings to a newer copy of the same release, which made a deploy's standing yes be refused with `not_installed_root`. Every move of the plugin root is logged (T-1178).
