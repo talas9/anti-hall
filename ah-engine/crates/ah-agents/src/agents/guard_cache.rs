@@ -112,20 +112,23 @@ fn anchor(f: &File, start: u64, end: u64) -> Option<Vec<u8>> {
     let head = width.min(span);
     let back = width.min(span - head);
     let mut bytes = vec![0; (head + back) as usize];
-    f.read_exact_at(&mut bytes[..head as usize], start).ok()?;
-    f.read_exact_at(&mut bytes[head as usize..], end - back).ok()?;
+    let (prefix, suffix) = bytes.split_at_mut_checked(head as usize)?;
+    f.read_exact_at(prefix, start).ok()?;
+    f.read_exact_at(suffix, end - back).ok()?;
     Some(bytes)
 }
 
 fn rollout_window(file: &File, len: u64, previous: Option<&Tail>) -> Option<Vec<u8>> {
     let start = len.saturating_sub(lim("codex_tail_bytes"));
     let mut window = Vec::with_capacity((len - start) as usize);
-    if let Some(t) = previous.filter(|t| t.stamp.len > start && t.rollout.len() as u64 >= t.stamp.len - start) {
-        window.extend_from_slice(&t.rollout[t.rollout.len() - (t.stamp.len - start) as usize..]);
+    if let Some(t) = previous.filter(|t| t.stamp.len > start)
+        && let Some(offset) = t.rollout.len().checked_sub((t.stamp.len - start) as usize)
+    {
+        window.extend_from_slice(t.rollout.get(offset..)?);
     }
     let kept = window.len();
     window.resize((len - start) as usize, 0);
-    file.read_exact_at(&mut window[kept..], start + kept as u64).ok()?;
+    file.read_exact_at(window.get_mut(kept..)?, start + kept as u64).ok()?;
     Some(window)
 }
 
