@@ -488,7 +488,7 @@ doc = "Advice of the gitignore reminder."
 value = "add `.anti-hall/` to .gitignore (or run /anti-hall:doctor --repair)."
 |AH-END
 |AH-ENTRY-0
-session_gates.toml	15729	4325b399fae534374cd6f8726a874466d8c0f8ff0c2b816038d81a80857d17ec
+session_gates.toml	15904	10de717170b0469dd063b16e032ff59d36b22931f9e61c5c9922d0df014ea62f
 # ah-engine shipped defaults for the session-start and prompt-time gates ported from Node: jev-weekly-scorecard,
 # jev-review-reminder and repair-on-reload. Each check answers "nothing to say" itself when the Node hook would print and
 # write nothing, and defers to the Node hook otherwise (the notices and the repair need the Jev report, the review log and
@@ -702,6 +702,10 @@ value = "\U0001F4A1 anti-hall \u00B7 jev-review: review due for {list}.\nDo inst
 doc = "Ends a review line that is still over the limit after naming one integration."
 value = "\u2026"
 
+[jev_review.due_kind]
+doc = "Advisory kind that latches the \"review due\" line: it is shown once per session, not again at a resume or compaction."
+value = "jev_review_due"
+
 [jev_review.line_joiner]
 doc = "Between the notices of the session start (the legacy-key notice, the recommend notice and the review line)."
 value = "\n"
@@ -820,7 +824,7 @@ doc = "A plain three-part version (JavaScript regex)."
 value = '^\d+\.\d+\.\d+$'
 |AH-END
 |AH-ENTRY-0
-session_switches.toml	9828	1c1cf74c854be54cdf62e141de7c3d82aee23e68684fd4228b3f4eb6eb6f8f1c
+session_switches.toml	9866	26c2dea68f3b484c55bc9348991ebe51c86449b1ab359d594b0f680b72d4e0fd
 # Session-wide switches and the guard learner (owner 2026-10-24). Three parts:
 #   standdown.*  the delegate-only guards stand down while spawning is unavailable, so the work has a path;
 #   upfront.*    ONE short line when the set of session-wide switches changes (spawn stop, limit conserve, guard skips);
@@ -873,8 +877,8 @@ doc = "Name of the up-front line in its message."
 value = "session-switches"
 
 [upfront.kind]
-doc = "Advisory kind the up-front line is counted and de-duplicated under (once per distinct state)."
-value = "switch_notice"
+doc = "Advisory kind the up-front line is counted and de-duplicated under (once per distinct set of active switches; main thread only)."
+value = "switch_notice_v2"
 
 [upfront.events]
 doc = "Hook events the dispatcher runs the up-front check at (the first one to come delivers the line; the state is then known)."
@@ -994,7 +998,7 @@ doc = "Checks whose public guard names differ, for per-guard threshold overrides
 value = { command = "command-guard", git = "git-guard", model-routing = "model-routing-guard" }
 |AH-END
 |AH-ENTRY-0
-settings_cli.toml	182963	c0aa21586415f6d34b63f23333b22d59a2a45aff196a640e9271629004709fd3
+settings_cli.toml	183181	d65f1b061ed62f59d48e12ad7f289e4645d691c77294ea91dbc2538b49093ed2
 # The settings schema as `ah-engine settings` shows it (the shipped schema). One JSON object per item.
 
 [settings_cli.sections]
@@ -1048,6 +1052,7 @@ value = [
   "{\"section\":\"autoHandover\",\"key\":\"maxTokens\",\"type\":\"number\",\"default\":400000,\"description\":\"The context point of a session on a large window, in tokens: there the handover is written and the session cleared, never compacted. 0: only pct counts.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"workspaceMaxTokens\",\"type\":\"number\",\"default\":0,\"description\":\"A lower context point for child workspaces, in tokens. 0 (the default): the same point as every session.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"contextPctFromHooks\",\"type\":\"boolean\",\"default\":true,\"description\":\"Keep the session's context reading (the file auto-handover and the Orca panel read) current from the hook payloads' transcript when no fresh statusline reading exists, so it works without anti-hall owning the host statusLine (GH #1310). A fresh exact statusline reading is never overwritten; throttled per session. false = off.\"}",
+  "{\"section\":\"autoHandover\",\"key\":\"clearWords\",\"type\":\"boolean\",\"default\":true,\"description\":\"Typed words such as 'clear session' ask for a handover and a clear now; 'don't clear' takes it back.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"preToolCheck\",\"type\":\"boolean\",\"default\":true,\"description\":\"Mid-turn check of the context point on every tool call: reads only the context file and the latch, rate-limited; at the point it orders the handover, and tells a subagent to hand back.\",\"env\":\"ANTIHALL_AUTO_HANDOVER_PRETOOL\"}",
   "{\"section\":\"autoHandover\",\"key\":\"preToolBlock\",\"type\":\"boolean\",\"default\":true,\"description\":\"Past the hard stop (preToolBlockPct) refuse every tool but what the handover needs: reading, tasks, the handover files, one commit or push at a time.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"preToolBlockPct\",\"type\":\"number\",\"default\":105,\"description\":\"The hard stop of every session, in percent of its context point.\"}",

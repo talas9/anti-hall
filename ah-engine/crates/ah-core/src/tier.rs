@@ -121,6 +121,11 @@ impl<K: Hash + Eq + Clone, V: Clone> Tiered<K, V> {
         self.map.contains_key(k)
     }
 
+    /// Weight removed by replacing this key, excluding retained collection storage.
+    pub(crate) fn weight(&self, k: &K) -> usize {
+        self.map.get(k).map_or(0, |slot| slot.size)
+    }
+
     /// Make `k` active with `value` (of about `size` bytes), then drop least recently used items until the layer is
     /// within budget. An item larger than the whole budget is not held at all.
     pub fn insert(&mut self, k: K, value: V, size: usize, expires_ms: Option<u64>) {

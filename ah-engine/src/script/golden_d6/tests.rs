@@ -19,7 +19,8 @@ fn golden_report(check: &str, limit: usize) {
         host::set_clock(None);
         let got = got.unwrap_or_else(|| panic!("{check}: no shipped script"));
         let got = golden::verdict_json(&got, &l);
-        let mut ok = got == c["expect"];
+        // `expect_now` (beside an `accept` reason): an answer that differs from the recorded one on purpose
+        let mut ok = got == *c.get("expect_now").unwrap_or(&c["expect"]);
         if ok && c.get("watch").is_some() {
             ok = golden::watched_all_pub(c, &l) == c["writes"];
         }

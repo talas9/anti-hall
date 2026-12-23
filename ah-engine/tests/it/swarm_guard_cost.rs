@@ -361,3 +361,71 @@ fn an_over_cap_spawn_is_still_refused_when_the_engine_runs_on_the_pristine_copy(
     assert_eq!(code, 2, "{out} {err}");
     assert!(out.contains("agents are running (limit 6, your guards.maxConcurrentAgents cap)"), "{out}");
 }
+
+#[test]
+fn two_guard_processes_observe_the_same_tracker_without_rewriting_it() {
+    let h = scratch("cost-parallel");
+    put(&h, ".anti-hall/settings.json", NO_CAP);
+    put(&h, "t.jsonl", &big_transcript());
+    let ts = ah_engine::isotime::iso(ah_engine::health::now_ms() as i64);
+    for id in tracked_spread(&h, 14) {
+        let rel = format!(".claude/projects/p/s/subagents/agent-{id}.jsonl");
+        let line = json!({"type":"assistant","timestamp":ts,"message":{"content":[{"type":"text","text":"working"}]}});
+        put(&h, &rel, &format!("{line}\n"));
+    }
+    // Each process compares two reads and uses the second for its verdict.
+    // The guard projection unit tests check cache hits by object identity.
+    put(
+        &h,
+        ".anti-hall/logic/lib/99-warm.js",
+        r#"
+        (function () {
+            var read = ah.transcript.trackedAgents;
+            ah.transcript.trackedAgents = function (p) {
+                var first = read(p), second = read(p);
+                if (JSON.stringify(first) !== JSON.stringify(second)) throw new Error("tracker rows changed");
+                return second;
+            };
+        })();
+    "#,
+    );
+    let path = h.join(".anti-hall/agent-tracker/state.json");
+    let before = std::fs::read(&path).unwrap();
+    std::thread::scope(|scope| {
+        let check_one = || {
+            let (code, out, err) = check(&h, &[]);
+            assert_eq!(code, 2, "{out} {err}");
+            assert_eq!(block_count(&out), Some(14), "{out}");
+        };
+        let other = scope.spawn(check_one);
+        check_one();
+        other.join().unwrap();
+    });
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[test]
+fn empty_launch_list_skips_only_the_ceiling_tracker_read() {
+    for (case, settings, want_reads, want_code) in [("empty-ceiling", NO_CAP, 0, 0), ("empty-owner-cap", r#"{"guards":{"maxConcurrentAgents":1}}"#, 1, 2)] {
+        let h = scratch(case);
+        put(&h, ".anti-hall/settings.json", settings);
+        put(&h, "t.jsonl", "{}\n");
+        tracked_spread(&h, 2);
+        put(
+            &h,
+            ".anti-hall/logic/lib/99-count.js",
+            r#"
+            (function () {
+                var original = ah.transcript.trackedAgents, calls = 0;
+                function save() { ah.state.writeAtomic('.anti-hall/tracker-count.json', JSON.stringify(calls)); }
+                ah.transcript.agents = function () { save(); return { rows: [], unsure: false }; };
+                ah.transcript.trackedAgents = function (p) { calls++; save(); return original(p); };
+            })();
+        "#,
+        );
+        let (code, out, err) = check(&h, &[]);
+        assert_eq!(code, want_code, "{case}: {out} {err}");
+        let count = std::fs::read_to_string(h.join(".anti-hall/tracker-count.json")).unwrap();
+        assert_eq!(count.trim(), want_reads.to_string(), "{case}");
+    }
+}

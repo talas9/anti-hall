@@ -194,7 +194,9 @@ fn the_prune_advisory_reaches_the_model_on_the_prompt_once_per_list_change() {
 
 /// A long session: Claude Code's own task store (`~/.claude/tasks/session-<first 8 of the id>/N.json`) holds 11 completed tasks, one pending and one
 /// in progress, but the last `taskstate.tail_bytes` of the transcript hold no TaskCreate and one TaskUpdate. The transcript
-/// reconstruction cannot see the other tasks, so the prune advisory and the open-task line never fired; the store is the source.
+/// reconstruction cannot see the other tasks, so the store is the source of the list and of the open-task line. The prune
+/// advisory counts only completed tasks the transcript shows this session created or updated: after a clear a session's list
+/// still holds earlier sessions' tasks, which it must never delete, so counting too few in a long session is the safe side.
 #[test]
 fn a_long_session_whose_transcript_tail_lacks_the_creates_reads_its_list_from_the_task_store() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("w6-long-{}", std::process::id()));
@@ -237,7 +239,7 @@ fn a_long_session_whose_transcript_tail_lacks_the_creates_reads_its_list_from_th
     assert!(std::fs::metadata(&transcript).unwrap().len() > 1_572_864 + 100_000, "the creates must lie outside the tail window");
     let ctx = prompt_context(&home, &dir, sid, &transcript, "10");
     ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
-    assert!(ctx.contains("delete your 11 completed tasks (limit 10)"), "the prune advisory must count the store's done tasks: {ctx}");
+    assert!(!ctx.contains("completed tasks (limit"), "done tasks the transcript does not show are not this session's to prune: {ctx}");
     assert!(ctx.contains("open tasks: 2"), "the open-task line must count the pending task the tail never mentions: {ctx}");
 }
 

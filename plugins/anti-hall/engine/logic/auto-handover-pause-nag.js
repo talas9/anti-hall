@@ -59,7 +59,8 @@ function decide(p) {
         var hp = cb.orderPath(p);
         var suffix = cb.decisiveSuffixFor(p, cfg, linesOf());
         var pct = result ? result.pct : undefined;
-        w.latch = Object.assign({ fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: pct, lastNagAt: now, softFired: latch.softFired === true, child: cfg.child === true, demanded: over === cb.c('ctxbudget.ah_via_asked') });
+        w.latch = Object.assign({ fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: pct, lastNagAt: now, softFired: latch.softFired === true, child: cfg.child === true });
+        if (over === cb.c('ctxbudget.ah_via_asked')) w.latch.demanded = true; else delete w.latch.demanded;
         if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) w.latch.chatNotice = cb.chatNotice(result, fr.cfg, 'write');
         reason = cb.fire(result, over, p, fr.cfg, hp) + suffix;
         ah.metric('auto_handover_fired', ['via', w.latch.firedVia]);

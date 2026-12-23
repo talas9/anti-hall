@@ -20,6 +20,7 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 - `ctxbudget.lc` (skill): limit conservation is active (...). Why: Usage is near a plan limit. Instead: route routine execution to Codex or cheaper Claude helpers.
 - `ctxbudget.ah_point` (skill): context is ~...K tokens..., at the ...K point of this session (set by ...): write the ah handover and pause all actions.
 - `ctxbudget.ah_pct` (skill): context is at ~...%...: write the ah handover and pause all actions.
+- `ctxbudget.ah_asked` (skill): a clear of this session was asked for. Instead: write the handover, run the done command the order names, then end your turn.
 - `ctxbudget.fresh_rt` (skill): this workspace session has run ... min (warn at ... min); long-running workspaces drift and are never reused Why: a workspace past its runtime cap is closed and replaced by a fresh one, never extended (GH #1129) Instead: Wrap up: finish and push the current PR, write a handover and report DONE so a fresh workspace takes the next task. Do not start new scope here. Nothing is killed.
 - `ctxbudget.ah_nag` (skill): context is now ~...% (handover already saved earlier this session). Instead: remind the user to ....
 - `ctxbudget.ah_soft` (skill): context looks high (~...%, ESTIMATED). Why: This session's context window is unknown, so treat this as a soft heads-up. Instead: offer to save a handover.
@@ -65,7 +66,7 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 - `merge_gate.msg` (skill): the merge is paused while recent work remains unverified. Why: Merging now could ship unfinished work. Instead: verify the agreed result before merging.
 - `task_guard.idle` (essential, `guards.taskGuard`): ... open tasks have no agent working on them. Why: Work that could run in parallel is sitting idle. Instead: assign the pending tasks to agents.
 - `task_guard.generic` (skill): open tasks remain unfinished. Why: Open tasks should not be left behind when the session stops. Instead: finish the pending tasks before stopping.
-- `task_window.format` (skill, `guards.taskWindow`): task subject "..." is not `T-<n> [P<0-3>] title`. Instead: give the task a subject of the form `T-<n> [P<0-3>] title` (TaskCreate or TaskUpdate subject).
+- `task_window.format` (skill, `guards.taskWindow`): task subject "..." is not `T-<n> [P<0-3>] title` (max ... characters). Instead: give the task a subject of the form `T-<n> [P<0-3>] title` (TaskCreate or TaskUpdate subject).
 - `task_window.dup` (skill, `guards.taskWindow`): T-... is already "...". Instead: use a free T-<n> number, or update the task that already has this one.
 - `task_window.full` (skill, `guards.taskWindow`): saved to backlog as T-... (... in backlog); active window .../.... Instead: T-... is saved. Do not retry it.
 - `task_window.existing` (skill, `guards.taskWindow`): T-... already has a saved native task record. Instead: Run ... to recover the existing task.

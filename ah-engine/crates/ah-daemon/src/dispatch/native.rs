@@ -160,6 +160,7 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
         crate::gate::global().turn(sid);
     }
     crate::script::set_call_env(&meta.env);
+    let _tails = crate::script::host_d::request_tail_scope();
     crate::script::set_call(p); // a closed guard that cannot answer tells a read-only call from a risky one
     let guard_event = crate::defaults::list("dispatch.guard_events").contains(&meta.event.as_str());
     let mut out = Vec::new();
@@ -170,10 +171,17 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
     // #763: the check that was running when the request passed its hard deadline (name, ms it ran), and whether the cut was logged
     let mut over: Option<(String, u128)> = None;
     let mut cut_logged = false;
+    let upfront = crate::defaults::text("upfront.check");
+    let mut notice = None;
     for (i, e) in entries.iter().enumerate() {
         let started = std::time::Instant::now();
         crate::deadline::beat();
         let check = e.check.as_deref().unwrap_or("");
+        if check == upfront {
+            // A previous Defer (or an in-process no-op observer) can leave a
+            // reason on this worker. Only this slot's own drop cancels it.
+            drop(crate::budget::take_drop_reason());
+        }
         // Include entry setup and prefilters. Only registered static names may be published.
         let _entry = checks::get(check).map(|registered| crate::deadline::checking(registered.name()));
         crate::jev::assist::set_asking_check(check);
@@ -237,7 +245,7 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
         } else {
             let mark = crate::deadline::staged_mark();
             let window = cap.map(|ms| (ms, crate::deadline::cap_check(ms)));
-            let a = if check == crate::defaults::text("upfront.check") {
+            let a = if check == upfront {
                 // It has a real table row (and honors --only); emit after all blocking guards are known.
                 Answer::Decided(HookResult::quiet(&e.id), Vec::new())
             } else if super::recorders::defer(e, check, meta, p) {
@@ -311,11 +319,23 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
                 &crate::defaults::render("msg.log_deadline_soft", &[("check", &check), ("event", &meta.event), ("elapsed_ms", &elapsed), ("ran_ms", &ran)]),
             );
         }
-        crate::load::note_check_cpu(crate::limits::thread_cpu_us().saturating_sub(cpu_before));
-        observe(e, &a, started.elapsed().as_micros() as u64);
+        if check == upfront {
+            // A cut may itself produce a quiet allow. Keep its failure-policy
+            // answer and never run or charge the advisory a second time.
+            if let Some(reason) = crate::budget::take_drop_reason() {
+                crate::metrics::bump("upfront_skipped", &[("event", &meta.event), ("reason", &reason)]);
+            } else {
+                notice = Some(e);
+            }
+        } else {
+            crate::load::note_check_cpu(crate::limits::thread_cpu_us().saturating_sub(cpu_before));
+            observe(e, &a, started.elapsed().as_micros() as u64);
+        }
         out.push((e.id.clone(), a));
     }
-    upfront_notice(meta, p, &mut out);
+    if let Some(entry) = notice {
+        upfront_notice(meta, p, &mut out, entry, observe);
+    }
     out
 }
 
@@ -339,20 +359,29 @@ fn annotate_repeat(meta: &Meta, p: &Value, check: &str, a: Answer) -> Answer {
 
 /// Put the up-front switch line on the first answer that says nothing. A block among the answers hides stdout from the host, so the
 /// check does not run then (it would mark the line as told).
-fn upfront_notice(meta: &Meta, p: &Value, out: &mut [(String, Answer)]) {
+fn upfront_notice(meta: &Meta, p: &Value, out: &mut [(String, Answer)], entry: &Entry, observe: &dyn Fn(&Entry, &Answer, u64)) {
+    let skipped = |reason: &str| crate::metrics::bump("upfront_skipped", &[("event", &meta.event), ("reason", reason)]);
     if out.iter().any(|(_, a)| matches!(a, Answer::Decided(r, _) if is_block(r))) {
-        return;
+        return skipped("blocked");
     }
     let name = crate::defaults::text("upfront.check");
     let Some(slot) =
         out.iter().position(|(id, a)| id == name && matches!(a, Answer::Decided(r, _) if r.code == Some(0) && r.out.is_empty() && r.err.is_empty()))
     else {
-        return;
+        return skipped("no_slot");
     };
     if !crate::learn::upfront_due(&meta.env, &meta.event, p) {
-        return;
+        return skipped("not_due");
     }
-    if let Answer::Decided(r, _) = run_check(name, name, meta, p)
+    let _entry = checks::get(name).map(|registered| crate::deadline::checking(registered.name()));
+    crate::jev::assist::set_asking_check(name);
+    let started = std::time::Instant::now();
+    let cpu = crate::limits::thread_cpu_us();
+    let answer = run_check(name, name, meta, p);
+    let wall_us = started.elapsed().as_micros() as u64;
+    crate::load::note_check_cpu(crate::limits::thread_cpu_us().saturating_sub(cpu));
+    observe(entry, &answer, wall_us);
+    if let Answer::Decided(r, _) = answer
         && r.code == Some(0)
         && !r.out.is_empty()
     {
@@ -534,6 +563,65 @@ mod tests {
     }
 
     #[test]
+    fn codex_usage_reads_the_rollout_once_across_conservation_and_the_late_notice() {
+        let home = crate::testkit::TempDir::new("codex-usage-dispatch");
+        let path = home.0.join("rollout-usage.jsonl");
+        // No active bucket. Both checks must look for one, without emitting a directive.
+        let text = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":null}}\n";
+        std::fs::write(&path, text).unwrap();
+        let m = Meta {
+            host: "codex".into(),
+            event: "UserPromptSubmit".into(),
+            root: None,
+            env: crate::reqenv::RequestEnv::from_pairs([("HOME", home.0.to_str().unwrap()), ("ANTIHALL_TEST_ISOLATION", "1")]),
+            only: Some(vec!["limit-conserve-inject".into(), "switch-notice".into()]),
+            ..meta()
+        };
+        let p = json!({"session_id":"usage-scan-cost", "turn_id":"turn", "hook_event_name":m.event, "cwd":home.0, "transcript_path":path, "prompt":"hello"});
+        let scans = std::cell::RefCell::new(Vec::new());
+        crate::load::take_check_scan();
+        evaluate_checks(&m, &p, &|_| false, &|e, _, _| scans.borrow_mut().push((e.id.clone(), crate::load::take_check_scan())));
+        assert_eq!(scans.into_inner(), [("limit-conserve-inject".to_string(), text.len() as u64), ("switch-notice".to_string(), 0)]);
+    }
+
+    #[test]
+    fn upfront_observes_the_real_run_once_and_counts_skips_separately() {
+        let name = crate::defaults::text("upfront.check");
+        let m = Meta { only: Some(vec![name.into()]), root: None, ..meta() };
+        let payload = json!({"session_id":"notice-cost", "cwd":"/", "hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"pwd"}});
+        let runs = std::cell::RefCell::new(Vec::new());
+        let observe = |e: &Entry, _: &Answer, wall| runs.borrow_mut().push((e.id.clone(), wall, crate::load::take_check_cpu()));
+        let skips = |reason: &str| crate::metrics::bumped_on_this_thread("upfront_skipped", &[("event", &m.event), ("reason", reason)]);
+        let before = skips("not_due");
+        let held = std::time::Duration::from_millis(20);
+        crate::script::hold::set(&[(name, held, Some(r#""allow""#))]);
+        let first = evaluate_checks(&m, &payload, &|_| false, &observe);
+        crate::script::hold::set(&[]);
+        assert_eq!(first.len(), 1);
+        let mut child = payload.clone();
+        child["agent_id"] = json!("child");
+        let skipped = evaluate_checks(&m, &child, &|_| false, &observe);
+        assert_eq!(skipped, first);
+        assert_eq!(skips("not_due"), before + 1);
+        let runs = runs.into_inner();
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!(runs[0].0, name);
+        assert!(runs[0].1 >= held.as_micros() as u64 && runs[0].2 > 0, "{runs:?}");
+    }
+
+    #[test]
+    fn blocked_request_skips_the_notice_without_charging_a_check_run() {
+        let name = crate::defaults::text("upfront.check");
+        let m = Meta { only: Some(vec![name.into(), "git-guard".into()]), ..meta() };
+        let payload = json!({"session_id":"notice-blocked", "cwd":"/", "hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin main"}});
+        let skips = || crate::metrics::bumped_on_this_thread("upfront_skipped", &[("event", &m.event), ("reason", "blocked")]);
+        let before = skips();
+        let got = evaluate_checks(&m, &payload, &|_| false, &|e, _, _| assert_ne!(e.id, name));
+        assert!(blocks(&got, "git-guard"));
+        assert_eq!(skips(), before + 1);
+    }
+
+    #[test]
     fn enforcement_rows_of_non_guard_events_are_never_shed_under_load() {
         // The non-guard halves of these checks carry enforcement: afk-mode handles the owner's typed `afk`/`back`, records owner
         // presence and injects the AFK rule; advisor-guard arms/disarms the retry rule its PreToolUse half blocks on. Shedding them
@@ -616,10 +704,15 @@ mod tests {
             load_permille: None,
             notice: None,
         };
+        let skipped = || crate::metrics::bumped_on_this_thread("upfront_skipped", &[("event", &meta.event), ("reason", "hard_deadline")]);
+        let before = skipped();
+        let executions = std::cell::Cell::new(0);
         crate::deadline::begin(std::time::Instant::now() - std::time::Duration::from_secs(60));
         crate::deadline::client_deadline(0);
-        let got = evaluate(&meta, &p, &|_| false, &|_, _, _| {});
+        let got = evaluate(&meta, &p, &|_| false, &|_, _, _| executions.set(executions.get() + 1));
         crate::deadline::end();
+        assert_eq!(executions.get(), 0, "a cut placeholder cannot schedule a late execution");
+        assert_eq!(skipped(), before + 1);
         let a = got.iter().find(|(id, _)| id == "switch-notice").map(|(_, a)| a.clone());
         assert!(matches!(a, Some(Answer::Decided(..))), "past the deadline the check still answers by its policy: {a:?}");
         // #953: switch-notice is advisory on UserPromptSubmit (not a guard event): its dropped answer is a missing hint, so the user is told

@@ -23,6 +23,9 @@ pub mod compliance;
 pub mod ctl;
 pub mod escalate;
 pub mod facts;
+mod guard_cache;
+#[cfg(feature = "test-hooks")]
+pub use guard_cache::guard_probe;
 pub mod lead_wait;
 pub mod live;
 pub mod lockwatch;
@@ -247,7 +250,7 @@ pub struct Sample {
 }
 
 /// A tool call waiting for its result.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Pending {
     /// The tool name.
     pub name: String,
@@ -288,7 +291,7 @@ pub struct Pending {
 }
 
 /// A raised signal on one agent.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Flag {
     /// When it was first raised.
     pub since: u64,
@@ -320,7 +323,7 @@ pub struct Flag {
 }
 
 /// The wake-watch and plan facts of a DevSwarm workspace.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Ws {
     /// The workspace id.
     pub id: String,
@@ -353,7 +356,7 @@ pub struct HoldDue {
 }
 
 /// Everything the tracker keeps about one agent.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Agent {
     /// The agent id (a session id, a subagent id, a heartbeat id).
     pub id: String,
@@ -902,32 +905,14 @@ pub fn launch_of(a: &Agent) -> (String, String) {
 /// Reuse the tracker's ingestion and state rules; never tick, save, probe a CLI,
 /// deliver reminders or rewrite the user's history from a hook decision.
 pub fn guard_rows(env: &Env, session: &str, transcript: &str, cwd: &str) -> Vec<Value> {
-    let mut st = load_state(env);
-    let owner = st.agents.values().find(|a| a.path == transcript).map(|a| a.id.clone()).unwrap_or_else(|| session.to_string());
-    st.agents.retain(|_, a| a.id == owner || a.parent == owner || (!cwd.is_empty() && a.cwd == cwd));
-    let sessions = live::registry(env);
-    live::apply(&mut st, sessions.as_deref(), false);
-    let mut readable = std::collections::BTreeSet::new();
+    let (mut st, readable) = guard_cache::project(env, session, transcript, cwd);
     for a in st.agents.values_mut() {
-        let mtime = crate::checks::agent_scan::mtime_ms(std::path::Path::new(&a.path));
-        if a.kind == kind_name("codex") {
-            if let Some(mtime) = mtime {
-                live::codex_state(env, a, mtime as u64);
-                if std::fs::File::open(&a.path).is_ok() {
-                    readable.insert(a.id.clone());
-                }
-            }
-        } else if mtime.is_some() {
-            facts::ingest(a, env.now_ms);
-            if a.transcript_complete {
-                readable.insert(a.id.clone());
-            }
-            if is_child(a)
-                && let Some(meta) = sources::json_of(std::path::Path::new(&facts::meta_path(&a.path)))
-                && let Some(finished) = meta.get(defaults::raw("agent_tracker.meta").str_field("finished")).and_then(Value::as_bool)
-            {
-                a.finished |= finished;
-            }
+        if is_child(a)
+            && std::fs::metadata(&a.path).is_ok()
+            && let Some(meta) = sources::json_of(std::path::Path::new(&facts::meta_path(&a.path)))
+            && let Some(finished) = meta.get(defaults::raw("agent_tracker.meta").str_field("finished")).and_then(Value::as_bool)
+        {
+            a.finished |= finished;
         }
     }
     sources::reconcile_children(env, &mut st);

@@ -713,3 +713,21 @@ doc = "Percent of mem.transcript_store_soft_bytes the stores are evicted down to
 value = 75
 min = 1
 max = 100
+
+[mem.guard_rows_soft_bytes]
+doc = "Estimated bytes of tracker projections and incremental transcript facts shared by guard calls before eviction."
+value = 8388608
+min = 4096
+unit = "bytes"
+
+[mem.guard_rows_hard_bytes]
+doc = "Refuse a tracker projection insert and recycle the cache at this many bytes."
+value = 12582912
+min = 4096
+unit = "bytes"
+
+[mem.guard_rows_low_water_pct]
+doc = "Shrink the tracker projection cache to this percentage of its soft limit."
+value = 80
+min = 1
+max = 100

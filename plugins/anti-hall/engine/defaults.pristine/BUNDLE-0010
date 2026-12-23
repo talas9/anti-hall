@@ -2029,7 +2029,7 @@ doc = "Printed (stderr) when the reaper script gave no answer (missing, switched
 value = "anti-hall mcp-reaper: the reaper script gave no answer (see the engine log)"
 |AH-END
 |AH-ENTRY-0
-mem.toml	33936	2e50bb5e9c1f4fd3406545d2587f434d5768c4615f9aa34d34d3452f1b8ce045
+mem.toml	34426	420816f7d0082d5f17cdc05b00e87686d9e7bd4b1d21952eccf4c066383bae71
 # ah-engine shipped defaults for the memory module (issues #21 and #158). Format: see the header of engine.toml.
 #
 # Every long-lived in-memory holder of the daemon registers with the memory registry (src/mem) under a name and gets a SOFT and a
@@ -2743,6 +2743,24 @@ unit = "bytes"
 [mem.transcript_store_low_water_pct]
 doc = "Percent of mem.transcript_store_soft_bytes the stores are evicted down to when the soft limit is reached."
 value = 75
+min = 1
+max = 100
+
+[mem.guard_rows_soft_bytes]
+doc = "Estimated bytes of tracker projections and incremental transcript facts shared by guard calls before eviction."
+value = 8388608
+min = 4096
+unit = "bytes"
+
+[mem.guard_rows_hard_bytes]
+doc = "Refuse a tracker projection insert and recycle the cache at this many bytes."
+value = 12582912
+min = 4096
+unit = "bytes"
+
+[mem.guard_rows_low_water_pct]
+doc = "Shrink the tracker projection cache to this percentage of its soft limit."
+value = 80
 min = 1
 max = 100
 |AH-END

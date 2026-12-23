@@ -815,7 +815,9 @@ var cb = {
     var path = r.path || cb.c('ctxbudget.ah_suffix_no_path'), line = cb.clearLine(p, path);
     var key = r.kind === 'write' || r.kind === 'saved' ? r.kind + (r.chat ? '_chat' : '_owner') : r.kind;
     var vars = { path: path, line: line, skill: cb.words(p).skill, stop: r.chat ? cb.stopOwn(p) : '', done: r.kind === 'child' ? cb.doneCmd() : cb.handoverDoneCmd(r.path, p) };
-    return { what: cb.c('ctxbudget.clear_what')[key], brief: cb.c('ctxbudget.clear_brief')[key], full: cb.r('ctxbudget.clear_' + key, vars) };
+    // each full text's key is spelled out: the defaults check reads the literal keys a script names
+    var fullKeys = { off: 'ctxbudget.clear_off', unwritten: 'ctxbudget.clear_unwritten', later: 'ctxbudget.clear_later', child: 'ctxbudget.clear_child', write_chat: 'ctxbudget.clear_write_chat', write_owner: 'ctxbudget.clear_write_owner', saved_chat: 'ctxbudget.clear_saved_chat', saved_owner: 'ctxbudget.clear_saved_owner' };
+    return { what: cb.c('ctxbudget.clear_what')[key], brief: cb.c('ctxbudget.clear_brief')[key], full: cb.r(fullKeys[key], vars) };
   },
   // Ends a live request: the mark, the order it armed and a request still waiting for the job. False when there was none.
   cancelClear: function (p) {
@@ -2344,6 +2346,9 @@ function swgRunning(p) {
   var found = swgSnapAgents(p, tp);
   if (found === null) return null;
   if (found.unsure) { ah.unable('swarm-guard:ceiling_agents_unsure'); return null; }
+  // The ceiling filters transcript launches. The independent owner cap
+  // still counts tracker-only children, even outside the launch window.
+  if (found.rows.length === 0) return { n: 0, names: [] };
   var tracked = swgSnapTracked(p), excluded = ah.cfg('spawn_ceiling.excluded_task_types'), unknownLive = !ah.cfg('spawn_ceiling.ignore_unknown_liveness');
   var rows = found.rows.filter(function (a) {
     if (excluded.indexOf(a.taskType) >= 0) return false;
@@ -2676,7 +2681,8 @@ function lcAdopt(p) {
 function codexBuckets(p) {
   var c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
   var path = p.transcript_path && hookProc.open(p, p.transcript_path);
-  var tail = path && ah.fs.readEnd(path, ah.cfgNum('codex_handover.recovery_tail_bytes'));
+  // Share only the candidate lines. Re-evaluate freshness and resets with each caller's clock.
+  var tail = path && ah.fs.readEnd(path, ah.cfgNum('codex_handover.recovery_tail_bytes'), r.limits);
   if (!tail) return null;
   var lines = tail.split('\n'), now = ah.clock.now();
   for (var i = lines.length - 1; i >= 0; i--) {

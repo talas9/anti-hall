@@ -2401,7 +2401,7 @@ mod tests {
             let f = std::fs::File::create(lock).unwrap();
             assert!(health::flock(&f, libc::LOCK_EX));
             std::fs::write(std::env::var_os("AH_TEST_TRIM_READY").unwrap(), b"locked").unwrap();
-            let _ = std::io::stdin().read(&mut [0]);
+            crate::discard::harmless(std::io::stdin().read(&mut [0])); // keep: only waits for the parent to close stdin
             return;
         }
         let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());

@@ -57,8 +57,16 @@ pub fn ingest(a: &mut Agent, now: u64) {
     if a.path.is_empty() {
         return;
     }
-    let Ok(mut f) = std::fs::File::open(&a.path) else { return };
+    let Ok(f) = std::fs::File::open(&a.path) else { return };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    ingest_open(a, now, &f, len);
+}
+
+/// False when a read failed or an activity timestamp used this call's clock.
+/// Such facts cannot be replayed from a previous guard call.
+pub(super) fn ingest_open(a: &mut Agent, now: u64, mut f: &std::fs::File, len: u64) -> bool {
+    a.transcript_complete = false;
+    let mut reusable = true;
     if a.offset > len {
         // the file was replaced: start over, keeping nothing of the old totals
         *a = Agent {
@@ -89,7 +97,7 @@ pub fn ingest(a: &mut Agent, now: u64) {
         skip_first = true;
     }
     if f.seek(SeekFrom::Start(start)).is_err() {
-        return;
+        return false;
     }
     // one fixed buffer and one line at a time (a line over agent_scan.max_line_bytes is read past, never held): the tick no longer
     // holds up to read_max_bytes of transcript, and no whole-buffer text beside the lines
@@ -100,7 +108,7 @@ pub fn ingest(a: &mut Agent, now: u64) {
         let l = match agent_scan::read_line_bounded(&mut rd, &mut buf, defaults::num("agent_scan.max_line_bytes")) {
             Ok(Some(l)) => l,
             Ok(None) => break,
-            Err(_) => return,
+            Err(_) => return false,
         };
         if !l.newline {
             break; // a half-written last line waits for the next tick
@@ -121,15 +129,16 @@ pub fn ingest(a: &mut Agent, now: u64) {
             continue;
         };
         match serde_json::from_str::<Value>(text) {
-            Ok(v) => line(a, &v, now),
+            Ok(v) => reusable &= line(a, &v, now),
             Err(_) => a.partial = true,
         }
     }
     a.offset = consumed;
     a.transcript_complete = a.transcript_from_start && !a.partial && a.offset == len && std::fs::metadata(&a.path).is_ok_and(|m| m.len() == len);
+    reusable
 }
 
-fn line(a: &mut Agent, v: &Value, now: u64) {
+fn line(a: &mut Agent, v: &Value, now: u64) -> bool {
     let before = a.progress;
     let nw = defaults::raw("agent_tracker.no_work");
     if nw.get("agent_type_fields").map(V::strings).unwrap_or_default().iter().any(|k| str_of(v, k) == nw.str_field("rescue_type")) {
@@ -139,7 +148,8 @@ fn line(a: &mut Agent, v: &Value, now: u64) {
     if a.cwd.is_empty() {
         a.cwd = str_of(v, tr("cwd")).to_string();
     }
-    let ts = agent_scan::date_parse(str_of(v, tr("ts"))).ok().filter(|t| t.is_finite()).map_or(now, |t| t as u64);
+    let timestamp = agent_scan::date_parse(str_of(v, tr("ts"))).ok().filter(|t| t.is_finite());
+    let ts = timestamp.map_or(now, |t| t as u64);
     let msg = v.get(tr("message"));
     let blocks: &[Value] = msg.and_then(|m| m.get(tr("content"))).and_then(Value::as_array).map_or(&[], Vec::as_slice);
     if ty == tr("assistant") {
@@ -233,6 +243,7 @@ fn line(a: &mut Agent, v: &Value, now: u64) {
     if a.progress != before {
         a.outcome_ms = a.outcome_ms.max(ts);
     }
+    timestamp.is_some() || (ty != tr("assistant") && ty != tr("user"))
 }
 
 /// Keep a reply's text: the whole (cut) as the last reply, its first line as a progress line when it differs from the newest.
