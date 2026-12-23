@@ -246,6 +246,20 @@ fn defaults_are_read_at_run_time_hot_swapped_and_never_defaulted() {
     // a status call that gets no answer (a busy CI runner) says nothing about the root: wait for an answer, then judge it
     wait_for("the daemon to answer a status call", || queue_cap().is_some());
     assert_eq!(queue_cap(), Some(q4), "an older plugin root is ignored");
+
+    // ---- the host's hook configuration names the installed root: only that root is moved to, and the move is logged ----
+    let live_hooks = root.join("home/.codex/hooks.json");
+    std::fs::create_dir_all(live_hooks.parent().unwrap()).unwrap();
+    let command = format!("sh '{}/hooks/install.sh' Stop", plugin.display());
+    put(&live_hooks, &serde_json::json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":command}]}]}}).to_string());
+    hook(&plugin); // older than the active root, and it is the installed one: the daemon goes back to it
+    wait_for("the daemon back on the installed root", || queue_cap() == Some(q3));
+    wait_for("the logged move", || ah_engine::health::events().iter().any(|e| e.kind == "root_moved"));
+    hook(&moved); // newer, but not the installed one: a request does not move the daemon there
+    std::thread::sleep(Duration::from_millis(600));
+    wait_for("the daemon to answer a status call", || queue_cap().is_some());
+    assert_eq!(queue_cap(), Some(q3), "a request from another root leaves the daemon on the installed one");
+    std::fs::remove_file(&live_hooks).unwrap();
     assert!(ah_engine::health::events().iter().all(|e| e.kind != "defaults_invalid" || e.code != "no_root"));
 
     // ---- cold start with nothing to read: unavailable (exit 75 = the wrapper's cue), logged, never a built-in default --------

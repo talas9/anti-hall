@@ -932,7 +932,11 @@ pub fn handle_request_with(req: &[u8], sh: &Shared, cfg: &crate::cfgstore::Snaps
         // 0 = a daemon request whose sender the socket did not name: ancestry walks must not start at the daemon itself
         let env = env.with_peer_pid(Some(REQUEST_PEER.with(|c| c.take()).unwrap_or(0)));
         if let Some(root) = crate::bootstrap::ROOT_ENVS.iter().find_map(|n| env.get(n)) {
-            sh.config.offer_root(root);
+            sh.config.offer_root(root, &|| {
+                let p: serde_json::Value = serde_json::from_str(payload).unwrap_or_default();
+                let field = |k: &str| p.get(k).and_then(|v| v.as_str()).unwrap_or("-").to_string();
+                root_request(&field("hook_event_name"), &field("session_id"), env.peer_pid())
+            });
         }
         sh.note_hook_version(&env);
         let reply = hook(payload, &env, sh, cfg);
@@ -1425,6 +1429,11 @@ fn owner_force_notice(cwd: &str, body: &str) {
     }
 }
 
+/// The words naming a hook request in the log of a plugin-root move.
+fn root_request(event: &str, session: &str, pid: Option<u32>) -> String {
+    defaults::render("msg.cfg_log_root_request", &[("event", &event), ("session", &session), ("pid", &pid.unwrap_or(0))])
+}
+
 fn dispatch(body: &str, sh: &Shared, cfg: &Config) -> Reply {
     let started = Instant::now();
     let (meta, raw) = body.split_once('\n').unwrap_or((body, ""));
@@ -1439,7 +1448,7 @@ fn dispatch(body: &str, sh: &Shared, cfg: &Config) -> Reply {
     // (the checks, the recorders that run after the reply, the owner-force consent) sees it.
     meta.env = meta.env.with_peer_pid(Some(REQUEST_PEER.with(std::cell::Cell::get).unwrap_or(0)));
     if let Some(root) = meta.root.as_deref() {
-        sh.config.offer_root(root);
+        sh.config.offer_root(root, &|| root_request(&meta.event, p.get("session_id").and_then(|v| v.as_str()).unwrap_or("-"), meta.env.peer_pid()));
     }
     // every hook call reaches the daemon as a dispatch request, so the launcher's build version rides in its environment
     sh.note_hook_version(&meta.env);
@@ -2913,6 +2922,12 @@ pub fn serve(start_reason: &str) -> i32 {
     }
     // Config is read once the singleton lock is ours, so a refused second daemon never logs a config error twice.
     let store = crate::cfgstore::ConfigStore::load();
+    // a daemon a hook or a service started takes its root from that starter's environment or from the snapshot cache, either of which
+    // another session's plugin may have set: ask for the host's live root. A deploy routine and a manual start chose theirs on purpose.
+    let chosen = [health::starts::reason("routine"), health::starts::reason("manual")].contains(&start_reason);
+    if !chosen && let Some(live) = crate::bootstrap::recorded_root().and_then(|r| r.to_str().map(str::to_string)) {
+        store.offer_root(&live, &|| defaults::render("msg.cfg_log_root_start", &[("reason", &start_reason)]));
+    }
     let cfg = store.snapshot().config.clone();
     let rlimit = limits::apply_mem_limit(cfg.mem_mb);
     let nofile = limits::apply_nofile(defaults::num("daemon.nofile"));

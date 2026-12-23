@@ -1231,8 +1231,9 @@ pub struct ConfigStore {
     cur: RwLock<Arc<Snapshot>>,
     paths: Option<Paths>,
     watch: Mutex<Watch>,
-    /// A plugin root a request named that differs from the active one (a plugin update): adopted at the next poll when it is newer.
-    offered: Mutex<Option<PathBuf>>,
+    /// A plugin root a request named that differs from the active one, with the words naming that request (for the log of a move):
+    /// judged at the next poll ([`ConfigStore::target_root`]).
+    offered: Mutex<Option<(PathBuf, String)>>,
     /// True for the process's own store (the daemon's): each swapped-in snapshot is also installed as the `defaults::*` overlay.
     publish: AtomicBool,
     /// The name of the thread each file reload ran on (tests: the daemon's accept loop must never run one, #908).
@@ -1319,27 +1320,35 @@ impl ConfigStore {
         self.paths.as_ref()
     }
 
-    /// Note the plugin root a request came from. A root that differs from the active one is adopted at a later poll when its defaults
-    /// are newer (a plugin update installs new files); an older or equal one is ignored, so two plugin versions in use at once cannot
-    /// make the daemon flip between them.
-    pub fn offer_root(&self, root: &str) {
+    /// Note the plugin root a request came from; `request` words that request for the log and runs only when the root is noted.
+    pub fn offer_root(&self, root: &str, request: &dyn Fn() -> String) {
         if root.is_empty() || self.paths.is_none() || defaults::root().as_deref() == Some(Path::new(root)) {
             return;
         }
         let mut o = lk(&self.offered);
-        if o.as_deref() != Some(Path::new(root)) {
-            *o = Some(PathBuf::from(root));
+        if o.as_ref().map(|(r, _)| r.as_path()) != Some(Path::new(root)) {
+            *o = Some((PathBuf::from(root), request()));
         }
     }
 
-    /// The plugin root the defaults should be read from now: the active one, or an offered one whose index is newer.
+    /// The plugin root the defaults should be read from now. A request never chooses it: when the host's own hook configuration
+    /// names a plugin root ([`crate::bootstrap::recorded_root`], the one the install record and the Primary proof use), that root is
+    /// the only one the store moves to (a plugin update changes what the host names, so the move lasts), and a store already on it
+    /// drops the offer. Only when the host names none is an offered root with a newer index adopted.
     fn target_root(&self) -> Option<PathBuf> {
         let cur = defaults::root();
+        let Some(offered) = lk(&self.offered).as_ref().map(|(r, _)| r.clone()) else { return cur };
+        if let Some(live) = crate::bootstrap::recorded_root() {
+            if cur.as_deref().is_some_and(|c| crate::bootstrap::same_root(c, &live)) {
+                *lk(&self.offered) = None;
+                return cur;
+            }
+            return Some(live);
+        }
         let mtime = |r: &Path| std::fs::metadata(crate::bootstrap::index_path(r)).and_then(|m| m.modified()).ok();
-        let offered = lk(&self.offered).clone();
-        match (offered, &cur) {
-            (Some(o), Some(c)) if o != *c && mtime(&o).is_some_and(|new| mtime(c).is_none_or(|old| new > old)) => Some(o),
-            (Some(o), None) => Some(o),
+        match &cur {
+            Some(c) if offered != *c && mtime(&offered).is_some_and(|new| mtime(c).is_none_or(|old| new > old)) => Some(offered),
+            None => Some(offered),
             _ => cur,
         }
     }
@@ -1352,6 +1361,8 @@ impl ConfigStore {
         if crate::testkit::isolated() {
             lk(&self.reloaded_on).push(std::thread::current().name().unwrap_or_default().to_string());
         }
+        // read before the root is judged, which may drop the offer
+        let (old_root, asked) = (defaults::root(), lk(&self.offered).clone());
         let root = self.target_root();
         lk(&self.watch).seen = fingerprint(paths, root.as_deref());
         let prev = self.snapshot();
@@ -1367,10 +1378,20 @@ impl ConfigStore {
             Ok(r) => r == defaults::Reloaded::Applied,
         };
         if defaults_applied {
-            let root = defaults::root().map(|r| r.display().to_string()).unwrap_or_default();
+            let new_root = defaults::root();
+            if let (Some(was), Some(now), Some((named, request))) = (&old_root, &new_root, &asked)
+                && was != now
+            {
+                let detail = defaults::render(
+                    "msg.cfg_log_root_moved",
+                    &[("old", &was.display()), ("new", &now.display()), ("named", &named.display()), ("request", request)],
+                );
+                health::log_event("root_moved", "ok", &detail);
+            }
+            let root = new_root.as_ref().map(|r| r.display().to_string()).unwrap_or_default();
             health::log_event("defaults_applied", "ok", &root);
             let mut o = lk(&self.offered);
-            if o.as_deref().is_some_and(|x| Some(x) == defaults::root().as_deref()) {
+            if o.as_ref().is_some_and(|(x, _)| Some(x.as_path()) == new_root.as_deref()) {
                 *o = None;
             }
         }
