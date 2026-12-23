@@ -2393,9 +2393,13 @@ fn the_wake_watch_prints_each_row_once_and_marks_the_session_armed() {
 
 /// A registry file of the host: one live (or dead) session process.
 fn register(h: &Path, pid: u32, sid: &str, status: &str, started: u64) {
+    register_in(h, pid, sid, status, started, "/w");
+}
+
+fn register_in(h: &Path, pid: u32, sid: &str, status: &str, started: u64, cwd: &str) {
     let dir = h.join(".claude/sessions");
     std::fs::create_dir_all(&dir).unwrap();
-    let rec = json!({"pid": pid, "sessionId": sid, "cwd": "/w", "startedAt": started, "kind": "interactive", "status": status});
+    let rec = json!({"pid": pid, "sessionId": sid, "cwd": cwd, "startedAt": started, "kind": "interactive", "status": status});
     std::fs::write(dir.join(format!("{pid}.json")), rec.to_string()).unwrap();
 }
 
@@ -8917,6 +8921,50 @@ fn guard_projection_joins_current_registry_status_without_reparsing_the_tracker(
     let next = guard_probe::snapshot(&e, "w", "", "").unwrap();
     assert!(first.same_seeds(&next));
     assert!(!first.same_tail(&next, "w"));
+}
+
+#[test]
+fn guard_projection_sees_a_session_end_while_the_registry_stays_live() {
+    let (e, mut st, _) = warm_worker("guard-ended");
+    st.agents.get_mut("w").unwrap().kind = kind_name("main").into();
+    save_state(&e, &st);
+    let pid = std::process::id();
+    register(&e.home, pid, "w", "busy", e.now_ms);
+    assert_eq!(guard_rows(&e, "w", "", "")[0]["state"], state_name("running"));
+    let live = guard_probe::snapshot(&e, "w", "", "").unwrap();
+    assert_eq!(live.agent("w").unwrap().pid, pid);
+
+    // The process now belongs to a different session. The transcript is unchanged.
+    register(&e.home, pid, "other", "busy", e.now_ms);
+    assert_eq!(guard_rows(&e, "w", "", "")[0]["state"], state_name("done"));
+    let ended = guard_probe::snapshot(&e, "w", "", "").unwrap();
+    assert!(live.same_seeds(&ended));
+    assert!(!live.same_tail(&ended, "w"));
+    let row = ended.agent("w").unwrap();
+    assert!(row.gone);
+    assert_eq!(row.pid, 0);
+}
+
+#[test]
+fn guard_projection_rejoins_a_session_registered_in_a_different_directory() {
+    let (e, mut st, _) = warm_worker("guard-reregistered");
+    st.agents.get_mut("w").unwrap().kind = kind_name("main").into();
+    save_state(&e, &st);
+    let pid = std::process::id();
+    let read = || guard_rows(&e, "w", "", "");
+    register(&e.home, pid, "w", "busy", e.now_ms);
+    let expected = read();
+    let first = guard_probe::snapshot(&e, "w", "", "").unwrap();
+    assert_eq!(first.agent("w").unwrap().cwd, "/w");
+
+    // Only the registered directory changes, even the host status is identical.
+    let cwd = e.home.to_string_lossy();
+    register_in(&e.home, pid, "w", "busy", e.now_ms, &cwd);
+    assert_eq!(read(), expected);
+    let next = guard_probe::snapshot(&e, "w", "", "").unwrap();
+    assert!(first.same_seeds(&next));
+    assert!(!first.same_tail(&next, "w"));
+    assert_eq!(next.agent("w").unwrap().cwd, cwd.as_ref());
 }
 
 #[test]

@@ -373,7 +373,8 @@ fn two_guard_processes_observe_the_same_tracker_without_rewriting_it() {
         let line = json!({"type":"assistant","timestamp":ts,"message":{"content":[{"type":"text","text":"working"}]}});
         put(&h, &rel, &format!("{line}\n"));
     }
-    // Each process fills its own cache, then uses the warm result for the verdict.
+    // Each process compares two reads and uses the second for its verdict.
+    // The guard projection unit tests check cache hits by object identity.
     put(
         &h,
         ".anti-hall/logic/lib/99-warm.js",
@@ -381,9 +382,9 @@ fn two_guard_processes_observe_the_same_tracker_without_rewriting_it() {
         (function () {
             var read = ah.transcript.trackedAgents;
             ah.transcript.trackedAgents = function (p) {
-                var first = read(p), warm = read(p);
-                if (JSON.stringify(first) !== JSON.stringify(warm)) throw new Error("tracker rows changed");
-                return warm;
+                var first = read(p), second = read(p);
+                if (JSON.stringify(first) !== JSON.stringify(second)) throw new Error("tracker rows changed");
+                return second;
             };
         })();
     "#,
