@@ -93,7 +93,8 @@ test('a force-stop the shell builds from variables or expansions is refused to a
     'set -- --force; E agents stop X "$@"', 'for f in --force; do E agents stop X $f; done', 'E agents stop X `echo --force`',
     'F="--force --reason y"; E agents stop X $F', 'S="stop X --force"; E agents $S', 'ID="X --force"; E agents stop $ID', 'E agents stop {X,--force}',
     'E agents stop $@', 'P=$(command -v E); $P agents stop X --force', 'sh -c "S=stop; E agents \\$S X --force"',
-    "cat > n.sh <<'EOF'\nx\nEOF\nS=stop; E agents $S X --force"];
+    "cat > n.sh <<'EOF'\nx\nEOF\nS=stop; E agents $S X --force", 'C="agents stop X --force"; E $C', 'C="--json agents stop X --force"; E $C',
+    'P="E agents"; $P stop X --force', 'Z=$(which E); $Z --json agents stop X --force', 'E {agents,stop} X --force', '"/a b/E" agents stop X --force'];
   const run = (c, role) => gate.run(c.replace(/\bE\b/g, E), role);
   for (const c of built) {
     assert.match(run(c, 'subagent') || '', /report the stuck session to your lead/, c);
@@ -101,7 +102,8 @@ test('a force-stop the shell builds from variables or expansions is refused to a
   }
   for (const c of ['E agents status', 'E agents stop ' + id, 'E agents stop $ID', 'E agents stop ${ID} --json', 'ID=sess-2; E agents stop $ID',
     'E agents send ' + id + ' --text "$MSG"', 'M="please stop"; E agents send ' + id + ' --text "$M"', 'E agents stop ' + id + ' --reason "no --force here"',
-    "cat > notes.md <<'EOF'\nS=stop; E agents $S X --force\nEOF", 'git commit -m "refuse E agents stop X $F"']) {
+    "cat > notes.md <<'EOF'\nS=stop; E agents $S X --force\nEOF", 'git commit -m "refuse E agents stop X $F"', '"/a b/E" agents status',
+    'D="/a b/E"; "$D" agents status', 'C="agents status"; E $C']) {
     assert.equal(run(c, 'subagent'), null, c);
   }
   // the owner's flag: a call the command line spells the same way is still minted for, a built one has nothing to mint

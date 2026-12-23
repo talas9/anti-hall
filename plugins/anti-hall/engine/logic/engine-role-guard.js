@@ -91,7 +91,12 @@ function decide(p, opts) {
     var x = norm[m];
     // a form closed to this role (roles.session_forms) is judged on every call the shell will run, also one a literal call stands for
     // and one whose program the shell builds
-    var named = x.verb !== null, verb = named ? x.verb : x.args[0], rest = named ? x.args : x.args.slice(1);
+    var named = x.verb !== null, verb = x.verb, rest = x.args;
+    if (!named) {
+      var at = 0;
+      while (at < x.args.length && x.args[at].charAt(0) === '-') at += roles.takesValue(x.args[at]) ? 2 : 1;
+      verb = x.args[at]; rest = x.args.slice(at + 1);
+    }
     var closed = roles.builtForm(role, verb, roles.forceStrip(rest), x.split);
     if (closed !== null) {
       var asked = rest.indexOf(roles.forceFlag()) >= 0;

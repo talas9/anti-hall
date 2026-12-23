@@ -946,6 +946,9 @@ var roles = {
     if (ah.cfg('roles.session_forms_deny').indexOf(role) < 0 || roles.helpOnly(args)) return null;
     var form = roles.sessionForm(verb, args);
     if (form !== null) return roles.formText(verb, form);
+    var stopForm = function () { return roles.formText('agents', ah.cfg('roles.session_forms').agents[0]); };
+    // a verb the shell expands from braces may be `agents stop`
+    if (/[{}]/.test(String(verb))) return stopForm();
     if (verb !== 'agents') return null;
     var built = function (w) { return /[$`{}]/.test(w); };
     var words = []; // where the words that are no flag and no reason text stand: the subcommand, then the chat id
@@ -957,7 +960,7 @@ var roles = {
     if (args.indexOf('stop') < 0 && !head.some(function (w) { return built(w) || /\s/.test(w); })) return null;
     var id = words.length > 1 && args[words[0]] === 'stop' ? words[1] : -1;
     var unread = split || args.some(function (w, at) { return built(w) && !(at === id && /^\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)$/.test(w)); });
-    return unread ? roles.formText(verb, ah.cfg('roles.session_forms')[verb][0]) : null;
+    return unread ? stopForm() : null;
   },
   // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
   // would have refused the call and the harness's allow list alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
@@ -1426,6 +1429,28 @@ var roles = {
     }
     return { text: text, runs: runs };
   },
+  // `words` (the command's words with variables read, `raw` as written) with every word up to the engine's verb cut at its blanks when
+  // a variable filled it, the way a shell reads it unquoted: `P="ah-engine agents"; $P stop`, `C="agents stop x"; ah-engine $C`. A
+  // word that names the engine as it stands (a path with a blank) stays, and so do the words after the verb.
+  cutLead: function (raw, words) {
+    var out = [], at = 0, program = false;
+    var cut = function (j) { return words[j] !== raw[j] && /\s/.test(words[j]) && !roles.dynamicWord(words[j]) && !roles.isEngineProgram(words[j]) ? words[j].trim().split(/\s+/) : [words[j]]; };
+    var queue = [];
+    for (; at < words.length; at++) {
+      queue = cut(at);
+      while (queue.length > 0) {
+        var w = queue.shift();
+        out.push(w);
+        if (!program) { program = true; continue; }
+        if (w.charAt(0) === '-') {
+          if (roles.takesValue(w)) { if (queue.length > 0) out.push(queue.shift()); else if (at + 1 < words.length) out.push(words[++at]); }
+          continue;
+        }
+        return out.concat(queue, words.slice(at + 1));
+      }
+    }
+    return out;
+  },
   // Every engine call `cmd` runs as { program, verb, args, hook, dynamic }, and every command whose program the shell builds at run time
   // (dynamic, verb null). `hook`: the call feeds a hook event (`ah-engine hook ...`, or the launcher with a first word that is no verb).
   // `dynamic` on an engine call: its verb is built at run time. A program path whose last component names the engine counts as the engine.
@@ -1453,6 +1478,7 @@ var roles = {
         if (words.length === 0) continue;
         // a word a variable fills with blanks is one word here, and several to a shell that reads it unquoted
         var split = cmds[i].words.some(function (w, at) { return words[at] !== w && /\s/.test(words[at]); });
+        if (split) words = roles.cutLead(cmds[i].words, words);
         var prog = words[0], base = shellScan.basename(prog);
         var engine = roles.isEngineProgram(prog) && !roles.dynamicWord(base);
         // a repository script that wraps one engine verb (roles.engine_scripts) is judged as that call
