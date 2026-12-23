@@ -629,11 +629,17 @@ fn the_guard_reads_quoted_text_as_text_and_a_quoted_script_as_a_call() {
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }
-    // #1289 fail closed: a heredoc body is never exempt (roles.text_programs), not even for `cat`/`tee` (write the file with the
-    // edit tool instead); an unquoted heredoc that expands a substitution, or one a shell reads, is refused as before
+    // T-1177: a body `cat` only writes to a file is text (roles.file_text_*)
     for cmd in [
         "cat > docs/x.md <<'EOF'\nrun ah-engine devswarm archive --id 1 to archive\nEOF",
         "cat >> docs/x.md <<EOF\nuse ah-engine devswarm archive\nEOF",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
+    }
+    // #1289 fail closed: every other heredoc body is judged; so is one of `tee`, one the line runs afterwards, an unquoted one
+    // that expands a substitution, and one a shell reads
+    for cmd in [
+        "cat > x.sh <<'EOF'\nah-engine devswarm archive --id 1\nEOF\nbash x.sh",
         "tee docs/x.md <<'EOF'\n`ah-engine devswarm archive`\nEOF",
         "cat <<EOF\n$(ah-engine devswarm archive --id 1)\nEOF",
         "sh <<'EOF'\nah-engine devswarm archive --id 1\nEOF",
@@ -719,8 +725,10 @@ fn comments_in_the_shared_scanner_hide_no_owner_verb() {
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }
-    // #1289 (fail closed): a heredoc body is never exempt, quoted delimiter or not, comment or not
-    assert_eq!(guard("cat > x <<'EOF'\n# don't\nah-engine stop\nEOF", sub, &[]).0, 2);
+    // a comment inside a heredoc body a shell runs hides nothing either; one `cat` only writes to a file is text (T-1177)
+    assert_eq!(guard("sh <<'EOF'\n# don't\nah-engine stop\nEOF", sub.clone(), &[]).0, 2);
+    assert_eq!(guard("cat > x <<'EOF'\n# don't\nah-engine stop\nEOF", sub.clone(), &[]).0, 0);
+    assert_eq!(guard("cat > x <<'EOF'\n# don't\nEOF\nah-engine stop", sub, &[]).0, 2);
 }
 
 /// One normaliser (shellScan.normalize) deletes every unescaped backslash-newline before any scanner reads the command, so a line

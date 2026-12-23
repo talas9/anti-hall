@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-workspace_sup.toml	88572	8ad678d38377afed4e9653128adef4a3ef383598375826664a6970b83f4065c9
+workspace_sup.toml	88693	d94d446adef234f00f47923199b843c6e904b976b449309b49813dd4ee9dba32
 # ah-engine shipped defaults for the DevSwarm supervisor duties (lane l7, `src/dssup`): everything the old Node liveness supervisor
 # (run by launchd / systemd / cron every 60-120 s) did besides auto-archive, so the engine's
 # scheduler can take them over and the Node job can be switched off as a whole. Format: see the header of engine.toml. Every key
@@ -269,7 +269,7 @@ doc = "Why the archive-cap eviction is held: removing archived bodies needs devs
 value = "held: the archive-cap eviction removes archived bodies and is owner-gated (devswarm_sup.rt_cap_alone is off)"
 
 [devswarm_sup.msg_recover_native_refused]
-doc = "Printed when a recovery request passed every check and is refused all the same: the engine never kills or resumes a session (owner decision F)."
+doc = "Printed when a recovery request passed every check and is refused all the same: this request kills and resumes nothing. The engine never stops a session on its own; on request `agents stop --force` (off by default) ends a stuck Orca chat through Orca's own cancel."
 value = "recover is refused: the engine does not kill or resume a session, and there is no rollback of a kill; use the on-demand Node recovery (devswarm-recover) for a confirmed wedge"
 
 # ---- the native result log ----------------------------------------------------------------------------------------------------
