@@ -2646,7 +2646,7 @@ doc = "Advisory advice."
 value = "read the full output before reporting the result."
 |AH-END
 |AH-ENTRY-0
-roles_owner.toml	16295	8ea6beaabf4dd37f6b4ba53af90ab174a732e8bdebdd4e584995e6dae3c1c644
+roles_owner.toml	16870	fcfd7f4404c1b98b9c81399bd755870f1d7d35b4f76fc065e7745b87be3eeae1
 # ah-engine shipped defaults for the role gate settings added after the pinned roles.toml fallback was released (help_args, tty_device,
 # the agent owner-only forms and their refusal texts). They live here, not in roles.toml, so the pristine copy carries them: the engine
 # reads each by a literal key, and a pristine roles.toml (immutable by SHA) that lacks them would make the engine reject the fallback.
@@ -2754,8 +2754,8 @@ doc = "Repository scripts that only wrap one engine verb, by file name: the PreT
 value = { "engine-deploy.sh" = { verb = "update", modes = { "--deploy" = ["--from-local"], "--check" = ["--from-local", "--check"], "--rollback" = ["--rollback"] }, pass = ["--yes", "--force", "--allow-entry-leftovers"] } }
 
 [roles.session_forms]
-doc = "Per engine verb: the first arguments that act on the caller's own session. A subagent carries its parent's session id, so it would act on the parent: refused for it (roles.session_forms_deny)."
-value = { handovers = ["clear"] }
+doc = "Per engine verb: the forms refused to a subagent (roles.session_forms_deny), which the command line cannot tell from its parent (same session id, same process chain). A one-word form is the first argument (it would act on the parent's own session); a form of several words matches when every word is among the arguments, in any order (a `--flag` word also as `--flag=value`)."
+value = { handovers = ["clear"], agents = ["stop --force"] }
 
 [roles.session_forms_deny]
 doc = "The roles refused the roles.session_forms."
@@ -2764,6 +2764,10 @@ value = ["subagent"]
 [roles.msg_session_form]
 doc = "The refusal of a roles.session_forms call. Placeholders: {verb}, {form}."
 value = "`{verb} {form}` acts on the session itself, and a subagent shares its parent's: finish your task and report instead."
+
+[roles.session_forms_msg]
+doc = "Per engine verb: the refusal of its roles.session_forms calls where roles.msg_session_form does not fit. Placeholders: {verb}, {form}."
+value = { agents = "`{verb} {form}` is not for a subagent: it shares its Primary's process chain, so the engine cannot tell the two apart. Stop nothing; report the stuck session to your lead." }
 
 [roles.read_instead]
 doc = "Per engine verb that only refreshes what another verb reads: the line put in front of its role refusal, naming the read command every role may run."

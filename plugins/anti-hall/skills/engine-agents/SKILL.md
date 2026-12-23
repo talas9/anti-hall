@@ -12,7 +12,7 @@ Subagent, delegation and routing guards.
 | Verb | What it does | Roles |
 |---|---|---|
 | `ah-engine agent_tick` | `` The scheduled agent tracker tick (the `agent_tick` job): one tracker tick, the same as `agents... | main, codex |
-| `ah-engine agents` | `<status\|tick\|wake-watch\|send\|spawn --code-mode\|stop> [<id>] [--json]` The agent tracker (feature 21): `status` lists every tracked agent (main sessions, subagents and... | main, codex, workspace, subagent (owner args: tick) |
+| `ah-engine agents` | `<status\|tick\|wake-watch\|send\|spawn --code-mode\|stop> [<id>] [--force --reason <text>] [--json]` The agent tracker (feature 21): `status` lists every tracked agent (main sessions, subagents and... | main, codex, workspace, subagent (owner args: tick) |
 | `ah-engine afk` | `on\|off\|status` AFK mode, machine-wide: `on` starts it (agents work silently and log milestone bullets to their... | main, codex (owner args: on, off) |
 | `ah-engine back` | `` End AFK mode and print each session's digest: the checklist bullets after the AFK marker in its... | main, codex |
 
@@ -81,6 +81,7 @@ Subagent, delegation and routing guards.
 - `agents.nudgeScope` = true: agent-health nudge and wake scope: an answered nudge is never queued again, a health verdict of...
 - `agents.nudge` = true: nudge loop: an unhealthy subagent, teammate, workspace or Codex run is reported to its direct...
 - `agents.nudgeSnoozeHold` = true: agent-health nudge snooze held: a snooze is kept per child and trigger, outlives the nudge it...
+- `agents.forceStop` = false: SAFETY (confirm to change - see settings.js set/reset)
 - `guards.idleGateMode` = "one_line": Quiet-tick response: one_line (default) or block (unproven host suppression; opt-in)
 - `guards.idleGateOwnerCronOptIn` = false: Allow roster-only owner cron patterns to use the quiet-tick gate (off by default)
 - `guards.idleGate` = true: Quiet unchanged scheduled mailbox ticks; typed requests and changed or uncertain state run normally
