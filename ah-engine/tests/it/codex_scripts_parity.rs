@@ -111,3 +111,38 @@ fn limit_status_follows_the_config_dir_account_and_stores_a_hash() {
     let st = fs::read_to_string(b.path().join(".anti-hall/limit-conserve-account.json")).unwrap();
     assert!(st.contains(&hash("profile-acct")) && st.contains(&hash("home-acct")) && !st.contains("-acct\""), "{st}");
 }
+
+/// Two snapshots of one account and window that disagree: the higher figure is printed with its source, whichever is newer; an old
+/// snapshot of another window is listed and not used.
+#[test]
+fn limit_status_prints_the_higher_figure_of_one_window_from_any_source() {
+    let h = Home::new();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let snap = |rel: &str, source: &str, pct: u64, age: u64| {
+        h.put(
+            rel,
+            &format!(r#"{{"accountId":"a","source":"{source}","timestamp":{},"data":{{"weeklyPercent":{pct},"weeklyResetsAt":"2099-01-01T00:00:00.000Z"}}}}"#, now - age),
+        );
+    };
+    snap(".anti-hall/usage-statusline.json", "statusline", 24, 1_000);
+    snap(".anti-hall/usage-orca.json", "orca", 55, 200_000);
+    h.put(
+        ".claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json",
+        r#"{"source":"anthropic","timestamp":1000,"data":{"weeklyPercent":70,"weeklyResetsAt":"2000-01-01T00:00:00.000Z"}}"#,
+    );
+    let mut cmd = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
+    cmd.arg("codex-limit-status")
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap())
+        .env("HOME", h.path())
+        .env("AH_ENGINE_PLUGIN_ROOT", plugin())
+        .env("AH_ENGINE_DIR", h.path().join("state"))
+        .env("CLAUDE_CONFIG_DIR", "/test/orca/claude-profiles/a/home")
+        .current_dir(h.path());
+    let out: serde_json::Value = serde_json::from_slice(&cmd.output().unwrap().stdout).unwrap();
+    assert_eq!(out["weekly"], 55, "{out}");
+    assert_eq!(out["weeklySource"], "orca", "{out}");
+    assert!(out["weeklyAgeMs"].as_u64().unwrap() >= 200_000, "{out}");
+    assert_eq!(out["readings"].as_array().unwrap().len(), 3, "{out}");
+    assert!(!h.path().join(".anti-hall/limit-conserve-account.json").exists(), "nothing tripped, nothing written: {out}");
+}

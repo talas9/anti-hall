@@ -50,6 +50,9 @@ Status check:
 ~/.anti-hall/ah-engine/bin/ah-engine codex-limit-status
 ```
 
+`weekly` is the current Claude figure; `weeklySource` and `weeklyAgeMs` say where it comes from and how old it is, `readings` lists
+every snapshot found.
+
 ## Main-model downshift (flagship preservation)
 
 When conservation is active and the **main/coordinator** agent is on the
