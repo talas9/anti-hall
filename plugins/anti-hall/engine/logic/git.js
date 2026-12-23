@@ -2550,10 +2550,11 @@ function scriptArgOf(args) {
   return undefined;
 }
 
-// Text read back as a command (a quoted string of an interpreter call, a `name = value` line) is mostly data: a word of it that does
-// not look like a script (git.script_ext_re) is not reported as an unchecked script. What such text runs is still scanned and blocked.
-function noteUncheckedScript(name) {
-  if (S.textScan > 0 && !new RegExp(ah.cfg('git.script_ext_re')).test(name)) return;
+// Text read back as a command (a quoted string of an interpreter call, a `name = value` line) is mostly data: there a word without a
+// script ending (git.script_ext_re) is not reported as an unchecked script when it would be a program run by path, or has no "/"
+// (prose after a "."). An interpreter given a path (bash bin/release) is still reported. What such text runs is still scanned.
+function noteUncheckedScript(name, byPath) {
+  if (S.textScan > 0 && (byPath || name.indexOf('/') < 0) && !new RegExp(ah.cfg('git.script_ext_re')).test(name)) return;
   S.scriptUnchecked = name;
 }
 function inTextScan(run) {
@@ -2618,11 +2619,11 @@ function scriptFileVerdict(tok, cdDir, byPath) {
   // a program run directly by a path that is not literal is named only when it looks like a script (an extension of git.script_ext_re): a
   // binary behind a variable ($B/ah-engine) is no script; an interpreter (bash x.sh, source x) always names the script it runs
   if (/[$`*?[]/.test(raw) || !tok.text) {
-    if (!byPath || new RegExp(ah.cfg('git.script_ext_re')).test(tok.text || raw0)) noteUncheckedScript(tok.text || raw0);
+    if (!byPath || new RegExp(ah.cfg('git.script_ext_re')).test(tok.text || raw0)) noteUncheckedScript(tok.text || raw0, byPath);
     return null;
   }
   const path = scriptRealPath(tok.text.replace(homeRe, '~'), cdDir || S.procCwd);
-  if (path === null) { if (!byPath) noteUncheckedScript(tok.text); return null; }
+  if (path === null) { if (!byPath) noteUncheckedScript(tok.text, byPath); return null; }
   const size = ah.fs.size(path);
   // a path run directly that is not there is a script only when this very call writes it (cat > x.sh <<EOF ... ./x.sh)
   if (size === null && byPath && !new RegExp(ah.cfg('git.script_written_prefix_re') + '(?:[^\\s\'"]*/)?' + tok.text.split('/').pop().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ah.cfg('git.script_written_end_re')).test(S.raw)) return null;
@@ -2646,7 +2647,7 @@ function scriptFileVerdict(tok, cdDir, byPath) {
     }
     // a program run by path that is no script (a binary over the cap) is not reported
     const head = size !== null && byPath ? ah.fs.readText(path, 2) : '#!';
-    if (head === '#!') noteUncheckedScript(tok.text);
+    if (head === '#!') noteUncheckedScript(tok.text, byPath);
     return null;
   }
   // a compiled program (a NUL byte in it) run by path is no shell script: only its printable runs are scanned, as a script body
@@ -2701,7 +2702,7 @@ function scriptFileVerdict(tok, cdDir, byPath) {
     return gmKey('msg_script_credit', { file: tok.text, line: line < 0 ? 1 : line + 1 });
   }
   // a script of this call is not said to be checked when it could commit or push: only its credit lines were read
-  if (fromCall && new RegExp(ah.cfg('git.script_written_risk_re')).test(liveBody)) noteUncheckedScript(tok.text);
+  if (fromCall && new RegExp(ah.cfg('git.script_written_risk_re')).test(liveBody)) noteUncheckedScript(tok.text, byPath);
   if (!gitSettingOn('git.setting_push_credit')) return null;
   return pushes && unread.length ? gmKey('msg_push_same_call', { sub: unread[0] }) : null;
 }

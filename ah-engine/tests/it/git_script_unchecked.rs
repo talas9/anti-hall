@@ -28,6 +28,7 @@ fn an_unchecked_script_is_named_only_when_it_could_matter() {
     ];
     let said = [
         "bash /nonexistent/x.sh".to_string(),
+        "python3 -c 'os.system(\"bash bin/release && echo push\")'".to_string(),
         written("git push --force", "bash s.sh"),
         written("g=git; $g push", "bash s.sh"),
         written("echo hi", "echo ls >> s.sh; bash s.sh"),
