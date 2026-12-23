@@ -254,7 +254,8 @@ function cxProbe(pathVar) {
 
 function cxContext(codex) {
   if (codex) return cxT('avail_context_codex');
-  return text.message('order', cxT('avail_guard'), { what: cxT('avail_what'), why: cxT('avail_why'), instead: cxT('avail_instead') });
+  // information, not an order: there is nothing to do at a session start
+  return text.message('tip', cxT('avail_guard'), { what: cxT('avail_what'), why: cxT('avail_why') });
 }
 
 // `quotaNote`: a warning line while a recorded outage is live, else ''; null when unsure.
@@ -267,6 +268,18 @@ function cxQuotaNote(home, codex) {
   var what = text.render(cxT('avail_note_what'), { until: iso, reason: q.reason });
   var instead = text.render(cxT('avail_note_instead'), { tier: codex ? cxT('avail_tier_codex') : cxT('avail_tier_claude') });
   return text.message('warn', cxT('avail_guard'), { what: what, instead: instead }) + '\n';
+}
+
+// Once per session and state: true when this session was not yet told `state` (a new outage is a new state). Without a session id,
+// or when the record cannot be written, it is told again.
+function cxFirstTime(p, state) {
+  var sid = jx.isObj(p) && typeof p.session_id === 'string' ? p.session_id : '';
+  if (sid === '') return true;
+  var dir = cxT('state_dir'), prefix = cxT('avail_told_prefix'), rel = dir + '/' + prefix + '-' + spawn.sanitize(sid) + '.json';
+  if (ah.state.readText(rel) === state) return false;
+  try { ah.state.writeAtomic(rel, state); } catch (e) { return true; }
+  gk.pruneStale(dir, prefix);
+  return true;
 }
 
 function decide(p) {
@@ -290,6 +303,9 @@ function decide(p) {
   if (!cxRolloutRecovery(home, p)) ah.unable('codex-availability:recovery_unsure');
   var prefix = cxQuotaNote(home, codex);
   if (prefix === null) { ah.unable('codex-availability:quota_note_unsure'); prefix = ''; }
+  // a live outage replaces the availability note: the two say opposite things
   if (!available && prefix === '') return 'allow';
-  return { advisory: text.advisoryJson(cxT('avail_event'), prefix + cxContext(codex)) };
+  var said = prefix === '' ? cxContext(codex) : prefix.replace(/\n$/, '');
+  if (!cxFirstTime(p, prefix === '' ? 'available' : said)) return 'allow';
+  return { advisory: text.advisoryJson(cxT('avail_event'), said) };
 }
