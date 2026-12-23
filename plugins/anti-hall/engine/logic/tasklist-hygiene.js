@@ -165,7 +165,9 @@ function twUnloaded(st, liveN) {
 // The refusal that names the saved subjects to load; `instead` is the instruction key that carries the first of them.
 function twDrift(st, missing, action, what, instead) {
   var subs = missing.map(function (it) { return twSubject(it.n, it.p, it.title); });
-  return twBlock(action, what, twR(instead, { subject: subs[0] }), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st)]);
+  var refusal = twBlock(action, what, twR(instead, { subject: subs[0] }), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st)]);
+  refusal.keepInstead = true; // T-1184: the saved subject is read in the line itself, whole
+  return refusal;
 }
 
 function twSid(p) {
@@ -692,6 +694,13 @@ function twPreRun(p, tool, inp, box) {
     if (taken !== null && twNorm(taken) === twNorm(pr.title) && holder !== '') { write(); return null; }
     if (taken !== null) {
       write();
+      // T-1184: a saved row holds the number, no live task does, and rows are still to load: the load order below would refuse the next
+      // free number, so that order answers here, this number's row first
+      var left = holder === '' && st.resumed === true ? twUnloaded(st, liveN) : [];
+      if (left.length > 0) {
+        left.sort(function (a, b) { return (a.n === pr.n ? 0 : 1) - (b.n === pr.n ? 0 : 1); });
+        return twDrift(st, left, 'block_drift', twR('what_drift', { missing: String(left.length) }), 'instead_drift');
+      }
       // a LIVE holder is renamed (or the whole list rewritten once); a store-only holder keeps the free-number step
       var dupWhat = twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) });
       var nextSub = twSubject(twHintHeld(sid, twNextN(st, live), twNorm(pr.title), null), pr.p, pr.title);
@@ -907,7 +916,7 @@ function decide(p, opts, event) {
     }
     if (tw !== null && tw.notice) return { advisory: text.advisoryJson('PreToolUse', tw.notice) };
     if (tw !== null) {
-      var twReason = text.message('block', guard, { what: tw.what, instead: tw.instead, extra: tw.extra, details: tw.extra.length > 0 && !tw.inline, detailsKey: ah.sha1(JSON.stringify(tw)).slice(0, ah.cfgNum('task_window.details_hash_chars')) }, sid);
+      var twReason = text.message('block', guard, { what: tw.what, instead: tw.instead, keepInstead: tw.keepInstead, extra: tw.extra, details: tw.extra.length > 0 && !tw.inline, detailsKey: ah.sha1(JSON.stringify(tw)).slice(0, ah.cfgNum('task_window.details_hash_chars')) }, sid);
       return { exact: { code: 2, out: text.blockJson(twReason), err: '' } };
     }
     return 'allow';
