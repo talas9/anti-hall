@@ -9,7 +9,7 @@ the update.
 ## Unreleased (engine)
 
 - The doctor counts enabled anti-hall plugin keys, not install records: one plugin recorded for two scopes no longer reports that every hook runs twice (T-1178).
-- A hook request no longer moves the engine's settings off the installed plugin, which made a deploy's standing yes be refused with `not_installed_root`. Every move of the plugin root is logged (T-1178).
+- The engine's plugin root is chosen by the host's own files, never by a hook request: the installed root, or the one enabled Claude registry root when it holds a newer, different release. A request used to move the settings to a newer copy of the same release, which made a deploy's standing yes be refused with `not_installed_root`. Every move of the plugin root is logged (T-1178).
 - A new session that registers a workspace no longer takes over the mailbox of a terminal that is still open, or whose state cannot be read (T-1178).
 - The engine no longer stalls on a script with many brace lists (T-381): the expansion capped its result but not its work, so a hook for `node --check` on one 193 KB file held a worker for 5 to 8 seconds and the watchdog restarted the engine. The words read are unchanged.
 

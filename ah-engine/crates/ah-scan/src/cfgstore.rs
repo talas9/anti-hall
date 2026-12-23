@@ -57,6 +57,8 @@ use std::fmt;
 use std::ops::Deref;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+#[cfg(any(test, feature = "test-hooks"))]
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime};
@@ -1200,10 +1202,56 @@ struct Fingerprint {
     defaults: defaults::Fingerprint,
 }
 
+/// What a stat says about a file: its modification time, length and inode (`None`: it cannot be read).
+type Stamp = Option<(SystemTime, u64, u64)>;
+
+fn stamp(path: &Path) -> Stamp {
+    std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len(), m.ino())))
+}
+
+/// The plugin root the host files settle on (`None`: they name none), with the stamp of every file that judgement read.
+struct Judged {
+    stamps: Vec<(PathBuf, Stamp)>,
+    target: Option<PathBuf>,
+}
+
+/// Judge the plugin root from the host files under `home` alone; no request has a say, so two hosts cannot make it flip. The base is
+/// the host's recorded root ([`crate::bootstrap::recorded_root`]: the Codex hook command first, else the Claude registry). The one
+/// enabled Claude registry root replaces it when it is a newer release ([`supersedes`]): a user of both hosts who updated only the
+/// Claude plugin. Every stamp is taken before its file is read, so a change during the judgement is judged again.
+fn judge(home: Option<&Path>) -> Judged {
+    let Some(home) = home else { return Judged { stamps: Vec::new(), target: None } };
+    let hooks = &crate::bootstrap::LIVE_HOOKS;
+    let stamped = |path: PathBuf| {
+        let s = stamp(&path);
+        (path, s)
+    };
+    let host_files = hooks.hook_files.iter().chain([&hooks.registry, &hooks.enabled_file]);
+    let mut stamps: Vec<(PathBuf, Stamp)> = host_files.map(|f| stamped(home.join(f))).collect();
+    let base = crate::bootstrap::recorded_root_in(home);
+    let registry = crate::bootstrap::registry_root_in(home);
+    for root in base.iter().chain(registry.iter()) {
+        stamps.push(stamped(crate::bootstrap::index_path(root)));
+        stamps.push(stamped(defaults::Manifest::path(root)));
+    }
+    let target = base.map(|base| match registry {
+        Some(other) if supersedes(&other, &base) => other,
+        _ => base,
+    });
+    Judged { stamps, target }
+}
+
+/// Whether the plugin at `other` is a newer release than the one at `base`: its defaults index is newer AND its manifest pin differs
+/// (both readable), so a fresh copy of the same release is not one.
+fn supersedes(other: &Path, base: &Path) -> bool {
+    let changed = |root: &Path| stamp(&crate::bootstrap::index_path(root)).map(|s| s.0);
+    let newer = changed(other).zip(changed(base)).is_some_and(|(o, b)| o > b);
+    newer && crate::bootstrap::manifest_pin(other).zip(crate::bootstrap::manifest_pin(base)).is_some_and(|(o, b)| o != b)
+}
+
 fn fingerprint(p: &Paths, defaults_root: Option<&Path>) -> Fingerprint {
-    let one = |path: &Path| std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len(), m.ino())));
-    let mut v = vec![one(&p.user)];
-    v.push(p.settings.as_deref().and_then(one));
+    let mut v = vec![stamp(&p.user)];
+    v.push(p.settings.as_deref().and_then(stamp));
     Fingerprint { files: v, defaults: defaults_root.map(defaults::fingerprint).unwrap_or_default() }
 }
 
@@ -1234,6 +1282,13 @@ pub struct ConfigStore {
     /// A plugin root a request named that differs from the active one, with the words naming that request (for the log of a move):
     /// judged at the next poll ([`ConfigStore::target_root`]).
     offered: Mutex<Option<(PathBuf, String)>>,
+    /// The home whose host files settle the plugin root ([`crate::bootstrap::owner_home`]).
+    home: Option<PathBuf>,
+    /// The last judgement of those files, kept until a stat says one of them changed ([`ConfigStore::host_target`]).
+    judged: Mutex<Option<Judged>>,
+    /// How many times the host files were judged (tests: an unchanged poll only stats).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub judgements: AtomicU64,
     /// True for the process's own store (the daemon's): each swapped-in snapshot is also installed as the `defaults::*` overlay.
     publish: AtomicBool,
     /// The name of the thread each file reload ran on (tests: the daemon's accept loop must never run one, #908).
@@ -1264,6 +1319,10 @@ impl ConfigStore {
             paths: None,
             watch: Mutex::new(Watch { seen: Fingerprint { files: vec![], defaults: vec![] }, pending: None, last_poll: Instant::now() }),
             offered: Mutex::new(None),
+            home: crate::bootstrap::owner_home(),
+            judged: Mutex::new(None),
+            #[cfg(any(test, feature = "test-hooks"))]
+            judgements: AtomicU64::new(0),
             publish: AtomicBool::new(false),
             #[cfg(any(test, feature = "test-hooks"))]
             reloaded_on: Mutex::new(Vec::new()),
@@ -1304,6 +1363,10 @@ impl ConfigStore {
             paths: Some(paths),
             watch: Mutex::new(Watch { seen, pending: None, last_poll: Instant::now() }),
             offered: Mutex::new(None),
+            home: crate::bootstrap::owner_home(),
+            judged: Mutex::new(None),
+            #[cfg(any(test, feature = "test-hooks"))]
+            judgements: AtomicU64::new(0),
             publish: AtomicBool::new(false),
             #[cfg(any(test, feature = "test-hooks"))]
             reloaded_on: Mutex::new(Vec::new()),
@@ -1331,19 +1394,22 @@ impl ConfigStore {
         }
     }
 
-    /// The plugin root the defaults should be read from now. A request never chooses it: when the host's own hook configuration
-    /// names a plugin root ([`crate::bootstrap::recorded_root`], the one the install record and the Primary proof use), that root is
-    /// the only one the store moves to (a plugin update changes what the host names, so the move lasts), and a store already on it
-    /// drops the offer. Only when the host names none is an offered root with a newer index adopted.
+    /// The plugin root the defaults should be read from now. A request never chooses it: when the host files name a root
+    /// ([`judge`]), that root is the only one the store moves to, and a store already on it drops the offer. Only when they name none
+    /// is an offered root with a newer index adopted.
     fn target_root(&self) -> Option<PathBuf> {
-        let cur = defaults::root();
+        self.target_from(defaults::root())
+    }
+
+    /// [`ConfigStore::target_root`] for a store on the root `cur`.
+    fn target_from(&self, cur: Option<PathBuf>) -> Option<PathBuf> {
         let Some(offered) = lk(&self.offered).as_ref().map(|(r, _)| r.clone()) else { return cur };
-        if let Some(live) = crate::bootstrap::recorded_root() {
-            if cur.as_deref().is_some_and(|c| crate::bootstrap::same_root(c, &live)) {
+        if let Some(target) = self.host_target() {
+            if cur.as_deref().is_some_and(|c| crate::bootstrap::same_root(c, &target)) {
                 *lk(&self.offered) = None;
                 return cur;
             }
-            return Some(live);
+            return Some(target);
         }
         let mtime = |r: &Path| std::fs::metadata(crate::bootstrap::index_path(r)).and_then(|m| m.modified()).ok();
         match &cur {
@@ -1351,6 +1417,21 @@ impl ConfigStore {
             None => Some(offered),
             _ => cur,
         }
+    }
+
+    /// [`judge`], kept between polls: this runs on the daemon's accept loop, so while no file the last judgement read has changed it
+    /// only stats them.
+    fn host_target(&self) -> Option<PathBuf> {
+        let mut judged = lk(&self.judged);
+        if let Some(last) = judged.as_ref().filter(|j| j.stamps.iter().all(|(path, s)| stamp(path) == *s)) {
+            return last.target.clone();
+        }
+        #[cfg(any(test, feature = "test-hooks"))]
+        self.judgements.fetch_add(1, Ordering::SeqCst);
+        let next = judge(self.home.as_deref());
+        let target = next.target.clone();
+        *judged = Some(next);
+        target
     }
 
     /// Re-read the files now and swap if they are valid and different (`ctl reload`, and the watcher once settled). The plugin's
@@ -2143,5 +2224,65 @@ queue = 31
         assert!(t.elapsed() >= defaults::millis("config.debounce_ms"), "debounced");
         assert_eq!(store.snapshot().queue, 5);
         crate::discard::harmless(std::fs::remove_dir_all(&d)); // keep: cleanup that raced; an absent file is the goal state
+    }
+
+    /// A plugin copy holding what the judgement reads: a defaults index changed `age_s` ago and a manifest with `release` in it.
+    fn plugin_at(root: &Path, release: &str, age_s: u64) {
+        for (path, text) in [(crate::bootstrap::index_path(root), "index"), (defaults::Manifest::path(root), release)] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+        }
+        let at = SystemTime::now() - std::time::Duration::from_secs(age_s);
+        std::fs::File::options().write(true).open(crate::bootstrap::index_path(root)).unwrap().set_modified(at).unwrap();
+    }
+
+    /// The host's Claude registry with one enabled anti-hall entry per root.
+    fn registered(home: &Path, roots: &[&Path]) {
+        let entry = |i: usize| format!("anti-hall@m{i}");
+        let plugins: Map<String, Json> = roots.iter().enumerate().map(|(i, r)| (entry(i), json!([{"installPath": r}]))).collect();
+        let on: Map<String, Json> = (0..roots.len()).map(|i| (entry(i), Json::Bool(true))).collect();
+        std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+        std::fs::write(home.join(".claude/plugins/installed_plugins.json"), json!({"plugins": plugins}).to_string()).unwrap();
+        std::fs::write(home.join(".claude/settings.json"), json!({"enabledPlugins": on}).to_string()).unwrap();
+    }
+
+    /// T-1178: the Codex hooks name one root; the Claude registry moves the store off it only for a newer, different release.
+    #[test]
+    fn the_host_files_settle_the_plugin_root_and_are_judged_once_per_change() {
+        defaults::init().unwrap();
+        let dir = crate::testtmp::path(format!("ah-cfg-root-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let (home, installed, cache) = (dir.join("home"), dir.join("installed"), dir.join("cache"));
+        plugin_at(&installed, "one", 600);
+        plugin_at(&cache, "one", 60);
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        let command = format!("sh '{}/hooks/install.sh' Stop", installed.display());
+        std::fs::write(home.join(".codex/hooks.json"), json!({"hooks":{"Stop":[{"hooks":[{"command": command}]}]}}).to_string()).unwrap();
+        registered(&home, &[&cache]);
+        let (installed, cache) = (installed.canonicalize().unwrap(), cache.canonicalize().unwrap());
+        let mut store = ConfigStore::fixed(Config::from_env());
+        store.home = Some(home.clone());
+        let judged = || store.judgements.load(Ordering::SeqCst);
+        let offer = |root: &Path| *lk(&store.offered) = Some((root.to_path_buf(), String::new()));
+
+        offer(&cache);
+        assert_eq!(store.target_from(Some(installed.clone())), Some(installed.clone()), "a newer copy of the same release stays");
+        offer(&cache);
+        assert_eq!(store.target_from(Some(installed.clone())), Some(installed.clone()));
+        assert_eq!(judged(), 1, "nothing changed: no second judgement");
+
+        plugin_at(&cache, "second", 60);
+        offer(&cache);
+        assert_eq!(store.target_from(Some(installed.clone())), Some(cache.clone()), "a newer, different registry release moves");
+        offer(&installed);
+        assert_eq!(store.target_from(Some(cache.clone())), Some(cache.clone()), "the older root named by a request does not move it back");
+        assert_eq!(judged(), 2);
+
+        let third = dir.join("third");
+        plugin_at(&third, "third", 1);
+        registered(&home, &[&cache, &third]);
+        offer(&third);
+        assert_eq!(store.target_from(Some(installed.clone())), Some(installed.clone()), "two enabled registry roots: the base");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
