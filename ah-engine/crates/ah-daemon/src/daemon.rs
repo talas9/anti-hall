@@ -2519,14 +2519,15 @@ fn watchdog(sh: Arc<Shared>) {
                     Err(std::sync::TryLockError::WouldBlock) => crate::deadline::Doing::default(),
                 };
                 let target = watchdog_stack::start();
-                let detail = stuck_detail(i, &doing, now.saturating_sub(since - 1), target.as_deref());
-                let kind = watchdog_exit(load, "stuck", &detail, defaults::text("msg.failure_stuck"));
-                // T-1181: name the cause when a guarded place is blocked; the exit still counts toward the crash loop
+                let mut detail = stuck_detail(i, &doing, now.saturating_sub(since - 1), target.as_deref());
+                // T-1181: name the cause when a guarded place is blocked. In the one line of this exit (a second line would count
+                // twice toward the crash loop), and first, where a long line is not cut.
                 let places = crate::fsgate::marked();
                 if !places.is_empty() || doing.wait.is_some_and(|(l, _)| Some(l) == defaults::text_if_shipped("fsgate.wait_label")) {
                     let places = places.join(", ");
-                    health::log_event(kind, "blocked_place", &defaults::render("msg.log_stuck_blocked", &[("places", &places)]));
+                    detail = format!("{} {detail}", defaults::render("msg.log_stuck_blocked", &[("places", &places)]));
                 }
+                let kind = watchdog_exit(load, "stuck", &detail, defaults::text("msg.failure_stuck"));
                 sh.telemetry.with_metrics(|m| m.inc("watchdog_exits", &[("kind", kind), ("code", "stuck")]));
                 begin_drain(&sh, "stuck", defaults::text("msg.exit_reason_stuck"), true);
                 break;

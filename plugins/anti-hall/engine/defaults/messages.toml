@@ -226,8 +226,8 @@ doc = "Missing check, host, CPU or stack information in a watchdog report."
 value = "unknown"
 
 [msg.log_stuck_blocked]
-doc = "Log detail beside msg.log_stuck when a worker was stuck waiting for a guarded file open, or while a place is marked blocked (T-1181). Placeholders: {places}."
-value = "a worker was stuck while these places were blocked (macOS privacy or a volume that does not answer): {places}"
+doc = "Put before msg.log_stuck in the same event line when a worker was stuck waiting for a guarded file open, or while a place is marked blocked (T-1181). Placeholders: {places}."
+value = "cause=blocked_place (macOS privacy or a volume that does not answer): {places};"
 
 [msg.log_stuck]
 doc = "Log detail when a worker is stuck. Placeholders: {i}, {request} (the request kind and verb or hook event it served, never arguments), {wait} (what it was waiting on, or none), {ms} (how long it made no progress), {id} (daemon request), {client_id} and {retry} (numeric client request ID and retry when tagged), {check} and {host} (registry names), {beat_cpu} and {trip_cpu} (worker CPU microseconds), {stack} (intended stack report path)."
