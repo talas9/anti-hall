@@ -1210,6 +1210,77 @@ fn a_push_in_a_blocked_repository_is_refused_and_another_project_is_still_checke
     assert!(!format!("{out}{err}").contains("could not be read"), "{out} {err}");
 }
 
+/// Runs git in `dir` with the engine's isolated home.
+fn git_in(e: &Env, dir: &Path, args: &[&str]) {
+    let ok = Command::new("git").args(args).current_dir(dir).env("HOME", e.dir.join("home")).status().unwrap().success();
+    assert!(ok, "git {args:?}");
+}
+
+/// A Stop with work in the transcript and a progress file in a blocked project: the session index is not written there (a write
+/// never runs on a helper, so it must not be tried), and the same daemon answers. The same Stop in another project writes it.
+#[test]
+fn a_stop_in_a_blocked_project_appends_nothing_and_keeps_the_daemon() {
+    let (e, project) = blocked_documents("fsa");
+    let other = e.dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let today = Command::new("date").args(["-u", "+%F"]).output().unwrap();
+    let today = String::from_utf8_lossy(&today.stdout).trim().to_string();
+    let stop = |sid: &str, cwd: &Path| {
+        git_in(&e, cwd, &["init", "-q"]);
+        let progress = cwd.join(".anti-hall/progress").join(&today);
+        std::fs::create_dir_all(&progress).unwrap();
+        std::fs::write(progress.join(format!("{sid}.md")), "- step\n").unwrap();
+        let edit = serde_json::json!({"type": "assistant", "timestamp": format!("{today}T00:00:00.000Z"), "message": {"role": "assistant",
+            "content": [{"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": cwd.join("a.rs")}}]}});
+        let transcript = e.dir.join(format!("{sid}.jsonl"));
+        std::fs::write(&transcript, format!("{edit}\n")).unwrap();
+        serde_json::json!({"hook_event_name": "Stop", "session_id": sid, "cwd": cwd, "transcript_path": transcript}).to_string()
+    };
+    let (blocked, open) = (stop("s-blocked", &project), stop("s-open", &other));
+    e.warm();
+    let old = e.pid().unwrap();
+    e.dispatch("Stop", &open);
+    assert!(other.join(".anti-hall/progress/INDEX.md").exists(), "the control call did not reach the index write{}", e.diag());
+    let (out, err, _) = e.dispatch("Stop", &blocked);
+    assert_eq!(e.pid(), Some(old), "{out} {err}{}", e.diag());
+    assert!(!project.join(".anti-hall/progress/INDEX.md").exists(), "a write was made in a blocked place: {out} {err}{}", e.diag());
+}
+
+/// A project reached through a link is in the folder it leads to.
+#[test]
+fn a_script_in_a_linked_project_folder_is_held_as_blocked() {
+    let (e, project) = blocked_documents("fsl");
+    let link = e.dir.join("link");
+    std::os::unix::fs::symlink(&project, &link).unwrap();
+    e.warm();
+    let old = e.pid().unwrap();
+    let (out, err, _) = e.dispatch("PreToolUse", &bash_in("./run.sh", &link));
+    assert_eq!(e.pid(), Some(old), "{out} {err}{}", e.diag());
+    assert!(format!("{out}{err}").contains("not letting ah-engine read ~/Documents"), "{out} {err}{}", e.diag());
+}
+
+/// The rules of a project in a blocked folder are not remembered as absent: they apply once the folder opens.
+#[test]
+fn the_project_layer_of_a_blocked_folder_applies_after_the_approval() {
+    let (e, project) = blocked_documents("fsr");
+    git_in(&e, &project, &["init", "-q"]);
+    let rules = project.join(".anti-hall/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(rules.join("p.toml"), "[[rules]]\nid = \"p-publish\"\npattern = \"npm publish\"\naction = \"deny\"\nmessage = \"no publish\"\n").unwrap();
+    e.warm();
+    let old = e.pid().unwrap();
+    let denied = || {
+        let (out, err, _) = e.dispatch("PreToolUse", &bash_in("npm publish", &project));
+        format!("{out}{err}").contains("no publish")
+    };
+    assert!(!denied(), "the layer was read while its folder is blocked{}", e.diag());
+    // the answer: a writer on the pipe releases every held open
+    let answer = e.extra.iter().find(|(k, _)| k == "AH_ENGINE_TEST_FS_HOLD").map(|(_, v)| v.clone()).unwrap();
+    let _writer = std::fs::OpenOptions::new().write(true).open(answer).unwrap();
+    assert!(wait_for(denied), "the project rule never applied after the answer{}", e.diag());
+    assert_eq!(e.pid(), Some(old), "the daemon restarted{}", e.diag());
+}
+
 #[test]
 fn stalled_loop_triggers_clean_exit_and_next_client_respawns() {
     let e = Env::new("stall", &[("AH_ENGINE_STALL_MS", "500"), ("AH_ENGINE_WATCHDOG_TICK_MS", "100")]);
