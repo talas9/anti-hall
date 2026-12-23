@@ -25,8 +25,12 @@ fn an_unchecked_script_is_named_only_when_it_could_matter() {
         written("ls", "chmod +x s.sh && ./s.sh 2>&1 | tail -3"),
         "B='landed and pushed. It is live now'; echo \"$B\"".to_string(),
         "python3 - <<'E'\nrep(\"\"\"a\n  x = c.replace(/\\\\\\n/g, ' '); v.push(x); r = /&>\\/dev\\/null/g, 1\n\"\"\")\nE\n".to_string(),
+        // a `((` in a quoted string opens no arithmetic: the heredoc after it is still one, its words are no scripts
+        "echo \"((\"\ncat >> f.md <<'E'\nsaid (no). NEW LEAD\nE\n".to_string(),
     ];
     let said = [
+        "y=\"$( (( 1<<n )) )\"\nbash /nonexistent/x.sh\nn".to_string(),
+        "y=\"$((1<<n))\"\nbash /nonexistent/x.sh\nn".to_string(),
         "bash /nonexistent/x.sh".to_string(),
         "python3 -c 'os.system(\"bash bin/release && echo push\")'".to_string(),
         written("git push --force", "bash s.sh"),

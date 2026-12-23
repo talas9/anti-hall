@@ -1812,7 +1812,7 @@ var shellScan = (function () {
   // true when `pos` lies inside an open `$((`, `((` or `$[` whose innermost enclosing context is arithmetic.
   function inArithmeticAt(cmd, pos) {
     var n = cmd.length, st = scanState;
-    if (!st || st.cmd !== cmd || st.j > pos) st = scanState = { cmd: cmd, j: 0, stack: [], inSingle: false, inDouble: false, skipFrom: -1, skipTo: -1 };
+    if (!st || st.cmd !== cmd || st.j > pos) st = scanState = { cmd: cmd, j: 0, stack: [], inSingle: false, inDouble: false, quoteDepth: 0, skipFrom: -1, skipTo: -1 };
     while (st.j < pos) {
       if (st.skipFrom !== -1 && st.j >= st.skipFrom) {
         if (st.skipTo > pos) return false;
@@ -1829,11 +1829,12 @@ var shellScan = (function () {
       if (!st.inDouble && c === "'") { st.inSingle = true; st.j = j + 1; continue; }
       // a comment is text to its line end: a `((` in it opens nothing (arithmetic has no comments)
       if (!st.inDouble && top !== 'A' && top !== 'B' && commentAt(cmd, j)) { var eol = cmd.indexOf('\n', j); st.j = eol < 0 ? n : eol; continue; }
-      if (c === '"') { st.inDouble = !st.inDouble; st.j = j + 1; continue; }
+      if (c === '"') { if (!st.inDouble) st.quoteDepth = stack.length; st.inDouble = !st.inDouble; st.j = j + 1; continue; }
       if (c === '$' && c2 === '(' && cmd[j + 2] === '(') { stack.push('A'); st.j = j + 3; continue; }
       if (c === '$' && c2 === '[') { stack.push('B'); st.j = j + 2; continue; }
       if (c === '$' && c2 === '(') { stack.push('C'); st.j = j + 2; continue; }
-      if (c === '(' && c2 === '(' && top !== 'A' && top !== 'B') { stack.push('A'); st.j = j + 2; continue; }
+      // a `((` in the text of a double-quoted string (no substitution opened since its quote) is text, not arithmetic
+      if (c === '(' && c2 === '(' && top !== 'A' && top !== 'B' && !(st.inDouble && stack.length === st.quoteDepth)) { stack.push('A'); st.j = j + 2; continue; }
       if (c === '(') { stack.push('P'); st.j = j + 1; continue; }
       if (c === ')') {
         if (top === 'A' && c2 === ')') { stack.pop(); st.j = j + 2; continue; }
