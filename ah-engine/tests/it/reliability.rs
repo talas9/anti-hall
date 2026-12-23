@@ -1149,6 +1149,67 @@ fn a_cold_first_wrapper_call_starts_the_daemon() {
     assert!(wait_for(|| e.pid().is_some()), "no daemon after the first cold wrapper call{}", e.diag());
 }
 
+/// T-1181: an engine whose `~/Documents` (of its isolated home) does not open until a pipe gets a writer, which none does: the
+/// stand-in for an unanswered macOS privacy prompt. Returns the engine and a project folder in it.
+fn blocked_documents(tag: &str) -> (Env, PathBuf) {
+    let pipe = PathBuf::from("/tmp").join(format!("ah-r-{tag}-{}.answer", std::process::id()));
+    ah_engine::discard::harmless(std::fs::remove_file(&pipe));
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let e = Env::new(tag, &[("AH_ENGINE_TEST_FS_HOLD", pipe.to_str().unwrap())]);
+    let project = e.dir.join("home/Documents/proj");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+    (e, project)
+}
+
+/// A PreToolUse Bash payload for `command` run in `cwd`.
+fn bash_in(command: &str, cwd: &Path) -> String {
+    bash_as("s-fsg", command, cwd)
+}
+
+/// [`bash_in`] in the session `session`.
+fn bash_as(session: &str, command: &str, cwd: &Path) -> String {
+    serde_json::json!({"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}).to_string()
+}
+
+#[test]
+fn calls_on_a_script_in_a_blocked_folder_leave_the_same_daemon_running() {
+    let (e, project) = blocked_documents("fsg");
+    e.warm();
+    let old = e.pid().unwrap();
+    for i in 0..10 {
+        // a session each: an advisory told once is not repeated to the same one
+        let (out, err, _) = e.dispatch("PreToolUse", &bash_as(&format!("s-fsg-{i}"), "./run.sh", &project));
+        assert_eq!(e.pid(), Some(old), "call {i} restarted the daemon: {out} {err}{}", e.diag());
+        assert!(format!("{out}{err}").contains("not letting ah-engine read ~/Documents"), "call {i}: {out} {err}{}", e.diag());
+    }
+}
+
+#[test]
+fn a_push_in_a_blocked_repository_is_refused_and_another_project_is_still_checked() {
+    let (e, project) = blocked_documents("fsp");
+    let other = e.dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let git = |args: &[&str]| {
+        let ok = Command::new("git").args(args).current_dir(&other).env("HOME", e.dir.join("home")).status().unwrap().success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    let credit = concat!("x\n\nCo-Authored", "-By: Claude <noreply@anthropic.com>");
+    git(&["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", credit]);
+    e.warm();
+    let (out, err, code) = e.dispatch("PreToolUse", &bash_in("git push", &project));
+    assert_eq!(code, 2, "{out} {err}{}", e.diag());
+    assert!(format!("{out}{err}").contains("could not be read"), "{out} {err}");
+    // the common form: a session outside the folder, a `cd` into it
+    let (out, err, code) = e.dispatch("PreToolUse", &bash_in("cd ~/Documents/proj && git push", &other));
+    assert_eq!(code, 2, "{out} {err}{}", e.diag());
+    assert!(format!("{out}{err}").contains("could not be read"), "{out} {err}");
+    let (out, err, code) = e.dispatch("PreToolUse", &bash_in("git push", &other));
+    assert_eq!(code, 2, "{out} {err}{}", e.diag());
+    assert!(!format!("{out}{err}").contains("could not be read"), "{out} {err}");
+}
+
 #[test]
 fn stalled_loop_triggers_clean_exit_and_next_client_respawns() {
     let e = Env::new("stall", &[("AH_ENGINE_STALL_MS", "500"), ("AH_ENGINE_WATCHDOG_TICK_MS", "100")]);
