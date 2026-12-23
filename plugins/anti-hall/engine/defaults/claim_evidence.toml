@@ -214,7 +214,20 @@ doc = "Why a claim hit is not a claim, judged from the words AFTER it (checked a
 value = [
   { reason = "planned", list = "claim_evidence.plan_after_res", before = "claim_evidence.plan_before_res" },
   { reason = "planned", before = "claim_evidence.plan_coord_before_res", hit = "claim_evidence.plan_coord_hit_re" },
+  { reason = "nonsoftware", list = "claim_evidence.kept_after_res", before = "claim_evidence.kept_before_res", hit = "claim_evidence.kept_hit_re" },
 ]
+
+[claim_evidence.kept_hit_re]
+doc = "The claim words a 'where it is kept' reading may cover (suppress_after row with `hit`): 'now live' without 'is' or 'are', where 'live' can be a verb. Rust regular expression, case-insensitive, matched against the claim."
+value = '^now\s+live$'
+
+[claim_evidence.kept_before_res]
+doc = "A plural subject directly before 'now live' ('they now live in the document', 'the rules now live in the config file'): 'live' is then a verb that says where something is kept. 'They're now live' and 'is now live' stay claims. Regular expressions, case-insensitive, matched against the sentence text before the claim; each must end with $."
+value = ['\b(?:they|these|those|both|all)\s+$', '\b(?:the|these|those|its|their|our|my|your|all|both)\s+(?:[\w-]+\s+){0,2}[\w-]+[^\Wsu]s\s+$']
+
+[claim_evidence.kept_after_res]
+doc = "The place of storage directly after 'now live' ('in the private document', 'in one table', 'under the docs folder'). A place software is shipped to ('in production', 'in the app', 'in the store') is not on the list, so it stays a claim. Regular expressions, case-insensitive, matched against the sentence text after the claim."
+value = ['^\s+(?:in|under|inside)\s+(?:(?:the|a|an|its|their|our|this|that|one)\s+)?(?:[\w./-]+\s+){0,2}(?:documents?|docs|files?|folders?|director(?:y|ies)|modules?|tables?|collections?|sections?|appendix)\b']
 
 [claim_evidence.plan_after_res]
 doc = "A next step after the claim (suppress_after): 'PR to develop, CI green, then merge' lists steps. The next step is a bare verb after 'then' within 120 characters of the claim in the same sentence ('then merge'; 'then merged' is a past claim and stays one). Regular expressions, case-insensitive, matched against the sentence text after the claim."

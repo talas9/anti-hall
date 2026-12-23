@@ -286,3 +286,13 @@
 {"text": "Scenes 2 and 3 are in and 57 tests passed.", "expect": "block", "source": "t1170"}
 {"text": "63 of 82 tests green by the builder's run.", "expect": "block", "source": "t1170"}
 {"text": "57 tests passed, reported by the worker.", "expect": "block", "source": "t1170"}
+{"text": "It kept answers in the plan; they now live in the private document.", "expect": "allow", "source": "kept-in"}
+{"text": "The rules now live in the config file.", "expect": "allow", "source": "kept-in"}
+{"text": "The settings now live in one table.", "expect": "allow", "source": "kept-in"}
+{"text": "The feature is now live in the EU region.", "expect": "block", "source": "kept-in"}
+{"text": "They're now live in the folder.", "expect": "block", "source": "kept-in"}
+{"text": "Changes now live in production.", "expect": "block", "source": "kept-in"}
+{"text": "They are now live in the private document.", "expect": "block", "source": "kept-in"}
+{"text": "The rules are now live in the config file.", "expect": "block", "source": "kept-in"}
+{"text": "Status now live in the document.", "expect": "block", "source": "kept-in"}
+{"text": "They now live in the document and tests pass.", "expect": "block", "source": "kept-in"}
