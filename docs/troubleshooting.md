@@ -70,12 +70,10 @@ disagree with the block.
 | `⛔ claim check: ...` | A reply ended on an unchecked guess. | The assistant checks, or says what is unverified. |
 
 The first symbol tells you the kind: ⛔ is a block, ⚠️ a warning and 💡 a tip. The
-root-cause nudge after a failed command, for example, is a 💡 tip:
+root-cause nudge after a failed command, for example, is a ⚠️ message:
 
 ```text
-💡 anti-hall · root-cause: this command failed (...).
-Do instead: before retrying or patching, trace WHY it failed (see /anti-hall:root-cause)
-rather than guessing a fix from the symptom.
+⚠️ Do now: root cause: this command failed (npm test). trace the failure before retrying or patching.
 ```
 
 ## Turning a check off { #turning-a-check-off }
