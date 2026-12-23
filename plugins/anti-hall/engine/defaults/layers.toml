@@ -75,6 +75,12 @@ value = 64
 min = 1
 max = 4096
 
+[layers.max_known_roots]
+doc = "Most working directories whose last resolved project root is kept in memory, the oldest dropped first: it stays in force while the directory's .git file cannot be read where macOS guards it (T-1181), so the project's rules do not lapse. A restarted daemon starts with none."
+value = 512
+min = 1
+max = 65536
+
 [layers.rule_fields]
 doc = "Fields a rule may have in a rule file; any other field makes the file invalid."
 value = ["id", "events", "tools", "field", "pattern", "action", "message", "paths", "enabled", "check", "options"]
