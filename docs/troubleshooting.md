@@ -50,11 +50,11 @@ only when they are present.
 
 ## What the messages mean
 
-Every block message has the same shape:
+Block messages share one shape. The head is an icon and the check's plain name:
 
 ```text
-⛔ anti-hall · <guard>: <what was stopped>
-Why: <the reason>
+⛔ <check name>: <what was stopped>
+Why: <the reason>            (optional line)
 Do instead: <the other path>
 ```
 
@@ -63,19 +63,17 @@ disagree with the block.
 
 | Message starts with | Means | Usually |
 |---|---|---|
-| `git-guard: force push is blocked` | A force-push was attempted. | Push normally, or do the force-push yourself if you really mean it. |
-| `git-guard: a commit message with an AI/assistant self-credit trailer` | The commit carried a `Co-Authored-By` or "Generated with" line. | The assistant re-runs the commit without it. |
-| `command-guard: heavy command ... blocked in the main thread` | The main session tried to run a long command itself. | The assistant hands it to a helper agent. |
-| `edit-guard: Edit blocked` | The main session tried to edit a project file itself. | The assistant hands the edit to a helper agent. |
-| `speculation-guard: your reply states something speculative` | A reply ended on an unchecked guess. | The assistant checks, or says what is unverified. |
+| `⛔ git safety: a force push was stopped` | A force-push was attempted. | Push normally, or do the force-push yourself if you really mean it. |
+| `⛔ git safety: ...` about an AI credit line | The commit carried a `Co-Authored-By` or "Generated with" line. | The assistant re-runs the commit without it. |
+| `⛔ command check: ...` | The main session tried to run a long command itself. | The assistant hands it to a helper agent. |
+| `⛔ file-edit check: ...` | The main session tried to edit a project file itself. | The assistant hands the edit to a helper agent. |
+| `⛔ claim check: ...` | A reply ended on an unchecked guess. | The assistant checks, or says what is unverified. |
 
 The first symbol tells you the kind: ⛔ is a block, ⚠️ a warning and 💡 a tip. The
-root-cause nudge after a failed command, for example, is a 💡 tip:
+root-cause nudge after a failed command, for example, is a ⚠️ message:
 
 ```text
-💡 anti-hall · root-cause: this command failed (...).
-Do instead: before retrying or patching, trace WHY it failed (see /anti-hall:root-cause)
-rather than guessing a fix from the symptom.
+⚠️ Do now: root cause: this command failed (npm test). trace the failure before retrying or patching.
 ```
 
 ## Turning a check off { #turning-a-check-off }
