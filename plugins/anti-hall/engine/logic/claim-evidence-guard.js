@@ -263,10 +263,11 @@ function ceLineRelay(line, marks) {
   return false;
 }
 
-// A row's commands for this hit: a hit that matches `needs_hit` is also backed by `needs_more` (a check script backs 'check passes').
+// A row's extra commands for this hit: a hit that matches `needs_hit` is also backed by a `needs_more` call that did not fail (a check
+// script backs 'check passes').
 function ceRowFor(row, quote) {
   if (typeof row.needs_hit !== 'string' || !ah.re.find(row.needs_hit, 'i', quote)) return row;
-  return Object.assign({}, row, { needs: row.needs.concat(row.needs_more) });
+  return Object.assign({}, row, { more: row.needs_more });
 }
 
 // The claims of the reply that are stated as fact, in text order, at most `max`. EVERY match of every row is judged on its own clause (a skip never reaches the rest
@@ -922,6 +923,7 @@ function ceBacked(claim, st, tools, cmds, recap) {
   var strict = recap && claim.row.counts === true;
   if (tools > 0 && strict && ceClaimCount(claim.quote) === null && ceEarlierCmd(claim, st, tools)) return true;
   if (tools > 0 && !strict) {
+    if (claim.row.more !== undefined && (ceTurnCalls(st, tools) || []).some(function (u) { return !u.err && u.cmd !== '' && ceAny(claim.row.more, u.cmd) !== null; })) return ceOk('claim_evidence_tool_ok', 'claim', claim.row.id);
     if (claim.row.needs.length === 0 || cmds === null || ceAnyCmd(claim.row.needs, ceEvidenceCmds(cmds))) return true;
     if (ceLogReadBacks(claim, st, tools)) return ceOk('claim_evidence_log_read_ok', 'claim', claim.row.id);
     if (ceToolBacks(claim, st, tools)) return ceOk('claim_evidence_tool_ok', 'claim', claim.row.id);

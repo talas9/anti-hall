@@ -252,12 +252,16 @@ test('the replies the Rust tests pin (relayed_text_guards.rs, slim_defaults.rs) 
 });
 
 test('a run of a check script backs a claim that the check passes, not one about tests', () => {
-  const ran = (cmd, out = 'OK: 3 files pass') => [go, ...bash(cmd, out)];
-  for (const cmd of ['bash bin/check-skills.sh 2>&1 | tail -2', 'cd /w; ./scripts/verify-docs.sh', 'node tools/validate_config.mjs']) {
-    allows(ran(cmd), 'The skill check passes.', cmd);
+  const ran = (cmd, out = 'OK: 3 files pass', o) => [go, ...bash(cmd, out, o)];
+  for (const cmd of ['bash bin/check-docs.sh 2>&1 | tail -2', 'cd /w; ./scripts/verify-links.sh', 'node tools/validate_config.mjs',
+    '/w/scripts/check-docs.sh', 'cd /w\n./bin/check-docs.sh', 'cd /w\nbin/check-docs.sh']) {
+    allows(ran(cmd), 'The docs check passes.', cmd);
   }
-  holds(ran('bash bin/check-skills.sh'), 'All tests pass.');
-  for (const cmd of ['cat bin/check-skills.sh', 'sed -n 1,9p bin/check-skills.sh', 'bash -n bin/check-skills.sh', 'ls bin']) {
-    holds(ran(cmd), 'The skill check passes.', cmd);
+  holds(ran('bash bin/check-docs.sh'), 'All tests pass.');
+  holds(ran('bash bin/check-docs.sh'), 'The PR checks passed.');
+  holds(ran('bash bin/check-docs.sh'), 'CI checks are green.');
+  for (const cmd of ['cat bin/check-docs.sh', 'sed -n 1,9p bin/check-docs.sh', 'bash -n bin/check-docs.sh', 'ls bin']) {
+    holds(ran(cmd), 'The docs check passes.', cmd);
   }
+  holds(ran('bash bin/check-docs.sh', 'MISSING: a', { error: true }), 'The docs check passes.', 'a failed run');
 });
