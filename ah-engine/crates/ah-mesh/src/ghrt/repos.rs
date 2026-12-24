@@ -52,7 +52,10 @@ pub fn note(state: &Path, cwds_name: &str, cwd: &str, now: u64, every: u64, ttl:
         crate::discard::note("ghrt_cwd_dir", &e.to_string());
         return false;
     }
-    match crate::atomic::write(&path, json!(all).to_string()) {
+    // no sync to disk: this runs in every hook call that is due, and the record needs no durability (T-1131). A process crash loses
+    // nothing, and a power cut can only leave an empty file, which reads as no record until the next hook writes it again
+    let style = crate::atomic::Style { skip_sync: true, ..crate::atomic::Style::default() };
+    match crate::atomic::write_styled(&path, json!(all).to_string(), style) {
         Ok(()) => true,
         Err(e) => {
             crate::discard::note("ghrt_cwd_write", &e.to_string());
@@ -179,6 +182,21 @@ mod tests {
         assert_eq!(read().keys().cloned().collect::<Vec<_>>(), ["/b", "/c", "/d"], "capped at 3, the oldest dropped");
         assert!(n("/e", 20_000));
         assert_eq!(read().keys().cloned().collect::<Vec<_>>(), ["/e"], "older than the ttl is pruned");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// T-1131: the record is written without a sync, so a power cut can leave it empty or cut short; the next hook rebuilds it.
+    #[test]
+    fn a_damaged_record_is_rebuilt_by_the_next_hook() {
+        let d = crate::testtmp::path(format!("ghrt-damaged-{}", std::process::id()));
+        let n = |cwd: &str, now: u64| note(&d, "cwds.json", cwd, now, 1000, 10_000, 3);
+        assert!(n("/a", 100));
+        for (i, damaged) in ["", "{\"/a\":1"].iter().enumerate() {
+            std::fs::write(d.join("cwds.json"), damaged).unwrap();
+            assert!(n("/a", 2000 * (i as u64 + 1)));
+            let read = serde_json::from_str::<BTreeMap<String, u64>>(&std::fs::read_to_string(d.join("cwds.json")).unwrap()).unwrap();
+            assert_eq!(read.keys().cloned().collect::<Vec<_>>(), ["/a"]);
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
