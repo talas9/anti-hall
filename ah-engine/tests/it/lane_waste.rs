@@ -253,13 +253,17 @@ fn wait_table() -> Vec<(&'static str, bool, Option<&'static str>)> {
         ("git status", true, None),
         ("echo cargo test", true, None),
         // sleeps
-        ("sleep 60", false, Some("wait is too long (60s; limit 30s)")),
-        ("sleep 1m", false, Some("wait is too long (60s; limit 30s)")),
-        ("sleep 31", false, Some("wait is too long (31s")),
-        ("sleep 30", false, None),
+        // a foreground call is one turn however long it sleeps, up to one wait part (T-1191)
+        ("sleep 300", false, Some("wait is too long (300s; limit 240s)")),
+        ("sleep 5m", false, Some("wait is too long (300s; limit 240s)")),
+        ("sleep 241", false, Some("wait is too long (241s")),
+        ("sleep 240", false, None),
+        ("sleep 60", false, None),
+        ("sleep 60", true, Some("wait is too long (60s; limit 30s)")),
+        ("sleep 60 &", false, Some("wait is too long (60s; limit 30s)")),
         ("sleep 5", false, None),
         ("sleep 0.5", false, None),
-        ("cargo check && sleep 120", false, Some("wait is too long (120s")),
+        ("cargo check && sleep 320", false, Some("wait is too long (320s")),
         ("until [ -f /tmp/done ]; do sleep 30; done", false, Some("poll loop waits too long (30s per round; limit 5s)")),
         ("while true; do ls; sleep 10; done", false, Some("poll loop waits too long (10s per round")),
         ("for i in 1 2 3; do sleep 6; done", false, Some("poll loop waits too long (6s per round")),
@@ -273,13 +277,13 @@ fn wait_table() -> Vec<(&'static str, bool, Option<&'static str>)> {
         ("sleep abc", false, Some("wait is too long (unbounded")),
         ("sleep $N", false, Some("wait is too long (unbounded")),
         ("sleep infinity", false, Some("wait is too long (unbounded")),
-        ("sleep 60>/dev/null", false, Some("wait is too long (60s")),
-        ("sleep 60 >/dev/null", false, Some("wait is too long (60s")),
-        ("sleep 60&>/dev/null", false, Some("wait is too long (60s")),
-        ("sleep 60<x", false, Some("wait is too long (60s")),
-        ("sleep 1m>/dev/null", false, Some("wait is too long (60s")),
-        ("sleep 60 2>&1", false, Some("wait is too long (60s")),
-        ("sleep 60 2>/dev/null", false, Some("wait is too long (60s")),
+        ("sleep 300>/dev/null", false, Some("wait is too long (300s")),
+        ("sleep 300 >/dev/null", false, Some("wait is too long (300s")),
+        ("sleep 300&>/dev/null", false, Some("wait is too long (300s")),
+        ("sleep 300<x", false, Some("wait is too long (300s")),
+        ("sleep 5m>/dev/null", false, Some("wait is too long (300s")),
+        ("sleep 300 2>&1", false, Some("wait is too long (300s")),
+        ("sleep 300 2>/dev/null", false, Some("wait is too long (300s")),
         ("while true; do sleep 60>/dev/null; done", false, Some("poll loop waits too long (60s")),
         ("while true; do sleep $N; done", false, Some("poll loop waits too long (unbounded")),
         ("sleep 5>/dev/null", false, None),
@@ -295,7 +299,7 @@ fn wait_table() -> Vec<(&'static str, bool, Option<&'static str>)> {
         ("sleep 1 2", false, None),
         ("sleep .1m", false, None),
         ("sleep 1e1", false, None),
-        ("sleep 1m 1", false, Some("wait is too long (61s")),
+        ("sleep 5m 1", false, Some("wait is too long (301s")),
     ]
 }
 
@@ -333,7 +337,7 @@ fn a_wait_block_names_the_foreground_remedy_and_reaches_both_channels() {
     assert!(reason.starts_with("⛔ waiting check: a helper cannot start this build or test in the background: cargo check"), "{reason}");
     assert!(reason.contains("Run the command in the foreground under the shared lock."), "{reason}");
     assert_eq!(reason.lines().count(), 2);
-    let (_, out, _) = wait_guard("sleep 99", "subagent", false, &[]);
+    let (_, out, _) = wait_guard("sleep 300", "subagent", false, &[]);
     assert!(out.contains("SendMessage lead"), "{out}");
     assert!(!out.contains("End the turn and wait"), "an idle helper is not woken by a notification: {out}");
 }
@@ -467,13 +471,27 @@ fn a_timeout_that_does_not_bound_the_whole_wait_does_not_allow_it() {
 
 #[test]
 fn an_unbounded_wait_is_blocked_with_a_bounded_watch_or_message_the_lead() {
-    for cmd in ["while true; do sleep 60; done", "until [ -f /tmp/done ]; do sleep 30; done", "sleep 170"] {
+    for cmd in ["while true; do sleep 60; done", "until [ -f /tmp/done ]; do sleep 30; done", "sleep 300"] {
         let (code, out, err) = wait_guard(cmd, "subagent", false, &[]);
         assert_eq!(code, 2, "{cmd}");
-        assert!(out.contains("timeout 240 gh pr checks --watch"), "{cmd}: {out}");
+        assert!(out.contains("timeout 240 sh -c 'until grep DONE LOG; do sleep 5; done'"), "{cmd}: {out}");
         assert!(out.contains("SendMessage lead \\\"waiting on <X>; wake me when done\\\""), "{cmd}: {out}");
         assert!(!out.contains("End the turn and wait") && !err.contains("End the turn and wait"), "{cmd}: {out}");
     }
+}
+
+// T-1191: the Bash tool ends a foreground call at its own timeout, so a poll loop in it is bounded like one under `timeout N`.
+#[test]
+fn a_poll_loop_is_bounded_by_the_timeout_of_its_foreground_call() {
+    let judge = |ms: u64, background: bool| {
+        let mut p = payload("until [ -f /tmp/done ]; do sleep 20; done", "subagent");
+        p["tool_input"]["timeout"] = json!(ms);
+        p["tool_input"]["run_in_background"] = json!(background);
+        run(&["check", "queued-wait-guard"], &[], &p.to_string()).0
+    };
+    assert_eq!(judge(240_000, false), 0);
+    assert_eq!(judge(700_000, false), 2, "over queued_wait.call_timeout_max_s");
+    assert_eq!(judge(240_000, true), 2, "a background call goes on after its turn");
 }
 
 #[test]
@@ -498,8 +516,8 @@ fn the_main_session_keeps_its_unbounded_waits() {
 
 #[test]
 fn the_wait_guard_is_a_setting() {
-    assert_eq!(wait_guard("sleep 99", "subagent", false, &[("ANTIHALL_QUEUED_WAIT_GUARD", "0")]).0, 0, "guards.queuedWaitGuard off");
-    assert_eq!(wait_guard("sleep 99", "subagent", false, &[]).0, 2, "default on");
+    assert_eq!(wait_guard("sleep 300", "subagent", false, &[("ANTIHALL_QUEUED_WAIT_GUARD", "0")]).0, 0, "guards.queuedWaitGuard off");
+    assert_eq!(wait_guard("sleep 300", "subagent", false, &[]).0, 2, "default on");
     let mut p = payload("", "subagent");
     p["tool_input"] = json!({});
     assert_eq!(run(&["check", "queued-wait-guard"], &[], &p.to_string()).0, 0, "no command: nothing to judge");

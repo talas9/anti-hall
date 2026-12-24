@@ -1,7 +1,8 @@
 // check = "queued-wait-guard" (PreToolUse on Bash, subagents only; engine-only, no Node twin; GH #270). Blocks the two ways a lane agent
 // pays to wait: a build or test command started with run_in_background (it then polls or re-reads while the build lock is held;
 // run in the foreground under the lock, waiting costs nothing) and a sleep above a configured number of seconds, standing alone or
-// inside a while/until/for poll loop. A wait under an explicit `timeout N` (N within queued_wait.bounded_max_s) is allowed: a subagent
+// inside a while/until/for poll loop. One foreground call is one turn however long it waits, so a wait that surely ends is allowed (T-1191): a
+// plain sleep of at most cache_wait.split_s, and any sleep or loop of a call whose own Bash timeout is at most queued_wait.call_timeout_max_s. A wait under an explicit `timeout N` (N within queued_wait.bounded_max_s) is allowed: a subagent
 // must keep a path to its result, and an idle subagent is not woken by a notification. Over the limit, or with no bound, it is blocked. The main session and a workspace child are never judged. Every list, pattern, number and
 // text is in lane_waste.toml. A failure of this script allows (script.failure_mode_by_check): the guard never blocks by breaking.
 'use strict';
@@ -22,12 +23,17 @@ function decide(p, opts) {
   var input = p && p.tool_input;
   var cmd = input && typeof input.command === 'string' ? input.command : '';
   if (cmd === '' || !coordinator.subagentByPayload(p)) return 'allow';
-  var cmds = laneWaste.commandsAll(cmd, 0);
+  // a quoted heredoc body fed to anything but a shell is text (a script being written, a message), never a wait of this call
+  var cmds = laneWaste.commandsAll(cmd.indexOf('<<') >= 0 ? tp.bodies(cmd).shell : cmd, 0);
   if (cmds.overflow) return qwBlock(text.render(ah.cfg('lane_waste.msg_wrapper_ambiguous'), { cmd: laneWaste.shown([cmd]) }), ah.cfg('queued_wait.msg_instead_bg'));
   var background = input[ah.cfg('queued_wait.bg_field')] === true, heavy = ah.cfg('queued_wait.heavy_res');
   var sleepers = ah.cfg('queued_wait.sleep_commands');
   var watches = ah.cfg('queued_wait.watch_res'), boundedMax = ah.cfgNum('queued_wait.bounded_max_s');
   var splitMax = ah.cfgNum('cache_wait.split_s'), plainMax = ah.cfgNum('queued_wait.sleep_max_s'), loopMax = ah.cfgNum('queued_wait.loop_sleep_max_s');
+  // the Bash tool ends a foreground call at its own timeout, but not work the call detaches: with any of that in it, the timeout bounds nothing
+  var attached = !background && !cmds.some(function (x) { return x.det; }), field = input[ah.cfg('cache_wait.bash_timeout_field')];
+  var callEnds = attached && typeof field === 'number' && field > 0 && field / ah.cfgNum('cache_wait.ms_per_s') <= ah.cfgNum('queued_wait.call_timeout_max_s');
+  if (attached) plainMax = splitMax;
   for (var c = 0; c < cmds.length; c++) {
     var words = cmds[c].words, joined = words.join(' ');
     var isSleep = sleepers.indexOf(shellScan.basename(words[0])) >= 0, isWatch = false;
@@ -51,6 +57,7 @@ function decide(p, opts) {
       }
     }
     if (isSleep) {
+      if (callEnds) continue;
       var secs = qwSleepSeconds(qwStripRedirects(words.slice(1)));
       var max = cmds[c].inLoop ? loopMax : plainMax;
       var sargs = qwStripRedirects(words.slice(1));
