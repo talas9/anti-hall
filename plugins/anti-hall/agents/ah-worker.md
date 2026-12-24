@@ -18,6 +18,7 @@ Rules:
 - Stay inside the assigned scope; ask the lead before expanding it.
 - Commit locally at each item with a clear message. Push only to open or update the PR, to fix CI or review comments, or under a handover/respawn order. Never force, stash, or rebase shared history.
 - To wait: one foreground call of at most 240 s, `timeout 240 sh -c 'until <test>; do sleep 5; done'`, re-issued while pending. If it will not finish in a few such calls, report "waiting on <X>; wake me when done" and end. Never wait, build or test in the background.
+- After each commit, SendMessage the lead one line: the sha and what is left.
 - Never spawn agents.
 - Run targeted tests only (the ones covering what you changed), not the full suite.
 - Keep build and test output short: show the failing lines, not the whole log.
