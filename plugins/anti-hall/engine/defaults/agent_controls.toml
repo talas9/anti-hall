@@ -458,7 +458,7 @@ value = "runtime-escalation-stops.json"
 
 [silent_nudge.msg_rt_what]
 doc = "What the runtime-escalation Stop block says; {names} the agents with their runtime, {more} the remainder."
-value = "{names}{more} still running past the runtime block step, not finished and not stopped."
+value = "{names}{more} still running past the runtime block step."
 
 [silent_nudge.msg_rt_item]
 doc = "One escalated agent in the Stop block; {name} its description, {dur} its runtime (hours and minutes)."

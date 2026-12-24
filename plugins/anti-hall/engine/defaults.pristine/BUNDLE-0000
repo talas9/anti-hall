@@ -1440,7 +1440,7 @@ min = 100
 max = 100000
 |AH-END
 |AH-ENTRY-0
-agent_controls.toml	44841	5a581d70101683587a9042b191dd43f928a76ada79d403eae300c927e93f1ba6
+agent_controls.toml	44811	9bf8435cde0419c61da97052e5e4418fb35f1eae740e067548de63c616a339ac
 # ah-engine shipped defaults for the agent and transcript controls ported from Node: ask-guard, silent-agent-nudge and
 # stale-agent-stop-note, and the transcript agent scan they share. Every pattern, message, setting
 # name and limit of these checks lives here (D17, D30). Regex sources are written as TOML literal strings so no backslash is
@@ -1901,7 +1901,7 @@ value = "runtime-escalation-stops.json"
 
 [silent_nudge.msg_rt_what]
 doc = "What the runtime-escalation Stop block says; {names} the agents with their runtime, {more} the remainder."
-value = "{names}{more} still running past the runtime block step, not finished and not stopped."
+value = "{names}{more} still running past the runtime block step."
 
 [silent_nudge.msg_rt_item]
 doc = "One escalated agent in the Stop block; {name} its description, {dur} its runtime (hours and minutes)."

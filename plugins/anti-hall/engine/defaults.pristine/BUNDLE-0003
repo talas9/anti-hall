@@ -565,7 +565,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	94618	468d496b668a893057a972c5ad83de79a2f0f2f57dbca9e14e2d151a567fa16f
+ctxbudget.toml	94594	deca6a037e186ebeea75b758271085bf61712ec76f672e4a269963350861918d
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -1080,7 +1080,7 @@ value = "This session is never compacted: the handover carries the work, open ta
 
 [ctxbudget.ah_fire_step1]
 doc = "The order: the handover itself. Placeholders: {skill}, {file} (ctxbudget.ah_fire_main_file or nothing)."
-value = "start no new work, agent, wait or mail reading. (1) write it YOURSELF following {skill} exactly (Write/Edit tool, never a subagent, never a Bash heredoc){file}; name every open task, every agent and watcher (its id, what it does, how to check or restart it) and the exact next action; "
+value = "start no new work, agent, wait or mail reading. (1) write the handover YOURSELF following {skill} exactly (Write/Edit tool, never a subagent, never a Bash heredoc){file}; name every open task, every agent and watcher (its id, what it does, how to check or restart it) and the exact next action; "
 
 [ctxbudget.ah_fire_end_chat]
 doc = "The end of the order where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd, or auto_rotate.set_done off: ctxbudget.ah_done_off_cmd)."
@@ -1095,7 +1095,7 @@ doc = "GH #1442: the stop of a session's own background work before its clear (O
 value = "stop every background wait, monitor and background command of yours with TaskStop and list each in the handover (what it waited for, how to start it again); an agent may run on only if it ends within {min} min, else list and stop it too"
 
 [ctxbudget.ah_brief_chat]
-doc = "The visible action of the order and of the hard stop on a session the engine clears: at most 115 characters, or the message shows only a pointer to its details file. The full text is in that file."
+doc = "The visible action of the order and of the hard stop on a session the engine clears, kept short: the full text, the done command included, is in its details file."
 value = "save the handover, TaskStop your waits (list each), run the done command from the details file last, end your turn."
 
 [ctxbudget.ah_clear_line]

@@ -1968,7 +1968,7 @@ doc = "The whole in a percentage."
 value = 100
 |AH-END
 |AH-ENTRY-0
-response_guards.toml	39470	741cd003696e35a6fb59c6314ffa104927e2de74b5b6c4ab691c0d3f42d6de00
+response_guards.toml	40004	11772d5a288c4ab8932cec97d8acdf8dd8a5e9c8faa0a848960668b6dbda43d9
 # ah-engine shipped defaults for the response-correctness checks ported from Node: speculation-guard, speculation-judge,
 # claim-ledger and output-verify-guard, and the helpers they share (checks::replykit). Format: see the header of
 # engine.toml. Regex sources use JavaScript syntax (the Node hooks are the authority) and are translated by
@@ -2214,8 +2214,8 @@ doc = "Regex source (case-insensitive) of what follows a must-be or should-be th
 value = '^\s+(?:(?:included|excluded|blocked|allowed|kept|removed|added|deleted|fixed|merged|rebased|rejected|refused|reported|preserved|replaced)\b(?![\s,]+(?:(?:[a-z]+ly|just|now|also)[\s,]+){0,2}(?:by\s+(?:the|an?)|in|on|at|from|upstream|already|because|when)\b)|(?:measured|verified|tested|checked|reviewed|documented|validated|approved|confirmed|updated|run|shown|proven|demonstrated)\b|(?:(?:under|exactly|no\s+(?:more|less|fewer)\s+than)\s+\d|at\s+(?:least|most)\s+\d|(?:zero|empty|none)\b|\d+(?:\.\d+)?\s*(?:[;)]|\.(?:\s|$)|$)))'
 
 [speculation_guard.must_duty_re]
-doc = "Regex source (case-insensitive) of what follows a must-be, up to the end of its sentence, that makes it a deadline or a needed ability: a state to reach before something else ('must be settled before building', 'must be live before any customer gets it'), a state due by a clock time ('must be ready by 19:40'), and 'must be able to' or 'must be possible to' unless a reason follows in the sentence ('must be able to reach it, because the log shows an answer' is an inference). Only must-be: 'should be able to connect now' is a guess."
-value = '^\s+(?:(?:ready|quiet|live|settled|closed|finished|done|complete|completed|resolved|decided|signed|released|deployed|lifted|cleared|answered)\s+(?:before\b|(?:by|until)\s+(?:about\s+|around\s+)?\d{1,2}:\d{2}\b)|(?:able|possible)\s+to\b(?!.*\b(?:because|since|as|given|judging)\b))'
+doc = "Regex source (case-insensitive) of what follows a must-be, up to the end of its sentence, that makes it a deadline or a needed ability: a state to reach before something else ('must be settled before building', 'must be live before any customer gets it'), a state due by a clock time ('must be ready by 19:40'), and 'must be able to' or 'must be possible to' unless a reason follows in the sentence ('must be able to reach it, because the log shows an answer' is an inference). Also an order of work or a joint step: 'must be deployed together', 'must be released first', 'must be in our branch first', unless a reason follows ('the cause must be the cache', 'it must be cached' stay guesses). Only must-be: 'should be able to connect now' is a guess."
+value = '^\s+(?:(?:ready|quiet|live|settled|closed|finished|done|complete|completed|resolved|decided|signed|released|deployed|lifted|cleared|answered)\s+(?:before\b|(?:by|until)\s+(?:about\s+|around\s+)?\d{1,2}:\d{2}\b)|(?:able|possible)\s+to\b(?!.*\b(?:because|since|as|given|judging)\b)|(?:(?:deployed|released|shipped|merged|published|installed|updated|built|run|rolled\s+out)\s+(?:together|first)\b|(?:in|on|part\s+of)\s+(?:(?:the|our|its|this|that|their|your)\s+)?(?:branch|main|master|trunk|build|release|tree|repo|repository)\s+first(?=\s*(?:[,.;:)!]|$)))(?!.*\b(?:because|since|as|given|judging)\b))'
 
 [speculation_guard.should_result_re]
 doc = "Regex source (case-insensitive) of what follows a should-be that reports a result nobody checked, although obligation_re knows the word: 'it should be fixed now'. 'must be fixed now' stays a duty."

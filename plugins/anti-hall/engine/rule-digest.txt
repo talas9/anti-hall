@@ -28,7 +28,7 @@ advisor.sw_retry	- advisor.second: A second fix dispatch for ... from a non-flag
 ask_guard.child_deny_setting	- ask_guard.child_deny: a workspace agent never asks the user.
 ask_guard.primary_deny_setting	- ask_guard.primary_deny: the Primary never blocks on a question.
 	- silent_nudge.msg: ... of your own ... have gone silent past the ...m threshold: .......
-	- silent_nudge.runtime: ...... still running past the runtime block step, not finished and not stopped.
+	- silent_nudge.runtime: ...... still running past the runtime block step.
 	- broad_kill.pattern: `...` is blocked: it kills every process that matches a name or pattern, not one process you started.
 	- broad_kill.everyone: `...` is blocked: it signals every process you own, or your whole process group.
 	- broad_kill.lookup: `...` is blocked: it kills whatever a name or port lookup returns, not a process you started.

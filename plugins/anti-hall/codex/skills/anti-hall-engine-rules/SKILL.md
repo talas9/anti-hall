@@ -13,7 +13,7 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 
 - `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns with no new state; delete a cron only when nothing runs: keep the fallback wake cron while agents run.
 - `silent_nudge.msg` (skill): ... of your own ... have gone silent past the ...m threshold: ....... Why: Advisory only; nothing was auto-killed. Instead: check the silent agents for progress.
-- `silent_nudge.runtime` (skill): ...... still running past the runtime block step, not finished and not stopped. Instead: stop it, or extend it with a stated reason (agents nudge <child> other "<reason>"); this block is shown once per session.
+- `silent_nudge.runtime` (skill): ...... still running past the runtime block step. Instead: stop it, or extend it with a stated reason (agents nudge <child> other "<reason>"); this block is shown once per session.
 - `broad_kill.pattern` (skill): `...` is blocked: it kills every process that matches a name or pattern, not one process you started.
 - `broad_kill.everyone` (skill): `...` is blocked: it signals every process you own, or your whole process group.
 - `broad_kill.lookup` (skill): `...` is blocked: it kills whatever a name or port lookup returns, not a process you started.

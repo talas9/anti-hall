@@ -271,7 +271,7 @@ fn a_handover_over_the_read_cap_still_fires_the_stop_fire_natively() {
     let p = serde_json::json!({"session_id":"e2e","hook_event_name":"Stop","stop_hook_active":false,"cwd":proj,"transcript_path":high}).to_string();
     let (code, out, err) = e.run("Stop", &map, &p, &[WINDOW]);
     assert!(
-        code == 0 && !err.contains("NODEBLOCK-") && out.contains(r#""decision":"block""#) && out.contains("follow the saved instructions."),
+        code == 0 && !err.contains("NODEBLOCK-") && out.contains(r#""decision":"block""#) && out.contains("write the handover YOURSELF"),
         "{out:?} {err:?}"
     );
 }
