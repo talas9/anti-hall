@@ -3111,14 +3111,22 @@ fn a_daemon_that_stays_slow_holds_risky_calls_only_for_load_hold_max_ms() {
         assert_eq!(e.dispatch("PreToolUse", READ_IN).2, 0, "a late read passes");
     }
     assert!(e.fresh_slow_marker(), "the first streak writes the slow marker: {}", e.health_log());
+    // the run as the client timed it: `<start> <last hold>`; past the cap a pass is the rule, not a lost hold
+    let run_ms = || {
+        let text = std::fs::read_to_string(e.eng().join(ah_engine::defaults::text("files.load_hold_since"))).unwrap_or_default();
+        let at: Vec<u64> = text.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+        at.last().zip(at.first()).map(|(last, start)| last - start)
+    };
     let (_, young, held) = e.dispatch("PreToolUse", DENY_IN);
-    assert_eq!(held, 2, "a force push in a young slow run is held: {young:?}");
+    println!("TIMING slow run young run_ms={:?} cap_ms=600 code={held}", run_ms());
+    assert_eq!(held, 2, "a force push in a young slow run is held (the run was {:?} ms old, its cap is 600): {young:?}", run_ms());
     e.wait_down_marker_expired();
     std::thread::sleep(Duration::from_millis(700)); // the run is now older than client.load_hold_max_ms, with no OK reply in it
     for _ in 0..2 {
         assert_eq!(e.dispatch("PreToolUse", READ_IN).2, 0, "a late read passes");
     }
     let (down, slow) = (e.fresh_down_marker(), e.fresh_slow_marker());
+    println!("TIMING slow run old run_ms={:?} cap_ms=600", run_ms());
     let (_, _, capped) = e.dispatch("PreToolUse", DENY_IN);
     let log = e.health_log();
     let journal = std::fs::read_to_string(e.eng().join(ah_engine::defaults::text("diagnostics.counters_file"))).unwrap_or_default();
