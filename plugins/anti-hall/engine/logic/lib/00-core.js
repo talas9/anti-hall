@@ -1064,10 +1064,10 @@ var roles = {
     if (lockable && selfForm && roles.selfFormOfChild(args, selfArgs, h)) lockable = false;
     if (lockable && !allowed) return { why: text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb }), viaAllow: false };
     var lifted = lockable && allowed;
-    // a listed read-only form (`form_roles`: form -> roles) is the call's one argument: it admits its extra roles and nothing else
+    // a listed read-only form (`form_roles`: form -> roles) is the call's one argument ('' when it has none): it admits its extra roles and nothing else
     // (mirrors ah-engine roles::check_for `form_ok`, so the PreToolUse guard and the command line agree on `doctor --install-check`)
-    var forms = r.form_roles || {};
-    var formOk = args.length === 1 && Object.prototype.hasOwnProperty.call(forms, args[0]) && forms[args[0]].indexOf(role) >= 0;
+    var forms = r.form_roles || {}, form = args.length > 0 ? args[0] : '';
+    var formOk = args.length <= 1 && Object.prototype.hasOwnProperty.call(forms, form) && forms[form].indexOf(role) >= 0;
     // a listed subcommand (`sub_roles`: subcommand -> roles) is the call's first argument: its extra roles, never owner-level (mirrors roles::check_for `sub_ok`)
     var subs = r.sub_roles || {};
     var subOk = !owner && args.length > 0 && Object.prototype.hasOwnProperty.call(subs, args[0]) && subs[args[0]].indexOf(role) >= 0;
