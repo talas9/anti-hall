@@ -99,7 +99,7 @@ fn split_use(tree: &str, prefix: &str, out: &mut Vec<String>) {
 }
 
 /// The lines that are neither comments nor `use` statements, and the paths those statements import.
-fn statements<'a>(lines: Vec<(usize, &'a str)>) -> (Vec<(usize, &'a str)>, Vec<String>) {
+fn statements(lines: Vec<(usize, &str)>) -> (Vec<(usize, &str)>, Vec<String>) {
     let start = Regex::new(r"^(pub(\([^)]*\))? +)?use +").unwrap();
     let (mut code, mut imports, mut open) = (Vec::new(), Vec::new(), None::<String>);
     for (n, line) in lines {
