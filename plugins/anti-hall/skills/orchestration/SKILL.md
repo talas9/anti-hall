@@ -117,14 +117,14 @@ tokens `haiku`/`sonnet`/`opus`/`fable`, never a versioned model id):
 - **Fable (flagship)** — RE-ENABLED as of 2026-07-12 (owner call, reversing the
   2026-07-02 policy-disable now that Fable is available; see `../MODEL-POLICY.md`) —
   routed to the Reviewer seat of the ship-it / deadly-loop trio when `fable-availability`
-  reports `args.fableAvailable === true`, falling back to Sonnet then Opus. *Reconsider
+  reports `args.fableAvailable === true`, falling back to Opus. *Reconsider
   if Fable's track record regresses.*
 
 Don't send a planning problem to Haiku, or a log-tail to Fable/Opus.
 
 > **Inheritance warning.** A spawn that OMITS `model` inherits the orchestrator's model.
 > On a flagship orchestrator (Fable/Opus), an omitted `model` silently produces an
-> all-flagship swarm — expensive and wasteful for mechanical children. **ALWAYS set
+> all-flagship swarm — expensive and wasteful for mechanical children. Except for the anti-hall agents, which carry their own model, **set
 > `model` explicitly per spawn** (especially on flagship orchestrators); never rely on
 > inheritance to land a child in the right tier.
 
@@ -146,8 +146,9 @@ everything:
 L1  Main coordinator (this conversation)
       decomposes, partitions, launches, collects, decides, talks to the user.
       Does NOT do exploration/implementation/heavy ops directly.
-L2  Sub-orchestrators (one per independent stream; optional)
-      own a worktree or a subsystem; spawn L3 workers; report up.
+L2  Child workspaces (one per independent stream; optional)
+      own a branch and checkout; start their own L3 workers; report up.
+      A subagent cannot be L2: it may not start agents (nested-spawn-guard).
 L3  Workers
       do the actual Bash/edits/tests/research; return tight summaries.
       Shipped agents: `anti-hall:AH-worker` (implementation), `anti-hall:AH-mechanic` (mechanical edits),
@@ -297,8 +298,8 @@ The plugin enforces a non-negotiable task-list protocol via two hooks:
    new request. Do this before starting any work so nothing is silently dropped. A
    request that enters your head but not the task list does not exist.
 
-2. **Assign a priority to every task.** Use `metadata.priority`: `P0` (critical /
-   blocking), `P1` (important, do next), `P2` (normal / backlog). Maintain the list
+2. **Assign a priority to every task** in its subject, `T-<n> [P<0-3>] title`: `P0` (critical /
+   blocking), `P1` (important, do next), `P2` (normal), `P3` (low). Maintain the list
    sorted highest-priority-first. Work tasks from the top down — the most important
    work first.
 
@@ -353,10 +354,7 @@ read-primary <id>` (Primary's own unread). Lifecycle (`spawn`/`merge`/`reconcile
 covered in full in the `devswarm` skill. (Phase 5: `read-primary` / `messages --ack` are read-only — after handling the mail run the returned `ackCommand`, i.e. `inbox ack-primary <id> --receipt <rid>`.)
 
 **A PRIMARY DOES spawn workspaces — it is its top fan-out tier** (see the DevSwarm note
-under "Swarm topology for larger work" above). Earlier revisions of this skill disclaimed
-that ("it doesn't spawn or merge DevSwarm workspaces itself"), which left `subagent` as the
-only decomposition primitive a Primary was ever told about — the drift this note exists to
-stop. A Primary facing a workspace-scale matter runs
+under "Swarm topology for larger work" above). A Primary facing a workspace-scale matter runs
 `~/.anti-hall/ah-engine/bin/ah-engine devswarm spawn <branch> -p "<brief>"` itself (command-guard exempts it —
 run it inline) and later `~/.anti-hall/ah-engine/bin/ah-engine devswarm merge`. A CHILD workspace never spawns
 workspaces: it sends/reports and fans out with subagents internally.
@@ -367,7 +365,7 @@ IS the Tier-0 wake posture (there is no external mechanism that wakes a truly id
 Code session, `anthropics/claude-code#44380` — do not assume one exists). A PRIMARY checks
 `roster`/`mesh read`/`inbox read-primary <id>` and directs a specific child via
 `send --to <meshId>`. Neither role should treat this as optional busywork: it is the
-only way a sibling/Primary/child learns anything happened. (Phase 5: `read-primary` / `messages --ack` are read-only — after handling the mail run the returned `ackCommand`, i.e. `inbox ack-primary <id> --receipt <rid>`.)
+only way a sibling/Primary/child learns anything happened.
 
 **Message template** — the same record shape every mesh write uses:
 ```json
@@ -426,9 +424,9 @@ how long it has been silent. It NEVER TaskStops or kills anything itself —
 advisory text only, pointing back at the polling pattern below. Off-switch:
 `ANTIHALL_SILENT_AGENT_NUDGE=off`.
 
-### Detecting stuck agents (agent-watchdog.js)
+### Detecting stuck agents (`ah-engine agents status`)
 
-The orchestrator polls `agent-watchdog` on a scheduled interval
+The orchestrator runs `ah-engine agents status` on a scheduled interval
 (ScheduleWakeup or a BACKOFF poll loop) to detect agents that have stopped
 updating their heartbeat:
 
@@ -449,7 +447,7 @@ per stale agent, then a `summary: <stale>/<total> stale` line.
 
 ```
 loop (every N minutes, via ScheduleWakeup or Agent-poll):
-  run agent-watchdog.js
+  run `ah-engine agents status`
   for each STALE agent:
     call TaskStop(<agent-id>)   # stop the stuck agent
     re-dispatch with tighter scope (smaller file set / shorter time horizon)

@@ -46,7 +46,7 @@ The 3N auditors are split **exactly in thirds** — one third per trio seat:
   [MODEL-POLICY.md](../MODEL-POLICY.md)); falls back to Opus if Fable is
   unavailable or returns null/falsy.
 - **N Auditors = the latest Opus (`model:"opus"`), at full reasoning depth (effort `high`)** — divergent
-  regression & coupling lens (a different Claude generation, orthogonal lens).
+  regression & coupling lens (a different lens from the Reviewer).
 - **N Critics = the latest OpenAI Codex** when available — a genuinely different model
   finds different bugs. **Check availability once** via the OS-agnostic Node probe in
   [MODEL-POLICY.md](../MODEL-POLICY.md) (or the codex companion's status / `/codex:setup`).
@@ -148,7 +148,7 @@ audit spawns — state this explicitly when you dispatch.
    actually resolved it without regression, then hunt genuinely NEW issues — distinguishing
    NEW from REDISCOVERED, consistent with the base deadly-loop.
    The same iteration caps apply to this reconverge loop: **soft cap = 10 rounds** (stop and
-   checkpoint with the user via AskUserQuestion — continue / stop / change scope) and
+   checkpoint with the user via AskUserQuestion (where a guard refuses it, follow the refusal's instruction) — continue / stop / change scope) and
    **hard cap = 15 rounds** (force-stop unconditionally and report, even if not converged).
    See the base deadly-loop "Iteration caps (soft 10 / hard 15)" rule.
 7. **Report** the deduped issue list + easy wins, with the agent that raised each.
