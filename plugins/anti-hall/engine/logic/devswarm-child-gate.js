@@ -312,6 +312,42 @@ function cgReportedFresh(ctx) {
   return cgBeatSince(ctx, ctx.now - fresh) || cgReported(ctx, ctx.now - fresh);
 }
 
+// Whether this child sent Orca mail to its parent since `since`: true, false, or null when a lookup failed or ran out of time (unknown).
+// Counted: a message from the child's own address to an address of its parent workspace, and its reply in a thread a parent address opened
+// (to that sender or to a run). Off, another harness, or a child or parent that cannot be named: false.
+function cgOrcaMail(ctx, since) {
+  if (!ah.settings.bool('devswarm_gates.sw_orca_mail') || ah.harness.name() !== ah.cfg('mesh_write.native_harness')) return false;
+  var prefix = ah.cfg('harness.mailbox_session_prefix');
+  var handle = ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle')), session = ah.harness.envIdentity(ah.cfg('harness.field_session_id'));
+  var own = [handle, session === null ? null : prefix + session].filter(Boolean);
+  if (!own.length) return false;
+  var deadline = ah.clock.now() + ah.cfgNum('devswarm_gates.cg_orca_mail_budget_ms'), failed = false;
+  var rows = function (op, args) {
+    var left = deadline - ah.clock.now(), r = left > 0 && !failed ? ah.harness.run(op, args, { timeoutMs: left }) : null;
+    if (r === null || !r.ok || r.truncated) { failed = true; return []; }
+    return r.rows || [];
+  };
+  var none = function () { return failed ? null : false; };
+  var agents = rows('agent.list', {}), terms = rows('terminal.list', {});
+  var me = agents.filter(function (a) { return session !== null && a.session_id === session; })[0]
+    || terms.filter(function (t) { return handle !== null && t.handle === handle; })[0];
+  if (!me || !me.worktree_id) return none();
+  var mine = rows('workspace.info', { id: me.worktree_id })[0], parent = mine && mine.parent;
+  if (!parent) return none();
+  var parents = agents.filter(function (a) { return a.worktree_id === parent && a.session_id; }).map(function (a) { return prefix + a.session_id; })
+    .concat(terms.filter(function (t) { return t.worktree_id === parent && t.handle; }).map(function (t) { return t.handle; }));
+  if (!parents.length) return none();
+  var mail = rows('msg.log', {}), byId = Object.create(null), run = ah.cfg('devswarm_gates.cg_orca_run_prefix');
+  mail.forEach(function (m) { if (m.id) byId[m.id] = m; });
+  var sent = mail.some(function (m) {
+    if (own.indexOf(m.from) < 0 || !(Date.parse(m.at) >= since)) return false;
+    if (parents.indexOf(m.to) >= 0) return true;
+    var opened = m.thread ? byId[m.thread] : null;
+    return !!opened && parents.indexOf(opened.from) >= 0 && (m.to === opened.from || String(m.to).indexOf(run) === 0);
+  });
+  return sent ? true : none();
+}
+
 // `findRecentDropAttempt`: the freshest drop-attempt record of this project since `since` that this hook authenticates (its reader
 // nonce, or a session id of its own descriptor), and the mismatch diagnosis of an own-id record that authenticates against neither.
 function cgDrop(ctx, since, diag) {
@@ -716,6 +752,16 @@ function cgGate(p, root, l) {
   var reported = cgReported(ctx, episodeSince) || cgReportedFresh(ctx);
   var diag = {};
   var drop = reported ? null : cgDrop(ctx, episodeSince, diag);
+  // Orca mail to the parent is a report too; asked only when nothing else satisfies the duty. An unknown answer never holds it.
+  var mailUnknown = false;
+  if (!reported && !drop && !cgTickFresh(ctx)) {
+    var mail = cgOrcaMail(ctx, Math.min(episodeSince, ctx.now - ah.cfgNum('devswarm_gates.cg_report_fresh_ms')));
+    if (mail === true) reported = true;
+    else if (mail === null) {
+      mailUnknown = true;
+      ah.metric('devswarm_child_gate_fail_open', ['reason', ah.cfg('devswarm_gates.cg_fail_open_orca_mail')]);
+    }
+  }
   if (diag.mismatch && !state.mismatchLogged) {
     state.mismatchLogged = true;
     ctx.err += text.render(ah.cfg('devswarm_gates.cg_err_mismatch'), { sid: JSON.stringify(ctx.sid), row: JSON.stringify(diag.mismatch.row), own: JSON.stringify(diag.mismatch.own) });
@@ -745,7 +791,7 @@ function cgGate(p, root, l) {
   var outboundSatisfied = !!(reported || drop || tickFresh);
   var nativeOnlyUnknown = outboundSatisfied && pending === 'unknown' && !durableUnknown;
   var kReport = ah.cfg('devswarm_gates.cg_kind_report'), kInbox = ah.cfg('devswarm_gates.cg_kind_inbox'), kUnknown = ah.cfg('devswarm_gates.cg_kind_unknown');
-  var kinds = (nativeOnlyUnknown || heartbeatSatisfied) ? [] : [kReport];
+  var kinds = (nativeOnlyUnknown || heartbeatSatisfied || mailUnknown) ? [] : [kReport];
   if (pending === true) kinds.push(kInbox);
   else if (durableUnknown || pending === 'unknown') kinds.push(kUnknown);
   if (kinds.length === 0) {

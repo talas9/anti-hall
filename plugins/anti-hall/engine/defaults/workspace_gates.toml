@@ -471,6 +471,24 @@ value = "complete the pending workspace duty."
 doc = "Detect mailbox cron from the Stop payload. Switch devswarm.cronFromPayload (default on): the child Stop gate decides whether the mailbox tick cron exists from the Stop payload's session_crons list; a payload without the list keeps the age-based check. Off always uses the age-based check."
 value = { section = "devswarm", key = "cronFromPayload", env = "ANTIHALL_DEVSWARM_CRON_FROM_PAYLOAD", option = "", default = true }
 
+[devswarm_gates.sw_orca_mail]
+doc = "Count Orca mail as the report. Switch devswarm.childGateOrcaMail (default on): under Orca, a message this child sent to its parent workspace, or its reply in a thread the parent opened, satisfies the child Stop gate's report duty like a heartbeat. A lookup that fails or is slow does not hold the duty."
+value = { section = "devswarm", key = "childGateOrcaMail", env = "ANTIHALL_DEVSWARM_CHILD_GATE_ORCA_MAIL", option = "", default = true }
+
+[devswarm_gates.cg_orca_mail_budget_ms]
+doc = "The time all Orca lookups of devswarm_gates.sw_orca_mail may take together at one Stop."
+value = 4000
+min = 0
+max = 20000
+
+[devswarm_gates.cg_orca_run_prefix]
+doc = "How an Orca mail address of a run starts: a child's reply to its parent may be addressed to the run."
+value = "run:"
+
+[devswarm_gates.cg_fail_open_orca_mail]
+doc = "The reason label of metric.devswarm_child_gate_fail_open when an Orca lookup of devswarm_gates.sw_orca_mail failed."
+value = "orca-mail-lookup"
+
 [devswarm_gates.cg_payload_crons_field]
 doc = "The Stop / SubagentStop payload field (Claude Code 2.1.145+) that lists the session's scheduled cron jobs: an array of {id, schedule, recurring, prompt}; empty when none is scheduled."
 value = "session_crons"
