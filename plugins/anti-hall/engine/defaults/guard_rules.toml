@@ -25,7 +25,6 @@ value = [
   { id = "claim_evidence.push_failed", setting = "guards.claimEvidence", tier = "skill", source = "claim_evidence.msg_push_failed_what" },
   { id = "claim_evidence.pushed", setting = "guards.claimEvidence", tier = "skill", source = "claim_evidence.msg_pushed_what" },
   { id = "codex_handover.avail_note", setting = "", tier = "skill", source = "codex_handover.avail_note_what" },
-  { id = "codex_handover.avail", setting = "", tier = "skill", source = "codex_handover.avail_what" },
   { id = "codex_handover.neg", setting = "", tier = "skill", source = "codex_handover.neg_what" },
   { id = "codex_handover.nudge", setting = "", tier = "skill", source = "codex_handover.nudge_what" },
   { id = "codex_handover.quota", setting = "", tier = "skill", source = "codex_handover.quota_what" },
@@ -225,6 +224,7 @@ value = [
   { id = "tasklist_guard.stalled", setting = "", tier = "skill", source = "tasklist_guard.what_stalled" },
   { id = "tasklist_guard.progress", setting = "", tier = "skill", source = "tasklist_guard.what_progress" },
   { id = "tasklist_guard.reduced", setting = "", tier = "skill", source = "tasklist_guard.what_reduced" },
+  { id = "tasklist_guard.resume", setting = "", tier = "skill", source = "tasklist_guard.resume_what" },
   { id = "task_tracker.full", setting = "context.taskTracker", tier = "skill", source = "task_tracker.what_full" },
   { id = "task_tracker.short", setting = "context.taskTracker", tier = "skill", source = "task_tracker.what_short" },
   { id = "roles.note_short", setting = "context.roleNoteShort", tier = "skill", source = "roles.note_short_what" },
@@ -234,7 +234,7 @@ value = [
 ]
 
 [guard_rules.exempt]
-doc = "Defaults keys that look like a block text (a key named what, or an inline what table) but are not rows of their own: setup, error-context and diagnostic wording, and the ranked variants of the advisor plan and retry texts (rows advisor.plan and advisor.retry), the block-tier variant of the runtime Stop block (row silent_nudge.runtime), the runtime-cap finish order (a first line of the workspace finish order, row ctxbudget.ah_workspace, with its why and instead; the warning tier is row ctxbudget.fresh_rt), the overload.what_* metric label names (a label value, not an instruction to the agent), and the push-cadence texts (documented in the ship-it skill, kept out of the size-bounded rules skill)."
+doc = "Defaults keys that look like a block text (a key named what, or an inline what table) but are not rows of their own: setup, error-context and diagnostic wording, and the ranked variants of the advisor plan and retry texts (rows advisor.plan and advisor.retry), the block-tier variant of the runtime Stop block (row silent_nudge.runtime), the runtime-cap finish order (a first line of the workspace finish order, row ctxbudget.ah_workspace, with its why and instead; the warning tier is row ctxbudget.fresh_rt), the overload.what_* metric label names (a label value, not an instruction to the agent), the push-cadence texts (documented in the ship-it skill, kept out of the size-bounded rules skill), the named-part variant of the root-cause nudge (row failure_nudge.msg), the Codex availability tip (information at session start: nothing to clear) and guardkit.limits (numbers, not a text)."
 value = [
   # Worker-aware first lines of task_guard.idle, task_guard.idle_rule_idle and task_guard.idle_rule_open.
   # Each shares the original rule's condition and corrective step.
@@ -242,6 +242,9 @@ value = [
   "idle_rule.what_idle_agents",
   "idle_rule.what_open_agents",
   "silent_nudge.msg_rt_block_what",
+  "failure_nudge.msg_what_part",
+  "codex_handover.avail_what",
+  "guardkit.limits",
   "ctxbudget.fresh_rt_what_hard",
   "push_cadence.msg_deny_what",
   "push_cadence.msg_count_what",
