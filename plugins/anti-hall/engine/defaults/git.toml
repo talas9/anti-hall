@@ -1258,8 +1258,8 @@ doc = "Advisory when push_blocked_action lets a call with an unreadable reposito
 value = "anti-hall: git {sub} was not checked, the repository at {dir} could not be read: macOS is not letting ah-engine read {place}. {retry}Allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}."
 
 [git.msg_repo_blocked]
-doc = "Block of a push, merge or other call of blocked_repo_subs whose repository is in a place the engine is kept from reading. Placeholders: {sub}, {dir}, {place}, {retry}."
-value = { what = "git {sub} held: the repository at {dir} could not be read.", why = "macOS is not letting ah-engine read {place}.", instead = "{retry}allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}. Without granting access, the owner can set git.push_blocked_action to 'advise': such calls then run unchecked, with a note.", override = "" }
+doc = "Block of a push, merge or other call of blocked_repo_subs whose repository is in a place the engine is kept from reading. `what` stays short: beside the long order it is cut at guardkit.limits.what_min. Placeholders: {sub}, {dir}, {place}, {retry}."
+value = { what = "git {sub} held: its repository could not be read.", why = "It is at {dir}, and macOS is not letting ah-engine read {place}.", instead = "{retry}allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}. Without granting access, the owner can set git.push_blocked_action to 'advise': such calls then run unchecked, with a note.", override = "" }
 
 [git.blocked_retry_hint]
 doc = "Said ({retry} in the blocked-place texts) when the system has not answered yet, so a later try may work."
