@@ -3463,45 +3463,75 @@ var usage = {
     if (src === ah.cfg('ctxbudget.usage_source_statusline')) return [sl];
     return [sl, omc];
   },
+  // Of `readings` (one account, same bucket `pct`) the one that states the usage of the window `first` is in: usage only rises inside a
+  // window, so a lower figure stamped later is an old one that an idle session wrote again (T-1194, the rule of csPick in
+  // rules/codex-scripts.js). `at(r)`: the reset time of a reading, or null; only a reading known to be of the same window counts.
+  highest: function (readings, first, pct, at) {
+    var t0 = Date.parse(at(first)), tol = ah.cfgNum('codex_scripts.reset_match_ms');
+    return readings.reduce(function (a, r) {
+      if (typeof r.parsed.data[pct] !== 'number' || !(r.parsed.data[pct] > a.parsed.data[pct]) || (r.id && first.id && r.id !== first.id)) return a;
+      return Math.abs(Date.parse(at(r)) - t0) <= tol ? r : a;
+    }, first);
+  },
   // The state of the configured source: always an object, never null. {state, reason, ageMs, ts, paths, path, parsed, stale}.
   //   fresh        the freshest snapshot is within ctxbudget.usage_max_stale_ms
   //   stale        a snapshot exists but is older than that (reason older_than_max) or of unknown age (no_timestamp)
   //   unavailable  no source file (no_source_file) or none readable as a snapshot (unreadable)
   //   unknown      reserved: a source that belongs to another account
-  // `path`/`parsed` are the freshest snapshot (absent when unavailable); `stale` is true for every state but fresh.
+  // `path`/`parsed` are the freshest snapshot (absent when unavailable); `stale` is true for every state but fresh. A fresh one carries for
+  // each bucket the highest figure any fresh reading of the same account and window states (usage.highest), Orca's included.
   snapshot: function (home) {
-    var best = null, paths = usage.paths(home), present = 0;
+    var best = null, paths = usage.paths(home), present = 0, orca = usage.orcaPath(home), profile = usage.profile(), maxAge = ah.cfgNum('ctxbudget.usage_max_stale_ms');
+    var readings = [];
     paths.forEach(function (p) {
       var s = usage.readOne(p);
       if (usageMemo.files.get(p).present) present++;
+      if (s !== null) readings.push(s);
       if (s !== null && (best === null || s.ts > best.ts)) best = s;
     });
-    var orca = usage.orcaPath(home);
     var out = { state: ah.cfg('usage_state.unavailable'), reason: ah.cfg(present > 0 ? 'usage_state.reason_unreadable' : 'usage_state.reason_no_source'), ageMs: null, ts: 0, paths: paths.concat([orca]), stale: true };
     if (best !== null) {
       var age = ah.clock.now() - best.ts;
       out.path = best.path; out.parsed = best.parsed; out.ts = best.ts; out.ageMs = best.ts > 0 ? age : null;
       if (!(best.ts > 0)) { out.state = ah.cfg('usage_state.stale'); out.reason = ah.cfg('usage_state.reason_no_age'); }
-      else if (age > ah.cfgNum('ctxbudget.usage_max_stale_ms')) { out.state = ah.cfg('usage_state.stale'); out.reason = ah.cfg('usage_state.reason_older'); }
+      else if (age > maxAge) { out.state = ah.cfg('usage_state.stale'); out.reason = ah.cfg('usage_state.reason_older'); }
       else { out.state = ah.cfg('usage_state.fresh'); out.reason = ah.cfg('usage_state.reason_ok'); out.stale = false; }
     }
-    if (out.stale) { // the Orca snapshot is the fallback: used only when no other source gives a fresh reading
-      var os = usage.readOne(orca), oage = os === null ? 0 : ah.clock.now() - os.ts;
-      if (os !== null && (!usage.profile() || os.id === usage.profile()) && oage <= ah.cfgNum('ctxbudget.usage_max_stale_ms')) {
+    var os = usage.readOne(orca), oage = os === null ? 0 : ah.clock.now() - os.ts;
+    if (os !== null && (!profile || os.id === profile) && oage <= maxAge) {
+      readings.push(os);
+      if (out.stale) { // the Orca snapshot is the fallback: used on its own only when no other source gives a fresh reading
+        best = os;
         out.path = os.path; out.parsed = os.parsed; out.ts = os.ts; out.ageMs = oage;
         out.state = ah.cfg('usage_state.fresh'); out.reason = ah.cfg('usage_state.reason_ok'); out.stale = false;
       }
     }
+    if (!out.stale) out.parsed = usage.raised(best, readings.filter(function (r) {
+      return ah.clock.now() - r.ts <= maxAge && !(profile && best.id === profile && r.id !== profile);
+    }));
     return out;
+  },
+  // `best` with each bucket at usage.highest of `readings`: its own parsed object when none is higher, else a copy (readings are shared).
+  raised: function (best, readings) {
+    var resets = ah.cfg('ctxbudget.lc_bucket_resets'), data = null;
+    ah.cfg('ctxbudget.lc_bucket_pct').forEach(function (k, i) {
+      if (typeof best.parsed.data[k] !== 'number') return;
+      var top = usage.highest(readings, best, k, function (r) { return r.parsed.data[resets[i]] || null; });
+      if (top === best) return;
+      data = data || Object.assign({}, best.parsed.data);
+      data[k] = top.parsed.data[k];
+    });
+    return data === null ? best.parsed : Object.assign({}, best.parsed, { data: data });
   },
   // The snapshot Orca's own figure is kept in (written by the account_usage job): the fallback of snapshot() and one figure of weekly().
   orcaPath: function (home) { return ah.path.join(home, ah.cfg('ctxbudget.usage_host_file')); },
-  // A current profile match is authoritative. With no profile, compare by update time.
+  // A current profile match is authoritative. With no profile, compare by update time. A reading whose window has reset yields to a live
+  // one, and a higher figure of the same account and window wins (usage.highest).
   // Never infer an account match from the shared home or from a file modification time.
   weekly: function (home, tag) {
     var now = ah.clock.now(), profile = usage.profile(), orca = usage.orcaPath(home);
     var pf = ah.cfg('spawn_usage.weekly_stop_pct_field'), rf = ah.cfg('spawn_usage.weekly_stop_resets_field');
-    var best = null, resets = new Map(), seen = false;
+    var pool = [], resets = new Map(), seen = false;
     usage.paths(home).concat([orca]).forEach(function (path) {
       var s = usage.readOne(path), host = path === orca;
       if (!s || (host && profile && s.id !== profile)) return;
@@ -3509,15 +3539,24 @@ var usage = {
       if (s.parsed.data[pf] === undefined) return;
       seen = true;
       if (now - s.ts > (host ? ah.cfgNum('spawn_usage.weekly_stop_max_age_ms') : ah.cfgNum('spawn_usage.weekly_stop_fallback_ms'))) return;
-      if (!best || (host && profile) || s.ts > best.ts) best = s;
+      pool.push(s);
     });
+    // a reading without a reset time takes the one last known for its account, when that was still ahead at the reading
+    var at = function (s) {
+      var own = s.parsed.data[rf] || null, reset = resets.get(s.id);
+      return !own && reset && Date.parse(reset.parsed.data[rf]) >= s.ts ? reset.parsed.data[rf] : own;
+    };
+    if (profile && pool.some(function (s) { return s.path === orca; })) pool = pool.filter(function (s) { return s.id === profile; });
+    var live = pool.filter(function (s) { return !(at(s) && Date.parse(at(s)) <= now); });
+    if (live.length) pool = live;
+    var best = pool.reduce(function (a, s) { return !a || (profile && s.path === orca) || s.ts > a.ts ? s : a; }, null);
     if (!best) {
       if (tag) usage.unjudged(tag, ah.cfg(seen ? 'usage_state.stale' : 'usage_state.unavailable'), ah.cfg(seen ? 'usage_state.reason_older' : 'usage_state.reason_no_source'));
       return null;
     }
-    var at = best.parsed.data[rf] || null, reset = resets.get(best.id);
-    if (!at && reset && Date.parse(reset.parsed.data[rf]) >= best.ts) at = reset.parsed.data[rf];
-    return { pct: at && Date.parse(at) <= now ? 0 : best.parsed.data[pf], resetsAt: at, ts: best.ts, path: best.path };
+    best = usage.highest(pool, best, pf, at);
+    var end = at(best);
+    return { pct: end && Date.parse(end) <= now ? 0 : best.parsed.data[pf], resetsAt: end, ts: best.ts, path: best.path };
   },
   // A reader that could not judge (state, reason): counted by reader. It never changes a decision.
   unjudged: function (tag, state, reason) {

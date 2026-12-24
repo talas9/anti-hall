@@ -226,16 +226,19 @@ fn the_five_hour_figure_behaves_as_before() {
 }
 
 #[test]
-fn orca_is_the_fallback_and_the_freshest_weekly_figure_wins() {
+fn orca_is_the_fallback_and_the_highest_figure_of_the_freshest_window_wins() {
     let h = scratch("orca");
     // the statusline snapshot is hours old, Orca's is current: the old figure must not hide the real one
     snap(&h, STATUSLINE, Some(10.0), 30.0, FAR, 5 * 3_600_000);
     snap(&h, ORCA, None, 95.0, FAR, 60_000);
     let (code, out) = guard(&h, agent());
     assert_eq!(code, 2, "Orca says 95%: {out}");
-    // a fresher statusline figure beats an older Orca one for the weekly figure
+    // usage only rises inside a window: a lower figure of the same window, stamped later, is an idle session's old one (T-1194)
     snap(&h, STATUSLINE, Some(10.0), 30.0, FAR, 1000);
     snap(&h, ORCA, None, 95.0, FAR, 600_000);
+    assert_eq!(guard(&h, agent()).0, 2, "95% in this window is still 95%");
+    // of two windows the fresher figure wins
+    snap(&h, ORCA, None, 95.0, "2099-06-01T00:00:00Z", 600_000);
     assert_eq!(guard(&h, agent()).0, 0, "the newest reading is 30%");
     // a fresh statusline file keeps the 5-hour judgement even beside a fresher Orca file that has no 5-hour figure
     snap(&h, STATUSLINE, Some(92.0), 30.0, FAR, 120_000);
