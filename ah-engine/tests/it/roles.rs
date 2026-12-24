@@ -2510,11 +2510,11 @@ fn an_unresolved_caller_may_run_only_the_installer_check_form_of_doctor() {
         assert!(gate(bad).is_err(), "{bad:?} stays closed to an unresolved caller");
     }
     // `status` reads the engine state only: its bare form ("" in `form_roles`) and its flags are open to the same caller, a changing verb is not
-    for ok in [&[][..], &["--json"], &["--memory"], &["--threads"], &["--migration"], &["--memory", "--json"]] {
+    for ok in [&["--json"][..], &[], &["--memory"], &["--threads"], &["--migration"], &["--memory", "--json"]] {
         assert!(roles::gate_for("status", &args(ok), &plain, &h, false).is_ok(), "status {ok:?}");
     }
-    for (verb, a) in [("update", &[][..]), ("settings", &["set", "a.b", "1"])] {
-        assert!(roles::gate_for(verb, &args(a), &plain, &h, false).is_err(), "{verb} {a:?} stays closed to an unresolved caller");
+    for call in [&["update"][..], &["settings", "set", "a.b", "1"]] {
+        assert!(roles::gate_for(call[0], &args(&call[1..]), &plain, &h, false).is_err(), "{call:?} stays closed to an unresolved caller");
     }
 }
 
