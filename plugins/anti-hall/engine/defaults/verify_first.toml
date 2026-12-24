@@ -1,6 +1,6 @@
 # ah-engine shipped defaults for the verify-first context checks ported from Node (verify-first-subagent, verify-first-full)
 # and the fable-availability SessionStart check. The protocol texts were first copied from
-# hooks/verify-first-core.js; the goldens `verify-first`, `verify-first-full` and `verify-first-subagent` in
+# hooks/verify-first-core.js; the goldens `verify-first-full` and `verify-first-subagent` in
 # `ah-engine/tests/golden/` hold the expected output (a case that differs on purpose carries a `note`). Format: see the header of engine.toml.
 
 # ---- protocol texts --------------------------------------------------------------

@@ -258,7 +258,7 @@ Moved from plugins/anti-hall/README.md "How it works" (v0.107.0 doc sweep).
 ### Verify-first protocol (the core)
 
 - **SessionStart protocol** — by default (`context.protocolLevel=compact`) `verify-first-full.js`
-  injects a compact core that keeps every load-bearing clause inline and points at the generated
+  injects a compact core that keeps every load-bearing clause inline and points at
   `PROTOCOL.md`; `context.protocolLevel=full` injects the FULL
   verify-first + root-cause protocol described next, byte for byte, in the Superpowers **Iron Law +
   rationalization-table** form. It names the specific bypass excuses ("probably",
@@ -1523,7 +1523,7 @@ Derived from the settings schema; if a row disagrees with `settings show --all`,
 | `agents.reminders` | `true` | `ANTIHALL_AGENT_REMINDERS` | agent-reminders (UserPromptSubmit, PostToolUse): deliver the tracker's queued reminders to the agent that owns them; off, signals are recorded but nothing is queued. |
 | `agents.wakeWatch` | `true` | `ANTIHALL_AGENT_WAKE_WATCH` | session wake-watch (Monitor armed at SessionStart): wakes an idle session when an agent it launched goes idle with open work, loops, burns tokens or a watched process ends; off, nothing is armed. |
 | `agents.ownerNotify` | `false` | `ANTIHALL_AGENT_OWNER_NOTIFY` | agent tracker owner notices: also append hung / looping / token-waste advisories to the owner notices file. |
-| `agents.forceStop` safety | `false` | — | force-stop of a stuck Claude or Codex chat in Orca (`ah-engine agents stop <orca session id> --force --reason <text>`); off by default, not yet proven live. (safety key: `ah-engine settings set --confirmed`) |
+| `agents.forceStop` safety | `false` | — | SAFETY (confirm to change — see settings.js set/reset). force-stop of a stuck Claude or Codex chat in Orca (`ah-engine agents stop <orca session id> --force --reason <text>`); off by default, not yet proven live. |
 | `versionAlerts.antiHall` | `true` | `ANTIHALL_VERSION_ALERT` | Alert when a newer anti-hall version is available. |
 | `versionAlerts.claudeCli` | `true` | `ANTIHALL_CLAUDE_CLI_VERSION_ALERT` | Alert when a newer Claude CLI version is available. |
 | `versionAlerts.devswarm` | `true` | `ANTIHALL_DEVSWARM_VERSION_ALERT` | Alert when a newer DevSwarm/hivecontrol version is available. |
