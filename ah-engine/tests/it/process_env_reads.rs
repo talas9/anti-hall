@@ -22,6 +22,18 @@ const ALLOW: &[(&str, &str)] = &[
         "src/daemonenv.rs",
         "the daemon's start-up sanitising (`sanitize`): it lists the process environment once, before any thread exists, only to REMOVE every variable that is not on `daemon.spawn_env_allow`, so no request is ever answered from the starting session's values",
     ),
+    (
+        "src/fsgate.rs",
+        "the home whose guarded folders (`fsgate.places`) macOS asks about: the prompt belongs to the user the engine process runs as, not to a request",
+    ),
+    (
+        "src/autorotate/force_stop.rs",
+        "`run_cmd`, the `ah-engine agents stop --force` command-line process: it names the caller's own session for the record; the daemon is not involved (D76)",
+    ),
+    (
+        "src/dispatch/stopmemo/tests.rs",
+        "test builds only (a file of its own so the scan's `#[cfg(test)]` cut does not apply): the variable with which a test re-runs its own test binary; no request is ever answered from it",
+    ),
     ("src/agents/repo.rs", "pre-existing D76 gap: daemon-tick scratch() reads the daemon TMPDIR; follow-up"),
     (
         "src/script/host_git.rs",

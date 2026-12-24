@@ -104,6 +104,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "a thread-local flag that the append just stored an explicit ack, so the native wake after it is skipped (GH #845): an initial false, not a tunable",
     ),
     (
+        "crates/ah-daemon/src/dispatch/stopmemo.rs",
+        "static KEYS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };",
+        "a cfg(test) count of the keys a thread computed, starting at zero: test state that no shipped build holds",
+    ),
+    (
         "crates/ah-loadscale/src/loadscale.rs",
         "static TEST_LOAD",
         "the test-only stand-in for the load average (cfg(test) or the test-hooks feature, none = no load) so a loaded test machine moves no deadline: test state, not a tunable",

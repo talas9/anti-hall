@@ -103,3 +103,32 @@ test('a Codex reading is the rollout token count, whatever a stored record says'
   const r = s.reading(rollout);
   assert.deepEqual([r.used, r.max, r.source], [100000, 1000000, 'codex-transcript']);
 }));
+
+// Codex: a statusline-form record at 190K of 200K, the order already given, an Edit call. `rows` are the rollout's lines; null: no rollout file.
+function codexEdit(s, rows) {
+  const rollout = path.join(s.home, '.codex', 'sessions', 'rollout-x.jsonl');
+  fs.mkdirSync(path.dirname(rollout), { recursive: true });
+  if (rows) fs.writeFileSync(rollout, rows.map((r) => JSON.stringify(r) + '\n').join(''));
+  stored(s, 95, { usedTokens: 190000, maxTokens: 200000 });
+  fs.mkdirSync(path.join(s.home, '.anti-hall', 'auto-handover'), { recursive: true });
+  fs.writeFileSync(path.join(s.home, '.anti-hall', 'auto-handover', s.sid + '.json'), JSON.stringify({ fired: true, firedAt: s.now(), child: true }));
+  return s.pretool('Edit', { file_path: '/elsewhere/f.rs', old_string: 'a', new_string: 'b' }, { turn_id: 't1', transcript_path: rollout });
+}
+const CODEX = { used: null, child: true, env: {} };
+const iso = (ms) => new Date(ms).toISOString();
+
+test('Codex: a rollout that cannot be read does not lift the hard stop', () => run(CODEX, (s) => {
+  assert.match(codexEdit(s, null), /190K.*Edit is refused/);
+}));
+
+test('Codex: a compaction since the stored reading voids it, an older one does not', () => {
+  for (const row of [(at) => ({ timestamp: at, type: 'compacted', payload: {} }), (at) => ({ timestamp: at, type: 'event_msg', payload: { type: 'context_compacted' } })]) {
+    run(CODEX, (s) => assert.equal(codexEdit(s, [row(iso(s.now() + 1000))]), 'allow'));
+    run(CODEX, (s) => assert.match(codexEdit(s, [row(iso(s.now() - 60000))]), /190K.*Edit is refused/));
+  }
+});
+
+test('Codex: a readable rollout figure still outranks the stored one', () => run(CODEX, (s) => {
+  const count = { timestamp: iso(s.now()), type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { total_tokens: 30000 }, model_context_window: 200000 } } };
+  assert.equal(codexEdit(s, [count]), 'allow');
+}));

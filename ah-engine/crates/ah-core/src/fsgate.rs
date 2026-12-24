@@ -423,14 +423,10 @@ pub fn read_dir(path: &Path) -> io::Result<ReadDir> {
     helper(place, &real, move || std::fs::read_dir(owned))?
 }
 
-/// The environment variable naming the pipe that stands for the user's answer, for a daemon under test.
-#[cfg(any(test, feature = "test-hooks"))]
-pub const TEST_HOLD_ENV: &str = "AH_ENGINE_TEST_FS_HOLD";
-
 #[cfg(any(test, feature = "test-hooks"))]
 fn test_roots() -> MutexGuard<'static, Vec<(PathBuf, PathBuf)>> {
-    static ROOTS: OnceLock<Mutex<Vec<(PathBuf, PathBuf)>>> = OnceLock::new();
-    ROOTS.get_or_init(Default::default).lock().unwrap_or_else(PoisonError::into_inner)
+    static TEST_ROOTS: OnceLock<Mutex<Vec<(PathBuf, PathBuf)>>> = OnceLock::new();
+    TEST_ROOTS.get_or_init(Default::default).lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Tests only: guard `root` too, and make every helper for a path below it first open the named pipe `hold`.
@@ -442,7 +438,7 @@ pub fn test_place(root: &Path, hold: &Path) {
 #[cfg(any(test, feature = "test-hooks"))]
 fn hold_of(path: &Path) -> Option<PathBuf> {
     let found = test_roots().iter().find(|(root, _)| path.starts_with(root)).map(|(_, pipe)| pipe.clone());
-    found.or_else(|| std::env::var_os(TEST_HOLD_ENV).map(PathBuf::from))
+    found.or_else(|| defaults::env_var("test_fs_hold").map(PathBuf::from))
 }
 
 /// The gate's stuck count is one per process: the unit tests that hold helpers run one at a time.

@@ -6,8 +6,9 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
-## Unreleased (engine 0.3.65, hook client 0.3.6)
+## Unreleased (engine 0.3.66, hook client 0.3.6)
 
+- The hard stop on context size holds again for a Codex session whose rollout cannot be read: the stored reading stands unless the rollout shows a compaction since (T-1175, T-1181).
 - A call on a file in a folder macOS protects (Documents, Desktop, Downloads, iCloud Drive, cloud storage folders) no longer hangs an engine worker until the watchdog restarts the daemon and, after four restarts, pauses the engine for everyone (T-1181). Such opens are now waited for briefly on a helper thread: a script that cannot be read holds under `script-blocked` when no check can answer and is otherwise noted (`git.script_blocked_action`), and a push or merge whose repository cannot be read is refused with how to allow it (`git.push_blocked_action`). A link that leads into such a folder is waited for the same way; a script's write into a project there is skipped while the folder does not open; and one folder can hold only a limited number of stuck helpers, so it never closes the others. Settings: `fsgate.*`.
 - The automatic heal of the plugin's defaults no longer writes into a version-controlled checkout reached through a symbolic link, such as an `engine` folder linked into a repository (T-1178). The explicit heal command still writes there.
 - The burn breaker no longer pauses a subagent that only waits on a running build, test or background command (T-1180), and a recent commit holds off the pause of the waste sensor. A background job holds off the pause only while little is spent beside it, one allowance for all the jobs since the last outcome, and quick background jobs do not use up the hold of a test run. New settings `agents.burnHoldBackground` (default on) and `agents.burnRecentCommitMinutes` (default 20).

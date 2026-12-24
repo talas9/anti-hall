@@ -86,6 +86,10 @@ value = "AH_ENGINE_TEST_HOOKS"
 doc = "Test builds only (the `test-hooks` feature, which a shipped binary refuses): when set, the process counts as run from a human's terminal for the install record (a test cannot own a controlling terminal). A shipped build reads the real controlling terminal ([roles.tty_device]) and ignores this variable."
 value = "AH_ENGINE_TEST_TERMINAL"
 
+[env.test_fs_hold]
+doc = "Test builds only (the `test-hooks` feature, which a shipped binary refuses): a named pipe every guarded file open waits on first (fsgate.places), the stand-in for a macOS privacy prompt nobody answered. A shipped build ignores this variable."
+value = "AH_ENGINE_TEST_FS_HOLD"
+
 [env.plugin_root]
 doc = "Plugin install directory, used by built-in checks that build override commands (a rule's `options.plugin_root` wins)."
 value = "AH_ENGINE_PLUGIN_ROOT"

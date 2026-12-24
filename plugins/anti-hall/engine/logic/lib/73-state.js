@@ -512,10 +512,26 @@ var cb = {
   },
   // A statusline reading may state only a ceiling (a percent of the auto-compact window against the model window) or describe the previous
   // turn: before it orders a handover or refuses a tool, the session is measured (getContextPct). Any other reading is returned as it is.
+  // A Codex rollout that gives no figure leaves the stored reading standing, unless the rollout shows a compaction since (codexCompacted):
+  // an unreadable rollout must not lift the hard stop.
   confirmed: function (p, reading) {
     if (!reading || reading.source !== 'statusline') return reading;
     var tp = typeof p.transcript_path === 'string' && p.transcript_path ? hookProc.open(p, p.transcript_path) : null;
-    return cb.getContextPct(tp, p.session_id, null);
+    var measured = cb.getContextPct(tp, p.session_id, null);
+    return measured === null && cb.codexPayload(p) && !cb.codexCompacted(tp, reading.ts) ? reading : measured;
+  },
+  // Whether the rollout's tail holds a compaction row (auto_rotate.codex_compact_markers) not older than `ts`; an undated one counts.
+  codexCompacted: function (tp, ts) {
+    var marks = cb.c('auto_rotate.codex_compact_markers'), c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
+    var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false, marks) : null;
+    return (lines || []).some(function (line) {
+      var row = line ? jx.parse(line) : null, e = row && row.v;
+      if (!e || typeof e !== 'object') return false;
+      var kind = e[c.type_key] === r.event ? e[c.payload] && e[c.payload][c.ptype] : e[c.type_key];
+      if (marks.indexOf(kind) < 0) return false;
+      var at = typeof e[c.ts] === 'string' ? jx.isoMs(e[c.ts]) : NaN;
+      return !isFinite(at) || at >= ts;
+    });
   },
   // The transcript-based estimate of getContextPct (also what the hook writer stores, #1310): {pct, used, max, source, estimated, windowKnown,
   // windowLabel} or null. `writes.inferred` is set when the inferred window must be recorded.
