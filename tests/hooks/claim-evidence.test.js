@@ -250,3 +250,14 @@ test('the replies the Rust tests pin (relayed_text_guards.rs, slim_defaults.rs) 
   allows([go, ...bash('~/.anti-hall/ah-engine/bin/ah-engine version', '0.3.31')], 'The new engine build is live.');
   allows([go, ...bash('sh scripts/engine-deploy.sh --deploy x', 'ok')], 'X is now live');
 });
+
+test('a run of a check script backs a claim that the check passes, not one about tests', () => {
+  const ran = (cmd, out = 'OK: 3 files pass') => [go, ...bash(cmd, out)];
+  for (const cmd of ['bash bin/check-skills.sh 2>&1 | tail -2', 'cd /w; ./scripts/verify-docs.sh', 'node tools/validate_config.mjs']) {
+    allows(ran(cmd), 'The skill check passes.', cmd);
+  }
+  holds(ran('bash bin/check-skills.sh'), 'All tests pass.');
+  for (const cmd of ['cat bin/check-skills.sh', 'sed -n 1,9p bin/check-skills.sh', 'bash -n bin/check-skills.sh', 'ls bin']) {
+    holds(ran(cmd), 'The skill check passes.', cmd);
+  }
+});

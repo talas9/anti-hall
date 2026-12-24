@@ -263,6 +263,12 @@ function ceLineRelay(line, marks) {
   return false;
 }
 
+// A row's commands for this hit: a hit that matches `needs_hit` is also backed by `needs_more` (a check script backs 'check passes').
+function ceRowFor(row, quote) {
+  if (typeof row.needs_hit !== 'string' || !ah.re.find(row.needs_hit, 'i', quote)) return row;
+  return Object.assign({}, row, { needs: row.needs.concat(row.needs_more) });
+}
+
 // The claims of the reply that are stated as fact, in text order, at most `max`. EVERY match of every row is judged on its own clause (a skip never reaches the rest
 // of the sentence); a hit whose clause is negated, future/conditional, reported speech or a rule/criterion statement is passed over and
 // pushed to `seen` as [reason, quote, claim id] for the log.
@@ -294,7 +300,7 @@ function ceFindClaims(scan, seen, max) {
       if (why === null) {
         // words two rows share ('the process is live') are one claim: the first row's
         if (out.some(function (c) { return c.at === k && c.hit[1] > hits[h][0]; })) continue;
-        out.push({ row: row, quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan });
+        out.push({ row: ceRowFor(row, quote), quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan });
         if (out.length >= max) return out;
         continue;
       }
