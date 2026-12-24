@@ -896,7 +896,7 @@ doc = "The status counter group (status.advisory.<group>.<check>) that counts a 
 value = "risk_open"
 |AH-END
 |AH-ENTRY-0
-doctor.toml	130008	4789f712d1b264f5d5d9220167eab51b89eed46498e2be6700412e5915c4862c
+doctor.toml	130044	82f9ccdc7d4b63638da23b382b858c801ddf119920888455b6e4f9b956a70103
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -3302,12 +3302,12 @@ doc = "Finding: answers of checks that must never be shed (diagnostics.shed_neve
 value = "{n} answer(s) of essential reminders were shed under load; see `ah-engine status` (delivery) and the event log"
 
 [doctor_msg.fail_open_soft]
-doc = "Finding: the engine has failed open more often than the soft limit in the recent window. Placeholders: {n}, {window}, {top}, {effect}."
-value = "the engine failed open {n} times in the last {window}s (most often {top}: {effect}); see `ah-engine status` (fail_open) and the event log"
+doc = "Finding: the engine has failed open more often than the soft limit in the recent window. Placeholders: {n} (requests), {window}, {top}, {effect}."
+value = "the engine failed open for {n} requests in the last {window}s (most often {top}: {effect}); see `ah-engine status` (fail_open) and the event log"
 
 [doctor_msg.fail_open_hard]
-doc = "Finding: the engine has failed open more often than the hard limit in the recent window. Placeholders: {n}, {window}, {top}, {effect}."
-value = "the engine failed open {n} times in the last {window}s (most often {top}: {effect}), past the hard limit; see `ah-engine status` (fail_open) and the event log"
+doc = "Finding: the engine has failed open more often than the hard limit in the recent window. Placeholders: {n} (requests), {window}, {top}, {effect}."
+value = "the engine failed open for {n} requests in the last {window}s (most often {top}: {effect}), past the hard limit; see `ah-engine status` (fail_open) and the event log"
 
 # ---- legacy (journal / split) DevSwarm stores ---------------------------------------------------------------------------------------
 
