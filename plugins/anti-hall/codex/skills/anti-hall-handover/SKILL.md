@@ -383,7 +383,7 @@ running" never by itself makes it time to clear. End with the closing line
 ONLY when:
 
 - the engine ordered the handover (`Trigger: auto-threshold`) or a clear was
-  asked for, OR
+  asked for and recorded (see "Clear on demand"), OR
 - context is genuinely high — at or near `autoHandover.pct` by the REAL
   reading (the rollout's `token_count` / the hook's figure), not a guess.
 
@@ -396,7 +396,8 @@ depends on the `Trigger:` line you recorded above:
   (the resume hook guides the fresh session). If the engine's order gave a
   different ending (an Orca chat's line, or the `handovers done` command where
   the engine clears the session itself), follow the order.
-- Any other trigger (`restart-pending`, `task-boundary`, or a user request)
+- Any other trigger (`restart-pending`, `task-boundary`, or a user request
+  for a handover only)
   while context is still below the auto-handover threshold: `📝 **Handover saved** (proactive,
   context <pct>%): no need to clear now; continue working, or /clear when you
   choose.` + `<saved paths list>`.
@@ -408,9 +409,9 @@ invoked this skill because a restart was mentioned, and an unconditional
 
 `compact-advice-guard` (Stop, shared and registered in Codex's
 own `hooks.json`) blocks a closing line that nobody
-ordered or asked for while context is low, just after a compaction
-(`guards.compactAdviceRecentTurns`, default 10 turns), or while the task list
-or `MEMORY.md` index is over its handover budget. Retract with a line that
+ordered or asked for, below the context point, while context is low, just after
+a compaction (`guards.compactAdviceRecentTurns`, default 10 turns), or while the
+task list or `MEMORY.md` index is over its handover budget. Retract with a line that
 starts with `RETRACT — <why>` and continue or stop.
 
 The closing line is the LAST act of the turn; work after it makes the handover

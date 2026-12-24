@@ -881,7 +881,7 @@ doc = "The context clause of the instructions when the percent is unknown."
 value = "low"
 
 [ctxbudget.ca_clear_line]
-doc = "The closing line of a handover that ends the context (ctxbudget.ah_clear_line and ah_new_chat_line), as a pattern read line by line in a reply whose quoted and fenced parts are blanked. A reply holding it passes when the engine's order is latched or a clear was asked for; otherwise it is judged like compact advice."
+doc = "The closing line of a handover that ends the context (ctxbudget.ah_clear_line and ah_new_chat_line), as a pattern read line by line in a reply whose quoted and fenced parts are blanked. A reply holding it passes when the engine orders that line itself (latched order, recorded request, or a session at its context point); otherwise it is judged like compact advice."
 value = '^[^\w\n]*Handover saved[*_]*:[^\n]*\bType[ \t]+/clear\b'
 
 [ctxbudget.ca_clear_needs]

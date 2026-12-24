@@ -1,5 +1,6 @@
 // check = "compact-advice-guard" (Stop, loop-safe). Blocks, once per declaration, a final reply that recommends compacting while the
-// context is low or a compact just happened: LOW CONTEXT (context % below autoHandover.pct minus guards.compactAdviceMarginPct) or a
+// context is low or a compact just happened (a handover's closing /clear line is judged the same way when the engine did not order
+// it: caClearOrdered): LOW CONTEXT (context % below autoHandover.pct minus guards.compactAdviceMarginPct) or a
 // RECENT COMPACT (a boundary within guards.compactAdviceRecentTurns turns), unless the threshold-fired auto-handover latch allows it.
 // Almost no reply recommends compacting, so the cheap tests come first: the final text (last_assistant_message, else the current turn's
 // assistant text read by ah.transcript.turnText) must hold the words of a recommendation before the transcript is parsed. The phrase
@@ -61,10 +62,15 @@ function caClearLines(t) {
 // Whether a reply may hold compact advice or the closing line at all.
 function caMayAdvise(t) { return cadv.mayAdvise(t) || String(t).toLowerCase().indexOf(ah.cfg('ctxbudget.ca_clear_needs')) !== -1; }
 
-// Whether this clear was ordered (the fired latch) or asked for (the recorded request): the engine then gave the line itself.
-function caClearOrdered(p) {
-  var tag = cb.sessionTag(p);
-  return (!!tag && cb.readLatch(tag).fired === true) || cb.demanded(p);
+// Whether the engine orders this line itself: the fired latch, a recorded request, or a session at its context point (the test of
+// `handovers done`, handover-hygiene.js hhClearFollows, which orders the line before any Stop latched it).
+function caClearOrdered(p, tp) {
+  var tag = cb.sessionTag(p), cfg = cb.resolveEffective();
+  if ((!!tag && cb.readLatch(tag).fired === true) || cb.demanded(p)) return true;
+  if (!cfg.enabled) return false;
+  var reading = cb.getContextPct(tp, p.session_id, null);
+  var via = reading ? cb.freshness(p, reading, cfg).via : null;
+  return via !== null && via !== 'pct-unknown-window';
 }
 
 function caBlock(reason) { return { exact: { code: 0, out: text.render(cb.c('ctxbudget.stop_block_line'), { reason: JSON.stringify(reason) }), err: '' } }; }
@@ -155,7 +161,7 @@ function decide(p) {
   if (!found.length) return 'allow';
   var last = found[found.length - 1];
   if (cadv.lastRetraction(finalText) > last.index) return 'allow';
-  if (clearOnly && caClearOrdered(p)) return 'allow';
+  if (clearOnly && caClearOrdered(p, tp)) return 'allow';
   var over = caOverBudget(tp, p.session_id);
   if (over.length) {
     return caBlock(text.message('block', cb.c('ctxbudget.ca_guard'), {

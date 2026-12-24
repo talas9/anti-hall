@@ -434,20 +434,18 @@ updating their heartbeat:
 ~/.anti-hall/ah-engine/bin/ah-engine agents status
 ```
 
-Default threshold: **1 200 000 ms (20 min)**. Override by passing a number.
-
 Run this inline from the coordinator: `command-guard` does not count an
 `ah-engine` verb as a heavy command, so it needs no subagent.
 
-Output: one `STALE <id> last=<iso> age=<ms>ms status=<status> step=<step>` line
-per stale agent, then a `summary: <stale>/<total> stale` line.
+Output: a table of the tracked agents with their state and flags, then a totals
+line (`--json` for the structured form).
 
 ### Orchestrator polling pattern
 
 ```
 loop (every N minutes, via ScheduleWakeup or Agent-poll):
   run `ah-engine agents status`
-  for each STALE agent:
+  for each agent flagged as stuck:
     call TaskStop(<agent-id>)   # stop the stuck agent
     re-dispatch with tighter scope (smaller file set / shorter time horizon)
   if no new agents are needed:
