@@ -443,12 +443,33 @@ fn usage_snapshot(home: &str, data: &Option<J>, env: &BTreeMap<String, String>) 
         snap[defaults::text("account_usage.account_field")] = serde_json::json!(id.as_str());
         if let Some(old) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
             crate::checks::account_usage::keep_reset(&mut snap, &old);
+            // usage only rises inside a window: a lower figure is an idle session's remembered one; keep the stored reading and its age
+            if behind(&snap, &old) {
+                return;
+            }
         }
     }
     if let Some(dir) = path.parent() {
         crate::discard::harmless(std::fs::create_dir_all(dir)); // keep: the write below reports nothing either
     }
-    crate::discard::harmless(crate::atomic::write(&path, snap.to_string())); // keep: best effort, the line is drawn either way
+    // No fsync: the host cancels a running statusline, and a kill during a slow flush left a temporary file behind. The snapshot is rebuilt.
+    let style = crate::atomic::Style { skip_sync: true, ..Default::default() };
+    crate::discard::harmless(crate::atomic::write_styled(&path, snap.to_string(), style)); // keep: best effort, the line is drawn either way
+}
+
+/// Whether `new` holds, for a window with the same reset time as in `old` (same account), a lower percent than `old`.
+fn behind(new: &serde_json::Value, old: &serde_json::Value) -> bool {
+    let account = defaults::text("account_usage.account_field");
+    if new.get(account).is_none() || new.get(account) != old.get(account) {
+        return false;
+    }
+    let (new, old) = (&new["data"], &old["data"]);
+    defaults::raw("statusline.usage_snapshot_map").as_array().unwrap_or_default().iter().any(|row| {
+        let (pct, resets) = (row.str_field("pct"), row.str_field("resets"));
+        new.get(resets).is_some()
+            && new.get(resets) == old.get(resets)
+            && new[pct].as_f64().zip(old[pct].as_f64()).is_some_and(|(n, o)| n < o)
+    })
 }
 
 /// `generateStatusline()` for the stdin text `input_raw` and the process working directory `cwd`.
@@ -652,6 +673,27 @@ mod consistency_tests {
         assert_eq!(first["data"]["weeklyResetsAt"], "2099-01-01T00:00:00.000Z");
         std::fs::File::options().write(true).open(&path).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
         assert_eq!(write(serde_json::Value::Null)["data"]["weeklyResetsAt"], first["data"]["weeklyResetsAt"]);
+    }
+
+    #[test]
+    fn a_lower_figure_of_the_same_window_never_replaces_a_higher_one() {
+        defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-statusline-behind-{}", std::process::id()));
+        let path = home.join(defaults::text("ctxbudget.usage_statusline_file"));
+        let env = BTreeMap::from([("CLAUDE_CONFIG_DIR".into(), "/test/orca/claude-profiles/a/home".into())]);
+        let write = |pct: u64, reset: i64| {
+            if path.exists() {
+                std::fs::File::options().write(true).open(&path).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+            }
+            let raw = serde_json::json!({"rate_limits":{"seven_day":{"used_percentage":pct,"resets_at":reset}}});
+            usage_snapshot(home.to_str().unwrap(), &parse(&raw.to_string()), &env);
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap()
+        };
+        let week = 4_070_908_800_i64;
+        let high = write(55, week);
+        assert_eq!(write(24, week), high, "an idle session's older figure keeps value and timestamp");
+        assert_eq!(write(56, week)["data"]["weeklyPercent"], 56.0);
+        assert_eq!(write(3, week + 604_800)["data"]["weeklyPercent"], 3.0, "a new window starts low");
     }
 
     #[test]
