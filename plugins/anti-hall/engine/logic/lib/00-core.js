@@ -1300,6 +1300,23 @@ var roles = {
     if (glued && at >= 2 && textFlag(w[at])) return true;
     return at >= 3 && textFlag(w[at - 1]);
   },
+  // Whether the match starting at `from` is only a backticked name in Python prose (roles.prose_heredoc_*): a backtick, in the body of
+  // a quoted-delimiter heredoc that is a plain python command's program, the body starting no program and nothing on the rest of the
+  // line able to run what python prints or writes through a shell.
+  proseMention: function (cmd, q, spans, from) {
+    if (q.kind !== 'h' || !q.quoted || cmd.charAt(from) !== '`') return false;
+    var opener, blocker, launch;
+    try {
+      opener = new RegExp(ah.cfg('roles.prose_heredoc_opener_re'));
+      blocker = new RegExp(ah.cfg('roles.prose_heredoc_blocker_re'));
+      launch = new RegExp(ah.cfg('roles.prose_heredoc_launch_re'));
+    } catch (e) { return false; } // without the full policy the match is judged
+    if (spans.some(function (x) { return x !== q && x.s < q.s && q.s < x.e; })) return false;
+    if (!opener.test(cmd.slice(cmd.lastIndexOf('\n', q.s) + 1, q.b)) || launch.test(cmd.slice(q.b, q.e))) return false;
+    var rest = cmd;
+    spans.forEach(function (x) { if (x.kind === 'h') rest = rest.slice(0, x.b) + rest.slice(x.b, x.e).replace(/[^\n]/g, ' ') + rest.slice(x.e); });
+    return !blocker.test(rest);
+  },
   // The words of an engine call's argument text the way the shell splits them (#844 item 9): a quoted run is one word with its
   // quotes removed (so `--text "a rule"` gives the word `a rule`, never a bare `rule`), a backslash escapes the next character, and
   // the call ends at the first unquoted ; & | newline ) or backtick.
@@ -1398,7 +1415,7 @@ var roles = {
       if (spans === null) spans = roles.quotedSpans(cmd);
       var q = null;
       for (var si = 0; si < spans.length; si++) { var x = spans[si], xs = x.kind === 'h' ? x.b : x.s; if (at > xs && at < x.e && (q === null || xs >= (q.kind === 'h' ? q.b : q.s))) q = x; }
-      if (q && roles.quotedText(cmd, q)) continue;
+      if (q && (roles.quotedText(cmd, q) || roles.proseMention(cmd, q, spans, hits[i][0]))) continue;
       // an engine call inside the quote it ran in (`sh -c "ah-engine stop"`) ends at that quote's closing mark
       var end = cmd.length;
       if (q && q.kind !== 'h') end = cmd.charAt(q.e - 1) === q.kind && q.e - 1 >= hits[i][1] ? q.e - 1 : q.e;
