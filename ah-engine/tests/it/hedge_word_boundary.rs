@@ -105,6 +105,29 @@ fn a_must_be_with_a_deadline_or_a_needed_ability_is_a_duty() {
     }
 }
 
+/// A guess whose own sentence says it is not proven is honest; the same words about another subject cover nothing (T-1185).
+#[test]
+fn a_guess_that_its_own_sentence_calls_unproven_is_labelled() {
+    for text in [
+        "The other eight tests passing alone fits my guess that the busy disk caused those failures, but doesn't prove it.",
+        "That fits my guess that the disk was busy, but it is not proven.",
+        "My guess, not checked: it is the same cause as the first run.",
+        "My guess, not yet proven: a full store throws items out.",
+    ] {
+        assert!(!hedged(text), "labelled: {text}");
+    }
+    for text in [
+        "That fits my guess that the busy disk caused those failures.",
+        "My guess is the disk, but the ticket is not confirmed.",
+        "That fits my guess that the disk was busy, but the second log does not prove it.",
+        "That fits my guess that the disk was busy, but doesn't prove it was the only cause.",
+        "That fits my guess that the disk was busy. The cause is not proven.",
+        "My guess, checked: it is the disk.",
+    ] {
+        assert!(hedged(text), "a guess: {text}");
+    }
+}
+
 /// A time estimate says when something is expected. It needs a clock time or a duration, and a future word or a state something reaches.
 #[test]
 fn a_time_estimate_is_a_forecast_and_a_guess_beside_it_is_not() {
