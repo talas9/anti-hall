@@ -179,3 +179,7 @@ script/host_seat.rs | INFO | thread-local, one Option<String> per worker thread;
 reqenv.rs | HARNESS_NAMES | a OnceLock holding one fn pointer, set once by the harness layer's install_layer (first call wins); not a growing collection | upward slot for the harness layer's request-env names
 script/mod.rs | MEMO | exactly one entry (the lib listing fingerprint and its retired names), replaced when the shipped fingerprint changes | retired lib names derived from the shipped lib files
 harness/load.rs | TWINS | one row per harness name the engine resolves (the shipped harness files, a set fixed by the plugin); every insert first drops the rows of an older defaults generation or plugin root, so it never outgrows one generation | pristine twin of a harness file, parsed once per generation
+fsgate.rs | TEST_ROOTS | compiled only under test or the test-hooks feature; one row per test_place() call of a test process | test folders that count as guarded
+proc.rs | UNREAPED | one pid per killed child that has not ended (each still holds a process slot, so the OS process limit is the ceiling); every later proc run drops the ended ones | children to reap once their system call returns
+watch/mod.rs | Watcher.told_blocked | one short name per guarded place: the fsgate.places list and the volumes mounted under fsgate.volume_roots | each blocked place is logged once
+cfgstore.rs | ConfigStore.offered | exactly one slot, replaced by the next offered root and cleared when it is applied or dropped | the plugin root a request named, until the next poll

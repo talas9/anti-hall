@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	185120	7b3cc89fd38158e52fa2d2560e8bc7f617175419e004555a75651b5ee7d35c7e
+engine.toml	185423	7f2d3f9f1ca0f7ddc7dfd2708417c553d34fb6ca68dcdb48a48b4c56940a2c1d
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -89,6 +89,10 @@ value = "AH_ENGINE_TEST_HOOKS"
 [env.test_terminal]
 doc = "Test builds only (the `test-hooks` feature, which a shipped binary refuses): when set, the process counts as run from a human's terminal for the install record (a test cannot own a controlling terminal). A shipped build reads the real controlling terminal ([roles.tty_device]) and ignores this variable."
 value = "AH_ENGINE_TEST_TERMINAL"
+
+[env.test_fs_hold]
+doc = "Test builds only (the `test-hooks` feature, which a shipped binary refuses): a named pipe every guarded file open waits on first (fsgate.places), the stand-in for a macOS privacy prompt nobody answered. A shipped build ignores this variable."
+value = "AH_ENGINE_TEST_FS_HOLD"
 
 [env.plugin_root]
 doc = "Plugin install directory, used by built-in checks that build override commands (a rule's `options.plugin_root` wins)."
