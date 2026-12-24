@@ -1109,7 +1109,7 @@ caller, safe id, new request id, a published descriptor, recovery cap not reache
 refuses it: no process is looked at, killed or resumed.
 
 The kill-and-resume exists only in the retired Node script `devswarm-recover.js`
-(`plugins/anti-hall-node/companion/` in the anti-hall repository, not part of the installed plugin),
+(kept with the retired Node port in the anti-hall repository, not part of the installed plugin),
 run by hand. **What follows describes that script, not the engine verb.** It reads the named
 workspace's published descriptor, resolves the target `claude` process, and — if exactly
 one candidate confirms — kills it (SIGTERM, then SIGKILL after a grace window if it
