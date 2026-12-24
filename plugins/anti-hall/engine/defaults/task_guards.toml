@@ -2208,7 +2208,7 @@ value = ", rest in description"
 
 [task_window.cut_tail_re]
 doc = "Regex source removed from the end of a title that was cut to fit: a bracket left open with what follows it, and separators."
-value = '(?:\s*(?:\([^()]*|\[[^\[\]]*|[,;:&·–-]))+$'
+value = '[\s,;:&·–-]*(?:\([^)]*|\[[^\]]*)$|[\s,;:&·–-]+$'
 
 [task_window.desc_detail]
 doc = "Saved-details line of a refusal whose title was cut; `{title}` the whole title."
