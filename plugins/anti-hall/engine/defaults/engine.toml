@@ -568,6 +568,25 @@ value = 8000
 env = "AH_ENGINE_STUCK_MS"
 unit = "ms"
 
+[daemon.step_slow_ms]
+doc = "A step of a request before its first check (daemon.step_* and any other named wait) that takes longer than this writes one line to the event log: the step, its milliseconds and the request id (T-1131). A step around another reports only the time not already reported. Quicker steps write nothing."
+value = 200
+min = 1
+max = 60000
+unit = "ms"
+
+[daemon.step_slow_log_kind]
+doc = "Event-log kind of the daemon.step_slow_ms line (its code is the hook event, or - before the event is known)."
+value = "step_slow"
+
+[daemon.step_slow_log_detail]
+doc = "Event-log detail of the daemon.step_slow_ms line. Placeholders: {label} (the step's text), {ms}, {request_id}."
+value = "{label} took {ms} ms before the first check request_id={request_id}"
+
+[daemon.step_read]
+doc = "How the stuck-worker line names a step before the first check: reading the request from the client."
+value = "reading the request"
+
 [daemon.step_breadcrumb]
 doc = "How the stuck-worker line names a step before the first check: writing the crash breadcrumb."
 value = "writing the crash breadcrumb"
