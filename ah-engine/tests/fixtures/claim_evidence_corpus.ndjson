@@ -286,3 +286,48 @@
 {"text": "Scenes 2 and 3 are in and 57 tests passed.", "expect": "block", "source": "t1170"}
 {"text": "63 of 82 tests green by the builder's run.", "expect": "block", "source": "t1170"}
 {"text": "57 tests passed, reported by the worker.", "expect": "block", "source": "t1170"}
+{"text": "It kept answers in the plan; they now live in the private document.", "expect": "allow", "source": "kept-in"}
+{"text": "The rules now live in the config file.", "expect": "allow", "source": "kept-in"}
+{"text": "The settings now live in one table.", "expect": "allow", "source": "kept-in"}
+{"text": "The feature is now live in the EU region.", "expect": "block", "source": "kept-in"}
+{"text": "They're now live in the folder.", "expect": "block", "source": "kept-in"}
+{"text": "Changes now live in production.", "expect": "block", "source": "kept-in"}
+{"text": "They are now live in the private document.", "expect": "block", "source": "kept-in"}
+{"text": "The rules are now live in the config file.", "expect": "block", "source": "kept-in"}
+{"text": "Status now live in the document.", "expect": "block", "source": "kept-in"}
+{"text": "They now live in the document and tests pass.", "expect": "block", "source": "kept-in"}
+{"text": "The review says go, on condition that the code analysis and the owed tests pass.", "expect": "allow", "source": "stated-condition"}
+{"text": "The approval depends only on the listed tests passing.", "expect": "allow", "source": "stated-condition"}
+{"text": "It is approved on condition that X is done because the tests pass.", "expect": "block", "source": "stated-condition"}
+{"text": "It ships on condition that it lands because tests pass.", "expect": "block", "source": "stated-condition"}
+{"text": "It depends on caching and tests pass.", "expect": "block", "source": "stated-condition"}
+{"text": "It depends on the config, and the tests pass.", "expect": "block", "source": "stated-condition"}
+{"text": "The approval depends on the review. The listed tests are passing.", "expect": "block", "source": "stated-condition"}
+{"text": "According to the server lane, the review approved it and the tests passed.", "expect": "allow", "source": "lane-wording"}
+{"text": "According to my worker all tests pass.", "expect": "block", "source": "lane-wording"}
+{"text": "According to the log the worker is live and tests pass.", "expect": "block", "source": "lane-wording"}
+{"text": "These are the lane's own figures.\n\n- 2,865 passed", "expect": "block", "source": "lane-wording"}
+{"text": "2,865 tests passing according to the server lane.", "expect": "block", "source": "lane-wording"}
+{"text": "Endpoint tests passed (worker report: lint clean, two suites); the review is running.", "expect": "allow", "source": "reporter-after"}
+{"text": "Its tests pass on simulated phones, according to the helper.", "expect": "allow", "source": "reporter-after"}
+{"text": "The server change was live at 19:55, according to the #17 lane.", "expect": "allow", "source": "reporter-after"}
+{"text": "PR 12 is merged, the lane reports.", "expect": "allow", "source": "reporter-after"}
+{"text": "Endpoint tests passed (no worker report).", "expect": "block", "source": "reporter-after"}
+{"text": "Endpoint tests passed (my report: clean).", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass and PR 12 is merged, according to the lane.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass, but not according to the lane.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass. The worker report is late.", "expect": "block", "source": "reporter-after"}
+{"text": "57 tests passed (worker report: clean).", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass, I checked, according to the lane.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests passed (worker report pending).", "expect": "block", "source": "reporter-after"}
+{"text": "PR 12 is merged, PR 13 is deployed, according to the lane.", "expect": "block", "source": "reporter-after"}
+{"text": "All tests pass, and that is what I saw per the lane.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass (the lane is still running).", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass, the lane says it is slow.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass per the plan.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass, reported by me.", "expect": "block", "source": "reporter-after"}
+{"text": "PR 12 is merged. According to the lane, it is late.", "expect": "block", "source": "reporter-after"}
+{"text": "Tests pass, unlike the worker reported.", "expect": "block", "source": "reporter-after"}
+{"text": "CI is green (see worker report).", "expect": "block", "source": "reporter-after"}
+{"text": "All tests pass, reported by the worker.", "expect": "allow", "source": "reporter-after"}
+{"text": "CI is green (according to the lane).", "expect": "allow", "source": "reporter-after"}

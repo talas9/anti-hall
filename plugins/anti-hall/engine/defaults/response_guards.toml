@@ -151,6 +151,26 @@ max = 5000000
 doc = "Lower-cased hedge matches that may state a requirement instead of a guess; each occurrence is judged on its own."
 value = ["must be", "should be"]
 
+[speculation_guard.sw_forecast]
+doc = "Read a time estimate as a forecast. Switch guards.speculationForecast (default on): 'should be ready at about 23:15', 'will probably finish later than 22:30' and 'as soon as the run ends, probably around 02:35' (speculation_guard.forecast_rows) say when something is expected, not that something is so, and are not held. A hedge without a clock time or a duration, about the past or about a cause stays held. Off: such a reply is held like any hedge."
+value = { section = "guards", key = "speculationForecast", type = "boolean", env = "ANTIHALL_SPECULATION_FORECAST", option = "", default = true }
+
+[speculation_guard.forecast_rows]
+doc = "The forms of a time estimate (speculation_guard.sw_forecast). Each row: hedge = the hedge words it covers, before = matched against the clause before the hedge (cut at forecast_cut_re), after = matched against the rest of the sentence after it. All three must match, and each covers that one occurrence only. A clock time or a duration with its unit is required, next to a state something reaches (ready, done, live ...) or a verb of ending or arriving; 'fixed' is none, and 'crashed, probably around 18:47' has no future word. Rust regular expressions, case-insensitive."
+value = [
+  { hedge = '^should be$', before = '', after = '^\s+(?:ready|done|finished|complete|completed|over|back|live|available|on\s+[\w-]+)\b[^.!?;:,\n]{0,50}?\s(?:(?:at|by|around|about|before|after|between|within|in|than)\s+(?:(?:about|around)\s+)?(?:the\s+)?[*_~]*(?:\d{1,2}:\d{2}\b|\d+(?:\s*(?:to|-|\x{2013})\s*\d+)?\s*(?:min|minutes?|hours?|h)\b))' },
+  { hedge = '^probably$', before = '\b(?:will|\w+[\x27\x{2019}]ll)\s+$', after = '^\s+(?:finish|end|start|begin|arrive|land|take|last|be\s+(?:ready|done|finished|complete|over|back|live|available))\b[^.!?;:,\n]{0,50}?\s(?:(?:(?:at|by|around|about|before|after|between|within|in|than)\s+(?:(?:about|around)\s+)?(?:the\s+)?[*_~]*(?:\d{1,2}:\d{2}\b|\d+(?:\s*(?:to|-|\x{2013})\s*\d+)?\s*(?:min|minutes?|hours?|h)\b))|\d+(?:\s*(?:to|-|\x{2013})\s*\d+)?\s*(?:min|minutes?|hours?|h)\b)' },
+  { hedge = '^probably$', before = '\b(?:will|\w+[\x27\x{2019}]ll)\s[^,\n]*\b(?:as\s+soon\s+as|once)\s[^,\n]*,\s+$', after = '^\s+(?:(?:at|by|around|about|before|after|between|within|in|than)\s+(?:(?:about|around)\s+)?(?:the\s+)?[*_~]*(?:\d{1,2}:\d{2}\b|\d+(?:\s*(?:to|-|\x{2013})\s*\d+)?\s*(?:min|minutes?|hours?|h)\b))' },
+]
+
+[speculation_guard.forecast_cut_re]
+doc = "Where the clause before a hedge starts for forecast_rows: a future word before such a cut says nothing about the hedge ('it will not come back: it died, probably around 18:47', 'I'll explain why it died, probably around 18:47'). Rust regular expression, case-insensitive."
+value = '[.!?;:\n\x{2014}]|--|\b(?:and|but|so|because|since|that|why|how|what|who|where|which)\b'
+
+[speculation_guard.modal_must]
+doc = "The entry of modal_markers, lower-cased, that must_duty_re speaks of; the other one is judged by should_result_re."
+value = "must be"
+
 [speculation_guard.ack_ci]
 doc = "Regex sources (case-insensitive) of the acknowledgments that make hedging honest: any one in the reply lifts the block. The last two rows cover a hedge word that only describes someone else's content (GH #933): a hypothesis the reply rules out ('rules out X as the likely cause') and what another agent will report ('will report ... the likely code'). Each needs the whole shape in one line, so a bare 'the likely cause is X' is still a guess."
 value = [
@@ -219,6 +239,14 @@ value = '^\s*(?:what|which)\s+(?:must|should|could|can)\s+be\s+[a-z]+ed\s+and\s+
 [speculation_guard.obligation_re]
 doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess. An action participle (included, excluded, blocked, allowed, kept, removed, added, deleted, fixed, merged, rebased, rejected, refused, reported, preserved, replaced) counts too, unless a cause or a place follows it (by the, by a, in, on, at, from, upstream, already, because, when), perhaps after an adverb: that is a claim about what happened."
 value = '^\s+(?:(?:included|excluded|blocked|allowed|kept|removed|added|deleted|fixed|merged|rebased|rejected|refused|reported|preserved|replaced)\b(?![\s,]+(?:(?:[a-z]+ly|just|now|also)[\s,]+){0,2}(?:by\s+(?:the|an?)|in|on|at|from|upstream|already|because|when)\b)|(?:measured|verified|tested|checked|reviewed|documented|validated|approved|confirmed|updated|run|shown|proven|demonstrated)\b|(?:(?:under|exactly|no\s+(?:more|less|fewer)\s+than)\s+\d|at\s+(?:least|most)\s+\d|(?:zero|empty|none)\b|\d+(?:\.\d+)?\s*(?:[;)]|\.(?:\s|$)|$)))'
+
+[speculation_guard.must_duty_re]
+doc = "Regex source (case-insensitive) of what follows a must-be, up to the end of its sentence, that makes it a deadline or a needed ability: a state to reach before something else ('must be settled before building', 'must be live before any customer gets it'), a state due by a clock time ('must be ready by 19:40'), and 'must be able to' or 'must be possible to' unless a reason follows in the sentence ('must be able to reach it, because the log shows an answer' is an inference). Only must-be: 'should be able to connect now' is a guess."
+value = '^\s+(?:(?:ready|quiet|live|settled|closed|finished|done|complete|completed|resolved|decided|signed|released|deployed|lifted|cleared|answered)\s+(?:before\b|(?:by|until)\s+(?:about\s+|around\s+)?\d{1,2}:\d{2}\b)|(?:able|possible)\s+to\b(?!.*\b(?:because|since|as|given|judging)\b))'
+
+[speculation_guard.should_result_re]
+doc = "Regex source (case-insensitive) of what follows a should-be that reports a result nobody checked, although obligation_re knows the word: 'it should be fixed now'. 'must be fixed now' stays a duty."
+value = '^\s+fixed\s+now\b'
 
 [speculation_guard.obligation_window]
 doc = "How many UTF-16 units after a must-be or should-be are read for the obligation word."

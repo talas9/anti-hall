@@ -28,6 +28,10 @@ value = { section = "guards", key = "claimEvidenceStrict", type = "boolean", env
 doc = "Accept supporting log reads as evidence. Switch guards.claimEvidenceLogRead (default on): a read of a log or output file this turn (claim_evidence.log_read_res: cat, grep, tail, head, sed -n) backs a claim that carries a figure when every figure of the claim (claim_evidence.figure_re) appears in the transcript's tool output (GH #376). Off restores the earlier reading: only a command of the row's `needs` list backs a claim. A claim without a figure is never backed by a read alone."
 value = { section = "guards", key = "claimEvidenceLogRead", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_LOG_READ", option = "", default = true }
 
+[claim_evidence.sw_orca_mail]
+doc = "Read Orca mail as another agent's words. Switch guards.claimEvidenceOrcaMail (default on): a message that Orca delivers (claim_evidence.orca_mail_re) counts as peer mail, so a count the reply attributes to a lane is backed when such a message states the same count, and '#12 is merged' when such a message says so. Off: only a row whose origin the host marked is peer mail."
+value = { section = "guards", key = "claimEvidenceOrcaMail", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_ORCA_MAIL", option = "", default = true }
+
 [metric.claim_evidence_log_read_ok]
 doc = "Claims the claim-evidence guard let pass because a read of a log or output file this turn showed the claimed figure (claim_evidence.log_read_counts; GH #376), by claim kind."
 value = { kind = "counter", unit = "claims", labels = ["claim"] }
@@ -195,8 +199,12 @@ doc = "An instruction or check request that opens the claim's own clause (rule 1
 value = ['\bmake\s+sure(?:\s+(?:that|if|whether))?\b|\bensure(?:\s+(?:that|if|whether))?\b|(?:^|[,;:]\s*|\b(?:then|please|to)\s+)(?:verify|check)\s+(?:that|if|whether)\b']
 
 [claim_evidence.cond_coord_res]
-doc = "A claim that is the second part of a condition or intent clause (rule 1): 'merge as soon as its work is reviewed and tests pass', 'once the PR is approved or CI is green'. The text before the claim opens with a condition word (as soon as, once, when, after, until, if ...), has a short subject (at most 3 words), a present-tense verb (is, are, be, get, has, have) and at most 2 more words, and ends with 'and' or 'or' right before the claim. A past-tense clause ('when CI started and tests pass') has no such verb and stays a claim. Empty list turns the row off. Regular expressions, case-insensitive, matched against the clause before the claim; each must end with $."
-value = ['\b(?:as soon as|once|when|whenever|after|until|if|unless|before|assuming|provided)\b(?:\s+[\w#\x27-]+){0,3}?\s+(?:is|are|be|gets?|has|have)\b(?:\s+[\w#\x27-]+){0,2}?\s+(?:and|or)\s+$']
+doc = "A claim that is the second part of a condition or intent clause (rule 1): 'merge as soon as its work is reviewed and tests pass', 'once the PR is approved or CI is green'. The text before the claim opens with a condition word (as soon as, once, when, after, until, if ...), has a short subject (at most 3 words), a present-tense verb (is, are, be, get, has, have) and at most 2 more words, and ends with 'and' or 'or' right before the claim. A past-tense clause ('when CI started and tests pass') has no such verb and stays a claim. The same holds for a stated condition: 'on condition that the analysis and the owed tests pass', 'depends only on the listed tests passing'; only the condition's own short subject may stand between its opener and the claim, so 'on condition that X is done because the tests pass' stays a claim. Empty list turns the row off. Regular expressions, case-insensitive, matched against the clause before the claim; each must end with $."
+value = [
+  '\b(?:as soon as|once|when|whenever|after|until|if|unless|before|assuming|provided)\b(?:\s+[\w#\x27-]+){0,3}?\s+(?:is|are|be|gets?|has|have)\b(?:\s+[\w#\x27-]+){0,2}?\s+(?:and|or)\s+$',
+  '\bon\s+(?:the\s+)?condition\s+that\s+(?:(?:the|all|both|its|their)\s+)?(?:[\w#\x27-]+\s+){0,2}(?:(?:and|or)\s+(?:(?:the|all|both|its|their)\s+)?(?:[\w#\x27-]+\s+)?)?$',
+  '\bdepends?\s+(?:only\s+|solely\s+)?on\s+(?:(?:the|all|both|its|their)\s+)?(?:[\w#\x27-]+\s+)?$',
+]
 
 [claim_evidence.user_line_needle]
 doc = "Text a transcript line of a user message holds (the line filter of the tool count since the last owner prompt: claim-evidence-guard counts tool uses after the last user prompt that is not injected text, block_cap.injected_re)."
@@ -214,7 +222,20 @@ doc = "Why a claim hit is not a claim, judged from the words AFTER it (checked a
 value = [
   { reason = "planned", list = "claim_evidence.plan_after_res", before = "claim_evidence.plan_before_res" },
   { reason = "planned", before = "claim_evidence.plan_coord_before_res", hit = "claim_evidence.plan_coord_hit_re" },
+  { reason = "nonsoftware", list = "claim_evidence.kept_after_res", before = "claim_evidence.kept_before_res", hit = "claim_evidence.kept_hit_re" },
 ]
+
+[claim_evidence.kept_hit_re]
+doc = "The claim words a 'where it is kept' reading may cover (suppress_after row with `hit`): 'now live' without 'is' or 'are', where 'live' can be a verb. Rust regular expression, case-insensitive, matched against the claim."
+value = '^now\s+live$'
+
+[claim_evidence.kept_before_res]
+doc = "A plural subject directly before 'now live' ('they now live in the document', 'the rules now live in the config file'): 'live' is then a verb that says where something is kept. 'They're now live' and 'is now live' stay claims. Regular expressions, case-insensitive, matched against the sentence text before the claim; each must end with $."
+value = ['\b(?:they|these|those|both|all)\s+$', '\b(?:the|these|those|its|their|our|my|your|all|both)\s+(?:[\w-]+\s+){0,2}[\w-]+[^\Wsu]s\s+$']
+
+[claim_evidence.kept_after_res]
+doc = "The place of storage directly after 'now live' ('in the private document', 'in one table', 'under the docs folder'). A place software is shipped to ('in production', 'in the app', 'in the store') is not on the list, so it stays a claim. Regular expressions, case-insensitive, matched against the sentence text after the claim."
+value = ['^\s+(?:in|under|inside)\s+(?:(?:the|a|an|its|their|our|this|that|one)\s+)?(?:[\w./-]+\s+){0,2}(?:documents?|docs|files?|folders?|director(?:y|ies)|modules?|tables?|collections?|sections?|appendix)\b']
 
 [claim_evidence.plan_after_res]
 doc = "A next step after the claim (suppress_after): 'PR to develop, CI green, then merge' lists steps. The next step is a bare verb after 'then' within 120 characters of the claim in the same sentence ('then merge'; 'then merged' is a past claim and stays one). Regular expressions, case-insensitive, matched against the sentence text after the claim."
@@ -332,8 +353,20 @@ doc = "Attribution markers (GH #948): a claim after one of these in its own sent
 value = [
   '\b(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b(?:\s+[\w#-]+)?\s+(?:reports?|reported|says?|said|states?|stated|claims?|claimed|relays?|relayed|replied|replies|wrote|writes|mailed|messaged|confirms?|confirmed)\b',
   '\b[\w-]+\x27s\s+(?:mail|mails|message|messages|report|reports|note|notes|reply|replies|result|results|summary|handover)\s+(?:says?|said|states?|stated|reads?|shows?|showed|reports?|confirms?|confirmed|claims?)\b',
-  '\b(?:according\s+to|reported\s+by|relayed\s+by|relayed\s+from|mailed\s+by|sent\s+by)\s+(?:the\s+)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b',
+  '\b(?:according\s+to|reported\s+by|relayed\s+by|relayed\s+from|mailed\s+by|sent\s+by)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b',
 ]
+
+[claim_evidence.relay_after_res]
+doc = "Attribution markers that FOLLOW a claim in its own sentence: '(worker report: analyze clean)', ', according to the helper', ', the lane reports.'. They cover only the claim nearest before them, only when nothing of claim_evidence.relay_break_res or relay_after_gap_res stands between, and only a claim without a test count: a count needs the named agent's own message (claim_evidence.attribution_res). The marker must end its clause, so '(worker report pending)' and '(no worker report)' cover nothing. Empty list turns it off. Regular expressions, case-insensitive, matched against the sentence text after the claim."
+value = [
+  '\((?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:\x27s)?\s+(?:reports?|mail|message|notes?|results?)\s*[:,)]',
+  '(?:^|[,\s(])\s*(?:as\s+)?(?:according\s+to|per|reported\s+by|relayed\s+by)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:\x27s\s+(?:report|mail|message))?\s*(?:[.,;)]|$)',
+  ',\s*(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\s+(?:reports?|reported|says?|said|states?|stated|writes?|wrote|confirms?|confirmed)\s*(?:[.,;)]|$)',
+]
+
+[claim_evidence.relay_after_gap_res]
+doc = "Text between a claim and a marker that follows it (relay_after_res) that ends the marker's cover, beside relay_break_res: a joining word, a negation or a break, after which the marker speaks of something else ('Tests pass and PR 12 is merged, according to the lane' covers the merge only). Regular expressions, case-insensitive."
+value = ['\b(?:and|or|not|no|never)\b', '[,;()]|:(?:\s|$)']
 
 [claim_evidence.relay_line_end_re]
 doc = "What may follow a relay marker (relay_res) at the end of a heading or lead-in line for that line to cover the paragraph under it (GH #1333): only a colon, markup or space ('Lane A reports:', '## Lane A reports'). A verdict after the verb ('Codex review says GO with 2 nits:') makes the line the replier's own summary, not a relay heading. Rust regular expression, matched against the text after the marker."
@@ -352,13 +385,13 @@ doc = "Log reason for a claim whose paragraph or governing heading attributes th
 value = "attributed"
 
 [claim_evidence.attribution_res]
-doc = "Text that attributes a result to another agent or its report (#972 wave 2): 'Lane-reported results', 'lane-busy's report', 'the agent's numbers', 'the builder's run', 'reported by the lane'. Clears a claim together with unverified_scope_res in the same scope (the claim's paragraph plus its heading), or, in the claim's own sentence, when the named agent's notice or mail states the same count. Regular expressions, case-insensitive."
+doc = "Text that attributes a result to another agent or its report (#972 wave 2): 'Lane-reported results', 'lane-busy's report', 'the agent's numbers', 'the builder's run', 'reported by the lane'. Clears a claim together with unverified_scope_res in the same scope (the claim's paragraph plus its heading), or, in the claim's own sentence or in the line that leads into the list the claim stands in ('These are the lane's own figures.'), when the named agent's notice or mail states the same count. Regular expressions, case-insensitive."
 value = [
   '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)[- ]reported\b',
-  '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)(?:\x27s)?\s+(?:results?|numbers|report|figures|counts?|runs?)\b',
-  '\b[\w-]+\x27s\s+(?:report|results?|numbers|figures|counts?|runs?)\b',
+  '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)(?:\x27s)?\s+(?:own\s+)?(?:results?|numbers|report|figures|counts?|runs?)\b',
+  '\b[\w-]+\x27s\s+(?:own\s+)?(?:report|results?|numbers|figures|counts?|runs?)\b',
   '\b(?:reported|relayed)\s+by\s+(?:the\s+)?[\w-]+',
-  '\b(?:according\s+to|per)\s+(?:the\s+)?(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)\b',
+  '\b(?:according\s+to|per)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)\b',
 ]
 
 [claim_evidence.unverified_scope_res]
@@ -417,8 +450,12 @@ value = [
 ]
 
 [claim_evidence.msg_claim_what]
-doc = "Rule 1 headline. Placeholders: {claim} the claim kind, {quote} the words found."
+doc = "Rule 1 headline. Placeholders: {claim} the claim kind (claim_evidence.part_label for a pass count below its total), {quote} the words found."
 value = "\"{quote}\" ({claim}) has no matching check run this turn."
+
+[claim_evidence.part_label]
+doc = "What the rule 1 headline calls a pass count below its total ('261 of 263 tests passed'), in place of the claim row's id: such a reply reports failures, it does not say that the tests pass."
+value = "partial test count"
 
 [claim_evidence.msg_claim_instead]
 doc = "Rule 1 advice."
@@ -524,12 +561,16 @@ doc = "Files whose edit is no change to the work: anti-hall's own progress, hist
 value = ['(?:^|/)\.anti-hall/(?:progress|history|handovers)/', '^/(?:private/)?tmp/', '^/(?:private/)?var/folders/', '/scratchpad/']
 
 [claim_evidence.note_origins]
-doc = "The origin kinds the host writes on a row another agent caused: notice = a task notice, mail = a message of a peer session or agent. Only the host's origin marks such a row; its text never does."
+doc = "The origin kinds the host writes on a row another agent caused: notice = a task notice, mail = a message of a peer session or agent. Only the host's origin marks such a row; its text never does, except the banner of Orca mail (claim_evidence.orca_mail_re), for which the host writes no origin."
 value = { notice = "task-notification", mail = "peer" }
 
 [claim_evidence.note_needles]
 doc = "Text a transcript line of such a row holds (the line filter of the read; claim_evidence.note_origins)."
-value = ['"kind":"task-notification"', '"kind":"peer"']
+value = ['"kind":"task-notification"', '"kind":"peer"', 'From: ORCA_SESSION_ID:']
+
+[claim_evidence.orca_mail_re]
+doc = "The banner line Orca puts at the very start of a message it delivers as a user row or a queued prompt. Such a row is peer mail (claim_evidence.sw_orca_mail) of a sender whose name cannot be read: it backs a count only when the reply attributes it to a role ('the server lane'), never to a name. The same text in a command's output, inside a prompt or in the reply is no mail. Rust syntax."
+value = '\A\s*\x{2500}{2,}\s*From:\s*ORCA_SESSION_ID:\S[^\n]*\n'
 
 [claim_evidence.notice_id_re]
 doc = "The task id of a notice (the agent id of a helper). The first match counts: the host writes it before the agent's own words. Rust syntax."
@@ -564,7 +605,7 @@ value = [
 
 [claim_evidence.attribution_filler_re]
 doc = "Words of an attribution (claim_evidence.attribution_res) that name nobody. Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:the|a|an|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?)$'
+value = '^(?:the|a|an|its|their|that|this|own|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?)$'
 
 [claim_evidence.possessive_re]
 doc = "The possessive ending dropped from a word of an attribution before it is compared with a sender's name ('Hopper's'). Rust regular expression."
@@ -572,11 +613,11 @@ value = '[\x27\x{2019}]s$'
 
 [claim_evidence.attribution_role_re]
 doc = "A bare role word of an attribution: it names no particular agent, so any agent's notice or mail may carry the count. Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)$'
+value = '^(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)$'
 
 [claim_evidence.attribution_role_part_re]
 doc = "A name built on a role word ('AH-worker', 'lane-busy', 'lane-reported'): when no sender carries that name, it is read as the bare role. Rust regular expression, case-insensitive, matched against one whole word."
-value = '(?:^|-)(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)(?:-|$)'
+value = '(?:^|-)(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)(?:-|$)'
 
 [claim_evidence.attribution_none_re]
 doc = "An attribution that names no other agent ('today's run', 'its results', 'let's run', 'reported by me'). Rust regular expression, case-insensitive, matched against the attribution."

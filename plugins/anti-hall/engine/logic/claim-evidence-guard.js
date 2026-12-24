@@ -242,6 +242,17 @@ function ceRelayed(sent, a, scan, at) {
   return last >= 0 && ceAny(brk, text.slice(last)) === null;
 }
 
+// True when an attribution right after the claim names who reported it (claim_evidence.relay_after_res): '... (worker report: ...)', '...,
+// according to the helper'. Only a claim without a test count, and only the claim nearest before the marker (relay_break_res, relay_after_gap_res).
+function ceRelayedAfter(sent, hit, row) {
+  if (row.counts === true && ceClaimCount(sent.slice(hit[0], hit[1])) !== null) return false;
+  var tail = sent.slice(hit[1]), brk = ah.cfg('claim_evidence.relay_break_res').concat(ah.cfg('claim_evidence.relay_after_gap_res'));
+  return ah.cfg('claim_evidence.relay_after_res').some(function (re) {
+    var m = ah.re.find(re, 'i', tail);
+    return m !== null && ceAny(brk, tail.slice(0, m[0])) === null;
+  });
+}
+
 // True when a relay marker (claim_evidence.relay_res) ends `line` (only claim_evidence.relay_line_end_re may follow it).
 function ceLineRelay(line, marks) {
   var end = ah.cfg('claim_evidence.relay_line_end_re');
@@ -279,11 +290,11 @@ function ceFindClaims(scan, seen, max) {
         if (scoped === null) scoped = ceAttributedUnverified(ceScope(scan, at[k].at));
         if (scoped) why = { reason: ah.cfg('claim_evidence.attributed_reason'), chain: false };
       }
-      if (why === null && ceRelayed(sents[k], hits[h][0], scan, at[k].at)) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
+      if (why === null && (ceRelayed(sents[k], hits[h][0], scan, at[k].at) || ceRelayedAfter(sents[k], hits[h], row))) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
       if (why === null) {
         // words two rows share ('the process is live') are one claim: the first row's
         if (out.some(function (c) { return c.at === k && c.hit[1] > hits[h][0]; })) continue;
-        out.push({ row: row, quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k });
+        out.push({ row: row, quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan });
         if (out.length >= max) return out;
         continue;
       }
@@ -378,12 +389,14 @@ function ceBlockText(c) {
   return typeof c === 'string' ? c : Array.isArray(c) ? c.map(function (x) { return x && typeof x.text === 'string' ? x.text : ''; }).join('\n') : '';
 }
 
-// A row another agent caused: a task notice or peer mail, as a user row or a queued attachment, known only by the origin the HOST wrote
+// A row another agent caused: a task notice or peer mail, as a user row or a queued attachment, known by the origin the HOST wrote
 // (claim_evidence.note_origins), never by its text: {kind, id, who, text, pos}, else null. who names the sender (the notice's summary, the
-// mail's name fields); id is the first task id of a notice, which the host writes before the agent's own words.
+// mail's name fields); id is the first task id of a notice, which the host writes before the agent's own words. Orca mail has no origin and
+// is read by ceOrcaMail.
 function ceNote(e, pos) {
   var src = e.attachment && typeof e.attachment === 'object' ? e.attachment : e, o = src.origin, kinds = ah.cfg('claim_evidence.note_origins');
   var kind = o && typeof o === 'object' ? o.kind : o;
+  if (kind === undefined || kind === null) return ceOrcaMail(e, src, kinds.mail, pos);
   if (typeof kind !== 'string' || (kind !== kinds.notice && kind !== kinds.mail)) return null;
   var t = ceBlockText(src === e ? e.message && e.message.content : src.prompt), who = '', id = '';
   if (kind === kinds.notice) {
@@ -396,6 +409,17 @@ function ceNote(e, pos) {
     who = ah.cfg('claim_evidence.mail_who_fields').map(function (f) { return typeof o[f] === 'string' ? o[f] : ''; }).join(' ') + (mm ? ' ' + t.slice(mm[0], mm[1]) : '');
   }
   return { kind: kind, id: id, who: who, text: t, pos: pos };
+}
+
+// A message Orca delivered (claim_evidence.sw_orca_mail): a user row or queued prompt without an origin whose text OPENS with Orca's banner
+// (claim_evidence.orca_mail_re), as peer mail of a sender that cannot be named (blind), else null. A tool result, an assistant row and a
+// banner further inside a text are none.
+function ceOrcaMail(e, src, kind, pos) {
+  var c = src === e ? (e.type === 'user' && e.message ? e.message.content : null) : src.prompt;
+  if (!c || !ah.settings.bool('claim_evidence.sw_orca_mail')) return null;
+  if (Array.isArray(c) && c.some(function (b) { return b && b.type === 'tool_result'; })) return null;
+  var t = ceBlockText(c), m = ah.re.find(ah.cfg('claim_evidence.orca_mail_re'), '', t);
+  return m && m[0] === 0 ? { kind: kind, id: '', who: '', text: t.slice(m[1]), pos: pos, blind: true } : null;
 }
 
 // The evidence of one Stop, read at most once: the main transcript's rows, the helper runs already looked up (at most
@@ -485,18 +509,39 @@ function ceNames(t) {
   }).filter(function (w) { return !ah.re.test(filler, 'i', w); });
 }
 
-// Whom the claim's own sentence names as the source of its result (claim_evidence.attribution_res, with no relay_break_res word between the two):
-// the list of names, empty for a bare role ('the worker's run'); null when it names nobody.
+// The line that leads into the list the claim's line belongs to: the nearest line above that is no list item, in the item's paragraph or, when
+// the paragraph starts with the list, right above it. '' when the claim stands in no list item. {lead, own: the item's text before the claim}.
+function ceLeadIn(scan, at) {
+  var item = ah.cfg('claim_evidence.list_para_re'), from = scan.lastIndexOf('\n', at - 1) + 1, own = scan.slice(from, at);
+  if (!ah.re.find(item, '', scan.slice(from).split('\n')[0])) return { lead: '', own: own };
+  var ps = ceParaStart(scan, at), lines = scan.slice(ps, from).split('\n');
+  for (var i = lines.length - 1; i >= 0; i--) if (lines[i].trim() !== '' && !ah.re.find(item, '', lines[i])) return { lead: lines[i], own: own };
+  return { lead: scan.slice(0, ps).replace(/\s+$/, '').split('\n').pop(), own: own };
+}
+
+// Whom the claim's own sentence, or the line that leads into its list, names as the source of its result (claim_evidence.attribution_res, with
+// no relay_break_res word between the two): {names, role}, names empty for a bare role ('the worker's run'), role true when the words name a
+// role; null when nobody is named.
 function ceSource(claim) {
-  var list = ah.cfg('claim_evidence.attribution_res'), brk = ah.cfg('claim_evidence.relay_break_res'), sent = claim.sent;
+  var own = ceSourceIn(claim.sent, claim.hit);
+  if (own !== null) return own;
+  var g = ceLeadIn(claim.scan, claim.off + claim.hit[0]);
+  if (g.lead === '') return null;
+  var a = g.lead.length + 1 + g.own.length;
+  return ceSourceIn(g.lead + '\n' + g.own + claim.quote, [a, a + claim.quote.length]);
+}
+
+function ceSourceIn(sent, hit) {
+  var list = ah.cfg('claim_evidence.attribution_res'), brk = ah.cfg('claim_evidence.relay_break_res'), role = ah.cfg('claim_evidence.attribution_role_re');
   for (var i = 0; i < list.length; i++) {
     var all = ah.re.findAll(list[i], 'i', sent);
     for (var j = 0; j < all.length; j++) {
-      var gap = all[j][1] <= claim.hit[0] ? sent.slice(all[j][1], claim.hit[0]) : sent.slice(claim.hit[1], Math.max(claim.hit[1], all[j][0]));
+      var gap = all[j][1] <= hit[0] ? sent.slice(all[j][1], hit[0]) : sent.slice(hit[1], Math.max(hit[1], all[j][0]));
       var span = sent.slice(all[j][0], all[j][1]);
       if (ceAny(brk, gap) !== null || ah.re.test(ah.cfg('claim_evidence.attribution_none_re'), 'i', span)) continue;
       var words = ceNames(span);
-      if (words.length) return words.filter(function (w) { return !ah.re.test(ah.cfg('claim_evidence.attribution_role_re'), 'i', w); });
+      var names = words.filter(function (w) { return !ah.re.test(role, 'i', w); });
+      if (words.length) return { names: names, role: names.length < words.length };
     }
   }
   return null;
@@ -520,10 +565,12 @@ function ceNoteCounts(text0, row, n) {
 }
 
 // An attributed count ('63 of 82 tests green by the builder's run'): the named agent's own notice, mail or returned report states the same count.
-// A name picks the agents whose sender fields hold it; a bare role, or a role name no sender carries ('AH-worker'), any of them.
+// A name picks the agents whose sender fields hold it; a bare role, or a role name no sender carries ('AH-worker'), any of them; a role with a
+// qualifier no sender carries ('the server lane') the mail whose sender cannot be read (ceOrcaMail), never a readable sender with another name.
 function ceAttributedBacks(st, claim, want) {
-  var names = ceSource(claim), rows = ceMain(st);
-  if (names === null || rows === null) return false;
+  var source = ceSource(claim), rows = source === null ? null : ceMain(st);
+  if (rows === null) return false;
+  var names = source.names;
   var helpers = ah.cfg('claim_evidence.helper_result_tools'), fields = ah.cfg('claim_evidence.helper_who_fields'), notes = rows.notes.slice(), started = {};
   rows.uses.forEach(function (u) {
     if (helpers.indexOf(u.name) < 0 || u.err || u.aid === '') return;
@@ -535,6 +582,7 @@ function ceAttributedBacks(st, claim, want) {
     return names.every(function (w) { return who.indexOf(w) >= 0; });
   });
   if (!named.length && names.every(function (w) { return ah.re.test(ah.cfg('claim_evidence.attribution_role_part_re'), 'i', w); })) named = notes;
+  if (!named.length && source.role) named = notes.filter(function (n) { return n.blind === true; });
   return named.some(function (n) {
     var c = ceNoteCounts(n.text, claim.row, want.n);
     if (want.of === null) return c.full[want.n] === true;
@@ -706,6 +754,12 @@ function ceFigures(t) {
 function ceClaimCount(quote) {
   var f = ceFigures(quote);
   return f.length === 0 ? null : { n: f[0], of: f.length > 1 ? f[1] : null };
+}
+
+// What the headline calls a claim: its row id, or claim_evidence.part_label for a count below its total ('261 of 263 tests passed').
+function ceClaimLabel(claim) {
+  var c = claim.row.counts === true ? ceClaimCount(claim.quote) : null;
+  return c !== null && c.of !== null && c.n < c.of ? ah.cfg('claim_evidence.part_label') : claim.row.id;
 }
 
 // The pass ratios (claim_evidence.ratio_re) of a text: {full: {N} for N/N, part: {'N/M'} for unequal ones, rest: the text without them}, so
@@ -948,7 +1002,7 @@ function decide(p) {
       if (tools > 0 && cmds === null && claims[q].row.needs.length > 0) cmds = ceCommandsErr(st, tools);
       if (ceBacked(claims[q], st, tools, cmds, recap)) continue;
       claim = claims[q];
-      what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: claim.row.id, quote: text.clean(claim.quote) });
+      what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: ceClaimLabel(claim), quote: text.clean(claim.quote) });
     }
   }
   if (what === null) return 'allow';
