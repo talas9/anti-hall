@@ -1132,8 +1132,8 @@ doc = "GH #1356 slice 2: what makes a shell command more than one command (a cha
 value = "[;&|`<>()\\n]|\\$\\{"
 
 [ctxbudget.ah_block_what]
-doc = "The hard stop's first sentence. Placeholders: {usedK}, {k} (the hard stop, thousands of tokens), {tool}."
-value = "context is ~{usedK}K tokens, past the {k}K hard stop of this session: {tool} is refused."
+doc = "The hard stop's first sentence. The long order below it leaves it guardkit.limits.what_min characters, so it stays short. Placeholders: {usedK}, {k} (the hard stop, thousands of tokens), {tool}."
+value = "~{usedK}K, past the {k}K hard stop: {tool} is refused."
 
 [ctxbudget.ah_block_why]
 doc = "Why the hard stop refuses."
