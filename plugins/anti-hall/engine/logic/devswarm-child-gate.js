@@ -337,7 +337,7 @@ function cgOrcaMail(ctx, since) {
   var parents = agents.filter(function (a) { return a.worktree_id === parent && a.session_id; }).map(function (a) { return prefix + a.session_id; })
     .concat(terms.filter(function (t) { return t.worktree_id === parent && t.handle; }).map(function (t) { return t.handle; }));
   if (!parents.length) return none();
-  var mail = rows('msg.log', {}), byId = Object.create(null), run = ah.cfg('devswarm_gates.cg_orca_run_prefix');
+  var mail = rows(ah.cfg('devswarm_gates.cg_orca_log_op'), {}), byId = Object.create(null), run = ah.cfg('devswarm_gates.cg_orca_run_prefix');
   mail.forEach(function (m) { if (m.id) byId[m.id] = m; });
   var sent = mail.some(function (m) {
     if (own.indexOf(m.from) < 0 || !(Date.parse(m.at) >= since)) return false;

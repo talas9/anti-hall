@@ -2057,7 +2057,7 @@ doc = "Detail of that log line. Placeholder: {count} (sheds of this reason so fa
 value = "shed so far: {count}"
 |AH-END
 |AH-ENTRY-0
-workspace_gates.toml	32559	a954568e01378048c931f3c363764e19b7a96f16bff34a3cba004a81aa921acb
+workspace_gates.toml	32776	cc7648528b526adc67f323031f0e134f0b39bd3492cbae8f652ee966bcc1eba3
 # ah-engine shipped defaults for the DevSwarm gate checks (devswarm-child-gate, devswarm-parent-reply-tracker,
 # devswarm-child-drain). Format: see the header of engine.toml. The checks decide natively what the Node hooks decide (the role and
 # switch gates, the child's own mailbox through the mesh store, the stop budgets, the reply records); what they cannot read exactly
@@ -2544,6 +2544,10 @@ max = 20000
 [devswarm_gates.cg_orca_info_op]
 doc = "The harness op that reads one workspace record: the child Stop gate takes the child's parent workspace from it (devswarm_gates.sw_orca_mail)."
 value = "workspace.info"
+
+[devswarm_gates.cg_orca_log_op]
+doc = "The harness op that lists the messages sent and received: the child Stop gate looks there for a report to the parent workspace (devswarm_gates.sw_orca_mail)."
+value = "msg.log"
 
 [devswarm_gates.cg_orca_run_prefix]
 doc = "How an Orca mail address of a run starts: a child's reply to its parent may be addressed to the run."
