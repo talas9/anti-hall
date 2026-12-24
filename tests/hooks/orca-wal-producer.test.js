@@ -9,8 +9,9 @@ const path = require('path');
 const comp = '../../plugins/anti-hall-node/companion/';
 const readWal = require(comp + 'lib/devswarm-read-wal.js');
 const pull = require(comp + 'lib/devswarm-pull.js');
+const { tempDir } = require('./support/temp-dir.js');
 
-function mkHome() { return fs.mkdtempSync(path.join(os.tmpdir(), 'ah-orca-wal-')); }
+function mkHome() { return tempDir('ah-orca-wal-'); }
 
 test('the WAL keeps the producer through pending', () => {
   const dir = mkHome();

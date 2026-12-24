@@ -3,11 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { pokeOrEscalate } = require('../../plugins/anti-hall-node/companion/lib/recovery.js');
+const { tempDir } = require('./support/temp-dir.js');
 
-function scratch() { return fs.mkdtempSync(path.join(os.tmpdir(), 'ah-recovery-cmd-')); }
+function scratch() { return tempDir('ah-recovery-cmd-'); }
 
 function markerScript(dir) {
   const marker = path.join(dir, 'descriptor-command-ran');
