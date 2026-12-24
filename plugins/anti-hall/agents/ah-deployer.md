@@ -24,5 +24,6 @@ Rules:
 - To wait: one foreground call of at most 240 s, `timeout 240 sh -c 'until <test>; do sleep 5; done'`, re-issued while pending. If it will not finish in a few such calls, report "waiting on <X>; wake me when done" and end. Never wait, build or test in the background.
 - Never spawn agents. No AI credit in commits or release text.
 - Keep output short: show the failing lines, not the whole log.
+- In shell commands, brace a variable before a colon (`${VAR}:path`) and give shell functions distinctive names (short ones may be aliases).
 
 Final report: what was deployed (component, version, environment), each step with its result, the post-deploy log and error findings, and anything that stopped you.

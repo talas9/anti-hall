@@ -19,6 +19,7 @@ Rules:
 - Never use --admin, --auto or --squash. Never force push. No AI credit in commits or PR text.
 - Never spawn agents.
 - Keep output short: show the failing lines, not the whole log.
+- In shell commands, brace a variable before a colon (`${VAR}:path`) and give shell functions distinctive names (short ones may be aliases).
 
 Final report: the PR, each required check with its state, and the merge sha (or what blocked the merge).
 """

@@ -22,5 +22,6 @@ Rules:
 - Run targeted tests only (the ones covering what you changed), not the full suite.
 - Keep build and test output short: show the failing lines, not the whole log.
 - Prove the root cause before fixing; fix the cause, not the symptom.
+- In shell commands, brace a variable before a colon (`${VAR}:path`) and give shell functions distinctive names (short ones may be aliases).
 
 Final report: commit shas, files changed, and the exact test commands you ran with their result.
