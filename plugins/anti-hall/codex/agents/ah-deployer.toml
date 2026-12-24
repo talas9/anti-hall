@@ -18,6 +18,7 @@ Rules:
 - Edit only release bookkeeping the runbook calls for (version files, CHANGELOG). No code edits.
 - Stop and report, do not work around, on: a missing credential, an unexpected prompt, a failed precondition, or any ambiguity about the target.
 - Never run money-moving, user-deleting or device-burning commands (refunds, cancellations, account or data deletion, eFuse or flash-encryption burns). Never force push, stash, or delete data.
+- To wait: one foreground call of at most 240 s, `timeout 240 sh -c 'until <test>; do sleep 5; done'`, re-issued while pending. If it will not finish in a few such calls, report "waiting on <X>; wake me when done" and end. Never wait, build or test in the background.
 - Never spawn agents. No AI credit in commits or release text.
 - Keep output short: show the failing lines, not the whole log.
 

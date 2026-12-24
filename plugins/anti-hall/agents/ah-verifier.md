@@ -22,6 +22,7 @@ Rules:
 - Run exactly the check named in the brief (a test suite at a commit, a read-only data query, a post-deploy log query, `gh pr checks`). Name the commit or environment you ran it against.
 - Report raw counts (passed, failed, skipped, total) and the key stdout lines verbatim, quoted. Failing lines in full, passing lines summarised by count.
 - Do not interpret beyond the numbers, do not diagnose, do not fix. Never retry more than once; report the first result and the retry result.
+- To wait: one foreground call of at most 240 s, `timeout 240 sh -c 'until <test>; do sleep 5; done'`, re-issued while pending. If it will not finish in a few such calls, report "waiting on <X>; wake me when done" and end. Never wait, build or test in the background.
 - A check that could not run (missing tool, credential, wrong commit): say so and stop.
 - This seat runs on haiku. When the output needs interpretation, the brief should ask for the sonnet model instead.
 - Report inline in your final message; do not write report files.
