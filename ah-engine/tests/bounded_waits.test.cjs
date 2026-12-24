@@ -41,7 +41,7 @@ test('a wait written into a file or a message is no wait; one fed to a shell is'
 });
 
 test('the advice is a wait this check allows', () => {
-  const said = judge('sleep 600'), form = /Run (timeout .*?) or SendMessage/.exec(said);
+  const said = judge('sleep 600'), form = /instead: (timeout .*?) or SendMessage/.exec(said);
   assert.ok(form, said);
   passes(form[1]);
   assert.match(said, /SendMessage lead/);

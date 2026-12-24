@@ -378,8 +378,8 @@ doc = "What to do instead of a wait that detaches inside a timeout. Placeholders
 value = "Run the wait attached: `timeout {max} gh pr checks --watch`, or SendMessage lead \"waiting on <X>; wake me when done\"."
 
 [queued_wait.msg_instead_sleep]
-doc = "What to do instead of a long sleep or poll loop. Placeholders: {max} the part length (cache_wait.split_s). Kept under 115 characters so it stays inline (longer text is moved to a details file). It never says to simply end the turn: an idle subagent is not woken by a notification."
-value = "Run timeout {max} sh -c 'until grep END LOG;do sleep 5;done' or SendMessage lead \"waiting on <X>; wake me when done\""
+doc = "What to do instead of a long sleep or poll loop. Placeholders: {max} the part length (cache_wait.split_s). At most guardkit.limits.what characters, so the description stays whole beside it. It never says to simply end the turn: an idle subagent is not woken by a notification."
+value = "timeout {max} sh -c 'until grep END LOG;do sleep 5;done' or SendMessage lead \"waiting on <X>; wake me when done\""
 
 [queued_wait.msg_override]
 doc = "How the user can lift the block (shown on the last line)."
