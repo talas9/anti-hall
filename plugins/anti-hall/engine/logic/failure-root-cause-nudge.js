@@ -137,7 +137,7 @@ function fnReadOnlyVerbs(command) {
   if (!segs) return null;
   var table = ah.cfg('failure_nudge.read_only_verbs'), trivial = ah.cfg('expected_failure.trivial_verbs'), verbs = [];
   for (var i = 0; i < segs.length; i++) {
-    if (!segs[i].trim()) continue;
+    if (gk.re('expected_failure.comment_or_empty').test(segs[i].trim())) continue; // a comment runs nothing
     var sv = fnSimpleVerb(segs[i]);
     if (!sv) return null;
     if (Object.prototype.hasOwnProperty.call(table, sv.verb)) verbs.push(sv.verb);
@@ -170,7 +170,8 @@ function fnFailedPart(command) {
   if (gk.re('expected_failure.bail').test(command)) return null;
   var stmts = fnSplitTop(command.replace(/\\\n/g, ' '), [';', '\n']);
   if (!stmts) return null;
-  stmts = stmts.map(function (x) { return x.trim(); }).filter(Boolean);
+  var idle = gk.re('expected_failure.comment_or_empty');
+  stmts = stmts.map(function (x) { return x.trim(); }).filter(function (x) { return !idle.test(x); });
   if (stmts.length < 2) return null;
   var last = stmts[stmts.length - 1], links = fnSplitTop(last, ['&&', '||']);
   if (!links || links.length > 1 || gk.re('expected_failure.control').test(last)) return null;

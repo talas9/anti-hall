@@ -35,3 +35,11 @@ test('the last statement is named when its exit code is the one reported', () =>
   assert.match(nudge('mkdir -p a; make build', 'Exit code 2\nboom').advisory, /part of the command failed \(make build\)/);
   assert.match(nudge('a && make build', 'Exit code 2').advisory, /this command failed \(a && make build\)/);
 });
+
+test('a comment is no part of the command', () => {
+  for (const cmd of ['grep a f; # note', '# look\ngrep a f', 'grep a f\n# note', 'ls x\n  # note\ngrep a f']) assert.equal(nudge(cmd, 'Exit code 1'), 'allow', cmd);
+  const out = JSON.stringify(nudge('cd /x\nnpm test\n# note', 'Exit code 1'));
+  assert.match(out, /npm test/);
+  assert.doesNotMatch(out, /# note/);
+  assert.notEqual(nudge('npm test # grep', 'Exit code 1'), 'allow');
+});
