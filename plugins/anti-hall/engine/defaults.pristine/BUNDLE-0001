@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-agent_tracker.toml	98994	2770a3b9a32957acca6b4e5abe09bc859babc3af09a22af47e571e9c397b53cd
+agent_tracker.toml	100765	25f44a3d43bb0f7eacbc5b338b26a45171465a7c06bf42e2b44a695a024863d4
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
 # subagents and background tasks, workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
@@ -281,8 +281,8 @@ doc = "How long each kind of wake path keeps the session reachable, in milliseco
 value = { monitor = 1800000, persistent = 86400000, cron = 604800000, wakeup_slack = 300000 }
 
 [agent_tracker.patterns]
-doc = "Regular expressions (Rust syntax, case-insensitive) over a shell command: commit (a git commit) and test (a test run; the bare runners only as the whole program name) are matched on each command the call runs, once its keywords, assignments and wrappers are taken off (agent_tracker.runs), so `echo jest` is no test run (PR #1533); push (a git push, counted by the cost report); push, check and probe are matched per top-level segment of the engine shell splitter with quoted strings blanked and anchored at the program run, so `rg 'git commit' src` is no commit (PR #472 round 4), guard_fire (a tool result that carries an anti-hall guard block heading, counted by the cost report), test_pass (output that says tests passed), test_fail (output that says they failed; the bare FAILED is matched case-sensitively, so the `0 failed` of a passing cargo run is no failure), task_created (the result of a task-list create: captures the new task id), bg_started (the result of a background shell command: captures the task id whose end notice is awaited), ci_wait (a command that checks or watches CI), mail_wait (a timed wait for Orca mail and nothing else, matched on the call's label, tool name first: repeating it is no loop, T-1170), merge (a pull-request merge, counted as an outcome), deploy (a deploy command, counted as an outcome), build (a compile or check: cargo build, check, clippy, or an npm/go/make/flutter build), build_pass (output that shows it finished), build_fail (output that shows it failed), report_path (a file path that is a report: written under a scratchpad, reports or findings directory), check (a lint, format or type check whose success is an outcome), probe (a live probe of a device or service: its completed result is an outcome); check and probe are anchored at the program run (argv[0] after environment assignments and the lockf/nice/timeout/env/time wrappers) and, like shell_write, tested on the command with quoted strings blanked (burn.quoted_re), so `printf 'git diff --check'` is no check, shell_write (a file a shell command creates or appends: a redirect, tee, a download's output option; the first group that matched is the path), shell_write_skip (a written path that is no file of the agent: a device), owner_skip (the start of a user line that is not the owner talking: a task notice, a reminder block, a command echo, Orca mail headed `──── From: `)."
-value = { commit = '''^git\s+(?:(?:-[Cc]\s+\S+|-\S+)\s+)*commit(?:\s|$)''', push = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*push\\b", build = "\\b(cargo\\s+(build|check|clippy)|go\\s+build|flutter\\s+build|make\\s+build|npm\\s+run\\s+build)\\b", build_pass = "\\b(Finished|Compiling|Built target|build succeeded|Built)\\b", build_fail = "(error(\\[E\\d+\\])?:|could not compile|FAILED|build failed)", guard_fire = "⛔ anti-hall · [a-z0-9-]+:", test = '''^(?:cargo(?:\s+[+-]\S+)*\s+(?:test|nextest)(?:\s|$)|(?:go|flutter)\s+test(?:\s|$)|(?:npm\s+(?:run\s+)?|make\s+|node(?:\s+-\S+)*\s+--)test\b|(?:python[0-9.]*(?:\s+-\S+)*\s+-m\s+)?pytest(?:\s|$)|(?:jest|vitest)(?:\s|$))''', test_pass = "(\\btest result: ok\\b|\\b[0-9]+ passed\\b|\\bpass(ed)?\\b\\s*[0-9]+|\\ball tests passed\\b|^ok\\b)", task_created = "Task\\s*#?([A-Za-z0-9_-]+)\\s+created", bg_started = "running in background with ID:\\s*([A-Za-z0-9_-]+)", test_fail = "((?-i:\\bFAILED\\b)|\\b[1-9][0-9]* failed\\b|\\btest result: FAILED\\b|\\bfail\\s+[1-9])", ci_wait = "\\bgh\\s+(run\\s+(watch|view|list)|pr\\s+(checks|view|status)|api\\s+\\S*(check-runs|actions/runs))\\b", mail_wait = '''^\S+\s+(?:cd\s(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*&&\s*)?(?:\S*/)?orca\s+orchestration\s+check\s(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*(?:--wait\b(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*--timeout-ms\b|--timeout-ms\b(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*--wait\b)(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*(?:\|\s*(?:jq|tail|head|cat)\b(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*)*$''', merge = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*gh\\s+pr\\s+merge\\b|(?:^|[;&|(]\\s*)(?:hivecontrol|devswarm)\\s+workspace\\s+merge-into-source\\b", deploy = "(?:^|[;&|(]\\s*)(?:(?:bash|sh|python3?|node)\\s+)?(?:\\S*/)?(?:[\\w.-]*deploy[\\w.-]*|firebase\\s+deploy|npm\\s+run\\s+deploy\\S*|gcloud\\s+\\S+(?:\\s+\\S+)?\\s+deploy|vercel\\s+deploy)" , codex_job = '\btask-[A-Za-z0-9][A-Za-z0-9_-]*\b', report_path = "(?:^|/)(?:scratchpad|reports?|findings)/", check = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:cargo\s+fmt\b[^;&|]*--check|npm\s+run\s+(?:lint|typecheck|check)\b|npx\s+(?:eslint|tsc)\b|eslint\b|tsc\b|ruff\b|mypy\b|shellcheck\b|(?:\S*/)?ah-regen\b[^;&|]*--check|git\s+diff\b[^;&|]*--check|node\s+--check\b)''', probe = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:curl|wget|https?|nc|ssh|websocat|mosquitto_(?:pub|sub)|grpcurl|adb|ping)\s''', shell_write = '''(?:^|[^<>=-])\d?>>?\s*([^\s\x22\x27&;|<>()][^\s\x22\x27;|<>()]*)|\btee\s+(?:-a\s+)?([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)|\b(?:curl|wget)\b[^;&|]*\s(?:-o|-O|--output)\s+([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)''', shell_write_skip = '''^/dev/|^&''', owner_skip = "^\\s*(?:<(?:task-notification|system-reminder|local-command|user-prompt-submit-hook|cross-session-message)|─{2,}\\s*From:\\s)" }
+doc = "Regular expressions (Rust syntax, case-insensitive) over a shell command: commit (a git commit) and test (a test run; the bare runners only as the whole program name) are matched on each command the call runs, once its keywords, assignments and wrappers are taken off (agent_tracker.runs), so `echo jest` is no test run (PR #1533); push (a git push, counted by the cost report); push, check and probe are matched per top-level segment of the engine shell splitter with quoted strings blanked and anchored at the program run, so `rg 'git commit' src` is no commit (PR #472 round 4), guard_fire (a tool result that carries an anti-hall guard block heading, counted by the cost report), test_pass (output that says tests passed), test_fail (output that says they failed; the bare FAILED is matched case-sensitively, so the `0 failed` of a passing cargo run is no failure), task_created (the result of a task-list create: captures the new task id), bg_started (the result of a background shell command: captures the task id whose end notice is awaited), ci_wait (a command that checks or watches CI), mail_wait (a timed wait for Orca mail and nothing else, matched on the call's label, tool name first: repeating it is no loop, T-1170), merge (a pull-request merge, counted as an outcome), deploy (a deploy command, counted as an outcome), build (a compile or check: cargo build, check, clippy, or an npm/go/make/flutter build), build_pass (output that shows it finished), build_fail (output that shows it failed), report_path (a file path that is a report: written under a scratchpad, reports or findings directory), check (a lint, format or type check whose success is an outcome), probe (a live probe of a device or service: its completed result is an outcome); check and probe are anchored at the program run (argv[0] after environment assignments and the lockf/nice/timeout/env/time wrappers) and, like shell_write, tested on the command with quoted strings blanked (burn.quoted_re), so `printf 'git diff --check'` is no check, shell_write (a file a shell command creates or appends: a redirect, tee, a download's output option; the first group that matched is the path), shell_write_skip (a written path that is no file of the agent: a device), owner_skip (the start of a user line that is not the owner talking: a task notice, a reminder block, a command echo, Orca mail and its announcement, a wake-watch line, a message of another agent or session, a mesh inbox tick)."
+value = { commit = '''^git\s+(?:(?:-[Cc]\s+\S+|-\S+)\s+)*commit(?:\s|$)''', push = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*push\\b", build = "\\b(cargo\\s+(build|check|clippy)|go\\s+build|flutter\\s+build|make\\s+build|npm\\s+run\\s+build)\\b", build_pass = "\\b(Finished|Compiling|Built target|build succeeded|Built)\\b", build_fail = "(error(\\[E\\d+\\])?:|could not compile|FAILED|build failed)", guard_fire = "⛔ anti-hall · [a-z0-9-]+:", test = '''^(?:cargo(?:\s+[+-]\S+)*\s+(?:test|nextest)(?:\s|$)|(?:go|flutter)\s+test(?:\s|$)|(?:npm\s+(?:run\s+)?|make\s+|node(?:\s+-\S+)*\s+--)test\b|(?:python[0-9.]*(?:\s+-\S+)*\s+-m\s+)?pytest(?:\s|$)|(?:jest|vitest)(?:\s|$))''', test_pass = "(\\btest result: ok\\b|\\b[0-9]+ passed\\b|\\bpass(ed)?\\b\\s*[0-9]+|\\ball tests passed\\b|^ok\\b)", task_created = "Task\\s*#?([A-Za-z0-9_-]+)\\s+created", bg_started = "running in background with ID:\\s*([A-Za-z0-9_-]+)", test_fail = "((?-i:\\bFAILED\\b)|\\b[1-9][0-9]* failed\\b|\\btest result: FAILED\\b|\\bfail\\s+[1-9])", ci_wait = "\\bgh\\s+(run\\s+(watch|view|list)|pr\\s+(checks|view|status)|api\\s+\\S*(check-runs|actions/runs))\\b", mail_wait = '''^\S+\s+(?:cd\s(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*&&\s*)?(?:\S*/)?orca\s+orchestration\s+check\s(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*(?:--wait\b(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*--timeout-ms\b|--timeout-ms\b(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*--wait\b)(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*(?:\|\s*(?:jq|tail|head|cat)\b(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*)*$''', merge = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*gh\\s+pr\\s+merge\\b|(?:^|[;&|(]\\s*)(?:hivecontrol|devswarm)\\s+workspace\\s+merge-into-source\\b", deploy = "(?:^|[;&|(]\\s*)(?:(?:bash|sh|python3?|node)\\s+)?(?:\\S*/)?(?:[\\w.-]*deploy[\\w.-]*|firebase\\s+deploy|npm\\s+run\\s+deploy\\S*|gcloud\\s+\\S+(?:\\s+\\S+)?\\s+deploy|vercel\\s+deploy)" , codex_job = '\btask-[A-Za-z0-9][A-Za-z0-9_-]*\b', report_path = "(?:^|/)(?:scratchpad|reports?|findings)/", check = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:cargo\s+fmt\b[^;&|]*--check|npm\s+run\s+(?:lint|typecheck|check)\b|npx\s+(?:eslint|tsc)\b|eslint\b|tsc\b|ruff\b|mypy\b|shellcheck\b|(?:\S*/)?ah-regen\b[^;&|]*--check|git\s+diff\b[^;&|]*--check|node\s+--check\b)''', probe = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:curl|wget|https?|nc|ssh|websocat|mosquitto_(?:pub|sub)|grpcurl|adb|ping)\s''', shell_write = '''(?:^|[^<>=-])\d?>>?\s*([^\s\x22\x27&;|<>()][^\s\x22\x27;|<>()]*)|\btee\s+(?:-a\s+)?([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)|\b(?:curl|wget)\b[^;&|]*\s(?:-o|-O|--output)\s+([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)''', shell_write_skip = '''^/dev/|^&''', owner_skip = "^\\s*(?:<(?:task-notification|system-reminder|local-command|user-prompt-submit-hook|cross-session-message|teammate-message|agent-message)|─{2,}\\s*From:\\s|\\[Orca: \\d+ messages?\\b|\\[wake-watch\\]|Goal check-in:|Stop hook feedback:|Another (?:Claude|Codex) session sent a message|You have \\d+ orchestration messages?\\b|\\S*ah-engine\\s+mesh\\s+inbox\\s+tick\\b)" }
 
 [agent_tracker.words]
 doc = "Words left out when a step is compared with the work done (drift), as one list; the split characters that cut a path or command into words."
@@ -633,6 +633,21 @@ value = { stale_calls = 25, untracked_calls = 15, inprogress_ms = 900000, tasks_
 [nudges.lead_wait]
 doc = "Lead waiting on finished teammates (signal lead_waiting_on_done, switched with nudges.compliance): min_ms: how long a main or workspace session has been idle (turn ended, nothing running, no Monitor or background job) with finished teammates still holding work for it (an open task they own, or a result newer than its last word) before the wake row. states: the teammate states that count as finished (agent_tracker.states keys). shown: most teammate names listed; joiner: between them. order_after: reminders already sent about this lead before the text turns from advice into an order; the cooldown in agent_tracker.cooldowns bounds the spacing, so a lead that ignores it is told again every cooldown, never left silent."
 value = { min_ms = 600000, states = ["done"], shown = 4, joiner = ", ", order_after = 2 }
+
+[nudges.parallel_parked]
+doc = "Wording (regular expressions, any one) that says an open item is set aside and is no work to dispatch: a marker word at the start, in brackets or after a dash or colon, or a wait for the owner or the user. A reply heading that matches opens no gap list, a matching bullet is left out of it, and a task whose subject matches is not dispatchable. The bare words are no marker, so work about deferred or parked things still counts."
+value = [
+  '(?i)^\W*(parked|deferred|postponed|on[ -]hold|blocked[ -]external)\b\**\s*([:\]—–]|- |$)',
+  '(?i)[(\[][^)\]]*\b(parked|deferred|postponed|on[ -]hold|blocked[ -]external|next session|your (call|decision)|owner.?s? (call|decision))\b[^)\]]*[)\]]',
+  '(?i)([:;,—–]| -)\s*(parked|deferred|postponed|on[ -]hold|blocked[ -]external|next session|your (call|decision)|owner.?s? (call|decision))\b',
+  '(?i)\b(is|are|stays|remains|kept) (parked|deferred|postponed|on hold|blocked external)\b',
+  '(?i)\b(waiting (for|on)|awaiting|awaits|needs|pending) ((the )?owner\b|you\b|your\b)',
+  '(?i)\b(for|in) (the |a )?(next|later) session\W*$',
+]
+
+[nudges.owner_match]
+doc = "How a task's owner text is read when it is matched against agents: parenthesized notes are dropped and the rest is split at these separators; each part is then compared whole with an agent's shown name, launch name or id. The whole owner text is compared as well."
+value = { separators = [",", "+", "&", " and "] }
 
 [agent_tracker.workspace_self_wake]
 doc = "Signals about a workspace session itself that routed to its coordinator only (a mesh row to its parent) and are also written to the workspace's own wake feed, so the idle workspace hears them (a background task of its own ended, it idles on an open task)."
@@ -2118,7 +2133,7 @@ doc = "The step that clears an ambiguous wrapper parse block."
 value = "use explicit wrapper options and command arguments."
 |AH-END
 |AH-ENTRY-0
-burn.toml	34750	42d115c2df9058fe716b2781320b17b89e066dc707c9ef4f73e1893bd9e1dc0f
+burn.toml	36639	2515952db83afdf34fc98ac26f68836cb4d901befe5d837382e6aaab4609eca9
 # Burn breaker (GH #270): tokens spent versus outcome. The agent tracker (src/agents/signals.rs) counts the tokens an agent spent since its
 # last outcome (a commit, a finished step, a passing check, a new file) inside the waste window. Soft line: warn the agent through its
 # next tool-call context and notify the coordinator's wake feed. Hard line: the `burn-breaker` check (engine/logic/burn-breaker.js,
@@ -2147,15 +2162,27 @@ doc = "Hard line: tokens spent since the last outcome, within the waste window, 
 value = 3000000
 
 [burn.doubt]
-doc = "Classification doubt (GH #458): while a tool call of one of these classes (agent_tracker.patterns: a build waiting on or holding the build lock, or a test run, which is class `test` and spends minutes in a compile and a suite) is still in flight the agent waits on work, so the tracker withholds the pause marker; the hard flag and its nudge stay. max_ms: a call (or a background build task with no end notice yet) older than this no longer counts, so an interrupted call cannot withhold the pause for ever. metric/label/building: the counter, its label and the reason value it is counted under. In the breaker check an error while judging a call allows it (counted as burn_breaker_bypass kind=doubt)."
-value = { classes = ["build", "test"], metric = "burn_pause_withheld", label = "reason", building = "building", soft = "soft", max_ms = 2700000 }
+doc = "Classification doubt (GH #458): while a tool call of one of these classes (agent_tracker.patterns: a build waiting on or holding the build lock, or a test run, which is class `test` and spends minutes in a compile and a suite) is still in flight the agent waits on work, so the tracker withholds the pause marker; the hard flag and its nudge stay. max_ms: a call (or a background build task with no end notice yet) older than this no longer counts, so an interrupted call cannot withhold the pause for ever. Only a call in the foreground is free of a spend limit: a background build or test withholds the pause within burn.wait_hold_max_spend. metric/label/building: the counter, its label and the reason value it is counted under. In the breaker check an error while judging a call allows it (counted as burn_breaker_bypass kind=doubt)."
+value = { classes = ["build", "test"], metric = "burn_pause_withheld", label = "reason", building = "building", soft = "soft", background = "background", committed = "committed", max_ms = 2700000 }
 
 [burn.soft_hold]
-doc = "The burn episode (PR #472): it starts at the last hard outcome (progress: a commit, push, passing test or check, finished step, new file, a file the shell wrote for the first time) or when the agent is first seen. Inside a live episode a build still in flight (burn.doubt) or a soft outcome within hold_ms (a completed live probe, a shell write to a file already written; agent_tracker.patterns probe, shell_write) holds off the pause (the hard flag and its nudge stay). Every soft outcome and every build launch is one event of the episode; once it has had more than cap events or lasted episode_ms the pause fires whatever follows, until a hard outcome starts a new episode (a polling loop or an endless chain of builds of any pace is paused)."
+doc = "The burn episode (PR #472): it starts at the last hard outcome (progress: a commit, push, passing test or check, finished step, new file, a file the shell wrote for the first time) or when the agent is first seen. Inside a live episode a build still in flight (burn.doubt; a background one within burn.wait_hold_max_spend) or a soft outcome within hold_ms (a completed live probe, a shell write to a file already written; agent_tracker.patterns probe, shell_write) holds off the pause (the hard flag and its nudge stay). Every soft outcome and every build launch is one event of the episode; once it has had more than cap events or lasted episode_ms the pause fires whatever follows, until a hard outcome starts a new episode (a polling loop or an endless chain of builds of any pace is paused)."
 value = { hold_ms = 600000, cap = 6, episode_ms = 1800000 }
 
+[burn.wait_hold]
+doc = "Switch agents.burnHoldBackground (default on): no pause while the subagent waits on a running command, also after burn.soft_hold.episode_ms has passed: a build or test in the foreground, or a background command within burn.wait_hold_max_spend. A job counts for burn.doubt.max_ms at most and the episode's cap (burn.soft_hold.cap) still ends the hold; background commands that are no build, test, check, probe or write have the same cap of their own."
+value = { section = "agents", key = "burnHoldBackground", env = "ANTIHALL_BURN_HOLD_BACKGROUND", option = "", default = true }
+
+[burn.wait_hold_max_spend]
+doc = "Most tokens (weighted like burn.soft_tokens_no_outcome) a subagent may spend and still count as waiting on a background command, a build or test included: since that command started, and since a background command first withheld the pause after the last outcome (one allowance for chained commands). More is work, and the running command holds nothing. Applies with burn.wait_hold off too."
+value = 1500000
+
+[burn.recent_commit_setting]
+doc = "Setting agents.burnRecentCommitMinutes (default 20, 0 = off, at most 30): after a commit that changed the tree, the waste sensor's hard mark pauses nothing for this many minutes. The token line is not affected: it restarts at the commit."
+value = { section = "agents", key = "burnRecentCommitMinutes", env = "ANTIHALL_BURN_RECENT_COMMIT_MINUTES", option = "", min = 0, max = 30, default = 20 }
+
 [metric.burn_pause_withheld]
-doc = "Ticks the agent tracker held the hard burn flag but withheld the pause marker, by reason (building: a build call still in flight; soft: a recent soft outcome within burn.soft_hold). The nudge still goes out (GH #458)."
+doc = "Ticks the agent tracker held the hard burn flag but withheld the pause marker, by reason (building: a build or test still in flight; soft: a recent soft outcome within burn.soft_hold; background: waiting on a running background command (burn.wait_hold); committed: a commit within burn.recent_commit_setting, waste sensor only). The nudge still goes out (GH #458)."
 value = { kind = "counter", unit = "ticks", labels = ["reason"] }
 
 [metric.burn_breaker_paused]
@@ -2284,11 +2311,11 @@ value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {
 
 [burn.msg_hard_withheld_readonly]
 doc = "Hard advisory of a read-only role while the pause is withheld because a build is still in flight (burn.doubt): the read-only twin of burn.msg_hard_withheld. Placeholders: {agent}, {kind}, {tokens}, {window}."
-value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build or test run is still in flight or it just produced output, so its tool calls are not paused yet; report findings soon."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build, test or background command is still running or it just produced output, so its tool calls are not paused yet; report findings soon."
 
 [burn.msg_hard_withheld]
 doc = "Hard advisory while the pause is withheld because a build is still in flight (burn.doubt): delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
-value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. A build or test run is still in flight or it just produced output, so its tool calls are not paused yet; commit what works soon."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. A build, test or background command is still running or it just produced output, so its tool calls are not paused yet; commit what works soon."
 
 [burn.msg_what]
 doc = "Heading of the block. Placeholders: {tokens} the tokens spent since the last outcome."
@@ -2575,120 +2602,4 @@ value = "both name {ref}"
 [chain_of_command.why_branch]
 doc = "The {why} when the branch is shared. Placeholder: {branch}."
 value = "same branch {branch}"
-|AH-END
-|AH-ENTRY-0
-channel_ratchet.toml	7878	cbdf6c0de89a4c273475f91d08c7fda8fc691c2ea762a5e98e49f08c5e31a1bc
-# The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
-# on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
-# (the recorded answers of the golden corpus tests/golden/<check>.jsonl through the dispatcher's own combiner, the rule engine's
-# note for every event, and the health advisory merge) and fails when text lands on an invisible channel that is not listed below.
-# The list is a ratchet: it may only shrink. The test also fails when a listed offender no longer offends (remove its row) and
-# when a check/event pair that has no recorded advisory is not listed as unexercised (or is listed and now has one).
-#
-# Channels the model can read (docs/KB-claude-code-hooks.md): a block reason (exit 2 stderr, `decision: block`, a PreToolUse deny) on a
-# blocking event, `additionalContext` on an event that takes it, plain stdout (exit 0) on an event where it is context
-# (`dispatch.plain_context_events`). Channels it cannot read: `systemMessage` (a warning for the user), stderr on exit 0, stdout on
-# exit 0 anywhere else, `additionalContext` on an event that ignores it. Reaching the model through a Stop `additionalContext`
-# is the plan v2 F5 lab result (the KB marks the docs claim unresolved); C1 moves the Stop notes there.
-
-[channel_ratchet.context_events]
-doc = "Events whose hookSpecificOutput.additionalContext reaches the model (KB-claude-code-hooks.md table, additionalContext column; Stop per plan v2 F5)."
-value = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted", "Stop", "PostCompact"]
-
-[channel_ratchet.block_events]
-doc = "Events where a block reason (exit 2 stderr, decision block, a PreToolUse deny) is shown to the model."
-value = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "SubagentStop", "TaskCreated", "TaskCompleted"]
-
-[channel_ratchet.offenders]
-doc = "Today's offenders: text a check emits on a channel the model cannot read. One row per check, event and channel. Only ever removed from (the fix is plan v2 C1/C2); a new offender fails the test, so does a row that no longer offends."
-value = [
-  { check = "devswarm-child-gate", event = "Stop", channel = "stderr" },
-  { check = "health-advisory", event = "PostToolUseFailure", channel = "systemMessage" },
-  { check = "health-advisory", event = "PreCompact", channel = "systemMessage" },
-  { check = "health-advisory", event = "SessionEnd", channel = "systemMessage" },
-  { check = "health-advisory", event = "Stop", channel = "systemMessage" },
-  { check = "health-advisory", event = "SubagentStop", channel = "systemMessage" },
-  { check = "health-advisory", event = "TaskCompleted", channel = "systemMessage" },
-  { check = "health-advisory", event = "TaskCreated", channel = "systemMessage" },
-  { check = "rule-engine", event = "Stop", channel = "systemMessage" },
-  { check = "task-guard", event = "Stop", channel = "stderr" },
-  { check = "tasklist-guard", event = "Stop", channel = "stderr" },
-]
-
-[channel_ratchet.user_only]
-doc = "Text a check says to the USER by design (a banner), not a model-facing advisory: it is not an offender, but the row must say why and the check must still speak on that channel (otherwise the row is removed)."
-value = [
-  { check = "session-banner", event = "SessionStart", channel = "systemMessage", why = "one line for the user at session start (ui.banner, session-banner.js header: shown to the user), nothing the model must act on" },
-]
-
-[channel_ratchet.unexercised]
-doc = "Check and event pairs of the dispatch table that have no recorded advisory in the golden corpus, so the test cannot see them. Only ever removed from, by adding a golden case or a fixture; a pair added here hides a check from the test. The one exception: a check whose result path on that event can only answer allow, with no output (burn-breaker on PostToolUse and PostToolUseFailure), has nothing a case could record, so its pair is listed when the event is registered."
-value = [
-  { check = "advisor-guard", event = "PostToolUse" },
-  { check = "cm-worker-role", event = "SessionStart" },
-  { check = "advisor-guard", event = "PostToolUseFailure" },
-  { check = "advisor-guard", event = "PreToolUse" },
-  { check = "advisor-guard", event = "Stop" },
-  { check = "afk-mode", event = "PostToolUse" },
-  { check = "afk-mode", event = "PreToolUse" },
-  { check = "afk-mode", event = "Stop" },
-  { check = "afk-mode", event = "UserPromptSubmit" },
-  { check = "agent-reminders", event = "PostToolUse" },
-  { check = "agent-reminders", event = "UserPromptSubmit" },
-  { check = "api-guard", event = "PreToolUse" },
-  { check = "auto-rotate", event = "Stop" },
-  { check = "burn-breaker", event = "PostToolUse" },
-  { check = "burn-breaker", event = "PostToolUseFailure" },
-  { check = "burn-breaker", event = "PreToolUse" },
-  { check = "claim-evidence-guard", event = "Stop" },
-  { check = "claim-ledger", event = "Stop" },
-  { check = "context-pct-writer", event = "PostCompact" },
-  { check = "context-pct-writer", event = "PostToolUse" },
-  { check = "context-pct-writer", event = "Stop" },
-  { check = "context-pct-writer", event = "UserPromptSubmit" },
-  { check = "devswarm-child-drain", event = "PostToolUse" },
-  { check = "devswarm-child-turn", event = "UserPromptSubmit" },
-  { check = "devswarm-parent-gate", event = "Stop" },
-  { check = "devswarm-parent-reply-tracker", event = "PostToolUse" },
-  { check = "tab-open-record", event = "PostToolUse" },
-  { check = "devswarm-rt-advisory", event = "UserPromptSubmit" },
-  { check = "dispatch-tier", event = "PostToolUse" },
-  { check = "emit-dedupe-reset", event = "SessionStart" },
-  { check = "engine-role-guard", event = "PreToolUse" },
-  { check = "engine-role-note", event = "SessionStart" },
-  { check = "engine-role-note", event = "SubagentStart" },
-  { check = "gh-rt-advisory", event = "UserPromptSubmit" },
-  { check = "git-audit", event = "PostToolUse" },
-  { check = "handover-hygiene", event = "SessionStart" },
-  { check = "jev-weekly-scorecard", event = "SessionStart" },
-  { check = "lane-test-guard", event = "PreToolUse" },
-  { check = "merge-side-pick", event = "PostToolUse" },
-  { check = "phase-tracker", event = "PreToolUse" },
-  { check = "precompact-snapshot", event = "PreCompact" },
-  { check = "procwatch-advisory", event = "PreToolUse" },
-  { check = "procwatch-advisory", event = "SessionStart" },
-  { check = "procwatch-advisory", event = "UserPromptSubmit" },
-  { check = "push-cadence", event = "PreToolUse" },
-  { check = "queued-wait-guard", event = "PreToolUse" },
-  { check = "reply-length-guard", event = "Stop" },
-  { check = "repair-on-reload", event = "SessionStart" },
-  { check = "repair-on-reload", event = "UserPromptSubmit" },
-  { check = "rule-digest", event = "SessionStart" },
-  { check = "session-end-mcp-reaper", event = "SessionEnd" },
-  { check = "session-summary", event = "SessionEnd" },
-  { check = "speculation-judge", event = "Stop" },
-  { check = "swarm-guard", event = "PreToolUse" },
-  { check = "switch-notice", event = "PreToolUse" },
-  { check = "switch-notice", event = "UserPromptSubmit" },
-  { check = "task-lifecycle-log", event = "TaskCompleted" },
-  { check = "task-lifecycle-log", event = "TaskCreated" },
-  { check = "task-pair-guard", event = "PostToolUse" },
-  { check = "task-pair-guard", event = "PreToolUse" },
-  { check = "task-pair-guard", event = "Stop" },
-  { check = "tasklist-hygiene", event = "PostToolUse" },
-  { check = "tasklist-hygiene", event = "PreToolUse" },
-  { check = "uncommitted-guard", event = "PostToolUse" },
-  { check = "uncommitted-guard", event = "PreToolUse" },
-  { check = "wide-search-guard", event = "PreToolUse" },
-]
 |AH-END

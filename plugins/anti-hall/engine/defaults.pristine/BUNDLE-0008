@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-git.toml	96604	a9daa49b8f8de2a8105f6520a21bcc66b4a0fe734456af52d136fae570691eed
+git.toml	97531	031e13b5c612063d07f64546b1cdf589961327a2d223995ff96ce65c33b5e2ae
 # ah-engine shipped defaults for the built-in `git` check (a port of the git-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, limit, timeout, setting name and block-message text of the check lives
@@ -1122,6 +1122,22 @@ value = "\\.(?:sh|bash|zsh|ksh|py|rb|pl|js|mjs|cjs|ts)$"
 doc = "What precedes a path in the same Bash call when the call writes that file (a redirection, tee, chmod, cp, mv or ln onto it); the escaped path is appended. A script run directly by a path that is not on disk is named in the unchecked advisory only when the call writes it first."
 value = "(?:>>?|\\btee\\b(?:\\s+-\\S+)*|\\bchmod\\b(?:\\s+\\S+)?|\\b(?:cp|mv|ln)\\b(?:\\s+-\\S+)*\\s+\\S+)\\s*['\"]?"
 
+[git.script_written_end_re]
+doc = "What must follow the path matched by git.script_written_prefix_re: the end of the word, so writing x.sh.log or x/y is not writing x."
+value = "(?![^\\s'\";&|()<>])"
+
+[git.script_writer_verbs]
+doc = "Commands whose quoted-heredoc output, redirected with > onto a script the same call then runs, is read as that script's text."
+value = ["cat"]
+
+[git.script_mode_verbs]
+doc = "Commands that may name a script between its writing and its run without changing its text."
+value = ["chmod"]
+
+[git.script_written_risk_re]
+doc = "A script this same call writes and runs is passed over in silence only when its text does not match this: nothing in it commits, pushes or otherwise publishes. A match keeps script_unchecked_advisory."
+value = '\b(?:commit(?:-tree)?|push|send-pack)\b|\bgit\b[^\n]*(?:\b(?:am|tag|merge|pull|revert|rebase|cherry-pick)\b|\$)|\bgh\b[^\n]*\b(?:merge|create|comment|edit)\b'
+
 [git.script_unchecked_advisory]
 doc = "Advisory when a script a Bash call runs by path could not be read (missing, over script_scan_max_bytes, or not a literal path): it is let through unchecked. Placeholder: {file}."
 value = "anti-hall: the script {file} was not checked for AI credit lines (missing, too large or not a literal path); check it yourself before it commits or pushes."
@@ -1851,7 +1867,7 @@ doc = "How merge readiness names itself in the action log: the feature, its two 
 value = { feature = "merge_ready", notify = "notify", merge = "merge", mistake_reverted = "merged_then_reverted", detail_reverted = "a commit on the base branch reverts the merged pull request", mistake_ci = "base_ci_red_after_merge", detail_ci = "checks of the merge commit failed on the base branch", out_of_scope = "not a DevSwarm workspace pull request (github_rt.ready_auto_merge_scope = workspaces)", live_recheck_failed = "a ready condition no longer held at the live re-check", head_moved = "the head commit changed since the ready edge" }
 |AH-END
 |AH-ENTRY-0
-guard_rules.toml	48707	0de497eceb866bd6ea4c1a0bb67fd3046a420ce0bb325840ca9016db724ed2c3
+guard_rules.toml	49085	ae7bcafdfee5b2311f44bd6c44276ee2b4f39df376403ad635429412d3f4b1eb
 [guard_rules.rules]
 doc = "Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test."
 value = [
@@ -2034,9 +2050,11 @@ value = [
   { id = "task_window.dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_dup" },
   { id = "task_window.full", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_full" },
   { id = "task_window.existing", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_existing" },
+  { id = "task_window.existing_waiting", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_existing_waiting" },
   { id = "task_window.live_as", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_live_as" },
   { id = "task_window.ranked", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_ranked" },
   { id = "task_window.projection_failed", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_projection_failed" },
+  { id = "task_window.moved", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_moved" },
   { id = "task_window.projection_foreign", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_projection_foreign" },
   { id = "task_window.order", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_order" },
   { id = "task_window.owner", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_owner" },
@@ -2045,6 +2063,7 @@ value = [
   { id = "task_window.drift", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_drift" },
   { id = "task_window.import", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_import" },
   { id = "task_window.backlog_dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_backlog_dup" },
+  { id = "task_window.backlog_kept", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_backlog_kept" },
   { id = "task_window.backlog_unsaved", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_backlog_unsaved" },
   { id = "task_window.save_failed_window", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_save_failed_window" },
   { id = "cache_wait.bash", setting = "", tier = "skill", source = "cache_wait.msg_what_bash" },
@@ -3053,7 +3072,7 @@ doc = "The order in which the host writes the keys of a tool output object (Clau
 value = ["stdout", "stderr", "interrupted", "isImage", "noOutputExpected", "backgroundTaskId", "timedOutAfterMs", "backgroundCwdHint", "bashEditDiff"]
 |AH-END
 |AH-ENTRY-0
-handovers.toml	25434	d56e7430bce58ab47cc3ba653012aca4bb9ded37547e27164089c7f26df744c4
+handovers.toml	25991	42ac39b14e1946b27a05d46007cf44b5cbce475c54a0797499522f74bb24cc55
 # ah-engine shipped defaults for handover hygiene (`ah-engine handovers`, the `handover-hygiene` SessionStart check and the
 # `handovers` scheduled job). Format: see the header of engine.toml.
 #
@@ -3446,8 +3465,20 @@ doc = "Why it matters."
 value = "Searches for earlier work read these briefs; a malformed or unindexed handover is invisible to them."
 
 [handovers.msg_advisory_instead]
-doc = "What to do. Placeholder: {cmd}."
-value = "run the handover maintenance command."
+doc = "What to do when the index run fixes it. Placeholder: {cmd}."
+value = "Run {cmd}"
+
+[handovers.msg_advisory_instead_fix]
+doc = "What to do when a file must be edited. Placeholders: {path}, {code}, {cmd}."
+value = "Fix {path} ({code}), then run {cmd}"
+
+[handovers.msg_advisory_cmd]
+doc = "The runnable index command of the advisory. Placeholders: {bin}, {flag}, {project} (both paths shell-quoted)."
+value = "{bin} handovers index {flag} {project}"
+
+[handovers.fix_by_hand_codes]
+doc = "Problem codes an index run does not fix: the file named must be edited."
+value = ["no_next_action", "broken_ref", "duplicate_seq", "unreadable", "empty"]
 
 [handovers.cmd_index]
 doc = "The command the advisory tells the owner to run."

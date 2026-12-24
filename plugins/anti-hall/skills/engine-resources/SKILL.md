@@ -37,7 +37,7 @@ Daemon status, metrics, backups, schedules and limits.
 | `ah-engine account-usage` | `run` Refresh the Orca usage snapshot once; the scheduled job runs it | main, codex |
 | `ah-engine units` | `<status\|install\|heal\|uninstall> [--dry-run] [--bin <path>]` The engine's service units: `status` lists the engine unit and the units the Node installers... | main, codex, workspace, subagent (owner args: install, heal, uninstall) |
 | `ah-engine codex-activate` | `` Write the advisory Codex activation marker ~/.anti-hall/codex-activated.json ({activatedAt,... | main, codex |
-| `ah-engine codex-limit-status` | `` Print whether limit conservation is active, as JSON (active, reason, weekly, fiveHour,... | main, codex, workspace, subagent |
+| `ah-engine codex-limit-status` | `` Print the current usage figures and whether limit conservation is active, as JSON (active,... | main, codex, workspace, subagent |
 
 ## Guards
 

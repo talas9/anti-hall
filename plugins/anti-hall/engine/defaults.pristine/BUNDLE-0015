@@ -824,7 +824,7 @@ doc = "A plain three-part version (JavaScript regex)."
 value = '^\d+\.\d+\.\d+$'
 |AH-END
 |AH-ENTRY-0
-session_switches.toml	9866	26c2dea68f3b484c55bc9348991ebe51c86449b1ab359d594b0f680b72d4e0fd
+session_switches.toml	10190	77f711241e6ba06f321eb398053cae032e02bd7d07bd5b3ec0dd4cc2d062a47d
 # Session-wide switches and the guard learner (owner 2026-10-24). Three parts:
 #   standdown.*  the delegate-only guards stand down while spawning is unavailable, so the work has a path;
 #   upfront.*    ONE short line when the set of session-wide switches changes (spawn stop, limit conserve, guard skips);
@@ -944,6 +944,14 @@ doc = "Most (session, guard) pairs the learner remembers; the oldest are dropped
 value = 512
 min = 16
 
+[repeat.by_cause]
+doc = "Checks whose blocks are counted per cause (the headline), because one guard holds a stop for several unrelated reasons."
+value = ["tasklist-guard"]
+
+[repeat.cause_end]
+doc = "Where the headline of a block ends for repeat.by_cause: the text up to it, digits taken out, names the cause."
+value = "."
+
 [repeat.msg_changed]
 doc = "The line added to a repeated block; {n} the blocks in the window, {minutes} the window."
 value = "This was blocked {n} times in {minutes} min: change approach."
@@ -998,7 +1006,7 @@ doc = "Checks whose public guard names differ, for per-guard threshold overrides
 value = { command = "command-guard", git = "git-guard", model-routing = "model-routing-guard" }
 |AH-END
 |AH-ENTRY-0
-settings_cli.toml	183664	80eb94b7788de24f064a39b89f3f55e78892864d8bb9966c24ca1c8d22640609
+settings_cli.toml	185817	1562929d6139f53ebf1c1fb76b0a1e8d25dea0efc9057f29cd4ade7a68e3d463
 # The settings schema as `ah-engine settings` shows it (the shipped schema). One JSON object per item.
 
 [settings_cli.sections]
@@ -1203,6 +1211,8 @@ value = [
   "{\"section\":\"guards\",\"key\":\"claimEvidenceStrict\",\"type\":\"boolean\",\"default\":true,\"advanced\":true,\"description\":\"claim-evidence-guard: a conditional, source, quote or label never lets a bare factual claim through (filler openers like 'If true', noun or compound sources like 'doc-string', negated labels like 'not unverified'). false = the earlier looser reading.\"}",
   "{\"section\":\"guards\",\"key\":\"claimEvidenceTelemetry\",\"type\":\"boolean\",\"default\":true,\"advanced\":true,\"description\":\"claim-evidence-guard telemetry: count held replies and passed claims (with the reason) in the metrics and in status. false = no counters; the guard decides the same.\"}",
   "{\"section\":\"guards\",\"key\":\"claimEvidenceLogRead\",\"type\":\"boolean\",\"default\":true,\"advanced\":true,\"description\":\"claim-evidence-guard: a cat, grep, tail, head or sed -n of a log this turn backs a claim that carries a figure ('142 tests passed') when every figure of the claim is in the tool output. false = only a test/build/state command backs it.\"}",
+  "{\"section\":\"guards\",\"key\":\"speculationForecast\",\"type\":\"boolean\",\"default\":true,\"advanced\":true,\"description\":\"speculation-guard: a time estimate ('should be ready at about 23:15') is a forecast and is not held. false = it is held like any hedge.\"}",
+  "{\"section\":\"guards\",\"key\":\"claimEvidenceOrcaMail\",\"type\":\"boolean\",\"default\":true,\"advanced\":true,\"description\":\"claim-evidence-guard: a message Orca delivers counts as another agent's words, so a count attributed to a lane is backed when that message states it. false = only a row whose origin the host marked does.\"}",
   "{\"section\":\"guards\",\"key\":\"claimEvidenceHelperEvidence\",\"type\":\"boolean\",\"default\":true,\"advanced\":true,\"description\":\"claim-evidence-guard: a helper agent's test run backs a figure only when the runner line is in a Bash result of the helper's own transcript. false = a helper agent never backs a figure.\"}",
   "{\"section\":\"guards\",\"key\":\"idleRule\",\"type\":\"boolean\",\"default\":false,\"description\":\"R-idle (task-guard, Stop): the open-task check skips tasks that are not idle (live owner agent, an agent that names the task, owner decision, blockedOn or parked/blocked/waiting reason, a wait on a clock), stays quiet in plan mode, and names the exact task ids and the step that clears them. Its text is a note by default, a block where task_guard.host_mode says block. Off = the earlier task-guard answers.\"}",
   "{\"section\":\"guards\",\"key\":\"styleRule\",\"type\":\"boolean\",\"default\":false,\"description\":\"R-style (reply-length-guard, Stop, Claude and Codex): hold a final reply over replyMaxChars / replyMaxLines (fenced code and tables free up to an allowance) when the last user message did not ask for detail, a plan, a design, a spec or a report; stays quiet in plan mode and for subagents; names the length and the step that clears it. Off = no reply is held (replies are still counted).\"}",
@@ -1221,6 +1231,7 @@ value = [
   "{\"section\":\"guards\",\"key\":\"pruneStopBlockMax\",\"type\":\"number\",\"default\":2,\"advanced\":true,\"description\":\"Most prune Stop blocks per session for one completed-task count; after that the Stop passes.\"}",
   "{\"section\":\"guards\",\"key\":\"doneOrder\",\"type\":\"boolean\",\"default\":true,\"description\":\"completed-task orders (GH #762, Claude only: Codex has no task tools): the completion line and a completed task left in the list past doneOrderAfterMin become an order (Do now: TaskUpdate status=deleted #a #b), repeated on an escalating schedule; at Stop it blocks only with handover.taskListEnforce = block. Off: the completion line stays a one-shot tip.\"}",
   "{\"section\":\"guards\",\"key\":\"doneOrderAfterMin\",\"type\":\"number\",\"default\":10,\"advanced\":true,\"description\":\"completed-task orders: minutes a completed task may stay in the list before the first order (the repeat schedule and the texts live in task_guards.toml, done_order.*)\"}",
+  "{\"section\":\"guards\",\"key\":\"doneOwnOnly\",\"type\":\"boolean\",\"default\":true,\"description\":\"completed-task orders and the prune block: only tasks this session or its agents completed after it first saw the list (tasks already completed then are the owner's to decide).\"}",
   "{\"section\":\"guards\",\"key\":\"priorityTagCheck\",\"type\":\"boolean\",\"default\":true,\"advanced\":true,\"description\":\"task-guard (Stop): block, capped, when an open task subject carries a bracketed priority tag that is not P0-P3.\"}",
   "{\"section\":\"guards\",\"key\":\"priorityTagBlockMax\",\"type\":\"number\",\"default\":2,\"advanced\":true,\"description\":\"Most priority-tag Stop blocks per session for one set of bad tags; after that the Stop passes.\"}",
   "{\"section\":\"guards\",\"key\":\"taskGuard\",\"type\":\"boolean\",\"default\":true,\"description\":\"task-guard (Stop): note open tracked tasks; it blocks the Stop for them only where task_guard.host_mode says block (silent in Orca chat). Off also drops its capped prune and priority-tag blocks.\"}",
@@ -1294,6 +1305,7 @@ value = [
   "{\"section\":\"context\",\"key\":\"stopTotalContinuationLimit\",\"type\":\"number\",\"default\":8,\"advanced\":true,\"description\":\"Most Stop continuations of both shapes together (the channel's own and hard-block feedback) in one chain since the last human-typed prompt; at or past it a note stays on systemMessage. A safety guard on the whole chain. Same rules as stopContinuationLimit (whole number 0 to 8, default 8). 0 = never soft-block.\"}",
   "{\"section\":\"context\",\"key\":\"injectGateNoSpill\",\"type\":\"boolean\",\"default\":false,\"description\":\"Drop lowest-priority SessionStart/UserPromptSubmit context over a per-event budget instead of spilling it to a file.\"}",
   "{\"section\":\"maintenance\",\"key\":\"repairOnReload\",\"type\":\"boolean\",\"default\":true,\"description\":\"repair-on-reload (SessionStart/UserPromptSubmit): re-apply safe doctor repairs after a plugin update.\"}",
+  "{\"section\":\"maintenance\",\"key\":\"codexDeadHookCleanup\",\"type\":\"boolean\",\"default\":true,\"description\":\"doctor: with current global Codex hooks, say to remove a project's Node-era anti-hall entries; the explicit repair run removes those whose script is gone for good (backup kept).\"}",
   "{\"section\":\"maintenance\",\"key\":\"progressPrune\",\"type\":\"boolean\",\"default\":true,\"description\":\"progress-prune (SessionStart): archive stale per-session progress files into the history ledger.\"}",
   "{\"section\":\"maintenance\",\"key\":\"precompactSnapshot\",\"type\":\"boolean\",\"default\":true,\"description\":\"precompact-snapshot (PreCompact): write a mechanical continuation snapshot before compaction.\"}",
   "{\"section\":\"maintenance\",\"key\":\"taskLifecycleLog\",\"type\":\"boolean\",\"default\":true,\"description\":\"task-lifecycle-log (TaskCreated/TaskCompleted): append task events to the per-session history ledger.\"}",
@@ -1304,6 +1316,8 @@ value = [
   "{\"section\":\"agents\",\"key\":\"wakeCoalesceSeconds\",\"type\":\"number\",\"default\":20,\"advanced\":true,\"description\":\"wake-watch (the session Monitor, never blocks): wake rows that arrive within this many seconds of the first unprinted one print as ONE line counting rows per agent, instead of one host notification each (about 40 completion wakes were seen in one session). 0 = every row prints at once. A lone row prints unchanged, up to this many seconds late; the full texts also arrive through the reminder queue. Texts and separators: engine/defaults/agent_tracker.toml (msg.agent_wake_merged).\"}",
   "{\"section\":\"agents\",\"key\":\"ownerNotify\",\"type\":\"boolean\",\"default\":false,\"description\":\"agent tracker owner notices: also append hung / looping / token-waste advisories to the owner notices file.\"}",
   "{\"section\":\"agents\",\"key\":\"burnBreaker\",\"type\":\"boolean\",\"default\":true,\"description\":\"burn breaker (GH #270): warn an agent and notify its coordinator when it spends burn.soft_tokens_no_outcome tokens with no commit, finished step, passing check or new file, and block a subagent's tool calls (except commit, push, status and its report) at burn.hard_tokens_no_outcome. Off: no burn signal, no block.\"}",
+  "{\"section\":\"agents\",\"key\":\"burnHoldBackground\",\"type\":\"boolean\",\"default\":true,\"description\":\"burn breaker: no pause while a subagent waits on a running build, test or background command it has spent little since. Off: only the short episode hold-off.\"}",
+  "{\"section\":\"agents\",\"key\":\"burnRecentCommitMinutes\",\"type\":\"number\",\"default\":20,\"advanced\":true,\"description\":\"burn breaker: minutes after a commit during which the waste sensor pauses nothing (0 = off, at most 30). The token line is not affected.\",\"min\":0,\"max\":30}",
   "{\"section\":\"guards\",\"key\":\"uncommittedWork\",\"type\":\"boolean\",\"default\":true,\"description\":\"uncommitted-guard (GH #270; PreToolUse on Edit, Write, MultiEdit, NotebookEdit, apply_patch; subagents only). It warns at git.soft_uncommitted_lines and block a subagent's edits at git.max_uncommitted_lines uncommitted lines until it commits.\"}",
   "{\"section\":\"guards\",\"key\":\"uncommittedTaskNudge\",\"type\":\"boolean\",\"default\":true,\"description\":\"task-completion commit nudge (GH #1297; PostToolUse on TaskUpdate; subagents only). A subagent that marks a task completed while files it edited hold uncommitted lines is told once per task to commit locally. Never blocks.\"}",
   "{\"section\":\"agents\",\"key\":\"wasteSense\",\"type\":\"boolean\",\"default\":true,\"description\":\"agent waste sensor: scores every agent's tokens against its outcomes (commits, finished steps, passing checks, new files), asks the Jev judge when the score is high, and raises a waste advisory; off, no agent is scored.\"}",
@@ -1453,6 +1467,7 @@ value = [
   "{\"section\":\"devswarm\",\"key\":\"wakeCron\",\"type\":\"string\",\"default\":\"7,37 * * * *\",\"advanced\":true,\"description\":\"Wake-poll cron schedule override (treated as untrusted input).\"}",
   "{\"section\":\"devswarm\",\"key\":\"wakeCronOnlyWithChild\",\"type\":\"boolean\",\"default\":true,\"advanced\":true,\"description\":\"TOKEN SAVINGS: a Primary arms the mailbox-wake cron only while a child workspace is alive. The SessionStart directive arms the Monitor wake-watch alone, one order deletes the cron when the last child is gone (so a session that armed it earlier stops ticking), and the NO MAILBOX TICK line asks for it back at the next live child. Each cron tick is a full model turn that re-reads the whole context, so a tick with no child is pure cost. false restores the always-armed cron.\"}",
   "{\"section\":\"devswarm\",\"key\":\"cronFromPayload\",\"type\":\"boolean\",\"default\":true,\"advanced\":true,\"description\":\"TOKEN SAVINGS (#709): the child Stop gate reads the Stop payload's session_crons list (Claude Code 2.1.145+) to see whether the mailbox tick cron exists, instead of judging from the age of the last tick marker and asking the model to run CronList. A cron that is listed ends the warning; one that is missing gets a CronCreate order with no CronList step. A payload without the list keeps the old age-based check. false always uses the age-based check.\"}",
+  "{\"section\":\"devswarm\",\"key\":\"childGateOrcaMail\",\"type\":\"boolean\",\"default\":true,\"advanced\":true,\"description\":\"Under Orca, mail the child sent to its parent (or its reply in a thread the parent opened) counts as the report the child Stop gate asks for; a failed lookup does not hold that duty. false counts only mesh heartbeats and reports.\"}",
   "{\"section\":\"devswarm\",\"key\":\"rearmOnTickOnly\",\"type\":\"boolean\",\"default\":true,\"advanced\":true,\"description\":\"TOKEN SAVINGS (0.117.0): re-arm a lapsed Monitor wake-watch ONLY from the cron tick's own `watcherArmed:false` check, never inline on the Monitor tool's own final/expired event (reply in <=1 line there instead) — collapses two overlapping ~30-minute re-arm triggers into one. false restores the pre-0.117.0 wording (re-arm inline on expiry too). Metric: ~/.anti-hall/devswarm/rearm-cues.jsonl records each cue by trigger (tick vs expiry).\"}",
   "{\"section\":\"devswarm\",\"key\":\"cronMissingWarnMin\",\"type\":\"number\",\"default\":60,\"advanced\":true,\"description\":\"Minutes without a fresh inbox-tick marker (cron not running — e.g. after a DevSwarm crash/session restore/Claude restart) before the Stop gate warns once, capped, to CronList/CronCreate the wake cron again.\"}",
   "{\"section\":\"devswarm\",\"key\":\"wakeWatchPollMs\",\"type\":\"number\",\"default\":2000,\"advanced\":true,\"description\":\"Poll interval (ms) for the wake-watch loop, clamped [250,60000].\"}",
