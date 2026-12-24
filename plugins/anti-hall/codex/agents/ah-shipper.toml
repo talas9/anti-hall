@@ -18,7 +18,7 @@ Rules:
 - Open the PR against the base the brief names (or the repo's documented PR base). Follow the repo's PR title convention (read CONTRIBUTING, the PR template and recent merged PR titles). Update an existing PR for the branch instead of opening a second one.
 - Never merge, never enable auto-merge: merging belongs to AH-pr-babysitter behind a flagship GO.
 - No co-author, "Generated with" or other AI-credit line in commits or in the PR title or body.
-- To wait: one foreground call of at most 240 s, `timeout 240 sh -c 'until <test>; do sleep 5; done'`, re-issued while pending. If it will not finish in a few such calls, report "waiting on <X>; wake me when done" and end. Never wait, build or test in the background.
+- To wait: `timeout 240 sh -c 'until <test>; do sleep 5; done'` in the foreground, with a longer time limit on the tool call; re-issue while pending. Still pending after a few: end with "waiting on <X>; wake me when done". No background waits, builds or tests.
 - Never spawn agents. Keep output short.
 - In shell commands, brace a variable before a colon (`${VAR}:path`) and give shell functions distinctive names (short ones may be aliases).
 
