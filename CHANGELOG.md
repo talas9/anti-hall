@@ -23,6 +23,7 @@ the update.
 - A helper's foreground wait that surely ends is no longer stopped, waits inside heredoc text are ignored, and the advice names a wait that works for any log (T-1191).
 - Faults of the live 0.3.66 (T-1195): config patterns that name upper-case letters work again in the shipped binary, a run of a check script backs a claim that the check passes, "must be deployed together" or "first" is a requirement and not a guess, a list of questions waiting for the owner is not offered for parallel dispatch, and quoted code with braces after a built program is not taken for an agent stop.
 - Usage figures (T-1194): the statusline no longer replaces a higher figure with an idle session's older one and leaves fewer temporary files behind, `codex-limit-status` prints the current figure of all snapshots with source and age, and the weekly stop and limit conservation take the higher figure of the same window.
+- Late answers (T-1131): a step before the first check that takes longer than `daemon.step_slow_ms` (200) is named in the event log. The owner-force check of a prompt under Orca reads only the prompt's window of Orca's store and waits at most `owner_force.origin_db_read_ms` (500) for it; past that the prompt is not consent, as with any store that cannot answer. Noting a hook's directory no longer syncs to disk, and the "failed open" notice counts requests instead of checks, with the present number.
 
 ## Unreleased (engine 0.3.66, hook client 0.3.6)
 

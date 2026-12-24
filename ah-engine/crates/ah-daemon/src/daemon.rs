@@ -2079,6 +2079,7 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
         .flatten()
         .unwrap_or_default();
     let late = crate::deadline::soft_remaining() == Some(Duration::ZERO);
+    crate::failopen::sync_notice(false); // before the reply: the client reads the notice once it has the answer
     let delivered = write_reply_after(&mut s, &fo_line, &reply, &cfg);
     if delivered {
         sh.telemetry.stage_commit();
@@ -2131,7 +2132,6 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
     crate::burst::request_end(&crate::burst::Ctx { event: &event, busy: sh.busy_since.iter().filter(|b| b.load(SeqCst) != 0).count() as u64 });
     crate::failopen::drain_into(&sh.telemetry);
     crate::checks::guardkit::settings::drain_invalid_into(&sh.telemetry);
-    crate::failopen::sync_notice(false);
     if let Some(res) = res {
         record_wire(sh, &event, wait, judge, res);
     }
@@ -2964,6 +2964,7 @@ pub fn serve(start_reason: &str) -> i32 {
     health::starts::record(start_reason);
     health::write_marker();
     health::clear_env_failure();
+    crate::failopen::clear_notice();
     let starts = next_start_count();
     health::start_log_thread();
     health::log_event("start", "-", &defaults::render("msg.log_start", &[("version", &crate::version()), ("pid", &std::process::id()), ("rlimit", &rlimit)]));
