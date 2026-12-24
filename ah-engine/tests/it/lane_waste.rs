@@ -474,7 +474,7 @@ fn an_unbounded_wait_is_blocked_with_a_bounded_watch_or_message_the_lead() {
     for cmd in ["while true; do sleep 60; done", "until [ -f /tmp/done ]; do sleep 30; done", "sleep 300"] {
         let (code, out, err) = wait_guard(cmd, "subagent", false, &[]);
         assert_eq!(code, 2, "{cmd}");
-        assert!(out.contains("timeout 240 sh -c 'until grep DONE LOG; do sleep 5; done'"), "{cmd}: {out}");
+        assert!(out.contains("timeout 240 sh -c 'until grep END LOG;do sleep 5;done'"), "{cmd}: {out}");
         assert!(out.contains("SendMessage lead \\\"waiting on <X>; wake me when done\\\""), "{cmd}: {out}");
         assert!(!out.contains("End the turn and wait") && !err.contains("End the turn and wait"), "{cmd}: {out}");
     }
