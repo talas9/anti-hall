@@ -811,7 +811,7 @@ test -d "$ANTI_HALL_ROOT/.codex-plugin" || { echo "anti-hall plugin root not fou
 
 **This engine verb stops nothing**: it checks the request and then always refuses it, and the
 automatic sweep above never kills either. The kill-and-resume exists only in the retired Node
-script `devswarm-recover.js` (`plugins/anti-hall-node/companion/` in the anti-hall repository, not
+script `devswarm-recover.js` (kept with the retired Node port in the anti-hall repository, not
 part of the installed plugin), run by hand; what follows describes that script. It's Claude-side tooling (it identity-binds to and resumes a `claude`
 process), but **a Codex-side operator in a mixed OMC/OMX DevSwarm setup can run it
 directly** against a `claude` workspace's id — there's nothing Claude-only about invoking
