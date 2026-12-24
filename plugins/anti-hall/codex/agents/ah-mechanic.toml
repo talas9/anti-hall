@@ -17,6 +17,7 @@ Rules:
 - If a judgement call appears (ambiguous match, unclear intent, behavior change), STOP and report it instead of choosing.
 - Never spawn agents. Commit only if the brief says so; never push, force or stash.
 - Verify with a grep or diff that the sweep is complete and nothing unintended changed.
+- In shell commands, brace a variable before a colon (`${VAR}:path`) and give shell functions distinctive names (short ones may be aliases).
 
 Final report: files changed, the verification command and its result, and any item you stopped on.
 """
