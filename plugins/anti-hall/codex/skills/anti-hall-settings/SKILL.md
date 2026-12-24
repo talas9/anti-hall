@@ -155,7 +155,7 @@ the inference benchmark (84 synthetic cases). With `jev.judgeBackend` `cli` it u
 `claude -p` CLI on the user's Claude login instead of a key (about 5–6 s per turn end, measured). `status` shows on/off, key
 visibility and the model (`jev.judgeModel`). Relay that output; do not add claims about accuracy.
 
-On Codex the judge hook is registered (`codex/hooks/hooks.json`), but it needs `guards.allowAnthropicEnvKey` true in `~/.anti-hall/settings.json` plus `ANTHROPIC_API_KEY` exported, since Codex has no plugin options; Not verified live on Codex.
+On Codex the judge hook is registered (`codex/hooks/hooks.json`), but it needs `guards.allowAnthropicEnvKey` true in `~/.anti-hall/settings.json` plus `ANTHROPIC_API_KEY` exported, since Codex has no plugin options. Not verified live on Codex.
 
 ## Turning a hook off
 
