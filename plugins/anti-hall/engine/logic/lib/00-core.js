@@ -965,9 +965,10 @@ var roles = {
     var form = roles.sessionForm(verb, args);
     if (form !== null) return roles.formText(verb, form);
     var stopForm = function () { return roles.formText('agents', ah.cfg('roles.session_forms').agents[0]); };
-    // a verb the shell expands from braces may be `agents stop`. A word holding blanks was quoted, so the shell expands nothing in it
-    // (`python -c 'd = {...}'`), unless it opens like an expansion, one of whose quoted items holds the blank
-    if (/[{}]/.test(String(verb)) && (!/\s/.test(verb) || /^[A-Za-z]*\{/.test(verb))) return stopForm();
+    // a verb the shell expands from braces may be `agents stop`: braces holding a `,` or `..` (or an unread `${...}`), else the shell
+    // expands nothing. A word holding blanks was quoted, so nothing in it expands (`python -c 'd = {...}'`), unless it opens like an
+    // expansion, one of whose quoted items holds the blank
+    if (/\$\{|\{[\s\S]*(?:,|\.\.)[\s\S]*\}/.test(String(verb)) && (!/\s/.test(verb) || /^[A-Za-z]*\{/.test(verb))) return stopForm();
     if (verb !== 'agents') return null;
     var built = function (w) { return /[$`{}]/.test(w); };
     var words = []; // where the words that are no flag and no reason text stand: the subcommand, then the chat id

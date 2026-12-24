@@ -23,6 +23,7 @@ test('quoted code with braces after a built program is not a stop', () => {
     `for c in one two; do /opt/p/python/$c/venv/bin/python -c 'import sys,m;[print(x, end=" ") for x in [f"{d}={m.v(d)}" for d in ["a","b"]]]'; done`,
     `"$PY" -c 'd = {1: 2, 3: 4}; print(d)'`,
     `"$PY" -c 'import x; print(f"{x.a}, {x.b}")'`,
+    `"$PY" -c 'print({1:2})'`, `"$AWK" '{print $1}' f`, `"$BIN" '{"a": 1}'`,
   ]) assert.equal(verdict(command), 'allow', command);
 });
 
@@ -30,6 +31,6 @@ test('a stop that is or can be one stays refused', () => {
   for (const command of [
     'ah-engine agents stop --force', "sh -c 'ah-engine agents stop --force'", 'X=ah-engine; $X agents stop --force',
     'for c in ah-engine; do $c agents stop --force; done', '$X agents stop --force', '$D/ah-engine agents stop --force',
-    '$X {agents,stop} --force', '$X {agents,stop,--force,"a b"}', '$X ag{ents,"x y"} stop',
+    '$X {agents,stop} --force', '$X {agents,stop,--force,"a b"}', '$X ag{ents,"x y"} stop', '$X {a..z}', '$X ${VERB} --force',
   ]) assert.notEqual(verdict(command), 'allow', command);
 });
