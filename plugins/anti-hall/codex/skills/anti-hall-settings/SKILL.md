@@ -21,7 +21,7 @@ Claude only. Codex has no advisor tool, so none of these rules is wired on Codex
 | Plan | `guards.advisorPlan` | writing a plan file or calling ExitPlanMode with no advisor call since the task began is blocked once |
 | Review | `guards.advisorReview` | a review-shaped agent spawn on Sonnet or Haiku is blocked once (use Opus, Fable or Codex) |
 
-All three stay silent unless the session has the advisor tool, block once per trigger, are capped per session, never fire on a Stop continuation and fail open. Their lists, patterns, caps and texts live in the plugin's `advisor.toml` and `advisory.toml`. Adherence is counted under `advisory` in the engine report (`ah-engine status --json`): `advisor_consult.consult`, `advisor_retry.armed`, `.consulted` (consult after a failure), `.injected` (blocks fired), `.acted_on` (block followed by a consult), `advisor_review` and `advisor_plan` `.injected` and `.suppressed`; each session also keeps its own tally in its `advisor-retry-<session>.json` state file.
+All of these stay silent unless the session has the advisor tool, block once per trigger, are capped per session, never fire on a Stop continuation and fail open. Their lists, patterns, caps and texts live in the plugin's `advisor.toml` and `advisory.toml`. Adherence is counted under `advisory` in the engine report (`ah-engine status --json`): `advisor_consult.consult`, `advisor_retry.armed`, `.consulted` (consult after a failure), `.injected` (blocks fired), `.acted_on` (block followed by a consult), `advisor_review` and `advisor_plan` `.injected` and `.suppressed`; each session also keeps its own tally in its `advisor-retry-<session>.json` state file.
 
 Turn it off with `set guards.advisorRetry false` (likewise `guards.advisorPlan`, `guards.advisorReview`, `guards.advisorThinking`, `guards.advisorSayDo`) or the env `ANTIHALL_ADVISOR_RETRY`, `ANTIHALL_ADVISOR_PLAN`, `ANTIHALL_ADVISOR_REVIEW`, `ANTIHALL_ADVISOR_THINKING`, `ANTIHALL_ADVISOR_SAY_DO` set to `0`.
 
@@ -65,9 +65,13 @@ extra `--confirmed` step instead of a plain `set`.
 
 ## Safety guards: a human direct command, or a confirmed warning — never inferred
 
-`safety.gitGuard`, `safety.commandGuard`, `safety.editGuard`, `safety.swarmGuard`,
-`guards.stashGuard`, `guards.editGuardAllow`, `guards.allowSubagentMailbox` and
-`devswarm.maintainerNotice.post` are safety keys (owner decision: no hard refusal — a human direct command, or a
+The safety keys are the ones the schema marks locked: `cm.permissionMode`; `guards.stashGuard`, `guards.broadKill`, `guards.gitAliasResolve`,
+`guards.gitReusedMessageCheck`, `guards.gitPushCreditCheck`, `guards.gitCommitAudit`,
+`guards.gitCommitExpansionCheck`, `guards.transcriptProtect`, `guards.allowAnthropicEnvKey`,
+`guards.editGuardAllow`, `guards.allowSubagentMailbox`, `guards.ownerApprovalPass`, `guards.weeklyStopPct`;
+`safety.gitGuard`, `safety.commandGuard`, `safety.editGuard`, `safety.swarmGuard`; `agents.forceStop`;
+`jev.allowLegacyKeyRead`, `jev.genericKeyVendor`; `devswarm.maintainerNotice.post`
+(owner decision: no hard refusal — a human direct command, or a
 confirmation after a clear, plain warning, is enough). `set` to the risky value (a guard off, a
 bypass on, a new allow-list path) needs `--confirmed`, and so does a `reset` whose
 fallback value is the risky one (e.g. resetting an armed `guards.stashGuard`, whose
@@ -151,7 +155,7 @@ the inference benchmark (84 synthetic cases). With `jev.judgeBackend` `cli` it u
 `claude -p` CLI on the user's Claude login instead of a key (about 5–6 s per turn end, measured). `status` shows on/off, key
 visibility and the model (`jev.judgeModel`). Relay that output; do not add claims about accuracy.
 
-On Codex the judge hook is registered (`codex/hooks/hooks.json`), but it needs `guards.allowAnthropicEnvKey` true in `~/.anti-hall/settings.json` plus `ANTHROPIC_API_KEY` exported, since Codex has no plugin options; I have not run it live on Codex.
+On Codex the judge hook is registered (`codex/hooks/hooks.json`), but it needs `guards.allowAnthropicEnvKey` true in `~/.anti-hall/settings.json` plus `ANTHROPIC_API_KEY` exported, since Codex has no plugin options. Not verified live on Codex.
 
 ## Turning a hook off
 

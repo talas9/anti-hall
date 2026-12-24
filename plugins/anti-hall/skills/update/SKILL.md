@@ -11,8 +11,8 @@ Update anti-hall to the latest released version and show the changelog delta. Us
 
 > **UPGRADE NOTE — user on 0.107.x or earlier:** tell them to run
 > `claude plugin update anti-hall@anti-hall` once, then restart Claude Code. The 0.107.x
-> The Node-era `update.js` had no post-pull re-exec, so it cannot perform 0.108.0's harness
-> registration and Claude Code keeps loading the old build until they do. From 0.108.0 on
+> Node-era `update.js` had no post-pull re-exec, so after pulling 0.108.0, Claude Code keeps
+> loading the old build until the harness registration runs. From 0.108.0 on
 > the helper registers the new build itself.
 
 Brings anti-hall up to the latest released version **in place** and reports exactly
@@ -46,9 +46,9 @@ takes effect in-session — this skill does not over-promise.
 ## What the helper does (`ah-engine update`)
 
 Runs inside the thin client (`ah-engine update`), macOS on Apple silicon (Linux and Apple Intel: coming soon; Windows is not supported), fail-open
-(report-don't-break). It makes **no writes outside the marketplace clone and stdout** —
-the only filesystem mutation is copying the clone's `plugins/anti-hall/` into a **new**
-`cache/.../<newver>/` dir (it never deletes or overwrites another version dir).
+(report-don't-break). It writes the marketplace clone, a new `cache/.../<newver>/` dir, stdout,
+and what the post-pull stages below write (migrations, units); it never deletes or overwrites
+another version dir.
 
 **(v0.94.0)** The stdout contract (the JSON status line + human summary) is unchanged, but
 `ah-engine update` now also prints a `[update] <stage> start` / `done <ms>ms` line to **stderr**
@@ -206,17 +206,7 @@ Modes:
    ```
    Never spawn a subagent for it (model-routing-guard blocks an update spawn;
    `guards.updateInSession`).
-   **Always the MARKETPLACE CLONE's own copy, never `${CLAUDE_PLUGIN_ROOT}`**
-   (the currently-LOADED, possibly-stale cache dir): a P0 field bug showed
-   `${CLAUDE_PLUGIN_ROOT}` pulling a NEWER version, syncing the cache, then
-   running the OLD cached version's own hardcoded post-pull stage list — a
-   stage first added in the new release never ran until a second update or
-   `doctor` call. The marketplace clone is always the newest copy right after
-   `git pull --ff-only`, which `ah-engine update` itself does as its first step, so
-   this path is self-correcting even before that pull completes. (`ah-engine update`
-   also now re-execs the freshly-pulled version's own copy internally as a
-   second line of defense — see its own `runPostPullReexec` — but the
-   INVOCATION path here should never depend on that.)
+   `ah-engine update` pulls first and runs the freshly pulled version's post-pull stages itself.
    Read its JSON summary and the human summary; if a migration failed or a repair
    was only partly applied, the main session decides the follow-up (re-run, run
    `doctor --repair`, or report) — relay the output, do not paper over it.
@@ -247,8 +237,8 @@ Modes:
    safe to re-run) to fold any legacy root-level `.anti-hall-progress.md` /
    `.anti-hall-history.md` files into the new dated `.anti-hall/history/`
    structure (copy-only; the originals are never touched). A GSD `.planning/`
-   tree is NOT folded by default and never automatically: only the explicit
-   the Node backup's `migrate-state.js --planning` copies it into
+   tree is NOT folded by default and never automatically: only the Node
+   backup's explicit `migrate-state.js --planning` copies it into
    `.anti-hall/history/legacy/planning/`, copy-only, and it skips git-tracked
    `.planning/`, linked/child worktrees and submodules. If `doctor` reports
    moved `.planning/` files (damage from the pre-0.108.5 automatic fold),

@@ -62,9 +62,13 @@ answers); to pin a default-valued setting, `set` it here.
 
 ## Safety guards: a human direct command, or a confirmed warning — never inferred
 
-`safety.gitGuard`, `safety.commandGuard`, `safety.editGuard`, `safety.swarmGuard`,
-`guards.stashGuard`, `guards.editGuardAllow`, `guards.allowSubagentMailbox` and
-`devswarm.maintainerNotice.post` are safety keys (owner decision: no hard refusal — a human direct command, or a
+The safety keys are the ones the schema marks locked: `cm.permissionMode`; `guards.stashGuard`, `guards.broadKill`, `guards.gitAliasResolve`,
+`guards.gitReusedMessageCheck`, `guards.gitPushCreditCheck`, `guards.gitCommitAudit`,
+`guards.gitCommitExpansionCheck`, `guards.transcriptProtect`, `guards.allowAnthropicEnvKey`,
+`guards.editGuardAllow`, `guards.allowSubagentMailbox`, `guards.ownerApprovalPass`, `guards.weeklyStopPct`;
+`safety.gitGuard`, `safety.commandGuard`, `safety.editGuard`, `safety.swarmGuard`; `agents.forceStop`;
+`jev.allowLegacyKeyRead`, `jev.genericKeyVendor`; `devswarm.maintainerNotice.post`
+(owner decision: no hard refusal — a human direct command, or a
 confirmation after a clear, plain warning, is enough). `set` to the risky value (a guard off, a
 bypass on, a new allow-list path) needs `--confirmed`, and so does a `reset` whose
 fallback value is the risky one (e.g. resetting an armed `guards.stashGuard`, whose
@@ -80,7 +84,7 @@ factual, human-readable line (`{ok:false, needsConfirmation:true, warning}` on
 - **Otherwise** (you are about to touch a safety key as a side effect of something
   else the user asked for) — show the one-line warning verbatim (or run the command
   once without `--confirmed` and relay the `warning` it returns), then ask with
-  **AskUserQuestion**: "Yes, change it" / "No, keep it". Apply (`--confirmed`) only
+  **AskUserQuestion** (where a guard refuses it, follow the refusal's instruction): "Yes, change it" / "No, keep it". Apply (`--confirmed`) only
   on yes; on no, or on no answer, leave it unchanged and say so.
 - **Never infer consent** from context, and never add `--confirmed` on your own
   initiative to get past the warning — that is exactly the case this gate exists for.
@@ -163,11 +167,11 @@ Recommended setup: run Sonnet as the main model and Opus as the advisor (the `ad
 | Plan | `guards.advisorPlan` | writing a plan file or calling ExitPlanMode with no advisor call since the task began is blocked once |
 | Review | `guards.advisorReview` | a review-shaped agent spawn on Sonnet or Haiku is blocked once (use Opus, Fable or Codex) |
 
-All three stay silent unless the session has the advisor tool, block once per trigger, are capped per session, never fire on a Stop continuation and fail open. Their lists, patterns, caps and texts live in the plugin's `advisor.toml` and `advisory.toml`. Adherence is counted under `advisory` in the engine report (`ah-engine status --json`): `advisor_consult.consult`, `advisor_retry.armed`, `.consulted` (consult after a failure), `.injected` (blocks fired), `.acted_on` (block followed by a consult), `advisor_review` and `advisor_plan` `.injected` and `.suppressed`; each session also keeps its own tally in its `advisor-retry-<session>.json` state file.
+All of these stay silent unless the session has the advisor tool, block once per trigger, are capped per session, never fire on a Stop continuation and fail open. Their lists, patterns, caps and texts live in the plugin's `advisor.toml` and `advisory.toml`. Adherence is counted under `advisory` in the engine report (`ah-engine status --json`): `advisor_consult.consult`, `advisor_retry.armed`, `.consulted` (consult after a failure), `.injected` (blocks fired), `.acted_on` (block followed by a consult), `advisor_review` and `advisor_plan` `.injected` and `.suppressed`; each session also keeps its own tally in its `advisor-retry-<session>.json` state file.
 
 Turn it off with `set guards.advisorRetry false` (likewise `guards.advisorPlan`, `guards.advisorReview`, `guards.advisorThinking`, `guards.advisorSayDo`) or the env `ANTIHALL_ADVISOR_RETRY`, `ANTIHALL_ADVISOR_PLAN`, `ANTIHALL_ADVISOR_REVIEW`, `ANTIHALL_ADVISOR_THINKING`, `ANTIHALL_ADVISOR_SAY_DO` set to `0`.
 
-The plan rule and the retry re-edit rule, in the main session only, are skipped while the main model ranks equal or higher than the advisor model (haiku < sonnet < opus < fable, matched by family name, so a new version needs no edit): an Opus main with an Opus advisor is left alone. A subagent is never exempted, and an unknown main or advisor model keeps the guard on. The review rule and the phase-3 rules are not affected. Switch: `guards.advisorRank` (env `ANTIHALL_ADVISOR_RANK`, default off); counters `advisor_guard.skipped_equal_or_higher`, `applied_lower_model`, `applied_unknown_model`, `applied_subagent_unranked`, and the metric `advisor_rank{result}`.
+With `guards.advisorRank` on (default off), the plan rule and the retry re-edit rule, in the main session only, are skipped while the main model ranks equal or higher than the advisor model (haiku < sonnet < opus < fable, matched by family name, so a new version needs no edit): an Opus main with an Opus advisor is left alone. A subagent is never exempted, and an unknown main or advisor model keeps the guard on. The review rule and the phase-3 rules are not affected. Switch: `guards.advisorRank` (env `ANTIHALL_ADVISOR_RANK`, default off); counters `advisor_guard.skipped_equal_or_higher`, `applied_lower_model`, `applied_unknown_model`, `applied_subagent_unranked`, and the metric `advisor_rank{result}`.
 
 ## Turning a hook off
 
@@ -189,7 +193,7 @@ task, task-list, scan throttle; `guards.modelRouting` takes `strict|advisory|off
 agents are in flight, independent of that mode;
 `guards.sharedTreeAgentNote` (default on) adds one advisory sentence when a write-capable agent is
 spawned without `isolation:"worktree"` while another write-capable agent runs in the same working tree;
-`guards.spawnCeiling` (default on) blocks an agent spawn when the session already runs too many agents (default 12, shrinking in steps as the 5-hour or weekly limit nears; skip entry `spawn-ceiling`);
+`guards.spawnCeiling` (default on) blocks an agent spawn when the session already runs too many agents (default 12, shrinking in steps as the 5-hour or weekly limit nears; skip entry `spawn-ceiling`; separately at most `guards.maxConcurrentAgents` agents at once, default 6, 0 = no cap, same skip entry);
 `guards.usageAwareDispatch` (default on) advises cheaper models and fewer agents at the soft usage threshold and blocks new spawns at the hard one (skip entry `spawn-usage`);
 `guards.mergeSidePickAdvisory` (default on) adds one advisory to a push when a conflict was resolved by
 taking one side wholesale (`--ours`/`--theirs`, `-X ours|theirs`) and no test run followed;

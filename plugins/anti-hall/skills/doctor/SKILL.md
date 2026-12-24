@@ -154,8 +154,8 @@ restart is needed to see them; re-run the doctor afterwards.
 
 Plain `doctor` is **read-only**: full diagnosis, no repair pass, nothing changed. Repairs
 are **opt-in**: `doctor --repair` (alias `--fix`) runs the diagnosis AND then a **repair pass**
-that fixes what it safely can. The repair pass writes files/units, so the same
-Haiku-delegation rule applies (below). When the user asks to "repair" / "fix" anti-hall,
+that fixes what it safely can. The repair pass writes files/units, and `--repair`/`--fix` are
+owner-level (see "How to run"). When the user asks to "repair" / "fix" anti-hall,
 pass `--repair`; for "is it working?" run it plain.
 
 Flags:
@@ -227,10 +227,10 @@ Windows is not supported.
 
 ## How to run
 
-The doctor (`ah-engine doctor`) **writes units/settings** in repair mode (and the
-command-guard blocks heavy commands on the main thread), so **delegate it to a Haiku
-subagent** (`model:"haiku"` — an execution-shaped spawn with no explicit model also trips
-model-routing-guard's strict-mode block) and relay the report:
+The doctor (`ah-engine doctor`) **writes units/settings** in repair mode.
+Plain, `--check` and `--dry-run` may run in a subagent (`model:"haiku"`). `--repair`/`--fix` are
+owner-level: the main session runs them, when the owner asked for a repair.
+Relay the report:
 
 ```
 "$HOME/.anti-hall/ah-engine/bin/ah-engine" doctor           # diagnose only (default, read-only)

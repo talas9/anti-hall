@@ -41,7 +41,8 @@ outside `.anti-hall/handovers/<date>/<session_id>/`, each with its canonical des
 Repair flags (mirror the Claude `doctor` skill): plain doctor is read-only; `--repair` /
 `--fix` apply; `--dry-run` shows would-fix and writes nothing; `--check` is read-only;
 `--quiet` is the one-line verdict. When the user asks to repair/fix anti-hall, pass
-`--repair`. The all-store DevSwarm migrations come from ONE registry
+`--repair`. `--repair`/`--fix` are owner-level: the main session runs them, when the owner asked
+for a repair. The all-store DevSwarm migrations come from ONE registry
 (`migrations`) shared with `update` and the supervisor and are stamped
 done per plugin version (`~/.anti-hall/update-sweep-state.json`), so a repeat `--repair`
 skips them with one marker read; deletion-class repairs (`--repair-resurrected`) are never

@@ -23,7 +23,7 @@ This governs the MAIN agent's everyday model choices (distinct from the TRIO deb
 - **Never pin a model version.** Always route by tier token (`opus`/`sonnet`/`haiku`/`fable`) — the harness resolves each to the newest model in that family. A version number written into a policy, prompt, or workflow goes stale the day a new model ships.
 - **Codex second opinion is ALWAYS warranted on substantial code changes** (the `codex-nudge` Stop hook reminds the main agent; the deadly-loop/ship-it Critic seat already enforces it inside those skills). Keep the architecture/design lens on Opus — the two are complementary.
 - **In a Workflow, distribute models across stages/lenses** — never default every `agent()` to Opus. The model-routing-guard hook does NOT police models inside a workflow review fan-out (it exempts review tasks, and workflow-spawn advisories are not surfaced to the orchestrator), so distribution is the SCRIPT AUTHOR's responsibility.
-- **Route SMART, not blindly — weigh BOTH limits.** Codex has its OWN usage limit; don't treat "use Codex" as an unconditional rule. If Codex is unavailable or rate-limited, DEGRADE immediately to a cheap Claude (Sonnet) so work continues — never strand the main agent. Do NOT retry Codex every turn: re-attempt only after the reset/`retry-after` time Codex reports, or — if none is given — after a backoff (give it time), not on the next turn. (deadly-loop and ship-it both gate the Critic seat on `args.codexAvailable` — a caller-supplied flag that fail-opens to true, NOT a functional probe; the coordinator must thread codex-availability.json's PATH-only result into it, same as `args.fableAvailable`, and a null Codex spawn at runtime is still the real backstop no matter what the flag says. Both scripts also now census seats — a dead Critic sets `deadSeats>0`/`degraded:true` and blocks `converged`, so a lost seat can never pass silently.)
+- **Route SMART, not blindly — weigh BOTH limits.** Codex has its OWN usage limit; don't treat "use Codex" as an unconditional rule. If Codex is unavailable or rate-limited, DEGRADE immediately so work continues: a review goes to Opus, implementation to Sonnet — never strand the main agent. Do NOT retry Codex every turn: re-attempt only after the reset/`retry-after` time Codex reports, or — if none is given — after a backoff (give it time), not on the next turn. (deadly-loop and ship-it both gate the Critic seat on `args.codexAvailable` — a caller-supplied flag that fail-opens to true, NOT a functional probe; the coordinator must thread codex-availability.json's PATH-only result into it, same as `args.fableAvailable`, and a null Codex spawn at runtime is still the real backstop no matter what the flag says. Both scripts also now census seats — a dead Critic sets `deadSeats>0`/`degraded:true` and blocks `converged`, so a lost seat can never pass silently.)
 - **`codex-availability.json` sets the default.** When the `codex-availability` SessionStart hook's fact (`~/.anti-hall/codex-availability.json`) says `available:true`, default everyday implementation and correctness-review load to `codex:codex-rescue` rather than defaulting to Opus by habit — the Claude fallback is Opus for review, Sonnet for implementation, not the first choice, whenever Codex is on PATH.
 - See `docs/KB-codex-vs-opus-coding.md` in the anti-hall source repository for the evidence base; the "Codex=apply/Opus=think" split is a routing heuristic, not a capability wall.
 
@@ -98,9 +98,9 @@ All three are dispatched **in the SAME message** so they run truly in parallel.
 
 ### Auditor — divergent regression & coupling hunter
 
-- **Model:** Opus — pass `model: "opus"`. Deliberately a
-  DIFFERENT Claude generation from the Reviewer so the two Claude seats do not
-  share the same flagship blind spots; the divergence is the point.
+- **Model:** Opus — pass `model: "opus"`. When the
+  Reviewer also runs on Opus, the two seats differ by lens, not by model; keep
+  the briefs distinct.
 - **Thinking:** MAXIMUM. Adaptive thinking ON, effort `high`. On recent Opus
   generations manual `budget_tokens` is rejected; use adaptive mode + `effort`.
 - **Persona:** divergent regression & coupling hunter. Its lens is orthogonal to
@@ -138,11 +138,11 @@ The roster degrades gracefully by which model families are reachable. The
 **floor for every seat is Opus** — never a mid-tier or cheaper model. If a
 flagship seat is rate-limited, **wait and retry** rather than degrading depth.
 
-| sonnet5 | codex | Roster |
+| fable | codex | Roster |
 |---|---|---|
-| ✓ | ✓ | **Opus Reviewer + Opus Auditor + Codex Critic** (the canonical TRIO) |
-| ✗ | ✓ | Opus Reviewer + Opus Auditor (divergent) + Codex Critic |
-| ✓ | ✗ | Opus Reviewer + Opus Auditor + Opus Critic (adversarial persona) |
+| ✓ | ✓ | **Fable Reviewer + Opus Auditor + Codex Critic** |
+| ✗ | ✓ | Opus Reviewer + Opus Auditor (divergent) + Codex Critic (the default TRIO) |
+| ✓ | ✗ | Fable Reviewer + Opus Auditor + Opus Critic (adversarial persona) |
 | ✗ | ✗ | 3× Opus, three divergent personas (verify / regression-hunt / break) |
 
 When the Fable Reviewer is unavailable, the Reviewer seat falls back to
@@ -427,12 +427,13 @@ Agent({
   subagent_type: "general-purpose",
   model: "opus",            // resolves to the latest Opus at runtime
   run_in_background: true,
-  prompt: <REVIEWER_PROMPT with effort xhigh — NEVER max inside loops (TTFT ~163s)>
+  effort: "xhigh",          // never max inside loops
+  prompt: <REVIEWER_PROMPT>
 })
 ```
 
-In the prompt, instruct the agent to use effort `xhigh` and to cite `file:line`
-for every claim. Never pass effort `max` inside a loop context.
+Set effort with the `effort` parameter; a sentence in the prompt does not change it.
+In the prompt, ask for `file:line` for every claim.
 
 ### Auditor (Opus) — via the `Agent` tool
 
