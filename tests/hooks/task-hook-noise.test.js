@@ -211,7 +211,7 @@ test('a search with a tiny depth limit is allowed with any other flag or redirec
     'find /Users/me -maxdepth 1 -newer x', 'find /Users/me -maxdepth 0 -mtime -1', 'find ~ -maxdepth 0 -name x']) assert.equal(ok(c), true, c);
   for (const c of ['find /Users/me -ls', 'find /Users/me -name x 2>/dev/null', 'find /Users/me -maxdepth 2 -ls', 'find /Users/me -maxdepth 9 -name x > out.txt',
     'find /Users/me -maxdepth 0 -exec grep -r x {} + >/dev/null', 'find / -exec find {} -maxdepth 1 \\;', 'find /Users/me -name -maxdepth 0', 'find /Users/me -maxdepth 0 -maxdepth 6 -ls',
-    'find /Users/me -maxdepth x -ls', 'find ~ -maxdepth 5 -name x']) assert.equal(ok(c), false, c);
+    'find /Users/me -maxdepth x -ls', 'find ~ -maxdepth 1 -fprint out', 'find ~ -maxdepth 1 -name x stray', 'find ~ -maxdepth 5 -name x']) assert.equal(ok(c), false, c);
 });
 
 test('an owner holding the first 8 characters of a live session id names that lane', () => {
