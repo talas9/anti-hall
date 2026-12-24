@@ -6688,7 +6688,9 @@ mod afk_mode {
             ))
         };
         let o = ups();
-        assert!(!o.contains("stopping point") && !o.contains("/compact") && !o.contains("/clear"), "{o}");
+        assert!(!o.contains("stopping point") && !o.contains("/compact"), "{o}");
+        // the only /clear is the closing line of the order itself, which is shown whole
+        assert!(o.matches("/clear").count() <= 1 && (!o.contains("/clear") || o.contains("end your reply with exactly this line")), "{o}");
         assert!(o.contains("Do now:") && o.contains("auto handover"), "no handover saved yet: {o}");
         let again = ups();
         assert!(again.contains("never compacted"), "one refresh order while no handover is saved: {again}");
