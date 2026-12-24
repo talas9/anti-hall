@@ -122,11 +122,11 @@ value = '''\b(?:subprocess|system|popen|exec\w*|eval|spawn\w*|pty|posix|multipro
 
 [roles.prose_heredoc_opener_re]
 doc = "A line that ends by giving a quoted-delimiter heredoc to python as its program (`python3 - <<'EOF'`, only flags and `-` before it): a backticked engine name in that body is prose, not a call."
-value = '''(?:^|;|&&)\s*(?:(?:/usr)?/bin/)?python3?(?:\s+-[BEIOPSbqsu]+)*(?:\s+-)?\s*<<-?\s*(?:'\w+'|"\w+"|\\\w+)\s*$'''
+value = '''(?:^|;|&&)\s*python3?(?:\s+-[BEIOPSbqsu]+)*(?:\s+-)?\s*<<-?\s*(?:'\w+'|"\w+"|\\\w+)\s*$'''
 
 [roles.prose_heredoc_blocker_re]
-doc = "With one of these on the line outside the heredoc bodies (a group or substitution, a shell, eval, source, xargs, a compound block's end, a ./ program), what python prints or writes may be run: the body is judged."
-value = '''[(){}`]|\b(?:eval|source|exec|sh|bash|zsh|dash|ksh|fish|xargs|done|fi|esac)\b|(?:^|[;&|\n]\s*)(?:\.\s|\.\.?/)'''
+doc = "With one of these on the line outside the heredoc bodies (a group or substitution, a shell, eval, source, xargs, a compound block's end, another interpreter or make, a program given as a path or variable), what python prints or writes may be run: the body is judged."
+value = '''[(){}`]|\b(?:eval|source|exec|sh|bash|zsh|dash|ksh|fish|csh|tcsh|node|ruby|perl|make|xargs|done|fi|esac)\b|(?:^|[;&|\n]\s*)["']?(?:\.\s|[.~/$])'''
 
 [roles.prose_heredoc_launch_re]
 doc = "A python body holding one of these may start a program, so a backticked engine name in it is judged."

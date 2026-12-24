@@ -63,7 +63,9 @@ test('what python prints or writes cannot reach a shell on the same line', () =>
   refused(py(out, "python3 - <<'EOF' > x.sh", '\nbash x.sh'));
   refused(py(out, "python3 - <<'EOF'", '\nbash x.sh'));
   refused(py(out, "python3 - <<'EOF'", '\n. ./x'));
-  refused(py(out, "python3 - <<'EOF'", '\n./x'));
+  for (const next of ['./x', '../x', '/tmp/x.sh', '~/x', '$X', '"/tmp/x.sh"', 'true && /tmp/x.sh', 'node x.js', 'make']) {
+    refused(py(out, "python3 - <<'EOF'", `\n${next}`));
+  }
   refused(`eval "$(${py(out)}\n)"`);
   refused(`bash <(${py(out)}\n)`);
   refused(`{ true; ${py(out)}\n} | sh`);
