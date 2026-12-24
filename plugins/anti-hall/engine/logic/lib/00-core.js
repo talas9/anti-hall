@@ -1064,10 +1064,10 @@ var roles = {
     if (lockable && selfForm && roles.selfFormOfChild(args, selfArgs, h)) lockable = false;
     if (lockable && !allowed) return { why: text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb }), viaAllow: false };
     var lifted = lockable && allowed;
-    // a listed read-only form (`form_roles`: form -> roles) is the call's one argument: it admits its extra roles and nothing else
+    // a listed read-only form (`form_roles`: form -> roles) is the call's one argument ('' when it has none): it admits its extra roles and nothing else
     // (mirrors ah-engine roles::check_for `form_ok`, so the PreToolUse guard and the command line agree on `doctor --install-check`)
-    var forms = r.form_roles || {};
-    var formOk = args.length === 1 && Object.prototype.hasOwnProperty.call(forms, args[0]) && forms[args[0]].indexOf(role) >= 0;
+    var forms = r.form_roles || {}, form = args.length > 0 ? args[0] : '';
+    var formOk = args.length <= 1 && Object.prototype.hasOwnProperty.call(forms, form) && forms[form].indexOf(role) >= 0;
     // a listed subcommand (`sub_roles`: subcommand -> roles) is the call's first argument: its extra roles, never owner-level (mirrors roles::check_for `sub_ok`)
     var subs = r.sub_roles || {};
     var subOk = !owner && args.length > 0 && Object.prototype.hasOwnProperty.call(subs, args[0]) && subs[args[0]].indexOf(role) >= 0;
@@ -2774,13 +2774,14 @@ var wideWalk = {
     return last;
   },
   // The depth limit of a find-style command (style paths-first) whatever its other flags are, for the small limits of
-  // wide_search.depth_any_max: the last depth flag's value, or null when there is none, it is no plain number, or the command runs
-  // another command (wide_search.depth_any_blocked_flags: -exec ... could walk anywhere). The words that follow a flag of
-  // wide_search.depth_any_value_flags are values, never flags.
+  // wide_search.depth_any_max: the last depth flag's value, or null when there is none, it is no plain number, the command runs
+  // another command or writes a file (wide_search.depth_any_blocked_flags), or a word after the expression belongs to no flag. The words
+  // that follow a flag of wide_search.depth_any_value_flags are values, never flags.
   depthAny: function (words, spec, raws) {
-    var depthFlags = spec.depth_flags, n = words.length, last = null, i, j;
+    var depthFlags = spec.depth_flags, n = words.length, last = null, inExpr = false, i;
     if (spec.style !== 'paths-first' || !depthFlags || depthFlags.length === 0) return null;
     var numRe = ah.cfg('wide_search.depth_value_re'), blocked = ah.cfg('wide_search.depth_any_blocked_flags'), valued = ah.cfg('wide_search.depth_any_value_flags');
+    var exprStart = ah.cfg('wide_search.expr_start'), leading = spec.skip_flags || [];
     for (i = 1; i < n; i++) {
       var w = words[i];
       var rw = raws && typeof raws[i] === 'string' ? raws[i] : w; // a redirection is read as written: a quoted `>` is a plain word
@@ -2789,9 +2790,12 @@ var wideWalk = {
       if (depthFlags.indexOf(w) >= 0) {
         if (i + 1 >= n) return null;
         last = ah.re.test(numRe, 'r', words[++i]) ? parseInt(words[i], 10) : null;
+        inExpr = true;
         continue;
       }
-      for (j = 0; j < valued.length; j++) if (w === valued[j]) { i++; break; }
+      if (valued.indexOf(w) >= 0) i++;
+      else if (exprStart.indexOf(w) < 0 && w.charAt(0) !== '-') { if (inExpr) return null; continue; } // a path, or a stray word
+      if (leading.indexOf(w) < 0) inExpr = true;
     }
     return last;
   },

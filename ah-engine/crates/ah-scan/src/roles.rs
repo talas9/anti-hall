@@ -25,7 +25,7 @@ pub struct Row {
     pub owner_first_word: bool,
     /// Owner arguments a role of `self_only` may still run on itself (the self check then holds it to its own id).
     pub self_owner_args: Vec<&'static str>,
-    /// Read-only forms a role outside `roles` may still run: per form (the call's one and only argument), the extra roles.
+    /// Read-only forms a role outside `roles` may still run: per form (the call's one and only argument, "" for none), the extra roles.
     pub form_roles: Vec<(&'static str, Vec<&'static str>)>,
     /// Subcommands a role outside `roles` may still run: per subcommand (the call's first argument), the extra roles; never with an owner argument.
     pub sub_roles: Vec<(&'static str, Vec<&'static str>)>,
@@ -408,8 +408,9 @@ fn check_role(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &Req
         pool.join(", ")
     };
     let owner_level = owner_level(&r, args) && !self_form;
-    // a listed read-only form (`form_roles`) is the call's one argument: it admits its extra roles and nothing else
-    let form_ok = args.len() == 1 && r.form_roles.iter().any(|(f, rs)| *f == args[0] && rs.contains(&role));
+    // a listed read-only form (`form_roles`) is the call's one argument ("" when it has none): it admits its extra roles and nothing else
+    let form = args.first().map_or("", String::as_str);
+    let form_ok = args.len() <= 1 && r.form_roles.iter().any(|(f, rs)| *f == form && rs.contains(&role));
     // a listed subcommand (`sub_roles`) is the call's first argument: it admits its extra roles for that subcommand only, never owner-level
     let sub_ok = !owner && args.first().is_some_and(|a| r.sub_roles.iter().any(|(f, rs)| f == a && rs.contains(&role)));
     if !(r.roles.contains(&role) || form_ok || sub_ok)

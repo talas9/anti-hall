@@ -79,9 +79,10 @@ test('a call outside the heredoc in the same command is still judged', () => {
 });
 
 test('status is open to an unresolved role; the changing verbs are not', () => {
-  assert.equal(ctx.roles.refusal('unresolved', 'status', []), null);
-  assert.equal(ctx.roles.refusal('unresolved', 'status', ['--memory']), null);
-  for (const [verb, args] of [['update', []], ['settings', ['set', 'a.b', '1']], ['doctor', ['--repair']]]) {
+  for (const args of [[], ['--json'], ['--memory'], ['--threads'], ['--migration'], ['--memory', '--json']]) {
+    assert.equal(ctx.roles.refusal('unresolved', 'status', args), null, args.join(' '));
+  }
+  for (const [verb, args] of [['update', []], ['settings', []], ['settings', ['set', 'a.b', '1']], ['doctor', []], ['doctor', ['--repair']]]) {
     assert.notEqual(ctx.roles.refusal('unresolved', verb, args), null, verb);
   }
 });
