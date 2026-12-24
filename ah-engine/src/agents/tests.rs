@@ -4586,6 +4586,9 @@ fn set_aside_items_are_not_offered_for_parallel_dispatch() {
         assert!(run(&format!("aside-{i}"), &format!("Still open:\n- {item}"), "").is_empty(), "{item}");
     }
     assert!(run("aside-head", "Still open (your call):\n- the codex port", "").is_empty(), "a set-aside heading opens no list");
+    for (i, head) in ["Still open, and I recommend yes to each:", "The two yeses that would free space are still open:", "Still open, your decisions:"].iter().enumerate() {
+        assert!(run(&format!("aside-ask-{i}"), &format!("{head}\n1. Reset the old devices."), "").is_empty(), "{head}");
+    }
     assert!(run("aside-task", "done", "Parked: the codex port").is_empty(), "a parked task");
     for (i, item) in ["port the deferred hook events", "drop the parked-workspace sweep", "show the owner name in the roster"].iter().enumerate() {
         let q = run(&format!("live-{i}"), &format!("Still open:\n- Parked: something else\n- {item}"), "");
