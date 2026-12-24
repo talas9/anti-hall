@@ -22,8 +22,8 @@ function gapItems(reply) {
 
 test('questions waiting for the owner open no work list', () => {
   for (const head of [
-    'Four are still open from before, and I recommend yes to each:',
-    '**The two yeses that would free real space are still open:**',
+    'Two items are still open, and I recommend yes:',
+    '**Both yeses are still open:**',
     'Still open (your decisions):',
     'Still open, your answers:',
     'Still open, questions for you:',
@@ -32,8 +32,9 @@ test('questions waiting for the owner open no work list', () => {
 });
 
 test('work listed as open still counts', () => {
-  for (const head of ['Still open:', 'Next steps, I recommend this order:', 'Still open, no yes needed from you:', 'Remaining work on your settings page:']) {
+  for (const head of ['Still open:', 'Next steps after your decisions:', 'Next steps, I recommend this order:', 'Still open, no yes needed from you:', 'Remaining work on your settings page:']) {
     assert.deepEqual(gapItems(`${head}\n- wire the codex port`), ['wire the codex port'], head);
   }
+  for (const subject of ['Rename the tab to Your calls', 'Write up the decisions for the owner', 'Count the yeses in the survey']) assert.equal(parked(subject), false, subject);
   assert.deepEqual(gapItems('Still open:\n- answer the reviewer questions\n- show the yes button'), ['answer the reviewer questions', 'show the yes button']);
 });
