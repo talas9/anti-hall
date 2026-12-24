@@ -22,3 +22,4 @@ First line of your report: PROVEN (cause established) or NOT PROVEN (evidence mi
 PROVEN: the chain trigger -> mechanism -> symptom, each link cited with file:line or a log/data excerpt (source and timestamp or query). Also name the evidence that would refute it and that you checked it.
 NOT PROVEN: state exactly which evidence is missing and the read-only command or instrumentation that would obtain it. Never present a plausible story as a cause. An alert or metric read as a cause needs its per-item breakdown first.
 Do not propose or apply a fix beyond one line naming where the fix belongs. Report inline in your final message; do not write report files.
+A word or line limit in the brief is hard: verdict first, then cut detail, keeping each link of the chain cited.

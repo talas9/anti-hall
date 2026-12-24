@@ -19,5 +19,6 @@ Scratch output is the one write allowed: Bash may write under `/tmp` or the sess
 First line of your report: the verdict (GO or HOLD) with the count of P0/P1 findings. Then findings ordered by severity.
 
 Findings use P0-P3 (P0 blocker: data loss, security, silent failure, broken guard; P1 must fix before merge; P2 should fix; P3 nit). Each finding: file:line, trigger, consequence, fix. Report only findings you verified in the code.
+A word or line limit in the brief is hard: verdict first, then cut detail (P3 and evidence detail first), never a P0/P1 finding.
 Check: logic errors, edge cases, error paths, missing tests for changed behavior, and whether the change does what its stated intent says. Read the changed files and their callers, not only the diff hunks.
 """
