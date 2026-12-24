@@ -58,6 +58,14 @@ test('the snapshot carries the higher figure of each bucket and leaves the readi
   assert.equal(u.readOne(s.path).parsed.data.weeklyPercent, 24);
 });
 
+test('a bucket of the snapshot whose window has reset takes the live window of another reading, reset time included', () => {
+  const old = { fiveHourPercent: 80, fiveHourResetsAt: iso(now - MIN) };
+  const s = orca => usageOf({ statusline: [1000, null, data(24, old)], ...(orca && { orca }) }).snapshot('/h').parsed.data;
+  const live = s([10 * MIN, 'a', data(24, { fiveHourPercent: 91, fiveHourResetsAt: five })]);
+  assert.deepEqual([live.fiveHourPercent, live.fiveHourResetsAt], [91, five]);
+  assert.deepEqual([s().fiveHourPercent, s().fiveHourResetsAt], [80, old.fiveHourResetsAt], 'no live reading: left as it is');
+});
+
 test('the snapshot does not take a figure of another profile, another window or a reading too old', () => {
   const pct = (orca, profile) => usageOf({ statusline: [1000, null, data(24)], orca }, profile).snapshot('/h').parsed.data.weeklyPercent;
   assert.equal(pct([MIN, 'a', data(55)], 'b'), 24);

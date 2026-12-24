@@ -662,7 +662,7 @@ fn the_worker_text_and_the_wait_guard_share_one_limit() {
     assert!(out.contains("SendMessage your lead") && out.contains("wake me when done"), "WORKER text: {out}");
     assert!(!out.contains("run long commands in the foreground or poll"), "the old advice is gone: {out}");
     let (_, block, _) = wait_guard("while true; do sleep 60; done", "subagent", false, &[]);
-    assert!(block.contains("timeout 240 gh pr checks --watch") && block.contains("wake me when done"), "guard text: {block}");
+    assert!(block.contains("timeout 240 sh -c") && block.contains("wake me when done"), "guard text: {block}");
 }
 
 // ---- cache-ttl-wait-guard (GH #884) -----------------------------------------------------------------------------------

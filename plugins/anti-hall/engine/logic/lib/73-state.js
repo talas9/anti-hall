@@ -3511,15 +3511,25 @@ var usage = {
     }));
     return out;
   },
-  // `best` with each bucket at usage.highest of `readings`: its own parsed object when none is higher, else a copy (readings are shared).
+  // `best` with each bucket at usage.highest of `readings`, reset time included: its own parsed object when nothing changes, else a copy
+  // (readings are shared). A bucket of `best` whose window has reset starts from the newest reading of a live window instead, as in csPick.
   raised: function (best, readings) {
-    var resets = ah.cfg('ctxbudget.lc_bucket_resets'), data = null;
+    var resets = ah.cfg('ctxbudget.lc_bucket_resets'), data = null, now = ah.clock.now();
     ah.cfg('ctxbudget.lc_bucket_pct').forEach(function (k, i) {
       if (typeof best.parsed.data[k] !== 'number') return;
-      var top = usage.highest(readings, best, k, function (r) { return r.parsed.data[resets[i]] || null; });
+      var at = function (r) { return r.parsed.data[resets[i]] || null; };
+      var first = best;
+      if (Date.parse(at(best)) <= now) {
+        first = readings.reduce(function (a, r) {
+          if (typeof r.parsed.data[k] !== 'number' || !(Date.parse(at(r)) > now) || (r.id && best.id && r.id !== best.id)) return a;
+          return a === best || r.ts > a.ts ? r : a;
+        }, best);
+      }
+      var top = usage.highest(readings, first, k, at);
       if (top === best) return;
       data = data || Object.assign({}, best.parsed.data);
       data[k] = top.parsed.data[k];
+      data[resets[i]] = at(top);
     });
     return data === null ? best.parsed : Object.assign({}, best.parsed, { data: data });
   },
