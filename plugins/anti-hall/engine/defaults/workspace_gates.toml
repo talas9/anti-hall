@@ -476,8 +476,8 @@ doc = "Count Orca mail as the report. Switch devswarm.childGateOrcaMail (default
 value = { section = "devswarm", key = "childGateOrcaMail", env = "ANTIHALL_DEVSWARM_CHILD_GATE_ORCA_MAIL", option = "", default = true }
 
 [devswarm_gates.cg_orca_mail_budget_ms]
-doc = "The time all Orca lookups of devswarm_gates.sw_orca_mail may take together at one Stop."
-value = 4000
+doc = "The time all Orca lookups of devswarm_gates.sw_orca_mail may take together at one Stop. Together with the unread-mail probe that follows (devswarm_gates.cg_probe_timeout_ms) it stays inside the Stop row of daemon.request_hard_event_ms, so a host CLI that hangs in both does not cut the checks after this one."
+value = 2000
 min = 0
 max = 20000
 
