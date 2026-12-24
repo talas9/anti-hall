@@ -305,12 +305,11 @@ Read/Write/Edit tools, not the workflow script) maintains
   §5); `gate` is the independent record that the deadly-loop actually ran and converged.
 - **`escalations`** — a counter; see Step 5's build→plan escalation cap below.
 - **Heartbeats are NOT reinvented.** Spawned build/review agents already write
-  `~/.anti-hall/agents/<id>.json` (`{id, ts, status, step}`), and `agent-watchdog`
-  already scans that directory for staleness (20-minute default). A phase's `running` status
-  just points at that agent's id — check liveness by running `ah-engine agents status`, don't add a
-  second heartbeat mechanism. Run it inline from the coordinator: `command-guard` carves a
-  narrow exception for `agent-watchdog` (and `ah-engine phase`), so these two
-  coordinator-owned helpers are exempt from the heavy-command block.
+  `~/.anti-hall/agents/<id>.json` (`{id, ts, status, step}`), and the `silent-agent-nudge`
+  hook already reads that directory for this session's own subagents (20-minute default).
+  A phase's `running` status just points at that agent's id — check liveness by running
+  `ah-engine agents status`, don't add a second heartbeat mechanism. Run it inline from the
+  coordinator: `command-guard` does not count an `ah-engine` verb as a heavy command.
 
 **On resume** (after `/clear`/compaction, having already read `PLAN.md` per above): also read
 `STATE.json` if present, recompute `plan_hash` from the current `PLAN.md`, and if it differs
