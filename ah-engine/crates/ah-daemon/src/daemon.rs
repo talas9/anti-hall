@@ -1346,7 +1346,7 @@ mod not_typed_tests {
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale scratch directory
         std::fs::create_dir_all(&dir).unwrap();
         let c = rusqlite::Connection::open(dir.join(crate::defaults::text("owner_force.origin_db_file"))).unwrap();
-        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT, provider_item_id TEXT);").unwrap();
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT, provider_item_id TEXT, epoch TEXT NOT NULL DEFAULT 'e1');").unwrap();
         // the live shape: the store keeps the text, no id the hook carries (the provider item id is empty at hook time)
         for (chat, first, last) in [("chat-a", "agent", "owner"), ("chat-b", "owner", "agent")] {
             for (who, delay) in [(first, 30), (last, 10)] {
@@ -1355,7 +1355,7 @@ mod not_typed_tests {
                     body["typedBy"] = json!({"by": "host"});
                 }
                 c.execute(
-                    "INSERT INTO journal_submission_attempts VALUES (?1, 1, ?2, 1, ?3, NULL)",
+                    "INSERT INTO journal_submission_attempts (session_id, current, submitted_at, admitted_personal, admission_body_json, provider_item_id) VALUES (?1, 1, ?2, 1, ?3, NULL)",
                     rusqlite::params![chat, now as i64 - delay, body.to_string()],
                 )
                 .unwrap();
@@ -3970,10 +3970,10 @@ mod tests {
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale scratch directory
         std::fs::create_dir_all(&dir).unwrap();
         let c = rusqlite::Connection::open(dir.join(defaults::text("owner_force.origin_db_file"))).unwrap();
-        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT, provider_item_id TEXT);").unwrap();
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT, provider_item_id TEXT, epoch TEXT NOT NULL DEFAULT 'e1');").unwrap();
         let body = serde_json::json!({"blocks": [{"type": "text", "text": "agent words"}]});
         c.execute(
-            "INSERT INTO journal_submission_attempts VALUES ('chat-t', 1, ?1, 1, ?2, NULL)",
+            "INSERT INTO journal_submission_attempts (session_id, current, submitted_at, admitted_personal, admission_body_json, provider_item_id) VALUES ('chat-t', 1, ?1, 1, ?2, NULL)",
             rusqlite::params![crate::health::now_ms() as i64 - 10, body.to_string()],
         )
         .unwrap();

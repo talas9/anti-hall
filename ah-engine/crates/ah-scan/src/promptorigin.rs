@@ -5,7 +5,8 @@
 //! person's and who typed it (live 1.4.299, #1450: `agent send` is admitted like a typed turn and only lacks the typed-by mark; mail is
 //! not admitted). This reads that store READ-ONLY against a PRIVATE schema and fails CLOSED:
 //! only "a person typed it" is consent. When it cannot answer (no store, a changed schema, an error) the prompt is not consent either and
-//! the `owner_force.origin_db_metric` counter (by reason) counts it. Ordinary chat never asks here, and the owner can always run the
+//! the `owner_force.origin_db_metric` counter (by reason) counts it. A store that does not answer within
+//! `owner_force.origin_db_read_ms` is one that cannot (T-1131). Ordinary chat never asks here, and the owner can always run the
 //! command from a plain terminal. The switch, the environment names, the file, the query, the window and the labels are
 //! all in `defaults/owner_force.toml` (`owner_force.origin_db_*`).
 use crate::checks::git::util::Settings;
@@ -13,6 +14,9 @@ use crate::checks::guardkit::settings::get_bool;
 use crate::defaults;
 use crate::reqenv::RequestEnv;
 use serde_json::Value;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::time::Instant;
 
 /// What Orca's store says about the prompt being judged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,35 +48,56 @@ pub fn verdict_for(on: bool, session: Option<&str>, dir: Option<&str>, payload: 
     query(&std::path::Path::new(dir).join(defaults::text("owner_force.origin_db_file")), session, payload, now_ms)
 }
 
+/// The text of a submission and whether a person admitted it, one per row of `owner_force.origin_db_query`.
+type Rows = Vec<(String, Option<i64>)>;
+
+/// What the reading thread tells the worker that waits for it.
+enum Step {
+    /// The store is open; the handle ends a query that is still running.
+    Opened(rusqlite::InterruptHandle),
+    /// The answer: the rows, or the config key of the reason there are none.
+    Done(Result<Rows, &'static str>),
+}
+
+/// The reads of the store that have not returned, the ones nobody waits for any more included.
+static READS: AtomicU64 = AtomicU64::new(0);
+
+/// One read of the store, counted until it returns, however it ends.
+struct Read(&'static AtomicU64);
+
+impl Read {
+    /// Count one more read; `None` when `max` are already out.
+    fn begin(count: &'static AtomicU64, max: u64) -> Option<Read> {
+        let before = count.fetch_add(1, Ordering::SeqCst);
+        let read = Read(count); // dropped here when it is one too many, which takes it out of the count again
+        (before < max).then_some(read)
+    }
+}
+
+impl Drop for Read {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Read the store at `db` for `session`: the submissions of that chat in the window ending at `now_ms` whose stored text equals the
 /// prompt text of the hook (`owner_force.origin_db_ids`.text; surrounding whitespace aside). The Orca store has no id the hook also
 /// carries (a transcript row's uuid is written to it after the hook ran), so the text is the join. Consent only when at least one
 /// row matches and EVERY matching row is a person's: an agent's message with the same text in the window refuses.
 pub fn query(db: &std::path::Path, session: &str, payload: &Value, now_ms: u64) -> Verdict {
-    use rusqlite::{Connection, OpenFlags};
-    if !db.is_file() {
-        return Verdict::Unverified("owner_force.origin_db_why_missing");
-    }
-    // read-only, never created, no mutex; a WAL store is read with its log (an immutable open would miss the newest rows)
-    let Ok(conn) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX) else {
-        return Verdict::Unverified("owner_force.origin_db_why_open");
-    };
-    let busy = std::time::Duration::from_millis(defaults::num("owner_force.origin_db_busy_ms"));
-    if conn.busy_timeout(busy).is_err() {
-        return Verdict::Unverified("owner_force.origin_db_why_open");
-    }
     let from = now_ms.saturating_sub(defaults::num("owner_force.origin_db_window_ms")) as i64;
     let to = now_ms.saturating_add(defaults::num("owner_force.origin_db_skew_ms")) as i64;
     let fields = defaults::raw("owner_force.origin_db_ids");
     let Some(prompt) = payload.get(fields.str_field("text")).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) else {
         return Verdict::Unverified("owner_force.origin_db_why_no_row");
     };
-    let rows: Result<Vec<(String, Option<i64>)>, _> = conn.prepare(defaults::text("owner_force.origin_db_query")).and_then(|mut q| {
-        q.query_map(rusqlite::params![session, from, to], |r| Ok((r.get::<_, Option<String>>(0)?.unwrap_or_default(), r.get::<_, Option<i64>>(1)?)))
-            .and_then(|m| m.collect())
-    });
-    let Ok(rows) = rows else {
-        return Verdict::Unverified("owner_force.origin_db_why_query");
+    let (db, session) = (db.to_path_buf(), session.to_string());
+    let wait = crate::deadline::clamp(defaults::millis("owner_force.origin_db_read_ms"));
+    let until = Instant::now() + wait;
+    let read = Read::begin(&READS, defaults::num("owner_force.origin_db_max_reads"));
+    let rows = match bounded(read, until, move |tx| read_store(&db, &session, (from, to), until, tx)) {
+        Ok(rows) => rows,
+        Err(why) => return Verdict::Unverified(why),
     };
     let mut verdict = None;
     for (_, v) in rows.into_iter().filter(|(t, _)| t.trim() == prompt) {
@@ -85,6 +110,67 @@ pub fn query(db: &std::path::Path, session: &str, payload: &Value, now_ms: u64) 
     }
     // no submission of this text in the window: nothing says a person typed it (as before the text join: not consent, not counted)
     verdict.unwrap_or(Verdict::Agent)
+}
+
+/// Run `op` on a thread of its own and wait for its rows until `until`, not longer (T-1131). A SQLite busy timeout bounds only the
+/// wait for a lock, and neither a progress handler nor an interrupt ends a disk read the kernel is blocked in, so the bound is on the
+/// waiting side. What it does not bound is that thread: past the time it is interrupted, which ends a query between two steps, and
+/// one blocked in a disk read stays until the read returns. `read` counts it until then; without one (too many are out) nothing is
+/// started and the answer is the same as for a read that took too long.
+fn bounded(read: Option<Read>, until: Instant, op: impl FnOnce(&mpsc::Sender<Step>) + Send + 'static) -> Result<Rows, &'static str> {
+    let Some(read) = read else { return Err("owner_force.origin_db_why_timeout") };
+    let (tx, rx) = mpsc::channel();
+    let spawned = crate::threads::spawn_named("ah-promptorigin".to_string(), move || {
+        let _read = read;
+        op(&tx);
+    });
+    if let Err(e) = spawned {
+        crate::discard::note("promptorigin_spawn_failed", &e.to_string());
+        return Err("owner_force.origin_db_why_open");
+    }
+    let mut opened = None;
+    for label in ["owner_force.origin_db_step_open", "owner_force.origin_db_step_query"] {
+        let _step = crate::deadline::waiting(defaults::text(label), "");
+        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(Step::Opened(handle)) => opened = Some(handle),
+            Ok(Step::Done(rows)) => return rows,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(handle) = &opened {
+                    handle.interrupt();
+                }
+                return Err("owner_force.origin_db_why_timeout");
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    Err("owner_force.origin_db_why_query")
+}
+
+/// The reading side of [`query`]: open the store, say so, and send the rows of `session` submitted in `window`. The rows are sent
+/// before the connection closes, so the worker never waits for the close.
+fn read_store(db: &std::path::Path, session: &str, window: (i64, i64), until: Instant, tx: &mpsc::Sender<Step>) {
+    use rusqlite::{Connection, OpenFlags};
+    let send = |step| crate::discard::harmless(tx.send(step)); // keep: the worker stopped waiting, its answer is already given
+    if !db.is_file() {
+        return send(Step::Done(Err("owner_force.origin_db_why_missing")));
+    }
+    // read-only, never created, no mutex; a WAL store is read with its log (an immutable open would miss the newest rows)
+    let Ok(conn) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX) else {
+        return send(Step::Done(Err("owner_force.origin_db_why_open")));
+    };
+    let left = until.saturating_duration_since(Instant::now());
+    if conn.busy_timeout(defaults::millis("owner_force.origin_db_busy_ms").min(left)).is_err() {
+        return send(Step::Done(Err("owner_force.origin_db_why_open")));
+    }
+    send(Step::Opened(conn.get_interrupt_handle()));
+    if left.is_zero() {
+        return; // the worker has gone
+    }
+    let rows: Result<Rows, _> = conn.prepare(defaults::text("owner_force.origin_db_query")).and_then(|mut q| {
+        q.query_map(rusqlite::params![session, window.0, window.1], |r| Ok((r.get::<_, Option<String>>(0)?.unwrap_or_default(), r.get::<_, Option<i64>>(1)?)))
+            .and_then(|m| m.collect())
+    });
+    send(Step::Done(rows.map_err(|_| "owner_force.origin_db_why_query")));
 }
 
 /// Whether the integer list `key` holds `v`.
@@ -146,11 +232,13 @@ mod tests {
     /// A store with the live 1.4.299 columns the shipped query reads (the real table has many more).
     fn store(dir: &std::path::Path, rows: &[Row]) {
         let c = rusqlite::Connection::open(dir.join(defaults::text("owner_force.origin_db_file"))).unwrap();
-        c.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE journal_submission_attempts (session_id TEXT NOT NULL, current INTEGER NOT NULL, submitted_at INTEGER NOT NULL, admitted_personal INTEGER NOT NULL, admission_body_json TEXT, provider_item_id TEXT);")
+        c.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE journal_submission_attempts (session_id TEXT NOT NULL, current INTEGER NOT NULL, submitted_at INTEGER NOT NULL, admitted_personal INTEGER NOT NULL, admission_body_json TEXT, provider_item_id TEXT, epoch TEXT NOT NULL DEFAULT 'e1');
+            CREATE INDEX journal_submission_provider_item ON journal_submission_attempts(session_id, epoch, provider_item_id) WHERE current=1;
+            CREATE INDEX journal_submission_order ON journal_submission_attempts(session_id, epoch, submitted_at) WHERE current=1;")
             .unwrap();
         for (s, at, cur, personal, by, text, item) in rows {
             c.execute(
-                "INSERT INTO journal_submission_attempts VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO journal_submission_attempts (session_id, current, submitted_at, admitted_personal, admission_body_json, provider_item_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 rusqlite::params![s, cur, *at as i64, personal, body(text, *by), item],
             )
             .unwrap();
@@ -306,6 +394,71 @@ mod tests {
         done([missing, changed, odd]);
     }
 
+    /// T-1131: a chat of thousands of messages was walked whole for one prompt (5,481 page reads). The query goes to the window's rows
+    /// by an index of the store, in every epoch of the chat.
+    #[test]
+    fn promptorigin_reads_only_the_rows_of_the_window_in_every_epoch() {
+        crate::defaults::init().unwrap();
+        let dir = scratch("epochs");
+        let texts = ["first epoch", "second epoch", "third epoch"];
+        let rows: Vec<Row> = texts.iter().map(|t| (SESSION, NOW - 400, 1, 1, Some("host"), *t, None)).collect();
+        store(&dir, &rows);
+        let c = rusqlite::Connection::open(dir.join(defaults::text("owner_force.origin_db_file"))).unwrap();
+        c.execute_batch("UPDATE journal_submission_attempts SET epoch = 'e' || rowid;").unwrap();
+        let plan: Vec<String> = c
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", defaults::text("owner_force.origin_db_query")))
+            .unwrap()
+            .query_map(rusqlite::params![SESSION, 0, NOW as i64], |r| r.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        drop(c);
+        assert!(plan.iter().any(|l| l.contains("epoch=? AND submitted_at>? AND submitted_at<?")), "{plan:#?}");
+        assert!(!plan.iter().any(|l| l.contains("SCAN journal_submission_attempts") || l.contains("SCAN a")), "{plan:#?}");
+        for text in texts {
+            assert_eq!(judge(&dir, text), Verdict::Person, "{text}");
+        }
+        done([dir]);
+    }
+
+    /// T-1131: a store whose disk does not answer holds the request for the bound and no longer; the answer is not consent, and
+    /// the read that is still out counts against the limit until it returns.
+    #[test]
+    fn promptorigin_a_read_that_does_not_return_is_given_up_at_the_bound() {
+        crate::defaults::init().unwrap();
+        crate::metrics::reset_this_thread();
+        static OUT: AtomicU64 = AtomicU64::new(0);
+        let bound = std::time::Duration::from_millis(50);
+        let (free, blocked) = mpsc::channel::<()>();
+        let (left, gone) = mpsc::channel::<()>();
+        let began = Instant::now();
+        let got = bounded(Read::begin(&OUT, 1), began + bound, move |_| {
+            crate::discard::harmless(blocked.recv()); // keep: stands for the disk read the kernel is blocked in
+            drop(left);
+        });
+        assert_eq!(got, Err("owner_force.origin_db_why_timeout"));
+        assert!(began.elapsed() >= bound && began.elapsed() < std::time::Duration::from_secs(5), "{:?}", began.elapsed());
+        assert!(Read::begin(&OUT, 1).is_none(), "the read is still out");
+        let refused = bounded(Read::begin(&OUT, 1), Instant::now() + bound, |_| panic!("one too many is not started"));
+        assert_eq!(refused, Err("owner_force.origin_db_why_timeout"));
+        drop(free);
+        assert!(gone.recv().is_err(), "the read ended");
+        let limit = Instant::now() + std::time::Duration::from_secs(5);
+        while OUT.load(Ordering::SeqCst) != 0 {
+            assert!(Instant::now() < limit, "a read that returned is no longer counted");
+            std::thread::yield_now();
+        }
+        assert!(Read::begin(&OUT, 1).is_some());
+        let died = bounded(Read::begin(&OUT, 1), Instant::now() + std::time::Duration::from_secs(5), |_| {});
+        assert_eq!(died, Err("owner_force.origin_db_why_query"), "a reader that ends without an answer is not waited for");
+        assert!(counted(Verdict::Unverified("owner_force.origin_db_why_timeout")), "not consent");
+        let reason = [("reason", defaults::text("owner_force.origin_db_why_timeout"))];
+        assert_eq!(crate::metrics::bumped_on_this_thread(defaults::text("owner_force.origin_db_metric"), &reason), 1);
+        let (bound, busy) = (defaults::num("owner_force.origin_db_read_ms"), defaults::num("owner_force.origin_db_busy_ms"));
+        assert!(bound > busy, "a lock wait that ends in time still leaves time for the query: {bound} and {busy}");
+        assert!(defaults::num("owner_force.origin_db_max_reads") > defaults::num("daemon.workers"), "workers never refuse each other");
+    }
+
     #[test]
     fn promptorigin_a_request_outside_orca_is_not_checked_or_counted() {
         crate::defaults::init().unwrap();
@@ -319,7 +472,7 @@ mod tests {
         assert_eq!(verdict_for(false, Some(SESSION), dir.to_str(), &prompt("x"), NOW), Verdict::NotApplicable, "the switch off reads nothing");
         assert_eq!(judge(&dir, "x"), Verdict::Agent);
         done([dir]);
-        let any = ["no_dir", "missing", "open", "query", "no_row", "value"]
+        let any = ["no_dir", "missing", "open", "query", "timeout", "no_row", "value"]
             .iter()
             .map(|k| {
                 crate::metrics::bumped_on_this_thread(
