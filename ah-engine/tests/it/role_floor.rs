@@ -501,7 +501,13 @@ fn the_binary_gate_reads_a_plugin_without_the_owner_role_file() {
     let value = at + text[at..].find("\nvalue = {").unwrap() + "\nvalue = {".len();
     let row = &MARKED["status = ".len()..];
     let status = value + text[value..].find("status = {").unwrap();
-    let end = status + text[status..].find('}').unwrap() + 1;
+    // the row holds inline tables of its own, so its end is the brace that closes the first one
+    let mut depth = 0;
+    let closes = |(_, c): &(usize, char)| {
+        depth += i32::from(*c == '{') - i32::from(*c == '}');
+        *c == '}' && depth == 0
+    };
+    let end = status + text[status..].char_indices().find(closes).unwrap().0 + 1;
     std::fs::write(p.roles_file(), format!("{}status = {row}{}", &text[..status], &text[end..])).unwrap();
     std::fs::remove_file(p.root.join("engine/defaults/roles_owner.toml")).unwrap();
     let index = p.root.join("engine/defaults/index.toml");
