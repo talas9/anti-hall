@@ -559,6 +559,45 @@ value = ["/tmp", "/private/tmp"]
 doc = "Test harness only: the directory a golden case's home is laid out in when the temp dir sits inside a command.tmp_fixed_roots root (a home in a tmp root would silence every file-changing case)."
 value = "/var/tmp"
 
+[command.scratch_path_res]
+doc = "Regex sources (on the absolute path, links resolved) of session scratch folders outside the system temp folders that a read-only role may write to, next to workdetect.scratchpad_path: the scratch folder Orca gives each chat."
+value = ['/orca/chat-scratch/[0-9a-f]{16,}/']
+
+[command.scratch_setter_words]
+doc = "Shell words that only set or clear the variables they name. A read-only role's command may hold them next to a scratch write: the guard reads through no variable named by one."
+value = ["for", "read", "unset", "mapfile", "readarray", "getopts"]
+
+[command.scratch_known_subs]
+doc = "Substitutions whose output the guard can stand in for when it judges where a read-only role writes: regex source on the text between `$(` and `)`, and the value ({tmp}: the temp folder, {1}: the first group). Any other substitution makes the path that holds it unknown."
+value = [
+  { re = '^mktemp(?:\s+-d)?$', value = "{tmp}/tmp.XXXXXXXXXX" },
+  { re = '^mktemp\s+(?:-d\s+)?(/[A-Za-z0-9_./-]*X{3,}[A-Za-z0-9_.-]*)$', value = "{1}" },
+  { re = '^mktemp\s+(?:-d\s+)?-t\s+([A-Za-z0-9_-]+(?:\.X+)?)$', value = "{tmp}/{1}" },
+  { re = '^date(?:\s+-u)?\s+[\x22\x27]?\+[\x22\x27]?[A-Za-z0-9%:_-]+[\x22\x27]?$', value = "0" },
+]
+
+[command.scratch_value_re]
+doc = "Regex source of the value of a shell variable a read-only role's scratch write may go through, next to edit_guard.scratch_value_re: a plain literal that may start with another such variable; a space counts only inside quotes."
+value = '(?:\$[A-Za-z_]\w*(?![\w{]))?[A-Za-z0-9_./:@%+,= -]*'
+
+[command.scratch_max_texts]
+doc = "Most texts (the command and each substitution in it) the guard reads to judge a read-only role's command; one with more gets no scratch exemption."
+value = 64
+unit = "texts"
+min = 1
+
+[command.scratch_dir_verbs]
+doc = "Commands that leave an existing folder as it is, so naming one in scratch space is no change to it."
+value = ["mkdir"]
+
+[command.role_git_subcommands]
+doc = "git subcommands a read-only role may not run anywhere: they publish or record a change."
+value = ["commit", "push"]
+
+[command.role_git_dry_flags]
+doc = "Options that make a subcommand of command.role_git_subcommands change nothing."
+value = ["--dry-run"]
+
 [command.scratch_uid_prefix]
 doc = "Prefix of the per-user directory under a tmp root that holds session scratchpads."
 value = "claude-"
