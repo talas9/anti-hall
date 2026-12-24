@@ -40,6 +40,10 @@ struct Req {
     hard_drop: bool,
     /// Whether the client cut the request at its own wait ([`client_deadline`]): naming the event then moves nothing.
     cut: bool,
+    /// Whether a check of this request has started ([`checking`]): the steps before it are timed ([`waiting`]).
+    checks_begun: bool,
+    /// The time of the slow steps already logged for this request, so an outer step does not report an inner one's time again.
+    steps_logged: Duration,
 }
 
 thread_local! {
@@ -207,8 +211,11 @@ fn activity(name: &'static str, field: fn(&mut Doing) -> &mut Option<&'static st
     Activity { field, outer }
 }
 
-/// Enter a registered check (no payload or command).
+/// Enter a registered check (no payload or command). The steps before the first check of a request end here ([`waiting`]).
 pub fn checking(name: &'static str) -> Activity {
+    if let Some(req) = REQ.get().filter(|r| !r.checks_begun) {
+        REQ.set(Some(Req { checks_begun: true, ..req }));
+    }
     activity(name, |d| &mut d.check)
 }
 
@@ -230,22 +237,51 @@ pub fn sample_beat() {
 }
 
 /// Inside a wait on something outside this thread (a writer's acknowledgement, a child process) until the guard drops. A
-/// stuck-worker exit then names the request and the wait.
+/// stuck-worker exit then names the request and the wait. Before the first check of a request the wait is also timed, and one that
+/// took longer than `daemon.step_slow_ms` is written to the event log (T-1131).
 #[must_use]
 pub fn waiting(label: &'static str, kind: &'static str) -> Waiting {
     let mut before = None;
     with_doing(|d| before = d.wait.replace((label, kind)));
-    Waiting(before)
+    let step = REQ.get().filter(|r| !r.checks_begun).map(|r| Step { label, began: Instant::now(), logged: r.steps_logged });
+    Waiting { before, step }
+}
+
+/// A timed step: its label, when it began and the request's [`Req::steps_logged`] at that moment.
+struct Step {
+    label: &'static str,
+    began: Instant,
+    logged: Duration,
 }
 
 /// Ends a [`waiting`] scope.
-pub struct Waiting(Option<(&'static str, &'static str)>);
+pub struct Waiting {
+    before: Option<(&'static str, &'static str)>,
+    step: Option<Step>,
+}
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        let before = self.0;
+        let before = self.before;
         with_doing(|d| d.wait = before);
+        if let Some(line) = self.step.as_ref().and_then(|s| slow_step(s.label, s.began.elapsed(), s.logged)) {
+            crate::health::log_event(crate::defaults::text("daemon.step_slow_log_kind"), &event().unwrap_or_else(|| "-".into()), &line);
+        }
     }
+}
+
+/// The event-log line of a step that took `took`: its label (a fixed text of the plugin, never request data), the milliseconds and
+/// the request id. `None` when it is not above `daemon.step_slow_ms`, less the time of steps inside it that were logged since it
+/// began (`logged`: [`Req::steps_logged`] at its start), or outside a request.
+fn slow_step(label: &'static str, took: Duration, logged: Duration) -> Option<String> {
+    let req = REQ.get()?;
+    let own = took.saturating_sub(req.steps_logged.saturating_sub(logged));
+    if own <= crate::defaults::millis("daemon.step_slow_ms") {
+        return None;
+    }
+    REQ.set(Some(Req { steps_logged: req.steps_logged + own, ..req }));
+    let ms = own.as_millis();
+    Some(crate::defaults::render("daemon.step_slow_log_detail", &[("label", &label), ("ms", &ms), ("request_id", &request_id())]))
 }
 
 /// Forward progress on the request this thread serves (a check started or finished, the interpreter ran): the watchdog's
@@ -436,6 +472,8 @@ pub fn begin(arrived: Instant) {
             noted: false,
             hard_drop: false,
             cut: false,
+            checks_begun: false,
+            steps_logged: Duration::ZERO,
         }))
     });
     client_window(crate::defaults::num("client.deadline_ms"));
@@ -677,6 +715,34 @@ mod tests {
         t.join().unwrap();
         let after = slot.lock().unwrap();
         assert_eq!((after.check, after.host), (None, None));
+    }
+
+    /// T-1131: a step before the first check that takes longer than `daemon.step_slow_ms` gives one line with its label, the
+    /// milliseconds and the request id; the step around it reports only its own time, and nothing is timed once a check began.
+    #[test]
+    fn a_slow_step_before_the_first_check_is_named_once() {
+        let slow = crate::defaults::millis("daemon.step_slow_ms");
+        let ms = Duration::from_millis(1);
+        end();
+        assert!(waiting("outside", "").step.is_none(), "outside a request nothing is timed");
+        assert_eq!(slow_step("outside", slow * 2, Duration::ZERO), None);
+        begin(Instant::now());
+        assert!(waiting("quick", "").step.is_some());
+        assert_eq!(slow_step("quick", slow, Duration::ZERO), None, "at the limit is not above it");
+        let line = slow_step("inner", slow + ms, Duration::ZERO).expect("a line");
+        for part in ["inner", &(slow + ms).as_millis().to_string(), &request_id()] {
+            assert!(line.contains(part), "{part} in {line}");
+        }
+        assert_eq!(slow_step("outer", slow * 2, Duration::ZERO), None, "the inner step's time is not said again");
+        let line = slow_step("outer", slow * 3, Duration::ZERO).expect("its own part is above the limit");
+        assert!(line.contains(&(slow * 2 - ms).as_millis().to_string()), "{line}");
+        let logged = REQ.get().unwrap().steps_logged;
+        assert!(slow_step("later", slow + ms, logged).is_some(), "a later step is not reduced by earlier ones");
+        drop(checking("command"));
+        assert!(waiting("in a check", "").step.is_none(), "the first check ends the timed part");
+        begin(Instant::now());
+        assert!(waiting("next request", "").step.is_some());
+        end();
     }
 
     #[test]

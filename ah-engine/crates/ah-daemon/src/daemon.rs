@@ -1945,7 +1945,11 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
     }
     // the client stops waiting `client.deadline_ms` after it sent the request, which is about when it was accepted
     crate::deadline::begin(started.checked_sub(wait).unwrap_or(started));
-    let (req, wire) = match read_request(&mut s, &cfg) {
+    let read = {
+        let _step = crate::deadline::waiting(defaults::text("daemon.step_read"), "");
+        read_request(&mut s, &cfg)
+    };
+    let (req, wire) = match read {
         Ok(r) => r,
         Err(why) => {
             sh.stats.errors.fetch_add(1, SeqCst);
