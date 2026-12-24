@@ -332,7 +332,7 @@ function cgOrcaMail(ctx, since) {
   var me = agents.filter(function (a) { return session !== null && a.session_id === session; })[0]
     || terms.filter(function (t) { return handle !== null && t.handle === handle; })[0];
   if (!me || !me.worktree_id) return none();
-  var mine = rows('workspace.info', { id: me.worktree_id })[0], parent = mine && mine.parent;
+  var mine = rows(ah.cfg('devswarm_gates.cg_orca_info_op'), { id: me.worktree_id })[0], parent = mine && mine.parent;
   if (!parent) return none();
   var parents = agents.filter(function (a) { return a.worktree_id === parent && a.session_id; }).map(function (a) { return prefix + a.session_id; })
     .concat(terms.filter(function (t) { return t.worktree_id === parent && t.handle; }).map(function (t) { return t.handle; }));

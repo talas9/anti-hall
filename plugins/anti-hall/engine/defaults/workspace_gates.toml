@@ -481,6 +481,10 @@ value = 2000
 min = 0
 max = 20000
 
+[devswarm_gates.cg_orca_info_op]
+doc = "The harness op that reads one workspace record: the child Stop gate takes the child's parent workspace from it (devswarm_gates.sw_orca_mail)."
+value = "workspace.info"
+
 [devswarm_gates.cg_orca_run_prefix]
 doc = "How an Orca mail address of a run starts: a child's reply to its parent may be addressed to the run."
 value = "run:"
