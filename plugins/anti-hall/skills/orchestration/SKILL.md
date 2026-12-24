@@ -158,13 +158,13 @@ L3  Workers
 > **Inside DevSwarm, there is a HIGHER tier above all three, and it is the default for
 > workspace-scale work.** If this session is a DevSwarm **Primary** (`DEVSWARM_REPO_ID`
 > set, `DEVSWARM_SOURCE_BRANCH` empty), the top fan-out primitive is a **child
-> workspace**, not an L2 subagent:
+> workspace**, not a subagent:
 > `~/.anti-hall/ah-engine/bin/ah-engine devswarm spawn <branch> -p "<brief>"`.
 >
 > | Work | Tier |
 > |---|---|
 > | A workspace-scale **matter** — a feature, a fix, a deploy: multi-step, wants its own branch + worktree, its own agent session and token budget, its own review/merge | **Child workspace** (`ah-engine mesh spawn`) |
-> | A read-only lookup, a single command, a scoped investigation, a review/verify pass, a mechanical transform | Subagent / Explore / Workflow (the L1→L2→L3 hierarchy above) |
+> | A read-only lookup, a single command, a scoped investigation, a review/verify pass, a mechanical transform | Subagent / Explore / Workflow (L3 workers above) |
 >
 > **Never reuse a workspace after its task is done.** A Primary may fold several *related*
 > tasks into one workspace, but only before it reports done. Once the task is done (the child ran
@@ -332,7 +332,7 @@ The plugin enforces a non-negotiable task-list protocol via two hooks:
 
 ## DevSwarm mesh-only messaging (when this session runs inside a DevSwarm workspace)
 
-This skill governs subagent/Workflow fan-out WITHIN one workspace (L2) **and** — for a
+This skill governs subagent/Workflow fan-out WITHIN one workspace **and** — for a
 DevSwarm **Primary** — the tier above it: spinning child workspaces (`ah-engine mesh spawn`),
 see the DevSwarm note under "Swarm topology for larger work". The *doctrine* for that tier
 is shipped (the injected rule W + the guard redirects); there is no mechanical classifier
