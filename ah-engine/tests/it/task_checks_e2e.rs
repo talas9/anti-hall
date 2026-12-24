@@ -1919,6 +1919,94 @@ fn a_progress_update_in_the_transcript_counts_only_while_the_file_exists_with_co
     }
 }
 
+#[test]
+fn the_missing_progress_block_names_the_file_to_write() {
+    let out = progress_stop("prog-named", None, None);
+    assert!(out.contains("update .anti-hall/progress/") && out.contains("/s1.md, then stop again."), "the order names the path: {out}");
+}
+
+#[test]
+fn a_resumed_handover_is_asked_at_the_first_stop_and_only_a_line_of_its_own_verifies_it() {
+    for (tag, body, asked) in [
+        ("missing", "notes\n", true),
+        ("mentioned", "remember to add resume-verified: later\n", true),
+        ("template", "resume-verified: <ISO timestamp> -- <summary>\n", true),
+        ("colon", "resume-verified: 2030-01-01 -- ok\n", false),
+        ("no-colon", "- resume-verified 2030-01-01 -- ok\n", false),
+    ] {
+        let w = World::new(&format!("resume-{tag}"));
+        let home = w.path("home"); // the same spelling the hook gets as HOME, so the file is named `~/h.md`
+        std::fs::create_dir_all(home.join(".anti-hall")).unwrap();
+        std::fs::write(home.join("h.md"), body).unwrap();
+        std::fs::write(home.join(".anti-hall/handover-resume-state-s1.json"), serde_json::json!({"handoverFile": home.join("h.md")}).to_string()).unwrap();
+        std::fs::write(w.path("t.jsonl"), "").unwrap();
+        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+        let out = stop_run(&w, "tasklist-guard", &payload).1;
+        assert_eq!(out.contains("add the line `resume-verified: <time> -- <summary>` to ~/h.md"), asked, "{tag}: {out}");
+        assert!(!stop_run(&w, "tasklist-guard", &payload).1.contains("not verified"), "{tag}: asked once");
+    }
+}
+
+#[test]
+fn a_session_that_just_resumed_a_handover_is_not_told_that_none_was_saved() {
+    for (tag, age_ms, told) in [("fresh", Some(60_000u64), false), ("old", Some(7_200_000), true), ("none", None, true)] {
+        let w = World::new(&format!("resume-quiet-{tag}"));
+        let cwd = std::fs::canonicalize(w.path("proj")).unwrap();
+        std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+        if let Some(age) = age_ms {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+            std::fs::write(w.path("h.md"), "resume-verified: ok\n").unwrap();
+            std::fs::write(w.path("home/.anti-hall/handover-resume-state-s1.json"), serde_json::json!({"handoverFile": w.path("h.md"), "ts": now - age}).to_string()).unwrap();
+        }
+        let edit = |n: u32| serde_json::json!({"type": "assistant", "timestamp": iso_ago(60_000 - n as u64), "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "Edit", "input": {"file_path": format!("{}/f{n}.js", cwd.display())}}]}});
+        std::fs::write(w.path("t.jsonl"), format!("{}\n{}\n{}\n", edit(1), edit(2), edit(3))).unwrap();
+        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": cwd, "transcript_path": w.path("t.jsonl")}).to_string();
+        let out = stop_run(&w, "tasklist-guard", &payload).1;
+        assert_eq!(w.path("home/.anti-hall").read_dir().unwrap().filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().contains("handover-advisory")), told, "{tag}: {out}");
+    }
+}
+
+#[test]
+fn a_write_through_a_scratch_variable_is_no_project_work_and_other_variables_still_count() {
+    for (tag, target, in_project, blocked) in [("scratch", "$ORCA_CHAT_SCRATCH_DIR", false, false), ("into-project", "$ORCA_CHAT_SCRATCH_DIR", true, true), ("unknown", "$SOMEWHERE", false, true)] {
+        let w = World::new(&format!("env-path-{tag}"));
+        let cwd = std::fs::canonicalize(w.path("proj")).unwrap();
+        let scratch = if in_project { cwd.join("out") } else { std::path::PathBuf::from("/opt/scratch-folder") };
+        let run = |n: u32| serde_json::json!({"type": "assistant", "timestamp": iso_ago(60_000 - n as u64), "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "Bash", "input": {"command": format!("D=\"{target}\"; cp /x/{n}.png \"$D/{n}.png\"")}}]}});
+        std::fs::write(w.path("t.jsonl"), format!("{}\n{}\n{}\n", run(1), run(2), run(3))).unwrap();
+        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": cwd, "transcript_path": w.path("t.jsonl")}).to_string();
+        let out = stop_run_env(&w, "tasklist-guard", &payload, &[("ORCA_CHAT_SCRATCH_DIR", scratch.to_str().unwrap())]).1;
+        assert_eq!(out.contains("\"decision\":\"block\""), blocked, "{tag}: {out}");
+    }
+}
+
+#[test]
+fn with_a_long_session_id_the_progress_order_keeps_its_headline_and_path() {
+    let w = World::new("prog-long-id");
+    let cwd = std::fs::canonicalize(w.path("proj")).unwrap();
+    std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+    let sid = "0a1b2c3d-1111-2222-3333-444455556666";
+    let edit = |n: u32| serde_json::json!({"type": "assistant", "timestamp": iso_ago(60_000 - n as u64), "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "Edit", "input": {"file_path": format!("{}/f{n}.js", cwd.display())}}]}});
+    std::fs::write(w.path("t.jsonl"), format!("{}{}\n{}\n{}\n", task_lines("completed"), edit(1), edit(2), edit(3))).unwrap();
+    let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": sid, "cwd": cwd, "transcript_path": w.path("t.jsonl")}).to_string();
+    let out = stop_run(&w, "tasklist-guard", &payload).1;
+    assert!(out.contains("progress is missing or stale.") && out.contains(&format!("/{sid}.md, then stop again.")), "{out}");
+}
+
+#[test]
+fn the_details_file_keeps_the_counted_list_the_short_message_may_cut() {
+    let w = World::new("counted-details");
+    let cwd = std::fs::canonicalize(w.path("proj")).unwrap();
+    std::fs::create_dir_all(w.path("home/.anti-hall")).unwrap();
+    let edit = |n: u32| serde_json::json!({"type": "assistant", "timestamp": iso_ago(60_000 - n as u64), "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "Edit", "input": {"file_path": format!("{}/a_rather_long_directory_name_for_file_number_{n}/module.js", cwd.display())}}]}});
+    std::fs::write(w.path("t.jsonl"), format!("{}\n{}\n{}\n", edit(1), edit(2), edit(3))).unwrap();
+    let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": cwd, "transcript_path": w.path("t.jsonl")}).to_string();
+    let out = stop_run(&w, "tasklist-guard", &payload).1;
+    let dir = w.path("home/.anti-hall");
+    let details = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).filter(|e| e.path().is_dir()).flat_map(|e| std::fs::read_dir(e.path()).unwrap().filter_map(Result::ok)).map(|e| read(&e.path())).collect::<String>();
+    assert!(details.contains("file_number_3/module.js"), "{out}\n{details}");
+}
+
 /// The real hook must see the owner's partial host table, including the
 /// higher-priority settings.json layer, without editing the plugin snapshot.
 #[test]

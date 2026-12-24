@@ -232,6 +232,16 @@ fn after_the_delete_there_is_no_further_order_and_it_counts_as_followed() {
 }
 
 #[test]
+fn a_completion_heard_after_the_task_was_deleted_orders_nothing() {
+    let s = Scratch::new("do-gone");
+    s.store(&["completed", "pending"]);
+    let tr = s.transcript("completed");
+    std::fs::remove_file(s.home().join(".claude/tasks/session-0a1b2c3d/1.json")).unwrap();
+    let out = s.task_update(&tr, "completed");
+    assert!(!out.contains("status=deleted") && !out.contains("is done"), "neither the order nor the tip for a task that is gone: {out}");
+}
+
+#[test]
 fn the_order_repeats_only_on_the_schedule() {
     let s = Scratch::new("do-interval");
     std::fs::create_dir_all(s.dir.join("state")).unwrap();

@@ -339,24 +339,32 @@ pub fn lim_n(k: &str) -> u64 {
     defaults::raw("agent_nudge.limits").get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64
 }
 
-/// Whether a user line is the owner talking to this session: not a meta line, not a tool result, and either an origin kind the owner's
-/// messages carry (`agent_tracker.owner_origins`) or, with no origin recorded, text that does not start like a notice
-/// (`patterns.owner_skip`).
+/// Whether a user line is the owner talking to this session: not a meta line, not a tool result, not a turn the session started on its own
+/// (`emit_dedupe.uncounted_origins`), and either an origin kind the owner's messages carry (`agent_tracker.owner_origins`) or, with no
+/// origin recorded, text that does not start like a notice (`patterns.owner_skip`). A content array is judged by its text blocks: it is no
+/// owner line only when it has some and each starts like a notice (an image alone, or with a typed line, stays the owner's).
 fn owner_turn(v: &Value, content: Option<&Value>) -> bool {
     let flag = |k: &str| v.get(tr(k)).and_then(Value::as_bool) == Some(true);
     if flag("meta") || flag("sidechain") || v.get(tr("tool_result_top")).is_some() {
         return false;
     }
-    let text = match content {
-        Some(Value::String(s)) => s.clone(),
+    if defaults::raw("emit_dedupe.uncounted_origins").strings().contains(&str_of(v, defaults::text("emit_dedupe.origin_field"))) {
+        return false;
+    }
+    let texts: Vec<&str> = match content {
+        Some(Value::String(s)) => vec![s.as_str()],
         Some(Value::Array(bs)) if !bs.is_empty() && !bs.iter().any(|b| str_of(b, tr("type_key")) == tr("tool_result")) => {
-            bs.iter().map(|b| str_of(b, tr("text"))).collect::<Vec<_>>().join(" ")
+            bs.iter().map(|b| str_of(b, tr("text"))).filter(|t| !t.trim().is_empty()).collect()
         }
         _ => return false,
     };
     match v.get(tr("origin")).and_then(|o| o.get(tr("origin_kind"))).and_then(Value::as_str) {
         Some(kind) => defaults::raw("agent_tracker.owner_origins").strings().contains(&kind),
-        None => !text.trim().is_empty() && !pat("owner_skip").is_some_and(|r| r.is_match(&text)) || matches!(content, Some(Value::Array(_))),
+        None => {
+            let skip = pat("owner_skip");
+            let typed = |t: &&str| !t.trim().is_empty() && !skip.as_ref().is_some_and(|r| r.is_match(t));
+            texts.iter().any(typed) || texts.is_empty() && matches!(content, Some(Value::Array(_)))
+        }
     }
 }
 
@@ -1124,6 +1132,36 @@ pub fn meta_path(transcript: &str) -> String {
 
 #[cfg(test)]
 mod owner_skip_tests {
+    use serde_json::json;
+
+    #[test]
+    fn agent_mail_in_a_content_array_or_a_scheduled_turn_is_not_the_owner_and_a_typed_line_or_an_image_is() {
+        crate::defaults::init().unwrap();
+        let owner = |v: serde_json::Value| super::owner_turn(&v, v.get("message").and_then(|m| m.get("content")));
+        let line = |c: serde_json::Value| json!({"type": "user", "message": {"role": "user", "content": c}});
+        let text = |t: &str| json!({"type": "text", "text": t});
+        let image = json!({"type": "image"});
+        for mail in [
+            "──── From: A (a) (status) ────",
+            "[Orca: 2 messages]",
+            "[wake-watch] new mesh mail for child x",
+            "Goal check-in: go on",
+            "<teammate-message teammate_id=\"a\">done</teammate-message>",
+            "<agent-message from=\"a\">done</agent-message>",
+            "Another Claude session sent a message",
+        ] {
+            assert!(!owner(line(json!([text(mail)]))), "{mail}");
+            assert!(!owner(line(json!(mail))), "{mail}");
+        }
+        assert!(owner(line(json!([text("fix the build")]))));
+        assert!(owner(line(json!([image.clone()]))));
+        assert!(owner(line(json!([image.clone(), text("what is this")]))));
+        assert!(owner(line(json!([text("<system-reminder>x</system-reminder>"), text("fix the build")]))));
+        let mut scheduled = line(json!("check the queue"));
+        scheduled["turnOrigin"] = json!("scheduled");
+        assert!(!owner(scheduled));
+    }
+
     /// #1259: Orca mail in a chat is not the owner talking; a typed line that merely starts with "From:" is.
     #[test]
     fn agent_owner_skip_matches_orca_mail_and_not_a_typed_line() {
