@@ -895,10 +895,15 @@ function opAdvisory(payload) {
   var lines = c.problems.filter(function (p) { return p.severity === 'error' || p.severity === 'warn'; }), max = ah.cfgNum('handovers.advisory_max_lines');
   var extra = lines.slice(0, max).map(hhProblemLine);
   if (lines.length > max) extra.push(hhTpl('handovers.msg_more', { n: lines.length - max }));
+  // the order carries the runnable command and, for a problem only an edit fixes, the first such file by its full path
+  var cmd = hhTpl('handovers.msg_advisory_cmd', { bin: cb.shWord(hhBin()), flag: ah.cfg('handovers.project_flag'), project: cb.shWord(hh.root) });
+  var byHand = lines.filter(function (p) { return p.where && ah.cfg('handovers.fix_by_hand_codes').indexOf(p.code) >= 0; })[0];
+  var order = byHand ? hhTpl('handovers.msg_advisory_instead_fix', { path: hh.root + '/' + hh.rel + '/' + byHand.where, code: byHand.code, cmd: cmd })
+    : hhTpl('handovers.msg_advisory_instead', { cmd: cmd });
   var t = text.message('order', ah.cfg('handovers.guard_name'), {
     what: hhTpl('handovers.msg_advisory_what', { count: n, days: c.staleDays, project: hh.root }),
     why: ah.cfg('handovers.msg_advisory_why'),
-    instead: hhTpl('handovers.msg_advisory_instead', { cmd: ah.cfg('handovers.cmd_index') }),
+    instead: order,
     details: true, extra: extra.concat([ah.cfg('handovers.cmd_index')]),
   });
   return { advisory: text.advisoryJson('SessionStart', t) };

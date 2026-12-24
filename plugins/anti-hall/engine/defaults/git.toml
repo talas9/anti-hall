@@ -1118,6 +1118,22 @@ value = "\\.(?:sh|bash|zsh|ksh|py|rb|pl|js|mjs|cjs|ts)$"
 doc = "What precedes a path in the same Bash call when the call writes that file (a redirection, tee, chmod, cp, mv or ln onto it); the escaped path is appended. A script run directly by a path that is not on disk is named in the unchecked advisory only when the call writes it first."
 value = "(?:>>?|\\btee\\b(?:\\s+-\\S+)*|\\bchmod\\b(?:\\s+\\S+)?|\\b(?:cp|mv|ln)\\b(?:\\s+-\\S+)*\\s+\\S+)\\s*['\"]?"
 
+[git.script_written_end_re]
+doc = "What must follow the path matched by git.script_written_prefix_re: the end of the word, so writing x.sh.log or x/y is not writing x."
+value = "(?![^\\s'\";&|()<>])"
+
+[git.script_writer_verbs]
+doc = "Commands whose quoted-heredoc output, redirected with > onto a script the same call then runs, is read as that script's text."
+value = ["cat"]
+
+[git.script_mode_verbs]
+doc = "Commands that may name a script between its writing and its run without changing its text."
+value = ["chmod"]
+
+[git.script_written_risk_re]
+doc = "A script this same call writes and runs is passed over in silence only when its text does not match this: nothing in it commits, pushes or otherwise publishes. A match keeps script_unchecked_advisory."
+value = '\b(?:commit(?:-tree)?|push|send-pack)\b|\bgit\b[^\n]*(?:\b(?:am|tag|merge|pull|revert|rebase|cherry-pick)\b|\$)|\bgh\b[^\n]*\b(?:merge|create|comment|edit)\b'
+
 [git.script_unchecked_advisory]
 doc = "Advisory when a script a Bash call runs by path could not be read (missing, over script_scan_max_bytes, or not a literal path): it is let through unchecked. Placeholder: {file}."
 value = "anti-hall: the script {file} was not checked for AI credit lines (missing, too large or not a literal path); check it yourself before it commits or pushes."

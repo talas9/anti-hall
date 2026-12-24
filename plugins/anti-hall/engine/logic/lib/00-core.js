@@ -362,16 +362,29 @@ var text = {
   render: function (t, args) {
     return t.replace(/\{([^{}]*)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(args, n) ? String(args[n]) : m; });
   },
-  // Visible text has one leading icon, at most two lines and at most 250 UTF-16 units.
-  // Full context, exceptions and consent instructions belong only in the saved details. One exception: a message with p.keepInstead
-  // (the task load order, T-1184) keeps its action whole and may run past the length bound.
+  // Visible text has one leading icon and at most two lines; its limits are guardkit.limits. The order (the action) is never cut inside a
+  // sentence nor swapped for a pointer: the description is shortened first and the order may run past the line bound.
+  // Full context, exceptions and consent instructions belong in the saved details.
   plain: function (s) {
     return text.clean(s).replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u2300-\u27BF\uFE0F\u200D]/g, '').replace(/`/g, '').trim();
   },
   short: function (s, max) {
     if (s.length <= max) return s;
     var cut = s.slice(0, max - 1), space = cut.lastIndexOf(' ');
-    return (space > max / 2 ? cut.slice(0, space) : cut) + '…';
+    // a path the cut would split is dropped whole: half a path reads as another path
+    var path = space > 0 && cut.slice(space + 1).indexOf('/') >= 0;
+    return (space > max / 2 || path ? cut.slice(0, space) : cut) + '…';
+  },
+  // The whole leading sentences of an action over `max` (at least the first one, however long): never a cut inside a sentence.
+  leading: function (s, max) {
+    if (s.length <= max) return s;
+    var re = /[.!?] (?=[A-Z])/g, m, end = 0;
+    while ((m = re.exec(s)) !== null) {
+      if (end && m.index + 1 > max) break;
+      end = m.index + 1;
+      if (end > max) break;
+    }
+    return end ? s.slice(0, end) : s;
   },
   saveDetails: function (guard, p, session) {
     var home = ah.home();
@@ -409,34 +422,30 @@ var text = {
     var names = ah.cfg('guardkit.plain_names');
     var name = text.short(text.plain(names[guard] || String(guard).replace(/-/g, ' ')), 40);
     // p.keepInstead (T-1184): the action carries text the agent must paste exactly (a saved task subject), so it is neither
-    // stripped of characters nor swapped for the pointer to the details file, whatever its length
+    // stripped of characters nor shortened, whatever its length
     var keep = p.keepInstead === true;
     var what = text.plain(p.what || ''), action = keep ? text.clean(p.instead || '') : text.plain(p.instead || '');
     // GH #764: the order form is the one single-line form of the idle orders (prompt_emit.toml idle_order.msg_*): icon, "Do now:" and
     // the action in one template, guardkit.order_form (placeholders {name}, {what}, {action}).
     var ordered = kind === 'order', form = ordered ? ah.cfg('guardkit.order_form') : '';
     var prefix = ordered ? '' : (icons[kind] || icons.tip) + ' ' + name + ': ';
-    var needsDetails = !!p.details || action.length > 115 || ah.cfg('guardkit.details_actions').indexOf(action) !== -1;
+    var lim_ = ah.cfg('guardkit.limits');
+    var needsDetails = !!p.details || action.length > lim_.order || ah.cfg('guardkit.details_actions').indexOf(action) !== -1;
     var path = p.skipSave ? p.savedDetails : text.saveDetails(guard, p, session);
-    if (!keep && action.length > 115) action = path ? 'follow the saved instructions.' : 'restore access to the details folder and retry.';
-    if (!keep && needsDetails && !path) action = 'restore access to the details folder and retry.';
+    if (!keep) action = text.leading(action, lim_.order);
+    // a details file that could not be saved costs the link only, never the order
     if (needsDetails && path) action += ' (details: ' + path + ')';
     var second = action ? '\n' + labels.instead + action : '';
+    var fit = function (room) { return Math.min(lim_.what, Math.max(lim_.what_min, room)); };
     if (ordered) {
       var over = text.render(form, { name: name, what: '', action: action }).length;
-      return text.render(form, { name: name, what: text.short(what, Math.min(115, Math.max(20, 250 - over))), action: action }).replace(/\s+$/, '');
+      return text.render(form, { name: name, what: text.short(what, fit(lim_.line - over)), action: action }).replace(/\s+$/, '');
     }
-    // Bound dynamic claims, lists and names without cutting executable instructions or file paths.
-    var room = 250 - prefix.length - second.length;
-    if (keep) room = Infinity;// the kept action may run past the line budget; the claim keeps its own bound
-    if (room < 20) {
-      action = path ? 'follow the saved instructions. (details: ' + path + ')' : 'restore access to the details folder and retry.';
-      second = '\n' + labels.instead + action;
-      room = 250 - prefix.length - second.length;
-    }
+    // The order goes first into the line budget; the claim gets what is left, never under lim_.what_min.
+    var room = lim_.line - prefix.length - second.length;
     // a must-keep tail of the claim (the rule that fired, the named heavy segment: GH #417, #857) outranks the generic head: the head
     // shows only when it fits whole beside the tail (a cut head reads as a stub, "this heavy…"), else the tail stands alone
-    var tail = typeof p.whatTail === 'string' ? text.plain(p.whatTail) : '', lim = Math.min(115, room);
+    var tail = typeof p.whatTail === 'string' ? text.plain(p.whatTail) : '', lim = fit(room);
     if (tail) return prefix + (what && what.length + 1 + tail.length <= lim ? what + ' ' + tail : text.short(tail, lim)) + second;
     return prefix + text.short(what, lim) + second;
   },
@@ -1803,7 +1812,7 @@ var shellScan = (function () {
   // true when `pos` lies inside an open `$((`, `((` or `$[` whose innermost enclosing context is arithmetic.
   function inArithmeticAt(cmd, pos) {
     var n = cmd.length, st = scanState;
-    if (!st || st.cmd !== cmd || st.j > pos) st = scanState = { cmd: cmd, j: 0, stack: [], inSingle: false, inDouble: false, skipFrom: -1, skipTo: -1 };
+    if (!st || st.cmd !== cmd || st.j > pos) st = scanState = { cmd: cmd, j: 0, stack: [], inSingle: false, inDouble: false, quoteDepth: 0, skipFrom: -1, skipTo: -1 };
     while (st.j < pos) {
       if (st.skipFrom !== -1 && st.j >= st.skipFrom) {
         if (st.skipTo > pos) return false;
@@ -1820,10 +1829,12 @@ var shellScan = (function () {
       if (!st.inDouble && c === "'") { st.inSingle = true; st.j = j + 1; continue; }
       // a comment is text to its line end: a `((` in it opens nothing (arithmetic has no comments)
       if (!st.inDouble && top !== 'A' && top !== 'B' && commentAt(cmd, j)) { var eol = cmd.indexOf('\n', j); st.j = eol < 0 ? n : eol; continue; }
-      if (c === '"') { st.inDouble = !st.inDouble; st.j = j + 1; continue; }
+      if (c === '"') { if (!st.inDouble) st.quoteDepth = stack.length; st.inDouble = !st.inDouble; st.j = j + 1; continue; }
       if (c === '$' && c2 === '(' && cmd[j + 2] === '(') { stack.push('A'); st.j = j + 3; continue; }
       if (c === '$' && c2 === '[') { stack.push('B'); st.j = j + 2; continue; }
       if (c === '$' && c2 === '(') { stack.push('C'); st.j = j + 2; continue; }
+      // parentheses in the text of a double-quoted string (no substitution opened since its quote) are text: `"a(b((c"` opens nothing
+      if (st.inDouble && (c === '(' || c === ')') && stack.length <= st.quoteDepth) { st.j = j + 1; continue; }
       if (c === '(' && c2 === '(' && top !== 'A' && top !== 'B') { stack.push('A'); st.j = j + 2; continue; }
       if (c === '(') { stack.push('P'); st.j = j + 1; continue; }
       if (c === ')') {

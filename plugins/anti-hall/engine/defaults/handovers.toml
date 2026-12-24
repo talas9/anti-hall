@@ -390,8 +390,20 @@ doc = "Why it matters."
 value = "Searches for earlier work read these briefs; a malformed or unindexed handover is invisible to them."
 
 [handovers.msg_advisory_instead]
-doc = "What to do. Placeholder: {cmd}."
-value = "run the handover maintenance command."
+doc = "What to do when the index run fixes it. Placeholder: {cmd}."
+value = "Run {cmd}"
+
+[handovers.msg_advisory_instead_fix]
+doc = "What to do when a file must be edited. Placeholders: {path}, {code}, {cmd}."
+value = "Fix {path} ({code}), then run {cmd}"
+
+[handovers.msg_advisory_cmd]
+doc = "The runnable index command of the advisory. Placeholders: {bin}, {flag}, {project} (both paths shell-quoted)."
+value = "{bin} handovers index {flag} {project}"
+
+[handovers.fix_by_hand_codes]
+doc = "Problem codes an index run does not fix: the file named must be edited."
+value = ["no_next_action", "broken_ref", "duplicate_seq", "unreadable", "empty"]
 
 [handovers.cmd_index]
 doc = "The command the advisory tells the owner to run."

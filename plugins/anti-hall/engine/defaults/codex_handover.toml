@@ -17,9 +17,9 @@ value = "SessionStart"
 doc = "The guard id the availability messages answer to."
 value = "codex-availability"
 
-[codex_handover.avail_instead]
-doc = "Advice line of the availability tip."
-value = "use Codex for correctness review."
+[codex_handover.avail_told_prefix]
+doc = "Per-session record of what the availability check already told, so each state is told once."
+value = "codex-availability-told"
 
 [codex_handover.avail_note_instead]
 doc = "Advice of the unavailability warning; {tier} is where to route the review."
@@ -47,7 +47,7 @@ value = "a lower gpt tier"
 
 [codex_handover.avail_what]
 doc = "Headline of the availability tip when the Codex binary is on PATH."
-value = "Codex binary detected on PATH (per a SessionStart PATH probe)."
+value = "Codex binary detected on PATH (for information only; not proof it is signed in)."
 
 [codex_handover.avail_why]
 doc = "Reason line of the availability tip."
@@ -717,10 +717,10 @@ value = " · "
 
 [codex_handover.snaponly_instead]
 doc = "Advice line when only a snapshot exists."
-value = "read the snapshot before continuing."
+value = "Read {path} before continuing."
 
 [codex_handover.snaponly_what]
-doc = "Headline when only a snapshot exists; {path} and {written}."
+doc = "Headline when only a snapshot exists; {written}. The path is in the order."
 value = "a snapshot exists, but no session handover was saved."
 
 [codex_handover.snaponly_why]

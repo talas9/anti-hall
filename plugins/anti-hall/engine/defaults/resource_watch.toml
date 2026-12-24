@@ -158,7 +158,15 @@ value = "A runaway process slows every session on this machine and can push it i
 
 [resource_watch.msg_instead]
 doc = "What to do."
-value = "check whether the resource use is expected."
+value = "Look at it with `ps -o pid,etime,command -p {pids}`; stop it only if it is your own work and not expected."
+
+[resource_watch.msg_instead_system]
+doc = "What to do about a system swap or memory pressure warning."
+value = "Start no new heavy build or extra agent until it clears."
+
+[resource_watch.level_re]
+doc = "A pressure reading that starts with a level (macOS); a new level is a new state and warns again."
+value = '^level \d+'
 
 [resource_watch.impact_kind]
 doc = "Impact kind recorded for every resource warning."

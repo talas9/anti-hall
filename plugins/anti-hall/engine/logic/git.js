@@ -122,7 +122,7 @@ function gitFreshState(raw, cwd, session) {
     launcherFsBudget: ah.cfg('git.budget_launcher_fs'), launcherCmdText: '',
     handoverQueryBudget: ah.cfg('git.budget_handover_queries'), handoverSkipped: 0, handoverEvalBudget: ah.cfg('git.budget_handover_evals'),
     handoverQueryCache: new Map(), handoverAdds: [], handoverOn: null,
-    keyOf: new Map(), pushChecks: new Map(), pushUnchecked: false, scriptUnchecked: null, scriptBlocked: null, repoBlocked: null,creditCache: new Map(), jevMemo: new Map(), jevSpentMs: 0,
+    keyOf: new Map(), pushChecks: new Map(), pushUnchecked: false, scriptUnchecked: null, scriptBlocked: null, textScan: 0, repoBlocked: null, creditCache: new Map(), jevMemo: new Map(), jevSpentMs: 0,
     quotedLiteralsCache: null, stdinCandidateCache: null, hdOn: null, aliasOn: null, reuseOn: null,
     gitCache: new Map(), aliasCache: new Map(), shellDefsCache: new Map(), depthGuard: 0,
   };
@@ -1296,7 +1296,7 @@ function hdSkeleton(cmd) {
       for (const ln of termLines) if (ln.replace(/^[ \t]+/, '').startsWith(p.word)) return null;
       if (!p.quoted && /\$\(|`|\$\[|\\\n/.test(p.body)) return null;
       const id = docs.length;
-      pending = { id: id, word: p.word, quoted: p.quoted, lineEnd: p.lineEnd, end: p.end };
+      pending = { id: id, word: p.word, quoted: p.quoted, lineEnd: p.lineEnd, end: p.end, body: p.body };
       out.push(' __AHDOC' + id + '__ ');
       i = p.openerEnd;
       wordStart = false;
@@ -1561,7 +1561,7 @@ function scanCommandValue(v, d) {
   if (kv) cands.push(kv[1].trim());
   for (const c of cands) {
     const cmd = c.replace(/^!/, '');
-    const hit = scanCommand(cmd, d + 1) || scanCommand('git ' + cmd, d + 1);
+    const hit = inTextScan(() => scanCommand(cmd, d + 1) || scanCommand('git ' + cmd, d + 1));
     if (hit) return hit;
   }
   return null;
@@ -2550,6 +2550,57 @@ function scriptArgOf(args) {
   return undefined;
 }
 
+// Text read back as a command (a quoted string of an interpreter call, a `name = value` line) is mostly data: there a word without a
+// script ending (git.script_ext_re) is not reported as an unchecked script when it would be a program run by path, or has no "/"
+// (prose after a "."). An interpreter given a path (bash bin/release) is still reported. What such text runs is still scanned.
+function noteUncheckedScript(name, byPath) {
+  if (S.textScan > 0 && (byPath || name.indexOf('/') < 0) && !new RegExp(ah.cfg('git.script_ext_re')).test(name)) return;
+  S.scriptUnchecked = name;
+}
+function inTextScan(run) {
+  S.textScan++;
+  try { return run(); } finally { S.textScan--; }
+}
+
+// The text of a script this same call writes before it runs it (`cat > x.sh <<'E' ... E; bash x.sh`), or null when that cannot be
+// told for certain: the delimiter must be quoted, the writer a plain `>` of git.script_writer_verbs, and nothing else in the call
+// may name the file except a mode change (git.script_mode_verbs) and the runs themselves.
+function writtenScriptBody(name) {
+  const bare = (p) => p.replace(/^\$(?:HOME|\{HOME\})(?=\/|$)/, '~').replace(/^(?:\.\/)+/, '');
+  const want = bare(name), base = want.split('/').pop();
+  const sk = hdSkeleton(S.raw);
+  if (!sk || !base) return null;
+  let body = null, writer = -1;
+  for (const seg of splitSegments(sk.skeleton)) {
+    const tokens = tokenize(seg);
+    if (!tokens.length) continue;
+    const ev = effectiveVerb(tokens);
+    const targets = hdWriteTargets(tokens, ev);
+    if (targets === null) return null;
+    if (writer >= 0 && ev && (ev.verb === 'cd' || ev.verb === 'pushd') && !/^[~\/]/.test(want)) return null;
+    if (!tokens.some((t) => t.text.includes(base))) continue;
+    if (!ev) return null;
+    if (targets.some((w) => bare(w.t).split('/').pop() === base)) {
+      const ids = hdMarkers(tokens, /__AHDOC(\d+)__/);
+      const plain = ev.args.every((a) => /^(?:[0-9]*|&)>|^__AHDOC[0-9]+__$/.test(a.text) || bare(a.text) === want);
+      const appends = tokens.some((t) => !t.quotedOnly && /^(?:[0-9]*|&)>>/.test(t.text));
+      if (writer >= 0 || !plain || appends || ids.length !== 1 || targets.length !== 1 || bare(targets[0].t) !== want) return null;
+      if (ah.cfg('git.script_writer_verbs').indexOf(ev.verb) < 0 || !sk.docs[ids[0]].quoted) return null;
+      writer = ids[0];
+      body = sk.docs[writer].body;
+      continue;
+    }
+    if (ah.cfg('git.script_mode_verbs').indexOf(ev.verb) >= 0) continue;
+    // an interpreter runs it only as its script argument: `bash -c '... >> x.sh'` names it and may change it
+    const shell = TB.shellVerbs.has(ev.verb.toLowerCase());
+    const arg = shell || TB.scriptRunVerbs.has(ev.verb) ? (shell && shellPayloadOf(ev) ? undefined : scriptArgOf(ev.args)) : ev.verbTok;
+    const runs = !!arg && bare(arg.text) === want;
+    if (!runs) return null;
+  }
+  if (writer < 0 || sk.docs.some((d, k) => k !== writer && d.body.includes(base))) return null;
+  return body;
+}
+
 // PR #469: a script a call runs by literal path (bash x.sh, ./x.sh, source x) is read and scanned like a commit message: a
 // credit line on any line is refused (naming the file and line), and so is a commit whose message layer 1 cannot read together
 // with a push in it, as in one call. A missing, oversized or non-literal path is let through with an advisory.
@@ -2568,17 +2619,22 @@ function scriptFileVerdict(tok, cdDir, byPath) {
   // a program run directly by a path that is not literal is named only when it looks like a script (an extension of git.script_ext_re): a
   // binary behind a variable ($B/ah-engine) is no script; an interpreter (bash x.sh, source x) always names the script it runs
   if (/[$`*?[]/.test(raw) || !tok.text) {
-    if (!byPath || new RegExp(ah.cfg('git.script_ext_re')).test(tok.text || raw0)) S.scriptUnchecked = tok.text || raw0;
+    if (!byPath || new RegExp(ah.cfg('git.script_ext_re')).test(tok.text || raw0)) noteUncheckedScript(tok.text || raw0, byPath);
     return null;
   }
   const path = scriptRealPath(tok.text.replace(homeRe, '~'), cdDir || S.procCwd);
-  if (path === null) { if (!byPath) S.scriptUnchecked = tok.text; return null; }
+  if (path === null) { if (!byPath) noteUncheckedScript(tok.text, byPath); return null; }
   const size = ah.fs.size(path);
   // a path run directly that is not there is a script only when this very call writes it (cat > x.sh <<EOF ... ./x.sh)
-  if (size === null && byPath && !new RegExp(ah.cfg('git.script_written_prefix_re') + '(?:[^\\s\'"]*/)?' + tok.text.split('/').pop().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(S.raw)) return null;
+  if (size === null && byPath && !new RegExp(ah.cfg('git.script_written_prefix_re') + '(?:[^\\s\'"]*/)?' + tok.text.split('/').pop().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ah.cfg('git.script_written_end_re')).test(S.raw)) return null;
   // the host reads at most script.read_max_bytes: a larger cap would scan a cut-off script
   const cap = Math.min(ah.cfgNum('git.script_scan_max_bytes'), ah.cfgNum('script.read_max_bytes'));
   let body = size === null || size > cap ? null : ah.fs.readText(path, cap);
+  let fromCall = false;
+  if (size === null) {
+    const written = writtenScriptBody(tok.text);
+    if (written !== null && written.length <= cap) { body = written; fromCall = true; }
+  }
   if (body === null) {
     // T-1181: a script in a place the engine is kept from reading is said so (before the head probe, which would read nothing
     // either and pass it in silence); git.script_blocked_action decides it
@@ -2591,7 +2647,7 @@ function scriptFileVerdict(tok, cdDir, byPath) {
     }
     // a program run by path that is no script (a binary over the cap) is not reported
     const head = size !== null && byPath ? ah.fs.readText(path, 2) : '#!';
-    if (head === '#!') S.scriptUnchecked = tok.text;
+    if (head === '#!') noteUncheckedScript(tok.text, byPath);
     return null;
   }
   // a compiled program (a NUL byte in it) run by path is no shell script: only its printable runs are scanned, as a script body
@@ -2645,6 +2701,8 @@ function scriptFileVerdict(tok, cdDir, byPath) {
     const line = live.findIndex((l) => hasSelfCredit(l));
     return gmKey('msg_script_credit', { file: tok.text, line: line < 0 ? 1 : line + 1 });
   }
+  // a script of this call is not said to be checked when it could commit or push: only its credit lines were read
+  if (fromCall && new RegExp(ah.cfg('git.script_written_risk_re')).test(liveBody)) noteUncheckedScript(tok.text, byPath);
   if (!gitSettingOn('git.setting_push_credit')) return null;
   return pushes && unread.length ? gmKey('msg_push_same_call', { sub: unread[0] }) : null;
 }
@@ -3062,7 +3120,7 @@ function scanCommand(cmd, depth, baseCwd) {
 
   if (d < TB.inlineDepth) {
     for (const lit of callLiteralCommands(withoutGhTextValues(scanText))) {
-      const hit = scanCommand(lit, d + 1, baseCwd);
+      const hit = inTextScan(() => scanCommand(lit, d + 1, baseCwd));
       if (hit) return hit;
     }
   }

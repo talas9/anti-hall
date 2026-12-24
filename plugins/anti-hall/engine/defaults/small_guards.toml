@@ -93,6 +93,10 @@ value = ".anti-hall"
 doc = "Leading icon of a block or advisory message, by kind."
 value = { block = "⛔", warn = "⚠️", tip = "💡", ok = "💡", update = "💡", error = "⛔" }
 
+[guardkit.limits]
+doc = "Length limits of a visible message, in UTF-16 units: line = the two lines together (a soft bound), what = the most the description gets, what_min = the least it is shortened to when the order takes the line, order = the longest action shown whole; over it, whole leading sentences and a link to the saved details are shown. An order is never cut inside a sentence."
+value = { line = 250, what = 115, what_min = 60, order = 800 }
+
 [guardkit.order_form]
 doc = "The order form: a message that asks the agent for an action, in the single-line shape of the idle orders (idle_order.msg_*): one icon, then `Do now:`. Placeholders: {name} the guard's plain name, {what} the claim, {action} the one action."
 value = "⚠️ Do now: {name}: {what} {action}"
@@ -1382,6 +1386,22 @@ value = 1
 min = 1
 max = 100
 
+[failure_nudge.read_only_verbs]
+doc = "Commands that only read, each with the exit codes it gives for nothing found. A failed call made only of these (and expected_failure.trivial_verbs) that ends with such a code and no read_only_error gets no nudge."
+value = { cd = [], sort = [], uniq = [], cut = [], head = [1], tail = [1], wc = [1], stat = [1], cat = [1], ps = [1], ls = [1, 2], find = [1], grep = [1], egrep = [1], fgrep = [1], ugrep = [1], rg = [1], pgrep = [1], which = [1] }
+
+[failure_nudge.read_only_unsafe]
+doc = "A command matching this is not read-only: find actions that change or run things, and output redirected to a file other than /dev/null."
+value = '\s-(?:delete|exec|execdir|ok|okdir|fprint\w*)\b|(?<![<>=-])[0-9]?>>?(?![&>])(?!\s*/dev/null\b)'
+
+[failure_nudge.read_only_error]
+doc = "Output of a read-only command that shows a real error, not a plain 'nothing found': the nudge stays."
+value = '\bpermission denied\b|\boperation not permitted\b|\bcommand not found\b|\bsyntax error\b|\bparse error\b|\b(?:unrecognized|invalid|illegal|unknown) (?:option|predicate|primary)\b|\busage:|\bbad substitution\b|\bcd: '
+
+[failure_nudge.nothing_found]
+doc = "A line saying nothing was found; required for a read-only exit code other than 1."
+value = '\bno such file or directory\b|\bno matches found\b'
+
 [failure_nudge.gate_key]
 doc = "The turn-gate key under which the once-per-turn state of this advisory is kept."
 value = "failure-root-cause-nudge"
@@ -1411,6 +1431,10 @@ value = "`)"
 [failure_nudge.msg_what]
 doc = "Advisory headline; {cmd} is the shown command part or empty."
 value = "this command failed{cmd}."
+
+[failure_nudge.msg_what_part]
+doc = "The claim when the failing part is known (the last statement of several). Placeholder: {cmd}."
+value = "this part of the command failed{cmd}."
 
 [failure_nudge.msg_instead]
 doc = "Advisory advice."
@@ -2425,7 +2449,7 @@ value = { "api-guard" = "msg_what: this code references API(s) that do not exist
 
 [guardkit.details_actions]
 doc = "Compact guard message text."
-value = ["send the message through the DevSwarm mesh.", "read the inbox through the mesh CLI.", "read through the mesh inbox CLI.", "send through the DevSwarm mesh.", "ask the user to update and re-trust the edit allowlist.", "write it at the session handover path.", "run the handover maintenance command."]
+value = ["send the message through the DevSwarm mesh.", "read the inbox through the mesh CLI.", "read through the mesh inbox CLI.", "send through the DevSwarm mesh.", "ask the user to update and re-trust the edit allowlist.", "write it at the session handover path."]
 
 [devswarm_prompt.child_static_state_only]
 doc = "Delivered static child reminders only on changed content or context reset. devswarm.childStateOnly (default on) applies to Claude/OMC and Codex/OMX; undelivered copies retry after the configured pending window, and delivery matching accounts for downstream comms cuts. Off restores turn/time keepalives. Missing, corrupt or unwritable state always emits. Mail, plans and reporting duties remain independently actionable."
