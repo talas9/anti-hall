@@ -1999,8 +1999,8 @@ doc = "Read-only agent fence block reason."
 value = "Read-only roles report findings; changing files is the worker's job."
 
 [edit_guard.msg_read_only_instead]
-doc = "Read-only agent fence block advice."
-value = "report the finding to the lead and let anti-hall:AH-worker make the change."
+doc = "Read-only agent fence block advice: who makes the change, and where temp files may be written."
+value = "report the finding to the lead for anti-hall:AH-worker to change; temp files go under /tmp outside a git checkout."
 
 # ---- coordinator detection --------------------------------------------------
 
