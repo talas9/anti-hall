@@ -107,7 +107,7 @@ function pwOrphans(r, sid, nowS, st, parts, root) {
   }
 }
 
-// Leaked Codex broker trees: ONE summary per session and cooldown (the subject of each tree is in its line, never in the key).
+// Leaked Codex broker trees: ONE summary per session and set of trees.
 function pwAge(sec) { return sec >= 86400 ? Math.floor(sec / 86400) + 'd ' + Math.floor((sec % 86400) / 3600) + 'h' : sec >= 3600 ? Math.floor(sec / 3600) + 'h' : Math.floor(sec / 60) + 'm'; }
 
 function pwBrokers(r, sid, nowS, st, parts) {

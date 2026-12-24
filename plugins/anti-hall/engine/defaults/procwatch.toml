@@ -338,11 +338,6 @@ value = "workspace_unknown"
 doc = "Impact kind recorded once per leaked broker tree whose stop was withheld in kill mode (unknown workspace)."
 value = "orphan_kill_withheld"
 
-[procwatch.broker_cooldown_s]
-doc = "Least time between two leaked-broker advisories to the same session."
-value = 3600
-unit = "s"
-
 [procwatch.sw_other_projects]
 doc = "Also name leftover processes that run in another project's checkout (procwatch.otherProjects, default off: this session cannot act on them)."
 value = { section = "procwatch", key = "otherProjects", env = "ANTIHALL_PROCWATCH_OTHER_PROJECTS", aliases = [], option = "", default = false }
