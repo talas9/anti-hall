@@ -431,7 +431,7 @@ pub fn load_project(cwd: &str) -> Result<Option<Layer>, ConfigError> {
         return Ok(None);
     }
     let path = Path::new(cwd).join(defaults::text("hooks.project_file"));
-    let text = match std::fs::read_to_string(&path) {
+    let text = match crate::fsgate::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(ConfigError::Io { path, source: e }),

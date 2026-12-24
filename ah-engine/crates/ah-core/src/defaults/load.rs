@@ -787,10 +787,19 @@ pub enum Healed {
     },
 }
 
-/// True when `root` or a directory above it holds one of `defaults_load.vcs_markers` (a `.git` directory or file).
+/// True when `root` or a directory above it holds one of `defaults_load.vcs_markers` (a `.git` directory or file), or the
+/// same holds for where the defaults directory really is: a symbolic link below the root (`engine` linked into a checkout)
+/// leads a heal's writes there, and the path as written shows no marker. A defaults directory that does not exist adds
+/// nothing (there is no directory a heal could write into); one that cannot be resolved for any other reason counts as a
+/// checkout: nothing is written when it is unknown where the writes would land.
 pub fn in_checkout(root: &Path) -> bool {
     let markers = super::list("defaults_load.vcs_markers");
-    root.ancestors().any(|d| markers.iter().any(|m| d.join(m).exists()))
+    let marked = |p: &Path| p.ancestors().any(|d| markers.iter().any(|m| d.join(m).exists()));
+    marked(root)
+        || match std::fs::canonicalize(root.join(bootstrap::DEFAULTS_DIR)) {
+            Ok(real) => marked(&real),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        }
 }
 
 /// The source text of the setting `[key]` in a defaults file's `text`: its header line through its last non-blank,
@@ -1634,6 +1643,50 @@ value = 33
         let d = load_from(&root, None, None).unwrap();
         assert_eq!((d.report.notes.len(), d.report.notes[0].key.as_str(), d.report.notes[0].code), (1, "daemon.workers", "type"), "still falls back, named");
         crate::discard::harmless(std::fs::remove_dir_all(&root));
+    }
+
+    /// A plugin root beside `target` whose `engine` is a symbolic link to the one of `target`.
+    fn linked_root(target: &Path, name: &str) -> PathBuf {
+        let root = target.parent().unwrap().join(name);
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(target.join("engine"), root.join("engine")).unwrap();
+        assert!(!root.ancestors().any(|d| d.join(".git").exists()), "the path as written shows no checkout");
+        root
+    }
+
+    fn backups_of_engine_toml(root: &Path) -> usize {
+        let dir = root.join(bootstrap::DEFAULTS_DIR);
+        std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("engine.toml.bak-")).count()
+    }
+
+    #[test]
+    fn an_engine_folder_linked_into_a_checkout_is_not_healed_automatically() {
+        let checkout = plugin_with_pristine("heallinkgit");
+        std::fs::create_dir_all(checkout.join(".git")).unwrap();
+        replace_table(&checkout, "engine.toml", "daemon.queue", "");
+        let p = checkout.join(bootstrap::DEFAULTS_DIR).join("engine.toml");
+        let before = std::fs::read_to_string(&p).unwrap();
+        let root = linked_root(&checkout, "linked");
+        let d = load_from(&root, None, None).unwrap();
+        let done = heal_with(&root, &d.report, false, false);
+        assert!(matches!(&done[..], [Healed::Skipped { held: false, .. }]), "{done:?}");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), before, "the linked checkout is not written");
+        assert_eq!(backups_of_engine_toml(&checkout), 0, "and gets no backup file");
+        let forced = heal_with(&root, &d.report, true, false);
+        assert!(matches!(&forced[..], [Healed::Added { .. }]), "the explicit command still heals: {forced:?}");
+        crate::discard::harmless(std::fs::remove_dir_all(checkout.parent().unwrap()));
+    }
+
+    #[test]
+    fn an_engine_folder_linked_to_a_plain_install_is_still_healed() {
+        let install = plugin_with_pristine("heallinkplain");
+        replace_table(&install, "engine.toml", "daemon.queue", "");
+        let root = linked_root(&install, "linked");
+        let d = load_from(&root, None, None).unwrap();
+        let done = heal_with(&root, &d.report, false, false);
+        assert!(matches!(&done[..], [Healed::Added { backup: Some(_), .. }]), "{done:?}");
+        assert_eq!(backups_of_engine_toml(&install), 1);
+        crate::discard::harmless(std::fs::remove_dir_all(install.parent().unwrap()));
     }
 
     // ---- the snapshot cache -----------------------------------------------------------------------------------------------

@@ -118,7 +118,7 @@ function decide(p) {
       var refresh = cb.chatNeedsRefresh(p, result, cfg, saved, function () {
         return tp ? ah.fs.tailLines(hookProc.open(p, tp), cb.n('ctxbudget.tail_bytes'), false) : null;
       });
-      var action = saved === null ? 'write' : refresh ? 'refresh' : !cb.canClear(p) ? 'owner' : mark && mark.gaveUpAt >= latch.firedAt ? 'gave-up' : 'saved';
+      var action = saved === null ? 'write' : refresh ? 'refresh' : !cb.canClear(p) ? 'owner' : cb.gaveUp(mark, p, latch) ? 'gave-up' : 'saved';
       var notice = cb.chatNotice(result, cfg, action);
       if (notice !== latch.chatNotice) {
         if (action === 'write') out = cb.fire(result, over, p, cfg, cb.orderPath(p));

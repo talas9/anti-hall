@@ -248,7 +248,7 @@ fn ah_dir(home: &str) -> String {
 
 /// A file's text as `readFileSync(.., 'utf8')` gives it; `None` when it cannot be read.
 fn read_text(p: &Path) -> Option<String> {
-    std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    crate::fsgate::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 /// Where the stand-ins for lone surrogates start: Supplementary Private Use Area-A, one character per surrogate unit.

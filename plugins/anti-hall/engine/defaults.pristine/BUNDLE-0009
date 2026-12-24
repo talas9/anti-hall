@@ -2750,12 +2750,60 @@ doc = "R-inline stand-downs (guards.inlineRule on): calls a block would have sto
 value = { kind = "counter", unit = "calls", labels = ["guard"] }
 |AH-END
 |AH-ENTRY-0
-io.toml	9321	e3a35e3c5f3f6ec7691a7a625cc943a2c0303952bfd42d9e93b23e32c76bd6a2
+io.toml	11791	0a07b288ddffbaf7218ae151e7ad651620138185bb2fb7be8e9e79fe8d44c762
 # ah-engine shipped defaults for the I/O and connection registry (`CTL io`, src/web/io.rs) and the dashboard's engine action verbs
 # (`agents send`, `proc`, src/web/actions.rs, src/agents/ctl.rs). Format: see the header of engine.toml.
 #
 # The registry is fixed tables of relaxed atomics (no lock, no allocation and no log line per call). Its memory and per-op cost have
 # a soft limit (warn) and a hard limit (the registry switches itself off for that daemon run and logs it).
+
+[fsgate.enabled]
+doc = "1 = an open or listing that leads into a guarded place (fsgate.places, fsgate.volume_roots) runs on a helper thread the worker waits for at most fsgate.wait_ms (T-1181: macOS blocks such an open until the user answers its privacy prompt); 0 = every open runs on the worker."
+value = 1
+min = 0
+max = 1
+
+[fsgate.places]
+doc = "Guarded folders, matched without regard to case by path text, and by the real path of a link that leads into one; `~/` is the engine's home directory. The place a block names is the entry itself."
+value = ["~/Documents", "~/Desktop", "~/Downloads", "~/Library/Mobile Documents", "~/Library/CloudStorage"]
+
+[fsgate.volume_roots]
+doc = "Mount roots whose opens are waited for like those of a guarded folder: each folder directly below one is its own place; the root itself is not guarded. Nothing is promised for a volume that does not answer: resolving a path on it (stat, realpath) still runs on the worker."
+value = ["/Volumes"]
+
+[fsgate.wait_ms]
+doc = "Longest a worker waits for an open inside a guarded place before the place counts as blocked; a loaded machine stretches it by at most fsgate.load_scale_max_permille. Inside a request it is also cut to the time the request has left; with none left nothing is tried."
+value = 150
+min = 10
+max = 2000
+
+[fsgate.load_scale_max_permille]
+doc = "The most a loaded machine stretches fsgate.wait_ms, in permille (1500 = one and a half times): the 1-minute load average per core, clamped to [1000, this] and rounded down to daemon.load_scale_step_permille, as for the watchdog limits. 1000 (or less) = off. Keep fsgate.wait_ms times this below about 250 ms: one gated call must fit the client's fail-fast wait (client.deadline_ms)."
+value = 1500
+min = 0
+max = 10000
+unit = "permille"
+
+[fsgate.max_place_threads]
+doc = "Most helper threads left waiting on one place; past it that place stays blocked until one returns, so a place that never answers never closes the others."
+value = 2
+min = 1
+max = 64
+
+[fsgate.retry_ms]
+doc = "While a place is blocked, one new open is tried this often; every other call answers blocked at once."
+value = 60000
+min = 1000
+
+[fsgate.max_threads]
+doc = "Once this many helper threads are left waiting, counting no place for more than fsgate.max_place_threads, every guarded open answers blocked at once."
+value = 8
+min = 1
+max = 64
+
+[fsgate.wait_label]
+doc = "Watchdog label of a worker waiting for a guarded open."
+value = "guarded file open"
 
 [io.enabled]
 doc = "1 = the registry counts calls and store operations; 0 = it counts nothing (`CTL io` then says it is disabled)."

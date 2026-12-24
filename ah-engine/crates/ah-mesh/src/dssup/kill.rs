@@ -1,7 +1,9 @@
 //! The on-demand kill-and-resume of ONE workspace's session, native: `companion/lib/target-session.js` (`findTarget`,
 //! `verifyTarget`) and `companion/lib/recovery.js` (`recover`) with Node's confirmations, sequence, recovery log lines and liveness
-//! verdicts. It is the ONLY code in DevSwarm that signals a process, and it only runs for `ah-engine devswarm recover` (the
-//! engine's gate in [`super::recover`] has refused automated callers, bad ids, repeated requests and exhausted workspaces first).
+//! verdicts. It is the ONLY code in DevSwarm that signals a process. The kill was written for the recover verb, behind the gate in
+//! [`super::recover`], which now refuses every request; [`try_session_pids`] only reads the process table and is also used
+//! elsewhere. The engine never stops a session on its own; `agents stop --force` does not come here (it asks Orca to cancel
+//! and sends no signal).
 //!
 //! SAFETY, each point proven by a test:
 //! * exactly one confirmed target or it ABSTAINS (no match, several, an interactive session by default is left alone unless the
@@ -239,10 +241,10 @@ pub fn verify_target(sys: &dyn Sys, home: &Path, worktree: &str, session: &str, 
 /// `unreadBacklog(inbox, cursor)`: the inbox lines after the cursor; empty when either file is unusable.
 pub fn unread_backlog(inbox: Option<&str>, cursor: Option<&str>) -> Vec<String> {
     let Some(inbox) = inbox else { return vec![] };
-    let Ok(text) = std::fs::read(inbox).map(|b| String::from_utf8_lossy(&b).into_owned()) else { return vec![] };
+    let Ok(text) = crate::fsgate::read(std::path::Path::new(inbox)).map(|b| String::from_utf8_lossy(&b).into_owned()) else { return vec![] };
     let all: Vec<&str> = text.split('\n').filter(|l| !l.trim().is_empty()).collect();
     let Some(cursor) = cursor else { return vec![] };
-    let Ok(raw) = std::fs::read(cursor).map(|b| String::from_utf8_lossy(&b).trim().to_string()) else { return vec![] };
+    let Ok(raw) = crate::fsgate::read(std::path::Path::new(cursor)).map(|b| String::from_utf8_lossy(&b).trim().to_string()) else { return vec![] };
     let n = if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
         raw.parse::<f64>().ok()
     } else {

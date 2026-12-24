@@ -148,7 +148,7 @@ impl Git<'_> {
         // commits cut off by a shallow clone came from the remote, whether or not a branch there still names them
         let shallow: BTreeSet<String> = self
             .ask("harness.retire_git_shallow")
-            .and_then(|p| std::fs::read_to_string(p.trim()).ok())
+            .and_then(|p| crate::fsgate::read_to_string(Path::new(p.trim())).ok())
             .map(|t| t.lines().map(str::to_owned).collect())
             .unwrap_or_default(); // keep: no such file means the clone is whole
         for refreshed in [false, true] {
@@ -183,7 +183,7 @@ fn nul(list: &str) -> impl Iterator<Item = &str> {
 
 /// Every git directory under `dir` (the `modules` directory of a checkout), the nested ones included.
 fn repositories(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    for e in std::fs::read_dir(dir)? {
+    for e in crate::fsgate::read_dir(dir)? {
         let p = e?.path();
         if !std::fs::symlink_metadata(&p)?.is_dir() {
             continue;

@@ -31,6 +31,7 @@
 //! | `lstat(path)` | JSON `{kind,size,mtimeMs,mode}` of the path itself (links not followed), or `null`: see [`lstat`] |
 //! | `realpathEx(path)` | JSON `{path}` or `{error}`: the canonical path, or why there is none: see [`realpath_ex`] |
 //! | `uid()` / `fileSha256(path)` / `readHeadHex(path, n)` | the numeric user id; SHA-256 hex of a regular file; the first bytes of a regular file as hex |
+//! | `fsBlocked(path)` | JSON `{place,waiting}` of the guarded place that keeps `path` from being read, or `null`: see [`fs_blocked`] |
 //! | `readRangeHex(path, from, n)` | `n` bytes of a regular file from byte `from` as hex (fewer at its end): see [`read_range_hex`] |
 //! | `rangeSha1Hex(path, from, n)` | SHA-1 hex of the lowercase-hex text of exactly `n` bytes from byte `from`, `null` when fewer exist: see [`range_sha1_hex`] |
 //! | `isDir(path)` | whether `path` is a directory (links followed) |
@@ -312,7 +313,7 @@ pub fn write_atomic_with(home: &str, rel: &str, text: &str, leave_temp: bool) ->
     let Some(cur) = scoped_target(home, rel, text.len(), false)? else {
         // a directory where the file goes: the Node writers stage their temporary file and fail at the rename, which leaves it behind
         let there = Path::new(home).join(rel);
-        if leave_temp && std::fs::symlink_metadata(&there).is_ok_and(|m| m.is_dir()) {
+        if leave_temp && std::fs::symlink_metadata(&there).is_ok_and(|m| m.is_dir()) && !scoped_blocked(home) {
             crate::discard::harmless(crate::atomic::write_styled(&there, text, style)); // keep: the rename is expected to fail
         }
         return Ok(false);
@@ -396,8 +397,16 @@ fn live_project_root(root: &str) -> bool {
     same(root, &home) || std::fs::symlink_metadata(Path::new(root).join(defaults::text("taskkit.git_entry"))).is_ok()
 }
 
-/// Validate a scoped write target and prepare its directory: `Err` for a policy violation, `Ok(None)` for an I/O failure,
-/// `Ok(Some(path))` for the file to write.
+/// Whether a scoped call under `home` would reach a guarded place that does not open (T-1181): asked before anything is created,
+/// opened or listed there, because a write is never run on a helper (an abandoned one would land later). The write root may be a
+/// link the owner set up, so it is asked as well.
+fn scoped_blocked(home: &str) -> bool {
+    let root = Path::new(home);
+    crate::fsgate::blocked(root).is_some() || crate::fsgate::blocked(&root.join(defaults::text("script.write_root"))).is_some()
+}
+
+/// Validate a scoped write target and prepare its directory: `Err` for a policy violation, `Ok(None)` for an I/O failure or a
+/// blocked place, `Ok(Some(path))` for the file to write.
 fn scoped_target(home: &str, rel: &str, len: usize, want_dir: bool) -> rquickjs::Result<Option<PathBuf>> {
     settings::file_cache_clear(); // a write under the state directory may change a settings file this call read
     if !paths::is_absolute(home) {
@@ -415,6 +424,9 @@ fn scoped_target(home: &str, rel: &str, len: usize, want_dir: bool) -> rquickjs:
     }
     if !live_project_root(home) {
         crate::discard::note("state.dead_root", &defaults::render("script.msg_dead_root", &[("root", &home)]));
+        return Ok(None);
+    }
+    if scoped_blocked(home) {
         return Ok(None);
     }
     let root: PathBuf = Path::new(home).join(parts[0]);
@@ -470,7 +482,7 @@ pub fn lstat(path: &str) -> String {
 /// when it is absent, not a regular file, over the cap or unreadable.
 pub fn file_sha256(path: &str) -> Option<String> {
     use std::os::unix::fs::OpenOptionsExt;
-    let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path).ok()?;
+    let mut f = crate::fsgate::open_with(Path::new(path), std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW)).ok()?;
     let m = f.metadata().ok().filter(std::fs::Metadata::is_file)?;
     if m.len() > defaults::num("script.read_max_bytes") {
         return None;
@@ -489,7 +501,7 @@ pub fn disk_space(path: &str) -> String {
 /// `readHeadHex(path, n)`: the first `n` bytes (at most `script.read_max_bytes`) of a regular file as lowercase hex, or `null`.
 pub fn read_head_hex(path: &str, n: f64) -> Option<String> {
     let want = (n.max(0.0) as u64).min(defaults::num("script.read_max_bytes"));
-    let f = std::fs::File::open(path).ok()?;
+    let f = crate::fsgate::open(Path::new(path)).ok()?;
     f.metadata().ok().filter(std::fs::Metadata::is_file)?;
     let mut b = Vec::new();
     f.take(want).read_to_end(&mut b).ok()?;
@@ -503,7 +515,7 @@ pub fn read_range_hex(path: &str, from: f64, n: f64) -> Option<String> {
     use std::os::unix::fs::FileExt;
     let want = (n.max(0.0) as u64).min(defaults::num("script.read_max_bytes"));
     let start = from.max(0.0) as u64;
-    let f = std::fs::File::open(path).ok()?;
+    let f = crate::fsgate::open(Path::new(path)).ok()?;
     f.metadata().ok().filter(std::fs::Metadata::is_file)?;
     let mut b = vec![0u8; want as usize];
     let mut got = 0usize;
@@ -529,7 +541,7 @@ pub fn range_sha1_hex(path: &str, from: f64, n: f64) -> Option<String> {
         return None;
     }
     let start = from.max(0.0) as u64;
-    let f = std::fs::File::open(path).ok()?;
+    let f = crate::fsgate::open(Path::new(path)).ok()?;
     f.metadata().ok().filter(std::fs::Metadata::is_file)?;
     let mut b = vec![0u8; want as usize];
     let mut got = 0usize;
@@ -559,12 +571,20 @@ pub fn realpath_ex(path: &str) -> String {
     }
 }
 
+/// `fsBlocked(path)`: what keeps `path` (links followed) from being read ([`crate::fsgate::blocked`]), or `null`: JSON
+/// `{"place":s,"waiting":bool}`, `waiting` when the open has not returned (a later try may work), false when the system refused it.
+pub fn fs_blocked(path: &str) -> Option<String> {
+    let blocked = crate::fsgate::blocked(Path::new(path))?;
+    let waiting = matches!(blocked, crate::fsgate::Blocked::Waiting(_));
+    Some(serde_json::json!({"place": blocked.place().to_string(), "waiting": waiting}).to_string())
+}
+
 /// `readdir(path)`: the entry names of a directory (not `.` and `..`), sorted bytewise, at most `script.readdir_max`; `null`
 /// when it is not a readable directory, or holds more entries than the cap (a partial listing is never returned as a whole).
 pub fn readdir(path: &str) -> Option<Vec<String>> {
     let cap = defaults::num("script.readdir_max") as usize;
     let mut names = Vec::new();
-    for e in std::fs::read_dir(path).ok()? {
+    for e in crate::fsgate::read_dir(Path::new(path)).ok()? {
         names.push(e.ok()?.file_name().to_string_lossy().into_owned());
         if names.len() > cap {
             return None;
@@ -872,12 +892,16 @@ pub fn state_read(home: &str, rel: &str) -> rquickjs::Result<Option<String>> {
     if std::fs::metadata(&path).map_or(true, |m| !m.is_file() || m.len() > cap) {
         return Ok(None);
     }
-    Ok(std::fs::read(&path).ok().map(crate::checks::guardkit::text::lossy_owned))
+    Ok(crate::fsgate::read(&path).ok().map(crate::checks::guardkit::text::lossy_owned))
 }
 
 /// `stateRemove(rel)`: delete ONE regular file under the state root (the scoped path rules; a link, a directory or an absent
-/// file is left alone). `true` when the file is gone (an absent file is the goal state).
+/// file is left alone). `true` when the file is gone (an absent file is the goal state); `false` in a blocked place.
 pub fn state_remove(home: &str, rel: &str) -> rquickjs::Result<bool> {
+    // said here: a blocked place must not read as "the file is already gone"
+    if scoped_blocked(home) {
+        return Ok(false);
+    }
     let Some(path) = scoped_existing(home, rel)? else { return Ok(true) };
     match std::fs::symlink_metadata(&path) {
         Ok(m) if m.file_type().is_file() => Ok(std::fs::remove_file(&path).is_ok()),
@@ -896,7 +920,7 @@ pub fn state_sweep(home: &str, dir_rel: &str, prefix: &str, max_age_ms: f64, max
         return Err(refused(defaults::text("script.write_why_path")));
     }
     let Some(dir) = scoped_existing(home, dir_rel)? else { return Ok(0.0) };
-    let Ok(rd) = std::fs::read_dir(&dir) else { return Ok(0.0) };
+    let Ok(rd) = crate::fsgate::read_dir(&dir) else { return Ok(0.0) };
     let now = now_ms();
     let mut old: Vec<(f64, PathBuf)> = Vec::new();
     for e in rd.flatten() {
@@ -916,7 +940,7 @@ pub fn state_sweep(home: &str, dir_rel: &str, prefix: &str, max_age_ms: f64, max
 }
 
 /// The path of an EXISTING-or-not target under the state root, validated like [`scoped_target`] but creating nothing; a link at
-/// any existing part below the root is a refusal. `Ok(None)` when the path does not exist.
+/// any existing part below the root is a refusal. `Ok(None)` when the path does not exist or its place is blocked.
 fn scoped_existing(home: &str, rel: &str) -> rquickjs::Result<Option<PathBuf>> {
     settings::file_cache_clear();
     if !paths::is_absolute(home) {
@@ -928,6 +952,9 @@ fn scoped_existing(home: &str, rel: &str) -> rquickjs::Result<Option<PathBuf>> {
     let parts: Vec<&str> = rel.split('/').collect();
     if parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..") || parts[0] != defaults::text("script.write_root") {
         return Err(refused(defaults::text("script.write_why_path")));
+    }
+    if scoped_blocked(home) {
+        return Ok(None);
     }
     let mut cur = Path::new(home).join(parts[0]);
     for part in parts.iter().skip(1) {
@@ -1338,7 +1365,7 @@ fn range_scan(
     let window = if window.is_finite() && window > 0.0 { (window as u64).min(cap) } else { cap };
     let line_max = if line_max.is_finite() && line_max > 0.0 { line_max as usize } else { usize::MAX / 2 };
     let _turn = crate::transcript::scan::permit();
-    let mut f = std::fs::File::open(path).ok()?;
+    let mut f = crate::fsgate::open(Path::new(path)).ok()?;
     let size = f.metadata().ok()?.len();
     if let Some(at) = from
         && at > size
@@ -1612,7 +1639,8 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
         let cap = defaults::num("script.read_max_bytes");
         let n = if max.is_finite() && max > 0.0 { (max as u64).min(cap) } else { cap };
         use std::os::unix::fs::OpenOptionsExt;
-        let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(p).ok()?;
+        let flags = libc::O_NONBLOCK | libc::O_NOCTTY;
+        let f = crate::fsgate::open_with(Path::new(&p), std::fs::OpenOptions::new().read(true).custom_flags(flags)).ok()?;
         f.metadata().ok().filter(std::fs::Metadata::is_file)?;
         let mut buf = Vec::new();
         f.take(n).read_to_end(&mut buf).ok()?;
@@ -1745,6 +1773,7 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     bind(c, &h, "isDir", |p: String| std::fs::metadata(p).is_ok_and(|m| m.is_dir()))?;
     bind(c, &h, "lstat", |p: String| lstat(&p))?;
     bind(c, &h, "readdir", |p: String| readdir(&p))?;
+    bind(c, &h, "fsBlocked", |p: String| fs_blocked(&p))?;
     bind(c, &h, "uid", || crate::checks::jsport::home::uid() as f64)?;
     bind(c, &h, "fileSha256", |p: String| file_sha256(&p))?;
     bind(c, &h, "readHeadHex", |p: String, n: f64| read_head_hex(&p, n))?;

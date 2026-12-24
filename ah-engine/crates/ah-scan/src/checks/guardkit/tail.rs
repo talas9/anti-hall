@@ -18,7 +18,8 @@ pub fn tail_lines(path: &str, max: u64) -> Option<(TailLines, u64)> {
 pub fn tail_lines_bounded(path: &str, max: u64, line_max: u64) -> Option<(TailLines, u64)> {
     // the turn is held until the line stream drops, so one window is being read at a time in the daemon
     let turn = crate::transcript::scan::permit();
-    let mut f = std::fs::File::open(path).ok()?;
+    // T-1181: a script may name any path here
+    let mut f = crate::fsgate::open(std::path::Path::new(path)).ok()?;
     let size = f.metadata().ok()?.len();
     if size == 0 {
         return None;

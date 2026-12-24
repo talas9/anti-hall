@@ -25,7 +25,7 @@ fn git_dir_of(top: &Path) -> Option<PathBuf> {
     }
     static RE: crate::defaults::Cache<regex::Regex> = crate::defaults::Cache::new();
     let re = RE.get_or_init(|| jsre::compile_multiline(defaults::text("taskkit.gitdir_line"), false));
-    let text = String::from_utf8_lossy(&std::fs::read(&dot).ok()?).into_owned();
+    let text = String::from_utf8_lossy(&crate::fsgate::read(&dot).ok()?).into_owned();
     let target = re.captures(&text)?.get(1)?.as_str().to_string();
     if target.is_empty() {
         return None;
@@ -70,12 +70,13 @@ pub fn repo_root(cwd: &str, home: &str) -> Option<String> {
 /// True when the git directory's common config names a work tree (`core.worktree`): then Node climbs to the checkout that
 /// config names, which the engine does not follow.
 fn common_dir_names_worktree(g: &Path) -> bool {
-    let Some(c) = std::fs::read_to_string(g.join("commondir")).ok().map(|t| crate::checks::guardkit::text::js_trim(&t).to_string()).filter(|t| !t.is_empty())
+    let Some(c) =
+        crate::fsgate::read_to_string(&g.join("commondir")).ok().map(|t| crate::checks::guardkit::text::js_trim(&t).to_string()).filter(|t| !t.is_empty())
     else {
         return false;
     };
     let common_dir = std::fs::canonicalize(resolve_abs(&format!("{}/{c}", g.to_string_lossy()))).unwrap_or_else(|_| g.to_path_buf());
-    std::fs::read(common_dir.join("config")).map(|b| core_section_names_worktree(&String::from_utf8_lossy(&b))).unwrap_or(false)
+    crate::fsgate::read(&common_dir.join("config")).map(|b| core_section_names_worktree(&String::from_utf8_lossy(&b))).unwrap_or(false)
 }
 
 /// True when the first `[core]` section of a git config holds a `worktree = <value>` line.

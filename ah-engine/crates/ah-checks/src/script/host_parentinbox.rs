@@ -451,7 +451,8 @@ pub fn progress_of(wt: &str) -> R<Value> {
 /// A commit older than this was inherited from the commit the workspace was cut from, not delivered by the workspace.
 pub fn created_ms(wt: &str) -> Value {
     let Some(dir) = crate::dswire::facts::git_dir(wt) else { return Value::Null };
-    let Ok(text) = std::fs::read_to_string(dir.join(defaults::text("devswarm_parent.reflog_head_rel"))) else { return Value::Null };
+    // T-1181: a reflog in a blocked place answers null like any unreadable one
+    let Ok(text) = crate::fsgate::read_to_string(&dir.join(defaults::text("devswarm_parent.reflog_head_rel"))) else { return Value::Null };
     let Some(first) = text.lines().next() else { return Value::Null };
     let secs = first
         .split('\t')

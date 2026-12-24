@@ -245,6 +245,8 @@ pub fn registry_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>, version: 
             installs.push((key.clone(), PathBuf::from(path), e.get("version").and_then(Value::as_str).unwrap_or("").to_string()));
         }
     }
+    // two records of one key at one path (two scopes) are one install: each line about it is printed once
+    installs.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
     name_clash(doc, plugins, &enabled, prefix);
     let file = reg_file.display().to_string();
     if installs.is_empty() {
@@ -261,10 +263,12 @@ pub fn registry_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>, version: 
         }
     }
     let mut problem = false;
-    if on.len() > 1 {
+    // one plugin key may hold several install records (one per scope): the host runs its hooks once per enabled key, not per record
+    let keys: BTreeSet<&str> = on.iter().map(|i| i.0.as_str()).collect();
+    if keys.len() > 1 {
         problem = true;
-        let keys: Vec<String> = on.iter().map(|i| i.0.clone()).collect();
-        doc.bad(defaults::render("doctor_msg.plugin_double", &[("n", &on.len()), ("keys", &keys.join(", "))]));
+        let named: Vec<&str> = keys.iter().copied().collect();
+        doc.bad(defaults::render("doctor_msg.plugin_double", &[("n", &keys.len()), ("keys", &named.join(", "))]));
         for (key, path, ver) in &on {
             if is_here(path) {
                 continue;

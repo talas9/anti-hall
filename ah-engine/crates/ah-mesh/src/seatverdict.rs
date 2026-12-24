@@ -212,7 +212,7 @@ fn newest_handover(worktree: &str) -> Option<Value> {
     let root = Path::new(worktree).join(defaults::text("codex_handover.handovers_dir"));
     let re = regex::Regex::new(defaults::text("devswarm_role.seat_handover_re")).ok()?;
     let dirs = |p: &Path| -> Vec<String> {
-        std::fs::read_dir(p)
+        crate::fsgate::read_dir(p)
             .map(|rd| rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).filter_map(|e| e.file_name().into_string().ok()).collect())
             .unwrap_or_default()
     };
@@ -220,7 +220,7 @@ fn newest_handover(worktree: &str) -> Option<Value> {
     for date in dirs(&root) {
         for sid in dirs(&root.join(&date)) {
             let dir = root.join(&date).join(&sid);
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let Ok(rd) = crate::fsgate::read_dir(&dir) else { continue };
             for f in rd.flatten().filter_map(|e| e.file_name().into_string().ok()) {
                 if !re.is_match(&f) {
                     continue;

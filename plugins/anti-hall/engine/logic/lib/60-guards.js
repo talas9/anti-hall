@@ -461,13 +461,14 @@ var jx = {
     try { return { v: JSON.parse(t) }; } catch (e) { return e && e.name === 'SyntaxError' ? { invalid: true } : { unsure: true }; }
   },
   // A file's text: {text}, {absent: true} (missing, a directory, unreadable) or {big: true} (over the read cap: the caller defers,
-  // because a capped read would show a different file).
+  // because a capped read would show a different file). A file that is there (stat works) but does not read, as in a place macOS
+  // guards (T-1181), also has `unreadable: true`: a caller that would then create, append or report it missing must not.
   read: function (path) {
     var size = ah.fs.size(path);
     if (size === null) return { absent: true };
     if (size > ah.cfgNum('script.read_max_bytes')) return { big: true };
     var t = ah.fs.readText(path, size + 1);
-    return t === null ? { absent: true } : { text: t };
+    return t === null ? { absent: true, unreadable: true } : { text: t };
   },
   // `typeof v === 'object' && v !== null` and not an array: what a Rust-side "is an object" test means.
   isObj: function (v) { return v !== null && typeof v === 'object' && !Array.isArray(v); },

@@ -448,7 +448,7 @@ fn teammate_sidechain_mtime(path: &str, name: &str) -> f64 {
     let pre = format!("{}{name}-", defaults::text("agent_scan.sidechain_prefix"));
     let ext = defaults::text("agent_scan.transcript_ext");
     let mut best = f64::NAN;
-    let Ok(rd) = std::fs::read_dir(&dir) else { return best };
+    let Ok(rd) = crate::fsgate::read_dir(std::path::Path::new(&dir)) else { return best };
     for e in rd.flatten() {
         let f = e.file_name().to_string_lossy().to_string();
         let Some(rest) = f.strip_prefix(&pre) else { continue };
@@ -1403,7 +1403,7 @@ pub fn scan_transcript(path: &str, tail: u64, opts: &Opts) -> Res<Option<Scan>> 
 
 /// The transcript at `path` opened for a scan, or `None` when it is missing or unreadable (a scan of it is then `None`).
 fn open_transcript(path: &str) -> Option<std::fs::File> {
-    if path.is_empty() { None } else { std::fs::File::open(path).ok() }
+    if path.is_empty() { None } else { crate::fsgate::open(std::path::Path::new(path)).ok() }
 }
 
 /// [`scan_transcript`] over a handle already open on `path`: every byte the scan reads, and the length its window is cut from,

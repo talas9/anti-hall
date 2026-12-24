@@ -891,7 +891,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	49093	c216c9c1cce2773a3f3c9d48204422ff833c364d36961c9535a227538dd76c68
+auto_rotate.toml	63938	eac7d39561311442e4258d992c22bfcc62d1e09362dff392470afc993f896b78
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -1244,8 +1244,8 @@ doc = "The `via` word of Orca's own clear."
 value = "socket"
 
 [auto_rotate.native]
-doc = "Orca's own clear, the one call its chat box makes for /clear (seen on Orca 1.4.308; nothing else is ever called). dir_env: the variable naming Orca's user-data directory; runtime_file and db_file: its runtime file and session store there (read only); key_field, runtime_field, transports_field, transport_field, transport_kind: the fields of the runtime file (the access key is read at call time, put into this one request and never logged, stored or printed); keepalive_field: the lines to pass over; method and command: the call; record_query: ?1 the chat id, gives the native session or thread it runs and its runtime fence; confirm_query: ?1 the chat id, ?2 the operation id, gives the state of that clear; done_state: the state of a completed one. A missing file, field or row sends nothing."
-value = { dir_env = "ORCA_USER_DATA_PATH", runtime_file = "orca-runtime.json", db_file = "agent-session-domain.db", key_field = "authToken", runtime_field = "runtimeId", transports_field = "transports", transport_field = "transport", transport_kind = "unix", keepalive_field = "_keepalive", method = "agentSession.conversationCommand", command = "clear", record_query = "SELECT adopted_native_id, json_extract(record_json, '$.lease.runtimeFence') FROM agent_session_records WHERE session_id = ?1", confirm_query = "SELECT json_extract(record_json, '$.conversationCommand.state'), 0 FROM agent_session_records WHERE session_id = ?1 AND json_extract(record_json, '$.conversationCommand.operationId') = ?2", done_state = "completed" }
+doc = "Orca's own clear, the one call its chat box makes for /clear (seen on Orca 1.4.308; nothing else is ever called). dir_env: the variable naming Orca's user-data directory; runtime_file and db_file: its runtime file and session store there (read only); key_field, runtime_field, transports_field, transport_field, transport_kind: the fields of the runtime file (the access key is read at call time, put into this one request and never logged, stored or printed); keepalive_field: the lines to pass over; method and command: the call; record_query: ?1 the chat id, gives the native session or thread it runs and its runtime fence; confirm_query: ?1 the chat id, ?2 the operation id, gives the state of that clear; done_state: the state of a completed one. A missing file, field or row sends nothing. cleared_query: the state and time of the completed clear of one chat (arguments: chat id, command), which ends a request for a chat with no native session."
+value = { dir_env = "ORCA_USER_DATA_PATH", runtime_file = "orca-runtime.json", db_file = "agent-session-domain.db", key_field = "authToken", runtime_field = "runtimeId", transports_field = "transports", transport_field = "transport", transport_kind = "unix", keepalive_field = "_keepalive", method = "agentSession.conversationCommand", command = "clear", record_query = "SELECT adopted_native_id, json_extract(record_json, '$.lease.runtimeFence') FROM agent_session_records WHERE session_id = ?1", confirm_query = "SELECT json_extract(record_json, '$.conversationCommand.state'), 0 FROM agent_session_records WHERE session_id = ?1 AND json_extract(record_json, '$.conversationCommand.operationId') = ?2", done_state = "completed", cleared_query = "SELECT json_extract(record_json, '$.conversationCommand.state'), json_extract(record_json, '$.providerContextBoundary.clearedAt') FROM agent_session_records WHERE session_id = ?1 AND json_extract(record_json, '$.conversationCommand.command') = ?2" }
 
 [auto_rotate.native_dirs]
 doc = "Orca's user-data directory when auto_rotate.native.dir_env is not set, relative to the home directory; the first that exists."
@@ -1271,8 +1271,8 @@ doc = "The detail when Orca's session store could not be read. Placeholder: {err
 value = "Orca's session store could not be read: {error}"
 
 [auto_rotate.msg_native_owner]
-doc = "The detail when Orca says the chat runs another session than the one that asked (nothing is sent)."
-value = "the chat runs another session than the one that asked"
+doc = "The detail when Orca says the chat no longer runs the session that asked: it runs another one, or none after a completed clear later than the handover (nothing is sent, and the request is not retried)."
+value = "the chat no longer runs the session that asked"
 
 [auto_rotate.msg_native_socket]
 doc = "The detail when the folder of Orca's socket is not private to this user (the key is not sent)."
@@ -1731,6 +1731,255 @@ value = "Worker {id} cleared its session but the continuation failed ({outcome})
 [auto_rotate.terminal_notice]
 doc = "Direct engine notice after an unsuccessful worker rotation. {id}, {outcome}."
 value = "Worker {id} could not complete automatic clear ({outcome}). Check its terminal and handover before continuing."
+
+# ---- the forced stop of one stuck chat (T-1174, `agents stop <orca session id> --force --reason "<text>"`) --------------------------
+
+[force_stop.method]
+doc = "Orca's own call that cancels the running turn of one chat, which ends its process and leaves the chat resumable (seen on Orca 1.4.317). It goes over the socket and with the private-file checks of auto_rotate.native. Orca enforces only the turn id, so the engine always sends it."
+value = "agentSession.cancel"
+
+[force_stop.timeout_ms]
+doc = "How long the cancel may take to answer. Past it the stop is in doubt: the process and the lease are checked, and it is never sent again under a new operation id. The auto-rotate run lock is held meanwhile, so it must stay well under auto_rotate.lock_stale_ms; the wait for the end (force_stop.exit_wait_ms) holds no lock."
+value = 20000
+unit = "ms"
+min = 1000
+
+[force_stop.set_enabled]
+doc = "The agents.forceStop setting: `ah-engine agents stop <orca session id> --force` may end a stuck Orca chat. Default OFF. Off: the command behaves as it did before the forced stop existed, save that --force on an Orca chat names this setting. On: without --force it prints whether an Orca chat looks stuck. The engine never stops a chat on its own."
+value = { section = "agents", key = "forceStop", kind = "bool", env = "", aliases = [], option = "", manifest_default = "false", default = false }
+
+[force_stop.target_query]
+doc = "Orca's record of one chat as one JSON object (?1 is the chat id; read only; the second column is unused): native session or thread, provider, lease (state, fence, process id, its start in whole seconds as ms), workspace id, account home, Codex rollout file, last activity, the turn ids of every running turn, and how many approvals or questions wait for an answer (seen on Orca 1.4.317)."
+value = "SELECT json_object('native', r.adopted_native_id, 'provider', json_extract(r.record_json, '$.provider'), 'claim', json_extract(r.record_json, '$.lease.claimStatus'), 'fence', json_extract(r.record_json, '$.lease.runtimeFence'), 'pid', json_extract(r.record_json, '$.lease.ownerProcess.pid'), 'startMs', json_extract(r.record_json, '$.lease.ownerProcess.processStartTimeMs'), 'workspace', json_extract(r.record_json, '$.location.workspaceId'), 'account', json_extract(r.record_json, '$.accountHome.path'), 'rollout', json_extract(r.record_json, '$.providerHandleChain[#-1].codexRolloutSuffix'), 'activity', s.last_activity_at, 'turns', json((SELECT json_group_array(i.turn_id) FROM journal_items i WHERE i.session_id = r.session_id AND i.epoch = s.epoch AND i.turn_marker = 1 AND i.lifecycle_state = 'running')), 'waiting', (SELECT count(*) FROM journal_items i WHERE i.session_id = r.session_id AND i.epoch = s.epoch AND i.hidden = 0 AND i.kind IN ('approval', 'question') AND i.lifecycle_state = 'pending')), 0 FROM agent_session_records r LEFT JOIN journal_chat_state s ON s.session_id = r.session_id WHERE r.session_id = ?1"
+
+[force_stop.lease]
+doc = "The words of Orca's lease state: live (a process owns the chat) and released (none does)."
+value = { live = "live", released = "released" }
+
+[force_stop.parent_field]
+doc = "The field of the host's workspace row (the op of the harness's proof_root) that names the workspace it was started from: the lead of that workspace may stop its chats. Agents can write it."
+value = "parentWorktreeId"
+
+[force_stop.transcripts]
+doc = "Where a chat of an account home keeps its transcript: claude_dir/<project>/<native id><claude_ext> with its subagents in <native id>/<claude_children>, and codex_dir/<rollout file>."
+value = { claude_dir = "projects", claude_ext = ".jsonl", claude_children = "subagents", codex_dir = "sessions" }
+
+[force_stop.index_lock]
+doc = "The file in a checkout's git directory that a git command cut short leaves behind; reported, never deleted."
+value = "index.lock"
+
+[force_stop.busy_commands]
+doc = "Regular expressions (Rust syntax, case-insensitive) over the command line of each process under a chat: a live build, test run or CI wait, which makes a silent chat not stuck."
+value = ['''(?:^|[/\s;&|('"])(?:cargo|rustc|xcodebuild|gradlew?|mvn|pytest|jest|vitest|tsc|webpack|clang|ninja|bazel)(?:\s|$)''', '''(?:^|[/\s;&|('"])(?:go|flutter|dart|swift|dotnet|make|npm|pnpm|yarn|bun|docker)\s+(?:run\s+)?(?:build|test|check|ci|install)\b''', '''\bnode\s+(?:-\S+\s+)*--test\b''', '''\bgh\s+(?:run\s+watch|pr\s+checks)\b''']
+
+[force_stop.quiet_ms]
+doc = "How long the transcript and the Orca record of a chat must have been unchanged before it can count as stuck."
+value = 900000
+unit = "ms"
+min = 1000
+
+[force_stop.cpu_gap_ms]
+doc = "The pause between the two CPU readings of the process tree of a chat (no lock is held)."
+value = 5000
+unit = "ms"
+min = 100
+
+[force_stop.cpu_slack_ms]
+doc = "The CPU time the whole process tree of a chat may use between the two readings and still count as unchanged. 0: none at all. Ten chats with no open turn used 0 to 210 ms in 5 s (2026-12-23), so an idle process is not quite at rest."
+value = 300
+unit = "ms"
+min = 0
+
+[force_stop.start_slack_ms]
+doc = "How far the start time of the process may lie from the one in Orca's lease, which holds whole seconds. Further off, it is another process and the stop is refused."
+value = 2000
+unit = "ms"
+min = 0
+
+[force_stop.lock_wait_ms]
+doc = "How long the stop waits for the auto-rotate run lock before it gives up."
+value = 15000
+unit = "ms"
+min = 0
+
+[force_stop.exit_wait_ms]
+doc = "How long the stop waits, with no lock held, for the process to be gone and the lease released (seen: 0.8 to 7.6 s after the answer)."
+value = 30000
+unit = "ms"
+min = 1000
+
+[force_stop.exit_step_ms]
+doc = "The pause between two looks at the process and the lease."
+value = 500
+unit = "ms"
+min = 10
+
+[force_stop.max_per_window]
+doc = "The most forced stops of one chat in force_stop.window_ms."
+value = 2
+min = 1
+
+[force_stop.window_ms]
+doc = "The window of force_stop.max_per_window."
+value = 3600000
+unit = "ms"
+min = 1000
+
+[force_stop.audit_file]
+doc = "The record of every forced stop (JSON lines, in auto_rotate.dir): one row before the request is sent, without which nothing is sent, and one with how it ended."
+value = "force-stops.jsonl"
+
+[force_stop.free_outcomes]
+doc = "The outcomes (force_stop.outcomes) that ended no turn and so do not count towards force_stop.max_per_window."
+value = ["refused", "nothing", "failed"]
+
+[force_stop.outcomes]
+doc = "The outcome words: verdict (only looked), refused (nothing sent), stopped (process gone, and lease released or fence advanced), nothing (Orca cancelled nothing), failed (not sent, or Orca refused it), doubt (sent; the end was not seen)."
+value = { verdict = "verdict", refused = "refused", stopped = "stopped", nothing = "nothing", failed = "failed", doubt = "doubt" }
+
+[force_stop.flag_force]
+doc = "The flag of `agents stop` that ends the running turn of an Orca chat."
+value = "--force"
+
+[force_stop.flag_reason]
+doc = "The flag of `agents stop` that says why; required with force_stop.flag_force."
+value = "--reason"
+
+[force_stop.msg_usage]
+doc = "Refusal of a forced stop: the command line is not understood."
+value = "usage: ah-engine agents stop <orca session id> [--force --reason '<why>']"
+
+[force_stop.msg_reason]
+doc = "Refusal of a forced stop: no reason was given."
+value = "--force needs --reason '<why>': it is written to the record of forced stops."
+
+[force_stop.msg_off]
+doc = "Refusal of a forced stop: the switch is off."
+value = "Forced stops are off (setting agents.forceStop). Only the owner may turn them on."
+
+[force_stop.msg_no_home]
+doc = "Refusal of a forced stop: no home directory, or no Orca data directory in it."
+value = "No Orca data directory was found, so no chat can be stopped."
+
+[force_stop.msg_no_chat]
+doc = "Refusal of a forced stop: Orca has no such chat. Placeholder: {id}."
+value = "Orca has no chat {id}. A Code Mode worker is stopped with `ah-engine agents stop <worker id>` (no --force); a plain terminal is closed by the owner with `orca terminal close --terminal <handle>`."
+
+[force_stop.msg_fence]
+doc = "Refusal of a forced stop: the chat's lease has no runtime fence. Placeholder: {id}."
+value = "Chat {id}: Orca's lease has no runtime fence, so the end of a stop could not be proven. Nothing was stopped."
+
+[force_stop.msg_not_running]
+doc = "Refusal of a forced stop: no process owns the chat. Placeholder: {id}."
+value = "Chat {id} has no running process: there is nothing to stop."
+
+[force_stop.msg_no_turn]
+doc = "Refusal of a forced stop: the chat is idle. Placeholder: {id}."
+value = "Chat {id} has no running turn: there is nothing to stop."
+
+[force_stop.msg_turns]
+doc = "Refusal of a forced stop: more than one turn runs, or the turn has no id. Placeholders: {id}, {n}."
+value = "Chat {id} has {n} running turns on record and none can be named for certain: nothing was stopped."
+
+[force_stop.msg_pid]
+doc = "Refusal of a forced stop: the process is not the one in the lease. Placeholders: {id}, {pid}."
+value = "Process {pid} is not the one Orca started for chat {id} (its start time differs or cannot be read): nothing was stopped."
+
+[force_stop.msg_self]
+doc = "Refusal of a forced stop: the chat is the caller. Placeholder: {id}."
+value = "Chat {id} is the one running this command. A session cannot stop itself."
+
+[force_stop.msg_main]
+doc = "Refusal of a forced stop: an agent asked for a chat in the main checkout. Placeholder: {id}."
+value = "Chat {id} runs in the main checkout of its project. Only the owner may stop it: ask the owner to run this command in a terminal."
+
+[force_stop.msg_other_project]
+doc = "Refusal of a forced stop: the chat belongs to another project. Placeholder: {id}."
+value = "Chat {id} belongs to another project. Only its own Primary or lead, or the owner, may stop it."
+
+[force_stop.msg_unproven]
+doc = "Refusal of a forced stop: the caller could not be proven. Placeholder: {id}."
+value = "This caller is not proven to be the Primary of the project of chat {id} or the lead that started its workspace. Nothing was stopped."
+
+[force_stop.msg_busy]
+doc = "Refusal of a forced stop: the run lock is held."
+value = "An auto-rotate run holds the lock. Nothing was sent: try again in a moment."
+
+[force_stop.msg_changed]
+doc = "Refusal of a forced stop: the chat changed while it was looked at. Placeholder: {id}."
+value = "Chat {id} changed while it was looked at (its turn, process or workspace): it is not stuck. Nothing was sent."
+
+[force_stop.msg_limit]
+doc = "Refusal of a forced stop: the limit is reached. Placeholders: {id}, {n}, {min}."
+value = "Chat {id} was force-stopped {n} times in the last {min} minutes, which is the limit. Nothing was sent: tell the owner."
+
+[force_stop.msg_audit]
+doc = "Refusal of a forced stop: the record of forced stops cannot be read or written. Placeholder: {error}."
+value = "The record of forced stops cannot be used ({error}). Nothing was sent."
+
+[force_stop.msg_no_id]
+doc = "Refusal of a forced stop: the system gave no random operation id."
+value = "No operation id could be made. Nothing was sent."
+
+[force_stop.msg_stuck]
+doc = "The verdict without --force on a stuck chat. Placeholder: {id}."
+value = "Chat {id} is stuck: a turn is open, and nothing of it moves. To end the turn: ah-engine agents stop {id} --force --reason '<why>'"
+
+[force_stop.msg_not_stuck]
+doc = "The verdict without --force on a chat that does not look stuck. Placeholders: {id}, {why}."
+value = "Chat {id} is not stuck: {why}. Nothing was stopped."
+
+[force_stop.msg_overridden]
+doc = "Added to the outcome of a forced stop of a chat that did not look stuck. Placeholder: {why}."
+value = "It did not look stuck: {why}."
+
+[force_stop.why]
+doc = "Why a chat does not count as stuck, each short; {min} is minutes, {what} a program name. A thing that cannot be read never counts as quiet."
+value = { waiting = "it waits for an approval or an answer", activity = "Orca saw activity in the last {min} min", activity_unknown = "its last activity is not on record", transcript = "its transcript was written in the last {min} min", transcript_unknown = "its transcript was not found", procs_unknown = "its processes cannot be read", cpu = "its processes use CPU", busy = "a build, test run or CI wait is live ({what})" }
+
+[force_stop.why_join]
+doc = "What joins several reasons of force_stop.why."
+value = "; "
+
+[force_stop.msg_stopped]
+doc = "A stop that was seen to work. Placeholder: {id}."
+value = "Stopped chat {id}: its process is gone and the chat can be resumed."
+
+[force_stop.msg_nothing]
+doc = "Orca answered that it cancelled nothing. Placeholder: {id}."
+value = "Nothing was stopped: Orca says that turn of chat {id} no longer runs."
+
+[force_stop.msg_failed]
+doc = "The request was not sent, or Orca refused it. Placeholders: {id}, {why}."
+value = "Chat {id} was not stopped: {why}"
+
+[force_stop.msg_doubt]
+doc = "Sent, but the end was not seen. Placeholders: {id}, {process}, {lease}, {why}."
+value = "In doubt: the stop of chat {id} was sent, but its end was not seen (process: {process}; lease: {lease}). {why} Do not send it again: look at the chat first."
+
+[force_stop.seen]
+doc = "The words of force_stop.msg_doubt for what was last seen."
+value = { gone = "gone", running = "still running", given_up = "given up", held = "still held", unknown = "cannot be read" }
+
+[force_stop.msg_survivors]
+doc = "The processes the chat had started that still run after it ended. Placeholder: {list}."
+value = "Still running, not touched: {list}"
+
+[force_stop.msg_index_lock]
+doc = "A git lock file in the checkout of the stopped chat. Placeholder: {path}."
+value = "A git lock is in the checkout, not deleted: {path}"
+
+[force_stop.resume_text]
+doc = "What the resumed chat is told (the message of the resume command)."
+value = "Your last turn was force-stopped. Check partial work first, a leftover index.lock included, before you repeat the last command."
+
+[force_stop.msg_resume_agent]
+doc = "The resume command shown to an agent. Placeholders: {id}, {text}."
+value = '''To resume it: orca orchestration send --to orca_session_id:{id} --type handoff --subject "Resume after a forced stop" --body "{text}"'''
+
+[force_stop.msg_resume_owner]
+doc = "The resume command shown to the owner. Placeholders: {id}, {text}."
+value = '''To resume it: orca agent send orca_session_id:{id} "{text}"'''
 |AH-END
 |AH-ENTRY-0
 broad_kill.toml	8532	977c8d41b587d965640a701c42a627d73d2ddce5187065cebcf8fbe37a47c31f

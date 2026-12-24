@@ -1053,10 +1053,12 @@ fn two_clients_with_different_environments_get_answers_for_their_own() {
     let warm = bash("echo warm", &e.dir);
     let first = e.run_with(&args, false, &warm, true, &off);
     assert_eq!(first.0, 0, "the first call, switch off in its environment: {first:?}");
-    // wait until the daemon answers (bounded polling; not an assertion about speed)
+    // wait until the daemon answers (bounded polling; not an assertion about speed). `metrics` is a read verb every role may run.
+    // `ctl` is owner-level: this test's DevSwarm marker selects a harness and its scratch state has no install record, so the role
+    // gate fails closed and refuses `ctl ping` whenever the suite itself runs under an agent
     let mut up = false;
     for _ in 0..200 {
-        if e.run(&["ctl", "ping"], false, "", true).0 == 0 {
+        if e.run(&["metrics", "--json"], false, "", true).1.contains("\"requests\"") {
             up = true;
             break;
         }

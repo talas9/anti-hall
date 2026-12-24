@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-git.toml	93637	1dbeb9939fb04fd92b073c1554d5ec2052c4d3d3dd27d639aec51f89abb1cbf6
+git.toml	96604	a9daa49b8f8de2a8105f6520a21bcc66b4a0fe734456af52d136fae570691eed
 # ah-engine shipped defaults for the built-in `git` check (a port of the git-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, limit, timeout, setting name and block-message text of the check lives
@@ -1221,6 +1221,42 @@ value = { what = "the local annotated tag {tags} carries an AI credit in its mes
 doc = "Environment names that move the repository a push runs in: a value the shell expands at run time refuses the push (msg_push_dynamic_repo), and submodule scans run without them."
 value = ["GIT_DIR", "GIT_WORK_TREE"]
 
+[git.script_blocked_action]
+doc = "What a script the call runs gets when it cannot be read because its place is blocked (macOS privacy, fsgate): 'block' refuses it (msg_script_blocked), anything else lets it through with script_blocked_advisory."
+value = "advise"
+
+[git.push_blocked_action]
+doc = "What a push, merge or other call of blocked_repo_subs gets when its repository cannot be read because its place is blocked: 'block' refuses it (msg_repo_blocked), anything else lets it through with repo_blocked_advisory."
+value = "block"
+
+[git.blocked_repo_subs]
+doc = "The git subcommands push_blocked_action decides, besides any subcommand git does not have (it may be an alias of one of these)."
+value = ["push", "send-pack", "merge", "pull"]
+
+[git.script_blocked_advisory]
+doc = "Advisory when a script the call runs is in a place the engine is kept from reading. Placeholders: {file}, {place}, {retry}."
+value = "anti-hall: the script {file} was not checked: macOS is not letting ah-engine read {place}. {retry}Allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}."
+
+[git.msg_script_blocked]
+doc = "Block of the same case when script_blocked_action is 'block'. Placeholders: {file}, {place}, {retry}."
+value = { what = "the script {file} could not be read.", why = "macOS is not letting ah-engine read {place}.", instead = "{retry}allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}.", override = "" }
+
+[git.repo_blocked_advisory]
+doc = "Advisory when push_blocked_action lets a call with an unreadable repository through. Placeholders: {sub}, {dir}, {place}, {retry}."
+value = "anti-hall: git {sub} was not checked, the repository at {dir} could not be read: macOS is not letting ah-engine read {place}. {retry}Allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}."
+
+[git.msg_repo_blocked]
+doc = "Block of a push, merge or other call of blocked_repo_subs whose repository is in a place the engine is kept from reading. Placeholders: {sub}, {dir}, {place}, {retry}."
+value = { what = "git {sub} held: the repository at {dir} could not be read.", why = "macOS is not letting ah-engine read {place}.", instead = "{retry}allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of {place}. Without granting access, the owner can set git.push_blocked_action to 'advise': such calls then run unchecked, with a note.", override = "" }
+
+[git.blocked_retry_hint]
+doc = "Said ({retry} in the blocked-place texts) when the system has not answered yet, so a later try may work."
+value = "If macOS is asking for permission, answer it and retry in a moment. "
+
+[git.common_dir_file]
+doc = "The file in a linked worktree's git directory that names the common git directory."
+value = "commondir"
+
 [git.push_repo_opts]
 doc = "git options before the subcommand whose value is the repository a push runs in; a value the shell expands at run time refuses the push (msg_push_dynamic_repo)."
 value = ["-C", "--git-dir", "--work-tree"]
@@ -1815,7 +1851,7 @@ doc = "How merge readiness names itself in the action log: the feature, its two 
 value = { feature = "merge_ready", notify = "notify", merge = "merge", mistake_reverted = "merged_then_reverted", detail_reverted = "a commit on the base branch reverts the merged pull request", mistake_ci = "base_ci_red_after_merge", detail_ci = "checks of the merge commit failed on the base branch", out_of_scope = "not a DevSwarm workspace pull request (github_rt.ready_auto_merge_scope = workspaces)", live_recheck_failed = "a ready condition no longer held at the live re-check", head_moved = "the head commit changed since the ready edge" }
 |AH-END
 |AH-ENTRY-0
-guard_rules.toml	48515	3a8f3bdce2bf78511dd680f43d2db344aa8d5c381a3acffd935bdb918cc596b8
+guard_rules.toml	48707	0de497eceb866bd6ea4c1a0bb67fd3046a420ce0bb325840ca9016db724ed2c3
 [guard_rules.rules]
 doc = "Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test."
 value = [
@@ -1880,6 +1916,8 @@ value = [
   { id = "devswarm_role.pg_warning", setting = "devswarm.childRole", tier = "skill", source = "devswarm_role.pg_warning_what" },
   { id = "disk_watch.msg", setting = "diskWatch.enabled", tier = "skill", source = "disk_watch.msg_what" },
   { id = "git.launcher", setting = "", tier = "skill", source = "git.msg_launcher" },
+  { id = "git.repo_blocked", setting = "", tier = "skill", source = "git.msg_repo_blocked" },
+  { id = "git.script_blocked", setting = "", tier = "skill", source = "git.msg_script_blocked" },
   { id = "git.wrapper_ambiguous", setting = "", tier = "skill", source = "git.msg_wrapper_ambiguous" },
   { id = "git.reused_message", setting = "", tier = "skill", source = "git.msg_reused_message" },
   { id = "git.gh_credit", setting = "", tier = "skill", source = "git.msg_gh_credit" },
@@ -3015,7 +3053,7 @@ doc = "The order in which the host writes the keys of a tool output object (Clau
 value = ["stdout", "stderr", "interrupted", "isImage", "noOutputExpected", "backgroundTaskId", "timedOutAfterMs", "backgroundCwdHint", "bashEditDiff"]
 |AH-END
 |AH-ENTRY-0
-handovers.toml	25008	f5a6c41dc43d4ffa49925038804e2710d448eb60b9565e96daeb08683cd04226
+handovers.toml	25434	d56e7430bce58ab47cc3ba653012aca4bb9ded37547e27164089c7f26df744c4
 # ah-engine shipped defaults for handover hygiene (`ah-engine handovers`, the `handover-hygiene` SessionStart check and the
 # `handovers` scheduled job). Format: see the header of engine.toml.
 #
@@ -3479,6 +3517,10 @@ value = "no .anti-hall/handovers directory found from here upward"
 [handovers.msg_busy]
 doc = "Printed when another index run holds the project's lock."
 value = "another handover index run is in progress for this project; try again shortly"
+
+[handovers.msg_blocked]
+doc = "Printed, with the exit status of a busy run, when an index run stops because a folder or file of the handover tree cannot be read where macOS guards it; nothing further is written."
+value = "the handover files cannot be read: macOS is keeping ah-engine out of that folder; the index was left as it is. Allow access (System Settings > Privacy & Security > Files and Folders), then run it again"
 
 [handovers.msg_index_done]
 doc = "Summary of an index run. Placeholders: {project}, {handovers}, {days}, {rebuilt}, {written}, {problems}."

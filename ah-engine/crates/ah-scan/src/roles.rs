@@ -300,7 +300,8 @@ pub fn subagent_payload(p: &serde_json::Value) -> bool {
     })
 }
 
-/// The refusal for a subagent's Bash command whose role guard could not answer: the first owner-level engine call among `calls`
+/// The refusal for a subagent's Bash command whose role guard could not answer: the first owner-level engine call, or call of a
+/// form closed to a subagent (`roles.session_forms`), among `calls`
 /// (the words of each command the shell would run, `script::shell_runs::calls`); `None` when there is none, or the guard is switched
 /// off or skipped. Text that only names a call (a commit message, a search pattern) is no call. A program, verb or owner argument
 /// the shell builds from a variable is not seen.
@@ -341,13 +342,34 @@ fn owner_call_refusal(words: &[String], env: &RequestEnv) -> Option<String> {
         None => return None,
     };
     let args = crate::ownerforce::strip_flag(&rest.map(str::to_string).collect::<Vec<_>>());
-    let row = row_for("subagent", verb, &args)?;
-    if !owner_level(&row, &args) {
-        return None;
-    }
-    let forbidden = check_role("subagent", verb, &args, env, &RequestHarness::default()).err()?;
+    // a form closed to a subagent (roles.session_forms) needs no row and no owner argument: the command line cannot refuse it
+    let forbidden = match session_form_refusal("subagent", verb, &args) {
+        Some(refusal) => refusal,
+        None => {
+            if !owner_level(&row_for("subagent", verb, &args)?, &args) {
+                return None;
+            }
+            check_role("subagent", verb, &args, env, &RequestHarness::default()).err()?
+        }
+    };
     // the guard did not judge this call, so say that and ask for a retry; an older plugin has no such text
     Some(defaults::text_if_shipped("roles.msg_guard_unavailable").map_or(forbidden, |t| defaults::fill(t, &[("verb", &verb)])))
+}
+
+/// The refusal of a `roles.session_forms` call by `role` (twin of `roles.sessionForm` in `00-core.js`): a one-word form is the first
+/// argument, a form of several words has each among the arguments, a `--flag` word also as `--flag=value`. An older plugin has no
+/// such keys.
+fn session_form_refusal(role: &str, verb: &str, args: &[String]) -> Option<String> {
+    let denied = defaults::shipped_if_present("roles.session_forms_deny")?.strings();
+    if !denied.contains(&role) || help_only(args) {
+        return None;
+    }
+    let has = |w: &str| args.iter().any(|a| a == w || (w.starts_with('-') && a.strip_prefix(w).is_some_and(|r| r.starts_with('='))));
+    let forms = defaults::shipped_if_present("roles.session_forms")?.get(verb)?.strings();
+    let form = forms.into_iter().find(|f| if f.contains(' ') { f.split(' ').all(has) } else { args.first().is_some_and(|a| a == f) })?;
+    let own = defaults::shipped_if_present("roles.session_forms_msg").and_then(|t| t.get(verb)).and_then(V::as_str);
+    let text = own.or_else(|| defaults::text_if_shipped("roles.msg_session_form"))?;
+    Some(defaults::fill(text, &[("verb", &verb), ("form", &form)]))
 }
 
 fn owner_hint(verb: &str, mut refusal: String) -> String {

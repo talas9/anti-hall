@@ -1,7 +1,7 @@
 //! The save folder of a closed checkout: ignored files copied at their own paths and compared byte for byte, and the submodules moved out
 //! while the host removes the checkout. Folders and files are readable by the owner alone. No file content is ever printed or logged.
 use crate::defaults;
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, DirBuilder};
 use std::io::{self, BufRead, BufReader};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ pub(super) fn claim(dir: &Path, folder: &Path) -> io::Result<()> {
 }
 
 fn entries(dir: &Path) -> io::Result<Vec<std::ffi::OsString>> {
-    let mut names = fs::read_dir(dir)?.map(|e| e.map(|e| e.file_name())).collect::<io::Result<Vec<_>>>()?;
+    let mut names = crate::fsgate::read_dir(dir)?.map(|e| e.map(|e| e.file_name())).collect::<io::Result<Vec<_>>>()?;
     names.sort();
     Ok(names)
 }
@@ -56,6 +56,10 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
     } else if m.file_type().is_symlink() {
         std::os::unix::fs::symlink(fs::read_link(from)?, to)?;
     } else if m.is_file() {
+        // T-1181: the copy opens its source; a blocked one is refused before it is opened
+        if let Some(b) = crate::fsgate::blocked(from) {
+            return Err(b.into());
+        }
         fs::copy(from, to)?;
         fs::set_permissions(to, fs::Permissions::from_mode((m.permissions().mode() & OWNER_DIR) | OWNER_FILE))?;
     } else {
@@ -88,7 +92,7 @@ fn same(a: &Path, b: &Path) -> io::Result<bool> {
     if !(ma.is_file() && mb.is_file() && ma.len() == mb.len()) {
         return Ok(false);
     }
-    let (mut x, mut y) = (BufReader::new(File::open(a)?), BufReader::new(File::open(b)?));
+    let (mut x, mut y) = (BufReader::new(crate::fsgate::open(a)?), BufReader::new(crate::fsgate::open(b)?));
     loop {
         let (p, q) = (x.fill_buf()?, y.fill_buf()?);
         let n = p.len().min(q.len());
@@ -181,6 +185,10 @@ impl Aside {
             if stamp(from)?.as_ref() != before.as_ref() || dest.try_exists()? {
                 return Err(io::ErrorKind::InvalidData.into());
             }
+            // T-1181: a write never runs on a helper: a blocked source is refused first
+            if let Some(b) = crate::fsgate::blocked(from) {
+                return Err(b.into());
+            }
             fs::rename(from, dest)?;
             self.moved += 1;
             if !has_modules || self.moved > 1 {
@@ -202,6 +210,10 @@ impl Aside {
     pub fn back(&mut self) -> io::Result<()> {
         while self.moved > 0 {
             let (was, is, _) = self.moves.get(self.moved - 1).ok_or(io::ErrorKind::InvalidData)?;
+            // T-1181: as in `take`: where it goes back to is asked first, before its placeholder is touched
+            if let Some(b) = was.parent().and_then(crate::fsgate::blocked) {
+                return Err(b.into());
+            }
             match fs::symlink_metadata(was) {
                 Ok(m) if m.is_dir() => fs::remove_dir(was)?, // only an empty placeholder
                 Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),

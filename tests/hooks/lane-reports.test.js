@@ -28,6 +28,7 @@ function roleGate(harness) {
   ctx.ah = full; // the core library declares its own `ah` over the engine host: this one stands in for both
   ctx.spawn = { harness: () => harness, selfId: () => '' };
   ctx.roles.forceMintBatch = () => false;
+  ctx.realDetect = ctx.roles.detect;
   ctx.roles.detect = (p) => p.role;
   ctx.run = (command, role) => {
     const v = ctx.decide({ role, tool_input: { command } });
@@ -57,6 +58,68 @@ test('an agent may ask for a clear of its own session; a subagent, which shares 
   for (const c of [call, call + ' --cancel']) assert.match(gate.run(c, 'subagent') || '', /shares its parent/, c);
   assert.equal(gate.run(ENGINE_BIN + ' handovers check', 'subagent'), null);
   assert.equal(gate.run(ENGINE_BIN + ' handovers search clear', 'subagent'), null);
+});
+
+test('a force-stop is refused to a subagent and left to the main session; a plain stop is as before', () => {
+  const full = '/Users/x/.anti-hall/ah-engine/bin/' + ENGINE_BIN, id = 'sess-1';
+  for (const harness of [null, { ownerAgentLock: true }]) {
+    const gate = roleGate(harness);
+    for (const bin of [ENGINE_BIN, full]) {
+      for (const rest of ['agents stop ' + id + ' --force --reason "stuck"', 'agents stop --force ' + id + ' --reason stuck',
+        'agents --force stop ' + id, 'agents --json stop ' + id + ' --force', 'agents stop ' + id + ' --force=true']) {
+        const c = bin + ' ' + rest;
+        assert.match(gate.run(c, 'subagent') || '', /report the stuck session to your lead/, c);
+        assert.equal(gate.run(c, 'main'), null, 'main: ' + c);
+      }
+    }
+  }
+  // the role read from the payload itself, not the stub: a subagent's payload is a subagent for both hosts
+  const real = roleGate(null);
+  real.roles.detect = real.realDetect;
+  const force = ENGINE_BIN + ' agents stop ' + id + ' --force';
+  const decide = (payload) => real.decide({ ...payload, tool_input: { command: force } });
+  assert.equal(real.realDetect({ agent_id: 'a1' }, 'codex'), 'subagent');
+  assert.notEqual(decide({ agent_id: 'a1' }), 'allow');
+  assert.equal(decide({}), 'allow');
+  const gate = roleGate(null);
+  for (const rest of ['agents stop ' + id,'agents stop ' + id + ' --reason "no --force here"', 'agents send ' + id + ' --stop-request', 'agents status']) {
+    assert.equal(gate.run(ENGINE_BIN + ' ' + rest, 'subagent'), null, rest);
+  }
+});
+
+test('a force-stop the shell builds from variables or expansions is refused to a subagent too', () => {
+  const gate = roleGate(null), E = ENGINE_BIN, id = 'sess-1';
+  const built = ['F=--force; E agents stop X $F --reason y', 'S=stop; E agents $S X --force', 'E agents stop X $FF', 'E agents stop X --{force,reason} y',
+    'set -- --force; E agents stop X "$@"', 'for f in --force; do E agents stop X $f; done', 'E agents stop X `echo --force`',
+    'F="--force --reason y"; E agents stop X $F', 'S="stop X --force"; E agents $S', 'ID="X --force"; E agents stop $ID', 'E agents stop {X,--force}',
+    'E agents stop $@', 'P=$(command -v E); $P agents stop X --force', 'sh -c "S=stop; E agents \\$S X --force"',
+    "cat > n.sh <<'EOF'\nx\nEOF\nS=stop; E agents $S X --force", 'C="agents stop X --force"; E $C', 'C="--json agents stop X --force"; E $C',
+    'P="E agents"; $P stop X --force', 'Z=$(which E); $Z --json agents stop X --force', 'E {agents,stop} X --force', '"/a b/E" agents stop X --force'];
+  const run = (c, role) => gate.run(c.replace(/\bE\b/g, E), role);
+  for (const c of built) {
+    assert.match(run(c, 'subagent') || '', /report the stuck session to your lead/, c);
+    assert.equal(run(c, 'main'), null, 'main: ' + c);
+  }
+  for (const c of ['E agents status', 'E agents stop ' + id, 'E agents stop $ID', 'E agents stop ${ID} --json', 'ID=sess-2; E agents stop $ID',
+    'E agents send ' + id + ' --text "$MSG"', 'M="please stop"; E agents send ' + id + ' --text "$M"', 'E agents stop ' + id + ' --reason "no --force here"',
+    "cat > notes.md <<'EOF'\nS=stop; E agents $S X --force\nEOF", 'git commit -m "refuse E agents stop X $F"', '"/a b/E" agents status',
+    'D="/a b/E"; "$D" agents status', 'C="agents status"; E $C']) {
+    assert.equal(run(c, 'subagent'), null, c);
+  }
+  // the owner's flag: a call the command line spells the same way is still minted for, a built one has nothing to mint
+  gate.roles.forceMintBatch = () => true;
+  assert.equal(run('E agents stop X --force --owner-force', 'subagent'), null);
+  for (const c of ['F=--force; E agents stop X $F --owner-force', 'E agents stop X $FF --owner-force']) assert.ok(run(c, 'subagent'), c);
+});
+
+// `settings set` asks for the owner's confirmation when a locked switch moves in its safetyDirection
+test('agents.forceStop is a protected switch: turning it on needs the owner', () => {
+  const row = (key) => cfg[key].map((s) => JSON.parse(s)).find((r) => r.section === 'agents' && r.key === 'forceStop');
+  const schema = row('migrate.settings_schema');
+  assert.deepEqual([schema.default, schema.locked, schema.safetyDirection], [false, true, 'on']);
+  const shown = row('settings_cli.items');
+  assert.equal(shown.locked, true);
+  assert.ok(shown.safetyNote && shown.description.startsWith('SAFETY (confirm to change'), shown.description);
 });
 
 test('a hook client call of only a version or help flag feeds no hook event', () => {

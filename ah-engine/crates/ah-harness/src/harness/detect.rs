@@ -32,7 +32,7 @@ fn glob_exists(path: &Path) -> bool {
     let (Some(dir), Some(pat)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { return false };
     let re = format!("^{}$", pat.split('*').map(regex::escape).collect::<Vec<_>>().join(".*"));
     let Ok(re) = regex::Regex::new(&re) else { return false };
-    std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.file_name().to_str().is_some_and(|n| re.is_match(n))))
+    crate::fsgate::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.file_name().to_str().is_some_and(|n| re.is_match(n))))
 }
 
 /// How strongly a harness is detected (plan §5): the calling session's own environment outranks files on disk (DevSwarm's

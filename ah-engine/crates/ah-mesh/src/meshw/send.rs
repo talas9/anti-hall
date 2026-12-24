@@ -610,7 +610,7 @@ fn refused_multi_text(a: &Args, msg: &str) -> R<Answer> {
 /// `fs.readFileSync(path, 'utf8')`: the text, or `Err(message)` with JavaScript's message for the failure (an error number the
 /// table lists is worded as libuv words it, any other by the operating system's own text).
 fn read_message_file(path: &str) -> Result<String, String> {
-    match std::fs::read(path) {
+    match crate::fsgate::read(std::path::Path::new(path)) {
         Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
         Err(e) => {
             let table = defaults::raw("devswarm_cli.send_fs_errors");

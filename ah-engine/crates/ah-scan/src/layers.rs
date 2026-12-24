@@ -76,9 +76,16 @@ fn log_notices(notes: &[Notice]) {
     }
 }
 
+/// Whether `e`, from opening or listing `path`, says its place is blocked (T-1181), not that something is wrong with the file:
+/// such a read tells nothing about the layer, so nothing built from it may be kept.
+pub(crate) fn blocked_read(path: &Path, e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::WouldBlock || (e.kind() == std::io::ErrorKind::PermissionDenied && crate::fsgate::guards(path))
+}
+
 /// Read a layer file with the caps: a plain file (a project's must not be a symlink, so it cannot point at a pipe or a file
-/// outside the repository), at most `layers.max_file_bytes`. `Ok(None)` when it does not exist.
-fn read_file(path: &Path, origin: Origin) -> Result<Option<String>, String> {
+/// outside the repository), at most `layers.max_file_bytes`. `Ok(None)` when it does not exist. `unread` is set when its place is
+/// blocked.
+fn read_file(path: &Path, origin: Origin, unread: &mut bool) -> Result<Option<String>, String> {
     let meta = if origin == Origin::Project { std::fs::symlink_metadata(path) } else { std::fs::metadata(path) };
     let meta = match meta {
         Ok(m) => m,
@@ -93,7 +100,10 @@ fn read_file(path: &Path, origin: Origin) -> Result<Option<String>, String> {
         return Err(r("msg.layer_why_size", &[("max", &max)]));
     }
     let mut text = String::new();
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let file = crate::fsgate::open(path).map_err(|e| {
+        *unread |= blocked_read(path, &e);
+        e.to_string()
+    })?;
     file.take(max + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
     if text.len() as u64 > max {
         return Err(r("msg.layer_why_size", &[("max", &max)]));
@@ -180,8 +190,15 @@ fn parse_rule_file(path: &Path, origin: Origin, text: &str) -> Result<Vec<Json>,
 }
 
 /// The rule files of a layer's rules directory: `*<layers.rules_ext>` plain files, sorted by name, at most `layers.max_rule_files`.
-fn rule_files(dir: &Path, notes: &mut Vec<Notice>, origin: Origin) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+/// `unread` is set when the directory's place is blocked.
+fn rule_files(dir: &Path, notes: &mut Vec<Notice>, origin: Origin, unread: &mut bool) -> Vec<PathBuf> {
+    let rd = match crate::fsgate::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            *unread |= blocked_read(dir, &e);
+            return vec![];
+        }
+    };
     let ext = defaults::text("layers.rules_ext");
     let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with(ext)).collect();
     files.sort();
@@ -196,10 +213,10 @@ fn rule_files(dir: &Path, notes: &mut Vec<Notice>, origin: Origin) -> Vec<PathBu
 
 /// Read every rule file of `dir` as one layer. A file that is invalid is skipped whole (a notice), the others still apply; a
 /// repeated id within the layer keeps the first.
-fn load_rule_dir(dir: &Path, origin: Origin, notes: &mut Vec<Notice>) -> Vec<Json> {
+fn load_rule_dir(dir: &Path, origin: Origin, notes: &mut Vec<Notice>, unread: &mut bool) -> Vec<Json> {
     let mut out: Vec<Json> = Vec::new();
-    for path in rule_files(dir, notes, origin) {
-        let text = match read_file(&path, origin) {
+    for path in rule_files(dir, notes, origin, unread) {
+        let text = match read_file(&path, origin, unread) {
             Ok(Some(t)) => t,
             Ok(None) => continue,
             Err(why) => {
@@ -309,7 +326,7 @@ fn host_files(base: &Path, explicit: bool) -> Vec<PathBuf> {
     }
     v.push(crate::paths::user_rules_file());
     if let Some(d) = user_rules_dir() {
-        v.extend(rule_files(&d, &mut vec![], Origin::User));
+        v.extend(rule_files(&d, &mut vec![], Origin::User, &mut false));
     }
     v
 }
@@ -338,7 +355,7 @@ pub fn load_host_rules(base: &Path, explicit: bool) -> Result<(RuleSet, Vec<Noti
     }
     let mut merged = shipped.sources;
     let user_json = crate::paths::user_rules_file();
-    match read_file(&user_json, Origin::User) {
+    match read_file(&user_json, Origin::User, &mut false) {
         Ok(None) => {}
         Err(why) => note(&mut notes, "", ignored(&user_json, Origin::User, &why)),
         Ok(Some(text)) => match RuleSet::parse(&text) {
@@ -347,7 +364,7 @@ pub fn load_host_rules(base: &Path, explicit: bool) -> Result<(RuleSet, Vec<Noti
         },
     }
     if let Some(dir) = user_rules_dir() {
-        let layer = load_rule_dir(&dir, Origin::User, &mut notes);
+        let layer = load_rule_dir(&dir, Origin::User, &mut notes, &mut false);
         merge_rules(&mut merged, layer, Origin::User, &dir, &mut notes);
     }
     let set = RuleSet::from_values(1, merged, None).unwrap_or_else(|e| {
@@ -375,6 +392,8 @@ pub struct Project {
     /// Every ignored file and refused entry.
     pub notes: Vec<Notice>,
     fp: u64,
+    /// A part of the layer sits in a blocked place: this value is incomplete and is never cached.
+    unread: bool,
 }
 
 struct Entry {
@@ -389,6 +408,11 @@ struct Entry {
 struct Cache {
     projects: HashMap<PathBuf, Entry>,
     roots: HashMap<String, (Instant, Option<PathBuf>)>,
+    /// The last root each working directory resolved to from a readable `.git`, with when: it stays in force while that file
+    /// cannot be read (T-1181), so the project's rules do too. At most `layers.max_known_roots`, the oldest dropped first.
+    known_roots: HashMap<String, (Instant, PathBuf)>,
+    /// Projects whose blocked layer was already logged: it is loaded again on every call, but told once.
+    told_blocked: std::collections::HashSet<PathBuf>,
 }
 
 fn cache() -> &'static Mutex<Cache> {
@@ -397,7 +421,8 @@ fn cache() -> &'static Mutex<Cache> {
 }
 
 /// The project root of `cwd`: the git top level the engine's canonical resolver names. `None` outside a repository, and for the
-/// user's own base directory (a repository at `$HOME` must not read the user layer as a project layer).
+/// user's own base directory (a repository at `$HOME` must not read the user layer as a project layer). A `.git` file in a
+/// blocked place (a linked worktree) answers the last root this `cwd` resolved to, and that answer is not cached.
 pub fn project_root(cwd: &str) -> Option<PathBuf> {
     if cwd.is_empty() {
         return None;
@@ -408,9 +433,18 @@ pub fn project_root(cwd: &str) -> Option<PathBuf> {
     {
         return root.clone();
     }
-    let top = crate::checks::jsport::ident::resolve_context(cwd, true, &crate::reqenv::RequestEnv::default()).toplevel.map(PathBuf::from);
-    let top = top.filter(|t| defaults::env_var("home").is_none_or(|h| Path::new(&h) != t.as_path()));
+    let ctx = crate::checks::jsport::ident::resolve_context(cwd, true, &crate::reqenv::RequestEnv::default());
+    let top = ctx.toplevel.map(PathBuf::from).filter(|t| defaults::env_var("home").is_none_or(|h| Path::new(&h) != t.as_path()));
     let mut c = lk(cache());
+    if top.is_none() && ctx.blocked {
+        return c.known_roots.get(cwd).map(|(_, root)| root.clone());
+    }
+    match &top {
+        Some(root) => remember_root(&mut c, cwd, root),
+        None => {
+            c.known_roots.remove(cwd);
+        }
+    }
     if c.roots.len() >= defaults::num("layers.max_projects") as usize * 8 {
         c.roots.clear();
     }
@@ -418,15 +452,29 @@ pub fn project_root(cwd: &str) -> Option<PathBuf> {
     top
 }
 
+/// Keep `root` as the last known root of `cwd`. A plugin that ships no `layers.max_known_roots` keeps none.
+fn remember_root(c: &mut Cache, cwd: &str, root: &Path) {
+    if defaults::shipped_if_present("layers.max_known_roots").is_none() {
+        return;
+    }
+    if c.known_roots.len() >= defaults::num("layers.max_known_roots") as usize && !c.known_roots.contains_key(cwd) {
+        let oldest = c.known_roots.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone());
+        if let Some(k) = oldest {
+            c.known_roots.remove(&k);
+        }
+    }
+    c.known_roots.insert(cwd.to_string(), (Instant::now(), root.to_path_buf()));
+}
+
 fn project_files(root: &Path) -> (PathBuf, PathBuf) {
     let dir = root.join(defaults::text("layers.project_dir"));
     (root.join(defaults::text("hooks.project_file")), dir.join(defaults::text("layers.rules_dir")))
 }
 
-fn project_fingerprint(root: &Path) -> u64 {
+fn project_fingerprint(root: &Path, unread: &mut bool) -> u64 {
     let (settings, rules_dir) = project_files(root);
     let mut s = stat_key(&settings);
-    let mut names = rule_files(&rules_dir, &mut vec![], Origin::Project);
+    let mut names = rule_files(&rules_dir, &mut vec![], Origin::Project, unread);
     names.sort();
     for p in names {
         s.push_str(&stat_key(&p));
@@ -442,12 +490,12 @@ fn direction(key: &str) -> Option<&'static str> {
 fn load_project(root: &Path, fp: u64) -> Project {
     let mut p = Project { root: root.to_path_buf(), fp, ..Project::default() };
     let (file, rules_dir) = project_files(root);
-    p.rules = load_rule_dir(&rules_dir, Origin::Project, &mut p.notes);
+    p.rules = load_rule_dir(&rules_dir, Origin::Project, &mut p.notes, &mut p.unread);
     if p.rules.len() > defaults::num("layers.max_rules") as usize {
         note(&mut p.notes, "", ignored(&rules_dir, Origin::Project, &r("msg.layer_why_count", &[("max", &defaults::num("layers.max_rules"))])));
         p.rules.clear();
     }
-    match read_file(&file, Origin::Project) {
+    match read_file(&file, Origin::Project, &mut p.unread) {
         Ok(None) => {}
         Err(why) => note(&mut p.notes, "", ignored(&file, Origin::Project, &why)),
         Ok(Some(text)) => match parse_project_file(&file, &text) {
@@ -480,7 +528,8 @@ fn parse_project_file(path: &Path, text: &str) -> Result<(BTreeMap<String, Json>
 }
 
 /// The project layer of `cwd`, loaded on first use and re-read when its files change (looked at most every
-/// `layers.recheck_ms`). `None` when there is no project or it has no layer files. Never fails; problems are notices.
+/// `layers.recheck_ms`). `None` when there is no project or it has no layer files. Never fails; problems are notices. A layer in a
+/// blocked place is not cached: the last complete one stays in force, else what could be read, and the next call reads again.
 pub fn project(cwd: &str) -> Option<Arc<Project>> {
     let root = project_root(cwd)?;
     let recheck = defaults::millis("layers.recheck_ms");
@@ -493,17 +542,30 @@ pub fn project(cwd: &str) -> Option<Arc<Project>> {
             return Some(e.project.clone());
         }
     }
-    let fp = project_fingerprint(&root);
+    let mut unread = false;
+    let fp = project_fingerprint(&root, &mut unread);
     let known = lk(cache()).projects.get(&root).map(|e| (e.project.fp, e.project.clone()));
     let project = match known {
+        // the listing is blocked: the names that are missing from the fingerprint say nothing
+        Some((_, p)) if unread => return Some(keep_known(&root, p)),
         Some((old, p)) if old == fp => p,
-        _ => {
+        known => {
             let p = Arc::new(load_project(&root, fp));
+            if p.unread || unread {
+                if lk(cache()).told_blocked.insert(root.clone()) {
+                    log_notices(&p.notes);
+                }
+                return Some(match known {
+                    Some((_, old)) => keep_known(&root, old),
+                    None => p,
+                });
+            }
             log_notices(&p.notes);
             p
         }
     };
     let mut c = lk(cache());
+    c.told_blocked.remove(&root);
     let keep = defaults::num("layers.max_projects") as usize;
     if c.projects.len() >= keep && !c.projects.contains_key(&root) {
         let oldest = c.projects.iter().min_by_key(|(_, e)| e.used).map(|(k, _)| k.clone());
@@ -515,6 +577,15 @@ pub fn project(cwd: &str) -> Option<Arc<Project>> {
     let composite = c.projects.get(&root).filter(|e| Arc::ptr_eq(&e.project, &project)).and_then(|e| e.composite.clone());
     c.projects.insert(root, Entry { checked: now, used: now, project: project.clone(), composite });
     Some(project)
+}
+
+/// Keep the cached, complete layer of `root` in force while its files cannot be read.
+fn keep_known(root: &Path, project: Arc<Project>) -> Arc<Project> {
+    if let Some(e) = lk(cache()).projects.get_mut(root) {
+        e.checked = Instant::now();
+        e.used = e.checked;
+    }
+    project
 }
 
 /// The rules in force for a session in `cwd`: the daemon-wide set with the project's rules laid over it (tighten-only). Cheap when

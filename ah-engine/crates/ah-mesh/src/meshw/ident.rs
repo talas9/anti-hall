@@ -140,7 +140,11 @@ fn read_with_site(path: &Path, site: &str) -> R<Option<Vec<u8>>> {
         note_read_limit(path, site, defaults::text("mesh_write.read_why_over_hard"));
         return Ok(None);
     }
-    let Ok(f) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path) else { return Ok(None) };
+    let f = match crate::fsgate::open_with(path, std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK)) {
+        Ok(f) => f,
+        Err(e) if blocked_read(path, &e) => return blocked_place(path),
+        Err(_) => return Ok(None),
+    };
     if !f.metadata().is_ok_and(|m| m.is_file()) {
         return not_regular(path);
     }
@@ -164,8 +168,10 @@ fn read_with_site(path: &Path, site: &str) -> R<Option<Vec<u8>>> {
 pub fn read_or_skip(path: &Path, site: &str) -> Option<Vec<u8>> {
     match read_with_site(path, site) {
         Ok(bytes) => bytes,
-        Err(_) => {
-            note_read_limit(path, site, defaults::text("mesh_write.read_why_not_regular"));
+        // a refusal is the FIFO, socket or device case; anything else is a blocked place (T-1181)
+        Err(d) => {
+            let why = if refusal_body(&d).is_some() { "mesh_write.read_why_not_regular" } else { "mesh_write.read_why_blocked" };
+            note_read_limit(path, site, defaults::text(why));
             None
         }
     }
@@ -212,6 +218,30 @@ pub fn realpath(p: &str) -> Option<String> {
 
 fn lstat_exists(p: &str) -> bool {
     std::fs::symlink_metadata(p).is_ok()
+}
+
+/// Whether `e`, from opening `path`, says its place is blocked (T-1181), not that something is wrong with the file.
+pub(crate) fn blocked_read(path: &Path, e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::WouldBlock || (e.kind() == std::io::ErrorKind::PermissionDenied && crate::fsgate::guards(path))
+}
+
+/// The deferral of a read whose place is blocked: nothing is known, so no identity is answered from it.
+pub(crate) fn blocked_place<T>(path: &Path) -> R<T> {
+    Err(Defer::reason(defaults::render("mesh_write.msg_blocked_place", &[("path", &path.display())])))
+}
+
+/// The bytes of a git metadata file of a checkout: `None` when it is absent or cannot be read, a [`Defer`] when its place is
+/// blocked (T-1181): a file that does not open is not an absent one. Absent is asked first (a look never waits), so a checkout
+/// without the file is still resolved in a blocked place.
+fn git_file(path: &Path) -> R<Option<Vec<u8>>> {
+    if std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(None);
+    }
+    match crate::fsgate::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if blocked_read(path, &e) => blocked_place(path),
+        Err(_) => Ok(None),
+    }
 }
 
 fn sha256_hex(s: &str) -> String {
@@ -279,27 +309,29 @@ struct GitDir {
     has_commondir: bool,
 }
 
-/// `gitdirOf(T)`.
-fn gitdir_of(t: &str) -> Option<GitDir> {
+/// `gitdirOf(T)`: `Ok(None)` when `t` holds no git directory, a [`Defer`] when a file that says so is in a blocked place.
+fn gitdir_of(t: &str) -> R<Option<GitDir>> {
     let dot = format!("{t}/{}", defaults::text("mesh_write.dot_git"));
-    let st = std::fs::symlink_metadata(&dot).ok()?;
+    let Ok(st) = std::fs::symlink_metadata(&dot) else { return Ok(None) };
     let (g, is_file) = if st.is_dir() {
-        (realpath(&dot)?, false)
+        let Some(g) = realpath(&dot) else { return Ok(None) };
+        (g, false)
     } else {
-        let txt = String::from_utf8_lossy(&std::fs::read(&dot).ok()?).into_owned();
+        let Some(bytes) = git_file(Path::new(&dot))? else { return Ok(None) };
+        let txt = String::from_utf8_lossy(&bytes).into_owned();
         let target = txt
             .lines()
             .find_map(|l| l.trim_start().strip_prefix(defaults::text("mesh_write.gitdir_key")).map(|r| r.trim().to_string()))
-            .filter(|s| !s.is_empty())?;
-        let g = realpath(&resolve(t, &target))?;
-        if !std::fs::metadata(&g).ok()?.is_dir() {
-            return None;
+            .filter(|s| !s.is_empty());
+        let Some(g) = target.and_then(|target| realpath(&resolve(t, &target))) else { return Ok(None) };
+        if !std::fs::metadata(&g).is_ok_and(|m| m.is_dir()) {
+            return Ok(None);
         }
         (g, true)
     };
     let mut common = g.clone();
     let mut has_commondir = false;
-    if let Ok(raw) = std::fs::read(format!("{g}/{}", defaults::text("mesh_write.commondir_file"))) {
+    if let Some(raw) = git_file(Path::new(&format!("{g}/{}", defaults::text("mesh_write.commondir_file"))))? {
         let raw = String::from_utf8_lossy(&raw).trim().to_string();
         if !raw.is_empty()
             && let Some(c) = realpath(&resolve(&g, &raw))
@@ -308,7 +340,7 @@ fn gitdir_of(t: &str) -> Option<GitDir> {
             has_commondir = true;
         }
     }
-    Some(GitDir { g, is_file, common, has_commondir })
+    Ok(Some(GitDir { g, is_file, common, has_commondir }))
 }
 
 /// `nearestDotGit(dir)`.
@@ -327,8 +359,8 @@ fn nearest_dot_git(dir: &str) -> Option<String> {
 }
 
 /// `coreWorktreeOf(gitdir)`: the real path of `core.worktree` in `<gitdir>/config` (resolved against the gitdir), or `None`.
-fn core_worktree_of(gitdir: &str) -> Option<String> {
-    let cfg = std::fs::read(format!("{gitdir}/{}", defaults::text("mesh_write.git_config_file"))).ok()?;
+fn core_worktree_of(gitdir: &str) -> R<Option<String>> {
+    let Some(cfg) = git_file(Path::new(&format!("{gitdir}/{}", defaults::text("mesh_write.git_config_file"))))? else { return Ok(None) };
     let cfg = String::from_utf8_lossy(&cfg);
     let mut in_core = false;
     for line in cfg.lines() {
@@ -342,25 +374,25 @@ fn core_worktree_of(gitdir: &str) -> Option<String> {
             && let Some(v) = rest.trim_start().strip_prefix('=')
         {
             let v = v.trim();
-            return if v.is_empty() { None } else { realpath(&resolve(gitdir, v)) };
+            return Ok(if v.is_empty() { None } else { realpath(&resolve(gitdir, v)) });
         }
     }
-    None
+    Ok(None)
 }
 
 /// `isGitlinkPath(P, dir)`: `dir` is a submodule path declared in P's `.gitmodules` (pure fs).
-fn is_gitlink_path(p: &str, dir: &str) -> bool {
-    let Some(rel) = dir.strip_prefix(&format!("{}/", p.trim_end_matches('/'))) else { return false };
+fn is_gitlink_path(p: &str, dir: &str) -> R<bool> {
+    let Some(rel) = dir.strip_prefix(&format!("{}/", p.trim_end_matches('/'))) else { return Ok(false) };
     if rel.is_empty() {
-        return false;
+        return Ok(false);
     }
-    let Ok(txt) = std::fs::read(format!("{p}/{}", defaults::text("mesh_write.gitmodules_file"))) else { return false };
-    String::from_utf8_lossy(&txt).lines().any(|l| {
+    let Some(txt) = git_file(Path::new(&format!("{p}/{}", defaults::text("mesh_write.gitmodules_file"))))? else { return Ok(false) };
+    Ok(String::from_utf8_lossy(&txt).lines().any(|l| {
         l.trim_start()
             .strip_prefix(defaults::text("mesh_write.gitmodules_path_key"))
             .and_then(|r| r.trim_start().strip_prefix('='))
             .is_some_and(|v| v.trim().trim_end_matches('/') == rel)
-    })
+    }))
 }
 
 /// The superproject answers git gave, per nested checkout (identity.js `superCache`): `(answer, when)`. Only an answer git gave
@@ -468,7 +500,7 @@ pub fn resolve_context(cwd: &str, ancestor: bool) -> R<Ctx> {
         }
     };
     let Some(t) = nearest_dot_git(&cwd_real) else { return Ok(null_ctx(defaults::text("mesh_write.kind_non_git"))) };
-    let Some(info) = gitdir_of(&t) else { return Ok(null_ctx(defaults::text("mesh_write.kind_non_git"))) };
+    let Some(info) = gitdir_of(&t)? else { return Ok(null_ctx(defaults::text("mesh_write.kind_non_git"))) };
     if under(&cwd_real, &info.g) {
         return Ok(null_ctx(defaults::text("mesh_write.kind_non_git")));
     }
@@ -481,14 +513,14 @@ pub fn resolve_context(cwd: &str, ancestor: bool) -> R<Ctx> {
             return Ok(None);
         }
         if ri.is_file {
-            if let Some(pi) = gitdir_of(&p)
+            if let Some(pi) = gitdir_of(&p)?
                 && ri.g.starts_with(&format!("{}/{}/", pi.g, defaults::text("mesh_write.git_modules_dir")))
             {
                 return Ok(Some(p));
             }
             if ri.has_commondir {
                 // a linked worktree of a submodule checked out at a gitlink path of the enclosing checkout
-                if core_worktree_of(&ri.common).is_some() && is_gitlink_path(&p, root) {
+                if core_worktree_of(&ri.common)?.is_some() && is_gitlink_path(&p, root)? {
                     return Ok(Some(p));
                 }
                 return Ok(None);
@@ -504,8 +536,9 @@ pub fn resolve_context(cwd: &str, ancestor: bool) -> R<Ctx> {
         let sp = super_of(&root, &ri)?;
         if sp.is_none() && ri.is_file && ri.has_commondir {
             // a linked worktree of a submodule: hop to the submodule checkout its common dir names when that is itself a submodule
-            let co = core_worktree_of(&ri.common).filter(|c| *c != root);
-            if let Some((co, co_info)) = co.and_then(|c| gitdir_of(&c).map(|i| (c, i)))
+            let co = core_worktree_of(&ri.common)?.filter(|c| *c != root);
+            if let Some(co) = co
+                && let Some(co_info) = gitdir_of(&co)?
                 && co_info.g == ri.common
                 && super_of(&co, &co_info)?.is_some()
             {
@@ -516,7 +549,7 @@ pub fn resolve_context(cwd: &str, ancestor: bool) -> R<Ctx> {
             }
         }
         let Some(sp) = sp else { break };
-        let Some(spi) = gitdir_of(&sp) else { break };
+        let Some(spi) = gitdir_of(&sp)? else { break };
         root = sp;
         ri = spi;
         depth += 1;

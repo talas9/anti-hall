@@ -246,7 +246,45 @@ fn kill_group(child: &mut std::process::Child) {
     }
     unregister(child.id()); // before the reap: the registry never names a reaped group
     crate::discard::harmless(child.kill()); // keep: reaping or draining a child or thread that already ended
+    reap_killed(child);
+}
+
+/// Killed children that had not ended within `proc.reap_wait_ms` (T-1181: one stuck in a system call on a guarded place or a dead
+/// volume does not take the signal until the call returns). A later run reaps them.
+static UNREAPED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+fn unreaped() -> std::sync::MutexGuard<'static, Vec<u32>> {
+    UNREAPED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A millisecond setting an older plugin may not ship.
+fn millis_if_shipped(key: &str) -> Option<Duration> {
+    defaults::raw_if_shipped(key).and_then(|v| v.as_integer()).map(|n| Duration::from_millis(n.max(0) as u64))
+}
+
+/// Reap a child that was sent SIGKILL, never holding the worker for it: past the bound it is left for [`reap_left`].
+fn reap_killed(child: &mut std::process::Child) {
+    if let (Some(bound), Some(poll)) = (millis_if_shipped("proc.reap_wait_ms"), millis_if_shipped("proc.reap_poll_ms")) {
+        let started = Instant::now();
+        while matches!(exited(child.id()), Ok(false)) {
+            if started.elapsed() >= bound {
+                crate::discard::note("proc_unreaped", &child.id().to_string());
+                unreaped().push(child.id());
+                return;
+            }
+            std::thread::sleep(poll);
+        }
+    }
     crate::discard::harmless(child.wait()); // keep: reaping or draining a child or thread that already ended
+}
+
+/// Reap the children [`reap_killed`] left behind that have ended since.
+fn reap_left() {
+    unreaped().retain(|pid| {
+        let mut status = 0;
+        // SAFETY: WNOHANG only reaps a child of this process that has ended; `status` is a live int. 0 = still running.
+        unsafe { libc::waitpid(*pid as libc::pid_t, &mut status, libc::WNOHANG) == 0 }
+    });
 }
 
 /// Run `cmd` (stdin from /dev/null, stdout and stderr captured, its own process group) for at most `timeout`, checking
@@ -308,9 +346,29 @@ enum Limit {
     By(Instant),
 }
 
+/// Whether the working directory of `cmd`, or an absolute path among its arguments (alone or after `=`), is in a place that is
+/// marked blocked ([`crate::fsgate::is_marked`]).
+fn blocked_place(cmd: &Command) -> bool {
+    let args = cmd.get_args().filter_map(|a| a.to_str()).filter_map(|a| {
+        let value = if a.starts_with('/') { a } else { a.split_once('=')?.1 };
+        value.starts_with('/').then(|| std::path::Path::new(value))
+    });
+    cmd.get_current_dir().into_iter().chain(args).any(crate::fsgate::is_marked)
+}
+
 fn run_inner(mut cmd: Command, stdin: Stdio, what: &str, limit: Limit, poll: Duration) -> Result<Captured, Error> {
     // a duration too long to be added to an Instant has no deadline that could be kept: refused before anything starts, never a panic
     if matches!(limit, Limit::After(t) if Instant::now().checked_add(t).is_none()) {
+        return Err(Error::Timeout);
+    }
+    reap_left();
+    // T-1181: a child sent into a blocked place would only hang to its timeout: that answer comes at once. The working directory is
+    // asked (off this thread, in a guarded place); a path among the arguments only counts once its place is marked
+    if cmd.get_current_dir().is_some_and(|d| crate::fsgate::blocked(d).is_some()) || blocked_place(&cmd) {
+        return Err(Error::Timeout);
+    }
+    // the question above may have used up an absolute deadline: nothing is started past it
+    if matches!(limit, Limit::By(at) if Instant::now() >= at) {
         return Err(Error::Timeout);
     }
     apply_git_env(&mut cmd);

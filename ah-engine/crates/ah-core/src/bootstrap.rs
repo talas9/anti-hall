@@ -256,6 +256,17 @@ pub fn recorded_root_source() -> Option<(PathBuf, ah_installrec::Source)> {
     ah_installrec::live_root_source(&LIVE_HOOKS, &owner_home()?, &has_index)
 }
 
+/// [`recorded_root`] for the host files under `home`.
+pub fn recorded_root_in(home: &Path) -> Option<PathBuf> {
+    ah_installrec::live_root(&LIVE_HOOKS, home, &has_index)
+}
+
+/// The one root the enabled Claude plugin registry entries under `home` name (`None`: none, or more than one).
+pub fn registry_root_in(home: &Path) -> Option<PathBuf> {
+    let mut roots = ah_installrec::registry_roots(&LIVE_HOOKS, home, &has_index);
+    if roots.len() == 1 { roots.pop() } else { None }
+}
+
 /// The roots of the enabled Claude plugin registry entries when more than one distinct root is enabled (#1282 R10): the registry cannot
 /// say which plugin runs, so [`recorded_root`] names none. Empty when at most one root is enabled.
 pub fn registry_conflict() -> Vec<PathBuf> {

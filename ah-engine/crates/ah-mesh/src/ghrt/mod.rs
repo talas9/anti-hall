@@ -21,6 +21,7 @@ pub fn note_cwd(eff: &crate::cfgstore::Effective, cwd: &str) {
     if cwd.is_empty() || !eff.boolean("github_rt.enabled") {
         return;
     }
+    let _step = crate::deadline::waiting(crate::defaults::text("daemon.step_ghrt"), "");
     let files = eff.get("github_rt.files").map(|r| r.value.clone()).unwrap_or(Value::Null);
     let name = |k: &str| files.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let dir = crate::paths::dir().join(name("dir"));

@@ -731,7 +731,7 @@ impl Store {
     // ---- the refresh ----------------------------------------------------------------------------------------
 
     fn refresh(&self, s: &mut Session, path: &Path, cfg: &Cfg, deadline: Instant) -> Result<(), Unsure> {
-        let file = match File::open(path) {
+        let file = match crate::fsgate::open(path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 s.clear();

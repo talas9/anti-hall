@@ -570,13 +570,16 @@ fn branch_tip_mtime(worktree: &str, branch: &str) -> Option<f64> {
     let mut git_dir = PathBuf::from(worktree).join(defaults::text("devswarm_sup.as_git_entry"));
     let st = std::fs::metadata(&git_dir).ok()?;
     if st.is_file() {
-        let text = String::from_utf8_lossy(&std::fs::read(&git_dir).ok()?).into_owned();
+        let text = String::from_utf8_lossy(&crate::fsgate::read(&git_dir).ok()?).into_owned();
         let re = regex::Regex::new(defaults::text("devswarm_sup.as_gitdir_re")).ok()?;
         let m = re.captures(&text)?;
         git_dir = PathBuf::from(crate::meshw::ident::resolve(worktree, m[1].trim()));
     }
-    let common = match std::fs::read(git_dir.join(defaults::text("devswarm_sup.as_commondir_file"))) {
+    let file = git_dir.join(defaults::text("devswarm_sup.as_commondir_file"));
+    let common = match crate::fsgate::read(&file) {
         Ok(b) => PathBuf::from(crate::meshw::ident::resolve(&git_dir.to_string_lossy(), String::from_utf8_lossy(&b).trim())),
+        // T-1181: a blocked file says nothing about where the refs are; an absent one means they are in the git directory
+        Err(e) if crate::meshw::ident::blocked_read(&file, &e) && std::fs::symlink_metadata(&file).is_ok() => return None,
         Err(_) => git_dir,
     };
     let mut p = common.join(defaults::text("devswarm_sup.as_refs_dir"));

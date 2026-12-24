@@ -6,7 +6,7 @@
 //! marker (Orca chat id -> handover path), ends the context the configured way (`auto_rotate.method`: Orca's own clear, [`native`]) and
 //! records the outcome (ledger line, metric, event log). A refused or lost clear is asked again after `auto_rotate.retry_ms`,
 //! `auto_rotate.max_attempts` times in all, unless a turn ran since; then it is given up (`gaveUpAt`) and the session is asked to tell
-//! its owner (GH #1442). A cleared chat is idle and empty: the job sends it one prompt (`session.poke`) to go on from the handover,
+//! its owner (GH #1442). A request whose chat no longer runs the session that asked ([`native::Reply::Ended`]) is over at once. A cleared chat is idle and empty: the job sends it one prompt (`session.poke`) to go on from the handover,
 //! recorded before the send so it never goes twice, and counts it as resumed once the chat is working or was updated after it (a first turn that runs long is a resume, never a failure). Only the session's OWN
 //! chat id is ever targeted: it comes from the request file name, matches `auto_rotate.id_re`, and Orca's record must show that chat
 //! running the very session that asked. Every path, program, argument, pattern, limit and text is in `engine/defaults/auto_rotate.toml`.
@@ -668,7 +668,7 @@ fn handle(
     let reply = if op.is_empty() {
         native::Reply::Failed(defaults::text("auto_rotate.msg_native_shape").to_string())
     } else {
-        end_context(way, home, id, req, &op, &env)
+        end_context(way, home, id, req, handover, &op, &env)
     };
     match reply {
         native::Reply::Cleared | native::Reply::Doubt(_) => {
@@ -686,6 +686,13 @@ fn handle(
             set(&mut marker, "status", json!(status("failed")));
             crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a failed marker is ignored by handover-resume; an unwritten one ages out
             done("send_failed", w.chars().take(defaults::num("auto_rotate.detail_cap") as usize).collect())
+        }
+        // the order is over: `gaveUpAt` stops the idle recheck from writing the same request again, and no prompt follows a failed marker
+        native::Reply::Ended(w) => {
+            set(&mut marker, "status", json!(status("failed")));
+            set(&mut marker, "gaveUpAt", json!(now_ms));
+            crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: unwritten, a recheck asks again and ends the same way
+            done("cancelled", w)
         }
     }
 }
@@ -794,10 +801,11 @@ fn resume_terminals(home: &Path, dir: &Path, now: u64, timeout: u64) -> Vec<Done
 
 /// End the context of chat `id` the configured way: Orca's own clear over its local socket, or a harness op (the CLI's own verb, once it
 /// has one). Never text typed into the chat.
-fn end_context(way: &defaults::V, home: &Path, id: &str, req: &Map<String, Value>, op: &str, env: &HashMap<String, String>) -> native::Reply {
+fn end_context(way: &defaults::V, home: &Path, id: &str, req: &Map<String, Value>, handover: &str, op: &str, env: &HashMap<String, String>) -> native::Reply {
     if way.str_field("via") == defaults::text("auto_rotate.via_socket") {
         let Some(dir) = native::user_dir(home, env) else { return native::Reply::Failed(defaults::text("auto_rotate.msg_native_shape").to_string()) };
-        return native::clear(&dir, id, req.get("sessionId").and_then(Value::as_str).unwrap_or_default(), op);
+        let session = req.get("sessionId").and_then(Value::as_str).unwrap_or_default();
+        return native::clear(&dir, id, session, mtime_ms(handover), op);
     }
     let sent = op_full(
         way.str_field("op"),
@@ -1055,6 +1063,7 @@ pub fn last_rotation(home: &Path) -> Option<(String, String, u64)> {
     Some((field("outcome")?.as_str()?.to_string(), field("chatId")?.as_str()?.to_string(), field("ts")?.as_u64()?))
 }
 
+pub mod force_stop;
 mod native;
 mod recheck;
 #[cfg(test)]

@@ -10,7 +10,7 @@ use crate::devswarm_rt::reconcile::Cause;
 use crate::devswarm_rt::state::Lifecycle;
 use crate::meshw::idlock::devswarm_root;
 use crate::meshw::union;
-use crate::watch::{Config, Watcher, poll::Filter};
+use crate::watch::{Backend, Config, Watcher, poll::Filter};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -80,16 +80,18 @@ pub fn version_sources(w: &Wire) -> Vec<PathBuf> {
     out
 }
 
-/// Bring the watcher in line with [`wanted`]: add directories that appeared, drop ones no longer wanted.
+/// Bring the watcher in line with [`wanted`]: add directories that appeared, drop ones no longer wanted. A directory the
+/// watcher did not take (T-1181: its place is blocked) is not recorded in `have`, so the next sync asks again.
 pub fn sync(w: &Wire, watcher: &Watcher, have: &mut HashMap<PathBuf, Role>) {
     let want = wanted(w, watcher.config());
     for (dir, filter, role) in &want {
         if have.get(dir) != Some(role) {
-            if have.contains_key(dir) {
+            if have.remove(dir).is_some() {
                 watcher.remove(dir);
             }
-            watcher.add(dir, filter.clone());
-            have.insert(dir.clone(), role.clone());
+            if watcher.add(dir, filter.clone()).backend != Backend::Unwatched {
+                have.insert(dir.clone(), role.clone());
+            }
         }
     }
     let gone: Vec<PathBuf> = have.keys().filter(|d| !want.iter().any(|(x, _, _)| x == *d)).cloned().collect();

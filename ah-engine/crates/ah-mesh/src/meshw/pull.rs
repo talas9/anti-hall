@@ -269,6 +269,29 @@ pub fn register_mailbox(inv: &Inv, id: &str, desc: &mut OVal, session: Option<&s
     }
 }
 
+/// The mailbox rule for a turn of a running session (T-1178). It never waits: no terminal list and no synchronous lookup. An unbound
+/// record takes the caller's mailbox. A terminal's handle that is not the caller's always stays; an explicit `mesh register` is what
+/// moves a terminal's mailbox. Any other handle (a chat) keeps the session-transition rule when the held workspace row answers, else
+/// it stays.
+pub fn register_mailbox_on_turn(inv: &Inv, id: &str, desc: &mut OVal, session: Option<&str>) {
+    let key = defaults::text("mesh_write.field_mailbox_handle");
+    let Some(harness) = hivecontrol::harness_for(&inv.env).filter(|h| h.name == defaults::text("mesh_write.native_harness")) else { return };
+    let caller = crate::harness::detect::for_request_cached_current(&inv.env, Some(&inv.cwd)).harness;
+    let Some(own) = harness.file.mailbox_identity.iter().find_map(|field| hivecontrol::identity_of(&caller, field)) else { return };
+    if matches!(desc.get(key), None | Some(OVal::Null)) {
+        desc.set(key, s(own));
+        return;
+    }
+    let recorded = field_str(desc, key).unwrap_or_default();
+    if recorded == own || recorded.starts_with(defaults::text("devswarm_cli.terminal_handle_prefix")) {
+        return;
+    }
+    let Some(session) = session.filter(|s| !s.is_empty()) else { return };
+    if field_str(desc, defaults::text("mesh_write.field_session_id")).as_deref() != Some(session) && caller.workspace_id() == Some(id) {
+        desc.set(key, s(own));
+    }
+}
+
 /// Refuse an Orca pull unless a caller mailbox or its resolved workspace matches the registered handle.
 pub(super) fn mailbox_mismatch(inv: &Inv, id: &str, ensured: &OVal) -> Option<OVal> {
     let harness = hivecontrol::harness_for(&inv.env).filter(|h| h.name == defaults::text("mesh_write.native_harness"))?;
@@ -938,7 +961,8 @@ pub fn write_descriptor(inv: &Inv, id: &str, d: &OVal) -> std::io::Result<()> {
 
 /// `precreateCursorAndInbox(desc)`: the cursor at `0` (exclusive: never clobbered), the inbox by an empty append.
 pub fn precreate(d: &OVal) {
-    if let Some(c) = field_str(d, defaults::text("mesh_write.field_cursor_path")) {
+    // T-1181: a descriptor may name a path anywhere; nothing is created in a blocked place
+    if let Some(c) = field_str(d, defaults::text("mesh_write.field_cursor_path")).filter(|c| crate::fsgate::blocked(Path::new(c)).is_none()) {
         let p = Path::new(&c);
         if let Some(dir) = p.parent() {
             crate::discard::harmless(std::fs::create_dir_all(dir)); // keep: best effort, as Node's try/catch
@@ -947,7 +971,7 @@ pub fn precreate(d: &OVal) {
             crate::discard::harmless(f.write_all(defaults::text("mesh_write.cursor_initial").as_bytes())); // keep: best effort
         }
     }
-    if let Some(i) = field_str(d, defaults::text("mesh_write.field_inbox_path")) {
+    if let Some(i) = field_str(d, defaults::text("mesh_write.field_inbox_path")).filter(|i| crate::fsgate::blocked(Path::new(i)).is_none()) {
         let p = Path::new(&i);
         if let Some(dir) = p.parent() {
             crate::discard::harmless(std::fs::create_dir_all(dir)); // keep: best effort
@@ -958,7 +982,7 @@ pub fn precreate(d: &OVal) {
 
 fn lacks_trailing_newline(file: &Path) -> bool {
     use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut f) = std::fs::File::open(file) else { return false };
+    let Ok(mut f) = crate::fsgate::open(file) else { return false };
     let Ok(len) = f.metadata().map(|m| m.len()) else { return false };
     if len == 0 || f.seek(SeekFrom::Start(len - 1)).is_err() {
         return false;

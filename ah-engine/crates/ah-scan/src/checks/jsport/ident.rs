@@ -13,6 +13,7 @@ use crate::checks::git::util::{posix_dirname, resolve};
 use crate::defaults;
 use crate::reqenv::RequestEnv;
 use std::fs;
+use std::path::Path;
 
 /// What the resolver found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub struct Ctx {
     /// True when the answer depends on something this port does not reproduce (a relative path, an unusual `.git` file):
     /// the caller defers.
     pub unsure: bool,
+    /// True when a `.git` file could not be read because its place is blocked (T-1181): a `None` checkout then says nothing.
+    pub blocked: bool,
 }
 
 struct Info {
@@ -79,7 +82,7 @@ fn gitdir_of_file(text: &str) -> Option<String> {
     None
 }
 
-fn gitdir_of(t: &str, unsure: &mut bool) -> Option<Info> {
+fn gitdir_of(t: &str, unsure: &mut bool, blocked: &mut bool) -> Option<Info> {
     let dot = format!("{t}/.git");
     let md = fs::symlink_metadata(&dot).ok()?;
     let (g, is_file);
@@ -88,7 +91,14 @@ fn gitdir_of(t: &str, unsure: &mut bool) -> Option<Info> {
         is_file = false;
     } else {
         is_file = true;
-        let text = fsx::read_utf8(&dot)?;
+        let bytes = match crate::fsgate::read(Path::new(&dot)) {
+            Ok(b) => b,
+            Err(e) => {
+                *blocked |= crate::layers::blocked_read(Path::new(&dot), &e);
+                return None;
+            }
+        };
+        let text = crate::checks::guardkit::text::lossy_owned(bytes);
         if text.contains(['\r', '\u{2028}', '\u{2029}']) {
             *unsure = true;
         }
@@ -114,8 +124,8 @@ fn gitdir_of(t: &str, unsure: &mut bool) -> Option<Info> {
 
 /// The common git directory (`commonDir`) of the checkout rooted at `root`, as `resolveContext` reports it for that root.
 pub fn common_dir(root: &str) -> Option<String> {
-    let mut unsure = false;
-    gitdir_of(root, &mut unsure).map(|i| i.common)
+    let (mut unsure, mut blocked) = (false, false);
+    gitdir_of(root, &mut unsure, &mut blocked).map(|i| i.common)
 }
 
 /// `resolveContext(cwd)` (or with `missingPath: 'ancestor'`).
@@ -144,7 +154,7 @@ pub fn resolve_context(cwd: &str, ancestor: bool, env: &RequestEnv) -> Ctx {
         }
     };
     let Some(t) = nearest_dot_git(&cwd_real) else { return ctx };
-    let Some(info) = gitdir_of(&t, &mut ctx.unsure) else { return ctx };
+    let Some(info) = gitdir_of(&t, &mut ctx.unsure, &mut ctx.blocked) else { return ctx };
     if under(&cwd_real, &info.g) {
         return ctx;
     }
@@ -157,7 +167,7 @@ pub fn resolve_context(cwd: &str, ancestor: bool, env: &RequestEnv) -> Ctx {
             return None;
         }
         if ri.is_file {
-            let pi = gitdir_of(&p, unsure);
+            let pi = gitdir_of(&p, unsure, &mut false);
             if pi.is_some_and(|pi| ri.g.starts_with(&format!("{}/modules/", pi.g))) {
                 return Some(p);
             }
@@ -194,7 +204,7 @@ pub fn resolve_context(cwd: &str, ancestor: bool, env: &RequestEnv) -> Ctx {
             }
         }
         let Some(sp) = sp else { break };
-        let Some(spi) = gitdir_of(&sp, &mut ctx.unsure) else { break };
+        let Some(spi) = gitdir_of(&sp, &mut ctx.unsure, &mut false) else { break };
         root = sp;
         ri = spi;
     }
@@ -211,7 +221,7 @@ pub fn raw_git_info(dir: &str) -> Option<(String, String, bool)> {
     let abs = resolve(dir, "", "/");
     let r = real(&abs)?;
     let t = nearest_dot_git(&r)?;
-    let mut unsure = false;
-    let info = gitdir_of(&t, &mut unsure)?;
+    let (mut unsure, mut blocked) = (false, false);
+    let info = gitdir_of(&t, &mut unsure, &mut blocked)?;
     Some((info.common, t, unsure))
 }

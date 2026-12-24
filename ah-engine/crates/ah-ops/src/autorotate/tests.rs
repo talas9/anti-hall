@@ -162,6 +162,8 @@ fn a_due_request_for_an_idle_chat_sends_exactly_one_clear_to_its_own_id() {
 #[test]
 fn the_fingerprint_is_orcas() {
     assert_eq!(native::fingerprint(ID), "4f04f6463a845e8ae3579cf99cf469d0d71015bbff3ff0feae59dd6607fc6865");
+    // of a cancel: computed as the script whose cancels Orca 1.4.317 accepted computes it (T-1174)
+    assert_eq!(native::cancel_fingerprint(ID, "turn-1"), "886fe7c6c4c304ef392dc3b6181b5357aa02cd117678d33079251791a1d7d334");
 }
 
 /// Orca's access key appears in no outcome, state file or ledger, even when Orca's own error holds it; a chat that runs another session
@@ -181,12 +183,64 @@ fn the_key_never_leaks_and_a_foreign_request_sends_nothing() {
     g.request(NOW - 1000);
     let path = dir_of(&g.home).join(file_name("auto_rotate.request_prefix", ID));
     std::fs::write(&path, std::fs::read_to_string(&path).unwrap().replace("\"s1\"", "\"another\"")).unwrap();
-    assert_eq!(g.run(NOW, true)[0].detail, defaults::text("auto_rotate.msg_native_owner"));
+    let foreign = g.run(NOW, true);
+    assert_eq!((&foreign[0].outcome, foreign[0].detail.as_str()), (&outcome("cancelled"), defaults::text("auto_rotate.msg_native_owner")));
     let h = Fixture::new("shared-dir", "done");
     h.request(NOW - 1000);
     std::fs::set_permissions(&h.runtime.dir, std::fs::Permissions::from_mode(0o777)).unwrap();
     assert_eq!(h.run(NOW, true)[0].detail, defaults::text("auto_rotate.msg_native_socket"));
     assert!(g.calls().iter().chain(&h.calls()).all(|c| c.starts_with("agent list")), "{:?} {:?}", g.calls(), h.calls());
+}
+
+/// Orca's record of the fake chat: its native session and the time of a completed clear, if one ran.
+fn record_is(f: &Fixture, native: Option<&str>, cleared_at: Option<u64>) {
+    let mut rec = json!({"lease": {"runtimeFence": 4}});
+    if let Some(at) = cleared_at {
+        rec["conversationCommand"] = json!({"command": "clear", "state": "completed"});
+        rec["providerContextBoundary"] = json!({"clearedAt": at});
+    }
+    let db = rusqlite::Connection::open(f.runtime.dir.join("agent-session-domain.db")).unwrap();
+    db.execute("UPDATE agent_session_records SET record_json = ?1, adopted_native_id = ?2", (rec.to_string(), native)).unwrap();
+}
+
+/// A chat cleared by hand (or running another session) ends the request at once: one ledger line, nothing sent, never asked again, and the
+/// idle recheck's record of that order is ended too.
+#[test]
+fn a_chat_that_no_longer_runs_the_session_ends_the_request_at_once() {
+    for (tag, native) in [("handclear", None), ("othersession", Some("s2"))] {
+        let f = Fixture::new(tag, "done");
+        f.request(NOW - 1000);
+        record_is(&f, native, Some(crate::health::now_ms()));
+        let dir = dir_of(&f.home);
+        let rec =
+            json!({"chatId": ID, "sessionId": "s1", "cwd": f.dir, "transcript": f.dir.join("quiet.jsonl"), "orderedAt": NOW - 5000, "writtenAt": NOW - 1000});
+        std::fs::write(dir.join(file_name("auto_rotate.recheck_prefix", ID)), rec.to_string()).unwrap();
+        let step = defaults::num("auto_rotate.retry_ms").max(defaults::num("auto_rotate.recheck_interval_ms"));
+        let run_on = |now| run(&f.home, now, true, Recheck { on: true, done: true }, 60_000, 9, &f.base_env()).expect("the lock is free");
+        let out = run_on(NOW);
+        assert_eq!(out.len(), 1, "{tag}: {out:?}");
+        assert_eq!((&out[0].outcome, out[0].detail.as_str()), (&outcome("cancelled"), defaults::text("auto_rotate.msg_native_owner")), "{tag}");
+        assert!(run_on(NOW + step).is_empty() && run_on(NOW + 2 * step).is_empty(), "{tag}");
+        assert!(f.sends().is_empty() && f.prompts().is_empty(), "{tag}: {:?}", f.calls());
+        let ledger = std::fs::read_to_string(dir.join(defaults::text("auto_rotate.ledger_file"))).unwrap();
+        assert_eq!(ledger.lines().count(), 1, "{tag}: {ledger}");
+        let note = read_object(&dir.join(file_name("auto_rotate.recheck_note_prefix", ID))).expect("the record was looked at");
+        assert_eq!(note["endedWhy"], defaults::raw("auto_rotate.recheck_ends").str_field("given_up"), "{tag}");
+    }
+}
+
+/// No native session and no clear since the handover may be a session not adopted yet: asked again, nothing sent meanwhile.
+#[test]
+fn a_chat_with_no_native_session_and_no_later_clear_is_retried() {
+    for (tag, cleared_at) in [("notadopted", None), ("oldclear", Some(1))] {
+        let f = Fixture::new(tag, "done");
+        f.request(NOW - 1000);
+        record_is(&f, None, cleared_at);
+        assert_eq!(f.run_cap(NOW, true, 9)[0].outcome, outcome("send_failed"), "{tag}");
+        assert!(f.sends().is_empty(), "{tag}");
+        record_is(&f, Some("s1"), cleared_at);
+        assert_eq!(f.run_cap(NOW + defaults::num("auto_rotate.retry_ms"), true, 9)[0].outcome, outcome("sent"), "{tag}");
+    }
 }
 
 /// A clear that ran but whose answer was lost is settled from Orca's own record, not sent again.

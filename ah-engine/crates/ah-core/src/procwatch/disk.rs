@@ -146,7 +146,7 @@ fn tree_size(dir: &Path, b: &mut Budget) -> u64 {
     let mut total = 0u64;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let Ok(rd) = crate::fsgate::read_dir(&d) else { continue };
         for e in rd.flatten() {
             if b.spent() {
                 return total;
@@ -178,7 +178,7 @@ pub fn growth(roots: &[PathBuf]) -> Vec<(PathBuf, u64)> {
         for _ in 0..=depth {
             let mut next = Vec::new();
             for d in &level {
-                let Ok(rd) = std::fs::read_dir(d) else { continue };
+                let Ok(rd) = crate::fsgate::read_dir(d) else { continue };
                 for e in rd.flatten() {
                     if b.spent() {
                         return finish(found, min);
@@ -240,7 +240,7 @@ pub fn expand(home: &Path, pattern: &str) -> Vec<PathBuf> {
         let mut next = Vec::new();
         for d in &level {
             if seg.contains('*') {
-                let Ok(rd) = std::fs::read_dir(d) else { continue };
+                let Ok(rd) = crate::fsgate::read_dir(d) else { continue };
                 next.extend(rd.flatten().filter(|e| wild(seg, &e.file_name().to_string_lossy())).map(|e| e.path()));
             } else {
                 let p = d.join(seg);

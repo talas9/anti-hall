@@ -76,6 +76,42 @@ value = ["--id", "--workspace", "--builder"]
 doc = "A heredoc opener line whose body is only text for the workspace self-target check: cat or python reading it, with at most a file redirect, and nothing else on the line. The owner-verb and role checks read every heredoc body."
 value = '''(?:^\s*|(?:&&|;)\s*)(?:cat|python3?)\b[^;&<>$\\]*(?:>>?\s*[^\s;&<>$'"]+\s*)?<<-?\s*(?:'[A-Za-z_]\w*'|"[A-Za-z_]\w*"|[A-Za-z_]\w*)\s*(?:>>?\s*[^\s;&<>$'"]+\s*)?$'''
 
+[roles.file_text_opener_re]
+doc = "A heredoc opener line whose body is only written to a file: plain `cat` with a redirect to a literal path, nothing piped. The two capture groups are the path (before or after the `<<` word). Only for such a body, and only with the three lists below, does the role check read an engine call in it as text."
+value = '''(?:^\s*|(?:&&|;)\s*)cat\s*(?:>>?\s*([^\s;&|<>$'"(){}\x60\\*?]+)\s*)?<<-?\s*(?:'[A-Za-z_]\w*'|"[A-Za-z_]\w*"|[A-Za-z_]\w*)\s*(?:>>?\s*([^\s;&|<>$'"(){}\x60\\*?]+)\s*)?$'''
+
+[roles.file_text_passive_re]
+doc = "Programs that cannot run the file a file_text_opener_re heredoc wrote, so a command of one may name it. Every program of the whole command line must match this list, file_text_other_re or file_text_interpreter_re, or the body is judged."
+value = '''^(?:(?:/usr)?/bin/)?(?:cat|rm|ls|wc|grep|head|tail|diff|stat)$'''
+
+[roles.file_text_other_re]
+doc = "Programs allowed beside such a heredoc as long as they do not name the written file."
+value = '''^(?:(?:/usr)?/bin/)?(?:cd|mkdir|echo|printf|true|sort|uniq)$'''
+
+[roles.file_text_git_re]
+doc = "Programs that are git beside such a heredoc: allowed only when the next word is a file_text_git_verb_re subcommand."
+value = '''^(?:(?:/usr)?/bin/)?git$'''
+
+[roles.file_text_git_verb_re]
+doc = "Git subcommands that run no hook, so no written file is run through them."
+value = '''^(?:diff|status|log|show|add)$'''
+
+[roles.file_text_assign_re]
+doc = "A variable assignment or environment prefix on the line (outside the heredoc bodies): a value can name a program to run, so the body is judged."
+value = '''(?:^|[\s;&|(])[A-Za-z_]\w*\+?='''
+
+[roles.file_text_target_deny_re]
+doc = "Written paths whose body is always judged: device files, and anything under .git (a hook there runs on a later git command)."
+value = '''^/(?:dev|proc)/|(?:^|/)\.git/'''
+
+[roles.file_text_interpreter_re]
+doc = "Interpreters allowed beside such a heredoc (and naming the written file) only when its body holds nothing of file_text_launch_re."
+value = '''^(?:(?:/usr)?/bin/)?(?:python3?|node)$'''
+
+[roles.file_text_launch_re]
+doc = "A body, or the rest of the command line, holding one of these may start a program when an interpreter runs or imports the written file."
+value = '''\bsubprocess\b|\bchild_process\b|\bos\.(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*)|\b(?:system|popen|exec\w*|eval|spawn\w*|fork)\s*\(|\b(?:__import__|importlib|getattr|ctypes|multiprocessing|pty)\b'''
+
 [roles.self_text_keep_re]
 doc = "With one of these outside the heredoc bodies (a pipe, a group or subshell, a substitution, eval, source or a shell), a body may still be run: the self-target check reads it like any command."
 value = '''[|(){}`]|\b(?:eval|source|exec|sh|bash|zsh|dash|ksh|xargs)\b|(?:^|[;&\n]\s*)\.\s'''

@@ -62,7 +62,8 @@ pub fn install<'a>(c: &rquickjs::Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()
     })?;
     bind(c, h, "mtimeMs", |p: String| crate::checks::agent_scan::mtime_ms(std::path::Path::new(&p)))?;
     bind(c, h, "listDir", |p: String| -> Option<Vec<String>> {
-        let mut names: Vec<String> = std::fs::read_dir(p).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let dir = crate::fsgate::read_dir(std::path::Path::new(&p)).ok()?;
+        let mut names: Vec<String> = dir.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
         Some(names)
     })?;

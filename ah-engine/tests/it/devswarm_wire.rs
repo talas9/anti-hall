@@ -411,6 +411,31 @@ fn a_real_file_event_drives_the_archive() {
     );
 }
 
+#[test]
+fn a_blocked_git_directory_is_not_recorded_and_is_watched_after_the_answer() {
+    let w = world("watch-blocked");
+    let wire = wire(&w, &Arc::new(Stub::default()), Executor::Off);
+    wire.reconcile(Cause::Startup);
+    let watcher = ah_engine::watch::Watcher::start(ah_engine::watch::Config::load());
+    let git = w.wt.join(".git");
+    let pipe = w.dir.join("answer"); // stands for the user's answer
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    ah_engine::fsgate::test_place(&git, &pipe);
+    let mut have = HashMap::new();
+    watching::sync(&wire, &watcher, &mut have);
+    assert!(!have.contains_key(&git), "a blocked directory is not recorded: {have:?}");
+    assert!(!have.is_empty(), "the other directories are watched");
+    // read and write: a write-only open would wait for a reader, and hang the test when no helper is held
+    let writer = std::fs::OpenOptions::new().read(true).write(true).open(&pipe).unwrap();
+    let t0 = Instant::now();
+    while !have.contains_key(&git) {
+        assert!(t0.elapsed() < Duration::from_secs(30), "never watched after the answer: {have:?}");
+        std::thread::sleep(Duration::from_millis(20));
+        watching::sync(&wire, &watcher, &mut have);
+    }
+    drop(writer);
+}
+
 /// ws-1's per-repo mesh store, SQLite-backed, with its write-ahead log and shared-memory index on disk and no process holding it
 /// (what a Node writer leaves behind): the next reader to open it rebuilds the index, so opening it changes a file in the store.
 fn mesh_store(w: &World) -> PathBuf {

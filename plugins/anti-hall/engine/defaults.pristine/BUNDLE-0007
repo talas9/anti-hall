@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	183342	db721fb07e8c3b5551d470151d4789f71d670af9155ad9e9b626ebf6b658f0a0
+engine.toml	185423	7f2d3f9f1ca0f7ddc7dfd2708417c553d34fb6ca68dcdb48a48b4c56940a2c1d
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -89,6 +89,10 @@ value = "AH_ENGINE_TEST_HOOKS"
 [env.test_terminal]
 doc = "Test builds only (the `test-hooks` feature, which a shipped binary refuses): when set, the process counts as run from a human's terminal for the install record (a test cannot own a controlling terminal). A shipped build reads the real controlling terminal ([roles.tty_device]) and ignores this variable."
 value = "AH_ENGINE_TEST_TERMINAL"
+
+[env.test_fs_hold]
+doc = "Test builds only (the `test-hooks` feature, which a shipped binary refuses): a named pipe every guarded file open waits on first (fsgate.places), the stand-in for a macOS privacy prompt nobody answered. A shipped build ignores this variable."
+value = "AH_ENGINE_TEST_FS_HOLD"
 
 [env.plugin_root]
 doc = "Plugin install directory, used by built-in checks that build override commands (a rule's `options.plugin_root` wins)."
@@ -567,6 +571,38 @@ doc = "A worker that makes no progress on its request for longer than this trips
 value = 8000
 env = "AH_ENGINE_STUCK_MS"
 unit = "ms"
+
+[daemon.step_breadcrumb]
+doc = "How the stuck-worker line names a step before the first check: writing the crash breadcrumb."
+value = "writing the crash breadcrumb"
+
+[daemon.step_consent]
+doc = "How the stuck-worker line names a step before the first check: recording the owner's turn."
+value = "recording the owner's turn"
+
+[daemon.step_spawn]
+doc = "How the stuck-worker line names a step before the first check: linking an agent launch."
+value = "linking an agent launch"
+
+[daemon.step_project]
+doc = "How the stuck-worker line names a step before the first check: finding the project of the directory."
+value = "finding the project of the directory"
+
+[daemon.step_ghrt]
+doc = "How the stuck-worker line names a step before the first check: noting the directory for the GitHub poller."
+value = "noting the directory for the GitHub poller"
+
+[daemon.step_transcript]
+doc = "How the stuck-worker line names a step before the first check: reading the transcript size."
+value = "reading the transcript size"
+
+[daemon.step_delivery]
+doc = "How the stuck-worker line names a step before the first check: noting the reaction to a delivery."
+value = "noting the reaction to a delivery"
+
+[daemon.step_stopmemo]
+doc = "How the stuck-worker line names a step before the first check: computing the Stop memo key."
+value = "computing the Stop memo key"
 
 [daemon.stall_ms]
 doc = "An accept loop silent for longer than this trips a drain and exit. R0: multiplied by the watchdog's load factor (daemon.watchdog_load_scale_max_permille), as daemon.stuck_ms is."
@@ -1351,6 +1387,20 @@ value = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/Library/Developer/Comm
 doc = "After a helper process (git, ps, vm_stat, a scheduled job) exits, the least time its output may take to reach end of file (it may also use what is left of the command's own timeout, as Node's spawnSync does); a process it left behind that still holds a pipe is then killed with its group and the output counts as unread, never as a whole answer."
 value = 500
 min = 1
+unit = "ms"
+
+[proc.reap_wait_ms]
+doc = "Longest a worker waits for a helper process it killed to end. One that does not (stuck in a system call in a folder macOS guards, or on a volume that does not answer) is left behind and reaped by a later run."
+value = 500
+min = 0
+max = 10000
+unit = "ms"
+
+[proc.reap_poll_ms]
+doc = "How often the wait of proc.reap_wait_ms looks whether the killed process has ended."
+value = 5
+min = 1
+max = 100
 unit = "ms"
 
 [health.rss_probe]

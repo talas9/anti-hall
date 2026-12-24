@@ -343,7 +343,7 @@ pub fn run_plan(inv: &Inv, a: &Args) -> R<Answer> {
     if text.is_none()
         && let Some(file) = a.one(defaults::text("devswarm_cli.flag_steps_file"))
     {
-        match std::fs::read(file) {
+        match crate::fsgate::read(std::path::Path::new(file)) {
             Ok(b) => text = Some(String::from_utf8_lossy(&b).into_owned()),
             Err(e) => {
                 let error = defaults::render("devswarm_cli.msg_plan_steps_file", &[("why", &fs_error_text(&e, file))]);

@@ -512,10 +512,26 @@ var cb = {
   },
   // A statusline reading may state only a ceiling (a percent of the auto-compact window against the model window) or describe the previous
   // turn: before it orders a handover or refuses a tool, the session is measured (getContextPct). Any other reading is returned as it is.
+  // A Codex rollout that gives no figure leaves the stored reading standing, unless the rollout shows a compaction since (codexCompacted):
+  // an unreadable rollout must not lift the hard stop.
   confirmed: function (p, reading) {
     if (!reading || reading.source !== 'statusline') return reading;
     var tp = typeof p.transcript_path === 'string' && p.transcript_path ? hookProc.open(p, p.transcript_path) : null;
-    return cb.getContextPct(tp, p.session_id, null);
+    var measured = cb.getContextPct(tp, p.session_id, null);
+    return measured === null && cb.codexPayload(p) && !cb.codexCompacted(tp, reading.ts) ? reading : measured;
+  },
+  // Whether the rollout's tail holds a compaction row (auto_rotate.codex_compact_markers) not older than `ts`; an undated one counts.
+  codexCompacted: function (tp, ts) {
+    var marks = cb.c('auto_rotate.codex_compact_markers'), c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
+    var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false, marks) : null;
+    return (lines || []).some(function (line) {
+      var row = line ? jx.parse(line) : null, e = row && row.v;
+      if (!e || typeof e !== 'object') return false;
+      var kind = e[c.type_key] === r.event ? e[c.payload] && e[c.payload][c.ptype] : e[c.type_key];
+      if (marks.indexOf(kind) < 0) return false;
+      var at = typeof e[c.ts] === 'string' ? jx.isoMs(e[c.ts]) : NaN;
+      return !isFinite(at) || at >= ts;
+    });
   },
   // The transcript-based estimate of getContextPct (also what the hook writer stores, #1310): {pct, used, max, source, estimated, windowKnown,
   // windowLabel} or null. `writes.inferred` is set when the inferred window must be recorded.
@@ -742,6 +758,31 @@ var cb = {
   demandMetric: function (word) { ah.metric(cb.c('ctxbudget.clear_demand_metric'), ['reason', cb.c('ctxbudget.clear_demand_reasons')[word]]); },
   // The done record of this session when its handover is complete, else null.
   recordedHandover: function (p) { var d = cb.doneHandover(p); return d !== null && cb.complete(d.filePath) ? d : null; },
+  // The handover a request may take as it is when no order was given yet: the newest complete one the session wrote, done signal or not
+  // (the done signal comes last, so a clear asked for right after the write has none), else the recorded one. An unrecorded one counts
+  // only while the transcript window reaches back to it, so no work can have left the window unseen. A worker's clear needs its done
+  // signal (auto-rotate arRequest), so only the recorded one serves it.
+  foundHandover: function (p) {
+    var done = cb.recordedHandover(p);
+    if (cb.ownWorker(p) !== null) return done;
+    var newest = cb.sessionHandovers(p, true)[0];
+    if (!newest || (done !== null && done.filePath === newest.real) || !cb.complete(newest.real) || !cb.tailReaches(p, newest.mtimeMs)) return done;
+    return { filePath: newest.filePath, mtimeMs: newest.mtimeMs };
+  },
+  // Whether the transcript window holds an entry from before `mtime` (a Codex rollout is proven from its beginning instead).
+  tailReaches: function (p, mtime) {
+    var tp = typeof p.transcript_path === 'string' && p.transcript_path ? p.transcript_path : null;
+    if (tp === null) return false;
+    if (cb.codexPayload(p)) return true;
+    var lines = ah.fs.tailLines(hookProc.open(p, tp), cb.n('ctxbudget.tail_bytes'), false) || [], key = cb.c('agent_nudge.codex_turn').ts;
+    for (var i = 0; i < lines.length; i++) {
+      var r = lines[i] ? jx.parse(lines[i]) : null;
+      if (r === null || r.invalid || r.unsure || !r.v || typeof r.v[key] !== 'string') continue;
+      var ts = jx.isoMs(r.v[key]);
+      if (isFinite(ts)) return ts <= mtime + cb.n('ctxbudget.ah_freshness_grace_ms');
+    }
+    return false;
+  },
   // Whether no work is known to have followed a handover of `mtime` (cb.isFresh; a Codex rollout by its proof). Unknown is not current.
   currentHandover: function (p, mtime) {
     var tp = typeof p.transcript_path === 'string' && p.transcript_path ? p.transcript_path : null;
@@ -780,7 +821,7 @@ var cb = {
       return { kind: 'later', path: path, chat: false };
     }
     var surfaces = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg.child === true), chat = surface === surfaces.chat && cb.canClear(p);
-    var latch = cb.readLatch(tag), h = latch.fired === true ? cb.savedHandover(p, latch) : cb.recordedHandover(p);
+    var latch = cb.readLatch(tag), h = latch.fired === true ? cb.savedHandover(p, latch) : cb.foundHandover(p);
     var current = h !== null && cb.currentHandover(p, h.mtimeMs) ? h : null;
     cb.armAsked(p, cfg, surface, current);
     return { kind: surface === surfaces.child ? 'child' : current !== null ? 'saved' : 'write', path: current !== null ? current.filePath : path, chat: chat };
@@ -1054,6 +1095,11 @@ var cb = {
       level = next;
     }
     return out;
+  },
+  // Whether the chat's marker says the clear of this session's order was given up. The marker is per chat, so one another session's request
+  // left behind (ended or given up late) says nothing about this one.
+  gaveUp: function (mark, p, latch) {
+    return !!mark && mark.gaveUpAt >= latch.firedAt && !(mark.sessionId && mark.sessionId !== String(p.session_id || ''));
   },
   // ---- the done signal (GH #1442): `ah-engine handovers done <path> --role <role>` ----
   codexOrderRel: function (id) { return cb.c('auto_rotate.dir') + '/' + cb.c('auto_rotate.codex_chat').prefix + id + cb.c('auto_rotate.file_ext'); },

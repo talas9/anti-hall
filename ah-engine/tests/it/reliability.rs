@@ -1149,6 +1149,227 @@ fn a_cold_first_wrapper_call_starts_the_daemon() {
     assert!(wait_for(|| e.pid().is_some()), "no daemon after the first cold wrapper call{}", e.diag());
 }
 
+/// T-1181: an engine whose `~/Documents` (of its isolated home) does not open until a pipe gets a writer, which none does: the
+/// stand-in for an unanswered macOS privacy prompt. Returns the engine and a project folder in it.
+fn blocked_documents(tag: &str) -> (Env, PathBuf) {
+    let pipe = PathBuf::from("/tmp").join(format!("ah-r-{tag}-{}.answer", std::process::id()));
+    ah_engine::discard::harmless(std::fs::remove_file(&pipe));
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let e = Env::new(tag, &[("AH_ENGINE_TEST_FS_HOLD", pipe.to_str().unwrap())]);
+    let project = e.dir.join("home/Documents/proj");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+    (e, project)
+}
+
+/// A PreToolUse Bash payload for `command` run in `cwd`.
+fn bash_in(command: &str, cwd: &Path) -> String {
+    bash_as("s-fsg", command, cwd)
+}
+
+/// [`bash_in`] in the session `session`.
+fn bash_as(session: &str, command: &str, cwd: &Path) -> String {
+    serde_json::json!({"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}).to_string()
+}
+
+#[test]
+fn calls_on_a_script_in_a_blocked_folder_leave_the_same_daemon_running() {
+    let (e, project) = blocked_documents("fsg");
+    e.warm();
+    let old = e.pid().unwrap();
+    for i in 0..10 {
+        // a session each: an advisory told once is not repeated to the same one
+        let (out, err, _) = e.dispatch("PreToolUse", &bash_as(&format!("s-fsg-{i}"), "./run.sh", &project));
+        assert_eq!(e.pid(), Some(old), "call {i} restarted the daemon: {out} {err}{}", e.diag());
+        assert!(format!("{out}{err}").contains("not letting ah-engine read ~/Documents"), "call {i}: {out} {err}{}", e.diag());
+    }
+}
+
+#[test]
+fn a_push_in_a_blocked_repository_is_refused_and_another_project_is_still_checked() {
+    let (e, project) = blocked_documents("fsp");
+    let other = e.dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let git = |args: &[&str]| {
+        let ok = Command::new("git").args(args).current_dir(&other).env("HOME", e.dir.join("home")).status().unwrap().success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    let credit = concat!("x\n\nCo-Authored", "-By: Claude <noreply@anthropic.com>");
+    git(&["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", credit]);
+    e.warm();
+    let (out, err, code) = e.dispatch("PreToolUse", &bash_in("git push", &project));
+    assert_eq!(code, 2, "{out} {err}{}", e.diag());
+    assert!(format!("{out}{err}").contains("could not be read"), "{out} {err}");
+    // the common form: a session outside the folder, a `cd` into it
+    let (out, err, code) = e.dispatch("PreToolUse", &bash_in("cd ~/Documents/proj && git push", &other));
+    assert_eq!(code, 2, "{out} {err}{}", e.diag());
+    assert!(format!("{out}{err}").contains("could not be read"), "{out} {err}");
+    let (out, err, code) = e.dispatch("PreToolUse", &bash_in("git push", &other));
+    assert_eq!(code, 2, "{out} {err}{}", e.diag());
+    assert!(!format!("{out}{err}").contains("could not be read"), "{out} {err}");
+}
+
+/// Runs git in `dir` with the engine's isolated home.
+fn git_in(e: &Env, dir: &Path, args: &[&str]) {
+    let ok = Command::new("git").args(args).current_dir(dir).env("HOME", e.dir.join("home")).status().unwrap().success();
+    assert!(ok, "git {args:?}");
+}
+
+/// A Stop with work in the transcript and a progress file in a blocked project: the session index is not written there (a write
+/// never runs on a helper, so it must not be tried), and the same daemon answers. The same Stop in another project writes it.
+#[test]
+fn a_stop_in_a_blocked_project_appends_nothing_and_keeps_the_daemon() {
+    let (e, project) = blocked_documents("fsa");
+    let other = e.dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let today = Command::new("date").args(["-u", "+%F"]).output().unwrap();
+    let today = String::from_utf8_lossy(&today.stdout).trim().to_string();
+    let stop = |sid: &str, cwd: &Path| {
+        git_in(&e, cwd, &["init", "-q"]);
+        let progress = cwd.join(".anti-hall/progress").join(&today);
+        std::fs::create_dir_all(&progress).unwrap();
+        std::fs::write(progress.join(format!("{sid}.md")), "- step\n").unwrap();
+        let edit = serde_json::json!({"type": "assistant", "timestamp": format!("{today}T00:00:00.000Z"), "message": {"role": "assistant",
+            "content": [{"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": cwd.join("a.rs")}}]}});
+        let transcript = e.dir.join(format!("{sid}.jsonl"));
+        std::fs::write(&transcript, format!("{edit}\n")).unwrap();
+        serde_json::json!({"hook_event_name": "Stop", "session_id": sid, "cwd": cwd, "transcript_path": transcript}).to_string()
+    };
+    let (blocked, open) = (stop("s-blocked", &project), stop("s-open", &other));
+    e.warm();
+    let old = e.pid().unwrap();
+    e.dispatch("Stop", &open);
+    assert!(other.join(".anti-hall/progress/INDEX.md").exists(), "the control call did not reach the index write{}", e.diag());
+    let (out, err, _) = e.dispatch("Stop", &blocked);
+    assert_eq!(e.pid(), Some(old), "{out} {err}{}", e.diag());
+    assert!(!project.join(".anti-hall/progress/INDEX.md").exists(), "a write was made in a blocked place: {out} {err}{}", e.diag());
+}
+
+/// A project reached through a link is in the folder it leads to.
+#[test]
+fn a_script_in_a_linked_project_folder_is_held_as_blocked() {
+    let (e, project) = blocked_documents("fsl");
+    let link = e.dir.join("link");
+    std::os::unix::fs::symlink(&project, &link).unwrap();
+    e.warm();
+    let old = e.pid().unwrap();
+    let (out, err, _) = e.dispatch("PreToolUse", &bash_in("./run.sh", &link));
+    assert_eq!(e.pid(), Some(old), "{out} {err}{}", e.diag());
+    assert!(format!("{out}{err}").contains("not letting ah-engine read ~/Documents"), "{out} {err}{}", e.diag());
+}
+
+/// The engine's whole answer to `npm publish` run in `cwd`. Sent as a rules request (`hook` without `--event`): the regex rules,
+/// and with them the project layers, are applied to that request only, never to a `--event` dispatch.
+fn publish_answer(e: &Env, cwd: &Path) -> String {
+    let (out, err, code, _) = e.hook(&bash_in("npm publish", cwd), false);
+    format!("{code} {out} {err}")
+}
+
+/// Checks that the project rule of `cwd` is not in force and that this is because its folder is blocked, opens the folder, and
+/// waits for the rule. Returns the writer that keeps the folder open.
+fn rule_applies_after_the_answer(e: &Env, cwd: &Path) -> std::fs::File {
+    let first = publish_answer(e, cwd);
+    assert!(!first.contains("no publish"), "the layer was read while its folder is blocked: {first}{}", e.diag());
+    assert!(wait_for(|| e.health_log().contains("fsgate_blocked")), "the folder was never found blocked: {first}{}", e.diag());
+    let writer = approve(e);
+    let mut last = String::new();
+    let applied = wait_for(|| {
+        last = publish_answer(e, cwd);
+        last.contains("no publish")
+    });
+    assert!(applied, "the project rule never applied after the answer; first answer: {first}; last answer: {last}{}", e.diag());
+    writer
+}
+
+/// The rules of a project in a blocked folder are not remembered as absent: they apply once the folder opens.
+#[test]
+fn the_project_layer_of_a_blocked_folder_applies_after_the_approval() {
+    let (e, project) = blocked_documents("fsr");
+    git_in(&e, &project, &["init", "-q"]);
+    let rules = project.join(".anti-hall/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(rules.join("p.toml"), "[[rules]]\nid = \"p-publish\"\npattern = \"npm publish\"\naction = \"deny\"\nmessage = \"no publish\"\n").unwrap();
+    e.warm();
+    let old = e.pid().unwrap();
+    let _writer = rule_applies_after_the_answer(&e, &project);
+    assert_eq!(e.pid(), Some(old), "the daemon restarted{}", e.diag());
+}
+
+/// One commit in `project` and a linked worktree of it at `at`.
+fn linked_worktree(e: &Env, project: &Path, at: &Path) {
+    git_in(e, project, &["init", "-q"]);
+    git_in(e, project, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-q", "-m", "init"]);
+    git_in(e, project, &["worktree", "add", "-q", at.to_str().unwrap()]);
+}
+
+/// The pipe of a [`blocked_documents`] engine: a writer on it releases every held open, and dropping it holds the next ones again.
+/// Opened for reading too: a write-only open waits for a reader, so with no helper held it would hang the test.
+fn approve(e: &Env) -> std::fs::File {
+    let answer = e.extra.iter().find(|(k, _)| k == "AH_ENGINE_TEST_FS_HOLD").map(|(_, v)| v.clone()).unwrap();
+    std::fs::OpenOptions::new().read(true).write(true).open(answer).unwrap()
+}
+
+/// A linked worktree names its repository in a `.git` file. While that file is blocked the rules last read for the worktree stay.
+#[test]
+fn the_rules_of_a_linked_worktree_stay_while_its_git_file_is_blocked() {
+    let (e, project) = blocked_documents("fsk");
+    let wt = project.parent().unwrap().join("wt");
+    linked_worktree(&e, &project, &wt);
+    std::fs::write(wt.join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+    let rules = wt.join(".anti-hall/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(rules.join("p.toml"), "[[rules]]\nid = \"p-publish\"\npattern = \"npm publish\"\naction = \"deny\"\nmessage = \"no publish\"\n").unwrap();
+    e.warm();
+    let old = e.pid().unwrap();
+    drop(rule_applies_after_the_answer(&e, &wt));
+    // past layers.recheck_ms: the root and the layer are looked at again, against a folder that no longer opens
+    std::thread::sleep(Duration::from_millis(1000));
+    let (out, err, _) = e.dispatch("PreToolUse", &bash_as("s-fsk-again", "./run.sh", &wt));
+    assert!(format!("{out}{err}").contains("not letting ah-engine read ~/Documents"), "the folder is not blocked again: {out} {err}{}", e.diag());
+    let kept = publish_answer(&e, &wt);
+    assert!(kept.contains("no publish"), "the project rule lapsed while the folder is blocked: {kept}{}", e.diag());
+    assert_eq!(e.pid(), Some(old), "the daemon restarted{}", e.diag());
+}
+
+/// A linked worktree outside, its git directory in a blocked place: the Primary's identity is not known, so an edit inside a live
+/// lane goes through; after the approval the same daemon knows it (nothing was remembered as "not a repository") and holds it.
+#[test]
+fn an_edit_from_a_linked_worktree_is_held_once_its_blocked_git_dir_opens() {
+    let (e, project) = blocked_documents("fsw");
+    let home = std::fs::canonicalize(e.dir.join("home")).unwrap();
+    let project = std::fs::canonicalize(project).unwrap();
+    let (wt, lane) = (home.join("wt"), home.join("ws-1"));
+    linked_worktree(&e, &project, &wt);
+    std::fs::create_dir_all(&lane).unwrap();
+    let key = ah_engine::meshw::ident::repo_key_for_worktree(project.to_str().unwrap()).unwrap().unwrap();
+    let summaries = home.join(".anti-hall/devswarm/summaries");
+    std::fs::create_dir_all(&summaries).unwrap();
+    let summary = serde_json::json!({"workspaces": {"LEAD1": {"id": "LEAD1", "worktreePath": lane, "gates": {}, "working_on": "work"}}});
+    std::fs::write(summaries.join(format!("{key}.json")), summary.to_string()).unwrap();
+    let edit = serde_json::json!({"hook_event_name": "PreToolUse", "session_id": "s-fsw", "tool_name": "Edit", "cwd": wt,
+        "tool_input": {"file_path": lane.join("src/a.rs"), "old_string": "a", "new_string": "b"}})
+    .to_string();
+    e.warm();
+    let old = e.pid().unwrap();
+    // chain_of_command.msg_edit_what; a long order is cut on the block line and saved whole in the details file
+    let held = || {
+        let (out, err, _) = e.dispatch("PreToolUse", &edit);
+        let details = std::fs::read_dir(home.join(".anti-hall/block-details"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|f| std::fs::read_to_string(f.path()).ok())
+            .collect::<String>();
+        format!("{out}{err}{details}").contains("a live lane")
+    };
+    assert!(!held(), "the identity was answered from a blocked git directory{}", e.diag());
+    assert_eq!(e.pid(), Some(old), "{}", e.diag());
+    let _writer = approve(&e);
+    assert!(wait_for(held), "the edit was never held after the answer{}", e.diag());
+    assert_eq!(e.pid(), Some(old), "the daemon restarted{}", e.diag());
+}
+
 #[test]
 fn stalled_loop_triggers_clean_exit_and_next_client_respawns() {
     let e = Env::new("stall", &[("AH_ENGINE_STALL_MS", "500"), ("AH_ENGINE_WATCHDOG_TICK_MS", "100")]);
@@ -2881,7 +3102,7 @@ fn a_daemon_that_stays_slow_holds_risky_calls_only_for_load_hold_max_ms() {
             ("AH_ENGINE_SLOW_FALLBACK_MAX_MS", "300"),
             ("AH_ENGINE_SLOW_DOWN_N", "2"),
             ("AH_ENGINE_BREAKER_N", "9"),
-            ("AH_ENGINE_LOAD_HOLD_MAX_MS", "600"),
+            ("AH_ENGINE_LOAD_HOLD_MAX_MS", "2000"), // three late calls come first (610 ms measured)
             ("AH_ENGINE_DOWN_MARKER_TTL_MS", "200"),
         ],
     );
@@ -2890,14 +3111,22 @@ fn a_daemon_that_stays_slow_holds_risky_calls_only_for_load_hold_max_ms() {
         assert_eq!(e.dispatch("PreToolUse", READ_IN).2, 0, "a late read passes");
     }
     assert!(e.fresh_slow_marker(), "the first streak writes the slow marker: {}", e.health_log());
+    // the run as the client timed it: `<start> <last hold>`; past the cap a pass is the rule, not a lost hold
+    let run_ms = || {
+        let text = std::fs::read_to_string(e.eng().join(ah_engine::defaults::text("files.load_hold_since"))).unwrap_or_default();
+        let at: Vec<u64> = text.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+        at.last().zip(at.first()).map(|(last, start)| last - start)
+    };
     let (_, young, held) = e.dispatch("PreToolUse", DENY_IN);
-    assert_eq!(held, 2, "a force push in a young slow run is held: {young:?}");
+    println!("TIMING slow run young run_ms={:?} cap_ms=2000 code={held}", run_ms());
+    assert_eq!(held, 2, "a force push in a young slow run is held (the run was {:?} ms old, its cap is 2000): {young:?}", run_ms());
     e.wait_down_marker_expired();
-    std::thread::sleep(Duration::from_millis(700)); // the run is now older than client.load_hold_max_ms, with no OK reply in it
+    std::thread::sleep(Duration::from_millis(2100)); // the run is now older than client.load_hold_max_ms, with no OK reply in it
     for _ in 0..2 {
         assert_eq!(e.dispatch("PreToolUse", READ_IN).2, 0, "a late read passes");
     }
     let (down, slow) = (e.fresh_down_marker(), e.fresh_slow_marker());
+    println!("TIMING slow run old run_ms={:?} cap_ms=2000", run_ms());
     let (_, _, capped) = e.dispatch("PreToolUse", DENY_IN);
     let log = e.health_log();
     let journal = std::fs::read_to_string(e.eng().join(ah_engine::defaults::text("diagnostics.counters_file"))).unwrap_or_default();

@@ -462,6 +462,10 @@ value = "no .anti-hall/handovers directory found from here upward"
 doc = "Printed when another index run holds the project's lock."
 value = "another handover index run is in progress for this project; try again shortly"
 
+[handovers.msg_blocked]
+doc = "Printed, with the exit status of a busy run, when an index run stops because a folder or file of the handover tree cannot be read where macOS guards it; nothing further is written."
+value = "the handover files cannot be read: macOS is keeping ah-engine out of that folder; the index was left as it is. Allow access (System Settings > Privacy & Security > Files and Folders), then run it again"
+
 [handovers.msg_index_done]
 doc = "Summary of an index run. Placeholders: {project}, {handovers}, {days}, {rebuilt}, {written}, {problems}."
 value = "{project}: {handovers} handover(s) in {days} day(s); rebuilt {rebuilt} day(s), wrote {written} file(s); {problems} problem(s)"

@@ -309,7 +309,7 @@ value = [
 
 |AH-END
 |AH-ENTRY-0
-spawn_guards.toml	47354	014351c27c8d386a705a67a7a559c77f60f2629844c332ebc5c395fcdc8f1214
+spawn_guards.toml	48653	7728976360f12d5efe9413b15c5ed1024eb9df0e5826d95cb826b3b7eaa0e46c
 # ah-engine shipped defaults for the spawn and comms guards ported from Node: swarm-guard and
 # devswarm-comms-guard. Format: see the header of engine.toml. Regex sources use
 # JavaScript syntax (the Node guards are the authority) and are translated by `checks::guardkit::jsre`.
@@ -661,6 +661,18 @@ value = [
 [swarm_guard.re_named_tree]
 doc = "JavaScript regex source (case-insensitive): a statement that names the spawn's own working tree (\"a|your|its|scratch… clone\", worktree, checkout, cd, cwd or work-in target; a bare \"git clone <src>\" names a source, not a tree) followed by an absolute, ~ or $HOME path. When that path lies outside the session's git tree (and outside its cwd), the spawn works in another checkout and shares no tree; the scratch negation and in-place statements still cancel it."
 value = '''\b(?:(?:a|an|the|your|its|their|own|scratch|separate|fresh|lane)\s+(?:clone|worktree|checkout)|worktree|cwd(?:\s+is)?|cd(?:\s+into)?|work(?:ing)?\s+(?:in|inside|from)|working\s+dir(?:ectory)?)\s*(?:(?:at|in|under|into|is|to)\s+)?[:=]?\s*[\x60'"]?(?:~|\$HOME)?\/[^\s\x60'",;)]+'''
+
+[swarm_guard.re_own_clone]
+doc = "Regex source (case-insensitive) of an order to make the agent's own clone with its command: your/its/their own clone, then git clone with flags, a source and a destination. The destination is the spawn's working tree: the last path of the match (re_named_tree_path). A negated sentence (re_named_tree_bare_negation) does not count."
+value = '''\b(?:your|its|their)\s+own\s+(?:(?:scratch|fresh|separate)\s+)?clone\b[^\n]{0,40}?\bgit\s+clone(?:\s+-{1,2}[A-Za-z][\w-]*(?:=[^\s\x60'"]+)?)*\s+[\x60'"]?[^-\s\x60'",;][^\s\x60'",;]*[\x60'"]?\s+[\x60'"]?(?:~|\$HOME)?/[^\s\x60'",;)]+'''
+
+[swarm_guard.re_own_clone_end]
+doc = "Regex source: what may follow the destination of a re_own_clone match: the end of the command (a closing quote or tick, punctuation, then, and, && or the end of the line). Anything else means the last path was not the destination."
+value = '''^[\x60'"]?[.:)]?(?:\s*[,;]|\s+(?:&&|then\b|and\b)|[ \t]*(?:\n|$))'''
+
+[swarm_guard.re_own_clone_flag]
+doc = "Regex source: a command-line flag, blanked before the negation test of a sentence that names the spawn's own tree: a re_own_clone order, a nested worktree (re_nested_tree) and a bare fresh clone (re_named_tree_bare). git's --no-checkout negates nothing."
+value = '''(?:^|\s)--[A-Za-z][\w-]*'''
 
 [swarm_guard.nested_worktree_dirs]
 doc = "Directories of the session tree that hold nested worktrees: a brief that sends its agent to a path strictly below one of them (re_nested_tree) works in that worktree, not in the session's tree."
@@ -1308,17 +1320,23 @@ doc = "The outcomes of the metric stop_channel, in the order the telemetry summa
 value = ["emitted", "over_k", "over_total", "limit_clamped", "no_background_field", "background_pending", "transcript_unreadable", "over_length", "blocked_kept"]
 |AH-END
 |AH-ENTRY-0
-stopmemo.toml	2789	f2be8606181516cc00500ec2b9ab340044690d72570dbec0f53cc88ff071471d
+stopmemo.toml	3358	aaaa349e247c9e6bd8882cc15da954f73d4b4132e6260cd9114c0e202dc287e5
 # #857 R5/R6: the Stop memo (src/dispatch/stopmemo.rs). A Stop dispatch whose every check answered quiet (allow, no output) is
 # remembered per session by a key of the request and the state it read; a repeated Stop with an unchanged key returns that answer
 # without running the checks. Any new transcript bytes, a changed task or settings file, a config reload or the ttl miss. A block or an
 # advisory is never remembered (a repeated block escalates). Every value lives here.
 
 [stopmemo.enabled]
-doc = "1 = a repeated Stop whose key is unchanged and whose last answer was quiet is answered from the memo; 0 = every Stop runs its checks."
-value = 1
+doc = "1 = a repeated Stop whose key is unchanged and whose last answer was quiet is answered from the memo; 0 = every Stop runs its checks and no key is computed. Off since T-381: the key stats every entry of the stamp paths before the first check, a cold walk of one folder of 6,566 files took 5.2 s, and the live counter metric.stopmemo held 40,582 misses, 18,518 stored answers and no hit, so the memo only cost."
+value = 0
 min = 0
 max = 1
+
+[stopmemo.max_dir_entries]
+doc = "The most entries of one directory in stopmemo.stamp_paths that are stamped. A directory holding more makes the memo not apply to that Stop: a partial stamp could repeat an outdated answer."
+value = 512
+min = 1
+max = 100000
 
 [stopmemo.events]
 doc = "The events the memo applies to."
@@ -1347,7 +1365,7 @@ doc = "The environment variable that names the home directory the stamp paths st
 value = "HOME"
 
 [stopmemo.stamp_paths]
-doc = "Paths whose state is part of the key ({home}, {session_id}). A directory is stamped by the name, size and modification time of each entry in it, a file by its size and modification time; a missing path stamps as absent. Task lists, anti-hall settings, and the state the Stop checks that can block read outside the transcript: the runtime escalations and the runtime block counts (silent-agent-nudge), the devswarm summaries and parent-gate replies (devswarm-parent-gate)."
+doc = "Paths whose state is part of the key ({home}, {session_id}). A directory is stamped by the name, size and modification time of each entry in it (at most stopmemo.max_dir_entries), a file by its size and modification time; a missing path stamps as absent. Task lists, anti-hall settings, and the state the Stop checks that can block read outside the transcript: the runtime escalations and the runtime block counts (silent-agent-nudge), the devswarm summaries and parent-gate replies (devswarm-parent-gate)."
 value = ["{home}/.claude/tasks/{session_id}", "{home}/.claude/tasks/session-{session_id}", "{home}/.anti-hall/settings.json", "{home}/.claude/settings.json", "{home}/.anti-hall/agent-tracker/runtime-escalations.json", "{home}/.anti-hall/ah-engine/runtime-block-stops.json", "{home}/.anti-hall/devswarm/summaries", "{home}/.anti-hall/devswarm/parent-gate"]
 
 [stopmemo.outcome_hit]

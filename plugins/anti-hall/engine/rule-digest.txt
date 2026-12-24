@@ -76,6 +76,8 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 devswarm_role.sw_child_role	- devswarm_role.pg_warning: workspace status needs attention.
 disk_watch.sw_enabled	- disk_watch.msg: Low disk space: ....
 	- git.launcher: a write to the managed launcher folder was stopped.
+	- git.repo_blocked: git ... held: the repository at ... could not be read.
+	- git.script_blocked: the script ... could not be read.
 	- git.wrapper_ambiguous: wrapper parse ambiguous.
 	- git.reused_message: reused commit message has an AI co-author line.
 	- git.gh_credit: PR, issue or release text has an AI credit line.

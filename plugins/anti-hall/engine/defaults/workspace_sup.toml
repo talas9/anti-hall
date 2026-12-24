@@ -265,7 +265,7 @@ doc = "Why the archive-cap eviction is held: removing archived bodies needs devs
 value = "held: the archive-cap eviction removes archived bodies and is owner-gated (devswarm_sup.rt_cap_alone is off)"
 
 [devswarm_sup.msg_recover_native_refused]
-doc = "Printed when a recovery request passed every check and is refused all the same: the engine never kills or resumes a session (owner decision F)."
+doc = "Printed when a recovery request passed every check and is refused all the same: this request kills and resumes nothing. The engine never stops a session on its own; on request `agents stop --force` (off by default) ends a stuck Orca chat through Orca's own cancel."
 value = "recover is refused: the engine does not kill or resume a session, and there is no rollback of a kill; use the on-demand Node recovery (devswarm-recover) for a confirmed wedge"
 
 # ---- the native result log ----------------------------------------------------------------------------------------------------

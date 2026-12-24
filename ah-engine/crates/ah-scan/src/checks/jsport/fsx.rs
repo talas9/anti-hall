@@ -15,13 +15,13 @@ pub fn mtime_ms(m: &fs::Metadata) -> f64 {
 
 /// `fs.readFileSync(p, 'utf8')`: invalid UTF-8 becomes U+FFFD, as Node's decoder does.
 pub fn read_utf8(p: &str) -> Option<String> {
-    fs::read(p).ok().map(crate::checks::guardkit::text::lossy_owned)
+    crate::fsgate::read(Path::new(p)).ok().map(crate::checks::guardkit::text::lossy_owned)
 }
 
 /// Directory entry names in the order `fs.readdirSync` returns them: libuv sorts the names bytewise.
 pub fn read_dir_names(p: &str) -> Option<Vec<(String, fs::FileType)>> {
     let mut out: Vec<(String, fs::FileType)> =
-        fs::read_dir(p).ok()?.flatten().filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.file_type().ok()?))).collect();
+        crate::fsgate::read_dir(Path::new(p)).ok()?.flatten().filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.file_type().ok()?))).collect();
     out.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     Some(out)
 }

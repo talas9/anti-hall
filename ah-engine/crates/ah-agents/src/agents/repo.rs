@@ -60,7 +60,11 @@ pub fn state(dir: &str) -> Option<(String, String)> {
         h.write(rel);
         let p = top.join(String::from_utf8_lossy(rel).as_ref());
         match std::fs::symlink_metadata(&p) {
-            Ok(md) if md.is_file() && md.len() <= max_bytes => h.write(&std::fs::read(&p).unwrap_or_default()),
+            // T-1181: a file whose place does not answer leaves the state unknown, never "empty" (that would read as a change)
+            Ok(md) if md.is_file() && md.len() <= max_bytes => match crate::fsgate::read(&p) {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return None,
+                read => h.write(&read.unwrap_or_default()),
+            },
             Ok(md) => {
                 h.write_u64(md.len());
                 h.write_u128(md.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos()));

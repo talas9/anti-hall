@@ -61,9 +61,20 @@ function hhFindRoot(start) {
 
 function hhIsHidden(name) { return name.indexOf(ah.cfg('handovers.hidden_prefix')) === 0; }
 
+// A listing or a read of the tree. A null that means "blocked" (T-1181) is remembered in hh.blocked, and an index run then writes
+// nothing: what was not read is not missing. Else one more try, as the system's answer may have landed between the two calls.
+function hhSeen(p, read) {
+  var v = read(p);
+  if (v !== null) return v;
+  if (ah.fs.blocked(p) !== null) { hh.blocked = true; return null; }
+  return read(p);
+}
+function hhList(p) { return hhSeen(p, ah.fs.listDir); }
+function hhRead(p, max) { return hhSeen(p, function (q) { return ah.fs.readText(q, max); }); }
+
 function hhScan(maxFiles) {
   var out = { days: [], stray: [], files: 0, truncated: false };
-  var names = ah.fs.listDir(S_hdir()) || [];
+  var names = hhList(S_hdir()) || [];
   var dateRe = hhRe('handovers.date_re');
   var ext = ah.cfg('handovers.md_ext');
   for (var i = 0; i < names.length; i++) {
@@ -73,14 +84,14 @@ function hhScan(maxFiles) {
     if (!st || st.kind !== 'dir') continue;
     if (!dateRe.test(n)) { out.stray.push(n); continue; }
     var day = { date: n, sessions: [] };
-    var sess = ah.fs.listDir(S_hdir() + '/' + n) || [];
+    var sess = hhList(S_hdir() + '/' + n) || [];
     for (var j = 0; j < sess.length; j++) {
       var sid = sess[j];
       if (hhIsHidden(sid)) continue;
       var sst = ah.fs.lstat(S_hdir() + '/' + n + '/' + sid);
       if (!sst || sst.kind !== 'dir') continue;
       var files = [];
-      var fnames = ah.fs.listDir(S_hdir() + '/' + n + '/' + sid) || [];
+      var fnames = hhList(S_hdir() + '/' + n + '/' + sid) || [];
       for (var k = 0; k < fnames.length; k++) {
         var f = fnames[k];
         if (hhIsHidden(f) || f.length <= ext.length || f.slice(-ext.length) !== ext) continue;
@@ -278,7 +289,7 @@ function hhBuildEntry(date, sid, f, cls) {
     session_prev: null, session_next: null, snapshots: [], companions: [],
     size: f.size, mtimeMs: f.mtimeMs, sha1: '', truncated: false, problems: [],
   };
-  var raw = f.size === 0 ? '' : ah.fs.readText(abs, cap);
+  var raw = f.size === 0 ? '' : hhRead(abs, cap);
   if (raw === null) { e.problems.push(hhProblem('unreadable', rel)); e.title = hhStem(f.name); return e; }
   if (f.size === 0 || /^\s*$/.test(raw)) { e.problems.push(hhProblem('empty', rel)); e.title = hhStem(f.name); return e; }
   e.sha1 = ah.sha1(raw);
@@ -300,7 +311,7 @@ function hhBuildEntry(date, sid, f, cls) {
 function hhSnapshot(date, sid, f, cls) {
   var rel = date + '/' + sid + '/' + f.name;
   var snap = { file: f.name, path: rel, n: cls.seq, at: null, handover: null };
-  var raw = ah.fs.readText(hh.hdir + '/' + rel, Math.min(ah.cfgNum('handovers.read_max_bytes'), ah.cfgNum('handovers.snapshot_head_bytes')));
+  var raw = hhRead(hh.hdir + '/' + rel, Math.min(ah.cfgNum('handovers.read_max_bytes'), ah.cfgNum('handovers.snapshot_head_bytes')));
   if (raw === null) return snap;
   var lines = raw.split(/\r?\n/);
   var st = hhRe('handovers.snapshot_stamp_re').exec(lines[0] || '');
@@ -524,7 +535,7 @@ function hhRenderRoot(r) {
 // ---- the plan: what is on disk, what is indexed, what differs -------------------------------------------------------------
 
 function hhReadJson(abs) {
-  var raw = ah.fs.readText(abs);
+  var raw = hhRead(abs);
   if (raw === null) return null;
   var v = hhParse(raw);
   return v && typeof v === 'object' && v.schema === ah.cfgNum('handovers.schema') ? v : null;
@@ -563,18 +574,21 @@ function hhPlan(fast, maxFiles) {
 // ---- writing ------------------------------------------------------------------------------------------------------------------
 
 function hhWrite(relFromRoot, abs, textOut, result) {
-  var cur = ah.fs.readText(abs);
-  if (cur === textOut) return;
+  var cur = hhRead(abs);
+  if (hh.blocked || cur === textOut) return;
   var ok = false;
   try { ok = ah.state.op(hh.root, 'write', relFromRoot, textOut); } catch (e) { result.problems.push(hhProblem('write_refused', relFromRoot + ': ' + String(e && e.message || e))); return; }
   if (!ok) { result.problems.push(hhProblem('write_refused', relFromRoot)); return; }
   result.written++;
 }
 
-// Build (or reuse) every day, link, render, write what differs. `opts.force` rebuilds every day.
+// Build (or reuse) every day, link, render, write what differs. `opts.force` rebuilds every day. null when a listing or a file of the
+// tree is blocked (T-1181): the index is left as it is.
 function hhIndex(opts) {
   var started = hhNow(), budget = ah.cfgNum('handovers.run_budget_ms');
+  hh.blocked = false;
   var plan = hhPlan(false, 0);
+  if (hh.blocked) return null;
   var result = { written: 0, rebuilt: 0, partial: false, problems: [] };
   var days = [];
   plan.days.forEach(function (p) {
@@ -594,6 +608,7 @@ function hhIndex(opts) {
     }
     days.push(d);
   });
+  if (hh.blocked) return null;
   hhLink2(days, true);
   var idPath = {};
   days.forEach(function (d) { d.entries.forEach(function (e) { idPath[e.id] = e.path; }); });
@@ -605,6 +620,7 @@ function hhIndex(opts) {
   var rootData = hhRootData(days, plan.scan.stray);
   hhWrite(hh.rel + '/' + ah.cfg('handovers.root_sidecar'), hh.hdir + '/' + ah.cfg('handovers.root_sidecar'), JSON.stringify(rootData) + '\n', result);
   hhWrite(hh.rel + '/' + ah.cfg('handovers.root_brief'), hh.hdir + '/' + ah.cfg('handovers.root_brief'), hhRenderRoot(rootData), result);
+  if (hh.blocked) return null;
   result.handovers = rootData.totals.handovers;
   result.days = rootData.totals.days;
   result.problemCount = rootData.totals.problems.error + rootData.totals.problems.warn;
@@ -728,6 +744,7 @@ function hhIndexOne(startDir, opts) {
   if (lock === null) return { error: ah.cfg('handovers.msg_busy'), busy: true };
   try {
     var r = hhIndex(opts);
+    if (r === null) return { error: ah.cfg('handovers.msg_blocked'), busy: true }; // busy: the same "try again" exit status
     r.project = hh.root;
     hhRemember();
     return r;
@@ -866,6 +883,7 @@ function opAdvisory(payload) {
   if (ah.env.get(child) === ah.cfg('handovers.child_value')) return 'allow';
   if (!ah.settings.bool('handovers.setting')) return 'allow';
   if (!hhOpen(payload.cwd)) return 'allow';
+  if (ah.fs.blocked(hh.root) !== null) return 'allow'; // unreadable is not missing: no advisory about files that cannot be seen (T-1181)
   var now = hhNow(), reg = hhRegistry(), ent = reg.projects[hh.root], dirty = false;
   if (!ent || now - ent.seen >= ah.cfgNum('handovers.registry_refresh_ms')) { ent = reg.projects[hh.root] = { seen: now, advised: ent ? ent.advised : '' }; dirty = true; }
   var c = hhCheck(true), n = hhCountable(c.problems);
@@ -948,9 +966,9 @@ function opClear(payload) {
     return out(0, true, ah.cfg(had ? 'ctxbudget.clear_cancelled' : 'ctxbudget.clear_none'), { cancelled: had });
   }
   // a Codex shell without a known rollout cannot tell its surface: the Stop check, which has it, gives the order
-  // the same while a recorded handover exists: the call that runs this verb is still open there, so only the Stop can tell whether it is current
+  // the same while a handover exists: the call that runs this verb is still open there, so only the Stop can tell whether it is current
   var codexShell = !!ah.env.get(ah.cfg('auto_rotate.clear_codex_env'));
-  var r = cb.demandClear(p, 'verb', codexShell && (!transcript || cb.recordedHandover(p) !== null));
+  var r = cb.demandClear(p, 'verb', codexShell && (!transcript || cb.foundHandover(p) !== null));
   var t = cb.demandText(r, p);
   return out(r.kind === 'unwritten' ? 1 : 0, r.kind !== 'unwritten', t.full, { next: r.kind, handover: r.path });
 }

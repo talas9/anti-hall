@@ -35,7 +35,7 @@ function tlIndex(root, date, sid, kind) {
   var rel = ah.cfg('paths.base_dir') + '/' + kind + '/' + ah.cfg('task_lifecycle_log.index_file');
   var f = jx.read(root + '/' + rel);
   if (f.text !== undefined && f.text.indexOf(sid) >= 0) return;
-  if (f.big) return;
+  if (f.big || f.unreadable) return; // an index that could not be read may name the session already
   var sep = ah.cfg('task_lifecycle_log.separator');
   try { ah.state.op(root, 'append', rel, '- ' + date + sep + sid + sep + '[' + kind + '](../' + date + '/' + sid + '.md)\n'); } catch (e) { /* every failure stops quietly */ }
 }

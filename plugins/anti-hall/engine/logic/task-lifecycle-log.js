@@ -16,12 +16,13 @@ function tllSan(s, max) {
 
 // Whether the ledger already holds a row with this event and task id (`needle` is `<sep>event<sep>task_id=<id>`): the id must end there
 // (a following separator, newline or the end of the file), so task 1 is not task 12. A ledger over the read cap is not searched (counted).
+// null when the ledger is there but does not read (T-1181): then nothing is known, and nothing may be appended.
 function tllHasRow(abs, needle) {
   var size = ah.fs.size(abs);
   if (size === null) return false;
   if (size > ah.cfgNum('script.read_max_bytes')) { ah.unable('task-lifecycle-log:ledger_big'); return false; }
   var t = ah.fs.readText(abs);
-  if (t === null) return false;
+  if (t === null) return null;
   var sep = ah.cfg('task_lifecycle_log.separator');
   for (var at = t.indexOf(needle); at >= 0; at = t.indexOf(needle, at + 1)) {
     var next = t.charAt(at + needle.length);
@@ -65,11 +66,11 @@ function decide(p) {
   if ((sid + ext).length > ah.cfgNum('task_lifecycle_log.name_max')) return 'allow';
   var ledger = dir + '/' + date + '/' + sid + ext;
   // one row per (event, task): a completion that reaches the hook more than once (a teammate's, then the session's) is one row (GH #794)
-  if (ah.settings.bool('task_lifecycle_log.dedupe_setting') && tllHasRow(root + '/' + ledger, sep + event + sep + 'task_id=' + taskId)) return 'allow';
+  if (ah.settings.bool('task_lifecycle_log.dedupe_setting') && tllHasRow(root + '/' + ledger, sep + event + sep + 'task_id=' + taskId) !== false) return 'allow';
   if (!ah.state.op(root, 'append', ledger, line + '\n')) return 'allow';
   if (indexBig) return 'allow';
   var existing = ah.fs.readText(abs);
-  if (existing !== null && existing.indexOf(sid) >= 0) return 'allow';
+  if (existing === null ? ah.fs.size(abs) !== null : existing.indexOf(sid) >= 0) return 'allow'; // there but unreadable counts as named
   ah.state.op(root, 'append', index, '- ' + date + sep + sid + sep + '[history](../' + date + '/' + sid + ext + ')\n');
   return 'allow';
 }

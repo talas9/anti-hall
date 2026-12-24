@@ -53,7 +53,7 @@ fn handlers() -> &'static [(&'static str, Handler)] {
         ("restore", cmd_restore),
         ("config", cmd_config),
         ("schedule", cmd_schedule),
-        ("agents", crate::agents::run_cmd),
+        ("agents", cmd_agents),
         ("agent_tick", cmd_agent_tick),
         ("jev", crate::jev::cli::run_cmd),
         ("jev_sweep", cmd_jev_sweep),
@@ -103,6 +103,12 @@ fn handlers() -> &'static [(&'static str, Handler)] {
         ("harness", cmd_harness),
         ("workspace", cmd_workspace),
     ]
+}
+
+/// `agents ...`: a stop that is about an Orca chat (T-1174) is answered here, because the agents crate cannot call the ops crate; every
+/// other call goes to the agents command unchanged.
+fn cmd_agents(p: &Parsed) -> i32 {
+    crate::autorotate::force_stop::routed(p).unwrap_or_else(|| crate::agents::run_cmd(p))
 }
 
 /// `workspace <list|info|archive|unarchive|ps>`: the harness-neutral workspace ops (crate ah-harness).

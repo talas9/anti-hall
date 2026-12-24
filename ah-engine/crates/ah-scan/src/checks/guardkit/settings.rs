@@ -101,7 +101,8 @@ pub fn read_object(st: &Settings, rel: &str) -> Option<serde_json::Map<String, V
 
 fn read_object_file(path: &str) -> Option<serde_json::Map<String, Value>> {
     // Node reads the file as UTF-8 with replacement characters, so invalid bytes do not make it unreadable there.
-    let txt = String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned();
+    // through the gate: a settings file may be a link into a folder macOS guards (T-1181)
+    let txt = String::from_utf8_lossy(&crate::fsgate::read(std::path::Path::new(path)).ok()?).into_owned();
     // read the way JavaScript reads it: a number outside the f64 range (`1e400`) invalidates that one key (it reads as `null`), never the file
     match super::jsdiff::parse_settings_as_js(&txt) {
         Some((Value::Object(o), _)) => Some(o),
@@ -161,8 +162,10 @@ pub fn unreadable_settings_file(home: &str) -> bool {
             continue;
         }
         drop(g);
-        let bad = std::fs::read(&path).ok().is_some_and(|b| {
-            let txt = String::from_utf8_lossy(&b);
+        // a file that does not read now (absent, or blocked behind a link) is not remembered as fine
+        let Ok(bytes) = crate::fsgate::read(std::path::Path::new(&path)) else { continue };
+        let bad = {
+            let txt = String::from_utf8_lossy(&bytes);
             match crate::checks::guardkit::jsdiff::parse_settings_as_js(&txt) {
                 Some((_, replaced)) => {
                     note_invalid(key, replaced);
@@ -170,7 +173,7 @@ pub fn unreadable_settings_file(home: &str) -> bool {
                 }
                 None => crate::checks::guardkit::jsdiff::js_reads_differently_str(&txt),
             }
-        });
+        };
         let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
         let seen = g.get_or_insert_with(Default::default);
         if seen.len() > defaults::num("guardkit.settings_seen_max") as usize {
@@ -527,7 +530,9 @@ fn migration_stamped(st: &Settings, plugin_root: &str) -> Result<bool, Undecidab
     if plugin_root.is_empty() {
         return Err(Undecidable);
     }
-    let version = std::fs::read_to_string(format!("{plugin_root}/{}", defaults::text("guardkit.plugin_manifest")))
+    let manifest = format!("{plugin_root}/{}", defaults::text("guardkit.plugin_manifest"));
+    // the plugin may be a directory source inside a folder macOS guards (T-1181)
+    let version = crate::fsgate::read_to_string(std::path::Path::new(&manifest))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v.get("version").and_then(Value::as_str).map(str::to_string));

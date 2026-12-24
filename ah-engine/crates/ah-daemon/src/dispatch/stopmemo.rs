@@ -1,7 +1,8 @@
 //! #857 R5/R6: the Stop memo. A Stop dispatch whose every check answered quiet is remembered per session, keyed by the request and
 //! the state it reads (the transcript's length and tail, the task and settings stamps of `stopmemo.stamp_paths`, the defaults
 //! generation, the host, the entry filter); the same key again inside `stopmemo.ttl_ms` returns that answer without running the
-//! checks. A block or an advisory is never remembered: a repeated block escalates, so it must run. Every value is in `defaults/stopmemo.toml`.
+//! checks. A block or an advisory is never remembered: a repeated block escalates, so it must run. It is off by default (T-381). Every
+//! value is in `defaults/stopmemo.toml`.
 use super::native::{Answer, Meta};
 use crate::defaults;
 use serde_json::Value;
@@ -17,6 +18,12 @@ type Remembered = (u64, Instant, Answers);
 /// session id -> (key, when remembered, answers)
 static MEMO: Mutex<Option<HashMap<String, Remembered>>> = Mutex::new(None);
 
+#[cfg(test)]
+thread_local! {
+    /// How many keys this thread has computed.
+    pub(crate) static KEYS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Whether the memo applies to this dispatch.
 pub fn applies(meta: &Meta, p: &Value) -> bool {
     defaults::num("stopmemo.enabled") == 1
@@ -29,7 +36,8 @@ fn session(p: &Value) -> Option<&str> {
     p.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
-fn stamp_path(h: &mut DefaultHasher, path: &std::path::Path) {
+/// Adds the state of `path` to the key; `None` for a directory with more than `stopmemo.max_dir_entries`, which has no stamp.
+fn stamp_path(h: &mut DefaultHasher, path: &std::path::Path) -> Option<()> {
     let one = |h: &mut DefaultHasher, m: &std::fs::Metadata| {
         m.len().hash(h);
         m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).hash(h);
@@ -38,10 +46,14 @@ fn stamp_path(h: &mut DefaultHasher, path: &std::path::Path) {
         Err(_) => 0u8.hash(h),
         Ok(m) if m.is_dir() => {
             1u8.hash(h);
-            let mut rows: Vec<(String, u64, Option<u128>)> = std::fs::read_dir(path)
+            let max = defaults::num("stopmemo.max_dir_entries") as usize;
+            // one past the bound is enough to know, and no entry is stated before that is known
+            let entries: Vec<_> = std::fs::read_dir(path).into_iter().flatten().flatten().take(max.saturating_add(1)).collect();
+            if entries.len() > max {
+                return None;
+            }
+            let mut rows: Vec<(String, u64, Option<u128>)> = entries
                 .into_iter()
-                .flatten()
-                .flatten()
                 .filter_map(|e| {
                     let m = e.metadata().ok()?;
                     let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos());
@@ -56,10 +68,13 @@ fn stamp_path(h: &mut DefaultHasher, path: &std::path::Path) {
             one(h, &m);
         }
     }
+    Some(())
 }
 
-/// The key of this request and the state it reads.
-pub(crate) fn key(meta: &Meta, p: &Value) -> u64 {
+/// The key of this request and the state it reads; `None` when that state cannot be stamped in full.
+pub(crate) fn key(meta: &Meta, p: &Value) -> Option<u64> {
+    #[cfg(test)]
+    KEYS.with(|k| k.set(k.get() + 1));
     let mut h = DefaultHasher::new();
     defaults::generation().hash(&mut h);
     (&meta.host, &meta.event, &meta.only).hash(&mut h);
@@ -87,9 +102,9 @@ pub(crate) fn key(meta: &Meta, p: &Value) -> u64 {
     let sid = session(p).unwrap_or_default();
     for tpl in defaults::list("stopmemo.stamp_paths") {
         let path = tpl.replace("{home}", home).replace("{session_id}", sid);
-        stamp_path(&mut h, std::path::Path::new(&path));
+        stamp_path(&mut h, std::path::Path::new(&path))?;
     }
-    h.finish()
+    Some(h.finish())
 }
 
 fn quiet(a: &Answers) -> bool {
@@ -136,4 +151,4 @@ pub fn store(meta: &Meta, p: &Value, k: u64, answers: &Answers) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

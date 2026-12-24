@@ -1259,6 +1259,14 @@ value = "(no command: end your turn)"
 doc = "The start of the done command a session past its hard stop may still run (ctxbudget.ah_handover_done_cmd without its path and role); {bin} is the shell-quoted engine binary. The command must be it alone or it followed by arguments, and hold nothing of ctxbudget.fresh_block_chain_re outside quotes."
 value = "{bin} handovers done"
 
+[ctxbudget.fresh_block_done_shell]
+doc = "The done signal in every spelling of the engine binary ({bin}: its shell-quoted path) that a session past its hard stop, and a subagent at its point, may run while autoRotate.doneSignal is on, one at a time and unchained (ctxbudget.fresh_block_chain_re): the command's first words must be one of bins followed by one of verbs, and no later word an argument of deny. Codex also needs the session's own handover (ctxbudget.ah_handover_done_cmd)."
+value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["handovers done"], deny = [] }
+
+[ctxbudget.fresh_block_child_done_shell]
+doc = "The child's done command (ctxbudget.ah_child_done_prefix) in every spelling of the engine binary ({bin}: its shell-quoted path), allowed where the full path form is, one at a time and unchained (ctxbudget.fresh_block_chain_re): the command's first words must be one of bins followed by one of verbs, and no later word an argument of deny."
+value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["mesh done"], deny = [] }
+
 [ctxbudget.ah_pause_instead_chat]
 doc = "The pause nag's instructions in a chat the engine clears (autoRotate.enabled): the handover is saved, so run the done command and end the turn. Placeholder: {done} (ctxbudget.ah_handover_done_cmd)."
 value = "your handover is saved: run `{done}` as your last step, then do nothing else and end your turn; the chat is cleared after it and goes on from the handover."

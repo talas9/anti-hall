@@ -15,7 +15,7 @@ fn text(key: &str) -> &'static str {
 
 /// The text of a file as `readFileSync(p, 'utf8')` gives it (invalid bytes become U+FFFD); `None` when it cannot be read.
 pub fn read_text(path: &Path) -> Option<String> {
-    std::fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    crate::fsgate::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 /// A lone surrogate `\uXXXX` escape is valid JSON that JavaScript reads (a message preview cut in the middle of an emoji is
