@@ -4632,7 +4632,7 @@ doc = "The warning (engine log detail and stderr) of a broken install record; {p
 value = "WARNING: the anti-hall install record {path} is broken (not a JSON object); owner verbs are judged as with no record until `ah-engine update` or the next session start replaces it."
 |AH-END
 |AH-ENTRY-0
-procwatch.toml	19037	2c6f4efc6f47a520901e8cd644188def2345871a9a8354c7f95b6582fa3eecad
+procwatch.toml	18905	b132977f4270be73cd39d52654a7df4cb6f13423d1a15cb8b9d60edff4f13a05
 # ah-engine shipped defaults for the process watch: orphan reaper and stuck-agent warning (docs/AH-ENGINE.md, "Process watch").
 # Format: see the header of engine.toml. The resource watch and the disk watch have their own files (resource_watch.toml,
 # disk_watch.toml) and share only the process-scan code.
@@ -4972,11 +4972,6 @@ value = "workspace_unknown"
 [procwatch.impact_kill_withheld]
 doc = "Impact kind recorded once per leaked broker tree whose stop was withheld in kill mode (unknown workspace)."
 value = "orphan_kill_withheld"
-
-[procwatch.broker_cooldown_s]
-doc = "Least time between two leaked-broker advisories to the same session."
-value = 3600
-unit = "s"
 
 [procwatch.sw_other_projects]
 doc = "Also name leftover processes that run in another project's checkout (procwatch.otherProjects, default off: this session cannot act on them)."

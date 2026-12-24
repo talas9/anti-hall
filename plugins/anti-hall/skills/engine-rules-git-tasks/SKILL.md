@@ -12,7 +12,6 @@ Rules on git, merges, tasks and handovers: what, why, instead.
 Essential rules are in the session-start digest. The setting beside a tier switches the rule. A guard enforces each rule unless it is marked instruction only (no check blocks it; following it is up to you).
 
 - `codex_handover.avail_note` (skill): Codex unavailable until ... (...). Instead: route correctness review to ... until then.
-- `codex_handover.avail` (skill): Codex binary detected on PATH (for information only; not proof it is signed in). Why: Not proof Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback.
 - `codex_handover.neg` (skill): No session handover found under .anti-hall/handovers/. Why: If one was written this session, it may be misplaced. Instead: the handover skill writes under .anti-hall/handovers/; check there.
 - `codex_handover.nudge` (skill): ... edits across ... files have no Codex review. Why: An independent Codex review catches correctness bugs (off-by-one, races, subtle low-level bugs). Instead: request a Codex review of the diff.
 - `codex_handover.quota` (skill): codex:codex-rescue reported quota exhaustion (...). Why: Recorded to ~/.anti-hall/codex-availability.json until ...; Codex is unavailable until then. Instead: route correctness review to an Opus or Fable agent.
@@ -32,7 +31,7 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 - `ctxbudget.ca` (skill): your reply recommends compacting ("...") but .... Why: "No background agents running" is not enough; only the auto-handover threshold directive (or high context) justifies a SAFE TO COMPACT line. Instead: retract the compact advice and continue.
 - `ctxbudget.hb` (skill): your reply declares ready to compact/restart ("...") but the handover is not consolidated: .... Why: A restart-ready declaration needs a consolidated task list and memory index. Instead: consolidate the task list and the MEMORY.md index within the budgets (handover skill, step 3), then declare again.
 - `git.launcher` (skill): a write to the managed launcher folder was stopped. Why: anti-hall manages those files; overwriting one could run unwanted code under a trusted name. Instead: leave the launcher folder unchanged.
-- `git.repo_blocked` (skill): git ... held: the repository at ... could not be read. Why: macOS is not letting ah-engine read .... Instead: ...allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of .... Without granting access, the owner can set git.push_blocked_action to 'advise': such calls then run unchecked, with a note.
+- `git.repo_blocked` (skill): git ... held: its repository could not be read. Why: It is at ..., and macOS is not letting ah-engine read .... Instead: ...allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of .... Without granting access, the owner can set git.push_blocked_action to 'advise': such calls then run unchecked, with a note.
 - `git.script_blocked` (skill): the script ... could not be read. Why: macOS is not letting ah-engine read .... Instead: ...allow it in System Settings > Privacy & Security > Files and Folders (or Full Disk Access), or move the project out of ....
 - `git.wrapper_ambiguous` (skill): wrapper parse ambiguous. Why: The wrapper grammar cannot bound every command within its limit. Instead: use explicit wrapper options and command arguments.
 - `git.reused_message` (skill): reused commit message has an AI co-author line. Why: Commits here carry no AI co-author line, even when the message is reused. Instead: remove the credit and use an explicit commit message.
@@ -94,6 +93,7 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 - `tasklist_guard.stalled` (skill): ... tasks are marked in progress with no active agent. Why: They are stalled, not running in parallel. Instead: assign an agent to each stalled task.
 - `tasklist_guard.progress` (skill): ... files changed but progress is missing or stale. Why: The progress file must record what was done. Instead: update ..., then stop again.
 - `tasklist_guard.reduced` (skill): ... files changed but no work tracked. Why: Untracked work gets lost. Instead: list the open tasks and their status in your reply, priority first.
+- `tasklist_guard.resume` (skill): the resumed handover is not verified. Instead: run git status, then add the line `resume-verified: <time> -- <summary>` to ...
 - `task_tracker.full` (skill, `context.taskTracker`): requests need tracking before work starts.
 - `task_tracker.short` (skill, `context.taskTracker`): capture every request as a priority-sorted task; keep statuses current; delegate heavy work; drop nothing.
 - `task_tracker.primary` (skill): workspace-sized work needs a child workspace. Instead: assign the feature, fix or deploy to a child workspace.

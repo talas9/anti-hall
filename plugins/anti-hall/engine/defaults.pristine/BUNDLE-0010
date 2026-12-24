@@ -1148,7 +1148,7 @@ doc = "The checks the dispatcher process runs itself, once, when the daemon defe
 value = ["speculation-judge"]
 |AH-END
 |AH-ENTRY-0
-lane_waste.toml	47495	2420caf4469e612b567c230df60eee3b1394bc2473b858dca66bea8c45124e5f
+lane_waste.toml	47781	1b08754a8a226b4f06133ebe796833e40e615509ac6b475c2809c2576d22c5d4
 # Token-waste guards for subagents (GH #270), PreToolUse on Bash, Claude and Codex, engine-only (no Node twin): lane-test-guard keeps
 # a subagent from running suite-scale tests, queued-wait-guard keeps it from queueing heavy commands in the background and from
 # poll/sleep loops. Both judge SUBAGENTS only (the main session and a workspace child are never blocked). The decision logic is
@@ -1603,18 +1603,18 @@ doc = "A redirection word that carries no target (`>`, `2>>`, `&>`): the next wo
 value = '^[0-9]*(>>?|<|&>>?|>&)$'
 
 [wide_search.depth_any_max]
-doc = "A find or bfs whose depth limit is at or below this many levels is not a wide search whatever its other flags are (`find ~ -maxdepth 0 -ls`, `-mtime`, `-newer`...): at 0 it looks at the start path only, at 1 at its direct entries. It is still blocked when it runs a command (wide_search.depth_any_blocked_flags) or the limit is no plain number. Lower than or equal to wide_search.depth_allow_max (and the lower limit of a root in depth_allow_max_by_root) for it to count."
+doc = "A find or bfs whose depth limit is at or below this many levels is not a wide search whatever its other flags are (`find ~ -maxdepth 0 -ls`, `-mtime`, `-newer`...): at 0 it looks at the start path only, at 1 at its direct entries. It is still blocked when it runs a command or writes a file (wide_search.depth_any_blocked_flags), holds a stray word after the expression, or the limit is no plain number. Lower than or equal to wide_search.depth_allow_max (and the lower limit of a root in depth_allow_max_by_root) for it to count."
 value = 1
 min = 0
 max = 64
 
 [wide_search.depth_any_blocked_flags]
-doc = "The find flags that run another command for each file; a find holding one never gets the wide_search.depth_any_max allowance (the command it runs could walk anywhere)."
-value = ["-exec", "-execdir", "-ok", "-okdir"]
+doc = "The find flags that void the wide_search.depth_any_max allowance: those that run another command for each file (it could walk anywhere) and those that write a file."
+value = ["-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"]
 
 [wide_search.depth_any_value_flags]
-doc = "The find flags whose next word is their value, so that word is never read as a depth flag (`-name -maxdepth`) when wide_search.depth_any_max is judged."
-value = ["-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-type", "-xtype", "-newer", "-anewer", "-cnewer", "-mtime", "-atime", "-ctime", "-mmin", "-amin", "-cmin", "-size", "-perm", "-user", "-group", "-uid", "-gid", "-links", "-samefile", "-lname", "-ilname", "-fstype", "-newermt", "-printf", "-fprint", "-fprint0", "-fprintf", "-fls", "-mindepth", "-regextype", "-context"]
+doc = "The find flags whose next word is their value, so that word is never read as a depth flag (`-name -maxdepth`) or as a stray word when wide_search.depth_any_max is judged. A word after the expression that no listed flag takes and that is not in wide_search.expr_start voids the allowance."
+value = ["-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-type", "-xtype", "-newer", "-anewer", "-cnewer", "-mtime", "-atime", "-ctime", "-mmin", "-amin", "-cmin", "-size", "-perm", "-user", "-group", "-uid", "-gid", "-links", "-samefile", "-lname", "-ilname", "-fstype", "-newermt", "-newerct", "-newerat", "-newerBt", "-inum", "-flags", "-used", "-Bmin", "-Btime", "-Bnewer", "-printf", "-mindepth", "-regextype", "-context"]
 
 [wide_search.depth_value_re]
 doc = "A depth-limit word that counts as a number (digits only). Regular expression (Rust syntax)."

@@ -1182,7 +1182,7 @@ doc = "How an action and its target read together in an error. Placeholders: act
 value = "{action} {path}"
 |AH-END
 |AH-ENTRY-0
-sibling_sweep.toml	20326	a8205bd5682a0071e72d7d5651f4d6b9f35ba3b0e2406425c406a50eae97a726
+sibling_sweep.toml	20305	b4c34990ce7c6e2242feb5d60ba5adba87613e006ad4e8ff8e211627f5eedd6f
 # ah-engine shipped defaults for the sibling-sweep check (Stop and SubagentStop). Format: see the header of engine.toml.
 # Regex sources use JavaScript syntax (translated by `checks::guardkit::jsre`; no lookaround) and are TOML literal strings so no
 # backslash is doubled. They are matched case-insensitively unless a doc says otherwise.
@@ -1196,7 +1196,7 @@ doc = "The guard id this check answers to in skip.json and in messages."
 value = "sibling-sweep"
 
 [sibling_sweep.setting]
-doc = "Where the on/off switch is read from (guards.siblingSweep, default on). A Jev mode for the judgement parts (is this a cause statement, did the search cover the pattern) is a later addition and is not wired."
+doc = "Switch of the sibling-sweep reminder (default on). A Jev mode for the judgement parts (is this a cause statement, did the search cover the pattern) is a later addition and is not wired."
 value = { section = "guards", key = "siblingSweep", env = "", aliases = [], option = "guards_sibling_sweep", default = true }
 
 [sibling_sweep.events]

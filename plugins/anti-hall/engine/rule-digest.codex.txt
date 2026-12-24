@@ -26,7 +26,6 @@ claim_evidence.sw_claim	- claim_evidence.claim: "..." (...) has no matching chec
 claim_evidence.sw_claim	- claim_evidence.push_failed: the last push failed, but the reply calls the work done.
 claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called done, but CI and merge state were never checked.
 	- codex_handover.avail_note: Codex unavailable until ... (...).
-	- codex_handover.avail: Codex binary detected on PATH (for information only; not proof it is signed in).
 	- codex_handover.neg: No session handover found under .anti-hall/handovers/.
 	- codex_handover.nudge: ... edits across ... files have no Codex review.
 	- codex_handover.quota: codex:codex-rescue reported quota exhaustion (...).
@@ -63,7 +62,7 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 devswarm_role.sw_child_role	- devswarm_role.pg_warning: workspace status needs attention.
 disk_watch.sw_enabled	- disk_watch.msg: Low disk space: ....
 	- git.launcher: a write to the managed launcher folder was stopped.
-	- git.repo_blocked: git ... held: the repository at ... could not be read.
+	- git.repo_blocked: git ... held: its repository could not be read.
 	- git.script_blocked: the script ... could not be read.
 	- git.wrapper_ambiguous: wrapper parse ambiguous.
 	- git.reused_message: reused commit message has an AI co-author line.
@@ -173,6 +172,7 @@ task_window.setting	- task_window.save_failed_window: T-... was not saved to the
 	- tasklist_guard.stalled: ... tasks are marked in progress with no active agent.
 	- tasklist_guard.progress: ... files changed but progress is missing or stale.
 	- tasklist_guard.reduced: ... files changed but no work tracked.
+	- tasklist_guard.resume: the resumed handover is not verified.
 task_tracker.setting	- task_tracker.full: requests need tracking before work starts.
 task_tracker.setting	- task_tracker.short: capture every request as a priority-sorted task; keep statuses current; delegate heavy work; drop nothing.
 roles.sw_note_short	- roles.note_short: a subagent is told its role and where the engine guide is, in one line, not the verb list.

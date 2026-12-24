@@ -565,7 +565,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	94594	deca6a037e186ebeea75b758271085bf61712ec76f672e4a269963350861918d
+ctxbudget.toml	96035	316b2f0ed4655dee203501d4f8e819fd82305aa6fea11dea4c44a467182ab761
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -1371,7 +1371,7 @@ min = 100
 
 [ctxbudget.summary_compact_advice]
 doc = "One-line description of the compact-advice-guard check in the generated reference."
-value = "Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); defers a text with a line terminator other than LF and what JavaScript could read differently."
+value = "Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); the closing /clear line (ctxbudget.ca_clear_line) is judged the same way when nobody ordered or asked for the clear, and passes when one did; defers a text with a line terminator other than LF and what JavaScript could read differently."
 
 [ctxbudget.set_compact_advice_guard]
 doc = "The guards.compactAdviceGuard setting: block a /compact recommendation made at low context or just after a compact."
@@ -1447,6 +1447,30 @@ value = "{pct}%"
 [ctxbudget.ca_ctx_low]
 doc = "The context clause of the instructions when the percent is unknown."
 value = "low"
+
+[ctxbudget.ca_clear_line]
+doc = "The closing line of a handover that ends the context (ctxbudget.ah_clear_line and ah_new_chat_line), as a pattern read line by line in a reply whose quoted and fenced parts are blanked. A reply holding it passes when the engine orders that line itself (latched order, recorded request, or a session at its context point); otherwise it is judged like compact advice."
+value = '^[^\w\n]*Handover saved[*_]*:[^\n]*\bType[ \t]+/clear\b'
+
+[ctxbudget.ca_clear_needs]
+doc = "Text that every ca_clear_line match holds (lower case): the cheap first test."
+value = "handover saved"
+
+[ctxbudget.ca_clear_phrase]
+doc = "How the block messages quote the closing line."
+value = "Handover saved ... Type /clear"
+
+[ctxbudget.ca_clear_what]
+doc = "The block's first line for an unordered closing /clear line; {phrase} is the quote, {why} the reasons."
+value = 'your reply tells the owner to clear ("{phrase}") but {why}.'
+
+[ctxbudget.ca_clear_why]
+doc = "The Why line of that block."
+value = "Nobody ordered or asked for this clear, and only the auto-handover threshold (or high context) justifies one unasked."
+
+[ctxbudget.ca_clear_instead]
+doc = "The instructions of that block."
+value = "retract it with a line that starts with RETRACT, say the handover is saved, and continue."
 
 [ctxbudget.hb_done_statuses]
 doc = "Task statuses that count as finished: a finished task still in the session task list at a restart-ready declaration is over budget."
