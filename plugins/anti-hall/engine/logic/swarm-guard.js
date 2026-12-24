@@ -235,6 +235,56 @@ function swgInScratch(inp, tree) {
 
 function swgSharesTree(inp, tree) { return swgWriteCapable(inp) && !swgIsolated(inp) && !swgInScratch(inp, tree); }
 
+// The first statement of `key` (a list of regexes) in the brief that names a path and is not negated, resolved against `base`:
+// {at, path}, or null. `exists`: only a path that is there counts.
+function swgStated(t, said, brk, key, home, base, exists) {
+  var res = ah.cfg(key), best = null;
+  for (var r = 0; r < res.length; r++) {
+    var hits = ah.re.findAll(res[r], 'i', t);
+    for (var i = 0; i < hits.length && (!best || hits[i][0] < best.at); i++) {
+      var m = t.slice(hits[i][0], hits[i][1]), at = ah.re.find(ah.cfg('swarm_guard.re_nested_tree_path'), '', m);
+      if (!at || ah.re.test(ah.cfg('swarm_guard.re_checkout_foreign'), 'i', m) || swgBareClauseNegated(said, hits[i][0], hits[i][1], brk)) continue;
+      var raw = m.slice(at[0], at[1]), trim = ah.re.find(ah.cfg('swarm_guard.re_named_tree_trim'), '', raw);
+      if (trim) raw = raw.slice(0, trim[0]);
+      if (raw.indexOf('~/') === 0) { if (!home) continue; raw = home + raw.slice(1); }
+      // a path under a shell variable cannot be resolved: its text is the name of the tree
+      if (raw.charAt(0) !== '$') raw = ah.path.resolveAbs(ah.path.isAbsolute(raw) ? raw : ah.path.join(base, raw));
+      var real = ah.fs.realpath(raw);
+      if (exists && real === null) continue;
+      best = { at: hits[i][0], path: real || raw };
+    }
+  }
+  return best;
+}
+
+// The checkout a writer works in, as its brief says: the worktree it is given, else the git toplevel of its stated working place,
+// else the session's. Two writers collide only in one checkout.
+function swgCheckout(inp, tree) {
+  if (!tree) return '';
+  var i = swgIsObj(inp) ? inp : {};
+  var t = String(i.prompt || '') + '\n' + String(i.description || '');
+  var home = ah.home(), said = swgBlankFlags(t), brk = swgBareBreaks(said);
+  var top = function (d) {
+    var ctx = ah.repo.context(d);
+    if (ctx.unsure || !ctx.toplevel) return null;
+    return ah.fs.realpath(ctx.toplevel) || ah.path.resolveAbs(ctx.toplevel);
+  };
+  var session = top(tree.dirs[0]) || ah.fs.realpath(tree.dirs[0]) || tree.dirs[0];
+  var shared = ah.re.findAll(ah.cfg('swarm_guard.re_checkout_session'), 'i', t);
+  if (shared.some(function (h) { return !swgBareClauseNegated(said, h[0], h[1], brk); })) return session;
+  var place = swgStated(t, said, brk, 'swarm_guard.re_checkout_place', home, tree.dirs[0], true);
+  var own = swgStated(t, said, brk, 'swarm_guard.re_checkout_tree', home, place ? place.path : tree.dirs[0], false);
+  if (own) return own.path;
+  return (place && top(place.path)) || session;
+}
+
+// A path as the note shows it: under ~ for the home directory, and cut from the left to the configured length.
+function swgShownPath(path) {
+  var home = ah.home(), max = ah.cfgNum('swarm_guard.shared_path_max');
+  var s = home && swgUnder(path, home) ? '~/' + ah.path.relative(home, path) : path;
+  return s.length <= max ? s : '…' + s.slice(s.length - max + 1);
+}
+
 function swgDirname(d) { var i = d.lastIndexOf('/'); return i <= 0 ? '/' : d.slice(0, i); }
 
 // true / false, or null when the answer needs something this script cannot reproduce (counted by the caller).
@@ -279,7 +329,16 @@ function swgSharedTreeNote(p) {
   if (scan === null) return '';
   if (scan.unsure) return null;
   // Another agent counts only when its own spawn input is known, write-capable and not isolated.
-  if (!scan.rows.some(function (a) { return a.spawnInput && swgSharesTree(a.spawnInput, tree); })) return '';
+  var mine = null, other = null;
+  for (var r = 0; r < scan.rows.length && !other; r++) {
+    var a = scan.rows[r].spawnInput;
+    if (!a || !swgSharesTree(a, tree)) continue;
+    if (mine === null) mine = swgCheckout(inp, tree);
+    if (swgCheckout(a, tree) === mine) other = a;
+  }
+  // bare-only exemption: the new spawn's own checkout is what the bare statement named, so any running writer makes the note due
+  if (bareExempt && !other) other = scan.rows.map(function (a) { return a.spawnInput; }).filter(function (a) { return a && swgSharesTree(a, tree); })[0] || null;
+  if (!other) return '';
   // `String(payload.cwd || process.cwd())`: the daemon cannot know the hook process's directory
   if (!p.cwd) return null;
   var noWt = swgRepoDocsMatch(String(p.cwd), ah.cfg('swarm_guard.re_no_worktrees'));
@@ -289,7 +348,10 @@ function swgSharedTreeNote(p) {
   }
   if (bareExempt) { swgBareAvoided = true; return ''; }
   return text.message('warn', ah.cfg('swarm_guard.shared_tree_label'), {
-    what: ah.cfg('swarm_guard.msg_shared_what'), why: ah.cfg('swarm_guard.msg_shared_why'),
+    what: text.render(ah.cfg('swarm_guard.msg_shared_what'), {
+      agent: text.short(text.clean(other.name || other.description || ah.cfg('swarm_guard.unknown_label')), ah.cfgNum('swarm_guard.shared_agent_max')),
+      path: swgShownPath(mine || String(p.cwd)),
+    }), why: ah.cfg('swarm_guard.msg_shared_why'),
     instead: ah.cfg(noWt ? 'swarm_guard.msg_shared_instead_no_worktrees' : 'swarm_guard.msg_shared_instead'),
   });
 }

@@ -39,6 +39,17 @@ fn never_routine_words_keep_a_flagship_spawn_off_haiku_routing() {
 }
 
 #[test]
+fn security_and_durability_work_keeps_its_flagship() {
+    // T-1189: cryptography and data-durability work is never routine
+    for prompt in ["install nothing, run tests of the encryption layer", "build the durability harness", "run tests for the key exchange", "build a data-loss repro"] {
+        let (code, out) = route(&spawn(Some("opus"), "", prompt), &[]);
+        assert_eq!(code, 0, "{prompt}: {out}");
+        assert!(!out.contains("flagship"), "{prompt}: {out}");
+    }
+    assert_eq!(route(&spawn(Some("opus"), "", "build the app and run tests"), &[]).0, 2, "plain execution work is still routed down");
+}
+
+#[test]
 fn a_review_seat_or_a_test_running_brief_gets_no_explore_hint() {
     // #336 item 4: a read-only-shaped general-purpose spawn is hinted toward Explore, unless it is a review seat or runs tests
     let hinted = route(&spawn(Some("sonnet"), "survey the repo layout", "investigate and locate where the config is read"), &[]);

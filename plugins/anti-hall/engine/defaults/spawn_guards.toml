@@ -511,7 +511,42 @@ max = 64
 
 [swarm_guard.msg_shared_what]
 doc = "What the shared-tree advisory says."
-value = "another agent is already writing in this working tree."
+value = "{agent} is already writing in {path}."
+
+[swarm_guard.shared_agent_max]
+doc = "Most characters of the running agent's name (else its description) in the shared-tree advisory."
+value = 32
+min = 8
+max = 80
+
+[swarm_guard.shared_path_max]
+doc = "Most characters of the shared checkout's path in the shared-tree advisory; a longer one keeps its end."
+value = 48
+min = 16
+max = 200
+
+[swarm_guard.re_checkout_tree]
+doc = "JavaScript regex sources (case-insensitive): statements that give a spawn its own worktree, each ending in the path (a git worktree add target, a Worktree: line, its or the <name> worktree). Two writers given different trees share none; the same tree is still reported."
+value = [
+  '''\bgit\s+(?:-C\s+\S+\s+)?worktree\s+add(?:\s+(?:-[bB]\s+\S+|--reason\s+\S+|-{1,2}[A-Za-z][\w-]*))*\s+[\x60'"]?[^\s\x60'",;)-][^\s\x60'",;)]*''',
+  '''(?:^|[\n.;]\s*)worktree\s*:\s*[\x60'"]?(?:~|\$\w+|\.{1,2})?/[^\s\x60'",;)]+''',
+  '''\b(?:your|its|their)\s+(?:own\s+)?(?:git\s+)?worktree(?:\s*,\s*yours\s+alone)?\s*(?:(?:is|at|in|under)\s+)?[:=]?\s*[\x60'"]?(?:~|\$\w+|\.{1,2})?/[^\s\x60'",;)]+''',
+  '''\bthe\s+[\w-]+\s+worktree\s+(?:at\s+)?[:=]?\s*[\x60'"]?(?:~|\$\w+|\.{1,2})?/[^\s\x60'",;)]+''',
+]
+
+[swarm_guard.re_checkout_place]
+doc = "JavaScript regex sources (case-insensitive): statements of a spawn's working place (Repo:, cwd, cd, work in), each ending in the path. The git toplevel of an existing path (a submodule, a nested worktree) is the checkout the spawn writes in."
+value = [
+  '''(?:\b(?:repo(?:sitory)?|checkout)\s*:|\b(?:cwd(?:\s+is)?|cd(?:\s+into)?|work(?:ing)?\s+(?:only\s+)?(?:in|inside|from)|working\s+dir(?:ectory)?)\s*[:=]?)\s*[\x60'"]?(?:~|\.{1,2})?/?[\w.][^\s\x60'",;)]*''',
+]
+
+[swarm_guard.re_checkout_foreign]
+doc = "JavaScript regex source (case-insensitive): a worktree statement about somebody else's tree, which gives this spawn none."
+value = '''\b(?:the|its|their)\s+(?:other|another|main|session|shared|old|parent|lead)\b'''
+
+[swarm_guard.re_checkout_session]
+doc = "JavaScript regex source (case-insensitive): a spawn told, without negation, to work in the session's own checkout: it is compared there whatever else its brief names."
+value = '''\b(?:session|main|shared)\s+(?:checkout|working\s+tree)\b'''
 
 [swarm_guard.msg_shared_why]
 doc = "Why the shared-tree advisory applies."

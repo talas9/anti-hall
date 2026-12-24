@@ -677,6 +677,22 @@ fn a_pin_bump_merge_helper_is_not_a_second_fix_dispatch() {
     }
 }
 
+// T-1189: a read-only agent type cannot fix anything, so it is neither the first attempt nor the second
+#[test]
+fn a_read_only_dispatch_is_not_a_fix_attempt() {
+    let off = [("ANTIHALL_ADVISOR_THINKING", "0")];
+    let tp = transcript("ro1", &[ADVISOR, OWNER, SONNET]);
+    let send = |agent: &str, desc: &str| {
+        let input = json!({"description": desc, "prompt": "do the work", "subagent_type": agent});
+        let p = json!({"session_id": "ro1", "cwd": "/tmp", "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": input, "transcript_path": tp});
+        run_out("advisor-guard", &off, &p).0
+    };
+    assert_eq!(send("anti-hall:AH-investigator", "Bug #404: read the logs"), 0);
+    assert_eq!(send("anti-hall:AH-investigator", "Bug #404: read the code"), 0, "two read-only investigators");
+    assert_eq!(send("general-purpose", "Fix #404 crash"), 0, "the first real attempt");
+    assert_eq!(send("general-purpose", "Fix #404 again"), 2, "a real second fix attempt is still held");
+}
+
 #[test]
 fn nudge_then_routine_work_counts_a_false_nag() {
     let tp = transcript("fn1", &[ADVISOR, OWNER, SONNET]);

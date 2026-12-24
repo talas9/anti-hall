@@ -4554,6 +4554,47 @@ fn an_idle_coordinator_under_the_cap_with_reply_gaps_not_in_the_task_list_is_tol
     assert!(t.contains("wire the codex port") && !t.contains("add the docs page") && t.contains("only 1 agent(s) running") && t.contains("in parallel"), "{t}");
 }
 
+/// Items set aside (parked, deferred, waiting for the owner) are no work to dispatch, from the reply or from the task list; work that
+/// only mentions such a word still counts.
+#[test]
+fn set_aside_items_are_not_offered_for_parallel_dispatch() {
+    let n = now0();
+    let run = |tag: &str, reply: &str, subject: &str| {
+        let h = home(tag);
+        main_session(&h, "s1", n, 5, reply);
+        if !subject.is_empty() {
+            task_file(&h, "s1", json!({"id": "1", "subject": subject, "status": "pending", "owner": "", "blockedBy": []}));
+        }
+        running_sub(&h, "s1", n, 1);
+        let mut st = State::default();
+        ticks(&h, &mut st, &[n, n + MIN]);
+        queue(&h, "s1").into_iter().filter(|r| r["signal"] == "underparallel").filter_map(|r| r["text"].as_str().map(str::to_string)).collect::<Vec<_>>()
+    };
+    for (i, item) in [
+        "Parked: the codex port",
+        "**Deferred** - the codex port",
+        "the codex port (parked until the demo)",
+        "the codex port: on hold",
+        "the codex port is deferred",
+        "the codex port, waiting for the owner",
+        "the codex port waits: needs your approval",
+        "the codex port for the next session",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(run(&format!("aside-{i}"), &format!("Still open:\n- {item}"), "").is_empty(), "{item}");
+    }
+    assert!(run("aside-head", "Still open (your call):\n- the codex port", "").is_empty(), "a set-aside heading opens no list");
+    assert!(run("aside-task", "done", "Parked: the codex port").is_empty(), "a parked task");
+    for (i, item) in ["port the deferred hook events", "drop the parked-workspace sweep", "show the owner name in the roster"].iter().enumerate() {
+        let q = run(&format!("live-{i}"), &format!("Still open:\n- Parked: something else\n- {item}"), "");
+        assert_eq!(q.len(), 1, "{item}");
+        assert!(q[0].contains(item) && !q[0].contains("something else"), "{q:?}");
+    }
+    assert_eq!(run("live-task", "done", "Port the deferred hook events").len(), 1, "a task about deferred things still counts");
+}
+
 /// T-385: an armed Monitor is no work in progress for the underparallel reminder (a lead told to keep a wake cron or Monitor would never
 /// hear it otherwise); a running background job still is, and leaves the lead alone.
 #[test]
@@ -4761,6 +4802,54 @@ fn inprogress_waiting_fires_with_nothing_running_and_stays_silent_under_lanes_a_
     let mut st3 = State::default();
     ticks(&h3, &mut st3, &late);
     assert!(compliance_rows(&h3, "inprogress_waiting").is_empty(), "a Monitor covers");
+}
+
+/// A subagent is shown by its description; a task's owner may use the name its launch gave it, alone, annotated or in a list. Free text
+/// naming no agent, or only part of a name, still leaves the task unattended.
+#[test]
+fn a_task_owned_by_a_running_agents_launch_name_is_not_unattended() {
+    let n = now0();
+    let run = |tag: &str, owner: &str| {
+        let h = home(tag);
+        task_file(&h, SID, json!({"id": "1", "subject": "Ship the gauge", "status": "in_progress", "owner": owner, "blockedBy": []}));
+        working_session(&h, n, reads(n - 5 * MIN, 2, "r"));
+        running_sub(&h, SID, n + 16 * MIN, 1);
+        std::fs::write(
+            h.join(format!(".claude/projects/p/{SID}/subagents/agent-w1.meta.json")),
+            r#"{"description":"gate worker","name":"fixer-a"}"#,
+        )
+        .unwrap();
+        let mut st = State::default();
+        ticks(&h, &mut st, &[n, n + 16 * MIN, n + 17 * MIN]);
+        assert_eq!((agent(&st, "w1").name.as_str(), agent(&st, "w1").alias.as_str()), ("gate worker", "fixer-a"));
+        compliance_rows(&h, "inprogress_waiting").len()
+    };
+    for (i, owner) in ["fixer-a", "gate worker", "fixer-a (delta check)", "reader-b, fixer-a", "reader-b + fixer-a"].iter().enumerate() {
+        assert_eq!(run(&format!("owner-named-{i}"), owner), 0, "{owner}");
+    }
+    for (i, owner) in ["4 fix workers", "fixer", "fixer-a2", "reader-b (with fixer-a)"].iter().enumerate() {
+        assert_eq!(run(&format!("owner-unknown-{i}"), owner), 1, "{owner}");
+    }
+}
+
+/// An agent started again under the name of a finished one is at work: the task is not up for dispatch until that one ends too.
+#[test]
+fn a_running_agent_beats_a_finished_one_of_the_same_name() {
+    let lead = Agent { id: "lead".into(), kind: kind_name("main").into(), ..Default::default() };
+    let child = |id: &str, finished: bool| Agent {
+        id: id.into(),
+        kind: kind_name("subagent").into(),
+        parent: "lead".into(),
+        alias: "fixer-a".into(),
+        running: !finished,
+        finished,
+        ..Default::default()
+    };
+    let mut st = State::default();
+    st.agents.insert("old".into(), child("old", true));
+    assert!(compliance::owner_done(&st, &lead, "fixer-a"), "only the finished one: nobody is on the task");
+    st.agents.insert("new".into(), child("new", false));
+    assert!(!compliance::owner_done(&st, &lead, "fixer-a"), "the second one runs");
 }
 
 #[test]
@@ -6523,10 +6612,11 @@ fn a_merge_behind_an_env_timeout_and_nice_prefix_is_a_shipped_outcome() {
     }
 }
 
-/// #951 (#958): a waste nudge about an agent that HAS outcomes says "no new outcome since flagged", never "0 outcomes", and shows the
+/// #951 (#958), T-1189: a waste nudge about an agent that HAS outcomes says "no new outcome" with the age of the last one (never the
+/// age of the flag, and no age under a minute), never "0 outcomes", and shows the
 /// lifetime count, so the figure cannot be read as the agent's total.
 #[test]
-fn p951_the_waste_evidence_says_no_new_outcome_since_flagged_and_shows_the_lifetime_outcomes() {
+fn p951_the_waste_evidence_says_no_new_outcome_and_shows_the_lifetime_outcomes() {
     let (h, n, _child) = nudge_home("p951-waste");
     let mut st = State::default();
     ticks(&h, &mut st, &[n + MIN]);
@@ -6534,9 +6624,11 @@ fn p951_the_waste_evidence_says_no_new_outcome_since_flagged_and_shows_the_lifet
     let s = |t: u64, tin: u64| Sample { t, tin, tout: 0, tcr: 0, tcw: 0, tools: 0, progress: 3 };
     a.samples = vec![s(n, 0), s(n + 10 * MIN, 400_000)];
     a.progress = 3;
-    let f = Flag { since: n, base_progress: 3, text: "waste".into(), ..Flag::default() };
+    a.progress_at = n;
+    let f = Flag { since: n + 12 * MIN, base_progress: 3, text: "waste".into(), ..Flag::default() };
     let (ev, ..) = nudge::evidence_for_tests(&a, "waste", &f, n + 12 * MIN);
-    assert!(ev.contains("no new outcome since flagged (12m ago)") && ev.contains("3 outcomes in its lifetime"), "{ev}");
+    assert!(ev.contains("no new outcome (last one 12m ago)") && ev.contains("3 outcomes in its lifetime"), "{ev}");
+    assert!(!ev.contains("0s ago"), "{ev}");
     assert!(!ev.contains("0 outcomes"), "{ev}");
 }
 

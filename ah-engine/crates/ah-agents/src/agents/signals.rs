@@ -430,7 +430,7 @@ fn drift(a: &Agent, st: &State, tasks: &[Task]) -> Option<Raised> {
     let task = (!a.step_task.is_empty()).then(|| tasks.iter().find(|t| t.id == a.step_task)).flatten();
     if let Some(t) = task
         && !t.owner.is_empty()
-        && st.agents.values().any(|o| super::is_child(o) && o.parent == a.id && !o.gone && !o.dead && !o.finished && (o.name == t.owner || o.id == t.owner))
+        && st.agents.values().any(|o| super::is_child(o) && o.parent == a.id && !o.gone && !o.dead && !o.finished && compliance::answers_to(o, &t.owner))
     {
         crate::metrics::bump("agent_signal_exempt", &[("signal", "drift"), ("reason", "step_owned_elsewhere")]);
         return None;
@@ -885,15 +885,20 @@ fn gap_items(reply: &str) -> Vec<String> {
         (digits > 0).then(|| marks.iter().find_map(|m| t.get(digits..).and_then(|r| r.strip_prefix(*m))).map(|r| r.trim().to_string())).flatten()
     };
     let (mut out, mut on) = (Vec::new(), false);
+    // built only for a reply that holds a gap phrase
+    let set_aside = std::cell::OnceCell::new();
+    let parked = |t: &str| compliance::parked(set_aside.get_or_init(compliance::parked_patterns), t);
     for l in reply.lines().map(str::trim) {
         if phrases.iter().any(|p| l.to_lowercase().contains(&p.to_lowercase())) {
-            on = true;
+            on = !parked(l);
             continue;
         }
         if !on || l.is_empty() {
             continue;
         }
         match bullet(l) {
+            // judged before the cut and the line limit, so a set-aside item takes no place from a live one
+            Some(i) if parked(&i) => {}
             Some(i) if !i.is_empty() && (out.len() as u64) < num(c, "gap_lines_max") => out.push(i.chars().take(num(c, "item_chars") as usize).collect()),
             Some(_) => {}
             None => on = false,

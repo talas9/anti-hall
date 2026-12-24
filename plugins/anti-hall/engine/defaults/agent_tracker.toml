@@ -630,6 +630,21 @@ value = { stale_calls = 25, untracked_calls = 15, inprogress_ms = 900000, tasks_
 doc = "Lead waiting on finished teammates (signal lead_waiting_on_done, switched with nudges.compliance): min_ms: how long a main or workspace session has been idle (turn ended, nothing running, no Monitor or background job) with finished teammates still holding work for it (an open task they own, or a result newer than its last word) before the wake row. states: the teammate states that count as finished (agent_tracker.states keys). shown: most teammate names listed; joiner: between them. order_after: reminders already sent about this lead before the text turns from advice into an order; the cooldown in agent_tracker.cooldowns bounds the spacing, so a lead that ignores it is told again every cooldown, never left silent."
 value = { min_ms = 600000, states = ["done"], shown = 4, joiner = ", ", order_after = 2 }
 
+[nudges.parallel_parked]
+doc = "Wording (regular expressions, any one) that says an open item is set aside and is no work to dispatch: a marker word at the start, in brackets or after a dash or colon, or a wait for the owner or the user. A reply heading that matches opens no gap list, a matching bullet is left out of it, and a task whose subject matches is not dispatchable. The bare words are no marker, so work about deferred or parked things still counts."
+value = [
+  '(?i)^\W*(parked|deferred|postponed|on[ -]hold|blocked[ -]external)\b\**\s*([:\]—–]|- |$)',
+  '(?i)[(\[][^)\]]*\b(parked|deferred|postponed|on[ -]hold|blocked[ -]external|next session|your (call|decision)|owner.?s? (call|decision))\b[^)\]]*[)\]]',
+  '(?i)([:;,—–]| -)\s*(parked|deferred|postponed|on[ -]hold|blocked[ -]external|next session|your (call|decision)|owner.?s? (call|decision))\b',
+  '(?i)\b(is|are|stays|remains|kept) (parked|deferred|postponed|on hold|blocked external)\b',
+  '(?i)\b(waiting (for|on)|awaiting|awaits|needs|pending) ((the )?owner\b|you\b|your\b)',
+  '(?i)\b(for|in) (the |a )?(next|later) session\W*$',
+]
+
+[nudges.owner_match]
+doc = "How a task's owner text is read when it is matched against agents: parenthesized notes are dropped and the rest is split at these separators; each part is then compared whole with an agent's shown name, launch name or id. The whole owner text is compared as well."
+value = { separators = [",", "+", "&", " and "] }
+
 [agent_tracker.workspace_self_wake]
 doc = "Signals about a workspace session itself that routed to its coordinator only (a mesh row to its parent) and are also written to the workspace's own wake feed, so the idle workspace hears them (a background task of its own ended, it idles on an open task)."
 value = ["watched_exit", "idle_open_task"]
