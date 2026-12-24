@@ -2220,6 +2220,10 @@ value = '^\s*(?:(?:\[[^\]]*\]|P[0-3](?![\w-]))\s*)*T-(\d+)(?![\w-])'
 doc = "Added to a refused create or rename whose title was cut to fit handover.taskSubjectMax: where the rest of the title goes. Kept short so the command stays visible."
 value = ", rest in description"
 
+[task_window.cut_tail_re]
+doc = "Regex source removed from the end of a title that was cut to fit: a bracket left open with what follows it, and separators."
+value = '[\s,;:&·–-]*(?:\([^)]*|\[[^\]]*)$|[\s,;:&·–-]+$'
+
 [task_window.desc_detail]
 doc = "Saved-details line of a refusal whose title was cut; `{title}` the whole title."
 value = "Put the whole title in the task description: {title}"
@@ -2430,6 +2434,14 @@ value = "T-{n} already has a saved native task record."
 doc = "Recover the saved task through reconciliation instead of replacing its confirmed native identity."
 value = "Run {skill} to recover the existing task."
 
+[task_window.what_existing_waiting]
+doc = "Refusal of a create for a task this session made and the window moved to the backlog with its full native record; `{n}` the task."
+value = "T-{n} waits in the backlog with its full record."
+
+[task_window.instead_existing_waiting]
+doc = "Do instead for task_window.what_existing_waiting; `{n}` the task."
+value = "go on with the open tasks: T-{n} comes back by itself when a slot is free."
+
 [task_window.what_live_as]
 doc = "Refusal (T-331) when a create names a saved task whose native id is live under another number: the create would make a second native task of the live one. `{n}` the created number, `{m}` the live task's number (its native id when its subject has none)."
 value = "T-{n} is live as T-{m}."
@@ -2439,11 +2451,11 @@ doc = "Do instead for task_window.what_live_as; `{n}` the created number, `{m}` 
 value = "update T-{m} (taskId={id}) instead of creating T-{n}."
 
 [task_window.what_projection_failed]
-doc = "Advisory fallback when projection fails or protected native tasks exceed the cap. All native records remain recoverable and the native list may exceed taskWindowSize until reconciliation succeeds. `{skill}` is the reconciliation skill."
-value = "Task store saved; native window update is pending. Run {skill} to retry."
+doc = "Advisory fallback when projection fails or protected native tasks exceed the cap. All native records remain recoverable and the native list may exceed taskWindowSize until reconciliation succeeds."
+value = "Task store saved; native window update is pending."
 
 [task_window.instead_projection_failed]
-doc = "Action for the projection failed task-window notice."
+doc = "Action for the projection failed task-window notice; `{skill}` is the reconciliation skill."
 value = "Run {skill} to retry the native window update."
 
 [task_window.what_backlog_unsaved]
@@ -2482,6 +2494,14 @@ value = "T-{bn} [P{bp}] in the backlog outranks T-{n} [P{p}]."
 doc = "Advisory accompanying priority selection of a saved backlog task."
 value = "The higher-priority task enters the window automatically."
 
+[task_window.instead_order_saved]
+doc = "Action for task_window.what_order when the higher row was saved by an earlier session: only a create brings it into the window; `{subject}` its exact subject."
+value = "Load it next: TaskCreate subject=\"{subject}\""
+
+[task_window.full_displaces]
+doc = "Added to task_window.what_full when the new task ranks above a pending one of this session: after the create it takes that place."
+value = "It ranks higher than a listed task and takes its place once created."
+
 [task_window.what_owner]
 doc = "Advice for an in-progress task with no owner; `{id}` the task id."
 value = "task {id} goes in progress with no owner."
@@ -2499,8 +2519,12 @@ doc = "Keep the complete native record when a blocked update exceeds the advisor
 value = "Keep task {id} live and apply the requested blocked update."
 
 [task_window.what_drift]
-doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet. Only a row with no saved native id is counted (T-331): a row with one is loaded while its id is live under any number, and otherwise task_window.what_existing takes its create, so the drift check never demands a create that is refused."
-value = "resumed list: {missing} saved window task(s) not loaded yet."
+doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet, `{list}` their numbers. Only a row with no saved native id is counted (T-331): a row with one is loaded while its id is live under any number, and otherwise task_window.what_existing takes its create, so the drift check never demands a create that is refused."
+value = "resumed list: {missing} saved window task(s) not loaded yet ({list})."
+
+[task_window.drift_number]
+doc = "One saved task in `{list}` of task_window.what_drift; `{n}` its number. Joined by task_window.backlog_count_sep."
+value = "T-{n}"
 
 [task_window.instead_drift]
 doc = "Do instead: load the saved window; `{subject}` the first saved window subject."
@@ -2508,7 +2532,7 @@ value = "TaskCreate subject=\"{subject}\" (load the saved window first)"
 
 [task_window.drift_detail]
 doc = "Details line: the saved window subjects to create, in order; `{list}` joined by task_window.drift_sep."
-value = "Load these saved window tasks first, then the backlog line: {list}"
+value = "Load these saved window tasks first: {list}\nCreate no backlog line: the guard writes it after the first task call, unless a notice tells you to keep it."
 
 [task_window.drift_sep]
 doc = "Separator of the saved window subjects in the drift details."
@@ -2534,6 +2558,14 @@ value = "a backlog line already exists (task {id})."
 doc = "Do instead: update the existing backlog line; `{id}` its task id."
 value = "TaskUpdate taskId={id} with the new backlog subject"
 
+[task_window.what_backlog_kept]
+doc = "Block: a second backlog line while the one the guard writes is in the list and current; `{id}` its task id."
+value = "the backlog line is already in the list and current (task {id})."
+
+[task_window.instead_backlog_kept]
+doc = "Do instead for task_window.what_backlog_kept: nothing, the guard rewrites the line after each task call."
+value = "go on without it: it is rewritten for you after each task call."
+
 [task_window.slot_free]
 doc = "Order after a window task was finished or deleted while the backlog holds tasks; `{skill}` the reconcile skill, `{next}` the top backlog task."
 value = "a window slot is free: TaskCreate the next backlog task ({next}), or run {skill} when it is loaded."
@@ -2550,17 +2582,33 @@ value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene 
 doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_live_as, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy, pair_boost, dead_root, save_failed_allowed, saved_title)."
 value = { kind = "counter", unit = "events", labels = ["action"] }
 
+[task_window.native_id_re]
+doc = "Regex source of a task id the harness gives (a number). A create without a result yet, or a refused one, stands in the transcript under its tool call id: such an entry is not a task, takes no saved row and never counts as a second backlog line."
+value = '^\d+$'
+
 [task_window.native_store_owner_field]
 doc = "Native backlog-index metadata field identifying the owning canonical project task-store path. An index owned by another project makes native projection decline safely."
 value = "antiHallTaskStore"
 
+[task_window.what_moved]
+doc = "Notice after a task call made the guard move tasks out of the full window; `{list}` the tasks (task_window.moved_item), joined by task_window.backlog_count_sep. Their ids no longer answer."
+value = "the window is full: {list} left the list and waits in the saved backlog."
+
+[task_window.moved_item]
+doc = "One task in `{list}` of task_window.what_moved; `{n}` its number, `{id}` its task id."
+value = "T-{n} (id {id})"
+
+[task_window.instead_moved]
+doc = "Do instead for task_window.what_moved."
+value = "do not update that id; the task comes back by itself when a slot is free."
+
 [task_window.what_projection_foreign]
-doc = "Notice when a shared native backlog index belongs to another project's durable store. Local task persistence succeeds, but native projection preserves the other project's records."
-value = "Task saved locally; the native backlog belongs to another project store. Keep its index and tasks intact."
+doc = "Notice, told once a session (advisory.kind_tasklist_foreign), when the native list belongs to another store or holds a task without proof that this session made it. Local task persistence succeeds, but native projection preserves the other project's records."
+value = "the task list belongs to another project store or session: it is left as it is, your tasks are saved."
 
 [task_window.instead_projection_foreign]
 doc = "Action for the projection foreign task-window notice."
-value = "Use the local task store."
+value = "go on working and keep the T-∞ Backlog line yourself; leave tasks you did not make."
 
 
 [task_window.native_sid_prefix_chars]

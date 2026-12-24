@@ -207,3 +207,211 @@ test('T-1170: a task held under its bare title is never projected out of the nat
   assert.deepEqual([...request.remove, ...request.restore].filter((r) => r.id === '1'), []);
   assert.equal(h.ctx.liveTasks[0].content, 'Low one', 'the reader\'s rows are not rewritten');
 });
+
+// T-1184: a session without a native list yet is read from its transcript, where a create without a result stands under its tool call id.
+const PENDING = 'toolu_01abc';
+const post = (h, tool, input, id) => {
+  const notices = [];
+  const next = h.ctx.twPost({ session_id: 's1', transcript_path: '/t', cwd: '/r', tool_response: id ? { task: { id, subject: input.subject } } : undefined }, tool, input, notices);
+  return { next, notices };
+};
+const INDEX = 'T-∞ Backlog: 1 more (1 P1) · next: none · run /anti-hall:tasks-reconcile';
+
+test('T-1184: a pending create is not a task: a backlog line does not meet itself, a real second one is still refused', () => {
+  const h = context();
+  h.ctx.liveTasks = [{ id: PENDING, content: INDEX, status: 'pending' }];
+  assert.equal(h.create(INDEX), null);
+  h.ctx.liveTasks = [{ id: '8', content: INDEX, status: 'pending' }];
+  assert.ok(h.create(INDEX).what.includes('8'));
+});
+
+test('T-1184: the first creates of a session bind no saved row to a tool call id, and the first task is proven as created here', () => {
+  const h = context();
+  h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: true });
+  h.seed('s1', [row(3, 'Ship', { state: 'window' }), row(4, 'Dock', { state: 'window' })], { resumed: true });
+  const batch = ['T-3 [P2] Ship', 'T-4 [P2] Dock', 'T-9 [P1] New'];
+  h.ctx.liveTasks = batch.map((content, i) => ({ id: PENDING + i, content, status: 'pending' }));
+  for (const subject of batch) assert.equal(h.create(subject), null, 'one message loads the saved tasks and adds one: ' + subject);
+  assert.deepEqual(h.saved('s1').tasks.map((t) => t.id), ['', '', '']);
+  assert.equal(h.saved('s1').resumed, true, 'loaded only when the tasks are really in the list');
+  h.ctx.liveTasks = [{ id: '1', content: batch[0], status: 'pending' }];
+  post(h, 'TaskCreate', { subject: batch[0] }, '1');
+  assert.equal(h.saved('s1').tasks[0].createdBy, 's1');
+});
+
+test('T-1184: a new task before any saved one is loaded is still refused', () => {
+  const h = context();
+  h.seed('s1', [row(3, 'Ship', { state: 'window' })], { resumed: true });
+  h.ctx.liveTasks = [{ id: PENDING, content: 'T-9 [P1] New', status: 'pending' }];
+  assert.equal(told(h.create('T-9 [P1] New')), 'T-3 [P2] Ship');
+});
+
+test('T-1184: a saved row that carries a tool call id can be created and survives a resume; a native id is still a saved record', () => {
+  const h = context();
+  h.seed('s1', [row(5, 'Stuck', { state: 'window', id: PENDING }), row(6, 'Real', { state: 'window', id: '7' })]);
+  assert.equal(h.create('T-5 [P2] Stuck'), null);
+  assert.ok(h.create('T-6 [P2] Real').what);
+  const r = context();
+  r.files[cfg['codex_handover.state_dir'] + '/' + cfg['codex_handover.resume_state_prefix'] + 's1.json'] = JSON.stringify({ handoverFile: '/r/h/old/HANDOVER.md' });
+  r.seed('old', [row(5, 'Stuck', { state: 'window', id: PENDING, reservedAt: 1, reservedBy: 'old' })]);
+  assert.equal(r.create('T-9 [P1] New'), null);
+  assert.deepEqual(r.saved('s1').tasks.map((t) => [t.n, t.state]), [[5, 'backlog'], [9, 'window']]);
+});
+
+test('T-1184: the length limit spares the backlog line and a saved title being loaded, never a new long title', () => {
+  const h = context();
+  const p = (subject) => ({ session_id: 's1', transcript_path: '/t', cwd: '/r', tool_input: { subject } });
+  const sub = (tool, subject, pre) => h.ctx.thBreach(p(subject), tool, pre).sub;
+  const long = 'Rebuild the settlement report exporter for the new tax rules of the coming year and its archive';
+  const saved = 'T-3 [P2] ' + long, fresh = 'T-9 [P1] ' + long + ' too';
+  h.seed('s1', [row(3, long)]);
+  for (const pre of [true, false]) {
+    assert.equal(sub('TaskCreate', INDEX + ' '.repeat(SUBJECT_MAX), pre), null);
+    assert.equal(sub('TaskUpdate', INDEX + ' '.repeat(SUBJECT_MAX), pre), null);
+  }
+  assert.equal(sub('TaskCreate', saved, true), null, 'also with taskListEnforce = block, which judges the length before the load order');
+  assert.equal(sub('TaskCreate', long, true), null, 'the bare saved title');
+  assert.ok(sub('TaskCreate', fresh, true) > SUBJECT_MAX);
+  assert.ok(sub('TaskCreate', 'T-3 [P2] ' + long + ' reworded', true) > SUBJECT_MAX);
+  assert.equal(h.create(saved), null);
+  assert.equal(h.create(fresh), null);
+  assert.equal(sub('TaskCreate', saved, false), null);
+  assert.ok(sub('TaskCreate', fresh, false) > SUBJECT_MAX, 'the row a new task just made is not a saved one');
+});
+
+test('T-1184: a second backlog line is refused with nothing to do while the guard keeps the first, else with the update', () => {
+  const h = context();
+  h.seed('s1', [row(7, 'Later')]);
+  const kept = h.ctx.twBacklogLine(h.saved('s1'), {});
+  h.ctx.liveTasks = [{ id: '8', content: kept, status: 'pending' }];
+  const r = h.create('T-∞ Backlog: my own words');
+  assert.equal(r.instead, cfg['task_window.instead_backlog_kept']);
+  assert.ok(r.what.includes('8'));
+  h.ctx.liveTasks = [{ id: '8', content: INDEX, status: 'pending' }];
+  assert.ok(h.create(kept).instead.includes('taskId=8'));
+});
+
+test('T-1184: the backlog line counts what the list does not show: a visible blocked task is only named as blocked', () => {
+  const h = context();
+  const st = { tasks: [row(1, 'Seen', { state: 'blocked', id: '1' }), row(2, 'Gone', { state: 'blocked' }), row(3, 'Later')] };
+  assert.match(h.ctx.twBacklogLine(st, { 1: true }), /^T-∞ Backlog: 2 more \(2 P2\) · 2 blocked · next: T-3 /);
+  assert.match(h.ctx.twBacklogLine(st, {}), /^T-∞ Backlog: 3 more /);
+  // only a visible blocked task waits: there is no line to write
+  let request = null;
+  h.ctx.ahHost.tasksProjectNative = (home, sid, rel, json) => { request = JSON.parse(json); return JSON.stringify({ ok: true }); };
+  h.seed('s1', [row(1, 'Seen', { state: 'blocked', id: '1' })]);
+  h.ctx.liveTasks = [{ id: '1', content: 'T-1 [P2] Seen', status: 'pending', owner: '' }];
+  post(h, 'TaskUpdate', { taskId: '1' });
+  assert.equal(request.backlog, null);
+});
+
+test('T-1184: a finished task orders the next saved one only when a slot is really free and a create can load it', () => {
+  const free = (n, tasks) => {
+    const h = context();
+    h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: true });
+    const busy = Array.from({ length: n }, (_, i) => i + 1);
+    h.seed('s1', busy.map((k) => row(k, 'Busy ' + k, { state: 'window', id: String(k), createdBy: 's1' })).concat(tasks));
+    h.ctx.liveTasks = busy.map((k) => ({ id: String(k), content: `T-${k} [P2] Busy ${k}`, status: k === n ? 'completed' : 'in_progress' }));
+    return post(h, 'TaskUpdate', { taskId: String(n), status: 'completed' }).next;
+  };
+  assert.equal(free(6, [row(20, 'Next')]), '', 'six in work, one done: the window is still full');
+  assert.equal(free(5, [row(20, 'Next')]), 'T-20 [P2] Next');
+  assert.equal(free(5, [row(20, 'Archived', { id: '40', createdBy: 'other' })]), '', 'a create of it would be refused');
+});
+
+test('T-1184: a create of a task the window moved out is told that it comes back; another saved record is still to be recovered', () => {
+  const h = context();
+  h.seed('s1', [row(7, 'Mine', { id: '5', createdBy: 's1' }), row(8, 'Other', { id: '6' })]);
+  assert.ok(h.create('T-7 [P2] Mine').instead.includes('comes back by itself'));
+  assert.ok(h.create('T-8 [P2] Other').instead.includes(cfg['task_window.reconcile_skill']));
+});
+
+test('T-1184: the resumed block names every saved number', () => {
+  const h = context();
+  h.seed('s1', [row(3, 'Ship', { state: 'window' }), row(12, 'Dock', { state: 'window' })], { resumed: true });
+  for (const subject of ['T-20 [P1] New', 'New']) assert.match(h.create(subject).what, /T-3, T-12/);
+});
+
+test('T-1184: a higher saved task is ordered by its create, never while a saved one is being loaded', () => {
+  const h = context();
+  h.seed('s1', [row(8, 'Urgent', { p: 0 }), row(9, 'Calm')]);
+  assert.equal(h.create('T-9 [P2] Calm'), null);
+  assert.ok(h.create('T-20 [P2] New').notice.includes('TaskCreate subject="T-8 [P0] Urgent"'));
+  const own = context();
+  own.seed('s1', [row(8, 'Urgent', { p: 0, id: '4', createdBy: 's1' })]);
+  own.ctx.liveTasks = [1, 2, 3, 5, 6].map((k) => ({ id: String(k), content: `T-${k} [P0] Busy ${k}`, status: 'in_progress' }));
+  assert.ok(own.create('T-20 [P2] New').notice.includes(cfg['task_window.instead_order']), 'a task of this session enters by itself');
+});
+
+test('T-1184: a saved create says when it will take the place of a listed task', () => {
+  const full = (p) => {
+    const h = context();
+    h.seed('s1', [1, 2, 3, 4, 5].map((k) => row(k, 'Task ' + k, { state: 'window', id: String(k), createdBy: 's1' })));
+    h.ctx.liveTasks = [1, 2, 3, 4, 5].map((k) => ({ id: String(k), content: `T-${k} [P2] Task ${k}`, status: 'pending', owner: '' }));
+    return h.create(`T-20 [P${p}] New`).notice;
+  };
+  assert.ok(full(1).includes(cfg['task_window.full_displaces']));
+  assert.ok(!full(3).includes(cfg['task_window.full_displaces']));
+});
+
+// One PostToolUse of the whole check with the shipped renderer: what the agent reads.
+function read(h, tool, input, id) {
+  rendered(hygiene(h), 'x'); // loads the shipped text.message into the context
+  const seen = h.ctx.toldKinds || (h.ctx.toldKinds = {});
+  h.ctx.dord = { view: () => {}, on: () => false };
+  h.ctx.adv = { decide: (kind, sid, content) => ({ emit: seen[kind] !== content, kind, content }), commit: (d) => { seen[d.kind] = d.content; } };
+  const r = h.ctx.decide({ tool_name: tool, tool_input: input, tool_response: id ? { task: { id, subject: input.subject } } : undefined, session_id: 's1', transcript_path: '/t', cwd: '/r' }, null, 'PostToolUse');
+  return r === 'allow' ? '' : JSON.parse(r.advisory).hookSpecificOutput.additionalContext;
+}
+
+test('T-1184: a list of another store is told once with an action; a failed projection is told each time', () => {
+  const h = context();
+  h.seed('s1', [row(1, 'Seen', { state: 'window', id: '1' })]);
+  h.ctx.liveTasks = [{ id: '1', content: 'T-1 [P2] Seen', status: 'pending', owner: '' }];
+  h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: false, foreign_store: true });
+  const first = read(h, 'TaskUpdate', { taskId: '1' });
+  assert.ok(first.includes('belongs to another project store') && first.includes(cfg['task_window.instead_projection_foreign']), first);
+  assert.equal(first.split('\n').length, 2);
+  assert.equal(read(h, 'TaskUpdate', { taskId: '1' }), '');
+  h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: false });
+  for (let i = 0; i < 2; i++) assert.ok(read(h, 'TaskUpdate', { taskId: '1' }).includes('native window update'));
+});
+
+test('T-1184: a task the full window moved out is named with the id that no longer answers', () => {
+  const h = context();
+  h.seed('s1', [1, 2, 3, 4, 5, 6].map((k) => row(k, 'Task ' + k, { state: 'window', id: String(k), createdBy: 's1' })));
+  h.ctx.liveTasks = [1, 2, 3, 4, 5, 6].map((k) => ({ id: String(k), content: `T-${k} [P2] Task ${k}`, status: 'pending', owner: '' }));
+  h.ctx.ahHost.tasksProjectNative = (home, sid, rel, json) => JSON.stringify({ ok: true, removed: JSON.parse(json).remove.map((r) => r.id) });
+  const out = read(h, 'TaskUpdate', { taskId: '1' });
+  assert.ok(out.includes('T-6 (id 6)') && out.includes(cfg['task_window.instead_moved']), out);
+  h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: true, removed: [] });
+  assert.equal(read(h, 'TaskUpdate', { taskId: '1' }), '', 'nothing moved, nothing told');
+});
+
+test('T-1184: a cut title leaves no open bracket and no dangling separator', () => {
+  const h = context();
+  assert.equal(told(h.create('[P1] T-10 Build plan for the app and several phones (ONE.md, TWO.md)')), 'T-10 [P1] Build plan for the app and several phones');
+  assert.ok(told(h.create('[P1] T-11 Build plan (first draft) for the app and several new phones, tablets')).includes('(first draft)'), 'a closed bracket stays');
+  assert.equal(told(h.create('[P1] T-13 Build plan for the app and the phones, (ONE.md, TWO.md)')), 'T-13 [P1] Build plan for the app and the phones');
+  assert.notEqual(told(h.create('[P1] T-12 (' + 'x'.repeat(90))), 'T-12 [P1] ', 'never an empty title');
+});
+
+test('T-1184: seven creates of saved tasks in one message all pass, also over call ids an older engine stored; a refused one leaves nothing', () => {
+  const numbers = [1, 2, 3, 4, 5, 6, 7], subjects = numbers.map((n) => `T-${n} [P2] Saved ${n}`);
+  for (const stored of ['', PENDING]) {
+    const h = context();
+    h.seed('s1', numbers.map((n) => row(n, 'Saved ' + n, { state: n <= 5 ? 'window' : 'backlog', id: stored && stored + n })), { resumed: true });
+    // the transcript already shows all seven calls, and an eighth that is refused
+    h.ctx.liveTasks = subjects.concat('T-3 [P2] Reworded').map((content, i) => ({ id: PENDING + i, content, status: 'pending' }));
+    assert.ok(h.create('T-3 [P2] Reworded').what, 'a reworded title is still refused');
+    assert.deepEqual(h.saved('s1').tasks.map((t) => [t.n, t.title]), numbers.map((n) => [n, 'Saved ' + n]), 'no row added or renamed');
+    assert.ok(h.saved('s1').tasks.every((t) => !String(t.id).startsWith('toolu_') && !t.reservedAt));
+    for (const s of subjects) {
+      const r = h.create(s);
+      assert.ok(r === null || r.notice, s + ': ' + JSON.stringify(r));
+      // the first create makes the native list: the six others are judged against it, no longer against the transcript
+      if (s === subjects[0]) h.ctx.liveTasks = [{ id: '1', content: s, status: 'pending', owner: '' }];
+    }
+    assert.deepEqual(h.saved('s1').tasks.map((t) => t.id), ['1', '', '', '', '', '', '']);
+  }
+});
