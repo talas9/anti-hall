@@ -50,6 +50,23 @@ function caReadTurn(lines) {
   try { return cadv.readTurn(lines); } finally { cadv.tsOf = tsOf; }
 }
 
+// The closing lines of a handover in the reply, as [{index, phrase}]: quoted and fenced text is blanked first, as for advice.
+function caClearLines(t) {
+  if (String(t).toLowerCase().indexOf(ah.cfg('ctxbudget.ca_clear_needs')) === -1) return [];
+  var body = cadv.stripQuoted(t), re = new RegExp(ah.cfg('ctxbudget.ca_clear_line'), 'gim'), out = [], m;
+  while ((m = re.exec(body)) !== null) out.push({ index: m.index, phrase: cb.c('ctxbudget.ca_clear_phrase') });
+  return out;
+}
+
+// Whether a reply may hold compact advice or the closing line at all.
+function caMayAdvise(t) { return cadv.mayAdvise(t) || String(t).toLowerCase().indexOf(ah.cfg('ctxbudget.ca_clear_needs')) !== -1; }
+
+// Whether this clear was ordered (the fired latch) or asked for (the recorded request): the engine then gave the line itself.
+function caClearOrdered(p) {
+  var tag = cb.sessionTag(p);
+  return (!!tag && cb.readLatch(tag).fired === true) || cb.demanded(p);
+}
+
 function caBlock(reason) { return { exact: { code: 0, out: text.render(cb.c('ctxbudget.stop_block_line'), { reason: JSON.stringify(reason) }), err: '' } }; }
 
 // The handover budgets a "safe to compact/restart" declaration must meet: the session task list (open tasks, subject length, no
@@ -114,14 +131,14 @@ function decide(p) {
   if (ah.fs.tailLines(tp, 0, false, ['\u0000']) === null) return 'allow';
   var lam = typeof p.last_assistant_message === 'string' ? p.last_assistant_message : '';
   if (lam.trim()) {
-    if (!cadv.mayAdvise(lam)) return 'allow';
+    if (!caMayAdvise(lam)) return 'allow';
   } else {
     // the final text is the turn's last part: a cheap exact test on the host first, then the whole turn's text (a superset of it)
     var hint = ah.cfg('ctxbudget.advice_prefilter');
     var seen = ah.fs.tailHasAny(tp, tailBytes, ['\\u'], hint.map(function (w) { return w.toLowerCase(); }));
     if (seen === null || !seen) return 'allow';
     var tt = ah.transcript.turnText(tp, cb.n('ctxbudget.tail_bytes'), '');
-    if (tt !== null && !tt.unsure && tt.parts && !cadv.mayAdvise(tt.parts.join('\n'))) return 'allow';
+    if (tt !== null && !tt.unsure && tt.parts && !caMayAdvise(tt.parts.join('\n'))) return 'allow';
   }
   var lines = ah.fs.tailLines(tp, tailBytes, false); // a trailing \r stays: JSON.parse reads past it
   if (lines === null) return 'allow';
@@ -132,11 +149,13 @@ function decide(p) {
     turn = { finalText: lam, turnsSinceCompact: null, compactAt: null };
   }
   var finalText = lam.trim() ? lam : turn.finalText;
-  if (!cadv.mayAdvise(finalText)) return 'allow';
-  var found = cadv.findAdvice(finalText);
+  if (!caMayAdvise(finalText)) return 'allow';
+  var found = cadv.findAdvice(finalText), closing = caClearLines(finalText), clearOnly = !found.length && closing.length > 0;
+  if (clearOnly) found = closing;
   if (!found.length) return 'allow';
   var last = found[found.length - 1];
   if (cadv.lastRetraction(finalText) > last.index) return 'allow';
+  if (clearOnly && caClearOrdered(p)) return 'allow';
   var over = caOverBudget(tp, p.session_id);
   if (over.length) {
     return caBlock(text.message('block', cb.c('ctxbudget.ca_guard'), {
@@ -182,7 +201,7 @@ function decide(p) {
   }
   var ctx = pct !== null ? cb.r('ctxbudget.ca_ctx_pct', { pct: Math.round(pct) }) : cb.c('ctxbudget.ca_ctx_low');
   return caBlock(text.message('block', cb.c('ctxbudget.ca_guard'), {
-    what: cb.r('ctxbudget.ca_what', { phrase: last.phrase, why: why.join(cb.c('ctxbudget.ca_why_join')) }),
-    why: cb.c('ctxbudget.ca_why'), instead: cb.r('ctxbudget.ca_instead', { ctx: ctx }),
+    what: cb.r(clearOnly ? 'ctxbudget.ca_clear_what' : 'ctxbudget.ca_what', { phrase: last.phrase, why: why.join(cb.c('ctxbudget.ca_why_join')) }),
+    why: cb.c(clearOnly ? 'ctxbudget.ca_clear_why' : 'ctxbudget.ca_why'), instead: clearOnly ? cb.c('ctxbudget.ca_clear_instead') : cb.r('ctxbudget.ca_instead', { ctx: ctx }),
   }));
 }

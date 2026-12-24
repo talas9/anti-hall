@@ -10,8 +10,8 @@ description: Write a lossless session handover. Use for "handover", "save sessio
 Use when the user says "prepare a handover", "handover", "write a handoff", "save session state", "hand this off", before a context compaction/reset, at session end, or before ending work on a long task — writes a comprehensive, organized, minimal-but-lossless session handover so a fresh session can resume without re-deriving or guessing anything.
 
 Codex-native mirror of the Claude `handover` skill — same artifact contract
-and templates; only platform phrasing differs (no `/compact` references,
-`AGENTS.md` instead of `CLAUDE.md`).
+and templates; only platform phrasing differs (`AGENTS.md` instead of
+`CLAUDE.md`).
 
 **Triggered automatically, too.** `auto-handover` (UserPromptSubmit, shared
 verbatim with the Claude plugin) watches the main agent's estimated context usage and, at
@@ -368,60 +368,60 @@ themselves fail once truly at capacity — https://github.com/talas9/anti-hall/b
 
 ## Before ending: quiesce, declare, stay honest
 
-**Quiesce gate.** Before declaring safe for a context reset, reach a safe
-point: finish/park the current micro-task, enumerate every running
-background item (task list, background agents, workflows, monitors), and for
-each: await it, stop it, or record it in `HANDOVER.md`'s Open items as STILL
-RUNNING with its id and re-attach instructions. While unmet, say WAIT, not
-done: `⏳ NOT SAFE for a context reset yet — waiting on: <named items>. I'll
-tell you the moment it's safe.`
+This session is never compacted: it is handed over and cleared.
+
+**Quiesce gate.** Before declaring the handover done, reach a safe point:
+finish/park the current micro-task, enumerate every running background item
+(task list, background agents, workflows, monitors), and for each: await it,
+stop it, or record it in `HANDOVER.md`'s Open items as STILL RUNNING with its
+id and re-attach instructions. While unmet, say WAIT, not done: `⏳ **NOT SAFE
+to clear yet** — waiting on: <named items>. I'll tell you the moment it's
+safe.`
 
 **The quiesce gate is necessary, NOT sufficient.** "No background agents
-running" never by itself makes a reset safe. Declare SAFE (the 🟢 line, "safe
-to compact", or `/compact …` / `/new` offered as advice) ONLY when:
+running" never by itself makes it time to clear. End with the closing line
+ONLY when:
 
-- the handover was triggered by the auto-handover threshold
-  (`Trigger: auto-threshold`), OR
+- the engine ordered the handover (`Trigger: auto-threshold`) or a clear was
+  asked for, OR
 - context is genuinely high — at or near `autoHandover.pct` by the REAL
   reading (the rollout's `token_count` / the hook's figure), not a guess.
 
-Never declare it within `guards.compactAdviceRecentTurns` (default 10) turns of
-a compaction — context was just reset. Check the actual context % before
-saying it. `compact-advice-guard` (Stop, shared and registered in Codex's
-own `hooks.json`) blocks a violating reply once and names the real %; retract
-with one line — `RETRACT SAFE TO COMPACT — <why>` — and continue or stop.
+**The final message is trigger-aware.** Once the quiesce gate is met, it
+depends on the `Trigger:` line you recorded above:
 
-**Terminal declaration is trigger-aware.** Once the quiesce gate is met, the
-final message depends on the `Trigger:` line you recorded above:
+- `auto-threshold`, OR the user asked to clear, OR context is genuinely high:
+  `<saved paths list>`, then end the reply with exactly this line:
+  `📝 Handover saved: <path>. Type /clear now: the work goes on from it.`
+  (the resume hook guides the fresh session). If the engine's order gave a
+  different ending (an Orca chat's line, or the `handovers done` command where
+  the engine clears the session itself), follow the order.
+- Any other trigger (`restart-pending`, `task-boundary`, or a user request)
+  while context is still below the auto-handover threshold: `📝 **Handover saved** (proactive,
+  context <pct>%): no need to clear now; continue working, or /clear when you
+  choose.` + `<saved paths list>`.
 
-- `auto-threshold`, OR the user explicitly asked to compact/reset AND
-  context is genuinely high (at/near the auto-handover threshold): `🟢
-  **HANDOVER COMPLETE — GOOD POINT FOR /compact OR /new NOW**` + `<saved paths
-  list>` + `<numbered instructions: trigger the reset; the resume hook guides
-  the next session>`.
-- Any other trigger (`restart-pending`, `task-boundary`, or a user request
-  to reset) while context is still below the auto-handover threshold: `📝 **Handover saved** (proactive,
-  context <pct>%): no need to reset now; continue working, or /compact / /new
-  when you choose.` + `<saved paths list>`.
-- Never say "safe for a reset" (the 🟢 line) unless the threshold fired or
-  context is genuinely high — that line reads as a stop-now signal, and
-  a proactive save below threshold is not one (field incident: a session below
-  the auto threshold invoked this skill because a restart was mentioned,
-  and the old unconditional "✅ HANDOVER COMPLETE — SAFE FOR CONTEXT
-  COMPACTION/RESET NOW" wording was read as a premature signal to stop).
+A proactive save below the threshold is not a stop-now signal, so it never
+ends with the closing line (field incident: a session below the auto threshold
+invoked this skill because a restart was mentioned, and an unconditional
+"handover complete" line was read as a premature signal to stop).
 
-The declared line is the LAST act of the turn either way; work after it makes
-the handover STALE — refresh (same seq, or seq+1) and re-declare before
-claiming safe/saved again. `compact-declaration-guard` (shared; on Codex
-registered for shell commands only; `guards.compactDeclarationGuard`,
-default ON since 0.117.0) blocks state-changing shell after a SAFE
-declaration in the same turn — regardless of the switch, write
-`RETRACT SAFE TO COMPACT — <why>` first
-if more work is genuinely needed. `tasklist-guard` (shared, and registered in
-Codex's own `hooks.json`) backs this up mechanically: file-changing work after
-the newest `HANDOVER*.md`'s mtime gets a capped "handover is STALE" advisory
-on its Stop output (staleness detection is by mtime + section content, not by
-matching either declaration string, so it works the same for both).
+`compact-advice-guard` (Stop, shared and registered in Codex's
+own `hooks.json`) blocks a closing line that nobody
+ordered or asked for while context is low, just after a compaction
+(`guards.compactAdviceRecentTurns`, default 10 turns), or while the task list
+or `MEMORY.md` index is over its handover budget. Retract with a line that
+starts with `RETRACT — <why>` and continue or stop.
+
+The closing line is the LAST act of the turn; work after it makes the handover
+STALE — refresh it (same seq, or seq+1) before saying saved again.
+`compact-declaration-guard` (shared; on
+Codex registered for shell commands only) does not read the closing line: it
+blocks only after a "safe to compact" or "safe for a reset" wording, so keep
+this rule yourself. `tasklist-guard` backs this up:
+file-changing work after the newest `HANDOVER*.md`'s mtime gets a capped
+"handover is STALE" advisory on its Stop output (by mtime + section content,
+not by matching the closing line).
 
 ## Next-session usage
 
