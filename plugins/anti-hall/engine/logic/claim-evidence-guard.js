@@ -263,6 +263,13 @@ function ceLineRelay(line, marks) {
   return false;
 }
 
+// A row's extra commands for this hit: a hit that matches `needs_hit` is also backed by a `needs_more` call that did not fail (a check
+// script backs 'check passes').
+function ceRowFor(row, quote) {
+  if (typeof row.needs_hit !== 'string' || !ah.re.find(row.needs_hit, 'i', quote)) return row;
+  return Object.assign({}, row, { more: row.needs_more });
+}
+
 // The claims of the reply that are stated as fact, in text order, at most `max`. EVERY match of every row is judged on its own clause (a skip never reaches the rest
 // of the sentence); a hit whose clause is negated, future/conditional, reported speech or a rule/criterion statement is passed over and
 // pushed to `seen` as [reason, quote, claim id] for the log.
@@ -294,7 +301,7 @@ function ceFindClaims(scan, seen, max) {
       if (why === null) {
         // words two rows share ('the process is live') are one claim: the first row's
         if (out.some(function (c) { return c.at === k && c.hit[1] > hits[h][0]; })) continue;
-        out.push({ row: row, quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan });
+        out.push({ row: ceRowFor(row, quote), quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan });
         if (out.length >= max) return out;
         continue;
       }
@@ -916,6 +923,7 @@ function ceBacked(claim, st, tools, cmds, recap) {
   var strict = recap && claim.row.counts === true;
   if (tools > 0 && strict && ceClaimCount(claim.quote) === null && ceEarlierCmd(claim, st, tools)) return true;
   if (tools > 0 && !strict) {
+    if (claim.row.more !== undefined && (ceTurnCalls(st, tools) || []).some(function (u) { return !u.err && u.cmd !== '' && ceAny(claim.row.more, u.cmd) !== null; })) return ceOk('claim_evidence_tool_ok', 'claim', claim.row.id);
     if (claim.row.needs.length === 0 || cmds === null || ceAnyCmd(claim.row.needs, ceEvidenceCmds(cmds))) return true;
     if (ceLogReadBacks(claim, st, tools)) return ceOk('claim_evidence_log_read_ok', 'claim', claim.row.id);
     if (ceToolBacks(claim, st, tools)) return ceOk('claim_evidence_tool_ok', 'claim', claim.row.id);

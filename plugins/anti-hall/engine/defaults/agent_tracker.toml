@@ -631,14 +631,16 @@ doc = "Lead waiting on finished teammates (signal lead_waiting_on_done, switched
 value = { min_ms = 600000, states = ["done"], shown = 4, joiner = ", ", order_after = 2 }
 
 [nudges.parallel_parked]
-doc = "Wording (regular expressions, any one) that says an open item is set aside and is no work to dispatch: a marker word at the start, in brackets or after a dash or colon, or a wait for the owner or the user. A reply heading that matches opens no gap list, a matching bullet is left out of it, and a task whose subject matches is not dispatchable. The bare words are no marker, so work about deferred or parked things still counts."
+doc = "Wording (regular expressions, any one) that says an open item is set aside and is no work to dispatch: a marker word at the start, in brackets or after a dash or colon, or a wait for the owner or the user, including a list of questions asking for a yes ('I recommend yes', 'yeses ... open', 'your decisions', 'questions for you'). A reply heading that matches opens no gap list, a matching bullet is left out of it, and a task whose subject matches is not dispatchable. The bare words are no marker, so work about deferred or parked things still counts."
 value = [
   '(?i)^\W*(parked|deferred|postponed|on[ -]hold|blocked[ -]external)\b\**\s*([:\]—–]|- |$)',
-  '(?i)[(\[][^)\]]*\b(parked|deferred|postponed|on[ -]hold|blocked[ -]external|next session|your (call|decision)|owner.?s? (call|decision))\b[^)\]]*[)\]]',
-  '(?i)([:;,—–]| -)\s*(parked|deferred|postponed|on[ -]hold|blocked[ -]external|next session|your (call|decision)|owner.?s? (call|decision))\b',
+  '(?i)[(\[][^)\]]*\b(parked|deferred|postponed|on[ -]hold|blocked[ -]external|next session|your (calls?|decisions?|answers?|approvals?)|owner.?s? (calls?|decisions?)|(questions|decisions) for (you|the owner))\b[^)\]]*[)\]]',
+  '(?i)([:;,—–]| -)\s*(parked|deferred|postponed|on[ -]hold|blocked[ -]external|next session|your (calls?|decisions?|answers?|approvals?)|owner.?s? (calls?|decisions?)|(questions|decisions) for (you|the owner))\b',
   '(?i)\b(is|are|stays|remains|kept) (parked|deferred|postponed|on hold|blocked external)\b',
   '(?i)\b(waiting (for|on)|awaiting|awaits|needs|pending) ((the )?owner\b|you\b|your\b)',
   '(?i)\b(for|in) (the |a )?(next|later) session\W*$',
+  '(?i)\b(i|we) (also )?recommend (a )?yes\b',
+  '(?i)\byeses\b.*\b(open|pending)\b\W*$',
 ]
 
 [nudges.owner_match]
