@@ -2,11 +2,11 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const q = require('../../plugins/anti-hall-node/hooks/lib/auto-handover-quiet.js');
+const { tempDir } = require('./support/temp-dir.js');
 
-function home() { return fs.mkdtempSync(path.join(os.tmpdir(), 'ah-quiet-')); }
+function home() { return tempDir('ah-quiet-'); }
 const payload = { session_id: 's1', cwd: '/nonexistent' };
 
 test('not quiet with no flag, no state and no open task', () => {

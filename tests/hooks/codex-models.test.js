@@ -2,12 +2,12 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { resolveCodexModel } = require('../../plugins/anti-hall-node/companion/lib/codex-models.js');
+const { tempDir } = require('./support/temp-dir.js');
 
 function cache(models) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-'));
+  const d = tempDir('cm-');
   const f = path.join(d, 'models_cache.json');
   fs.writeFileSync(f, JSON.stringify({ models }));
   return f;

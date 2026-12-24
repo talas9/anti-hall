@@ -2,9 +2,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { tempDir } = require('../../tests/hooks/support/temp-dir.js');
 
 const root = path.join(__dirname, '../../plugins/anti-hall/engine');
 const defaults = fs.readdirSync(path.join(root, 'defaults')).filter(name => name.endsWith('.toml'))
@@ -16,7 +16,7 @@ function config(key) {
   return value.startsWith("'") ? value.slice(1, -1) : JSON.parse(value);
 }
 function fixture() {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-codex-recovery-'));
+  const home = tempDir('ah-codex-recovery-');
   let now = Date.now();
   const state = path.join(home, config('codex_handover.availability_file'));
   fs.mkdirSync(path.dirname(state), { recursive: true });
