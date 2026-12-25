@@ -70,3 +70,9 @@ test('a guess whose sentence ends with "it isn\'t proven" is labelled', () => {
     'It is probably the cache, but the ticket isn\'t confirmed.', 'It is probably the cache, but it isn\'t proven wrong yet.', 'It is probably the cache, and it isn\'t new.', 'It is probably the cache. It isn\'t proven.', 'It isn\'t proven, but it is probably the cache.',
   ]) assert.notEqual(hit(t), null, t);
 });
+
+test('a ranking an agent made is relayed, not guessed', () => {
+  for (const t of ['The worker named the lines most likely to fail.', 'The reviewer listed the three cases most likely to break.']) assert.equal(hit(t), null, t);
+  for (const t of ['The lines most likely to fail are in the parser.', 'The worker named the cause, most likely the cache.', 'The worker named the line, which is likely to fail.', 'I named the lines most likely to fail.', 'The worker named the lines most likely broken.',
+    'The worker is most likely to fail.']) assert.notEqual(hit(t), null, t);
+});

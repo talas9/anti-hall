@@ -834,6 +834,13 @@ function ceClaimCount(quote) {
   return f.length === 0 ? null : { n: f[0], of: f.length > 1 ? f[1] : null };
 }
 
+// The count that stands a few words before a test claim ('152 of 152 script tests pass', 'all 317 crew tests passed'), as ceClaimCount, or null.
+// Only the words of the agent the claim names are compared with it (ceAttributedBacks).
+function ceNearCount(claim) {
+  var before = claim.sent.slice(0, claim.hit[0]), m = ah.re.find(ah.cfg('claim_evidence.near_count_re'), 'i', before);
+  return m === null ? null : ceClaimCount(before.slice(m[0], m[1]));
+}
+
 // What the headline calls a claim: its row id, or claim_evidence.part_label for a count below its total ('261 of 263 tests passed').
 function ceClaimLabel(claim) {
   var c = claim.row.counts === true ? ceClaimCount(claim.quote) : null;
@@ -1002,7 +1009,8 @@ function ceBacked(claim, st, tools, cmds, recap) {
   var want = claim.row.counts === true ? ceClaimCount(claim.quote) : null;
   if (want !== null && ceEarlierBacks(st, want, claim.row.needs)) return ceOk('claim_evidence_source_ok', 'source', 'earlier_run');
   if (want !== null && ceHelperBacks(st, want)) return ceOk('claim_evidence_source_ok', 'source', 'helper_run');
-  if (want !== null && ceAttributedBacks(st, claim, want)) return ceOk('claim_evidence_source_ok', 'source', 'attributed');
+  var told = want === null && claim.row.counts === true ? ceNearCount(claim) : want;
+  if (told !== null && ceAttributedBacks(st, claim, told)) return ceOk('claim_evidence_source_ok', 'source', 'attributed');
   if (ceMergedBacks(st, claim)) return ceOk('claim_evidence_source_ok', 'source', 'merged_line');
   return false;
 }

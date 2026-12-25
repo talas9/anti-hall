@@ -420,14 +420,19 @@ doc = "Log reason for a claim whose paragraph or governing heading attributes th
 value = "attributed"
 
 [claim_evidence.attribution_res]
-doc = "Text that attributes a result to another agent or its report (#972 wave 2): 'Lane-reported results', 'lane-busy's report', 'the agent's numbers', 'the builder's run', 'reported by the lane'. Clears a claim together with unverified_scope_res in the same scope (the claim's paragraph plus its heading), or, in the claim's own sentence or in the line that leads into the list the claim stands in ('These are the lane's own figures.'), when the named agent's notice or mail states the same count. Regular expressions, case-insensitive."
+doc = "Text that attributes a result to another agent or its report (#972 wave 2): 'Lane-reported results', 'lane-busy's report', 'the agent's numbers', 'the builder's run', 'reported by the lane'. Clears a claim together with unverified_scope_res in the same scope (the claim's paragraph plus its heading), or, in the claim's own sentence or in the line that leads into the list the claim stands in ('These are the lane's own figures.', 'Its worker reports that:'), when the named agent's notice or mail states the same count. Regular expressions, case-insensitive."
 value = [
   '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)[- ]reported\b',
   '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)(?:\x27s)?\s+(?:own\s+)?(?:results?|numbers|report|figures|counts?|runs?)\b',
   '\b[\w-]+\x27s\s+(?:own\s+)?(?:report|results?|numbers|figures|counts?|runs?)\b',
   '\b(?:reported|relayed)\s+by\s+(?:the\s+)?[\w-]+',
+  '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)\s+report(?:s|ed)(?:\s+that)?\s*:',
   '\b(?:according\s+to|per)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)\b',
 ]
+
+[claim_evidence.near_count_re]
+doc = "A count with one to three plain words between it and the test claim ('152 of 152 script tests pass', 'all 317 crew tests passed'). It is compared only with what the named agent sent (claim_evidence.attribution_res). Rust syntax, case-insensitive, matched against the sentence text before the claim; it must end with $."
+value = '\b\d[\d,]*(?:\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?\d[\d,]*)?\s+(?:[a-z][\w-]*\s+){1,3}$'
 
 [claim_evidence.unverified_scope_res]
 doc = "An explicit statement that the replier did not check the attributed result (#972 wave 2): 'I haven't re-run them yet', 'I have not verified', 'not re-run here', 'unverified'. Counts only together with attribution_res in the same scope. Regular expressions, case-insensitive."
@@ -529,8 +534,8 @@ doc = "A row of a checks table that failed or has not finished: one such row and
 value = '(?:^|\n)[^\t\n]+\t(?:fail(?:ed|ure)?|pending|cancel(?:led)?|queued|in_progress|error|timed_out|action_required)\t'
 
 [claim_evidence.log_file_re]
-doc = "A command that names a log or output file. When such a read is newer than a pass and shows no verdict, the pass is no longer the state of the tests and backs nothing. Rust syntax, case-insensitive."
-value = '\.(?:log|out|output)\b'
+doc = "A read verb (as in claim_evidence.log_read_res) whose own argument is a log or output file. When such a read is newer than a pass and shows no verdict, the pass is no longer the state of the tests and backs nothing. Rust syntax, case-insensitive."
+value = '\b(?:cat|grep|egrep|rg|tail|head|sed\s+-n)\s+[^|;&\n]*\.(?:log|out|output)\b'
 
 [claim_evidence.log_pass_res]
 doc = "A pass line of a test runner that backs a test claim without a figure (claim_evidence.log_read_counts): it stands at the start of a line, after at most one 'name:' (a file name of grep, 'run-all:', 'Tests:'), with a count above 0 or the words 'all tests passed' alone on the line. So the session's own note ('- all tests passed on the TV') is none. pytest '1816 passed, 2 skipped in 349.77s', jest, vitest, mocha, node '# pass 57', cargo, nextest, Flutter '+57: All tests passed!', '57/57 passed'. Rust syntax, case-insensitive."
@@ -566,8 +571,8 @@ doc = "A word that is a plain number ('1,576', '148'), never a version, a hash, 
 value = '^\d[\d,]*[.,:;!?]*$'
 
 [claim_evidence.ratio_re]
-doc = "A pass ratio in tool output ('57/57 passed', '57 of 60 tests green', 'passed: 57/60'; Rust syntax, case-insensitive, one line). The guard compares its two numbers: equal, it is a clean pass of that many; unequal, it backs neither number as a pass count, only the same ratio."
-value = '\b\d[\d,]*[ \t]*(?:/|(?:out[ \t]+)?of)[ \t]*(?:the[ \t]+)?\d[\d,]*[ \t]+(?:(?:unit|integration|e2e)[ \t]+)?(?:tests?[ \t]+)?(?:(?:are|is|now|all)[ \t]+)*(?:pass(?:es|ed|ing)?|green)\b|\b(?:passed|passing|pass)[:=]?[ \t]*\d[\d,]*[ \t]*/[ \t]*\d[\d,]*\b'
+doc = "A pass ratio in tool output ('57/57 passed', '57 of 60 tests green', '57/60 node tests pass', 'passed: 57/60'; Rust syntax, case-insensitive, one line). The guard compares its two numbers: equal, it is a clean pass of that many; unequal, it backs neither number as a pass count, only the same ratio."
+value = '\b\d[\d,]*[ \t]*(?:/|(?:out[ \t]+)?of)[ \t]*(?:the[ \t]+)?\d[\d,]*[ \t]+(?:(?:unit|integration|e2e)[ \t]+)?(?:(?:[a-z][\w-]*[ \t]+)?tests?[ \t]+)?(?:(?:are|is|now|all)[ \t]+)*(?:pass(?:es|ed|ing)?|green)\b|\b(?:passed|passing|pass)[:=]?[ \t]*\d[\d,]*[ \t]*/[ \t]*\d[\d,]*\b'
 
 [claim_evidence.helper_result_tools]
 doc = "Tools whose non-error result text is also searched for test evidence (claim_evidence.log_read_counts): a helper agent that ran the tests reports the runner's own line. A figure is backed only by a strict runner line (claim_evidence.helper_runner_res) with the same number, in a result that shows no failure count; prose such as 'tests pass' is never evidence."

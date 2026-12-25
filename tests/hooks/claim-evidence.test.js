@@ -277,6 +277,7 @@ test('a test claim without a number is backed by the newest log read that shows 
   allows([go, ...bash('grep -E "passed|failed" /tmp/full.log | tail -5; date', pytest)], 'The full test suite is green on this code (40bb55a99): 1816 passed, 2 skipped, none failed.');
   for (const out of ['57 passed in 1.2s', '==== 57 passed, 1 warning in 1.2s ====', '# tests 57\n# pass 57\n# fail 0', 'test result: ok. 57 passed; 0 failed; 0 ignored', '00:12 +57 ~2: All tests passed!', '57/57 passed',
     '/tmp/a.log:57 passed, 2 skipped in 3s', 'Tests: 57 passed, 57 total\nFailures: 0']) allows([go, ...read('t.log', out)], 'All tests pass.', out);
+  allows([go, ...read('shell.log', gate), ...bash('tail -3 progress.md; rm -f /tmp/shell.log', '- T-11 done')], 'All tests passed.', 'a later command that only names a log file');
   allows([go, ...read('t.log', '55 passed, 2 failed'), ...read('t2.log', '57 passed in 3s')], 'All tests pass.', 'the newest run passed');
   allows([go, ...read('t.log', '+1576: All tests passed!')], 'All 1,576 chat tests passed.', 'the number before the noun is on the log');
 });
@@ -333,4 +334,19 @@ test('an item of a list under a condition is a condition', () => {
 test('"the \u2026 one" after a quoted phrase names the phrase', () => {
   for (const r of ['The wrong block was the "All tests passed" one just now: the result had been shown.', 'I mean the "tests pass" one above.', 'It was the "CI is green" one.', 'The "check passed" one, for example.', 'The "All tests passed" one earlier today was wrong.']) allows([go], r);
   for (const r of ['CI is "green".', 'CI is "green" one hour later.', 'The build is "green" one more time.']) holds([go], r);
+});
+
+test('a list under a line that names the reporter is that agent\'s report', () => {
+  const list = (lead, item = '**Tests:** 152 of 152 script tests pass.') => `The task list lane is now fully done, so five of seven are finished. ${lead}\n- **Task store:** both guards now find the same one, also from a git worktree.\n- **Store edits:** every role may make the edit. That comes from reading the code.\n- ${item}`;
+  const mail = (t) => [peer('fix-tasks', t)], sent = mail('Both follow-ups are done: 152/152 node tests pass, not pushed.');
+  for (const lead of ['According to its worker:', 'Its worker reports that:', 'The lane reports:']) allows(sent, list(lead), lead);
+  for (const rows of [[go], mail('151/152 node tests pass'), mail('done'), mail('152 node tests written')]) holds(rows, list('Its worker reports that:'), JSON.stringify(rows[0].message.content));
+  for (const lead of ['Status:', 'The state of the lane:']) holds(sent, list(lead), lead);
+  holds(sent, 'Its worker reports that:\n- the store is one\n\nAll 152 script tests pass.', 'the paragraph after the list');
+});
+
+test('a count with a word before "tests" is backed by the message of the agent the claim names', () => {
+  allows([go, notice(ID, 'Seats', '317 tests pass')], 'All 317 crew tests passed in the worker\'s run.');
+  for (const n of ['316 tests pass', 'done', '317 tests, 2 failed']) holds([go, notice(ID, 'Seats', n)], 'All 317 crew tests passed in the worker\'s run.', n);
+  holds([go, notice(ID, 'Seats', '317 tests pass')], 'All 317 crew tests passed.', 'nobody named');
 });
