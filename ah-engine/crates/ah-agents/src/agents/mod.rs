@@ -366,7 +366,8 @@ pub struct Agent {
     pub parent: String,
     /// A readable name.
     pub name: String,
-    /// The name its launch gave it (a subagent's `name` is its description): a task owner may use either.
+    /// Its other names, one per line: the name its launch gave it (a subagent's `name` is its description), or the title and id of the
+    /// Orca chat that runs it. A task owner may use any of them.
     #[serde(default)]
     pub alias: String,
     /// Its working directory.
