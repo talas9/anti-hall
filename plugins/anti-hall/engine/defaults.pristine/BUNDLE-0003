@@ -565,7 +565,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	96035	316b2f0ed4655dee203501d4f8e819fd82305aa6fea11dea4c44a467182ab761
+ctxbudget.toml	95878	26b869b351be663e9674ca6514dd72dae6fb9837592fbcc940d4b74ce36ae421
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -825,7 +825,7 @@ value = " Defer non-urgent heavy work until the next reset."
 
 [ctxbudget.lc_downshift]
 doc = "The main-model downshift text at the end of the directive."
-value = "Main-model downshift: if the main agent is on the flagship model (Claude Opus or Codex frontier category), switch it to the cheaper 1M-context variant to use less of the shared Claude pool (a cheaper model draws it down more slowly) — Claude → Sonnet (1M context), Codex → the workhorse category's 1M-context model (resolve the slug from the live catalog; never pin one). NEVER downshift to a smaller-context model (e.g. a fast-category model may have well under 1M context) — check the catalog's context window first. Keep the flagship for delegated hard-reasoning subagents and on-demand escalation. The agent cannot self-switch models (/model is a user action) — SURFACE this recommendation to the user; under an orchestration layer that can set the model (OMC/OMX), route main accordingly."
+value = "Main-model downshift: you cannot switch your own model (/model is a user action), so tell the user: if the main agent is on the flagship model (Claude Opus or Codex frontier category), switch to the cheaper 1M-context variant, which draws the shared pool down more slowly: Claude → Sonnet (1M context), Codex → the workhorse category's 1M-context model (slug from the live catalog; never pin one). An orchestration layer that can set the model (OMC/OMX) routes main itself. NEVER downshift to a smaller-context model; check the catalog's context window first. Keep the flagship for delegated hard-reasoning subagents and on-demand escalation."
 
 [ctxbudget.ups_line]
 doc = "The stdout line of a UserPromptSubmit hook that injects {text} (already JSON-quoted), newline included."

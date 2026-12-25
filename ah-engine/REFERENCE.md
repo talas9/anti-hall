@@ -4223,7 +4223,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.lc_bucket_trip` | `5h, weekly, sonnetWeekly` |  |  | The name each tripped bucket has in the directive reason, parallel to lc_bucket_pct. |
 | `ctxbudget.lc_codex` | `Conserve Codex usage. Finish the current step and avoid starting extra helpers.` |  |  | The conservation directive for the Codex account. Window names come from its own rollout. |
 | `ctxbudget.lc_dedupe_key` | `limit-conserve` |  |  | The emit-dedupe key of the limit-conservation directive. |
-| `ctxbudget.lc_downshift` | `Main-model downshift: if the main agent is on the flagship model (Claude Opus...` |  |  | The main-model downshift text at the end of the directive. |
+| `ctxbudget.lc_downshift` | `Main-model downshift: you cannot switch your own model (/model is a user acti...` |  |  | The main-model downshift text at the end of the directive. |
 | `ctxbudget.lc_guard` | `limit-conserve` |  |  | The guard name the limit-conservation directive carries . |
 | `ctxbudget.lc_instead` | `route routine execution to Codex or cheaper Claude helpers.` |  |  | The start of the Do instead line of the directive (the reset clause and the downshift text follow). |
 | `ctxbudget.lc_keepalive_turns` | `0` |  | turns | The emit-dedupe keepalive of the directive: an unchanged, delivered directive is re-sent after this many turns. 0 = state-only, never re-sent while delivered: the directive is said when conservation turns on (or its reason changes, or the context was lost) and once more, as lc_off, when it turns off. |
