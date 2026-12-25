@@ -748,8 +748,8 @@ doc = "Regex (case-insensitive) of a spawn description that names a review of so
 value = '''\b(?:re-?)?reviews?\b[^\n]{0,40}?(?:\b(?:prs?|pull\s+requests?|diffs?|commits?|branch(?:es)?)\b|#\d+)'''
 
 [model_routing.title_write_re]
-doc = "Regex (case-insensitive) of a write verb where a spawn description gives its order (at the start, after punctuation or a dash, or after and, then, to): the title says to change something, so review_object_any_re does not decide it."
-value = '''(?:^\s*|[:;,.(]\s*|\s[-–—]\s+|\b(?:and|then|to)\s+)(?:write|edit|modify|commit|push|refactor|implement|migrate|apply|patch|fix|install|deploy|add|update|remove|delete|rename|create|change|set|bump|rotate|address|resolve|handle|build|make|improve|rework)\b'''
+doc = "Regex (case-insensitive) of a write verb where a spawn description gives its order (at the start or after and, then, to; after punctuation or a dash too, except the words that are also nouns there: commit, patch, change), followed by a space, punctuation or the end: the title says to change something, so review_object_any_re does not decide it."
+value = '''(?:(?:^\s*|\b(?:and|then|to)\s+)(?:write|edit|modify|push|refactor|implement|migrate|apply|fix|install|deploy|add|update|remove|delete|rename|create|set|bump|rotate|address|resolve|handle|build|make|improve|rework|commit|patch|change)|(?:[:;,.(]\s*|\s[-–—]\s+)(?:write|edit|modify|push|refactor|implement|migrate|apply|fix|install|deploy|add|update|remove|delete|rename|create|set|bump|rotate|address|resolve|handle|build|make|improve|rework))(?:[\s.,;!)]|$)'''
 
 [model_routing.path_write_re]
 doc = "Regex (case-insensitive) of an instruction to write or save something to or as a path ('write your notes to /tmp/n.md', 'save the scripts as ./measure'): a writing brief, so the row-6 Explore hint is withheld whatever read-only words the brief quotes. The verb must stand in instruction position (start of a line or clause, or after then, and, also, please, must or should), so a search for 'the functions that write to ~/x' or a 'do not write' line is not one. Switched with model_routing.explore_exec_setting."
