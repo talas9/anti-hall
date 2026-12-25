@@ -324,14 +324,14 @@ doc = "A word that starts a new noun phrase: seen after a counted word, the gap 
 value = '^(?:the|a|an)$'
 
 [claim_evidence.suppress]
-doc = "Why a claim hit is not a claim, in the order checked: reason = the label written to the log, list = the config key of the pattern list (matched against the clause before the hit), reach = the config key of the most counted words allowed between a list hit and the claim (gap_skip_re words are free; gap_restart_re after a counted word ends the reach). idiom (optional) = the config key of a regex matched against the text between a list hit and the claim: a match makes that hit an idiom that covers nothing. chain = true: a claim that follows a claim this row covered, in the same clause with at most claim_evidence.reach_consequent counted words between them, is that condition's consequent and is covered too ('If CI is green the change is merged by the bot'). Every hit of every list is tried; the first row with a hit in reach names the reason."
+doc = "Why a claim hit is not a claim, in the order checked: reason = the label written to the log, list = the config key of the pattern list (matched against the clause before the hit), reach = the config key of the most counted words allowed between a list hit and the claim (gap_skip_re words are free; gap_restart_re after a counted word ends the reach). idiom (optional) = the config key of a regex matched against the text between a list hit and the claim: a match makes that hit an idiom that covers nothing. relay = true: the row does not cover a claim with a count that relays a role (relay_res, relay_after_res); that claim is compared with the role's message. chain = true: a claim that follows a claim this row covered, in the same clause with at most claim_evidence.reach_consequent counted words between them, is that condition's consequent and is covered too ('If CI is green the change is merged by the bot'). Every hit of every list is tried; the first row with a hit in reach names the reason."
 value = [
   { reason = "negated", list = "claim_evidence.neg_res", reach = "claim_evidence.reach_verb" },
   { reason = "negated", list = "claim_evidence.neg_subject_res", reach = "claim_evidence.reach_subject", idiom = "claim_evidence.no_idiom_re" },
   { reason = "future", list = "claim_evidence.modal_res", reach = "claim_evidence.reach_verb" },
   { reason = "future", list = "claim_evidence.future_res", reach = "claim_evidence.reach_clause", idiom = "claim_evidence.opener_idiom_re", idiom_strict = "claim_evidence.opener_filler_re", chain = true },
   { reason = "hedged", list = "claim_evidence.hedge_res", reach = "claim_evidence.reach_clause" },
-  { reason = "reported", list = "claim_evidence.reported_res", reach = "claim_evidence.reach_clause", noun_before = "claim_evidence.noun_before_re", compound = "claim_evidence.compound_after_re" },
+  { reason = "reported", relay = true, list = "claim_evidence.reported_res", reach = "claim_evidence.reach_clause", noun_before = "claim_evidence.noun_before_re", compound = "claim_evidence.compound_after_re" },
   { reason = "criterion", list = "claim_evidence.criterion_res", reach = "claim_evidence.reach_clause" },
   { reason = "purpose", list = "claim_evidence.purpose_res", reach = "claim_evidence.reach_clause" },
   { reason = "instruction", list = "claim_evidence.instruction_res", reach = "claim_evidence.reach_clause" },
@@ -361,7 +361,7 @@ value = [
 ]
 
 [claim_evidence.relay_after_res]
-doc = "Attribution markers that FOLLOW a claim in its own sentence: '(worker report: analyze clean)', ', according to the helper', ', the lane reports.'. They cover only the claim nearest before them, only when nothing of claim_evidence.relay_break_res or relay_after_gap_res stands between, and only a claim without a test count: a count needs the named agent's own message (claim_evidence.attribution_res). The marker must end its clause, so '(worker report pending)' and '(no worker report)' cover nothing. Empty list turns it off. Regular expressions, case-insensitive, matched against the sentence text after the claim."
+doc = "Attribution markers that FOLLOW a claim in its own sentence: '(worker report: analyze clean)', ', according to the helper', ', the lane reports.'. They cover only the claim nearest before them, only when nothing of claim_evidence.relay_break_res or relay_after_gap_res stands between, A claim with a test count is not cleared by them (nor by relay_res): it needs the named agent's own message stating that count. The marker must end its clause, so '(worker report pending)' and '(no worker report)' cover nothing. Empty list turns it off. Regular expressions, case-insensitive, matched against the sentence text after the claim."
 value = [
   '\((?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:\x27s)?\s+(?:reports?|mail|message|notes?|results?)\s*[:,)]',
   '(?:^|[,\s(])\s*(?:as\s+)?(?:according\s+to|per|reported\s+by|relayed\s+by)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:\x27s\s+(?:report|mail|message))?\s*(?:[.,;)]|$)',
@@ -702,7 +702,7 @@ value = [
 
 [claim_evidence.attribution_filler_re]
 doc = "Words of an attribution (claim_evidence.attribution_res) that name nobody. Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:the|a|an|its|their|that|this|own|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?)$'
+value = '^(?:the|a|an|its|their|that|this|own|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?|as|from|says?|said|states?|stated|claims?|claimed|relays?|replied|replies|wrote|writes|mailed|messaged|sent|confirms?|confirmed|mails?|messages?|notes?|reply|summary|handover)$'
 
 [claim_evidence.possessive_re]
 doc = "The possessive ending dropped from a word of an attribution before it is compared with a sender's name ('Hopper's'). Rust regular expression."

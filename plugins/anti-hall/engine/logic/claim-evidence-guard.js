@@ -189,9 +189,10 @@ function ceLabelled(sent, hit) {
 // claim_evidence.suppress whose list hits the claim's clause within that row's reach (counted words between the hit and the claim) and
 // not as an idiom, the consequent of a claim a chain row covered (`prev`: {end, start} of that claim and of its clause), or an honest
 // label next to the claim in its own sentence. A second predicate, an unknown connector or a second phrase between them ends the reach.
-function ceReason(sent, hit, prev) {
+function ceReason(sent, hit, prev, relayed) {
   var sup = ah.cfg('claim_evidence.suppress'), from = ceStart(sent, hit[0]), head = ceBlankBrackets(sent.slice(0, hit[0])).slice(from);
   for (var i = 0; i < sup.length; i++) {
+    if (relayed && sup[i].relay === true) continue; // a counted relay of a role is compared with the role's message (ceAttributedBacks)
     if (ceInReach(ah.cfg(sup[i].list), head, ah.cfgNum(sup[i].reach), sup[i])) return { reason: sup[i].reason, chain: sup[i].chain === true };
   }
   var aft = ah.cfg('claim_evidence.suppress_after'), tail = sent.slice(hit[1]);
@@ -254,9 +255,8 @@ function ceRelayed(sent, a, scan, at) {
 }
 
 // True when an attribution right after the claim names who reported it (claim_evidence.relay_after_res): '... (worker report: ...)', '...,
-// according to the helper'. Only a claim without a test count, and only the claim nearest before the marker (relay_break_res, relay_after_gap_res).
-function ceRelayedAfter(sent, hit, row) {
-  if (row.counts === true && ceClaimCount(sent.slice(hit[0], hit[1])) !== null) return false;
+// according to the helper'. Only the claim nearest before the marker (relay_break_res, relay_after_gap_res).
+function ceRelayedAfter(sent, hit) {
   var tail = sent.slice(hit[1]), brk = ah.cfg('claim_evidence.relay_break_res').concat(ah.cfg('claim_evidence.relay_after_gap_res'));
   return ah.cfg('claim_evidence.relay_after_res').some(function (re) {
     var m = ah.re.find(re, 'i', tail);
@@ -318,17 +318,21 @@ function ceFindClaims(scan, seen, max) {
     hits.sort(function (x, y) { return x[0] - y[0] || x[2] - y[2]; });
     var prev = null;
     for (var h = 0; h < hits.length; h++) {
-      var why = ceReason(sents[k], hits[h], prev), quote = sents[k].slice(hits[h][0], hits[h][1]), row = rows[hits[h][2]];
+      var quote = sents[k].slice(hits[h][0], hits[h][1]), row = rows[hits[h][2]];
+      // a claim with a count is never cleared by a relay: it is compared with what the named agent sent (claim.relayed)
+      var counted = row.counts === true && (ceClaimCount(quote) !== null || ceNearCount({ sent: sents[k], hit: hits[h] }) !== null);
+      var relay = ceRelayed(sents[k], hits[h][0], scan, at[k].at) || ceRelayedAfter(sents[k], hits[h]), relayed = counted && relay;
+      var why = ceReason(sents[k], hits[h], prev, relayed);
       if (why === null) {
         if (scoped === null) scoped = ceAttributedUnverified(ceScope(scan, at[k].at));
         if (scoped) why = { reason: ah.cfg('claim_evidence.attributed_reason'), chain: false };
       }
-      if (why === null && (ceRelayed(sents[k], hits[h][0], scan, at[k].at) || ceRelayedAfter(sents[k], hits[h], row) || ceRoleTests(sents[k], hits[h]))) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
+      if (why === null && !counted && (relay || ceRoleTests(sents[k], hits[h]))) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
       if (why === null && ceConditionItem(scan, at[k].at + hits[h][0])) why = { reason: ah.cfg('claim_evidence.condition_reason'), chain: false };
       if (why === null) {
         // words two rows share ('the process is live') are one claim: the first row's
         if (out.some(function (c) { return c.at === k && c.hit[1] > hits[h][0]; })) continue;
-        out.push({ row: ceRowFor(row, quote), quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan });
+        out.push({ row: ceRowFor(row, quote), quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan, relayed: relayed });
         if (out.length >= max) return out;
         continue;
       }
@@ -556,17 +560,25 @@ function ceLeadIn(scan, at) {
 // Whom the claim's own sentence, or the line that leads into its list, names as the source of its result (claim_evidence.attribution_res, with
 // no relay_break_res word between the two): {names, role}, names empty for a bare role ('the worker's run'), role true when the words name a
 // role; null when nobody is named.
+// A relayed claim is also sourced by the relay markers themselves (relay_res, relay_after_res), in its sentence, lead-in or heading.
 function ceSource(claim) {
-  var own = ceSourceIn(claim.sent, claim.hit);
+  var list = ah.cfg('claim_evidence.attribution_res');
+  if (claim.relayed) list = list.concat(ah.cfg('claim_evidence.relay_res'), ah.cfg('claim_evidence.relay_after_res'));
+  var own = ceSourceIn(claim.sent, claim.hit, list);
   if (own !== null) return own;
-  var g = ceLeadIn(claim.scan, claim.off + claim.hit[0]);
-  if (g.lead === '') return null;
-  var a = g.lead.length + 1 + g.own.length;
-  return ceSourceIn(g.lead + '\n' + g.own + claim.quote, [a, a + claim.quote.length]);
+  var at = claim.off + claim.hit[0], g = ceLeadIn(claim.scan, at), lead = g.lead, mine = g.own;
+  if (lead === '' && claim.relayed) {
+    // the heading line directly above the claim's paragraph (ceRelayed)
+    var ps = ceParaStart(claim.scan, at), head = claim.scan.slice(0, ps).replace(/\s+$/, '').split('\n').pop();
+    if (ps > 0 && ah.re.find(ah.cfg('claim_evidence.heading_line_re'), '', head)) { lead = head; mine = claim.scan.slice(ps, at); }
+  }
+  if (lead === '') return null;
+  var a = lead.length + 1 + mine.length;
+  return ceSourceIn(lead + '\n' + mine + claim.quote, [a, a + claim.quote.length], list);
 }
 
-function ceSourceIn(sent, hit) {
-  var list = ah.cfg('claim_evidence.attribution_res'), brk = ah.cfg('claim_evidence.relay_break_res'), role = ah.cfg('claim_evidence.attribution_role_re');
+function ceSourceIn(sent, hit, list) {
+  var brk = ah.cfg('claim_evidence.relay_break_res'), role = ah.cfg('claim_evidence.attribution_role_re');
   for (var i = 0; i < list.length; i++) {
     var all = ah.re.findAll(list[i], 'i', sent);
     for (var j = 0; j < all.length; j++) {
@@ -998,6 +1010,10 @@ function ceEarlierCmd(claim, st, tools) {
 // and by what other agents sent, whenever it came (ceEarlierBacks, ceHelperBacks, ceAttributedBacks, ceMergedBacks). In a recap the calls are
 // earlier ones, so a test result (a `counts` row) needs the strict checks: a count its runner line, a bare one a run with no change after it.
 function ceBacked(claim, st, tools, cmds, recap) {
+  if (claim.relayed) {
+    var said = ceClaimCount(claim.quote) || ceNearCount(claim);
+    return ceAttributedBacks(st, claim, said) ? ceOk('claim_evidence_source_ok', 'source', 'attributed') : false;
+  }
   var strict = recap && claim.row.counts === true;
   if (tools > 0 && strict && ceClaimCount(claim.quote) === null && ceEarlierCmd(claim, st, tools)) return true;
   if (tools > 0 && !strict) {

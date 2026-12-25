@@ -350,3 +350,17 @@ test('a count with a word before "tests" is backed by the message of the agent t
   for (const n of ['316 tests pass', 'done', '317 tests, 2 failed']) holds([go, notice(ID, 'Seats', n)], 'All 317 crew tests passed in the worker\'s run.', n);
   holds([go, notice(ID, 'Seats', '317 tests pass')], 'All 317 crew tests passed.', 'nobody named');
 });
+
+// ---- holes of the T-1187 relaxations ----
+test('a count under a relay needs the named agent\'s message that states it', () => {
+  const list = (lead) => `The lane is done. ${lead}\n- A.\n- **Tests:** 152 of 152 script tests pass.`;
+  const said = [go, peer('fix lane', '152 of 152 node tests pass')];
+  for (const r of [list('According to its worker:'), list('Its worker reports that:'), list('The lane reports:'), 'The lane reports 152 of 152 tests pass.', 'Lane A reports 152 tests passed.',
+    'According to the lane, 152 tests passed.', '## Lane A reports\n\n152 tests passed.', 'The reviewer\'s mail says 152 tests passed.', 'The lane reports all 152 script tests passed.']) {
+    holds([go], r, 'no message: ' + r);
+    holds([go, peer('fix lane', '151 of 151 tests pass')], r, 'another figure: ' + r);
+    allows(said, r);
+  }
+  holds([go, ...bash('npm test', '152 passed')], 'The lane reports 152 tests passed.', 'the own run is not the lane\'s message');
+  for (const r of ['The lane reports all tests pass.', 'Codex reports: test passed.', 'Lane-reported results; I haven\'t re-run them yet.\n\n- tests pass: 410/410']) allows([go], r);
+});
