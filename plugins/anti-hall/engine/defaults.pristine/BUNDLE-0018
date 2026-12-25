@@ -511,7 +511,7 @@ doc = "The override of the tab-close block."
 value = "skip the host-command guard only on the owner's explicit instruction"
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	158353	7c5141ad77f484c67dc149ce76486263abc3bdd2f21f817e03c888a232a92c3f
+task_guards.toml	158863	c176c3c96266cf3c3d706114b3e3442b0d8a5cf6e55407f1b53542601e20b6ed
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2231,8 +2231,8 @@ doc = "Regex source (multiline) of a written ledger entry for one task: a headin
 value = '^#+\s*Task\s*#?{id}(?![0-9A-Za-z])'
 
 [done_order.entry_tn_re]
-doc = "Regex source (multiline, case-insensitive) of a written ledger entry that names a task by the number of its subject (T-1186): one line with T-{n} and the word done or Cause. {n} is the number. A row the engine appends itself (task_id=...) is not an entry."
-value = '^(?!.*task_id=)(?=.*(?<![0-9A-Za-z-])T-{n}(?![0-9A-Za-z]))(?=.*(?<![0-9A-Za-z_-])(?:done|Cause)(?![0-9A-Za-z_-]))'
+doc = "Regex source (multiline, case-insensitive) of a written ledger entry that names a task by the number of its subject (T-1186): T-{n} at the start of its line (after a quote mark, bullet, heading, checkbox, date, time or `Task`; alone or in a list such as T-1/T-{n}), then the word done or Cause with no other T-number between; or `done: T-{n}` at the start. {n} is the number. A row the engine appends itself (task_id=...) is not an entry."
+value = '^(?!.*task_id=)[ \t]*(?:>[ \t]*)?(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+)?(?:\[[ x~]\][ \t]*)?(?:\d\d\d\d-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?Z?)?[ \t]*(?:[-:|·—][ \t]*)?)?(?:\d\d:\d\dZ?[ \t]+)?(?:\*\*)?(?:Task[ \t]+)?(?:done[ \t]*[:—-][ \t]*(?:T-\d+[ \t]*[/,&+][ \t]*)*T-{n}(?![0-9A-Za-z])|(?:T-\d+[ \t]*[/,&+][ \t]*)*T-{n}(?![0-9A-Za-z])(?:[ \t]*[/,&+][ \t]*T-\d+)*(?:(?!T-\d)[^\n]){0,400}?(?<![0-9A-Za-z_-])(?:done|Cause)(?![0-9A-Za-z_-]))'
 
 [done_order.num_after_min]
 doc = "Where the minutes a completed task may stay in the list before the first order are read from (guards.doneOrderAfterMin, default 10). The age counts from the first time the engine saw the task done (the completion itself, or the first prompt or Stop that found it)."
