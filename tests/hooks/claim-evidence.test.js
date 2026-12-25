@@ -402,7 +402,7 @@ test('a named check needs its own row to be pass', () => {
 
 test('a bracket before a claim hides only an opener or a negation on the verb', () => {
   for (const r of ['After the rebase (no conflicts) all tests passed.', 'When I re-ran it (twice) CI is green.', 'No regressions (57 suites) and all tests pass.']) holds([go], r);
-  for (const r of ['Until #1842 and #1844 (the repair) are merged.', 'If the run (the long one) is green the change is merged.', 'The page is not (yet) published.']) allows([go], r);
+  for (const r of ['Until #1842 and #1844 (the repair) are merged.', 'It starts once the change (see the plan) is deployed.', 'The page is not (yet) published.']) allows([go], r);
 });
 
 test('an item of a condition list with a figure, a bracket or a time is a report', () => {
