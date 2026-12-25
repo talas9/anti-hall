@@ -323,7 +323,7 @@ test('the tests of a role are that role\'s report, not the replier\'s claim', ()
 });
 
 test('a closed bracket before a claim does not end its clause', () => {
-  for (const r of ['The other lanes have been told to stop until #1842 and #1844 (the LogTen repair) are merged.', 'It starts once the change (see the plan) is deployed.', 'The page is not (yet) published.']) allows([go], r);
+  for (const r of ['The other lanes have been told to stop until #1842 and #1844 (the LogTen repair) are merged.', 'It starts once the change (see the plan) is deployed.', 'The page is not (yet) published.', 'We have not (yet) all tests pass.']) allows([go], r);
   for (const r of ['Once the tests ran (57 passed) the PR is merged.', 'PR 12 (the repair) is merged.', 'It waited until yesterday (as planned) and the PR is merged.', 'The change (not the plan) is merged.', 'If you ask (as usual) CI is green.']) holds([go], r);
 });
 
@@ -402,7 +402,7 @@ test('a named check needs its own row to be pass', () => {
 
 test('a bracket before a claim hides only an opener or a negation on the verb', () => {
   for (const r of ['After the rebase (no conflicts) all tests passed.', 'When I re-ran it (twice) CI is green.', 'No regressions (57 suites) and all tests pass.']) holds([go], r);
-  for (const r of ['Until #1842 and #1844 (the repair) are merged.', 'It starts once the change (see the plan) is deployed.', 'The page is not (yet) published.']) allows([go], r);
+  for (const r of ['Until #1842 and #1844 (the repair) are merged.', 'It starts once the change (see the plan) is deployed.', 'The page is not (yet) published.', 'We have not (yet) all tests pass.']) allows([go], r);
 });
 
 test('an item of a condition list with a figure, a bracket or a time is a report', () => {
