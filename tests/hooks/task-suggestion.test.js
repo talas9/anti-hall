@@ -285,7 +285,7 @@ test('T-1184: a second backlog line is refused with nothing to do while the guar
   const kept = h.ctx.twBacklogLine(h.saved('s1'), {});
   h.ctx.liveTasks = [{ id: '8', content: kept, status: 'pending' }];
   const r = h.create('T-∞ Backlog: my own words');
-  assert.equal(r.instead, cfg['task_window.instead_backlog_kept']);
+  assert.ok(r.instead.startsWith(cfg['task_window.instead_backlog_kept'] + ' '), r.instead);
   assert.ok(r.what.includes('8'));
   h.ctx.liveTasks = [{ id: '8', content: INDEX, status: 'pending' }];
   assert.ok(h.create(kept).instead.includes('taskId=8'));
@@ -511,4 +511,24 @@ test('T-1184: a checkout that has its own store, or is not below the workspace, 
   other.seed('old', [row(5, 'Saved one', { state: 'window' })]);
   assert.equal(other.from('/other', 'T-9 [P1] New'), null);
   assert.deepEqual(other.stores(), [at('/other', 's1')]);
+});
+
+test('T-1184: a refused second backlog line says how to correct a finished task it names, and the correction holds', () => {
+  const sid = '0a1b2c3d-1111-2222-3333-444455556666';
+  for (const [line, step] of [[null, 'go on without it'], [INDEX, 'TaskUpdate taskId=8']]) {
+    const h = hygiene(context());
+    h.seed(sid, [row(7, 'Shipped already', { p: 0 }), row(9, 'Still open')]);
+    const content = line || h.ctx.twBacklogLine(h.saved(sid), {});
+    h.ctx.liveTasks = [{ id: '8', content, status: 'pending' }];
+    const reason = rendered(h, 'T-∞ Backlog: my own words');
+    const path = '/r/' + cfg['task_window.store_dir'].join('/') + '/' + sid + '.json';
+    assert.ok(reason.includes(step) && reason.includes('set its row\'s state to "done" in ' + path), reason);
+    const st = h.saved(sid);
+    st.tasks[0].state = 'done';
+    h.files[path] = JSON.stringify(st);
+    h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: true });
+    h.ctx.twPost({ session_id: sid, transcript_path: '/t', cwd: '/r' }, 'TaskUpdate', { taskId: '8' }, []);
+    assert.equal(h.saved(sid).tasks.find((r) => r.n === 7).state, 'done', 'the edit is not undone');
+    assert.ok(h.ctx.twBacklogLine(h.saved(sid), {}).includes('next: T-9 '));
+  }
 });

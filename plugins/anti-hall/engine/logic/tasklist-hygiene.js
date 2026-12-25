@@ -654,6 +654,16 @@ function twPre(p, tool, inp) {
   return typeof r === 'object' && typeof r.notice === 'string' && Object.keys(r).length === 1 ? { notice: box.note + ' ' + r.notice } : r;
 }
 
+// A refused second backlog line. The line is rendered from the store, so a finished task it still names is corrected there (T-1184):
+// the refusal says how, with the file, when there is one.
+function twBacklogRefusal(p, sid, what, instead) {
+  var sp = twStorePath(p, sid), path = sp === null ? null : sp.root + '/' + sp.rel;
+  if (path === null || ah.fs.kind(path) === null) return twBlock('block_backlog_dup', what, instead);
+  var refusal = twBlock('block_backlog_dup', what, instead + ' ' + twR('backlog_correct', { done: twStates().done, path: path }));
+  refusal.keepInstead = true; // the path is read in the line itself, whole
+  return refusal;
+}
+
 // The PreToolUse rules: a refusal {what, instead, extra}, a notice {notice} or null (allow).
 function twPreRun(p, tool, inp, box) {
   if (!twOn()) return null;
@@ -700,8 +710,8 @@ function twPreRun(p, tool, inp, box) {
     live.forEach(function (t) { if (String(t.id) !== id && twIsBacklog(t.content) && ah.cfg('taskstate.open_statuses').indexOf(tk.statusLc(t)) >= 0) other = t; });
     // the line the projection keeps is told as such: nothing is left to do about it
     var seen = other === null ? null : twSeen(p, sid, now);
-    if (seen !== null && other.content === twBacklogLine(seen, twLiveNs(live.filter(tk.isOpen)))) return twBlock('block_backlog_dup', twR('what_backlog_kept', { id: String(other.id) }), twC('instead_backlog_kept'));
-    if (other !== null) return twBlock('block_backlog_dup', twR('what_backlog_dup', { id: String(other.id) }), twR('instead_backlog_dup', { id: String(other.id) }));
+    if (seen !== null && other.content === twBacklogLine(seen, twLiveNs(live.filter(tk.isOpen)))) return twBacklogRefusal(p, sid, twR('what_backlog_kept', { id: String(other.id) }), twC('instead_backlog_kept'));
+    if (other !== null) return twBacklogRefusal(p, sid, twR('what_backlog_dup', { id: String(other.id) }), twR('instead_backlog_dup', { id: String(other.id) }));
   }
   if (!isCreate && target !== null && twIsBacklog(target.content)) return null; // the backlog line's own updates
   // an in-progress task names its owner
