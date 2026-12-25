@@ -1781,3 +1781,7 @@ value = "extra installed file: {path}"
 [msg.updater_changed_installed]
 doc = "An installed live-bundle file is missing or differs from its staged bytes or symlink target. Placeholder: path."
 value = "changed installed file: {path}"
+
+[guardkit.heredoc_stdin_words]
+doc = "Commands, besides the shells and roles.script_words, that run a heredoc body given to them: a heredoc in their command is judged as commands, not as text."
+value = ["source", ".", "ssh"]
