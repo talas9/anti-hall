@@ -8,8 +8,9 @@ const test = require('node:test');
 const { config, guards, load } = require('./common/guard_logic.cjs');
 const { session } = require('../../tests/hooks/support/clear-host.js');
 
-const HOME = '/Users/somebody';
-const FILE = ('/Users/somebody/Projects/' + 'a-long-workspace-name/'.repeat(8)).slice(0, 100) + '/.anti-hall/handovers/2030-01-01/';
+const HOME = '/Users/someone';
+const ID = '01234567-89ab-cdef-0123-456789abcdef';
+const FILE = ('/Users/someone/Projects/' + 'a-long-workspace-name/'.repeat(8)).slice(0, 100) + '/.anti-hall/handovers/2030-01-01/';
 const PATH = FILE + 's'.repeat(160 - FILE.length - '/HANDOVER-2.md'.length) + '/HANDOVER-2.md';
 const LIMIT = config('guardkit.limits').order;
 // the Codex forms keep this much room for a longer path or line
@@ -28,7 +29,7 @@ function order(surface, codex, via) {
     canClear: () => surface === 'chat', orcaChat: () => surface === 'chat' || surface === 'orca', finishes: () => surface === 'child',
     ownChat: () => null, doneRole: () => 'primary',
   });
-  const payload = { session_id: '01234567-89ab-cdef-0123-456789abcdef', ...(codex ? { turn_id: 't1' } : {}) };
+  const payload = { session_id: ID, ...(codex ? { turn_id: 't1' } : {}) };
   const out = ctx.cb.fire({ pct: 90, used: 180000, max: 200000 }, via, payload, { child: surface === 'child', pointTokens: 140000, pointVia: via }, PATH);
   return { out, line: ctx.text.plain(ctx.cb.clearLine(payload, PATH)) };
 }

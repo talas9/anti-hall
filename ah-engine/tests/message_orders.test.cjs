@@ -47,11 +47,13 @@ function runtime(env = {}) {
   return { files, entry, context };
 }
 const name = (id) => `.anti-hall/block-details/${guard}-${id}.md`;
+const A = 'aaaaaaaa-1111-2222-3333-444444444444';
+const B = 'bbbbbbbb-1111-2222-3333-444444444444';
 
 test('two sessions give two details files and the message names the whole path', () => {
   const r = runtime();
-  const a = r.entry({ session_id: 'aaaaaaaa-1111-2222-3333-444444444444' }, {}, 'Stop');
-  const b = r.entry({ session_id: 'bbbbbbbb-1111-2222-3333-444444444444' }, {}, 'Stop');
+  const a = r.entry({ session_id: A }, {}, 'Stop');
+  const b = r.entry({ session_id: B }, {}, 'Stop');
   assert.deepEqual(Array.from(r.files.keys()), [name('aaaaaaaa-1111-2222-3333-44444444'), name('bbbbbbbb-1111-2222-3333-44444444')]);
   assert.ok(a.includes(`(details: ~/${name('aaaaaaaa-1111-2222-3333-44444444')})`), a);
   assert.ok(b.includes(`(details: ~/${name('bbbbbbbb-1111-2222-3333-44444444')})`), b);
