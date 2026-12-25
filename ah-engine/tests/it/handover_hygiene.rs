@@ -577,7 +577,7 @@ fn the_session_start_advisory_names_the_problem_once_and_stays_silent_when_clean
     let ctx = v["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
     assert_eq!(v["hookSpecificOutput"]["hookEventName"], "SessionStart");
     assert!(ctx.contains("handover hygiene") && ctx.contains("ah-engine handovers index --project") && ctx.contains("out of date"), "{ctx}");
-    let details = std::fs::read_to_string(w.dir.join("home/.anti-hall/block-details/handover-hygiene-session.md")).unwrap();
+    let details = std::fs::read_to_string(w.dir.join("home/.anti-hall/block-details/handover-hygiene-s-1.md")).unwrap();
     assert!(details.contains("ah-engine handovers index"), "{details}");
     // the same problem set is not repeated on the next session
     assert_eq!(session_start(&w), (String::new(), 0));

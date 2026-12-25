@@ -52,7 +52,7 @@ fn run_from(fx: &Fx, cwd: &str, tool: &str, input: Value, env: &[(&str, &str)]) 
     let p = json!({"tool_name": tool, "tool_input": input, "cwd": cwd, "session_id": "s1", "hook_event_name": "PreToolUse"});
     let v = format!("{:?}", ah_engine::script::run_forced("chain-of-command-guard", &p, &json!({}), "PreToolUse", &RequestEnv::from_pairs(pairs)));
     // a long order is cut on the block line and saved whole in the details file under the scratch home: read it with the verdict
-    let details = format!("{}/.anti-hall/block-details/chain-of-command-guard-session.md", fx.h);
+    let details = format!("{}/.anti-hall/block-details/chain-of-command-guard-s1.md", fx.h);
     let saved = std::fs::read_to_string(&details).unwrap_or_default();
     std::fs::remove_file(&details).ok();
     format!("{v}\n{saved}")
@@ -485,7 +485,7 @@ fn the_owners_own_turn_lifts_both_parts_and_nothing_else_does() {
             p[k] = v.clone();
         }
         let v = format!("{:?}", ah_engine::script::run_forced("chain-of-command-guard", &p, &json!({}), "PreToolUse", &RequestEnv::from_pairs(pairs)));
-        std::fs::remove_file(format!("{}/.anti-hall/block-details/chain-of-command-guard-session.md", fx.h)).ok();
+        std::fs::remove_file(format!("{}/.anti-hall/block-details/chain-of-command-guard-{sid}.md", fx.h)).ok();
         v.contains("Block(")
     };
     let edit = |extra: Value, env: &[(&str, &str)]| call("Edit", json!({"file_path": format!("{}/ws-1/src/a.rs", fx.h)}), extra, env);

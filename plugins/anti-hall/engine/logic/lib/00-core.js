@@ -6,6 +6,17 @@
 'use strict';
 // The engine returns `undefined` for an absent optional value; the API gives `null`.
 function ahNull(v) { return v === undefined ? null : v; }
+// The hook payload's session id during the running check call, '' outside one or when the payload carries none. A runtime serves many
+// sessions, so it is set on entry and cleared on every way out (a thrown error too).
+var ahCall = { session: '' };
+// The check's entry as the engine registers it (script.check_scope, script.module_entry): it only remembers the id around the call.
+function ahEntry(f) {
+  return function (p) {
+    var sid = p && typeof p.session_id === 'string' ? p.session_id : '';
+    ahCall.session = sid;
+    try { return f.apply(this, arguments); } finally { ahCall.session = ''; }
+  };
+}
 // Node turns a lone surrogate into U+FFFD when it encodes a string to UTF-8 (a hash, a file write); the host cannot take one.
 var ahWfRe = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 function ahWf(t) { return typeof t === 'string' ? t.replace(ahWfRe, '\ufffd') : t; }
@@ -389,7 +400,11 @@ var text = {
   saveDetails: function (guard, p, session) {
     var home = ah.home();
     if (!home) return null;
-    var safe = String(session || ah.cfg('guardkit.details_session_default')).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 32);
+    // whose file this is: the caller's id, else the hook payload's, else the request's environment (never another session's file)
+    var who = session || (typeof ahCall === 'undefined' ? '' : ahCall.session);
+    var names = who || !ah.env ? [] : ah.cfg('guardkit.details_session_env');
+    for (var n = 0; !who && n < names.length; n++) who = ah.env.get(names[n]);
+    var safe = String(who || ah.cfg('guardkit.details_session_default')).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 32);
     var id = String(guard).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 48);
     // a caller that has several refusals names which one this file describes, so one refusal never overwrites another's file
     if (typeof p.detailsKey === 'string' && p.detailsKey !== '') id += '-' + p.detailsKey.replace(/[^A-Za-z0-9_.-]/g, '_');
@@ -1237,12 +1252,71 @@ var roles = {
     }
     return out + cmd.slice(pos, q.s);
   },
-  // Whether a heredoc body `q` runs for the owner-force normalisation (roles.engineCalls): a shell or roles.script_words word in its
-  // simple command reads it as a script; any other heredoc is text (`cat > notes.md <<'EOF'`).
+  // Whether a heredoc body `q` runs (roles.engineCalls, roles.heredocJudged): a shell or roles.script_words word, or a
+  // guardkit.heredoc_stdin_words program, reads it as a script, or the file it is written to is run later in the command; any other heredoc is text (`cat > notes.md <<'EOF'`). Looked for in:
+  // the heredoc's own simple command; what its opener line pipes it into (`cat <<EOF | sh`, `> >(sh)`, a trailing `|` carries on
+  // after the body); the command around a `$(...)` or `<(...)` that holds it (`bash -c "$(cat <<EOF`); and the group or loop it
+  // closes (`(bash) <<EOF`, `(` ... `) | sh`). A doubt counts as running: the body is then judged as commands.
   heredocRuns: function (cmd, q) {
-    var head = cmd.slice(0, q.s), cut = Math.max(head.lastIndexOf(';'), head.lastIndexOf('&'), head.lastIndexOf('|'), head.lastIndexOf('\n'), head.lastIndexOf('('));
-    var words = head.slice(cut + 1).split(/\s+/), shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words');
-    return words.some(function (w) { var b = shellScan.basename(w.replace(/^["']+|["']+$/g, '')); return shells.has(b) || extra.indexOf(b) >= 0; });
+    var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells')), stdin = ah.cfg('guardkit.heredoc_stdin_words');
+    // the program words of `seg`, after its wrappers and assignments
+    var programs = function (seg) {
+      return laneWaste.commandAt(seg.words, seg.raws).cands.map(function (c) { return seg.words[c.idx]; }).filter(Boolean);
+    };
+    var shell = function (w) { var b = shellScan.basename(w); return shells.has(b) || extra.indexOf(b) >= 0; };
+    // a shell anywhere in `t`; a stdin reader (`source`, `.`, `ssh`) only as a program, since `.` is mostly an argument
+    var runs = function (t) {
+      return t.split(/[\s;&|()<>{}"'`$]+/).some(shell) ||
+        laneWaste.split(t).some(function (s) { return programs(s).some(function (w) { return stdin.indexOf(shellScan.basename(w)) >= 0; }); });
+    };
+    // the opener line up to the operator, continuation lines joined, and its descriptor redirects (`2>&1`, `&>f`) removed
+    var head = cmd.slice(0, q.s).replace(/\\\n/g, ' ');
+    var line = head.slice(head.lastIndexOf('\n') + 1).replace(/[0-9]*[<>]&[0-9-]*|&>+/g, ' ');
+    var cut = Math.max(line.lastIndexOf(';'), line.lastIndexOf('&'), line.lastIndexOf('|'), line.lastIndexOf('('));
+    var own = line.slice(cut + 1);
+    if (runs(own)) return true;
+    if ((/[$<]\(|`/.test(line) || /(\)|\}|\bdone|\bfi|\besac)\s*$/.test(line)) && runs(line)) return true;
+    var rest = cmd.slice(q.o, q.b), bare = rest.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, ' ').replace(/\|\|/g, ';').replace(/>\|/g, '>');
+    if (runs(own + ' ' + rest.split(/[;&|]/)[0])) return true;
+    // a group or loop around the heredoc piped on a later line (`(` ... `) | sh`)
+    var closers = cmd.slice(q.e).match(/^[ \t]*(\)|\}|done\b|fi\b|esac\b)[^\n]*\|[^\n]*/gm);
+    if (closers && closers.some(runs)) return true;
+    if (/\||>\(/.test(bare)) {
+      if (runs(rest)) return true;
+      if (/\|&?\s*(\\\s*)?$/.test(bare) && runs(cmd.slice(q.e).split('\n')[0])) return true;
+    }
+    // `cat > x.sh <<EOF` ... `bash x.sh`: a file this heredoc writes (a `>` target, a `tee` argument) that is run afterwards
+    var written = [], opener = own + ' ' + rest, m, re = />>?\|?\s*["']?([^\s;&|<>()"']+)/g;
+    while ((m = re.exec(opener)) !== null) written.push(m[1]);
+    laneWaste.split(opener).forEach(function (s) {
+      if (shellScan.basename(s.words[0]) === 'tee') written = written.concat(s.words.slice(1));
+    });
+    if (written.length === 0) return false;
+    var plain = function (w) { return w.replace(/^\.\//, ''); };
+    var target = function (w) { return written.some(function (t) { return plain(t) === plain(w); }); };
+    return laneWaste.split(cmd.slice(q.e)).some(function (s) {
+      var p = programs(s);
+      return p.some(target) || ((s.words.some(shell) || p.some(function (w) { return stdin.indexOf(shellScan.basename(w)) >= 0; })) && s.words.some(target));
+    });
+  },
+  // `cmd` as the command guards judge it (laneWaste.commandsRun): the body of a heredoc that is only text is dropped, with its
+  // operator, keeping the `$(...)` substitutions of an unquoted one; a body that runs stays where it is, its own heredocs read the same way.
+  heredocJudged: function (cmd, depth) {
+    if (cmd.indexOf('<<') < 0 || depth > ah.cfgNum('lane_waste.max_depth')) return cmd;
+    var spans = roles.quotedSpans(cmd).filter(function (x) { return x.kind === 'h'; }).sort(function (a, b) { return b.s - a.s; });
+    var out = cmd, done = cmd.length;
+    for (var i = 0; i < spans.length; i++) {
+      var q = spans[i];
+      if (q.e > done || cmd.charAt(q.b) !== '\n' || q.b >= q.e) continue;
+      var body = cmd.slice(q.b + 1, q.e), runs = roles.heredocRuns(cmd, q), kept;
+      if (runs) kept = roles.heredocJudged(body, depth + 1);
+      else kept = q.quoted ? '' : ahHost.shellSubstitutions(body).join('\n');
+      // the text after the closing word starts on its own line
+      out = out.slice(0, q.b + 1) + kept + (kept === '' || kept.charAt(kept.length - 1) === '\n' ? '' : '\n') + out.slice(q.e);
+      if (!runs) out = out.slice(0, q.s) + ' ' + out.slice(q.o);
+      done = q.s;
+    }
+    return out;
   },
   // #1289: whether the engine name inside quoted span `q` is only text. An allowlist that fails closed: the quote must be a text
   // argument of a plain, known text-taking program (roles.text_programs; for a program of roles.text_flags, the value of one of its
@@ -2022,8 +2096,10 @@ var laneWaste = {
   // `det` says a detach token sits inside the timeout-wrapped segment (see laneWaste.segDetach), so no wrapper bounds that command;
   // whether the limit really holds is the caller's call (queued-wait-guard).
   // `commands` over every reading of `cmd` (shellScan.readings), a command a later reading adds appended once: for a guard that decides a hold.
-  commandsAll: function (cmd, depth) {
-    var rs = shellScan.readings(cmd), out = laneWaste.commands(rs[0], depth), seen = {};
+  commandsAll: function (cmd, depth, view) {
+    var rs = shellScan.readings(cmd);
+    if (view) rs = rs.map(function (r) { return view(r, 0); });
+    var out = laneWaste.commands(rs[0], depth), seen = {};
     out.forEach(function (c) { seen[JSON.stringify(c)] = true; });
     for (var r = 1; r < rs.length; r++) {
       var more = laneWaste.commands(rs[r], depth);
@@ -2032,6 +2108,8 @@ var laneWaste = {
     }
     return out;
   },
+  // `commandsAll` over what really runs: heredoc text is not commands (roles.heredocJudged).
+  commandsRun: function (cmd, depth) { return laneWaste.commandsAll(cmd, depth, roles.heredocJudged); },
   commands: function (cmd, depth) {
     var out = [];
     if (depth > ah.cfgNum('lane_waste.max_depth') || typeof cmd !== 'string' || cmd.trim() === '') return out;

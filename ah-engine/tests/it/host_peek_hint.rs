@@ -30,7 +30,7 @@ fn command_check(tag: &str, env: &[(&str, &str)], cmd: &str) -> String {
     let o = ch.wait_with_output().unwrap();
     let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     // the visible line is cut to a pointer; the full block (with the Do-instead step) is the saved details file
-    let details = std::fs::read_to_string(home.join(".anti-hall/block-details/host-command-guard-session.md")).unwrap_or_default();
+    let details = std::fs::read_to_string(home.join(".anti-hall/block-details/host-command-guard-s1.md")).unwrap_or_default();
     std::fs::remove_dir_all(&home).ok();
     format!("{out}{details}")
 }
