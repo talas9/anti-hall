@@ -181,6 +181,24 @@ function twDrift(st, liveN, missing, action, instead) {
   return refusal;
 }
 
+// T-1184: only the saved row `it` holds the number the create asked for. That row's own step is named first (an exact create loads a row
+// without a native id; a row with one gets the step its exact create would be told), the free number second. A row another create is
+// making right now is no load target.
+function twDupSaved(st, it, live, session, what, next) {
+  var other = twR('instead_dup_next', { next: next }), step = null;
+  if (it.id) {
+    var as = twLiveAs(st, it, live);
+    step = as !== null ? twR('instead_live_as', { n: String(it.n), m: as.m, id: as.id })
+      : it.state === twStates().backlog && it.createdBy === session ? twR('instead_existing_waiting', { n: String(it.n) }) : twR('instead_existing', { skill: twC('reconcile_skill') });
+    step += ' ' + other;
+  } else if (!(twUnconfirmed(it) && !twExpired(it, ah.clock.now()))) {
+    step = twR('instead_dup_saved', { subject: twSubject(it.n, it.p, it.title) }) + ' ' + other;
+  }
+  var refusal = twBlock('block_dup', what, step === null ? twR('instead_create', { subject: next }) : step);
+  refusal.keepInstead = step !== null; // the saved subject is read in the line itself, whole
+  return refusal;
+}
+
 function twSid(p) {
   var s = typeof p.session_id === 'string' ? p.session_id : '';
   if (s === '' || s.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') !== s) return '';
@@ -751,7 +769,7 @@ function twPreRun(p, tool, inp, box) {
       // a LIVE holder is renamed (or the whole list rewritten once); a store-only holder keeps the free-number step
       var dupWhat = twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) });
       var nextSub = twSubject(twHintHeld(sid, twNextN(st, live), twNorm(pr.title), null), pr.p, pr.title);
-      return holder !== '' ? twBlock('block_dup', dupWhat, twR('instead_dup_holder', { holder: holder }), [twR('dup_holder_detail', { next: nextSub })]) : twBlock('block_dup', dupWhat, twR('instead_create', { subject: nextSub }));
+      return holder !== '' ? twBlock('block_dup', dupWhat, twR('instead_dup_holder', { holder: holder }), [twR('dup_holder_detail', { next: nextSub })]) : twDupSaved(st, mine, live, p.session_id, dupWhat, nextSub);
     }
     // T-331: a saved row of this task whose native id is live under ANOTHER number: the create would be a second native task of it
     var liveAs = holder === '' ? twLiveAs(st, pr, live) : null;

@@ -2398,6 +2398,14 @@ value = "TaskUpdate taskId={holder} to rename the holder, or TaskCreate with the
 doc = "Saved detail of the live-holder duplicate block; `{next}` the new task's subject under the next free number."
 value = "TaskCreate subject=\"{next}\" takes the next free number."
 
+[task_window.instead_dup_saved]
+doc = "Do instead (T-1184) when only a saved row without a native id holds the number the create asks for; `{subject}` that row's exact subject. Followed by task_window.instead_dup_next."
+value = "to load it, create it with exactly this subject: TaskCreate subject=\"{subject}\"."
+
+[task_window.instead_dup_next]
+doc = "The second step after the saved row's own one (task_window.instead_dup_saved, or what its exact create would be told); `{next}` the new task's subject under the next free number."
+value = "For a different task: TaskCreate subject=\"{next}\"."
+
 [task_window.what_save_failed]
 doc = "Block: the blocked task could not be saved to the backlog store (write failed or the saved row does not read back); `{n}` its number."
 value = "T-{n} could not be saved to the backlog store."

@@ -415,3 +415,47 @@ test('T-1184: seven creates of saved tasks in one message all pass, also over ca
     assert.deepEqual(h.saved('s1').tasks.map((t) => t.id), ['1', '', '', '', '', '', '']);
   }
 });
+
+const saved = (n, title) => `T-${n} [P2] ${title}`;
+
+test('T-1184: a saved row that alone holds the number is named first, the free number second, and both are accepted', () => {
+  for (const state of ['backlog', 'blocked', 'window']) {
+    const h = context();
+    h.seed('s1', [row(3, 'Ship the report', { state })], { resumed: state !== 'window' });
+    const r = h.create('T-3 [P1] Report shipping, reworded');
+    const subjects = [...r.instead.matchAll(/subject="([^"]*)"/g)].map((m) => m[1]);
+    assert.deepEqual(subjects, [saved(3, 'Ship the report'), 'T-4 [P1] Report shipping, reworded'], state + ': ' + r.instead);
+    assert.ok(r.instead.indexOf('create it with exactly this subject') < r.instead.indexOf(subjects[0]), r.instead);
+    for (const s of subjects) {
+      const again = h.create(s);
+      assert.ok(again === null || again.notice, state + ' ' + s + ': ' + JSON.stringify(again));
+    }
+  }
+});
+
+test('T-1184: a saved row with a native id gets the step its exact create is told, then the free number', () => {
+  const h = context();
+  h.seed('s1', [row(7, 'Mine', { id: '5', createdBy: 's1' }), row(8, 'Other', { id: '6' })]);
+  const mine = h.create('T-7 [P1] reworded').instead;
+  assert.ok(mine.includes('comes back by itself') && mine.includes('subject="T-9 [P1] reworded"'), mine);
+  const other = h.create('T-8 [P1] reworded too').instead;
+  assert.ok(other.includes(cfg['task_window.reconcile_skill']) && !other.includes('subject="T-8'), other);
+});
+
+test('T-1184: a number held by a live task with another meaning is still refused with a new number', () => {
+  const h = context();
+  h.seed('s1', [row(3, 'Ship the report', { state: 'window', id: '1' })]);
+  h.ctx.liveTasks = [{ id: '1', content: saved(3, 'Ship the report'), status: 'pending', owner: '' }];
+  const r = h.create('T-3 [P1] Another thing');
+  assert.ok(r.instead.includes('taskId=1') && !r.instead.includes('subject='), r.instead);
+  assert.ok(r.extra[0].includes('subject="T-4 [P1] Another thing"'), r.extra[0]);
+});
+
+test('T-1184: the rendered duplicate refusal holds the saved subject and the free number whole', () => {
+  const h = hygiene(context());
+  const title = 'Rebuild the settlement report exporter for the new tax';
+  h.seed('0a1b2c3d-1111-2222-3333-444455556666', [row(3, title)]);
+  const reason = rendered(h, 'T-3 [P1] Investigate the nightly import job duplicates');
+  assert.ok(reason.includes('TaskCreate subject="' + saved(3, title) + '"'), reason);
+  assert.ok(reason.includes('TaskCreate subject="T-4 [P1] Investigate the nightly import job duplicates"'), reason);
+});
