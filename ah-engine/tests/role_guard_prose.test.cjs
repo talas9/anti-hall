@@ -86,3 +86,9 @@ test('status is open to an unresolved role; the changing verbs are not', () => {
     assert.notEqual(ctx.roles.refusal('unresolved', verb, args), null, verb);
   }
 });
+
+test('codex-limit-status is open to an unresolved role only in its bare form', () => {
+  assert.equal(ctx.roles.refusal('unresolved', 'codex-limit-status', []), null);
+  for (const args of [['--force'], ['--owner-force'], ['--json']]) assert.notEqual(ctx.roles.refusal('unresolved', 'codex-limit-status', args), null, args.join(' '));
+  assert.notEqual(ctx.roles.refusal('unresolved', 'codex-activate', []), null);
+});

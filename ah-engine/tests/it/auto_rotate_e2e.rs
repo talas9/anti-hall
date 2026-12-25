@@ -3123,11 +3123,11 @@ fn orca_command_lookup_cost() {
     let runs = || std::fs::read_to_string(&calls).unwrap_or_default().lines().filter(|l| l.starts_with("worktree current")).count();
     use ah_engine::defaults::text;
     let close = "orca terminal close --terminal term_a1";
-    // The block-message adapter uses the default session suffix even for a payload with a session id.
+    // The block-message adapter passes no session, so the file is named after the payload's id.
     let details = Path::new(cwd).parent().unwrap().join("home").join(text("paths.base_dir")).join(text("guardkit.details_dir")).join(format!(
         "{}-{}{}",
         text("command.hostcmd_guard"),
-        text("guardkit.details_session_default"),
+        SID,
         text("guardkit.details_ext")
     ));
     let check = |session: &str, command: &str| {

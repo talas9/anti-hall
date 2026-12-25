@@ -4975,6 +4975,96 @@ fn a_task_owned_by_a_running_agents_launch_name_is_not_unattended() {
     }
 }
 
+/// T-1189: a task owned by another Orca lane, named by its chat title or chat id, is attended while that lane works. A lane that is
+/// idle (whatever the host's "busy" says) or closed, and a name nobody carries, leave it unattended.
+#[test]
+fn a_task_owned_by_a_working_orca_lane_is_not_unattended() {
+    let n = now0();
+    let late = [n, n + 16 * MIN, n + 17 * MIN];
+    let text = |ts: u64, stop: Option<&str>| asst(ts, "l9", 5, 5, json!([{"type": "text", "text": "on it"}]), stop);
+    let open = || vec![prompt(n - 10 * MIN, "/w"), text(n - 5 * MIN, None)];
+    let ended = || vec![prompt(n - 10 * MIN, "/w"), text(n - 5 * MIN, Some("end_turn"))];
+    let job = || {
+        vec![
+            prompt(n - 10 * MIN, "/w"),
+            tool(n - 6 * MIN, "l1", 5, "bg", "Bash", json!({"command": "cargo build", "run_in_background": true})),
+            result(n - 6 * MIN + 500, "bg", "Command running in background with ID: bg1", false),
+            text(n - 5 * MIN, Some("end_turn")),
+        ]
+    };
+    // `status`: the host's word for the lane, None when its process is gone
+    let run = |tag: &str, owner: &str, lines: Vec<String>, status: Option<&str>| {
+        let h = home(tag);
+        let store = h.join("Library/Application Support/orca");
+        std::fs::create_dir_all(&store).unwrap();
+        let store = store.join("agent-session-domain.db");
+        let db = rusqlite::Connection::open(&store).unwrap();
+        db.execute_batch(
+            r#"CREATE TABLE agent_session_records (session_id TEXT PRIMARY KEY, record_json TEXT NOT NULL, adopted_native_id TEXT);
+            INSERT INTO agent_session_records VALUES ('chat-7', '{"conversationName":"Gauge lane, part 2"}', 'lane7'), ('chat-8', '{}', 'lane8');"#,
+        )
+        .unwrap();
+        drop(db);
+        task_file(&h, SID, json!({"id": "1", "subject": "Ship the gauge", "status": "in_progress", "owner": owner, "blockedBy": []}));
+        working_session(&h, n, reads(n - 5 * MIN, 2, "r"));
+        write(&sess(&h, "lane7"), &lines);
+        if let Some(status) = status {
+            // not register(): it names the file by pid, and this pid is the coordinator's
+            let rec = json!({"pid": std::process::id(), "sessionId": "lane7", "cwd": "/w", "startedAt": n, "status": status});
+            std::fs::write(h.join(".claude/sessions/other.json"), rec.to_string()).unwrap();
+        }
+        let mut st = State::default();
+        ticks(&h, &mut st, &late);
+        if status.is_some() {
+            assert_eq!(agent(&st, "lane7").alias, "Gauge lane, part 2\nchat-7", "{tag}");
+            std::fs::remove_file(&store).unwrap();
+            ticks(&h, &mut st, &[n + 18 * MIN]);
+            assert_eq!(agent(&st, "lane7").alias, "Gauge lane, part 2\nchat-7", "{tag}: a failed read keeps the names");
+        }
+        compliance_rows(&h, "inprogress_waiting").len()
+    };
+    let title = "Gauge lane, part 2";
+    assert_eq!(run("orca-title", title, open(), Some("busy")), 0, "a working lane named by its title");
+    assert_eq!(run("orca-chat", "chat-7", open(), Some("busy")), 0, "a working lane named by its chat id");
+    assert_eq!(run("orca-open", title, open(), Some("idle")), 0, "its turn is open, whatever the host says");
+    assert_eq!(run("orca-job", title, job(), Some("busy")), 0, "its background job runs");
+    assert_eq!(run("orca-idle", title, ended(), Some("busy")), 1, "busy alone is no work");
+    assert_eq!(run("orca-closed", title, open(), None), 1, "a closed lane");
+    assert_eq!(run("orca-unknown", "Gauge lane", open(), Some("busy")), 1, "a name nobody carries");
+}
+
+/// T-1189: a child that completed and was then sent a new message works again, so the task it owns by its launch name is attended.
+#[test]
+fn a_task_owned_by_a_child_a_message_resumed_is_not_unattended() {
+    let n = now0();
+    let run = |tag: &str, resumed: bool| {
+        let h = home(tag);
+        task_file(&h, SID, json!({"id": "1", "subject": "Ship the gauge", "status": "in_progress", "owner": "fixer-a", "blockedBy": []}));
+        let mut lines = reads(n - 20 * MIN, 2, "r");
+        lines.push(user_text(n - 10 * MIN, "<task-notification>\n<task-id>w1</task-id>\n<status>completed</status>\n</task-notification>"));
+        working_session(&h, n, lines);
+        running_sub(&h, SID, n, 11);
+        std::fs::write(sub_path(&h, SID).with_file_name("agent-w1.meta.json"), r#"{"description":"gate worker","name":"fixer-a"}"#).unwrap();
+        let mut st = State::default();
+        ticks(&h, &mut st, &[n]);
+        assert_eq!(signals::state_of(agent(&st, "w1")), "done", "the notice ended it");
+        if resumed {
+            append(
+                &sub_path(&h, SID),
+                &[
+                    user_text(n + MIN, "one more thing"),
+                    tool(n + 2 * MIN, "s4", 5, "t2", "Read", json!({"file_path": "/w/b"})),
+                    result(n + 2 * MIN + 1000, "t2", "ok", false),
+                ],
+            );
+        }
+        ticks(&h, &mut st, &[n + 3 * MIN, n + 19 * MIN, n + 20 * MIN]);
+        compliance_rows(&h, "inprogress_waiting").len()
+    };
+    assert_eq!(run("child-resumed", true), 0, "resumed by the message");
+    assert_eq!(run("child-done", false), 1, "still finished");
+}
+
 /// An agent started again under the name of a finished one is at work: the task is not up for dispatch until that one ends too.
 #[test]
 fn a_running_agent_beats_a_finished_one_of_the_same_name() {
@@ -8227,6 +8317,26 @@ fn n972_drift_skips_a_step_task_another_agent_owns_and_quotes_the_current_subjec
     assert!(signals::drift_for_tests(&a, &st, &[task("lane-962")]).is_none());
     // an owner nobody tracks (a stale name) decides nothing
     assert!(signals::drift_for_tests(&a, &st, &[task("ghost")]).is_some());
+}
+
+/// T-1189: with two tasks in progress the declared step is the newer one; work on the older one is no drift from it.
+#[test]
+fn drift_is_silent_when_the_work_belongs_to_another_task_in_progress() {
+    let a = drifting(now0());
+    let st = State::default();
+    let task = |id: &str, subject: &str, status: &str| compliance::Task {
+        id: id.into(),
+        subject: subject.into(),
+        status: status.into(),
+        ..compliance::Task::default()
+    };
+    let step = task("53", "T-53 tracker guard misfires on waits", "in_progress");
+    let older = "T-40 reclaim cargo target space";
+    let run = |other: compliance::Task| signals::drift_for_tests(&a, &st, &[other, step.clone()]);
+    assert!(run(task("40", older, "in_progress")).is_none(), "the work is on the older task");
+    assert!(run(task("40", older, "pending")).is_some(), "a task nobody started explains no work");
+    assert!(run(task("40", "T-40 translate the welcome mail", "in_progress")).is_some(), "the work matches neither task");
+    assert!(run(task("40", "", "in_progress")).is_some(), "a task with no words matches nothing");
 }
 
 #[test]

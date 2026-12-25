@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-messages.toml	108816	bdb874291b97960d9f818cb0851d75c1e54873e4f5741e75d3057f511cbb3052
+messages.toml	109296	9293f7f84ef42bb20bbdb8148e78ed59577b713833bcf8e5b161008edca9381d
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -1785,6 +1785,14 @@ value = "extra installed file: {path}"
 [msg.updater_changed_installed]
 doc = "An installed live-bundle file is missing or differs from its staged bytes or symlink target. Placeholder: path."
 value = "changed installed file: {path}"
+
+[guardkit.heredoc_stdin_words]
+doc = "Commands, besides the shells and roles.script_words, that run a heredoc body given to them: a heredoc in their command is judged as commands, not as text."
+value = ["source", ".", "ssh"]
+
+[guardkit.details_session_env]
+doc = "Request environment variables naming the session of a details file, tried in order when neither the caller nor the hook payload has an id."
+value = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_SESSION_ID"]
 |AH-END
 |AH-ENTRY-0
 migrate.toml	23711	5a83d1cb3ded7e91ad726443450e918a9ab7073b2ec5f3dd3077d5cf7f1709fc

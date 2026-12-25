@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-small_guards.toml	159267	f2d9033dacdbd4d248bd0df86e683c7df8f15bdc0dc4f5a6060a92fd1fcadb6d
+small_guards.toml	161979	7bc7fe0c314fd97dbe4885dc60349c2903b19547517b121783a2d641e3fc521c
 # ah-engine shipped defaults for the small Bash guards ported from Node (merge-side-pick, ship-it-guard,
 # scan-throttle, coordinator-work-guard, compact-declaration-guard) and the helpers they share (D17, D30).
 #
@@ -743,6 +743,14 @@ value = { section = "guards", key = "exploreHintExec", env = "ANTIHALL_EXPLORE_H
 doc = "Regex (case-insensitive) of a brief that writes a file or report (writes a report, a report file, saves findings to a file) or runs a script or shell commands (run a script, shell commands, invoking an interpreter on a script file): such an agent needs a general-purpose type, not Explore, so the row-6 Explore hint is withheld whatever read-only words the brief quotes. A negated write is removed first (negated_write_re)."
 value = '''\bwrit(?:e|es|ing|ten)\s+(?:\S+\s+){0,4}?(?:reports?|summar(?:y|ies)|findings|results?|notes|files?|output|logs?)\b|\b(?:reports?|findings|results?|output)\s+files?\b|\b(?:run|runs|running|execut(?:e|es|ing))\s+(?:\S+\s+){0,3}?(?:scripts?|shell|bash|commands?)\b|\bshell\s+(?:commands?|scripts?)\b|\b(?:bash|sh|python3?|node)\s+(?:-\S+\s+)*\S+\.(?:sh|py|js)\b'''
 
+[model_routing.review_object_re]
+doc = "Regex (case-insensitive) of a spawn description that names what is reviewed ('Review PR 12', 'Review the commits after abc'): such a spawn is a review whatever its brief says, so the repair-brief exemption of the advisor-mode review rule never applies to it."
+value = '''^\s*(?:re-?)?review\s+(?:of\s+)?(?:(?:the|a|an|this)\s+)?(?:prs?\b|pull\s+requests?\b|#\d+|diffs?\b|commits?\b|branch\b)'''
+
+[model_routing.path_write_re]
+doc = "Regex (case-insensitive) of an instruction to write or save something to or as a path ('write your notes to /tmp/n.md', 'save the scripts as ./measure'): a writing brief, so the row-6 Explore hint is withheld whatever read-only words the brief quotes. The verb must stand in instruction position (start of a line or clause, or after then, and, also, please, must or should), so a search for 'the functions that write to ~/x' or a 'do not write' line is not one. Switched with model_routing.explore_exec_setting."
+value = '''(?:^|[\n\r\u2028\u2029]\s*(?:[-*]\s+|\d+[.)]\s+)?|[.;:!?,(]\s+|\b(?:then|and|also|please|must|should)\s+)(?:write|save)\s+(?:(?:[^\s.;]|\.[^\s.;])+\s+){0,8}?(?:to|as)\s+[`"']?(?:~|\.{1,2}/|/|[\w.-]+/|[\w-]+\.[A-Za-z]{1,5}\b)'''
+
 [model_routing.build_exec_re]
 doc = "Regex (case-insensitive) of a brief that builds, compiles or installs: a toolchain command (flutter, dart, cargo, npm, pnpm, yarn, gradle, xcodebuild, pod, pip, brew, make, cmake, swift, go, mvn) followed by build, compile, install, get, pub get, run, test, archive or publish, or a build/compile/install verb aimed at an app, project, binary, package, dependencies or a platform. Such a spawn writes files, so the row-6 Explore hint is withheld (an Explore agent cannot write), like exec_report_re. A negated write is removed first (negated_write_re)."
 value = '''\b(?:flutter|dart|cargo|npm|pnpm|yarn|gradle|gradlew|xcodebuild|pod|pip3?|brew|make|cmake|swift|go|mvn)\s+(?:-\S+\s+)*(?:build|compile|install|get|pub\s+get|run|test|archive|publish)\b|\bxcodebuild\b|\b(?:build|builds|building|compile|compiles|compiling|install|installs|installing)\s+(?:\S+\s+){0,2}?(?:app|apps|project|binary|binaries|package|packages|dependencies|ios|android|apk|ipa|release|target|crate|workspace)\b'''
@@ -894,6 +902,10 @@ value = "model-routing-guard-handover-state-"
 [model_routing.handover_state_suffix]
 doc = "Suffix of the per-session handover-delegation advisory cap file."
 value = ".json"
+
+[model_routing.notice_state_prefix]
+doc = "Prefix of the state file that records the custom-agent flagship notice was said to a session for one agent type and model (the suffix and body are those of the handover advisory cap)."
+value = "model-routing-guard-notice-state"
 
 [model_routing.unknown_session]
 doc = "Fallback session id used in the handover advisory state file name."
@@ -1392,7 +1404,11 @@ max = 100
 
 [failure_nudge.read_only_verbs]
 doc = "Commands that only read, each with the exit codes it gives for nothing found. A failed call made only of these (and expected_failure.trivial_verbs) that ends with such a code and no read_only_error gets no nudge."
-value = { cd = [], sort = [], uniq = [], cut = [], head = [1], tail = [1], wc = [1], stat = [1], cat = [1], ps = [1], ls = [1, 2], find = [1], grep = [1], egrep = [1], fgrep = [1], ugrep = [1], rg = [1], pgrep = [1], which = [1] }
+value = { cd = [], sort = [], uniq = [], cut = [], sed = [], jq = [], git = [], head = [1], tail = [1], wc = [1], stat = [1], cat = [1], ps = [1], ls = [1, 2], find = [1], grep = [1], egrep = [1], fgrep = [1], ugrep = [1], rg = [1], pgrep = [1], which = [1] }
+
+[failure_nudge.read_only_args]
+doc = "For a read-only verb that can also write or run something, the regex (JavaScript syntax) its words, joined by single spaces, must match to count as read-only: sed only as -n with print commands (no -i, w or e), git only log, show, status or diff without -c, --output or an external diff, sort without -o or --compress-program, uniq with at most one file. awk has no such form and is not listed as read-only."
+value = { sed = "^-n\\s+(?:-e\\s+)?(?:'(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*'|\\x22(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*\\x22|(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*)(?:\\s+(?!-)\\S+)*$", git = "^(?:(?:--no-pager|-C\\s+\\S+)\\s+)*(?:log|show|status|diff)(?!\\S)(?!.*--(?:ou|ext|textc))", sort = "^(?!.*(?:^|\\s)(?:-[A-Za-z]*o|--(?:o|co)))", uniq = "^(?:(?:-[fsw]\\s*\\d+|--?[A-Za-z][\\w=-]*)(?:\\s+|$))*(?:[^-\\s]\\S*)?$" }
 
 [failure_nudge.read_only_unsafe]
 doc = "A command matching this is not read-only: find actions that change or run things, and output redirected to a file other than /dev/null."

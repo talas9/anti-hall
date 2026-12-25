@@ -4748,7 +4748,7 @@ fn a_direct_parent_stop_without_a_root_option_still_blocks_neglect() {
     let Some(Verdict::Exact(out)) = got else { panic!("neglect must block: {got:?}") };
     let answer: Value = serde_json::from_str(&out.out).expect("Stop decision JSON");
     assert_eq!(answer["decision"], "block");
-    let details = std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-parent-gate-session.md", case.home)).unwrap();
+    let details = std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-parent-gate-direct-parent.md", case.home)).unwrap();
     assert!(details.contains("c-1"), "{details}");
 }
 
@@ -4772,7 +4772,7 @@ fn the_parent_gate_counts_children_the_roster_flagged() {
         match golden::run_case("devswarm-parent-gate", &case, runs).expect("a shipped gate") {
             // the visible line is the framed headline; the full reason is in the block-details file
             Some(Verdict::Exact(out)) if !out.out.is_empty() => {
-                out.out + &std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-parent-gate-session.md", case.home)).unwrap_or_default()
+                out.out + &std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-parent-gate-flags-parent.md", case.home)).unwrap_or_default()
             }
             _ => String::new(),
         }
@@ -4871,7 +4871,9 @@ fn pg_fixture(tag: &str, shared: bool, rows: &[PgRow], own_row: Option<i64>, flo
     std::fs::create_dir_all(Path::new(&sum_path).parent().unwrap()).unwrap();
     std::fs::write(&sum_path, sum).unwrap();
     let got = golden::run_case("devswarm-parent-gate", &case, 1).expect("a shipped gate");
-    let details = std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-parent-gate-session.md", case.home)).unwrap_or_default();
+    // the details file is named after the payload's session id, cleaned and cut as the scripts cut it
+    let sid: String = format!("gate-{tag}").chars().map(|c| if c.is_ascii_alphanumeric() || "_.-".contains(c) { c } else { '_' }).take(32).collect();
+    let details = std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-parent-gate-{sid}.md", case.home)).unwrap_or_default();
     match got {
         Some(Verdict::Allow) => None,
         Some(Verdict::Exact(out)) => {

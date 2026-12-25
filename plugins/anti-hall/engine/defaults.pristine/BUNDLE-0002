@@ -2327,13 +2327,13 @@ doc = "Stable signal for a Codex clear that has reached its compaction fallback.
 value = "codex_clear_stalled"
 |AH-END
 |AH-ENTRY-0
-codex_scripts.toml	2771	a8bb4bb259e3bcf23684e810677f6f40853335ec0d3f81a2218ab3e085fff50c
+codex_scripts.toml	4674	ed47e0dab9acf4db7ce2641f810c87c35b3cdddddb8cc1f1c9d181b2284a7164
 # ah-engine shipped defaults for the two Codex-only helper scripts as engine verbs (v1.0 lane L16): `codex-limit-status` and `codex-activate`. Format: see
 # the header of engine.toml. The logic is the plugin script `engine/logic/rules/codex-scripts.js`; the bucket fields, the usage
 # snapshot files, the account files and the snapshot-age bound it reads are the ctxbudget.* keys (ctxbudget.toml, omc_coexist.toml).
 
 [cmd.codex-limit-status]
-doc = "Print the current usage figures and whether limit conservation is active, as JSON (active, reason, weekly, fiveHour, sonnetWeekly, source, stale, resetsAt, weeklySource, weeklyAgeMs, weeklyResetsAt, readings): the Codex skill anti-hall-context-conserve runs it. Reads the configured usage snapshots and the host figure (ctxbudget.usage_host_file); a reading older than ctxbudget.usage_max_stale_ms or of a window that has reset is listed but not used; of the readings of one window the higher figure wins. The age is that of the snapshot's stamp. Conservation follows limitConserve.mode (on, off, auto) and threshold on those figures, with the account-switch guard. Read-only apart from the account-switch state file the hook keeps current. Fail-open: no usable reading is inactive."
+doc = "Print the current usage figures and whether limit conservation is active, as JSON (active, reason, weekly, fiveHour, sonnetWeekly, source, stale, resetsAt, weeklySource, weeklyAgeMs, weeklyResetsAt, readings): the Codex skill anti-hall-context-conserve runs it. Reads the configured usage snapshots and the host figure (ctxbudget.usage_host_file); a reading older than ctxbudget.usage_max_stale_ms or of a window that has reset is listed but not used; of the readings of one window the higher figure wins. The age is that of the snapshot's stamp. Conservation follows limitConserve.mode (on, off, auto) and threshold on those figures, with the account-switch guard. Read-only apart from the account-switch state file the hook keeps current. Fail-open: no usable reading is inactive. Every figure above is Claude's. `codex` (usedPercent, windowMinutes, resetsAt, ageMs, stale, source, windows) is Codex's own usage, read from the newest rate_limits record of the rollout files under the Codex home; it is left out when no such record is found, is stale when its window has reset or it is older than codex_scripts.codex_stale_ms, and never changes `active`."
 value = { args = "", read_only = true, status = "implemented" }
 
 [cmd.codex-activate]
@@ -2352,6 +2352,58 @@ unit = "ms"
 [codex_scripts.reset_match_ms]
 doc = "Two usage readings belong to the same window when their reset times differ by at most this."
 value = 60000
+unit = "ms"
+
+[codex_scripts.sessions_dir]
+doc = "Codex's rollout folder under the Codex home (omc_coexist.omx_home_env, else omc_coexist.omx_codex_dir under the home directory), holding <year>/<month>/<day> folders."
+value = "sessions"
+
+[codex_scripts.rollout_prefix]
+doc = "File name prefix of a Codex rollout file."
+value = "rollout-"
+
+[codex_scripts.rollout_ext]
+doc = "File name ending of a Codex rollout file."
+value = ".jsonl"
+
+[codex_scripts.rollout_marker]
+doc = "Text a rollout line must hold to be parsed for Codex's usage figures."
+value = '"rate_limits"'
+
+[codex_scripts.rollout_limit_id]
+doc = "The limit_id of Codex's own usage limit in a rate_limits record; a record naming another is skipped."
+value = "codex"
+
+[codex_scripts.rollout_depth]
+doc = "Folder levels under the sessions folder down to a day folder (year, month, day)."
+value = 3
+min = 1
+
+[codex_scripts.rollout_day_dirs]
+doc = "Newest day folders searched for rollout files (a resumed session keeps writing into the folder of the day it began)."
+value = 7
+min = 1
+
+[codex_scripts.rollout_files]
+doc = "Most rollout files read, newest first by modification time."
+value = 12
+min = 1
+
+[codex_scripts.rollout_tail_bytes]
+doc = "Bytes read from the end of a rollout file."
+value = 131072
+min = 4096
+unit = "bytes"
+
+[codex_scripts.rollout_line_max_bytes]
+doc = "A rollout line longer than this is skipped."
+value = 65536
+min = 1024
+unit = "bytes"
+
+[codex_scripts.codex_stale_ms]
+doc = "A Codex usage record older than this is reported stale."
+value = 900000
 unit = "ms"
 
 [codex_scripts.sentinel_rel]

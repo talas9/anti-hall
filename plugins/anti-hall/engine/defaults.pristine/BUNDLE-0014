@@ -3932,7 +3932,7 @@ value = 2000
 unit = "chars"
 |AH-END
 |AH-ENTRY-0
-script_shared.toml	13852	b1a1e0894749c4bca956cd44020923ff6d8a7aa441691e969d9ee7ca9862099a
+script_shared.toml	13905	a286d8898db3c8ebc015774ecddf6c9b2a767a764c090e4c604356c6dc773bec
 # Shared-include settings, load-failure repair policy and their metrics.
 # Kept in its own file so the pinned pristine script.toml / telemetry.toml stay at their released bytes; this file is
 # mirrored byte for byte in defaults.pristine/, so the failover copy carries the same required keys.
@@ -3955,7 +3955,7 @@ value = "(function () {\n{source}\n;return function (__src) { return eval(__src)
 
 [script.module_entry]
 doc = "What the check of a shared include's own name evaluates through that include's evaluator: the include's entry function (placeholder {entry}, script.entry)."
-value = "typeof {entry} === 'function' ? {entry} : undefined"
+value = "typeof {entry} === 'function' ? (typeof ahEntry === 'function' ? ahEntry({entry}) : {entry}) : undefined"
 
 [script.modules_global]
 doc = "Global object in which each worker interpreter keeps the evaluators of its shared includes, by script name."

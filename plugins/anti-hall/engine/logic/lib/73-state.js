@@ -1234,9 +1234,12 @@ var cb = {
       ? cb.r('ctxbudget.ah_what_point', { usedK: k(used), k: k(cfg.pointTokens), key: cb.pointKey(cfg, via), label: label })
       : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     if (surface === s.child) return cb.childFire(what, p, hp);
-    var file = hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '';
-    var end = surface === s.chat && cb.canClear(p) ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
-    var full = text.render(codex && cb.canClear(p) ? cb.c('ctxbudget.codex_chat').step : cb.c('ctxbudget.ah_fire_step1'), { skill: w.skill, file: file }) + end, chat = surface === s.chat && cb.canClear(p);
+    var chat = surface === s.chat && cb.canClear(p);
+    // where only the owner can clear, the order ends with the line that carries the path: shorter words, and the path is not written twice
+    var file = hp ? chat ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : cb.c('ctxbudget.ah_fire_main_file_named') : '';
+    var end = chat ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
+    var step = !chat ? cb.c('ctxbudget.ah_fire_step1_owner') : codex ? cb.c('ctxbudget.codex_chat').step : cb.c('ctxbudget.ah_fire_step1');
+    var full = text.render(step, { skill: chat ? w.skill : cb.c('ctxbudget.ah_skill_short')[codex ? 'codex' : 'claude'], file: file }) + end;
     // the details file is the session's own: it names its handover path
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c(asked ? 'ctxbudget.ah_fire_why_asked' : 'ctxbudget.ah_fire_why'), instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat }, p.session_id);
   },
@@ -3159,6 +3162,15 @@ var dord = {
   },
   // A task was just marked completed: the record starts at its first order (the line is given now). Returns the order, or '' when the
   // record cannot be saved.
+  // The T-<n> number the subject of task `id` carries (task_window.subject_re), else null (T-1186).
+  number: function (p, id) {
+    try {
+      var r = tk.tasksOf(ah.home(), p.session_id, p.transcript_path, 'state'), list = r && Array.isArray(r.tasks) ? r.tasks : [];
+      var t = list.filter(function (x) { return String(x.id) === String(id); })[0];
+      var m = t ? jx.re('task_window.subject_re').exec(t.content) : null;
+      return m === null ? null : m[1];
+    } catch (e) { return null; }
+  },
   // GH #794: whether the session's history ledger already holds a written entry (not an engine-appended lifecycle row) for the task. false
   // when it cannot be told (no project, no ledger, one over the read cap).
   logged: function (p, id) {
@@ -3169,13 +3181,15 @@ var dord = {
     if (root === null) root = ho.sessionProjectRoot(cwd);
     if (root === null) return false;
     // both day folders: the agent writes its entry under the local date, the engine appends its own rows under the UTC date
-    var re = new RegExp(text.render(ah.cfg('done_order.entry_re'), { id: String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }), 'm');
+    var res = [new RegExp(text.render(ah.cfg('done_order.entry_re'), { id: String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }), 'm')];
+    var n = dord.number(p, id);
+    if (n !== null) res.push(new RegExp(text.render(ah.cfg('done_order.entry_tn_re'), { n: n }), 'mi'));
     return ho.dayNames().some(function (date) {
       var abs = root + '/' + ah.cfg('task_lifecycle_log.history_dir').join('/') + '/' + date + '/' + task.sessionPathId(sid) + ah.cfg('task_lifecycle_log.ledger_ext');
       var size = ah.fs.size(abs);
       if (size === null || size > ah.cfgNum('script.read_max_bytes')) return false;
       var t = ah.fs.readText(abs);
-      return t !== null && re.test(t);
+      return t !== null && res.some(function (re) { return re.test(t); });
     });
   },
   fresh: function (sid, id, now, p) {

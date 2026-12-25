@@ -2516,6 +2516,11 @@ fn an_unresolved_caller_may_run_only_the_installer_check_form_of_doctor() {
     for call in [&["update"][..], &["settings", "set", "a.b", "1"]] {
         assert!(roles::gate_for(call[0], &args(&call[1..]), &plain, &h, false).is_err(), "{call:?} stays closed to an unresolved caller");
     }
+    // `codex-limit-status` only prints usage figures: its bare form is open to the same caller, any argument and `codex-activate` are not
+    assert!(roles::gate_for("codex-limit-status", &args(&[]), &plain, &h, false).is_ok());
+    for call in [&["codex-limit-status", "--force"][..], &["codex-limit-status", "--json"], &["codex-activate"]] {
+        assert!(roles::gate_for(call[0], &args(&call[1..]), &plain, &h, false).is_err(), "{call:?} stays closed to an unresolved caller");
+    }
 }
 
 /// An anti-hall report is open to every caller: an agent whose harness role lookup failed (`unresolved`) may still run `defect report`

@@ -460,11 +460,23 @@ fn drift(a: &Agent, st: &State, tasks: &[Task]) -> Option<Raised> {
     }
     // the work is compared with the declared step AND the agent's own task description (a stale step text, or one worded differently
     // from the files and commands it works on, is not drift while the work belongs to the task it was given)
-    let goal: BTreeSet<String> = step.iter().cloned().chain(words(&a.name)).collect();
-    let work: BTreeSet<&String> = a.work.iter().collect();
-    let hit = goal.iter().filter(|w| work.contains(w)).count() as u64;
-    let pct = hit * fmtn("pct") / goal.len() as u64;
-    (pct <= lim("drift_max_overlap_pct") && hit < lim("drift_min_hits")).then_some((pct, step_text))
+    let pct = off_goal(a, step)?;
+    // the declared step is one task; a session with several in progress works on any of them, and that is no drift (T-1189)
+    let doing = defaults::raw("nudges.compliance_cfg").str_field("in_progress");
+    if tasks.iter().any(|t| t.status == doing && off_goal(a, words(&t.subject).into_iter().collect()).is_none()) {
+        crate::metrics::bump("agent_signal_exempt", &[("signal", "drift"), ("reason", "other_task_in_progress")]);
+        return None;
+    }
+    Some((pct, step_text))
+}
+
+/// The overlap (percent) of the agent's recent work with `goal` and its own task description when it is too small to belong to them;
+/// None when the work matches.
+fn off_goal(a: &Agent, mut goal: BTreeSet<String>) -> Option<u64> {
+    goal.extend(words(&a.name));
+    let hit = goal.iter().filter(|w| a.work.iter().any(|x| x == *w)).count() as u64;
+    let pct = (hit * fmtn("pct")).checked_div(goal.len() as u64).unwrap_or(0); // no words to compare: no match
+    (pct <= lim("drift_max_overlap_pct") && hit < lim("drift_min_hits")).then_some(pct)
 }
 
 fn heartbeat_stale(a: &Agent, now: u64) -> Option<Raised> {

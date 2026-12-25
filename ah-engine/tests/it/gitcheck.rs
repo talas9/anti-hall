@@ -415,7 +415,7 @@ fn a_credit_git_stored_is_blocked_after_the_call_whatever_shell_form_wrote_it() 
     for (name, cmd) in cases {
         bash_in(&e, &work, &cmd);
         let (out, err, code) = e.hook_ev("PostToolUse", &cmd, w);
-        let details = std::fs::read_to_string(e.dir.join("home/.anti-hall/block-details/git-guard-session.md")).unwrap_or_default();
+        let details = std::fs::read_to_string(e.dir.join("home/.anti-hall/block-details/git-guard-s.md")).unwrap_or_default();
         if !(code == 2 && err.contains("AI credit") && (err.contains("amend") || details.contains("amend"))) {
             missed.push(format!("{name}: code={code} stdout={out} stderr={err}"));
         }
