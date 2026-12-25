@@ -1294,20 +1294,65 @@ var roles = {
     laneWaste.split(opener).forEach(function (s) {
       if (shellScan.basename(s.words[0]) === 'tee') written = written.concat(s.words.slice(1));
     });
-    if (written.length === 0) return false;
-    // by file name: a `cd` or another spelling of the path names the same file; a program named without a path is a PATH lookup
-    var name = shellScan.basename, sourcing = ah.cfg('git.script_run_verbs');
-    var target = function (w) { var b = name(w); return !!b && written.some(function (t) { return name(t) === b; }); };
-    var byPath = function (w) { return target(w) && (w.indexOf('/') >= 0 || written.indexOf(w) >= 0); };
-    return laneWaste.split(cmd.slice(q.e)).some(function (s) {
-      var cands = laneWaste.commandAt(s.words, s.raws).cands, p = cands.map(function (c) { return s.words[c.idx]; }).filter(Boolean);
-      if (p.some(byPath)) return true;
-      // a shell or `.` given a name the shell builds (`bash $F`) may be given this file
-      var built = cands.some(function (c) {
-        var w = s.words[c.idx];
-        return !!w && (shell(w) || sourcing.indexOf(name(w)) >= 0) && s.words.slice(c.idx + 1).some(function (a) { return String(name(a)).indexOf('$') >= 0; });
+    return written.length > 0 && roles.runsWritten(cmd, rest + '\n' + cmd.slice(q.e), written);
+  },
+  // Whether a command of `after` runs one of the `written` files: named as the program, or as the script operand of a shell, `source`
+  // or `.` (the first word that is no flag, and what `<` feeds it); never a later argument or a redirect target. Variables are read
+  // as `cmd` assigns them (heredoc bodies left out); a word still unresolved names only a target spelled the same way.
+  runsWritten: function (cmd, after, written) {
+    var blank = cmd, spans = roles.quotedSpans(cmd);
+    for (var i = 0; i < spans.length; i++) {
+      if (spans[i].kind === 'h') blank = blank.slice(0, spans[i].b) + blank.slice(spans[i].b, spans[i].e).replace(/[^\n]/g, ' ') + blank.slice(spans[i].e);
+    }
+    var vars = roles.assignedVars(blank, {});
+    var read = function (w) { return roles.expandVars(String(w).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '$$$1'), vars); };
+    var files = written.map(read), name = shellScan.basename;
+    var target = function (w) { var b = w === undefined ? '' : name(read(w)); return !!b && files.some(function (t) { return name(t) === b; }); };
+    // a program named without a path is a PATH lookup
+    var byPath = function (w) { return target(w) && (read(w).indexOf('/') >= 0 || files.indexOf(read(w)) >= 0); };
+    // `for f in x.sh y.sh`: the loop variable may be the written file
+    laneWaste.split(blank).forEach(function (seg) {
+      if (seg.words[0] !== 'for' || seg.words[2] !== 'in') return;
+      var hit = seg.words.slice(3).filter(target);
+      if (hit.length > 0) vars[seg.words[1]] = read(hit[0]);
+    });
+    var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells'));
+    var evals = ah.cfg('lane_waste.eval_words'), sourcing = ah.cfg('git.script_run_verbs'), remote = ah.cfg('guardkit.heredoc_remote_words');
+    var flags = ah.cfg('guardkit.script_value_flags'), flagRe = ah.cfg('lane_waste.script_flag_re');
+    var redirect = /^[0-9]*(<{1,3}|>{1,2}[|&]?|&>{1,2})([\s\S]*)$/;
+    // the script operand of the words from `at` on (`-c` has none: laneWaste.commands reads its string as commands)
+    var operand = function (words, at) {
+      var stdinOnly = false;
+      for (var j = at; j < words.length; j++) {
+        var a = words[j], r = redirect.exec(a);
+        if (r !== null) { var v = r[2] !== '' ? r[2] : words[++j]; if (r[1] === '<') return v; continue; }
+        if (stdinOnly) continue;
+        if (ah.re.test(flagRe, 'r', a)) return undefined;
+        if (a === '--') return words[j + 1];
+        if (/^[-+]./.test(a)) { stdinOnly = /^-[A-Za-z]*s[A-Za-z]*$/.test(a); if (flags.shell.indexOf(a) >= 0) j++; continue; }
+        return a;
+      }
+      return undefined;
+    };
+    return laneWaste.commands(after, 0).some(function (c) {
+      var w = c.words, program = name(w[0]);
+      if (byPath(w[0])) return true;
+      if (sourcing.indexOf(program) >= 0 && target(operand(w, 1))) return true;
+      if (remote.indexOf(program) >= 0) {
+        // `ssh host < x.sh` feeds the file; the word after the host is the remote command
+        var host = -1;
+        for (var j = 1; j < w.length; j++) {
+          var r = redirect.exec(w[j]);
+          if (r !== null) { var v = r[2] !== '' ? r[2] : w[++j]; if (r[1] === '<' && target(v)) return true; continue; }
+          if (w[j].charAt(0) === '-') { if (flags.remote.indexOf(w[j]) >= 0) j++; continue; }
+          if (host < 0) host = j; else { if (byPath(w[j])) return true; break; }
+        }
+      }
+      // any shell word, so one behind `xargs` or `find -exec` counts too
+      return w.some(function (x, k) {
+        var b = name(x);
+        return (shells.has(b) || extra.indexOf(b) >= 0) && evals.indexOf(b) < 0 && target(operand(w, k + 1));
       });
-      return built || ((s.words.some(shell) || p.some(function (w) { return stdin.indexOf(name(w)) >= 0; })) && s.words.some(target));
     });
   },
   // `cmd` as the command guards judge it (laneWaste.commandsRun): the body of a heredoc that is only text is dropped, with its

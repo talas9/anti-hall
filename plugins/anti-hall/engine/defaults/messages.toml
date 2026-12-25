@@ -1786,6 +1786,14 @@ value = "changed installed file: {path}"
 doc = "Commands, besides the shells and roles.script_words, that run a heredoc body given to them: a heredoc in their command is judged as commands, not as text."
 value = ["source", ".", "ssh"]
 
+[guardkit.heredoc_remote_words]
+doc = "Commands of heredoc_stdin_words that run their script on another host: a file a heredoc writes runs there only when `<` feeds it or it is the remote command itself."
+value = ["ssh"]
+
+[guardkit.script_value_flags]
+doc = "Flags whose next word is their value, so it is never the script operand of a shell (shell) or the host of a remote command (remote) when a file a heredoc wrote is looked for."
+value = { shell = ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"], remote = ["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"] }
+
 [guardkit.details_session_env]
 doc = "Request environment variables naming the session of a details file, tried in order when neither the caller nor the hook payload has an id."
 value = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_SESSION_ID"]

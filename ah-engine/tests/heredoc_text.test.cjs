@@ -92,3 +92,23 @@ test('long wait: text in a written file passes, a sleep that runs is stopped', (
   assert.ok(waits(doc('bash', 'sleep 900')));
   assert.ok(waits(doc('cat > f', 'text', 'sleep 900')));
 });
+
+const runs = (cmd) => assert.ok(has(cmd, 'make test'), cmd + ' -> ' + JSON.stringify(judged(cmd)));
+const text = (cmd) => assert.ok(!has(cmd, 'make test'), cmd + ' -> ' + JSON.stringify(judged(cmd)));
+
+test('a written file runs only as the program or the script operand of what follows', () => {
+  const note = (tail, file = 'notes.md') => doc(`cat > ${file}`, 'make test', tail);
+  for (const tail of [
+    'bash $X', 'bash s.sh $ARG', 'bash y.sh > $LOG', 'bash y.sh 2> notes.md', 'zsh -lc "cd $D && ls"', 'source $NVM', 'bash lint.sh docs/notes.md',
+    'bash -o pipefail lint.sh notes.md', 'ssh h cat notes.md', 'ssh -p 22 h cat notes.md', 'for f in a b; do bash "$f"; done',
+  ]) text(note(tail));
+  for (const cmd of [
+    doc('cat > /tmp/d/x.sh', 'make test', 'F=/tmp/d/x.sh; bash $F'), doc('cat > /tmp/d/x.sh', 'make test', 'F=/tmp/d/x.sh; $F'),
+    doc('cat > /tmp/d/x.sh', 'make test', 'cd /tmp/d && bash x.sh'), doc('cat > /tmp/d/x.sh', 'make test', 'bash -c "bash /tmp/d/x.sh"'),
+    `F=/tmp/d/x.sh\n${doc('cat > "$F"', 'make test', 'bash "${F}"')}`, `F=$(mktemp)\n${doc('cat > "$F"', 'make test', 'bash "$F"')}`,
+    doc('cat > x.sh', 'make test', 'bash -eux -o pipefail x.sh'), doc('cat > x.sh', 'make test', 'bash < x.sh'), doc('cat > x.sh', 'make test', 'ssh h < x.sh'),
+    doc('cat > x.sh', 'make test', 'eval "bash x.sh"'), doc('cat > x.sh', 'make test', 'sudo -u a timeout 5 bash x.sh'),
+    doc('cat > x.sh', 'make test', 'ls | xargs bash x.sh'), doc('cat > x.sh', 'make test', 'for f in x.sh; do bash $f; done'),
+    `cat > x.sh <<'EOF' && bash x.sh\nmake test\nEOF\n`,
+  ]) runs(cmd);
+});
