@@ -642,6 +642,26 @@ pub fn reconcile_children(env: &Env, st: &mut State) {
     sticky_stops(st);
 }
 
+/// Give each live session the title and id of the Orca chat that runs it as its other names: a task's owner may be a lane named that way
+/// (T-1189). Orca's store is read only here, in the tick; a failed read keeps the names of the last good one.
+fn chat_names(env: &Env, st: &mut State) {
+    fn session(a: &Agent) -> bool {
+        !super::is_child(a) && a.kind != kind_name("heartbeat") && !a.gone
+    }
+    if !env.act || !st.agents.values().any(session) {
+        return;
+    }
+    let Some(db) = super::codex_wait::store(env) else { return };
+    let Ok(mut stmt) = db.prepare(defaults::text("agent_tracker.chat_names_query")) else { return };
+    for a in st.agents.values_mut().filter(|a| session(a)) {
+        let found = stmt
+            .query_map([a.id.as_str()], |r| Ok([r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?]))
+            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>());
+        let Ok(found) = found else { return }; // a locked store would make every further row wait as long
+        a.alias = found.iter().flatten().flatten().map(|t| t.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+    }
+}
+
 /// Discover and ingest every source; drop agents that disappeared.
 pub fn refresh(env: &Env, st: &mut State) -> Listing {
     let now = env.now_ms;
@@ -715,6 +735,7 @@ pub fn refresh(env: &Env, st: &mut State) -> Listing {
     let again = relist(env, st, due);
     let l = cli(env, st, again);
     live::apply(st, sessions.as_deref(), l.cli_used);
+    chat_names(env, st);
     mark_dead(env, st);
     let keep = lim("active_window_ms");
     st.agents.retain(|_, a| now.saturating_sub(a.seen) <= keep);

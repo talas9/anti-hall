@@ -739,6 +739,10 @@ value = { view = "workspace.ps", workspaces = "workspace.list", agents = "agent.
 doc = "A Codex lead still waiting on helpers after min_ms (zero disables). Fifteen minutes catches the observed 1044-second wait. One-shot runs reach their launching session through the hung-run route. One agent mail attempt per continuous wait, including repeated timed out polls. Match exactly one adopted thread. No inherited chat or terminal sender."
 value = { min_ms = 900000, calls = ["wait_agent", "collaboration.wait_agent"], keep = ["list_agents", "send_message", "collaboration.list_agents", "collaboration.send_message"], parents = { "Claude Code" = ["vscode", "exec"], codex_exec = ["exec"] }, signal = "codex_helper_wait", query = "SELECT session_id FROM agent_session_records WHERE adopted_native_id = ?1 LIMIT 2", op = "msg.send", caller = "poke", subject = "Helper wait exceeded its limit", receipt_dir = "codex-helper-orders" }
 
+[agent_tracker.chat_names_query]
+doc = "Orca's names of the chat that runs one session (?1 is the Claude session or Codex thread id): its title, then its chat id. Read only, once per session per tick, in the store auto_rotate.native names. Both become names a task's owner may use for that lane."
+value = "SELECT CAST(json_extract(record_json, '$.conversationName') AS TEXT), session_id FROM agent_session_records WHERE adopted_native_id = ?1 LIMIT 4"
+
 [msg.codex_helper_wait]
 doc = "The tracker order to an Orca Codex lead. {lead} identifies the waiting thread and {age} is the time spent waiting."
 value = "Codex lead {lead} has waited {age} on helpers. Stop waiting now. Collect available results, take back unfinished work, and finish and commit the next step yourself. Report any blocker to your parent."

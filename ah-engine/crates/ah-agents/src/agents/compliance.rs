@@ -6,7 +6,7 @@
 //! when the session ran with the list-id variable set. The tracker reads transcripts, not the session's environment, so the hook side
 //! ([`note_task_list`]) saves the named id it sees and the tick reads it back.
 use super::signals::{Raised, age_within, running};
-use super::{Agent, Env, HoldDue, State, fmtn, lim, pth};
+use super::{Agent, Env, HoldDue, State, fmtn, kind_name, lim, pth};
 use crate::defaults::{self, V};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -209,13 +209,21 @@ fn owner_names(owner: &str) -> Vec<String> {
     out
 }
 
-/// Whether a task owner text names agent `s`, by its shown name, its launch name or its id (whole names only, never a substring).
+/// Whether a task owner text names agent `s`, by its shown name, one of its other names (`alias`) or its id (whole names only, never a substring).
 pub(super) fn answers_to(s: &Agent, owner: &str) -> bool {
-    owner_names(owner).iter().any(|p| *p == s.name || *p == s.id || *p == s.alias)
+    owner_names(owner).iter().any(|p| *p == s.name || *p == s.id || s.alias.lines().any(|n| n == p))
 }
 
 fn owner_live(st: &State, a: &Agent, owner: &str) -> bool {
-    st.agents.values().any(|s| s.id != a.id && !s.gone && !s.dead && running(s) && answers_to(s, owner))
+    st.agents.values().any(|s| s.id != a.id && !s.gone && !s.dead && answers_to(s, owner) && (running(s) || session_works(st, s)))
+}
+
+/// A session with a live process that has work in progress though its state reads as waiting: a turn or call still open, a background
+/// job, or a running child. The host's word "busy" alone is no evidence (a wake-watch Monitor keeps it up all the time).
+fn session_works(st: &State, s: &Agent) -> bool {
+    (s.kind == kind_name("main") || s.kind == kind_name("workspace"))
+        && (s.running || !s.pending.is_empty() || running_jobs(s, s.seen) || running_children(st, s))
+        && super::sources::proc_live(s)
 }
 
 fn running_children(st: &State, a: &Agent) -> bool {
