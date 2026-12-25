@@ -1234,9 +1234,12 @@ var cb = {
       ? cb.r('ctxbudget.ah_what_point', { usedK: k(used), k: k(cfg.pointTokens), key: cb.pointKey(cfg, via), label: label })
       : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     if (surface === s.child) return cb.childFire(what, p, hp);
-    var file = hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '';
-    var end = surface === s.chat && cb.canClear(p) ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
-    var full = text.render(codex && cb.canClear(p) ? cb.c('ctxbudget.codex_chat').step : cb.c('ctxbudget.ah_fire_step1'), { skill: w.skill, file: file }) + end, chat = surface === s.chat && cb.canClear(p);
+    var chat = surface === s.chat && cb.canClear(p);
+    // where only the owner can clear, the order ends with the line that carries the path: shorter words, and the path is not written twice
+    var file = hp ? chat ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : cb.c('ctxbudget.ah_fire_main_file_named') : '';
+    var end = chat ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
+    var step = !chat ? cb.c('ctxbudget.ah_fire_step1_owner') : codex ? cb.c('ctxbudget.codex_chat').step : cb.c('ctxbudget.ah_fire_step1');
+    var full = text.render(step, { skill: chat ? w.skill : cb.c('ctxbudget.ah_skill_short')[codex ? 'codex' : 'claude'], file: file }) + end;
     // the details file is the session's own: it names its handover path
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c(asked ? 'ctxbudget.ah_fire_why_asked' : 'ctxbudget.ah_fire_why'), instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat }, p.session_id);
   },

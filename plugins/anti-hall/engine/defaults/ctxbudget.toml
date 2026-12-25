@@ -514,6 +514,18 @@ value = "This session is never compacted: the handover carries the work, open ta
 doc = "The order: the handover itself. Placeholders: {skill}, {file} (ctxbudget.ah_fire_main_file or nothing)."
 value = "start no new work, agent, wait or mail reading. (1) write the handover YOURSELF following {skill} exactly (Write/Edit tool, never a subagent, never a Bash heredoc){file}; name every open task, every agent and watcher (its id, what it does, how to check or restart it) and the exact next action; "
 
+[ctxbudget.ah_fire_step1_owner]
+doc = "ctxbudget.ah_fire_step1 where only the owner can clear: the same rules in fewer words, so the whole order, closing line included, stays within guardkit.limits.order with a long handover path. Placeholders: {skill} (ctxbudget.ah_skill_short), {file} (ctxbudget.ah_fire_main_file_named or nothing)."
+value = "start no new work, agent, wait or mail reading. (1) write the handover YOURSELF per {skill} exactly (Write/Edit, no subagent or Bash heredoc){file}; name every open task, agent and watcher (id, job, how to check or restart) and the exact next action; "
+
+[ctxbudget.ah_fire_main_file_named]
+doc = "The file clause of ctxbudget.ah_fire_step1_owner: the closing line below already shows the path, so a long path is not written again."
+value = "; save it at exactly the path below, own repository or workspace only"
+
+[ctxbudget.ah_skill_short]
+doc = "How ctxbudget.ah_fire_step1_owner names the handover skill, by harness."
+value = { claude = "/anti-hall:handover", codex = "anti-hall-handover (/skills)" }
+
 [ctxbudget.ah_fire_end_chat]
 doc = "The end of the order where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd, or auto_rotate.set_done off: ctxbudget.ah_done_off_cmd)."
 value = "(2) {stop}; (3) as your very last step run `{done}` (it records that the handover is saved and complete; if it refuses, do what its answer says and run it again), then do nothing else and end your turn. The session is then cleared and goes on from the handover by itself: do not ask anyone, do not start new work here."
