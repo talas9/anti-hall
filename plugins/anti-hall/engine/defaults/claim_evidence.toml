@@ -828,6 +828,58 @@ value = ["name", "subagent_type", "description"]
 doc = "Markup taken out of a notice or mail before its counts are read ('**57** tests pass'). Rust syntax."
 value = '[*_\x60]+'
 
+[claim_evidence.note_read_res]
+doc = "Commands that read another agent's message from a mailbox or a pull request. Their output backs a counted relay as a note of an unnamed sender. Matched against one piece of the command, after claim_evidence.note_read_prefix_re is taken off; every other piece must match note_read_quiet_re or, after a pipe, note_read_filter_res. Empty list: no command output is a note. Rust syntax."
+value = [
+  '^(?:\S*/)?ah-engine[ \t]+mesh[ \t]+(?:inbox|read)\b',
+  '^(?:\S*/)?orca[ \t]+orchestration[ \t]+(?:check|inbox)\b',
+  '^(?:\S*/)?gh[ \t]+(?:(?:-R|--repo)[ \t]+\S+[ \t]+)?pr[ \t]+(?:view|checks)\b',
+  '^(?:\S*/)?gh[ \t]+api[ \t]+.*\bcomments\b',
+]
+
+[claim_evidence.note_read_not_res]
+doc = "A command that matches one of these is no read of a message: it substitutes or feeds text in, writes through gh api, or spells a result in a quoted argument of its own. Matched against the whole command. Rust syntax, case-insensitive."
+value = [
+  '\$\(|\x60|<<|<\(',
+  '\bgh[ \t]+api\b[^\n]*[ \t](?:-[fFX]|--(?:raw-)?field|--input|--method)',
+  '["\x27][^"\x27\n]*\d[^"\x27\n]{0,30}\b(?:pass(?:es|ed|ing)?|green|tests?)\b',
+]
+
+[claim_evidence.note_read_drop_re]
+doc = "Parts of a command taken out before it is cut into pieces: redirects that show nothing else, and line continuations. Rust syntax."
+value = '\d*>&\d+|\d*>>?[ \t]*/dev/null|<[ \t]*/dev/null|\\\n'
+
+[claim_evidence.note_read_piece_re]
+doc = "One piece of a command: everything up to an unquoted ';', '&', '|' or line end. Rust syntax."
+value = '(?:"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27|\\.|[^;&|\n"\x27\\])+'
+
+[claim_evidence.note_read_gap_re]
+doc = "What may stand between two pieces; anything else (an open quote) and the command is no read. Rust syntax."
+value = '^[\s;&|]*$'
+
+[claim_evidence.note_read_prefix_re]
+doc = "A timeout or environment assignment in front of a command. Rust syntax."
+value = '^(?:(?:timeout[ \t]+\d+[smh]?|[A-Za-z_]\w*=[^ \t"\x27]*)[ \t]+)+'
+
+[claim_evidence.note_read_quiet_re]
+doc = "A piece that prints nothing and may stand beside a read: a change of directory, an assignment, a pause, a comment. Rust syntax."
+value = '^(?:cd(?:[ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t]+))?|(?:export[ \t]+)?[A-Za-z_]\w*=(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t"\x27]*)|sleep[ \t]+\d+|set[ \t]+[-+]\w+(?:[ \t]+pipefail)?|true|#.*)$'
+
+[claim_evidence.note_read_filter_res]
+doc = "A piece that only picks from what is piped into it and names no file. Rust syntax."
+value = [
+  '^(?:head|tail)(?:[ \t]+-[nc]?[ \t]*\+?\d+)*$',
+  '^(?:grep|egrep)(?:[ \t]+-[A-Za-z]+(?:[ \t]+\d+)?)*[ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t"\x27-][^ \t]*)$',
+  '^jq(?:[ \t]+-[rcMSe]+)*[ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|\.[^ \t]*)$',
+  '^cut(?:[ \t]+-[dfc][ \t]*(?:"[^"]*"|\x27[^\x27]*\x27|[\d,-]+))+$',
+  '^sed[ \t]+-n[ \t]+(?:"[\d,$p ]+"|\x27[\d,$p ]+\x27|[\d,$p]+)$',
+  '^(?:sort|uniq)(?:[ \t]+-[a-z]+)*$',
+]
+
+[claim_evidence.note_read_escape_re]
+doc = "An escaped line break or tab in JSON output, read as a line break before counts are looked for. Rust syntax."
+value = '\\[nrt]'
+
 [claim_evidence.note_count_res]
 doc = "Where a figure in another agent's words is a pass count, beside claim_evidence.output_pass_res and the claim row's own pattern: '57 node tests pass', 'all 57 pass', '57 green'. The first number of a match is the count. Rust syntax, case-insensitive, matched line by line."
 value = [

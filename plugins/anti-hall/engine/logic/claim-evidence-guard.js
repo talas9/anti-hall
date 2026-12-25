@@ -659,6 +659,31 @@ function ceNotesOf(rows) {
   return { notes: notes, started: started };
 }
 
+// True when every piece of a command is a read of a message (claim_evidence.note_read_res), a piece that prints nothing beside it
+// (note_read_quiet_re) or a filter it is piped into (note_read_filter_res), and at least one is a read: nothing else can have printed.
+function ceReadsMessages(cmd) {
+  if (ceAny(ah.cfg('claim_evidence.note_read_not_res'), cmd) !== null) return false;
+  var t = ceCut(cmd, ah.re.findAll(ah.cfg('claim_evidence.note_read_drop_re'), '', cmd), ' ');
+  var pieces = ah.re.findAll(ah.cfg('claim_evidence.note_read_piece_re'), '', t), gap = ah.cfg('claim_evidence.note_read_gap_re'), at = 0, read = false;
+  for (var i = 0; i < pieces.length; i++) {
+    var sep = t.slice(at, pieces[i][0]), piece = t.slice(pieces[i][0], pieces[i][1]).trim();
+    at = pieces[i][1];
+    if (!ah.re.test(gap, '', sep)) return false;
+    if (piece === '') continue;
+    var bare = ceCut(piece, ah.re.findAll(ah.cfg('claim_evidence.note_read_prefix_re'), '', piece), '');
+    if (ceAny(ah.cfg('claim_evidence.note_read_res'), bare) !== null) read = true;
+    else if (!ah.re.test(ah.cfg('claim_evidence.note_read_quiet_re'), '', piece) && !(sep.trim() === '|' && ceAny(ah.cfg('claim_evidence.note_read_filter_res'), piece) !== null)) return false;
+  }
+  return read && ah.re.test(gap, '', t.slice(at));
+}
+
+// The messages the session read itself with a mailbox or PR command, as mail of a sender that cannot be named (blind, as ceOrcaMail).
+function ceReadNotes(rows) {
+  var tools = ah.cfg('claim_evidence.helper_evidence_tools'), esc = ah.cfg('claim_evidence.note_read_escape_re');
+  return rows.uses.filter(function (u) { return tools.indexOf(u.name) >= 0 && !u.err && u.out !== '' && ceReadsMessages(u.cmd); })
+    .map(function (u) { return { id: '', who: '', blind: true, text: ceCut(u.out, ah.re.findAll(esc, '', u.out), '\n'), pos: u.rpos }; });
+}
+
 // A role's tests ('the lane's tests pass'): the newest message of a role that gives a verdict on tests states a pass and no failure.
 function ceRoleBacks(st) {
   var rows = ceMain(st);
@@ -675,14 +700,15 @@ function ceRoleBacks(st) {
   return false;
 }
 
-// An attributed count ('63 of 82 tests green by the builder's run'): the named agent's own notice, mail or returned report states the same count.
+// An attributed count ('63 of 82 tests green by the builder's run'): the named agent's own notice, mail or returned report, or a message the
+// session read (ceReadNotes), states the same count.
 // A name picks the agents whose sender fields hold it; a bare role, or a role name no sender carries ('AH-worker'), any of them; a role with a
 // qualifier no sender carries ('the server lane') the mail whose sender cannot be read (ceOrcaMail), never a readable sender with another name.
 function ceAttributedBacks(st, claim, want) {
   var source = ceSource(claim), rows = source === null ? null : ceMain(st);
   if (rows === null) return false;
   var names = source.names;
-  var all = ceNotesOf(rows), notes = all.notes, started = all.started;
+  var all = ceNotesOf(rows), notes = all.notes.concat(ceReadNotes(rows)), started = all.started;
   // 'all' or N of N says nothing failed, so the whole message must show no failure, not only the line with the figure
   var whole = want.of === want.n || ah.re.test(ah.cfg('claim_evidence.all_claim_re'), 'i', claim.sent.slice(ceStart(claim.sent, claim.hit[0]), claim.hit[1]));
   var named = names.length === 0 ? notes : notes.filter(function (n) {
