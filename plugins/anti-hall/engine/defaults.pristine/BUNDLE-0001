@@ -766,7 +766,7 @@ min = 0
 unit = "bytes"
 |AH-END
 |AH-ENTRY-0
-agent_waste.toml	17760	a2b79de78b84c5e39682d9331adc3586b5e2b2f8c9c780f2497c9e66b2323572
+agent_waste.toml	18163	f1b9c894af8b8c5412016aae425ddfe6ff1e5991e17ed26a75f07b11c960517a
 # ah-engine shipped defaults for the agent waste sensor (`src/agents/waste`, GH #270). Format: see the header of engine.toml.
 # The sensor watches every agent kind the tracker follows (main session, subagent, teammate, DevSwarm Primary and workspace,
 # Codex) and scores tokens spent against outcomes achieved: waste_score = ktokens / (sum(weight * outcome) + eps), raised by
@@ -825,6 +825,10 @@ value = "lifetime: {commits} commits, {checks} passing checks, {steps} steps don
 [agent_waste.judge_sections]
 doc = "Headings-free section names of the evidence pack sent to the judge (must match the sections of evidence.cfg.agentWaste)."
 value = { goal = "goal", calls = "tool_calls", outcomes = "outcomes", signals = "signals" }
+
+[msg.agent_waste_final]
+doc = "msg.agent_waste for a launch type in burn.final_reply_types, which has nothing to commit and no tool to hand work over. Same placeholders."
+value = "agent tracker: {kind} {agent} is spending tokens without matching outcomes (waste score {score}, {source}: {verdict}) over the last {window}: {reason}. Stop re-reading and polling; end now, the final reply is the report."
 
 [msg.agent_waste]
 doc = "Advisory: an agent spends tokens without matching outcomes. Placeholders: {agent}, {kind}, {score}, {source} (judge or formula), {verdict}, {window}, {reason}."
@@ -2139,7 +2143,7 @@ doc = "The step that clears an ambiguous wrapper parse block."
 value = "use explicit wrapper options and command arguments."
 |AH-END
 |AH-ENTRY-0
-burn.toml	38826	df4a60ff9ba8e60dd9acc55dd77d83b5af058b1329e90aa933d58298f078dcf1
+burn.toml	40497	e5f7273e993132f93ed8e478b221765a25f274e4d5b1529707776ed0b98fc9cb
 # Burn breaker (GH #270): tokens spent versus outcome. The agent tracker (src/agents/signals.rs) counts the tokens an agent spent since its
 # last outcome (a commit, a finished step, a passing check, a new file) inside the waste window. Soft line: warn the agent through its
 # next tool-call context and notify the coordinator's wake feed. Hard line: the `burn-breaker` check (engine/logic/burn-breaker.js,
@@ -2323,6 +2327,10 @@ value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {
 doc = "Hard advisory for a report-only agent (a read-only role, see burn.msg_soft_readonly, or one whose repositories are all clean, T-1180), which has nothing to commit: delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Its tool calls are paused except status and its report: report findings so far, stop."
 
+[burn.msg_hard_final]
+doc = "burn.msg_hard_readonly for a type in burn.final_reply_types, which can neither send nor write a report. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Its tool calls are paused except status: end now, the final reply is the report."
+
 [burn.msg_hard_withheld_readonly]
 doc = "Hard advisory of a report-only agent (burn.msg_hard_readonly) while the pause is withheld because a build is still in flight (burn.doubt): the read-only twin of burn.msg_hard_withheld. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build, test or background command is still running or it just produced output, so its tool calls are not paused yet; report findings soon."
@@ -2362,6 +2370,18 @@ value = "SendMessage your findings to `main`, or write them to reports/<name>.md
 [burn.msg_allowed_report]
 doc = "Allowed line of the block for a report-only agent (burn.msg_instead_report), saved in the details: what stays possible while the breaker holds."
 value = "SendMessage (a report to your lead of at least 80 characters lifts the pause), a report written to a reports/, scratchpad/ or .anti-hall/handovers, history or progress file (lifts it too, from the same 80 characters), the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd, git status/log/diff/show, read-only gh checks, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
+
+[burn.final_reply_types]
+doc = "Launch types (the part after any plugin prefix, case-insensitive) of the role agents whose tool list holds no message or write tool (Read, Grep, Glob, Bash): their final reply is the report. A paused one is told to end now (burn.msg_instead_final, burn.msg_allowed_final, burn.msg_hard_final), never to send or write. The tracker marks the pause marker with final_reply."
+value = ["AH-reviewer", "AH-critic", "AH-auditor", "AH-investigator", "AH-verifier"]
+
+[burn.msg_instead_final]
+doc = "What to do instead for a report-only agent of a type in burn.final_reply_types (marker field final_reply): end the run, the final reply is the report. Shown whole in the block, so at most 115 characters."
+value = "end now: your final reply is the report. Give your findings so far in it."
+
+[burn.msg_allowed_final]
+doc = "Allowed line of the block for burn.msg_instead_final, saved in the details: what stays possible while the breaker holds."
+value = "your final reply, the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd, git status/log/diff/show, read-only gh checks, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
 
 [burn.msg_override]
 doc = "How the user can lift the block (shown on the last line)."
