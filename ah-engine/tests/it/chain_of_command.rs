@@ -62,8 +62,9 @@ fn spawn(fx: &Fx, cmd: &str) -> String {
     run(fx, "Bash", json!({"command": cmd}), &[])
 }
 
+/// The same-job refusal of a start: a block, shown under the guard's visible name, saying the matter is a lane's unfinished job.
 fn refused(v: &str) -> bool {
-    v.contains("chain-of-command") && v.contains("unfinished job")
+    v.contains("Block(") && v.contains("chain of command guard") && v.contains("unfinished job")
 }
 
 #[test]
