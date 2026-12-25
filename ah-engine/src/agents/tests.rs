@@ -946,6 +946,9 @@ fn t1180_a_pause_asks_for_a_report_only_when_nothing_is_left_to_commit() {
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
+/// A report long enough to count (agent_tracker.report_to.min_chars).
+const FOUND: &str = "The cause is the marker that the tracker writes again at every tick, whatever the agent has reported to its lead.";
+
 /// T-1180: the report a report-only agent was paused for (rewritten, written by the shell, or in its own repository, which it makes
 /// dirty) ends the pause for good; new spend past the line with no further report pauses it again.
 #[test]
@@ -957,16 +960,16 @@ fn t1180_a_report_ends_the_pause_of_a_report_only_agent_until_new_spend() {
         assert_eq!(marked_report_only(&marker), Some(true), "{how}: precondition");
         let file = if how == "inside" { w.join("reports/r.md") } else { h.join("scratchpad/r.md") };
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        touch(&file, at + MIN + 1000);
+        written(&file, FOUND, at + MIN + 1000);
         let path = file.to_string_lossy().into_owned();
         if how == "rewrite" {
             // the file was written before, so a second write of it is no new file
             st.agents.get_mut("abc").unwrap().files.push(path.clone());
         }
         let call = if how == "shell" {
-            tool(at + MIN, "c2", 10, "r1", "Bash", json!({"command": format!("echo 'found it' > {path}")}))
+            tool(at + MIN, "c2", 10, "r1", "Bash", json!({"command": format!("echo '{FOUND}' > {path}")}))
         } else {
-            tool(at + MIN, "c2", 10, "r1", "Write", json!({"file_path": path, "content": "found it"}))
+            tool(at + MIN, "c2", 10, "r1", "Write", json!({"file_path": path, "content": FOUND}))
         };
         append(&child, &[call, result(at + MIN, "r1", "ok", false)]);
         ticks(&h, &mut st, &[at + 2 * MIN, at + 3 * MIN]);
@@ -1022,7 +1025,7 @@ fn t1180_the_pause_stays_without_a_report_and_uncommitted_work_still_counts() {
     let h = home("t1180-dirty");
     let (child, marker, mut st, at) = burned_child(&h, &cwd, &meta);
     st.agents.get_mut("abc").unwrap().files.push(path.to_string());
-    append(&child, &[put(at + MIN, "w2", json!({"file_path": path, "content": "x"})), result(at + MIN, "w2", "ok", false)]);
+    append(&child, &[put(at + MIN, "w2", json!({"file_path": path, "content": FOUND})), result(at + MIN, "w2", "ok", false)]);
     ticks(&h, &mut st, &[at + 2 * MIN]);
     assert_eq!((agent(&st, "abc").progress, agent(&st, "abc").waste.reset_at), (0, 0), "a rewritten report earns a worker nothing");
     assert_eq!(marked_report_only(&marker), Some(false), "the commit order stands");
@@ -1066,6 +1069,37 @@ fn rv2_uncommitted_work_in_the_agents_own_repository_counts_beside_a_clean_one()
     assert!(repo::all_clean(touched.iter(), "/w"), "a directory in no repository adds nothing");
     for w in [&own, &other] {
         crate::discard::harmless(std::fs::remove_dir_all(w)); // keep: cleanup
+    }
+}
+
+/// A file holding `text`, last written at `ms`.
+fn written(p: &Path, text: &str, ms: u64) {
+    std::fs::write(p, text).unwrap();
+    std::fs::File::options().write(true).open(p).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms)).unwrap();
+}
+
+/// Review P2: a report file has the least length of a sent report: a one-byte rewrite, shell write or append lifts nothing.
+#[test]
+fn rv3_a_report_file_shorter_than_a_report_lifts_nothing() {
+    for how in ["write", "shell", "append"] {
+        let h = home(&format!("rv3-{how}"));
+        let (child, marker, mut st, at) = burned_child(&h, "/w", &json!({"description": "worker one", "agentType": "Explore"}));
+        let file = h.join("scratchpad/r.md");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // an append meets a long report already there; the others leave one byte
+        written(&file, if how == "append" { FOUND } else { "x" }, at + MIN + 1000);
+        let path = file.to_string_lossy().into_owned();
+        st.agents.get_mut("abc").unwrap().files.push(path.clone());
+        let call = match how {
+            "write" => tool(at + MIN, "c2", 10, "r1", "Write", json!({"file_path": path, "content": "x"})),
+            "shell" => tool(at + MIN, "c2", 10, "r1", "Bash", json!({"command": format!("echo x > {path}")})),
+            _ => tool(at + MIN, "c2", 10, "r1", "Bash", json!({"command": format!("echo x >> {path}")})),
+        };
+        append(&child, &[call, result(at + MIN, "r1", "ok", false)]);
+        // past burn.soft_hold.hold_ms: a shell write is a soft outcome, which holds the pause off for a while
+        ticks(&h, &mut st, &[at + 2 * MIN, at + 15 * MIN]);
+        assert_eq!(agent(&st, "abc").waste.reset_at, 0, "{how}: the waste window goes on");
+        assert_eq!(marked_report_only(&marker), Some(true), "{how}: still paused");
     }
 }
 

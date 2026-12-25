@@ -85,6 +85,10 @@ value = ["Write", "Edit"]
 doc = "The tool-input field that holds the path a report tool writes."
 value = "file_path"
 
+[burn.report_content_fields]
+doc = "The tool-input fields that hold the text an edit tool writes (Write content, Edit new_string, the new_string of each entry of a MultiEdit's edits). A report file lifts a pause only when what is written into it is at least agent_tracker.report_to.min_chars characters; a shorter write passes and lifts nothing."
+value = ["content", "new_string", "edits"]
+
 [burn.report_path_res]
 doc = "Where a blocked subagent may still write its report: a scratchpad directory, a reports directory, the anti-hall handover, history and progress notes. Regular expressions (Rust syntax) tested on the path; a path holding `..` never passes."
 value = [
@@ -211,11 +215,11 @@ value = "git commit/add/push/status/log/diff (any `git commit -m` message with p
 
 [burn.msg_instead_report]
 doc = "What to do instead for a report-only agent (the marker field report_only, set by the tracker: a read-only role, or nothing left to commit, T-1180): only the report, whose write or send lifts the pause. Shown whole in the block, so at most 115 characters; the places it names must be in burn.report_path_res, the length and recipient those of agent_tracker.report_to."
-value = "SendMessage your findings (80+ characters) to `main`, or write reports/<name>.md; either ends the pause."
+value = "SendMessage your findings to `main`, or write them to reports/<name>.md; 80+ characters ends the pause."
 
 [burn.msg_allowed_report]
 doc = "Allowed line of the block for a report-only agent (burn.msg_instead_report), saved in the details: what stays possible while the breaker holds."
-value = "SendMessage (a report to your lead of at least 80 characters lifts the pause), a report written to a reports/, scratchpad/ or .anti-hall/handovers, history or progress file (lifts it too), the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd, git status/log/diff/show, read-only gh checks, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
+value = "SendMessage (a report to your lead of at least 80 characters lifts the pause), a report written to a reports/, scratchpad/ or .anti-hall/handovers, history or progress file (lifts it too, from the same 80 characters), the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd, git status/log/diff/show, read-only gh checks, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
 
 [burn.msg_override]
 doc = "How the user can lift the block (shown on the last line)."

@@ -407,7 +407,22 @@ function bbReportSend(tool, ti) {
   var r = ah.cfg('agent_tracker.report_to'), to = ti[r.field], body = ti[r.body_field];
   if (typeof to !== 'string' || typeof body !== 'string') return false;
   to = to.trim().toLowerCase();
-  return r.names.some(function (n) { return n.toLowerCase() === to; }) && Array.from(body.trim()).length >= r.min_chars;
+  return r.names.some(function (n) { return n.toLowerCase() === to; }) && bbReportLong(body);
+}
+
+// Whether `text` is as long as a report is (agent_tracker.report_to.min_chars, outer blanks not counted), sent or written.
+function bbReportLong(text) {
+  return typeof text === 'string' && Array.from(text.trim()).length >= ah.cfg('agent_tracker.report_to').min_chars;
+}
+
+// The text a report tool writes (burn.report_content_fields), as far as it is a plain string.
+function bbWritten(ti) {
+  return ah.cfg('burn.report_content_fields').map(function (f) { return typeof ti[f] === 'string' ? ti[f] : ''; }).join('');
+}
+
+// The words a report redirect writes: what stands before the last `>`, without the program and the quotes.
+function bbRedirected(cmd) {
+  return cmd.slice(0, cmd.lastIndexOf('>')).replace(/>$/, '').replace(/^\s*\S+/, '').replace(/['"]/g, '');
 }
 
 // The block of a report-only agent (marker field report_only, T-1180). Not text.detailsMessage: that always shows the short commit order of
@@ -448,7 +463,8 @@ function decide(p, opts, event) {
     try { if (bbDogfood(ti.command) === true) return bbPass('dogfood'); } catch (e) { return bbPass('doubt'); }
   }
   if (ah.cfg('burn.report_tools').indexOf(tool) >= 0 && bbReportPath(ti[ah.cfg('burn.report_path_field')])) {
-    ah.state.remove(rel);
+    // a write shorter than a report passes (a start on the file) and lifts nothing
+    if (bbReportLong(bbWritten(ti))) ah.state.remove(rel);
     return bbPass('report');
   }
   if (judged) {
@@ -464,7 +480,7 @@ function decide(p, opts, event) {
       if (bbTailedCommit(one)) return bbPass('commit');
       if (bbRestore(cmd)) return bbPass('restore'); // putting earlier state back is never paused
       if (bbReportWrite(cmd) === true) {
-        ah.state.remove(rel);
+        if (bbReportLong(bbRedirected(cmd))) ah.state.remove(rel);
         return bbPass('report');
       }
       var ok = one === null ? null : bbAllowedBash(one);

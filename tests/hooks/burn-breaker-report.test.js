@@ -57,5 +57,17 @@ test('a report sent to the lead lifts the pause of a report-only agent, a ping o
 test('a written report lifts the pause, and every place the order names is one', () => {
   const places = cfg['burn.msg_instead_report'].match(/[\w./-]+\/<name>\.md/g);
   assert.ok(places.length > 0);
-  for (const p of places) assert.equal(decide(only, 'Write', { file_path: '/w/' + p.replace('<name>', 'x') }).removed.length, 1, p);
+  for (const p of places) assert.equal(decide(only, 'Write', { file_path: '/w/' + p.replace('<name>', 'x'), content: LONG }).removed.length, 1, p);
+});
+
+test('a report file shorter than a report passes and lifts nothing; the same length as a sent report lifts', () => {
+  const min = cfg['agent_tracker.report_to'].min_chars, path = '/w/reports/r.md';
+  const write = (extra) => decide(only, 'Write', { file_path: path, ...extra });
+  const edit = (s) => decide(only, 'Edit', { file_path: path, old_string: 'a', new_string: s });
+  const shell = (s, op = '>') => decide(only, 'Bash', { command: `echo '${s}' ${op} ${path}` });
+  const short = 'y'.repeat(min - 1), full = 'y'.repeat(min);
+  for (const got of [write({ content: 'x' }), write({ content: ' '.repeat(min) }), write({}), edit(short), shell(short), shell('x', '>>')]) {
+    assert.deepEqual(got, { out: 'allow', removed: [], saved: '' });
+  }
+  for (const got of [write({ content: full }), edit(full), shell(full), shell(full, '>>')]) assert.equal(got.removed.length, 1);
 });
