@@ -137,7 +137,7 @@ doc = "Sessions found with no live wake-watch (the re-arm signal went up), by ki
 value = { kind = "counter", unit = "sessions", labels = ["kind", "reason"] }
 
 [metric.agent_signal_exempt]
-doc = "Tracker signals held back by a standing exemption (#972), by signal and reason: drift/step_owned_elsewhere (the declared step is a task another tracked agent owns), idle_open_task/primary (the row is a DevSwarm Primary, which nobody re-tasks or stops)."
+doc = "Tracker signals held back by a standing exemption (#972), by signal and reason: drift/step_owned_elsewhere (the declared step is a task another tracked agent owns), drift/other_task_in_progress (the work matches another task of the list that is in progress), idle_open_task/primary (the row is a DevSwarm Primary, which nobody re-tasks or stops)."
 value = { kind = "counter", unit = "ticks", labels = ["signal", "reason"] }
 
 [metric.agent_stop_sticky]

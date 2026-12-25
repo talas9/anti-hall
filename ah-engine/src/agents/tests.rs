@@ -8091,6 +8091,26 @@ fn n972_drift_skips_a_step_task_another_agent_owns_and_quotes_the_current_subjec
     assert!(signals::drift_for_tests(&a, &st, &[task("ghost")]).is_some());
 }
 
+/// T-1189: with two tasks in progress the declared step is the newer one; work on the older one is no drift from it.
+#[test]
+fn drift_is_silent_when_the_work_belongs_to_another_task_in_progress() {
+    let a = drifting(now0());
+    let st = State::default();
+    let task = |id: &str, subject: &str, status: &str| compliance::Task {
+        id: id.into(),
+        subject: subject.into(),
+        status: status.into(),
+        ..compliance::Task::default()
+    };
+    let step = task("53", "T-53 tracker guard misfires on waits", "in_progress");
+    let older = "T-40 reclaim cargo target space";
+    let run = |other: compliance::Task| signals::drift_for_tests(&a, &st, &[other, step.clone()]);
+    assert!(run(task("40", older, "in_progress")).is_none(), "the work is on the older task");
+    assert!(run(task("40", older, "pending")).is_some(), "a task nobody started explains no work");
+    assert!(run(task("40", "T-40 translate the welcome mail", "in_progress")).is_some(), "the work matches neither task");
+    assert!(run(task("40", "", "in_progress")).is_some(), "a task with no words matches nothing");
+}
+
 #[test]
 fn n972_idle_open_task_never_fires_on_a_primary_row() {
     let n = now0();
