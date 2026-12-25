@@ -28,3 +28,18 @@ test('the same loop with no shell keeps the body as text', () => {
     assert.equal(ran(fed(before)), false, before);
   }
 });
+
+const written = (file, tail) => `cat > ${file} <<'EOF'\n${BODY}\nEOF\n${tail}`;
+
+test('a written file run by another spelling of its name is judged', () => {
+  for (const tail of [
+    'cd /tmp/d && bash x.sh', 'cd /tmp/d; ./x.sh', 'cd /tmp/d && . x.sh', 'F=/tmp/d/x.sh; bash $F', 'F=/tmp/d/x.sh\nbash -x "${F}"',
+    'F=/tmp/d/x.sh; . $F', 'F=/tmp/d/x.sh; source "$F"',
+  ]) assert.equal(ran(written('/tmp/d/x.sh', tail)), true, tail);
+});
+
+test('another file, and a `$` argument of something that is no shell, keep the body as text', () => {
+  for (const tail of ['bash other.sh', 'bash $DIR/other.sh', 'ssh $HOST uptime', 'grep bash $F', 'cd /tmp/d && cat x.sh', 'git add x.sh']) {
+    assert.equal(ran(written('/tmp/d/x.sh', tail)), false, tail);
+  }
+});
