@@ -71,3 +71,18 @@ test('a report file shorter than a report passes and lifts nothing; the same len
   }
   for (const got of [write({ content: full }), edit(full), shell(full), shell(full, '>>')]) assert.equal(got.removed.length, 1);
 });
+
+test('a role with no send or write tool is told to end, never to send or write', () => {
+  for (const m of [{ ...only, final_reply: true }, { ...only, final_reply: true, source: 'waste', score: 900, hard: 600, reason: 'r' }]) {
+    const { out, saved } = decide(m, 'Bash', { command: 'python3 x.py' });
+    assert.ok(out.exact.err.includes(cfg['burn.msg_instead_final']), out.exact.err);
+    assert.match(out.exact.err, /end now: your final reply is the report/);
+    assert.doesNotMatch(out.exact.err + saved, /SendMessage|reports\/|commit what/i);
+    assert.ok([...out.exact.err].length < 800, String([...out.exact.err].length));
+  }
+  assert.ok([...cfg['burn.msg_instead_final']].length <= 115);
+  assert.deepEqual(cfg['burn.final_reply_types'], ['AH-reviewer', 'AH-critic', 'AH-auditor', 'AH-investigator', 'AH-verifier']);
+  const other = decide({ ...only, final_reply: false }, 'Bash', { command: 'python3 x.py' }).out.exact.err;
+  assert.match(other, /SendMessage/);
+  assert.ok([...other].length < 800, String([...other].length));
+});

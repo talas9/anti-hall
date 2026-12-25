@@ -272,6 +272,14 @@ fn read_only_role(a: &Agent) -> bool {
         || defaults::raw("edit_guard.read_only_agent_types").strings().iter().any(|t| t.to_lowercase() == bare)
 }
 
+/// Whether the agent's launch type is one whose final reply is its report (burn.final_reply_types): it has no tool to send or write one.
+/// By the launch type only: a name says nothing about the tools.
+fn final_reply(a: &Agent) -> bool {
+    let (_, launched) = super::launch_of(a);
+    let bare = launched.rsplit(':').next().unwrap_or_default().to_lowercase();
+    defaults::raw("burn.final_reply_types").strings().iter().any(|t| t.to_lowercase() == bare)
+}
+
 /// Whether a paused agent has only its report to hand in (T-1180), so an order to commit would leave it no way out: a read-only role, or
 /// nothing left to commit in the repositories it worked in. One that cannot be judged keeps the commit order. It may run git, so it is
 /// asked only while the hard condition holds (mark_breaker), never per hook, and all agents of a tick share `git_left`: a tick is not
@@ -335,6 +343,7 @@ fn mark_breaker(env: &Env, a: &mut Agent, burn: Option<&Raised>, git_left: &mut 
     match body {
         Some(mut body) => {
             body["report_only"] = a.report_only.into();
+            body["final_reply"] = (a.report_only && final_reply(a)).into();
             if std::fs::create_dir_all(&dir).is_ok() {
                 crate::discard::harmless(crate::atomic::write(&file, body.to_string())); // keep: the marker is a cache of the flag; the next tick rewrites it
             }
@@ -1149,6 +1158,7 @@ fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64, waits: bool) -> String {
                 (true, false) => "burn.msg_hard_withheld",
                 (true, true) => "burn.msg_hard_withheld_readonly",
                 (false, false) => "burn.msg_hard",
+                (false, true) if final_reply(a) => "burn.msg_hard_final",
                 (false, true) => "burn.msg_hard_readonly",
             },
             &[("agent", &who), ("kind", &kind), ("tokens", &sinks::count(f.evidence)), ("window", &age(lim("waste_window_ms")))],

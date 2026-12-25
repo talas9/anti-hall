@@ -946,6 +946,28 @@ fn t1180_a_pause_asks_for_a_report_only_when_nothing_is_left_to_commit() {
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
+/// A role with no send or write tool (burn.final_reply_types) is marked so and told to end; a general worker with a clean repository,
+/// whatever its name, is not.
+#[test]
+fn rv8_a_paused_role_with_no_send_tool_is_told_to_end() {
+    let w = work_repo("rv8-final");
+    let clean = w.to_string_lossy().into_owned();
+    for (tag, meta, want) in [
+        ("critic", json!({"description": "worker one", "agentType": "anti-hall:AH-critic"}), true),
+        ("verifier", json!({"description": "worker one", "agentType": "AH-verifier"}), true),
+        ("worker", json!({"description": "review the fixes"}), false),
+    ] {
+        let h = home(&format!("rv8-{tag}"));
+        let (_, marker, st, n) = burned_child(&h, &clean, &meta);
+        let body: Value = serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+        assert_eq!(body["final_reply"].as_bool(), Some(want), "{tag}");
+        let a = agent(&st, "abc");
+        let said = signals::text_for_tests(a, "burn_hard", a.flags.get("burn_hard").expect("the hard flag"), n);
+        assert_eq!(said.contains("the final reply is the report"), want, "{tag}: {said}");
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+}
+
 /// A report long enough to count (agent_tracker.report_to.min_chars).
 const FOUND: &str = "The cause is the marker that the tracker writes again at every tick, whatever the agent has reported to its lead.";
 
