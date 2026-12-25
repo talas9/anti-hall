@@ -467,11 +467,11 @@ pub fn hard_line() -> u64 {
 }
 
 /// The advisory text for a raised signal.
-pub fn text(who: &str, a: &Agent, evidence: u64, stored: &str) -> String {
+pub fn text(key: &str, who: &str, a: &Agent, evidence: u64, stored: &str) -> String {
     let mut parts = stored.splitn(3, '|');
     let (source, verdict, reason) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     defaults::render(
-        "msg.agent_waste",
+        key,
         &[
             ("agent", &who),
             ("kind", &a.kind),

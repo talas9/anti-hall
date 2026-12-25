@@ -1165,7 +1165,10 @@ fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64, waits: bool) -> String {
             },
             &[("agent", &who), ("kind", &kind), ("tokens", &sinks::count(f.evidence)), ("window", &age(lim("waste_window_ms")))],
         ),
-        "agent_waste" => super::waste::text(&who, a, f.evidence, &f.text),
+        "agent_waste" => {
+            let key = if final_reply(a) { "msg.agent_waste_final" } else { "msg.agent_waste" };
+            super::waste::text(key, &who, a, f.evidence, &f.text)
+        }
         "drift" => defaults::render("msg.agent_drift", &[("agent", &who), ("step", &f.text), ("overlap", &f.evidence)]),
         "heartbeat_stale" => defaults::render("msg.agent_heartbeat_stale", &[("agent", &who), ("age", &age(f.evidence * fmtn("ms_per_s"))), ("step", &f.text)]),
         "idle_open_task" => {

@@ -966,6 +966,9 @@ fn rv8_a_paused_role_with_no_send_tool_is_told_to_end() {
         let a = agent(&st, "abc");
         let said = signals::text_for_tests(a, "burn_hard", a.flags.get("burn_hard").expect("the hard flag"), n);
         assert_eq!(said.contains("the final reply is the report"), want, "{tag}: {said}");
+        let waste = signals::text_for_tests(a, "agent_waste", &Flag::default(), n);
+        assert_eq!(waste.contains("the final reply is the report"), want, "{tag}: {waste}");
+        assert_eq!(waste.contains("hand the work over"), !want, "{tag}: {waste}");
     }
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
