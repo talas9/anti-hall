@@ -43,3 +43,17 @@ test('the whole spawn check refuses a later review title on sonnet', () => {
   for (const title of ['Final review of PR 12', 'Code review: PR 12']) assert.equal(said(title), true, title);
   assert.equal(said('Fix the review findings on PR 12'), false);
 });
+
+test('in a review title, commit after/before and change to a path are no write signs', () => {
+  const said = (title, prompt) => ctx.mrRepairBrief(title, prompt, title + ' ' + prompt);
+  const title = 'Review the parser changes';
+  for (const prompt of ['Read each commit after abc123 and report defects.', 'Change to /repo and review the parser.', 'Read the commits before v2 and report.', 'Change to ~/work/x, then review it.']) {
+    assert.equal(said(title, prompt), false, prompt);
+  }
+  for (const prompt of ['Read each commit after abc123, then fix the bugs and push.', 'Change to /repo and fix the parser.', 'Change to const in every file.', 'Run git commit after the edit.', 'Commit the fix and push.']) {
+    assert.equal(said(title, prompt), true, prompt);
+  }
+  // other titles read the same words as before
+  assert.equal(said('Parser work', 'Change to /repo and review the parser.'), true);
+  assert.equal(said('Parser work', 'Read each commit after abc123 and report defects.'), true);
+});
