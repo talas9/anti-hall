@@ -11,7 +11,7 @@ Every other engine rule: what, why, instead.
 
 Essential rules are in the session-start digest. The setting beside a tier switches the rule. A guard enforces each rule unless it is marked instruction only (no check blocks it; following it is up to you).
 
-- `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns with no new state; delete a cron only when nothing runs: keep the fallback wake cron while agents run.
+- `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns with no new state.
 - `advisor.review` (skill, `guards.advisorReview`): A review-shaped agent on ... is not allowed while the advisor is available. Instead: Spawn anti-hall:AH-reviewer (not a general-purpose agent) or another Opus, Fable or Codex agent, or call the advisor yourself; retry once if deliberate.
 - `plan.scenarios` (skill, `guards.planScenarios`): A plan is being finalized with no scenarios and error-handling section. Why: Plans without failure paths ship broken. Instead: Do now: before finalizing, simulate what could break the plan: concurrency and ordering, boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy), failure mid-way (crash, timeout, half-written state), interaction with other rules and agents. For each, give the expected outcome AND its error handling: detection, the code's response (retry, fail closed or open, roll back), what the user or agent sees, how state recovers. Scale depth with blast radius; name what you skipped.
 - `advisor.plan` (skill, `guards.advisorPlan`): A plan is being written with no advisor call since the task began. Instead: Call the advisor on this plan first, then write it.

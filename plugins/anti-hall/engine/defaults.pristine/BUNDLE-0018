@@ -511,7 +511,7 @@ doc = "The override of the tab-close block."
 value = "skip the host-command guard only on the owner's explicit instruction"
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	156771	735857e63e467e5b6575c70fe460b7ee56d90440894770bd0ab261c5f68d51a7
+task_guards.toml	158353	7c5141ad77f484c67dc149ce76486263abc3bdd2f21f817e03c888a232a92c3f
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2215,7 +2215,7 @@ doc = "Claude only (Codex has no task tools). Where the on/off switch of the com
 value = { section = "guards", key = "doneOrder", env = "ANTIHALL_DONE_ORDER", default = true }
 
 [done_order.sw_skip_logged]
-doc = "Off switch (guards.doneOrderSkipLogged, default on, GH #794). On: when the session's history ledger already holds a written entry for a task that was just marked completed (a heading matching done_order.entry_re), the completion line only orders the task deleted; it no longer tells the agent to log the outcome it already logged. Off: every completion gets the log-then-delete line."
+doc = "Off switch (guards.doneOrderSkipLogged, default on, GH #794). On: when the session's history ledger already holds a written entry for a task that was just marked completed (a heading matching done_order.entry_re, or a line matching done_order.entry_tn_re), the completion line only orders the task deleted; it no longer tells the agent to log the outcome it already logged. Off: every completion gets the log-then-delete line."
 value = { section = "guards", key = "doneOrderSkipLogged", env = "ANTIHALL_DONE_ORDER_SKIP_LOGGED", default = true }
 
 [done_order.sw_own_only]
@@ -2229,6 +2229,10 @@ value = { section = "guards", key = "doneOrderOwnOwners", env = "ANTIHALL_DONE_O
 [done_order.entry_re]
 doc = "Regex source (multiline) of a written ledger entry for one task: a heading such as `## Task #19 Release`. {id} is the task id, regex-escaped. The rows the engine appends itself on TaskCreated/TaskCompleted (`- <time> · TaskCompleted · task_id=...`) are not entries."
 value = '^#+\s*Task\s*#?{id}(?![0-9A-Za-z])'
+
+[done_order.entry_tn_re]
+doc = "Regex source (multiline, case-insensitive) of a written ledger entry that names a task by the number of its subject (T-1186): one line with T-{n} and the word done or Cause. {n} is the number. A row the engine appends itself (task_id=...) is not an entry."
+value = '^(?!.*task_id=)(?=.*(?<![0-9A-Za-z-])T-{n}(?![0-9A-Za-z]))(?=.*(?<![0-9A-Za-z_-])(?:done|Cause)(?![0-9A-Za-z_-]))'
 
 [done_order.num_after_min]
 doc = "Where the minutes a completed task may stay in the list before the first order are read from (guards.doneOrderAfterMin, default 10). The age counts from the first time the engine saw the task done (the completion itself, or the first prompt or Stop that found it)."
@@ -2912,6 +2916,14 @@ value = "TaskUpdate taskId={holder} to rename the holder, or TaskCreate with the
 doc = "Saved detail of the live-holder duplicate block; `{next}` the new task's subject under the next free number."
 value = "TaskCreate subject=\"{next}\" takes the next free number."
 
+[task_window.instead_dup_saved]
+doc = "Do instead (T-1184) when only a saved row without a native id holds the number the create asks for; `{subject}` that row's exact subject. Followed by task_window.instead_dup_next."
+value = "to load it, create it with exactly this subject: TaskCreate subject=\"{subject}\"."
+
+[task_window.instead_dup_next]
+doc = "The second step after the saved row's own one (task_window.instead_dup_saved, or what its exact create would be told); `{next}` the new task's subject under the next free number."
+value = "For a different task: TaskCreate subject=\"{next}\""
+
 [task_window.what_save_failed]
 doc = "Block: the blocked task could not be saved to the backlog store (write failed or the saved row does not read back); `{n}` its number."
 value = "T-{n} could not be saved to the backlog store."
@@ -2925,8 +2937,8 @@ doc = "The step that clears the number-taken block, as the generated rules refer
 value = "use a free T-<n> number, or update the task that already has this one."
 
 [task_window.what_full]
-doc = "Advisory after a create is written to the backlog store and read back; `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost."
-value = "saved to backlog as T-{n} ({k} in backlog); active window {open}/{max}."
+doc = "Advisory after a create is written to the backlog store and read back; `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost. It says whether the task is in the list (T-1184): the create goes through, so it may stay visible."
+value = "saved to backlog as T-{n} ({k} in backlog); active window {open}/{max}. This create still goes through: the task may stay visible in the list, and needs no second create."
 
 [task_window.instead_full]
 doc = "Do instead when the window is full: nothing, the task is saved (kept under 115 characters so the visible line shows it whole). `{n}` the task."
@@ -3070,7 +3082,7 @@ value = "a backlog line already exists (task {id})."
 
 [task_window.instead_backlog_dup]
 doc = "Do instead: update the existing backlog line; `{id}` its task id."
-value = "TaskUpdate taskId={id} with the new backlog subject"
+value = "TaskUpdate taskId={id} with the new backlog subject."
 
 [task_window.what_backlog_kept]
 doc = "Block: a second backlog line while the one the guard writes is in the list and current; `{id}` its task id."
@@ -3079,6 +3091,10 @@ value = "the backlog line is already in the list and current (task {id})."
 [task_window.instead_backlog_kept]
 doc = "Do instead for task_window.what_backlog_kept: nothing, the guard rewrites the line after each task call."
 value = "go on without it: it is rewritten for you after each task call."
+
+[task_window.backlog_correct]
+doc = "Added to a refused second backlog line (T-1184): the line is rendered from the store, where a finished task can still read as waiting. `{done}` the done state (task_window.states), `{path}` the store file."
+value = "A finished task the line names: set its row's state to \"{done}\" in {path}"
 
 [task_window.slot_free]
 doc = "Order after a window task was finished or deleted while the backlog holds tasks; `{skill}` the reconcile skill, `{next}` the top backlog task."

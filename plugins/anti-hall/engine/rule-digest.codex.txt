@@ -147,7 +147,7 @@ chain_of_command.sw_main	- chain_of_command.edit: ... is inside the checkout of 
 	- task_guard.generic: open tasks remain unfinished.
 task_window.setting	- task_window.format: task subject "..." is not `T-<n> [P<0-3>] title` (max ... characters).
 task_window.setting	- task_window.dup: T-... is already "...".
-task_window.setting	- task_window.full: saved to backlog as T-... (... in backlog); active window .../....
+task_window.setting	- task_window.full: saved to backlog as T-... (... in backlog); active window .../.... This create still goes through: the task may stay visible in the list, and needs no second create.
 task_window.setting	- task_window.existing: T-... already has a saved native task record.
 task_window.setting	- task_window.existing_waiting: T-... waits in the backlog with its full record.
 task_window.setting	- task_window.live_as: T-... is live as T-....
