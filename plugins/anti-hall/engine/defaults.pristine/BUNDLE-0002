@@ -117,7 +117,7 @@ value = [
 ]
 |AH-END
 |AH-ENTRY-0
-claim_evidence.toml	81795	afec95ac8e333d6135c06d36dc4782939198b891f87f46fb48bf75c61f4e5528
+claim_evidence.toml	97295	b7319b61be374aeca60259d4baae7fc0e2bea1a9d34b6687da712305c3b7edb1
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
 #      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
@@ -444,18 +444,38 @@ doc = "A word that starts a new noun phrase: seen after a counted word, the gap 
 value = '^(?:the|a|an)$'
 
 [claim_evidence.suppress]
-doc = "Why a claim hit is not a claim, in the order checked: reason = the label written to the log, list = the config key of the pattern list (matched against the clause before the hit), reach = the config key of the most counted words allowed between a list hit and the claim (gap_skip_re words are free; gap_restart_re after a counted word ends the reach). idiom (optional) = the config key of a regex matched against the text between a list hit and the claim: a match makes that hit an idiom that covers nothing. chain = true: a claim that follows a claim this row covered, in the same clause with at most claim_evidence.reach_consequent counted words between them, is that condition's consequent and is covered too ('If CI is green the change is merged by the bot'). Every hit of every list is tried; the first row with a hit in reach names the reason."
+doc = "Why a claim hit is not a claim, in the order checked: reason = the label written to the log, list = the config key of the pattern list (matched against the clause before the hit), reach = the config key of the most counted words allowed between a list hit and the claim (gap_skip_re words are free; gap_restart_re after a counted word ends the reach). idiom (optional) = the config key of a regex matched against the text between a list hit and the claim: a match makes that hit an idiom that covers nothing. relay = true: the row does not cover a claim with a count that relays a role (relay_res, relay_after_res); that claim is compared with the role's message. chain = true: a claim that follows a claim this row covered, in the same clause with at most claim_evidence.reach_consequent counted words between them, is that condition's consequent and is covered too ('If CI is green the change is merged by the bot'). Every hit of every list is tried; the first row with a hit in reach names the reason."
 value = [
   { reason = "negated", list = "claim_evidence.neg_res", reach = "claim_evidence.reach_verb" },
   { reason = "negated", list = "claim_evidence.neg_subject_res", reach = "claim_evidence.reach_subject", idiom = "claim_evidence.no_idiom_re" },
   { reason = "future", list = "claim_evidence.modal_res", reach = "claim_evidence.reach_verb" },
   { reason = "future", list = "claim_evidence.future_res", reach = "claim_evidence.reach_clause", idiom = "claim_evidence.opener_idiom_re", idiom_strict = "claim_evidence.opener_filler_re", chain = true },
   { reason = "hedged", list = "claim_evidence.hedge_res", reach = "claim_evidence.reach_clause" },
-  { reason = "reported", list = "claim_evidence.reported_res", reach = "claim_evidence.reach_clause", noun_before = "claim_evidence.noun_before_re", compound = "claim_evidence.compound_after_re" },
+  { reason = "reported", relay = true, list = "claim_evidence.reported_res", reach = "claim_evidence.reach_clause", noun_before = "claim_evidence.noun_before_re", compound = "claim_evidence.compound_after_re" },
   { reason = "criterion", list = "claim_evidence.criterion_res", reach = "claim_evidence.reach_clause" },
   { reason = "purpose", list = "claim_evidence.purpose_res", reach = "claim_evidence.reach_clause" },
   { reason = "instruction", list = "claim_evidence.instruction_res", reach = "claim_evidence.reach_clause" },
   { reason = "condition", list = "claim_evidence.cond_coord_res", reach = "claim_evidence.reach_verb", idiom = "claim_evidence.opener_idiom_re" },
+]
+
+[claim_evidence.suppress_bracket]
+doc = "The rows of claim_evidence.suppress that also look past a closed bracket (claim_evidence.bracket_re) before the claim: an opener of a condition, or a negation on the claim's verb. Every other row reads the clause as written, where a bracket ends it."
+value = [
+  { reason = "future", list = "claim_evidence.bracket_future_res", reach = "claim_evidence.reach_clause", idiom = "claim_evidence.opener_idiom_re", idiom_strict = "claim_evidence.opener_filler_re", chain = true },
+  { reason = "negated", list = "claim_evidence.bracket_neg_res", reach = "claim_evidence.reach_verb" },
+]
+
+[claim_evidence.bracket_future_res]
+doc = "The openers that still govern a claim past a closed bracket. Rust syntax, case-insensitive."
+value = ['\b(?:once|until|before|if)\b']
+
+[claim_evidence.bracket_neg_res]
+doc = "Negations on a verb that still govern a claim past a closed bracket ('is not (yet) published'); a negative subject ('no regressions') is none. Rust syntax, case-insensitive."
+value = [
+  '\b(?:is|are|was|were|am|be|been|has|have|had|do|does|did|can|could|will|would|should|may|might|must)\s+not\b',
+  '\bnot\s+(?:yet|fully|been)\b',
+  '\b(?:never|cannot)\b',
+  '\b(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|should|wo|ca)n.t\b',
 ]
 
 [claim_evidence.ack_reason]
@@ -481,7 +501,7 @@ value = [
 ]
 
 [claim_evidence.relay_after_res]
-doc = "Attribution markers that FOLLOW a claim in its own sentence: '(worker report: analyze clean)', ', according to the helper', ', the lane reports.'. They cover only the claim nearest before them, only when nothing of claim_evidence.relay_break_res or relay_after_gap_res stands between, and only a claim without a test count: a count needs the named agent's own message (claim_evidence.attribution_res). The marker must end its clause, so '(worker report pending)' and '(no worker report)' cover nothing. Empty list turns it off. Regular expressions, case-insensitive, matched against the sentence text after the claim."
+doc = "Attribution markers that FOLLOW a claim in its own sentence: '(worker report: analyze clean)', ', according to the helper', ', the lane reports.'. They cover only the claim nearest before them, only when nothing of claim_evidence.relay_break_res or relay_after_gap_res stands between, A claim with a test count is not cleared by them (nor by relay_res): it needs the named agent's own message stating that count. The marker must end its clause, so '(worker report pending)' and '(no worker report)' cover nothing. Empty list turns it off. Regular expressions, case-insensitive, matched against the sentence text after the claim."
 value = [
   '\((?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:\x27s)?\s+(?:reports?|mail|message|notes?|results?)\s*[:,)]',
   '(?:^|[,\s(])\s*(?:as\s+)?(?:according\s+to|per|reported\s+by|relayed\s+by)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:\x27s\s+(?:report|mail|message))?\s*(?:[.,;)]|$)',
@@ -489,7 +509,7 @@ value = [
 ]
 
 [claim_evidence.role_tests_before_re]
-doc = "The possessive of a role right before a test claim: 'The lane's tests pass' says what that role reports, as relay_res does. Only a claim role_tests_hit_re matches, and only in a sentence without own_voice_re. Rust syntax, case-insensitive, matched against the sentence text before the claim; it must end with $."
+doc = "The possessive of a role right before a test claim: 'The lane's tests pass' says what that role reports, so only a notice or mail of an agent stating a pass and no failure backs it (the newest one with a verdict counts). Only a claim role_tests_hit_re matches, and only in a sentence without own_voice_re. Rust syntax, case-insensitive, matched against the sentence text before the claim; it must end with $."
 value = '\b(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)[\x27\x{2019}]s\s+(?:own\s+)?$'
 
 [claim_evidence.role_tests_hit_re]
@@ -512,8 +532,12 @@ doc = "The text before the claim in a condition item (claim_evidence.condition_l
 value = '^\s*(?:[-*+]|\d+[.)])\s+(?:[\w\x27#-]+\s+)*$'
 
 [claim_evidence.condition_item_not_re]
-doc = "What makes an item of a condition list a report on that condition: a tick, 'done', 'met', 'already', 'now', a count of passed tests, or the replier's own voice. Rust syntax, case-insensitive, matched against the item's line."
-value = '[\x{2705}\x{2611}\x{2713}\x{2714}]|\[x\]|\b(?:i|we|my|our|done|met|already|now|verified|confirmed|checked|passed)\b'
+doc = "What makes an item of a condition list a report on that condition: a tick, 'done', 'met', 'already', 'now', a count of passed tests, a plain figure ('#12' is a name, not a figure), a bracket, 'since' or 'as of', or the replier's own voice. The list mark is taken off first (claim_evidence.list_mark_re). Rust syntax, case-insensitive, matched against the item's line."
+value = '[\x{2705}\x{2611}\x{2713}\x{2714}]|\[x\]|\b(?:i|we|my|our|done|met|already|now|verified|confirmed|checked|passed|since)\b|\bas\s+of\b|[()]|(?:^|[^#\w])\d'
+
+[claim_evidence.list_mark_re]
+doc = "The mark that opens a list line. Rust syntax."
+value = '^\s*(?:[-*+]|\d+[.)])\s+'
 
 [claim_evidence.condition_reason]
 doc = "Log reason for a claim that is an item of a condition list (claim_evidence.condition_lead_res)."
@@ -655,7 +679,118 @@ value = '(?:^|\n)[^\t\n]+\t(?:fail(?:ed|ure)?|pending|cancel(?:led)?|queued|in_p
 
 [claim_evidence.log_file_re]
 doc = "A read verb (as in claim_evidence.log_read_res) whose own argument is a log or output file. When such a read is newer than a pass and shows no verdict, the pass is no longer the state of the tests and backs nothing. Rust syntax, case-insensitive."
-value = '\b(?:cat|grep|egrep|rg|tail|head|sed\s+-n)\s+[^|;&\n]*\.(?:log|out|output)\b'
+value = '\b(?:cat|grep|egrep|rg|tail|head|sed\s+-n)\s+[^|;&\n]*\.(?:log|out|output|txt)\b'
+
+[claim_evidence.verdict_reads]
+doc = "Calls that show a command's output without a shell command: {tool, path_re (optional: the file_path it reads must match)}. They never back a test claim; one that shows a failure or no verdict ends the search for an older pass. Rust syntax, case-insensitive."
+value = [{ tool = "Read", path_re = '\.(?:log|out|output|txt)$' }, { tool = "TaskOutput" }, { tool = "BashOutput" }]
+
+[claim_evidence.read_line_number_re]
+doc = "The line number a file read puts before each line; taken off before the line is judged. Rust syntax."
+value = '^\s*\d+(?:\t|\x{2192})'
+
+[claim_evidence.test_script_res]
+doc = "Commands that run tests or a script: one newer than a pass that shows no verdict ends the search for it (a claim without a figure). Rust syntax, case-insensitive."
+value = [
+  '\b(?:cargo\s+(?:test|nextest)|node\s+--test|(?:npm|pnpm|yarn|bun|deno)\s+(?:run\s+)?test|pytest|jest|vitest|mocha|(?:go|flutter|dart|swift|dotnet|mix)\s+test|gradlew?\s+\S*test|make\s+(?:test|check)|xcodebuild\s[^\n]*\btest|mvn\s[^\n]*\btest|rspec|phpunit)\b',
+  '(?:\b(?:bash|sh|zsh)\s+(?:-[^n\s]\S*\s+)*|(?:^|[;&|(\n]\s*)(?:\./|/?(?:[\w.~-]+/)+))[\w./~-]*\.(?:sh|bash)\b',
+  '\b(?:node|python3?)\s+\S*(?:test|check|verify)\S*\.(?:js|cjs|mjs|py|ts)\b',
+]
+
+[claim_evidence.grep_call_re]
+doc = "One search of a command with its arguments; a quoted argument may hold '|'. Rust syntax."
+value = '\b(?:grep|egrep|fgrep|rg)\b(?:[ \t]+(?:"[^"\n]*"|\x27[^\x27\n]*\x27|[^\s|;&<>"\x27]+))*'
+
+[claim_evidence.shell_word_re]
+doc = "One argument of a command. Rust syntax."
+value = '"[^"\n]*"|\x27[^\x27\n]*\x27|[^\s"\x27]+'
+
+[claim_evidence.grep_pattern_flag_re]
+doc = "A search option whose next argument is a pattern. Rust syntax."
+value = '^(?:-[a-zA-Z]*e|--regexp)$'
+
+[claim_evidence.grep_partial_re]
+doc = "Search options that leave matching lines or parts of them out: a match limit, only the match. Rust syntax."
+value = '(?:^| )-[a-zA-Z]*[mo]|--(?:max-count|only-matching)'
+
+[claim_evidence.grep_count_re]
+doc = "Search options whose output is a count, a file name or nothing, never a line of the file. Rust syntax."
+value = '(?:^| )-[a-zA-Z]*[clLq]|--(?:count|files-with|quiet)'
+
+[claim_evidence.grep_invert_re]
+doc = "The search option that drops the lines the pattern matches. Rust syntax."
+value = '(?:^| )-[a-zA-Z]*v|--invert-match'
+
+[claim_evidence.grep_icase_re]
+doc = "The search option that ignores case. Rust syntax."
+value = '(?:^| )-[a-zA-Z]*i|--ignore-case'
+
+[claim_evidence.grep_extended_re]
+doc = "A search that reads its pattern in extended syntax. Rust syntax, matched against the whole search."
+value = '^(?:egrep|rg)\b|(?:^| )-[a-zA-Z]*[EP]|--(?:extended|perl)-regexp'
+
+[claim_evidence.bre_swap_re]
+doc = "The characters whose meaning basic search syntax swaps: special with a backslash, literal without one. Rust syntax."
+value = '\\?[(){}+?|]'
+
+[claim_evidence.grep_value_flag_re]
+doc = "A search option whose next argument is its value, not a pattern. Rust syntax."
+value = '^(?:-[a-zA-Z]*[ABCmfd]|--(?:include|exclude|max-count|context))$'
+
+[claim_evidence.grep_prefix_re]
+doc = "The 'file:' or 'file:line:' a search puts before a line of several files. Rust syntax."
+value = '^[^\s:]+:(?:\d+:)?'
+
+[claim_evidence.failure_only_samples]
+doc = "Lines that report a failed test and hold no pass: a search whose pattern names a failure (claim_evidence.grep_fail_res) must also match one of them ('passed; 0 failed' selects passing lines only)."
+value = ['FAIL tests/a.test.js', 'FAILED tests/x.py::y - AssertionError', 'test b ... FAILED', '# fail 1', 'not ok 3 - b', '  2 failing', '2 failed', 'test result: FAILED. 0 passed; 2 failed']
+
+[claim_evidence.grep_unknown_re]
+doc = "A search pattern that cannot be judged here: it holds a shell variable or a word-boundary escape of grep. Rust syntax."
+value = '\$[A-Za-z_{(0-9]|\\[<>]'
+
+[claim_evidence.substitution_re]
+doc = "A $(...) command substitution without brackets inside: its output goes into another word, not onto the screen by itself. Rust syntax."
+value = '\$\([^()\n]*\)'
+
+[claim_evidence.plain_read_re]
+doc = "A command that shows the lines of a file as they are. Rust syntax."
+value = '(?:^|[;&|(\n])[ \t]*(?:cat|head|tail|sed[ \t]+-n)\b'
+
+[claim_evidence.failure_samples]
+doc = "Lines that report a failed test, in the forms runners write them: an inverted search whose pattern matches one of them would drop failures."
+value = ['FAIL tests/a.test.js', 'FAILED tests/x.py::y - AssertionError', 'test b ... FAILED', '# fail 1', 'not ok 3 - b', '  2 failing', 'error: could not compile', 'Tests: 1 failed, 2 passed, 3 total']
+
+[claim_evidence.grep_fail_res]
+doc = "A search pattern that also matches failed tests: it names 'fail', or it is cargo's 'test result' line without the verdict. Rust syntax, case-insensitive."
+value = ['fail', 'test[ .]+result:?["\x27]?$']
+
+[claim_evidence.zero_fail_line_re]
+doc = "A zero fail count on a line of its own ('# fail 0', 'Failures: 0'): a search that shows it selected the fail line too. Rust syntax, case-insensitive."
+value = '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?(?:(?:#|\x{2139})[ \t]*)?(?:fail|failed|failures)[:=]?[ \t]*0[ \t]*(?:[\n\r]|$)'
+
+[claim_evidence.head_tail_re]
+doc = "A command that shows the start, the end or a slice of a file or an output. Rust syntax."
+value = '(?:^|[;&|(\n])[ \t]*(?:head|tail|sed[ \t]+-n)\b'
+
+[claim_evidence.full_summary_res]
+doc = "A runner's summary of the whole run, which also shows its failures: pytest 'N passed in Xs', node '# fail 0', jest / vitest totals, nextest Summary, 'all tests passed', Flutter '+N: All tests passed!', 'N/N passed'. head / tail output without one is only a part. A cargo 'test result' line speaks of one binary and is none. Rust syntax, case-insensitive."
+value = [
+  '\b[1-9][\d,]*[ \t]+passed\b[^\n]*[ \t]in[ \t]+[\d.]+s',
+  '(?:#|\x{2139})[ \t]+fail[ \t]+0\b',
+  '\btests:?[ \t]+[^\n]*\bpassed\b[^\n]*(?:\btotal\b|\(\d[\d,]*\))',
+  '\bsummary[ \t]+\[[^\]\n]*\][^\n]*\btests?[ \t]+run:',
+  '\ball[ \t]+tests[ \t]+passed\b',
+  '\b\d[\d,]*[ \t]*/[ \t]*\d[\d,]*[ \t]+(?:tests?[ \t]+)?passed\b',
+]
+
+[claim_evidence.check_row_re]
+doc = "A row of a checks table: the name, a tab, the state, a tab. Rust syntax."
+value = '^[^\t]+\t[a-z_]+\t'
+
+[claim_evidence.check_name_skip_re]
+doc = "Words in or before a check claim that name no particular check. Rust syntax, case-insensitive, matched against one word."
+value = '^(?:checks?|is|are|now|all|still|green|passing|passes|passed|the|a|an|both|its|that|this|ci|pr|github|gh|required|status|every|one|two|three|four|five|these|those|our|my|remaining|other|named|called)$'
 
 [claim_evidence.log_pass_res]
 doc = "A pass line of a test runner that backs a test claim without a figure (claim_evidence.log_read_counts): it stands at the start of a line, after at most one 'name:' (a file name of grep, 'run-all:', 'Tests:'), with a count above 0 or the words 'all tests passed' alone on the line. So the session's own note ('- all tests passed on the TV') is none. pytest '1816 passed, 2 skipped in 349.77s', jest, vitest, mocha, node '# pass 57', cargo, nextest, Flutter '+57: All tests passed!', '57/57 passed'. Rust syntax, case-insensitive."
@@ -813,28 +948,118 @@ value = ["name", "subagent_type", "description"]
 doc = "Markup taken out of a notice or mail before its counts are read ('**57** tests pass'). Rust syntax."
 value = '[*_\x60]+'
 
+[claim_evidence.note_read_res]
+doc = "Commands that read another agent's message from a mailbox or a pull request. Their output backs a counted relay as a note of an unnamed sender. Matched against one piece of the command, after claim_evidence.note_read_prefix_re is taken off; every other piece must match note_read_quiet_re or, after a pipe, note_read_filter_res. Empty list: no command output is a note. Rust syntax."
+value = [
+  '^(?:\S*/)?ah-engine[ \t]+mesh[ \t]+(?:inbox|read)\b',
+  '^(?:\S*/)?orca[ \t]+orchestration[ \t]+(?:check|inbox)\b',
+  '^(?:\S*/)?gh[ \t]+(?:(?:-R|--repo)[ \t]+\S+[ \t]+)?pr[ \t]+(?:view|checks)\b',
+  '^(?:\S*/)?gh[ \t]+api[ \t]+.*\bcomments\b',
+]
+
+[claim_evidence.note_read_not_res]
+doc = "A command that matches one of these is no read of a message: it substitutes or feeds text in, writes through gh api, or spells a result in a quoted argument of its own. Matched against the whole command. Rust syntax, case-insensitive."
+value = [
+  '\$\(|\x60|<<|<\(',
+  '\bgh[ \t]+api\b[^\n]*[ \t](?:-[fFX]|--(?:raw-)?field|--input|--method)',
+  '["\x27][^"\x27\n]*\d[^"\x27\n]{0,30}\b(?:pass(?:es|ed|ing)?|green|tests?)\b',
+]
+
+[claim_evidence.note_read_drop_re]
+doc = "Parts of a command taken out before it is cut into pieces: redirects that show nothing else, and line continuations. Rust syntax."
+value = '\d*>&\d+|\d*>>?[ \t]*/dev/null|<[ \t]*/dev/null|\\\n'
+
+[claim_evidence.note_read_piece_re]
+doc = "One piece of a command: everything up to an unquoted ';', '&', '|' or line end. Rust syntax."
+value = '(?:"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27|\\.|[^;&|\n"\x27\\])+'
+
+[claim_evidence.note_read_gap_re]
+doc = "What may stand between two pieces; anything else (an open quote) and the command is no read. Rust syntax."
+value = '^[\s;&|]*$'
+
+[claim_evidence.note_read_prefix_re]
+doc = "A timeout or environment assignment in front of a command. Rust syntax."
+value = '^(?:(?:timeout[ \t]+\d+[smh]?|[A-Za-z_]\w*=[^ \t"\x27]*)[ \t]+)+'
+
+[claim_evidence.note_read_quiet_re]
+doc = "A piece that cannot print a test result and may stand beside a read: a change of directory, an assignment, a pause, a comment, the time, the folder, the uptime, git status or git ls-remote. Rust syntax."
+value = '^(?:cd(?:[ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t]+))?|(?:export[ \t]+)?[A-Za-z_]\w*=(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t"\x27]*)|sleep[ \t]+\d+|set[ \t]+[-+]\w+(?:[ \t]+pipefail)?|true|#.*|pwd|uptime|date(?:[ \t]+(?:-u|\+%[\w:%-]+|\+"%[\w%: -]*"|\+\x27%[\w%: -]*\x27))*|git(?:[ \t]+-C[ \t]+[^ \t]+)?[ \t]+(?:status(?:[ \t]+-[-\w]+)*|ls-remote(?:[ \t]+[\w./-]+)*))$'
+
+[claim_evidence.note_read_filter_res]
+doc = "A piece that only picks from what is piped into it and names no file. Rust syntax."
+value = [
+  '^(?:head|tail)(?:[ \t]+-[nc]?[ \t]*\+?\d+)*$',
+  '^(?:grep|egrep)(?:[ \t]+-[A-Za-z]+(?:[ \t]+\d+)?)*[ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t"\x27-][^ \t]*)$',
+  '^jq(?:[ \t]+-[rcMSe]+)*[ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|\.[^ \t]*)$',
+  '^cut(?:[ \t]+-[dfc][ \t]*(?:"[^"]*"|\x27[^\x27]*\x27|[\d,-]+))+$',
+  '^sed[ \t]+-n[ \t]+(?:"[\d,$p ]+"|\x27[\d,$p ]+\x27|[\d,$p]+)$',
+  '^(?:sort|uniq)(?:[ \t]+-[a-z]+)*$',
+]
+
+[claim_evidence.note_read_escape_re]
+doc = "An escaped line break or tab in JSON output, read as a line break before counts are looked for. Rust syntax."
+value = '\\[nrt]'
+
 [claim_evidence.note_count_res]
 doc = "Where a figure in another agent's words is a pass count, beside claim_evidence.output_pass_res and the claim row's own pattern: '57 node tests pass', 'all 57 pass', '57 green'. The first number of a match is the count. Rust syntax, case-insensitive, matched line by line."
 value = [
   '\b\d[\d,]*[ \t]+(?:[\w-]+[ \t]+)?(?:tests?|checks?|cases|specs)[ \t]+(?:(?:are|is|now|all)[ \t]+)*(?:pass(?:es|ed|ing)?|green)\b',
   '\b\d[\d,]*[ \t]+(?:pass|green)\b',
+  '\+\d[\d,]*[ \t]+all[ \t]+passed\b',
 ]
 
+[claim_evidence.note_fail_res]
+doc = "Words of another agent's message that report a failure, beside the failed-run lines and counts (claim_evidence.log_fail_res, output_fail_res). One such word and the message backs no role's tests. Rust syntax, case-insensitive."
+value = ['\bfail(?:s|ed|ing|ures?)?\b', '\bnot\s+(?:all\s+)?(?:pass(?:ing|ed)?|green)\b', '\b(?:is|are|went|still)\s+red\b', '\b(?:aborted|broken)\b']
+
+[claim_evidence.note_zero_fail_re]
+doc = "Uses of 'fail' in another agent's message that report no failure: a zero count, 'no failures', or a design term ('fail-open'). Taken out before claim_evidence.note_fail_res and note_still_fail_res are read. Rust syntax, case-insensitive."
+value = '\b(?:0|no|zero|none|nothing)\s+(?:(?:tests?|of\s+them|has|have)\s+)?fail(?:s|ed|ing|ures?)?\b|\bfail(?:s|ed|ing|ures?)?\s*[:=]?\s*0\b|\bfail[- ](?:open|closed|safe|fast)\b'
+
+[claim_evidence.note_earlier_fail_res]
+doc = "A failure of an earlier run in another agent's words, taken out before its 'all' or N of N count is judged: a piece that opens a sentence, line or bullet with RED first / RED before (it ends at '.', ',', ';' or the line end), or 'the test failed before the fix'. A piece that holds a fail count is taken out only when a pass count follows it. Rust syntax, case-insensitive."
+value = [
+  '(?:^|[.!?;>\n])[ \t]*(?:[-*][ \t]+)?RED[ \t]+(?:first|before)\b[^.;,\n]*',
+  '\btests?[ \t]+fail(?:s|ed)?[ \t]+(?:before|without)[ \t]+(?:the|this|its|my)[ \t]+(?:fix|change|patch)\b',
+]
+
+[claim_evidence.note_earlier_not_re]
+doc = "A piece matched by claim_evidence.note_earlier_fail_res that holds one of these words says more than the earlier run and stays. Rust syntax, case-insensitive."
+value = '\b(?:pass\w*|green|still|now|but|after|again|and|is|are|others?|more)\b|\+\d'
+
+[claim_evidence.note_still_fail_res]
+doc = "A statement of another agent that tests fail now, or a runner's line of a failed test, which no 'all' or N of N count survives (beside a fail count, claim_evidence.output_fail_res, and an unequal ratio). Rust syntax, case-insensitive."
+value = [
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?(?:fail|failed)(?:[ \t]*(?:[\n\r]|$)|[ \t:]+[^\s0:=])',
+  '\.\.\.[ \t]*failed\b',
+  '(?:^|[\n\r])[ \t]*not[ \t]+ok\b',
+  '\bstill[ \t]+(?:fail(?:s|ing)?|red|broken|not[ \t]+(?:passing|green))\b',
+  '\b(?:is|are|remains?|stays?)[ \t]+(?:now[ \t]+)?(?:failing|red|broken)\b',
+  '\b(?:tests|specs|checks|cases|they|some|\d+|one|two|three|four|five)[ \t]+fail\b',
+  '\b(?:test|spec|check|case|suite|one|1)[ \t]+fails\b',
+  '\b(?:one|two|three|four|five|six|seven|eight|nine|ten|some|several)[ \t]+(?:of[ \t]+(?:the[ \t]+|them[ \t]+)?)?(?:tests?[ \t]+)?(?:failed|failures?)\b',
+  '\bnot[ \t]+(?:all[ \t]+)?(?:pass(?:ing|ed)?|green)\b|\b(?:do|does)(?:[ \t]+not|n.t)[ \t]+(?:all[ \t]+)?pass\b',
+]
+
+[claim_evidence.all_claim_re]
+doc = "A claim that says nothing was left out ('all 317 tests passed'): the message that backs its count must report no failure that still stands (claim_evidence.note_still_fail_res). Rust syntax, case-insensitive, matched against the claim's clause up to the claim's end."
+value = '\ball\b'
+
 [claim_evidence.attribution_filler_re]
-doc = "Words of an attribution (claim_evidence.attribution_res) that name nobody. Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:the|a|an|its|their|that|this|own|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?)$'
+doc = "Words of an attribution (claim_evidence.attribution_res) that name nobody, adverbs included ('the worker also reports'). Rust regular expression, case-insensitive, matched against one whole word."
+value = '^(?:the|a|an|its|their|that|this|own|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?|as|from|says?|said|states?|stated|claims?|claimed|relays?|replied|replies|wrote|writes|mailed|messaged|sent|confirms?|confirmed|mails?|messages?|notes?|reply|summary|handover|also|now|just|then|again|already|still|too|since|later|finally|separately|independently|subsequently|additionally|further|likewise|similarly|currently|today)$'
 
 [claim_evidence.possessive_re]
 doc = "The possessive ending dropped from a word of an attribution before it is compared with a sender's name ('Hopper's'). Rust regular expression."
 value = '[\x27\x{2019}]s$'
 
 [claim_evidence.attribution_role_re]
-doc = "A bare role word of an attribution: it names no particular agent, so any agent's notice or mail may carry the count. Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)$'
+doc = "A bare role word of an attribution: it names no particular agent, so any agent's notice or mail may carry the count. The same role words as claim_evidence.relay_res, relay_after_res and role_tests_before_re. Rust regular expression, case-insensitive, matched against one whole word."
+value = '^(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)$'
 
 [claim_evidence.attribution_role_part_re]
 doc = "A name built on a role word ('AH-worker', 'lane-busy', 'lane-reported'): when no sender carries that name, it is read as the bare role. Rust regular expression, case-insensitive, matched against one whole word."
-value = '(?:^|-)(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)(?:-|$)'
+value = '(?:^|-)(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:-|$)'
 
 [claim_evidence.attribution_none_re]
 doc = "An attribution that names no other agent ('today's run', 'its results', 'let's run', 'reported by me'). Rust regular expression, case-insensitive, matched against the attribution."

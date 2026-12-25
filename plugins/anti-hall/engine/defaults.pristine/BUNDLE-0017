@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-small_guards.toml	163263	42f52d0ff211cc7a31dcb38025ca872728b57cc7173acd24946f565b7bfd3828
+small_guards.toml	164051	9488d9767664207eb94bb9f71bcc058c77d48f45388ccd15fc6aad0fa698d899
 # ah-engine shipped defaults for the small Bash guards ported from Node (merge-side-pick, ship-it-guard,
 # scan-throttle, coordinator-work-guard, compact-declaration-guard) and the helpers they share (D17, D30).
 #
@@ -755,6 +755,14 @@ value = '''\b(?:re-?)?reviews?\b[^\n]{0,40}?(?:\b(?:prs?|pull\s+requests?|diffs?
 doc = "Regex (case-insensitive) of a write verb where a spawn description gives its order (at the start or after and, then, to; after punctuation or a dash too, except the words that are also nouns there: commit, patch, change), followed by a space, punctuation or the end: the title says to change something, so review_object_any_re does not decide it."
 value = '''(?:(?:^\s*|\b(?:and|then|to)\s+)(?:write|edit|modify|push|refactor|implement|migrate|apply|fix|install|deploy|add|update|remove|delete|rename|create|set|bump|rotate|address|resolve|handle|build|make|improve|rework|commit|patch|change)|(?:[:;,.(]\s*|\s[-–—]\s+)(?:write|edit|modify|push|refactor|implement|migrate|apply|fix|install|deploy|add|update|remove|delete|rename|create|set|bump|rotate|address|resolve|handle|build|make|improve|rework))(?:[\s.,;!)]|$)'''
 
+[model_routing.review_lead_re]
+doc = "Regex (case-insensitive) of a spawn description that starts with 'review': in its brief the phrases of review_no_write_re are no write signs."
+value = '''^\s*(?:re-?)?review\b'''
+
+[model_routing.review_no_write_re]
+doc = "Regex (case-insensitive, global) of phrases that only look like a write order in the brief of a title that starts with 'review': 'commit after' / 'commit before' a point in history (group 1, a leading git, keeps the phrase) and a brief that opens with 'change to <path>' (with the joining words after it, so the order that follows still leads)."
+value = '''(\bgit\s+)?\bcommits?\s+(?:after|before)\b|^\s*change\s+to\s+(?:the\s+)?["'`]?(?:[~/]|\.{1,2}/|[\w.-]+/)\S*(?:\s*(?:[,;.]|&&|\band\b|\bthen\b))*'''
+
 [model_routing.path_write_re]
 doc = "Regex (case-insensitive) of an instruction to write or save something to or as a path ('write your notes to /tmp/n.md', 'save the scripts as ./measure'): a writing brief, so the row-6 Explore hint is withheld whatever read-only words the brief quotes. The verb must stand in instruction position (start of a line or clause, or after then, and, also, please, must or should), so a search for 'the functions that write to ~/x' or a 'do not write' line is not one. Switched with model_routing.explore_exec_setting."
 value = '''(?:^|[\n\r\u2028\u2029]\s*(?:[-*]\s+|\d+[.)]\s+)?|[.;:!?,(]\s+|\b(?:then|and|also|please|must|should)\s+)(?:write|save)\s+(?:(?:[^\s.;]|\.[^\s.;])+\s+){0,8}?(?:to|as)\s+[`"']?(?:~|\.{1,2}/|/|[\w.-]+/|[\w-]+\.[A-Za-z]{1,5}\b)'''
@@ -1416,7 +1424,7 @@ value = { cd = [], sort = [], uniq = [], cut = [], sed = [], jq = [], git = [], 
 
 [failure_nudge.read_only_args]
 doc = "For a read-only verb that can also write or run something, the regex (JavaScript syntax) its words, joined by single spaces, must match to count as read-only: sed only as -n with print commands (no -i, w or e), git only log, show, status or diff without -c, --output or an external diff, sort without -o or --compress-program, uniq with at most one file. awk has no such form and is not listed as read-only."
-value = { sed = "^-n\\s+(?:-e\\s+)?(?:'(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*'|\\x22(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*\\x22|(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*)(?:\\s+(?!-)\\S+)*$", git = "^(?:(?:--no-pager|-C\\s+\\S+)\\s+)*(?:log|show|status|diff)(?!\\S)(?!.*--(?:ou|ext|textc))", sort = "^(?!.*(?:^|\\s)(?:-[A-Za-z]*o|--(?:o|co)))", uniq = "^(?:(?:-[fsw]\\s*\\d+|--?[A-Za-z][\\w=-]*)(?:\\s+|$))*(?:[^-\\s]\\S*)?$" }
+value = { sed = "^-n\\s+(?:-e\\s+)?(?:'(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*'|\\x22(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*\\x22|(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*)(?:\\s+(?!-)\\S+)*$", git = "^(?:(?:--no-pager|-C\\s+\\S+)\\s+)*(?:log|show|status|diff)(?!\\S)(?!.*--(?:ou|ext|textc))", sort = "^(?!.*(?:^|\\s)(?:-[A-Za-z]*o|--(?:o|co)))", uniq = "^(?:(?:-[fsw]\\s*\\d+|(?:--[A-Za-z]|-[A-Za-eg-rt-vx-z])[\\w=-]*)(?:\\s+|$))*(?:[^-\\s]\\S*)?$" }
 
 [failure_nudge.read_only_unsafe]
 doc = "A command matching this is not read-only: find actions that change or run things, and output redirected to a file other than /dev/null."
