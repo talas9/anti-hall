@@ -872,6 +872,8 @@ fn t1180_a_recent_commit_holds_off_the_waste_pause_only_for_its_window() {
     let h = home("t1180-commit");
     let w = work_repo("t1180-commit");
     let n = now0();
+    // a working child has a live launching session; without one it counts as dead and its action is cleared
+    register(&h, std::process::id(), "parent", "busy", n);
     write(&sess(&h, "parent"), &[prompt(n - 30 * MIN, "/w"), asst(n - 29 * MIN, "p1", 5, 5, json!([{"type": "text", "text": "waiting"}]), None)]);
     let child = h.join(".claude/projects/p/parent/subagents/agent-abc.jsonl");
     let commit = landed_commit(&w, 1, n);
