@@ -1,76 +1,54 @@
 'use strict';
-// A subagent ordered to hand back is refused for stale figures only when its readings keep failing, not for time with no reading.
+// A subagent that was ordered to hand back, under its point, whose context cannot be read any more: the last good figures are trusted
+// only for a configured time; after it only saving and finishing pass.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { session } = require('./support/clear-host.js');
+const { session, base } = require('./support/clear-host.js');
 
-const MIN = 60000;
-function agent(t) {
-  const s = session();
-  t.after(() => s.close());
-  const file = path.join(s.root, 'agent.jsonl');
-  const rel = path.join('.anti-hall', s.cfg['ctxbudget.latch_dir'], 'a1' + s.cfg['ctxbudget.agent_state_ext']);
-  const good = () => {
-    const usage = { input_tokens: 360000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
-    fs.writeFileSync(file, JSON.stringify({ type: 'assistant', timestamp: new Date(s.now()).toISOString(), message: { id: 'u' + s.now(), role: 'assistant', model: 'claude-opus-4-7[1m]', usage, content: [{ type: 'text', text: 'ok' }] } }) + '\n');
-  };
-  return {
-    s, good, bad: () => fs.writeFileSync(file, ''),
-    read: () => s.pretool('WebSearch', { query: 'x' }, { agent_id: 'a1', agent_transcript_path: file }),
-    state: () => JSON.parse(fs.readFileSync(path.join(s.home, rel), 'utf8')),
-    put: (o) => fs.writeFileSync(path.join(s.home, rel), JSON.stringify(o)),
-  };
-}
-const refused = (v) => v !== 'allow' && /could not be measured/.test(v);
-function ordered(t) {
-  const a = agent(t);
-  a.good();
-  const first = a.read();
-  assert.ok(first !== 'allow' && a.state().order === true, first);
-  a.s.advance(MIN);
-  assert.equal(a.read(), 'allow', 'under the point with a good reading');
-  return a;
+const AGENT = 'agent-1';
+const MAX = base['ctxbudget.agent_reading_max_age_ms'];
+const STEP = base['ctxbudget.fresh_pretool_interval_ms'] + 1;
+
+function agent(fn) {
+  const s = session({});
+  try {
+    const tp = path.join(s.root, 'agent.jsonl');
+    const reply = (used) => fs.writeFileSync(tp, JSON.stringify({ type: 'assistant', isSidechain: true, message: { id: 'a' + used, role: 'assistant', model: 'claude-opus-4-7[1m]', usage: { input_tokens: used, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }, content: [] } }) + '\n');
+    const state = path.join(s.home, '.anti-hall', base['ctxbudget.latch_dir'], AGENT + base['ctxbudget.agent_state_ext']);
+    const call = (tool = 'Bash', input = { command: 'make' }, wait = STEP) => { s.advance(wait); return s.pretool(tool, input, { agent_id: AGENT, agent_transcript_path: tp }); };
+    // the order, then a last good reading under the point
+    reply(900000);
+    call();
+    const point = JSON.parse(fs.readFileSync(state, 'utf8')).point;
+    reply(point - 1000);
+    assert.equal(call(), 'allow');
+    fn({ s, call, reply, unreadable: () => fs.writeFileSync(tp, '{}\n'), used: point - 1000 });
+  } finally { s.close(); }
 }
 
-test('one failed reading after a long quiet time is allowed; failures lasting past the limit are refused', (t) => {
-  const a = ordered(t);
-  a.s.advance(60 * MIN);
-  a.bad();
-  assert.equal(a.read(), 'allow');
-  a.s.advance(MIN);
-  assert.equal(a.read(), 'allow', 'two failures, one minute apart');
-  a.s.advance(5 * MIN);
-  const v = a.read();
-  assert.ok(refused(v), v);
-  // the minutes are those of the failing readings, not the age of the last good one
-  assert.match(v, /could not be measured for 6 min/);
-});
+test('failed readings past the age refuse everything but saving and finishing', () => agent(({ s, call, unreadable }) => {
+  unreadable();
+  // calls at every interval keep renewing the measure time; the age counts from the first failed one (t = 0)
+  for (let t = 0; t < MAX; t += STEP) assert.equal(call(), 'allow', String(t));
+  const v = call();
+  assert.match(v, /"code":2/);
+  assert.match(v, /could not be measured for \d+ min/);
+  assert.doesNotMatch(v, /at the \d+K limit/);
+  assert.match(call('Read', { file_path: path.join(s.proj, 'src.js') }), /"code":2/);
+  assert.match(call('Write', { file_path: path.join(s.proj, 'src.js') }), /"code":2/);
+  assert.equal(call('Bash', { command: 'git commit -m done' }), 'allow');
+  const note = path.join(s.proj, '.anti-hall', 'handovers', new Date(s.now()).toISOString().slice(0, 10), s.sid, 'agent-1.md');
+  assert.equal(call('Write', { file_path: note }), 'allow');
+}));
 
-test('a good reading forgets the failures before it', (t) => {
-  const a = ordered(t);
-  a.s.advance(MIN);
-  a.bad();
-  assert.equal(a.read(), 'allow');
-  a.s.advance(MIN);
-  a.good();
-  assert.equal(a.read(), 'allow');
-  assert.equal(a.state().bad, undefined);
-  a.s.advance(60 * MIN);
-  a.bad();
-  assert.equal(a.read(), 'allow');
-});
-
-test('a state written by 0.3.66 starts counting at the first failed reading', (t) => {
-  const a = ordered(t);
-  const st = a.state();
-  a.put({ at: st.at, used: st.used, point: st.point, order: true, good: st.good });
-  a.s.advance(60 * MIN);
-  a.bad();
-  assert.equal(a.read(), 'allow');
-  assert.equal(a.state().fails, 1);
-  a.s.advance(6 * MIN);
-  const v = a.read();
-  assert.ok(refused(v), v);
-});
+test('a good reading under the point ends the refusal', () => agent(({ call, reply, unreadable, used }) => {
+  unreadable();
+  assert.equal(call(), 'allow');
+  assert.match(call('Bash', { command: 'make' }, MAX), /"code":2/);
+  reply(used);
+  assert.equal(call(), 'allow');
+  unreadable();
+  assert.equal(call(), 'allow');
+}));
