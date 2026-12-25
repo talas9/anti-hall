@@ -3183,7 +3183,7 @@ var dord = {
     // both day folders: the agent writes its entry under the local date, the engine appends its own rows under the UTC date
     var res = [new RegExp(text.render(ah.cfg('done_order.entry_re'), { id: String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }), 'm')];
     var n = dord.number(p, id);
-    if (n !== null) res.push(new RegExp(text.render(ah.cfg('done_order.entry_tn_re'), { n: n }), 'mi'));
+    if (n !== null) ah.cfg('done_order.entry_tn_res').forEach(function (src) { res.push(new RegExp(text.render(src, { n: n }), 'mi')); });
     return ho.dayNames().some(function (date) {
       var abs = root + '/' + ah.cfg('task_lifecycle_log.history_dir').join('/') + '/' + date + '/' + task.sessionPathId(sid) + ah.cfg('task_lifecycle_log.ledger_ext');
       var size = ah.fs.size(abs);

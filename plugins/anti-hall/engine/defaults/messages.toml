@@ -1786,6 +1786,30 @@ value = "changed installed file: {path}"
 doc = "Commands, besides the shells and roles.script_words, that run a heredoc body given to them: a heredoc in their command is judged as commands, not as text."
 value = ["source", ".", "ssh"]
 
+[guardkit.heredoc_remote_words]
+doc = "Commands of heredoc_stdin_words that run their script on another host: a file a heredoc writes runs there only when `<` feeds it or the words after the host, read as commands, run it."
+value = ["ssh"]
+
+[guardkit.script_value_flags]
+doc = "Flags whose next word is their value, so it is never the script operand of a shell (shell) or the host of a remote command (remote) when a file a heredoc wrote is looked for."
+value = { shell = ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"], remote = ["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"] }
+
+[guardkit.script_launchers]
+doc = "What starts a shell named later in its own words, when a file or variable a heredoc filled is looked for: programs whose words name the command they run (programs), and flags whose next word is it (exec_flags). Any other shell name among a command's words is an argument."
+value = { programs = ["xargs", "parallel", "docker", "podman", "kubectl", "tmux", "watch", "arch"], exec_flags = ["-exec", "-execdir"] }
+
+[guardkit.heredoc_wrapper_re]
+doc = "Programs, besides the shells, that may hand a later word pair `<shell or source> <file>` on to be run, when a file a heredoc wrote is looked for: interpreters and scripts. After any other program (echo, grep, git) such a pair is only text."
+value = '''^(?:python[0-9.]*|node|ruby|perl|php|.*\.(?:sh|bash|zsh|py|js|mjs|cjs|rb|pl))$'''
+
+[guardkit.block_openers]
+doc = "Shell words that open a loop or group, each with the word that closes it: a heredoc given to the closer is judged from its opener on. Words after which another may follow are lane_waste.prefix_words."
+value = { "while" = "done", "until" = "done", "for" = "done", "select" = "done", "if" = "fi", "case" = "esac", "{" = "}" }
+
+[guardkit.heredoc_var_read_words]
+doc = "Commands that put a heredoc body into the variables named after them; when a later eval or shell is given one of those names, the body is judged as commands."
+value = ["read", "mapfile", "readarray"]
+
 [guardkit.details_session_env]
 doc = "Request environment variables naming the session of a details file, tried in order when neither the caller nor the hook payload has an id."
 value = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_SESSION_ID"]

@@ -72,3 +72,13 @@ test('a form that can write or run something, or a real error, still nudges', ()
     ['npm test', 'Exit code 1'],
   ]) assert.notEqual(nudge(cmd, err), 'allow', cmd);
 });
+
+test('uniq with a number flag does not backtrack, and its other forms read the same', () => {
+  const re = new RegExp(config('failure_nudge.read_only_args').uniq);
+  for (const words of ['', '-c', '-d in', '-f1', '-f 1 in', '-s2 -w 3 in', '-cf1 in', '--skip-fields=1 in', '--count']) assert.ok(re.test(words), words);
+  for (const words of ['in out', '-f1 in out', '-cf 1 in']) assert.ok(!re.test(words), words);
+  const long = '-f1 '.repeat(40) + 'in out';
+  const t0 = Date.now();
+  assert.ok(!re.test(long));
+  assert.ok(Date.now() - t0 < 1000, 'took ' + (Date.now() - t0) + ' ms');
+});

@@ -263,6 +263,11 @@ function mrRepairBrief(description, prompt, corpus) {
   if (mrT('model_routing.review_object_re', description)) return false;
   // the same named later in the title ("Final review of PR 12"): a review unless the title itself says to write
   if (mrT('model_routing.review_object_any_re', description) && !mrT('model_routing.title_write_re', description)) return false;
+  if (mrT('model_routing.review_lead_re', description)) {
+    var noWrite = jx.re('model_routing.review_no_write_re', 'gi'), plain = function (t) { return t.replace(noWrite, function (m, git) { return git ? m : ' '; }); };
+    prompt = plain(prompt);
+    corpus = plain(corpus);
+  }
   var lead = jx.re('model_routing.write_lead_re', 'i');
   return lead.test(description) || lead.test(prompt) ||
     mrT('model_routing.commit_phrase_re', corpus.replace(jx.re('model_routing.negated_commit_re', 'gi'), ' ')) ||

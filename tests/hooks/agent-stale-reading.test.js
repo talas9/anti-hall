@@ -30,8 +30,8 @@ function agent(fn) {
 
 test('failed readings past the age refuse everything but saving and finishing', () => agent(({ s, call, unreadable }) => {
   unreadable();
-  // calls at every interval keep renewing the measure time
-  for (let t = STEP; t < MAX; t += STEP) assert.equal(call(), 'allow', String(t));
+  // calls at every interval keep renewing the measure time; the age counts from the first failed one (t = 0)
+  for (let t = 0; t < MAX; t += STEP) assert.equal(call(), 'allow', String(t));
   const v = call();
   assert.match(v, /"code":2/);
   assert.match(v, /could not be measured for \d+ min/);
@@ -45,6 +45,7 @@ test('failed readings past the age refuse everything but saving and finishing', 
 
 test('a good reading under the point ends the refusal', () => agent(({ call, reply, unreadable, used }) => {
   unreadable();
+  assert.equal(call(), 'allow');
   assert.match(call('Bash', { command: 'make' }, MAX), /"code":2/);
   reply(used);
   assert.equal(call(), 'allow');
