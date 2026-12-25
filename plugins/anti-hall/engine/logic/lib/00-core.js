@@ -1414,8 +1414,8 @@ var roles = {
     var blank = function (a, z) { z = Math.min(z, upto); if (z > a) text = text.slice(0, a) + text.slice(a, z).replace(/[^\n]/g, 'q') + text.slice(z); };
     roles.quotedSpans(cmd).forEach(function (x) { if (x.s < upto) { if (x.kind === 'h') blank(x.b + 1, x.e); else blank(x.s + 1, x.e - 1); } });
     var tokens = /#|\\[\s\S]|\$\(|[<>]\(|[();&|\n]|[^\s;&|()<>\\#][^\s;&|()<>\\]*|[<>]+/g, m;
-    var closers = { 'while': 'done', 'until': 'done', 'for': 'done', 'select': 'done', 'if': 'fi', 'case': 'esac', '{': '}' };
-    var carry = ['do', 'then', 'else', 'elif', '!', '{', 'while', 'until', 'if', 'time'];
+    var closers = ah.cfg('guardkit.block_openers'), carry = ah.cfg('lane_waste.prefix_words');
+    var ends = Object.keys(closers).map(function (k) { return closers[k]; });
     var open = [], last = null, first = true;
     while ((m = tokens.exec(text)) !== null) {
       var t = m[0];
@@ -1432,7 +1432,7 @@ var roles = {
       if (/^[;&|\n]$/.test(t)) { first = true; continue; }
       if (first) {
         if (Object.prototype.hasOwnProperty.call(closers, t)) open.push({ end: closers[t], at: m.index, subst: false });
-        else if (t === 'done' || t === 'fi' || t === 'esac' || t === '}') {
+        else if (ends.indexOf(t) >= 0) {
           for (var k = open.length - 1; k >= 0; k--) if (open[k].end === t) { last = open[k]; open.length = k; break; }
         }
       }
