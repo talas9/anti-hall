@@ -734,7 +734,9 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         }
         // where each command ran and what it wrote, whatever the call's result: a failed or background one changes files too
         if let Some(ran) = a.ran_in.as_mut() {
-            let dirs = runs.iter().map(|r| r.dir.as_ref().map_or_else(|| base.to_string(), |d| d.to_string_lossy().into_owned()));
+            let dirs = runs
+                .iter()
+                .map(|r| crate::script::host_git::run_dir(r, home.as_deref()).map_or_else(|| base.to_string(), |d| d.to_string_lossy().into_owned()));
             for p in dirs.chain(writes.iter().cloned()) {
                 if !ran.contains(&p) {
                     push_ring(ran, p, lim("files_max"));

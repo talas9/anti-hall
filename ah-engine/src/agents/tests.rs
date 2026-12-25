@@ -1118,6 +1118,8 @@ fn rv9_the_start_directory_counts_only_when_the_agent_worked_there() {
         ("clone-semi", format!("cd {there}; git status"), true),
         ("edit-here", "sed -i s/v0/v1/ tracked.txt".to_string(), false),
         ("write-here", format!("echo x > f && cd {there} && git status"), false),
+        ("git-dir", format!("git -C {there} status"), true),
+        ("git-dir-and-here", format!("git -C {there} status && sed -i s/v0/v1/ tracked.txt"), false),
         ("write-there-to-here", format!("cd {there} && echo x > {cwd}/f"), false),
     ] {
         let h = home(&format!("rv9-{tag}"));
