@@ -176,3 +176,56 @@ test('a later heredoc is read as text or as a script, as it is judged itself', (
   assert.equal(ctx.roles.heredocSplit(two('cat > README')).runs.length, 0);
   assert.equal(ctx.roles.heredocSplit(two('bash')).runs.length, 2);
 });
+
+// ---- the same shapes inside `"$( ... )"`: the `)"` after the heredoc closes the substitution and its string, it opens nothing ----
+const quotedSub = (tail, open = 'S="$(cat') => `${open} <<'EOF'\nmake test\nEOF\n)"\n${tail}\n`;
+
+test('a body put into a quoted substitution runs only when a shell is given it', () => {
+  for (const tail of [
+    'eval "$S"', 'bash -c "$S"', 'echo "${S}" | sh', 'bash <<< "$S"', 'ssh h "$S"', 'echo "running now"; bash -c "$S"',
+    'echo "$S" | tee log | sudo bash', '$S', 'bash<<<"$S"', 'source /dev/stdin <<< "$S"',
+  ]) runs(quotedSub(tail));
+  for (const tail of [
+    'git commit -m "$S"\nbash test.sh', 'eval "$SS"', 'echo "$S"', 'echo "$S" | grep bash', 'bash notify.sh "$S"', 'git commit -m "$S"',
+    'gh pr create --title x --body "$S"', 'echo "running now"; git commit -m "$S"',
+  ]) text(quotedSub(tail));
+  text(`MSG="$(cat <<EOF\nmake test\nEOF\n)"\ngit commit -m "$MSG"; bash test.sh\n`);
+  text(`MSG="$(cat <<'EOF'\nFix the lock\nmake test\nEOF\n)"\ngit commit -m "$MSG"`);
+  text(`BODY="$(cat <<'EOF'\nFix\nmake test\nEOF\n)"; gh pr create --title x --body "$BODY"`);
+});
+
+test('a quoted substitution keeps the code around the heredoc', () => {
+  runs(`X="$(cat > x.sh <<'EOF'\nmake test\nEOF\nbash x.sh)"\n`);
+  runs(`X=$(tee x.sh <<'EOF'\nmake test\nEOF\n)\nbash x.sh\n`);
+  text(`X="$(cat > x.sh <<'EOF'\nmake test\nEOF\nbash y.sh)"\n`);
+  runs(`X="$(tee x.sh <<'EOF'\nmake test\nEOF\n)"\nbash x.sh\n`);
+  runs(`X="$(tee x.sh <<'EOF'\nmake test\nEOF\n)"\necho "hi"; bash x.sh\n`);
+  text(`X="$(tee x.sh <<'EOF'\nmake test\nEOF\n)"\necho "hi"; bash y.sh\n`);
+  runs(`X="$(echo "$(tee x.sh <<'EOF'\nmake test\nEOF\n)")"\necho "hi"; bash x.sh\n`);
+  runs(`X="$(echo "$(tee x.sh <<'EOF'\nmake test\nEOF\n)"; bash x.sh)"\n`);
+});
+
+test('two heredocs in quoted substitutions', () => {
+  const two = (tail) => `A="$(cat <<'EOF'\nmake test\nEOF\n)"\nB="$(cat <<'EOF'\nnotes\nEOF\n)"\n${tail}\n`;
+  runs(two('echo "now"; bash -c "$A"'));
+  text(two('git commit -m "$A" -m "$B"'));
+  const inside = (tail) => `S="$(cat <<'A'\nmake test\nA\ncat <<'B'\nnotes "x\nB\n)"\n${tail}\n`;
+  runs(inside('echo "now"; bash -c "$S"'));
+  text(inside('git commit -m "$S"'));
+});
+
+test('a commit or PR message in a quoted substitution passes the real guards', () => {
+  const msg = (line, use = 'git commit -m "$MSG"') => `MSG="$(cat <<'EOF'\nFix the lock\n${line}\nEOF\n)"\n${use}`;
+  const lane = guard('lane-test-guard.js'), laneOk = (c) => lane.decide(call(c), {}) === 'allow';
+  assert.ok(laneOk(msg('make test')));
+  assert.ok(laneOk(msg('make test', 'gh pr create --title x --body "$MSG"')));
+  assert.ok(!laneOk(msg('make test', 'echo "running now"; bash -c "$MSG"')));
+  const wide = guard('wide-search-guard.js'), wideOk = (c) => wide.decide(call(c), {}) === 'allow';
+  assert.ok(wideOk(msg('rg x /Users/x')));
+  assert.ok(!wideOk(msg('rg x /Users/x', 'echo "now"; bash -c "$MSG"')));
+  const cw = guard('cache-ttl-wait-guard.js'), waits = (c) => cw.cwBash({ command: c }, 240) !== null;
+  assert.ok(!waits(msg('sleep 900')));
+  assert.ok(waits(msg('sleep 900', 'echo "now"; bash -c "$MSG"')));
+  assert.equal(ctx.roles.engineCalls(msg('ah-engine stop')).length, 0);
+  assert.equal(ctx.roles.engineCalls(msg('ah-engine stop', 'echo "now"; bash -c "$MSG"')).map((c) => c.verb).filter(Boolean).join(), 'stop');
+});

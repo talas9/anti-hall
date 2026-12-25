@@ -1276,10 +1276,7 @@ var roles = {
         laneWaste.split(t).some(function (s) { return programs(s).some(function (w) { return stdin.indexOf(shellScan.basename(w)) >= 0; }); });
     };
     // the opener line up to the operator, continuation lines joined, and its descriptor redirects (`2>&1`, `&>f`) removed
-    var head = cmd.slice(0, q.s).replace(/\\\n/g, ' ');
-    var line = head.slice(head.lastIndexOf('\n') + 1).replace(/[0-9]*[<>]&[0-9-]*|&>+/g, ' ');
-    var cut = Math.max(line.lastIndexOf(';'), line.lastIndexOf('&'), line.lastIndexOf('|'), line.lastIndexOf('('));
-    var own = line.slice(cut + 1);
+    var opened = roles.heredocOwn(cmd, q), head = opened.head, line = opened.line, own = opened.own;
     if (runs(own)) return true;
     // the heredoc's own command is a closer (`done <<EOF`, `) <<EOF`): the loop or group is read from its own opener on, and
     // whatever ran before that opener is another command; with no opener found, everything before counts
@@ -1291,7 +1288,8 @@ var roles = {
       if (ownCloser && runs(head)) return true;
       if ((/[$<]\(|`/.test(line) || lineCloser) && runs(line)) return true;
     }
-    if (roles.heredocVar(cmd, q, tail) !== '') return true;
+    var after = roles.heredocAfter(cmd, q, tail);
+    if (roles.heredocVar(cmd, q, after) !== '') return true;
     var rest = cmd.slice(q.o, q.b), bare = rest.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, ' ').replace(/\|\|/g, ';').replace(/>\|/g, '>');
     if (runs(own + ' ' + rest.split(/[;&|]/)[0])) return true;
     // a group or loop around the heredoc piped on a later line (`(` ... `) | sh`)
@@ -1301,13 +1299,64 @@ var roles = {
       if (runs(rest)) return true;
       if (/\|&?\s*(\\\s*)?$/.test(bare) && runs(cmd.slice(end).split('\n')[0])) return true;
     }
-    // `cat > x.sh <<EOF` ... `bash x.sh`: a file this heredoc writes (a `>` target, a `tee` argument) that is run afterwards
-    var written = [], opener = own + ' ' + rest, m, re = />>?\|?\s*["']?([^\s;&|<>()"']+)/g;
+    return roles.heredocFile(cmd, q, after);
+  },
+  // The text before the operator of `q` (`head`), its opener line up to the operator (`line`) and its own simple command (`own`).
+  heredocOwn: function (cmd, q) {
+    var head = cmd.slice(0, q.s).replace(/\\\n/g, ' ');
+    var line = head.slice(head.lastIndexOf('\n') + 1).replace(/[0-9]*[<>]&[0-9-]*|&>+/g, ' ');
+    var cut = Math.max(line.lastIndexOf(';'), line.lastIndexOf('&'), line.lastIndexOf('|'), line.lastIndexOf('('));
+    return { head: head, line: line, own: line.slice(cut + 1) };
+  },
+  // `cat > x.sh <<EOF` ... `bash x.sh`: whether a file this heredoc writes (a `>` target, a `tee` argument) is run in `after`.
+  heredocFile: function (cmd, q, after) {
+    var opener = roles.heredocOwn(cmd, q).own + ' ' + cmd.slice(q.o, q.b), written = [], m, re = />>?\|?\s*["']?([^\s;&|<>()"']+)/g;
     while ((m = re.exec(opener)) !== null) written.push(m[1]);
     laneWaste.split(opener).forEach(function (s) {
       if (shellScan.basename(s.words[0]) === 'tee') written = written.concat(s.words.slice(1));
     });
-    return written.length > 0 && roles.runsWritten(cmd, rest + '\n' + tail, written);
+    return written.length > 0 && roles.runsWritten(cmd, after, written);
+  },
+  // Whether heredoc `q` sits inside a `$( ... )`, where its body is part of one word of the command around it.
+  heredocInSubst: function (cmd, q) {
+    var at = -1;
+    while ((at = cmd.indexOf('$(', at + 1)) >= 0 && at < q.s) {
+      var end = roles.scanQuoted(cmd, at + 2, true, []) - 1;
+      if (end > q.s && cmd.charAt(end) === ')') return true;
+    }
+    return false;
+  },
+  // What follows heredoc `q`: the rest of its opener line, then `tail`, with the `)"` that closes each quoted `$(` holding it taken
+  // out. Read on its own, that quote would open a string instead of closing one and swallow every command after it.
+  heredocAfter: function (cmd, q, tail) {
+    var spans = roles.quotedSpans(cmd);
+    var held = spans.filter(function (x) { return x.kind === '"' && x.s < q.s && x.e > q.e; });
+    if (held.length === 0) return cmd.slice(q.o, q.b) + '\n' + tail;
+    var from = Math.min.apply(null, held.map(function (x) { return x.s; }));
+    // the line up to the body, the operators of its heredocs blanked (their bodies are gone from it)
+    var line = cmd.slice(from, q.b);
+    spans.forEach(function (x) {
+      if (x.kind !== 'h' || x.b !== q.b || x.s < from) return;
+      line = line.slice(0, x.s - from) + ' '.repeat(x.o - x.s) + line.slice(x.o - from);
+    });
+    var text = line + '\n' + tail, n = text.length, opens = [], cuts = [], at = -1;
+    while ((at = text.indexOf('$(', at + 1)) >= 0 && at < q.s - from) {
+      var end = roles.scanQuoted(text, at + 2, true, []) - 1;
+      if (end > q.s - from && text.charAt(end) === ')') opens.push({ at: at, close: end });
+    }
+    held.forEach(function (x) {
+      var open = opens.filter(function (o) { return o.at > x.s - from; })[0];
+      if (open === undefined) return;
+      var k = open.close + 1;
+      while (k < n && text[k] !== '"') {
+        if (text[k] === '\\') k += 2;
+        else if (text[k] === '$' && text[k + 1] === '(') k = roles.scanQuoted(text, k + 2, true, []);
+        else k++;
+      }
+      cuts.push([open.close, Math.min(k + 1, n)]);
+    });
+    cuts.forEach(function (c) { text = text.slice(0, c[0]) + '\n' + ' '.repeat(c[1] - c[0] - 1) + text.slice(c[1]); });
+    return text.slice(q.o - from);
   },
   // Whether a command of `after` runs one of the `written` files: named as the program, or as the script operand of a shell, `source`
   // or `.` (the first word that is no flag, and what `<` feeds it); never a later argument or a redirect target. Variables are read
@@ -1369,7 +1418,7 @@ var roles = {
   },
   // How the body of heredoc `q` is put into a variable a later eval or shell is given by that name: 'subst' (`S=$(cat <<EOF`),
   // 'read' (`read -r S <<EOF`), or '' (it is not).
-  heredocVar: function (cmd, q, tail) {
+  heredocVar: function (cmd, q, after) {
     var head = cmd.slice(0, q.s).replace(/\\\n/g, ' '), line = head.slice(head.lastIndexOf('\n') + 1);
     var names = [], how = '', m = /(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)\+?=["']?\$\(\s*[^;&|()]*$/.exec(line);
     if (m !== null) { names = [m[1]]; how = 'subst'; }
@@ -1395,7 +1444,7 @@ var roles = {
       });
     };
     var used = function (w) { return use.test(w); };
-    var cs = laneWaste.commands(cmd.slice(q.o, q.b) + '\n' + tail, 0);
+    var cs = laneWaste.commands(after, 0);
     return cs.some(function (c, i) {
       var w = c.words, program = shellScan.basename(w[0]);
       if (!w.some(used)) return false;
@@ -1479,8 +1528,13 @@ var roles = {
       var tail = out.slice(g.end), runs = g.spans.some(function (q) { return roles.heredocRuns(cmd, q, g.end, tail); }), kept;
       if (runs) {
         kept = roles.heredocJudged(cmd.slice(g.b + 1, g.end), depth + 1);
-        // inside `S=$(...)` the body is one word of the line: a shell given `$S` reads it as commands, so it is judged once more on its own
-        if (g.spans.some(function (q) { return roles.heredocVar(cmd, q, tail) === 'subst'; })) held.push(kept);
+        // inside `$(...)` the body is one word of the line: a shell given `$S`, or the file it writes and that is run, reads it as
+        // commands, so it is judged once more on its own
+        var hidden = g.spans.some(function (q) {
+          var after = roles.heredocAfter(cmd, q, tail);
+          return roles.heredocVar(cmd, q, after) === 'subst' || (roles.heredocInSubst(cmd, q) && roles.heredocFile(cmd, q, after));
+        });
+        if (hidden) held.push(kept);
       } else {
         var from = g.b + 1, subs = [];
         g.spans.forEach(function (q) {
