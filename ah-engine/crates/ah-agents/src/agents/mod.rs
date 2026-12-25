@@ -288,6 +288,10 @@ pub struct Pending {
     /// A task update that writes this task's blocker fields: recorded in `Agent::blocker_writes` only when its result is no error.
     #[serde(default)]
     pub blocker_task: String,
+    /// A shell command that appends (`>>`) fewer words to a report file than a report is long: whatever the file holds already, it
+    /// adds no report (T-1180).
+    #[serde(default)]
+    pub short_append: bool,
 }
 
 /// A raised signal on one agent.
@@ -366,6 +370,10 @@ pub struct Agent {
     pub parent: String,
     /// A readable name.
     pub name: String,
+    /// Its other names, one per line: the name its launch gave it (a subagent's `name` is its description), or the title and id of the
+    /// Orca chat that runs it. A task owner may use any of them.
+    #[serde(default)]
+    pub alias: String,
     /// Its working directory.
     pub cwd: String,
     /// Its transcript.
@@ -528,6 +536,15 @@ pub struct Agent {
     /// a passing check, build or test, or a verified write, earns HARD only when its repository's state differs.
     #[serde(default)]
     pub repo_states: BTreeMap<String, String>,
+    /// Where its shell commands ran and what they wrote (absolute, unless the directory was not known), at most
+    /// agent_tracker.limits.files_max of them: whether the agent's own directory holds work of its own (repo::all_clean). `None`: its
+    /// transcript was not read from the start by this tracker, so nothing recorded can tell.
+    #[serde(default)]
+    pub ran_in: Option<Vec<String>>,
+    /// The hard burn condition holds and the agent has only its report to hand in (signals::report_only), as the last tick judged it
+    /// (T-1180): kept, so a report written into the agent's own repository does not turn the verdict before it is credited.
+    #[serde(default)]
+    pub report_only: bool,
     /// `changes` at the last HARD credit (PR #472 round 5): outside a repository a check, build or test earns HARD only after a change.
     #[serde(default)]
     pub hard_changes: Option<u64>,
@@ -557,6 +574,22 @@ pub struct Agent {
     /// Background shell tasks it started and has not seen end: task id, when it started.
     #[serde(default)]
     pub bg_ids: BTreeMap<String, u64>,
+    /// The agent's total spend (`signals::total_spent`) when each background task among `bg_ids` started: what it spent since tells a
+    /// wait on the task from work that only happens to have one running (burn.wait_hold_max_spend).
+    #[serde(default)]
+    pub bg_spent: BTreeMap<String, u64>,
+    /// Background launches of this burn episode (`soft_episode`) that are no build, test, check, probe or write: burn.soft_hold.cap
+    /// caps the hold they give, apart from the episode's events, so quick jobs never cancel the hold of a test run (T-1180).
+    #[serde(default)]
+    pub bg_launches: u64,
+    /// The agent's total spend at the first pause a background job held off in this burn episode: one allowance
+    /// (burn.wait_hold_max_spend) for all its jobs, so chained jobs do not each get their own (T-1180).
+    #[serde(default)]
+    pub bg_anchor: Option<u64>,
+    /// When the last commit that changed the tree landed (0 = none seen): the waste sensor's pause is held off after it
+    /// (burn.recent_commit_setting).
+    #[serde(default)]
+    pub commit_at: u64,
     /// Background tasks among `bg_ids` whose command is of a doubt class (burn.doubt.classes: a build), GH #458.
     #[serde(default)]
     pub bg_builds: Vec<String>,

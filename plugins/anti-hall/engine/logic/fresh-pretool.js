@@ -340,17 +340,37 @@ function fpBlock(p, cfg, tag, latch, role, pending) {
   if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now(), role === undefined ? cfg.child === true : role); cb.writeLatch(tag, latch); }
   if (fpReport(p, tag, latch.firedAt)) return 'allow';
   var hp = cb.orderPath(p), saved = cb.savedHandover(p, latch), line = cb.clearLine(p, saved !== null ? saved.filePath : hp);
-  var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(saved !== null ? saved.filePath : hp, p) }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
+  var path = saved !== null ? saved.filePath : hp, file = path || cb.c('ctxbudget.ah_suffix_no_path'), shell = cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').join(', ');
+  var done = chat && !child ? cb.handoverDoneCmd(path, p) : '';
+  var words = cb.c('ctxbudget.ah_block_late_words')[cb.codexPayload(p) ? 'codex' : 'claude'];
+  var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(p), done: done }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
   var full = cb.r(late ? 'ctxbudget.ah_block_instead_late' : 'ctxbudget.ah_block_instead', {
     reads: cb.c('ctxbudget.fresh_block_read_tools').join(', '), free: cb.c('ctxbudget.fresh_block_free_tools').join(', '),
-    report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), file: (saved !== null ? saved.filePath : hp) || cb.c('ctxbudget.ah_suffix_no_path'), shell: cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').join(', '), next: next,
+    report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), notes: words.notes, file: file, shell: shell, next: next,
     mesh: cb.c('ctxbudget.fresh_block_mesh_text'), codemode: cb.c('ctxbudget.fresh_block_code_mode_text'), dogfood: cb.c('ctxbudget.fresh_block_dogfood_text'),
   });
+  // past the latest rotation point the saved details cannot be read, so a session the engine clears is told everything it needs here
+  var brief = !chat ? full : !late ? cb.briefChat(p) : cb.r('ctxbudget.ah_block_brief_late', {
+    writes: cb.codexPayload(p) ? wt.patch : wt.claude.join('/'), file: path && done.indexOf(path) >= 0 ? cb.c('ctxbudget.ah_block_late_named') : file, notes: words.notes, shell: shell, done: done,
+    stop: text.render(words.stop, { min: cb.waitMin() }),
+  });
+  var what = cb.r('ctxbudget.ah_block_what', { usedK: Math.round(used / 1000), k: Math.round(fit.hardTokens / 1000), tool: text.clean(fpStr(p.tool_name)) });
+  var why = cb.c('ctxbudget.ah_block_why'), override = cb.c('ctxbudget.ah_block_override');
+  // where the engine cannot clear the session, the save path and the way to end must be in the message itself; before the latest rotation
+  // point the long list of what is allowed can be read from the details file
+  var linked = !chat && !late;
+  if (linked) {
+    var saveAt = text.saveDetails(cb.c('ctxbudget.ah_guard'), { what: what, why: why, override: override, extra: [full] }, p.session_id);
+    brief = cb.r('ctxbudget.ah_block_brief', {
+      skill: cb.c('ctxbudget.ah_skill_short')[cb.codexPayload(p) ? 'codex' : 'claude'], writes: cb.codexPayload(p) ? wt.patch : wt.claude.join('/'),
+      file: path && !child && line.indexOf(path) >= 0 ? cb.c('ctxbudget.ah_block_brief_named') : file,
+      details: saveAt ? cb.r('ctxbudget.ah_block_brief_list', { path: saveAt }) : '', next: next,
+    });
+  }
   var reason = text.message('block', cb.c('ctxbudget.ah_guard'), {
-    what: cb.r('ctxbudget.ah_block_what', { usedK: Math.round(used / 1000), k: Math.round(fit.hardTokens / 1000), tool: text.clean(fpStr(p.tool_name)) }),
-    why: cb.c('ctxbudget.ah_block_why'),
-    instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat,
-    override: cb.c('ctxbudget.ah_block_override'),
+    what: what, why: why,
+    instead: brief, extra: chat ? [full] : [], details: chat && !late, keepInstead: late, skipSave: linked,
+    override: override,
   }, p.session_id);
   return fpRefuse(p, reason);
 }
@@ -369,8 +389,14 @@ function fpLatch(result, via, now, child) {
   return { fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_pretool_prefix') + via, lastNagPct: pct, lastNagAt: now, softFired: false, child: typeof child === 'boolean' ? child : null };
 }
 
-// A subagent's own side. Its state is one small file per agent ({at, used, order}); between two measures the last one decides, so a batch of
-// calls reads no transcript. Silent when its own transcript cannot be found.
+// Whether a subagent's reading and its point are both real numbers.
+function fpKnown(used, point) { return typeof used === 'number' && isFinite(used) && typeof point === 'number' && isFinite(point); }
+
+// A subagent's own side. Its state is one small file per agent ({at, used, point, order, good, bad, fails}); between two measures the last one decides, so a batch
+// of calls reads no transcript. A measure that fails keeps the last good figures; with none, everything is allowed. Figures not measured for
+// a while are still trusted: only failing readings end that trust. Readings failing for ctxbudget.agent_reading_max_age_ms since the first
+// failed one, ctxbudget.agent_reading_min_failures of them or more, end it: an ordered subagent may then only save and finish, as at the
+// point. Time without a reading (a long build) counts for nothing. Silent until the order when its own transcript cannot be found.
 function fpAgent(p, cfg, event) {
   if (typeof p.agent_id !== 'string' || p.agent_id === '') return 'allow';
   cb.pinChild(false); // a subagent has no workspace role: whatever it renders asks for none
@@ -384,24 +410,45 @@ function fpAgent(p, cfg, event) {
     var tp = advisorKit.transcript(p), result = tp === '' ? null : cb.estimate(tp, null, null, true);
     var fit = result === null ? null : cb.fit(Object.assign({}, cfg, { workspaceMaxTokens: 0 }), result, p), used = result === null ? null : cb.usedOf(result);
     var point = fit !== null && fit.pointTokens > 0 ? fit.pointTokens : null;
-    st = { at: now, used: used, point: point, order: told || (point !== null && used !== null && used >= Math.floor((point * ah.settings.num('ctxbudget.set_agent_pct')) / 100)) };
+    var order = told || (point !== null && used !== null && used >= Math.floor((point * ah.settings.num('ctxbudget.set_agent_pct')) / 100));
+    // when both were last measured (a state written without it: its measure time)
+    var good = used !== null && point !== null ? now : isFinite(st.good) ? st.good : st.at;
+    // the first failed reading since the last good one and how many followed it (a state written without them: none yet)
+    var failed = used === null || point === null;
+    var bad = !failed ? undefined : isFinite(st.bad) ? st.bad : now, fails = !failed ? undefined : (isFinite(st.fails) ? st.fails : 0) + 1;
+    // a failed reading says nothing new: the agent's last good pair stands (both or neither)
+    if (failed && fpKnown(st.used, st.point)) { used = st.used; point = st.point; }
+    st = { at: now, used: used, point: point, order: order, good: good, bad: bad, fails: fails };
     if (reserved) fpStampWrite(rel, JSON.stringify(st));
   }
-  if (st.order !== true) return 'allow';
-  var facts = { usedK: Math.round(st.used / 1000), k: Math.round(st.point / 1000), tool: text.clean(fpStr(p.tool_name)) };
+  // an order whose figures are unknown orders and refuses nothing (null compares as 0)
+  if (st.order !== true || !fpKnown(st.used, st.point)) return 'allow';
+  // how long the readings have been failing (not how old the figures are: quiet time is no failure)
+  var age = isFinite(st.bad) ? now - st.bad : 0;
+  var stale = isFinite(st.bad) && age >= cb.n('ctxbudget.agent_reading_max_age_ms') && st.fails >= cb.n('ctxbudget.agent_reading_min_failures');
+  var facts = { usedK: Math.round(st.used / 1000), k: Math.round(st.point / 1000), tool: text.clean(fpStr(p.tool_name)), min: Math.floor(age / cb.n('ctxbudget.fresh_rt_ms_per_min')) };
+  // the action is kept whole (keepInstead): Read is refused at the point, so a subagent cannot open a saved-details file
+  var hp = cb.orderPath(p);
+  var file = hp === null ? cb.c('ctxbudget.ah_agent_no_path') : ah.path.join(hp.slice(0, hp.lastIndexOf('/')), cb.r('ctxbudget.ah_agent_save_file', { id: cb.sanitizeTag(p.agent_id) }));
+  var say = function (kind, key) {
+    return text.message(kind, cb.c('ctxbudget.ah_guard'), { what: cb.r(key, facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.r('ctxbudget.ah_agent_instead', { file: file }), keepInstead: true, detailsKey: cb.c('ctxbudget.ah_via_agent'), override: kind === 'block' ? cb.c('ctxbudget.ah_block_override') : undefined }, p.session_id);
+  };
   if (!told) {
     // the order is given once, by the call that recorded it
     if (!reserved) return 'allow';
     ah.metric('auto_handover_fired', ['via', cb.c('ctxbudget.ah_via_agent')]);
-    return { advisory: text.advisoryJson(event, text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_agent_what', facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.c('ctxbudget.ah_agent_instead') })) };
+    return { advisory: text.advisoryJson(event, say('order', 'ctxbudget.ah_agent_what')) };
   }
-  if (!(st.used >= st.point) || !ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
+  var over = st.used >= st.point;
+  if (!(over || stale) || !ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
   var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   if (cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0 || cb.c('ctxbudget.fresh_block_wrapper_tools').indexOf(tool) >= 0 || (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0 && fpShellAllowed(ti.command))) return 'allow';
-  // an anti-hall report to the dogfood inbox passes at the point too
-  if (cb.c('ctxbudget.fresh_block_write_tools').claude.indexOf(tool) >= 0 && fpInbox(ti.file_path)) return 'allow';
+  // saving finished work passes at the point: a write to this session's handovers folder, progress or history notes, and an anti-hall
+  // report to the dogfood inbox (fpAllowed, write tools only: reading stays refused)
+  var wt = cb.c('ctxbudget.fresh_block_write_tools');
+  if ((wt.claude.indexOf(tool) >= 0 || tool === wt.patch || (cb.codexPayload(p) && tool === cb.c('agent_nudge.rollout').wrapper)) && fpAllowed(p, false)) return 'allow';
   if (fpReport(p, cb.sanitizeTag(p.agent_id), null)) return 'allow';
-  return fpRefuse(p, text.message('block', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_agent_refusal', facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.c('ctxbudget.ah_agent_instead'), override: cb.c('ctxbudget.ah_block_override') }));
+  return fpRefuse(p, say('block', over ? 'ctxbudget.ah_agent_refusal' : 'ctxbudget.ah_agent_stale_refusal'));
 }
 
 // The fire claim of one evaluation: every call of a batch read the same stamp, so they name the same claim (the last evaluation time,

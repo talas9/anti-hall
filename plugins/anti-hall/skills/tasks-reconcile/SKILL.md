@@ -55,7 +55,8 @@ Edit it yourself (Write/Edit tool) only in the steps below. Never delete the fil
    row and full archive before considering it recoverable. Restore only an existing confirmed ID from its archive.
    For manual reconciliation, preserve the full native record and store ownership before moving it to the backlog.
    A deleted task without an archive and a refused create's reservation must stay out of restore.
-7. Backlog line, last slot: `TaskCreate` (or `TaskUpdate` its subject)
+7. Backlog line, last slot: the guard writes it after each task call. Only when TaskList shows none although tasks wait,
+   `TaskCreate` it (never a second one; `TaskUpdate` the subject of one you made yourself):
    `T-∞ Backlog: <k> more (<a> P0, <b> P1) · next: T-<n> [P<p>] <title> · run /anti-hall:tasks-reconcile`.
    Remove an empty index only after verifying this project owns it.
 8. Every in-progress task names its owner (`TaskUpdate owner=<agent name, or main>`).

@@ -41,7 +41,8 @@ outside `.anti-hall/handovers/<date>/<session_id>/`, each with its canonical des
 Repair flags (mirror the Claude `doctor` skill): plain doctor is read-only; `--repair` /
 `--fix` apply; `--dry-run` shows would-fix and writes nothing; `--check` is read-only;
 `--quiet` is the one-line verdict. When the user asks to repair/fix anti-hall, pass
-`--repair`. The all-store DevSwarm migrations come from ONE registry
+`--repair`. `--repair`/`--fix` are owner-level: the main session runs them, when the owner asked
+for a repair. The all-store DevSwarm migrations come from ONE registry
 (`migrations`) shared with `update` and the supervisor and are stamped
 done per plugin version (`~/.anti-hall/update-sweep-state.json`), so a repeat `--repair`
 skips them with one marker read; deletion-class repairs (`--repair-resurrected`) are never
@@ -96,6 +97,8 @@ foreign skill/hook conflict scan runs regardless of DevSwarm state, cross-refere
 other enabled plugins' `hooks.json`/skills against anti-hall's own; only plugin name +
 event + matcher + hook basename are ever reported (never full command strings or file
 contents).
+
+Dead project hooks: with current global Codex hooks, a project's Node-era anti-hall entries are reported for removal; `doctor --repair` run from the project root removes those whose script is gone for good (the old file is kept beside it; a symbolic link is never edited). `maintenance.codexDeadHookCleanup` turns it off.
 
 Then verify Codex-specific surfaces:
 

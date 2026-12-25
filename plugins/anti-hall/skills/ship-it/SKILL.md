@@ -98,7 +98,7 @@ evaluate before defaulting to it.
 
 - Surface the real intent, not the literal request: what problem, for whom, the success
   criterion, and what is explicitly **out of scope**.
-- Ask clarifying questions **one at a time** (use `AskUserQuestion`), multiple-choice when
+- Ask clarifying questions **one at a time** (use `AskUserQuestion`; where a guard refuses it, follow the refusal's instruction), multiple-choice when
   possible. One good answer at a time forces real decisions; a dumped questionnaire doesn't.
 - Output a short **intent note** (3-10 sentences): goal, constraints, 1-2 approaches with
   trade-offs, and a recommendation.
@@ -305,12 +305,11 @@ Read/Write/Edit tools, not the workflow script) maintains
   §5); `gate` is the independent record that the deadly-loop actually ran and converged.
 - **`escalations`** — a counter; see Step 5's build→plan escalation cap below.
 - **Heartbeats are NOT reinvented.** Spawned build/review agents already write
-  `~/.anti-hall/agents/<id>.json` (`{id, ts, status, step}`), and `agent-watchdog`
-  already scans that directory for staleness (20-minute default). A phase's `running` status
-  just points at that agent's id — check liveness by running `agent-watchdog.js`, don't add a
-  second heartbeat mechanism. Run it inline from the coordinator: `command-guard` carves a
-  narrow exception for `agent-watchdog` (and `ah-engine phase`), so these two
-  coordinator-owned helpers are exempt from the heavy-command block.
+  `~/.anti-hall/agents/<id>.json` (`{id, ts, status, step}`), and the `silent-agent-nudge`
+  hook already reads that directory for this session's own subagents (20-minute default).
+  A phase's `running` status just points at that agent's id — check liveness by running
+  `ah-engine agents status`, don't add a second heartbeat mechanism. Run it inline from the
+  coordinator: `command-guard` does not count an `ah-engine` verb as a heavy command.
 
 **On resume** (after `/clear`/compaction, having already read `PLAN.md` per above): also read
 `STATE.json` if present, recompute `plan_hash` from the current `PLAN.md`, and if it differs
@@ -594,7 +593,7 @@ known limits: a git alias or a push through `gh api` is not detected. Re-run CI 
 - **`Workflow` tool / Dynamic Workflows** (Claude Code built-in) — the swarm mechanism for
   the **L-only** Step 4 build fan-out and the Step 3/5 auditor `parallel([...])` stages.
   Main thread coordinates; concurrency capped at ~`min(16, cores-2)` (working assumption,
-  see line 234 caveat). Determinism: no
+  see the caveat under "Caps" in Step 4). Determinism: no
   `Date.now()` / `Math.random()` / argless `new Date()`; pass seeds via `args`. Cost: many
   tokens (~15× a chat turn per Anthropic's own measurement — `docs/KB-token-usage-models.md`
   §5) — test on a small slice first. S/M don't use it.

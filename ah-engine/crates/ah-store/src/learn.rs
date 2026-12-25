@@ -14,11 +14,12 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
-/// What the learner remembers: when each (session, guard) pair was last blocked, which pairs were already shown the allowed forms,
+/// What the learner remembers: when each (session, guard) pair (and cause, see `repeat.by_cause`) was last blocked, which pairs were already shown the allowed forms,
 /// how many repeats each guard had, and when each session's up-front check last ran.
 #[derive(Default)]
 struct Learner {
-    seen: HashMap<(String, String), VecDeque<u64>>,
+    /// Keyed by (session, check, cause); the cause is empty for a check not listed in `repeat.by_cause`.
+    seen: HashMap<(String, String, String), VecDeque<u64>>,
     hinted: HashSet<(String, String)>,
     repeats: BTreeMap<String, u64>,
     last_notice: HashMap<String, u64>,
@@ -52,6 +53,18 @@ fn session_of(p: &Value) -> String {
     crate::telemetry::Who::of(p).session
 }
 
+/// The cause of a block of a guard listed in `repeat.by_cause` (one guard, several unrelated reasons): the headline up to
+/// `repeat.cause_end`, digits taken out so a changed count is the same cause.
+fn cause_of(code: Option<i32>, out: &str, err: &str) -> String {
+    let reason = if code == Some(2) {
+        err.to_string()
+    } else {
+        serde_json::from_str::<Value>(out.trim()).ok().and_then(|v| v.get("reason").and_then(Value::as_str).map(str::to_string)).unwrap_or_default()
+    };
+    let line = reason.lines().next().unwrap_or("");
+    line.split(defaults::text("repeat.cause_end")).next().unwrap_or("").chars().filter(|c| !c.is_ascii_digit()).collect()
+}
+
 /// Add the learner's lines to the answer of `check` (exit `code`, stdout `out`, stderr `err`) when `blocked` says it is a block.
 /// Anything that is not a block, or is the first block of its guard in the window, is left as it is. The caller (the dispatcher)
 /// decides `blocked`, because the rule for a JSON block lives in a higher layer.
@@ -75,7 +88,8 @@ pub fn annotate(env: &RequestEnv, p: &Value, check: &str, blocked: bool, code: O
         per_guard("min_blocks", "repeat.min_blocks").max(defaults::num("repeat.min_blocks_floor")),
     );
     let now = crate::health::now_ms();
-    let key = (session, check.to_string());
+    let cause = if defaults::list("repeat.by_cause").contains(&check) { cause_of(code, out, err) } else { String::new() };
+    let key = (session.clone(), check.to_string(), cause);
     let (n, first) = {
         let mut l = lock();
         let q = l.seen.entry(key.clone()).or_default();
@@ -88,14 +102,14 @@ pub fn annotate(env: &RequestEnv, p: &Value, check: &str, blocked: bool, code: O
             let oldest = l.seen.iter().filter(|(k, _)| **k != key).min_by_key(|(_, q)| q.back().copied().unwrap_or(0)).map(|(k, _)| k.clone());
             if let Some(k) = oldest {
                 l.seen.remove(&k);
-                l.hinted.remove(&k);
+                l.hinted.remove(&(k.0, k.1));
             }
         }
         if n < min {
             return;
         }
         *l.repeats.entry(check.to_string()).or_insert(0) += 1;
-        (n, l.hinted.insert(key))
+        (n, l.hinted.insert((session, check.to_string())))
     };
     LAST_REPEAT.with(|c| c.set(n));
     let mut add = Vec::new();
@@ -146,4 +160,28 @@ pub fn upfront_due(env: &RequestEnv, event: &str, p: &Value) -> bool {
         l.last_notice.insert(session, now);
     }
     true
+}
+
+#[cfg(test)]
+mod cause_tests {
+    use super::*;
+
+    fn block(session: &str, check: &str, reason: &str) -> String {
+        let env = RequestEnv::from_pairs([("HOME", "/nonexistent-learner-home")]);
+        let mut out = serde_json::json!({"decision": "block", "reason": reason}).to_string();
+        annotate(&env, &serde_json::json!({"session_id": session}), check, true, Some(0), &mut out, &mut String::new());
+        out
+    }
+
+    #[test]
+    fn a_guard_listed_by_cause_counts_each_cause_alone_and_any_other_guard_counts_all_its_blocks() {
+        crate::defaults::init().unwrap();
+        let again = defaults::render("repeat.msg_changed", &[("n", &2), ("minutes", &defaults::num("repeat.window_min"))]);
+        let listed = "tasklist-guard";
+        assert!(!block("cause-a", listed, "the resumed handover is not verified.\nx").contains(&again));
+        assert!(!block("cause-a", listed, "5 files changed but no tasks tracked.\nx").contains(&again), "another cause");
+        assert!(block("cause-a", listed, "9 files changed but no tasks tracked. Counted: a\nx").contains(&again), "the same cause again");
+        assert!(!block("cause-b", "git", "first reason.").contains(&again));
+        assert!(block("cause-b", "git", "second reason.").contains(&again));
+    }
 }

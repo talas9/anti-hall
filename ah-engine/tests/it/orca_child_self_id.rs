@@ -75,6 +75,8 @@ impl World {
             .env("AH_ENGINE_NOSPAWN", "1")
             .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
             .env("ORCA_AGENT_SESSION_ID", "child-chat")
+            // ordinary lookups search PATH before the known locations: without the override a real `orca` answers, not the stub
+            .env("ORCA_CLI_COMMAND", self.dir.join("orca"))
             .current_dir(&self.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -96,6 +98,23 @@ impl World {
         let p = self.home.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, v.to_string()).unwrap();
+    }
+
+    /// The stub also answers the lookups of the gate's Orca mail check (devswarm_gates.sw_orca_mail): the child, a parent session and no
+    /// mail at all. Without these answers the check is unknown, and an unknown answer never holds the report duty.
+    fn no_mail_to_the_parent(&self) {
+        let ok = |key: &str, v: Value| json!({"ok": true, "result": {key: v, "truncated": false}}).to_string();
+        let agents = json!([{"orcaSessionId": "child-chat", "worktreeId": CHILD_WT}, {"orcaSessionId": "parent-chat", "worktreeId": "repo::/main"}]);
+        let cases = [
+            ("agent list", ok("agents", agents)),
+            ("terminal list", ok("terminals", json!([]))),
+            ("worktree show", ok("worktree", child_row())),
+            ("orchestration inbox", ok("messages", json!([]))),
+        ];
+        let lines: String = cases.iter().map(|(verb, answer)| format!("\"{verb}\") printf '%s\\n' '{answer}';;\n")).collect();
+        let stub = self.dir.join("orca");
+        let text = std::fs::read_to_string(&stub).unwrap();
+        std::fs::write(&stub, text.replace("*) exit 2;;", &format!("{lines}*) exit 2;;"))).unwrap();
     }
 
     /// The child gate's answer at a Stop (stdout), the native-count probe off so only the report duty and the identity decide.
@@ -177,6 +196,7 @@ fn an_orca_child_may_ask_to_archive_itself_and_nothing_else() {
 #[test]
 fn issue_1270_the_child_gate_names_the_id_the_guard_allows_and_a_fresh_heartbeat_releases_it() {
     let w = World::new("gate-beat", child_row());
+    w.no_mail_to_the_parent();
     let own = mesh_id(CHILD_WT);
     w.write(&format!(".anti-hall/devswarm/workspaces/{own}.json"), &json!({"worktreePath": w.dir}));
     let out = w.stop();
@@ -245,6 +265,7 @@ fn linked_child(w: &mut World) {
 fn issue_1270_the_real_heartbeat_verb_releases_the_gate() {
     let mut w = World::new("real-beat", child_row());
     linked_child(&mut w);
+    w.no_mail_to_the_parent();
     let own = mesh_id(CHILD_WT);
     w.write(&format!(".anti-hall/devswarm/workspaces/{own}.json"), &json!({"worktreePath": w.cwd}));
     assert!(blocks(&w.stop()), "no report yet");

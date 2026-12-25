@@ -1346,7 +1346,7 @@ mod not_typed_tests {
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale scratch directory
         std::fs::create_dir_all(&dir).unwrap();
         let c = rusqlite::Connection::open(dir.join(crate::defaults::text("owner_force.origin_db_file"))).unwrap();
-        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT, provider_item_id TEXT);").unwrap();
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT, provider_item_id TEXT, epoch TEXT NOT NULL DEFAULT 'e1');").unwrap();
         // the live shape: the store keeps the text, no id the hook carries (the provider item id is empty at hook time)
         for (chat, first, last) in [("chat-a", "agent", "owner"), ("chat-b", "owner", "agent")] {
             for (who, delay) in [(first, 30), (last, 10)] {
@@ -1355,7 +1355,7 @@ mod not_typed_tests {
                     body["typedBy"] = json!({"by": "host"});
                 }
                 c.execute(
-                    "INSERT INTO journal_submission_attempts VALUES (?1, 1, ?2, 1, ?3, NULL)",
+                    "INSERT INTO journal_submission_attempts (session_id, current, submitted_at, admitted_personal, admission_body_json, provider_item_id) VALUES (?1, 1, ?2, 1, ?3, NULL)",
                     rusqlite::params![chat, now as i64 - delay, body.to_string()],
                 )
                 .unwrap();
@@ -1945,7 +1945,11 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
     }
     // the client stops waiting `client.deadline_ms` after it sent the request, which is about when it was accepted
     crate::deadline::begin(started.checked_sub(wait).unwrap_or(started));
-    let (req, wire) = match read_request(&mut s, &cfg) {
+    let read = {
+        let _step = crate::deadline::waiting(defaults::text("daemon.step_read"), "");
+        read_request(&mut s, &cfg)
+    };
+    let (req, wire) = match read {
         Ok(r) => r,
         Err(why) => {
             sh.stats.errors.fetch_add(1, SeqCst);
@@ -2075,6 +2079,7 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
         .flatten()
         .unwrap_or_default();
     let late = crate::deadline::soft_remaining() == Some(Duration::ZERO);
+    crate::failopen::sync_notice(false); // before the reply: the client reads the notice once it has the answer
     let delivered = write_reply_after(&mut s, &fo_line, &reply, &cfg);
     if delivered {
         sh.telemetry.stage_commit();
@@ -2127,7 +2132,6 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
     crate::burst::request_end(&crate::burst::Ctx { event: &event, busy: sh.busy_since.iter().filter(|b| b.load(SeqCst) != 0).count() as u64 });
     crate::failopen::drain_into(&sh.telemetry);
     crate::checks::guardkit::settings::drain_invalid_into(&sh.telemetry);
-    crate::failopen::sync_notice(false);
     if let Some(res) = res {
         record_wire(sh, &event, wait, judge, res);
     }
@@ -2960,6 +2964,7 @@ pub fn serve(start_reason: &str) -> i32 {
     health::starts::record(start_reason);
     health::write_marker();
     health::clear_env_failure();
+    crate::failopen::clear_notice();
     let starts = next_start_count();
     health::start_log_thread();
     health::log_event("start", "-", &defaults::render("msg.log_start", &[("version", &crate::version()), ("pid", &std::process::id()), ("rlimit", &rlimit)]));
@@ -3966,10 +3971,10 @@ mod tests {
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale scratch directory
         std::fs::create_dir_all(&dir).unwrap();
         let c = rusqlite::Connection::open(dir.join(defaults::text("owner_force.origin_db_file"))).unwrap();
-        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT, provider_item_id TEXT);").unwrap();
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT, provider_item_id TEXT, epoch TEXT NOT NULL DEFAULT 'e1');").unwrap();
         let body = serde_json::json!({"blocks": [{"type": "text", "text": "agent words"}]});
         c.execute(
-            "INSERT INTO journal_submission_attempts VALUES ('chat-t', 1, ?1, 1, ?2, NULL)",
+            "INSERT INTO journal_submission_attempts (session_id, current, submitted_at, admitted_personal, admission_body_json, provider_item_id) VALUES ('chat-t', 1, ?1, 1, ?2, NULL)",
             rusqlite::params![crate::health::now_ms() as i64 - 10, body.to_string()],
         )
         .unwrap();

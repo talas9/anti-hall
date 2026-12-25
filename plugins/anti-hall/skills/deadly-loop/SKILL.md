@@ -56,7 +56,7 @@ Before invoking the deadly loop, ensure:
 2. A **loop state record** exists or will be created (e.g., `.anti-hall/history/<date>/<feature>-loop-state.md`; it is not a session handover, which lives only under `.anti-hall/handovers/`).
 3. The owner has authorized at least one full iteration (each round is ~5-30 min of agent compute).
 4. A verification preamble + branch/SHA check is in effect for every spawned agent (see Phase A3).
-5. The debate roster from `references/MODEL-POLICY.md` is resolved — read the `codex-availability` fact (`~/.anti-hall/codex-availability.json`) first; fall back to the live OS-agnostic Node probe in `references/MODEL-POLICY.md` only if that fact is absent/stale — so you know which row of the availability fallback matrix applies. When Codex is available, the Critic seat MUST spawn `agentType:'codex:codex-rescue'`, not degrade to Opus. (Fable routing is RE-ENABLED — see `references/MODEL-POLICY.md` — the Reviewer seat routes to `fable` when `args.fableAvailable === true`, falling back to Sonnet then Opus.)
+5. The debate roster from `references/MODEL-POLICY.md` is resolved — read the `codex-availability` fact (`~/.anti-hall/codex-availability.json`) first; fall back to the live OS-agnostic Node probe in `references/MODEL-POLICY.md` only if that fact is absent/stale — so you know which row of the availability fallback matrix applies. When Codex is available, the Critic seat MUST spawn `agentType:'codex:codex-rescue'`, not degrade to Opus. (Fable routing is RE-ENABLED — see `references/MODEL-POLICY.md` — the Reviewer seat routes to `fable` when `args.fableAvailable === true`, falling back to Opus.)
 
 ## The pattern at a glance
 
@@ -70,7 +70,7 @@ Round 1 (initial audit, Reviewer + Auditor + Critic trio in parallel)
 ```
 
 Each round = a Reviewer + Auditor + Critic TRIO (3 agents), dispatched **in parallel in the same message**. Roster, availability fallback matrix, round governance + spawn details: `references/MODEL-POLICY.md`.
-Each wave = 1 orchestrator agent + N parallel children for parallel-safe fixes, then serial children for fixes with dependencies.
+Each wave = the main session + N parallel fix agents for parallel-safe fixes, then serial agents for fixes with dependencies.
 
 ## Phase A — Initialize the loop
 
@@ -201,7 +201,7 @@ Run independently of the Auditor and Critic agents.
 
 (Apply the B0 depth requirements: dig deep, simulate edge cases, P0/P1/P2 + EASY-WIN, carry-forward.)
 
-The Auditor (latest Opus, `model:"opus"`) runs a DIFFERENT Claude generation from the Reviewer, with an orthogonal lens: it does not re-verify the diff the way the Reviewer does — it traces the blast radius OUTWARD to find what the change broke elsewhere.
+The Auditor (latest Opus, `model:"opus"`) has a different lens from the Reviewer: it does not re-verify the diff the way the Reviewer does — it traces the blast radius OUTWARD to find what the change broke elsewhere.
 
 ```
 You are the Round N Auditor for <feature>. DIVERGENT lens: regression & coupling hunter. Do NOT duplicate the Reviewer's diff-verification — trace OUTWARD from the change.
@@ -290,7 +290,7 @@ Append round outputs to the loop state record. Commit locally at each round; pus
 
 ## Phase C — Wave N fix dispatch
 
-One orchestrator agent + parallel children. The orchestrator handles:
+The main session runs the wave: it dispatches the fix agents itself, because a subagent may not start agents (`nested-spawn-guard`, on by default). Use the text below as its checklist; "child agent" means a fix agent it starts.
 
 ### C1. Wave N orchestrator prompt skeleton
 
@@ -413,7 +413,7 @@ audit trails and telemetry, not a substitute for the reader's own verification.
 
 The convergence loop (Reviewer + Auditor + Critic trio debate → fix wave → re-converge, "until zero NEW P0/P1 blockers") MUST be bounded — a loop that never converges is itself a failure signal, not a reason to keep grinding silently.
 
-- **SOFT CAP = 10 rounds.** When you reach round 10 without convergence, STOP and checkpoint with the user via `AskUserQuestion` — present the choice: **continue** (keep iterating), **stop** (accept current state and report outstanding P0s/P1s), or **change scope** (narrow the target / split the work). Do NOT keep looping silently past this point.
+- **SOFT CAP = 10 rounds.** When you reach round 10 without convergence, STOP and checkpoint with the user via `AskUserQuestion` (where a guard refuses it, follow the refusal's instruction) — present the choice: **continue** (keep iterating), **stop** (accept current state and report outstanding P0s/P1s), or **change scope** (narrow the target / split the work). Do NOT keep looping silently past this point.
 - **HARD CAP = 15 rounds.** At round 15, force-stop unconditionally — even if not converged. Report the remaining NEW P0s/P1s, the per-round trend, and why convergence was not reached. No further automatic rounds.
 
 Soft = ask the user what to do; hard = force-stop regardless. If the trend is not monotonically decreasing well before the soft cap, treat that as a process bug (rediscovery / scope too broad) and fix the process rather than burning rounds.
@@ -518,7 +518,7 @@ when Workflow consent is unavailable.
 workflow → read the verdicts → update the handoff doc (durable state lives in the
 handoff, NOT in workflow memory — there is NO cross-round caching) → decide →
 next run. Each round is a fresh workflow process. The soft-cap-10 checkpoint
-happens at the coordinator level via `AskUserQuestion` BETWEEN runs (a workflow
+happens at the coordinator level via `AskUserQuestion` (where a guard refuses it, follow the refusal's instruction) BETWEEN runs (a workflow
 cannot prompt mid-run); the hard-15 cap is enforced by the coordinator and
 double-guarded by a round-counter arg the script refuses past 15.
 
@@ -558,11 +558,11 @@ matrix; multiplier = 1 for the base loop, ≥2 for deadly-loop-multi; contextMod
 budget). deadly-loop-multi is the same script with `multiplier > 1`.
 
 **Trio seats** are spawned per the canonical forms in `references/MODEL-POLICY.md`:
-`agent(brief, {model:"sonnet", effort:"xhigh"})` / `agent(brief, {model:"opus"})` /
+`agent(brief, {model:"opus", effort:"xhigh"})` / `agent(brief, {model:"opus"})` /
 `agent(brief, {agentType:"codex:codex-rescue"})`. Fable routing is
 RE-ENABLED (see `references/MODEL-POLICY.md`) — the Reviewer seat routes to
-`model:"fable"` when `args.fableAvailable === true`, falling back to Sonnet
-then Opus if Fable is unavailable or returns null/falsy. The script begins with
+`model:"fable"` when `args.fableAvailable === true`, falling back to
+Opus if Fable is unavailable or returns null/falsy. The script begins with
 the codex availability probe (the MODEL-POLICY Node probe) and seats the Opus
 adversarial fallback if Codex is absent.
 
@@ -574,12 +574,3 @@ coordinator spawns the trio directly and passes the context-pack path in the
 briefs. Guard-coverage boundary: whether Workflow-internal `agent()` spawns fire
 the Agent/Task PreToolUse hooks is environment-dependent; the script ships
 explicit `model` OPTIONS on every brief so routing is correct regardless.
-
-## Reference templates (optional, add incrementally)
-
-A `references/` directory can hold fillable templates as the protocol matures:
-- `ROUND-PROMPT-TEMPLATE.md` — fillable Reviewer + Auditor + Critic skeletons
-- `WAVE-ORCHESTRATOR-TEMPLATE.md` — fillable orchestrator prompt
-- `HANDOFF-DOC-TEMPLATE.md` — initial handoff doc structure
-- `VALIDATION-CHECKLIST.md` — by file type
-- `MERGE-ORDER-DECISION-TREE.md` — how to determine merge order from PR diff overlap

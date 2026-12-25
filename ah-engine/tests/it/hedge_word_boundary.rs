@@ -73,6 +73,135 @@ fn must_be_fixed_before_is_a_priority_statement() {
     assert!(script::call_fn("speculation-guard", "sgHit", &json!("The bug must be in the cache.")).unwrap().is_object());
 }
 
+/// sgHit finds a hedge in the text.
+fn hedged(text: &str) -> bool {
+    script::call_fn("speculation-guard", "sgHit", &json!(text)).unwrap().is_object()
+}
+
+#[test]
+fn a_must_be_with_a_deadline_or_a_needed_ability_is_a_duty() {
+    for text in [
+        "Two points must be settled before building.",
+        "Must be ready by 19:40, or they come after the release.",
+        "The machine must be quiet before the run.",
+        "The change must be live before any customer gets codes.",
+        "The correction must be possible to undo. The gap is known because we measured it.",
+        "Users must be able to add one there too.",
+    ] {
+        assert!(!hedged(text), "a duty: {text}");
+    }
+    for text in [
+        "It must be cached before the hook runs.",
+        "It must be done by now.",
+        "It must be closed by the watchdog.",
+        "It must be ready.",
+        "It must be live by accident.",
+        "The phone must be able to reach the server, because the log shows its answer.",
+        "The bug must be possible to hit, since two users saw it.",
+        "It must be the index. The app must be able to read it.",
+        "It should be able to connect now.",
+    ] {
+        assert!(hedged(text), "a guess: {text}");
+    }
+}
+
+/// A guess whose own sentence says it is not proven is honest; the same words about another subject cover nothing (T-1185).
+#[test]
+fn a_guess_that_its_own_sentence_calls_unproven_is_labelled() {
+    for text in [
+        "The other eight tests passing alone fits my guess that the busy disk caused those failures, but doesn't prove it.",
+        "That fits my guess that the disk was busy, but it is not proven.",
+        "My guess, not checked: it is the same cause as the first run.",
+        "My guess, not yet proven: a full store throws items out.",
+    ] {
+        assert!(!hedged(text), "labelled: {text}");
+    }
+    for text in [
+        "That fits my guess that the busy disk caused those failures.",
+        "My guess is the disk, but the ticket is not confirmed.",
+        "That fits my guess that the disk was busy, but the second log does not prove it.",
+        "That fits my guess that the disk was busy, but doesn't prove it was the only cause.",
+        "That fits my guess that the disk was busy. The cause is not proven.",
+        "My guess, checked: it is the disk.",
+    ] {
+        assert!(hedged(text), "a guess: {text}");
+    }
+}
+
+/// A time estimate says when something is expected. It needs a clock time or a duration, and a future word or a state something reaches.
+#[test]
+fn a_time_estimate_is_a_forecast_and_a_guess_beside_it_is_not() {
+    for text in [
+        "The code should be ready at about 23:15.",
+        "The build should be ready for the phones at about 19:50.",
+        "The build should be on TestFlight a little after 04:00.",
+        "All three should be done about 21:07.",
+        "It should be ready to merge at about **20:37** (the lane's estimate).",
+        "The run should be finished in 20 minutes.",
+        "The checks will probably finish later than 22:30 (my estimate).",
+        "The build will probably take 20 minutes.",
+        "I'll send the figures as soon as the run ends, probably around 02:35 to 02:40.",
+    ] {
+        assert!(!hedged(text), "a forecast: {text}");
+    }
+    for text in [
+        "The code should be ready.",
+        "It should be done by now.",
+        "The bug should be fixed in 0.3.67.",
+        "The bug should be fixed at 20:15.",
+        "The server should be live since 23:15.",
+        "The cache should be warm at 20:15.",
+        "It crashed, probably around 18:47.",
+        "It crashed as soon as the run started, probably around 18:47.",
+        "It will not come back: it died, probably around 18:47.",
+        "I'll explain why it died, probably around 18:47.",
+        "I'll say it plainly, the lock failed, probably at 20:15.",
+        "It will probably fail after 30 minutes.",
+        "The final size will probably be close to 65 mm.",
+        "The code should be ready at about 23:15; the cache is probably stale.",
+    ] {
+        assert!(hedged(text), "a guess: {text}");
+    }
+}
+
+/// guards.speculationForecast off: a time estimate is held like any hedge.
+#[test]
+fn a_time_estimate_is_held_with_the_forecast_switch_off() {
+    let text = "The code should be ready at about 23:15.";
+    for (value, held) in [("0", true), ("1", false)] {
+        let home = testtmp::path(format!("ah-forecast-{}-{value}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let tp = home.join("transcript.jsonl");
+        let user = json!({"type":"user","message":{"role":"user","content":"When?"}});
+        let assistant = json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":text}]}});
+        std::fs::write(&tp, format!("{user}\n{assistant}\n")).unwrap();
+        let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap()), ("ANTIHALL_SPECULATION_FORECAST", value)]);
+        let payload = json!({"session_id":"forecast","last_assistant_message":text,"transcript_path":tp});
+        let got = script::run_forced("speculation-guard", &payload, &json!({}), "Stop", &env).expect("shipped script").expect("script verdict");
+        // keep: scratch test directory only
+        std::fs::remove_dir_all(home).unwrap();
+        let blocked = matches!(&got, Verdict::Block(_)) || matches!(&got, Verdict::Exact(e) if e.out.contains("\"block\""));
+        assert_eq!(blocked, held, "switch {value}: {got:?}");
+    }
+}
+
+#[test]
+fn a_should_be_fixed_now_is_an_unchecked_result_and_a_must_be_fixed_now_a_duty() {
+    assert!(hedged("It should be fixed now."));
+    assert!(!hedged("It must be fixed now."));
+    assert!(!hedged("It should be fixed before the release."));
+}
+
+/// GH #1491: the hedge words inside a question the reader has to answer are no claim; the same words in an assertion are.
+#[test]
+fn a_must_be_inside_an_embedded_question_is_no_claim() {
+    assert!(!hedged("Tell the reviewer what must be fixed before release."));
+    assert!(!hedged("The reviewer answers what must be fixed before release."));
+    assert!(!hedged("Find out which tests must be rerun."));
+    assert!(hedged("Tell the reviewer that it must be the cache."));
+    assert!(hedged("What must be fixed? It must be the cache."));
+}
+
 #[test]
 fn literal_phrase_boundaries_and_offsets() {
     for text in ["épending review", "pending review界", "pending reviews", "needs reviews"] {

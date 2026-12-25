@@ -166,9 +166,9 @@ consolidated schema):
     <one-line git-status/pwd/smoke summary>` line to this file — this is what
     proves the checklist actually ran, not just that it was written down.
     `tasklist-guard` backs this up mechanically (v0.75.0): when
-    `handover-resume` injected this session's own fresh handover (not a reference-only line) and this
-    session then makes file-changing actions with no `resume-verified:` line
-    ever landing in the referenced file, one capped Stop-hook nudge fires.
+    `handover-resume` injected this session's own fresh handover (not a reference-only line) and the
+    referenced file has no `resume-verified:` line at the first Stop after that,
+    one capped Stop-hook nudge fires.
     Then the **receiver read-back**: before any new work, tell the user in your
     own words (not a paste) the goal, the single next action and every active
     session rule, and invite corrections — the incoming side restating the
@@ -367,9 +367,6 @@ pending/in-progress task, quote the user's session rules verbatim, and keep the
 "NOT verified" items. Do not restate work as verified unless the handover says so.
 ```
 
-The auto-handover directive also hands the user the exact
-`/compact focus: continuation state is in <handover path>; ...` line to paste.
-
 **Write proactively** — at task boundaries or when compaction risk is rising, not
 only when explicitly asked and not at the context ceiling (`/compact` itself can
 fail once the ceiling is hit — https://github.com/talas9/anti-hall/blob/main/docs/KB-session-handover.md, F4). If you notice a
@@ -378,62 +375,60 @@ to write a handover rather than waiting to be asked.
 
 ## Before ending: quiesce, declare, stay honest
 
-**Quiesce gate.** Before declaring safe to compact/clear, reach a safe point:
+This session is never compacted: it is handed over and cleared.
+
+**Quiesce gate.** Before declaring the handover done, reach a safe point:
 finish/park the current micro-task, enumerate every running background item
 (task list, background agents, workflows, monitors), and for each: await it,
 stop it, or record it in `HANDOVER.md`'s Open items as STILL RUNNING with its
 id and re-attach instructions. While unmet, say WAIT, not done: `⏳ **NOT SAFE
-to compact yet** — waiting on: <named items>. I'll tell you the moment it's
+to clear yet** — waiting on: <named items>. I'll tell you the moment it's
 safe.`
 
 **The quiesce gate is necessary, NOT sufficient.** "No background agents
-running" never by itself makes it safe to compact. Declare SAFE (the 🟢 line,
-"safe to compact", or `/compact …` offered as advice) ONLY when:
+running" never by itself makes it time to clear. End with the closing line
+ONLY when:
 
-- the handover was triggered by the auto-handover threshold
-  (`Trigger: auto-threshold`), OR
+- the engine ordered the handover (`Trigger: auto-threshold`) or a clear was
+  asked for and recorded (see "Clear on demand"), OR
 - context is genuinely high — at or near `autoHandover.pct` by the REAL
   reading (statusline / the hook's figure), not a guess.
 
-Never declare it within `guards.compactAdviceRecentTurns` (default 10) turns of
-a compact — context was just reset. Check the actual context % before saying
-it. `compact-advice-guard` (Stop) blocks a violating reply once and names
-the real %; retract with one line — `RETRACT SAFE TO COMPACT — <why>` — and
-continue or stop.
+**The final message is trigger-aware.** Once the quiesce gate is met, it
+depends on the `Trigger:` line you recorded above:
 
-**Terminal declaration is trigger-aware.** Once the quiesce gate is met, the
-final message depends on the `Trigger:` line you recorded above:
-
-- `auto-threshold`, OR the user explicitly asked to /compact or /clear AND
-  context is genuinely high (at/near the auto-handover threshold):
-  `🟢 **HANDOVER COMPLETE — GOOD POINT TO /compact NOW**` (swap in `/clear`
-  instead of `/compact` when the task itself is done) + `<saved paths list>` +
-  `<numbered instructions: /compact or /clear; the resume hook guides the
-  fresh session automatically>`.
+- `auto-threshold`, OR the user asked to clear, OR context is genuinely high:
+  `<saved paths list>`, then end the reply with exactly this line:
+  `📝 Handover saved: <path>. Type /clear now: the work goes on from it.`
+  (the resume hook guides the fresh session). If the engine's order gave a
+  different ending (an Orca chat's line, or the `handovers done` command where
+  the engine clears the session itself), follow the order.
 - Any other trigger (`restart-pending`, `task-boundary`, or a user request
-  to compact) while context is still below the auto-handover threshold: `📝 **Handover saved** (proactive,
-  context <pct>%): no need to compact now; continue working, or /compact /
-  restart when you choose.` + `<saved paths list>`.
-- Never say "safe to compact" (the 🟢 line) unless the threshold fired or
-  context is genuinely high — that line reads as a stop-now
-  signal, and a proactive save below threshold is not one (field incident: a
-  session below the auto threshold invoked this skill because a restart
-  was mentioned, and the old unconditional "✅ HANDOVER COMPLETE — SAFE TO
-  COMPACT OR CLEAR NOW" wording was read as a premature signal to stop).
+  for a handover only)
+  while context is still below the auto-handover threshold: `📝 **Handover saved** (proactive,
+  context <pct>%): no need to clear now; continue working, or /clear when you
+  choose.` + `<saved paths list>`.
 
-The declared line is the LAST act of the turn either way; work after it makes
-the handover STALE — refresh it (same seq, or seq+1) and re-declare before
-claiming safe/saved again. `compact-declaration-guard` (PreToolUse,
-`guards.compactDeclarationGuard`, default ON since 0.117.0) can mechanically
-enforce this: after a SAFE TO COMPACT declaration it blocks
-agent spawns, file edits and state-changing shell for the rest of the turn —
-regardless of the switch, write
-`RETRACT SAFE TO COMPACT — <why>` first if more work is genuinely needed,
-then refresh the handover before declaring again. `tasklist-guard` backs this up mechanically:
+A proactive save below the threshold is not a stop-now signal, so it never
+ends with the closing line (field incident: a session below the auto threshold
+invoked this skill because a restart was mentioned, and an unconditional
+"handover complete" line was read as a premature signal to stop).
+
+`compact-advice-guard` (Stop) blocks a closing line that nobody
+ordered or asked for, below the context point, while context is low, just after
+a compaction (`guards.compactAdviceRecentTurns`, default 10 turns), or while the
+task list or `MEMORY.md` index is over its handover budget. Retract with a line that
+starts with `RETRACT — <why>` and continue or stop.
+
+The closing line is the LAST act of the turn; work after it makes the handover
+STALE — refresh it (same seq, or seq+1) before saying saved again.
+`compact-declaration-guard` (PreToolUse,
+`guards.compactDeclarationGuard`) does not read the closing line: it blocks new
+work only after a "safe to compact" or "safe for a reset" wording, so keep this
+rule yourself. `tasklist-guard` backs this up:
 file-changing work after the newest `HANDOVER*.md`'s mtime gets a capped
-"handover is STALE" advisory on its Stop output (staleness detection is by
-mtime + section content, not by matching either declaration string, so it
-works the same for both).
+"handover is STALE" advisory on its Stop output (by mtime + section content,
+not by matching the closing line).
 
 ## Next-session usage
 

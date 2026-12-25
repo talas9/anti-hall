@@ -11,7 +11,7 @@ const config = {
   'task_window.states': { window: 'window', backlog: 'backlog', blocked: 'blocked', done: 'done', dropped: 'dropped' },
   'task_window.subject_re': '^T-(\\d+) \\[P([0-3])\\] (\\S.*)$',
   'task_window.backlog_re': '^T-∞ Backlog:',
-  ...Object.fromEntries(['title_strip_re', 'id_re', 'instead_desc', 'desc_detail'].map(k => ['task_window.' + k, shipped['task_window.' + k]])),
+  ...Object.fromEntries(['title_strip_re', 'id_re', 'instead_desc', 'desc_detail', 'native_id_re', 'cut_tail_re'].map(k => ['task_window.' + k, shipped['task_window.' + k]])),
   'task_window.bare_priority_re': '^\\s*P([0-3])\\s+(\\S[\\s\\S]*)$',
   'task_window.title_max': 50, 'task_window.suggest_title_max': 200,
   'task_window.subject_form': 'T-{n} [P{p}] {title}', 'task_window.p_unknown': '<0-3>',
@@ -39,7 +39,7 @@ function context(now) {
     text: { render: (t, a) => t.replace(/\{(\w+)\}/g, (_, k) => String(a[k])) },
     ahHost: { tasksStoreSession: () => null },
     jx: { isObj: x => x !== null && typeof x === 'object' && !Array.isArray(x), re: (k, f) => new RegExp(config[k], f) },
-    tk: { oneLine: (s, m) => s.slice(0, m), tasksOf: () => ({ tasks: [] }), statusLc: t => t.status, isDone: t => t.status === 'completed' },
+    tk: { oneLine: (s, m) => s.slice(0, m), tasksOf: () => ({ tasks: [] }), statusLc: t => t.status, isDone: t => t.status === 'completed', isOpen: t => ['pending', 'in_progress'].includes(t.status) },
   };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/tasklist-hygiene.js'), 'utf8'), ctx);
@@ -211,7 +211,7 @@ test('a search with a tiny depth limit is allowed with any other flag or redirec
     'find /Users/me -maxdepth 1 -newer x', 'find /Users/me -maxdepth 0 -mtime -1', 'find ~ -maxdepth 0 -name x']) assert.equal(ok(c), true, c);
   for (const c of ['find /Users/me -ls', 'find /Users/me -name x 2>/dev/null', 'find /Users/me -maxdepth 2 -ls', 'find /Users/me -maxdepth 9 -name x > out.txt',
     'find /Users/me -maxdepth 0 -exec grep -r x {} + >/dev/null', 'find / -exec find {} -maxdepth 1 \\;', 'find /Users/me -name -maxdepth 0', 'find /Users/me -maxdepth 0 -maxdepth 6 -ls',
-    'find /Users/me -maxdepth x -ls', 'find ~ -maxdepth 5 -name x']) assert.equal(ok(c), false, c);
+    'find /Users/me -maxdepth x -ls', 'find ~ -maxdepth 1 -fprint out', 'find ~ -maxdepth 1 -name x stray', 'find ~ -maxdepth 5 -name x']) assert.equal(ok(c), false, c);
 });
 
 test('an owner holding the first 8 characters of a live session id names that lane', () => {

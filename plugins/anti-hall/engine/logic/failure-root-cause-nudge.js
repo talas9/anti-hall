@@ -1,6 +1,6 @@
 // check = "failure-root-cause-nudge" (PostToolUseFailure on Bash; advisory only, never blocks). When a Bash call fails, one short
 // line points at the root-cause skill. The noise filter (guards.failureNudgeFilter, default on) stays silent for an interrupt, a
-// harness refusal, an expected exit 1 from a predicate command, a shell glob/echo artefact beside output that printed fine
+// harness refusal, an expected exit 1 from a predicate command, a read-only command that found nothing, a shell glob/echo artefact beside output that printed fine
 // (guards.failureNudgeHarmless), and for every nudge after the first in one turn (the state is the
 // file the Node hook keeps). A request without a home directory shows the nudge (the gate cannot persist).
 // Mirrors hooks/failure-root-cause-nudge.js, hooks/lib/expected-failure.js and hooks/lib/turn-gate.js (lib/60-guards.js (70-guardkit)).
@@ -127,13 +127,66 @@ function fnIsExpectedNonzero(command, errorText) {
   }
 }
 
+// The statements of a command that only reads (failure_nudge.read_only_verbs), as simple commands; null when any part may write,
+// run something else, or cannot be read.
+function fnReadOnlyVerbs(command) {
+  if (gk.re('expected_failure.bail').test(command) || gk.re('expected_failure.subst').test(command)) return null;
+  var flat = command.replace(/\\\n/g, ' ');
+  if (gk.re('failure_nudge.read_only_unsafe').test(flat)) return null;
+  var segs = fnSplitTop(flat.replace(/[0-9]?>&[0-9-]|&>\s*\/dev\/null/g, ' '), ['&&', '||', '|&', '|', ';', '\n', '&']);
+  if (!segs) return null;
+  var table = ah.cfg('failure_nudge.read_only_verbs'), forms = ah.cfg('failure_nudge.read_only_args'), trivial = ah.cfg('expected_failure.trivial_verbs'), verbs = [];
+  for (var i = 0; i < segs.length; i++) {
+    if (gk.re('expected_failure.comment_or_empty').test(segs[i].trim())) continue; // a comment runs nothing
+    var sv = fnSimpleVerb(segs[i]);
+    if (!sv) return null;
+    // a verb that can also write or run something is read-only only in the argument forms listed for it
+    if (Object.prototype.hasOwnProperty.call(forms, sv.verb) && !new RegExp(forms[sv.verb]).test(sv.args.join(' '))) return null;
+    if (Object.prototype.hasOwnProperty.call(table, sv.verb)) verbs.push(sv.verb);
+    else if (trivial.indexOf(sv.verb) < 0) return null;
+  }
+  return verbs;
+}
+
+// A read-only command that ended non-zero only because nothing was there: an exit code one of its verbs gives for that, no sign of a
+// real error (permission, bad option, missing program), and for any code but 1 a line saying what was not found.
+function fnIsNothingFound(command, errorText) {
+  try {
+    if (typeof command !== 'string' || !command.trim()) return false;
+    var code = fnExitCodeOf(errorText);
+    if (code === null) return false;
+    var verbs = fnReadOnlyVerbs(command);
+    if (!verbs) return false;
+    var table = ah.cfg('failure_nudge.read_only_verbs');
+    if (!verbs.some(function (v) { return table[v].indexOf(code) >= 0; })) return false;
+    if (gk.re('failure_nudge.read_only_error', 'i').test(errorText)) return false;
+    return code === 1 || gk.re('failure_nudge.nothing_found', 'i').test(errorText);
+  } catch (e) {
+    return false;
+  }
+}
+
+// The part of the command whose exit code the call reports, or null when it cannot be told: the last statement, when there are
+// several and it is one link (no && or ||) and nothing (set -e, a heredoc) can end the command earlier.
+function fnFailedPart(command) {
+  if (gk.re('expected_failure.bail').test(command)) return null;
+  var stmts = fnSplitTop(command.replace(/\\\n/g, ' '), [';', '\n']);
+  if (!stmts) return null;
+  var idle = gk.re('expected_failure.comment_or_empty');
+  stmts = stmts.map(function (x) { return x.trim(); }).filter(function (x) { return !idle.test(x); });
+  if (stmts.length < 2) return null;
+  var last = stmts[stmts.length - 1], links = fnSplitTop(last, ['&&', '||']);
+  if (!links || links.length > 1 || gk.re('expected_failure.control').test(last)) return null;
+  return last;
+}
+
 function decide(p) {
   if (!ah.settings.bool('failure_nudge.setting') || ah.settings.skipped(ah.cfg('failure_nudge.guard_name'))) return 'allow';
   if (!p || p.tool_name !== 'Bash') return 'allow';
   var ti = p.tool_input, cmd = ti && typeof ti.command === 'string' ? ti.command : '';
   if (ah.settings.bool('failure_nudge.filter_setting')) {
     var errorText = typeof p.error === 'string' ? p.error : '';
-    if (p.is_interrupt === true || fnIsHarnessRefusal(errorText) || fnIsExpectedNonzero(cmd, errorText)) return 'allow';
+    if (p.is_interrupt === true || fnIsHarnessRefusal(errorText) || fnIsExpectedNonzero(cmd, errorText) || fnIsNothingFound(cmd, errorText)) return 'allow';
     if (ah.settings.bool('failure_nudge.harmless_setting') && fnIsHarmlessArtifact(errorText)) return 'allow';
     // with no home for the gate's state the gate cannot persist and shows the nudge, as the Node gate does
     if (!turnGate.firstThisTurn({
@@ -141,11 +194,11 @@ function decide(p) {
       key: ah.cfg('failure_nudge.gate_key'),
     })) return 'allow';
   }
-  var one = cmd.replace(/\s+/g, ' ').trim(), max = ah.cfgNum('failure_nudge.max_cmd_len');
+  var failed = fnFailedPart(cmd), one = (failed || cmd).replace(/\s+/g, ' ').trim(), max = ah.cfgNum('failure_nudge.max_cmd_len');
   var shown = one.length <= max ? one : one.slice(0, max) + ah.cfg('failure_nudge.ellipsis');
   var part = shown ? ah.cfg('failure_nudge.cmd_open') + shown + ah.cfg('failure_nudge.cmd_close') : '';
   var t = text.message('order', ah.cfg('failure_nudge.message_guard'), {
-    what: text.render(ah.cfg('failure_nudge.msg_what'), { cmd: part }), instead: ah.cfg('failure_nudge.msg_instead'),
+    what: text.render(ah.cfg(failed ? 'failure_nudge.msg_what_part' : 'failure_nudge.msg_what'), { cmd: part }), instead: ah.cfg('failure_nudge.msg_instead'),
   });
   return { advisory: text.advisoryJson(ah.cfg('failure_nudge.event'), t) };
 }

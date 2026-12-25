@@ -22,6 +22,7 @@ test('the visible line of a consuming mail read holds the whole clearing command
   for (const flagged of [false, true]) {
     const line = ctx.buildHostCommandReason({ kind: 'consuming_read', entry: 'orca orchestration check', target: '', flagged });
     assert.ok(line.includes('orca orchestration check --json --full by itself'), line);
+    assert.ok(line.includes('by itself, no cd ... && first.'), line);
     assert.ok(line.includes('details: ') && line.length <= 260, line);
     assert.ok(saved.at(-1).includes('PEEK FORM') && saved.at(-1).includes('no pipe, redirect or variable'));
     assert.equal(saved.at(-1).includes('Drop the flag'), flagged);

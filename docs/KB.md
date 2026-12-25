@@ -70,7 +70,7 @@ debates reference the living docs for evidence; the *current* state and the
 > `hooks.json`, 44 of them also in `codex/hooks/hooks.json`). New hooks this release:
 > `auto-handover.js` (UserPromptSubmit), `auto-handover-pause-nag.js` (Stop),
 > `repair-on-reload.js` (SessionStart + UserPromptSubmit); unreleased on top of that
-> (post-0.108.5): `silent-agent-nudge.js` (Stop). Claude skills: **38** directories under
+> (post-0.108.5): `silent-agent-nudge.js` (Stop). Claude skills: **39** directories under
 > `plugins/anti-hall/skills/` (+ `MODEL-POLICY.md`, not itself a skill; new: `settings`, `afk`, `engine-replies`, `engine-rules-git-tasks`); Codex
 > skills: **41** directories under `plugins/anti-hall/codex/skills/` (41 re-counted 2026-12-10 at 0.312.0; this block said 36; new: `anti-hall-settings`, `anti-hall-afk`, `anti-hall-engine-replies`).
 > `PostToolUse` wired: 3 Bash-matcher handlers (`output-verify-guard.js`,

@@ -249,7 +249,7 @@ value = "queued-wait-guard"
 
 [queued_wait.summary]
 doc = "One-line description of the queued-wait-guard check in the generated reference."
-value = "Block background builds and busy polling. PreToolUse on Bash, subagents only: blocks a build or test command started with run_in_background (run it in the foreground under the lock, where waiting costs nothing) and a sleep or until/while sleep poll loop above the configured seconds."
+value = "Block background builds and busy polling. PreToolUse on Bash, subagents only: blocks a build or test command started with run_in_background (run it in the foreground under the lock, where waiting costs nothing) and a sleep or poll loop above the configured seconds that nothing ends: a foreground sleep of up to cache_wait.split_s and a loop under `timeout N` or the Bash call's own timeout pass."
 
 [queued_wait.heavy_res]
 doc = "Heavy commands: regular expressions (Rust syntax) matched against the command words joined by a space (wrapper words already removed). One of them matching a command started with run_in_background blocks it."
@@ -268,14 +268,14 @@ doc = "Commands that only wait. Their duration arguments are summed."
 value = ["sleep"]
 
 [queued_wait.sleep_max_s]
-doc = "A plain sleep of more than this many seconds is blocked (the agent is paying to wait; wait on an event or run the command in the foreground)."
+doc = "A plain sleep of more than this many seconds is blocked in a call that runs in the background or detaches work. In a foreground call the limit is cache_wait.split_s: the call is one turn however long it sleeps (T-1191)."
 value = 30
 unit = "s"
 min = 1
 max = 3600
 
 [queued_wait.loop_sleep_max_s]
-doc = "A sleep inside a while, until or for loop of more than this many seconds is blocked: a poll loop re-sends the agent's context on every turn it runs."
+doc = "A sleep inside a while, until or for loop of more than this many seconds is blocked when nothing ends the loop: no `timeout N` around it and no timeout of at most queued_wait.call_timeout_max_s on the foreground Bash call itself (cache_wait.bash_timeout_field)."
 value = 5
 unit = "s"
 min = 0
@@ -299,6 +299,13 @@ value = 540
 unit = "s"
 min = 1
 max = 600
+
+[queued_wait.call_timeout_max_s]
+doc = "The longest own timeout (cache_wait.bash_timeout_field) of a foreground Bash call that counts as the end of a sleep or poll loop in it: the ceiling of the Bash tool, which ends the call itself."
+value = 600
+unit = "s"
+min = 1
+max = 3600
 
 [queued_wait.timeout_commands]
 doc = "Wrapper commands that bound the wait of the command after them (`timeout 170 gh pr checks --watch`); their duration word is read as the bound. Options and duration operands are read from shell.wrapper_grammar."
@@ -371,8 +378,8 @@ doc = "What to do instead of a wait that detaches inside a timeout. Placeholders
 value = "Run the wait attached: `timeout {max} gh pr checks --watch`, or SendMessage lead \"waiting on <X>; wake me when done\"."
 
 [queued_wait.msg_instead_sleep]
-doc = "What to do instead of a long sleep or poll loop. Placeholders: {max} the part length (cache_wait.split_s). Kept under 115 characters so it stays inline (longer text is moved to a details file). It never says to simply end the turn: an idle subagent is not woken by a notification."
-value = "Run `timeout {max} gh pr checks --watch`, or SendMessage lead \"waiting on <X>; wake me when done\", then end turn."
+doc = "What to do instead of a long sleep or poll loop. Placeholders: {max} the part length (cache_wait.split_s). At most guardkit.limits.what characters, so the description stays whole beside it. It never says to simply end the turn: an idle subagent is not woken by a notification."
+value = "timeout {max} sh -c 'until grep END LOG;do sleep 5;done' or SendMessage lead \"waiting on <X>; wake me when done\""
 
 [queued_wait.msg_override]
 doc = "How the user can lift the block (shown on the last line)."
@@ -445,18 +452,18 @@ doc = "A redirection word that carries no target (`>`, `2>>`, `&>`): the next wo
 value = '^[0-9]*(>>?|<|&>>?|>&)$'
 
 [wide_search.depth_any_max]
-doc = "A find or bfs whose depth limit is at or below this many levels is not a wide search whatever its other flags are (`find ~ -maxdepth 0 -ls`, `-mtime`, `-newer`...): at 0 it looks at the start path only, at 1 at its direct entries. It is still blocked when it runs a command (wide_search.depth_any_blocked_flags) or the limit is no plain number. Lower than or equal to wide_search.depth_allow_max (and the lower limit of a root in depth_allow_max_by_root) for it to count."
+doc = "A find or bfs whose depth limit is at or below this many levels is not a wide search whatever its other flags are (`find ~ -maxdepth 0 -ls`, `-mtime`, `-newer`...): at 0 it looks at the start path only, at 1 at its direct entries. It is still blocked when it runs a command or writes a file (wide_search.depth_any_blocked_flags), holds a stray word after the expression, or the limit is no plain number. Lower than or equal to wide_search.depth_allow_max (and the lower limit of a root in depth_allow_max_by_root) for it to count."
 value = 1
 min = 0
 max = 64
 
 [wide_search.depth_any_blocked_flags]
-doc = "The find flags that run another command for each file; a find holding one never gets the wide_search.depth_any_max allowance (the command it runs could walk anywhere)."
-value = ["-exec", "-execdir", "-ok", "-okdir"]
+doc = "The find flags that void the wide_search.depth_any_max allowance: those that run another command for each file (it could walk anywhere) and those that write a file."
+value = ["-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"]
 
 [wide_search.depth_any_value_flags]
-doc = "The find flags whose next word is their value, so that word is never read as a depth flag (`-name -maxdepth`) when wide_search.depth_any_max is judged."
-value = ["-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-type", "-xtype", "-newer", "-anewer", "-cnewer", "-mtime", "-atime", "-ctime", "-mmin", "-amin", "-cmin", "-size", "-perm", "-user", "-group", "-uid", "-gid", "-links", "-samefile", "-lname", "-ilname", "-fstype", "-newermt", "-printf", "-fprint", "-fprint0", "-fprintf", "-fls", "-mindepth", "-regextype", "-context"]
+doc = "The find flags whose next word is their value, so that word is never read as a depth flag (`-name -maxdepth`) or as a stray word when wide_search.depth_any_max is judged. A word after the expression that no listed flag takes and that is not in wide_search.expr_start voids the allowance."
+value = ["-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-type", "-xtype", "-newer", "-anewer", "-cnewer", "-mtime", "-atime", "-ctime", "-mmin", "-amin", "-cmin", "-size", "-perm", "-user", "-group", "-uid", "-gid", "-links", "-samefile", "-lname", "-ilname", "-fstype", "-newermt", "-newerct", "-newerat", "-newerBt", "-inum", "-flags", "-used", "-Bmin", "-Btime", "-Bnewer", "-printf", "-mindepth", "-regextype", "-context"]
 
 [wide_search.depth_value_re]
 doc = "A depth-limit word that counts as a number (digits only). Regular expression (Rust syntax)."

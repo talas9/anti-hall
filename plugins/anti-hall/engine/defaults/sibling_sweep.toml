@@ -11,7 +11,7 @@ doc = "The guard id this check answers to in skip.json and in messages."
 value = "sibling-sweep"
 
 [sibling_sweep.setting]
-doc = "Where the on/off switch is read from (guards.siblingSweep, default on). A Jev mode for the judgement parts (is this a cause statement, did the search cover the pattern) is a later addition and is not wired."
+doc = "Switch of the sibling-sweep reminder (default on). A Jev mode for the judgement parts (is this a cause statement, did the search cover the pattern) is a later addition and is not wired."
 value = { section = "guards", key = "siblingSweep", env = "", aliases = [], option = "guards_sibling_sweep", default = true }
 
 [sibling_sweep.events]

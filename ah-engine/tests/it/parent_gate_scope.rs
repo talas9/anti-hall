@@ -173,7 +173,7 @@ fn a_project_with_its_own_live_child_and_no_wake_path_still_blocks() {
     let stop = e.stop(&e.repo, "s1");
     assert!(stop.contains("\"block\""), "the project's own child still blocks, got: {stop:?}");
     // the block text keeps the ids in its details file: it names the own child and never the foreign one
-    let details = std::fs::read_to_string(e.dir.join("home/.anti-hall/block-details/devswarm-parent-gate-session.md")).unwrap_or_default();
+    let details = std::fs::read_to_string(e.dir.join("home/.anti-hall/block-details/devswarm-parent-gate-s1.md")).unwrap_or_default();
     assert!(details.contains(OWN_CHILD) && !details.contains(FOREIGN_CHILD), "details: {details:?}");
     assert!(!stop.contains(FOREIGN_CHILD), "the foreign workspace is never named, got: {stop:?}");
 }

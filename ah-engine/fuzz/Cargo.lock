@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "ah-engine"
-version = "0.3.66"
+version = "0.3.67"
 dependencies = [
  "ah-agents",
  "ah-checks",

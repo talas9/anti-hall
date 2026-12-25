@@ -1,6 +1,1099 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+web_graph.toml	30737	8ef88e236525d56242716104f59de6e2d1896ba09f32a6f96be3e9519c009506
+# ah-engine shipped defaults for the shared node-graph component of the Command Center (ah-web-graph: agent graph, system
+# topology, rules/hooks editor). Format: see the header of engine.toml. `ah-web` serves these keys to the page as JSON: every
+# dot after `web.graph.` is one level of nesting (web.graph.theme.kinds.agent.color -> theme.kinds.agent.color), and the WASM
+# component compiles in none of them. Colours are OKLCH tokens; the canvas/GPU layers convert them at start-up.
+
+[web.graph.theme.bg]
+doc = "Graph canvas background."
+value = "oklch(0.17 0.03 260)"
+
+[web.graph.theme.grid]
+doc = "Background grid line colour."
+value = "oklch(0.83 0.13 210 / 0.05)"
+
+[web.graph.theme.wire]
+doc = "Wire colour (idle edge)."
+value = "oklch(0.83 0.13 210 / 0.40)"
+
+[web.graph.theme.wire_hot]
+doc = "Wire and particle colour on the highlighted (executing) path."
+value = "oklch(0.92 0.13 200 / 0.95)"
+
+[web.graph.theme.particle]
+doc = "Flow particle colour on a normal edge."
+value = "oklch(0.88 0.12 205 / 0.85)"
+
+[web.graph.theme.star]
+doc = "Colour of the Live screen's background stars (their brightness is web.graph.fx.star_alpha)."
+value = "oklch(0.8786 0.0597 257.79)"
+
+[web.graph.theme.fallback_kind]
+doc = "Kind style used for a node whose kind is not in web.graph.theme.kinds."
+value = "idle"
+
+[web.graph.theme.kinds.primary.color]
+doc = "Colour of 'primary' nodes."
+value = "oklch(0.83 0.13 210)"
+
+[web.graph.theme.kinds.primary.shape]
+doc = "Marker shape of 'primary' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.workspace.color]
+doc = "Colour of 'workspace' nodes."
+value = "oklch(0.65 0.18 285)"
+
+[web.graph.theme.kinds.workspace.shape]
+doc = "Marker shape of 'workspace' nodes: circle, square or diamond."
+value = "square"
+
+[web.graph.theme.kinds.subagent.color]
+doc = "Colour of 'subagent' nodes."
+value = "oklch(0.84 0.14 165)"
+
+[web.graph.theme.kinds.subagent.shape]
+doc = "Marker shape of 'subagent' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.codex.color]
+doc = "Colour of 'codex' nodes."
+value = "oklch(0.82 0.15 75)"
+
+[web.graph.theme.kinds.codex.shape]
+doc = "Marker shape of 'codex' nodes: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme.kinds.idle.color]
+doc = "Colour of 'idle' nodes."
+value = "oklch(0.58 0.06 260)"
+
+[web.graph.theme.kinds.idle.shape]
+doc = "Marker shape of 'idle' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.client.color]
+doc = "Colour of 'client' nodes."
+value = "oklch(0.83 0.13 210)"
+
+[web.graph.theme.kinds.client.shape]
+doc = "Marker shape of 'client' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.engine.color]
+doc = "Colour of 'engine' nodes."
+value = "oklch(0.65 0.18 285)"
+
+[web.graph.theme.kinds.engine.shape]
+doc = "Marker shape of 'engine' nodes: circle, square or diamond."
+value = "square"
+
+[web.graph.theme.kinds.store.color]
+doc = "Colour of 'store' nodes."
+value = "oklch(0.82 0.15 75)"
+
+[web.graph.theme.kinds.store.shape]
+doc = "Marker shape of 'store' nodes: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme.kinds.service.color]
+doc = "Colour of 'service' nodes."
+value = "oklch(0.84 0.14 165)"
+
+[web.graph.theme.kinds.service.shape]
+doc = "Marker shape of 'service' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.event.color]
+doc = "Colour of 'event' nodes."
+value = "oklch(0.83 0.13 210)"
+
+[web.graph.theme.kinds.event.shape]
+doc = "Marker shape of 'event' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.rule.color]
+doc = "Colour of 'rule' nodes."
+value = "oklch(0.65 0.18 285)"
+
+[web.graph.theme.kinds.rule.shape]
+doc = "Marker shape of 'rule' nodes: circle, square or diamond."
+value = "square"
+
+[web.graph.theme.kinds.check.color]
+doc = "Colour of 'check' nodes."
+value = "oklch(0.82 0.15 75)"
+
+[web.graph.theme.kinds.check.shape]
+doc = "Marker shape of 'check' nodes: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme.kinds.effect.color]
+doc = "Colour of 'effect' nodes."
+value = "oklch(0.84 0.14 165)"
+
+[web.graph.theme.kinds.effect.shape]
+doc = "Marker shape of 'effect' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.jev.color]
+doc = "Colour of 'jev' nodes: the AI violet, never red or green (those are decisions)."
+value = "oklch(0.74 0.17 305)"
+
+[web.graph.theme.kinds.jev.shape]
+doc = "Marker shape of 'jev' nodes: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme.status.running]
+doc = "Status dot colour for 'running'."
+value = "oklch(0.84 0.14 165)"
+
+[web.graph.theme.status.idle]
+doc = "Status dot colour for 'idle'."
+value = "oklch(0.58 0.06 260)"
+
+[web.graph.theme.status.waiting]
+doc = "Status dot colour for 'waiting'."
+value = "oklch(0.82 0.15 75)"
+
+[web.graph.theme.status.failed]
+doc = "Status dot colour for 'failed'."
+value = "oklch(0.69 0.19 12)"
+
+[web.graph.theme.status.ok]
+doc = "Status dot colour for 'ok'."
+value = "oklch(0.84 0.14 165)"
+
+[web.graph.theme.status.off]
+doc = "Status dot colour for 'off'."
+value = "oklch(0.45 0.04 260)"
+
+[web.graph.theme.status.shadow]
+doc = "Status dot colour for 'shadow' (Jev logs but does not act)."
+value = "oklch(0.74 0.17 305 / 0.6)"
+
+[web.graph.theme.status.on]
+doc = "Status dot colour for 'on' (Jev acts but is not answering right now)."
+value = "oklch(0.74 0.17 305)"
+
+[web.graph.theme.status.judging]
+doc = "Status dot colour for 'judging' (Jev is answering now)."
+value = "oklch(0.8 0.17 305)"
+
+[web.graph.budget.fps_interact]
+doc = "Frame rate while the user pans, zooms or drags (Full tier)."
+value = 60
+min = 15
+max = 120
+
+[web.graph.budget.fps_ambient]
+doc = "Frame rate for ambient motion (flow particles, executing path) with no input; 0 = no ambient motion."
+value = 10
+min = 0
+max = 30
+
+[web.graph.budget.interact_hold_ms]
+doc = "How long after the last input the interactive frame rate is held."
+value = 400
+min = 50
+max = 5000
+
+[web.graph.budget.particles_max]
+doc = "Hard cap on flow particles drawn per frame."
+value = 400
+min = 0
+max = 5000
+
+[web.graph.budget.particles_per_rate]
+doc = "Particles per edge per unit of edge rate (messages/s)."
+value = 0.6
+min = 0.0
+max = 10.0
+
+[web.graph.budget.particle_speed]
+doc = "Particle speed in wire-lengths per second."
+value = 0.22
+min = 0.01
+max = 2.0
+
+[web.graph.budget.particle_size]
+doc = "Particle radius in px at zoom 1."
+value = 2.4
+min = 0.5
+max = 12.0
+
+[web.graph.budget.wire_width]
+doc = "Wire width in px at zoom 1."
+value = 1.6
+min = 0.5
+max = 8.0
+
+[web.graph.budget.wire_samples]
+doc = "Line segments per wire curve."
+value = 24
+min = 4
+max = 128
+
+[web.graph.budget.highlight_throttle_ms]
+doc = "At most one highlighted-path update per this many ms."
+value = 250
+min = 50
+max = 5000
+
+[web.graph.budget.feedback_clear_ms]
+doc = "How long a done/failed action badge stays on a node."
+value = 4000
+min = 500
+max = 60000
+
+[web.graph.geometry.node_w]
+doc = "Node card width in px."
+value = 190
+min = 80
+max = 400
+
+[web.graph.geometry.node_h]
+doc = "Minimum node card height in px."
+value = 52
+min = 30
+max = 200
+
+[web.graph.geometry.port_r]
+doc = "Port dot radius in px."
+value = 4.5
+min = 2.0
+max = 12.0
+
+[web.graph.geometry.port_pitch]
+doc = "Vertical space per port in px (cards with many ports grow)."
+value = 22
+min = 12
+max = 60
+
+[web.graph.geometry.zoom_min]
+doc = "Smallest zoom factor."
+value = 0.2
+min = 0.05
+max = 1.0
+
+[web.graph.geometry.zoom_max]
+doc = "Largest zoom factor."
+value = 2.5
+min = 1.0
+max = 8.0
+
+[web.graph.geometry.zoom_step]
+doc = "Zoom factor per wheel notch / zoom button."
+value = 1.12
+min = 1.01
+max = 2.0
+
+[web.graph.geometry.fit_pad]
+doc = "Padding in px kept around the graph by 'fit to view'."
+value = 40
+min = 0
+max = 200
+
+[web.graph.geometry.minimap_w]
+doc = "Minimap width in px."
+value = 180
+min = 80
+max = 400
+
+[web.graph.geometry.minimap_h]
+doc = "Minimap height in px."
+value = 120
+min = 60
+max = 300
+
+[web.graph.layout.layer_gap]
+doc = "Extra horizontal gap between layers in the layered (DAG) layout, px."
+value = 90.0
+min = 0.0
+max = 600.0
+
+[web.graph.layout.node_gap]
+doc = "Minimum gap between nodes of one layer in the layered layout, px."
+value = 26.0
+min = 0.0
+max = 300.0
+
+[web.graph.layout.force_scale]
+doc = "Spring length of the force-directed layout (Fruchterman-Reingold scale)."
+value = 45.0
+min = 1.0
+max = 200.0
+
+[web.graph.layout.force_cooloff]
+doc = "Velocity damping per step of the force layout (0..1)."
+value = 0.975
+min = 0.5
+max = 1.0
+
+[web.graph.layout.force_iterations]
+doc = "Steps the force layout runs before showing the graph."
+value = 320
+min = 10
+max = 5000
+
+[web.graph.layout.force_dt]
+doc = "Time step of the force layout."
+value = 0.04
+min = 0.001
+max = 1.0
+
+[web.graph.layout.force_density]
+doc = "Force layout: canvas area per node as a multiple of one card's area (bigger = more spread out)."
+value = 7.0
+min = 1.5
+max = 50.0
+
+[web.graph.layout.force_collide_passes]
+doc = "Passes of the overlap-removal step after the force simulation."
+value = 60
+min = 0
+max = 500
+
+[web.graph.layout.force_collide_pad]
+doc = "Minimum gap kept between cards by the overlap-removal step, px."
+value = 28.0
+min = 0.0
+max = 200.0
+
+[web.graph.layout.component_gap]
+doc = "Vertical gap between disconnected sub-graphs in the layered layout, px."
+value = 60.0
+min = 0.0
+max = 600.0
+
+[web.graph.texts.menu_label]
+doc = "UI text 'menu_label' ({action} and {node} are replaced)."
+value = "Node actions"
+
+[web.graph.texts.menu_button]
+doc = "UI text 'menu_button' ({action} and {node} are replaced)."
+value = "Actions"
+
+[web.graph.texts.running]
+doc = "UI text 'running' ({action} and {node} are replaced)."
+value = "running…"
+
+[web.graph.texts.done]
+doc = "UI text 'done' ({action} and {node} are replaced)."
+value = "done"
+
+[web.graph.texts.failed]
+doc = "UI text 'failed' ({action} and {node} are replaced)."
+value = "failed"
+
+[web.graph.texts.confirm_title]
+doc = "UI text 'confirm_title' ({action} and {node} are replaced)."
+value = "{action}?"
+
+[web.graph.texts.confirm_body]
+doc = "UI text 'confirm_body' ({action} and {node} are replaced)."
+value = "This changes {node}. It is recorded in the audit log and cannot be undone."
+
+[web.graph.texts.confirm_yes]
+doc = "UI text 'confirm_yes' ({action} and {node} are replaced)."
+value = "Confirm"
+
+[web.graph.texts.confirm_no]
+doc = "UI text 'confirm_no' ({action} and {node} are replaced)."
+value = "Cancel"
+
+[web.graph.texts.no_actions]
+doc = "UI text 'no_actions' ({action} and {node} are replaced)."
+value = "No actions available for this node"
+
+[web.graph.texts.fit]
+doc = "UI text 'fit' ({action} and {node} are replaced)."
+value = "Fit to view"
+
+[web.graph.texts.zoom_in]
+doc = "UI text 'zoom_in' ({action} and {node} are replaced)."
+value = "Zoom in"
+
+[web.graph.texts.zoom_out]
+doc = "UI text 'zoom_out' ({action} and {node} are replaced)."
+value = "Zoom out"
+
+[web.graph.texts.minimap]
+doc = "UI text 'minimap' ({action} and {node} are replaced)."
+value = "Minimap"
+
+[web.graph.texts.graph_label]
+doc = "UI text 'graph_label' ({action} and {node} are replaced)."
+value = "Graph"
+
+[web.graph.texts.edge_rate_unit]
+doc = "UI text 'edge_rate_unit' ({action} and {node} are replaced)."
+value = "/s"
+
+[web.graph.texts.tier_lite_note]
+doc = "UI text 'tier_lite_note' ({action} and {node} are replaced)."
+value = "Lite view: static, no animation"
+
+[web.graph.fx.colors.allow]
+doc = "Live effect colour 'allow' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.84 0.14 160)"
+
+[web.graph.fx.colors.advise]
+doc = "Live effect colour 'advise' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.82 0.15 75)"
+
+[web.graph.fx.colors.block]
+doc = "Live effect colour 'block' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.69 0.19 12)"
+
+[web.graph.fx.colors.inject]
+doc = "Live effect colour 'inject' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.76 0.13 245)"
+
+[web.graph.fx.colors.travel]
+doc = "Live effect colour 'travel' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.90 0.08 215)"
+
+[web.graph.fx.colors.refused]
+doc = "Live effect colour 'refused' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.69 0.19 12)"
+
+[web.graph.fx.colors.action]
+doc = "Live effect colour 'action' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.83 0.13 210)"
+
+[web.graph.fx.colors.restart]
+doc = "Live effect colour 'restart' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.80 0.14 300)"
+
+[web.graph.fx.colors.config]
+doc = "Live effect colour 'config' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.84 0.14 160)"
+
+[web.graph.fx.particles_max]
+doc = "Most effect particles drawn in one frame."
+value = 360
+min = 0
+max = 5000
+
+[web.graph.fx.queue_max]
+doc = "Effects held while the page is busy; the oldest are dropped beyond it."
+value = 200
+min = 1
+max = 5000
+
+[web.graph.fx.travel_ms]
+doc = "Time a decision particle takes to cross one leg (event to check, check to decision)."
+value = 380.0
+
+[web.graph.fx.travel_trail]
+doc = "Trail particles behind the head of a travelling decision."
+value = 6
+min = 0
+max = 32
+
+[web.graph.fx.travel_trail_gap]
+doc = "Spacing of the trail along the leg, as a fraction of its length."
+value = 0.035
+
+[web.graph.fx.burst_ms]
+doc = "Duration of the burst at a stop."
+value = 650.0
+
+[web.graph.fx.burst_count]
+doc = "Particles in a burst. 0 means no burst ring; the decision node's own glow flash still marks the decision."
+value = 0
+min = 0
+max = 96
+
+[web.graph.fx.burst_radius]
+doc = "Radius a burst spreads to, in graph units."
+value = 95.0
+
+[web.graph.fx.burst_size]
+doc = "Particle size of a burst, as a multiple of the base particle size."
+value = 1.1
+
+[web.graph.fx.ripple_ms]
+doc = "Duration of a ripple (an action that went through)."
+value = 900.0
+
+[web.graph.fx.ripple_count]
+doc = "Particles in a ripple ring."
+value = 30
+min = 6
+max = 120
+
+[web.graph.fx.ripple_radius]
+doc = "Radius a ripple spreads to, in graph units."
+value = 130.0
+
+[web.graph.fx.ring_ms]
+doc = "Duration of one ring of a ring pulse (a restart or a config change)."
+value = 800.0
+
+[web.graph.fx.ring_count]
+doc = "Particles in a ring-pulse ring."
+value = 34
+min = 6
+max = 120
+
+[web.graph.fx.ring_radius]
+doc = "Radius a ring pulse spreads to, in graph units."
+value = 150.0
+
+[web.graph.fx.shake_ms]
+doc = "Duration of the refused-action ring (the card shakes by CSS)."
+value = 500.0
+
+[web.graph.fx.flash_ms]
+doc = "How long a node keeps its highlight after an effect, milliseconds. The whole effect in the Lite tier."
+value = 650
+min = 100
+max = 10000
+unit = "ms"
+
+[web.graph.fx.glow_rate]
+doc = "An edge carrying at least this many messages per second is drawn hot."
+value = 1.5
+
+[web.graph.fx.wire_gain]
+doc = "Extra wire width per message per second."
+value = 0.18
+
+[web.graph.fx.wire_gain_max]
+doc = "Largest wire width, as a multiple of the base width."
+value = 3.0
+
+[web.graph.budget.fps_fx]
+doc = "Frame rate while a live effect is on screen (the page falls back to the ambient rate when none is)."
+value = 30
+min = 1
+max = 120
+unit = "fps"
+
+[web.graph.theme.kinds.allow.color]
+doc = "Colour of the 'allow' decision node on the Live screen."
+value = "oklch(0.84 0.14 160)"
+
+[web.graph.theme.kinds.allow.shape]
+doc = "Marker shape of the 'allow' decision node: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.advise.color]
+doc = "Colour of the 'advise' decision node on the Live screen."
+value = "oklch(0.82 0.15 75)"
+
+[web.graph.theme.kinds.advise.shape]
+doc = "Marker shape of the 'advise' decision node: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme.kinds.inject.color]
+doc = "Colour of the 'inject' decision node on the Live screen."
+value = "oklch(0.76 0.13 245)"
+
+[web.graph.theme.kinds.inject.shape]
+doc = "Marker shape of the 'inject' decision node: circle, square or diamond."
+value = "square"
+
+[web.graph.theme.kinds.block.color]
+doc = "Colour of the 'block' decision node on the Live screen."
+value = "oklch(0.69 0.19 12)"
+
+[web.graph.theme.kinds.block.shape]
+doc = "Marker shape of the 'block' decision node: circle, square or diamond."
+value = "diamond"
+
+[web.graph.fx.stars]
+doc = "Background stars behind the Live graph (0 = none). They do not move on their own; panning or zooming shifts them (parallax)."
+value = 90
+min = 0
+max = 1000
+
+[web.graph.fx.star_size]
+doc = "Star size, as a multiple of the base particle size."
+value = 0.45
+
+[web.graph.fx.star_alpha]
+doc = "Star brightness (0..1)."
+value = 0.55
+
+[web.graph.fx.star_depth_near]
+doc = "Share of the camera pan the nearest stars follow."
+value = 0.12
+
+[web.graph.fx.star_depth_far]
+doc = "Share of the camera pan the farthest stars follow."
+value = 0.03
+
+[web.graph.fx.scan_ms]
+doc = "Length of the scan-line sweep that follows live activity."
+value = 900
+min = 100
+max = 5000
+unit = "ms"
+
+[web.graph.fx.colors.hook_PreToolUse]
+doc = "Packet colour of hook event PreToolUse on the Live screen."
+value = "oklch(0.84 0.13 205)"
+
+[web.graph.fx.colors.hook_PostToolUse]
+doc = "Packet colour of hook event PostToolUse on the Live screen."
+value = "oklch(0.86 0.15 115)"
+
+[web.graph.fx.colors.hook_PostToolUseFailure]
+doc = "Packet colour of hook event PostToolUseFailure on the Live screen."
+value = "oklch(0.72 0.17 40)"
+
+[web.graph.fx.colors.hook_UserPromptSubmit]
+doc = "Packet colour of hook event UserPromptSubmit on the Live screen."
+value = "oklch(0.80 0.15 345)"
+
+[web.graph.fx.colors.hook_Stop]
+doc = "Packet colour of hook event Stop on the Live screen."
+value = "oklch(0.93 0.02 260)"
+
+[web.graph.fx.colors.hook_SubagentStart]
+doc = "Packet colour of hook event SubagentStart on the Live screen."
+value = "oklch(0.80 0.11 175)"
+
+[web.graph.fx.colors.hook_SubagentStop]
+doc = "Packet colour of hook event SubagentStop on the Live screen."
+value = "oklch(0.68 0.12 255)"
+
+[web.graph.fx.colors.hook_SessionStart]
+doc = "Packet colour of hook event SessionStart on the Live screen."
+value = "oklch(0.89 0.14 95)"
+
+[web.graph.fx.colors.hook_SessionEnd]
+doc = "Packet colour of hook event SessionEnd on the Live screen."
+value = "oklch(0.64 0.13 270)"
+
+[web.graph.fx.colors.hook_Notification]
+doc = "Packet colour of hook event Notification on the Live screen."
+value = "oklch(0.75 0.16 320)"
+
+[web.graph.fx.colors.hook_PreCompact]
+doc = "Packet colour of hook event PreCompact on the Live screen."
+value = "oklch(0.72 0.09 150)"
+
+[web.graph.fx.colors.hook_TaskCreated]
+doc = "Packet colour of hook event TaskCreated on the Live screen."
+value = "oklch(0.78 0.12 225)"
+
+[web.graph.fx.colors.hook_TaskCompleted]
+doc = "Packet colour of hook event TaskCompleted on the Live screen."
+value = "oklch(0.82 0.12 135)"
+
+[web.graph.fx.colors.hook_other]
+doc = "Packet colour of hook event other on the Live screen."
+value = "oklch(0.80 0.03 250)"
+
+# ---- light page: the same keys as web.graph.theme.* and web.graph.fx.colors.*, used when the page shows its light scheme.
+# Ink on paper: darker, less saturated hues so marks hold 3:1 or more against the light canvas.
+
+[web.graph.theme_light.bg]
+doc = "Graph canvas background on a light page."
+value = "oklch(0.975 0.003 255)"
+
+[web.graph.theme_light.grid]
+doc = "Background grid line colour on a light page."
+value = "oklch(0.30 0.02 255 / 0.06)"
+
+[web.graph.theme_light.wire]
+doc = "Wire colour (idle edge) on a light page."
+value = "oklch(0.45 0.02 255 / 0.40)"
+
+[web.graph.theme_light.wire_hot]
+doc = "Wire and particle colour on the highlighted (executing) path, light page."
+value = "oklch(0.46 0.10 250 / 0.95)"
+
+[web.graph.theme_light.particle]
+doc = "Flow particle colour on a normal edge, light page."
+value = "oklch(0.46 0.09 250 / 0.85)"
+
+[web.graph.theme_light.star]
+doc = "Colour of the Live screen's background stars on a light page."
+value = "oklch(0.45 0.02 255)"
+
+[web.graph.theme_light.fallback_kind]
+doc = "Kind style used on a light page for a node whose kind is not in web.graph.theme_light.kinds."
+value = "idle"
+
+[web.graph.theme_light.kinds.primary.color]
+doc = "Colour of 'primary' nodes on a light page."
+value = "oklch(0.50 0.09 230)"
+
+[web.graph.theme_light.kinds.primary.shape]
+doc = "Marker shape of 'primary' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.workspace.color]
+doc = "Colour of 'workspace' nodes on a light page."
+value = "oklch(0.48 0.12 285)"
+
+[web.graph.theme_light.kinds.workspace.shape]
+doc = "Marker shape of 'workspace' nodes on a light page: circle, square or diamond."
+value = "square"
+
+[web.graph.theme_light.kinds.subagent.color]
+doc = "Colour of 'subagent' nodes on a light page."
+value = "oklch(0.50 0.09 165)"
+
+[web.graph.theme_light.kinds.subagent.shape]
+doc = "Marker shape of 'subagent' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.codex.color]
+doc = "Colour of 'codex' nodes on a light page."
+value = "oklch(0.56 0.11 70)"
+
+[web.graph.theme_light.kinds.codex.shape]
+doc = "Marker shape of 'codex' nodes on a light page: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme_light.kinds.idle.color]
+doc = "Colour of 'idle' nodes on a light page."
+value = "oklch(0.60 0.02 260)"
+
+[web.graph.theme_light.kinds.idle.shape]
+doc = "Marker shape of 'idle' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.client.color]
+doc = "Colour of 'client' nodes on a light page."
+value = "oklch(0.50 0.09 230)"
+
+[web.graph.theme_light.kinds.client.shape]
+doc = "Marker shape of 'client' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.engine.color]
+doc = "Colour of 'engine' nodes on a light page."
+value = "oklch(0.48 0.12 285)"
+
+[web.graph.theme_light.kinds.engine.shape]
+doc = "Marker shape of 'engine' nodes on a light page: circle, square or diamond."
+value = "square"
+
+[web.graph.theme_light.kinds.store.color]
+doc = "Colour of 'store' nodes on a light page."
+value = "oklch(0.56 0.11 70)"
+
+[web.graph.theme_light.kinds.store.shape]
+doc = "Marker shape of 'store' nodes on a light page: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme_light.kinds.service.color]
+doc = "Colour of 'service' nodes on a light page."
+value = "oklch(0.50 0.09 165)"
+
+[web.graph.theme_light.kinds.service.shape]
+doc = "Marker shape of 'service' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.event.color]
+doc = "Colour of 'event' nodes on a light page."
+value = "oklch(0.50 0.09 230)"
+
+[web.graph.theme_light.kinds.event.shape]
+doc = "Marker shape of 'event' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.rule.color]
+doc = "Colour of 'rule' nodes on a light page."
+value = "oklch(0.48 0.12 285)"
+
+[web.graph.theme_light.kinds.rule.shape]
+doc = "Marker shape of 'rule' nodes on a light page: circle, square or diamond."
+value = "square"
+
+[web.graph.theme_light.kinds.check.color]
+doc = "Colour of 'check' nodes on a light page."
+value = "oklch(0.56 0.11 70)"
+
+[web.graph.theme_light.kinds.check.shape]
+doc = "Marker shape of 'check' nodes on a light page: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme_light.kinds.effect.color]
+doc = "Colour of 'effect' nodes on a light page."
+value = "oklch(0.50 0.09 165)"
+
+[web.graph.theme_light.kinds.effect.shape]
+doc = "Marker shape of 'effect' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.jev.color]
+doc = "Colour of 'jev' nodes on a light page."
+value = "oklch(0.50 0.13 305)"
+
+[web.graph.theme_light.kinds.jev.shape]
+doc = "Marker shape of 'jev' nodes on a light page: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme_light.kinds.allow.color]
+doc = "Colour of 'allow' nodes on a light page."
+value = "oklch(0.50 0.10 155)"
+
+[web.graph.theme_light.kinds.allow.shape]
+doc = "Marker shape of 'allow' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.advise.color]
+doc = "Colour of 'advise' nodes on a light page."
+value = "oklch(0.56 0.11 70)"
+
+[web.graph.theme_light.kinds.advise.shape]
+doc = "Marker shape of 'advise' nodes on a light page: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme_light.kinds.inject.color]
+doc = "Colour of 'inject' nodes on a light page."
+value = "oklch(0.50 0.10 245)"
+
+[web.graph.theme_light.kinds.inject.shape]
+doc = "Marker shape of 'inject' nodes on a light page: circle, square or diamond."
+value = "square"
+
+[web.graph.theme_light.kinds.block.color]
+doc = "Colour of 'block' nodes on a light page."
+value = "oklch(0.50 0.16 25)"
+
+[web.graph.theme_light.kinds.block.shape]
+doc = "Marker shape of 'block' nodes on a light page: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme_light.status.running]
+doc = "Status dot colour for 'running' on a light page."
+value = "oklch(0.50 0.09 165)"
+
+[web.graph.theme_light.status.idle]
+doc = "Status dot colour for 'idle' on a light page."
+value = "oklch(0.60 0.02 260)"
+
+[web.graph.theme_light.status.waiting]
+doc = "Status dot colour for 'waiting' on a light page."
+value = "oklch(0.56 0.11 70)"
+
+[web.graph.theme_light.status.failed]
+doc = "Status dot colour for 'failed' on a light page."
+value = "oklch(0.50 0.16 25)"
+
+[web.graph.theme_light.status.ok]
+doc = "Status dot colour for 'ok' on a light page."
+value = "oklch(0.50 0.09 165)"
+
+[web.graph.theme_light.status.off]
+doc = "Status dot colour for 'off' on a light page."
+value = "oklch(0.72 0.01 260)"
+
+[web.graph.theme_light.status.shadow]
+doc = "Status dot colour for 'shadow' on a light page."
+value = "oklch(0.50 0.13 305 / 0.6)"
+
+[web.graph.theme_light.status.on]
+doc = "Status dot colour for 'on' on a light page."
+value = "oklch(0.50 0.13 305)"
+
+[web.graph.theme_light.status.judging]
+doc = "Status dot colour for 'judging' on a light page."
+value = "oklch(0.44 0.15 305)"
+
+[web.graph.fx.colors_light.allow]
+doc = "Live effect colour 'allow' on a light page (same meaning as web.graph.fx.colors.allow)."
+value = "oklch(0.50 0.10 155)"
+
+[web.graph.fx.colors_light.advise]
+doc = "Live effect colour 'advise' on a light page (same meaning as web.graph.fx.colors.advise)."
+value = "oklch(0.56 0.11 70)"
+
+[web.graph.fx.colors_light.block]
+doc = "Live effect colour 'block' on a light page (same meaning as web.graph.fx.colors.block)."
+value = "oklch(0.50 0.16 25)"
+
+[web.graph.fx.colors_light.inject]
+doc = "Live effect colour 'inject' on a light page (same meaning as web.graph.fx.colors.inject)."
+value = "oklch(0.50 0.10 245)"
+
+[web.graph.fx.colors_light.travel]
+doc = "Live effect colour 'travel' on a light page (same meaning as web.graph.fx.colors.travel)."
+value = "oklch(0.45 0.06 240)"
+
+[web.graph.fx.colors_light.refused]
+doc = "Live effect colour 'refused' on a light page (same meaning as web.graph.fx.colors.refused)."
+value = "oklch(0.50 0.16 25)"
+
+[web.graph.fx.colors_light.action]
+doc = "Live effect colour 'action' on a light page (same meaning as web.graph.fx.colors.action)."
+value = "oklch(0.50 0.09 230)"
+
+[web.graph.fx.colors_light.restart]
+doc = "Live effect colour 'restart' on a light page (same meaning as web.graph.fx.colors.restart)."
+value = "oklch(0.48 0.12 300)"
+
+[web.graph.fx.colors_light.config]
+doc = "Live effect colour 'config' on a light page (same meaning as web.graph.fx.colors.config)."
+value = "oklch(0.50 0.10 155)"
+
+[web.graph.fx.colors_light.hook_PreToolUse]
+doc = "Live effect colour 'hook_PreToolUse' on a light page (same meaning as web.graph.fx.colors.hook_PreToolUse)."
+value = "oklch(0.50 0.09 205)"
+
+[web.graph.fx.colors_light.hook_PostToolUse]
+doc = "Live effect colour 'hook_PostToolUse' on a light page (same meaning as web.graph.fx.colors.hook_PostToolUse)."
+value = "oklch(0.52 0.10 120)"
+
+[web.graph.fx.colors_light.hook_PostToolUseFailure]
+doc = "Live effect colour 'hook_PostToolUseFailure' on a light page (same meaning as web.graph.fx.colors.hook_PostToolUseFailure)."
+value = "oklch(0.52 0.13 40)"
+
+[web.graph.fx.colors_light.hook_UserPromptSubmit]
+doc = "Live effect colour 'hook_UserPromptSubmit' on a light page (same meaning as web.graph.fx.colors.hook_UserPromptSubmit)."
+value = "oklch(0.50 0.12 345)"
+
+[web.graph.fx.colors_light.hook_Stop]
+doc = "Live effect colour 'hook_Stop' on a light page (same meaning as web.graph.fx.colors.hook_Stop)."
+value = "oklch(0.35 0.02 260)"
+
+[web.graph.fx.colors_light.hook_SubagentStart]
+doc = "Live effect colour 'hook_SubagentStart' on a light page (same meaning as web.graph.fx.colors.hook_SubagentStart)."
+value = "oklch(0.50 0.08 175)"
+
+[web.graph.fx.colors_light.hook_SubagentStop]
+doc = "Live effect colour 'hook_SubagentStop' on a light page (same meaning as web.graph.fx.colors.hook_SubagentStop)."
+value = "oklch(0.48 0.09 255)"
+
+[web.graph.fx.colors_light.hook_SessionStart]
+doc = "Live effect colour 'hook_SessionStart' on a light page (same meaning as web.graph.fx.colors.hook_SessionStart)."
+value = "oklch(0.55 0.10 90)"
+
+[web.graph.fx.colors_light.hook_SessionEnd]
+doc = "Live effect colour 'hook_SessionEnd' on a light page (same meaning as web.graph.fx.colors.hook_SessionEnd)."
+value = "oklch(0.45 0.10 270)"
+
+[web.graph.fx.colors_light.hook_Notification]
+doc = "Live effect colour 'hook_Notification' on a light page (same meaning as web.graph.fx.colors.hook_Notification)."
+value = "oklch(0.50 0.12 320)"
+
+[web.graph.fx.colors_light.hook_PreCompact]
+doc = "Live effect colour 'hook_PreCompact' on a light page (same meaning as web.graph.fx.colors.hook_PreCompact)."
+value = "oklch(0.50 0.07 150)"
+
+[web.graph.fx.colors_light.hook_TaskCreated]
+doc = "Live effect colour 'hook_TaskCreated' on a light page (same meaning as web.graph.fx.colors.hook_TaskCreated)."
+value = "oklch(0.50 0.09 225)"
+
+[web.graph.fx.colors_light.hook_TaskCompleted]
+doc = "Live effect colour 'hook_TaskCompleted' on a light page (same meaning as web.graph.fx.colors.hook_TaskCompleted)."
+value = "oklch(0.52 0.09 135)"
+
+[web.graph.fx.colors_light.hook_other]
+doc = "Live effect colour 'hook_other' on a light page (same meaning as web.graph.fx.colors.hook_other)."
+value = "oklch(0.55 0.02 250)"
+|AH-END
+|AH-ENTRY-0
+web_manage.toml	6380	5138a2a0c10aac09a77d960e3fe1f81e50e419861bb8ff3e3108bcaf87287b8a
+# ah-engine shipped defaults for the Command Center's Settings screens (settings, config files, checks and guards, Jev, history).
+# Format: see the header of engine.toml. `ah-web` reads this file next to web.toml on every request of these screens and sends the
+# page its texts and limits; the WASM page compiles in none of them.
+
+[web.manage.describe_timeout_ms]
+doc = "Longest the server waits for `describe` or `query` to answer."
+value = 15000
+min = 1000
+max = 120000
+unit = "ms"
+
+[web.manage.write_timeout_ms]
+doc = "Longest the server waits for a `config` write to answer."
+value = 20000
+min = 1000
+max = 120000
+unit = "ms"
+
+[web.manage.history_limit]
+doc = "Most history rows the History tab asks for."
+value = 100
+min = 10
+max = 1000
+
+[web.manage.stats_limit]
+doc = "Most per-check rows read for the fire counts of the Checks tab."
+value = 400
+min = 50
+max = 2000
+
+[web.manage.key_max_chars]
+doc = "Longest setting key or history id the server passes to the engine."
+value = 120
+min = 16
+max = 512
+
+[web.manage.value_max_chars]
+doc = "Longest setting value the server passes to the engine."
+value = 4000
+min = 16
+max = 65536
+
+[web.manage.actor]
+doc = "Who the history records for a write made from this page (set as the engine's history actor)."
+value = "web"
+
+[web.manage.actor_env]
+doc = "The environment variable the engine reads the history actor from (`webapi.history_actor_env`)."
+value = "AH_WEB_ACTOR"
+
+[web.manage.rows_max]
+doc = "Most keys of one config file drawn at once (the filter narrows the rest)."
+value = 100
+min = 10
+max = 2000
+
+[web.manage.jev_setting_prefix]
+doc = "The registry key prefix of a Jev integration's mode setting (the integration id follows)."
+value = "jevIntegrations."
+
+[web.manage.jev_modes]
+doc = "The modes a Jev integration can be in, in the order the page shows them."
+value = ["on", "shadow", "off"]
+
+[web.manage.safety_categories]
+doc = "Registry categories whose settings always ask for a confirmation before a change."
+value = ["Safety Guards"]
+
+[web.manage.guard_categories]
+doc = "Registry categories the Checks tab lists as guards (their switch is a safety switch)."
+value = ["Guards", "Safety Guards"]
+
+[web.manage.strip_notes]
+doc = "Notes written for maintainers inside a setting's or check's description, as [opening text, closing text]: everything from the opening text to the closing text is left out of what the page shows."
+value = [["[read by", "]"], ["[verified:", "]"], ["(port of", ")"]]
+
+[web.manage.msg_bad_request]
+doc = "Said when a request to these screens is malformed or names something the engine does not know."
+value = "That request could not be understood."
+
+[web.manage.msg_flag_value]
+doc = "Said when a value would be read by the engine as an option."
+value = "A value cannot start with two dashes."
+
+[web.manage.msg_timeout]
+doc = "Said when the engine did not answer in time."
+value = "The engine did not answer in time."
+
+[web.manage.msg_engine_failed]
+doc = "Said when the engine answered something that is not a result."
+value = "The engine gave no usable answer."
+
+[web.manage.ui]
+doc = "The texts of the Settings screens, by key. {n}, {key}, {old}, {new}, {when} and {who} are filled in by the page."
+value = { title = "Settings", hint = "Every option comes with its description, default and limits from the engine. A change is validated by the engine first, written to your settings and kept in the history, where it can be undone.", tab_settings = "Settings", tab_config = "Config", tab_checks = "Checks and guards", tab_jev = "Jev", tab_history = "History", tabs_label = "Settings sections", loading = "Loading", load_failed = "The engine did not answer. Is it running?", retry = "Try again", filter = "Filter by name or description", filter_label = "Filter", all = "All", categories = "Categories", empty = "Nothing matches", default = "default", current = "now", changed = "changed", safety = "safety", locked = "needs confirmation", range = "range", min = "min", max = "max", values = "values", unit = "unit", env = "env var", restart_only = "takes effect at the next engine start", source = "value from", src_default = "shipped defaults", src_file = "your settings", src_env = "environment", advanced = "advanced", show_advanced = "Show advanced", save = "Save", check = "Check only", reset = "Reset to default", reset_confirm = "Reset {key} to its shipped value?", running = "Working", done = "Done", failed = "Failed", checked_ok = "Valid: would be saved as {new}", checked_bad = "Not valid", saved = "Saved. Was {old}.", reset_done = "Reset to the shipped value", undone = "Restored", on = "on", off = "off", shadow = "shadow", mode_on = "Acts on its decision", mode_shadow = "Decides and records, changes nothing", mode_off = "Not asked", confirm_title = "Confirm this change", confirm_yes = "Yes, change it", confirm_no = "Cancel", confirm_generic = "This is a safety setting", confirm_consequence = "If you change it: {note}", config_files = "Config files", config_keys = "keys", config_changed = "changed", config_pick = "Pick a file to see its keys", config_doc = "What it does", config_pristine = "The shipped copy is never edited. A change is written to your settings and wins over the shipped value.", config_table = "This is a table: edit its file instead", config_locked = "Locked: it always uses the shipped value", config_list_hint = "A JSON list of texts, for example [\"a\",\"b\"]", checks_title = "Checks", checks_guards = "Guards", checks_all = "Other checks", checks_events = "Runs on", checks_fires = "fires", checks_block = "blocked", checks_no_switch = "No switch: always on", checks_switch = "Switch", checks_off_note = "{key} is switched off", checks_p50 = "typical", checks_none = "No checks", checks_fire_none = "no fires recorded", jev_title = "Jev integrations", jev_hint = "Pick what each Jev integration does. Shadow lets it decide and records the result without changing anything.", jev_log = "Log", history_title = "Recent changes", history_empty = "No changes yet", history_who = "who", history_what = "what", history_when = "when", history_undo = "Undo", history_undone = "undone", history_force = "Undo anyway", history_failed = "failed", history_undo_row = "Undo this change", history_none_old = "(shipped value)", history_set = "set", history_reset = "reset", history_undo_verb = "undo", refresh = "Refresh", ago = "ago", just_now = "just now" }
+|AH-END
+|AH-ENTRY-0
 web_ops.toml	14930	6d1510a09260d69c51ce442523fd2a3fc1a41873e696ecf1663bde8680e41bd7
 # ah-engine shipped defaults for the Command Center's Accounts & usage, Updates and Logs screens (ah-web, GH #266). Format: see the
 # header of engine.toml. `ah-web` reads this file itself (named by web.ops_cfg_rel) at start-up and whenever web.toml changes; the
@@ -649,7 +1742,7 @@ doc = "The environment variable naming who asked for a write (the web server set
 value = "AH_WEB_ACTOR"
 |AH-END
 |AH-ENTRY-0
-wire.toml	13526	d1645500719523064de1ab2f3eaab6a893c3fb00f88688fd1f7b5038c6cbbfce
+wire.toml	13774	113adab0a702f8068f49bdbde7c60276ea04f1d581e0a615e1754f8bc431b11b
 # The ack protocol between the hook client (the process the launcher starts) and the daemon, and the phase telemetry it carries.
 # A request that opts in sends its byte length in the head line's pre-release suffix (old daemons ignore everything after the first `-`
 # of the version, so they stay compatible); the daemon answers ACK(req) as soon as the request is read and parsed, the client answers
@@ -827,18 +1920,18 @@ doc = "Why text: the bytes after the reply were not an ACK(res) line."
 value = "garbled"
 
 [fail_open.window_s]
-doc = "Length of the sliding window the engine counts its own fail-opens in (missing config, deadline cut, script timeout, Jev breaker open, busy, internal error; reporting-only reasons such as undelivered_verdict are counted apart and do not count toward the limits)."
+doc = "Length of the sliding window the engine counts its own fail-opens in (missing config, deadline cut, script timeout, Jev breaker open, busy, internal error; reporting-only reasons such as undelivered_verdict are counted apart and do not count toward the limits). A request counts once, by its first reason, however many of its checks were lost (T-1131); a fail-open outside a request counts by itself."
 value = 60
 unit = "s"
 min = 1
 
 [fail_open.soft_per_window]
-doc = "Soft limit: this many fail-opens inside the window and the engine reports itself degraded (status, a doctor WARN and a one-line session notice). Counting continues."
+doc = "Soft limit: this many requests that failed open inside the window and the engine reports itself degraded (status, a doctor WARN and a one-line session notice). Counting continues."
 value = 5
 min = 1
 
 [fail_open.hard_per_window]
-doc = "Hard limit: this many fail-opens inside the window and the doctor check fails. The engine keeps failing open, it never blocks a session."
+doc = "Hard limit: this many requests that failed open inside the window and the doctor check fails. The engine keeps failing open, it never blocks a session."
 value = 20
 min = 1
 
@@ -861,8 +1954,8 @@ doc = "Health-log detail of one fail-open. Placeholders: {check}, {request_id}, 
 value = "check={check} request_id={request_id} {detail}"
 
 [fail_open.msg_notice]
-doc = "One-line session notice while the engine is degraded by fail-opens. Only skipped-class reasons count toward it (see fail_open.reporting_reasons). Placeholders: {n}, {window}, {top}, {effect} (the fail_open.effects text of {top})."
-value = "anti-hall: the engine failed open {n} times in the last {window}s (most often {top}: {effect}). Run the doctor."
+doc = "One-line session notice while the engine is degraded by fail-opens. Only skipped-class reasons count toward it (see fail_open.reporting_reasons). Placeholders: {n} (requests, not checks), {window}, {top}, {effect} (the fail_open.effects text of {top})."
+value = "anti-hall: the engine failed open for {n} requests in the last {window}s (most often {top}: {effect}). Run the doctor."
 
 [fail_open.state_ok]
 doc = "Degraded state name: below the soft limit."
@@ -914,7 +2007,7 @@ doc = "Second word of the line that carries a fail-open to an ack-mode client: `
 value = "FO"
 
 [fail_open.notice_file]
-doc = "File in the state directory that holds the one-line session notice while the engine is degraded by fail-opens; the daemon writes it past the soft limit and removes it when the rate falls back, the hook client adds its text to one answer per session."
+doc = "File in the state directory that holds the one-line session notice while the engine is degraded by fail-opens; the daemon writes it past the soft limit, keeps its number current and removes it when the rate falls back or a new daemon starts, the hook client adds its text to one answer per session."
 value = "fail-open-notice"
 
 [fail_open.notice_tag]
@@ -964,7 +2057,7 @@ doc = "Detail of that log line. Placeholder: {count} (sheds of this reason so fa
 value = "shed so far: {count}"
 |AH-END
 |AH-ENTRY-0
-workspace_gates.toml	31127	b13bc579958e5be9143cedf604882deb51bd7026a563fd614ce384ff03b74b51
+workspace_gates.toml	32776	cc7648528b526adc67f323031f0e134f0b39bd3492cbae8f652ee966bcc1eba3
 # ah-engine shipped defaults for the DevSwarm gate checks (devswarm-child-gate, devswarm-parent-reply-tracker,
 # devswarm-child-drain). Format: see the header of engine.toml. The checks decide natively what the Node hooks decide (the role and
 # switch gates, the child's own mailbox through the mesh store, the stop budgets, the reply records); what they cannot read exactly
@@ -1437,6 +2530,32 @@ value = "complete the pending workspace duty."
 [devswarm_gates.sw_cron_from_payload]
 doc = "Detect mailbox cron from the Stop payload. Switch devswarm.cronFromPayload (default on): the child Stop gate decides whether the mailbox tick cron exists from the Stop payload's session_crons list; a payload without the list keeps the age-based check. Off always uses the age-based check."
 value = { section = "devswarm", key = "cronFromPayload", env = "ANTIHALL_DEVSWARM_CRON_FROM_PAYLOAD", option = "", default = true }
+
+[devswarm_gates.sw_orca_mail]
+doc = "Count Orca mail as the report. Switch devswarm.childGateOrcaMail (default on): under Orca, a message this child sent to its parent workspace, or its reply in a thread the parent opened, satisfies the child Stop gate's report duty like a heartbeat. A lookup that fails or is slow does not hold the duty."
+value = { section = "devswarm", key = "childGateOrcaMail", env = "ANTIHALL_DEVSWARM_CHILD_GATE_ORCA_MAIL", option = "", default = true }
+
+[devswarm_gates.cg_orca_mail_budget_ms]
+doc = "The time all Orca lookups of devswarm_gates.sw_orca_mail may take together at one Stop. Together with the unread-mail probe that follows (devswarm_gates.cg_probe_timeout_ms) it stays inside the Stop row of daemon.request_hard_event_ms, so a host CLI that hangs in both does not cut the checks after this one."
+value = 2000
+min = 0
+max = 20000
+
+[devswarm_gates.cg_orca_info_op]
+doc = "The harness op that reads one workspace record: the child Stop gate takes the child's parent workspace from it (devswarm_gates.sw_orca_mail)."
+value = "workspace.info"
+
+[devswarm_gates.cg_orca_log_op]
+doc = "The harness op that lists the messages sent and received: the child Stop gate looks there for a report to the parent workspace (devswarm_gates.sw_orca_mail)."
+value = "msg.log"
+
+[devswarm_gates.cg_orca_run_prefix]
+doc = "How an Orca mail address of a run starts: a child's reply to its parent may be addressed to the run."
+value = "run:"
+
+[devswarm_gates.cg_fail_open_orca_mail]
+doc = "The reason label of metric.devswarm_child_gate_fail_open when an Orca lookup of devswarm_gates.sw_orca_mail failed."
+value = "orca-mail-lookup"
 
 [devswarm_gates.cg_payload_crons_field]
 doc = "The Stop / SubagentStop payload field (Claude Code 2.1.145+) that lists the session's scheduled cron jobs: an array of {id, schedule, recurring, prompt}; empty when none is scheduled."
@@ -2668,934 +3787,4 @@ value = "archived"
 [workspace_reuse.msg_block_instead]
 doc = "The action line of a hold ({prefix}: the answer prefix): the order to close the finished workspace and start a fresh one. Related tasks are consolidated into one workspace before it is done, never after."
 value = "close it (archive it; it is clean and pushed), then start a fresh workspace for the new task. To add related work, do it before the workspace reports done. A reply to a question it asked is still allowed: start the message with {prefix} (or ask a short question ending in ?)."
-|AH-END
-|AH-ENTRY-0
-workspace_role.toml	61323	69b124ac731c2b8ddd4c7e1ec74d015aa582ac065bf454e0c8e404ecc188b396
-# ah-engine shipped defaults for the DevSwarm role checks ported from Node: devswarm-child-role (SessionStart) and
-# devswarm-parent-gate (Stop). Every name, switch, pattern and message text of those two checks lives here (D17). Format: see the
-# header of engine.toml. The message templates are the exact message text with
-# the run-time values replaced by {placeholders}.
-
-[devswarm_role.child_summary]
-doc = "One-line description of the devswarm-child-role check in the generated reference."
-value = "SessionStart: injects the DevSwarm mesh-only messaging directive and native engine commands for a child workspace or Primary; direct ah-hook events use the active plugin defaults root when the request supplies none."
-
-[devswarm_role.gate_summary]
-doc = "One-line description of the devswarm-parent-gate check in the generated reference."
-value = "Stop: the DevSwarm Primary gate (decided in the plugin's engine/logic/devswarm-parent-gate logic file): the early exits, the inert and clean passes (loop state removed), the busy and grace advisories, and the neglect block with its loop state, cap, escalation, waiting-on-human lines and wake line; own unread, pending questions, stale verdicts, a parked escalation and every case it cannot reproduce byte for byte defer to the Node gate before anything is written."
-
-[devswarm_role.gate_guard]
-doc = "The skip-file name of the parent gate."
-value = "devswarm-parent-gate"
-
-[devswarm_role.judge_env]
-doc = "Environment variable that marks the claude -p judge child; hooks that load in it exit silently."
-value = "ANTIHALL_JUDGE_CHILD"
-
-[devswarm_role.kill_env]
-doc = "Environment variable whose value 1 switches the DevSwarm integration off (checked before the supervisor mode)."
-value = "DISABLE_ANTIHALL_DEVSWARM"
-
-[devswarm_role.repo_env]
-doc = "Environment variable DevSwarm sets for a session under it; its presence is the auto-mode detection of an active supervisor."
-value = "DEVSWARM_REPO_ID"
-
-[devswarm_role.branch_env]
-doc = "Environment variable that tells a child workspace (non-empty) from a Primary (empty or unset)."
-value = "DEVSWARM_SOURCE_BRANCH"
-
-[devswarm_role.builder_env]
-doc = "Environment variable holding the workspace id the injected commands name."
-value = "DEVSWARM_BUILDER_ID"
-
-[devswarm_role.agent_env]
-doc = "Environment variable naming the workspace's agent (claude, codex, ...); only claude is told about the idle-wake cron and monitor tools."
-value = "DEVSWARM_AI_AGENT"
-
-[devswarm_role.claude_agent]
-doc = "The agent name that has the idle-wake cron and monitor tools."
-value = "claude"
-
-[devswarm_role.test_markers]
-doc = "Environment variables that mark a test run; with one of them set and the home equal to the real home the Node settings reader refuses, so the script counts the case as abandoned and allows rather than guess what Node does."
-value = ["ANTIHALL_TEST", "ANTIHALL_TEST_ISOLATION"]
-
-[devswarm_role.real_home_escape]
-doc = "Environment variable that lifts the real-home refusal of the Node settings reader (tests that need the real home)."
-value = "ANTIHALL_ALLOW_REAL_HOME_TEST"
-
-[devswarm_role.sw_child_role]
-doc = "Switch devswarm.childRole (default on): off makes the SessionStart hook a no-op."
-value = { section = "devswarm", key = "childRole", option = "devswarm_child_role", default = true }
-
-[devswarm_role.sw_parent_gate]
-doc = "Switch devswarm.parentGate (default on): off makes the Stop gate a no-op."
-value = { section = "devswarm", key = "parentGate", option = "devswarm_parent_gate", default = true }
-
-[devswarm_role.sw_rearm]
-doc = "Switch devswarm.rearmOnTickOnly (default on): re-arm a lapsed monitor only from the cron tick, never inline on the monitor's own expiry."
-value = { section = "devswarm", key = "rearmOnTickOnly", env = "ANTIHALL_DEVSWARM_REARM_ON_TICK_ONLY", option = "devswarm_rearm_on_tick_only", default = true }
-
-[devswarm_role.sw_supervisor_mode]
-doc = "Setting devswarm.supervisorMode (auto, on or off): force the supervisor context on or off, or detect it from the environment. default is also the manifest default the plugin option is compared with."
-value = { section = "devswarm", key = "supervisorMode", env = "ANTIHALL_DEVSWARM_SUPERVISOR", option = "devswarm_supervisor_mode", default = "auto", values = ["auto", "on", "off"] }
-
-[devswarm_role.sw_wake_cron]
-doc = "Setting devswarm.wakeCron: the cron schedule of the mailbox-wake job, untrusted text that is validated before it is injected."
-value = { section = "devswarm", key = "wakeCron", env = "ANTIHALL_DEVSWARM_WAKE_CRON", default = "7,37 * * * *" }
-
-[devswarm_role.sw_wake_cron_child_only]
-doc = "Switch devswarm.wakeCronOnlyWithChild (default on): a Primary arms the mailbox-wake cron only while at least one child workspace is alive. The SessionStart directive arms the Monitor wake-watch alone, one order deletes the cron when the last child is gone, and the NO MAILBOX TICK / NO MAILBOX WAKE PATH line asks for it back at the next live child. Off restores the always-armed cron."
-value = { section = "devswarm", key = "wakeCronOnlyWithChild", env = "ANTIHALL_DEVSWARM_WAKE_CRON_ONLY_WITH_CHILD", default = true }
-
-[devswarm_role.msg_wake_claude_parent_nocron]
-doc = "The mailbox-wake text of a claude Primary while devswarm.wakeCronOnlyWithChild is on (placeholders {watcher}, {expiry}): the Monitor wake-watch alone. The cron comes only with a live child, ordered by the wake line."
-value = '''
- MAILBOX WAKE (do this NOW, on your FIRST turn): arm the `Monitor` tool as your wake path: first check whether a mailbox-wake Monitor is already armed so you never arm a second one (double-arming causes duplicate wakes; the watcher script also self-guards with a lock, but do not rely on that alone). If none is armed, call `Monitor` with command `{watcher}` and a description like "devswarm mailbox wake watcher": max `timeout_ms`{expiry}. Every line it prints on stdout becomes a transcript event, waking this session even while fully idle. A first line starting `[wake-watch] REFUSED TO ARM` means you do NOT have this coverage — do not assume you do. Do NOT create a mailbox cron (`CronCreate` running `inbox tick`) now: with no child workspace alive each tick is a full model turn that finds nothing. When a child workspace is alive, a NO MAILBOX TICK or NO MAILBOX WAKE PATH line tells you to create it; when none is alive any more, one line tells you to delete it.'''
-
-[devswarm_role.msg_expiry_nocron]
-doc = "The monitor-expiry clause while devswarm.wakeCronOnlyWithChild is on: no cron tick exists to re-arm it, and an inline re-arm would wake an empty session every 30 minutes."
-value = '''
-. Do NOT re-arm inline when it emits its final/expired event while no child workspace is alive — reply in one line and stop; the NO MAILBOX WAKE PATH line re-arms it once a child is alive'''
-
-[devswarm_role.cron_ctl_fresh_sources]
-doc = "The SessionStart `source` values of a session that starts with no mailbox cron (a new session; a resumed, cleared or compacted one lives in a process that may still hold a cron armed earlier, since cron jobs are session-process-only). Such a session is recorded as cron-less, so it is not ordered to delete a cron it never had."
-value = ["startup"]
-
-[devswarm_role.cron_charset]
-doc = "The only characters a cron field may contain (anything else would let the setting inject text into the directive)."
-value = "0123456789*/,-"
-
-[devswarm_role.cron_fields]
-doc = "How many whitespace-separated fields a valid cron schedule has."
-value = 5
-min = 1
-max = 10
-
-[devswarm_role.id_extra_chars]
-doc = "Characters besides ASCII letters and digits that a workspace id may contain."
-value = "._-"
-
-[devswarm_role.id_placeholder]
-doc = "What the injected commands name when the workspace id is absent or unsafe."
-value = "<DEVSWARM_BUILDER_ID>"
-
-[devswarm_role.hooks_dir]
-doc = "The plugin's hooks directory, relative to the plugin root; the Node hooks resolve their own location from it (real path)."
-value = "hooks"
-
-[devswarm_role.out_prefix]
-doc = "The SessionStart hook output up to the directive text (host protocol; the text follows as a JSON string)."
-value = '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":'
-
-[devswarm_role.out_suffix]
-doc = "The SessionStart hook output after the directive text."
-value = '}}'
-
-[devswarm_role.msg_base]
-doc = "The mesh-only messaging directive of a child workspace (placeholder {cli}: the DevSwarm CLI path)."
-value = '''
-💡 anti-hall · devswarm-comms: anti-hall's shared mesh store is this workspace's ONLY messaging channel for DevSwarm coordination — native hivecontrol send commands (`workspace message-*`) are BLOCKED. Report status: `{cli} heartbeat <id> --summary "<text>"`. Direct-message: `{cli} send --to-primary --message-file <path>` (or `--to <meshId>`). Check in: `{cli} roster`, `mesh read` (CONSUMES broadcasts — use `--peek` to check in without consuming), `inbox read-primary <id>` (read-only — then run the `ackCommand` it returns). RESTING state = keep polling the mesh — do not idle silently. Scope: COMMUNICATION ONLY; this never changes your assigned task. BLOCKED ON A DECISION? Never ask the human directly, never halt all work — a question parks ONE sub-task; keep working every other unblocked item. Send via `send --to-primary --question` (message = blocked/options/recommendation/DEFAULT you'll take/deadline). DEFAULT-AND-PROCEED: no reply by deadline -> take that default, proceed, and flag it LOUDLY as an explicit assumption in your report — never silently. Hard-stop ONLY for a destructive/irreversible action: park + report, do not guess a default. Ladder: child -> parent -> human, never child -> human, for questions YOU start; an owner (admin) broadcast or message is the one exception: answer it with `{cli} send --reply-to <seq> --message "<your answer>"` (it goes to the owner's mailbox). WHEN MERGED run `{cli} done --summary "..."` once; auto-archived after. If you have been idle with no active task for a while, proactively run `{cli} heartbeat <id> --summary "idle — reassign me a task or archive me"` so the parent orchestrator's task list stays honest instead of you sitting idle unnoticed. MESH STYLE: mesh messages are read by a human in a chat room. Write like a teammate, not a log: first line = the point, in **bold**; then 2-4 short bullets (options as **A)** / **B)**); no hashes, paths or raw counts unless asked: reference `file:line` or #PR instead of pasting; tag #question / #blocker; --urgency high only when it matters; reply to one-word asks with one word; no ack-only replies.'''
-
-[devswarm_role.msg_wake_other]
-doc = "The mailbox-wake text of a workspace whose agent is not claude (placeholders {cli}, {id}, {agent})."
-value = '''
- MAILBOX WAKE: this workspace runs `{agent}`, which has NO idle-wake primitive — once you go idle, nothing can wake you, so a message that lands after you stop waits for your next turn. Drain your mailbox at the START of every turn and again BEFORE you stop: first run `{cli} inbox pull {id}` (cheap, inline — imports anything waiting in your native queue) then `{cli} inbox count {id}` (both plain: no pipes/filters); if `unreadTotal` is 0 AND `meshGapWithheld` is NOT `true` AND `known` is NOT `false`, say so and stop — do NOT spawn a subagent; otherwise (either `unreadTotal` is greater than 0, or `meshGapWithheld` is `true`, or `known` is `false`), run `{cli} inbox read-primary {id}` (read-only; after handling, run the `ackCommand` it returns) (delegate to a subagent only if the payload is large — its ackCommand is the cursor-advancing step, matching devswarm-child-turn.js's own mesh-direct instruction; `inbox read` is a non-mutating peek and cannot clear the withheld gap) — if that reports `ok:false`, report the `reason` (and `storeUnavailableReason`/`storeUnavailableDetail` when present) in one line and stop (do not loop, do not spawn a subagent).'''
-
-[devswarm_role.msg_wake_claude]
-doc = "The mailbox-wake text of a claude workspace (placeholders {cli}, {watcher}, {id}, {cron}, {expiry})."
-value = '''
- MAILBOX WAKE (do this NOW, on your FIRST turn): call `CronList`. If ANY existing job already runs `inbox tick` for this workspace — any schedule, id, or partition UUID — that counts as present; do nothing, never create a second one. Only if ABSENT — never created, or auto-expired (recurring tasks self-delete 7 days after creation) — call `CronCreate` with schedule `{cron}` and a prompt that runs run `{cli} inbox tick {id} --child --quiet` (run plain: no pipes/filters) (with `--child` it first imports anything waiting in your native queue, then prints one line with the SAME unread/meshGap/known signal `inbox count` reports, and writes a liveness marker + refreshes your heartbeat — one command instead of pull+count); If its `watcherArmed` reads `false` (your Monitor lapsed at its 30-min cap; not `idle-skip`/`limit-skip`), re-arm: `Monitor` with `{watcher}` and timeout_ms 1800000 (without it the Monitor expires after the 5-minute default). if the printed line shows a mail count of 0 (its `wake` value when the line shows one, else its `unread` value) AND `meshGap false` AND `known` is NOT `false`, say so and stop — do NOT spawn a subagent; otherwise (either that mail count is greater than 0, or `meshGap` is `true`, or `known` is `false`), run `{cli} inbox read-primary {id}` (read-only; after handling, run the `ackCommand` it returns) (delegate to a subagent only if the payload is large — this is the cursor-advancing verb, matching devswarm-child-turn.js's own mesh-direct instruction; `inbox read` is a non-mutating peek and cannot clear the withheld gap) — if that reports `ok:false`, report the `reason` (and `storeUnavailableReason`/`storeUnavailableDetail` when present) in one line and stop (do not loop, do not spawn a subagent) and acts on anything unread. Cron jobs fire while this session is IDLE (each tick is a full turn) — this cron is now a 30-MINUTE FALLBACK cadence (cheaper than the pre-D13 5-minute default), NEVER disarmed — it is the only thing that will wake you to drain your mailbox once you go idle; a message that lands after you stop is otherwise never seen. ALSO arm the `Monitor` tool as your PRIMARY wake path (Cron above is the 30-minute FALLBACK — it still fires independently; Monitor is IN ADDITION, never instead): first check whether a mailbox-wake Monitor is already armed so you never arm a second one (double-arming causes duplicate wakes; the watcher script also self-guards with a lock, but do not rely on that alone). If none is armed, call `Monitor` with command `{watcher}` and a description like "devswarm mailbox wake watcher": max `timeout_ms`{expiry} — never two watchers at once. Every line it prints on stdout becomes a transcript event, waking this session even while fully idle, with far lower latency than the cron tick above. A first line starting `[wake-watch] REFUSED TO ARM` means you do NOT have this coverage — do not assume you do; the cron job above is still your only wake path.'''
-
-[devswarm_role.msg_base_parent]
-doc = "The mesh-only messaging directive of a Primary (placeholder {cli}: the DevSwarm CLI path)."
-value = '''
-💡 anti-hall · devswarm-comms: anti-hall's shared mesh store is this workspace's ONLY messaging channel for DevSwarm coordination — native hivecontrol send commands (`workspace message-*`) are BLOCKED. Direct-message: `{cli} send --to <meshId> --message-file <path>` (or `--broadcast` for every workspace). Check in: `{cli} roster`, `mesh read` (CONSUMES broadcasts — use `--peek` to check in without consuming), `inbox read-primary <id>` (read-only — then run the `ackCommand` it returns). RESTING state = keep polling the mesh — do not idle silently. Scope: COMMUNICATION ONLY; this never changes your assigned task. BLOCKED-QUESTION REPLIES: a child's question means YOU decide from the plan context, replying via `send --to <meshId>`; escalate to the human only for a genuine human call (destructive/irreversible, scope-changing, unsafe to assume). Ladder: child -> parent -> human, never child -> human. An owner (admin) message is answered with `{cli} send --reply-to <seq> --message "<your answer>"`. Full verb list: `{cli} help --short`. MESH STYLE: mesh messages are read by a human in a chat room. Write like a teammate, not a log: first line = the point, in **bold**; then 2-4 short bullets (options as **A)** / **B)**); no hashes, paths or raw counts unless asked: reference `file:line` or #PR instead of pasting; tag #question / #blocker; --urgency high only when it matters; reply to one-word asks with one word; no ack-only replies.'''
-
-[devswarm_role.msg_wake_other_parent]
-doc = "The mailbox-wake text of a Primary whose agent is not claude (placeholders {cli}, {id}, {agent})."
-value = '''
- MAILBOX WAKE: this workspace runs `{agent}`, which has NO idle-wake primitive — once you go idle, nothing can wake you, so a message that lands after you stop waits for your next turn. Drain your mailbox at the START of every turn and again BEFORE you stop: first run `{cli} inbox count {id}` (run plain: no pipes/filters); if `unreadTotal` is 0 AND `meshGapWithheld` is NOT `true` AND `known` is NOT `false`, say so and stop — do NOT spawn a subagent; otherwise (either `unreadTotal` is greater than 0, or `meshGapWithheld` is `true`, or `known` is `false`), run `{cli} inbox read-primary {id}` (read-only; after handling, run the `ackCommand` it returns) (delegate to a subagent only if the payload is large) — if that reports `ok:false`, report the `reason` (and `storeUnavailableReason`/`storeUnavailableDetail` when present) in one line and stop (do not loop, do not spawn a subagent).'''
-
-[devswarm_role.msg_wake_claude_parent]
-doc = "The mailbox-wake text of a claude Primary (placeholders {cli}, {watcher}, {id}, {cron}, {expiry})."
-value = '''
- MAILBOX WAKE (do this NOW, on your FIRST turn): call `CronList`. If ANY existing job already runs `inbox tick` for this workspace — any schedule, id, or partition UUID — that counts as present; do nothing, never create a second one. Only if ABSENT — never created, or auto-expired (recurring tasks self-delete 7 days after creation) — call `CronCreate` with schedule `{cron}` and a prompt that runs run `{cli} inbox tick {id} --quiet` (run plain: no pipes/filters) (it prints a status line with the SAME unread/meshGap/known signal `inbox count` reports, and writes a liveness marker + refreshes your heartbeat — one command instead of pull+count); If its `watcherArmed` reads `false` (your Monitor lapsed at its 30-min cap; not `idle-skip`/`limit-skip`), re-arm: `Monitor` with `{watcher}` and timeout_ms 1800000 (without it the Monitor expires after the 5-minute default). if the FIRST printed line (any lines after it are an informational roster: ignore them here) shows a mail count of 0 (its `wake` value when the line shows one, else its `unread` value) AND `meshGap false` AND `known` is NOT `false`, say so and stop — do NOT spawn a subagent; otherwise (either that mail count is greater than 0, or `meshGap` is `true`, or `known` is `false`), run `{cli} inbox read-primary {id}` (read-only; after handling, run the `ackCommand` it returns) (delegate to a subagent only if the payload is large) — if that reports `ok:false`, report the `reason` (and `storeUnavailableReason`/`storeUnavailableDetail` when present) in one line and stop (do not loop, do not spawn a subagent) and acts on anything unread. Cron jobs fire while this session is IDLE (each tick is a full turn) — this cron is now a 30-MINUTE FALLBACK cadence (cheaper than the pre-D13 5-minute default), NEVER disarmed — it is the only thing that will wake you to drain your mailbox once you go idle; a message that lands after you stop is otherwise never seen. ALSO arm the `Monitor` tool as your PRIMARY wake path (Cron above is the 30-minute FALLBACK — it still fires independently; Monitor is IN ADDITION, never instead): first check whether a mailbox-wake Monitor is already armed so you never arm a second one (double-arming causes duplicate wakes; the watcher script also self-guards with a lock, but do not rely on that alone). If none is armed, call `Monitor` with command `{watcher}` and a description like "devswarm mailbox wake watcher": max `timeout_ms`{expiry} — never two watchers at once. Every line it prints on stdout becomes a transcript event, waking this session even while fully idle, with far lower latency than the cron tick above. A first line starting `[wake-watch] REFUSED TO ARM` means you do NOT have this coverage — do not assume you do; the cron job above is still your only wake path.'''
-
-[devswarm_role.msg_expiry_tick]
-doc = "The monitor-expiry clause when re-arming happens only from the cron tick."
-value = '''
-. Do NOT re-arm inline when it emits its final/expired event — reply in one line and stop; the next `inbox tick` cron turn re-arms it via `watcherArmed`'''
-
-[devswarm_role.msg_expiry_inline]
-doc = "The monitor-expiry clause when the monitor is also re-armed inline on its own expiry."
-value = '''
- + re-arm on its final/expired event'''
-
-[devswarm_role.engine_bin]
-doc = "The engine binary path agents run (the {bin} part of every DevSwarm command; callers shell-quote it, so a path with a space still runs). The {cli} text is the shell-quoted binary path then engine_verb. Placeholder: {home}."
-value = "{home}/.anti-hall/ah-engine/bin/ah-engine"
-
-[devswarm_role.engine_verb]
-doc = "The verb after the engine binary for every DevSwarm CLI command (the {verb} part, kept OUTSIDE the quotes around the binary path)."
-value = "mesh"
-
-[devswarm_role.watcher_verb]
-doc = "The verbs after the engine binary for the mailbox watcher (the {wverb} part; the {watcher} text is the shell-quoted binary path then these verbs)."
-value = "devswarm wake-watch --auto"
-
-
-# ---- devswarm-parent-gate past its early exits (checks/devswarm_role/pgate.rs; hooks/devswarm-parent-gate.js main) ----
-
-[devswarm_role.pg_devswarm_dir]
-doc = "The DevSwarm state directory under the home directory."
-value = ".anti-hall/devswarm"
-
-[devswarm_role.pg_dir_gate]
-doc = "The per-session loop-state directory of the parent gate (stateFileFor), under the DevSwarm directory."
-value = "parent-gate"
-
-[devswarm_role.pg_dir_summaries]
-doc = "The per-project summary projections, under the DevSwarm directory."
-value = "summaries"
-
-[devswarm_role.pg_dir_workspaces]
-doc = "The workspace descriptors, under the DevSwarm directory."
-value = "workspaces"
-
-[devswarm_role.pg_dir_escalation]
-doc = "The parked escalation notices, under the DevSwarm directory."
-value = "escalation-pending"
-
-[devswarm_role.pg_dir_liveness]
-doc = "The supervisor verdict files, under the DevSwarm directory."
-value = "liveness"
-
-[devswarm_role.pg_dir_archived]
-doc = "The anti-hall archived markers, under the DevSwarm directory."
-value = "archived"
-
-[devswarm_role.pg_dir_archive_ignore]
-doc = "The owner archive-ignore opt-outs, under the DevSwarm directory."
-value = "archive-ignore"
-
-[devswarm_role.pg_dir_cursors]
-doc = "The legacy cursor files, under the DevSwarm directory."
-value = "cursors"
-
-[devswarm_role.pg_dir_stray]
-doc = "The straying-plan states, under the DevSwarm directory."
-value = "stray"
-
-[devswarm_role.pg_dir_drain]
-doc = "The in-flight drain markers, under the DevSwarm directory."
-value = "drain"
-
-[devswarm_role.pg_ignore_file]
-doc = "The nag-ignore list, under the DevSwarm directory."
-value = "ignore.json"
-
-[devswarm_role.pg_journal_dir]
-doc = "The journal backend directory of a store (inferBackendFromDisk)."
-value = "journal"
-
-[devswarm_role.pg_base_suffix]
-doc = "The suffix of a legacy baseline cursor file."
-value = "#base.json"
-
-[devswarm_role.pg_inst_infix]
-doc = "The infix of a legacy per-instance cursor file."
-value = "#inst-"
-
-[devswarm_role.pg_ident_unsure_id]
-doc = "The partition id the Primary's Stop gate names when the work tree around its directory could not be resolved exactly (a nested checkout git did not answer for): the gate blocks on an unreadable own mailbox under this id instead of passing."
-value = "primary-unresolved"
-
-[devswarm_role.pg_no_session]
-doc = "The state-file name used when the payload has no session id (stateFileFor)."
-value = "nosession"
-
-[devswarm_role.pg_poke_prefix]
-doc = "The text prefix of a system poke row, never real unread."
-value = "[Primary poke]"
-
-[devswarm_role.pg_broadcast]
-doc = "The message type a broadcast row carries (isBroadcastRow)."
-value = "broadcast"
-
-[devswarm_role.pg_status_stale]
-doc = "The stale verdict status."
-value = "stale"
-
-[devswarm_role.pg_status_escalated]
-doc = "The escalated verdict status."
-value = "escalated"
-
-[devswarm_role.pg_repos_root_marker]
-doc = "A worktree under this path segment is a DevSwarm-app workspace the supervisor active-list cache can archive (DEVSWARM_REPOS_ROOT_RE)."
-value = "/.devswarm/repos/"
-
-[devswarm_role.pg_id_key_prefix]
-doc = "The family key of a row whose worktree resolves to no mesh id (familyKeyOf)."
-value = "id:"
-
-[devswarm_role.pg_err_own_no_key]
-doc = "Stderr line when this Primary's own descriptor has no inbox and no store count: {id}."
-value = "⚠️ anti-hall · devswarm-parent-gate: workspace {id} (this Primary) unread count could not be determined (no resolvable project key); not blocking\n"
-
-[devswarm_role.pg_err_archived_unread]
-doc = "Stderr line counting archived families that still hold unread mail: {n}."
-value = "💡 anti-hall · devswarm-parent-gate: {n} archived workspace(s) still have unread mail (ignored)\n"
-
-[devswarm_role.pg_kind_parked]
-doc = "The block kind of an escalation notice the supervisor could not deliver to the Primary (parked in escalation-pending/)."
-value = "parked"
-
-[devswarm_role.pg_parked_segment]
-doc = "The parked-escalation text of the Stop gate and the Primary's per-turn injection (parkedEscalationSegment): {n} notices, {kids} the escalated children (JSON texts), {id} the Primary, {cli} the DevSwarm launcher."
-value = "⚠️ anti-hall · devswarm-escalations: not delivered ({n}): the supervisor escalated {kids} (idle — reassign or archive), but this Primary ({id}) is not registered in the mesh store (or its lock was busy), so the notice is PARKED. Run `{cli} register-primary` — the next supervisor sweep then delivers it."
-
-[devswarm_role.pg_parked_kid_sep]
-doc = "What separates the escalated children in the parked-escalation text."
-value = ", "
-
-[devswarm_role.pg_kind_flagged]
-doc = "The block kind of children the last roster flagged (#844 item 4: straying, stale progress, long-unpushed commits; devswarm_parent.dir_flags)."
-value = "flagged"
-
-[devswarm_role.pg_flagged_text]
-doc = "The parent Stop-gate text for flagged children. Placeholders: {n}, {list} (devswarm_parent.flag_item entries)."
-value = "⚠️ {n} workspace(s) flagged in the roster: {list}. Ask each one (mesh send) what blocks it, then decide: continue, split, push or archive."
-
-[devswarm_role.pg_flagged_seen_prefix]
-doc = "File-name prefix of the per-session record of the flagged set the parent Stop gate already blocked on (devswarm_parent.dir_flags/<prefix><session hash>.json): the same set blocks once per session, then is a notice."
-value = "gate-seen-"
-
-[devswarm_role.pg_flagged_seen_max]
-doc = "How many flagged-child signatures the per-session gate-seen record keeps (oldest dropped first, never fewer than the set flagged right now): a child seen again with the same reasons is a notice, not a block."
-value = 8
-min = 1
-max = 256
-
-[devswarm_role.pg_flagged_notice]
-doc = "The stderr notice of a flagged set the parent Stop gate already blocked on this session. Placeholder: {n}."
-value = "anti-hall: {n} workspace(s) still flagged in the roster (already raised this session; they clear when the child reports or pushes)."
-
-[devswarm_role.pg_parked_joiner]
-doc = "What joins the parked-escalation text to the block reason."
-value = "\n\n"
-
-[devswarm_role.pg_reason_parked_only]
-doc = "The block reason body when only a parked escalation holds the turn (no family, question or truncation)."
-value = "DevSwarm Stop gate."
-
-[devswarm_role.pg_kind_mailbox]
-doc = "The block kind of the Primary's own family."
-value = "mailbox"
-
-[devswarm_role.pg_kind_children]
-doc = "The block kind of a child family."
-value = "children"
-
-[devswarm_role.pg_sig_prefix]
-doc = "Prefix of the hashed block-kind signature."
-value = "devswarm-parent:"
-
-[devswarm_role.pg_decision_block]
-doc = "The Stop decision word of a block."
-value = "block"
-
-[devswarm_role.pg_skip_cmd]
-doc = "The override command: {cli} (the shell-quoted engine binary path only), {verb}, {guard}."
-value = "{cli} {verb} skip {guard}"
-
-[devswarm_role.pg_skip_ttl]
-doc = "Appended to the override command."
-value = " (15-min TTL)"
-
-[devswarm_role.pg_wake_tick]
-doc = "The tick command of the wake re-verify line: {id}, {verb}. $CLI holds the quoted binary path only; the verb follows it."
-value = "`\"$CLI\" {verb} inbox tick {id} --quiet`"
-
-[devswarm_role.pg_wake_watch]
-doc = "The watcher part of the wake re-verify line: {watcher} (the double-quoted binary path only), {wverb}. The Monitor command names the path itself, not a shell variable, so cache-ttl-wait-guard sees the engine's own watcher (GH #965)."
-value = "; `Monitor` on `{watcher} {wverb}` armed with timeout_ms 1800000 (never two)"
-
-[devswarm_role.pg_wake_line]
-doc = "The mailbox-wake re-verify line: {cli}, {cron}, {tick}, {watch}, {id}."
-value = " MAILBOX WAKE CHECK (CLI={cli}): CronList must show `{cron}` running {tick}{watch}. If missing, re-run `\"$CLI\" {verb} wake-directive {id}`."
-
-[devswarm_role.pg_frame_head]
-doc = "First line of the framed block (block-message.js frame): {guard}, {headline}."
-value = "⛔ {guard}: {headline}"
-
-[devswarm_role.pg_frame_why]
-doc = "Label of the why line."
-value = "Why: "
-
-[devswarm_role.pg_frame_instead]
-doc = "Label of the first body paragraph."
-value = "Do instead: "
-
-[devswarm_role.pg_frame_indent]
-doc = "Indent of the further body paragraphs."
-value = "  "
-
-[devswarm_role.pg_frame_override]
-doc = "Label of the override line."
-value = "Override (only if the user explicitly asked): "
-
-[devswarm_role.pg_headline]
-doc = "Headline of the block."
-value = "workspace duties need attention before stopping."
-
-[devswarm_role.pg_why]
-doc = "Why line of the block."
-value = "Unanswered questions or unread mail would be dropped if this turn ended now."
-
-[devswarm_role.pg_reason_default]
-doc = "Label of an unknown-inbox reason not in reason_labels."
-value = "inbox status could not be confirmed"
-
-[devswarm_role.pg_you]
-doc = "Marks the Primary's own row."
-value = " (you)"
-
-[devswarm_role.pg_bit_unread]
-doc = "Unread count of a row: {n}."
-value = "{n} unread"
-
-[devswarm_role.pg_inbox_unreadable]
-doc = "Label of an unknown row without members."
-value = "inbox unreadable"
-
-[devswarm_role.pg_more_unknown]
-doc = "More unknown members than shown: {n}."
-value = " (+{n} more)"
-
-[devswarm_role.pg_cached]
-doc = "Marks an own count read from the summary cache."
-value = "cached"
-
-[devswarm_role.pg_and_more]
-doc = "More rows than shown: {n}."
-value = " (and {n} more)"
-
-[devswarm_role.pg_escalation]
-doc = "The escalation text: {shown}, {times}, {intent}, {archive}."
-value = "Escalation: this neglect signature ({shown}) has been forced-acknowledged {times} times with no observed resolution{intent} — a human should look. This will not repeat automatically after this message. {archive}Next step: run `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox peek-primary <id>` for each flagged id; if it shows unreadCount 0, the gate's count disagrees with the inbox: report it (`~/.anti-hall/ah-engine/bin/ah-engine defect`) with both numbers instead of acknowledging again. Escape hatch: the user may direct a skip via ~/.anti-hall/skip.json (\"devswarm-parent-gate\")."
-
-[devswarm_role.pg_escalation_intent]
-doc = "Escalation note when a stated intent was on file."
-value = " (a stated intent was on file for this exact condition, but the absolute backstop was still reached)"
-
-[devswarm_role.pg_escalation_archive]
-doc = "Escalation note when every flagged child is done (all required gates set: archive-ready, nothing left to lose)."
-value = "Every flagged child is done (all required gates set): archive them (`~/.anti-hall/ah-engine/bin/ah-engine mesh archive <id>`) instead of acknowledging again. "
-
-[devswarm_role.pg_escalation_idle]
-doc = "Escalation note when a flagged child is idle but not done: its worktree may hold uncommitted, unpushed or unmerged work, so archiving would drop it."
-value = "A flagged child is idle with unfinished work (not done, merged and tested): do NOT archive it, that drops its uncommitted or unpushed code. Wake or message it (`~/.anti-hall/ah-engine/bin/ah-engine mesh send --to <id> ...`) and ask for its status. "
-
-[devswarm_role.pg_guard_held]
-doc = "Note when a flagged child was last stopped by anti-hall's own coordinator-work-guard: {ids}. Such a pass is not counted as neglect."
-value = "Held by anti-hall, not neglected: {ids} last hit the coordinator-work-guard block (it clears by itself); this pass is not counted toward the forced-acknowledgement limit. Message the child to continue. "
-
-[devswarm_role.pg_guard_block_window_ms]
-doc = "How recent a child's last coordinator-work-guard block must be (milliseconds) for the parent gate to attribute its stall to the guard instead of to the Primary's neglect."
-value = 1800000
-min = 0
-
-[devswarm_role.pg_neglect]
-doc = "The neglect line: {n}, {shown}, {more}."
-value = "Neglect: {n} workspace(s) still need attention before this Primary turn ends: {shown}{more}. "
-
-[devswarm_role.pg_flag_archived]
-doc = "Contributor flag."
-value = "archived"
-
-[devswarm_role.pg_flag_app_archived]
-doc = "Contributor flag."
-value = "app-archived"
-
-[devswarm_role.pg_flag_gone]
-doc = "Contributor flag."
-value = "worktree-gone"
-
-[devswarm_role.pg_attr_drain]
-doc = "How a contributor is drained: {id}."
-value = " — clear via `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox ack {id} --ack-as-owner`"
-
-[devswarm_role.pg_attribution]
-doc = "Attribution of a family's count: {id}, {n}, {parts}."
-value = "ATTRIBUTION for {id} ({n} total): {parts}. "
-
-[devswarm_role.pg_own_unknown]
-doc = "The own-summary-unreadable segment: {id}."
-value = "YOUR OWN inbound status could not be confirmed (own-summary unreadable or corrupt — possibly a daemon problem) — treat this as UNKNOWN, not \"no messages\". Check explicitly via `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox read-primary {id}` (then its `ackCommand`; and `~/.anti-hall/ah-engine/bin/ah-engine mesh healthcheck` / `~/.anti-hall/ah-engine/bin/ah-engine mesh logs` to check the daemon) before assuming there is nothing pending. "
-
-[devswarm_role.pg_twins]
-doc = "The merged-twin note: {n}, {s}, {list}."
-value = "NOTE — the unread count above includes {n} same-worktree twin descriptor{s} registered under a different id ({list}) — this is the SAME identity as this Primary under a duplicate registration, not a separate child. Inspect/drain each via `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox read <id>` (read-only, safe from any worktree). "
-
-[devswarm_role.pg_twin_more]
-doc = "More twins than shown: {n}."
-value = " and {n} more"
-
-[devswarm_role.pg_plural_s]
-doc = "Plural suffix."
-value = "s"
-
-[devswarm_role.pg_foreign]
-doc = "The foreign-project note: {ids}, {verb}."
-value = "NOTE — {ids} {verb} registered under a DIFFERENT project (their worktree no longer resolves), so `inbox peek-primary` will refuse them with project-context-mismatch. Read that backlog with `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox read <id>` instead — it is read-only, works from any project, and shows the durable-inbox messages counted above. "
-
-[devswarm_role.pg_verb_is]
-doc = "Singular verb."
-value = "is"
-
-[devswarm_role.pg_verb_are]
-doc = "Plural verb."
-value = "are"
-
-[devswarm_role.pg_verb_has]
-doc = "Singular verb."
-value = "has"
-
-[devswarm_role.pg_verb_have]
-doc = "Plural verb."
-value = "have"
-
-[devswarm_role.pg_gone]
-doc = "The gone-worktree note: {ids}, {verb}."
-value = "NOTE — {ids} {verb} a GONE worktree at its recorded path — this cannot be cleared by cd-ing in. WARNING: a MOVED (not retired) worktree reads exactly the same way — this is a path-existence check only, not proof the workspace is dead — and `--ack-as-owner` bypasses ownership with no liveness check of its own, so do not apply it on this signal alone. FIRST inspect with `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox read <id>` (read-only, works from any project/cwd, and will NOT clear this block either way) to see what is actually pending. Only once you have CONFIRMED the workspace is genuinely retired (not just relocated), clear it with `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox ack <id> --ack-as-owner` — the sanctioned cross-workspace-ack override for a confirmed-dead workspace's backlog. "
-
-[devswarm_role.pg_inspect]
-doc = "The inspect hint when a child has unread."
-value = "INSPECT the unread backlog via `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox peek-primary <id>` (read-only — does not advance any cursor) to see what is pending for each workspace, then follow up with that workspace as needed; a workspace's own cursor is only advanced by that workspace reading its own inbox, never by this Primary. "
-
-[devswarm_role.pg_dir_heartbeats]
-doc = "The workspace heartbeat files, under the DevSwarm directory."
-value = "heartbeats"
-
-[devswarm_role.pg_err_uncorroborated]
-doc = "The stderr line for a stale or escalated verdict with nothing to corroborate it (no pending flag, no unread mail, no unanswered question): {id}, {status}."
-value = "⚠️ anti-hall · devswarm-parent-gate: workspace {id} verdict is '{status}' but uncorroborated (no pending unread, no unanswered question); not blocking\n"
-
-[devswarm_role.pg_stale_note]
-doc = "The reason paragraph when a blocking workspace carries a stale or escalated verdict."
-value = "A stale child is wedged (claude-code#39755); an escalated one already exhausted the automatic poke and needs a human — attend to it (on-demand devswarm-recover for a confirmed wedge, or reassign/archive). "
-
-[devswarm_role.pg_tail]
-doc = "The closing sentence of the reason."
-value = "If this is intentional, say so explicitly. Escape hatch: the user may direct a skip via ~/.anti-hall/skip.json (\"devswarm-parent-gate\")."
-
-[devswarm_role.pg_q_max_shown]
-doc = "Unanswered questions named (asker and age) in the reason and its question escalation before the rest is counted (buildUnansweredSegment)."
-value = 5
-
-[devswarm_role.pg_q_sep]
-doc = "The separator between the questions named in the reason and in the question escalation."
-value = "; "
-
-[devswarm_role.pg_q_item]
-doc = "One unanswered question in the reason: {from} (the asker), {age} (its approximate age)."
-value = "{from} ({age})"
-
-[devswarm_role.pg_q_unanswered]
-doc = "The unanswered-questions segment of the reason (buildUnansweredSegment): {s} (the plural mark), {items}, {more}."
-value = "UNANSWERED QUESTION{s} — {items}{more}: reading it via `inbox read-primary` (and running its `ackCommand`) is NOT sufficient to clear this. You must DECIDE from context and REPLY: `send --to <id> --message-file <path>` (or --message-stdin). "
-
-[devswarm_role.pg_q_plural]
-doc = "The plural mark of the unanswered-questions segment when more than one question is unanswered."
-value = "S"
-
-[devswarm_role.pg_q_unknown_sender]
-doc = "The asker named for a question that carries no sender."
-value = "unknown sender"
-
-[devswarm_role.pg_q_truncated]
-doc = "The truncated-question-list segment of the reason (buildTruncatedSegment): {kept}, {dropped}, {cap} from the summary's pendingQuestionsTruncated."
-value = "PENDING QUESTIONS LIST TRUNCATED — {kept} sender(s) shown, {dropped} more sender(s) with an unanswered question are NOT shown (cap {cap}). The true unanswered count is HIGHER than what this message can list. This is not resolvable by replying to only the senders named below — check `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox read-primary` (read-only; its `ackCommand` acks) / registry state directly. "
-
-[devswarm_role.pg_q_truncated_unknown]
-doc = "The figure shown in the truncated segment for a count the summary does not carry as a finite number."
-value = "?"
-
-[devswarm_role.pg_q_informational]
-doc = "The retired-sender segment of the reason (buildInformationalSegment): {ids}, the distinct senders."
-value = "INFORMATIONAL — question from retired sender {ids} — no repliable target; inspect with `inbox messages <id>`, ack with `inbox ack <id> --ack-as-owner` after reading (use the sender id above as <id>). This is NOT counted in the unanswered figures above and never blocks on its own. "
-
-[devswarm_role.pg_q_informational_sep]
-doc = "The separator between the retired senders named in the informational segment."
-value = ", "
-
-[devswarm_role.pg_q_escalation]
-doc = "The question-ceiling escalation text (buildReason with qEscalateTimes): {what}, {times}."
-value = "Escalation: {what} has forced-blocked this Stop {times} times with no reply sent — a human should look. This will not repeat automatically after this message (the question itself is still tracked and unresolved). Escape hatch: the user may direct a skip via ~/.anti-hall/skip.json (\"devswarm-parent-gate\")."
-
-[devswarm_role.pg_q_escalation_truncated]
-doc = "What the question escalation names when the question list is truncated."
-value = "a truncated set of unanswered questions"
-
-[devswarm_role.pg_q_escalation_from]
-doc = "What the question escalation names otherwise: {who} (the askers), {more}."
-value = "unanswered question(s) from {who}{more}"
-
-[devswarm_role.pg_q_sig_field_sep]
-doc = "The character code of the separator between a question's sender and time in the question-set signature (qSig): NUL."
-value = 0
-
-[devswarm_role.pg_q_sig_row_sep]
-doc = "The character code of the separator between the questions of the question-set signature (qSig): the unit separator."
-value = 31
-
-[devswarm_role.pg_age_unknown]
-doc = "The age of a question whose time is not a finite past time (approxAge)."
-value = "unknown age"
-
-[devswarm_role.pg_age_under_min]
-doc = "The age of a question under a minute old (approxAge)."
-value = "<1m ago"
-
-[devswarm_role.pg_age_min]
-doc = "The age of a question under an hour old: {n} minutes (approxAge)."
-value = "{n}m ago"
-
-[devswarm_role.pg_age_hour]
-doc = "The age of a question under a day old: {n} hours (approxAge)."
-value = "{n}h ago"
-
-[devswarm_role.pg_age_day]
-doc = "The age of an older question: {n} days (approxAge)."
-value = "{n}d ago"
-
-[devswarm_role.pg_min_per_hour]
-doc = "Minutes in an hour (approxAge)."
-value = 60
-
-[devswarm_role.pg_hour_per_day]
-doc = "Hours in a day (approxAge)."
-value = 24
-
-[devswarm_role.pg_reason_labels]
-doc = "The label of each unknown-inbox reason (reasonLabel)."
-value = { "no-inbox-path" = "descriptor has no inboxPath", "no-cursor-path" = "descriptor has no cursorPath", "inbox-missing" = "inbox file missing", "inbox-unreadable" = "inbox file unreadable", "cursor-missing" = "cursor file missing", "cursor-unreadable" = "cursor unreadable/corrupt", "cursor-invalid" = "cursor value invalid", "own-summary-unreadable" = "own-summary unreadable/corrupt", "own-cache-stale" = "own-summary cache predates this reader's live position (live recheck unresolved)", "read-threw" = "inbox read raised an error", "store-read-error" = "mesh store unreadable (unread count UNKNOWN)", "reader-cursors-unreadable" = "read positions (reader_cursors) unreadable (unread count UNKNOWN)", "store-read-threw" = "mesh store read raised an error (unread count UNKNOWN)" }
-
-[devswarm_role.pg_set_held]
-doc = "Setting devswarm.heldPartitions: owner-held partition ids. The engine answers only while it is unset everywhere (an empty set)."
-value = { section = "devswarm", key = "heldPartitions", env = "ANTIHALL_DEVSWARM_HELD_PARTITIONS", option = "", default = "" }
-
-[devswarm_role.pg_set_cap]
-doc = "forced acknowledgements per blocking signature before the one escalation (Node clamps it to 2..5). The engine answers only while it is unset, with this default."
-value = { section = "devswarm", key = "parentGateCap", env = "ANTIHALL_DEVSWARM_PARENT_GATE_CAP", option = "", default = 3 }
-
-[devswarm_role.pg_set_busy_fresh]
-doc = "minutes a child's transcript counts as fresh for the busy test. The engine answers only while it is unset, with this default."
-value = { section = "devswarm", key = "parentGateBusyFreshMin", env = "ANTIHALL_DEVSWARM_PARENT_GATE_BUSY_FRESH_MIN", option = "", default = 5 }
-
-[devswarm_role.pg_set_busy_max_age]
-doc = "minutes of the oldest unread past which even a busy child blocks. The engine answers only while it is unset, with this default."
-value = { section = "devswarm", key = "parentGateBusyMaxAgeMin", env = "ANTIHALL_DEVSWARM_PARENT_GATE_BUSY_MAX_AGE_MIN", option = "", default = 60 }
-
-[devswarm_role.pg_set_grace]
-doc = "minutes a fresh unread message is still in flight and not neglect. The engine answers only while it is unset, with this default."
-value = { section = "devswarm", key = "parentGateNeglectGraceMin", env = "ANTIHALL_DEVSWARM_PARENT_GATE_NEGLECT_GRACE_MIN", option = "", default = 1 }
-
-[devswarm_role.pg_set_neglect_min]
-doc = "unread messages a not-busy child may hold without a block. The engine answers only while it is unset, with this default."
-value = { section = "devswarm", key = "parentGateNeglectMinUnread", env = "ANTIHALL_DEVSWARM_PARENT_GATE_NEGLECT_MIN_UNREAD", option = "", default = 0 }
-
-[devswarm_role.pg_ms_per_min]
-doc = "Milliseconds in a minute (the gate's minute settings and its age lines)."
-value = 60000
-
-[devswarm_role.pg_err_busy]
-doc = "Stderr line for a busy child with queued mail: {id}, {n} messages, {age} (the age phrase, or empty)."
-value = "⚠️ anti-hall · devswarm-parent-gate: {id}: busy, {n} queued{age}\n"
-
-[devswarm_role.pg_err_busy_age]
-doc = "The age phrase of that line: {m} minutes."
-value = " (oldest {m}m)"
-
-[devswarm_role.pg_err_grace]
-doc = "Stderr line for mail too young to count as neglect: {id}, {n} messages, {s} seconds."
-value = "⚠️ anti-hall · devswarm-parent-gate: {id}: {n} unread — awaiting child pickup ({s}s)\n"
-
-[devswarm_role.pg_waiting_line]
-doc = "The line for a child waiting on a human: {title}, {q} (the question phrase, or empty)."
-value = "{title}: waiting on a human answer in its own session{q}\n"
-
-[devswarm_role.pg_waiting_q]
-doc = "The question phrase of that line: {q}."
-value = " — \"{q}\""
-
-[devswarm_role.pg_busy_stale_line]
-doc = "The line for a busy child that has not read its mail: {title}, {m} minutes."
-value = "{title}: busy but hasn't read mail in {m}m\n"
-
-[devswarm_role.pg_title_fmt]
-doc = "A workspace's display name: {name}, {short} (the id's first characters)."
-value = "{name} ({short})"
-
-[devswarm_role.pg_short_id_len]
-doc = "Characters of an id in its display name."
-value = 8
-
-[devswarm_role.pg_dir_names]
-doc = "The directory of cached workspace display names under the DevSwarm state directory."
-value = "names"
-
-[devswarm_role.pg_intent_multiplier]
-doc = "The larger budget of a stated intent: the cap times this (INTENT_ABSOLUTE_MULTIPLIER)."
-value = 5
-
-[devswarm_role.pg_max_shown]
-doc = "Rows, twins and ids named in the reason before the rest is counted."
-value = 5
-
-[devswarm_role.pg_max_unknown_shown]
-doc = "Unknown members named per row (MAX_UNKNOWN_MEMBERS_SHOWN)."
-value = 3
-
-[devswarm_role.pg_broadcast_fields]
-doc = "The row fields any of which naming the broadcast type marks a broadcast row (isBroadcastRow)."
-value = ["mtype", "type", "kind"]
-
-[devswarm_role.pg_dir_stray_seen]
-doc = "The straying warnings each Primary session was already shown (stray-seen/<sha1(session)>.json), under the DevSwarm directory."
-value = "stray-seen"
-
-[devswarm_role.pg_stray_seen_hash_len]
-doc = "Hex characters of the session hash that name a stray-seen file."
-value = 16
-min = 1
-max = 40
-
-[devswarm_role.pg_stray_seen_max]
-doc = "Most shown straying warnings a stray-seen file keeps (the oldest go first)."
-value = 200
-min = 1
-max = 100000
-
-[devswarm_role.pg_stray_seen_sep]
-doc = "Joins a straying signal's key and episode number in its shown-set key."
-value = "#"
-
-[devswarm_role.pg_stray_seen_jev]
-doc = "Ends a shown-set key whose warning carries Jev notes (a Jev note arriving later shows the warning once more)."
-value = "#jev"
-
-[devswarm_role.pg_stray_no_session]
-doc = "The session text hashed into the stray-seen file name when the Stop payload has no session id."
-value = "no-session"
-
-[devswarm_role.pg_stray_line_max]
-doc = "Straying warnings named on the one advisory line; the rest are counted."
-value = 3
-min = 1
-max = 100
-
-[devswarm_role.pg_stray_head]
-doc = "Starts the straying advisory line."
-value = "⚠️ anti-hall · devswarm-straying: "
-
-[devswarm_role.pg_stray_step]
-doc = "Between a warned workspace's title and its step number on the straying line."
-value = ": step "
-
-[devswarm_role.pg_stray_join]
-doc = "Joins the warnings on the straying line, and the Jev notes of one warning."
-value = "; "
-
-[devswarm_role.pg_stray_jev_open]
-doc = "Opens the Jev notes of a straying warning."
-value = " (Jev: "
-
-[devswarm_role.pg_stray_jev_close]
-doc = "Closes the Jev notes of a straying warning."
-value = ")"
-
-[devswarm_role.pg_stray_more_open]
-doc = "Opens the count of straying warnings past the line's cap."
-value = " (+"
-
-[devswarm_role.pg_stray_more_close]
-doc = "Closes the count of straying warnings past the line's cap."
-value = " more)"
-
-[devswarm_role.pg_stray_tail]
-doc = "Ends the straying advisory line."
-value = " — advisory (Jev notes are recommendations; your call); `~/.anti-hall/ah-engine/bin/ah-engine mesh correct <id>` sends the correction."
-
-[devswarm_role.pg_kind_wakepath]
-doc = "The block kind of the clean pass's mailbox-wake block (its loop-state signature is the hashed prefix and this kind)."
-value = "wakepath"
-
-[devswarm_role.pg_own_unread]
-doc = "The reason segment for the Primary's own unread mail. Placeholders: {n}, {id}."
-value = "YOU (the Primary) have {n} unread parent/peer message(s) — STOP and read them FIRST via `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox read-primary {id}` (read-only; after handling, run the `ackCommand` it returns). If `mesh inbox peek-primary {id}` shows unreadCount 0, the counts disagree: report it (`~/.anti-hall/ah-engine/bin/ah-engine defect`) rather than re-reading. "
-
-[devswarm_role.pg_live_resolved]
-doc = "Marks an own count the gate re-read live from this reader's own position in the store."
-value = "live-resolved"
-
-[devswarm_role.pg_urgent_levels]
-doc = "The summary entry urgencies (`urgencyMax`) that put the urgent prefix on the Primary's own-unread segment."
-value = ["urgent", "high"]
-
-[devswarm_role.pg_urgent_prefix]
-doc = "Put before the Primary's own-unread segment when its urgency is one of pg_urgent_levels."
-value = "URGENT — "
-
-[devswarm_role.pg_own_stale]
-doc = "The own-summary segment when the cached summary predates this reader's live position and the live recheck could not settle it: {id}."
-value = "YOUR OWN inbound status could not be confirmed: the cached summary predates this reader's live read position (own cursor caught up to or past what the summary last recorded), and a live recheck did not resolve it — treat this as UNKNOWN, not \"no messages\". Check explicitly via `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox count {id}` or `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox read-primary {id}` (then its `ackCommand`) before assuming there is nothing pending. "
-
-[devswarm_role.pg_set_drain_ttl]
-doc = "Setting devswarm.drainTtlMs: milliseconds an in-flight drain marker stays fresh. The engine answers only while it is unset, with this default."
-value = { section = "devswarm", key = "drainTtlMs", env = "ANTIHALL_DEVSWARM_DRAIN_TTL_MS", option = "", default = 600000 }
-
-[devswarm_role.pg_drain_tag]
-doc = "A first reason line that already carries this tag gets no drain-notice prefix."
-value = " anti-hall · "
-
-[devswarm_role.pg_drain_prefix]
-doc = "Put before the first reason line of the drain notice (stderr) unless it carries pg_drain_tag."
-value = "⚠️ anti-hall · devswarm-parent-gate: "
-
-[devswarm_role.pg_drain_suffix]
-doc = "Ends the drain notice: the Stop is not blocked while this session's drain marker is fresh."
-value = " — not blocking (in-flight drain marker fresh for this session)\n"
-
-[devswarm_role.seat_handover_re]
-doc = "A handover file name the Primary seat check counts when it names the newest handover of a worktree (HANDOVER.md or HANDOVER-<n>.md)."
-value = "^HANDOVER(?:-(\\d+))?\\.md$"
-
-[devswarm_role.seat_heartbeat_stale_ms]
-doc = "A Primary anchor whose heartbeat is older than this has a closed session when the sessions directory cannot be read (SEAT_HEARTBEAT_STALE_MS)."
-value = 600000
-unit = "ms"
-min = 1000
-max = 86400000
-
-[devswarm_role.seat_notice_registered]
-doc = "The notice of a first-ever Primary registration: {id}."
-value = "💡 anti-hall · devswarm-primary-seat: registered Primary {id} for this worktree (first run — no prior anchor found)."
-
-[devswarm_role.seat_notice_adopted]
-doc = "The notice of a Primary seat adopted from a closed session: {id}, {holder} (the closed holder), {handover} (the handover sentence)."
-value = "💡 anti-hall · devswarm-primary-seat: adopted Primary {id} from {holder} (closed) — same identity, partitions and cursors; handover {handover}"
-
-[devswarm_role.seat_holder_unclaimed]
-doc = "How the notice names the holder of an unclaimed anchor."
-value = "an unclaimed anchor"
-
-[devswarm_role.seat_handover_none]
-doc = "The handover sentence when the worktree has no handover."
-value = "(none found for this worktree)."
-
-[devswarm_role.seat_handover_found]
-doc = "The handover sentence when the worktree has one: {path}."
-value = "{path} — read it first."
-
-[devswarm_role.seat_notice_conflict]
-doc = "The notice of a seat held by another live session: {holder}, {id}, {cli}."
-value = "⚠️ anti-hall · devswarm-primary-seat-conflict: Another live Primary session {holder} owns this worktree — continue here (it will be demoted) or switch to it? (Primary id {id}.) To continue here run `{cli} primary takeover`; to switch, close this session and use {holder}. Until you choose, mesh send/ack/spawn from this session are refused. Never two sessions sending as the same Primary."
-
-[devswarm_role.seat_notice_corrupt]
-doc = "The notice of an anchor descriptor that exists but cannot be parsed: {id}, {path}, {cli}."
-value = "⚠️ anti-hall · devswarm-primary-seat: the anchor descriptor for Primary {id} is corrupt/unparseable ({path}) — NOT re-registering over it. Inspect or repair that file, then run `{cli} primary takeover`."
-
-[devswarm_role.seat_notice_unknown]
-doc = "The notice of a recorded Primary session whose liveness cannot be verified: {holder}, {cli}."
-value = "⚠️ anti-hall · devswarm-primary-seat: could not verify whether session {holder} (the recorded Primary) is still running — NOT adopting. If it is closed, run `{cli} primary takeover`."
-
-[devswarm_role.seat_holder_unknown]
-doc = "How the notice names a recorded holder that is not known."
-value = "?"
-
-[devswarm_role.seat_notice_stale]
-doc = "The notice of a session resumed stale: {current}, {other} (the session active since), {until} (its last activity, ISO), {handover} (the handover clause)."
-value = "💡 anti-hall · devswarm-primary-seat: you resumed {current} but {other} was active until {until}{handover}. A `primary-<hash>` sender label is a worktree id, not proof of another Primary — never stand down on a label alone."
-
-[devswarm_role.seat_stale_handover]
-doc = "The clause naming the newest handover of the worktree in a stale-resume notice: {path}."
-value = "; newest handover for this worktree: {path}"
-
-[devswarm_role.seat_current_session]
-doc = "How the stale-resume notice names the current session when its id is not known."
-value = "this session"
-
-[devswarm_role.seat_notice_joiner]
-doc = "What joins the seat notices and the directive."
-value = "\n\n"
-
-[devswarm_role.seat_marker_shown]
-doc = "The count a fresh seat-conflict marker starts at."
-value = 1
-
-[devswarm_role.pg_short_instead]
-doc = "Compact guard message text."
-value = "resolve the pending workspace duties."
-
-[devswarm_role.pg_warning_what]
-doc = "Headline for the parent gate's detailed status advisories."
-value = "workspace status needs attention."
-
-[devswarm_role.pg_warning_instead]
-doc = "One action for the parent gate's detailed status advisories."
-value = "review the workspace status instructions."
-
-[devswarm_role.pg_sw_shared_count]
-doc = "Switch devswarm.parentGateSharedCount (default on): the parent gate counts the Primary's own unread mail with the ONE shared count `mesh inbox peek-primary` reports (own-family sends and wake rows left out, re-checked live even with no own reader row), and leaves a partition's own-family sends out of the descriptor count (GH #384). Off restores the old `max(countFor, messageCount - own)` projection, which can block on a stale count peek shows as 0."
-value = { section = "devswarm", key = "parentGateSharedCount", type = "boolean", env = "ANTIHALL_DEVSWARM_PARENT_GATE_SHARED_COUNT", option = "", default = true }
-
-[devswarm_role.pg_sw_provenance]
-doc = "Switch devswarm.noiseProvenance (default on): a `[Primary poke]` row is told apart by provenance, not by its text (GH #429). A store row is a poke mirror only when it carries no `mtype` (the native ingest writes none; every mesh send has one), an inbox-file line only when its resolved sender is a Primary id or none, so a child's message that merely starts with the same words counts as unread mail. Off restores the text-prefix rule."
-value = { section = "devswarm", key = "noiseProvenance", type = "boolean", env = "ANTIHALL_DEVSWARM_NOISE_PROVENANCE", option = "", default = true }
-
-[devswarm_role.pg_sw_pos_guard]
-doc = "Switch devswarm.unreadPositionGuard (default on): a saved store read position past the partition's message count is unknown (the gate keeps its cached count and does not pass a Stop on it), never 0 unread or an empty list (GH #429). Off restores the old read."
-value = { section = "devswarm", key = "unreadPositionGuard", type = "boolean", env = "ANTIHALL_DEVSWARM_UNREAD_POSITION_GUARD", option = "", default = true }
-
-[metric.mesh_unread_position_unknown]
-doc = "Unread counts reported unknown because the saved store read position was past the partition's message count, by site (count_for, union_of, shared_unread)."
-value = { kind = "counter", unit = "counts", labels = ["site"] }
-
-[metric.mesh_noise_lookalike_kept]
-doc = "Rows or lines that start with a system prefix (poke, wake) but carry a mail provenance (an mtype, or a non-Primary sender), so they were counted as unread mail, by kind."
-value = { kind = "counter", unit = "rows", labels = ["kind"] }
-
-[devswarm_role.pg_repeat_step]
-doc = "The concrete next step the repeated-block hint adds once to a repeated parent-gate block (repeat.allowed_keys)."
-value = "`~/.anti-hall/ah-engine/bin/ah-engine mesh inbox peek-primary <id>`; if it shows unreadCount 0 the gate's count disagrees: report it (`~/.anti-hall/ah-engine/bin/ah-engine defect`) instead of re-reading."
-
-[metric.devswarm_parent_gate_fired]
-doc = "Stop blocks the DevSwarm parent gate answered, by kind (block, escalation)."
-value = { kind = "counter", unit = "blocks", labels = ["kind"] }
-
-[metric.devswarm_parent_gate_suppressed]
-doc = "Parent-gate passes that did not block or dropped a count, by reason (escalated_quiet, drain, guard_held, version_stale, own_send, wake: an engine wake prompt in a child inbox, shared_count: a child count capped by the shared peek-primary count)."
-value = { kind = "counter", unit = "passes", labels = ["reason"] }
-
-[metric.devswarm_parent_gate_count_mismatch]
-doc = "Parent-gate mailbox counts where the old projection (messageCount - own cursor) was higher than the shared peek-primary count; the shared count was used (GH #384); also a child count the gate walk read above the shared count (defect 91ab5e1317e2)."
-value = { kind = "counter", unit = "counts", labels = [] }
-
-[devswarm_role.msg_wake_live]
-doc = "SessionStart text when the session heartbeat proves the agent-wake half is live. It does not prove mailbox coverage, which requires a live workspace watcher lock. Placeholders: {cron_part}. No duplicate agent-wake Monitor is requested."
-value = " AGENT WAKE: this session's agent-wake half is live. Keep it running. This heartbeat alone does not prove mailbox coverage; that requires a live workspace watcher lock. {cron_part}"
-
-[devswarm_role.msg_wake_live_nocron]
-doc = "Cron part of the live-watcher SessionStart text for a Primary whose mailbox cron is only needed while a child is alive."
-value = "Do NOT create a mailbox cron now; a NO MAILBOX TICK line asks for it when a live workspace needs it."
-
-[devswarm_role.msg_wake_live_cron]
-doc = "Cron fallback part of the live-watcher SessionStart text. Placeholders: {cron}, {cli}, {id}, {child}."
-value = "Use CronList; if no inbox tick job exists for this workspace, create schedule {cron} running `{cli} inbox tick {id}{child} --quiet`."
-
-[devswarm_role.wake_child_flag]
-doc = "The child-mode suffix of the inbox tick command in live-watcher SessionStart instructions."
-value = " --child"
 |AH-END

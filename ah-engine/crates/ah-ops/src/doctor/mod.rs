@@ -23,6 +23,7 @@
 //! verdicts, app-database view, delivery log, wake monitor; the report says so), the default repair rows that install or reap
 //! scheduler units, the leaked-unit and other store reports, and the flags `--prune-cache` and `--reclaim-ingest-lock` (each is
 //! reported when given; the Node doctor stays in place for them).
+mod codex_dead;
 mod ctxpct;
 mod detect;
 mod devswarm;
@@ -77,6 +78,8 @@ pub enum Fix {
     Private(PathBuf),
     /// Add the settings the edited defaults files lack (from the pristine copy, with a backup).
     Heal,
+    /// Remove the dead anti-hall entries of a project's Codex hook file (with a backup): the file, then the home directory.
+    CodexDead(PathBuf, String),
 }
 
 /// The findings of a run, in report order.
@@ -423,6 +426,11 @@ fn apply_fix(fix: &Fix, dry: bool, root: Option<&Path>) -> (&'static str, Result
                 if dry { Ok(msg) } else { crate::limits::ensure_private_dir(p).map(|()| msg).map_err(|e| e.to_string()) },
             )
         }
+        Fix::CodexDead(file, home) => {
+            let id = defaults::raw("doctor.fix_ids").str_field("codex_dead");
+            let done = codex_dead::clean(file, home, dry);
+            (id, done.map(|n| defaults::render("doctor_msg.fix_codex_dead", &[("n", &n), ("file", &file.display())])))
+        }
         Fix::Heal => {
             let id = defaults::raw("doctor.fix_ids").str_field("heal");
             let (Some(r), Some(report)) = (root.map(Path::to_path_buf).or_else(defaults::root), defaults::load_report()) else {
@@ -627,7 +635,8 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     rotate::section(&mut doc, &ctx);
     devswarm::section(&mut doc, &ctx, root_path);
     system::harness_section(&mut doc);
-    let absent: Vec<&str> = [detect::omc_section(&mut doc, &ctx), detect::codex_section(&mut doc, &ctx, root_path)].into_iter().flatten().collect();
+    let omc = detect::omc_section(&mut doc, &ctx);
+    let absent: Vec<&str> = [omc, detect::codex_section(&mut doc, &mut fixes, &ctx, root_path)].into_iter().flatten().collect();
     if !absent.is_empty() {
         doc.head(defaults::text("doctor_msg.head_integrations"));
         for note in absent {

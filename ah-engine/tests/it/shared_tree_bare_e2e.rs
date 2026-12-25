@@ -50,12 +50,12 @@ fn a_negation_in_the_clause_keeps_the_shared_tree_note_through_the_real_hook() {
         "Use ~/x as the working copy, not the session tree; fix hooks/foo.js and commit.",
     ] {
         let out = spawn_prompt(&h, true, prompt);
-        assert!(out.contains("another agent is already writing in this working tree"), "switch on, negated clause keeps the note: {prompt}: {out}");
+        assert!(out.contains("is already writing in"), "switch on, negated clause keeps the note: {prompt}: {out}");
     }
     for prompt in ["Use ~/x as the working copy; fix hooks/foo.js and commit.", "Do not push. Clone fresh into ~/x and build; fix hooks/foo.js and commit."] {
         assert_eq!(spawn_prompt(&h, true, prompt), "", "switch on, an affirmative clause is exempt: {prompt}");
         let off = spawn_prompt(&h, false, prompt);
-        assert!(off.contains("another agent is already writing in this working tree"), "switch off keeps the note: {prompt}: {off}");
+        assert!(off.contains("is already writing in"), "switch off keeps the note: {prompt}: {off}");
     }
 }
 
@@ -64,7 +64,7 @@ fn a_negation_in_the_clause_keeps_the_shared_tree_note_through_the_real_hook() {
 #[test]
 fn the_reviewed_class_inputs_keep_the_shared_tree_note_through_the_real_hook() {
     let h = scratch("bare-class");
-    let warn = "another agent is already writing in this working tree";
+    let warn = "is already writing in";
     for prompt in [
         "Do not (e.g. after testing) use ~/x as the working copy; fix hooks/foo.js and commit.",
         "Do not/never use ~/x as the working copy; fix hooks/foo.js and commit.",
@@ -87,7 +87,7 @@ fn the_reviewed_class_inputs_keep_the_shared_tree_note_through_the_real_hook() {
 #[test]
 fn an_uncertain_sentence_boundary_keeps_the_negated_shared_tree_note_through_the_real_hook() {
     let h = scratch("bare-bound");
-    let warn = "another agent is already writing in this working tree";
+    let warn = "is already writing in";
     let pairs = [
         ("Do not 'especially! Really' use ~/x as the working copy", "Do 'especially! Really' use ~/x as the working copy"),
         ("Do not **especially! Really** use ~/x as the working copy", "Do **especially! Really** use ~/x as the working copy"),

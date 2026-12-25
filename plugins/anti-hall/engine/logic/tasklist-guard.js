@@ -245,22 +245,24 @@ function tlScanWork(path, progressAbs, cx) {
 // A state stamp lands only once the reply was delivered (an undelivered nudge/block stays unsent and is sent again).
 function tlStamp(home, rel, text) { return ah.state.op(home, 'after_reply', rel, text); }
 
-function tlResume(home, sid, work, threshold, now) {
-  if (!home || !sid || work < threshold) return '';
+// {text, file (as the short line names it)} or null. Asked at the first Stop after the resume, whatever the work count.
+function tlResume(home, sid, now) {
+  if (!home || !sid) return null;
   var base = ah.cfg('paths.base_dir');
   var f = jx.read(home + '/' + base + '/' + tlT('resume_marker_prefix') + sid + '.json');
-  if (f.big) { ah.unable('tasklist-guard:resume_marker_big'); return ''; }
-  if (f.text === undefined) return '';
+  if (f.big) { ah.unable('tasklist-guard:resume_marker_big'); return null; }
+  if (f.text === undefined) return null;
   var m = jx.parse(f.text);
-  if (m.unsure) { ah.unable('tasklist-guard:resume_marker_unsure'); return ''; }
-  if (m.invalid || !m.v || typeof m.v.handoverFile !== 'string' || !m.v.handoverFile) return '';
+  if (m.unsure) { ah.unable('tasklist-guard:resume_marker_unsure'); return null; }
+  if (m.invalid || !m.v || typeof m.v.handoverFile !== 'string' || !m.v.handoverFile) return null;
   var h = jx.read(m.v.handoverFile);
-  if (h.text === undefined) { if (h.big) ah.unable('tasklist-guard:resume_handover_big'); return ''; }
-  if (h.text.indexOf(tlT('resume_verified_marker')) >= 0) return '';
+  if (h.text === undefined) { if (h.big) ah.unable('tasklist-guard:resume_handover_big'); return null; }
+  if (new RegExp(tlT('resume_verified_re'), 'm').test(h.text)) return null;
   var firedRel = base + '/' + tlT('resume_nudged_prefix') + sid + '.json';
-  if (ah.fs.kind(home + '/' + firedRel) !== null) return '';
-  if (!tlStamp(home, firedRel, JSON.stringify({ nudged: true, ts: now }))) return '';
-  return text.render(tlT('resume_text'), { file: m.v.handoverFile });
+  if (ah.fs.kind(home + '/' + firedRel) !== null) return null;
+  if (!tlStamp(home, firedRel, JSON.stringify({ nudged: true, ts: now }))) return null;
+  var file = m.v.handoverFile;
+  return { text: text.render(tlT('resume_text'), { file: file }), file: file.indexOf(home + '/') === 0 ? '~' + file.slice(home.length) : file };
 }
 
 function tlSafe(s) { return s.replace(/[^A-Za-z0-9_.-]/g, '_'); }
@@ -423,18 +425,19 @@ function tlOmcActive(p, home, now) {
   return false;
 }
 
-// The newest handover state file another session left today, as a path relative to the root.
-function tlPriorState(root, date, sid) {
-  var segs = tlT('handovers_dir').concat([date]), relDay = segs.join('/'), day = root + '/' + relDay;
-  var names = ah.fs.listDir(day);
-  if (names === null) return null;
+// The newest handover state file another session left today (local or UTC day folder), as a path relative to the root.
+function tlPriorState(root, days, sid) {
   var best = null, bestM = -1;
-  for (var i = 0; i < names.length; i++) {
-    var n = names[i];
-    if (n === sid || ah.fs.kind(day + '/' + n) !== 'dir') continue;
-    var sp = day + '/' + n + '/' + tlT('handover_state_file'), st = ah.fs.lstat(sp);
-    if (!st || st.kind !== 'file') continue;
-    if (st.mtimeMs > bestM) { bestM = st.mtimeMs; best = relDay + '/' + n + '/' + tlT('handover_state_file'); }
+  for (var d = 0; d < days.length; d++) {
+    var relDay = tlT('handovers_dir').concat([days[d]]).join('/'), day = root + '/' + relDay;
+    var names = ah.fs.listDir(day) || [];
+    for (var i = 0; i < names.length; i++) {
+      var n = names[i];
+      if (n === sid || ah.fs.kind(day + '/' + n) !== 'dir') continue;
+      var st = ah.fs.lstat(day + '/' + n + '/' + tlT('handover_state_file'));
+      if (!st || st.kind !== 'file') continue;
+      if (st.mtimeMs > bestM) { bestM = st.mtimeMs; best = relDay + '/' + n + '/' + tlT('handover_state_file'); }
+    }
   }
   return best;
 }
@@ -457,21 +460,34 @@ function tlCarriedProgress(root, date, sid) {
   return best === null ? null : tlT('progress_dir').concat([best, sid + '.md']);
 }
 
+// Whether the handover this session resumed (another session's) is still fresh news: its file exists and the resume marker is younger
+// than tasklist_guard.resume_quiet_ms. Such a session has a saved handover, so nobody is told that none was saved.
+function tlJustResumed(f) {
+  var quiet = tlN('resume_quiet_ms');
+  var m = jx.read(f.home + '/' + ah.cfg('paths.base_dir') + '/' + tlT('resume_marker_prefix') + f.sid + '.json');
+  if (quiet <= 0 || m.text === undefined) return false;
+  var p = jx.parse(m.text);
+  return !p.unsure && !p.invalid && jx.isObj(p.v) && typeof p.v.handoverFile === 'string' && typeof p.v.ts === 'number' && f.now - p.v.ts < quiet && ah.fs.kind(p.v.handoverFile) === 'file';
+}
+
 // The handover advisory that rides this block, if one is due: {marker (relative to the home), body, text} or null (none).
 function tlHandover(f, state, safe, reason) {
-  var segs = tlT('handovers_dir').concat([f.date, f.sid]);
-  var dir = f.root + '/' + segs.join('/'), ext = tlT('state_ext');
-  if (!ah.fs.isDir(dir)) {
+  var ext = tlT('state_ext');
+  var dirs = f.days.map(function (d) { return f.root + '/' + tlT('handovers_dir').concat([d, f.sid]).join('/'); }).filter(function (d) { return ah.fs.isDir(d); });
+  if (dirs.length === 0) {
+    if (tlJustResumed(f)) return null; // nothing is stamped: the advisory can still come after the quiet time
     var marker = ah.cfg('paths.base_dir') + '/' + tlT('advisory_prefix') + safe + ext;
     if (ah.fs.kind(f.home + '/' + marker) !== null) return null;
     return { marker: marker, body: tlT('advisory_body'), text: reason, reminder: tlT('advisory_text') };
   }
-  var names = ah.fs.listDir(dir) || [], newest = 0, re = new RegExp(tlT('handover_file_re'));
-  for (var i = 0; i < names.length; i++) {
-    if (!re.test(names[i])) continue;
-    var m = ah.fs.mtimeMs(dir + '/' + names[i]);
-    if (m !== null) newest = Math.max(newest, m);
-  }
+  var newest = 0, re = new RegExp(tlT('handover_file_re'));
+  dirs.forEach(function (dir) {
+    (ah.fs.listDir(dir) || []).forEach(function (n) {
+      if (!re.test(n)) return;
+      var m = ah.fs.mtimeMs(dir + '/' + n);
+      if (m !== null) newest = Math.max(newest, m);
+    });
+  });
   var last = isFinite(f.scan.lastWork) ? f.scan.lastWork : 0;
   if (newest <= 0 || last <= 0 || last <= newest + tlN('handover_grace_ms')) return null;
   var smarker = ah.cfg('paths.base_dir') + '/' + tlT('stale_prefix') + safe + ext;
@@ -612,16 +628,18 @@ function tlFire(f) {
   else if (!scan.sawTaskActivity) {
     what = text.render(tlT('what_no_tasks'), { n: String(work) });
     why = tlT('why_no_tasks');
-    var prior2 = f.root ? tlPriorState(f.root, f.date, f.sid) : null;
+    var prior2 = f.root ? tlPriorState(f.root, f.days, f.sid) : null;
     if (prior2) { why += text.render(tlT('prior_snapshot'), { path: prior2 }); priorPath = prior2; }
   } else if (stale) { what = text.render(tlT('what_stalled'), { n: String(scan.inProgressCount) }); why = tlT('why_stalled'); }
   else { what = text.render(tlT('what_progress'), { n: String(work), path: progressPath }); why = tlT('why_progress'); }
   // the block names what it counted: the in-progress tasks when it is about a stall, else the files written
   var named = scan.names, namedTotal = scan.nameTotal;
   if (stale && scan.sawTaskActivity) { var tn = tlTaskNames(scan.inProgress); named = tn.slice(0, tlN('counted_max')); namedTotal = tn.length; }
+  var counted = '';
   if (named.length > 0 && ah.settings.bool('tasklist_guard.name_counted_setting')) {
     var more = namedTotal > named.length ? text.render(tlT('counted_more'), { n: String(namedTotal - named.length) }) : '';
-    what += text.render(tlT('counted_text'), { list: named.join(tlT('counted_sep')), more: more });
+    counted = text.render(tlT('counted_text'), { list: named.join(tlT('counted_sep')), more: more });
+    what += counted;
   }
   var instead;
   if (reduced) {
@@ -630,7 +648,7 @@ function tlFire(f) {
   } else {
     if (!scan.sawTaskActivity && scan.taskStoreReset) instead = codex ? tlT('instead_reset_codex') : tlT('instead_reset');
     else if (stale && scan.sawTaskActivity) instead = tlT('instead_stalled');
-    else if (scan.sawTaskActivity) instead = tlT('instead_progress');
+    else if (scan.sawTaskActivity) instead = text.render(tlT('instead_progress'), { path: f.progressRel });
     else instead = codex ? tlT('instead_capture_codex') : tlT('instead_capture');
   }
   // the long instructions (file paths, header, ledger rules, the mechanical override) go to a details file the short message points at
@@ -639,11 +657,14 @@ function tlFire(f) {
     var dp = tlDetailsPath(hm, session);
     var dbody = tlT('details_head') + '\n\n' + text.render(tlT('instead_files'), { progress: progressPath, header: header, history: historyPath, append: codex ? tlT('append_codex') : tlT('append_claude') });
     if (priorPath) dbody += '\n\n' + text.render(tlT('prior_detail'), { path: priorPath });
+    if (counted) dbody += '\n\n' + counted.trim(); // the short message has a length bound and may cut the list
     dbody += '\n\n' + tlT('ack_human') + '\n\n' + text.render(tlT('ack_hint'), { key: ackKey, now: String(ah.clock.now()), path: tlAckPath(hm, session) }) + '\n';
     details = { rel: dp.rel, body: dbody };
     if (scan.sawTaskActivity && !stale) detailsPath = '~/' + dp.rel;
   }
-  var base = text.message('block', tlT('guard_name'), { what: what, why: why, instead: instead, override: tlT('ack_human'), skipSave: !!details, savedDetails: detailsPath, details: !!detailsPath }, session);
+  // the progress order names a long path: kept whole past the line bound, or it would cut the headline
+  var keep = !reduced && scan.sawTaskActivity && !stale;
+  var base = text.message('block', tlT('guard_name'), { what: what, why: why, instead: instead, keepInstead: keep, override: tlT('ack_human'), skipSave: !!details, savedDetails: detailsPath, details: !!detailsPath }, session);
   var reason = tlSanitize(base);
   var omc = tlOmcActive(p, home, f.now);
   var advisory = null;
@@ -727,8 +748,8 @@ function decide(p, opts) {
   var rawSid = p.session_id !== undefined && p.session_id !== null ? String(p.session_id) : '';
   var sid = rawSid.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') || ah.cfg('taskkit.unknown_session');
   var now = ah.clock.now();
-  var date = new Date(now).toISOString().slice(0, 10);
-  var progressSegs = tlT('progress_dir').concat([date, sid + '.md']), historySegs = tlT('history_dir').concat([date, sid + '.md']);
+  // agents name a day folder by local time, the engine's own writers by UTC: both are read, a file nobody wrote yet is named by local time
+  var days = ho.dayNames(), date = days[0];
   var cwd = typeof p.cwd === 'string' && p.cwd ? p.cwd : null;
   var root = null;
   if (cwd !== null) {
@@ -736,14 +757,20 @@ function decide(p, opts) {
     if (root === null) root = tlSessionRoot(cwd, home); // a checkout inside another one: the full resolver decides, as Node's sessionProjectRoot does
     if (root === null) ah.unable('tasklist-guard:no_project_root'); // still no project root: no progress or history ledgers
   }
+  var pday = root !== null ? ho.dayOf(tlJoin(root, tlT('progress_dir')), sid + '.md', days) : null;
+  var hday = root !== null ? ho.dayOf(tlJoin(root, tlT('history_dir')), sid + '.md', days) : null;
+  var progressSegs = tlT('progress_dir').concat([pday !== null ? pday : date, sid + '.md']), historySegs = tlT('history_dir').concat([hday !== null ? hday : date, sid + '.md']);
   var progressAbs = root !== null ? tlJoin(root, progressSegs) : null, historyAbs = root !== null ? tlJoin(root, historySegs) : null;
   var codexPlat = typeof p.turn_id === 'string' && p.turn_id !== '' || new RegExp(ah.cfg('taskkit.codex_rollout')).test(transcript) || new RegExp(ah.cfg('taskkit.codex_dir')).test(transcript);
   // a session that crossed midnight keeps its progress file under the date it started: use that one, not a new file under today's date
-  if (root !== null && ah.settings.bool('tasklist_guard.carry_setting')) {
+  if (root !== null && pday === null && ah.settings.bool('tasklist_guard.carry_setting')) {
     var carried = tlCarriedProgress(root, date, sid);
     if (carried !== null) { progressSegs = carried; progressAbs = tlJoin(root, progressSegs); ah.advisory('suppressed', 'tasklist_progress_carried'); }
   }
   var cx = { tmp: wd.tmpdir(), cwd: cwd !== null && cwd.charAt(0) === '/' ? cwd : null, skipIntegration: ah.settings.bool('tasklist_guard.integration_skip_setting'), integrationSkipped: 0, root: null, projectOnly: false, countFiles: ah.settings.bool('tasklist_guard.file_count_setting') };
+  // a write to `"$VAR/..."` is judged where it lands when the variable names a directory the request carries (tasklist_guard.env_path_vars)
+  cx.vars = {};
+  tlT('env_path_vars').forEach(function (n) { var v = ah.env.get(n); if (v) cx.vars[n] = v; });
   // with a known project, only a file inside it (its root, or the session directory) counts as work (guards.tasklistProjectOnly)
   if (root !== null) { cx.root = root; cx.projectOnly = ah.settings.bool('tasklist_guard.project_only_setting'); }
   var work;
@@ -782,11 +809,12 @@ function decide(p, opts) {
   var progressHasContent = pnow !== null && pnow.kind === 'file' && pnow.size > 0;
   if (!progressFresh && progressHasContent && isFinite(scan.lastProgressWrite) && scan.lastProgressWrite > 0 && tlFresh(scan.lastProgressWrite, scan.lastWork, freshMs, now)) progressFresh = true;
   // the history index is kept whenever the session's own history file exists
-  if (root !== null) { var hs = ah.fs.lstat(historyAbs); if (hs && hs.kind === 'file') tlIndex(root, date, sid, 'history'); }
+  if (root !== null) days.forEach(function (d) { var hs = ah.fs.lstat(tlJoin(root, tlT('history_dir').concat([d, sid + '.md']))); if (hs && hs.kind === 'file') tlIndex(root, d, sid, 'history'); });
   // the resume-verification nudge: independent of the block decision below
-  var resume = tlResume(home, sid, scan.work, threshold, now);
+  var resume = tlResume(home, sid, now);
   if (resume) {
-    var rr = text.message('block', tlT('guard_name'), { what: 'the resumed handover is not verified.', instead: tlT('resume_instead'), extra: [resume], details: true }, sid);
+    // keepInstead: the line to add and the file are pasted as they stand, never swapped for the pointer to the details file
+    var rr = text.message('block', tlT('guard_name'), { what: tlT('resume_what'), instead: text.render(tlT('resume_instead'), { file: resume.file }), keepInstead: true, extra: [resume.text], details: true }, sid);
     return { exact: { code: 0, out: JSON.stringify({ decision: 'block', reason: rr }) + '\n', err: '' } };
   }
   if (scan.work < threshold) {
@@ -797,7 +825,7 @@ function decide(p, opts) {
   if (!needsAgents && scan.sawTaskActivity && progressFresh) return 'allow';
   var pluginRoot = opts !== null && typeof opts === 'object' && typeof opts.plugin_root === 'string' ? opts.plugin_root : ah.env.get(ah.cfg('env.plugin_root')) || '';
   var f = {
-    p: p, home: home, pluginRoot: pluginRoot, transcript: transcript, rawSid: rawSid, sid: sid, date: date, root: root, now: now,
+    p: p, home: home, pluginRoot: pluginRoot, transcript: transcript, rawSid: rawSid, sid: sid, days: days, root: root, now: now,
     progressRel: progressSegs.join('/'), historyRel: historySegs.join('/'), progressAbs: progressAbs, historyAbs: historyAbs,
     scan: scan, needsAgents: needsAgents, progressFresh: progressFresh, threshold: threshold, codex: codexPlat,
   };

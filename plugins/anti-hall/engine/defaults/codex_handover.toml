@@ -17,9 +17,9 @@ value = "SessionStart"
 doc = "The guard id the availability messages answer to."
 value = "codex-availability"
 
-[codex_handover.avail_instead]
-doc = "Advice line of the availability tip."
-value = "use Codex for correctness review."
+[codex_handover.avail_told_prefix]
+doc = "Per-session record of what the availability check already told, so each state is told once."
+value = "codex-availability-told"
 
 [codex_handover.avail_note_instead]
 doc = "Advice of the unavailability warning; {tier} is where to route the review."
@@ -47,7 +47,7 @@ value = "a lower gpt tier"
 
 [codex_handover.avail_what]
 doc = "Headline of the availability tip when the Codex binary is on PATH."
-value = "Codex binary detected on PATH (per a SessionStart PATH probe)."
+value = "Codex binary detected on PATH (for information only; not proof it is signed in)."
 
 [codex_handover.avail_why]
 doc = "Reason line of the availability tip."
@@ -667,6 +667,10 @@ value = "    … +{count} more"
 doc = "Heading of one user message; {i} and {ts}."
 value = "### {i}{ts}"
 
+[codex_handover.snap_other]
+doc = "Snapshot line when the handover the resume points at belongs to another session (reference only); {path} is this session's own snapshot."
+value = "Pre-compaction snapshot of this session: {path} -- git state, task-list snapshot and the last user messages, saved mechanically by anti-hall's PreCompact hook. Reference only: it matters only if this session continues the work it describes."
+
 [codex_handover.snap_newer]
 doc = "Snapshot line when the snapshot is newer than the handover; {path}."
 value = "Pre-compaction snapshot (newer than the handover): {path} -- anti-hall's PreCompact hook saved it mechanically right before compaction (git state, task-list snapshot, the last user messages verbatim). Work happened AFTER the handover was written: read this snapshot right after the handover to catch up, and carry any session rules quoted in its user messages forward."
@@ -717,10 +721,10 @@ value = " · "
 
 [codex_handover.snaponly_instead]
 doc = "Advice line when only a snapshot exists."
-value = "read the snapshot before continuing."
+value = "Read {path} before continuing."
 
 [codex_handover.snaponly_what]
-doc = "Headline when only a snapshot exists; {path} and {written}."
+doc = "Headline when only a snapshot exists; {written}. The path is in the order."
 value = "a snapshot exists, but no session handover was saved."
 
 [codex_handover.snaponly_why]

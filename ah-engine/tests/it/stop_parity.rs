@@ -3,6 +3,8 @@
 //! (hook -> {engine, contains, reason}: the engine's exact class and a substring of its text, the behaviour being deliberate); an
 //! unlisted difference, a kept difference whose engine class or text drifted, or a `kept` entry that now agrees, fails the test.
 //! Time is pinned: one instant is read at the start, the script clock is set to it, and every progress-file mtime is set from it.
+//! The open-task answers are replayed twice: with the shipped `task_guard.host_mode` (a note, listed under `kept`) and with `block`, where
+//! the same text must hold the Stop as Node did.
 //! The gap (engine decisions that differ from the recorded Node ones, over all compared pairs) is written as JSON to the file named
 //! by AH_STOP_PARITY_REPORT when that is set, and always printed.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)]
@@ -52,7 +54,8 @@ fn text_of(v: &Option<Option<Verdict>>) -> String {
     }
 }
 
-fn replay(sc: &Value, clock: &Value, hook: &str, base: &Path, n: usize, now: u64) -> (String, String) {
+/// `settings`: the owner's settings.json of the replayed session's home, `None` for the shipped defaults. Returns the class and the text.
+fn replay(sc: &Value, clock: &Value, hook: &str, base: &Path, n: usize, now: u64, settings: Option<&Value>) -> (String, String) {
     let h = base.join(format!("s{n}-{hook}"));
     let proj = h.join("proj");
     std::fs::create_dir_all(proj.join(".git/refs/heads")).unwrap();
@@ -83,6 +86,11 @@ fn replay(sc: &Value, clock: &Value, hook: &str, base: &Path, n: usize, now: u64
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(name), json!({"kinds": kinds}).to_string()).unwrap();
     }
+    if let Some(s) = settings {
+        let dir = h.join(ah_engine::defaults::text("paths.base_dir"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(ah_engine::defaults::text("config.settings_file")), s.to_string()).unwrap();
+    }
     let mut body = String::new();
     for l in sc["lines"].as_array().unwrap() {
         // {"_fill": N} stands for N filler assistant text lines that push earlier lines out of the transcript tail window
@@ -106,7 +114,7 @@ fn replay(sc: &Value, clock: &Value, hook: &str, base: &Path, n: usize, now: u64
     let v = ah_engine::script::run_forced(hook, &payload, &json!({}), "Stop", &env);
     ah_engine::script::host::set_clock(None);
     let t = text_of(&v);
-    (classify(v), t.chars().take(300).collect())
+    (classify(v), t)
 }
 
 /// The earliest `timestamp` (UTC seconds) of the scenario's transcript lines, `None` when none parses.
@@ -154,7 +162,8 @@ fn engine_stop_decisions_match_the_recorded_node_ones() {
         for hook in sc["hooks"].as_array().unwrap() {
             let hook = hook.as_str().unwrap();
             let node = sc["node"][hook].as_str().unwrap();
-            let (engine, text) = replay(sc, &corpus["clock"], hook, &base, n, now);
+            let (engine, text) = replay(sc, &corpus["clock"], hook, &base, n, now, None);
+            let text: String = text.chars().take(300).collect();
             let id = sc["id"].as_str().unwrap();
             pairs += 1;
             let kept = sc["kept"].get(hook);
@@ -189,4 +198,32 @@ fn engine_stop_decisions_match_the_recorded_node_ones() {
         }
     }
     assert!(problems.is_empty(), "stop parity drifted:\n{}", problems.join("\n"));
+}
+
+/// The shipped `task_guard.host_mode` (note) changes only how the open-task answer is delivered, never the decision: every scenario Node
+/// held is noted by default and held with `block`, with the same text.
+#[test]
+fn with_host_mode_block_the_open_task_stops_are_held_as_node_held_them() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let corpus: Value =
+        serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/stop-parity/corpus.json")).unwrap()).unwrap();
+    let base = setup("block");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let block = json!({"task_guard": {"host_mode": {"default": "block"}}});
+    let mut held = 0u32;
+    for (n, sc) in corpus["scenarios"].as_array().unwrap().iter().enumerate() {
+        if sc["node"]["task-guard"] != "block" {
+            continue;
+        }
+        let id = sc["id"].as_str().unwrap();
+        let (class, note) = replay(sc, &corpus["clock"], "task-guard", &base.join("note"), n, now, None);
+        assert_eq!(class, "advise", "{id}: noted by default: {note}");
+        let (class, text) = replay(sc, &corpus["clock"], "task-guard", &base.join("held"), n, now, Some(&block));
+        assert_eq!(class, "block", "{id}: held with host_mode block: {text}");
+        let (note, text): (Value, Value) = (serde_json::from_str(note.trim()).unwrap(), serde_json::from_str(text.trim()).unwrap());
+        assert!(note["systemMessage"].is_string(), "{id}: {note}");
+        assert_eq!(note["systemMessage"], text["reason"], "{id}: one text for both forms");
+        held += 1;
+    }
+    assert!(held > 0, "the corpus holds no open-task block");
 }

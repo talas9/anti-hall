@@ -52,7 +52,7 @@ fn run_from(fx: &Fx, cwd: &str, tool: &str, input: Value, env: &[(&str, &str)]) 
     let p = json!({"tool_name": tool, "tool_input": input, "cwd": cwd, "session_id": "s1", "hook_event_name": "PreToolUse"});
     let v = format!("{:?}", ah_engine::script::run_forced("chain-of-command-guard", &p, &json!({}), "PreToolUse", &RequestEnv::from_pairs(pairs)));
     // a long order is cut on the block line and saved whole in the details file under the scratch home: read it with the verdict
-    let details = format!("{}/.anti-hall/block-details/chain-of-command-guard-session.md", fx.h);
+    let details = format!("{}/.anti-hall/block-details/chain-of-command-guard-s1.md", fx.h);
     let saved = std::fs::read_to_string(&details).unwrap_or_default();
     std::fs::remove_file(&details).ok();
     format!("{v}\n{saved}")
@@ -62,8 +62,9 @@ fn spawn(fx: &Fx, cmd: &str) -> String {
     run(fx, "Bash", json!({"command": cmd}), &[])
 }
 
+/// The same-job refusal of a start: a block, shown under the guard's visible name, saying the matter is a lane's unfinished job.
 fn refused(v: &str) -> bool {
-    v.contains("chain-of-command") && v.contains("unfinished job")
+    v.contains("Block(") && v.contains("chain of command guard") && v.contains("unfinished job")
 }
 
 #[test]
@@ -204,7 +205,8 @@ fn registered_linked_lane_with_no_session_keeps_its_own_checkout() {
         }
         let start = |issue| run_from(&fx, cwd, "Bash", json!({"command":format!("ah-engine mesh spawn x -p \"PR #{issue}\"")}), env);
         assert!(!refused(&start(8888)));
-        assert!(refused(&start(7777)));
+        let v = start(7777);
+        assert!(refused(&v), "{cwd}: {v}");
     };
     check(&wt, &[("CLAUDE_PROJECT_DIR", &wt)]);
     check(&wt, &[]);
@@ -291,7 +293,8 @@ fn duplicate_session_rows_prefer_the_checkout_containing_cwd() {
     );
     let start = |issue| run_from(&fx, &wt, "Bash", json!({"command":format!("ah-engine mesh spawn x -p 'PR #{issue}'")}), &[]);
     assert!(!refused(&start(8888)));
-    assert!(refused(&start(7777)));
+    let v = start(7777);
+    assert!(refused(&v), "{v}");
 }
 
 #[test]
@@ -369,7 +372,7 @@ fn nested_lane_uuid_without_a_session_is_not_the_codex_primary() {
     assert!(!edit(&format!("{}/src/lib.rs", fx.repo), &[]).contains("live lane"));
     assert!(edit("src/lib.rs", &[]).contains(id));
     let start = run_from(&fx, &wt, "Bash", json!({"command":"ah-engine mesh spawn x -p 'PR #8888'"}), &[]);
-    assert!(refused(&start));
+    assert!(refused(&start), "{start}");
     assert!(!edit("src/lib.rs", &[("CLAUDE_PROJECT_DIR", &wt)]).contains("live lane"));
     assert!(edit(&format!("{}/src/lib.rs", fx.repo), &[("CLAUDE_PROJECT_DIR", &wt)]).contains("live lane"));
 }
@@ -410,7 +413,8 @@ fn cd_into_a_nested_worktree_keeps_the_primary_at_the_main_checkout() {
         assert!(v.contains("live lane") && v.contains(&own), "lane edit from {cwd} must go to its own lead: {v}");
         let start = |issue| run_from(&fx, cwd, "Bash", json!({"command":format!("ah-engine mesh spawn x -p \"PR #{issue}\"")}), &env);
         assert!(!refused(&start(7777)));
-        assert!(refused(&start(8888)));
+        let v = start(8888);
+        assert!(refused(&v), "{cwd}: {v}");
     }
     std::fs::remove_dir_all(&fx.h).ok();
 }
@@ -485,7 +489,7 @@ fn the_owners_own_turn_lifts_both_parts_and_nothing_else_does() {
             p[k] = v.clone();
         }
         let v = format!("{:?}", ah_engine::script::run_forced("chain-of-command-guard", &p, &json!({}), "PreToolUse", &RequestEnv::from_pairs(pairs)));
-        std::fs::remove_file(format!("{}/.anti-hall/block-details/chain-of-command-guard-session.md", fx.h)).ok();
+        std::fs::remove_file(format!("{}/.anti-hall/block-details/chain-of-command-guard-{sid}.md", fx.h)).ok();
         v.contains("Block(")
     };
     let edit = |extra: Value, env: &[(&str, &str)]| call("Edit", json!({"file_path": format!("{}/ws-1/src/a.rs", fx.h)}), extra, env);

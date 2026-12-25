@@ -2,7 +2,7 @@
 // (ah-engine, src/agents/signals.rs) keeps the hard burn flag of an agent that spent burn.hard_tokens_no_outcome tokens since its last
 // commit, finished step, passing check or new file, and mirrors it in <state>/agent-tracker/breaker/<agent key>.json. While that marker
 // is fresh this check blocks the SUBAGENT's tool calls except a lone commit or restore (burn.exempt, any message form), push, status and read-only inspection commands (grep, rg, ls, cat, head, tail, wc, git log/diff/show) and SendMessage (its report); the main
-// session is never blocked (no agent_id in its payload). An anti-hall report (burn.dogfood_bash_re, burn.dogfood_path) always passes and never lifts it. The marker is removed by the tracker when the agent produces an outcome, and at once by this check for a report write and for the PostToolUse result of a successful commit (burn.post, #1531); a commit passes per call before it lands (PR #472).
+// session is never blocked (no agent_id in its payload). An anti-hall report (burn.dogfood_bash_re, burn.dogfood_path) always passes and never lifts it. A marker with report_only (T-1180: a read-only role, or nothing left to commit) asks for the report instead of a commit; with final_reply (burn.final_reply_types) it says to end, the final reply being the report. The marker is removed by the tracker when the agent produces an outcome, and at once by this check for a report write, a report-only agent's report to its lead and for the PostToolUse result of a successful commit (burn.post, #1531); a commit passes per call before it lands (PR #472).
 // Every name, number, pattern and text is in burn.toml. A Bash judge says yes only to a shape it fully parsed; an error while judging is
 // classification doubt and allows the call (GH #458), as a crash of the script itself does (script.failure_mode_by_check). A commit in any
 // form (the heredoc message too) and the restore class (burn.restore_bash_res) are never paused.
@@ -400,6 +400,46 @@ function bbShellBlanks(cmd) {
   return true;
 }
 
+// T-1180: whether a call is the report of a paused agent to its lead, by the tracker's own rule for a delivered one
+// (agent_tracker.report_to: the recipient is a word for the lead, the text no shorter than min_chars).
+function bbReportSend(tool, ti) {
+  if (ah.cfg('agent_tracker.tools').report.indexOf(tool) < 0) return false;
+  var r = ah.cfg('agent_tracker.report_to'), to = ti[r.field], body = ti[r.body_field];
+  if (typeof to !== 'string' || typeof body !== 'string') return false;
+  to = to.trim().toLowerCase();
+  return r.names.some(function (n) { return n.toLowerCase() === to; }) && bbReportLong(body);
+}
+
+// Whether `text` is as long as a report is (agent_tracker.report_to.min_chars, outer blanks not counted), sent or written.
+function bbReportLong(text) {
+  return typeof text === 'string' && Array.from(text.trim()).length >= ah.cfg('agent_tracker.report_to').min_chars;
+}
+
+// The text a report tool writes (burn.report_content_fields), as far as it is a plain string.
+function bbWritten(ti) {
+  return ah.cfg('burn.report_content_fields').map(function (f) { return typeof ti[f] === 'string' ? ti[f] : ''; }).join('');
+}
+
+// The words a report redirect writes: what stands before the last `>`, without the program and the quotes.
+function bbRedirected(cmd) {
+  return cmd.slice(0, cmd.lastIndexOf('>')).replace(/>$/, '').replace(/^\s*\S+/, '').replace(/['"]/g, '');
+}
+
+// The block of a report-only agent (marker field report_only, T-1180). Not text.detailsMessage: that always shows the short commit order of
+// guardkit.brief_instead. The details file has its own key, so it never overwrites the commit order saved for another agent of the session.
+// `final` (marker field final_reply): the agent's role has no tool to send or write a report, so it is told to end.
+function bbReportOrder(what, sid, final) {
+  var guard = ah.cfg('burn.guard_name'), msg = {
+    what: what,
+    why: ah.cfg('burn.msg_why'),
+    instead: ah.cfg(final ? 'burn.msg_instead_final' : 'burn.msg_instead_report'),
+    allowed: ah.cfg(final ? 'burn.msg_allowed_final' : 'burn.msg_allowed_report'),
+    override: ah.cfg('burn.msg_override'),
+    detailsKey: final ? 'final' : 'report',
+  };
+  return text.message('block', guard, Object.assign({}, msg, { skipSave: true, savedDetails: text.saveDetails(guard, msg, sid) }), sid);
+}
+
 function decide(p, opts, event) {
   if (p === null || typeof p !== 'object') return 'allow';
   var held = bbMarker(p);
@@ -408,10 +448,14 @@ function decide(p, opts, event) {
   if (ran.indexOf('PostToolUse') >= 0 || ran.indexOf(ah.cfg('burn.post').fail_event) >= 0) return bbPostLift(p, held);
   var m = held.marker, rel = held.rel;
   var tool = typeof p.tool_name === 'string' ? p.tool_name : '';
+  var ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
+  if (m.report_only === true && bbReportSend(tool, ti)) {
+    ah.state.remove(rel);
+    return bbPass('report');
+  }
   if (ah.cfg('burn.allowed_tools').indexOf(tool) >= 0) return bbPass('tool');
   // writing the report IS the outcome the block asks for: a Write/Edit of a report path, or a Bash redirect into one, passes and lifts the
   // block at once (the tracker counts the new file on its next tick and raises the flag again only if the condition still holds)
-  var ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   // an anti-hall report is never paused and never lifts the pause: the command (burn.dogfood_bash_re) or a write of the inbox (burn.dogfood_path)
   if (ah.cfg('burn.report_tools').indexOf(tool) >= 0 && bbInbox(ti[ah.cfg('burn.report_path_field')])) return bbPass('dogfood');
   // a command with a blank the shell does not split on is judged by none of the rules below: it stays paused
@@ -420,7 +464,8 @@ function decide(p, opts, event) {
     try { if (bbDogfood(ti.command) === true) return bbPass('dogfood'); } catch (e) { return bbPass('doubt'); }
   }
   if (ah.cfg('burn.report_tools').indexOf(tool) >= 0 && bbReportPath(ti[ah.cfg('burn.report_path_field')])) {
-    ah.state.remove(rel);
+    // a write shorter than a report passes (a start on the file) and lifts nothing
+    if (bbReportLong(bbWritten(ti))) ah.state.remove(rel);
     return bbPass('report');
   }
   if (judged) {
@@ -436,7 +481,7 @@ function decide(p, opts, event) {
       if (bbTailedCommit(one)) return bbPass('commit');
       if (bbRestore(cmd)) return bbPass('restore'); // putting earlier state back is never paused
       if (bbReportWrite(cmd) === true) {
-        ah.state.remove(rel);
+        if (bbReportLong(bbRedirected(cmd))) ah.state.remove(rel);
         return bbPass('report');
       }
       var ok = one === null ? null : bbAllowedBash(one);
@@ -453,7 +498,7 @@ function decide(p, opts, event) {
   var what = m.source === 'waste'
     ? text.render(ah.cfg('burn.msg_what_waste'), { score: String(m.score), hard: String(m.hard), tokens: String(m.tokens_text), reason: String(m.reason) })
     : text.render(ah.cfg('burn.msg_what'), { tokens: String(m.tokens_text !== undefined ? m.tokens_text : m.tokens) });
-  var reason = text.detailsMessage('block', ah.cfg('burn.guard_name'), {
+  var reason = m.report_only === true ? bbReportOrder(what, p.session_id, m.final_reply === true) : text.detailsMessage('block', ah.cfg('burn.guard_name'), {
     what: what,
     why: ah.cfg('burn.msg_why'),
     instead: ah.cfg('burn.msg_instead'),

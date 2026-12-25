@@ -10,7 +10,7 @@
 //   PreToolUse Agent/Task, thinking: thinking work with no advisor call since the owner's last message -> nudge on the first
 //   dispatch of the task, ONE block on the second, then pass (block_capped). guards.advisorThinking.
 //   PreToolUse Agent/Task, second attempt: a second fix dispatch for the same issue key with no advisor call since the first ->
-//   blocked once per key. guards.advisorRetry.
+//   blocked once per key. guards.advisorRetry. A dispatch of a read-only agent type is no fix attempt.
 //   Stop, say-do: the turn says it will ask the advisor and no advisor call follows -> ONE block per turn. guards.advisorSayDo.
 'use strict';
 
@@ -33,6 +33,12 @@ function agClassify(input) {
   if (type === null) return null;
   var key = agMatch(desc) || agMatch(prompt);
   return { type: type, key: key.toLowerCase() };
+}
+
+// An agent type that cannot edit files (swarm_guard.read_only_types): its dispatch is no fix attempt, so it neither trips the
+// second-attempt rule nor counts as the first attempt.
+function agReadOnly(input) {
+  return ah.cfg('swarm_guard.read_only_types').indexOf(jx.asciiLower(agStr(input, 'subagent_type').trim())) >= 0;
 }
 
 // The first issue key (advisor.issue_key_re) in `s`, '' when none (reFind gives [start, end] in UTF-16 units, or null).
@@ -69,7 +75,7 @@ function agThinking(p, st, view, onThink, onSecond) {
   if (consulted) advisorKit.bump(st, 'consulted_before', kind, 'consulted_before');
   var at = view.scan.size === null ? view.lastUser : view.scan.size; // where this hit sits: a consult must come after it
   // One fix attempt, then the advisor: the second fix dispatch for one issue needs an advisor call since the first.
-  if (onSecond && cls.type === 'fix' && cls.key !== '') {
+  if (onSecond && cls.type === 'fix' && cls.key !== '' && !agReadOnly(p.tool_input)) {
     if (!jx.isObj(st.fixes)) st.fixes = {};
     var rec = st.fixes[cls.key];
     if (!jx.isObj(st.tasks)) st.tasks = {};

@@ -360,6 +360,15 @@ defaults = { limit = 1000 }
 cap_bytes = 4194304
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id|messageId", read = "handled", body = "body" } }
 
+[ops."msg.log"]
+# The newest mail of every mailbox, sender and recipient included: the child Stop gate reads what the child sent. A listing only: unread rows
+# stay unread (LIVE: rows unread before repeated listings stayed unread; only `check` marks mail). Newest first; rows with --full are large.
+argv = ["orchestration", "inbox", "--limit", "{limit}", "--full", "--json"]
+timeout_ms = 3000
+defaults = { limit = 200 }
+cap_bytes = 4194304
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id", from = "from_handle|from", to = "to_handle|to", thread = "thread_id", at = "created_at" } }
+
 [ops."msg.peek"]
 target = "{mailbox}"
 argv = ["orchestration", "check", "--peek", "--terminal", "{mailbox}", "--json"]

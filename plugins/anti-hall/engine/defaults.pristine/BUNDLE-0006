@@ -896,7 +896,7 @@ doc = "The status counter group (status.advisory.<group>.<check>) that counts a 
 value = "risk_open"
 |AH-END
 |AH-ENTRY-0
-doctor.toml	126462	caa34ab484b32b8d1b0a9be763c5fe242d03a604b3e889cca926dbfbae02017c
+doctor.toml	130044	82f9ccdc7d4b63638da23b382b858c801ddf119920888455b6e4f9b956a70103
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -2400,7 +2400,7 @@ value = ["flags.toml", "roles.toml", "script.toml", "telemetry.toml"]
 
 [doctor.fix_ids]
 doc = "The id of each repair step: the id in the repair report and the name `--only <id>` takes. The units heal has its own, units.doctor_id."
-value = { link = "path-link", exec = "engine-binary-exec", quarantine = "engine-binary-quarantine", mkdir = "state-dir-create", private = "state-dir-private", heal = "config-heal" }
+value = { link = "path-link", exec = "engine-binary-exec", quarantine = "engine-binary-quarantine", mkdir = "state-dir-create", private = "state-dir-private", heal = "config-heal", codex_dead = "codex-dead-hooks" }
 
 [doctor.repair_only_flag]
 doc = "The flag that limits `doctor --repair` to ONE repair step, named by its id (`--only units-heal`). Nothing else is repaired, migrated or swept."
@@ -2502,6 +2502,18 @@ value = "Codex hooks.json ({label}, {file}) still runs {n} Node-era anti-hall ho
 [doctor_msg.codex_project_fix]
 doc = "Repair advice for the project hook file."
 value = "Run ah-engine install-codex from the project root."
+
+[doctor_msg.codex_project_remove]
+doc = "Repair advice for the project hook file while the global Codex hooks are current: its entries are to be removed, not installed again."
+value = "The global Codex hooks are current, so remove these entries from that file: `ah-engine doctor --repair`, run from the project root, removes those whose script is gone for good (a backup is kept); delete any other by hand."
+
+[doctor_msg.codex_dead_link]
+doc = "Repair failure when the project's Codex hook file, or its directory, is a symbolic link. Placeholder: {path}."
+value = "{path} is, or lies in, a symbolic link, so it is left as it is: remove the dead anti-hall entries from the file it points to by hand."
+
+[doctor_msg.fix_codex_dead]
+doc = "Repair report line. Placeholders: {n} dead entries removed, {file}."
+value = "removed {n} dead anti-hall hook entr(ies) from {file} (the old file is kept beside it)"
 
 [doctor_msg.codex_global_fix]
 doc = "Repair advice for the user hook file."
@@ -3290,12 +3302,12 @@ doc = "Finding: answers of checks that must never be shed (diagnostics.shed_neve
 value = "{n} answer(s) of essential reminders were shed under load; see `ah-engine status` (delivery) and the event log"
 
 [doctor_msg.fail_open_soft]
-doc = "Finding: the engine has failed open more often than the soft limit in the recent window. Placeholders: {n}, {window}, {top}, {effect}."
-value = "the engine failed open {n} times in the last {window}s (most often {top}: {effect}); see `ah-engine status` (fail_open) and the event log"
+doc = "Finding: the engine has failed open more often than the soft limit in the recent window. Placeholders: {n} (requests), {window}, {top}, {effect}."
+value = "the engine failed open for {n} requests in the last {window}s (most often {top}: {effect}); see `ah-engine status` (fail_open) and the event log"
 
 [doctor_msg.fail_open_hard]
-doc = "Finding: the engine has failed open more often than the hard limit in the recent window. Placeholders: {n}, {window}, {top}, {effect}."
-value = "the engine failed open {n} times in the last {window}s (most often {top}: {effect}), past the hard limit; see `ah-engine status` (fail_open) and the event log"
+doc = "Finding: the engine has failed open more often than the hard limit in the recent window. Placeholders: {n} (requests), {window}, {top}, {effect}."
+value = "the engine failed open for {n} requests in the last {window}s (most often {top}: {effect}), past the hard limit; see `ah-engine status` (fail_open) and the event log"
 
 # ---- legacy (journal / split) DevSwarm stores ---------------------------------------------------------------------------------------
 
@@ -3453,6 +3465,34 @@ max = 1
 doc = "A Codex hooks.json command (backslashes already turned into slashes) that runs a Node-era anti-hall hook: `node` followed by a path under an anti-hall directory that ends in a .js file. The scripts no longer ship."
 value = '\bnode\b[^|&;]*/anti-hall/[^|&;]*\.js'
 
+[doctor.codex_dead_setting]
+doc = "Switch maintenance.codexDeadHookCleanup (default on): when the global Codex hooks are current, the doctor says to remove a project's Node-era anti-hall entries, and `doctor --repair` removes those whose script is gone for good (doctor.codex_dead_script_res; backup kept; never through a symbolic link). Off: the doctor only names the file, and nothing is removed."
+value = { section = "maintenance", key = "codexDeadHookCleanup", env = "ANTIHALL_CODEX_DEAD_HOOK_CLEANUP", option = "", default = true }
+
+[doctor.codex_dead_command_re]
+doc = "The only command form `doctor --repair` may remove from a Codex hook file: one `node` call (bare or by path) of one .js script, on one line, with plain arguments and nothing chained or redirected. Named groups (doctor.codex_dead_script_groups): the script path. Regular expression (Rust syntax)."
+value = '''^[ \t]*(?:exec[ \t]+)?(?:"(?:[^"\r\n]*/)?node"|(?:[^\s"'|&;<>]*/)?node)[ \t]+(?:"(?P<dq>[^"\r\n]+\.js)"|'(?P<sq>[^'\r\n]+\.js)'|(?P<bare>[^\s"'|&;<>()`]+\.js))(?:[ \t]+[A-Za-z0-9_.=:/-]+)*[ \t]*$'''
+
+[doctor.codex_dead_script_groups]
+doc = "The named groups of doctor.codex_dead_command_re that hold the script path (double-quoted, single-quoted, unquoted)."
+value = ["dq", "sq", "bare"]
+
+[doctor.codex_dead_tilde]
+doc = "The home prefix of a script path that `doctor --repair` expands, beside routine.live_hook_home_vars."
+value = "~/"
+
+[doctor.codex_dead_script_res]
+doc = "Where an anti-hall hook script lived (matched on the expanded path, first match wins): the plugin marketplace copy, a plugin cache version directory, or a repository's plugins/anti-hall directory. A script anywhere else is never treated as anti-hall's. The group `root` is that directory. A missing script is dead only when the directory holding `root` exists (an unmounted volume does not) and `root` is either absent or holds one of doctor.codex_dead_manifests (a half-swapped directory does not). Regular expressions (Rust syntax)."
+value = [
+  '''^(?P<root>.*/\.(?:claude|codex)/plugins/marketplaces/anti-hall)/(?:[^/]+/)*hooks/[\w-]+\.js$''',
+  '''^(?P<root>.*/\.(?:claude|codex)/plugins/cache/(?:[^/]+/)?anti-hall/[0-9][^/]*)/(?:codex/)?hooks/[\w-]+\.js$''',
+  '''^(?P<root>.*/plugins/anti-hall)/(?:codex/)?hooks/[\w-]+\.js$''',
+]
+
+[doctor.codex_dead_manifests]
+doc = "A directory holding one of these files is a whole anti-hall marketplace or plugin (doctor.codex_dead_script_res)."
+value = [".claude-plugin/marketplace.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]
+
 [metric.doctor_codex_node_entries]
 doc = "Codex hooks files the engine doctor found still running Node-era anti-hall hook scripts."
 value = { kind = "counter", unit = "count", labels = [] }
@@ -3579,7 +3619,7 @@ value = "{file} runs Node on an entry path ({n} command(s), first command {first
 
 [doctor_l.node_install_fix]
 doc = "Advice for absolute plugin and user hook paths in the launcher scan."
-value = "For a plugin hooks.json, update the plugin. For the global Codex hooks.json, run ah-engine install-codex --global. The installer keeps a backup."
+value = "For a plugin hooks.json, update the plugin. For the global Codex hooks.json, run ah-engine install-codex --global. For a project .codex/hooks.json, see the Codex section. The installer keeps a backup."
 
 [doctor_l.msg_health_hooks_ok]
 doc = "Placeholder: {file}."

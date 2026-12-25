@@ -119,7 +119,8 @@ pub(super) fn flag(a: &Agent, now: u64) -> Option<Value> {
     Some(json!({"signal":cfg().str_field("signal"), "since":w.since, "text":order(a,now,w), "mail_accepted":w.accepted, "evidence":w.call}))
 }
 
-fn chat(env: &Env, thread: &str) -> Option<String> {
+/// Orca's session store, opened read only; None when there is none or it cannot be opened.
+pub(super) fn store(env: &Env) -> Option<rusqlite::Connection> {
     let native = defaults::raw("auto_rotate.native");
     let dir = env
         .settings
@@ -130,6 +131,11 @@ fn chat(env: &Env, thread: &str) -> Option<String> {
         .or_else(|| defaults::list("auto_rotate.native_dirs").iter().map(|d| env.home.join(d)).find(|d| d.is_dir()))?;
     let db = rusqlite::Connection::open_with_flags(dir.join(native.str_field("db_file")), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     db.busy_timeout(std::time::Duration::from_millis(defaults::num("auto_rotate.native_db_wait_ms"))).ok()?;
+    Some(db)
+}
+
+fn chat(env: &Env, thread: &str) -> Option<String> {
+    let db = store(env)?;
     let mut stmt = db.prepare(cfg().str_field("query")).ok()?;
     let mut rows = stmt.query([thread]).ok()?;
     let id: String = rows.next().ok()??.get(0).ok()?;

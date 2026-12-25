@@ -531,9 +531,9 @@ fn advise(env: &RequestEnv, event: &str, payload: &Value) -> Verdict {
     v
 }
 
-fn text_of(h: &Path, v: &Verdict) -> String {
+fn text_of(h: &Path, session: &str, v: &Verdict) -> String {
     match v {
-        Verdict::Advisory(t) | Verdict::Block(t) => t.clone() + &details(h, "procwatch", ""),
+        Verdict::Advisory(t) | Verdict::Block(t) => t.clone() + &details(h, "procwatch", session),
         other => panic!("expected an advisory or block, got {other:?}"),
     }
 }
@@ -546,12 +546,12 @@ fn low_disk_adds_an_advisory_with_a_cooldown_and_a_worse_level_breaks_through() 
     publish(&mut disk_host(300.0), &h);
     assert_eq!(advise(&env, "UserPromptSubmit", &p), Verdict::Allow);
     publish(&mut disk_host(15.0), &h);
-    let t = text_of(&h, &advise(&env, "UserPromptSubmit", &p));
+    let t = text_of(&h, "s1", &advise(&env, "UserPromptSubmit", &p));
     assert!(t.contains("Low disk space") && t.contains("warn") && t.contains("nothing was deleted"), "{t}");
     assert_eq!(advise(&env, "UserPromptSubmit", &p), Verdict::Allow, "cooldown: the same level is not repeated");
-    assert!(text_of(&h, &advise(&env, "SessionStart", &json!({"session_id": "s2"}))).contains("Low disk space"), "another session is told once too");
+    assert!(text_of(&h, "s2", &advise(&env, "SessionStart", &json!({"session_id": "s2"}))).contains("Low disk space"), "another session is told once too");
     publish(&mut disk_host(2.5), &h);
-    assert!(text_of(&h, &advise(&env, "UserPromptSubmit", &p)).contains("critical"), "a worse level is never held back");
+    assert!(text_of(&h, "s1", &advise(&env, "UserPromptSubmit", &p)).contains("critical"), "a worse level is never held back");
 }
 
 #[test]
@@ -564,7 +564,7 @@ fn at_critical_a_heavy_command_is_warned_about_and_blocking_is_an_opt_in() {
     assert_eq!(advise(&env, "PreToolUse", &heavy), Verdict::Allow);
     publish(&mut disk_host(2.5), &h);
     assert_eq!(advise(&env, "PreToolUse", &light), Verdict::Allow, "a light command is not warned about");
-    assert!(text_of(&h, &advise(&env, "PreToolUse", &heavy)).contains("writes a lot of data"));
+    assert!(text_of(&h, "s1", &advise(&env, "PreToolUse", &heavy)).contains("writes a lot of data"));
     // T-1170: a block reads the volume again, now, so the floor here holds on any real machine (the report's path is the scratch home)
     write_settings(&h, json!({"diskWatch": {"blockAtCritical": true, "criticalPercent": 101}}));
     let b = advise(&env, "PreToolUse", &heavy);
@@ -589,7 +589,7 @@ fn an_orphan_is_counted_once_per_session_and_a_new_one_still_is() {
     let env = script_env(&h, None);
     let p = json!({"session_id": "s1"});
     orphan_report(&h, &[(111, "adb server")]);
-    let t = text_of(&h, &advise(&env, "UserPromptSubmit", &p));
+    let t = text_of(&h, "s1", &advise(&env, "UserPromptSubmit", &p));
     assert!(t.contains("1 processes remain from ended sessions"), "one unacknowledged process is counted: {t}");
     // the cooldown passing must not repeat an acknowledged process
     let expire = || {
@@ -603,7 +603,7 @@ fn an_orphan_is_counted_once_per_session_and_a_new_one_still_is() {
     assert_eq!(advise(&env, "UserPromptSubmit", &p), Verdict::Allow, "pid 111 was already shown to this session");
     expire();
     orphan_report(&h, &[(111, "adb server"), (222, "node dev")]);
-    let t = text_of(&h, &advise(&env, "UserPromptSubmit", &p));
+    let t = text_of(&h, "s1", &advise(&env, "UserPromptSubmit", &p));
     assert!(t.contains("1 processes remain from ended sessions"), "only the new process is reported: {t}");
 }
 
@@ -673,7 +673,7 @@ fn growth_is_named_in_the_advisory_when_a_volume_is_low() {
     let report = json!({"ts_s": NOW, "orphans": {"count": 0, "listed": []}, "kills": [], "resource": [],
         "disk": {"volumes": [{"path": "/proj", "dev": 7, "free": "2.5 GB", "pct": "1", "level": "critical"}], "growth": [{"path": "/proj/target", "size": "38.0 GB"}]}});
     std::fs::write(dir.join("procwatch-report.json"), report.to_string()).expect("report");
-    let t = text_of(&h, &advise(&script_env(&h, None), "UserPromptSubmit", &json!({"session_id": "s1"})));
+    let t = text_of(&h, "s1", &advise(&script_env(&h, None), "UserPromptSubmit", &json!({"session_id": "s1"})));
     assert!(t.contains("/proj/target (38.0 GB)") && t.contains("suggestion only") && t.contains("critical"), "{t}");
 }
 
@@ -709,7 +709,7 @@ fn reclaimable_locations_are_named_in_the_advisory_with_their_commands() {
         "reclaim": [{"path": "/h/Library/Developer/Xcode/DerivedData", "size": "41.0 GB", "cmd": "rm -rf /h/Library/Developer/Xcode/DerivedData"},
                     {"path": "/h/.devswarm/scheduled-for-deletion", "size": "12.0 GB", "cmd": null}]}});
     std::fs::write(dir.join("procwatch-report.json"), report.to_string()).expect("report");
-    let t = text_of(&h, &advise(&script_env(&h, None), "UserPromptSubmit", &json!({"session_id": "s1"})));
+    let t = text_of(&h, "s1", &advise(&script_env(&h, None), "UserPromptSubmit", &json!({"session_id": "s1"})));
     assert!(t.contains("DerivedData (41.0 GB): `rm -rf /h/Library/Developer/Xcode/DerivedData`"), "{t}");
     assert!(
         t.contains("/h/.devswarm/scheduled-for-deletion (12.0 GB)") && !t.contains("scheduled-for-deletion (12.0 GB):"),
@@ -725,7 +725,7 @@ fn the_report_resource_warnings_reach_the_right_session_once() {
     publish(&mut f, &h);
     let env = script_env(&h, Some("500"));
     let p = json!({"session_id": "sess-9"});
-    let t = text_of(&h, &advise(&env, "UserPromptSubmit", &p));
+    let t = text_of(&h, "sess-9", &advise(&env, "UserPromptSubmit", &p));
     assert!(t.contains("Resource use is high") && t.contains("python3") && !t.contains("Stopped "), "{t}");
     assert_eq!(advise(&env, "UserPromptSubmit", &p), Verdict::Allow, "shown once");
     // another session does not get a process warning that belongs to sess-9
@@ -740,7 +740,7 @@ fn orphans_and_stops_are_summarised_once_per_cooldown() {
     publish(&mut f, &h);
     let env = script_env(&h, None);
     let p = json!({"session_id": "s1"});
-    let t = text_of(&h, &advise(&env, "SessionStart", &p));
+    let t = text_of(&h, "s1", &advise(&env, "SessionStart", &p));
     assert!(
         t.contains("2 processes remain from ended sessions") && t.contains("vite") && t.contains("[dev_server]") && t.contains("Stopped 2 leftover"),
         "{t}"
@@ -749,7 +749,7 @@ fn orphans_and_stops_are_summarised_once_per_cooldown() {
     // report mode: listed, with the way to opt in, and no stop line
     let h2 = scratch("orphan-adv2");
     publish(&mut orphan_fixture(), &h2);
-    let t = text_of(&h2, &advise(&script_env(&h2, None), "SessionStart", &p));
+    let t = text_of(&h2, "s1", &advise(&script_env(&h2, None), "SessionStart", &p));
     assert!(t.contains("remain from ended sessions") && !t.contains("Stopped "), "{t}");
 }
 
@@ -1034,8 +1034,7 @@ fn the_shipped_dev_example_classes_parse_and_separate_a_test_daemon_from_the_liv
     assert!(found.iter().all(|x| x.mode == orphan::Mode::Report));
 }
 
-fn details(h: &Path, guard: &str, _session: &str) -> String {
-    let session = ah_engine::defaults::text("guardkit.details_session_default");
+fn details(h: &Path, guard: &str, session: &str) -> String {
     let p = h
         .join(ah_engine::defaults::text("paths.base_dir"))
         .join(ah_engine::defaults::text("guardkit.details_dir"))
@@ -1198,7 +1197,7 @@ fn the_advisory_names_the_leaked_tree_with_its_stop_command_once_per_cooldown() 
     .unwrap();
     let env = script_env(&h, None);
     let p = json!({"session_id": "s1"});
-    let t = text_of(&h, &advise(&env, "UserPromptSubmit", &p));
+    let t = text_of(&h, "s1", &advise(&env, "UserPromptSubmit", &p));
     assert!(t.contains("1 leaked Codex broker tree(s)") && t.contains("broker pid 700 in /work/app") && t.contains("kill 710 701 700"), "{t}");
     assert_eq!(advise(&env, "UserPromptSubmit", &p), Verdict::Allow, "the cooldown holds");
 }

@@ -6,6 +6,18 @@
 'use strict';
 // The engine returns `undefined` for an absent optional value; the API gives `null`.
 function ahNull(v) { return v === undefined ? null : v; }
+// The hook payload's session id during the running check call, '' outside one or when the payload carries none. A runtime serves many
+// sessions, so it is set on entry and the previous value ('' outside any entry) restored on every way out (a thrown error too).
+var ahCall = { session: '' };
+// The check's entry as the engine registers it (script.check_scope, script.module_entry): it only remembers the id around the call.
+function ahEntry(f) {
+  return function (p) {
+    var sid = p && typeof p.session_id === 'string' ? p.session_id : '';
+    var was = ahCall.session;
+    ahCall.session = sid;
+    try { return f.apply(this, arguments); } finally { ahCall.session = was; }
+  };
+}
 // Node turns a lone surrogate into U+FFFD when it encodes a string to UTF-8 (a hash, a file write); the host cannot take one.
 var ahWfRe = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 function ahWf(t) { return typeof t === 'string' ? t.replace(ahWfRe, '\ufffd') : t; }
@@ -362,20 +374,38 @@ var text = {
   render: function (t, args) {
     return t.replace(/\{([^{}]*)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(args, n) ? String(args[n]) : m; });
   },
-  // Visible text has one leading icon, at most two lines and at most 250 UTF-16 units.
-  // Full context, exceptions and consent instructions belong only in the saved details.
+  // Visible text has one leading icon and at most two lines; its limits are guardkit.limits. The order (the action) is never cut inside a
+  // sentence nor swapped for a pointer: the description is shortened first and the order may run past the line bound.
+  // Full context, exceptions and consent instructions belong in the saved details.
   plain: function (s) {
     return text.clean(s).replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u2300-\u27BF\uFE0F\u200D]/g, '').replace(/`/g, '').trim();
   },
   short: function (s, max) {
     if (s.length <= max) return s;
     var cut = s.slice(0, max - 1), space = cut.lastIndexOf(' ');
-    return (space > max / 2 ? cut.slice(0, space) : cut) + '…';
+    // a path the cut would split is dropped whole: half a path reads as another path
+    var path = space > 0 && cut.slice(space + 1).indexOf('/') >= 0;
+    return (space > max / 2 || path ? cut.slice(0, space) : cut) + '…';
+  },
+  // The whole leading sentences of an action over `max` (at least the first one, however long): never a cut inside a sentence.
+  leading: function (s, max) {
+    if (s.length <= max) return s;
+    var re = /[.!?] (?=[A-Z])/g, m, end = 0;
+    while ((m = re.exec(s)) !== null) {
+      if (end && m.index + 1 > max) break;
+      end = m.index + 1;
+      if (end > max) break;
+    }
+    return end ? s.slice(0, end) : s;
   },
   saveDetails: function (guard, p, session) {
     var home = ah.home();
     if (!home) return null;
-    var safe = String(session || ah.cfg('guardkit.details_session_default')).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 32);
+    // whose file this is: the caller's id, else the hook payload's, else the request's environment (never another session's file)
+    var who = session || (typeof ahCall === 'undefined' ? '' : ahCall.session);
+    var names = who || !ah.env ? [] : ah.cfg('guardkit.details_session_env');
+    for (var n = 0; !who && n < names.length; n++) who = ah.env.get(names[n]);
+    var safe = String(who || ah.cfg('guardkit.details_session_default')).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 32);
     var id = String(guard).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 48);
     // a caller that has several refusals names which one this file describes, so one refusal never overwrites another's file
     if (typeof p.detailsKey === 'string' && p.detailsKey !== '') id += '-' + p.detailsKey.replace(/[^A-Za-z0-9_.-]/g, '_');
@@ -407,31 +437,31 @@ var text = {
     var icons = ah.cfg('guardkit.icons'), labels = ah.cfg('guardkit.msg_labels');
     var names = ah.cfg('guardkit.plain_names');
     var name = text.short(text.plain(names[guard] || String(guard).replace(/-/g, ' ')), 40);
-    var what = text.plain(p.what || ''), action = text.plain(p.instead || '');
+    // p.keepInstead (T-1184): the action carries text the agent must paste exactly (a saved task subject), so it is neither
+    // stripped of characters nor shortened, whatever its length
+    var keep = p.keepInstead === true;
+    var what = text.plain(p.what || ''), action = keep ? text.clean(p.instead || '') : text.plain(p.instead || '');
     // GH #764: the order form is the one single-line form of the idle orders (prompt_emit.toml idle_order.msg_*): icon, "Do now:" and
     // the action in one template, guardkit.order_form (placeholders {name}, {what}, {action}).
     var ordered = kind === 'order', form = ordered ? ah.cfg('guardkit.order_form') : '';
     var prefix = ordered ? '' : (icons[kind] || icons.tip) + ' ' + name + ': ';
-    var needsDetails = !!p.details || action.length > 115 || ah.cfg('guardkit.details_actions').indexOf(action) !== -1;
+    var lim_ = ah.cfg('guardkit.limits');
+    var needsDetails = !!p.details || action.length > lim_.order || ah.cfg('guardkit.details_actions').indexOf(action) !== -1;
     var path = p.skipSave ? p.savedDetails : text.saveDetails(guard, p, session);
-    if (action.length > 115) action = path ? 'follow the saved instructions.' : 'restore access to the details folder and retry.';
-    if (needsDetails && !path) action = 'restore access to the details folder and retry.';
+    if (!keep) action = text.leading(action, lim_.order);
+    // a details file that could not be saved costs the link only, never the order
     if (needsDetails && path) action += ' (details: ' + path + ')';
     var second = action ? '\n' + labels.instead + action : '';
+    var fit = function (room) { return Math.min(lim_.what, Math.max(lim_.what_min, room)); };
     if (ordered) {
       var over = text.render(form, { name: name, what: '', action: action }).length;
-      return text.render(form, { name: name, what: text.short(what, Math.min(115, Math.max(20, 250 - over))), action: action }).replace(/\s+$/, '');
+      return text.render(form, { name: name, what: text.short(what, fit(lim_.line - over)), action: action }).replace(/\s+$/, '');
     }
-    // Bound dynamic claims, lists and names without cutting executable instructions or file paths.
-    var room = 250 - prefix.length - second.length;
-    if (room < 20) {
-      action = path ? 'follow the saved instructions. (details: ' + path + ')' : 'restore access to the details folder and retry.';
-      second = '\n' + labels.instead + action;
-      room = 250 - prefix.length - second.length;
-    }
+    // The order goes first into the line budget; the claim gets what is left, never under lim_.what_min.
+    var room = lim_.line - prefix.length - second.length;
     // a must-keep tail of the claim (the rule that fired, the named heavy segment: GH #417, #857) outranks the generic head: the head
     // shows only when it fits whole beside the tail (a cut head reads as a stub, "this heavy…"), else the tail stands alone
-    var tail = typeof p.whatTail === 'string' ? text.plain(p.whatTail) : '', lim = Math.min(115, room);
+    var tail = typeof p.whatTail === 'string' ? text.plain(p.whatTail) : '', lim = fit(room);
     if (tail) return prefix + (what && what.length + 1 + tail.length <= lim ? what + ' ' + tail : text.short(tail, lim)) + second;
     return prefix + text.short(what, lim) + second;
   },
@@ -951,8 +981,10 @@ var roles = {
     var form = roles.sessionForm(verb, args);
     if (form !== null) return roles.formText(verb, form);
     var stopForm = function () { return roles.formText('agents', ah.cfg('roles.session_forms').agents[0]); };
-    // a verb the shell expands from braces may be `agents stop`
-    if (/[{}]/.test(String(verb))) return stopForm();
+    // a verb the shell expands from braces may be `agents stop`: braces holding a `,` or `..` (or an unread `${...}`), else the shell
+    // expands nothing. A word holding blanks was quoted, so nothing in it expands (`python -c 'd = {...}'`), unless it opens like an
+    // expansion, one of whose quoted items holds the blank
+    if (/\$\{|\{[\s\S]*(?:,|\.\.)[\s\S]*\}/.test(String(verb)) && (!/\s/.test(verb) || /^[A-Za-z]*\{/.test(verb))) return stopForm();
     if (verb !== 'agents') return null;
     var built = function (w) { return /[$`{}]/.test(w); };
     var words = []; // where the words that are no flag and no reason text stand: the subcommand, then the chat id
@@ -1048,10 +1080,10 @@ var roles = {
     if (lockable && selfForm && roles.selfFormOfChild(args, selfArgs, h)) lockable = false;
     if (lockable && !allowed) return { why: text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb }), viaAllow: false };
     var lifted = lockable && allowed;
-    // a listed read-only form (`form_roles`: form -> roles) is the call's one argument: it admits its extra roles and nothing else
+    // a listed read-only form (`form_roles`: form -> roles) is the call's one argument ('' when it has none): it admits its extra roles and nothing else
     // (mirrors ah-engine roles::check_for `form_ok`, so the PreToolUse guard and the command line agree on `doctor --install-check`)
-    var forms = r.form_roles || {};
-    var formOk = args.length === 1 && Object.prototype.hasOwnProperty.call(forms, args[0]) && forms[args[0]].indexOf(role) >= 0;
+    var forms = r.form_roles || {}, form = args.length > 0 ? args[0] : '';
+    var formOk = args.length <= 1 && Object.prototype.hasOwnProperty.call(forms, form) && forms[form].indexOf(role) >= 0;
     // a listed subcommand (`sub_roles`: subcommand -> roles) is the call's first argument: its extra roles, never owner-level (mirrors roles::check_for `sub_ok`)
     var subs = r.sub_roles || {};
     var subOk = !owner && args.length > 0 && Object.prototype.hasOwnProperty.call(subs, args[0]) && subs[args[0]].indexOf(role) >= 0;
@@ -1221,12 +1253,336 @@ var roles = {
     }
     return out + cmd.slice(pos, q.s);
   },
-  // Whether a heredoc body `q` runs for the owner-force normalisation (roles.engineCalls): a shell or roles.script_words word in its
-  // simple command reads it as a script; any other heredoc is text (`cat > notes.md <<'EOF'`).
-  heredocRuns: function (cmd, q) {
-    var head = cmd.slice(0, q.s), cut = Math.max(head.lastIndexOf(';'), head.lastIndexOf('&'), head.lastIndexOf('|'), head.lastIndexOf('\n'), head.lastIndexOf('('));
-    var words = head.slice(cut + 1).split(/\s+/), shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words');
-    return words.some(function (w) { var b = shellScan.basename(w.replace(/^["']+|["']+$/g, '')); return shells.has(b) || extra.indexOf(b) >= 0; });
+  // Whether a heredoc body `q` runs (roles.engineCalls, roles.heredocJudged): a shell or roles.script_words word, or a
+  // guardkit.heredoc_stdin_words program, reads it as a script, or the file it is written to is run later in the command; any other heredoc is text (`cat > notes.md <<'EOF'`). Looked for in:
+  // the heredoc's own simple command; what its opener line pipes it into (`cat <<EOF | sh`, `> >(sh)`, a trailing `|` carries on
+  // after the body); the command around a `$(...)` or `<(...)` that holds it (`bash -c "$(cat <<EOF`); and the group or loop it
+  // closes (`(bash) <<EOF`, `(` ... `) | sh`), from its own opener on. A body read into a variable that a later eval or shell is given
+  // runs too (roles.heredocVar). A doubt counts as running: the body is then judged as commands.
+  // `end`: where the last body of the heredocs sharing q's opener line ends (roles.heredocGroups). `tail`: the text after it with the
+  // later text bodies already taken out, so a later note that names a file runs nothing. `memo`: an object shared by every heredoc of
+  // one command, for what is read from the whole of it (roles.heredocRead).
+  heredocRuns: function (cmd, q, end, tail, memo) {
+    end = end || q.e;
+    tail = tail === undefined ? cmd.slice(end) : tail;
+    var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells')), stdin = ah.cfg('guardkit.heredoc_stdin_words');
+    // the program words of `seg`, after its wrappers and assignments
+    var programs = function (seg) {
+      return laneWaste.commandAt(seg.words, seg.raws).cands.map(function (c) { return seg.words[c.idx]; }).filter(Boolean);
+    };
+    var shell = function (w) { var b = shellScan.basename(w); return shells.has(b) || extra.indexOf(b) >= 0; };
+    // a shell anywhere in `t`; a stdin reader (`source`, `.`, `ssh`) only as a program, since `.` is mostly an argument
+    var runs = function (t) {
+      return t.split(/[\s;&|()<>{}"'`$]+/).some(shell) ||
+        laneWaste.split(t).some(function (s) { return programs(s).some(function (w) { return stdin.indexOf(shellScan.basename(w)) >= 0; }); });
+    };
+    // the opener line up to the operator, continuation lines joined, and its descriptor redirects (`2>&1`, `&>f`) removed
+    var opened = roles.heredocOwn(cmd, q), head = opened.head, line = opened.line, own = opened.own;
+    if (runs(own)) return true;
+    // the heredoc's own command is a closer (`done <<EOF`, `) <<EOF`): the loop or group is read from its own opener on, and
+    // whatever ran before that opener is another command; with no opener found, everything before counts
+    var ownCloser = /^\s*(?:\)|\}|(?:done|fi|esac)\b)/.test(own), lineCloser = /(\)|\}|\bdone|\bfi|\besac)\s*$/.test(line);
+    var from = ownCloser || lineCloser ? roles.heredocOpener(cmd, q.s) : null;
+    if (from !== null) {
+      if (runs(cmd.slice(from, q.s).replace(/\\\n/g, ' ').replace(/[0-9]*[<>]&[0-9-]*|&>+/g, ' '))) return true;
+    } else {
+      if (ownCloser && runs(head)) return true;
+      if ((/[$<]\(|`/.test(line) || lineCloser) && runs(line)) return true;
+    }
+    var after = roles.heredocAfter(cmd, q, tail, memo);
+    if (roles.heredocVar(cmd, q, after) !== '') return true;
+    var rest = cmd.slice(q.o, q.b), bare = rest.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, ' ').replace(/\|\|/g, ';').replace(/>\|/g, '>');
+    if (runs(own + ' ' + rest.split(/[;&|]/)[0])) return true;
+    // a group or loop around the heredoc piped on a later line (`(` ... `) | sh`)
+    var closers = cmd.slice(end).match(/^[ \t]*(\)|\}|done\b|fi\b|esac\b)[^\n]*\|[^\n]*/gm);
+    if (closers && closers.some(runs)) return true;
+    if (/\||>\(/.test(bare)) {
+      if (runs(rest)) return true;
+      if (/\|&?\s*(\\\s*)?$/.test(bare) && runs(cmd.slice(end).split('\n')[0])) return true;
+    }
+    return roles.heredocFile(cmd, q, after, memo);
+  },
+  // The text before the operator of `q` (`head`), its opener line up to the operator (`line`) and its own simple command (`own`).
+  heredocOwn: function (cmd, q) {
+    var head = cmd.slice(0, q.s).replace(/\\\n/g, ' ');
+    var line = head.slice(head.lastIndexOf('\n') + 1).replace(/[0-9]*[<>]&[0-9-]*|&>+/g, ' ');
+    var cut = Math.max(line.lastIndexOf(';'), line.lastIndexOf('&'), line.lastIndexOf('|'), line.lastIndexOf('('));
+    return { head: head, line: line, own: line.slice(cut + 1) };
+  },
+  // `cat > x.sh <<EOF` ... `bash x.sh`: whether a file this heredoc writes (a `>` target, a `tee` argument) is run in `after`.
+  heredocFile: function (cmd, q, after, memo) {
+    var opener = roles.heredocOwn(cmd, q).own + ' ' + cmd.slice(q.o, q.b), written = [], m, re = />>?\|?\s*["']?([^\s;&|<>()"']+)/g;
+    while ((m = re.exec(opener)) !== null) written.push(m[1]);
+    laneWaste.split(opener).forEach(function (s) {
+      if (shellScan.basename(s.words[0]) === 'tee') written = written.concat(s.words.slice(1));
+    });
+    return written.length > 0 && roles.runsWritten(cmd, after, written, memo);
+  },
+  // Whether heredoc `q` sits inside a `$( ... )`, where its body is part of one word of the command around it.
+  heredocInSubst: function (cmd, q) {
+    var at = -1;
+    while ((at = cmd.indexOf('$(', at + 1)) >= 0 && at < q.s) {
+      var end = roles.scanQuoted(cmd, at + 2, true, []) - 1;
+      if (end > q.s && cmd.charAt(end) === ')') return true;
+    }
+    return false;
+  },
+  // What follows heredoc `q`: the rest of its opener line, then `tail`, with the `)"` that closes each quoted `$(` holding it taken
+  // out. Read on its own, that quote would open a string instead of closing one and swallow every command after it.
+  heredocAfter: function (cmd, q, tail, memo) {
+    memo = memo || {};
+    var spans = memo.spans || (memo.spans = roles.quotedSpans(cmd));
+    var held = spans.filter(function (x) { return x.kind === '"' && x.s < q.s && x.e > q.e; });
+    if (held.length === 0) return cmd.slice(q.o, q.b) + '\n' + tail;
+    var from = Math.min.apply(null, held.map(function (x) { return x.s; }));
+    // the line up to the body, the operators of its heredocs blanked (their bodies are gone from it)
+    var line = cmd.slice(from, q.b);
+    spans.forEach(function (x) {
+      if (x.kind !== 'h' || x.b !== q.b || x.s < from) return;
+      line = line.slice(0, x.s - from) + ' '.repeat(x.o - x.s) + line.slice(x.o - from);
+    });
+    var text = line + '\n' + tail, n = text.length, opens = [], cuts = [], at = -1;
+    while ((at = text.indexOf('$(', at + 1)) >= 0 && at < q.s - from) {
+      var end = roles.scanQuoted(text, at + 2, true, []) - 1;
+      if (end > q.s - from && text.charAt(end) === ')') opens.push({ at: at, close: end });
+    }
+    held.forEach(function (x) {
+      var open = opens.filter(function (o) { return o.at > x.s - from; })[0];
+      if (open === undefined) return;
+      var k = open.close + 1;
+      while (k < n && text[k] !== '"') {
+        if (text[k] === '\\') k += 2;
+        else if (text[k] === '$' && text[k + 1] === '(') k = roles.scanQuoted(text, k + 2, true, []);
+        else k++;
+      }
+      cuts.push([open.close, Math.min(k + 1, n)]);
+    });
+    cuts.forEach(function (c) { text = text.slice(0, c[0]) + '\n' + ' '.repeat(c[1] - c[0] - 1) + text.slice(c[1]); });
+    return text.slice(q.o - from);
+  },
+  // Whether a command of `after` runs one of the `written` files: named as the program, or as the script operand of a shell, `source`
+  // or `.` (the first word that is no flag, and what `<` feeds it); never a later argument or a redirect target. Variables are read
+  // as `cmd` assigns them (heredoc bodies left out); a word still unresolved names only a target spelled the same way.
+  runsWritten: function (cmd, after, written, memo) {
+    var outline = roles.heredocRead(cmd, memo || {});
+    // a copy: a loop variable set below is this file's own
+    var vars = Object.assign({}, outline.vars);
+    var read = function (w) { return roles.expandVars(String(w).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '$$$1'), vars); };
+    var files = written.map(read), name = shellScan.basename;
+    var target = function (w) { var b = w === undefined ? '' : name(read(w)); return !!b && files.some(function (t) { return name(t) === b; }); };
+    // a program named without a path is a PATH lookup
+    var byPath = function (w) { return target(w) && (read(w).indexOf('/') >= 0 || files.indexOf(read(w)) >= 0); };
+    // `for f in x.sh y.sh`: the loop variable may be the written file
+    outline.segs.forEach(function (seg) {
+      if (seg.words[0] !== 'for' || seg.words[2] !== 'in') return;
+      var hit = seg.words.slice(3).filter(target);
+      // `for f in /tmp/d/*.sh`: a glob that matches a written file, in the same directory when both name one
+      seg.words.slice(3).forEach(function (w) {
+        var glob = read(w);
+        if (!/[*?]/.test(glob)) return;
+        var re = new RegExp('^' + name(glob).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+        var dir = function (p) { return p.slice(0, p.lastIndexOf('/') + 1); };
+        // a bare `*` says nothing about the name, so its directory has to be the file's own
+        var bare = name(glob).replace(/[*?]/g, '') === '';
+        hit = hit.concat(files.filter(function (f) { return re.test(name(f)) && (dir(f) === dir(glob) || (!bare && (!dir(f) || !dir(glob)))); }));
+      });
+      if (hit.length > 0) vars[seg.words[1]] = read(hit[0]);
+    });
+    var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells'));
+    var evals = ah.cfg('lane_waste.eval_words'), sourcing = ah.cfg('git.script_run_verbs'), remote = ah.cfg('guardkit.heredoc_remote_words');
+    var flags = ah.cfg('guardkit.script_value_flags'), flagRe = ah.cfg('lane_waste.script_flag_re');
+    var launchers = ah.cfg('guardkit.script_launchers'), wrapperRe = ah.cfg('guardkit.heredoc_wrapper_re');
+    var redirect = /^[0-9]*(<{1,3}|>{1,2}[|&]?|&>{1,2})([\s\S]*)$/;
+    // the script operand of the words from `at` on (`-c` has none: laneWaste.commands reads its string as commands)
+    var operand = function (words, at) {
+      var stdinOnly = false;
+      for (var j = at; j < words.length; j++) {
+        var a = words[j], r = redirect.exec(a);
+        if (r !== null) { var v = r[2] !== '' ? r[2] : words[++j]; if (r[1] === '<') return v; continue; }
+        if (stdinOnly) continue;
+        if (ah.re.test(flagRe, 'r', a)) return undefined;
+        if (a === '--') return words[j + 1];
+        if (/^[-+]./.test(a)) { stdinOnly = /^-[A-Za-z]*s[A-Za-z]*$/.test(a); if (flags.shell.indexOf(a) >= 0) j++; continue; }
+        return a;
+      }
+      return undefined;
+    };
+    var ran = function (c) {
+      var w = c.words, program = name(w[0]);
+      if (byPath(w[0])) return true;
+      if (sourcing.indexOf(program) >= 0 && target(operand(w, 1))) return true;
+      if (remote.indexOf(program) >= 0) {
+        // `ssh host 'bash -s' < x.sh` feeds the file; the words after the host are the command the other side runs
+        var host = -1, there = [];
+        for (var j = 1; j < w.length; j++) {
+          var r = redirect.exec(w[j]);
+          if (r !== null) { var v = r[2] !== '' ? r[2] : w[++j]; if (r[1] === '<' && target(v)) return true; continue; }
+          if (host >= 0) there.push(w[j]);
+          else if (w[j].charAt(0) !== '-') host = j;
+          else if (flags.remote.indexOf(w[j]) >= 0) j++;
+        }
+        return laneWaste.commands(there.join(' '), 0).some(ran);
+      }
+      // a shell as the program, or one a launcher (`xargs`, `find -exec`) starts. A script, shell or interpreter may also run a later
+      // `bash x.sh` pair of its own words (`bash guard.sh log bash x.sh`); after any other program a shell's name starts nothing
+      var wraps = function () { var own = name(read(w[0])); return shells.has(own) || extra.indexOf(own) >= 0 || ah.re.test(wrapperRe, 'r', own); };
+      return w.some(function (x, k) {
+        var b = name(x), shell = (shells.has(b) || extra.indexOf(b) >= 0) && evals.indexOf(b) < 0;
+        if (k > 0 && (shell || sourcing.indexOf(x) >= 0) && wraps()) return target(operand(w, k + 1));
+        return shell && (k === 0 || launchers.programs.indexOf(program) >= 0 || launchers.exec_flags.indexOf(w[k - 1]) >= 0) && target(operand(w, k + 1));
+      });
+    };
+    return laneWaste.commands(after, 0).some(ran);
+  },
+  // What a written file is looked for with, read once per command: its simple commands and the variables they assign, the heredoc
+  // bodies dropped.
+  heredocRead: function (cmd, memo) {
+    if (memo.outline !== undefined) return memo.outline;
+    var parts = [], at = 0;
+    roles.heredocGroups(cmd).reverse().forEach(function (g) {
+      if (g.end <= at) return;
+      parts.push(cmd.slice(at, Math.max(at, g.b)));
+      at = g.end;
+    });
+    parts.push(cmd.slice(at));
+    var text = parts.join('\n');
+    memo.outline = { segs: laneWaste.split(text), vars: roles.assignedVars(text, {}) };
+    return memo.outline;
+  },
+  // How the body of heredoc `q` is put into a variable a later eval or shell is given by that name: 'subst' (`S=$(cat <<EOF`),
+  // 'read' (`read -r S <<EOF`), or '' (it is not).
+  heredocVar: function (cmd, q, after) {
+    var head = cmd.slice(0, q.s).replace(/\\\n/g, ' '), line = head.slice(head.lastIndexOf('\n') + 1);
+    var names = [], how = '', m = /(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)\+?=["']?\$\(\s*[^;&|()]*$/.exec(line);
+    if (m !== null) { names = [m[1]]; how = 'subst'; }
+    else {
+      var segs = laneWaste.split(line), last = segs[segs.length - 1], readers = ah.cfg('guardkit.heredoc_var_read_words');
+      if (last) laneWaste.commandAt(last.words, last.raws).cands.forEach(function (c) {
+        if (readers.indexOf(last.words[c.idx]) < 0) return;
+        names = last.words.slice(c.idx + 1).filter(function (w) { return /^[A-Za-z_][A-Za-z0-9_]*$/.test(w); });
+        how = 'read';
+      });
+    }
+    if (names.length === 0) return '';
+    var use = new RegExp('\\$\\{?(?:' + names.join('|') + ')(?![A-Za-z0-9_])');
+    var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells')), stdin = ah.cfg('guardkit.heredoc_stdin_words');
+    var evals = ah.cfg('lane_waste.eval_words'), launchers = ah.cfg('guardkit.script_launchers');
+    // `c` reads its standard input as a script: a shell (as the program or behind a launcher), `source`, `.` or `ssh`
+    var runner = function (c) {
+      if (!c) return false;
+      var program = shellScan.basename(c.words[0]);
+      return stdin.indexOf(program) >= 0 || c.words.some(function (w, k) {
+        var b = shellScan.basename(w);
+        return (shells.has(b) || extra.indexOf(b) >= 0) && (k === 0 || launchers.programs.indexOf(program) >= 0 || launchers.exec_flags.indexOf(c.words[k - 1]) >= 0);
+      });
+    };
+    var used = function (w) { return use.test(w); };
+    var cs = laneWaste.commands(after, 0);
+    return cs.some(function (c, i) {
+      var w = c.words, program = shellScan.basename(w[0]);
+      if (!w.some(used)) return false;
+      // the variable is the command itself (also the string of `bash -c "$S"`), or what `eval`, `source` or `ssh h` is given
+      if (used(w[0]) || evals.indexOf(program) >= 0 || stdin.indexOf(program) >= 0) return true;
+      // `<<< "$S"` feeds a shell; as any other argument of a script it is only data
+      if (runner(c) && w.some(function (x, k) { return x.indexOf('<<<') >= 0 && used(x.slice(-3) === '<<<' ? String(w[k + 1]) : x); })) return true;
+      for (var j = i; j < cs.length && (cs[j].next === '|' || cs[j].next === '|&'); j++) if (runner(cs[j + 1])) return true;
+      return false;
+    }) ? how : '';
+  },
+  // Where the loop or group opens that the last closer before position `upto` closes (`done`, `fi`, `esac`, `}`, `)`), or null when
+  // there is none to match or it closes a substitution. Words in quotes, comments and heredoc bodies are no keywords.
+  heredocOpener: function (cmd, upto) {
+    var text = cmd.slice(0, upto);
+    var blank = function (a, z) { z = Math.min(z, upto); if (z > a) text = text.slice(0, a) + text.slice(a, z).replace(/[^\n]/g, 'q') + text.slice(z); };
+    roles.quotedSpans(cmd).forEach(function (x) { if (x.s < upto) { if (x.kind === 'h') blank(x.b + 1, x.e); else blank(x.s + 1, x.e - 1); } });
+    var tokens = /#|\\[\s\S]|\$\(|[<>]\(|[();&|\n]|[^\s;&|()<>\\#][^\s;&|()<>\\]*|[<>]+/g, m;
+    var closers = ah.cfg('guardkit.block_openers'), carry = ah.cfg('lane_waste.prefix_words');
+    var ends = Object.keys(closers).map(function (k) { return closers[k]; });
+    var open = [], last = null, first = true;
+    while ((m = tokens.exec(text)) !== null) {
+      var t = m[0];
+      if (t === '#') {
+        if (shellScan.commentAt(text, m.index)) { var eol = text.indexOf('\n', m.index); tokens.lastIndex = eol < 0 ? text.length : eol; }
+        continue;
+      }
+      if (t === '$(' || t === '<(' || t === '>(' || t === '(') { open.push({ end: ')', at: m.index, subst: t !== '(' }); first = true; continue; }
+      if (t === ')') {
+        // a `)` with no `(` open ends a case pattern
+        if (open.length > 0 && open[open.length - 1].end === ')') last = open.pop();
+        first = true; continue;
+      }
+      if (/^[;&|\n]$/.test(t)) { first = true; continue; }
+      if (first) {
+        if (Object.prototype.hasOwnProperty.call(closers, t)) open.push({ end: closers[t], at: m.index, subst: false });
+        else if (ends.indexOf(t) >= 0) {
+          for (var k = open.length - 1; k >= 0; k--) if (open[k].end === t) { last = open[k]; open.length = k; break; }
+        }
+      }
+      first = first && carry.indexOf(t) >= 0;
+    }
+    // a substitution still open holds the loop or group, and the command around it counts too
+    return last === null || last.subst || open.some(function (o) { return o.subst; }) ? null : last.at;
+  },
+  // `cmd` with the bodies of `groups` blanked, same length, newlines kept (joined once: many heredocs would else copy the text each).
+  blankBodies: function (cmd, groups) {
+    var parts = [], at = 0, list = groups.slice().sort(function (x, y) { return x.b - y.b; });
+    list.forEach(function (g) {
+      if (g.end <= at) return;
+      var from = Math.max(at, g.b);
+      parts.push(cmd.slice(at, from), cmd.slice(from, g.end).replace(/[^\n]/g, ' '));
+      at = g.end;
+    });
+    parts.push(cmd.slice(at));
+    return parts.join('');
+  },
+  // The heredoc spans of `cmd` grouped by the opener line they share (their bodies follow one another), last group first:
+  // { b: where the first body starts, end: where the last one ends, spans: by body end }.
+  heredocGroups: function (cmd) {
+    var groups = [], at = {};
+    roles.quotedSpans(cmd).forEach(function (q) {
+      if (q.kind !== 'h') return;
+      var g = at[q.b];
+      if (g === undefined) { g = at[q.b] = { b: q.b, end: q.e, spans: [] }; groups.push(g); }
+      g.end = Math.max(g.end, q.e);
+      g.spans.push(q);
+    });
+    groups.forEach(function (g) { g.spans.sort(function (x, y) { return x.e - y.e || x.s - y.s; }); });
+    return groups.sort(function (x, y) { return y.b - x.b; });
+  },
+  // `cmd` as the command guards judge it (laneWaste.commandsRun): the body of a heredoc that is only text is dropped, with its
+  // operator, keeping the `$(...)` substitutions of an unquoted one; a body that runs stays where it is, its own heredocs read the same way.
+  heredocJudged: function (cmd, depth) {
+    if (cmd.indexOf('<<') < 0 || depth > ah.cfgNum('lane_waste.max_depth')) return cmd;
+    var groups = roles.heredocGroups(cmd), out = cmd, done = cmd.length, held = [], memo = {};
+    for (var i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      if (g.end > done || cmd.charAt(g.b) !== '\n' || g.b >= g.end) continue;
+      // one heredoc of the line runs: every body of the line stays
+      var tail = out.slice(g.end), runs = g.spans.some(function (q) { return roles.heredocRuns(cmd, q, g.end, tail, memo); }), kept;
+      if (runs) {
+        kept = roles.heredocJudged(cmd.slice(g.b + 1, g.end), depth + 1);
+        // inside `$(...)` the body is one word of the line: a shell given `$S`, or the file it writes and that is run, reads it as
+        // commands, so it is judged once more on its own
+        var hidden = g.spans.some(function (q) {
+          var after = roles.heredocAfter(cmd, q, tail, memo);
+          return roles.heredocVar(cmd, q, after) === 'subst' || (roles.heredocInSubst(cmd, q) && roles.heredocFile(cmd, q, after, memo));
+        });
+        if (hidden) held.push(kept);
+      } else {
+        var from = g.b + 1, subs = [];
+        g.spans.forEach(function (q) {
+          if (!q.quoted) subs = subs.concat(ahHost.shellSubstitutions(cmd.slice(from, q.e)));
+          from = Math.max(from, q.e);
+        });
+        kept = subs.join('\n');
+      }
+      // the text after the closing word starts on its own line
+      out = out.slice(0, g.b + 1) + kept + (kept === '' || kept.charAt(kept.length - 1) === '\n' ? '' : '\n') + out.slice(g.end);
+      var spans = g.spans.slice().sort(function (x, y) { return y.s - x.s; });
+      if (!runs) spans.forEach(function (q) { out = out.slice(0, q.s) + ' ' + out.slice(q.o); });
+      done = spans[spans.length - 1].s;
+    }
+    return held.length > 0 ? out + '\n' + held.join('\n') : out;
   },
   // #1289: whether the engine name inside quoted span `q` is only text. An allowlist that fails closed: the quote must be a text
   // argument of a plain, known text-taking program (roles.text_programs; for a program of roles.text_flags, the value of one of its
@@ -1283,6 +1639,23 @@ var roles = {
     // glued short form: `-m"..."`
     if (glued && at >= 2 && textFlag(w[at])) return true;
     return at >= 3 && textFlag(w[at - 1]);
+  },
+  // Whether the match starting at `from` is only a backticked name in Python prose (roles.prose_heredoc_*): a backtick, in the body of
+  // a quoted-delimiter heredoc that is a plain python command's program, the body starting no program and nothing on the rest of the
+  // line able to run what python prints or writes through a shell.
+  proseMention: function (cmd, q, spans, from) {
+    if (q.kind !== 'h' || !q.quoted || cmd.charAt(from) !== '`') return false;
+    var opener, blocker, launch;
+    try {
+      opener = new RegExp(ah.cfg('roles.prose_heredoc_opener_re'));
+      blocker = new RegExp(ah.cfg('roles.prose_heredoc_blocker_re'));
+      launch = new RegExp(ah.cfg('roles.prose_heredoc_launch_re'));
+    } catch (e) { return false; } // without the full policy the match is judged
+    if (spans.some(function (x) { return x !== q && x.s < q.s && q.s < x.e; })) return false;
+    if (!opener.test(cmd.slice(cmd.lastIndexOf('\n', q.s) + 1, q.b)) || launch.test(cmd.slice(q.b, q.e))) return false;
+    var rest = cmd;
+    spans.forEach(function (x) { if (x.kind === 'h') rest = rest.slice(0, x.b) + rest.slice(x.b, x.e).replace(/[^\n]/g, ' ') + rest.slice(x.e); });
+    return !blocker.test(rest);
   },
   // The words of an engine call's argument text the way the shell splits them (#844 item 9): a quoted run is one word with its
   // quotes removed (so `--text "a rule"` gives the word `a rule`, never a bare `rule`), a backslash escapes the next character, and
@@ -1382,7 +1755,7 @@ var roles = {
       if (spans === null) spans = roles.quotedSpans(cmd);
       var q = null;
       for (var si = 0; si < spans.length; si++) { var x = spans[si], xs = x.kind === 'h' ? x.b : x.s; if (at > xs && at < x.e && (q === null || xs >= (q.kind === 'h' ? q.b : q.s))) q = x; }
-      if (q && roles.quotedText(cmd, q)) continue;
+      if (q && (roles.quotedText(cmd, q) || roles.proseMention(cmd, q, spans, hits[i][0]))) continue;
       // an engine call inside the quote it ran in (`sh -c "ah-engine stop"`) ends at that quote's closing mark
       var end = cmd.length;
       if (q && q.kind !== 'h') end = cmd.charAt(q.e - 1) === q.kind && q.e - 1 >= hits[i][1] ? q.e - 1 : q.e;
@@ -1427,12 +1800,18 @@ var roles = {
   // `cmd` with every heredoc span blanked (its body is text for `cat`, `tee`, a commit message), and the bodies that run: those fed to a
   // shell or script word (roles.heredocRuns), and the `$(...)` substitutions of an unquoted one.
   heredocSplit: function (cmd) {
-    var spans = roles.quotedSpans(cmd), text = cmd, runs = [];
+    var spans = roles.quotedSpans(cmd), text = cmd, runs = [], ran = {}, idle = [], seen = cmd, memo = {};
+    // last group first, so each is judged against what follows with the later text bodies blanked
+    roles.heredocGroups(cmd).forEach(function (g) {
+      var tail = seen.slice(g.end), any = false;
+      g.spans.forEach(function (x) { ran[x.s] = roles.heredocRuns(cmd, x, g.end, tail, memo); any = any || ran[x.s]; });
+      if (!any) { idle.push(g); seen = roles.blankBodies(cmd, idle); }
+    });
     for (var i = 0; i < spans.length; i++) {
       var q = spans[i];
       if (q.kind !== 'h') continue;
       var nl = q.b, body = cmd.charAt(nl) === '\n' && nl < q.e ? cmd.slice(nl + 1, q.e) : '';
-      if (roles.heredocRuns(cmd, q)) runs.push(body);
+      if (ran[q.s]) runs.push(body);
       else if (!q.quoted) { var subs = ahHost.shellSubstitutions(body); for (var j = 0; j < subs.length; j++) runs.push(subs[j]); }
       var blank = function (t, a, z) { return t.slice(0, a) + t.slice(a, z).replace(/[^\n]/g, ' ') + t.slice(z); };
       text = blank(blank(text, q.s, q.o), q.b, q.e); // the `<<WORD` operator and the body are not commands; the rest of the opener line is
@@ -1798,7 +2177,7 @@ var shellScan = (function () {
   // true when `pos` lies inside an open `$((`, `((` or `$[` whose innermost enclosing context is arithmetic.
   function inArithmeticAt(cmd, pos) {
     var n = cmd.length, st = scanState;
-    if (!st || st.cmd !== cmd || st.j > pos) st = scanState = { cmd: cmd, j: 0, stack: [], inSingle: false, inDouble: false, skipFrom: -1, skipTo: -1 };
+    if (!st || st.cmd !== cmd || st.j > pos) st = scanState = { cmd: cmd, j: 0, stack: [], inSingle: false, inDouble: false, quoteDepth: 0, skipFrom: -1, skipTo: -1 };
     while (st.j < pos) {
       if (st.skipFrom !== -1 && st.j >= st.skipFrom) {
         if (st.skipTo > pos) return false;
@@ -1815,10 +2194,12 @@ var shellScan = (function () {
       if (!st.inDouble && c === "'") { st.inSingle = true; st.j = j + 1; continue; }
       // a comment is text to its line end: a `((` in it opens nothing (arithmetic has no comments)
       if (!st.inDouble && top !== 'A' && top !== 'B' && commentAt(cmd, j)) { var eol = cmd.indexOf('\n', j); st.j = eol < 0 ? n : eol; continue; }
-      if (c === '"') { st.inDouble = !st.inDouble; st.j = j + 1; continue; }
+      if (c === '"') { if (!st.inDouble) st.quoteDepth = stack.length; st.inDouble = !st.inDouble; st.j = j + 1; continue; }
       if (c === '$' && c2 === '(' && cmd[j + 2] === '(') { stack.push('A'); st.j = j + 3; continue; }
       if (c === '$' && c2 === '[') { stack.push('B'); st.j = j + 2; continue; }
       if (c === '$' && c2 === '(') { stack.push('C'); st.j = j + 2; continue; }
+      // parentheses in the text of a double-quoted string (no substitution opened since its quote) are text: `"a(b((c"` opens nothing
+      if (st.inDouble && (c === '(' || c === ')') && stack.length <= st.quoteDepth) { st.j = j + 1; continue; }
       if (c === '(' && c2 === '(' && top !== 'A' && top !== 'B') { stack.push('A'); st.j = j + 2; continue; }
       if (c === '(') { stack.push('P'); st.j = j + 1; continue; }
       if (c === ')') {
@@ -1987,8 +2368,10 @@ var laneWaste = {
   // `det` says a detach token sits inside the timeout-wrapped segment (see laneWaste.segDetach), so no wrapper bounds that command;
   // whether the limit really holds is the caller's call (queued-wait-guard).
   // `commands` over every reading of `cmd` (shellScan.readings), a command a later reading adds appended once: for a guard that decides a hold.
-  commandsAll: function (cmd, depth) {
-    var rs = shellScan.readings(cmd), out = laneWaste.commands(rs[0], depth), seen = {};
+  commandsAll: function (cmd, depth, view) {
+    var rs = shellScan.readings(cmd);
+    if (view) rs = rs.map(function (r) { return view(r, 0); });
+    var out = laneWaste.commands(rs[0], depth), seen = {};
     out.forEach(function (c) { seen[JSON.stringify(c)] = true; });
     for (var r = 1; r < rs.length; r++) {
       var more = laneWaste.commands(rs[r], depth);
@@ -1997,6 +2380,8 @@ var laneWaste = {
     }
     return out;
   },
+  // `commandsAll` over what really runs: heredoc text is not commands (roles.heredocJudged).
+  commandsRun: function (cmd, depth) { return laneWaste.commandsAll(cmd, depth, roles.heredocJudged); },
   commands: function (cmd, depth) {
     var out = [];
     if (depth > ah.cfgNum('lane_waste.max_depth') || typeof cmd !== 'string' || cmd.trim() === '') return out;
@@ -2739,13 +3124,14 @@ var wideWalk = {
     return last;
   },
   // The depth limit of a find-style command (style paths-first) whatever its other flags are, for the small limits of
-  // wide_search.depth_any_max: the last depth flag's value, or null when there is none, it is no plain number, or the command runs
-  // another command (wide_search.depth_any_blocked_flags: -exec ... could walk anywhere). The words that follow a flag of
-  // wide_search.depth_any_value_flags are values, never flags.
+  // wide_search.depth_any_max: the last depth flag's value, or null when there is none, it is no plain number, the command runs
+  // another command or writes a file (wide_search.depth_any_blocked_flags), or a word after the expression belongs to no flag. The words
+  // that follow a flag of wide_search.depth_any_value_flags are values, never flags.
   depthAny: function (words, spec, raws) {
-    var depthFlags = spec.depth_flags, n = words.length, last = null, i, j;
+    var depthFlags = spec.depth_flags, n = words.length, last = null, inExpr = false, i;
     if (spec.style !== 'paths-first' || !depthFlags || depthFlags.length === 0) return null;
     var numRe = ah.cfg('wide_search.depth_value_re'), blocked = ah.cfg('wide_search.depth_any_blocked_flags'), valued = ah.cfg('wide_search.depth_any_value_flags');
+    var exprStart = ah.cfg('wide_search.expr_start'), leading = spec.skip_flags || [];
     for (i = 1; i < n; i++) {
       var w = words[i];
       var rw = raws && typeof raws[i] === 'string' ? raws[i] : w; // a redirection is read as written: a quoted `>` is a plain word
@@ -2754,9 +3140,12 @@ var wideWalk = {
       if (depthFlags.indexOf(w) >= 0) {
         if (i + 1 >= n) return null;
         last = ah.re.test(numRe, 'r', words[++i]) ? parseInt(words[i], 10) : null;
+        inExpr = true;
         continue;
       }
-      for (j = 0; j < valued.length; j++) if (w === valued[j]) { i++; break; }
+      if (valued.indexOf(w) >= 0) i++;
+      else if (exprStart.indexOf(w) < 0 && w.charAt(0) !== '-') { if (inExpr) return null; continue; } // a path, or a stray word
+      if (leading.indexOf(w) < 0) inExpr = true;
     }
     return last;
   },

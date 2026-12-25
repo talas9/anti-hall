@@ -37,7 +37,7 @@ Daemon status, metrics, backups, schedules and limits.
 | `ah-engine account-usage` | `run` Refresh the Orca usage snapshot once; the scheduled job runs it | main, codex |
 | `ah-engine units` | `<status\|install\|heal\|uninstall> [--dry-run] [--bin <path>]` The engine's service units: `status` lists the engine unit and the units the Node installers... | main, codex, workspace, subagent (owner args: install, heal, uninstall) |
 | `ah-engine codex-activate` | `` Write the advisory Codex activation marker ~/.anti-hall/codex-activated.json ({activatedAt,... | main, codex |
-| `ah-engine codex-limit-status` | `` Print whether limit conservation is active, as JSON (active, reason, weekly, fiveHour,... | main, codex, workspace, subagent |
+| `ah-engine codex-limit-status` | `` Print the current usage figures and whether limit conservation is active, as JSON (active,... | main, codex, workspace, subagent |
 
 ## Guards
 
@@ -66,7 +66,7 @@ Daemon status, metrics, backups, schedules and limits.
 - `context.injectGateSwarm` = true: Token cut 4: swarm-guard's shared-tree advisory is injected when new or changed, and again only...
 - `context.injectGateTask` = true: Token cut 2: task-tracker's long directive always passes; its short reminder passes every...
 - `context.injectGateNoSpill` = false: Drop lowest-priority SessionStart/UserPromptSubmit context over a per-event budget instead of...
-- `context.injectGateNoticeTurns` = false: Token cut 5: on a UserPromptSubmit that is a harness notice (a task notification, the mesh inbox...
+- `context.injectGateNoticeTurns` = false: Token cut 5: no per-prompt reminders on a harness notice
 - `guards.reaperExclude` = "": Excludes matching processes from the MCP reaper
 - `maintenance.mcpReaperJob` = "auto": The switch of the reaper job, maintenance.mcpReaperJob: off never runs it; on always runs it;...
 - `guards.reaperMatch` = "": Extra process-name pattern for the MCP session-end reaper

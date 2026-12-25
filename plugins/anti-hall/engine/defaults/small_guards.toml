@@ -93,6 +93,10 @@ value = ".anti-hall"
 doc = "Leading icon of a block or advisory message, by kind."
 value = { block = "⛔", warn = "⚠️", tip = "💡", ok = "💡", update = "💡", error = "⛔" }
 
+[guardkit.limits]
+doc = "Length limits of a visible message, in UTF-16 units: line = the two lines together (a soft bound), what = the most the description gets, what_min = the least it is shortened to when the order takes the line, order = the longest action shown whole; over it, whole leading sentences and a link to the saved details are shown. An order is never cut inside a sentence."
+value = { line = 250, what = 115, what_min = 60, order = 800 }
+
 [guardkit.order_form]
 doc = "The order form: a message that asks the agent for an action, in the single-line shape of the idle orders (idle_order.msg_*): one icon, then `Do now:`. Placeholders: {name} the guard's plain name, {what} the claim, {action} the one action."
 value = "⚠️ Do now: {name}: {what} {action}"
@@ -688,8 +692,8 @@ doc = "Complex/planning signal phrases whose presence vetoes rows that steer to 
 value = ["plan", "planning", "design", "architect", "review", "audit", "regression", "coupling", "merge order", "critique", "debate", "validate", "simulate", "root cause", "workflow analysis", "logic", "mockup", "security"]
 
 [model_routing.never_routine]
-doc = "Signal phrases of work that is never routine, whatever else the brief says (install, migrate, driver, firmware; deploy is not here because the deploy floor already keeps a deploy-shaped spawn off haiku, and the owner can switch that floor off): like model_routing.complex, one of them vetoes the rows that steer a flagship or omitted-model spawn to haiku (rows 1-3). The deploy floor logic is separate and unchanged. Empty list = no veto (#620)."
-value = ["install", "migrate", "migration", "driver", "firmware"]
+doc = "Signal phrases of work that is never routine, whatever else the brief says (install, migrate, driver, firmware, and cryptography or data-durability work, where a flagship is defensible; deploy is not here because the deploy floor already keeps a deploy-shaped spawn off haiku, and the owner can switch that floor off): like model_routing.complex, one of them vetoes the rows that steer a flagship or omitted-model spawn to haiku (rows 1-3). The deploy floor logic is separate and unchanged. Empty list = no veto (#620)."
+value = ["install", "migrate", "migration", "driver", "firmware", "crypto", "cryptography", "cryptographic", "cipher", "encrypt", "encrypts", "encrypted", "encryption", "decrypt", "decrypts", "decryption", "key exchange", "key rotation", "key lifetime", "durability", "data loss"]
 
 [metric.model_routing_never_routine]
 doc = "Spawns the model-routing-guard would have steered to haiku as mechanical-only but did not because a model_routing.never_routine phrase vetoed it (#620)."
@@ -734,6 +738,30 @@ value = { section = "guards", key = "exploreHintExec", env = "ANTIHALL_EXPLORE_H
 [model_routing.exec_report_re]
 doc = "Regex (case-insensitive) of a brief that writes a file or report (writes a report, a report file, saves findings to a file) or runs a script or shell commands (run a script, shell commands, invoking an interpreter on a script file): such an agent needs a general-purpose type, not Explore, so the row-6 Explore hint is withheld whatever read-only words the brief quotes. A negated write is removed first (negated_write_re)."
 value = '''\bwrit(?:e|es|ing|ten)\s+(?:\S+\s+){0,4}?(?:reports?|summar(?:y|ies)|findings|results?|notes|files?|output|logs?)\b|\b(?:reports?|findings|results?|output)\s+files?\b|\b(?:run|runs|running|execut(?:e|es|ing))\s+(?:\S+\s+){0,3}?(?:scripts?|shell|bash|commands?)\b|\bshell\s+(?:commands?|scripts?)\b|\b(?:bash|sh|python3?|node)\s+(?:-\S+\s+)*\S+\.(?:sh|py|js)\b'''
+
+[model_routing.review_object_re]
+doc = "Regex (case-insensitive) of a spawn description that names what is reviewed ('Review PR 12', 'Review the commits after abc'): such a spawn is a review whatever its brief says, so the repair-brief exemption of the advisor-mode review rule never applies to it."
+value = '''^\s*(?:re-?)?review\s+(?:of\s+)?(?:(?:the|a|an|this)\s+)?(?:prs?\b|pull\s+requests?\b|#\d+|diffs?\b|commits?\b|branch\b)'''
+
+[model_routing.review_object_any_re]
+doc = "Regex (case-insensitive) of a spawn description that names a review of something anywhere in the title ('Final review of PR 12', 'Code review: PR 12'): such a spawn is a review whatever its brief says, unless the title itself says to write (title_write_re)."
+value = '''\b(?:re-?)?reviews?\b[^\n]{0,40}?(?:\b(?:prs?|pull\s+requests?|diffs?|commits?|branch(?:es)?)\b|#\d+)'''
+
+[model_routing.title_write_re]
+doc = "Regex (case-insensitive) of a write verb where a spawn description gives its order (at the start or after and, then, to; after punctuation or a dash too, except the words that are also nouns there: commit, patch, change), followed by a space, punctuation or the end: the title says to change something, so review_object_any_re does not decide it."
+value = '''(?:(?:^\s*|\b(?:and|then|to)\s+)(?:write|edit|modify|push|refactor|implement|migrate|apply|fix|install|deploy|add|update|remove|delete|rename|create|set|bump|rotate|address|resolve|handle|build|make|improve|rework|commit|patch|change)|(?:[:;,.(]\s*|\s[-–—]\s+)(?:write|edit|modify|push|refactor|implement|migrate|apply|fix|install|deploy|add|update|remove|delete|rename|create|set|bump|rotate|address|resolve|handle|build|make|improve|rework))(?:[\s.,;!)]|$)'''
+
+[model_routing.review_lead_re]
+doc = "Regex (case-insensitive) of a spawn description that starts with 'review': in its brief the phrases of review_no_write_re are no write signs."
+value = '''^\s*(?:re-?)?review\b'''
+
+[model_routing.review_no_write_re]
+doc = "Regex (case-insensitive, global) of phrases that only look like a write order in the brief of a title that starts with 'review': 'commit after' / 'commit before' a point in history (group 1, a leading git, keeps the phrase) and a brief that opens with 'change to <path>' (with the joining words after it, so the order that follows still leads)."
+value = '''(\bgit\s+)?\bcommits?\s+(?:after|before)\b|^\s*change\s+to\s+(?:the\s+)?["'`]?(?:[~/]|\.{1,2}/|[\w.-]+/)\S*(?:\s*(?:[,;.]|&&|\band\b|\bthen\b))*'''
+
+[model_routing.path_write_re]
+doc = "Regex (case-insensitive) of an instruction to write or save something to or as a path ('write your notes to /tmp/n.md', 'save the scripts as ./measure'): a writing brief, so the row-6 Explore hint is withheld whatever read-only words the brief quotes. The verb must stand in instruction position (start of a line or clause, or after then, and, also, please, must or should), so a search for 'the functions that write to ~/x' or a 'do not write' line is not one. Switched with model_routing.explore_exec_setting."
+value = '''(?:^|[\n\r\u2028\u2029]\s*(?:[-*]\s+|\d+[.)]\s+)?|[.;:!?,(]\s+|\b(?:then|and|also|please|must|should)\s+)(?:write|save)\s+(?:(?:[^\s.;]|\.[^\s.;])+\s+){0,8}?(?:to|as)\s+[`"']?(?:~|\.{1,2}/|/|[\w.-]+/|[\w-]+\.[A-Za-z]{1,5}\b)'''
 
 [model_routing.build_exec_re]
 doc = "Regex (case-insensitive) of a brief that builds, compiles or installs: a toolchain command (flutter, dart, cargo, npm, pnpm, yarn, gradle, xcodebuild, pod, pip, brew, make, cmake, swift, go, mvn) followed by build, compile, install, get, pub get, run, test, archive or publish, or a build/compile/install verb aimed at an app, project, binary, package, dependencies or a platform. Such a spawn writes files, so the row-6 Explore hint is withheld (an Explore agent cannot write), like exec_report_re. A negated write is removed first (negated_write_re)."
@@ -886,6 +914,10 @@ value = "model-routing-guard-handover-state-"
 [model_routing.handover_state_suffix]
 doc = "Suffix of the per-session handover-delegation advisory cap file."
 value = ".json"
+
+[model_routing.notice_state_prefix]
+doc = "Prefix of the state file that records the custom-agent flagship notice was said to a session for one agent type and model (the suffix and body are those of the handover advisory cap)."
+value = "model-routing-guard-notice-state"
 
 [model_routing.unknown_session]
 doc = "Fallback session id used in the handover advisory state file name."
@@ -1382,6 +1414,26 @@ value = 1
 min = 1
 max = 100
 
+[failure_nudge.read_only_verbs]
+doc = "Commands that only read, each with the exit codes it gives for nothing found. A failed call made only of these (and expected_failure.trivial_verbs) that ends with such a code and no read_only_error gets no nudge."
+value = { cd = [], sort = [], uniq = [], cut = [], sed = [], jq = [], git = [], head = [1], tail = [1], wc = [1], stat = [1], cat = [1], ps = [1], ls = [1, 2], find = [1], grep = [1], egrep = [1], fgrep = [1], ugrep = [1], rg = [1], pgrep = [1], which = [1] }
+
+[failure_nudge.read_only_args]
+doc = "For a read-only verb that can also write or run something, the regex (JavaScript syntax) its words, joined by single spaces, must match to count as read-only: sed only as -n with print commands (no -i, w or e), git only log, show, status or diff without -c, --output or an external diff, sort without -o or --compress-program, uniq with at most one file. awk has no such form and is not listed as read-only."
+value = { sed = "^-n\\s+(?:-e\\s+)?(?:'(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*'|\\x22(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*\\x22|(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*)(?:\\s+(?!-)\\S+)*$", git = "^(?:(?:--no-pager|-C\\s+\\S+)\\s+)*(?:log|show|status|diff)(?!\\S)(?!.*--(?:ou|ext|textc))", sort = "^(?!.*(?:^|\\s)(?:-[A-Za-z]*o|--(?:o|co)))", uniq = "^(?:(?:-[fsw]\\s*\\d+|(?:--[A-Za-z]|-[A-Za-eg-rt-vx-z])[\\w=-]*)(?:\\s+|$))*(?:[^-\\s]\\S*)?$" }
+
+[failure_nudge.read_only_unsafe]
+doc = "A command matching this is not read-only: find actions that change or run things, and output redirected to a file other than /dev/null."
+value = '\s-(?:delete|exec|execdir|ok|okdir|fprint\w*)\b|(?<![<>=-])[0-9]?>>?(?![&>])(?!\s*/dev/null\b)'
+
+[failure_nudge.read_only_error]
+doc = "Output of a read-only command that shows a real error, not a plain 'nothing found': the nudge stays."
+value = '\bpermission denied\b|\boperation not permitted\b|\bcommand not found\b|\bsyntax error\b|\bparse error\b|\b(?:unrecognized|invalid|illegal|unknown) (?:option|predicate|primary)\b|\busage:|\bbad substitution\b|\bcd: '
+
+[failure_nudge.nothing_found]
+doc = "A line saying nothing was found; required for a read-only exit code other than 1."
+value = '\bno such file or directory\b|\bno matches found\b'
+
 [failure_nudge.gate_key]
 doc = "The turn-gate key under which the once-per-turn state of this advisory is kept."
 value = "failure-root-cause-nudge"
@@ -1411,6 +1463,10 @@ value = "`)"
 [failure_nudge.msg_what]
 doc = "Advisory headline; {cmd} is the shown command part or empty."
 value = "this command failed{cmd}."
+
+[failure_nudge.msg_what_part]
+doc = "The claim when the failing part is known (the last statement of several). Placeholder: {cmd}."
+value = "this part of the command failed{cmd}."
 
 [failure_nudge.msg_instead]
 doc = "Advisory advice."
@@ -1975,8 +2031,8 @@ doc = "Read-only agent fence block reason."
 value = "Read-only roles report findings; changing files is the worker's job."
 
 [edit_guard.msg_read_only_instead]
-doc = "Read-only agent fence block advice."
-value = "report the finding to the lead and let anti-hall:AH-worker make the change."
+doc = "Read-only agent fence block advice: who makes the change, and where temp files may be written."
+value = "report the finding to the lead for anti-hall:AH-worker to change; temp files go under /tmp outside a git checkout."
 
 # ---- coordinator detection --------------------------------------------------
 
@@ -2425,7 +2481,7 @@ value = { "api-guard" = "msg_what: this code references API(s) that do not exist
 
 [guardkit.details_actions]
 doc = "Compact guard message text."
-value = ["send the message through the DevSwarm mesh.", "read the inbox through the mesh CLI.", "read through the mesh inbox CLI.", "send through the DevSwarm mesh.", "ask the user to update and re-trust the edit allowlist.", "write it at the session handover path.", "run the handover maintenance command."]
+value = ["send the message through the DevSwarm mesh.", "read the inbox through the mesh CLI.", "read through the mesh inbox CLI.", "send through the DevSwarm mesh.", "ask the user to update and re-trust the edit allowlist.", "write it at the session handover path."]
 
 [devswarm_prompt.child_static_state_only]
 doc = "Delivered static child reminders only on changed content or context reset. devswarm.childStateOnly (default on) applies to Claude/OMC and Codex/OMX; undelivered copies retry after the configured pending window, and delivery matching accounts for downstream comms cuts. Off restores turn/time keepalives. Missing, corrupt or unwritable state always emits. Mail, plans and reporting duties remain independently actionable."

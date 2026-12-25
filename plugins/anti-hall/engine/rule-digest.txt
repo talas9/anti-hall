@@ -28,7 +28,7 @@ advisor.sw_retry	- advisor.second: A second fix dispatch for ... from a non-flag
 ask_guard.child_deny_setting	- ask_guard.child_deny: a workspace agent never asks the user.
 ask_guard.primary_deny_setting	- ask_guard.primary_deny: the Primary never blocks on a question.
 	- silent_nudge.msg: ... of your own ... have gone silent past the ...m threshold: .......
-	- silent_nudge.runtime: ...... still running past the runtime block step, not finished and not stopped.
+	- silent_nudge.runtime: ...... still running past the runtime block step.
 	- broad_kill.pattern: `...` is blocked: it kills every process that matches a name or pattern, not one process you started.
 	- broad_kill.everyone: `...` is blocked: it signals every process you own, or your whole process group.
 	- broad_kill.lookup: `...` is blocked: it kills whatever a name or port lookup returns, not a process you started.
@@ -39,7 +39,6 @@ claim_evidence.sw_claim	- claim_evidence.claim: "..." (...) has no matching chec
 claim_evidence.sw_claim	- claim_evidence.push_failed: the last push failed, but the reply calls the work done.
 claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called done, but CI and merge state were never checked.
 	- codex_handover.avail_note: Codex unavailable until ... (...).
-	- codex_handover.avail: Codex binary detected on PATH (per a SessionStart PATH probe).
 	- codex_handover.neg: No session handover found under .anti-hall/handovers/.
 	- codex_handover.nudge: ... edits across ... files have no Codex review.
 	- codex_handover.quota: codex:codex-rescue reported quota exhaustion (...).
@@ -68,15 +67,16 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- ctxbudget.ah_pause: good stopping point: context is still ~...% and a handover is already saved.
 	- ctxbudget.ah_gate: new work exceeds the post-handover budget (...).
 	- ctxbudget.ah_backstop: context is ~...%, past the post-handover budget.
-	- ctxbudget.ah_block: context is ~...K tokens, past the ...K hard stop of this session: ... is refused.
+	- ctxbudget.ah_block: ~...K, past the ...K hard stop: ... is refused.
 	- auto_rotate.stop_order: still running, so the chat cannot be cleared: ....
-	- ctxbudget.ah_agent: your context is ~...K tokens, close to the ...K limit of a subagent: hand back now.
+	- ctxbudget.ah_agent: ~...K of ...K:
 	- ctxbudget.ca: your reply recommends compacting ("...") but ....
+	- ctxbudget.ca_clear: your reply tells the owner to clear ("...") but ....
 	- ctxbudget.hb: your reply declares ready to compact/restart ("...") but the handover is not consolidated: ....
 devswarm_role.sw_child_role	- devswarm_role.pg_warning: workspace status needs attention.
 disk_watch.sw_enabled	- disk_watch.msg: Low disk space: ....
 	- git.launcher: a write to the managed launcher folder was stopped.
-	- git.repo_blocked: git ... held: the repository at ... could not be read.
+	- git.repo_blocked: git ... held: its repository could not be read.
 	- git.script_blocked: the script ... could not be read.
 	- git.wrapper_ambiguous: wrapper parse ambiguous.
 	- git.reused_message: reused commit message has an AI co-author line.
@@ -168,7 +168,7 @@ chain_of_command.sw_main	- chain_of_command.spawn: This matter is part of the un
 chain_of_command.sw_main	- chain_of_command.edit: ... is inside the checkout of ..., a live lane: the Primary does no hands-on work in it.
 	- devswarm_comms.ok: target "..." is a live session; messaging is allowed.
 	- swarm_guard.rate: spawn limit reached (... in 60s, cap ...).
-	- swarm_guard.shared: another agent is already writing in this working tree.
+	- swarm_guard.shared: ... is already writing in ....
 	- spawn_ceiling.msg: ... agents are running (limit ...).
 	- spawn_ceiling.cap: ... agents are running (limit ..., your guards.maxConcurrentAgents cap): .......
 spawn_usage.weekly_stop_pct	- spawn_usage.weekly: new work can't start: ... usage is at ...% (stop at ...%, ...).
@@ -176,19 +176,22 @@ spawn_usage.weekly_stop_pct	- spawn_usage.weekly: new work can't start: ... usag
 	- task_guard.generic: open tasks remain unfinished.
 task_window.setting	- task_window.format: task subject "..." is not `T-<n> [P<0-3>] title` (max ... characters).
 task_window.setting	- task_window.dup: T-... is already "...".
-task_window.setting	- task_window.full: saved to backlog as T-... (... in backlog); active window .../....
+task_window.setting	- task_window.full: saved to backlog as T-... (... in backlog); active window .../.... This create still goes through: the task may stay visible in the list, and needs no second create.
 task_window.setting	- task_window.existing: T-... already has a saved native task record.
+task_window.setting	- task_window.existing_waiting: T-... waits in the backlog with its full record.
 task_window.setting	- task_window.live_as: T-... is live as T-....
 task_window.setting	- task_window.ranked: T-... is active; ... task(s) saved in backlog after priority ranking.
-task_window.setting	- task_window.projection_failed: Task store saved; native window update is pending. Run ... to retry.
-task_window.setting	- task_window.projection_foreign: Task saved locally; the native backlog belongs to another project store. Keep its index and tasks intact.
+task_window.setting	- task_window.projection_failed: Task store saved; native window update is pending.
+task_window.setting	- task_window.moved: the window is full: ... left the list and waits in the saved backlog.
+task_window.setting	- task_window.projection_foreign: the task list belongs to another project store or session: it is left as it is, your tasks are saved.
 task_window.setting	- task_window.order: T-... [P...] in the backlog outranks T-... [P...].
 task_window.setting	- task_window.owner: task ... goes in progress with no owner.
 task_window.setting	- task_window.blocked: ... blocked tasks are already visible: T-... is saved as blocked and remains visible to preserve its full record.
 task_window.setting	- task_window.save_failed: T-... could not be saved to the backlog store.
-task_window.setting	- task_window.drift: resumed list: ... saved window task(s) not loaded yet.
+task_window.setting	- task_window.drift: resumed list: ... saved window task(s) not loaded yet (...).
 task_window.setting	- task_window.import: resumed list not imported from ....
 task_window.setting	- task_window.backlog_dup: a backlog line already exists (task ...).
+task_window.setting	- task_window.backlog_kept: the backlog line is already in the list and current (task ...).
 task_window.setting	- task_window.backlog_unsaved: T-... could not be saved to the backlog store (the write failed; window .../...).
 task_window.setting	- task_window.save_failed_window: T-... was not saved to the task store (the write failed; window .../...); the create goes through unsaved.
 	- cache_wait.bash: this call waits ..., past the ...s cache limit: ....
@@ -202,6 +205,7 @@ pair_rule.sw	- pair_rule.stop: ... agent/task pairs are off: .......
 	- tasklist_guard.stalled: ... tasks are marked in progress with no active agent.
 	- tasklist_guard.progress: ... files changed but progress is missing or stale.
 	- tasklist_guard.reduced: ... files changed but no work tracked.
+	- tasklist_guard.resume: the resumed handover is not verified.
 task_tracker.setting	- task_tracker.full: requests need tracking before work starts.
 task_tracker.setting	- task_tracker.short: capture every request as a priority-sorted task; keep statuses current; delegate heavy work; drop nothing.
 roles.sw_note_short	- roles.note_short: a subagent is told its role and where the engine guide is, in one line, not the verb list.

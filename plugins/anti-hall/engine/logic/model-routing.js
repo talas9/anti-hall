@@ -256,9 +256,42 @@ function mrReviewFirst(p, spawn) {
   }, false);
 }
 
+// A brief that clearly asks for changes (a leading write verb, a commit, or a strong write): "review" in its title then names a
+// thing in the product, not the work. The loose write words (write_re, write_phrase_re) are left out: real reviews say them.
+function mrRepairBrief(description, prompt, corpus) {
+  // a title that names what is reviewed (a PR, a diff, commits, a branch) is a review, whatever its brief quotes
+  if (mrT('model_routing.review_object_re', description)) return false;
+  // the same named later in the title ("Final review of PR 12"): a review unless the title itself says to write
+  if (mrT('model_routing.review_object_any_re', description) && !mrT('model_routing.title_write_re', description)) return false;
+  if (mrT('model_routing.review_lead_re', description)) {
+    var noWrite = jx.re('model_routing.review_no_write_re', 'gi'), plain = function (t) { return t.replace(noWrite, function (m, git) { return git ? m : ' '; }); };
+    prompt = plain(prompt);
+    corpus = plain(corpus);
+  }
+  var lead = jx.re('model_routing.write_lead_re', 'i');
+  return lead.test(description) || lead.test(prompt) ||
+    mrT('model_routing.commit_phrase_re', corpus.replace(jx.re('model_routing.negated_commit_re', 'gi'), ' ')) ||
+    mrT('model_routing.strong_write_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' '));
+}
+
+// True when the custom-agent flagship notice was not yet said to this session for this agent type and model (and records it). With
+// no session, no home or no way to record it, the notice is said.
+function mrFirstNotice(p, subagentType, model) {
+  var sid = p.session_id !== undefined && p.session_id !== null ? String(p.session_id) : '';
+  var home = ah.home();
+  if (!sid || !home) return true;
+  var prefix = ah.cfg('model_routing.notice_state_prefix');
+  var name = prefix + '-' + sid.replace(jx.re('model_routing.session_safe_re', 'g'), '_') + '-' + ah.sha1(JSON.stringify([jx.asciiLower(subagentType), model])) +
+    ah.cfg('model_routing.handover_state_suffix');
+  var rel = ah.cfg('model_routing.state_dir') + '/' + name;
+  if (ah.fs.kind(home + '/' + rel) !== null) return false;
+  if (ah.state.writeAtomic(rel, ah.cfg('model_routing.handover_state_json'))) ah.state.prune(prefix, name);
+  return true;
+}
+
 // The advisor-mode review rule: the block verdict, or null (rule off, no advisor tool, not review-shaped, flagship or unknown model,
 // already blocked once for this spawn, a Stop continuation). Fails open.
-function mrAdvisorReview(p, model, omitted, description, prompt, subagentType, flagship) {
+function mrAdvisorReview(p, model, omitted, description, prompt, subagentType, flagship, corpus) {
   try {
     if (!ah.settings.bool('advisor.sw_review') || p.stop_hook_active === true) return null;
     // an implementation or mechanical agent (the shipped worker and mechanic) is review-shaped only when its description LEADS with a review word
@@ -269,6 +302,8 @@ function mrAdvisorReview(p, model, omitted, description, prompt, subagentType, f
       var lead = mrTokenize(description).slice(0, 1);
       if (!(mrSig(lead, new Set(lead), 'advisor.review_signals') > 0)) return null;
     } else if (!(mrSig(dTokens, new Set(dTokens), 'advisor.review_signals') > 0)) return null; // the description and agent type only: a brief that merely mentions a review is no review
+    var typeTokens = mrTokenize(subagentType); // a reviewer agent type is a review whatever its brief asks for
+    if (!(mrSig(typeTokens, new Set(typeTokens), 'advisor.review_signals') > 0) && mrRepairBrief(description, prompt, corpus)) return null;
     // A named agent without an explicit model runs on the model its own definition sets, not the session's: unknown, so allowed.
     if (omitted && ah.cfg('advisor.generic_agent_types').indexOf(jx.asciiLower(subagentType)) < 0) return null;
     var tier = omitted ? mrInheritedTier(p) : model;
@@ -339,7 +374,7 @@ function decide(p) {
   var flagship = ah.cfg('model_routing.flagship_models').indexOf(model) >= 0;
 
   // Advisor mode (GH #404): a review-shaped spawn on a non-flagship model is blocked once when the session has an advisor tool.
-  var advisorReview = mrAdvisorReview(p, model, omitted, description, prompt, subagentType, flagship);
+  var advisorReview = mrAdvisorReview(p, model, omitted, description, prompt, subagentType, flagship, corpus);
   if (advisorReview !== null) return mrRouted(advisorReview, p, input, 'planning', tierOpus, 'up');
 
   // write/exec shape is judged first: a read-only research brief (a GET or a list) is no deploy work, whatever deploy words it carries
@@ -349,6 +384,8 @@ function decide(p) {
     (!mrT('model_routing.readonly_override_re', corpus) && (mrT('model_routing.write_re', corpus) || mrT('model_routing.write_imperative_re', corpus)));
   // a brief that writes a file or report or runs a script or shell commands needs a type that can: no Explore hint (it has no Write/Edit)
   var execShaped = ah.settings.bool('model_routing.explore_exec_setting') && (mrT('model_routing.exec_report_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) || mrT('model_routing.build_exec_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) || mrT('model_routing.design_ask_re', corpus));
+  // a brief told to write or save to a path needs a writing type too; only the Explore hint reads this, so a review that saves findings stays a review
+  var pathWrite = ah.settings.bool('model_routing.explore_exec_setting') && mrT('model_routing.path_write_re', corpus);
   var suppressHaiku = ownModel;
   var floorName = ah.settings.enum('model_routing.deploy_floor_setting');
   // a role agent on its own model skips the floor only when that model ranks at or above it, or its type is listed as exempt (a read-only post-deploy checker)
@@ -406,6 +443,7 @@ function decide(p) {
 
   // Row 3: mechanical-only on an explicit flagship model of a named custom agent.
   if (!suppressHaiku && mechanicalOnly && !omitted && flagship && custom) {
+    if (!mrFirstNotice(p, subagentType, model)) return mrRouted('allow', p, input, 'mechanical', tierHaiku, 'down');
     return mrRouted(mrTip(mrPass('model_routing.msg_row3_what', { model: model, subagent_type: subagentType }), ah.cfg('model_routing.msg_row3_instead'), ''), p, input, 'mechanical', tierHaiku, 'down');
   }
 
@@ -429,11 +467,11 @@ function decide(p) {
     if (ah.re.test(skipRe.reviewer, 'r', corpus)) skipReason = 'reviewer';
     else if (ah.re.test(skipRe.tests, 'r', corpus)) skipReason = 'tests';
   }
-  if (skipReason !== null && mrT('model_routing.research_re', corpus) && !writeShaped && !execShaped) {
+  if (skipReason !== null && mrT('model_routing.research_re', corpus) && !writeShaped && !execShaped && !pathWrite) {
     try { ah.metric('model_routing_explore_hint_skipped', ['reason', skipReason]); } catch (e) { /* counting never fails a hook */ }
     return mrRouted('allow', p, input, 'unknown', omitted ? ah.cfg('model_routing.tier_inherit') : model, 'allow');
   }
-  if (generic && mrT('model_routing.research_re', corpus) && !writeShaped && !execShaped) {
+  if (generic && mrT('model_routing.research_re', corpus) && !writeShaped && !execShaped && !pathWrite) {
     return mrRouted(mrTip(ah.cfg('model_routing.msg_row6_what'), ah.cfg('model_routing.msg_row6_instead'), ah.cfg('model_routing.msg_row6_why')), p, input, 'research', ah.cfg('model_routing.explore_type'), 'exempt');
   }
   return mrRouted('allow', p, input, 'unknown', omitted ? ah.cfg('model_routing.tier_inherit') : model, 'allow');

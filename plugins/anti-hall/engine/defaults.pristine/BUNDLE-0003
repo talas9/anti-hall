@@ -1,6 +1,456 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+commands.toml	35883	8900419108ff93ae6fad2e4d11ec46d2d89fc08e9f8b8fa1a64ded622169f791
+# ah-engine shipped command registry data (D50, D53). Format: see the header of engine.toml.
+#
+# Every command the binary understands has an entry here and a handler in code; a test keeps the two in step.
+# `read_only` marks a command that never changes state (an agent can run it freely; command-guard will
+# allowlist exactly these); `status` is `implemented` or `planned (D-n)` (a planned command is registered so the
+# generated reference lists it, and running it says so). `read_only_args` marks the read-only forms of a command that otherwise changes
+# state: the first non-flag arguments ("" = none) whose runs write nothing; `read_only_flags` does the same for a flag (`--db`). A read-only run also writes no telemetry, so it cannot create
+# the state directory. Every command accepts `--json`.
+
+[cmd.serve]
+doc = "Run the resident daemon in the foreground (the client starts it detached when needed)."
+value = { args = "", read_only = false, status = "implemented" }
+
+[cmd.hook]
+doc = "The hook client: read one hook payload from stdin, ask the daemon, print the answer; falls back to the Node hook given by --fallback. With --event it is the per-event dispatcher: it runs every hook entry hooks.json registers for that event and tool, built-in checks in the engine and the rest as their Node hooks (--fallback-map overrides their commands), and combines the results the way the host would."
+value = { args = "[--fallback <hook.js>] | --event <Event> [--tool <Tool>] [--host claude|codex] [--fallback-map <file>]", read_only = false, status = "implemented" }
+
+[cmd.status]
+doc = "Show the daemon's state: version, uptime, memory, counters, breaker and crash-loop state, rules, and a headline summary of what it did."
+value = { args = "[--memory] [--threads] [--migration]", read_only = true, status = "implemented" }
+
+[cmd.metrics]
+doc = "Show the engine's metrics: counters, gauges and latency percentiles, optionally for one check; with --rollup, the stored rollups of one resolution (minute, hour), optionally for the last --since seconds."
+value = { args = "[--check <name>] [--rollup <resolution> [--since <s>]]", read_only = true, status = "implemented" }
+
+[cmd.impact]
+doc = "Show everything the engine affected: blocks by reason, warnings, context injected, fallbacks, and labelled savings estimates, including the NET of model-routing savings minus what injection and Jev cost (D77)."
+value = { args = "[--kind <kind>] [--project <hash>] [--window <7d>]", read_only = true, status = "implemented" }
+
+[cmd.telemetry]
+doc = "Telemetry (D78): `summary` (invocations, outcomes, latency and injected bytes per hook and check), `events` (routing, spawn, Jev and spill events), `rollup` (move complete days into archive.db and apply the retention), `actions [feature]` (what the acting features did and got wrong: action counts, success rate, mistake signals and mistake rate; `--mistake <feature> <action> <target> <kind>` records one the engine cannot see, such as a dismissed escalation). Local only."
+value = { args = "[summary|events|rollup|actions [feature]] [--window <7d>] [--kind <k>] [--limit <n>] [--mistake <feature> <action> <target> <kind>]", read_only = false, read_only_args = ["", "summary", "events", "rollup", "actions"], status = "implemented" }
+
+[cmd.docs]
+doc = "Print the generated reference: every command, setting, metric, impact kind, check and error code. `--out <file>` writes it atomically and only when something was generated (a failed run never leaves an empty file); with no text it exits 70 and prints why."
+value = { args = "[--format md|skill|skill-list] [--host <host>] [--name <path>] [--out <file>]", read_only = true, status = "implemented" }
+
+[cmd.gen-hooks]
+doc = "Print a file generated from the dispatch table (D87): the thin hooks.json (one trigger per event), the per-hook registry, the wrapper's fallback list or its fallback map, for one host."
+value = { args = "--host claude|codex [--kind hooks|registry|list|map]", read_only = true, status = "implemented" }
+
+[cmd.check]
+doc = "Run one built-in check in-process on a hook payload from stdin, the way the hook path runs it (used by the parity harness). Not read-only: a stateful check keeps its own state and counters in the state directory."
+value = { args = "<name>", read_only = false, status = "implemented" }
+
+[cmd.capacity-hashes]
+doc = "Read-only: print the current sha256 of each file on the capacity-hold trusted-scripts list (dispatch.capacity_hold script.trusted) with its state (trusted, changed, missing), found from the repo root of the current directory; any path given is hashed too, with the entry to paste into the list. The list is never refreshed by itself."
+value = { args = "[<path>...] [--json]", read_only = true, status = "implemented" }
+
+[cmd.version]
+doc = "Print the version this build reports."
+value = { args = "", read_only = true, status = "implemented" }
+
+[cmd.ctl]
+doc = "Send a control verb (with its arguments) to the daemon: ping, reload, stop, status, or profile (switch per-check CPU and allocation profiling on for a limited time, off, or report it)."
+value = { args = "<ping|reload|stop|status|profile on [sample|full] [--for <dur>]|profile off|profile status>", read_only = false, status = "implemented" }
+
+[cmd.proc]
+doc = "Dashboard process actions by pid, audited: `list` shows the engine family's records (the wake watchers and the web server), `status <pid>` reads one, `stop <pid> --confirmed` sends SIGTERM and `restart <pid> --confirmed` stops it and starts it again from its recorded command. Only a pid with a record of an engine-family process is accepted, it must still have the recorded start stamp and executable, an agent session is refused, and nothing is found by name or killed with SIGKILL."
+value = { args = "<list|status|stop|restart> [<pid>] [--confirmed] [--json]", read_only = false, read_only_args = ["list", "status"], status = "implemented" }
+
+[cmd.stop]
+doc = "Ask the daemon to drain and exit."
+value = { args = "", read_only = false, status = "implemented" }
+
+[cmd.reset]
+doc = "Clear the client breaker, the crash-loop stop and the failure record."
+value = { args = "", read_only = false, status = "implemented" }
+
+[cmd.proj]
+doc = "Per-project state in hot.db: a mailbox (put, take, len) and key-value pairs (set, setex with a TTL in seconds, get); the partition is derived from the cwd."
+value = { args = "<cwd> <put|take|len|set|setex|get> [args]", read_only = false, status = "implemented" }
+
+[cmd.maintain]
+doc = "Size control (D26): move consumed messages, expired key values and old impact events from hot.db to archive.db, prune derived bookkeeping, checkpoint both WALs and VACUUM both databases; prints a report."
+value = { args = "", read_only = false, status = "implemented" }
+[cmd.jev]
+doc = "The optional Jev lane (D34-D38): `ask` reads JSON requests, one per stdin line, and prints each decision (a real call when Jev is enabled and keyed), `status` prints the resolved settings and each integration's mode without any key, `scrub` redacts secrets from JSON strings read one per stdin line."
+value = { args = "<ask|status|scrub|evidence>", read_only = false, status = "implemented" }
+
+[cmd.jev_sweep]
+doc = "The scheduled Jev evidence sweep (the `jev_sweep` job): gathers the WaitKind, Loop and StepMap facts of the supervisor's questions (plan, transcript, git, CI, mesh) and runs them through the evidence gate, writing its telemetry; takes no arguments and reads the home directory from the environment."
+value = { args = "", read_only = false, status = "implemented" }
+
+[cmd.agent_tick]
+doc = "The scheduled agent tracker tick (the `agent_tick` job): one tracker tick, the same as `agents tick`; prints its counts with --json."
+value = { args = "", read_only = false, status = "implemented" }
+
+[cmd.agents]
+doc = "The agent tracker (feature 21): `status` lists every tracked agent (main sessions, subagents and background tasks, workspaces) with tokens, progress, last output, state and flags, plus today's reminder and recovery totals; `tick` runs one tracker tick now (the scheduled job `agent_tick` does the same every minute); `wake-watch [--auto]` is the Monitor armed at session start that wakes an idle session when the tracker queues a wake row for it. `send <id> [--progress-request|--ping|--stop-request|--text <message>]` puts a reminder in one agent's queue (and wakes it when a watcher is armed) or reads its heartbeat; it is audited. `spawn --code-mode [--name NAME] [--model MODEL] [--base REF] [--task-file PATH]` starts a worker in a new Orca worktree. `send` delivers worker messages through agent mail. `stop <id>` sends a finish request for an agent caller. Only a verified owner can close the recorded terminal. `stop <orca session id> --force --reason <text>` ends the running turn of a stuck Claude or Codex chat in Orca and leaves it resumable; it is off by default (agents.forceStop); once on, for such a chat without `--force` it only prints the stuck verdict. When to use a worker and the steps from start to merge: the Code Mode workers section of the orchestration skill."
+value = { args = "<status|tick|wake-watch|send|spawn --code-mode|stop> [<id>] [--force --reason <text>] [--json]", read_only = false, read_only_args = ["status"], status = "implemented" }
+[cmd.gh]
+doc = "GitHub realtime (feature #20, independent of DevSwarm): `status` prints, from the state file with no network, what is followed (the repos of the working directories of live sessions, their pull request, review, CI and mergeability), the rate-limit budget, the hold in force (backoff, budget, gh missing, logged out or offline) and the measured rate-limit cost of 200 and 304 answers; `segment [--cwd <dir>]` prints the statusline piece for the repo that holds the directory (empty when there is nothing to say); `poll [--force]` runs one tick now."
+value = { args = "<status|segment|poll> [--cwd <dir>] [--force]", read_only = false, read_only_args = ["status", "segment"], status = "implemented" }
+
+[cmd.gh_poll]
+doc = "The scheduled GitHub realtime tick (the `gh_poll` job): notices pushes, polls the followed repos that are due inside the rate budget and records the edges; prints its counts with --json; exits nonzero when recent sessions exist and the tick leaves gh missing/logged-out/offline so the scheduler backs off."
+value = { args = "", read_only = false, status = "implemented" }
+
+[cmd.migrate]
+doc = "The persisted-state migrations and sweeps of the Node doctor's repair pass (D81): the legacy progress and history copy, the reply-state, gate-intent and auto-archive state forward-migrations, the settings.json migration from the legacy jev.json and the stored plugin options, the Jev triage cache repair, the lock scratch sweep and the retention sweeps, with Node's report; `--dry-run` previews and writes nothing. Steps that need the DevSwarm stores are left to the Node doctor while DevSwarm state is present."
+value = { args = "[--dry-run] [--home <dir>] [--cwd <dir>] [--plugin-root <dir>]", read_only = false, status = "implemented" }
+
+[cmd.doctor]
+doc = "The health check and repair of anti-hall (D81), with the Node doctor's report layout and finding texts: the platform and versions, the hook scripts the registry names, the live behaviour of the guards (each built-in check run in-process on a crafted payload; a payload the engine defers to its Node hook is reported as a deferral, never a pass), the statusline configuration and the saved Workflow templates. Read-only by default; `--repair` (or `--fix`) runs the repair pass of `migrate` after the diagnostics, `--dry-run` previews it, and `--migrations-only` with either prints only the migration report as JSON."
+value = { args = "[--check] [--repair|--fix] [--dry-run] [--migrations-only] [--quiet] [--home <dir>] [--cwd <dir>] [--plugin-root <dir>] [--repair-ingest-orphans] [--repair-test-stores] [--repair-resurrected] [--apply]", read_only = false, status = "implemented" }
+
+[cmd.jev-setup]
+doc = "Activate, configure and inspect the opt-in Jev classifier: `status` (resolved settings, key presence yes or no, every integration's mode, calls in the last 24 hours, the Vercel credit balance), `enable` and `disable`, `set-key` (the key is read from stdin only and written 0600), `bind-generic-key`, `mode <integration> on|shadow|off`, `test` (one real gateway call per configured transport, each on its own) and the shadow-review verbs `review-due [--json]`, `reviewed <integration>` and `snooze <integration> --days N`."
+value = { args = "<status|enable|disable|set-key|bind-generic-key|test|mode|review-due|reviewed|snooze> [--days <n>] [--transport vercel|typesafe] [--fallback vercel|typesafe|none] [--role fallback] [--vendor vercel|typesafe]", read_only = false, status = "implemented" }
+
+[cmd.auto-handover-config]
+doc = "Get or change the auto-handover trigger's settings: `get [--json]` (the resolved values and where the threshold came from), `set <1-99>`, `off`, `on`, `nag on|off`, `nag-step <n>`, `nag-quiet <n>`, `max-tokens <n>` (0 turns the token ceiling off). It writes through the settings store, one key at a time, like `settings set`."
+value = { args = "<get [--json]|set <1-99>|off|on|nag on|off|nag-step <n>|nag-quiet <n>|max-tokens <n>>", read_only = false, status = "implemented" }
+
+[cmd.dispatch-report]
+doc = "Read-only effectiveness metrics: the parallel-dispatch demand shown, followed and ignored with its compliance rate, the idle-neglect blocks, the Jev dispatch-tier verdicts and follow rate, and the coordinator-work window's nudges, blocks and work share per plugin version."
+value = { args = "[--json]", read_only = true, status = "implemented" }
+
+[cmd.finding-dedup]
+doc = "Advisory duplicate-finding detector for the deadly-loop reviewers: reads a JSON array of findings (stdin or `--file`), asks Jev whether candidate pairs describe the same root cause, and prints `{groups}` on stdout and one `possible duplicates` line per confirmed pair on stderr. It never collapses anything; with Jev off or unkeyed it prints no groups."
+value = { args = "[--file <findings.json>]", read_only = true, status = "implemented" }
+
+[cmd.coordinator-work-baseline]
+doc = "Replay a session transcript's main-thread Bash calls through the coordinator-work classifier and window and print what the guard would have done: calls, work, share as recorded, attempted share with enforcement, would-nudge and would-block counts."
+value = { args = "<transcript.jsonl> [--from-line <n>] [--cwd <dir>] [--json]", read_only = true, status = "implemented" }
+
+[cmd.capability-scan]
+doc = "A read-only gap report: for each opt-in capability of a plugin tree, whether it is shipped and whether it is active on this machine, and how to enable it; prints the JSON report, then one line per capability."
+value = { args = "[--root <plugin dir>]", read_only = true, status = "implemented" }
+
+[cmd.harvest]
+doc = "Scan a code tree for deliberate-debt markers, `anti-hall: <ceiling>, <when>` in any comment syntax, and flag the ones with no payback trigger or in files untouched for the stale window."
+value = { args = "[--dir <path>] [--stale-days <n>]", read_only = true, status = "implemented" }
+
+[cmd.briefing]
+doc = "A derived inventory of a plugin tree: every registered hook by event with the purpose from its own header comment, the skills, the DevSwarm substrate and the docs map."
+value = { args = "[--root <plugin dir>]", read_only = true, status = "implemented" }
+
+[cmd.settings]
+doc = "Show or change any anti-hall setting: `show [--section <key>] [--all]`, `get <section.key>`, `set <section.key> <value> [--confirmed]`, `reset <section.key> [--confirmed]`, `judge on|off|status`, `tunables [<category|key prefix>] [--all]` (every key of the plugin's engine/defaults/*.toml with its default, env variable and description, grouped by file; read-only, edit the file to change one), and `trust-command-allow` / `trust-edit-allow [<repo>] [--confirmed]`; the settings.json file and the registry are the plugin's own."
+value = { args = "<show|get|set|reset|judge|tunables|trust-command-allow|trust-edit-allow> [args] [--section <key>] [--all] [--confirmed] [--json]", read_only = false, status = "implemented" }
+
+[cmd.jev-report]
+doc = "The Jev report of the /anti-hall:jev skill: per-integration calls, agreement, changed decisions, precision, cost and the KEEP / REVIEW / REMOVE verdict from the decision log, with `--json`, `--days`, `--window 24h|7d`, `--by project|session`, `--project`, `--weekly`, `--since`, `--until`, `--exclude-window`, `--exclude-project`; `label <hash> [tp|fp]` reads or records a human precision label and `prune-audit --days N` trims the audit snippets (the only two forms that write)."
+value = { args = "[--json] [--days N] [--window 24h|7d] [--by project|session] [--project <name>] [--weekly] | label <hash> [tp|fp] | prune-audit --days N", read_only = false, read_only_args = ["", "--json", "--days", "--window", "--by", "--project", "--weekly", "--since", "--until", "--exclude-window", "--exclude-project", "--home"], status = "implemented" }
+
+[cmd.defect]
+doc = "File, list, show and rule anti-hall defect reports and query the bug history: `report`, `list [--mine|--open|--unfinished]`, `show <fp>`, `rule <fp> --status ...`, `archive`, and the history verbs `backfill`, `recurring` and `similar`; the store is ~/.anti-hall/defects/. `dogfood --check X --text '...'` appends one report line to ~/.anti-hall/dogfood-inbox.ndjson, the route every agent may use in every state."
+value = { args = "<report|list|show|rule|archive|backfill|recurring|similar|dogfood> [flags] [--json]", read_only = false, status = "implemented" }
+
+[cmd.statusline]
+doc = "The two-line status line the host runs after each turn (L9a): reads the session JSON on stdin; line 1 is the configured base command or the rich line, line 2 the phase bar, swarm activity or context gauge. Fails open."
+value = { args = "(session JSON on stdin)", read_only = false, status = "implemented" }
+
+[cmd.phase]
+doc = "Write or update the phase state the status line's phase bar shows: `set <code> <desc> <done> <total>`, `advance [n]`, `step <text>`, `agents <n>`, `update key=value ...`, `clear`; the state is ~/.anti-hall/phase-state.json. Fails open."
+value = { args = "<set|advance|step|agents|update|clear> [args]", read_only = false, status = "implemented" }
+
+[cmd.install-statusline]
+doc = "Retired no-op kept for old invocations: prints that anti-hall no longer writes a command-backed statusLine and exits 0. Use uninstall-statusline to clean up older installs."
+value = { args = "", read_only = false, status = "implemented" }
+
+[cmd.uninstall-statusline]
+doc = "Take an older anti-hall status line out of the host's settings: restores the saved original statusLine, else the settings backup, else removes the key; `--project` for ./.claude/settings.local.json, `--purge-base` to also remove the shared base configuration."
+value = { args = "[--user|--project] [--purge-base]", read_only = false, status = "implemented" }
+
+[cmd.shadow-compare]
+doc = "Report how the engine and the original Node hooks agree (the Node backup, stage 1): pairs the shadow ledger's engine rows and node rows and prints, per check, the compared pairs, agreement, engine-weaker, engine-stricter and the errors of each side, plus what the shadow skipped (CPU, load, payload size, busy slots). `--days N` sets the window (default nodeback.report_days), `--check ID` and `--event NAME` narrow it, `--daily` adds a line per UTC day, `--json` prints everything. Works without the daemon; a daily job (shadow_report) also writes the JSON report to nodeback.report_file."
+value = { args = "[--days N] [--check ID] [--event NAME] [--daily]", read_only = true, status = "implemented" }
+
+[cmd.shadow-run]
+doc = "Internal: the detached half of the Node shadow. Runs the Node hooks of one followed hook event on their own, in a scratch home, and writes the engine rows and the node rows to the shadow ledger; started by the engine, not by people."
+value = { args = "<job file>", read_only = false, status = "implemented" }
+
+[cmd.fallback]
+doc = "The manual fallback switch of the Node backup (stage 2): `node` makes the launcher run the original Node hooks directly instead of the engine (it writes the marker file files.fallback_switch), `off` makes the engine answer again, `status` shows the switch. It never flips by itself; while it is on the Node hooks' verdicts are written to the shadow ledger with source node."
+value = { args = "<node|off|status>", read_only = false, read_only_args = ["status"], status = "implemented" }
+
+[cmd.schedule]
+doc = "The scheduler (D33): `list` the jobs with their next run and last result, `run <job>` now (waits briefly for the result), or show the run `history` from hot.db; adding and removing jobs from the command line is planned (D33), today they come from schedules.toml and schedules.json."
+value = { args = "<list|run <job>|history> [--job <name>] [--limit <n>]", read_only = false, read_only_args = ["list", "history"], status = "implemented" }
+
+[cmd.config]
+doc = "Show the effective config and where each value comes from, validate a config file, or `heal` the plugin's edited defaults (add the settings they lack from the pristine copy, also in a version-controlled checkout); `set` / `reset` write one validated key into the settings.json layer (a registry setting through the settings store, any other shipped key checked against its default's type and bounds; locked keys refused; `set --check` validates only), `undo <id>` restores the value before a history row, `apply` makes a running daemon reload now, and `history` lists the config-history log (every write: ts, who, key, old, new, verb, result); the shipped defaults and the pristine copy are never written. Versions and export are planned (D18, they need the config database)."
+value = { args = "[validate <file>|heal|set <key> <value> [--check] [--confirmed]|reset <key> [--confirmed]|undo <id> [--confirmed]|apply|history [--limit <n>] [--key <k>] [--verb <v>]]", read_only = false, read_only_args = ["", "validate", "history"], status = "implemented", planned_decision = "D18" }
+
+[cmd.backup]
+doc = "Make a consistent online snapshot of hot.db and archive.db with SQLite's backup API, scrubbed of secrets, in backups/<ms> or the given directory; prints its manifest."
+value = { args = "[--to <dir>]", read_only = false, status = "implemented" }
+
+[cmd.restore]
+doc = "Restore a snapshot directory: first keep the current state as an unscrubbed pre-restore snapshot (never deleted), stop the daemon, then swap the databases."
+value = { args = "<snapshot-dir>", read_only = false, status = "implemented" }
+
+[cmd.devswarm]
+doc = "The DevSwarm realtime state and owner actions (lane dswire). `status` and `line` print the live workspace state and its statusline segment; `advisory --session <id>` prints the changes that session has not seen; `archive --id <ws> --request <id>`, `plan-prune --older-than <days>` and `prune --confirm-ids <a,b> --plan <nonce>` run the hivecontrol actions at the owner's request, with Node's preconditions, ledger and confirmations. `ingest` prints who drains the native queue (devswarm_ingest.mode), the projects and each project's lock and heartbeat (read-only). Roles (devswarm_wire.role_matrix): reads are open; the acting verbs are for the main session only. `create` and `merge` are `ah-engine mesh` verbs. The ah-engine mesh verbs `help`, `skip`, `archive-ignore`, `archive-unignore`, `gate-intent`, `notice --list`, `plan set|show`, `scope add`, `gate`, `workspaces list`, `logs`, `wake-directive` (a child workspace), `ready-check`, `app-state`, `app-sync`, `done`, `primary`, `relay`, `archive-request`, `nudge`, `supervision-report`, `sync-ui`, `retention`, `unarchive`, `migrate-owner-keys`, `ensure`, `register`, `correct`, `reap-orphans`, `register-primary`, `diagnose`, `healthcheck`, `merge`, `spawn`, `respawn`, `reconcile-registry`, `reap-stale`, `reconcile-active` and `auto-archive` are native too (the guarded fronts: `spawn` answers its refusals, `respawn` its usage and not-primary refusals, `reap-stale` and `reconcile-active` their dry runs and an empty confirmed run, `auto-archive` the plan without the app database; Node answers the rest): `devswarm <verb> <the ah-engine mesh arguments>` prints what `ah-engine mesh <verb> ...` prints (Node answers what the engine defers). `supervisor` prints who owns the supervisor duties (devswarm_sup.mode), whether the Node supervisor is still running and each duty's gate; `recover --id <ws> --request <id>` is checked and then always refused: it kills and resumes nothing. The engine names an automated caller, an unsafe id, a repeated request, a workspace without a worktree and session or one already recovered the most times allowed; the on-demand kill exists only in the retired Node devswarm-recover.js, run by hand. Roles (devswarm_wire.role_matrix): reads are open; the acting verbs are for the main session only. `create` and `merge` are `ah-engine mesh` verbs. Inert (exit 64) where DevSwarm is absent. `wake-watch [--auto]` is the idle-wake Monitor the plugin runs for the whole session: it prints one line per event (armed, new mail, a persistent read error, a newer build) and runs until the session ends, on the realtime watch layer (OS events, polling where there are none) and the Node watcher's own tick; it reads plain files only and consumes nothing; roles: main session and workspace child. It answers exit 75 (nothing printed or written) for what only Node can decide, and the launcher then runs the Node watcher."
+value = { args = "<status|line|supervisor|ingest|ledger [--since <window>]|recover --id <ws> --request <id>|advisory --session <id>|archive --id <ws> --request <id>|plan-prune --older-than <days>|prune --confirm-ids <ids> --plan <nonce>|help [<verb>]|skip <guard> [--ttl <min>]|archive-ignore <id>|archive-unignore <id>|gate-intent --reason <text>|notice --list|plan set|show <id>|scope add <id> --glob <g> --note <t>|gate <id> --set <csv> --clear <csv>|workspaces list|logs [--limit <n>]|wake-directive <id>|ready-check <sha> [--base <ref>]|app-state [--json]|app-sync [--dry-run]|done [--summary <text>]|primary [status|takeover] [--session <id>]|relay <seq> --to <id> [--note-file <path>]|archive-request <childId> [--reason <text>]|nudge <id>|supervision-report [--days <n>] [--json]|sync-ui --titles-json <file> [--yes]|retention status|run [--dry-run] [--store <key>]|unarchive <id>|migrate-owner-keys|ensure <id> [--worktree <p> --session <s>]|register <id> --worktree <p> --session <s> [--nudge <word>]|correct <id> [--dry-run]|reap-orphans [--apply --max <n>]|wake-watch [--auto]|register-primary [--worktree <p> --session <s> --force]|diagnose [--json]|healthcheck [--json]|merge [<hivecontrol merge-into-source args>]|spawn <branch> [-s <src> -a <agent> -p <brief> -t <title>]|respawn <id> [--dry-run]|reconcile-registry|reap-stale [--yes]|reconcile-active --active <ids> [--yes]|auto-archive>", read_only = false, read_only_args = ["status", "line"], status = "implemented" }
+
+[cmd.mesh]
+doc = "DevSwarm mesh store (D45). With `--db <file>`: the read-only S0 reader (stage S0): `roster` lists the registered workspaces, `unread` the per-workspace counts, `read --id <ws>` its messages (`--since <n>` skips the first n, `--last <n>` the newest n, capped by mesh.read_byte_cap), `dump` the full canonical dump the parity harness compares with Node; the store is opened read-only and never created, and a journal-backed store is refused. Without `--db`, `unread`, `read <id>` and `dump` read the store of the project the working directory is in (`read <id>` finds the one other project store that holds an id this project does not); every other word after `mesh` starts a mesh verb argv that the engine runs itself (`help --short` lists the verbs, `help <verb>` shows one verb's forms), per the `mesh.engine_writes` switch (GH #845 rooms: `room create|join|leave <name>` and `room list` manage named rooms of the project, and `send --room <name>` posts one message that wakes only the room's members, narrowed by its @mentions; settings in mesh_room.toml; the owner's mailbox: `send --to admin` from any agent stores the row for the owner and wakes nobody, a row from admin carries `replyWith` saying to answer `--to admin`, and `send --reply-to <seq>` answers a stored message by sending to its sender, so a reply to the owner never lands in the Primary's inbox): on (default) the engine answers, and says so on stderr and exits with mesh_write.exit_unable when it cannot; off does nothing, counted and said. A verb form that moved is refused with the command to use instead (mesh_write.retired_verbs, exit mesh_write.exit_unsupported); `inbox <sub>` without an id reads the calling workspace session's own. The ah-engine mesh verb `archive <id>` (the local archive and the DevSwarm app leg, `hivecontrol workspace archive` with Node's retry) is answered here too, and only here: the owner action of the same name under the realtime command takes `--id` and `--request`."
+value = { args = "<unread|dump|read <id>> [--db <devswarm.db>] [--since <n>] [--last <n>] | roster --db <devswarm.db> | room <create|join|leave> <name> | room list | send --room <name> --message <text> | send --to admin --message <text> | send --reply-to <seq> --message <text> | <mesh verb argv>", read_only = false, read_only_flags = ["--db"], read_only_args = ["unread", "read", "dump"], status = "implemented" }
+
+[cmd.update]
+doc = "Update anti-hall (D81, lane L9b, the native update): `git pull --ff-only` of the marketplace clone (a dirty tree or a diverged history is a hard STOP, offline fails open), a copy of the plugin into a new version-pinned cache directory, the harness's own `claude plugin update` when its registry is behind (bounded, never answering a confirmation; installed_plugins.json is only read), the changelog delta, then one JSON status line and a human summary. `--check` only compares versions (with --json it adds an `engine` object: the running build version, its sha, where it came from - release, local build or manual - and the latest GitHub release). `--from-local <dir>` and `--rollback` run the ONE install routine (pre-check, rollback copy, install, settle, validate, automatic rollback on failure, cleanup, install record); a downgrade needs --force. The DevSwarm store sweeps and the settings migration still run by the plugin's own update.js --post-pull-only and are merged into the status."
+value = { args = "[--check] [--post-pull-only] | --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--check] [--yes] [--force] | --rollback [--deploy-dir D] [--yes]", read_only = false, status = "implemented" }
+
+[cmd.install-codex]
+doc = "Install the anti-hall hooks for Codex (D81, lane L9b): merge the generated hook registration into .codex/hooks.json (project, or --global for the home directory), replacing only anti-hall's own groups, and enable the hooks feature in config.toml. A changed file is copied to <file>.bak-<time> first; --dry-run writes nothing."
+value = { args = "[--global] [--dry-run] [--root <plugin dir>]", read_only = false, status = "implemented" }
+
+[cmd.handovers]
+doc = "The handover brief tree: `index` rebuilds the root brief and the per-day briefs (BRIEF.md plus a typed BRIEF.json) of the changed days under .anti-hall/handovers (`--registered` walks every project the SessionStart check has seen, `--force` rebuilds all days), `check` reports unindexed or stale handovers, missing briefs, malformed handovers and broken references without writing (exit 3 when there are any), `search <words> [date:..] [session:..] [decision:..] [file:..]` ranks entries from the sidecars, `done <handover path> --role <primary|sub-orchestrator|teammate>` is the last step of a session that saved its handover (GH #1442): it checks the file is complete and is the session's own handover inside its own workspace, records it for the session (the session comes from the environment, never from a flag) and prints what to do on a refusal; the clear itself still happens only after the turn ends. Never edits a handover file and never deletes. The logic is the plugin script handover-hygiene.js; the scheduled job `handovers` runs `index --registered`. `clear [--cancel]` asks for a clear of the caller's own session now, or takes the request back."
+value = { args = "<index|check|search|done|clear> [query|path] [--cancel] [--role <role>] [--project <dir>] [--registered] [--force] [--limit <n>]", read_only = false, status = "implemented" }
+
+[cmd.web]
+doc = "The Command Center web dashboard (GH #266): `open` (default) starts the local server when it is not running and prints its address, opening it in the browser unless --no-open; `status` says whether it runs. The server (binary ah-web) binds to the loopback address on a random port behind a per-session token (web.require_token = false removes the token; the Host and Origin checks stay), serves the live agent tree and exits when idle (web.idle_exit_s). Reads the agent list through `agents status`; changes nothing. Switch: web.enabled."
+value = { args = "[open|status] [--no-open] [--json]", read_only = false, read_only_args = ["status"], status = "implemented" }
+
+[cmd.diag]
+doc = "`errors --since <duration>` reports errors, warnings, unclassified kinds, retry noise and drops. It classifies engine lines by kind and code, and its text and JSON reports count undated and unparsed records, and dropped launcher lines, by source. Other topics cover cpu, mem, threads, hooks, mesh, jev, fs, locks and the trace ring. Needs no feature flag and changes nothing. `burst-dump [--symbolize [<dump>]]` lists the burst dumps, or names the frames of one from its build's symbol file."
+value = { args = "<cpu|mem|threads|hooks|mesh|jev|fs|locks|trace|file|integrity|burst-dump|errors> [topic arguments] [--json]", read_only = true, status = "implemented" }
+
+[cmd.describe]
+doc = "The engine's generated self-description for the dashboard and agents: the generated reference (commands, flags, env, metrics, impact kinds) plus the registry settings, config files and keys, checks (bindings, reads, switch, rebindable), event bindings, scripts, Jev integrations, switches, jobs, control verbs and query sources; `--part a,b` limits it, `--coverage` reports the features no screen selector (`web.coverage`) covers, the ones a screen shows but cannot edit, and the selectors that match nothing. Nothing in it is hand-kept."
+value = { args = "[--part <a,b,...>] [--coverage]", read_only = true, status = "implemented" }
+
+[cmd.query]
+doc = "Read-only, paginated query over the existing stores: `query <source> [--limit N] [--offset N] [--where field=value,...] [--since 7d] [--schema]`; `query sources` lists the sources (per-check stats, outcomes, kinds, events, counters, agents, health, config history) with their filters, and `--schema` shows one source's row fields."
+value = { args = "[<source>] [--limit <n>] [--offset <n>] [--where <field=value,...>] [--since <7d>] [--window <7d>] [--schema]", read_only = true, status = "implemented" }
+
+[cmd.audit]
+doc = "The entry-path audit: `audit entry-paths` inventories every js/sh/wrong-entry leftover in four sections (files of the plugin tree, command strings of hooks.json / defaults / skills / docs, files the engine itself generates into launcher directories, and a read-only look at the running machine: processes, LaunchAgents, crontab, installed hooks.json) against the allowlist in entry_audit.toml. Exit 0 = clean, 1 = findings. `--no-live` skips the machine section (the deploy gate), `--root` names the repository or plugin root, `--home` the home directory."
+value = { args = "entry-paths [--json] [--root <dir>] [--home <dir>] [--no-live]", read_only = true, status = "implemented" }
+|AH-END
+|AH-ENTRY-0
+config.toml	8926	1d552fa5d5e4e341e5fa2caa3184f5cd088ba8e2b43d650abb6567e161daefba
+# ah-engine config layering and hot-swap (D18, file part). Same format as engine.toml.
+
+[env.config]
+doc = "Overrides the path of the engine's own user config file (default: config.toml in the state directory)."
+value = "AH_ENGINE_CONFIG"
+
+[env.settings]
+doc = "Overrides the path of anti-hall's settings.json (default: settings.json in the base directory under the home directory)."
+value = "AH_ENGINE_SETTINGS"
+
+[config.user_file]
+doc = "Name of the engine's own user config (TOML) inside the state directory."
+value = "config.toml"
+
+[config.settings_file]
+doc = "Name of anti-hall's settings file inside the base directory (the file the engine and the settings verb read)."
+value = "settings.json"
+
+[config.watch_ms]
+doc = "How often the daemon checks the config files for a change."
+value = 500
+env = "AH_ENGINE_CONFIG_WATCH_MS"
+min = 10
+max = 60000
+unit = "ms"
+
+[config.debounce_ms]
+doc = "A change must stay unchanged this long before it is loaded, so a half-written or rapidly edited file is read once."
+value = 300
+env = "AH_ENGINE_CONFIG_DEBOUNCE_MS"
+min = 0
+max = 60000
+unit = "ms"
+
+[config.true_tokens]
+doc = "Words a settings.json boolean may be written as to mean true ."
+value = ["1", "on", "true", "yes"]
+
+[config.false_tokens]
+doc = "Words a settings.json boolean may be written as to mean false ."
+value = ["0", "off", "false", "no"]
+
+[config.restart_only]
+doc = "Settings (or key prefixes ending in a dot) that only take effect when the daemon starts, because the daemon reads them once when a thread starts (the file watcher reads realtime.*, the DevSwarm wire thread its wait and reconcile gap); an edit is held as pending (config --json lists it under pending_restart) until the next start."
+value = ["daemon.workers", "daemon.mem_mb", "daemon.nice", "daemon.qos", "paths.", "storage.", "store.", "files.", "realtime.", "devswarm_wire.wait_ms", "devswarm_wire.reconcile_min_gap_ms"]
+
+[config.locked]
+doc = "Exact keys and prefixes ending in a dot or * that owner files cannot change. These protect environment names, file locations, the dispatcher, launch policy and the command registry. Configure hooks in [events.*] and [entries.*]. A locked setting resolves to its shipped value. Startup skips the override and keeps valid siblings. Live reload keeps unchanged skips and rechecks existing rows against changed defaults. A newly invalid edit keeps the last good layers. Strict validation reports each violation. The engine ignores locked overrides in settings.json."
+value = ["env.", "config.user_file", "config.settings_file", "config.skipped_stamp_file", "daemon.advisory_checks", "config.restart_only", "config.locked", "config.retired_keys", "daemon.stack_tool", "daemon.stack_dir", "daemon.stack_prefix", "dispatch.hooks_*", "cmd.", "layers.rule_fields", "layers.project_rule_fields", "layers.tighten_fields", "layers.action_rank", "layers.locked_rules", "layers.project_settings", "layers.project_dir", "harness_ops.", "auto_rotate.methods", "auto_rotate.terminal_*", "cm.msg_role", "cm.reply_to_*", "cm.id_re", "cm_proof.", "cm.command", "cm.word_re", "cm.permission_mode_setting", "cm.env_worker", "cm.identity_fields", "cm.gate_argv", "cm.create_args", "cm.worker_scrub_env", "cm.mail_op", "cm.mesh_register_argv", "cm.mesh_send_argv", "cm.state_dir", "cm.state_*", "cm.path_selector", "cm.adapter", "cm.host", "cm.banner", "cm.blocked_trust", "cm.status_true_fields", "cm.git_entry"]
+
+[config.skipped_stamp_file]
+doc = "State file holding the last one-shot dispatch skip fingerprint. It contains no setting values. A change to the rejected names or reasons permits one new log summary."
+value = "config-skipped.stamp"
+
+[config.skipped_max_names]
+doc = "Maximum number of skipped names shown in config, doctor, reload and a single log summary. Strict validation still lists all errors."
+value = 10
+min = 1
+max = 100
+
+[config.skipped_name_chars]
+doc = "Maximum characters per key in skip reports. Control characters are removed."
+value = 128
+min = 1
+max = 512
+
+[msg.cfg_skipped_more]
+doc = "Overflow row at the end of a capped skipped list."
+value = "and {count} more"
+
+[msg.cfg_skipped_summary]
+doc = "Single-line diagnostic for skipped owner settings and hook rows."
+value = "Skipped {count} owner overrides ({names})"
+
+[msg.cfg_rejected_pair]
+doc = "Reason for dropping the unqualified entry when its event-specific exception was rejected."
+value = "The override for {row} was rejected."
+
+[config.retired_keys]
+doc = "Former setting names to ignore silently. Unknown owner settings outside this list are skipped with a diagnostic at startup and reload. Strict validation reports them as errors."
+value = [
+  "devswarm_role.engine_cli", "devswarm_role.engine_watcher",
+  "transcript.horizon_bytes", "transcript.session_budget_bytes", "transcript.fact_text_max_bytes",
+  "transcript.task_map_max", "transcript.agent_map_max", "transcript.task_ids_max",
+  "transcript.agent_tools", "transcript.task_create_tool", "transcript.task_created_re",
+]
+
+[msg.cfg_err_io]
+doc = "A config file could not be read."
+value = "Cannot read config file {path}: {err}"
+
+[msg.cfg_err_parse]
+doc = "A config file is not valid TOML or JSON."
+value = "Config file {path} is not valid: {err}"
+
+[msg.cfg_err_not_object]
+doc = "settings.json is valid JSON but not an object."
+value = "Config file {path} must hold a JSON object at its top level"
+
+[msg.cfg_err_unknown]
+doc = "A config file names a setting the engine does not have."
+value = "Config file {path}: {key} is not a known setting"
+
+[msg.cfg_err_locked]
+doc = "A config file sets a setting listed in config.locked."
+value = "Config file {path}: {key} cannot be changed in a config file"
+
+[msg.cfg_err_type]
+doc = "A config value has the wrong type."
+value = "Config file {path}: {key} must be {expected}, found {found}"
+
+[msg.cfg_err_range]
+doc = "A numeric config value is outside the setting's bounds."
+value = "Config file {path}: {key} = {value} is outside {min} to {max}"
+
+[msg.cfg_err_unsupported]
+doc = "A TOML value has a type that settings cannot hold."
+value = "Config file {path}: {key} uses a value type settings cannot hold ({found})"
+
+[msg.cfg_err_hooks]
+doc = "A hook configuration section ([events.*], [entries.*]) is invalid (D87)."
+value = "Config file {path}: {key}: {detail}"
+
+[msg.cfg_log_applied]
+doc = "Event-log detail when a new config version became active."
+value = "config version {version} active ({changed} settings changed)"
+
+[msg.cfg_log_root_moved]
+doc = "Event-log detail when the daemon's plugin root moved. Placeholders: {old}, {new}, {named} (the root the request named), {request}."
+value = "plugin root moved from {old} to {new}; {named} was named by {request}"
+
+[msg.cfg_log_root_request]
+doc = "How a hook request is named in msg.cfg_log_root_moved. Placeholders: {event}, {session}, {pid}."
+value = "a {event} hook request (session {session}, pid {pid})"
+
+[msg.cfg_log_root_start]
+doc = "How a daemon start is named in msg.cfg_log_root_moved. Placeholder: {reason}."
+value = "the daemon start ({reason})"
+
+[msg.cfg_log_pending]
+doc = "Event-log detail when an edit changed settings that only apply at the next start."
+value = "restart needed for: {keys}"
+
+[msg.cfg_valid]
+doc = "Printed by `config validate` when the file is valid."
+value = "ok: {path} is valid ({count} settings)"
+
+[msg.cfg_validate_usage]
+doc = "Printed by `config validate` without a file."
+value = "usage: ah-engine config validate <file>"
+
+[msg.cfg_invalid_cli]
+doc = "Printed by `config validate` when the file is invalid (the reason follows)."
+value = "invalid: {err}"
+
+[msg.cfg_type_integer]
+doc = "Type name used in config errors."
+value = "an integer"
+
+[msg.cfg_type_boolean]
+doc = "Type name used in config errors."
+value = "a boolean"
+
+[msg.cfg_type_string]
+doc = "Type name used in config errors."
+value = "a string"
+
+[msg.cfg_type_list]
+doc = "Type name used in config errors."
+value = "a list"
+
+[msg.cfg_type_table]
+doc = "Type name used in config errors."
+value = "a table"
+
+[msg.cfg_type_other]
+doc = "Type name used in config errors for a value of another kind."
+value = "something else"
+
+[msg.cfg_show_header]
+doc = "First line of `config` output."
+value = "config version {version} (read from {from})"
+
+[msg.cfg_show_file]
+doc = "One config file line of `config` output."
+value = "  {kind}: {path} ({state})"
+
+[msg.cfg_state_present]
+doc = "A config file exists."
+value = "present"
+
+[msg.cfg_state_absent]
+doc = "A config file does not exist."
+value = "absent"
+
+[msg.cfg_show_skipped]
+doc = "One rejected owner override in config and doctor output."
+value = "Skipped owner override ({err})"
+
+[msg.cfg_show_error]
+doc = "The last rejected config edit, in `config` output."
+value = "  last error: {err}"
+
+[msg.cfg_show_pending]
+doc = "Settings waiting for a restart, in `config` output."
+value = "  pending restart: {keys}"
+
+[msg.cfg_show_setting]
+doc = "One setting line of `config` output."
+value = "{key} = {value}  ({source})"
+|AH-END
+|AH-ENTRY-0
 context_size.toml	5233	7682e147538765eee13c825db87873b3484efe39f001652face9178b224ada03
 # ah-engine shipped defaults for the per-hook inline caps (src/dispatch/shrink.rs): the token cut for events that re-send context at
 # every start, resume and compaction. A hook's additionalContext over its cap is replaced by a one-line summary and the path of a
@@ -115,7 +565,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	94115	9c2943955b57bd962749376a83f8ffd6ce417098582066b561439f8604d317df
+ctxbudget.toml	100902	ae146c6afef8f8186c0c15f950ccef20a9bd4bd9c1c8e7d7d2932453e18a849c
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -375,7 +825,7 @@ value = " Defer non-urgent heavy work until the next reset."
 
 [ctxbudget.lc_downshift]
 doc = "The main-model downshift text at the end of the directive."
-value = "Main-model downshift: if the main agent is on the flagship model (Claude Opus or Codex frontier category), switch it to the cheaper 1M-context variant to use less of the shared Claude pool (a cheaper model draws it down more slowly) — Claude → Sonnet (1M context), Codex → the workhorse category's 1M-context model (resolve the slug from the live catalog; never pin one). NEVER downshift to a smaller-context model (e.g. a fast-category model may have well under 1M context) — check the catalog's context window first. Keep the flagship for delegated hard-reasoning subagents and on-demand escalation. The agent cannot self-switch models (/model is a user action) — SURFACE this recommendation to the user; under an orchestration layer that can set the model (OMC/OMX), route main accordingly."
+value = "Main-model downshift: you cannot switch your own model (/model is a user action), so tell the user: if the main agent is on the flagship model (Claude Opus or Codex frontier category), switch to the cheaper 1M-context variant, which draws the shared pool down more slowly: Claude → Sonnet (1M context), Codex → the workhorse category's 1M-context model (slug from the live catalog; never pin one). An orchestration layer that can set the model (OMC/OMX) routes main itself. NEVER downshift to a smaller-context model; check the catalog's context window first. Keep the flagship for delegated hard-reasoning subagents and on-demand escalation."
 
 [ctxbudget.ups_line]
 doc = "The stdout line of a UserPromptSubmit hook that injects {text} (already JSON-quoted), newline included."
@@ -630,7 +1080,19 @@ value = "This session is never compacted: the handover carries the work, open ta
 
 [ctxbudget.ah_fire_step1]
 doc = "The order: the handover itself. Placeholders: {skill}, {file} (ctxbudget.ah_fire_main_file or nothing)."
-value = "start no new work, agent, wait or mail reading. (1) write it YOURSELF following {skill} exactly (Write/Edit tool, never a subagent, never a Bash heredoc){file}; name every open task, every agent and watcher (its id, what it does, how to check or restart it) and the exact next action; "
+value = "start no new work, agent, wait or mail reading. (1) write the handover YOURSELF following {skill} exactly (Write/Edit tool, never a subagent, never a Bash heredoc){file}; name every open task, every agent and watcher (its id, what it does, how to check or restart it) and the exact next action; "
+
+[ctxbudget.ah_fire_step1_owner]
+doc = "ctxbudget.ah_fire_step1 where only the owner can clear: the same rules in fewer words, so the whole order, closing line included, stays within guardkit.limits.order with a long handover path. Placeholders: {skill} (ctxbudget.ah_skill_short), {file} (ctxbudget.ah_fire_main_file_named or nothing)."
+value = "start no new work, agent, wait or mail reading. (1) write the handover YOURSELF per {skill} exactly (Write/Edit, no subagent or Bash heredoc){file}; name each open task, agent and watcher (id, job, check/restart), exact next action; "
+
+[ctxbudget.ah_fire_main_file_named]
+doc = "The file clause of ctxbudget.ah_fire_step1_owner: the closing line below already shows the path, so a long path is not written again."
+value = "; save at exactly the path below, own repo or workspace only"
+
+[ctxbudget.ah_skill_short]
+doc = "How ctxbudget.ah_fire_step1_owner names the handover skill, by harness."
+value = { claude = "/anti-hall:handover", codex = "anti-hall-handover (/skills)" }
 
 [ctxbudget.ah_fire_end_chat]
 doc = "The end of the order where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd, or auto_rotate.set_done off: ctxbudget.ah_done_off_cmd)."
@@ -645,7 +1107,7 @@ doc = "GH #1442: the stop of a session's own background work before its clear (O
 value = "stop every background wait, monitor and background command of yours with TaskStop and list each in the handover (what it waited for, how to start it again); an agent may run on only if it ends within {min} min, else list and stop it too"
 
 [ctxbudget.ah_brief_chat]
-doc = "The visible action of the order and of the hard stop on a session the engine clears: at most 115 characters, or the message shows only a pointer to its details file. The full text is in that file."
+doc = "The visible action of the order and of the hard stop on a session the engine clears, kept short: the full text, the done command included, is in its details file."
 value = "save the handover, TaskStop your waits (list each), run the done command from the details file last, end your turn."
 
 [ctxbudget.ah_clear_line]
@@ -921,7 +1383,7 @@ min = 100
 
 [ctxbudget.summary_compact_advice]
 doc = "One-line description of the compact-advice-guard check in the generated reference."
-value = "Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); defers a text with a line terminator other than LF and what JavaScript could read differently."
+value = "Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); the closing /clear line (ctxbudget.ca_clear_line) is judged the same way when nobody ordered or asked for the clear, and passes when one did; defers a text with a line terminator other than LF and what JavaScript could read differently."
 
 [ctxbudget.set_compact_advice_guard]
 doc = "The guards.compactAdviceGuard setting: block a /compact recommendation made at low context or just after a compact."
@@ -997,6 +1459,30 @@ value = "{pct}%"
 [ctxbudget.ca_ctx_low]
 doc = "The context clause of the instructions when the percent is unknown."
 value = "low"
+
+[ctxbudget.ca_clear_line]
+doc = "The closing line of a handover that ends the context (ctxbudget.ah_clear_line and ah_new_chat_line), as a pattern read line by line in a reply whose quoted and fenced parts are blanked. A reply holding it passes when the engine orders that line itself (latched order, recorded request, or a session at its context point); otherwise it is judged like compact advice."
+value = '^[^\w\n]*Handover saved[*_]*:[^\n]*\bType[ \t]+/clear\b'
+
+[ctxbudget.ca_clear_needs]
+doc = "Text that every ca_clear_line match holds (lower case): the cheap first test."
+value = "handover saved"
+
+[ctxbudget.ca_clear_phrase]
+doc = "How the block messages quote the closing line."
+value = "Handover saved ... Type /clear"
+
+[ctxbudget.ca_clear_what]
+doc = "The block's first line for an unordered closing /clear line; {phrase} is the quote, {why} the reasons."
+value = 'your reply tells the owner to clear ("{phrase}") but {why}.'
+
+[ctxbudget.ca_clear_why]
+doc = "The Why line of that block."
+value = "Nobody ordered or asked for this clear, and only the auto-handover threshold (or high context) justifies one unasked."
+
+[ctxbudget.ca_clear_instead]
+doc = "The instructions of that block."
+value = "retract it with a line that starts with RETRACT, say the handover is saved, and continue."
 
 [ctxbudget.hb_done_statuses]
 doc = "Task statuses that count as finished: a finished task still in the session task list at a restart-ready declaration is over budget."
@@ -1151,11 +1637,11 @@ value = ["Skill", "ToolSearch", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet
 
 [ctxbudget.fresh_block_shell_allow]
 doc = "GH #1356 slice 2: the single shell commands a child past its hard ceiling may still run, to finish its order (read, commit and push what is done): the command, with quoted text taken out, must be one of these words (followed by arguments or nothing), hold nothing of ctxbudget.fresh_block_chain_re and no argument of ctxbudget.fresh_block_shell_deny or ctxbudget.fresh_block_refspec, and sed only as ctxbudget.fresh_block_sed allows."
-value = ["git status", "git log", "git diff", "git show", "git rev-parse", "git branch --show-current", "git add", "git commit", "git push", "cat", "ls", "head", "tail", "rg", "sed -n"]
+value = ["git status", "git log", "git diff", "git show", "git rev-parse", "git branch --show-current", "git add", "git commit", "git push", "cat", "ls", "head", "tail", "rg", "sed -n", "ps"]
 
 [ctxbudget.fresh_block_late_shell]
-doc = "GH #1442: the same list past the latest rotation point: only what saves finished work."
-value = ["git status", "git add", "git commit", "git push"]
+doc = "GH #1442: the same list past the latest rotation point: only what saves finished work, and ps to see what of this session still runs."
+value = ["git status", "git add", "git commit", "git push", "ps"]
 
 [ctxbudget.fresh_block_wrapper_tools]
 doc = "T-1123: Claude Code Mode's own tools. REPL runs a script whose every inner call fires PreToolUse again under its usual tool name (Bash, Write, SendMessage, ...), so this guard still checks each inner call on its own; Poll only reads the output of a script already running. Past the hard stop (and the latest rotation point) both are let through: a Code Mode session has no other tools, so refusing them leaves it no way to write its handover, mail its parent or read its inbox."
@@ -1250,8 +1736,8 @@ doc = "GH #1356 slice 2: what makes a shell command more than one command (a cha
 value = "[;&|`<>()\\n]|\\$\\{"
 
 [ctxbudget.ah_block_what]
-doc = "The hard stop's first sentence. Placeholders: {usedK}, {k} (the hard stop, thousands of tokens), {tool}."
-value = "context is ~{usedK}K tokens, past the {k}K hard stop of this session: {tool} is refused."
+doc = "The hard stop's first sentence. The long order below it leaves it guardkit.limits.what_min characters, so it stays short. Placeholders: {usedK}, {k} (the hard stop, thousands of tokens), {tool}."
+value = "~{usedK}K, past the {k}K hard stop: {tool} is refused."
 
 [ctxbudget.ah_block_why]
 doc = "Why the hard stop refuses."
@@ -1262,8 +1748,32 @@ doc = "What the hard stop still allows, and the next step. Placeholders: {reads}
 value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; {mesh}; {report}; {dogfood}. {codemode} Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
 
 [ctxbudget.ah_block_instead_late]
-doc = "The same past the latest rotation point (clearTokens of cb.fit), where reading is refused too. Placeholders as ctxbudget.ah_block_instead."
-value = "pause all actions. Allowed now: {free}; writing the handover {file} ({writes}); one shell command at a time: {shell}; {mesh}; {report}; {dogfood}. {codemode} Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
+doc = "The same past the latest rotation point (clearTokens of cb.fit), where reading is refused too. Placeholders as ctxbudget.ah_block_instead, and {notes} (ctxbudget.ah_block_late_words)."
+value = "pause all actions. Allowed now: {free}; writing the handover {file}, {notes} ({writes}); one shell command at a time: {shell}; {mesh}; {report}; {dogfood}. {codemode} Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
+
+[ctxbudget.ah_block_brief_late]
+doc = "The visible action of the hard stop past the latest rotation point on a session the engine clears. Read is refused there, so it carries all it needs and no details link: shown whole, within guardkit.limits.order with a long handover path. Placeholders: {writes} (ctxbudget.fresh_block_write_tools), {file} (the handover: ctxbudget.ah_block_late_named where the done command already shows its path), {notes}, {stop} (ctxbudget.ah_block_late_words), {shell} (ctxbudget.fresh_block_late_shell), {done} (ctxbudget.ah_handover_done_cmd)."
+value = "pause all actions. {writes} the handover {file}, {notes}. One plain command per call, no chain, pipe or redirection: {shell}. {stop}. Then run `{done}` last and end your turn."
+
+[ctxbudget.ah_block_late_named]
+doc = "How ctxbudget.ah_block_brief_late names the handover when its path stands in the done command, so a long path is written once."
+value = "at the path in the command below"
+
+[ctxbudget.ah_block_late_words]
+doc = "What differs by harness past the latest rotation point: notes, the files beside the handover that may still be written (Codex: only the handovers folder), and stop, the short stop of the session's own background work ({min} as in ctxbudget.ah_stop_own)."
+value = { claude = { notes = "its INDEX.md and the progress notes", stop = "TaskStop your waits and background commands and list each in the handover (an agent may run on only if it ends within {min} min)" }, codex = { notes = "and its INDEX.md", stop = "End your waits and background commands, interrupt_agent your helpers and list each in the handover" } }
+
+[ctxbudget.ah_block_brief]
+doc = "The visible action of the hard stop before the latest rotation point on a session the engine cannot clear: the save path and how to end, shown whole within guardkit.limits.order with a long handover path. The list of what is allowed (ctxbudget.ah_block_instead) is in the details file, readable there. Placeholders: {skill} (ctxbudget.ah_skill_short), {writes}, {file} (the handover, or ctxbudget.ah_block_brief_named), {details} (ctxbudget.ah_block_brief_list, or nothing), {next}."
+value = "start no new work. Write the handover yourself per {skill} ({writes}) {file}: open tasks, agents, watchers, exact next action; commit and push finished work, one command per call{details}. Then {next}"
+
+[ctxbudget.ah_block_brief_named]
+doc = "How ctxbudget.ah_block_brief names the handover when its path stands in the closing line, so a long path is written once."
+value = "at the path in the line below"
+
+[ctxbudget.ah_block_brief_list]
+doc = "Where ctxbudget.ah_block_brief points for the list of what is allowed; {path} the details file."
+value = "; what else is allowed: {path}"
 
 [ctxbudget.ah_block_next_chat]
 doc = "The last step where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd)."
@@ -1278,27 +1788,47 @@ doc = "The last step where only the owner can clear. Placeholder: {line} (ctxbud
 value = "end your reply with exactly this line: {line}"
 
 [ctxbudget.ah_agent_what]
-doc = "The hand-back order of a subagent (GH #1442). Placeholders: {usedK}, {k} (the point, thousands of tokens)."
-value = "your context is ~{usedK}K tokens, close to the {k}K limit of a subagent: hand back now."
+doc = "The start of the hand-back order of a subagent (GH #1442); an order cuts it to 20 characters, so the order itself is in ctxbudget.ah_agent_instead. Placeholders: {usedK}, {k} (the point, thousands of tokens)."
+value = "~{usedK}K of {k}K:"
 
 [ctxbudget.ah_agent_refusal]
 doc = "The refusal of a subagent at the point. Placeholders: {usedK}, {k}, {tool}."
 value = "your context is ~{usedK}K tokens, at the {k}K limit of a subagent: {tool} is refused."
+
+[ctxbudget.ah_agent_stale_refusal]
+doc = "The refusal of a subagent that was ordered to hand back and whose context has had failing readings for ctxbudget.agent_reading_max_age_ms. Placeholders: {min} (how long the readings have been failing), {usedK}, {k} (the last good reading and its point), {tool}."
+value = "your context could not be measured for {min} min (last ~{usedK}K of {k}K): {tool} is refused."
+
+[ctxbudget.agent_reading_max_age_ms]
+doc = "How long a subagent's context readings must have been failing, from the first failed one since the last good one, before its last good reading is no longer trusted, in milliseconds. Past it (and with agent_reading_min_failures failures), a subagent that was given the hand-back order may only save and finish, as at the point."
+value = 300000
+
+[ctxbudget.agent_reading_min_failures]
+doc = "How many failed context readings of a subagent, since the last good one, the stale refusal needs besides agent_reading_max_age_ms."
+value = 2
 
 [ctxbudget.ah_agent_why]
 doc = "Why a subagent hands back."
 value = "A subagent cannot be cleared and is never compacted; its parent starts a fresh one from your report."
 
 [ctxbudget.ah_agent_instead]
-doc = "What a subagent does then."
-value = "finish the step in hand, commit (and push, if that is your task) what is done, then reply with your final report and stop. Start it with \"HANDED BACK (context limit):\" and give: what is done (files, commits), what is left, the exact next step, and what a fresh agent must know. An anti-hall report always passes: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line, text in single quotes)."
+doc = "What a subagent does then, kept whole in the message (Read is refused at the point). Placeholders: {file}."
+value = "hand back now. Save unsaved work with Write to {file}. Commit with one command per call, no cd, && or heredoc: git -C <dir> add <path>, then git -C <dir> commit -m '<msg>'. Then reply \"HANDED BACK (context limit):\" done, left, next step, and stop. Report a wrong anti-hall message: ah-engine defect dogfood --check <check> --text '<quote + contradicting fact>'."
+
+[ctxbudget.ah_agent_save_file]
+doc = "File name of a subagent's save file in its session's handovers folder; {id} is the sanitized agent id. It must not match handovers.handover_re, so it never counts as the session's handover."
+value = "agent-{id}.md"
+
+[ctxbudget.ah_agent_no_path]
+doc = "What names the save file when the handovers folder is not known."
+value = "a file in this session's .anti-hall/handovers folder"
 
 [ctxbudget.ah_via_agent]
 doc = "The crossing label of a subagent's order in metric.auto_handover_fired."
 value = "agent"
 
 [ctxbudget.agent_state_ext]
-doc = "File name end of a subagent's small state file beside the latches: {at, used, point, order}."
+doc = "File name end of a subagent's small state file beside the latches: {at, used, point, order, good, bad, fails} (good: when used and point were last both measured; bad, fails: the first failed reading since then and how many failed, absent after a good one)."
 value = ".agent"
 
 [ctxbudget.ah_block_override]

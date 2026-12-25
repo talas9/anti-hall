@@ -137,7 +137,7 @@ impl Child {
     fn primary_stop(&self) -> String {
         let t = self.dir.join("pstop.jsonl");
         std::fs::write(&t, "").unwrap();
-        let details = self.dir.join(".anti-hall/block-details/devswarm-parent-gate-session.md");
+        let details = self.dir.join(".anti-hall/block-details/devswarm-parent-gate-p1.md");
         ah_engine::discard::harmless(std::fs::remove_file(&details));
         let out = self.primary_check(
             "devswarm-parent-gate",

@@ -22,6 +22,14 @@ pub(super) fn pat(k: &str) -> Option<Regex> {
     all.iter().find(|(n, _)| n == k).and_then(|(_, r)| r.clone())
 }
 
+/// Whether `path` is a report: under patterns.report_path, or where the burn-breaker check lets a paused agent write one
+/// (burn.report_path_res), so the report that lifts the pause there is the one credited here (T-1180).
+fn is_report(path: &str) -> bool {
+    static C: crate::defaults::Cache<Vec<Regex>> = crate::defaults::Cache::new();
+    let places = C.get_or_init(|| defaults::raw("burn.report_path_res").strings().iter().filter_map(|s| Regex::new(s).ok()).collect());
+    pat("report_path").is_some_and(|r| r.is_match(path)) || places.iter().any(|r| r.is_match(path))
+}
+
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
@@ -74,6 +82,7 @@ pub(super) fn ingest_open(a: &mut Agent, now: u64, mut f: &std::fs::File, len: u
             kind: a.kind.clone(),
             parent: a.parent.clone(),
             name: a.name.clone(),
+            alias: a.alias.clone(),
             path: a.path.clone(),
             source: a.source.clone(),
             first_seen: a.first_seen,
@@ -83,6 +92,7 @@ pub(super) fn ingest_open(a: &mut Agent, now: u64, mut f: &std::fs::File, len: u
     }
     if a.offset == 0 {
         a.transcript_from_start = true;
+        a.ran_in.get_or_insert_with(Vec::new);
     }
     let mut start = a.offset;
     let mut skip_first = false;
@@ -339,24 +349,32 @@ pub fn lim_n(k: &str) -> u64 {
     defaults::raw("agent_nudge.limits").get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64
 }
 
-/// Whether a user line is the owner talking to this session: not a meta line, not a tool result, and either an origin kind the owner's
-/// messages carry (`agent_tracker.owner_origins`) or, with no origin recorded, text that does not start like a notice
-/// (`patterns.owner_skip`).
+/// Whether a user line is the owner talking to this session: not a meta line, not a tool result, not a turn the session started on its own
+/// (`emit_dedupe.uncounted_origins`), and either an origin kind the owner's messages carry (`agent_tracker.owner_origins`) or, with no
+/// origin recorded, text that does not start like a notice (`patterns.owner_skip`). A content array is judged by its text blocks: it is no
+/// owner line only when it has some and each starts like a notice (an image alone, or with a typed line, stays the owner's).
 fn owner_turn(v: &Value, content: Option<&Value>) -> bool {
     let flag = |k: &str| v.get(tr(k)).and_then(Value::as_bool) == Some(true);
     if flag("meta") || flag("sidechain") || v.get(tr("tool_result_top")).is_some() {
         return false;
     }
-    let text = match content {
-        Some(Value::String(s)) => s.clone(),
+    if defaults::raw("emit_dedupe.uncounted_origins").strings().contains(&str_of(v, defaults::text("emit_dedupe.origin_field"))) {
+        return false;
+    }
+    let texts: Vec<&str> = match content {
+        Some(Value::String(s)) => vec![s.as_str()],
         Some(Value::Array(bs)) if !bs.is_empty() && !bs.iter().any(|b| str_of(b, tr("type_key")) == tr("tool_result")) => {
-            bs.iter().map(|b| str_of(b, tr("text"))).collect::<Vec<_>>().join(" ")
+            bs.iter().map(|b| str_of(b, tr("text"))).filter(|t| !t.trim().is_empty()).collect()
         }
         _ => return false,
     };
     match v.get(tr("origin")).and_then(|o| o.get(tr("origin_kind"))).and_then(Value::as_str) {
         Some(kind) => defaults::raw("agent_tracker.owner_origins").strings().contains(&kind),
-        None => !text.trim().is_empty() && !pat("owner_skip").is_some_and(|r| r.is_match(&text)) || matches!(content, Some(Value::Array(_))),
+        None => {
+            let skip = pat("owner_skip");
+            let typed = |t: &&str| !t.trim().is_empty() && !skip.as_ref().is_some_and(|r| r.is_match(t));
+            texts.iter().any(typed) || texts.is_empty() && matches!(content, Some(Value::Array(_)))
+        }
     }
 }
 
@@ -404,13 +422,16 @@ fn task_ends(a: &mut Agent, content: Option<&Value>, ts: u64) {
         let st = st_re.captures(body).and_then(|c| c.get(1)).map_or("", |m| m.as_str());
         if a.bg_ids.contains_key(id) && terminal.iter().any(|w| w.eq_ignore_ascii_case(st)) {
             a.bg_ids.remove(id);
+            a.bg_spent.remove(id);
             a.exited.push((id.to_string(), ts));
             // PR #472: a background check or shell write earns its HARD outcome only now, when it ended with success
             let call = a.bg_starts.remove(id);
-            if let Some((check, writes)) = a.bg_outcomes.remove(id)
+            if let Some((check, mut writes)) = a.bg_outcomes.remove(id)
                 && let Some((start, dir)) = call
                 && defaults::raw("agent_tracker.bg_success_statuses").strings().iter().any(|w| w.eq_ignore_ascii_case(st))
             {
+                let held = paused(a);
+                writes.retain(|w| !(held && is_report(w) && !file_long(w)));
                 hard_outcome(a, check, &writes, start, &dir);
             }
         }
@@ -527,10 +548,47 @@ fn note_call(a: &mut Agent, name: &str) {
 fn report_to(input: &Value) -> bool {
     let r = defaults::raw("agent_tracker.report_to");
     let to = str_of(input, r.str_field("field"));
-    let body = str_of(input, r.str_field("body_field")).trim().chars().count() as u64;
-    let min = r.get("min_chars").and_then(V::as_integer).unwrap_or(0).max(0) as u64;
     // a short ping ("still working") is no report: it would reset the runtime ladder and the waste window every time
-    body >= min && lead_name(to)
+    report_long(str_of(input, r.str_field("body_field"))) && lead_name(to)
+}
+
+/// Whether `text` is as long as a report is (`agent_tracker.report_to.min_chars`, outer blanks not counted), sent or written.
+fn report_long(text: &str) -> bool {
+    let min = defaults::raw("agent_tracker.report_to").get("min_chars").and_then(V::as_integer).unwrap_or(0).max(0) as usize;
+    text.trim().chars().count() >= min
+}
+
+/// The words a redirect of `segment` writes to `path`: what stands before the redirect's last `>`, without the program and the quotes
+/// (`bbRedirected` in burn-breaker.js), so the length of the path is never counted.
+fn redirected(segment: &str, path: &str) -> String {
+    let before = segment.rfind(path).and_then(|at| segment.get(..at)).unwrap_or_default();
+    let before = before.rfind('>').and_then(|at| before.get(..at)).unwrap_or_default();
+    let before = before.strip_suffix('>').unwrap_or(before).trim_start();
+    before.find(char::is_whitespace).and_then(|at| before.get(at..)).unwrap_or_default().chars().filter(|c| !matches!(*c, '\'' | '"')).collect()
+}
+
+/// The text an edit tool's input writes (`burn.report_content_fields`; a list of edits holds the same fields).
+fn written_text(input: &Value) -> String {
+    let fields = defaults::raw("burn.report_content_fields").strings();
+    let of = |v: &Value| fields.iter().map(|k| str_of(v, k)).collect::<String>();
+    let mut out = of(input);
+    for k in &fields {
+        out.extend(input.get(*k).and_then(Value::as_array).into_iter().flatten().map(of));
+    }
+    out
+}
+
+/// Whether the agent's calls are paused, or would be but for a hold: the token line's hard flag or the waste sensor's hard mark. Not
+/// the report-only mark, which a short report written into the agent's own repository turns off (T-1180).
+fn paused(a: &Agent) -> bool {
+    a.flags.contains_key("burn_hard") || super::waste::is_hard(a)
+}
+
+/// Whether the file a shell command wrote holds enough to be a report (at most `read_max_bytes` of it read, through the file gate).
+fn file_long(path: &str) -> bool {
+    let Ok(f) = crate::fsgate::open(std::path::Path::new(path)) else { return false };
+    let mut head = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(f, lim("read_max_bytes")), &mut head).is_ok() && report_long(&String::from_utf8_lossy(&head))
 }
 
 /// Whether `name` is a word for the session itself (`agent_tracker.report_to.names`, any case), not the name of one agent.
@@ -560,12 +618,20 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
     let mut call_dir = if cwd.is_empty() { a.cwd.clone() } else { cwd.to_string() };
     let mut commit_dir = String::new();
     let mut blocker_task = String::new();
+    let mut short_append = false;
     if is_edit {
         a.edits += 1;
         let path = str_of(&input, tr("file_path"));
         if !path.is_empty() && !a.files.iter().any(|f| f == path) {
-            a.progress += if pat("report_path").is_some_and(|r| r.is_match(path)) { weight("report_file").max(weight("file")) } else { weight("file") };
+            // T-1180: a new report file shorter than a report is no outcome of a paused agent: it would end the pause
+            if !(paused(a) && is_report(path) && !report_long(&written_text(&input))) {
+                a.progress += if pat("report_path").is_some_and(|r| r.is_match(path)) { weight("report_file").max(weight("file")) } else { weight("file") };
+            }
             push_ring(&mut a.files, path.to_string(), lim("files_max"));
+        }
+        // T-1180: the report a paused report-only agent was asked for counts at its result, a rewritten one too
+        if a.report_only && is_report(path) && report_long(&written_text(&input)) {
+            class = "report_file".into();
         }
         a.step_events += 1;
         for w in words(path) {
@@ -577,7 +643,8 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         let r = defaults::raw("agent_tracker.report_to");
         let body: String = str_of(&input, r.str_field("body_field")).split_whitespace().collect::<Vec<_>>().join(" ");
         let key = format!("{:x}", crate::health::fnv(&body));
-        if a.report_keys.contains(&key) {
+        // T-1180: a paused report-only agent may answer the order with the report it sent before; it ends the pause once per line crossing
+        if a.report_keys.contains(&key) && !a.report_only {
             crate::metrics::bump("agent_report_repeat", &[]);
         } else {
             push_ring(&mut a.report_keys, key, r.get("dedupe_max").and_then(V::as_integer).unwrap_or(0).max(1) as u64);
@@ -619,8 +686,9 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         // the commit and the test class and of the directory a commit runs in
         let base = if cwd.is_empty() { a.cwd.as_str() } else { cwd };
         let home = crate::bootstrap::owner_home();
-        let runs: Vec<String> = crate::script::shell_runs::runs(raw_cmd, base, home.as_deref()).iter().map(crate::script::shell_runs::Run::line).collect();
-        let run_hit = |k: &str| pat(k).is_some_and(|r| runs.iter().any(|s| r.is_match(s)));
+        let runs = crate::script::shell_runs::runs(raw_cmd, base, home.as_deref());
+        let lines: Vec<String> = runs.iter().map(crate::script::shell_runs::Run::line).collect();
+        let run_hit = |k: &str| pat(k).is_some_and(|r| lines.iter().any(|s| r.is_match(s)));
         if run_hit("commit") {
             class = "commit".into();
             // where the commit runs (its `cd`s and `git -C` followed): its HEAD tree decides the credit at the result (PR #1533)
@@ -653,6 +721,8 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         let deny = cf.str_field("non_literal");
         let homes = cf.get("home").map(V::strings).unwrap_or_default();
         let mut dir = (!base.is_empty()).then(|| std::path::PathBuf::from(base));
+        // whether the words one redirect puts into a report file are as long as a report
+        let mut appended_long = false;
         for (i, s) in segs.iter().enumerate() {
             let toks = crate::script::host_shell::tokenize(s);
             let head = toks.first().map_or("", String::as_str);
@@ -666,11 +736,30 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
             }
             for w in shell_writes(s) {
                 let p = std::path::Path::new(&w);
+                let named = w.clone();
                 let w = if p.is_absolute() { w.clone() } else { dir.as_ref().map_or(w.clone(), |d| d.join(p).to_string_lossy().into_owned()) };
+                appended_long |= is_report(&w) && report_long(&redirected(s, &named));
                 if !writes.contains(&w) {
                     writes.push(w);
                 }
             }
+        }
+        // where each command ran and what it wrote, whatever the call's result: a failed or background one changes files too
+        if let Some(ran) = a.ran_in.as_mut() {
+            let dirs = runs
+                .iter()
+                .map(|r| crate::script::host_git::run_dir(r, home.as_deref()).map_or_else(|| base.to_string(), |d| d.to_string_lossy().into_owned()));
+            for p in dirs.chain(writes.iter().cloned()) {
+                if !ran.contains(&p) {
+                    push_ring(ran, p, lim("files_max"));
+                }
+            }
+        }
+        // T-1180: the same report written by the shell (its file is checked at the result)
+        // an append adds what its command says, whatever the file held before: the words it redirects must be that long
+        short_append = raw_cmd.contains(">>") && !appended_long;
+        if class.is_empty() && !amp && a.report_only && writes.iter().any(|w| is_report(w)) && !short_append {
+            class = "report_file".into();
         }
         // the directory the call ran in once its `cd`s are followed (else the transcript's): its repository's state decides HARD credit
         call_dir = dir.as_ref().map_or_else(|| base.to_string(), |d| d.to_string_lossy().into_owned());
@@ -731,7 +820,10 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
     if !id.is_empty() {
         let bg = tools("shell").contains(&name) && input.get(tr("background")).and_then(Value::as_bool) == Some(true);
         let ack = tools("agent").contains(&name) && input.get(tr("background")).and_then(Value::as_bool) == Some(true);
-        a.pending.insert(id, Pending { name: name.to_string(), ts, label, class, bg, push, ack, writes, amp, cwd: call_dir, commit_dir, blocker_task });
+        a.pending.insert(
+            id,
+            Pending { name: name.to_string(), ts, label, class, bg, push, ack, writes, amp, cwd: call_dir, commit_dir, blocker_task, short_append },
+        );
         while a.pending.len() > lim("loop_window") as usize {
             let Some(k) = a.pending.iter().min_by_key(|(_, p)| p.ts).map(|(k, _)| k.clone()) else { break };
             a.pending.remove(&k);
@@ -837,15 +929,28 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
             a.blocker_writes.remove(&k);
         }
     }
-    if !failed && p.class == "report" {
+    // an edit's text was measured at the call; a file the shell wrote is measured now
+    let wrote = |w: &String| is_report(w) && written_since(w, p.ts).is_some_and(|f| file_long(&f));
+    let filed = p.class == "report_file" && !p.bg && (p.writes.is_empty() || p.writes.iter().any(wrote));
+    if !failed && (p.class == "report" || filed) {
         a.reports += 1;
-        a.progress += weight("report");
+        a.progress += weight(&p.class);
+        // T-1180: the report is all a report-only agent was paused for, so it starts the waste window afresh as a push does. Any other
+        // agent's message to its lead leaves the window alone: its uncommitted work still counts.
+        if filed || a.report_only {
+            a.waste.reset_at = ts;
+        }
     }
     // a subagent launched in the foreground returned its result to this agent
     if !failed && !p.ack && tools("agent").contains(&p.name.as_str()) {
         a.reports += 1;
         a.progress += weight("agent_result");
     }
+    // T-1180: a paused agent's shell write of a report file is an outcome only when it is as long as a report: the shell's new-file
+    // credit would end the pause for one of any length (a background launch's file is measured when it ends, task_ends)
+    let held = paused(a);
+    let short = |w: &String| p.short_append || (!p.bg && !written_since(w, p.ts).is_some_and(|f| file_long(&f)));
+    let writes: Vec<String> = p.writes.iter().filter(|w| !(held && is_report(w) && short(w))).cloned().collect();
     if p.bg
         && !failed
         && let Some(id) = pat("bg_started").and_then(|r| r.captures(&text).and_then(|c| c.get(1).map(|m| m.as_str().to_string())))
@@ -859,15 +964,25 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
         }
         // a task backgrounded inside the task as well (a top-level `&`) ends when its launching shell does: no outcome waits for it
         if !p.amp && (p.class == "check" || !p.writes.is_empty()) {
-            a.bg_outcomes.insert(id.clone(), (p.class == "check", p.writes.clone()));
+            a.bg_outcomes.insert(id.clone(), (p.class == "check", writes.clone()));
             a.bg_starts.insert(id.clone(), (p.ts, p.cwd.clone()));
         }
+        // a background command that is no build, test, check, probe or write is counted on its own: a chain of them spends the cap of
+        // the background hold, never the cap a build or test is held under (the other kinds are counted where their class or their
+        // soft outcome is)
+        let counted = defaults::raw("burn.doubt").get("classes").map(V::strings).unwrap_or_default().iter().any(|c| *c == p.class);
+        if !counted && p.class != "check" && p.class != "probe" && p.writes.is_empty() {
+            episode_sync(a, ts);
+            a.bg_launches += 1;
+        }
+        a.bg_spent.insert(id.clone(), super::signals::total_spent(a));
         a.bg_ids.insert(id, ts);
         while a.bg_ids.len() > lim("loop_window") as usize {
             let Some(k) = a.bg_ids.iter().min_by_key(|(_, t)| **t).map(|(k, _)| k.clone()) else { break };
             a.bg_ids.remove(&k);
         }
         let live = &a.bg_ids;
+        a.bg_spent.retain(|k, _| live.contains_key(k));
         a.bg_outcomes.retain(|k, _| live.contains_key(k));
         a.bg_starts.retain(|k, _| live.contains_key(k));
     }
@@ -888,7 +1003,7 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
         a.changes += 1;
     }
     let om = defaults::raw("agent_tracker.outcome_metric");
-    let hard = !p.bg && !p.amp && hard_outcome(a, p.class == "check", &p.writes, p.ts, &p.cwd);
+    let hard = !p.bg && !p.amp && hard_outcome(a, p.class == "check", &writes, p.ts, &p.cwd);
     if !hard && (p.class == "probe" || p.class == "check" || !p.writes.is_empty()) {
         push_ring(&mut a.soft_ts, ts, lim("loop_window"));
         episode_event(a, ts);
@@ -930,6 +1045,7 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
             a.changes += 1;
             a.progress += weight("commit");
             a.waste.reset_at = ts; // a commit in any repo the command ran git in starts the waste window afresh
+            a.commit_at = ts;
         }
     } else if p.class == "build" {
         if pat("build_pass").is_some_and(|r| r.is_match(&text)) && !pat("build_fail").is_some_and(|r| r.is_match(&text)) {
@@ -966,6 +1082,7 @@ pub fn episode_event(a: &mut Agent, ts: u64) {
 pub fn episode_sync(a: &mut Agent, ts: u64) {
     if a.soft_episode.0 != a.progress || a.soft_episode.1 == 0 {
         a.soft_episode = (a.progress, ts, 0);
+        (a.bg_launches, a.bg_anchor) = (0, None);
     }
 }
 
@@ -1111,6 +1228,36 @@ pub fn meta_path(transcript: &str) -> String {
 
 #[cfg(test)]
 mod owner_skip_tests {
+    use serde_json::json;
+
+    #[test]
+    fn agent_mail_in_a_content_array_or_a_scheduled_turn_is_not_the_owner_and_a_typed_line_or_an_image_is() {
+        crate::defaults::init().unwrap();
+        let owner = |v: serde_json::Value| super::owner_turn(&v, v.get("message").and_then(|m| m.get("content")));
+        let line = |c: serde_json::Value| json!({"type": "user", "message": {"role": "user", "content": c}});
+        let text = |t: &str| json!({"type": "text", "text": t});
+        let image = json!({"type": "image"});
+        for mail in [
+            "──── From: A (a) (status) ────",
+            "[Orca: 2 messages]",
+            "[wake-watch] new mesh mail for child x",
+            "Goal check-in: go on",
+            "<teammate-message teammate_id=\"a\">done</teammate-message>",
+            "<agent-message from=\"a\">done</agent-message>",
+            "Another Claude session sent a message",
+        ] {
+            assert!(!owner(line(json!([text(mail)]))), "{mail}");
+            assert!(!owner(line(json!(mail))), "{mail}");
+        }
+        assert!(owner(line(json!([text("fix the build")]))));
+        assert!(owner(line(json!([image.clone()]))));
+        assert!(owner(line(json!([image.clone(), text("what is this")]))));
+        assert!(owner(line(json!([text("<system-reminder>x</system-reminder>"), text("fix the build")]))));
+        let mut scheduled = line(json!("check the queue"));
+        scheduled["turnOrigin"] = json!("scheduled");
+        assert!(!owner(scheduled));
+    }
+
     /// #1259: Orca mail in a chat is not the owner talking; a typed line that merely starts with "From:" is.
     #[test]
     fn agent_owner_skip_matches_orca_mail_and_not_a_typed_line() {

@@ -1184,9 +1184,23 @@ value = "handover-resume-state-"
 doc = "Prefix of the per-session file that records the one resume-verification nudge."
 value = "resume-verify-nudged-"
 
-[tasklist_guard.resume_verified_marker]
-doc = "The text a resumed handover must contain once its resume has been verified."
-value = "resume-verified:"
+[tasklist_guard.resume_verified_re]
+doc = "JavaScript regex source (multiline) of the line a resumed handover must contain once its resume has been verified: a line that starts with resume-verified (list, quote, heading and emphasis marks allowed, the colon optional). The unfilled template line (a `<` after it) does not count."
+value = '^[ \t>*#`-]*(?:\[[xX]\][ \t]*)?resume-verified\b(?![:*` \t]*<)'
+
+[tasklist_guard.resume_quiet_ms]
+doc = "How long after a resumed handover the 'no handover has been saved yet' advisory stays quiet (0 turns the quiet time off)."
+value = 1800000
+unit = "ms"
+min = 0
+
+[tasklist_guard.env_path_vars]
+doc = "Environment variables that name a directory: a Bash write to a path that starts with one of them is judged where it lands (a scratch folder outside the project counts nothing). Each must be in request_env.allow. An unknown variable still counts as a project file."
+value = ["TMPDIR", "ORCA_CHAT_SCRATCH_DIR"]
+
+[tasklist_guard.resume_what]
+doc = "Block headline when a resumed handover was never verified."
+value = "the resumed handover is not verified."
 
 [tasklist_guard.resume_text]
 doc = "The resume-verification nudge; `{file}` is the handover file."
@@ -1583,11 +1597,11 @@ value = ["p2", "low", "deferred"]
 
 [tasklist_guard.instead_progress]
 doc = "Compact guard message text."
-value = "update the progress file, then stop again."
+value = "update {path}, then stop again."
 
 [tasklist_guard.resume_instead]
 doc = "Compact guard message text."
-value = "verify the handover and record the result."
+value = "run git status, then add the line `resume-verified: <time> -- <summary>` to {file}"
 
 # ---- tasklist-hygiene ------------------------------------------------------------------------
 
@@ -1687,8 +1701,12 @@ doc = "Claude only (Codex has no task tools). Where the on/off switch of the com
 value = { section = "guards", key = "doneOrder", env = "ANTIHALL_DONE_ORDER", default = true }
 
 [done_order.sw_skip_logged]
-doc = "Off switch (guards.doneOrderSkipLogged, default on, GH #794). On: when the session's history ledger already holds a written entry for a task that was just marked completed (a heading matching done_order.entry_re), the completion line only orders the task deleted; it no longer tells the agent to log the outcome it already logged. Off: every completion gets the log-then-delete line."
+doc = "Off switch (guards.doneOrderSkipLogged, default on, GH #794). On: when the session's history ledger already holds a written entry for a task that was just marked completed (a heading matching done_order.entry_re, or a line matching one of done_order.entry_tn_res), the completion line only orders the task deleted; it no longer tells the agent to log the outcome it already logged. Off: every completion gets the log-then-delete line."
 value = { section = "guards", key = "doneOrderSkipLogged", env = "ANTIHALL_DONE_ORDER_SKIP_LOGGED", default = true }
+
+[done_order.sw_own_only]
+doc = "Switch guards.doneOwnOnly (default on). On: a completed task is counted toward the prune block and ordered deleted only when a hook of this session (its subagents' included) saw it completed, or it was not yet completed when the session first saw its task list (that first sight is kept in the session's done_order.dir record; a task already completed then is an earlier session's, never counted, never ordered). In a named list a hook of this session must also have seen the task itself: one with no owner completed or created (an update alone, such as a rename, is not enough), one held by an agent of this session created, updated or completed; any other owner's task is never counted or ordered. With no record yet, or none that can be read, everything completed by then counts as an earlier session's. Off: every completed task is counted and ordered; other owners' tasks of a named list are still not ordered."
+value = { section = "guards", key = "doneOwnOnly", env = "ANTIHALL_DONE_OWN_ONLY", default = true }
 
 [done_order.sw_own_owners]
 doc = "Off switch (guards.doneOrderOwnOwners, default on, GH #794). In a NAMED task list (CLAUDE_CODE_TASK_LIST_ID) a completed task whose owner is an agent this session launched (a row of the agent tracker, by name or id) or the coordinator is the session's own and is ordered deleted; one whose owner is anyone else stays untouched (another session's). Off: any task with an owner is left alone, so with the pairing rule (every task owned by an agent name) nothing in a named list was ever ordered."
@@ -1697,6 +1715,18 @@ value = { section = "guards", key = "doneOrderOwnOwners", env = "ANTIHALL_DONE_O
 [done_order.entry_re]
 doc = "Regex source (multiline) of a written ledger entry for one task: a heading such as `## Task #19 Release`. {id} is the task id, regex-escaped. The rows the engine appends itself on TaskCreated/TaskCompleted (`- <time> · TaskCompleted · task_id=...`) are not entries."
 value = '^#+\s*Task\s*#?{id}(?![0-9A-Za-z])'
+
+[done_order.entry_tn_res]
+doc = "Regex sources (multiline, case-insensitive), any of which makes a ledger line a written entry for the task numbered {n} (T-1186). In order: `done: T-{n}` or `Done T-{n}` at the start; T-{n} at the start (after a quote mark, bullet, heading, checkbox, table pipe, check mark, date, time or `Task`; alone or in a list such as `T-1 (#2), T-{n}`), then the word done; the same, then Cause; a table row of T-{n} with a `done` cell; `Verified (... T-{n} ...):` then Cause or done; a heading or bullet ending in `(T-{n}):` or `(T-{n}) |` then Cause or done; `T-{n} done` as a sentence of its own. No other T-number stands before done or Cause, and no not, until, when, blocked or waiting before done. A row the engine appends itself (task_id=...) is not an entry."
+value = [
+  '^(?!.*task_id=)[ \t]*(?:>[ \t]*)?(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+)?(?:\[[ x~]\][ \t]*)?(?:\|[ \t]*)?(?:[✅✔☑]️?[ \t]*)?(?:\d\d\d\d-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?Z?)?(?:[ \t]+(?:UTC|GMT|GST))?[ \t]*(?:[-:|·—][ \t]*)?)?(?:\d\d:\d\dZ?[ \t]+(?:(?:UTC|GMT|GST)[ \t]+)?)?(?:\*\*)?(?:Task[ \t]+)?done[ \t]*(?:[:—-][ \t]*)?(?:T-\d+(?:[ \t]*\([^()\n]*\))?[ \t]*[/,&+][ \t]*)*\[?T-{n}(?![0-9A-Za-z])',
+  '^(?!.*task_id=)[ \t]*(?:>[ \t]*)?(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+)?(?:\[[ x~]\][ \t]*)?(?:\|[ \t]*)?(?:[✅✔☑]️?[ \t]*)?(?:\d\d\d\d-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?Z?)?(?:[ \t]+(?:UTC|GMT|GST))?[ \t]*(?:[-:|·—][ \t]*)?)?(?:\d\d:\d\dZ?[ \t]+(?:(?:UTC|GMT|GST)[ \t]+)?)?(?:\*\*)?(?:Task[ \t]+)?(?:T-\d+(?:[ \t]*\([^()\n]*\))?[ \t]*[/,&+][ \t]*)*\[?T-{n}(?![0-9A-Za-z])\]?(?:[ \t]*\([^()\n]*\))?(?:[ \t]*[/,&+][ \t]*T-\d+(?:[ \t]*\([^()\n]*\))?)*(?:(?!T-\d|(?<![0-9A-Za-z_-])(?:not|until|when|blocked|waiting)(?![0-9A-Za-z_-]))[^\n]){0,400}?(?<![0-9A-Za-z_-])done(?![0-9A-Za-z_-])',
+  '^(?!.*task_id=)[ \t]*(?:>[ \t]*)?(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+)?(?:\[[ x~]\][ \t]*)?(?:\|[ \t]*)?(?:[✅✔☑]️?[ \t]*)?(?:\d\d\d\d-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?Z?)?(?:[ \t]+(?:UTC|GMT|GST))?[ \t]*(?:[-:|·—][ \t]*)?)?(?:\d\d:\d\dZ?[ \t]+(?:(?:UTC|GMT|GST)[ \t]+)?)?(?:\*\*)?(?:Task[ \t]+)?(?:T-\d+(?:[ \t]*\([^()\n]*\))?[ \t]*[/,&+][ \t]*)*\[?T-{n}(?![0-9A-Za-z])\]?(?:[ \t]*\([^()\n]*\))?(?:[ \t]*[/,&+][ \t]*T-\d+(?:[ \t]*\([^()\n]*\))?)*(?:(?!T-\d)[^\n]){0,400}?(?<![0-9A-Za-z_-])Cause(?![0-9A-Za-z_-])',
+  '^(?!.*task_id=)[ \t]*(?:>[ \t]*)?\|[ \t]*(?:\*\*)?\[?T-{n}(?![0-9A-Za-z])[^\n]*\|[ \t]*(?:[✅✔☑]️?[ \t]*)?done(?:[ \t]*\([^()\n]*\))?[ \t]*\|',
+  '^(?!.*task_id=)[ \t]*(?:>[ \t]*)?(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+)?(?:\[[ x~]\][ \t]*)?(?:\|[ \t]*)?(?:[✅✔☑]️?[ \t]*)?(?:\d\d\d\d-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?Z?)?(?:[ \t]+(?:UTC|GMT|GST))?[ \t]*(?:[-:|·—][ \t]*)?)?(?:\d\d:\d\dZ?[ \t]+(?:(?:UTC|GMT|GST)[ \t]+)?)?(?:\*\*)?(?:Task[ \t]+)?(?:Verified|Fix(?:ed)?)[ \t]*\((?:[^()\n]*[^0-9A-Za-z()\n-])?T-{n}(?![0-9A-Za-z])(?:[^()\n]|\([^()\n]*\))*\)[ \t]*:[ \t]*(?:Cause(?![0-9A-Za-z_-])|(?:(?!T-\d|(?<![0-9A-Za-z_-])(?:not|until|when|blocked|waiting)(?![0-9A-Za-z_-]))[^\n]){0,400}?(?<![0-9A-Za-z_-])done(?![0-9A-Za-z_-]))',
+  '^(?!.*task_id=)[ \t]*(?:>[ \t]*)?(?:[-*+]|#{1,6})[ \t]+(?:(?!T-\d|(?:not|until|when|blocked|waiting)(?![0-9A-Za-z_-]))[^\n]){0,200}?\(T-{n}\)[ \t]*[:|][ \t]*(?:Cause(?![0-9A-Za-z_-])|(?:(?!T-\d|(?<![0-9A-Za-z_-])(?:not|until|when|blocked|waiting)(?![0-9A-Za-z_-]))[^\n]){0,80}?(?<![0-9A-Za-z_-])done(?![0-9A-Za-z_-]))',
+  '^(?!.*task_id=)[^\n]*?[.;][ \t]+T-{n}:?[ \t]+done(?![0-9A-Za-z_-])',
+]
 
 [done_order.num_after_min]
 doc = "Where the minutes a completed task may stay in the list before the first order are read from (guards.doneOrderAfterMin, default 10). The age counts from the first time the engine saw the task done (the completion itself, or the first prompt or Stop that found it)."
@@ -1711,11 +1741,11 @@ doc = "Most orders given for one completed task; after that it is left alone."
 value = 6
 
 [done_order.dir]
-doc = "The state directory (under the home directory) of the completed-task records: one file per session holding {ids: {<task id>: {first, count, lastAt}}}."
+doc = "The state directory (under the home directory) of the completed-task records: one file per session holding {ids: {<task id>: {first, count, lastAt}}, before: {<list>: {<task id>: true}}, here: {<task id>: true}, made: {<task id>: true}, created: {<task id>: true}, list: <list last seen>} (before, here, made, created, list: done_order.sw_own_only)."
 value = ".anti-hall/done-orders"
 
 [done_order.max_entries]
-doc = "Most task records kept in one session's completed-task file; past it the oldest (by last order, else first seen) are dropped on the next write. The file prune by age (7 days) only drops whole stale files."
+doc = "Most order records (and most marks of each kind) kept in one session's completed-task file; past it the oldest (by last order, else first seen) are dropped on the next write. The first-sight list is not cut (the task store bounds it). The file prune by age (7 days) only drops whole stale files."
 value = 200
 min = 1
 
@@ -2202,6 +2232,10 @@ value = '^\s*(?:(?:\[[^\]]*\]|P[0-3](?![\w-]))\s*)*T-(\d+)(?![\w-])'
 doc = "Added to a refused create or rename whose title was cut to fit handover.taskSubjectMax: where the rest of the title goes. Kept short so the command stays visible."
 value = ", rest in description"
 
+[task_window.cut_tail_re]
+doc = "Regex source removed from the end of a title that was cut to fit: a bracket left open with what follows it, and separators."
+value = '[\s,;:&·–-]*(?:\([^)]*|\[[^\]]*)$|[\s,;:&·–-]+$'
+
 [task_window.desc_detail]
 doc = "Saved-details line of a refusal whose title was cut; `{title}` the whole title."
 value = "Put the whole title in the task description: {title}"
@@ -2376,6 +2410,14 @@ value = "TaskUpdate taskId={holder} to rename the holder, or TaskCreate with the
 doc = "Saved detail of the live-holder duplicate block; `{next}` the new task's subject under the next free number."
 value = "TaskCreate subject=\"{next}\" takes the next free number."
 
+[task_window.instead_dup_saved]
+doc = "Do instead (T-1184) when only a saved row without a native id holds the number the create asks for; `{subject}` that row's exact subject. Followed by task_window.instead_dup_next."
+value = "to load it, create it with exactly this subject: TaskCreate subject=\"{subject}\"."
+
+[task_window.instead_dup_next]
+doc = "The second step after the saved row's own one (task_window.instead_dup_saved, or what its exact create would be told); `{next}` the new task's subject under the next free number."
+value = "For a different task: TaskCreate subject=\"{next}\""
+
 [task_window.what_save_failed]
 doc = "Block: the blocked task could not be saved to the backlog store (write failed or the saved row does not read back); `{n}` its number."
 value = "T-{n} could not be saved to the backlog store."
@@ -2389,8 +2431,8 @@ doc = "The step that clears the number-taken block, as the generated rules refer
 value = "use a free T-<n> number, or update the task that already has this one."
 
 [task_window.what_full]
-doc = "Advisory after a create is written to the backlog store and read back; `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost."
-value = "saved to backlog as T-{n} ({k} in backlog); active window {open}/{max}."
+doc = "Advisory after a create is written to the backlog store and read back; `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost. It says whether the task is in the list (T-1184): the create goes through, so it may stay visible."
+value = "saved to backlog as T-{n} ({k} in backlog); active window {open}/{max}. This create still goes through: the task may stay visible in the list, and needs no second create."
 
 [task_window.instead_full]
 doc = "Do instead when the window is full: nothing, the task is saved (kept under 115 characters so the visible line shows it whole). `{n}` the task."
@@ -2412,6 +2454,14 @@ value = "T-{n} already has a saved native task record."
 doc = "Recover the saved task through reconciliation instead of replacing its confirmed native identity."
 value = "Run {skill} to recover the existing task."
 
+[task_window.what_existing_waiting]
+doc = "Refusal of a create for a task this session made and the window moved to the backlog with its full native record; `{n}` the task."
+value = "T-{n} waits in the backlog with its full record."
+
+[task_window.instead_existing_waiting]
+doc = "Do instead for task_window.what_existing_waiting; `{n}` the task."
+value = "go on with the open tasks: T-{n} comes back by itself when a slot is free."
+
 [task_window.what_live_as]
 doc = "Refusal (T-331) when a create names a saved task whose native id is live under another number: the create would make a second native task of the live one. `{n}` the created number, `{m}` the live task's number (its native id when its subject has none)."
 value = "T-{n} is live as T-{m}."
@@ -2421,11 +2471,11 @@ doc = "Do instead for task_window.what_live_as; `{n}` the created number, `{m}` 
 value = "update T-{m} (taskId={id}) instead of creating T-{n}."
 
 [task_window.what_projection_failed]
-doc = "Advisory fallback when projection fails or protected native tasks exceed the cap. All native records remain recoverable and the native list may exceed taskWindowSize until reconciliation succeeds. `{skill}` is the reconciliation skill."
-value = "Task store saved; native window update is pending. Run {skill} to retry."
+doc = "Advisory fallback when projection fails or protected native tasks exceed the cap. All native records remain recoverable and the native list may exceed taskWindowSize until reconciliation succeeds."
+value = "Task store saved; native window update is pending."
 
 [task_window.instead_projection_failed]
-doc = "Action for the projection failed task-window notice."
+doc = "Action for the projection failed task-window notice; `{skill}` is the reconciliation skill."
 value = "Run {skill} to retry the native window update."
 
 [task_window.what_backlog_unsaved]
@@ -2464,6 +2514,14 @@ value = "T-{bn} [P{bp}] in the backlog outranks T-{n} [P{p}]."
 doc = "Advisory accompanying priority selection of a saved backlog task."
 value = "The higher-priority task enters the window automatically."
 
+[task_window.instead_order_saved]
+doc = "Action for task_window.what_order when the higher row was saved by an earlier session: only a create brings it into the window; `{subject}` its exact subject."
+value = "Load it next: TaskCreate subject=\"{subject}\""
+
+[task_window.full_displaces]
+doc = "Added to task_window.what_full when the new task ranks above a pending one of this session: after the create it takes that place."
+value = "It ranks higher than a listed task and takes its place once created."
+
 [task_window.what_owner]
 doc = "Advice for an in-progress task with no owner; `{id}` the task id."
 value = "task {id} goes in progress with no owner."
@@ -2481,8 +2539,12 @@ doc = "Keep the complete native record when a blocked update exceeds the advisor
 value = "Keep task {id} live and apply the requested blocked update."
 
 [task_window.what_drift]
-doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet. Only a row with no saved native id is counted (T-331): a row with one is loaded while its id is live under any number, and otherwise task_window.what_existing takes its create, so the drift check never demands a create that is refused."
-value = "resumed list: {missing} saved window task(s) not loaded yet."
+doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet, `{list}` their numbers. Only a row with no saved native id is counted (T-331): a row with one is loaded while its id is live under any number, and otherwise task_window.what_existing takes its create, so the drift check never demands a create that is refused."
+value = "resumed list: {missing} saved window task(s) not loaded yet ({list})."
+
+[task_window.drift_number]
+doc = "One saved task in `{list}` of task_window.what_drift; `{n}` its number. Joined by task_window.backlog_count_sep."
+value = "T-{n}"
 
 [task_window.instead_drift]
 doc = "Do instead: load the saved window; `{subject}` the first saved window subject."
@@ -2490,7 +2552,7 @@ value = "TaskCreate subject=\"{subject}\" (load the saved window first)"
 
 [task_window.drift_detail]
 doc = "Details line: the saved window subjects to create, in order; `{list}` joined by task_window.drift_sep."
-value = "Load these saved window tasks first, then the backlog line: {list}"
+value = "Load these saved window tasks first: {list}\nCreate no backlog line: the guard writes it after the first task call, unless a notice tells you to keep it."
 
 [task_window.drift_sep]
 doc = "Separator of the saved window subjects in the drift details."
@@ -2514,7 +2576,19 @@ value = "a backlog line already exists (task {id})."
 
 [task_window.instead_backlog_dup]
 doc = "Do instead: update the existing backlog line; `{id}` its task id."
-value = "TaskUpdate taskId={id} with the new backlog subject"
+value = "TaskUpdate taskId={id} with the new backlog subject."
+
+[task_window.what_backlog_kept]
+doc = "Block: a second backlog line while the one the guard writes is in the list and current; `{id}` its task id."
+value = "the backlog line is already in the list and current (task {id})."
+
+[task_window.instead_backlog_kept]
+doc = "Do instead for task_window.what_backlog_kept: nothing, the guard rewrites the line after each task call."
+value = "go on without it: it is rewritten for you after each task call."
+
+[task_window.backlog_correct]
+doc = "Added to a refused second backlog line (T-1184): the line is rendered from the store, where a finished task can still read as waiting. `{done}` the done state (task_window.states), `{path}` the store file."
+value = "A finished task the line names: set its row's state to \"{done}\" in {path}"
 
 [task_window.slot_free]
 doc = "Order after a window task was finished or deleted while the backlog holds tasks; `{skill}` the reconcile skill, `{next}` the top backlog task."
@@ -2532,17 +2606,33 @@ value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene 
 doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_live_as, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy, pair_boost, dead_root, save_failed_allowed, saved_title)."
 value = { kind = "counter", unit = "events", labels = ["action"] }
 
+[task_window.native_id_re]
+doc = "Regex source of a task id the harness gives (a number). A create without a result yet, or a refused one, stands in the transcript under its tool call id: such an entry is not a task, takes no saved row and never counts as a second backlog line."
+value = '^\d+$'
+
 [task_window.native_store_owner_field]
 doc = "Native backlog-index metadata field identifying the owning canonical project task-store path. An index owned by another project makes native projection decline safely."
 value = "antiHallTaskStore"
 
+[task_window.what_moved]
+doc = "Notice after a task call made the guard move tasks out of the full window; `{list}` the tasks (task_window.moved_item), joined by task_window.backlog_count_sep. Their ids no longer answer."
+value = "the window is full: {list} left the list and waits in the saved backlog."
+
+[task_window.moved_item]
+doc = "One task in `{list}` of task_window.what_moved; `{n}` its number, `{id}` its task id."
+value = "T-{n} (id {id})"
+
+[task_window.instead_moved]
+doc = "Do instead for task_window.what_moved."
+value = "do not update that id; the task comes back by itself when a slot is free."
+
 [task_window.what_projection_foreign]
-doc = "Notice when a shared native backlog index belongs to another project's durable store. Local task persistence succeeds, but native projection preserves the other project's records."
-value = "Task saved locally; the native backlog belongs to another project store. Keep its index and tasks intact."
+doc = "Notice, told once a session (advisory.kind_tasklist_foreign), when the native list belongs to another store or holds a task without proof that this session made it. Local task persistence succeeds, but native projection preserves the other project's records."
+value = "the task list belongs to another project store or session: it is left as it is, your tasks are saved."
 
 [task_window.instead_projection_foreign]
 doc = "Action for the projection foreign task-window notice."
-value = "Use the local task store."
+value = "go on working and keep the T-∞ Backlog line yourself; leave tasks you did not make."
 
 
 [task_window.native_sid_prefix_chars]

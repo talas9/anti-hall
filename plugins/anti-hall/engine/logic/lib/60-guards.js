@@ -825,6 +825,32 @@ var holdClock = {
   },
 };
 
+// Where a session's task store is (task_window.store_dir), for every script that reads or writes it, so they never differ (T-1184).
+var taskStore = {
+  // The handover this session resumed from, per its resume record: {dir, old: the predecessor's session id}, or null.
+  resumeRecord: function (sid) {
+    if (!ah.settings.bool('task_window.resume_setting')) return null;
+    var raw = ah.state.readText(ah.cfg('codex_handover.state_dir') + '/' + ah.cfg('codex_handover.resume_state_prefix') + ho.sanitize(sid) + '.json');
+    if (raw === null) return null;
+    var r = jx.parse(raw);
+    if (r.unsure || r.invalid || !jx.isObj(r.v) || typeof r.v.handoverFile !== 'string' || r.v.handoverFile.indexOf('/') < 0) return null;
+    var dir = r.v.handoverFile.slice(0, r.v.handoverFile.lastIndexOf('/')), old = dir.slice(dir.lastIndexOf('/') + 1);
+    if (old === '' || old === sid || old.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') !== old) return null;
+    return { dir: dir, old: old };
+  },
+  // The project root whose store a call from `cwd` uses, else null. A shell standing in a checkout BELOW the resumed workspace (a git
+  // worktree of it) that holds no store of this session or of its predecessor uses the store of the handover's root, so a resumed list
+  // is found from any folder of the workspace.
+  root: function (cwd, sid) {
+    var root = ah.project.repoRoot(cwd), rec = root === null ? null : taskStore.resumeRecord(sid);
+    if (rec === null) return root;
+    var dir = root + '/' + ah.cfg('task_window.store_dir').join('/') + '/';
+    if (ah.fs.kind(dir + sid + '.json') !== null || ah.fs.kind(dir + rec.old + '.json') !== null) return root;
+    var top = ah.project.repoRoot(rec.dir);
+    return top !== null && root.indexOf(top + '/') === 0 ? top : root;
+  }
+};
+
 var tk = {
   // A TUI in an Orca pane has its own task list. Only apply the Orca mode to
   // chat, even when the pane inherited its parent chat's session id.
@@ -2611,7 +2637,7 @@ var wd = {
     return roots;
   },
   tempPath: function (p) {
-    var res = ah.cfg('workdetect.excluded_outside_res');
+    var res = ah.cfg('workdetect.excluded_outside_res').concat(ah.cfg('command.scratch_path_res'));
     for (var i = 0; i < res.length; i++) if (new RegExp(res[i]).test(p)) return true;
     return wd.re('workdetect.scratchpad_path').test(p) || wd.tmpRoots().some(function (t) { return p !== t && wd.isUnder(p, t); });
   },
@@ -2629,18 +2655,159 @@ var wd = {
       if (d.lastIndexOf('/') <= 0) return ah.fs.lstat('/' + mark) === null;
     }
   },
-  // The command text the scratch exemption may trust, or false: see edit_guard.scratch_unsafe_res.
-  scratchCommand: function (cmd) {
-    var body = cmd.indexOf('<<') >= 0 ? wd.stripHeredocBodies(cmd) : cmd;
-    if (body === null) return false;
-    var code = wd.stripComments(body), bare = code.replace(/['"\\]/g, '');
-    if (ah.cfg('edit_guard.scratch_unsafe_res').some(function (r) { return new RegExp(r).test(bare); })) return false;
-    var use = /\$\{?([A-Za-z_]\w*)/g, value = ah.cfg('edit_guard.scratch_value_re'), m;
-    while ((m = use.exec(code)) !== null) {
-      // a variable the command names without `$` (it sets or may set it) must be a plain one
-      if (new RegExp('(?<![\\w$./{-])' + m[1] + '(?![\\w./-])').test(code) && wd.plainVar(code, m[1], value) === null) return false;
+  // Whether `code` (one text of wd.roleTexts) makes no link, clone or extraction and runs no text the guard cannot read, so the path a
+  // write names is the file it reaches (edit_guard.scratch_unsafe_res). A statement that only sets variables (command.scratch_setter_words)
+  // is left out: wd.certainVars reads through no variable it names.
+  scratchCommand: function (code) {
+    var setters = new RegExp('(^|[;&|\\n({]|\\b(?:then|do|while|until|if)\\s)(\\s*)(?:' + ah.cfg('command.scratch_setter_words').join('|') + ')(?=\\s)', 'g');
+    var bare = code.replace(/['"\\]/g, '').replace(setters, '$1$2');
+    return !ah.cfg('edit_guard.scratch_unsafe_res').some(function (r) { return new RegExp(r).test(bare); });
+  },
+  // Where the substitution whose text starts at `i` ends (the index after its `)`), or -1: it is unclosed or holds something this reader
+  // does not follow (a backtick, a comment, a `case`, whose patterns end in a lone `)`).
+  subEnd: function (s, i) {
+    for (var dbl = false; i < s.length; i++) {
+      var c = s.charAt(i);
+      if (c === '\\') { i++; continue; }
+      if (c === '`') return -1;
+      if (c === '"') { dbl = !dbl; continue; }
+      if (c === '$' && s.charAt(i + 1) === '(') { i = wd.subEnd(s, i + 2) - 1; if (i < 0) return -1; continue; }
+      if (dbl) continue;
+      if (c === "'") { i = s.indexOf("'", i + 1); if (i < 0) return -1; continue; }
+      if ((c === '#' && /\s/.test(s.charAt(i - 1))) || (c === 'c' && /^case\s/.test(s.slice(i, i + 5)) && !/\w/.test(s.charAt(i - 1)))) return -1;
+      if (c === '(') { i = wd.subEnd(s, i + 1) - 1; if (i < 0) return -1; continue; }
+      if (c === ')') return i + 1;
     }
-    return true;
+    return -1;
+  },
+  // What a substitution prints, when command.scratch_known_subs knows it (`mktemp -d`, a plain `date`), else a variable nobody set.
+  subValue: function (inner) {
+    var known = ah.cfg('command.scratch_known_subs'), m;
+    for (var i = 0; i < known.length; i++) {
+      if ((m = new RegExp(known[i].re).exec(inner.trim())) !== null) return known[i].value.replace('{tmp}', wd.tmpdir()).replace('{1}', m[1] || '');
+    }
+    return '$AH_OPAQUE';
+  },
+  // `text` without comments, each substitution that runs replaced by its value (wd.subValue), `$$` and arithmetic by a number: {code, subs},
+  // `subs` the texts of the substitutions. null when one cannot be read. `body`: the text is an unquoted heredoc body, where quotes and `#`
+  // mean nothing.
+  readSubs: function (text, body) {
+    var out = [], subs = [], dbl = body === true, i = 0, n = text.length, end;
+    while (i < n) {
+      var c = text.charAt(i), d = text.charAt(i + 1);
+      if (c === '\\') { out.push(c + d); i += 2; continue; }
+      if (c === "'" && !dbl) {
+        for (end = i + 1; end < n && text.charAt(end) !== "'"; end++) if (text.charAt(end) === '\\' && text.charAt(i - 1) === '$') end++;
+        if (end >= n) return null;
+        out.push(text.slice(i, end + 1)); i = end + 1; continue;
+      }
+      if (c === '"' && !body) dbl = !dbl;
+      if (c === '#' && !dbl && (i === 0 || /[\s;&|(]/.test(text.charAt(i - 1)))) { end = text.indexOf('\n', i); i = end < 0 ? n : end; continue; }
+      if (c === '$' && d === '$') { out.push('0'); i += 2; continue; }
+      if (c === '`' || (c === '$' && d === '(')) {
+        var from = c === '`' ? i + 1 : i + 2, inner;
+        if (c === '`') { for (end = from; end < n && text.charAt(end) !== '`'; end++) if (text.charAt(end) === '\\') end++; end = end < n ? end + 1 : -1; } else end = wd.subEnd(text, from);
+        if (end < 0) return null;
+        inner = text.slice(from, end - 1);
+        if (c === '$' && inner.charAt(0) === '(' && inner.charAt(inner.length - 1) === ')') {
+          if (/\$\(|`/.test(inner)) return null;
+          out.push('0');
+        } else { subs.push(inner); out.push(wd.subValue(inner)); }
+        i = end; continue;
+      }
+      out.push(c); i++;
+    }
+    return { code: out.join(''), subs: subs };
+  },
+  // Every text of a command that runs in this shell, or null when one cannot be read: the command without comments and heredoc bodies, then
+  // the text of each substitution, read the same way. A body fed to a shell stays (tp.bodies); of any other unquoted body only the substitutions run.
+  roleTexts: function (cmd) {
+    var texts = [], todo = [cmd], bodies, r, cap = ah.cfgNum('command.scratch_max_texts');
+    while (todo.length > 0) {
+      if (texts.length >= cap) return null;
+      var text = todo.shift(), held = [];
+      if (text.indexOf('<<') >= 0) {
+        text = tp.bodies(text).shell;
+        bodies = wd.cutBodies(text);
+        if (bodies === null) return null;
+        text = bodies.code; held = bodies.held;
+      }
+      if ((r = wd.readSubs(text)) === null) return null;
+      texts.push(r.code.replace(/\$\{([A-Za-z_]\w*)\}(?!\w)/g, '$$$1'));
+      todo = todo.concat(r.subs);
+      for (var h = 0; h < held.length; h++) { if ((r = wd.readSubs(held[h], true)) === null) return null; todo = todo.concat(r.subs); }
+    }
+    return texts;
+  },
+  // The unquoted heredoc bodies left in `text`: {code, held}, or null when one never closes.
+  cutBodies: function (text) {
+    var code = [], held = [], delim = null, cur = [], lines = text.split('\n'), m;
+    for (var i = 0; i < lines.length; i++) {
+      if (delim !== null) { if (lines[i].trim() === delim) { held.push(cur.join('\n')); delim = null; } else cur.push(lines[i]); continue; }
+      code.push(lines[i]);
+      var at = tp.heredocAt(lines[i]);
+      if (at >= 0 && (m = wd.re('workdetect.heredoc_delimiter').exec(lines[i].slice(at))) !== null) { delim = m[1]; cur = []; }
+    }
+    return delim === null ? { code: code.join('\n'), held: held } : null;
+  },
+  // The variables of `code` a scratch write may go through, {name: value}: the temp variables of the environment that the command does not
+  // name, and each one the command names once without `$`, where it assigns a plain literal (edit_guard.scratch_value_re, or
+  // command.scratch_value_re: it may start at another such variable, and hold a space inside quotes). Whether that statement ran does not
+  // matter: the variable then holds nothing. None is read when the command runs text that could set any (workdetect.plain_var_eval_re).
+  certainVars: function (code) {
+    var vars = {}, neutral = wd.neutralize(code), re = /(?<![\w$.\/{-])([A-Za-z_]\w*)=/g, m;
+    var once = function (n, times) { return (code.match(new RegExp('(?<![\\w$./{-])' + n + '(?![\\w./-])', 'g')) || []).length === times; };
+    var values = [ah.cfg('edit_guard.scratch_value_re'), ah.cfg('command.scratch_value_re')].map(function (v) { return new RegExp('^("|\'|)(' + v + ')\\1(?=[ \\t]*(?:[;\\n|&)]|$))'); });
+    if (new RegExp(ah.cfg('workdetect.plain_var_eval_re')).test(neutral)) return vars;
+    ah.cfg('command.tmp_env_names').forEach(function (n) { var v = ah.env.get(n); if (v && once(n, 0)) vars[n] = v; });
+    while ((m = re.exec(neutral)) !== null) {
+      if (!once(m[1], 1)) continue;
+      var rest = code.slice(m.index + m[0].length), a = values[0].exec(rest) || values[1].exec(rest);
+      var v = a === null || (a[1] === '' && a[2].indexOf(' ') >= 0) ? null : wd.expand(a[2], vars);
+      if (v !== null) vars[m[1]] = v;
+    }
+    return vars;
+  },
+  // Whether the one `cd` of `code` surely ran before every later statement: a statement of its own, outside any group, loop, pipe or condition,
+  // into a folder that exists or that a `mkdir` right before it made. A relative target after it is then where the words say.
+  certainCd: function (code, cwd, vars) {
+    var neutral = wd.neutralize(code), at = [], re = /(?<![\w$.\/{=-])cd(?=\s)/g, m;
+    while ((m = re.exec(neutral)) !== null) at.push(m.index);
+    if (at.length !== 1) return false;
+    var before = neutral.slice(0, at[0]), stop = /;|\n|&&|\|\||\||&|$/.exec(neutral.slice(at[0]));
+    var words = wd.words(code.slice(at[0], at[0] + stop.index)).words, to = words.length === 2 ? wd.expand(words[1], vars) : null;
+    if (to === null || to.charAt(0) !== '/' || /[|&]$/.test(stop[0].replace('&&', '')) || new RegExp(ah.cfg('workdetect.plain_var_blockers_re')).test(before)) return false;
+    var made = false, chain = before.slice(Math.max(before.lastIndexOf(';'), before.lastIndexOf('\n')) + 1).split('&&'), start = at[0] - chain.join('&&').length;
+    if (chain.pop().trim() !== '') return false;
+    for (var i = 0; i < chain.length; i++) {
+      var w = wd.words(code.slice(start, start + chain[i].length)).words;
+      start += chain[i].length + 2;
+      if (w[0] !== 'mkdir') return false; // `test && cd <temp>; echo > f`: the `cd` may not run
+      if (w.slice(1).some(function (a) { return wd.expand(a, vars) === to; })) made = true;
+    }
+    return made || ah.fs.isDir(to) || wd.segments(before).some(function (g) {
+      var mk = wd.words(g).words;
+      return mk[0] === 'mkdir' && mk.slice(1).some(function (a) { return wd.expand(a, vars) === to; });
+    });
+  },
+  // Whether `text` runs a git subcommand of command.role_git_subcommands (commit, push), a dry run aside; a `sh -c` text is read too.
+  roleGit: function (text, depth) {
+    var subs = ah.cfg('command.role_git_subcommands'), dry = ah.cfg('command.role_git_dry_flags'), shells = ah.cfg('workdetect.shell_verbs'), level = depth || 0;
+    return wd.segments(text).some(function (seg) {
+      var rw = wd.words(seg), words = rw.words, at = 0;
+      while (at < words.length && /^[A-Za-z_]\w*=|^(?:then|do|else|if|while|until|!)$/.test(words[at])) at++;
+      return wrapperCommands(words, at, ah.cfg('workdetect.bash_wrappers'), null, rw.raws).cands.some(function (c) {
+        var cw = words.slice(c.idx), i = 1;
+        if (cw.length < 2) return false;
+        if (shells.indexOf(wd.base(cw[0])) >= 0) {
+          for (; i + 1 < cw.length; i++) if (/^-[A-Za-z]*c[A-Za-z]*$/.test(cw[i])) return level < ah.cfgNum('workdetect.shell_depth_max') && wd.roleGit(cw[i + 1], level + 1);
+          return false;
+        }
+        if (wd.base(cw[0]) !== 'git') return false;
+        for (; i < cw.length && cw[i].charAt(0) === '-'; i++) if (cw[i] === '-C' || cw[i] === '-c') i++;
+        return subs.indexOf(cw[i]) >= 0 && !cw.slice(i + 1).some(function (a) { return dry.indexOf(a) >= 0; });
+      });
+    });
   },
   // `cp x <existing temp folder>`: the file lands in the folder under its own name, so each landing path is judged too.
   copiesIntoScratch: function (w) {
@@ -2652,18 +2819,26 @@ var wd = {
       return wd.scratchTarget(to) && !ah.fs.isDir(to);
     });
   },
-  // Whether a read-only role's Bash command writes anything but a device file, anti-hall's own bookkeeping files or a scratch target.
+  // Whether a read-only role's Bash command commits, pushes, or writes anything but a device file, anti-hall's own bookkeeping files or a
+  // scratch target. It reads shell words only: what a program does (python or node code, a script file that is run) is not seen.
   roleBlocked: function (cmd, cwd) {
-    var cx = { cwd: cwd, vars: {} }, names = ah.cfg('command.tmp_env_names'), safe = null;
-    names.forEach(function (n) { var v = ah.env.get(n); if (v) cx.vars[n] = v; });
-    var always = ah.cfg('workdetect.excluded_path_res');
-    return wd.bashWrites(cmd, cx).some(function (w) {
-      if (w.abs === null) return true;
-      if (always.some(function (r) { return new RegExp(r).test(w.abs); }) || wd.re('workdetect.state_dir').test(w.abs)) return false;
-      if (safe === null) safe = wd.scratchCommand(cmd);
-      // a relative target after a `cd` may not be where the words say (the `cd` can fail or sit in a subshell)
-      if (!safe || w.moved || !wd.scratchTarget(w.abs)) return true;
-      return ah.fs.isDir(w.abs) && !(w.kind === 'dest' && wd.copiesIntoScratch(w));
+    var texts = wd.roleTexts(cmd), always = ah.cfg('workdetect.excluded_path_res'), makers = ah.cfg('command.scratch_dir_verbs');
+    var ours = function (abs) { return always.some(function (r) { return new RegExp(r).test(abs); }) || wd.re('workdetect.state_dir').test(abs); };
+    // a command that cannot be split into its texts gets no scratch exemption
+    if (texts === null) return wd.roleGit(cmd) || wd.bashWrites(cmd, { cwd: cwd, vars: {} }).some(function (w) { return w.abs === null || !ours(w.abs); });
+    if (texts.some(function (t) { return wd.roleGit(t); })) return true;
+    var vars = wd.certainVars(texts[0]), safe = null, cd = null;
+    return texts.some(function (text, n) {
+      // a substitution starts where the command stands by then: after a `cd` that is not certain, nowhere the guard can name
+      var moves = n > 0 && /(?<![\w$.\/{=-])cd\s/.test(wd.neutralize(texts[0]));
+      return wd.bashWrites(text, { cwd: moves ? null : cwd, vars: vars, fixed: true }).some(function (w) {
+        if (w.abs === null) return true;
+        if (ours(w.abs)) return false;
+        if (safe === null) safe = texts.every(wd.scratchCommand);
+        if (safe && w.moved && n === 0 && cd === null) cd = wd.certainCd(text, cwd, vars);
+        if (!safe || (w.moved && (n > 0 || !cd)) || !wd.scratchTarget(w.abs)) return true;
+        return ah.fs.isDir(w.abs) && !(w.kind === 'dest' && wd.copiesIntoScratch(w)) && makers.indexOf(wd.base(wd.words(w.seg).words[0] || '')) < 0;
+      });
     });
   },
   // Whether every target of an edit tool call is a scratch target (none named, or a `..` or unresolvable one, is not).
@@ -2894,6 +3069,7 @@ var wd = {
   // verb, workdetect.bash_write_verbs). A write whose target cannot be named (an unknown variable, a relative path with no working
   // directory, `patch`, `git apply`, `xargs sed -i`, `git stash pop`...) is `{abs: null, kind: 'unknown'}`: it counts as ONE unknown project
   // file, never zero (GH #794: a write the count cannot see makes the session look stale, not idle).
+  // `cx.vars`: the variables known before the command; with `cx.fixed` they are the only ones read (an assignment in the command adds none).
   bashWrites: function (cmd, cx, depth) {
     var body = cmd, unsplit = false;
     if (cmd.indexOf('<<') >= 0) { var st = wd.stripHeredocBodies(cmd); if (st !== null) body = st; else unsplit = true; }
@@ -2910,8 +3086,9 @@ var wd = {
       for (;;) {
         if (at < words.length && /^[A-Za-z_]\w*=/.test(words[at])) {
           var eq = words[at].indexOf('=');
-          var val = wd.expand(words[at].slice(eq + 1), vars);
-          if (val !== null) vars[words[at].slice(0, eq)] = val;
+          var val = cx.fixed ? null : wd.expand(words[at].slice(eq + 1), vars);
+          if (cx.fixed) { /* wd.certainVars has read the assignments */ }
+          else if (val !== null) vars[words[at].slice(0, eq)] = val;
           else if (cx.vars) delete vars[words[at].slice(0, eq)]; // a seeded variable now holds something unknown
           at++;
         } else if (at < words.length && builtins.indexOf(words[at]) >= 0) at++;

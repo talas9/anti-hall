@@ -1,7 +1,8 @@
 //! Engine-level fail-opens (GitHub #201): every time the engine answers a request without a check's verdict, for a reason that is
 //! the engine's (missing config key, deadline cut, script timeout, Jev breaker open, busy, internal error, a verdict the client never
 //! confirmed), it is counted as `fail_open{reason,check}`, logged once to the health log, and held in a sliding window so the
-//! engine can say "degraded" (status, doctor, a one-line session notice). The limits are `fail_open.*` in the plugin.
+//! engine can say "degraded" (status, doctor, a one-line session notice). The window counts requests, not checks: one stalled request
+//! that lost seven checks is one (T-1131); the counters stay per check. The limits are `fail_open.*` in the plugin.
 //!
 //! The engine never blocks a session because of this: the counters and the notice are information, the request has already failed open.
 use crate::defaults;
@@ -15,8 +16,15 @@ use std::time::{Duration, Instant};
 /// flip the state nor push the skipped ones out of the bounded window.
 #[derive(Default)]
 struct Win {
-    skipped: VecDeque<(Instant, String)>,
-    reporting: VecDeque<(Instant, String)>,
+    skipped: VecDeque<Failed>,
+    reporting: VecDeque<Failed>,
+}
+
+/// One request that failed open: when, the first reason, and its id ([`crate::deadline::request_id`]).
+struct Failed {
+    at: Instant,
+    reason: String,
+    request: String,
 }
 
 static WINDOW: Mutex<Win> = Mutex::new(Win { skipped: VecDeque::new(), reporting: VecDeque::new() });
@@ -76,32 +84,35 @@ pub fn effect(reason: &str) -> String {
         .unwrap_or_else(|| defaults::text("fail_open.effect_default").to_string())
 }
 
-fn prune(w: &mut VecDeque<(Instant, String)>, now: Instant) {
+fn prune(w: &mut VecDeque<Failed>, now: Instant) {
     let span = Duration::from_secs(defaults::num("fail_open.window_s"));
-    while w.front().is_some_and(|(t, _)| now.duration_since(*t) > span) {
+    while w.front().is_some_and(|f| now.duration_since(f.at) > span) {
         w.pop_front();
     }
 }
 
 impl Win {
-    /// Record one fail-open in the window of its class. Bounded: a class's window never holds more than twice the hard limit, a flood
-    /// past that only moves its oldest out.
-    fn push(&mut self, now: Instant, reason: &str) {
+    /// Record a fail-open of `request` in the window of its class; a request already in it is not counted again. Bounded: a class's
+    /// window never holds more than twice the hard limit, a flood past that only moves its oldest out.
+    fn push(&mut self, now: Instant, reason: &str, request: &str) {
         let w = if is_reporting(reason) { &mut self.reporting } else { &mut self.skipped };
         prune(w, now);
+        if w.iter().any(|f| f.request == request) {
+            return;
+        }
         if w.len() as u64 >= defaults::num("fail_open.hard_per_window").saturating_mul(2) {
             w.pop_front();
         }
-        w.push_back((now, reason.to_string()));
+        w.push_back(Failed { at: now, reason: reason.to_string(), request: request.to_string() });
     }
 
-    /// (skipped count, most frequent skipped reason, reporting count) inside the window.
+    /// (requests of the skipped class, their most frequent first reason, requests of the reporting class) inside the window.
     fn counts(&mut self, now: Instant) -> (u64, String, u64) {
         prune(&mut self.skipped, now);
         prune(&mut self.reporting, now);
         let mut by: std::collections::BTreeMap<&str, u64> = std::collections::BTreeMap::new();
-        for (_, r) in self.skipped.iter() {
-            *by.entry(r.as_str()).or_default() += 1;
+        for f in &self.skipped {
+            *by.entry(f.reason.as_str()).or_default() += 1;
         }
         let top = by.iter().max_by_key(|(_, n)| **n).map(|(r, _)| (*r).to_string()).unwrap_or_default();
         (self.skipped.len() as u64, top, self.reporting.len() as u64)
@@ -121,27 +132,29 @@ pub fn note(reason: &str, check: &str, detail: &str) {
     requests().entry(thread_key()).or_insert_with(|| (reason.to_string(), check.to_string()));
     let max = defaults::num("fail_open.log_detail_max") as usize;
     let detail: String = detail.chars().take(max).collect();
+    // outside a request (a shed connection, a config reload) every call gives a new id, so each counts
+    let request_id = crate::deadline::request_id();
     crate::health::log_event(
         "fail_open",
         reason,
-        &defaults::render("fail_open.msg_log", &[("check", &check), ("detail", &detail), ("request_id", &crate::deadline::request_id())]),
+        &defaults::render("fail_open.msg_log", &[("check", &check), ("detail", &detail), ("request_id", &request_id)]),
     );
-    lock().push(Instant::now(), reason);
+    lock().push(Instant::now(), reason, &request_id);
     sync_notice(true);
 }
 
-/// The skipped-class window: (count in the window, most frequent reason). Reporting-only reasons are not in it.
+/// The skipped-class window: (requests in the window, most frequent reason). Reporting-only reasons are not in it.
 pub fn window() -> (u64, String) {
     let (n, top, _) = lock().counts(Instant::now());
     (n, top)
 }
 
-/// How many reporting-only fail-opens (verdict applied, delivery or telemetry failed) are inside the window.
+/// How many requests with a reporting-only fail-open (verdict applied, delivery or telemetry failed) are inside the window.
 pub fn reporting_in_window() -> u64 {
     lock().counts(Instant::now()).2
 }
 
-/// `ok`, `degraded` (soft limit) or `failing` (hard limit), by the number of fail-opens inside the window.
+/// `ok`, `degraded` (soft limit) or `failing` (hard limit), by the number of requests that failed open inside the window.
 pub fn state(n: u64) -> &'static str {
     if n >= defaults::num("fail_open.hard_per_window") {
         defaults::text("fail_open.state_hard")
@@ -171,25 +184,45 @@ fn notice_path() -> std::path::PathBuf {
 
 static NOTICE_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Keep the notice file in step with the window: present while degraded, gone when the rate is back under the soft limit.
-/// Cheap when nothing is degraded (one atomic load).
+/// The text in the notice file, `None` while there is no file.
+static SHOWN: Mutex<Option<String>> = Mutex::new(None);
+
+/// Keep the notice file in step with the window: present with the present number while degraded, gone when the rate is back under
+/// the soft limit. The daemon calls this before each reply, so the client that reads the file after it sees the number of now; a
+/// fail-open just noted (`just_noted`) only starts the notice, so a flood of them writes one file. Cheap when nothing is degraded
+/// (one atomic load).
 pub fn sync_notice(just_noted: bool) {
     use std::sync::atomic::Ordering::Relaxed;
-    if !just_noted && !NOTICE_ON.load(Relaxed) {
+    if just_noted == NOTICE_ON.load(Relaxed) {
         return;
     }
-    match notice() {
-        Some(text) => {
-            if !NOTICE_ON.swap(true, Relaxed) {
-                crate::discard::logged("fail_open_notice_write", crate::atomic::write(notice_path(), text));
-            }
-        }
-        None => {
-            if NOTICE_ON.swap(false, Relaxed) {
-                crate::discard::harmless(std::fs::remove_file(notice_path())); // keep: an absent notice is the goal state
-            }
-        }
+    // another worker is writing it now: the next reply is in time for what changed since
+    let Ok(mut shown) = SHOWN.try_lock() else { return };
+    show(&mut shown, notice(), &notice_path());
+    NOTICE_ON.store(shown.is_some(), Relaxed);
+}
+
+/// Make the notice file at `path` hold `text` (`None`: no file); `shown` is what it holds. Nothing is written when that is the same
+/// text, and nothing is synced to disk: this runs in requests, while the engine is slow, for a file of the next minute.
+fn show(shown: &mut Option<String>, text: Option<String>, path: &std::path::Path) {
+    if *shown == text {
+        return;
     }
+    match &text {
+        Some(t) => {
+            let style = crate::atomic::Style { skip_sync: true, ..crate::atomic::Style::default() };
+            if let Err(e) = crate::atomic::write_styled(path, t, style) {
+                return crate::discard::note("fail_open_notice_write", &e.to_string()); // tried again at the next reply
+            }
+        }
+        None => crate::discard::harmless(std::fs::remove_file(path)), // keep: an absent notice is the goal state
+    }
+    *shown = text;
+}
+
+/// A daemon starts with an empty window: remove the notice an earlier one left behind.
+pub fn clear_notice() {
+    crate::discard::harmless(std::fs::remove_file(notice_path())); // keep: an absent notice is the goal state
 }
 
 /// Add the one-line degraded notice (once per session) to an answer the engine gave while it is failing open; no file, no change.
@@ -252,12 +285,13 @@ mod tests {
         crate::discard::harmless(std::fs::remove_file(notice_path())); // keep: cleanup of the scratch file
     }
 
-    /// Feed `reasons` into a private window (never the process-wide one, which other tests also write) and return the state and notice.
+    /// Feed `reasons`, each of a request of its own, into a private window (never the process-wide one, which other tests also write)
+    /// and return the state and notice.
     fn assess(reasons: &[&str]) -> (&'static str, Option<String>, u64) {
         let mut w = Win::default();
         let now = Instant::now();
-        for r in reasons {
-            w.push(now, r);
+        for (i, r) in reasons.iter().enumerate() {
+            w.push(now, r, &i.to_string());
         }
         let (n, top, reporting) = w.counts(now);
         (state(n), notice_for(n, &top), reporting)
@@ -280,6 +314,60 @@ mod tests {
         let text = notice.expect("a notice");
         assert!(text.contains("script_timeout"), "{text}");
         assert!(text.contains(&effect("script_timeout")), "{text}");
+    }
+
+    /// T-1131: one stalled request that lost seven checks gave "failed open 7 times" and the degraded state.
+    #[test]
+    fn a_request_that_lost_many_checks_counts_once() {
+        let soft = defaults::num("fail_open.soft_per_window");
+        let (cut, late) = (defaults::text("fail_open.reason_deadline"), defaults::text("fail_open.reason_script_timeout"));
+        let mut w = Win::default();
+        let now = Instant::now();
+        for _ in 0..soft + 2 {
+            w.push(now, cut, "stalled");
+            w.push(now, late, "other");
+        }
+        w.push(now, defaults::text("wire.reason_undelivered"), "stalled");
+        assert_eq!(w.counts(now).0, 2, "two requests, however their checks interleave");
+        assert_eq!(w.counts(now).2, 1, "the reporting class counts apart");
+        assert_eq!(state(2), defaults::text("fail_open.state_ok"));
+        for i in 2..soft {
+            w.push(now, cut, &i.to_string());
+        }
+        let (n, top, _) = w.counts(now);
+        assert_eq!((n, state(n)), (soft, defaults::text("fail_open.state_soft")));
+        assert!(notice_for(n, &top).unwrap().contains(&soft.to_string()));
+        let after = now + Duration::from_secs(defaults::num("fail_open.window_s") + 1);
+        w.push(after, cut, "stalled");
+        assert_eq!(w.counts(after).0, 1, "the old ones left the window");
+    }
+
+    /// T-1131: the number froze at the first crossing. The file follows the text, and goes when there is none.
+    #[test]
+    fn the_notice_file_follows_the_present_number() {
+        let dir = crate::testtmp::path(format!("ah-failopen-notice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(defaults::text("fail_open.notice_file"));
+        let soft = defaults::num("fail_open.soft_per_window");
+        let reason = defaults::text("fail_open.reason_busy");
+        let mut shown = None;
+        for n in [soft, soft + 3, soft + 1] {
+            let text = notice_for(n, reason);
+            show(&mut shown, text.clone(), &path);
+            assert_eq!(std::fs::read_to_string(&path).ok(), text);
+            assert_eq!(shown, text);
+        }
+        std::fs::remove_file(&path).unwrap();
+        show(&mut shown, notice_for(soft + 1, reason), &path);
+        assert!(!path.exists(), "an unchanged text is not written again");
+        show(&mut shown, notice_for(0, ""), &path);
+        assert_eq!(shown, None);
+        show(&mut shown, notice_for(soft, reason), &path);
+        show(&mut shown, None, &path);
+        assert!(!path.exists());
+        show(&mut shown, notice_for(soft, reason), &dir.join("absent").join("file"));
+        assert_eq!(shown, None, "a failed write is tried again");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

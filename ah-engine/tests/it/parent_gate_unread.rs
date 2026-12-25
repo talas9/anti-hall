@@ -135,7 +135,7 @@ impl Env {
         std::fs::write(&t, "").unwrap();
         let payload = serde_json::json!({"session_id": "s1", "hook_event_name": event, "cwd": self.repo, "transcript_path": t, "stop_hook_active": false});
         // the block names the workspaces in its details file: a fresh one per Stop, read back with the answer
-        let details = self.dir.join("home/.anti-hall/block-details/devswarm-parent-gate-session.md");
+        let details = self.dir.join("home/.anti-hall/block-details/devswarm-parent-gate-s1.md");
         ah_engine::discard::harmless(std::fs::remove_file(&details));
         let mut c = self.cmd(&self.repo);
         c.args(["hook", "--event", event, "--fallback-map", map.to_str().unwrap()]);

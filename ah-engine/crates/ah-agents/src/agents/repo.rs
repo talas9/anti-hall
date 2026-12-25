@@ -4,6 +4,7 @@
 //! non-ignored file, hashed. It is read only when a call would otherwise earn HARD, bounded by agent_tracker.repo_state.timeout_ms;
 //! git missing, failing or timing out is None and the caller falls back to the verified-write rule, so the breaker never wedges.
 use crate::defaults::{self, V};
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -73,6 +74,72 @@ pub fn state(dir: &str) -> Option<(String, String)> {
         }
     }
     Some((top.to_string_lossy().into_owned(), format!("{:x}", h.finish())))
+}
+
+/// The time one tracker tick may spend finding out whether paused agents have anything left to commit, all of them together
+/// (timeout_ms): an agent left with none of it is judged "not clean".
+pub fn clean_budget() -> Duration {
+    Duration::from_millis(git_and_timeout().1)
+}
+
+/// Whether nothing is left to commit (T-1180): every repository the paths `touched` are in has a clean work tree, and so does the one
+/// around `cwd` when it may hold work of the agent's (a shell command changes files no tool call names): no touched path is in any
+/// repository, a path of `ran` (where its commands ran and what they wrote) is in the same work tree, or `ran` is `None` (nothing
+/// recorded can tell). A path in no work tree (a scratch report, a removed clone) has nothing to commit and is passed over. False
+/// when it cannot be judged: no repository at all, a place that does not answer (T-1181), or git missing, failing or timing out on one
+/// (`within` bounds all of them).
+pub fn all_clean<'a>(touched: impl Iterator<Item = &'a String>, ran: Option<&[String]>, cwd: &str, within: Duration) -> bool {
+    let until = Instant::now() + within;
+    let marker = cfg().str_field("worktree_marker");
+    // whether each directory looked at holds the marker: the touched files share most of their ancestors
+    let mut seen: BTreeMap<PathBuf, bool> = BTreeMap::new();
+    // the work tree `p` is in (`Some(None)`: in none). `None`: a place did not answer in time, so nothing can be judged
+    let mut top = |p: &Path| -> Option<Option<PathBuf>> {
+        for d in p.ancestors().filter(|d| d.is_absolute()) {
+            let holds = match seen.get(d) {
+                Some(h) => *h,
+                None => {
+                    if Instant::now() > until {
+                        return None;
+                    }
+                    let entry = d.join(marker);
+                    let probe = entry.clone();
+                    let h = crate::fsgate::run(&entry, move || probe.exists()).ok()?;
+                    seen.insert(d.to_path_buf(), h);
+                    h
+                }
+            };
+            if holds {
+                return Some(Some(d.to_path_buf()));
+            }
+        }
+        Some(None)
+    };
+    let cwd = Path::new(cwd);
+    let mut tops: BTreeSet<PathBuf> = BTreeSet::new();
+    for f in touched {
+        let Some(t) = top(&cwd.join(f)) else { return false };
+        tops.extend(t);
+    }
+    let Some(here) = top(cwd) else { return false };
+    let mut own = tops.is_empty() || ran.is_none();
+    if let Some(here) = &here {
+        let real = std::fs::canonicalize(here).ok();
+        for p in ran.into_iter().flatten() {
+            if own {
+                break;
+            }
+            let Some(t) = top(&cwd.join(p)) else { return false };
+            // the same work tree, also when the command reached it through a link
+            own = t.is_some_and(|t| t == *here || (real.is_some() && std::fs::canonicalize(t).ok() == real));
+        }
+    }
+    if own {
+        tops.extend(here);
+    }
+    // a record of the status that is no `#` header line is a change
+    let clean = |out: &[u8]| out.split(|b| *b == 0).all(|r| r.is_empty() || r.starts_with(b"#"));
+    !tops.is_empty() && tops.iter().all(|t| git(t, &list("status"), &[0], until).is_some_and(|(_, out)| clean(&out)))
 }
 
 /// Which of `paths` (absolute, inside `top`) git ignores. git failing counts none as ignored (the state check still applies).

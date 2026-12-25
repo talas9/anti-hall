@@ -257,7 +257,7 @@ value = " Defer non-urgent heavy work until the next reset."
 
 [ctxbudget.lc_downshift]
 doc = "The main-model downshift text at the end of the directive."
-value = "Main-model downshift: if the main agent is on the flagship model (Claude Opus or Codex frontier category), switch it to the cheaper 1M-context variant to use less of the shared Claude pool (a cheaper model draws it down more slowly) — Claude → Sonnet (1M context), Codex → the workhorse category's 1M-context model (resolve the slug from the live catalog; never pin one). NEVER downshift to a smaller-context model (e.g. a fast-category model may have well under 1M context) — check the catalog's context window first. Keep the flagship for delegated hard-reasoning subagents and on-demand escalation. The agent cannot self-switch models (/model is a user action) — SURFACE this recommendation to the user; under an orchestration layer that can set the model (OMC/OMX), route main accordingly."
+value = "Main-model downshift: you cannot switch your own model (/model is a user action), so tell the user: if the main agent is on the flagship model (Claude Opus or Codex frontier category), switch to the cheaper 1M-context variant, which draws the shared pool down more slowly: Claude → Sonnet (1M context), Codex → the workhorse category's 1M-context model (slug from the live catalog; never pin one). An orchestration layer that can set the model (OMC/OMX) routes main itself. NEVER downshift to a smaller-context model; check the catalog's context window first. Keep the flagship for delegated hard-reasoning subagents and on-demand escalation."
 
 [ctxbudget.ups_line]
 doc = "The stdout line of a UserPromptSubmit hook that injects {text} (already JSON-quoted), newline included."
@@ -512,7 +512,19 @@ value = "This session is never compacted: the handover carries the work, open ta
 
 [ctxbudget.ah_fire_step1]
 doc = "The order: the handover itself. Placeholders: {skill}, {file} (ctxbudget.ah_fire_main_file or nothing)."
-value = "start no new work, agent, wait or mail reading. (1) write it YOURSELF following {skill} exactly (Write/Edit tool, never a subagent, never a Bash heredoc){file}; name every open task, every agent and watcher (its id, what it does, how to check or restart it) and the exact next action; "
+value = "start no new work, agent, wait or mail reading. (1) write the handover YOURSELF following {skill} exactly (Write/Edit tool, never a subagent, never a Bash heredoc){file}; name every open task, every agent and watcher (its id, what it does, how to check or restart it) and the exact next action; "
+
+[ctxbudget.ah_fire_step1_owner]
+doc = "ctxbudget.ah_fire_step1 where only the owner can clear: the same rules in fewer words, so the whole order, closing line included, stays within guardkit.limits.order with a long handover path. Placeholders: {skill} (ctxbudget.ah_skill_short), {file} (ctxbudget.ah_fire_main_file_named or nothing)."
+value = "start no new work, agent, wait or mail reading. (1) write the handover YOURSELF per {skill} exactly (Write/Edit, no subagent or Bash heredoc){file}; name each open task, agent and watcher (id, job, check/restart), exact next action; "
+
+[ctxbudget.ah_fire_main_file_named]
+doc = "The file clause of ctxbudget.ah_fire_step1_owner: the closing line below already shows the path, so a long path is not written again."
+value = "; save at exactly the path below, own repo or workspace only"
+
+[ctxbudget.ah_skill_short]
+doc = "How ctxbudget.ah_fire_step1_owner names the handover skill, by harness."
+value = { claude = "/anti-hall:handover", codex = "anti-hall-handover (/skills)" }
 
 [ctxbudget.ah_fire_end_chat]
 doc = "The end of the order where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd, or auto_rotate.set_done off: ctxbudget.ah_done_off_cmd)."
@@ -527,7 +539,7 @@ doc = "GH #1442: the stop of a session's own background work before its clear (O
 value = "stop every background wait, monitor and background command of yours with TaskStop and list each in the handover (what it waited for, how to start it again); an agent may run on only if it ends within {min} min, else list and stop it too"
 
 [ctxbudget.ah_brief_chat]
-doc = "The visible action of the order and of the hard stop on a session the engine clears: at most 115 characters, or the message shows only a pointer to its details file. The full text is in that file."
+doc = "The visible action of the order and of the hard stop on a session the engine clears, kept short: the full text, the done command included, is in its details file."
 value = "save the handover, TaskStop your waits (list each), run the done command from the details file last, end your turn."
 
 [ctxbudget.ah_clear_line]
@@ -803,7 +815,7 @@ min = 100
 
 [ctxbudget.summary_compact_advice]
 doc = "One-line description of the compact-advice-guard check in the generated reference."
-value = "Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); defers a text with a line terminator other than LF and what JavaScript could read differently."
+value = "Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); the closing /clear line (ctxbudget.ca_clear_line) is judged the same way when nobody ordered or asked for the clear, and passes when one did; defers a text with a line terminator other than LF and what JavaScript could read differently."
 
 [ctxbudget.set_compact_advice_guard]
 doc = "The guards.compactAdviceGuard setting: block a /compact recommendation made at low context or just after a compact."
@@ -879,6 +891,30 @@ value = "{pct}%"
 [ctxbudget.ca_ctx_low]
 doc = "The context clause of the instructions when the percent is unknown."
 value = "low"
+
+[ctxbudget.ca_clear_line]
+doc = "The closing line of a handover that ends the context (ctxbudget.ah_clear_line and ah_new_chat_line), as a pattern read line by line in a reply whose quoted and fenced parts are blanked. A reply holding it passes when the engine orders that line itself (latched order, recorded request, or a session at its context point); otherwise it is judged like compact advice."
+value = '^[^\w\n]*Handover saved[*_]*:[^\n]*\bType[ \t]+/clear\b'
+
+[ctxbudget.ca_clear_needs]
+doc = "Text that every ca_clear_line match holds (lower case): the cheap first test."
+value = "handover saved"
+
+[ctxbudget.ca_clear_phrase]
+doc = "How the block messages quote the closing line."
+value = "Handover saved ... Type /clear"
+
+[ctxbudget.ca_clear_what]
+doc = "The block's first line for an unordered closing /clear line; {phrase} is the quote, {why} the reasons."
+value = 'your reply tells the owner to clear ("{phrase}") but {why}.'
+
+[ctxbudget.ca_clear_why]
+doc = "The Why line of that block."
+value = "Nobody ordered or asked for this clear, and only the auto-handover threshold (or high context) justifies one unasked."
+
+[ctxbudget.ca_clear_instead]
+doc = "The instructions of that block."
+value = "retract it with a line that starts with RETRACT, say the handover is saved, and continue."
 
 [ctxbudget.hb_done_statuses]
 doc = "Task statuses that count as finished: a finished task still in the session task list at a restart-ready declaration is over budget."
@@ -1033,11 +1069,11 @@ value = ["Skill", "ToolSearch", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet
 
 [ctxbudget.fresh_block_shell_allow]
 doc = "GH #1356 slice 2: the single shell commands a child past its hard ceiling may still run, to finish its order (read, commit and push what is done): the command, with quoted text taken out, must be one of these words (followed by arguments or nothing), hold nothing of ctxbudget.fresh_block_chain_re and no argument of ctxbudget.fresh_block_shell_deny or ctxbudget.fresh_block_refspec, and sed only as ctxbudget.fresh_block_sed allows."
-value = ["git status", "git log", "git diff", "git show", "git rev-parse", "git branch --show-current", "git add", "git commit", "git push", "cat", "ls", "head", "tail", "rg", "sed -n"]
+value = ["git status", "git log", "git diff", "git show", "git rev-parse", "git branch --show-current", "git add", "git commit", "git push", "cat", "ls", "head", "tail", "rg", "sed -n", "ps"]
 
 [ctxbudget.fresh_block_late_shell]
-doc = "GH #1442: the same list past the latest rotation point: only what saves finished work."
-value = ["git status", "git add", "git commit", "git push"]
+doc = "GH #1442: the same list past the latest rotation point: only what saves finished work, and ps to see what of this session still runs."
+value = ["git status", "git add", "git commit", "git push", "ps"]
 
 [ctxbudget.fresh_block_wrapper_tools]
 doc = "T-1123: Claude Code Mode's own tools. REPL runs a script whose every inner call fires PreToolUse again under its usual tool name (Bash, Write, SendMessage, ...), so this guard still checks each inner call on its own; Poll only reads the output of a script already running. Past the hard stop (and the latest rotation point) both are let through: a Code Mode session has no other tools, so refusing them leaves it no way to write its handover, mail its parent or read its inbox."
@@ -1132,8 +1168,8 @@ doc = "GH #1356 slice 2: what makes a shell command more than one command (a cha
 value = "[;&|`<>()\\n]|\\$\\{"
 
 [ctxbudget.ah_block_what]
-doc = "The hard stop's first sentence. Placeholders: {usedK}, {k} (the hard stop, thousands of tokens), {tool}."
-value = "context is ~{usedK}K tokens, past the {k}K hard stop of this session: {tool} is refused."
+doc = "The hard stop's first sentence. The long order below it leaves it guardkit.limits.what_min characters, so it stays short. Placeholders: {usedK}, {k} (the hard stop, thousands of tokens), {tool}."
+value = "~{usedK}K, past the {k}K hard stop: {tool} is refused."
 
 [ctxbudget.ah_block_why]
 doc = "Why the hard stop refuses."
@@ -1144,8 +1180,32 @@ doc = "What the hard stop still allows, and the next step. Placeholders: {reads}
 value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; {mesh}; {report}; {dogfood}. {codemode} Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
 
 [ctxbudget.ah_block_instead_late]
-doc = "The same past the latest rotation point (clearTokens of cb.fit), where reading is refused too. Placeholders as ctxbudget.ah_block_instead."
-value = "pause all actions. Allowed now: {free}; writing the handover {file} ({writes}); one shell command at a time: {shell}; {mesh}; {report}; {dogfood}. {codemode} Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
+doc = "The same past the latest rotation point (clearTokens of cb.fit), where reading is refused too. Placeholders as ctxbudget.ah_block_instead, and {notes} (ctxbudget.ah_block_late_words)."
+value = "pause all actions. Allowed now: {free}; writing the handover {file}, {notes} ({writes}); one shell command at a time: {shell}; {mesh}; {report}; {dogfood}. {codemode} Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
+
+[ctxbudget.ah_block_brief_late]
+doc = "The visible action of the hard stop past the latest rotation point on a session the engine clears. Read is refused there, so it carries all it needs and no details link: shown whole, within guardkit.limits.order with a long handover path. Placeholders: {writes} (ctxbudget.fresh_block_write_tools), {file} (the handover: ctxbudget.ah_block_late_named where the done command already shows its path), {notes}, {stop} (ctxbudget.ah_block_late_words), {shell} (ctxbudget.fresh_block_late_shell), {done} (ctxbudget.ah_handover_done_cmd)."
+value = "pause all actions. {writes} the handover {file}, {notes}. One plain command per call, no chain, pipe or redirection: {shell}. {stop}. Then run `{done}` last and end your turn."
+
+[ctxbudget.ah_block_late_named]
+doc = "How ctxbudget.ah_block_brief_late names the handover when its path stands in the done command, so a long path is written once."
+value = "at the path in the command below"
+
+[ctxbudget.ah_block_late_words]
+doc = "What differs by harness past the latest rotation point: notes, the files beside the handover that may still be written (Codex: only the handovers folder), and stop, the short stop of the session's own background work ({min} as in ctxbudget.ah_stop_own)."
+value = { claude = { notes = "its INDEX.md and the progress notes", stop = "TaskStop your waits and background commands and list each in the handover (an agent may run on only if it ends within {min} min)" }, codex = { notes = "and its INDEX.md", stop = "End your waits and background commands, interrupt_agent your helpers and list each in the handover" } }
+
+[ctxbudget.ah_block_brief]
+doc = "The visible action of the hard stop before the latest rotation point on a session the engine cannot clear: the save path and how to end, shown whole within guardkit.limits.order with a long handover path. The list of what is allowed (ctxbudget.ah_block_instead) is in the details file, readable there. Placeholders: {skill} (ctxbudget.ah_skill_short), {writes}, {file} (the handover, or ctxbudget.ah_block_brief_named), {details} (ctxbudget.ah_block_brief_list, or nothing), {next}."
+value = "start no new work. Write the handover yourself per {skill} ({writes}) {file}: open tasks, agents, watchers, exact next action; commit and push finished work, one command per call{details}. Then {next}"
+
+[ctxbudget.ah_block_brief_named]
+doc = "How ctxbudget.ah_block_brief names the handover when its path stands in the closing line, so a long path is written once."
+value = "at the path in the line below"
+
+[ctxbudget.ah_block_brief_list]
+doc = "Where ctxbudget.ah_block_brief points for the list of what is allowed; {path} the details file."
+value = "; what else is allowed: {path}"
 
 [ctxbudget.ah_block_next_chat]
 doc = "The last step where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd)."
@@ -1160,27 +1220,47 @@ doc = "The last step where only the owner can clear. Placeholder: {line} (ctxbud
 value = "end your reply with exactly this line: {line}"
 
 [ctxbudget.ah_agent_what]
-doc = "The hand-back order of a subagent (GH #1442). Placeholders: {usedK}, {k} (the point, thousands of tokens)."
-value = "your context is ~{usedK}K tokens, close to the {k}K limit of a subagent: hand back now."
+doc = "The start of the hand-back order of a subagent (GH #1442); an order cuts it to 20 characters, so the order itself is in ctxbudget.ah_agent_instead. Placeholders: {usedK}, {k} (the point, thousands of tokens)."
+value = "~{usedK}K of {k}K:"
 
 [ctxbudget.ah_agent_refusal]
 doc = "The refusal of a subagent at the point. Placeholders: {usedK}, {k}, {tool}."
 value = "your context is ~{usedK}K tokens, at the {k}K limit of a subagent: {tool} is refused."
+
+[ctxbudget.ah_agent_stale_refusal]
+doc = "The refusal of a subagent that was ordered to hand back and whose context has had failing readings for ctxbudget.agent_reading_max_age_ms. Placeholders: {min} (how long the readings have been failing), {usedK}, {k} (the last good reading and its point), {tool}."
+value = "your context could not be measured for {min} min (last ~{usedK}K of {k}K): {tool} is refused."
+
+[ctxbudget.agent_reading_max_age_ms]
+doc = "How long a subagent's context readings must have been failing, from the first failed one since the last good one, before its last good reading is no longer trusted, in milliseconds. Past it (and with agent_reading_min_failures failures), a subagent that was given the hand-back order may only save and finish, as at the point."
+value = 300000
+
+[ctxbudget.agent_reading_min_failures]
+doc = "How many failed context readings of a subagent, since the last good one, the stale refusal needs besides agent_reading_max_age_ms."
+value = 2
 
 [ctxbudget.ah_agent_why]
 doc = "Why a subagent hands back."
 value = "A subagent cannot be cleared and is never compacted; its parent starts a fresh one from your report."
 
 [ctxbudget.ah_agent_instead]
-doc = "What a subagent does then."
-value = "finish the step in hand, commit (and push, if that is your task) what is done, then reply with your final report and stop. Start it with \"HANDED BACK (context limit):\" and give: what is done (files, commits), what is left, the exact next step, and what a fresh agent must know. An anti-hall report always passes: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line, text in single quotes)."
+doc = "What a subagent does then, kept whole in the message (Read is refused at the point). Placeholders: {file}."
+value = "hand back now. Save unsaved work with Write to {file}. Commit with one command per call, no cd, && or heredoc: git -C <dir> add <path>, then git -C <dir> commit -m '<msg>'. Then reply \"HANDED BACK (context limit):\" done, left, next step, and stop. Report a wrong anti-hall message: ah-engine defect dogfood --check <check> --text '<quote + contradicting fact>'."
+
+[ctxbudget.ah_agent_save_file]
+doc = "File name of a subagent's save file in its session's handovers folder; {id} is the sanitized agent id. It must not match handovers.handover_re, so it never counts as the session's handover."
+value = "agent-{id}.md"
+
+[ctxbudget.ah_agent_no_path]
+doc = "What names the save file when the handovers folder is not known."
+value = "a file in this session's .anti-hall/handovers folder"
 
 [ctxbudget.ah_via_agent]
 doc = "The crossing label of a subagent's order in metric.auto_handover_fired."
 value = "agent"
 
 [ctxbudget.agent_state_ext]
-doc = "File name end of a subagent's small state file beside the latches: {at, used, point, order}."
+doc = "File name end of a subagent's small state file beside the latches: {at, used, point, order, good, bad, fails} (good: when used and point were last both measured; bad, fails: the first failed reading since then and how many failed, absent after a good one)."
 value = ".agent"
 
 [ctxbudget.ah_block_override]

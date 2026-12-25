@@ -1,7 +1,123 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-claim_evidence.toml	66573	34c625e5df850b8146f938c3f109a11cf3426acd618139335bb49701e6851a4f
+channel_ratchet.toml	7878	cbdf6c0de89a4c273475f91d08c7fda8fc691c2ea762a5e98e49f08c5e31a1bc
+# The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
+# on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
+# (the recorded answers of the golden corpus tests/golden/<check>.jsonl through the dispatcher's own combiner, the rule engine's
+# note for every event, and the health advisory merge) and fails when text lands on an invisible channel that is not listed below.
+# The list is a ratchet: it may only shrink. The test also fails when a listed offender no longer offends (remove its row) and
+# when a check/event pair that has no recorded advisory is not listed as unexercised (or is listed and now has one).
+#
+# Channels the model can read (docs/KB-claude-code-hooks.md): a block reason (exit 2 stderr, `decision: block`, a PreToolUse deny) on a
+# blocking event, `additionalContext` on an event that takes it, plain stdout (exit 0) on an event where it is context
+# (`dispatch.plain_context_events`). Channels it cannot read: `systemMessage` (a warning for the user), stderr on exit 0, stdout on
+# exit 0 anywhere else, `additionalContext` on an event that ignores it. Reaching the model through a Stop `additionalContext`
+# is the plan v2 F5 lab result (the KB marks the docs claim unresolved); C1 moves the Stop notes there.
+
+[channel_ratchet.context_events]
+doc = "Events whose hookSpecificOutput.additionalContext reaches the model (KB-claude-code-hooks.md table, additionalContext column; Stop per plan v2 F5)."
+value = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted", "Stop", "PostCompact"]
+
+[channel_ratchet.block_events]
+doc = "Events where a block reason (exit 2 stderr, decision block, a PreToolUse deny) is shown to the model."
+value = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "SubagentStop", "TaskCreated", "TaskCompleted"]
+
+[channel_ratchet.offenders]
+doc = "Today's offenders: text a check emits on a channel the model cannot read. One row per check, event and channel. Only ever removed from (the fix is plan v2 C1/C2); a new offender fails the test, so does a row that no longer offends."
+value = [
+  { check = "devswarm-child-gate", event = "Stop", channel = "stderr" },
+  { check = "health-advisory", event = "PostToolUseFailure", channel = "systemMessage" },
+  { check = "health-advisory", event = "PreCompact", channel = "systemMessage" },
+  { check = "health-advisory", event = "SessionEnd", channel = "systemMessage" },
+  { check = "health-advisory", event = "Stop", channel = "systemMessage" },
+  { check = "health-advisory", event = "SubagentStop", channel = "systemMessage" },
+  { check = "health-advisory", event = "TaskCompleted", channel = "systemMessage" },
+  { check = "health-advisory", event = "TaskCreated", channel = "systemMessage" },
+  { check = "rule-engine", event = "Stop", channel = "systemMessage" },
+  { check = "task-guard", event = "Stop", channel = "stderr" },
+  { check = "tasklist-guard", event = "Stop", channel = "stderr" },
+]
+
+[channel_ratchet.user_only]
+doc = "Text a check says to the USER by design (a banner), not a model-facing advisory: it is not an offender, but the row must say why and the check must still speak on that channel (otherwise the row is removed)."
+value = [
+  { check = "session-banner", event = "SessionStart", channel = "systemMessage", why = "one line for the user at session start (ui.banner, session-banner.js header: shown to the user), nothing the model must act on" },
+]
+
+[channel_ratchet.unexercised]
+doc = "Check and event pairs of the dispatch table that have no recorded advisory in the golden corpus, so the test cannot see them. Only ever removed from, by adding a golden case or a fixture; a pair added here hides a check from the test. The one exception: a check whose result path on that event can only answer allow, with no output (burn-breaker on PostToolUse and PostToolUseFailure), has nothing a case could record, so its pair is listed when the event is registered."
+value = [
+  { check = "advisor-guard", event = "PostToolUse" },
+  { check = "cm-worker-role", event = "SessionStart" },
+  { check = "advisor-guard", event = "PostToolUseFailure" },
+  { check = "advisor-guard", event = "PreToolUse" },
+  { check = "advisor-guard", event = "Stop" },
+  { check = "afk-mode", event = "PostToolUse" },
+  { check = "afk-mode", event = "PreToolUse" },
+  { check = "afk-mode", event = "Stop" },
+  { check = "afk-mode", event = "UserPromptSubmit" },
+  { check = "agent-reminders", event = "PostToolUse" },
+  { check = "agent-reminders", event = "UserPromptSubmit" },
+  { check = "api-guard", event = "PreToolUse" },
+  { check = "auto-rotate", event = "Stop" },
+  { check = "burn-breaker", event = "PostToolUse" },
+  { check = "burn-breaker", event = "PostToolUseFailure" },
+  { check = "burn-breaker", event = "PreToolUse" },
+  { check = "claim-evidence-guard", event = "Stop" },
+  { check = "claim-ledger", event = "Stop" },
+  { check = "context-pct-writer", event = "PostCompact" },
+  { check = "context-pct-writer", event = "PostToolUse" },
+  { check = "context-pct-writer", event = "Stop" },
+  { check = "context-pct-writer", event = "UserPromptSubmit" },
+  { check = "devswarm-child-drain", event = "PostToolUse" },
+  { check = "devswarm-child-turn", event = "UserPromptSubmit" },
+  { check = "devswarm-parent-gate", event = "Stop" },
+  { check = "devswarm-parent-reply-tracker", event = "PostToolUse" },
+  { check = "tab-open-record", event = "PostToolUse" },
+  { check = "devswarm-rt-advisory", event = "UserPromptSubmit" },
+  { check = "dispatch-tier", event = "PostToolUse" },
+  { check = "emit-dedupe-reset", event = "SessionStart" },
+  { check = "engine-role-guard", event = "PreToolUse" },
+  { check = "engine-role-note", event = "SessionStart" },
+  { check = "engine-role-note", event = "SubagentStart" },
+  { check = "gh-rt-advisory", event = "UserPromptSubmit" },
+  { check = "git-audit", event = "PostToolUse" },
+  { check = "handover-hygiene", event = "SessionStart" },
+  { check = "jev-weekly-scorecard", event = "SessionStart" },
+  { check = "lane-test-guard", event = "PreToolUse" },
+  { check = "merge-side-pick", event = "PostToolUse" },
+  { check = "phase-tracker", event = "PreToolUse" },
+  { check = "precompact-snapshot", event = "PreCompact" },
+  { check = "procwatch-advisory", event = "PreToolUse" },
+  { check = "procwatch-advisory", event = "SessionStart" },
+  { check = "procwatch-advisory", event = "UserPromptSubmit" },
+  { check = "push-cadence", event = "PreToolUse" },
+  { check = "queued-wait-guard", event = "PreToolUse" },
+  { check = "reply-length-guard", event = "Stop" },
+  { check = "repair-on-reload", event = "SessionStart" },
+  { check = "repair-on-reload", event = "UserPromptSubmit" },
+  { check = "rule-digest", event = "SessionStart" },
+  { check = "session-end-mcp-reaper", event = "SessionEnd" },
+  { check = "session-summary", event = "SessionEnd" },
+  { check = "speculation-judge", event = "Stop" },
+  { check = "swarm-guard", event = "PreToolUse" },
+  { check = "switch-notice", event = "PreToolUse" },
+  { check = "switch-notice", event = "UserPromptSubmit" },
+  { check = "task-lifecycle-log", event = "TaskCompleted" },
+  { check = "task-lifecycle-log", event = "TaskCreated" },
+  { check = "task-pair-guard", event = "PostToolUse" },
+  { check = "task-pair-guard", event = "PreToolUse" },
+  { check = "task-pair-guard", event = "Stop" },
+  { check = "tasklist-hygiene", event = "PostToolUse" },
+  { check = "tasklist-hygiene", event = "PreToolUse" },
+  { check = "uncommitted-guard", event = "PostToolUse" },
+  { check = "uncommitted-guard", event = "PreToolUse" },
+  { check = "wide-search-guard", event = "PreToolUse" },
+]
+|AH-END
+|AH-ENTRY-0
+claim_evidence.toml	98004	a9b3e65450925eb36a982fdb931674aa4e8b8b34eddaceac106e4ed2086658af
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
 #      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
@@ -29,11 +145,15 @@ doc = "Keep bare factual claims evidence-gated. Switch guards.claimEvidenceStric
 value = { section = "guards", key = "claimEvidenceStrict", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_STRICT", option = "", default = true }
 
 [claim_evidence.log_read_counts]
-doc = "Accept supporting log reads as evidence. Switch guards.claimEvidenceLogRead (default on): a read of a log or output file this turn (claim_evidence.log_read_res: cat, grep, tail, head, sed -n) backs a claim that carries a figure when every figure of the claim (claim_evidence.figure_re) appears in the transcript's tool output (GH #376). Off restores the earlier reading: only a command of the row's `needs` list backs a claim. A claim without a figure is never backed by a read alone."
+doc = "Accept supporting log reads as evidence. Switch guards.claimEvidenceLogRead (default on): a read of a log or output file this turn (claim_evidence.log_read_res: cat, grep, tail, head, sed -n) backs a claim that carries a figure when every figure of the claim (claim_evidence.figure_re) appears in the transcript's tool output (GH #376). A test claim without a figure is backed when the newest verdict of the turn is a runner's pass line in such a read with no failure (claim_evidence.log_pass_res, log_fail_res), a claim about checks by the rows of a checks table (check_row_pass_re, check_row_open_re). Off restores the earlier reading: only a command of the row's `needs` list backs a claim."
 value = { section = "guards", key = "claimEvidenceLogRead", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_LOG_READ", option = "", default = true }
 
+[claim_evidence.sw_orca_mail]
+doc = "Read Orca mail as another agent's words. Switch guards.claimEvidenceOrcaMail (default on): a message that Orca delivers (claim_evidence.orca_mail_re) counts as peer mail, so a count the reply attributes to a lane is backed when such a message states the same count, and '#12 is merged' when such a message says so. Off: only a row whose origin the host marked is peer mail."
+value = { section = "guards", key = "claimEvidenceOrcaMail", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_ORCA_MAIL", option = "", default = true }
+
 [metric.claim_evidence_log_read_ok]
-doc = "Claims the claim-evidence guard let pass because a read of a log or output file this turn showed the claimed figure (claim_evidence.log_read_counts; GH #376), by claim kind."
+doc = "Claims the claim-evidence guard let pass because a read of a log or output file this turn showed the claimed figure or, for a claim without one, a pass and no failure (claim_evidence.log_read_counts; GH #376), by claim kind."
 value = { kind = "counter", unit = "claims", labels = ["claim"] }
 
 [metric.claim_evidence_suppressor_rejected]
@@ -106,6 +226,10 @@ value = '[.!?]+\s|\n+'
 [claim_evidence.clause_break_re]
 doc = "Where a clause ends inside a sentence: negation, tense and attribution words only govern a claim in the same clause. Rust regular expression."
 value = '[,;:()]|\s[-\u2013\u2014]\s|\b(?:but|and then|however|although)\b'
+
+[claim_evidence.bracket_re]
+doc = "A closed bracket before a claim. It is an aside, so it neither ends the clause nor hides the words before it ('until #1842 and #1844 (the repair) are merged'). Rust regular expression."
+value = '\([^()\n]*\)'
 
 [claim_evidence.skip_window]
 doc = "Most characters before a claim (inside its clause) that are searched for a suppressor (claim_evidence.suppress)."
@@ -199,8 +323,12 @@ doc = "An instruction or check request that opens the claim's own clause (rule 1
 value = ['\bmake\s+sure(?:\s+(?:that|if|whether))?\b|\bensure(?:\s+(?:that|if|whether))?\b|(?:^|[,;:]\s*|\b(?:then|please|to)\s+)(?:verify|check)\s+(?:that|if|whether)\b']
 
 [claim_evidence.cond_coord_res]
-doc = "A claim that is the second part of a condition or intent clause (rule 1): 'merge as soon as its work is reviewed and tests pass', 'once the PR is approved or CI is green'. The text before the claim opens with a condition word (as soon as, once, when, after, until, if ...), has a short subject (at most 3 words), a present-tense verb (is, are, be, get, has, have) and at most 2 more words, and ends with 'and' or 'or' right before the claim. A past-tense clause ('when CI started and tests pass') has no such verb and stays a claim. Empty list turns the row off. Regular expressions, case-insensitive, matched against the clause before the claim; each must end with $."
-value = ['\b(?:as soon as|once|when|whenever|after|until|if|unless|before|assuming|provided)\b(?:\s+[\w#\x27-]+){0,3}?\s+(?:is|are|be|gets?|has|have)\b(?:\s+[\w#\x27-]+){0,2}?\s+(?:and|or)\s+$']
+doc = "A claim that is the second part of a condition or intent clause (rule 1): 'merge as soon as its work is reviewed and tests pass', 'once the PR is approved or CI is green'. The text before the claim opens with a condition word (as soon as, once, when, after, until, if ...), has a short subject (at most 3 words), a present-tense verb (is, are, be, get, has, have) and at most 2 more words, and ends with 'and' or 'or' right before the claim. A past-tense clause ('when CI started and tests pass') has no such verb and stays a claim. The same holds for a stated condition: 'on condition that the analysis and the owed tests pass', 'depends only on the listed tests passing'; only the condition's own short subject may stand between its opener and the claim, so 'on condition that X is done because the tests pass' stays a claim. Empty list turns the row off. Regular expressions, case-insensitive, matched against the clause before the claim; each must end with $."
+value = [
+  '\b(?:as soon as|once|when|whenever|after|until|if|unless|before|assuming|provided)\b(?:\s+[\w#\x27-]+){0,3}?\s+(?:is|are|be|gets?|has|have)\b(?:\s+[\w#\x27-]+){0,2}?\s+(?:and|or)\s+$',
+  '\bon\s+(?:the\s+)?condition\s+that\s+(?:(?:the|all|both|its|their)\s+)?(?:[\w#\x27-]+\s+){0,2}(?:(?:and|or)\s+(?:(?:the|all|both|its|their)\s+)?(?:[\w#\x27-]+\s+)?)?$',
+  '\bdepends?\s+(?:only\s+|solely\s+)?on\s+(?:(?:the|all|both|its|their)\s+)?(?:[\w#\x27-]+\s+)?$',
+]
 
 [claim_evidence.user_line_needle]
 doc = "Text a transcript line of a user message holds (the line filter of the tool count since the last owner prompt: claim-evidence-guard counts tool uses after the last user prompt that is not injected text, block_cap.injected_re)."
@@ -218,7 +346,20 @@ doc = "Why a claim hit is not a claim, judged from the words AFTER it (checked a
 value = [
   { reason = "planned", list = "claim_evidence.plan_after_res", before = "claim_evidence.plan_before_res" },
   { reason = "planned", before = "claim_evidence.plan_coord_before_res", hit = "claim_evidence.plan_coord_hit_re" },
+  { reason = "nonsoftware", list = "claim_evidence.kept_after_res", before = "claim_evidence.kept_before_res", hit = "claim_evidence.kept_hit_re" },
 ]
+
+[claim_evidence.kept_hit_re]
+doc = "The claim words a 'where it is kept' reading may cover (suppress_after row with `hit`): 'now live' without 'is' or 'are', where 'live' can be a verb. Rust regular expression, case-insensitive, matched against the claim."
+value = '^now\s+live$'
+
+[claim_evidence.kept_before_res]
+doc = "A plural subject directly before 'now live' ('they now live in the document', 'the rules now live in the config file'): 'live' is then a verb that says where something is kept. 'They're now live' and 'is now live' stay claims. Regular expressions, case-insensitive, matched against the sentence text before the claim; each must end with $."
+value = ['\b(?:they|these|those|both|all)\s+$', '\b(?:the|these|those|its|their|our|my|your|all|both)\s+(?:[\w-]+\s+){0,2}[\w-]+[^\Wsu]s\s+$']
+
+[claim_evidence.kept_after_res]
+doc = "The place of storage directly after 'now live' ('in the private document', 'in one table', 'under the docs folder'). A place software is shipped to ('in production', 'in the app', 'in the store') is not on the list, so it stays a claim. Regular expressions, case-insensitive, matched against the sentence text after the claim."
+value = ['^\s+(?:in|under|inside)\s+(?:(?:the|a|an|its|their|our|this|that|one)\s+)?(?:[\w./-]+\s+){0,2}(?:documents?|docs|files?|folders?|director(?:y|ies)|modules?|tables?|collections?|sections?|appendix)\b']
 
 [claim_evidence.plan_after_res]
 doc = "A next step after the claim (suppress_after): 'PR to develop, CI green, then merge' lists steps. The next step is a bare verb after 'then' within 120 characters of the claim in the same sentence ('then merge'; 'then merged' is a past claim and stays one). Regular expressions, case-insensitive, matched against the sentence text after the claim."
@@ -279,8 +420,8 @@ doc = "The text just before a quoted span that marks it as a mention (Rust synta
 value = '\b(?:false[ -](?:positives?|hits?|alarms?)|misfires?|(?:fired|held|flagged|blocked|tripped|triggered|matched))\s+(?:on|for|about)\s*$|\b(?:flagged|matched)\s*$'
 
 [claim_evidence.mention_after_re]
-doc = "The text just after a quoted span that marks it as a mention (Rust syntax, case-insensitive, starting with ^): a noun that names what the quoted words are ('\"check passes\" claim', '\"tests pass\" phrase')."
-value = '^\s*(?:claims?|phrases?|wording|text|strings?|messages?|verdicts?|labels?|false[ -]positives?|guard|hits?|match(?:es)?|words?|warnings?|blocks?|rule|detector)\b'
+doc = "The text just after a quoted span that marks it as a mention (Rust syntax, case-insensitive, starting with ^): a noun that names what the quoted words are ('\"check passes\" claim', '\"tests pass\" phrase'), or 'one' that points at them ('the \"All tests passed\" one just now', '... one above', '... one.'); 'is \"green\" one hour later' is no mention."
+value = '^\s*(?:claims?|phrases?|wording|text|strings?|messages?|verdicts?|labels?|false[ -]positives?|guard|hits?|match(?:es)?|words?|warnings?|blocks?|rule|detector)\b|^\s*ones?(?:\s+(?:just\s+now|above|earlier)\b|\s*[.,;:)!?])'
 
 [claim_evidence.mention_reach]
 doc = "How many characters before and after a quoted span are read for mention_before_re and mention_after_re."
@@ -303,18 +444,38 @@ doc = "A word that starts a new noun phrase: seen after a counted word, the gap 
 value = '^(?:the|a|an)$'
 
 [claim_evidence.suppress]
-doc = "Why a claim hit is not a claim, in the order checked: reason = the label written to the log, list = the config key of the pattern list (matched against the clause before the hit), reach = the config key of the most counted words allowed between a list hit and the claim (gap_skip_re words are free; gap_restart_re after a counted word ends the reach). idiom (optional) = the config key of a regex matched against the text between a list hit and the claim: a match makes that hit an idiom that covers nothing. chain = true: a claim that follows a claim this row covered, in the same clause with at most claim_evidence.reach_consequent counted words between them, is that condition's consequent and is covered too ('If CI is green the change is merged by the bot'). Every hit of every list is tried; the first row with a hit in reach names the reason."
+doc = "Why a claim hit is not a claim, in the order checked: reason = the label written to the log, list = the config key of the pattern list (matched against the clause before the hit), reach = the config key of the most counted words allowed between a list hit and the claim (gap_skip_re words are free; gap_restart_re after a counted word ends the reach). idiom (optional) = the config key of a regex matched against the text between a list hit and the claim: a match makes that hit an idiom that covers nothing. relay = true: the row does not cover a claim with a count that relays a role (relay_res, relay_after_res); that claim is compared with the role's message. chain = true: a claim that follows a claim this row covered, in the same clause with at most claim_evidence.reach_consequent counted words between them, is that condition's consequent and is covered too ('If CI is green the change is merged by the bot'). Every hit of every list is tried; the first row with a hit in reach names the reason."
 value = [
   { reason = "negated", list = "claim_evidence.neg_res", reach = "claim_evidence.reach_verb" },
   { reason = "negated", list = "claim_evidence.neg_subject_res", reach = "claim_evidence.reach_subject", idiom = "claim_evidence.no_idiom_re" },
   { reason = "future", list = "claim_evidence.modal_res", reach = "claim_evidence.reach_verb" },
   { reason = "future", list = "claim_evidence.future_res", reach = "claim_evidence.reach_clause", idiom = "claim_evidence.opener_idiom_re", idiom_strict = "claim_evidence.opener_filler_re", chain = true },
   { reason = "hedged", list = "claim_evidence.hedge_res", reach = "claim_evidence.reach_clause" },
-  { reason = "reported", list = "claim_evidence.reported_res", reach = "claim_evidence.reach_clause", noun_before = "claim_evidence.noun_before_re", compound = "claim_evidence.compound_after_re" },
+  { reason = "reported", relay = true, list = "claim_evidence.reported_res", reach = "claim_evidence.reach_clause", noun_before = "claim_evidence.noun_before_re", compound = "claim_evidence.compound_after_re" },
   { reason = "criterion", list = "claim_evidence.criterion_res", reach = "claim_evidence.reach_clause" },
   { reason = "purpose", list = "claim_evidence.purpose_res", reach = "claim_evidence.reach_clause" },
   { reason = "instruction", list = "claim_evidence.instruction_res", reach = "claim_evidence.reach_clause" },
   { reason = "condition", list = "claim_evidence.cond_coord_res", reach = "claim_evidence.reach_verb", idiom = "claim_evidence.opener_idiom_re" },
+]
+
+[claim_evidence.suppress_bracket]
+doc = "The rows of claim_evidence.suppress that also look past a closed bracket (claim_evidence.bracket_re) before the claim: an opener of a condition, or a negation on the claim's verb. Every other row reads the clause as written, where a bracket ends it."
+value = [
+  { reason = "future", list = "claim_evidence.bracket_future_res", reach = "claim_evidence.reach_clause", idiom = "claim_evidence.opener_idiom_re", idiom_strict = "claim_evidence.opener_filler_re", chain = true },
+  { reason = "negated", list = "claim_evidence.bracket_neg_res", reach = "claim_evidence.reach_verb" },
+]
+
+[claim_evidence.bracket_future_res]
+doc = "The openers that still govern a claim past a closed bracket. Rust syntax, case-insensitive."
+value = ['\b(?:once|until|before|if)\b']
+
+[claim_evidence.bracket_neg_res]
+doc = "Negations on a verb that still govern a claim past a closed bracket ('is not (yet) published'); a negative subject ('no regressions') is none. Rust syntax, case-insensitive."
+value = [
+  '\b(?:is|are|was|were|am|be|been|has|have|had|do|does|did|can|could|will|would|should|may|might|must)\s+not\b',
+  '\bnot\s+(?:yet|fully|been)\b',
+  '\b(?:never|cannot)\b',
+  '\b(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|should|wo|ca)n.t\b',
 ]
 
 [claim_evidence.ack_reason]
@@ -336,8 +497,55 @@ doc = "Attribution markers (GH #948): a claim after one of these in its own sent
 value = [
   '\b(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b(?:\s+[\w#-]+)?\s+(?:reports?|reported|says?|said|states?|stated|claims?|claimed|relays?|relayed|replied|replies|wrote|writes|mailed|messaged|confirms?|confirmed)\b',
   '\b[\w-]+\x27s\s+(?:mail|mails|message|messages|report|reports|note|notes|reply|replies|result|results|summary|handover)\s+(?:says?|said|states?|stated|reads?|shows?|showed|reports?|confirms?|confirmed|claims?)\b',
-  '\b(?:according\s+to|reported\s+by|relayed\s+by|relayed\s+from|mailed\s+by|sent\s+by)\s+(?:the\s+)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b',
+  '\b(?:according\s+to|reported\s+by|relayed\s+by|relayed\s+from|mailed\s+by|sent\s+by)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b',
 ]
+
+[claim_evidence.relay_after_res]
+doc = "Attribution markers that FOLLOW a claim in its own sentence: '(worker report: analyze clean)', ', according to the helper', ', the lane reports.'. They cover only the claim nearest before them, only when nothing of claim_evidence.relay_break_res or relay_after_gap_res stands between, A claim with a test count is not cleared by them (nor by relay_res): it needs the named agent's own message stating that count. The marker must end its clause, so '(worker report pending)' and '(no worker report)' cover nothing. Empty list turns it off. Regular expressions, case-insensitive, matched against the sentence text after the claim."
+value = [
+  '\((?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:\x27s)?\s+(?:reports?|mail|message|notes?|results?)\s*[:,)]',
+  '(?:^|[,\s(])\s*(?:as\s+)?(?:according\s+to|per|reported\s+by|relayed\s+by)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:\x27s\s+(?:report|mail|message))?\s*(?:[.,;)]|$)',
+  ',\s*(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\s+(?:reports?|reported|says?|said|states?|stated|writes?|wrote|confirms?|confirmed)\s*(?:[.,;)]|$)',
+]
+
+[claim_evidence.role_tests_before_re]
+doc = "The possessive of a role right before a test claim: 'The lane's tests pass' says what that role reports, so only a notice or mail of an agent stating a pass and no failure backs it (the newest one with a verdict counts). Only a claim role_tests_hit_re matches, and only in a sentence without own_voice_re. Rust syntax, case-insensitive, matched against the sentence text before the claim; it must end with $."
+value = '\b(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)[\x27\x{2019}]s\s+(?:own\s+)?$'
+
+[claim_evidence.role_tests_hit_re]
+doc = "The claims role_tests_before_re covers: tests without a number. 'The lane's 57 tests passed' needs the lane's own message (claim_evidence.attribution_res). Rust syntax, case-insensitive, matched against the claim."
+value = '^(?:all\s+)?(?:(?:unit|integration|e2e)\s+)?tests\s'
+
+[claim_evidence.own_voice_re]
+doc = "The replier takes the floor in the sentence, so a role's possessive in it is no relay ('I ran them again and the lane's tests pass'). Rust syntax, case-insensitive."
+value = '\b(?:i|we|my|our|me|us|myself)\b'
+
+[claim_evidence.condition_lead_res]
+doc = "A line that leads into a list of conditions: '..., on five conditions:', 'it merges only when:'. An item of that list is a condition, not a result. 'All five conditions are met:', 'the build now waits for:', a report 'on the five conditions:' and a past 'merged only after:' are none. Regular expressions, case-insensitive, matched against the line; each must end with $."
+value = [
+  '(?:,|\b(?:only|go|approved|allowed|agreed|merges?|ships?|starts?|lands?|deploys?))\s+on\s+(?:(?:the\s+following|these|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+)?conditions?\s*[*_]*:[\s*_]*$',
+  '\b(?:merges|merge|ships|ship|starts|start|lands|land|deploys|deploy|goes|go|runs|run|releases|release|counts|count|happens|happen)\b[^.:;!?\n]{0,40}?\bonly\s+(?:when|if|once)\s*[*_]*:[\s*_]*$',
+]
+
+[claim_evidence.condition_item_re]
+doc = "The text before the claim in a condition item (claim_evidence.condition_lead_res): the list mark and plain words. A label, a bracket, a second sentence or a tick before the claim makes the item a report. Rust syntax, case-insensitive."
+value = '^\s*(?:[-*+]|\d+[.)])\s+(?:[\w\x27#-]+\s+)*$'
+
+[claim_evidence.condition_item_not_re]
+doc = "What makes an item of a condition list a report on that condition: a tick, 'done', 'met', 'already', 'now', a count of passed tests, a plain figure ('#12' is a name, not a figure), a bracket, 'since' or 'as of', or the replier's own voice. The list mark is taken off first (claim_evidence.list_mark_re). Rust syntax, case-insensitive, matched against the item's line."
+value = '[\x{2705}\x{2611}\x{2713}\x{2714}]|\[x\]|\b(?:i|we|my|our|done|met|already|now|verified|confirmed|checked|passed|since)\b|\bas\s+of\b|[()]|(?:^|[^#\w])\d'
+
+[claim_evidence.list_mark_re]
+doc = "The mark that opens a list line. Rust syntax."
+value = '^\s*(?:[-*+]|\d+[.)])\s+'
+
+[claim_evidence.condition_reason]
+doc = "Log reason for a claim that is an item of a condition list (claim_evidence.condition_lead_res)."
+value = "condition"
+
+[claim_evidence.relay_after_gap_res]
+doc = "Text between a claim and a marker that follows it (relay_after_res) that ends the marker's cover, beside relay_break_res: a joining word, a negation or a break, after which the marker speaks of something else ('Tests pass and PR 12 is merged, according to the lane' covers the merge only). Regular expressions, case-insensitive."
+value = ['\b(?:and|or|not|no|never)\b', '[,;()]|:(?:\s|$)']
 
 [claim_evidence.relay_line_end_re]
 doc = "What may follow a relay marker (relay_res) at the end of a heading or lead-in line for that line to cover the paragraph under it (GH #1333): only a colon, markup or space ('Lane A reports:', '## Lane A reports'). A verdict after the verb ('Codex review says GO with 2 nits:') makes the line the replier's own summary, not a relay heading. Rust regular expression, matched against the text after the marker."
@@ -356,14 +564,27 @@ doc = "Log reason for a claim whose paragraph or governing heading attributes th
 value = "attributed"
 
 [claim_evidence.attribution_res]
-doc = "Text that attributes a result to another agent or its report (#972 wave 2): 'Lane-reported results', 'lane-busy's report', 'the agent's numbers', 'the builder's run', 'reported by the lane'. Clears a claim together with unverified_scope_res in the same scope (the claim's paragraph plus its heading), or, in the claim's own sentence, when the named agent's notice or mail states the same count. Regular expressions, case-insensitive."
+doc = "Text that attributes a result to another agent or its report (#972 wave 2): 'Lane-reported results', 'lane-busy's report', 'the agent's numbers', 'the builder's run', 'reported by the lane'. Clears a claim together with unverified_scope_res in the same scope (the claim's paragraph plus its heading), or, in the claim's own sentence or in the line that leads into the list the claim stands in ('These are the lane's own figures.', 'Its worker reports that:'), when the named agent's notice or mail states the same count. Regular expressions, case-insensitive."
 value = [
   '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)[- ]reported\b',
-  '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)(?:\x27s)?\s+(?:results?|numbers|report|figures|counts?|runs?)\b',
-  '\b[\w-]+\x27s\s+(?:report|results?|numbers|figures|counts?|runs?)\b',
+  '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)(?:\x27s)?\s+(?:own\s+)?(?:results?|numbers|report|figures|counts?|runs?)\b',
+  '\b[\w-]+\x27s\s+(?:own\s+)?(?:report|results?|numbers|figures|counts?|runs?)\b',
   '\b(?:reported|relayed)\s+by\s+(?:the\s+)?[\w-]+',
-  '\b(?:according\s+to|per)\s+(?:the\s+)?(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)\b',
+  '\b(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)\s+report(?:s|ed)(?:\s+that)?\s*:',
+  '\b(?:according\s+to|per)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)\b',
 ]
+
+[claim_evidence.near_count_re]
+doc = "A count with one to three plain words between it and the test claim ('152 of 152 script tests pass', 'all 317 crew tests passed'). It is compared only with what the named agent sent (claim_evidence.attribution_res). Rust syntax, case-insensitive, matched against the sentence text before the claim; it must end with $."
+value = '\b\d[\d,]*(?:\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?\d[\d,]*)?\s+(?:[a-z][\w-]*\s+){1,3}$'
+
+[claim_evidence.near_count_ref_re]
+doc = "Text right before the number of a near_count_re match that makes it the name of a thing, not a count ('PR 12 is merged and tests pass', '#12', 'issue 12'). Rust syntax, case-insensitive, matched against the sentence text before the match; it must end with $."
+value = '(?:#|\b(?:pr|mr|issue|pull(?:\s+request)?)\s*#?\s*)$'
+
+[claim_evidence.near_count_not_re]
+doc = "A joining word right before the test claim, inside a near_count_re match: the number belongs to the statement before it ('3 branches merged and tests pass'). Rust syntax, case-insensitive, matched against the matched text; it must end with $."
+value = '\b(?:and|or|but|so|then)\s+(?:(?:the|all|its)\s+)?$'
 
 [claim_evidence.unverified_scope_res]
 doc = "An explicit statement that the replier did not check the attributed result (#972 wave 2): 'I haven't re-run them yet', 'I have not verified', 'not re-run here', 'unverified'. Counts only together with attribution_res in the same scope. Regular expressions, case-insensitive."
@@ -410,9 +631,9 @@ value = "suppressed ({reason}): \"{quote}\" ({claim})"
 # ---- rule 1: claim needs evidence ---------------------------------------------------------------------------
 
 [claim_evidence.claims]
-doc = "The result claims rule 1 looks for, in order; not_after (optional): Rust regular expression, case-insensitive, matched against the sentence text before the hit, ending with $: a hit whose sentence opens with such a subject is no claim of that row ('the simulator session is released' is no shipped claim; logged as reason nonsoftware); not_before (optional): Rust regular expression, CASE-SENSITIVE, matched against the sentence text after the hit: a hit followed by such text is no claim of that row ('Live Activity' is a feature name, not 'is Live'; logged as reason featurename); not_before_hit (optional): Rust regular expression, case-sensitive, the hit itself must match for not_before to apply; not_after_hit (optional): Rust regular expression, case-insensitive, the hit itself must match for not_after to apply ('released', never 'deployed' or 'merged'); every hit is judged in text order (claim_evidence.max_claims). counts (optional, true on the test row): the number in the hit is a count of passed tests, so 'N of M' and 'N/M' are read as a ratio (N is the count; 'scenes 2 and 3 passed' and 'password check passed' are no counts, see its not_after). id: the label in the message and the log. re: Rust regular expression (case-insensitive) on the reply with quoted text and code removed. needs: command patterns (Rust syntax) of which at least one must match a command run this turn; empty means any tool call this turn is enough. check: short words naming a command that would satisfy the row, written into the block advice (msg_satisfy; at most 46 characters, so the advice fits). With no tool call at all this turn, every row fires."
+doc = "The result claims rule 1 looks for, in order; not_after (optional): Rust regular expression, case-insensitive, matched against the sentence text before the hit, ending with $: a hit whose sentence opens with such a subject is no claim of that row ('the simulator session is released' is no shipped claim; logged as reason nonsoftware); not_before (optional): Rust regular expression, CASE-SENSITIVE, matched against the sentence text after the hit: a hit followed by such text is no claim of that row ('Live Activity' is a feature name, not 'is Live'; logged as reason featurename); not_before_hit (optional): Rust regular expression, case-sensitive, the hit itself must match for not_before to apply; not_after_hit (optional): Rust regular expression, case-insensitive, the hit itself must match for not_after to apply ('released', never 'deployed' or 'merged'); every hit is judged in text order (claim_evidence.max_claims). counts (optional, true on the test row): the number in the hit is a count of passed tests, so 'N of M' and 'N/M' are read as a ratio (N is the count; 'scenes 2 and 3 passed' and 'password check passed' are no counts, see its not_after). needs_hit and needs_more (optional): a hit matching needs_hit is also backed by a command matching needs_more that did not fail; a check script (check, verify or validate named, run by a shell or as a path, never only read) backs a claim that a check passes, not one about tests. id: the label in the message and the log. re: Rust regular expression (case-insensitive) on the reply with quoted text and code removed. needs: command patterns (Rust syntax) of which at least one must match a command run this turn; empty means any tool call this turn is enough. check: short words naming a command that would satisfy the row, written into the block advice (msg_satisfy; at most 46 characters, so the advice fits). With no tool call at all this turn, every row fires."
 value = [
-  { id = "tests pass", re = '\b(?:all\s+)?(?:(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests\s+(?:(?:are|is|now|all|still)\s+)*(?:pass(?:es|ed|ing)?|green)\b|\btest\s+(?:(?:is|now|all|still)\s+)*(?:passes|passed|passing|green)\b|\b(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+(?:tests?\s+)?passed\b|\b(?:build|ci|suite|checks?|lint)\s+(?:(?:is|are|now|all)\s+)*(?:green|passing|passes|passed)\b', check = "a test run, gh checks or a log read showing it", counts = true, not_after = '\bscenes?\s+(?:\d+\s*(?:,|and|to|&|-)\s*(?:and\s+)?)*$|\bpassword\s+$', not_after_hit = '^\d[\d,]*(?:\s*(?:/|of)\s*\d+)?\s+passed$|^checks?\s', needs = ['\b(?:cargo\s+(?:test|nextest|check|clippy|build)|node\s+--test|npm\s+(?:run\s+)?(?:test|build|lint)|pnpm\s+(?:run\s+)?(?:test|build|lint)|yarn\s+(?:test|build|lint)|pytest|go\s+(?:test|build|vet)|jest|vitest|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|gradlew?\s+\S*(?:test|build)|make\s+(?:test|check|build)|tsc|eslint|clippy|dotnet\s+(?:test|build)|bun\s+(?:test|run)|deno\s+test|swift\s+(?:test|build)|xcodebuild|mvn|rspec|phpunit|mix\s+test|gh\s+run\s+(?:view|watch|list)|gh\s+pr\s+checks|gh\s+pr\s+(?:view|status)\s[^\n]*?statusCheckRollup|gh\s+api\s[^\n]*?check-(?:runs|suites)|\S*test\S*\.(?:sh|js|py))\b', '\bah-engine\s+(?:doctor\b|engine-update\b[^\n|;&]*--dry-run\b)'] },
+  { id = "tests pass", re = '\b(?:all\s+)?(?:(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests\s+(?:(?:are|is|now|all|still)\s+)*(?:pass(?:es|ed|ing)?|green)\b|\btest\s+(?:(?:is|now|all|still)\s+)*(?:passes|passed|passing|green)\b|\b(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+(?:tests?\s+)?passed\b|\b(?:build|ci|suite|checks?|lint)\s+(?:(?:is|are|now|all)\s+)*(?:green|passing|passes|passed)\b', check = "a test run, gh checks or a log read showing it", counts = true, needs_hit = '^check\s', needs_more = ['(?:\b(?:bash|sh|zsh|node|python3?)\s+(?:-[^n\s]\S*\s+)*\S*\b|(?:^|[;&|(\n]\s*)(?:\./|/?(?:[\w.~-]+/)+))(?:check|verify|validate)[\w-]*\.(?:sh|bash|js|cjs|mjs|py|ts)\b'], not_after = '\bscenes?\s+(?:\d+\s*(?:,|and|to|&|-)\s*(?:and\s+)?)*$|\bpassword\s+$', not_after_hit = '^\d[\d,]*(?:\s*(?:/|of)\s*\d+)?\s+passed$|^checks?\s', needs = ['\b(?:cargo\s+(?:test|nextest|check|clippy|build)|node\s+--test|npm\s+(?:run\s+)?(?:test|build|lint)|pnpm\s+(?:run\s+)?(?:test|build|lint)|yarn\s+(?:test|build|lint)|pytest|go\s+(?:test|build|vet)|jest|vitest|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|gradlew?\s+\S*(?:test|build)|make\s+(?:test|check|build)|tsc|eslint|clippy|dotnet\s+(?:test|build)|bun\s+(?:test|run)|deno\s+test|swift\s+(?:test|build)|xcodebuild|mvn|rspec|phpunit|mix\s+test|gh\s+run\s+(?:view|watch|list)|gh\s+pr\s+checks|gh\s+pr\s+(?:view|status)\s[^\n]*?statusCheckRollup|gh\s+api\s[^\n]*?check-(?:runs|suites)|\S*test\S*\.(?:sh|js|py))\b', '\bah-engine\s+(?:doctor\b|engine-update\b[^\n|;&]*--dry-run\b)'] },
   { id = "process live", re = '\b(?:process(?:es)?|daemon|server|service|engine|worker|watcher|pid)\s+(?:is|are|was|were|now)\s+(?:now\s+|still\s+)?(?:live|running|up|alive)\b', check = "pgrep, ps, launchctl list or curl of its port", needs = ['\b(?:pgrep|pidof|lsof|ps\s+(?:aux|ax|-[a-zA-Z]+)|launchctl\s+(?:list|print)|systemctl\s+(?:status|is-active)|curl|wget|http)\b', '\bgcloud\s+(?:--\S+\s+)*(?:(?:beta|alpha)\s+)?run\s+(?:services|revisions)\s+describe\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
   { id = "shipped", re = '\b(?:has\s+been|have\s+been|is|are|was|were|now)\s+(?:deployed|released|published|merged|live)\b|\b(?:deployed|released|published)\s+(?:to\s+\S+|as\s+v?\d)|\bnot\s+only\s+(?:is|are|was|were|has\s+been|have\s+been)\s+[\w#-]+\s+(?:deployed|released|published|merged|live)\b', check = "gh pr view, git ls-remote or curl of live URL", not_after = '^\W*(?:(?:the|a|an|this|that|its|our|my|your|their)\s+)?(?:[\w-]+\s+)?(?:sessions?|locks?|slots?|simulators?|devices?|leases?|handles?|ports?|connections?|seats?)\s+$', not_after_hit = '\breleased\b', not_before = '^\s+[A-Z]', not_before_hit = '\bLive$', needs = ['\b(?:deploy|release|publish|merge|gh\s+(?:pr|release|run|api)|git\s+(?:push|tag|merge)|curl|wget|http|git\s+(?:log|show|branch|status|rev-parse|merge-base|ls-remote|fetch)|firebase|npm\s+publish|cargo\s+publish|kubectl|vercel|fastlane)\b', '\bgcloud\s+(?:--\S+\s+)*(?:(?:beta|alpha)\s+)?run\s+(?:services|revisions)\s+describe\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
   { id = "verified", re = '\b(?:(?:i|we|it|they|all|now|has|have|is|are|was|were|been|got|fully|also|personally|independently|just|successfully)(?:\x27ve|\x27s|\x27re)?\s+)+(?:verified|confirmed)\b|\b(?:verified|confirmed)\s+(?:that|working|fixed|green|passing|merged|deployed|successful(?:ly)?|every|each|the|it|this|all|both)\b|^\W*(?:verified|confirmed)\b|(?:^|\s)(?:verified|confirmed)\s*(?:[:\u2014-]|$)', check = "any tool call that shows it", needs = [] },
@@ -421,8 +642,12 @@ value = [
 ]
 
 [claim_evidence.msg_claim_what]
-doc = "Rule 1 headline. Placeholders: {claim} the claim kind, {quote} the words found."
+doc = "Rule 1 headline. Placeholders: {claim} the claim kind (claim_evidence.part_label for a pass count below its total), {quote} the words found."
 value = "\"{quote}\" ({claim}) has no matching check run this turn."
+
+[claim_evidence.part_label]
+doc = "What the rule 1 headline calls a pass count below its total ('261 of 263 tests passed'), in place of the claim row's id: such a reply reports failures, it does not say that the tests pass."
+value = "partial test count"
 
 [claim_evidence.msg_claim_instead]
 doc = "Rule 1 advice."
@@ -437,12 +662,180 @@ doc = "Commands (Rust syntax, matched case-sensitively so git's HEAD is not head
 value = ['\b(?:cat|grep|egrep|rg|tail|head|sed\s+-n)\s+[^|;&\n]*\S']
 
 [claim_evidence.figure_re]
-doc = "A figure inside a claim (Rust syntax): a number, thousands commas allowed. Every figure of the held claim's words must appear as a count in the tool output (claim_evidence.output_pass_res, output_fail_res, output_bare_res) for a log read to back it (claim_evidence.log_read_counts); a claim with no figure is not backed by a read."
+doc = "A figure inside a claim (Rust syntax): a number, thousands commas allowed. Every figure of the held claim's words must appear as a count in the tool output (claim_evidence.output_pass_res, output_fail_res, output_bare_res) for a log read to back it (claim_evidence.log_read_counts); a claim with no figure needs a pass verdict (claim_evidence.log_pass_res)."
 value = '\d[\d,]*'
 
+[claim_evidence.log_tests_re]
+doc = "Claims without a figure that a pass verdict in a log read can back (claim_evidence.log_pass_res): tests or a test suite. A build, a lint run or CI is none. Rust syntax, case-insensitive, matched against the claim."
+value = '\b(?:tests?|suite)\b'
+
+[claim_evidence.log_remote_re]
+doc = "Words in the claim's sentence that place its tests on a CI service: a local log then backs nothing ('the tests pass on GitHub', 'the CI suite is green'). Rust syntax, case-insensitive."
+value = '\b(?:ci|github|gitlab|pipeline)\b'
+
+[claim_evidence.log_checks_re]
+doc = "Claims without a figure that the rows of a checks table can back (claim_evidence.check_row_pass_re). Rust syntax, case-insensitive, matched against the claim."
+value = '^checks?\b'
+
+[claim_evidence.check_row_pass_re]
+doc = "A passed row of a checks table as `gh pr checks` prints it: the name, a tab, the state, a tab. A skipped row counts neither way. Rust syntax, case-insensitive."
+value = '(?:^|\n)[^\t\n]+\tpass\t'
+
+[claim_evidence.check_row_open_re]
+doc = "A row of a checks table that failed or has not finished: one such row and the table backs no claim. Rust syntax, case-insensitive."
+value = '(?:^|\n)[^\t\n]+\t(?:fail(?:ed|ure)?|pending|cancel(?:led)?|queued|in_progress|error|timed_out|action_required)\t'
+
+[claim_evidence.log_file_re]
+doc = "A read verb (as in claim_evidence.log_read_res) whose own argument is a log or output file. When such a read is newer than a pass and shows no verdict, the pass is no longer the state of the tests and backs nothing. Rust syntax, case-insensitive."
+value = '\b(?:cat|grep|egrep|rg|tail|head|sed\s+-n)\s+[^|;&\n]*\.(?:log|out|output|txt)\b'
+
+[claim_evidence.verdict_reads]
+doc = "Calls that show a command's output without a shell command: {tool, path_re (optional: the file_path it reads must match)}. They never back a test claim; one that shows a failure or no verdict ends the search for an older pass. Rust syntax, case-insensitive."
+value = [{ tool = "Read", path_re = '\.(?:log|out|output|txt)$' }, { tool = "TaskOutput" }, { tool = "BashOutput" }]
+
+[claim_evidence.read_line_number_re]
+doc = "The line number a file read puts before each line; taken off before the line is judged. Rust syntax."
+value = '^\s*\d+(?:\t|\x{2192})'
+
+[claim_evidence.test_script_res]
+doc = "Commands that run tests or a script: one newer than a pass that shows no verdict ends the search for it (a claim without a figure). Rust syntax, case-insensitive."
+value = [
+  '\b(?:cargo\s+(?:test|nextest)|node\s+--test|(?:npm|pnpm|yarn|bun|deno)\s+(?:run\s+)?test|pytest|jest|vitest|mocha|(?:go|flutter|dart|swift|dotnet|mix)\s+test|gradlew?\s+\S*test|make\s+(?:test|check)|xcodebuild\s[^\n]*\btest|mvn\s[^\n]*\btest|rspec|phpunit)\b',
+  '(?:\b(?:bash|sh|zsh)\s+(?:-[^n\s]\S*\s+)*|(?:^|[;&|(\n]\s*)(?:\./|/?(?:[\w.~-]+/)+))[\w./~-]*\.(?:sh|bash)\b',
+  '\b(?:node|python3?)\s+\S*(?:test|check|verify)\S*\.(?:js|cjs|mjs|py|ts)\b',
+]
+
+[claim_evidence.grep_call_re]
+doc = "One search of a command with its arguments; a quoted argument may hold '|'. Rust syntax."
+value = '\b(?:grep|egrep|fgrep|rg)\b(?:[ \t]+(?:"[^"\n]*"|\x27[^\x27\n]*\x27|[^\s|;&<>"\x27]+))*'
+
+[claim_evidence.shell_word_re]
+doc = "One argument of a command. Rust syntax."
+value = '"[^"\n]*"|\x27[^\x27\n]*\x27|[^\s"\x27]+'
+
+[claim_evidence.grep_pattern_flag_re]
+doc = "A search option whose next argument is a pattern. Rust syntax."
+value = '^(?:-[a-zA-Z]*e|--regexp)$'
+
+[claim_evidence.grep_partial_re]
+doc = "Search options that leave matching lines or parts of them out: a match limit, only the match. Rust syntax."
+value = '(?:^| )-[a-zA-Z]*[mo]|--(?:max-count|only-matching)'
+
+[claim_evidence.grep_count_re]
+doc = "Search options whose output is a count, a file name or nothing, never a line of the file. Rust syntax."
+value = '(?:^| )-[a-zA-Z]*[clLq]|--(?:count|files-with|quiet)'
+
+[claim_evidence.grep_invert_re]
+doc = "The search option that drops the lines the pattern matches. Rust syntax."
+value = '(?:^| )-[a-zA-Z]*v|--invert-match'
+
+[claim_evidence.grep_icase_re]
+doc = "The search option that ignores case. Rust syntax."
+value = '(?:^| )-[a-zA-Z]*i|--ignore-case'
+
+[claim_evidence.grep_extended_re]
+doc = "A search that reads its pattern in extended syntax. Rust syntax, matched against the whole search."
+value = '^(?:egrep|rg)\b|(?:^| )-[a-zA-Z]*[EP]|--(?:extended|perl)-regexp'
+
+[claim_evidence.bre_swap_re]
+doc = "The characters whose meaning basic search syntax swaps: special with a backslash, literal without one. Rust syntax."
+value = '\\?[(){}+?|]'
+
+[claim_evidence.grep_value_flag_re]
+doc = "A search option whose next argument is its value, not a pattern. Rust syntax."
+value = '^(?:-[a-zA-Z]*[ABCmfd]|--(?:include|exclude|max-count|context))$'
+
+[claim_evidence.grep_prefix_re]
+doc = "The 'file:' or 'file:line:' a search puts before a line of several files. Rust syntax."
+value = '^[^\s:]+:(?:\d+:)?'
+
+[claim_evidence.failure_only_samples]
+doc = "Lines that report a failed test and hold no pass: a search whose pattern names a failure (claim_evidence.grep_fail_res) must also match one of them ('passed; 0 failed' selects passing lines only)."
+value = ['FAIL tests/a.test.ts', 'FAILED tests/x::y - AssertionError', 'test b ... FAILED', '# fail 1', 'not ok 3 - b', '  2 failing', '2 failed', 'test result: FAILED. 0 passed; 2 failed']
+
+[claim_evidence.grep_unknown_re]
+doc = "A search pattern that cannot be judged here: it holds a shell variable or a word-boundary escape of grep. Rust syntax."
+value = '\$[A-Za-z_{(0-9]|\\[<>]'
+
+[claim_evidence.substitution_re]
+doc = "A $(...) command substitution without brackets inside: its output goes into another word, not onto the screen by itself. Rust syntax."
+value = '\$\([^()\n]*\)'
+
+[claim_evidence.plain_read_re]
+doc = "A command that shows the lines of a file as they are. Rust syntax."
+value = '(?:^|[;&|(\n])[ \t]*(?:cat|head|tail|sed[ \t]+-n)\b'
+
+[claim_evidence.failure_samples]
+doc = "Lines that report a failed test, in the forms runners write them: an inverted search whose pattern matches one of them would drop failures."
+value = ['FAIL tests/a.test.ts', 'FAILED tests/x::y - AssertionError', 'test b ... FAILED', '# fail 1', 'not ok 3 - b', '  2 failing', 'error: could not compile', 'Tests: 1 failed, 2 passed, 3 total']
+
+[claim_evidence.grep_fail_res]
+doc = "A search pattern that also matches failed tests: it names 'fail', or it is cargo's 'test result' line without the verdict. Rust syntax, case-insensitive."
+value = ['fail', 'test[ .]+result:?["\x27]?$']
+
+[claim_evidence.zero_fail_line_re]
+doc = "A zero fail count on a line of its own ('# fail 0', 'Failures: 0'): a search that shows it selected the fail line too. Rust syntax, case-insensitive."
+value = '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?(?:(?:#|\x{2139})[ \t]*)?(?:fail|failed|failures)[:=]?[ \t]*0[ \t]*(?:[\n\r]|$)'
+
+[claim_evidence.head_tail_re]
+doc = "A command that shows the start, the end or a slice of a file or an output. Rust syntax."
+value = '(?:^|[;&|(\n])[ \t]*(?:head|tail|sed[ \t]+-n)\b'
+
+[claim_evidence.full_summary_res]
+doc = "A runner's summary of the whole run, which also shows its failures: pytest 'N passed in Xs', node '# fail 0', jest / vitest totals, nextest Summary, 'all tests passed', Flutter '+N: All tests passed!', 'N/N passed'. head / tail output without one is only a part. A cargo 'test result' line speaks of one binary and is none. Rust syntax, case-insensitive."
+value = [
+  '\b[1-9][\d,]*[ \t]+passed\b[^\n]*[ \t]in[ \t]+[\d.]+s',
+  '(?:#|\x{2139})[ \t]+fail[ \t]+0\b',
+  '\btests:?[ \t]+[^\n]*\bpassed\b[^\n]*(?:\btotal\b|\(\d[\d,]*\))',
+  '\bsummary[ \t]+\[[^\]\n]*\][^\n]*\btests?[ \t]+run:',
+  '\ball[ \t]+tests[ \t]+passed\b',
+  '\b\d[\d,]*[ \t]*/[ \t]*\d[\d,]*[ \t]+(?:tests?[ \t]+)?passed\b',
+]
+
+[claim_evidence.check_row_re]
+doc = "A row of a checks table: the name, a tab, the state, a tab. Rust syntax."
+value = '^[^\t]+\t[a-z_]+\t'
+
+[claim_evidence.check_name_skip_re]
+doc = "Words in or before a check claim that name no particular check. Rust syntax, case-insensitive, matched against one word."
+value = '^(?:checks?|is|are|now|all|still|green|passing|passes|passed|the|a|an|both|its|that|this|ci|pr|github|gh|required|status|every|one|two|three|four|five|these|those|our|my|remaining|other|named|called)$'
+
+[claim_evidence.log_pass_res]
+doc = "A pass line of a test runner that backs a test claim without a figure (claim_evidence.log_read_counts): it stands at the start of a line, after at most one 'name:' (a file name of grep, 'run-all:', 'Tests:'), with a count above 0 or the words 'all tests passed' alone on the line. So the session's own note ('- all tests passed on the TV') is none. pytest '1816 passed, 2 skipped in 349.77s', jest, vitest, mocha, node '# pass 57', cargo, nextest, Flutter '+57: All tests passed!', '57/57 passed'. Rust syntax, case-insensitive."
+value = [
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?(?:=+[ \t]+)?(?:tests[ \t]+)?(?:\d+[ \t]+(?:skipped|todo),[ \t]+)*[1-9][\d,]*[ \t]+(?:tests?[ \t]+)?pass(?:ed|ing)(?:,[ \t]*\d+[ \t]+(?:skipped|warnings?|deselected|xfailed|xpassed|total|subtests[ \t]+passed))*(?:[ \t]+in[ \t]+[\d.]+[a-z]*)?(?:[ \t]+\([^()\n\r]*\))?[ \t=]*(?:[\n\r]|$)',
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?[1-9][\d,]*[ \t]*/[ \t]*\d[\d,]*[ \t]+(?:tests?[ \t]+)?passed[.!]?[ \t]*(?:[\n\r]|$)',
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?(?:#|\x{2139})[ \t]+pass[ \t]+[1-9]',
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?test[ \t]+result:[ \t]+ok\.[ \t]+[1-9][\d,]*[ \t]+passed\b',
+  '(?:^|[\n\r])[ \t]*summary[ \t]+\[[^\]\n\r]*\][ \t]+\d[\d,]*[ \t]+tests?[ \t]+run:[ \t]+[1-9][\d,]*[ \t]+passed(?:,[ \t]*\d+[ \t]+skipped)?[ \t]*(?:[\n\r]|$)',
+  '(?:^|[\n\r])[ \t]*(?:\d+:\d+[ \t]+)?\+[1-9][\d,]*(?:[ \t]+~\d[\d,]*)?:[ \t]+all[ \t]+tests[ \t]+passed!',
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?all[ \t]+tests[ \t]+passed[.!]?[ \t]*(?:[\n\r]|$)',
+]
+
+[claim_evidence.log_fail_res]
+doc = "Text of an output that shows a failure without a count (beside claim_evidence.output_fail_res): a line that opens with FAIL, FAILED or an error, 'test b ... FAILED', 'not ok 3', 'some tests failed', a non-zero exit code, a crash. A count of 0 ('Failures: 0', '# fail 0') and a file name with 'fail' in it are none. Such an output, or a later one, backs no test claim without a figure. Rust syntax, case-insensitive."
+value = [
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?(?:fail|failed|failure)(?:[ \t]*(?:[\n\r]|$)|[ \t:]+[^\s0:=])',
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?error(?:\[\w+\])?(?::[ \t]*[a-z]|[ \t]+[\w./-]+\.py\b)',
+  '\.\.\.[ \t]*failed\b',
+  '\bnot[ \t]+ok\b',
+  '\b(?:some|the|\w+\x27s)[ \t]+(?:tests?|suite|gate|build|run)[ \t]+failed\b',
+  '\btest[ \t]+result:[ \t]+failed\b',
+  '\b(?:rc|exit|exit[ _]code|exited[ \t]+with(?:[ \t]+code)?)[ \t]*[=:]?[ \t]*[1-9]',
+  '\btraceback[ \t]+\(most\b|\bpanicked[ \t]+at\b|\bsegmentation[ \t]+fault\b|\bcommand[ \t]+not[ \t]+found\b',
+]
+
+[claim_evidence.log_word_re]
+doc = "One word of a claim's sentence when its loose numbers are looked for: brackets and emphasis marks are no part of it. Rust syntax."
+value = '[^\s()*]+'
+
+[claim_evidence.log_word_figure_re]
+doc = "A word that is a plain number ('1,576', '148'), never a version, a hash, a time or '#12'. For a claim without a figure of its own, the ones before it in its clause must be pass counts of the log read that backs it, the ones after it must stand in that output. Rust syntax."
+value = '^\d[\d,]*[.,:;!?]*$'
+
 [claim_evidence.ratio_re]
-doc = "A pass ratio in tool output ('57/57 passed', '57 of 60 tests green', 'passed: 57/60'; Rust syntax, case-insensitive, one line). The guard compares its two numbers: equal, it is a clean pass of that many; unequal, it backs neither number as a pass count, only the same ratio."
-value = '\b\d[\d,]*[ \t]*(?:/|(?:out[ \t]+)?of)[ \t]*(?:the[ \t]+)?\d[\d,]*[ \t]+(?:(?:unit|integration|e2e)[ \t]+)?(?:tests?[ \t]+)?(?:(?:are|is|now|all)[ \t]+)*(?:pass(?:es|ed|ing)?|green)\b|\b(?:passed|passing|pass)[:=]?[ \t]*\d[\d,]*[ \t]*/[ \t]*\d[\d,]*\b'
+doc = "A pass ratio in tool output ('57/57 passed', '57 of 60 tests green', '57/60 node tests pass', 'passed: 57/60'; Rust syntax, case-insensitive, one line). The guard compares its two numbers: equal, it is a clean pass of that many; unequal, it backs neither number as a pass count, only the same ratio."
+value = '\b\d[\d,]*[ \t]*(?:/|(?:out[ \t]+)?of)[ \t]*(?:the[ \t]+)?\d[\d,]*[ \t]+(?:(?:unit|integration|e2e)[ \t]+)?(?:(?:[a-z][\w-]*[ \t]+)?tests?[ \t]+)?(?:(?:are|is|now|all)[ \t]+)*(?:pass(?:es|ed|ing)?|green)\b|\b(?:passed|passing|pass)[:=]?[ \t]*\d[\d,]*[ \t]*/[ \t]*\d[\d,]*\b'
 
 [claim_evidence.helper_result_tools]
 doc = "Tools whose non-error result text is also searched for test evidence (claim_evidence.log_read_counts): a helper agent that ran the tests reports the runner's own line. A figure is backed only by a strict runner line (claim_evidence.helper_runner_res) with the same number, in a result that shows no failure count; prose such as 'tests pass' is never evidence."
@@ -528,12 +921,16 @@ doc = "Files whose edit is no change to the work: anti-hall's own progress, hist
 value = ['(?:^|/)\.anti-hall/(?:progress|history|handovers)/', '^/(?:private/)?tmp/', '^/(?:private/)?var/folders/', '/scratchpad/']
 
 [claim_evidence.note_origins]
-doc = "The origin kinds the host writes on a row another agent caused: notice = a task notice, mail = a message of a peer session or agent. Only the host's origin marks such a row; its text never does."
+doc = "The origin kinds the host writes on a row another agent caused: notice = a task notice, mail = a message of a peer session or agent. Only the host's origin marks such a row; its text never does, except the banner of Orca mail (claim_evidence.orca_mail_re), for which the host writes no origin."
 value = { notice = "task-notification", mail = "peer" }
 
 [claim_evidence.note_needles]
 doc = "Text a transcript line of such a row holds (the line filter of the read; claim_evidence.note_origins)."
-value = ['"kind":"task-notification"', '"kind":"peer"']
+value = ['"kind":"task-notification"', '"kind":"peer"', 'From: ORCA_SESSION_ID:']
+
+[claim_evidence.orca_mail_re]
+doc = "The banner line Orca puts at the very start of a message it delivers as a user row or a queued prompt. Such a row is peer mail (claim_evidence.sw_orca_mail) of a sender whose name cannot be read: it backs a count only when the reply attributes it to a role ('the server lane'), never to a name. The same text in a command's output, inside a prompt or in the reply is no mail. Rust syntax."
+value = '\A\s*\x{2500}{2,}\s*From:\s*ORCA_SESSION_ID:\S[^\n]*\n'
 
 [claim_evidence.notice_id_re]
 doc = "The task id of a notice (the agent id of a helper). The first match counts: the host writes it before the agent's own words. Rust syntax."
@@ -559,28 +956,118 @@ value = ["name", "subagent_type", "description"]
 doc = "Markup taken out of a notice or mail before its counts are read ('**57** tests pass'). Rust syntax."
 value = '[*_\x60]+'
 
+[claim_evidence.note_read_res]
+doc = "Commands that read another agent's message from a mailbox or a pull request. Their output backs a counted relay as a note of an unnamed sender. Matched against one piece of the command, after claim_evidence.note_read_prefix_re is taken off; every other piece must match note_read_quiet_re or, after a pipe, note_read_filter_res. Empty list: no command output is a note. Rust syntax."
+value = [
+  '^(?:\S*/)?ah-engine[ \t]+mesh[ \t]+(?:inbox|read)\b',
+  '^(?:\S*/)?orca[ \t]+orchestration[ \t]+(?:check|inbox)\b',
+  '^(?:\S*/)?gh[ \t]+(?:(?:-R|--repo)[ \t]+\S+[ \t]+)?pr[ \t]+(?:view|checks)\b',
+  '^(?:\S*/)?gh[ \t]+api[ \t]+.*\bcomments\b',
+]
+
+[claim_evidence.note_read_not_res]
+doc = "A command that matches one of these is no read of a message: it substitutes or feeds text in, writes through gh api, or spells a result in a quoted argument of its own. Matched against the whole command. Rust syntax, case-insensitive."
+value = [
+  '\$\(|\x60|<<|<\(',
+  '\bgh[ \t]+api\b[^\n]*[ \t](?:-[fFX]|--(?:raw-)?field|--input|--method)',
+  '["\x27][^"\x27\n]*\d[^"\x27\n]{0,30}\b(?:pass(?:es|ed|ing)?|green|tests?)\b',
+]
+
+[claim_evidence.note_read_drop_re]
+doc = "Parts of a command taken out before it is cut into pieces: redirects that show nothing else, and line continuations. Rust syntax."
+value = '\d*>&\d+|\d*>>?[ \t]*/dev/null|<[ \t]*/dev/null|\\\n'
+
+[claim_evidence.note_read_piece_re]
+doc = "One piece of a command: everything up to an unquoted ';', '&', '|' or line end. Rust syntax."
+value = '(?:"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27|\\.|[^;&|\n"\x27\\])+'
+
+[claim_evidence.note_read_gap_re]
+doc = "What may stand between two pieces; anything else (an open quote) and the command is no read. Rust syntax."
+value = '^[\s;&|]*$'
+
+[claim_evidence.note_read_prefix_re]
+doc = "A timeout or environment assignment in front of a command. Rust syntax."
+value = '^(?:(?:timeout[ \t]+\d+[smh]?|[A-Za-z_]\w*=[^ \t"\x27]*)[ \t]+)+'
+
+[claim_evidence.note_read_quiet_re]
+doc = "A piece that cannot print a test result and may stand beside a read: a change of directory, an assignment, a pause, a comment, the time, the folder, the uptime, git status or git ls-remote. Rust syntax."
+value = '^(?:cd(?:[ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t]+))?|(?:export[ \t]+)?[A-Za-z_]\w*=(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t"\x27]*)|sleep[ \t]+\d+|set[ \t]+[-+]\w+(?:[ \t]+pipefail)?|true|#.*|pwd|uptime|date(?:[ \t]+(?:-u|\+%[\w:%-]+|\+"%[\w%: -]*"|\+\x27%[\w%: -]*\x27))*|git(?:[ \t]+-C[ \t]+[^ \t]+)?[ \t]+(?:status(?:[ \t]+-[-\w]+)*|ls-remote(?:[ \t]+[\w./-]+)*))$'
+
+[claim_evidence.note_read_filter_res]
+doc = "A piece that only picks from what is piped into it and names no file. Rust syntax."
+value = [
+  '^(?:head|tail)(?:[ \t]+-[nc]?[ \t]*\+?\d+)*$',
+  '^(?:grep|egrep)(?:[ \t]+-[A-Za-z]+(?:[ \t]+\d+)?)*[ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t"\x27-][^ \t]*)$',
+  '^jq(?:[ \t]+-[rcMSe]+)*[ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|\.[^ \t]*)$',
+  '^cut(?:[ \t]+-[dfc][ \t]*(?:"[^"]*"|\x27[^\x27]*\x27|[\d,-]+))+$',
+  '^sed[ \t]+-n[ \t]+(?:"[\d,$p ]+"|\x27[\d,$p ]+\x27|[\d,$p]+)$',
+  '^(?:sort|uniq)(?:[ \t]+-[a-z]+)*$',
+]
+
+[claim_evidence.note_read_escape_re]
+doc = "An escaped line break or tab in JSON output, read as a line break before counts are looked for. Rust syntax."
+value = '\\[nrt]'
+
 [claim_evidence.note_count_res]
 doc = "Where a figure in another agent's words is a pass count, beside claim_evidence.output_pass_res and the claim row's own pattern: '57 node tests pass', 'all 57 pass', '57 green'. The first number of a match is the count. Rust syntax, case-insensitive, matched line by line."
 value = [
   '\b\d[\d,]*[ \t]+(?:[\w-]+[ \t]+)?(?:tests?|checks?|cases|specs)[ \t]+(?:(?:are|is|now|all)[ \t]+)*(?:pass(?:es|ed|ing)?|green)\b',
   '\b\d[\d,]*[ \t]+(?:pass|green)\b',
+  '\+\d[\d,]*[ \t]+all[ \t]+passed\b',
 ]
 
+[claim_evidence.note_fail_res]
+doc = "Words of another agent's message that report a failure, beside the failed-run lines and counts (claim_evidence.log_fail_res, output_fail_res). One such word and the message backs no role's tests. Rust syntax, case-insensitive."
+value = ['\bfail(?:s|ed|ing|ures?)?\b', '\bnot\s+(?:all\s+)?(?:pass(?:ing|ed)?|green)\b', '\b(?:is|are|went|still)\s+red\b', '\b(?:aborted|broken)\b']
+
+[claim_evidence.note_zero_fail_re]
+doc = "Uses of 'fail' in another agent's message that report no failure: a zero count, 'no failures', or a design term ('fail-open'). Taken out before claim_evidence.note_fail_res and note_still_fail_res are read. Rust syntax, case-insensitive."
+value = '\b(?:0|no|zero|none|nothing)\s+(?:(?:tests?|of\s+them|has|have)\s+)?fail(?:s|ed|ing|ures?)?\b|\bfail(?:s|ed|ing|ures?)?\s*[:=]?\s*0\b|\bfail[- ](?:open|closed|safe|fast)\b'
+
+[claim_evidence.note_earlier_fail_res]
+doc = "A failure of an earlier run in another agent's words, taken out before its 'all' or N of N count is judged: a piece that opens a sentence, line or bullet with RED first / RED before (it ends at '.', ',', ';' or the line end), or 'the test failed before the fix'. A piece that holds a fail count is taken out only when a pass count follows it. Rust syntax, case-insensitive."
+value = [
+  '(?:^|[.!?;>\n])[ \t]*(?:[-*][ \t]+)?RED[ \t]+(?:first|before)\b[^.;,\n]*',
+  '\btests?[ \t]+fail(?:s|ed)?[ \t]+(?:before|without)[ \t]+(?:the|this|its|my)[ \t]+(?:fix|change|patch)\b',
+]
+
+[claim_evidence.note_earlier_not_re]
+doc = "A piece matched by claim_evidence.note_earlier_fail_res that holds one of these words says more than the earlier run and stays. Rust syntax, case-insensitive."
+value = '\b(?:pass\w*|green|still|now|but|after|again|and|is|are|others?|more)\b|\+\d'
+
+[claim_evidence.note_still_fail_res]
+doc = "A statement of another agent that tests fail now, or a runner's line of a failed test, which no 'all' or N of N count survives (beside a fail count, claim_evidence.output_fail_res, and an unequal ratio). Rust syntax, case-insensitive."
+value = [
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?(?:fail|failed)(?:[ \t]*(?:[\n\r]|$)|[ \t:]+[^\s0:=])',
+  '\.\.\.[ \t]*failed\b',
+  '(?:^|[\n\r])[ \t]*not[ \t]+ok\b',
+  '\bstill[ \t]+(?:fail(?:s|ing)?|red|broken|not[ \t]+(?:passing|green))\b',
+  '\b(?:is|are|remains?|stays?)[ \t]+(?:now[ \t]+)?(?:failing|red|broken)\b',
+  '\b(?:tests|specs|checks|cases|they|some|\d+|one|two|three|four|five)[ \t]+fail\b',
+  '\b(?:test|spec|check|case|suite|one|1)[ \t]+fails\b',
+  '\b(?:one|two|three|four|five|six|seven|eight|nine|ten|some|several)[ \t]+(?:of[ \t]+(?:the[ \t]+|them[ \t]+)?)?(?:tests?[ \t]+)?(?:failed|failures?)\b',
+  '\bnot[ \t]+(?:all[ \t]+)?(?:pass(?:ing|ed)?|green)\b|\b(?:do|does)(?:[ \t]+not|n.t)[ \t]+(?:all[ \t]+)?pass\b',
+]
+
+[claim_evidence.all_claim_re]
+doc = "A claim that says nothing was left out ('all 317 tests passed'): the message that backs its count must report no failure that still stands (claim_evidence.note_still_fail_res). Rust syntax, case-insensitive, matched against the claim's clause up to the claim's end."
+value = '\ball\b'
+
 [claim_evidence.attribution_filler_re]
-doc = "Words of an attribution (claim_evidence.attribution_res) that name nobody. Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:the|a|an|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?)$'
+doc = "Words of an attribution (claim_evidence.attribution_res) that name nobody, adverbs included ('the worker also reports'). Rust regular expression, case-insensitive, matched against one whole word."
+value = '^(?:the|a|an|its|their|that|this|own|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?|as|from|says?|said|states?|stated|claims?|claimed|relays?|replied|replies|wrote|writes|mailed|messaged|sent|confirms?|confirmed|mails?|messages?|notes?|reply|summary|handover|also|now|just|then|again|already|still|too|since|later|finally|separately|independently|subsequently|additionally|further|likewise|similarly|currently|today)$'
 
 [claim_evidence.possessive_re]
 doc = "The possessive ending dropped from a word of an attribution before it is compared with a sender's name ('Hopper's'). Rust regular expression."
 value = '[\x27\x{2019}]s$'
 
 [claim_evidence.attribution_role_re]
-doc = "A bare role word of an attribution: it names no particular agent, so any agent's notice or mail may carry the count. Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)$'
+doc = "A bare role word of an attribution: it names no particular agent, so any agent's notice or mail may carry the count. The same role words as claim_evidence.relay_res, relay_after_res and role_tests_before_re. Rust regular expression, case-insensitive, matched against one whole word."
+value = '^(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)$'
 
 [claim_evidence.attribution_role_part_re]
 doc = "A name built on a role word ('AH-worker', 'lane-busy', 'lane-reported'): when no sender carries that name, it is read as the bare role. Rust regular expression, case-insensitive, matched against one whole word."
-value = '(?:^|-)(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex)(?:-|$)'
+value = '(?:^|-)(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:-|$)'
 
 [claim_evidence.attribution_none_re]
 doc = "An attribution that names no other agent ('today's run', 'its results', 'let's run', 'reported by me'). Rust regular expression, case-insensitive, matched against the attribution."
@@ -1233,7 +1720,7 @@ doc = "A proven closer's stop (the Primary, or the agent of the workspace that s
 value = "worker {id} is not idle, so its tab stays open: {why} Do now: wait for its turn to end, then run `ah-engine agents stop {id}` again."
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	40340	1f08a46b0de83be9a6680517639c83170e14cfc7cf37ef652ae196c57fecd302
+codex_handover.toml	40841	f107199f10f57ca52bcd46619115252358ec70f40e3dfbe79d8ba664bdf17e22
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -1253,9 +1740,9 @@ value = "SessionStart"
 doc = "The guard id the availability messages answer to."
 value = "codex-availability"
 
-[codex_handover.avail_instead]
-doc = "Advice line of the availability tip."
-value = "use Codex for correctness review."
+[codex_handover.avail_told_prefix]
+doc = "Per-session record of what the availability check already told, so each state is told once."
+value = "codex-availability-told"
 
 [codex_handover.avail_note_instead]
 doc = "Advice of the unavailability warning; {tier} is where to route the review."
@@ -1283,7 +1770,7 @@ value = "a lower gpt tier"
 
 [codex_handover.avail_what]
 doc = "Headline of the availability tip when the Codex binary is on PATH."
-value = "Codex binary detected on PATH (per a SessionStart PATH probe)."
+value = "Codex binary detected on PATH (for information only; not proof it is signed in)."
 
 [codex_handover.avail_why]
 doc = "Reason line of the availability tip."
@@ -1903,6 +2390,10 @@ value = "    … +{count} more"
 doc = "Heading of one user message; {i} and {ts}."
 value = "### {i}{ts}"
 
+[codex_handover.snap_other]
+doc = "Snapshot line when the handover the resume points at belongs to another session (reference only); {path} is this session's own snapshot."
+value = "Pre-compaction snapshot of this session: {path} -- git state, task-list snapshot and the last user messages, saved mechanically by anti-hall's PreCompact hook. Reference only: it matters only if this session continues the work it describes."
+
 [codex_handover.snap_newer]
 doc = "Snapshot line when the snapshot is newer than the handover; {path}."
 value = "Pre-compaction snapshot (newer than the handover): {path} -- anti-hall's PreCompact hook saved it mechanically right before compaction (git state, task-list snapshot, the last user messages verbatim). Work happened AFTER the handover was written: read this snapshot right after the handover to catch up, and carry any session rules quoted in its user messages forward."
@@ -1953,10 +2444,10 @@ value = " · "
 
 [codex_handover.snaponly_instead]
 doc = "Advice line when only a snapshot exists."
-value = "read the snapshot before continuing."
+value = "Read {path} before continuing."
 
 [codex_handover.snaponly_what]
-doc = "Headline when only a snapshot exists; {path} and {written}."
+doc = "Headline when only a snapshot exists; {written}. The path is in the order."
 value = "a snapshot exists, but no session handover was saved."
 
 [codex_handover.snaponly_why]
@@ -2170,13 +2661,13 @@ doc = "Stable signal for a Codex clear that has reached its compaction fallback.
 value = "codex_clear_stalled"
 |AH-END
 |AH-ENTRY-0
-codex_scripts.toml	2324	78b7962625cc184e087fbc529e63459c44c41703ae0c3df950609804619ebb1e
+codex_scripts.toml	4674	ed47e0dab9acf4db7ce2641f810c87c35b3cdddddb8cc1f1c9d181b2284a7164
 # ah-engine shipped defaults for the two Codex-only helper scripts as engine verbs (v1.0 lane L16): `codex-limit-status` and `codex-activate`. Format: see
 # the header of engine.toml. The logic is the plugin script `engine/logic/rules/codex-scripts.js`; the bucket fields, the usage
-# cache path, the account files and the snapshot-age bound it reads are the ctxbudget.* keys of ctxbudget.toml.
+# snapshot files, the account files and the snapshot-age bound it reads are the ctxbudget.* keys (ctxbudget.toml, omc_coexist.toml).
 
 [cmd.codex-limit-status]
-doc = "Print whether limit conservation is active, as JSON (active, reason, weekly, fiveHour, sonnetWeekly, source, stale, resetsAt): the Codex skill anti-hall-context-conserve runs it. Same decision as the limit-conserve-inject hook: the limitConserve.mode setting (on, off, auto), else the OMC usage cache with the threshold, the reset-aware and snapshot-age rules and the account-switch guard. Read-only apart from the account-switch state file the hook keeps current. Fail-open: an unreadable cache is inactive."
+doc = "Print the current usage figures and whether limit conservation is active, as JSON (active, reason, weekly, fiveHour, sonnetWeekly, source, stale, resetsAt, weeklySource, weeklyAgeMs, weeklyResetsAt, readings): the Codex skill anti-hall-context-conserve runs it. Reads the configured usage snapshots and the host figure (ctxbudget.usage_host_file); a reading older than ctxbudget.usage_max_stale_ms or of a window that has reset is listed but not used; of the readings of one window the higher figure wins. The age is that of the snapshot's stamp. Conservation follows limitConserve.mode (on, off, auto) and threshold on those figures, with the account-switch guard. Read-only apart from the account-switch state file the hook keeps current. Fail-open: no usable reading is inactive. Every figure above is Claude's. `codex` (usedPercent, windowMinutes, resetsAt, ageMs, stale, source, windows) is Codex's own usage, read from the newest rate_limits record of the rollout files under the Codex home; it is left out when no such record is found, is stale when its window has reset or it is older than codex_scripts.codex_stale_ms, and never changes `active`."
 value = { args = "", read_only = true, status = "implemented" }
 
 [cmd.codex-activate]
@@ -2188,7 +2679,64 @@ doc = "The plugin script that holds the logic of both verbs (`script::call_fn`):
 value = { script = "rules/codex-scripts", status = "limitStatus", activate = "activate" }
 
 [codex_scripts.stale_ms]
-doc = "A usage-cache snapshot older than this is reported stale; the reading is still evaluated."
+doc = "A weekly reading older than this is reported stale; the reading is still evaluated."
+value = 900000
+unit = "ms"
+
+[codex_scripts.reset_match_ms]
+doc = "Two usage readings belong to the same window when their reset times differ by at most this."
+value = 60000
+unit = "ms"
+
+[codex_scripts.sessions_dir]
+doc = "Codex's rollout folder under the Codex home (omc_coexist.omx_home_env, else omc_coexist.omx_codex_dir under the home directory), holding <year>/<month>/<day> folders."
+value = "sessions"
+
+[codex_scripts.rollout_prefix]
+doc = "File name prefix of a Codex rollout file."
+value = "rollout-"
+
+[codex_scripts.rollout_ext]
+doc = "File name ending of a Codex rollout file."
+value = ".jsonl"
+
+[codex_scripts.rollout_marker]
+doc = "Text a rollout line must hold to be parsed for Codex's usage figures."
+value = '"rate_limits"'
+
+[codex_scripts.rollout_limit_id]
+doc = "The limit_id of Codex's own usage limit in a rate_limits record; a record naming another is skipped."
+value = "codex"
+
+[codex_scripts.rollout_depth]
+doc = "Folder levels under the sessions folder down to a day folder (year, month, day)."
+value = 3
+min = 1
+
+[codex_scripts.rollout_day_dirs]
+doc = "Newest day folders searched for rollout files (a resumed session keeps writing into the folder of the day it began)."
+value = 7
+min = 1
+
+[codex_scripts.rollout_files]
+doc = "Most rollout files read, newest first by modification time."
+value = 12
+min = 1
+
+[codex_scripts.rollout_tail_bytes]
+doc = "Bytes read from the end of a rollout file."
+value = 131072
+min = 4096
+unit = "bytes"
+
+[codex_scripts.rollout_line_max_bytes]
+doc = "A rollout line longer than this is skipped."
+value = 65536
+min = 1024
+unit = "bytes"
+
+[codex_scripts.codex_stale_ms]
+doc = "A Codex usage record older than this is reported stale."
 value = 900000
 unit = "ms"
 
@@ -2209,7 +2757,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	66215	14b631d6a3dedd9a5753ed48e28b4d75bcd5026bc2417e444d720e585fcd7ee4
+command.toml	68461	12f4ec085fbadb7fb82e0ad7c00a7c22530551048096720179501067d69b7a93
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2771,6 +3319,45 @@ value = ["/tmp", "/private/tmp"]
 doc = "Test harness only: the directory a golden case's home is laid out in when the temp dir sits inside a command.tmp_fixed_roots root (a home in a tmp root would silence every file-changing case)."
 value = "/var/tmp"
 
+[command.scratch_path_res]
+doc = "Regex sources (on the absolute path, links resolved) of session scratch folders outside the system temp folders that a read-only role may write to, next to workdetect.scratchpad_path: the scratch folder Orca gives each chat."
+value = ['/orca/chat-scratch/[0-9a-f]{16,}/']
+
+[command.scratch_setter_words]
+doc = "Shell words that only set or clear the variables they name. A read-only role's command may hold them next to a scratch write: the guard reads through no variable named by one."
+value = ["for", "read", "unset", "mapfile", "readarray", "getopts"]
+
+[command.scratch_known_subs]
+doc = "Substitutions whose output the guard can stand in for when it judges where a read-only role writes: regex source on the text between `$(` and `)`, and the value ({tmp}: the temp folder, {1}: the first group). Any other substitution makes the path that holds it unknown."
+value = [
+  { re = '^mktemp(?:\s+-d)?$', value = "{tmp}/tmp.XXXXXXXXXX" },
+  { re = '^mktemp\s+(?:-d\s+)?(/[A-Za-z0-9_./-]*X{3,}[A-Za-z0-9_.-]*)$', value = "{1}" },
+  { re = '^mktemp\s+(?:-d\s+)?-t\s+([A-Za-z0-9_-]+(?:\.X+)?)$', value = "{tmp}/{1}" },
+  { re = '^date(?:\s+-u)?\s+[\x22\x27]?\+[\x22\x27]?[A-Za-z0-9%:_-]+[\x22\x27]?$', value = "0" },
+]
+
+[command.scratch_value_re]
+doc = "Regex source of the value of a shell variable a read-only role's scratch write may go through, next to edit_guard.scratch_value_re: a plain literal that may start with another such variable; a space counts only inside quotes."
+value = '(?:\$[A-Za-z_]\w*(?![\w{]))?[A-Za-z0-9_./:@%+,= -]*'
+
+[command.scratch_max_texts]
+doc = "Most texts (the command and each substitution in it) the guard reads to judge a read-only role's command; one with more gets no scratch exemption."
+value = 64
+unit = "texts"
+min = 1
+
+[command.scratch_dir_verbs]
+doc = "Commands that leave an existing folder as it is, so naming one in scratch space is no change to it."
+value = ["mkdir"]
+
+[command.role_git_subcommands]
+doc = "git subcommands a read-only role may not run anywhere: they publish or record a change."
+value = ["commit", "push"]
+
+[command.role_git_dry_flags]
+doc = "Options that make a subcommand of command.role_git_subcommands change nothing."
+value = ["--dry-run"]
+
 [command.scratch_uid_prefix]
 doc = "Prefix of the per-user directory under a tmp root that holds session scratchpads."
 value = "claude-"
@@ -3147,7 +3734,7 @@ value = "read the inbox through the mesh CLI, or add the host's peek flag (a bar
 
 [command.msg_hostcmd_consuming_instead_peek]
 doc = "msg_hostcmd_consuming_instead on a host with a command.hostcmd_peek_hint (Orca), also for an entry that names a flag: the one consuming form the guard accepts, the caller's own mailbox (without --terminal it is the caller's). It must stay short enough to be shown beside the details link (T-1170); the rest is in msg_hostcmd_consuming_detail_peek."
-value = "run `orca orchestration check --json --full` by itself for your own mail."
+value = "run `orca orchestration check --json --full` by itself, no `cd ... &&` first."
 
 [command.msg_hostcmd_consuming_detail_peek]
 doc = "Saved-details line beside msg_hostcmd_consuming_instead_peek: how that command must be run, and the safe form for any other mailbox. {peek} is that safe command."
@@ -3433,454 +4020,4 @@ value = { kind = "counter", unit = "blocks", labels = ["kind"] }
 [command.codex_worker_mail]
 doc = "Mail sent with a parent chat id would falsely identify a worker as that chat. Only an Orca lead may use its inherited session sender."
 value = { verbs = ["orchestration send", "orchestration reply", "orchestration dispatch"], what = "This Codex worker inherited an Orca chat sender.", why = "Mail would appear under the launching chat’s identity.", instead = "Return the result to the lead. Launch workers with ORCA_AGENT_SESSION_ID unset and use a separate Orca chat for an independent sender." }
-|AH-END
-|AH-ENTRY-0
-commands.toml	35883	8900419108ff93ae6fad2e4d11ec46d2d89fc08e9f8b8fa1a64ded622169f791
-# ah-engine shipped command registry data (D50, D53). Format: see the header of engine.toml.
-#
-# Every command the binary understands has an entry here and a handler in code; a test keeps the two in step.
-# `read_only` marks a command that never changes state (an agent can run it freely; command-guard will
-# allowlist exactly these); `status` is `implemented` or `planned (D-n)` (a planned command is registered so the
-# generated reference lists it, and running it says so). `read_only_args` marks the read-only forms of a command that otherwise changes
-# state: the first non-flag arguments ("" = none) whose runs write nothing; `read_only_flags` does the same for a flag (`--db`). A read-only run also writes no telemetry, so it cannot create
-# the state directory. Every command accepts `--json`.
-
-[cmd.serve]
-doc = "Run the resident daemon in the foreground (the client starts it detached when needed)."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.hook]
-doc = "The hook client: read one hook payload from stdin, ask the daemon, print the answer; falls back to the Node hook given by --fallback. With --event it is the per-event dispatcher: it runs every hook entry hooks.json registers for that event and tool, built-in checks in the engine and the rest as their Node hooks (--fallback-map overrides their commands), and combines the results the way the host would."
-value = { args = "[--fallback <hook.js>] | --event <Event> [--tool <Tool>] [--host claude|codex] [--fallback-map <file>]", read_only = false, status = "implemented" }
-
-[cmd.status]
-doc = "Show the daemon's state: version, uptime, memory, counters, breaker and crash-loop state, rules, and a headline summary of what it did."
-value = { args = "[--memory] [--threads] [--migration]", read_only = true, status = "implemented" }
-
-[cmd.metrics]
-doc = "Show the engine's metrics: counters, gauges and latency percentiles, optionally for one check; with --rollup, the stored rollups of one resolution (minute, hour), optionally for the last --since seconds."
-value = { args = "[--check <name>] [--rollup <resolution> [--since <s>]]", read_only = true, status = "implemented" }
-
-[cmd.impact]
-doc = "Show everything the engine affected: blocks by reason, warnings, context injected, fallbacks, and labelled savings estimates, including the NET of model-routing savings minus what injection and Jev cost (D77)."
-value = { args = "[--kind <kind>] [--project <hash>] [--window <7d>]", read_only = true, status = "implemented" }
-
-[cmd.telemetry]
-doc = "Telemetry (D78): `summary` (invocations, outcomes, latency and injected bytes per hook and check), `events` (routing, spawn, Jev and spill events), `rollup` (move complete days into archive.db and apply the retention), `actions [feature]` (what the acting features did and got wrong: action counts, success rate, mistake signals and mistake rate; `--mistake <feature> <action> <target> <kind>` records one the engine cannot see, such as a dismissed escalation). Local only."
-value = { args = "[summary|events|rollup|actions [feature]] [--window <7d>] [--kind <k>] [--limit <n>] [--mistake <feature> <action> <target> <kind>]", read_only = false, read_only_args = ["", "summary", "events", "rollup", "actions"], status = "implemented" }
-
-[cmd.docs]
-doc = "Print the generated reference: every command, setting, metric, impact kind, check and error code. `--out <file>` writes it atomically and only when something was generated (a failed run never leaves an empty file); with no text it exits 70 and prints why."
-value = { args = "[--format md|skill|skill-list] [--host <host>] [--name <path>] [--out <file>]", read_only = true, status = "implemented" }
-
-[cmd.gen-hooks]
-doc = "Print a file generated from the dispatch table (D87): the thin hooks.json (one trigger per event), the per-hook registry, the wrapper's fallback list or its fallback map, for one host."
-value = { args = "--host claude|codex [--kind hooks|registry|list|map]", read_only = true, status = "implemented" }
-
-[cmd.check]
-doc = "Run one built-in check in-process on a hook payload from stdin, the way the hook path runs it (used by the parity harness). Not read-only: a stateful check keeps its own state and counters in the state directory."
-value = { args = "<name>", read_only = false, status = "implemented" }
-
-[cmd.capacity-hashes]
-doc = "Read-only: print the current sha256 of each file on the capacity-hold trusted-scripts list (dispatch.capacity_hold script.trusted) with its state (trusted, changed, missing), found from the repo root of the current directory; any path given is hashed too, with the entry to paste into the list. The list is never refreshed by itself."
-value = { args = "[<path>...] [--json]", read_only = true, status = "implemented" }
-
-[cmd.version]
-doc = "Print the version this build reports."
-value = { args = "", read_only = true, status = "implemented" }
-
-[cmd.ctl]
-doc = "Send a control verb (with its arguments) to the daemon: ping, reload, stop, status, or profile (switch per-check CPU and allocation profiling on for a limited time, off, or report it)."
-value = { args = "<ping|reload|stop|status|profile on [sample|full] [--for <dur>]|profile off|profile status>", read_only = false, status = "implemented" }
-
-[cmd.proc]
-doc = "Dashboard process actions by pid, audited: `list` shows the engine family's records (the wake watchers and the web server), `status <pid>` reads one, `stop <pid> --confirmed` sends SIGTERM and `restart <pid> --confirmed` stops it and starts it again from its recorded command. Only a pid with a record of an engine-family process is accepted, it must still have the recorded start stamp and executable, an agent session is refused, and nothing is found by name or killed with SIGKILL."
-value = { args = "<list|status|stop|restart> [<pid>] [--confirmed] [--json]", read_only = false, read_only_args = ["list", "status"], status = "implemented" }
-
-[cmd.stop]
-doc = "Ask the daemon to drain and exit."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.reset]
-doc = "Clear the client breaker, the crash-loop stop and the failure record."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.proj]
-doc = "Per-project state in hot.db: a mailbox (put, take, len) and key-value pairs (set, setex with a TTL in seconds, get); the partition is derived from the cwd."
-value = { args = "<cwd> <put|take|len|set|setex|get> [args]", read_only = false, status = "implemented" }
-
-[cmd.maintain]
-doc = "Size control (D26): move consumed messages, expired key values and old impact events from hot.db to archive.db, prune derived bookkeeping, checkpoint both WALs and VACUUM both databases; prints a report."
-value = { args = "", read_only = false, status = "implemented" }
-[cmd.jev]
-doc = "The optional Jev lane (D34-D38): `ask` reads JSON requests, one per stdin line, and prints each decision (a real call when Jev is enabled and keyed), `status` prints the resolved settings and each integration's mode without any key, `scrub` redacts secrets from JSON strings read one per stdin line."
-value = { args = "<ask|status|scrub|evidence>", read_only = false, status = "implemented" }
-
-[cmd.jev_sweep]
-doc = "The scheduled Jev evidence sweep (the `jev_sweep` job): gathers the WaitKind, Loop and StepMap facts of the supervisor's questions (plan, transcript, git, CI, mesh) and runs them through the evidence gate, writing its telemetry; takes no arguments and reads the home directory from the environment."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.agent_tick]
-doc = "The scheduled agent tracker tick (the `agent_tick` job): one tracker tick, the same as `agents tick`; prints its counts with --json."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.agents]
-doc = "The agent tracker (feature 21): `status` lists every tracked agent (main sessions, subagents and background tasks, workspaces) with tokens, progress, last output, state and flags, plus today's reminder and recovery totals; `tick` runs one tracker tick now (the scheduled job `agent_tick` does the same every minute); `wake-watch [--auto]` is the Monitor armed at session start that wakes an idle session when the tracker queues a wake row for it. `send <id> [--progress-request|--ping|--stop-request|--text <message>]` puts a reminder in one agent's queue (and wakes it when a watcher is armed) or reads its heartbeat; it is audited. `spawn --code-mode [--name NAME] [--model MODEL] [--base REF] [--task-file PATH]` starts a worker in a new Orca worktree. `send` delivers worker messages through agent mail. `stop <id>` sends a finish request for an agent caller. Only a verified owner can close the recorded terminal. `stop <orca session id> --force --reason <text>` ends the running turn of a stuck Claude or Codex chat in Orca and leaves it resumable; it is off by default (agents.forceStop); once on, for such a chat without `--force` it only prints the stuck verdict. When to use a worker and the steps from start to merge: the Code Mode workers section of the orchestration skill."
-value = { args = "<status|tick|wake-watch|send|spawn --code-mode|stop> [<id>] [--force --reason <text>] [--json]", read_only = false, read_only_args = ["status"], status = "implemented" }
-[cmd.gh]
-doc = "GitHub realtime (feature #20, independent of DevSwarm): `status` prints, from the state file with no network, what is followed (the repos of the working directories of live sessions, their pull request, review, CI and mergeability), the rate-limit budget, the hold in force (backoff, budget, gh missing, logged out or offline) and the measured rate-limit cost of 200 and 304 answers; `segment [--cwd <dir>]` prints the statusline piece for the repo that holds the directory (empty when there is nothing to say); `poll [--force]` runs one tick now."
-value = { args = "<status|segment|poll> [--cwd <dir>] [--force]", read_only = false, read_only_args = ["status", "segment"], status = "implemented" }
-
-[cmd.gh_poll]
-doc = "The scheduled GitHub realtime tick (the `gh_poll` job): notices pushes, polls the followed repos that are due inside the rate budget and records the edges; prints its counts with --json; exits nonzero when recent sessions exist and the tick leaves gh missing/logged-out/offline so the scheduler backs off."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.migrate]
-doc = "The persisted-state migrations and sweeps of the Node doctor's repair pass (D81): the legacy progress and history copy, the reply-state, gate-intent and auto-archive state forward-migrations, the settings.json migration from the legacy jev.json and the stored plugin options, the Jev triage cache repair, the lock scratch sweep and the retention sweeps, with Node's report; `--dry-run` previews and writes nothing. Steps that need the DevSwarm stores are left to the Node doctor while DevSwarm state is present."
-value = { args = "[--dry-run] [--home <dir>] [--cwd <dir>] [--plugin-root <dir>]", read_only = false, status = "implemented" }
-
-[cmd.doctor]
-doc = "The health check and repair of anti-hall (D81), with the Node doctor's report layout and finding texts: the platform and versions, the hook scripts the registry names, the live behaviour of the guards (each built-in check run in-process on a crafted payload; a payload the engine defers to its Node hook is reported as a deferral, never a pass), the statusline configuration and the saved Workflow templates. Read-only by default; `--repair` (or `--fix`) runs the repair pass of `migrate` after the diagnostics, `--dry-run` previews it, and `--migrations-only` with either prints only the migration report as JSON."
-value = { args = "[--check] [--repair|--fix] [--dry-run] [--migrations-only] [--quiet] [--home <dir>] [--cwd <dir>] [--plugin-root <dir>] [--repair-ingest-orphans] [--repair-test-stores] [--repair-resurrected] [--apply]", read_only = false, status = "implemented" }
-
-[cmd.jev-setup]
-doc = "Activate, configure and inspect the opt-in Jev classifier: `status` (resolved settings, key presence yes or no, every integration's mode, calls in the last 24 hours, the Vercel credit balance), `enable` and `disable`, `set-key` (the key is read from stdin only and written 0600), `bind-generic-key`, `mode <integration> on|shadow|off`, `test` (one real gateway call per configured transport, each on its own) and the shadow-review verbs `review-due [--json]`, `reviewed <integration>` and `snooze <integration> --days N`."
-value = { args = "<status|enable|disable|set-key|bind-generic-key|test|mode|review-due|reviewed|snooze> [--days <n>] [--transport vercel|typesafe] [--fallback vercel|typesafe|none] [--role fallback] [--vendor vercel|typesafe]", read_only = false, status = "implemented" }
-
-[cmd.auto-handover-config]
-doc = "Get or change the auto-handover trigger's settings: `get [--json]` (the resolved values and where the threshold came from), `set <1-99>`, `off`, `on`, `nag on|off`, `nag-step <n>`, `nag-quiet <n>`, `max-tokens <n>` (0 turns the token ceiling off). It writes through the settings store, one key at a time, like `settings set`."
-value = { args = "<get [--json]|set <1-99>|off|on|nag on|off|nag-step <n>|nag-quiet <n>|max-tokens <n>>", read_only = false, status = "implemented" }
-
-[cmd.dispatch-report]
-doc = "Read-only effectiveness metrics: the parallel-dispatch demand shown, followed and ignored with its compliance rate, the idle-neglect blocks, the Jev dispatch-tier verdicts and follow rate, and the coordinator-work window's nudges, blocks and work share per plugin version."
-value = { args = "[--json]", read_only = true, status = "implemented" }
-
-[cmd.finding-dedup]
-doc = "Advisory duplicate-finding detector for the deadly-loop reviewers: reads a JSON array of findings (stdin or `--file`), asks Jev whether candidate pairs describe the same root cause, and prints `{groups}` on stdout and one `possible duplicates` line per confirmed pair on stderr. It never collapses anything; with Jev off or unkeyed it prints no groups."
-value = { args = "[--file <findings.json>]", read_only = true, status = "implemented" }
-
-[cmd.coordinator-work-baseline]
-doc = "Replay a session transcript's main-thread Bash calls through the coordinator-work classifier and window and print what the guard would have done: calls, work, share as recorded, attempted share with enforcement, would-nudge and would-block counts."
-value = { args = "<transcript.jsonl> [--from-line <n>] [--cwd <dir>] [--json]", read_only = true, status = "implemented" }
-
-[cmd.capability-scan]
-doc = "A read-only gap report: for each opt-in capability of a plugin tree, whether it is shipped and whether it is active on this machine, and how to enable it; prints the JSON report, then one line per capability."
-value = { args = "[--root <plugin dir>]", read_only = true, status = "implemented" }
-
-[cmd.harvest]
-doc = "Scan a code tree for deliberate-debt markers, `anti-hall: <ceiling>, <when>` in any comment syntax, and flag the ones with no payback trigger or in files untouched for the stale window."
-value = { args = "[--dir <path>] [--stale-days <n>]", read_only = true, status = "implemented" }
-
-[cmd.briefing]
-doc = "A derived inventory of a plugin tree: every registered hook by event with the purpose from its own header comment, the skills, the DevSwarm substrate and the docs map."
-value = { args = "[--root <plugin dir>]", read_only = true, status = "implemented" }
-
-[cmd.settings]
-doc = "Show or change any anti-hall setting: `show [--section <key>] [--all]`, `get <section.key>`, `set <section.key> <value> [--confirmed]`, `reset <section.key> [--confirmed]`, `judge on|off|status`, `tunables [<category|key prefix>] [--all]` (every key of the plugin's engine/defaults/*.toml with its default, env variable and description, grouped by file; read-only, edit the file to change one), and `trust-command-allow` / `trust-edit-allow [<repo>] [--confirmed]`; the settings.json file and the registry are the plugin's own."
-value = { args = "<show|get|set|reset|judge|tunables|trust-command-allow|trust-edit-allow> [args] [--section <key>] [--all] [--confirmed] [--json]", read_only = false, status = "implemented" }
-
-[cmd.jev-report]
-doc = "The Jev report of the /anti-hall:jev skill: per-integration calls, agreement, changed decisions, precision, cost and the KEEP / REVIEW / REMOVE verdict from the decision log, with `--json`, `--days`, `--window 24h|7d`, `--by project|session`, `--project`, `--weekly`, `--since`, `--until`, `--exclude-window`, `--exclude-project`; `label <hash> [tp|fp]` reads or records a human precision label and `prune-audit --days N` trims the audit snippets (the only two forms that write)."
-value = { args = "[--json] [--days N] [--window 24h|7d] [--by project|session] [--project <name>] [--weekly] | label <hash> [tp|fp] | prune-audit --days N", read_only = false, read_only_args = ["", "--json", "--days", "--window", "--by", "--project", "--weekly", "--since", "--until", "--exclude-window", "--exclude-project", "--home"], status = "implemented" }
-
-[cmd.defect]
-doc = "File, list, show and rule anti-hall defect reports and query the bug history: `report`, `list [--mine|--open|--unfinished]`, `show <fp>`, `rule <fp> --status ...`, `archive`, and the history verbs `backfill`, `recurring` and `similar`; the store is ~/.anti-hall/defects/. `dogfood --check X --text '...'` appends one report line to ~/.anti-hall/dogfood-inbox.ndjson, the route every agent may use in every state."
-value = { args = "<report|list|show|rule|archive|backfill|recurring|similar|dogfood> [flags] [--json]", read_only = false, status = "implemented" }
-
-[cmd.statusline]
-doc = "The two-line status line the host runs after each turn (L9a): reads the session JSON on stdin; line 1 is the configured base command or the rich line, line 2 the phase bar, swarm activity or context gauge. Fails open."
-value = { args = "(session JSON on stdin)", read_only = false, status = "implemented" }
-
-[cmd.phase]
-doc = "Write or update the phase state the status line's phase bar shows: `set <code> <desc> <done> <total>`, `advance [n]`, `step <text>`, `agents <n>`, `update key=value ...`, `clear`; the state is ~/.anti-hall/phase-state.json. Fails open."
-value = { args = "<set|advance|step|agents|update|clear> [args]", read_only = false, status = "implemented" }
-
-[cmd.install-statusline]
-doc = "Retired no-op kept for old invocations: prints that anti-hall no longer writes a command-backed statusLine and exits 0. Use uninstall-statusline to clean up older installs."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.uninstall-statusline]
-doc = "Take an older anti-hall status line out of the host's settings: restores the saved original statusLine, else the settings backup, else removes the key; `--project` for ./.claude/settings.local.json, `--purge-base` to also remove the shared base configuration."
-value = { args = "[--user|--project] [--purge-base]", read_only = false, status = "implemented" }
-
-[cmd.shadow-compare]
-doc = "Report how the engine and the original Node hooks agree (the Node backup, stage 1): pairs the shadow ledger's engine rows and node rows and prints, per check, the compared pairs, agreement, engine-weaker, engine-stricter and the errors of each side, plus what the shadow skipped (CPU, load, payload size, busy slots). `--days N` sets the window (default nodeback.report_days), `--check ID` and `--event NAME` narrow it, `--daily` adds a line per UTC day, `--json` prints everything. Works without the daemon; a daily job (shadow_report) also writes the JSON report to nodeback.report_file."
-value = { args = "[--days N] [--check ID] [--event NAME] [--daily]", read_only = true, status = "implemented" }
-
-[cmd.shadow-run]
-doc = "Internal: the detached half of the Node shadow. Runs the Node hooks of one followed hook event on their own, in a scratch home, and writes the engine rows and the node rows to the shadow ledger; started by the engine, not by people."
-value = { args = "<job file>", read_only = false, status = "implemented" }
-
-[cmd.fallback]
-doc = "The manual fallback switch of the Node backup (stage 2): `node` makes the launcher run the original Node hooks directly instead of the engine (it writes the marker file files.fallback_switch), `off` makes the engine answer again, `status` shows the switch. It never flips by itself; while it is on the Node hooks' verdicts are written to the shadow ledger with source node."
-value = { args = "<node|off|status>", read_only = false, read_only_args = ["status"], status = "implemented" }
-
-[cmd.schedule]
-doc = "The scheduler (D33): `list` the jobs with their next run and last result, `run <job>` now (waits briefly for the result), or show the run `history` from hot.db; adding and removing jobs from the command line is planned (D33), today they come from schedules.toml and schedules.json."
-value = { args = "<list|run <job>|history> [--job <name>] [--limit <n>]", read_only = false, read_only_args = ["list", "history"], status = "implemented" }
-
-[cmd.config]
-doc = "Show the effective config and where each value comes from, validate a config file, or `heal` the plugin's edited defaults (add the settings they lack from the pristine copy, also in a version-controlled checkout); `set` / `reset` write one validated key into the settings.json layer (a registry setting through the settings store, any other shipped key checked against its default's type and bounds; locked keys refused; `set --check` validates only), `undo <id>` restores the value before a history row, `apply` makes a running daemon reload now, and `history` lists the config-history log (every write: ts, who, key, old, new, verb, result); the shipped defaults and the pristine copy are never written. Versions and export are planned (D18, they need the config database)."
-value = { args = "[validate <file>|heal|set <key> <value> [--check] [--confirmed]|reset <key> [--confirmed]|undo <id> [--confirmed]|apply|history [--limit <n>] [--key <k>] [--verb <v>]]", read_only = false, read_only_args = ["", "validate", "history"], status = "implemented", planned_decision = "D18" }
-
-[cmd.backup]
-doc = "Make a consistent online snapshot of hot.db and archive.db with SQLite's backup API, scrubbed of secrets, in backups/<ms> or the given directory; prints its manifest."
-value = { args = "[--to <dir>]", read_only = false, status = "implemented" }
-
-[cmd.restore]
-doc = "Restore a snapshot directory: first keep the current state as an unscrubbed pre-restore snapshot (never deleted), stop the daemon, then swap the databases."
-value = { args = "<snapshot-dir>", read_only = false, status = "implemented" }
-
-[cmd.devswarm]
-doc = "The DevSwarm realtime state and owner actions (lane dswire). `status` and `line` print the live workspace state and its statusline segment; `advisory --session <id>` prints the changes that session has not seen; `archive --id <ws> --request <id>`, `plan-prune --older-than <days>` and `prune --confirm-ids <a,b> --plan <nonce>` run the hivecontrol actions at the owner's request, with Node's preconditions, ledger and confirmations. `ingest` prints who drains the native queue (devswarm_ingest.mode), the projects and each project's lock and heartbeat (read-only). Roles (devswarm_wire.role_matrix): reads are open; the acting verbs are for the main session only. `create` and `merge` are `ah-engine mesh` verbs. The ah-engine mesh verbs `help`, `skip`, `archive-ignore`, `archive-unignore`, `gate-intent`, `notice --list`, `plan set|show`, `scope add`, `gate`, `workspaces list`, `logs`, `wake-directive` (a child workspace), `ready-check`, `app-state`, `app-sync`, `done`, `primary`, `relay`, `archive-request`, `nudge`, `supervision-report`, `sync-ui`, `retention`, `unarchive`, `migrate-owner-keys`, `ensure`, `register`, `correct`, `reap-orphans`, `register-primary`, `diagnose`, `healthcheck`, `merge`, `spawn`, `respawn`, `reconcile-registry`, `reap-stale`, `reconcile-active` and `auto-archive` are native too (the guarded fronts: `spawn` answers its refusals, `respawn` its usage and not-primary refusals, `reap-stale` and `reconcile-active` their dry runs and an empty confirmed run, `auto-archive` the plan without the app database; Node answers the rest): `devswarm <verb> <the ah-engine mesh arguments>` prints what `ah-engine mesh <verb> ...` prints (Node answers what the engine defers). `supervisor` prints who owns the supervisor duties (devswarm_sup.mode), whether the Node supervisor is still running and each duty's gate; `recover --id <ws> --request <id>` is checked and then always refused: it kills and resumes nothing. The engine names an automated caller, an unsafe id, a repeated request, a workspace without a worktree and session or one already recovered the most times allowed; the on-demand kill exists only in the retired Node devswarm-recover.js, run by hand. Roles (devswarm_wire.role_matrix): reads are open; the acting verbs are for the main session only. `create` and `merge` are `ah-engine mesh` verbs. Inert (exit 64) where DevSwarm is absent. `wake-watch [--auto]` is the idle-wake Monitor the plugin runs for the whole session: it prints one line per event (armed, new mail, a persistent read error, a newer build) and runs until the session ends, on the realtime watch layer (OS events, polling where there are none) and the Node watcher's own tick; it reads plain files only and consumes nothing; roles: main session and workspace child. It answers exit 75 (nothing printed or written) for what only Node can decide, and the launcher then runs the Node watcher."
-value = { args = "<status|line|supervisor|ingest|ledger [--since <window>]|recover --id <ws> --request <id>|advisory --session <id>|archive --id <ws> --request <id>|plan-prune --older-than <days>|prune --confirm-ids <ids> --plan <nonce>|help [<verb>]|skip <guard> [--ttl <min>]|archive-ignore <id>|archive-unignore <id>|gate-intent --reason <text>|notice --list|plan set|show <id>|scope add <id> --glob <g> --note <t>|gate <id> --set <csv> --clear <csv>|workspaces list|logs [--limit <n>]|wake-directive <id>|ready-check <sha> [--base <ref>]|app-state [--json]|app-sync [--dry-run]|done [--summary <text>]|primary [status|takeover] [--session <id>]|relay <seq> --to <id> [--note-file <path>]|archive-request <childId> [--reason <text>]|nudge <id>|supervision-report [--days <n>] [--json]|sync-ui --titles-json <file> [--yes]|retention status|run [--dry-run] [--store <key>]|unarchive <id>|migrate-owner-keys|ensure <id> [--worktree <p> --session <s>]|register <id> --worktree <p> --session <s> [--nudge <word>]|correct <id> [--dry-run]|reap-orphans [--apply --max <n>]|wake-watch [--auto]|register-primary [--worktree <p> --session <s> --force]|diagnose [--json]|healthcheck [--json]|merge [<hivecontrol merge-into-source args>]|spawn <branch> [-s <src> -a <agent> -p <brief> -t <title>]|respawn <id> [--dry-run]|reconcile-registry|reap-stale [--yes]|reconcile-active --active <ids> [--yes]|auto-archive>", read_only = false, read_only_args = ["status", "line"], status = "implemented" }
-
-[cmd.mesh]
-doc = "DevSwarm mesh store (D45). With `--db <file>`: the read-only S0 reader (stage S0): `roster` lists the registered workspaces, `unread` the per-workspace counts, `read --id <ws>` its messages (`--since <n>` skips the first n, `--last <n>` the newest n, capped by mesh.read_byte_cap), `dump` the full canonical dump the parity harness compares with Node; the store is opened read-only and never created, and a journal-backed store is refused. Without `--db`, `unread`, `read <id>` and `dump` read the store of the project the working directory is in (`read <id>` finds the one other project store that holds an id this project does not); every other word after `mesh` starts a mesh verb argv that the engine runs itself (`help --short` lists the verbs, `help <verb>` shows one verb's forms), per the `mesh.engine_writes` switch (GH #845 rooms: `room create|join|leave <name>` and `room list` manage named rooms of the project, and `send --room <name>` posts one message that wakes only the room's members, narrowed by its @mentions; settings in mesh_room.toml; the owner's mailbox: `send --to admin` from any agent stores the row for the owner and wakes nobody, a row from admin carries `replyWith` saying to answer `--to admin`, and `send --reply-to <seq>` answers a stored message by sending to its sender, so a reply to the owner never lands in the Primary's inbox): on (default) the engine answers, and says so on stderr and exits with mesh_write.exit_unable when it cannot; off does nothing, counted and said. A verb form that moved is refused with the command to use instead (mesh_write.retired_verbs, exit mesh_write.exit_unsupported); `inbox <sub>` without an id reads the calling workspace session's own. The ah-engine mesh verb `archive <id>` (the local archive and the DevSwarm app leg, `hivecontrol workspace archive` with Node's retry) is answered here too, and only here: the owner action of the same name under the realtime command takes `--id` and `--request`."
-value = { args = "<unread|dump|read <id>> [--db <devswarm.db>] [--since <n>] [--last <n>] | roster --db <devswarm.db> | room <create|join|leave> <name> | room list | send --room <name> --message <text> | send --to admin --message <text> | send --reply-to <seq> --message <text> | <mesh verb argv>", read_only = false, read_only_flags = ["--db"], read_only_args = ["unread", "read", "dump"], status = "implemented" }
-
-[cmd.update]
-doc = "Update anti-hall (D81, lane L9b, the native update): `git pull --ff-only` of the marketplace clone (a dirty tree or a diverged history is a hard STOP, offline fails open), a copy of the plugin into a new version-pinned cache directory, the harness's own `claude plugin update` when its registry is behind (bounded, never answering a confirmation; installed_plugins.json is only read), the changelog delta, then one JSON status line and a human summary. `--check` only compares versions (with --json it adds an `engine` object: the running build version, its sha, where it came from - release, local build or manual - and the latest GitHub release). `--from-local <dir>` and `--rollback` run the ONE install routine (pre-check, rollback copy, install, settle, validate, automatic rollback on failure, cleanup, install record); a downgrade needs --force. The DevSwarm store sweeps and the settings migration still run by the plugin's own update.js --post-pull-only and are merged into the status."
-value = { args = "[--check] [--post-pull-only] | --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--check] [--yes] [--force] | --rollback [--deploy-dir D] [--yes]", read_only = false, status = "implemented" }
-
-[cmd.install-codex]
-doc = "Install the anti-hall hooks for Codex (D81, lane L9b): merge the generated hook registration into .codex/hooks.json (project, or --global for the home directory), replacing only anti-hall's own groups, and enable the hooks feature in config.toml. A changed file is copied to <file>.bak-<time> first; --dry-run writes nothing."
-value = { args = "[--global] [--dry-run] [--root <plugin dir>]", read_only = false, status = "implemented" }
-
-[cmd.handovers]
-doc = "The handover brief tree: `index` rebuilds the root brief and the per-day briefs (BRIEF.md plus a typed BRIEF.json) of the changed days under .anti-hall/handovers (`--registered` walks every project the SessionStart check has seen, `--force` rebuilds all days), `check` reports unindexed or stale handovers, missing briefs, malformed handovers and broken references without writing (exit 3 when there are any), `search <words> [date:..] [session:..] [decision:..] [file:..]` ranks entries from the sidecars, `done <handover path> --role <primary|sub-orchestrator|teammate>` is the last step of a session that saved its handover (GH #1442): it checks the file is complete and is the session's own handover inside its own workspace, records it for the session (the session comes from the environment, never from a flag) and prints what to do on a refusal; the clear itself still happens only after the turn ends. Never edits a handover file and never deletes. The logic is the plugin script handover-hygiene.js; the scheduled job `handovers` runs `index --registered`. `clear [--cancel]` asks for a clear of the caller's own session now, or takes the request back."
-value = { args = "<index|check|search|done|clear> [query|path] [--cancel] [--role <role>] [--project <dir>] [--registered] [--force] [--limit <n>]", read_only = false, status = "implemented" }
-
-[cmd.web]
-doc = "The Command Center web dashboard (GH #266): `open` (default) starts the local server when it is not running and prints its address, opening it in the browser unless --no-open; `status` says whether it runs. The server (binary ah-web) binds to the loopback address on a random port behind a per-session token (web.require_token = false removes the token; the Host and Origin checks stay), serves the live agent tree and exits when idle (web.idle_exit_s). Reads the agent list through `agents status`; changes nothing. Switch: web.enabled."
-value = { args = "[open|status] [--no-open] [--json]", read_only = false, read_only_args = ["status"], status = "implemented" }
-
-[cmd.diag]
-doc = "`errors --since <duration>` reports errors, warnings, unclassified kinds, retry noise and drops. It classifies engine lines by kind and code, and its text and JSON reports count undated and unparsed records, and dropped launcher lines, by source. Other topics cover cpu, mem, threads, hooks, mesh, jev, fs, locks and the trace ring. Needs no feature flag and changes nothing. `burst-dump [--symbolize [<dump>]]` lists the burst dumps, or names the frames of one from its build's symbol file."
-value = { args = "<cpu|mem|threads|hooks|mesh|jev|fs|locks|trace|file|integrity|burst-dump|errors> [topic arguments] [--json]", read_only = true, status = "implemented" }
-
-[cmd.describe]
-doc = "The engine's generated self-description for the dashboard and agents: the generated reference (commands, flags, env, metrics, impact kinds) plus the registry settings, config files and keys, checks (bindings, reads, switch, rebindable), event bindings, scripts, Jev integrations, switches, jobs, control verbs and query sources; `--part a,b` limits it, `--coverage` reports the features no screen selector (`web.coverage`) covers, the ones a screen shows but cannot edit, and the selectors that match nothing. Nothing in it is hand-kept."
-value = { args = "[--part <a,b,...>] [--coverage]", read_only = true, status = "implemented" }
-
-[cmd.query]
-doc = "Read-only, paginated query over the existing stores: `query <source> [--limit N] [--offset N] [--where field=value,...] [--since 7d] [--schema]`; `query sources` lists the sources (per-check stats, outcomes, kinds, events, counters, agents, health, config history) with their filters, and `--schema` shows one source's row fields."
-value = { args = "[<source>] [--limit <n>] [--offset <n>] [--where <field=value,...>] [--since <7d>] [--window <7d>] [--schema]", read_only = true, status = "implemented" }
-
-[cmd.audit]
-doc = "The entry-path audit: `audit entry-paths` inventories every js/sh/wrong-entry leftover in four sections (files of the plugin tree, command strings of hooks.json / defaults / skills / docs, files the engine itself generates into launcher directories, and a read-only look at the running machine: processes, LaunchAgents, crontab, installed hooks.json) against the allowlist in entry_audit.toml. Exit 0 = clean, 1 = findings. `--no-live` skips the machine section (the deploy gate), `--root` names the repository or plugin root, `--home` the home directory."
-value = { args = "entry-paths [--json] [--root <dir>] [--home <dir>] [--no-live]", read_only = true, status = "implemented" }
-|AH-END
-|AH-ENTRY-0
-config.toml	8926	1d552fa5d5e4e341e5fa2caa3184f5cd088ba8e2b43d650abb6567e161daefba
-# ah-engine config layering and hot-swap (D18, file part). Same format as engine.toml.
-
-[env.config]
-doc = "Overrides the path of the engine's own user config file (default: config.toml in the state directory)."
-value = "AH_ENGINE_CONFIG"
-
-[env.settings]
-doc = "Overrides the path of anti-hall's settings.json (default: settings.json in the base directory under the home directory)."
-value = "AH_ENGINE_SETTINGS"
-
-[config.user_file]
-doc = "Name of the engine's own user config (TOML) inside the state directory."
-value = "config.toml"
-
-[config.settings_file]
-doc = "Name of anti-hall's settings file inside the base directory (the file the engine and the settings verb read)."
-value = "settings.json"
-
-[config.watch_ms]
-doc = "How often the daemon checks the config files for a change."
-value = 500
-env = "AH_ENGINE_CONFIG_WATCH_MS"
-min = 10
-max = 60000
-unit = "ms"
-
-[config.debounce_ms]
-doc = "A change must stay unchanged this long before it is loaded, so a half-written or rapidly edited file is read once."
-value = 300
-env = "AH_ENGINE_CONFIG_DEBOUNCE_MS"
-min = 0
-max = 60000
-unit = "ms"
-
-[config.true_tokens]
-doc = "Words a settings.json boolean may be written as to mean true ."
-value = ["1", "on", "true", "yes"]
-
-[config.false_tokens]
-doc = "Words a settings.json boolean may be written as to mean false ."
-value = ["0", "off", "false", "no"]
-
-[config.restart_only]
-doc = "Settings (or key prefixes ending in a dot) that only take effect when the daemon starts, because the daemon reads them once when a thread starts (the file watcher reads realtime.*, the DevSwarm wire thread its wait and reconcile gap); an edit is held as pending (config --json lists it under pending_restart) until the next start."
-value = ["daemon.workers", "daemon.mem_mb", "daemon.nice", "daemon.qos", "paths.", "storage.", "store.", "files.", "realtime.", "devswarm_wire.wait_ms", "devswarm_wire.reconcile_min_gap_ms"]
-
-[config.locked]
-doc = "Exact keys and prefixes ending in a dot or * that owner files cannot change. These protect environment names, file locations, the dispatcher, launch policy and the command registry. Configure hooks in [events.*] and [entries.*]. A locked setting resolves to its shipped value. Startup skips the override and keeps valid siblings. Live reload keeps unchanged skips and rechecks existing rows against changed defaults. A newly invalid edit keeps the last good layers. Strict validation reports each violation. The engine ignores locked overrides in settings.json."
-value = ["env.", "config.user_file", "config.settings_file", "config.skipped_stamp_file", "daemon.advisory_checks", "config.restart_only", "config.locked", "config.retired_keys", "daemon.stack_tool", "daemon.stack_dir", "daemon.stack_prefix", "dispatch.hooks_*", "cmd.", "layers.rule_fields", "layers.project_rule_fields", "layers.tighten_fields", "layers.action_rank", "layers.locked_rules", "layers.project_settings", "layers.project_dir", "harness_ops.", "auto_rotate.methods", "auto_rotate.terminal_*", "cm.msg_role", "cm.reply_to_*", "cm.id_re", "cm_proof.", "cm.command", "cm.word_re", "cm.permission_mode_setting", "cm.env_worker", "cm.identity_fields", "cm.gate_argv", "cm.create_args", "cm.worker_scrub_env", "cm.mail_op", "cm.mesh_register_argv", "cm.mesh_send_argv", "cm.state_dir", "cm.state_*", "cm.path_selector", "cm.adapter", "cm.host", "cm.banner", "cm.blocked_trust", "cm.status_true_fields", "cm.git_entry"]
-
-[config.skipped_stamp_file]
-doc = "State file holding the last one-shot dispatch skip fingerprint. It contains no setting values. A change to the rejected names or reasons permits one new log summary."
-value = "config-skipped.stamp"
-
-[config.skipped_max_names]
-doc = "Maximum number of skipped names shown in config, doctor, reload and a single log summary. Strict validation still lists all errors."
-value = 10
-min = 1
-max = 100
-
-[config.skipped_name_chars]
-doc = "Maximum characters per key in skip reports. Control characters are removed."
-value = 128
-min = 1
-max = 512
-
-[msg.cfg_skipped_more]
-doc = "Overflow row at the end of a capped skipped list."
-value = "and {count} more"
-
-[msg.cfg_skipped_summary]
-doc = "Single-line diagnostic for skipped owner settings and hook rows."
-value = "Skipped {count} owner overrides ({names})"
-
-[msg.cfg_rejected_pair]
-doc = "Reason for dropping the unqualified entry when its event-specific exception was rejected."
-value = "The override for {row} was rejected."
-
-[config.retired_keys]
-doc = "Former setting names to ignore silently. Unknown owner settings outside this list are skipped with a diagnostic at startup and reload. Strict validation reports them as errors."
-value = [
-  "devswarm_role.engine_cli", "devswarm_role.engine_watcher",
-  "transcript.horizon_bytes", "transcript.session_budget_bytes", "transcript.fact_text_max_bytes",
-  "transcript.task_map_max", "transcript.agent_map_max", "transcript.task_ids_max",
-  "transcript.agent_tools", "transcript.task_create_tool", "transcript.task_created_re",
-]
-
-[msg.cfg_err_io]
-doc = "A config file could not be read."
-value = "Cannot read config file {path}: {err}"
-
-[msg.cfg_err_parse]
-doc = "A config file is not valid TOML or JSON."
-value = "Config file {path} is not valid: {err}"
-
-[msg.cfg_err_not_object]
-doc = "settings.json is valid JSON but not an object."
-value = "Config file {path} must hold a JSON object at its top level"
-
-[msg.cfg_err_unknown]
-doc = "A config file names a setting the engine does not have."
-value = "Config file {path}: {key} is not a known setting"
-
-[msg.cfg_err_locked]
-doc = "A config file sets a setting listed in config.locked."
-value = "Config file {path}: {key} cannot be changed in a config file"
-
-[msg.cfg_err_type]
-doc = "A config value has the wrong type."
-value = "Config file {path}: {key} must be {expected}, found {found}"
-
-[msg.cfg_err_range]
-doc = "A numeric config value is outside the setting's bounds."
-value = "Config file {path}: {key} = {value} is outside {min} to {max}"
-
-[msg.cfg_err_unsupported]
-doc = "A TOML value has a type that settings cannot hold."
-value = "Config file {path}: {key} uses a value type settings cannot hold ({found})"
-
-[msg.cfg_err_hooks]
-doc = "A hook configuration section ([events.*], [entries.*]) is invalid (D87)."
-value = "Config file {path}: {key}: {detail}"
-
-[msg.cfg_log_applied]
-doc = "Event-log detail when a new config version became active."
-value = "config version {version} active ({changed} settings changed)"
-
-[msg.cfg_log_root_moved]
-doc = "Event-log detail when the daemon's plugin root moved. Placeholders: {old}, {new}, {named} (the root the request named), {request}."
-value = "plugin root moved from {old} to {new}; {named} was named by {request}"
-
-[msg.cfg_log_root_request]
-doc = "How a hook request is named in msg.cfg_log_root_moved. Placeholders: {event}, {session}, {pid}."
-value = "a {event} hook request (session {session}, pid {pid})"
-
-[msg.cfg_log_root_start]
-doc = "How a daemon start is named in msg.cfg_log_root_moved. Placeholder: {reason}."
-value = "the daemon start ({reason})"
-
-[msg.cfg_log_pending]
-doc = "Event-log detail when an edit changed settings that only apply at the next start."
-value = "restart needed for: {keys}"
-
-[msg.cfg_valid]
-doc = "Printed by `config validate` when the file is valid."
-value = "ok: {path} is valid ({count} settings)"
-
-[msg.cfg_validate_usage]
-doc = "Printed by `config validate` without a file."
-value = "usage: ah-engine config validate <file>"
-
-[msg.cfg_invalid_cli]
-doc = "Printed by `config validate` when the file is invalid (the reason follows)."
-value = "invalid: {err}"
-
-[msg.cfg_type_integer]
-doc = "Type name used in config errors."
-value = "an integer"
-
-[msg.cfg_type_boolean]
-doc = "Type name used in config errors."
-value = "a boolean"
-
-[msg.cfg_type_string]
-doc = "Type name used in config errors."
-value = "a string"
-
-[msg.cfg_type_list]
-doc = "Type name used in config errors."
-value = "a list"
-
-[msg.cfg_type_table]
-doc = "Type name used in config errors."
-value = "a table"
-
-[msg.cfg_type_other]
-doc = "Type name used in config errors for a value of another kind."
-value = "something else"
-
-[msg.cfg_show_header]
-doc = "First line of `config` output."
-value = "config version {version} (read from {from})"
-
-[msg.cfg_show_file]
-doc = "One config file line of `config` output."
-value = "  {kind}: {path} ({state})"
-
-[msg.cfg_state_present]
-doc = "A config file exists."
-value = "present"
-
-[msg.cfg_state_absent]
-doc = "A config file does not exist."
-value = "absent"
-
-[msg.cfg_show_skipped]
-doc = "One rejected owner override in config and doctor output."
-value = "Skipped owner override ({err})"
-
-[msg.cfg_show_error]
-doc = "The last rejected config edit, in `config` output."
-value = "  last error: {err}"
-
-[msg.cfg_show_pending]
-doc = "Settings waiting for a restart, in `config` output."
-value = "  pending restart: {keys}"
-
-[msg.cfg_show_setting]
-doc = "One setting line of `config` output."
-value = "{key} = {value}  ({source})"
 |AH-END

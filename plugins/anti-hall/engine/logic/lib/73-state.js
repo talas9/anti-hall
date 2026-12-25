@@ -23,6 +23,21 @@ var ho = {
     var t = ah.clock.local(ah.clock.now());
     return t.year + '-' + pad(t.month) + '-' + pad(t.day);
   },
+  // The day folders that can hold a file written "today": agents name them by local time, the engine's own writers by UTC. Local first; one
+  // entry when the two are the same day or the local date is not known.
+  dayNames: function () {
+    var utc = new Date(ah.clock.now()).toISOString().slice(0, 10), local = ho.localDate();
+    return local === null || local === utc ? [utc] : [local, utc];
+  },
+  // Of the folders `base/<day>` for `days`, the day whose `name` is the newest non-empty file, or null when none has one.
+  dayOf: function (base, name, days) {
+    var best = null, bestM = -1;
+    for (var i = 0; i < days.length; i++) {
+      var st = ah.fs.lstat(base + '/' + days[i] + '/' + name);
+      if (st && st.kind === 'file' && st.size > 0 && st.mtimeMs > bestM) { bestM = st.mtimeMs; best = days[i]; }
+    }
+    return best;
+  },
   // `repoRoot(cwd)`: the git top level, or cwd itself when there is none or it is the home directory. null: the host cannot say.
   // The checkout around a directory the way hooks/lib/handover-find.js asks for it: a path that does not exist has none (the host's
   // own answer would look at its nearest existing ancestor, which Node's default does not).
@@ -1219,9 +1234,12 @@ var cb = {
       ? cb.r('ctxbudget.ah_what_point', { usedK: k(used), k: k(cfg.pointTokens), key: cb.pointKey(cfg, via), label: label })
       : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     if (surface === s.child) return cb.childFire(what, p, hp);
-    var file = hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '';
-    var end = surface === s.chat && cb.canClear(p) ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
-    var full = text.render(codex && cb.canClear(p) ? cb.c('ctxbudget.codex_chat').step : cb.c('ctxbudget.ah_fire_step1'), { skill: w.skill, file: file }) + end, chat = surface === s.chat && cb.canClear(p);
+    var chat = surface === s.chat && cb.canClear(p);
+    // where only the owner can clear, the order ends with the line that carries the path: shorter words, and the path is not written twice
+    var file = hp ? chat ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : cb.c('ctxbudget.ah_fire_main_file_named') : '';
+    var end = chat ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
+    var step = !chat ? cb.c('ctxbudget.ah_fire_step1_owner') : codex ? cb.c('ctxbudget.codex_chat').step : cb.c('ctxbudget.ah_fire_step1');
+    var full = text.render(step, { skill: chat ? w.skill : cb.c('ctxbudget.ah_skill_short')[codex ? 'codex' : 'claude'], file: file }) + end;
     // the details file is the session's own: it names its handover path
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c(asked ? 'ctxbudget.ah_fire_why_asked' : 'ctxbudget.ah_fire_why'), instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat }, p.session_id);
   },
@@ -2931,8 +2949,11 @@ var idleOrder = {
 // Claude only: Codex has no task tools. A completed task that stays in the session list is re-sent on every turn, so it is ordered
 // deleted: once when it is marked completed, then again once it has stayed past guards.doneOrderAfterMin, on the escalating schedule
 // done_order.steps_min (never every turn) up to done_order.max_orders. A task that leaves the list after an order counts as followed.
-// The record is one small file per session: {ids: {<task id>: {first, count, lastAt}}}; `first` is when the engine first saw the task
-// done. `plan` only reads; `apply` writes and counts. Keys and texts: task_guards.toml (done_order.*).
+// The record is one small file per session: {ids, before, here, made, list}. `ids` is {<task key>: {first, count, lastAt}}; `first` is when the engine
+// first saw the task done. `before` is, per task list, the tasks already completed when this session first saw that list (another
+// session's, never this one's to delete); `here` is the tasks a hook of this session (subagents included) saw completed, `made` those it saw
+// created or updated; both belong to `list`, the list last seen (T-1180).
+// `view` records `before`, `here` and `made`; `plan` computes the orders; `apply` writes and counts them. Keys and texts: task_guards.toml (done_order.*).
 'use strict';
 var dord = {
   on: function () { return ah.settings.bool('done_order.sw_enabled'); },
@@ -2942,22 +2963,35 @@ var dord = {
   },
   event: function (name) { ah.advisory(ah.cfg('metric.tasklist_hygiene').advisory_kind, ah.cfg('done_order.events')[name]); },
   count: function (name, n) { for (var i = 0; i < n; i++) dord.event(name); },
-  // The record of one session: {id: {first, count, lastAt}}; anything unreadable is an empty record.
-  read: function (rel) {
-    var raw = ah.state.readText(rel), o = null;
-    try { o = raw === null ? null : JSON.parse(raw); } catch (e) { o = null; }
-    return o && typeof o === 'object' && o.ids && typeof o.ids === 'object' && !Array.isArray(o.ids) ? o.ids : {};
+  // The record of one session: {ids, before, here, made, created, list}; anything missing or unreadable is empty, so the next `view` takes a new
+  // first sight.
+  load: function (rel) {
+    var o = null;
+    var map = function (v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
+    // a refused path or a state directory that cannot be read throws: the guards this call also runs must still answer
+    try { var raw = ah.state.readText(rel); o = raw === null ? null : JSON.parse(raw); } catch (e) { o = null; }
+    o = map(o);
+    return { ids: map(o.ids), before: map(o.before), here: map(o.here), made: map(o.made), created: map(o.created), list: typeof o.list === 'string' ? o.list : '' };
   },
-  write: function (rel, ids) {
-    // bounded: the newest max_entries records are kept (the 7-day prune only drops whole stale files)
-    var keys = Object.keys(ids), cap = ah.cfgNum('done_order.max_entries');
+  save: function (rel, rec) {
+    // bounded: the newest max_entries order records and marks are kept (the 7-day prune only drops whole stale files). `before` is never
+    // cut (a dropped entry would turn another session's task into this one's); the size of the store bounds it.
+    var ids = rec.ids, cap = ah.cfgNum('done_order.max_entries');
+    var newest = function (marks) {
+      var keys = Object.keys(marks), kept = {};
+      if (keys.length <= cap) return marks;
+      keys.slice(-cap).forEach(function (k) { kept[k] = true; });
+      return kept;
+    };
+    var keys = Object.keys(ids);
     if (keys.length > cap) {
       keys.sort(function (a, b) { return dord.num(ids[b] && ids[b].lastAt || ids[b] && ids[b].first) - dord.num(ids[a] && ids[a].lastAt || ids[a] && ids[a].first); });
       var kept = {};
       keys.slice(0, cap).forEach(function (k) { kept[k] = ids[k]; });
       ids = kept;
     }
-    var ok = ah.state.writeAtomic(rel, JSON.stringify({ ids: ids }));
+    var ok = false;
+    try { ok = ah.state.writeAtomic(rel, JSON.stringify({ ids: ids, before: rec.before, here: newest(rec.here), made: newest(rec.made), created: newest(rec.created), list: rec.list })); } catch (e) { ok = false; }
     if (ok) gk.pruneStale(ah.cfg('done_order.dir'), ah.cfg('done_order.file_prefix'));
     return ok;
   },
@@ -2970,28 +3004,64 @@ var dord = {
     var set = typeof id === 'string' && new RegExp(ah.cfg('taskstate.list_id_re')).test(id);
     return { list: '', shared: false, ambiguous: set };
   },
-  // Owner by id of the NAMED list's tasks, read from the store exactly: null when it cannot be (no session id, no files, any file unreadable),
-  // and then nothing in the shared list is ordered. Every path that gives an order goes through this gate (`foreign`).
-  owners: function (sid) {
-    var gaps = { n: 0 }, st = tk.storeTasks(ah.home(), sid, gaps);
-    if (st === null || gaps.n > 0) return null;
-    var m = {};
-    st.forEach(function (t) { m[t.id] = t.ownerUnknown ? null : t.owner; });
-    return m;
+  // What this session knows of its task list, from ONE read of the store, with the record brought up to date: the first sight of a list
+  // puts its completed tasks into `before`; a task seen not done is a new life of its id and leaves `before` and `here`; `completed` (the
+  // id a hook of this session just saw completed) goes into `here`, `made` (one it saw created or updated) into `made`, and into `created` too
+  // when `isNew` says it was created. Another list has ids of its own, so all marks are dropped when the list changes. Nothing is taken as a
+  // first sight from a read that is not exact (the list is ambiguous, or a file or directory cannot be read), from no store, or for no
+  // session id.
+  // Returns {c, rel, rec, list, store, exact, owners}; `owners` is {id: owner, null when unreadable}, or null when not exactly known.
+  view: function (sid, completed, made, isNew) {
+    var c = dord.ctx(), rel = dord.rel(sid), rec = dord.load(rel), was = JSON.stringify(rec), gaps = { n: 0 };
+    var st = c.ambiguous ? null : tk.storeTasks(ah.home(), sid, gaps), exact = !c.ambiguous && gaps.n === 0, list = '', owners = null;
+    if (st !== null) {
+      list = ah.sha1(tk.storeDirs(ah.home(), sid).join('\n')); // another list (named, or a pointer) has ids of its own
+      if (rec.list !== '' && rec.list !== list) { rec.here = {}; rec.made = {}; rec.created = {}; }
+      rec.list = list;
+      var done = {};
+      st.filter(tk.isDone).forEach(function (t) { done[dord.key(c, t.id)] = true; });
+      if (exact && !rec.before[list]) rec.before[list] = Object.assign({}, done);
+      st.forEach(function (t) {
+        var k = dord.key(c, t.id);
+        if (done[k]) return;
+        if (rec.before[list]) delete rec.before[list][k];
+        delete rec.here[k];
+      });
+      if (exact) { owners = {}; st.forEach(function (t) { owners[t.id] = t.ownerUnknown ? null : t.owner; }); }
+    }
+    if (typeof sid === 'string' && sid !== '') {
+      if (completed !== undefined && completed !== '') {
+        var key = dord.key(c, completed);
+        rec.here[key] = true;
+        if (rec.before[list]) delete rec.before[list][key];
+      }
+      if (made !== undefined && made !== '') {
+        rec.made[dord.key(c, made)] = true;
+        if (isNew === true) rec.created[dord.key(c, made)] = true;
+      }
+    }
+    if (JSON.stringify(rec) !== was) dord.save(rel, rec);
+    return { c: c, rel: rel, rec: rec, list: list, store: st !== null, exact: exact, owners: owners };
   },
-  // True when the task must not be ordered deleted: the list is ambiguous, or it is shared and the task's owner is not exactly known to be
-  // nobody (`owners` is `dord.owners(sid)` when the list is shared).
-  foreign: function (c, owners, id, own) {
-    if (c.ambiguous) return true;
-    if (!c.shared) return false;
-    if (owners === null || !Object.prototype.hasOwnProperty.call(owners, String(id))) return true;
-    var o = owners[String(id)];
-    if (o === '') return false;
-    // GH #794: a task owned by an agent THIS session launched (or by the coordinator itself) is the session's own, not another session's: the
-    // pairing rule makes every task's owner an agent name, so an owner that was never allowed here left every completed task unordered
-    // A name alone is not ownership (another session can hold a same-named agent): the task id must also be one this session's own transcript
-    // created or updated (`own['t:' + id]`, see `ownNames`).
-    return !(typeof o === 'string' && own !== undefined && own !== null && dord.isOwn(o, own) && own['t:' + String(id)] === true);  // null (an owner that could not be read) is foreign
+  // May this session count task `id` and order it deleted? The one predicate of `ownDone`, `plan` and `fresh`. With guards.doneOwnOnly on,
+  // the task was completed by this session (`here`) or after its first sight of the list (not in `before`; with no store at all the list is
+  // the session's own transcript). In a shared list a hook of this session must also have seen the task itself: one with no owner completed
+  // (`here`) or created (`created`), never only updated (a rename of a task another session completed is not ownership); one an agent of this
+  // session holds (`own`, `ownNames`) created, updated or completed, because a name alone is not ownership (another session can hold a
+  // same-named agent). With the switch off a task with no owner needs no such mark.
+  may: function (v, id, own) {
+    if (v.c.ambiguous) return false;
+    var key = dord.key(v.c, id);
+    if (ah.settings.bool('done_order.sw_own_only') && v.rec.here[key] !== true) {
+      if (!v.store) { if (!v.exact) return false; }
+      else if (!v.rec.before[v.list] || v.rec.before[v.list][key] === true) return false;
+    }
+    if (!v.c.shared) return true;
+    if (v.owners === null || !Object.prototype.hasOwnProperty.call(v.owners, String(id))) return false;
+    var o = v.owners[String(id)];
+    if (o === '') return !ah.settings.bool('done_order.sw_own_only') || v.rec.here[key] === true || v.rec.created[key] === true;
+    // null (an owner that could not be read) is another owner
+    return typeof o === 'string' && !!own && dord.isOwn(o, own) && (v.rec.here[key] === true || v.rec.made[key] === true);
   },
   // The rows of the tracker that are THIS session's own: the session itself, its launched agents (parent = this session id) and theirs, followed
   // down. The tracker's guard rows hold every row of the project's cwd, other sessions' agents included, so a row whose parent is not this
@@ -3015,37 +3085,28 @@ var dord = {
     rows.forEach(function (r) { if (typeof r.id === 'string' && ids[r.id] === true) own.push(r); });
     return own;
   },
-  // The agents of this session by lower-case name and id (its own tracker rows, `ownRows`); null when it cannot be read.
+  // The agents of this session by lower-case name and id (`n:<name or id>`, its own tracker rows, `ownRows`), for the owner rule of a
+  // shared list (`may`); null when it cannot be read.
   ownNames: function (p) {
-    if (!ah.settings.bool('done_order.sw_own_owners') || !p || typeof p !== 'object') return null;
-    var rows = dord.ownRows(p);
-    if (rows === null) return null;
+    if (!p || typeof p !== 'object') return null;
     var set = {};
+    if (!ah.settings.bool('done_order.sw_own_owners')) return set;
+    var rows = dord.ownRows(p);
+    if (rows === null) return set;
     rows.forEach(function (r) {
       if (typeof r.name === 'string' && r.name !== '') set['n:' + r.name.trim().toLowerCase()] = true;
       if (typeof r.id === 'string' && r.id !== '') set['n:' + r.id.toLowerCase()] = true;
     });
-    // the only tasks of a shared list it may adopt by owner name
-    Object.keys(dord.touched(p)).forEach(function (id) { set['t:' + id] = true; });
     return set;
   },
-  // The task ids this session's own transcript created or updated (TaskCreate result / TaskUpdate tool use), as {id: true}. Empty when the
-  // transcript cannot be read.
-  touched: function (p) {
-    var ids = {}, tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
-    if (tp === '' || !ah.fs.size(tp)) return ids;
-    var r = ah.transcript.tasks(tp, 'state', ah.cfgNum('taskstate.tail_bytes'), 0, typeof p.session_id === 'string' ? p.session_id : '');
-    if (r && !r.unreadable && Array.isArray(r.tasks)) r.tasks.forEach(function (t) { if (t && t.id !== undefined && t.id !== null) ids[String(t.id)] = true; });
-    if (r && !r.unreadable && Array.isArray(r.created)) r.created.forEach(function (n) { ids[String(n)] = true; });
-    return ids;
-  },
-  // How many completed tasks this session may delete: those it created or updated. One an earlier session left in the list is not its own
-  // (it must never delete it), so it never counts toward an order to prune. The transcript is read only when the whole count is over `limit`.
+  // How many completed tasks this session may delete (`may`; with guards.doneOwnOnly off, every completed task). One an earlier session
+  // left in the list is not its own (it must never delete it), so it never counts toward an order to prune. The store is read here only
+  // when the whole count is over `limit`.
   ownDone: function (p, tasks, limit) {
     var done = tasks.filter(tk.isDone);
     if (!(isFinite(limit) && limit > 0 && done.length > limit)) return done.length;
-    var mine = dord.touched(p);
-    return done.filter(function (t) { return mine[String(t.id)] === true; }).length;
+    var v = dord.view(typeof p.session_id === 'string' ? p.session_id : ''), own = v.c.shared ? dord.ownNames(p) : null;
+    return done.filter(function (t) { return dord.may(v, t.id, own); }).length;
   },
   isOwn: function (owner, own) {
     // a coordinator-looking name (`main`) is NOT adopted: in a shared named list another session's coordinator holds tasks under that name too,
@@ -3053,27 +3114,25 @@ var dord = {
     // returns false for it before this is asked).
     return own['n:' + owner.trim().toLowerCase()] === true;
   },
-  // May this task be ordered deleted now (the gate `fresh` and `plan` share)?
-  orderable: function (sid, id, own) {
-    var c = dord.ctx();
-    return !dord.foreign(c, c.shared ? dord.owners(sid) : null, id, own);
-  },
+  // Completed and deleted in one turn: the delete's hook can run first, so the task is already gone from an exactly read store.
+  gone: function (v, id) { return v.store && v.exact && v.owners !== null && !Object.prototype.hasOwnProperty.call(v.owners, String(id)); },
+  // May this task, just marked completed, be ordered deleted (the gate of `fresh`)?
+  orderable: function (sid, id, own) { var v = dord.view(sid, id); return !dord.gone(v, id) && dord.may(v, id, own); },
   key: function (c, id) { return c.list === '' ? String(id) : c.list + '/' + id; },
   num: function (v) { return typeof v === 'number' && isFinite(v) && v >= 0 ? v : 0; },
   // `tasks`: the session's task list (a read that is exact). Returns {rel, due: [ids], lingering, followed, next, changed}; nothing is written.
   plan: function (sid, tasks, now, own) {
-    var rel = dord.rel(sid), prev = dord.read(rel), next = {}, due = [], lingering = 0;
+    var v = dord.view(sid), c = v.c, rel = v.rel, prev = v.rec.ids, next = {}, due = [], lingering = 0;
     var after = ah.settings.num('done_order.num_after_min') * ah.cfgNum('done_order.ms_per_minute');
     var steps = ah.cfg('done_order.steps_min'), max = ah.cfgNum('done_order.max_orders'), perMin = ah.cfgNum('done_order.ms_per_minute');
-    var present = {}, c = dord.ctx(), owners = c.shared ? dord.owners(sid) : null;
+    var present = {};
     tasks.forEach(function (t) { present[dord.key(c, t.id)] = true; });
     tasks.filter(tk.isDone).forEach(function (t) {
       var id = dord.key(c, t.id), rec = prev[id] && typeof prev[id] === 'object' ? prev[id] : {};
-      // fail safe: in a shared list a task another owner holds is never ordered deleted, nor is any task when the list is ambiguous
-      var foreign = dord.foreign(c, owners, t.id, own);
       var first = rec.first > 0 ? rec.first : now, count = dord.num(rec.count), last = dord.num(rec.lastAt);
       next[id] = { first: first, count: count, lastAt: last };
-      if (foreign) return;
+      // fail safe: never order the delete of a task this session may not delete (`may`)
+      if (!dord.may(v, t.id, own)) return;
       if (now - first < after) return;
       lingering++;
       if (count >= max) return;
@@ -3082,12 +3141,12 @@ var dord = {
       next[id] = { first: first, count: count + 1, lastAt: now };
     });
     var followed = Object.keys(prev).filter(function (id) { return !present[id] && dord.num(prev[id] && prev[id].count) > 0; }).length;
-    return { rel: rel, due: due, lingering: lingering, followed: followed, next: next, changed: JSON.stringify(prev) !== JSON.stringify(next) };
+    return { rel: rel, rec: Object.assign({}, v.rec, { ids: next }), due: due, lingering: lingering, followed: followed, changed: JSON.stringify(prev) !== JSON.stringify(next) };
   },
   // Write the record (only when it changed) and count; call after ah.commit(). False when the record could not be saved: an order that
   // cannot be counted is never given, so a caller that blocks gives no block then.
   apply: function (pl) {
-    var ok = !pl.changed || dord.write(pl.rel, pl.next);
+    var ok = !pl.changed || dord.save(pl.rel, pl.rec);
     if (!ok) return false;
     dord.count('lingering', pl.lingering);
     dord.count('followed', pl.followed);
@@ -3103,6 +3162,15 @@ var dord = {
   },
   // A task was just marked completed: the record starts at its first order (the line is given now). Returns the order, or '' when the
   // record cannot be saved.
+  // The T-<n> number the subject of task `id` carries (task_window.subject_re), else null (T-1186).
+  number: function (p, id) {
+    try {
+      var r = tk.tasksOf(ah.home(), p.session_id, p.transcript_path, 'state'), list = r && Array.isArray(r.tasks) ? r.tasks : [];
+      var t = list.filter(function (x) { return String(x.id) === String(id); })[0];
+      var m = t ? jx.re('task_window.subject_re').exec(t.content) : null;
+      return m === null ? null : m[1];
+    } catch (e) { return null; }
+  },
   // GH #794: whether the session's history ledger already holds a written entry (not an engine-appended lifecycle row) for the task. false
   // when it cannot be told (no project, no ledger, one over the read cap).
   logged: function (p, id) {
@@ -3112,29 +3180,37 @@ var dord = {
     var root = task.sessionProjectRoot(cwd, ah.home());
     if (root === null) root = ho.sessionProjectRoot(cwd);
     if (root === null) return false;
-    var date = new Date(ah.clock.now()).toISOString().slice(0, 10);
-    var abs = root + '/' + ah.cfg('task_lifecycle_log.history_dir').join('/') + '/' + date + '/' + task.sessionPathId(sid) + ah.cfg('task_lifecycle_log.ledger_ext');
-    var size = ah.fs.size(abs);
-    if (size === null || size > ah.cfgNum('script.read_max_bytes')) return false;
-    var t = ah.fs.readText(abs);
-    return t !== null && new RegExp(text.render(ah.cfg('done_order.entry_re'), { id: String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }), 'm').test(t);
+    // both day folders: the agent writes its entry under the local date, the engine appends its own rows under the UTC date
+    var res = [new RegExp(text.render(ah.cfg('done_order.entry_re'), { id: String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }), 'm')];
+    var n = dord.number(p, id);
+    if (n !== null) ah.cfg('done_order.entry_tn_res').forEach(function (src) { res.push(new RegExp(text.render(src, { n: n }), 'mi')); });
+    return ho.dayNames().some(function (date) {
+      var abs = root + '/' + ah.cfg('task_lifecycle_log.history_dir').join('/') + '/' + date + '/' + task.sessionPathId(sid) + ah.cfg('task_lifecycle_log.ledger_ext');
+      var size = ah.fs.size(abs);
+      if (size === null || size > ah.cfgNum('script.read_max_bytes')) return false;
+      var t = ah.fs.readText(abs);
+      return t !== null && res.some(function (re) { return re.test(t); });
+    });
   },
   fresh: function (sid, id, now, p) {
-    if (!dord.orderable(sid, id, dord.ownNames(p))) return '';
-    var rel = dord.rel(sid), ids = dord.read(rel);
-    ids[dord.key(dord.ctx(), id)] = { first: now, count: 1, lastAt: now };
-    if (!dord.write(rel, ids)) return '';
+    var v = dord.view(sid, id);
+    if (dord.gone(v, id) || !dord.may(v, id, dord.ownNames(p))) return '';
+    v.rec.ids[dord.key(v.c, id)] = { first: now, count: 1, lastAt: now };
+    if (!dord.save(v.rel, v.rec)) return '';
     dord.count('emitted', 1);
     return text.render(ah.cfg(dord.logged(p, id) ? 'done_order.msg_fresh_logged' : 'done_order.msg_fresh'), { id: id });
   },
-  // A task was deleted: if it had been ordered, the order was followed.
+  // A task was deleted: if it had been ordered, the order was followed. Its id is free again, so its marks go too.
   forget: function (sid, id) {
-    var rel = dord.rel(sid), ids = dord.read(rel);
+    var rel = dord.rel(sid), rec = dord.load(rel), was = JSON.stringify(rec);
     id = dord.key(dord.ctx(), id);
-    if (!Object.prototype.hasOwnProperty.call(ids, id)) return;
-    var ordered = dord.num(ids[id] && ids[id].count) > 0;
-    delete ids[id];
-    if (dord.write(rel, ids) && ordered) dord.count('followed', 1);
+    var ordered = dord.num(rec.ids[id] && rec.ids[id].count) > 0;
+    delete rec.ids[id];
+    delete rec.here[id];
+    delete rec.made[id];
+    delete rec.created[id];
+    Object.keys(rec.before).forEach(function (list) { if (rec.before[list]) delete rec.before[list][id]; });
+    if (JSON.stringify(rec) !== was && dord.save(rel, rec) && ordered) dord.count('followed', 1);
   },
 };
 
@@ -3244,9 +3320,10 @@ var nostop = {
     if (cwd !== null && ssid) {
       var root = ah.project.root(cwd);
       if (root === null) root = cwd;
-      var segs = ah.cfg('tasklist_guard.progress_dir').concat([new Date(ah.clock.now()).toISOString().slice(0, 10), ssid + '.md']);
-      var pm = ah.fs.mtimeMs(root + '/' + segs.join('/'));
-      if (typeof pm === 'number' && pm > best) best = pm;
+      ho.dayNames().forEach(function (date) {
+        var pm = ah.fs.mtimeMs(root + '/' + ah.cfg('tasklist_guard.progress_dir').concat([date, ssid + '.md']).join('/'));
+        if (typeof pm === 'number' && pm > best) best = pm;
+      });
     }
     return best;
   },
@@ -3400,45 +3477,85 @@ var usage = {
     if (src === ah.cfg('ctxbudget.usage_source_statusline')) return [sl];
     return [sl, omc];
   },
+  // Of `readings` (one account, same bucket `pct`) the one that states the usage of the window `first` is in: usage only rises inside a
+  // window, so a lower figure stamped later is an old one that an idle session wrote again (T-1194, the rule of csPick in
+  // rules/codex-scripts.js). `at(r)`: the reset time of a reading, or null; only a reading known to be of the same window counts.
+  highest: function (readings, first, pct, at) {
+    var t0 = Date.parse(at(first)), tol = ah.cfgNum('codex_scripts.reset_match_ms');
+    return readings.reduce(function (a, r) {
+      if (typeof r.parsed.data[pct] !== 'number' || !(r.parsed.data[pct] > a.parsed.data[pct]) || (r.id && first.id && r.id !== first.id)) return a;
+      return Math.abs(Date.parse(at(r)) - t0) <= tol ? r : a;
+    }, first);
+  },
   // The state of the configured source: always an object, never null. {state, reason, ageMs, ts, paths, path, parsed, stale}.
   //   fresh        the freshest snapshot is within ctxbudget.usage_max_stale_ms
   //   stale        a snapshot exists but is older than that (reason older_than_max) or of unknown age (no_timestamp)
   //   unavailable  no source file (no_source_file) or none readable as a snapshot (unreadable)
   //   unknown      reserved: a source that belongs to another account
-  // `path`/`parsed` are the freshest snapshot (absent when unavailable); `stale` is true for every state but fresh.
+  // `path`/`parsed` are the freshest snapshot (absent when unavailable); `stale` is true for every state but fresh. A fresh one carries for
+  // each bucket the highest figure any fresh reading of the same account and window states (usage.highest), Orca's included.
   snapshot: function (home) {
-    var best = null, paths = usage.paths(home), present = 0;
+    var best = null, paths = usage.paths(home), present = 0, orca = usage.orcaPath(home), profile = usage.profile(), maxAge = ah.cfgNum('ctxbudget.usage_max_stale_ms');
+    var readings = [];
     paths.forEach(function (p) {
       var s = usage.readOne(p);
       if (usageMemo.files.get(p).present) present++;
+      if (s !== null) readings.push(s);
       if (s !== null && (best === null || s.ts > best.ts)) best = s;
     });
-    var orca = usage.orcaPath(home);
     var out = { state: ah.cfg('usage_state.unavailable'), reason: ah.cfg(present > 0 ? 'usage_state.reason_unreadable' : 'usage_state.reason_no_source'), ageMs: null, ts: 0, paths: paths.concat([orca]), stale: true };
     if (best !== null) {
       var age = ah.clock.now() - best.ts;
       out.path = best.path; out.parsed = best.parsed; out.ts = best.ts; out.ageMs = best.ts > 0 ? age : null;
       if (!(best.ts > 0)) { out.state = ah.cfg('usage_state.stale'); out.reason = ah.cfg('usage_state.reason_no_age'); }
-      else if (age > ah.cfgNum('ctxbudget.usage_max_stale_ms')) { out.state = ah.cfg('usage_state.stale'); out.reason = ah.cfg('usage_state.reason_older'); }
+      else if (age > maxAge) { out.state = ah.cfg('usage_state.stale'); out.reason = ah.cfg('usage_state.reason_older'); }
       else { out.state = ah.cfg('usage_state.fresh'); out.reason = ah.cfg('usage_state.reason_ok'); out.stale = false; }
     }
-    if (out.stale) { // the Orca snapshot is the fallback: used only when no other source gives a fresh reading
-      var os = usage.readOne(orca), oage = os === null ? 0 : ah.clock.now() - os.ts;
-      if (os !== null && (!usage.profile() || os.id === usage.profile()) && oage <= ah.cfgNum('ctxbudget.usage_max_stale_ms')) {
+    var os = usage.readOne(orca), oage = os === null ? 0 : ah.clock.now() - os.ts;
+    if (os !== null && (!profile || os.id === profile) && oage <= maxAge) {
+      readings.push(os);
+      if (out.stale) { // the Orca snapshot is the fallback: used on its own only when no other source gives a fresh reading
+        best = os;
         out.path = os.path; out.parsed = os.parsed; out.ts = os.ts; out.ageMs = oage;
         out.state = ah.cfg('usage_state.fresh'); out.reason = ah.cfg('usage_state.reason_ok'); out.stale = false;
       }
     }
+    if (!out.stale) out.parsed = usage.raised(best, readings.filter(function (r) {
+      return ah.clock.now() - r.ts <= maxAge && !(profile && best.id === profile && r.id !== profile);
+    }));
     return out;
+  },
+  // `best` with each bucket at usage.highest of `readings`, reset time included: its own parsed object when nothing changes, else a copy
+  // (readings are shared). A bucket of `best` whose window has reset starts from the newest reading of a live window instead, as in csPick.
+  raised: function (best, readings) {
+    var resets = ah.cfg('ctxbudget.lc_bucket_resets'), data = null, now = ah.clock.now();
+    ah.cfg('ctxbudget.lc_bucket_pct').forEach(function (k, i) {
+      if (typeof best.parsed.data[k] !== 'number') return;
+      var at = function (r) { return r.parsed.data[resets[i]] || null; };
+      var first = best;
+      if (Date.parse(at(best)) <= now) {
+        first = readings.reduce(function (a, r) {
+          if (typeof r.parsed.data[k] !== 'number' || !(Date.parse(at(r)) > now) || (r.id && best.id && r.id !== best.id)) return a;
+          return a === best || r.ts > a.ts ? r : a;
+        }, best);
+      }
+      var top = usage.highest(readings, first, k, at);
+      if (top === best) return;
+      data = data || Object.assign({}, best.parsed.data);
+      data[k] = top.parsed.data[k];
+      data[resets[i]] = at(top);
+    });
+    return data === null ? best.parsed : Object.assign({}, best.parsed, { data: data });
   },
   // The snapshot Orca's own figure is kept in (written by the account_usage job): the fallback of snapshot() and one figure of weekly().
   orcaPath: function (home) { return ah.path.join(home, ah.cfg('ctxbudget.usage_host_file')); },
-  // A current profile match is authoritative. With no profile, compare by update time.
+  // A current profile match is authoritative. With no profile, compare by update time. A reading whose window has reset yields to a live
+  // one, and a higher figure of the same account and window wins (usage.highest).
   // Never infer an account match from the shared home or from a file modification time.
   weekly: function (home, tag) {
     var now = ah.clock.now(), profile = usage.profile(), orca = usage.orcaPath(home);
     var pf = ah.cfg('spawn_usage.weekly_stop_pct_field'), rf = ah.cfg('spawn_usage.weekly_stop_resets_field');
-    var best = null, resets = new Map(), seen = false;
+    var pool = [], resets = new Map(), seen = false;
     usage.paths(home).concat([orca]).forEach(function (path) {
       var s = usage.readOne(path), host = path === orca;
       if (!s || (host && profile && s.id !== profile)) return;
@@ -3446,15 +3563,24 @@ var usage = {
       if (s.parsed.data[pf] === undefined) return;
       seen = true;
       if (now - s.ts > (host ? ah.cfgNum('spawn_usage.weekly_stop_max_age_ms') : ah.cfgNum('spawn_usage.weekly_stop_fallback_ms'))) return;
-      if (!best || (host && profile) || s.ts > best.ts) best = s;
+      pool.push(s);
     });
+    // a reading without a reset time takes the one last known for its account, when that was still ahead at the reading
+    var at = function (s) {
+      var own = s.parsed.data[rf] || null, reset = resets.get(s.id);
+      return !own && reset && Date.parse(reset.parsed.data[rf]) >= s.ts ? reset.parsed.data[rf] : own;
+    };
+    if (profile && pool.some(function (s) { return s.path === orca; })) pool = pool.filter(function (s) { return s.id === profile; });
+    var live = pool.filter(function (s) { return !(at(s) && Date.parse(at(s)) <= now); });
+    if (live.length) pool = live;
+    var best = pool.reduce(function (a, s) { return !a || (profile && s.path === orca) || s.ts > a.ts ? s : a; }, null);
     if (!best) {
       if (tag) usage.unjudged(tag, ah.cfg(seen ? 'usage_state.stale' : 'usage_state.unavailable'), ah.cfg(seen ? 'usage_state.reason_older' : 'usage_state.reason_no_source'));
       return null;
     }
-    var at = best.parsed.data[rf] || null, reset = resets.get(best.id);
-    if (!at && reset && Date.parse(reset.parsed.data[rf]) >= best.ts) at = reset.parsed.data[rf];
-    return { pct: at && Date.parse(at) <= now ? 0 : best.parsed.data[pf], resetsAt: at, ts: best.ts, path: best.path };
+    best = usage.highest(pool, best, pf, at);
+    var end = at(best);
+    return { pct: end && Date.parse(end) <= now ? 0 : best.parsed.data[pf], resetsAt: end, ts: best.ts, path: best.path };
   },
   // A reader that could not judge (state, reason): counted by reader. It never changes a decision.
   unjudged: function (tag, state, reason) {

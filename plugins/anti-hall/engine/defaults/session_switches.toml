@@ -117,6 +117,14 @@ doc = "Most (session, guard) pairs the learner remembers; the oldest are dropped
 value = 512
 min = 16
 
+[repeat.by_cause]
+doc = "Checks whose blocks are counted per cause (the headline), because one guard holds a stop for several unrelated reasons."
+value = ["tasklist-guard"]
+
+[repeat.cause_end]
+doc = "Where the headline of a block ends for repeat.by_cause: the text up to it, digits taken out, names the cause."
+value = "."
+
 [repeat.msg_changed]
 doc = "The line added to a repeated block; {n} the blocks in the window, {minutes} the window."
 value = "This was blocked {n} times in {minutes} min: change approach."

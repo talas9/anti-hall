@@ -175,18 +175,18 @@ doc = "Why text: the bytes after the reply were not an ACK(res) line."
 value = "garbled"
 
 [fail_open.window_s]
-doc = "Length of the sliding window the engine counts its own fail-opens in (missing config, deadline cut, script timeout, Jev breaker open, busy, internal error; reporting-only reasons such as undelivered_verdict are counted apart and do not count toward the limits)."
+doc = "Length of the sliding window the engine counts its own fail-opens in (missing config, deadline cut, script timeout, Jev breaker open, busy, internal error; reporting-only reasons such as undelivered_verdict are counted apart and do not count toward the limits). A request counts once, by its first reason, however many of its checks were lost (T-1131); a fail-open outside a request counts by itself."
 value = 60
 unit = "s"
 min = 1
 
 [fail_open.soft_per_window]
-doc = "Soft limit: this many fail-opens inside the window and the engine reports itself degraded (status, a doctor WARN and a one-line session notice). Counting continues."
+doc = "Soft limit: this many requests that failed open inside the window and the engine reports itself degraded (status, a doctor WARN and a one-line session notice). Counting continues."
 value = 5
 min = 1
 
 [fail_open.hard_per_window]
-doc = "Hard limit: this many fail-opens inside the window and the doctor check fails. The engine keeps failing open, it never blocks a session."
+doc = "Hard limit: this many requests that failed open inside the window and the doctor check fails. The engine keeps failing open, it never blocks a session."
 value = 20
 min = 1
 
@@ -209,8 +209,8 @@ doc = "Health-log detail of one fail-open. Placeholders: {check}, {request_id}, 
 value = "check={check} request_id={request_id} {detail}"
 
 [fail_open.msg_notice]
-doc = "One-line session notice while the engine is degraded by fail-opens. Only skipped-class reasons count toward it (see fail_open.reporting_reasons). Placeholders: {n}, {window}, {top}, {effect} (the fail_open.effects text of {top})."
-value = "anti-hall: the engine failed open {n} times in the last {window}s (most often {top}: {effect}). Run the doctor."
+doc = "One-line session notice while the engine is degraded by fail-opens. Only skipped-class reasons count toward it (see fail_open.reporting_reasons). Placeholders: {n} (requests, not checks), {window}, {top}, {effect} (the fail_open.effects text of {top})."
+value = "anti-hall: the engine failed open for {n} requests in the last {window}s (most often {top}: {effect}). Run the doctor."
 
 [fail_open.state_ok]
 doc = "Degraded state name: below the soft limit."
@@ -262,7 +262,7 @@ doc = "Second word of the line that carries a fail-open to an ack-mode client: `
 value = "FO"
 
 [fail_open.notice_file]
-doc = "File in the state directory that holds the one-line session notice while the engine is degraded by fail-opens; the daemon writes it past the soft limit and removes it when the rate falls back, the hook client adds its text to one answer per session."
+doc = "File in the state directory that holds the one-line session notice while the engine is degraded by fail-opens; the daemon writes it past the soft limit, keeps its number current and removes it when the rate falls back or a new daemon starts, the hook client adds its text to one answer per session."
 value = "fail-open-notice"
 
 [fail_open.notice_tag]

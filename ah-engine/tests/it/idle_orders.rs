@@ -200,7 +200,7 @@ fn idle_child_needs_no_mailbox_wake_path_but_an_active_one_does() {
 #[test]
 fn stop_block_does_not_demand_a_wake_path_for_an_idle_task_less_child() {
     let claude = [("DEVSWARM_AI_AGENT", "claude")];
-    let detail = |e: &Env| std::fs::read_to_string(e.dir.join("home/.anti-hall/block-details/devswarm-parent-gate-session.md")).unwrap_or_default();
+    let detail = |e: &Env| std::fs::read_to_string(e.dir.join("home/.anti-hall/block-details/devswarm-parent-gate-idle-stop-1.md")).unwrap_or_default();
     let idle = idle_child("stop-idle", 0, 45);
     with_inbox(&idle);
     let out = run_event(&idle, "Stop", "idle-stop-1", &claude);

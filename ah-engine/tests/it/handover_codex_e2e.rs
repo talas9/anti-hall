@@ -180,6 +180,8 @@ fn codex_availability_answers_a_session_start() {
     assert!(out.contains("Codex binary detected on PATH") && !out.contains("NODE-RAN"), "{out}");
     let state: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.dir.join("home/.anti-hall/codex-availability.json")).unwrap()).unwrap();
     assert_eq!((state["available"].clone(), state["source"].clone()), (serde_json::json!(true), serde_json::json!("path-probe")));
+    // told once a session: the daemon run is another session's start
+    let p = p.replace(r#""session_id":"s""#, r#""session_id":"s2""#);
     let (_, out, _) = e.run_daemon("SessionStart", "codex-availability", &p, &[("PATH", &path)]);
     e.stop();
     assert!(out.contains("Codex binary detected on PATH") && !out.contains("NODE-RAN"), "{out}");

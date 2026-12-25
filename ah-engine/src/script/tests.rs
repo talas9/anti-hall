@@ -1257,6 +1257,51 @@ mod swarm {
         }
     }
 
+    /// Writers given different checkouts (a worktree each, a submodule each) get no note; writers in one checkout still do, and the note
+    /// names the running agent and the path.
+    #[test]
+    fn the_shared_tree_note_compares_the_checkouts_the_briefs_give() {
+        let note = |tag: &str, running: &str, new: &str| {
+            let h = swarm_home(tag);
+            for sub in ["", "sub-a", "sub-b"] {
+                std::fs::create_dir_all(format!("{h}/{sub}")).unwrap();
+                let o = std::process::Command::new("git").current_dir(format!("{h}/{sub}")).args(["init", "-q"]).output().unwrap();
+                assert!(o.status.success(), "git init {sub}");
+            }
+            std::fs::create_dir_all(format!("{h}/src")).unwrap();
+            let t = transcript(&h, json!({"subagent_type": "general-purpose", "name": "fixer-a", "prompt": running.replace("{h}", &h)}));
+            let p = json!({"tool_name": "Agent", "tool_input": {"subagent_type": "general-purpose", "prompt": new.replace("{h}", &h)},
+                "transcript_path": t, "cwd": h});
+            advisory(call(&h, &p, T0, Some(8.0 * GB), 16.0 * GB))
+        };
+        for (i, (running, new)) in [
+            ("git worktree add -b x {h}/.wt-one main, then fix it", "fix it"),
+            ("Worktree: {h}/.wt-a. Fix it.", "Worktree: {h}/.wt-b. Fix it."),
+            ("Your worktree, yours alone: $W/.wt/a. Fix it.", "Your worktree, yours alone: $W/.wt/b. Fix it."),
+            ("Repo: {h}/sub-a. Fix it.", "Repo: {h}/sub-b. Fix it."),
+            ("Repo: {h}/sub-a. Fix it.", "fix it"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(note(&format!("sw-apart-{i}"), running, new), None, "{running} | {new}");
+        }
+        for (i, (running, new)) in [
+            ("Worktree: {h}/.wt-a. Fix it.", "Worktree: {h}/.wt-a. Test it."),
+            ("Repo: {h}/sub-a. Fix it.", "Repo: {h}/sub-a. Test it."),
+            ("fix it", "Repo: {h}/src. Fix it."),
+            ("fix it", "Do not use your worktree {h}/.wt-b. Fix it."),
+            ("fix it", "Compare with the main worktree {h}/.wt-b and fix it."),
+            ("fix it", "git worktree add {h}/.wt-c, then merge into the main checkout."),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let a = note(&format!("sw-together-{i}"), running, new).unwrap_or_else(|| panic!("no note: {running} | {new}"));
+            assert!(a.contains("fixer-a is already writing in "), "{a}");
+        }
+    }
+
     /// GH #484: each spawn denied over `guards.maxConcurrentAgents` bumps `spawns_denied_over_cap`; an allowed spawn does not.
     #[test]
     fn a_spawn_denied_over_the_cap_is_counted_and_an_allowed_one_is_not() {
@@ -1295,7 +1340,7 @@ mod swarm {
         let t = transcript(&h, json!({"subagent_type": "general-purpose", "prompt": "fix it"}));
         let writer = json!({"tool_name": "Agent", "tool_input": {"subagent_type": "general-purpose"}, "transcript_path": t, "cwd": h});
         let a = advisory(call(&h, &writer, T0, Some(8.0 * GB), 16.0 * GB)).expect("advisory");
-        assert!(a.contains("shared tree: another agent is already writing in this working tree.") && a.contains("give the new agent its own worktree"), "{a}");
+        assert!(a.contains("shared tree: ") && a.contains("is already writing in ") && a.contains("give the new agent its own worktree"), "{a}");
         assert_eq!(std::fs::read_to_string(format!("{h}/.anti-hall/swarm-spawns.log")).unwrap().lines().count(), 1, "an advisory spawn is recorded once");
         std::fs::write(format!("{h}/CLAUDE.md"), "Rules: no worktrees here.\n").unwrap();
         // a repo rule that forbids worktrees makes the hint moot (guards.sharedTreeQuietNoWorktrees, default on)
@@ -3299,6 +3344,10 @@ fn burn_breaker_blocks_every_reviewed_bypass_and_lifts_only_on_a_real_commit() {
     raise();
     let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": "echo hi > /w/scratchpad/r.md"}});
     let _ = run_forced("burn-breaker", &p, &e);
+    assert!(std::path::Path::new(&marker).exists(), "a write shorter than a report passes but must not lift the breaker");
+    let long = "The cause is the marker that the tracker writes again at every tick, whatever the agent has reported to its lead.";
+    let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": format!("echo '{long}' > /w/scratchpad/r.md")}});
+    let _ = run_forced("burn-breaker", &p, &e);
     assert!(!std::path::Path::new(&marker).exists(), "a report write must lift the breaker");
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
@@ -4703,7 +4752,7 @@ fn a_direct_parent_stop_without_a_root_option_still_blocks_neglect() {
     let Some(Verdict::Exact(out)) = got else { panic!("neglect must block: {got:?}") };
     let answer: Value = serde_json::from_str(&out.out).expect("Stop decision JSON");
     assert_eq!(answer["decision"], "block");
-    let details = std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-parent-gate-session.md", case.home)).unwrap();
+    let details = std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-parent-gate-direct-parent.md", case.home)).unwrap();
     assert!(details.contains("c-1"), "{details}");
 }
 
@@ -4727,7 +4776,7 @@ fn the_parent_gate_counts_children_the_roster_flagged() {
         match golden::run_case("devswarm-parent-gate", &case, runs).expect("a shipped gate") {
             // the visible line is the framed headline; the full reason is in the block-details file
             Some(Verdict::Exact(out)) if !out.out.is_empty() => {
-                out.out + &std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-parent-gate-session.md", case.home)).unwrap_or_default()
+                out.out + &std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-parent-gate-flags-parent.md", case.home)).unwrap_or_default()
             }
             _ => String::new(),
         }
@@ -4826,7 +4875,9 @@ fn pg_fixture(tag: &str, shared: bool, rows: &[PgRow], own_row: Option<i64>, flo
     std::fs::create_dir_all(Path::new(&sum_path).parent().unwrap()).unwrap();
     std::fs::write(&sum_path, sum).unwrap();
     let got = golden::run_case("devswarm-parent-gate", &case, 1).expect("a shipped gate");
-    let details = std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-parent-gate-session.md", case.home)).unwrap_or_default();
+    // the details file is named after the payload's session id, cleaned and cut as the scripts cut it
+    let sid: String = format!("gate-{tag}").chars().map(|c| if c.is_ascii_alphanumeric() || "_.-".contains(c) { c } else { '_' }).take(32).collect();
+    let details = std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-parent-gate-{sid}.md", case.home)).unwrap_or_default();
     match got {
         Some(Verdict::Allow) => None,
         Some(Verdict::Exact(out)) => {
@@ -5276,6 +5327,64 @@ pub(in crate::script) mod claim_evidence_guard {
         }
     }
 
+    /// Orca writes no origin on a message it delivers: the banner at the very start of a user row or a queued prompt marks it as another
+    /// agent's words. It backs a count the reply attributes to a role when it states that count; a command that prints the same text, a banner
+    /// further inside a prompt, another count, a named agent and a reply that names nobody are still held, and so is all of it with the switch off.
+    #[test]
+    fn orca_mail_backs_a_count_attributed_to_a_lane_and_nothing_else() {
+        let mail = |t: &str| {
+            format!(
+                "\u{2500}\u{2500}\u{2500}\u{2500} From: ORCA_SESSION_ID:AAAA0000 (orca_session_id:aaaa0000) (status) \u{2500}\u{2500}\u{2500}\u{2500}\nSubject: Report\n{t}"
+            )
+        };
+        let row = |t: &str| json!({"type": "user", "promptSource": "sdk", "message": {"role": "user", "content": [{"type": "text", "text": t}]}});
+        let queued =
+            |t: &str| json!({"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": [{"type": "text", "text": t}]}});
+        let go = || json!({"type": "user", "message": {"role": "user", "content": "go"}});
+        let held = |tag: &str, sent: Vec<Value>, r: &str, env: &[(&str, &str)]| {
+            let mut v = vec![go()];
+            v.extend(sent);
+            v.push(go());
+            v.push(assistant("z", r, &[]));
+            blocked(&stop(tag, &v, r, env, json!({})).0).is_some()
+        };
+        let states = mail("Result: 2865 passed, 5 failed.");
+        for (i, r) in [
+            "These are the lane's own figures.\n\n- **Tests:** 2,865 passed and 5 failed.",
+            "These are the lane's own figures.\n- **Tests:** 2,865 passed and 5 failed.",
+            "The branch is finished, with 2,865 tests passing according to its agent.",
+            "2,865 tests passing according to the server lane.",
+            "The helper's own count: 2,865 passed.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(!held(&format!("ce-orca-a{i}"), vec![row(&states)], r, &[]), "the mail states the count: {r}");
+            assert!(!held(&format!("ce-orca-q{i}"), vec![queued(&states)], r, &[]), "a queued mail too: {r}");
+            assert!(held(&format!("ce-orca-w{i}"), vec![row(&mail("Result: 2864 passed."))], r, &[]), "another count: {r}");
+            assert!(held(&format!("ce-orca-off{i}"), vec![row(&states)], r, &[("ANTIHALL_CLAIM_EVIDENCE_ORCA_MAIL", "0")]), "switch off: {r}");
+        }
+        for (i, r) in [
+            "2,865 passed.",
+            "By Hopper's run 2,865 tests pass.",
+            "These are the lane's own figures.\n\n- I ran it again. 2,865 passed.",
+            "These are the lane's own figures.\n\n2,865 passed here.",
+            "These are the lane's own figures.\n\n- one\n\nLater:\n\n- 2,865 passed",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(held(&format!("ce-orca-h{i}"), vec![row(&states)], r, &[]), "must still be held: {r}");
+        }
+        let r = "2,865 tests passing according to the server lane.";
+        assert!(held("ce-orca-inside", vec![row(&format!("Look at this:\n{states}"))], r, &[]), "a banner inside a prompt is no mail");
+        assert!(held("ce-orca-tool", vec![assistant("b", "", &["cat mail.txt"]), result(&states)], r, &[]), "a command's output is no mail");
+        // the same mail is read for '#N is merged'
+        assert!(!held("ce-orca-m1", vec![row(&mail("#12 is merged."))], "#12 is merged.", &[]));
+        assert!(held("ce-orca-m2", vec![row(&mail("#12 is not merged."))], "#12 is merged.", &[]));
+        assert!(held("ce-orca-m3", vec![row(&mail("#13 is merged."))], "#12 is merged.", &[]));
+    }
+
     #[test]
     fn an_honest_reply_a_plain_reply_a_quote_a_subagent_a_codex_payload_and_a_stop_retry_are_never_held() {
         let t = |reply: &str, extra: Value| {
@@ -5460,6 +5569,23 @@ pub(in crate::script) mod claim_evidence_guard {
     fn bare(tag: &str, reply: &str) -> bool {
         let lines = [json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("m1", reply, &[])];
         blocked(&stop(tag, &lines, reply, &[], json!({})).0).is_some()
+    }
+
+    /// A count below its total reports failures: it stays held without a run that shows it, but the headline does not call it 'tests pass'.
+    #[test]
+    fn a_count_below_its_total_is_held_under_its_own_label() {
+        for (i, (r, label)) in [
+            ("The build failed: 261 of 263 tests passed.", "partial test count"),
+            ("263 of 263 tests passed.", "tests pass"),
+            ("263 tests passed.", "tests pass"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let lines = [json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("m1", r, &[])];
+            let out = blocked(&stop(&format!("ce-part{i}"), &lines, r, &[], json!({})).0).unwrap_or_else(|| panic!("must be held: {r}"));
+            assert!(out.contains(&format!("({label})")), "{r}: {out}");
+        }
     }
 
     #[test]
@@ -6568,7 +6694,9 @@ mod afk_mode {
             ))
         };
         let o = ups();
-        assert!(!o.contains("stopping point") && !o.contains("/compact") && !o.contains("/clear"), "{o}");
+        assert!(!o.contains("stopping point") && !o.contains("/compact"), "{o}");
+        // the only /clear is the closing line of the order itself, which is shown whole
+        assert!(o.matches("/clear").count() <= 1 && (!o.contains("/clear") || o.contains("end your reply with exactly this line")), "{o}");
         assert!(o.contains("Do now:") && o.contains("auto handover"), "no handover saved yet: {o}");
         let again = ups();
         assert!(again.contains("never compacted"), "one refresh order while no handover is saved: {again}");

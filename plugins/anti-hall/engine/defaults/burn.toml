@@ -26,15 +26,27 @@ doc = "Hard line: tokens spent since the last outcome, within the waste window, 
 value = 3000000
 
 [burn.doubt]
-doc = "Classification doubt (GH #458): while a tool call of one of these classes (agent_tracker.patterns: a build waiting on or holding the build lock, or a test run, which is class `test` and spends minutes in a compile and a suite) is still in flight the agent waits on work, so the tracker withholds the pause marker; the hard flag and its nudge stay. max_ms: a call (or a background build task with no end notice yet) older than this no longer counts, so an interrupted call cannot withhold the pause for ever. metric/label/building: the counter, its label and the reason value it is counted under. In the breaker check an error while judging a call allows it (counted as burn_breaker_bypass kind=doubt)."
-value = { classes = ["build", "test"], metric = "burn_pause_withheld", label = "reason", building = "building", soft = "soft", max_ms = 2700000 }
+doc = "Classification doubt (GH #458): while a tool call of one of these classes (agent_tracker.patterns: a build waiting on or holding the build lock, or a test run, which is class `test` and spends minutes in a compile and a suite) is still in flight the agent waits on work, so the tracker withholds the pause marker; the hard flag and its nudge stay. max_ms: a call (or a background build task with no end notice yet) older than this no longer counts, so an interrupted call cannot withhold the pause for ever. Only a call in the foreground is free of a spend limit: a background build or test withholds the pause within burn.wait_hold_max_spend. metric/label/building: the counter, its label and the reason value it is counted under. In the breaker check an error while judging a call allows it (counted as burn_breaker_bypass kind=doubt)."
+value = { classes = ["build", "test"], metric = "burn_pause_withheld", label = "reason", building = "building", soft = "soft", background = "background", committed = "committed", max_ms = 2700000 }
 
 [burn.soft_hold]
-doc = "The burn episode (PR #472): it starts at the last hard outcome (progress: a commit, push, passing test or check, finished step, new file, a file the shell wrote for the first time) or when the agent is first seen. Inside a live episode a build still in flight (burn.doubt) or a soft outcome within hold_ms (a completed live probe, a shell write to a file already written; agent_tracker.patterns probe, shell_write) holds off the pause (the hard flag and its nudge stay). Every soft outcome and every build launch is one event of the episode; once it has had more than cap events or lasted episode_ms the pause fires whatever follows, until a hard outcome starts a new episode (a polling loop or an endless chain of builds of any pace is paused)."
+doc = "The burn episode (PR #472): it starts at the last hard outcome (progress: a commit, push, passing test or check, finished step, new file, a file the shell wrote for the first time) or when the agent is first seen. Inside a live episode a build still in flight (burn.doubt; a background one within burn.wait_hold_max_spend) or a soft outcome within hold_ms (a completed live probe, a shell write to a file already written; agent_tracker.patterns probe, shell_write) holds off the pause (the hard flag and its nudge stay). Every soft outcome and every build launch is one event of the episode; once it has had more than cap events or lasted episode_ms the pause fires whatever follows, until a hard outcome starts a new episode (a polling loop or an endless chain of builds of any pace is paused)."
 value = { hold_ms = 600000, cap = 6, episode_ms = 1800000 }
 
+[burn.wait_hold]
+doc = "Switch agents.burnHoldBackground (default on): no pause while the subagent waits on a running command, also after burn.soft_hold.episode_ms has passed: a build or test in the foreground, or a background command within burn.wait_hold_max_spend. A job counts for burn.doubt.max_ms at most and the episode's cap (burn.soft_hold.cap) still ends the hold; background commands that are no build, test, check, probe or write have the same cap of their own."
+value = { section = "agents", key = "burnHoldBackground", env = "ANTIHALL_BURN_HOLD_BACKGROUND", option = "", default = true }
+
+[burn.wait_hold_max_spend]
+doc = "Most tokens (weighted like burn.soft_tokens_no_outcome) a subagent may spend and still count as waiting on a background command, a build or test included: since that command started, and since a background command first withheld the pause after the last outcome (one allowance for chained commands). More is work, and the running command holds nothing. Applies with burn.wait_hold off too."
+value = 1500000
+
+[burn.recent_commit_setting]
+doc = "Setting agents.burnRecentCommitMinutes (default 20, 0 = off, at most 30): after a commit that changed the tree, the waste sensor's hard mark pauses nothing for this many minutes. The token line is not affected: it restarts at the commit."
+value = { section = "agents", key = "burnRecentCommitMinutes", env = "ANTIHALL_BURN_RECENT_COMMIT_MINUTES", option = "", min = 0, max = 30, default = 20 }
+
 [metric.burn_pause_withheld]
-doc = "Ticks the agent tracker held the hard burn flag but withheld the pause marker, by reason (building: a build call still in flight; soft: a recent soft outcome within burn.soft_hold). The nudge still goes out (GH #458)."
+doc = "Ticks the agent tracker held the hard burn flag but withheld the pause marker, by reason (building: a build or test still in flight; soft: a recent soft outcome within burn.soft_hold; background: waiting on a running background command (burn.wait_hold); committed: a commit within burn.recent_commit_setting, waste sensor only). The nudge still goes out (GH #458)."
 value = { kind = "counter", unit = "ticks", labels = ["reason"] }
 
 [metric.burn_breaker_paused]
@@ -42,7 +54,7 @@ doc = "Tool calls the burn-breaker check paused, by reason (burn: the token line
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
 
 [metric.burn_breaker_bypass]
-doc = "Tool calls the burn-breaker check let through while the breaker held, by kind (commit: a commit or push, per call, never a lift (PR #472); restore: the restore class; lift: a successful commit's PostToolUse result removed the marker (issue #1531); report: a report write; send: a mesh send; dogfood: an anti-hall report (burn.dogfood_bash_re, burn.dogfood_path), never a lift; tool: an always-allowed tool; inspect: another allowed command; doubt: an error while judging, allowed) (GH #458)."
+doc = "Tool calls the burn-breaker check let through while the breaker held, by kind (commit: a commit or push, per call, never a lift (PR #472); restore: the restore class; lift: a successful commit's PostToolUse result removed the marker (issue #1531); report: a report write, or a report-only agent's report to its lead; send: a mesh send; dogfood: an anti-hall report (burn.dogfood_bash_re, burn.dogfood_path), never a lift; tool: an always-allowed tool; inspect: another allowed command; doubt: an error while judging, allowed) (GH #458)."
 value = { kind = "counter", unit = "calls", labels = ["kind"] }
 
 [burn.marker_dir]
@@ -72,6 +84,10 @@ value = ["Write", "Edit"]
 [burn.report_path_field]
 doc = "The tool-input field that holds the path a report tool writes."
 value = "file_path"
+
+[burn.report_content_fields]
+doc = "The tool-input fields that hold the text an edit tool writes (Write content, Edit new_string, the new_string of each entry of a MultiEdit's edits). A report file lifts a pause only when what is written into it is at least agent_tracker.report_to.min_chars characters; a shorter write passes and lifts nothing."
+value = ["content", "new_string", "edits"]
 
 [burn.report_path_res]
 doc = "Where a blocked subagent may still write its report: a scratchpad directory, a reports directory, the anti-hall handover, history and progress notes. Regular expressions (Rust syntax) tested on the path; a path holding `..` never passes."
@@ -153,21 +169,29 @@ value = '''\x27[^\x27]*\x27|\x22[^\x22]*\x22'''
 doc = "Soft advisory, delivered to the agent at its next tool call and to the coordinator's wake feed. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. Commit what works or finish a step soon; otherwise its tool calls will be paused."
 
+[burn.msg_soft_readonly]
+doc = "Soft advisory for a read-only role (agent_waste.relief.names in its name, launch name or launch type, or a type in edit_guard.read_only_agent_types), which has nothing to commit: the read-only twin of burn.msg_soft (T-1180). Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Report findings so far soon; otherwise its tool calls will be paused."
+
 [burn.msg_hard]
 doc = "Hard advisory, delivered to the agent and to the coordinator's wake feed. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. Its tool calls are paused except commit, push, status, restore/rollback/cleanup and its report: commit what works, report, stop."
 
 [burn.msg_hard_readonly]
-doc = "Hard advisory for a read-only role (an agent whose name matches agent_waste.relief.names: reviewer, explorer, auditor ...), which has nothing to commit: delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
+doc = "Hard advisory for a report-only agent (a read-only role, see burn.msg_soft_readonly, or one whose repositories are all clean, T-1180), which has nothing to commit: delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Its tool calls are paused except status and its report: report findings so far, stop."
 
+[burn.msg_hard_final]
+doc = "burn.msg_hard_readonly for a type in burn.final_reply_types, which can neither send nor write a report. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Its tool calls are paused except status: end now, the final reply is the report."
+
 [burn.msg_hard_withheld_readonly]
-doc = "Hard advisory of a read-only role while the pause is withheld because a build is still in flight (burn.doubt): the read-only twin of burn.msg_hard_withheld. Placeholders: {agent}, {kind}, {tokens}, {window}."
-value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build or test run is still in flight or it just produced output, so its tool calls are not paused yet; report findings soon."
+doc = "Hard advisory of a report-only agent (burn.msg_hard_readonly) while the pause is withheld because a build is still in flight (burn.doubt): the read-only twin of burn.msg_hard_withheld. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build, test or background command is still running or it just produced output, so its tool calls are not paused yet; report findings soon."
 
 [burn.msg_hard_withheld]
 doc = "Hard advisory while the pause is withheld because a build is still in flight (burn.doubt): delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
-value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. A build or test run is still in flight or it just produced output, so its tool calls are not paused yet; commit what works soon."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. A build, test or background command is still running or it just produced output, so its tool calls are not paused yet; commit what works soon."
 
 [burn.msg_what]
 doc = "Heading of the block. Placeholders: {tokens} the tokens spent since the last outcome."
@@ -192,6 +216,26 @@ value = "commit what works, naming its directory literally: `cd /path && git com
 [burn.msg_allowed]
 doc = "Allowed line of the block: what stays possible while the breaker holds."
 value = "git commit/add/push/status/log/diff (any `git commit -m` message with plain spaces, the heredoc form too, or `-F <file>`, each with an optional `-- <literal paths>` tail; no `git -c`), restore/rollback/revert/cleanup commands, the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd (bare or by absolute path such as /usr/bin/grep, with `2>/dev/null` or a `| head`/`| cut` tail), read-only gh checks, cargo build/check/clippy, report writes, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
+
+[burn.msg_instead_report]
+doc = "What to do instead for a report-only agent (the marker field report_only, set by the tracker: a read-only role, or nothing left to commit, T-1180): only the report, whose write or send lifts the pause. Shown whole in the block, so at most 115 characters; the places it names must be in burn.report_path_res, the length and recipient those of agent_tracker.report_to."
+value = "SendMessage your findings to `main`, or write them to reports/<name>.md; 80+ characters ends the pause."
+
+[burn.msg_allowed_report]
+doc = "Allowed line of the block for a report-only agent (burn.msg_instead_report), saved in the details: what stays possible while the breaker holds."
+value = "SendMessage (a report to your lead of at least 80 characters lifts the pause), a report written to a reports/, scratchpad/ or .anti-hall/handovers, history or progress file (lifts it too, from the same 80 characters), the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd, git status/log/diff/show, read-only gh checks, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
+
+[burn.final_reply_types]
+doc = "Launch types (the part after any plugin prefix, case-insensitive) of the role agents whose tool list holds no message or write tool (Read, Grep, Glob, Bash): their final reply is the report. A paused one is told to end now (burn.msg_instead_final, burn.msg_allowed_final, burn.msg_hard_final), never to send or write. The tracker marks the pause marker with final_reply."
+value = ["AH-reviewer", "AH-critic", "AH-auditor", "AH-investigator", "AH-verifier"]
+
+[burn.msg_instead_final]
+doc = "What to do instead for a report-only agent of a type in burn.final_reply_types (marker field final_reply): end the run, the final reply is the report. Shown whole in the block, so at most 115 characters."
+value = "end now: your final reply is the report. Give your findings so far in it."
+
+[burn.msg_allowed_final]
+doc = "Allowed line of the block for burn.msg_instead_final, saved in the details: what stays possible while the breaker holds."
+value = "your final reply, the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd, git status/log/diff/show, read-only gh checks, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
 
 [burn.msg_override]
 doc = "How the user can lift the block (shown on the last line)."

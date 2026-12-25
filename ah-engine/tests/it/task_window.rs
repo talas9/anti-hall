@@ -1950,6 +1950,35 @@ fn the_suggested_subject_fits_the_limit_and_keeps_a_task_id_that_stands_behind_t
     assert!(blocked(&out) && out.contains("T-54 [P0] Confidential duties"), "{out}");
 }
 
+/// T-1184: after a resume the agent reworded a saved title. The next free number would be refused by the load order, so the refusal
+/// is that order itself: this number's row first, its subject whole in the line. A live holder keeps the old answer.
+#[test]
+fn a_reworded_saved_task_is_told_to_load_the_saved_subject_whole() {
+    let s = Scratch::new("reworded");
+    s.resumed_from(OLD);
+    let title = "Fix the `release` pipeline so the signed bundle reaches every platform before the marketplace entry moves";
+    s.seed_store(OLD, &[(6, 2, title, "window"), (8, 1, "Wire the reaper", "window")]);
+    let mut prev: Value = serde_json::from_slice(&std::fs::read(s.store_path(OLD)).unwrap()).unwrap();
+    for row in prev["tasks"].as_array_mut().unwrap() {
+        row["id"] = json!(row["n"].to_string());
+    }
+    std::fs::write(s.store_path(OLD), prev.to_string()).unwrap();
+    let want = format!("T-6 [P2] {title}");
+    let order = |subject: &str| format!("TaskCreate subject=\\\"{subject}\\\"");
+
+    let out = s.create("T-6 [P2] Repair the release pipeline");
+    assert!(blocked(&out) && out.contains("not loaded yet") && out.contains(&order(&want)), "{out}");
+    let out = s.create("T-8 [P1] Reaper wiring");
+    assert!(blocked(&out) && out.contains(&order("T-8 [P1] Wire the reaper")), "the number's own row comes first: {out}");
+    let out = s.create("T-9 [P1] A new task");
+    assert!(blocked(&out) && out.contains(&order(&want)), "a new number loads T-6 first: {out}");
+    assert!(!blocked(&s.create(&want)), "the saved subject passes");
+
+    s.live(&[("1", &want, "pending", "")]);
+    let out = s.create("T-6 [P2] Something else");
+    assert!(blocked(&out) && out.contains("taskId=1 to rename"), "a live holder keeps the duplicate answer: {out}");
+}
+
 #[test]
 fn a_predecessor_row_that_was_never_loaded_is_backlog_and_not_demanded() {
     let s = Scratch::new("never-loaded");

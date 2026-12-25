@@ -1,6 +1,7 @@
 'use strict';
-// T-1170: text.message turns an "instead" text over its limit into a link to the details file, and the digest cuts that link, so the
-// instruction is lost. No shipped instead text may be over the limit unless it is one of the known ones in instead-allowlist.json.
+// T-1170, T-1190: text.message shows an "instead" text whole and takes the room from the description, down to guardkit.limits.what_min. An
+// order no longer than the description's own bound leaves the description whole in the line (guardkit.limits.line). No shipped instead
+// text may be over that bound unless it is one of the known ones in instead-allowlist.json.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,7 +11,7 @@ const { ENGINE, engineConfig } = require('./engine-config.js');
 
 const cfg = engineConfig();
 const core = fs.readFileSync(path.join(ENGINE, 'logic/lib/00-core.js'), 'utf8');
-const limit = Number(/action\.length > (\d+)\) action = path/.exec(core)[1]);
+const limit = cfg['guardkit.limits'].what;
 const start = core.indexOf('var text = {');
 const ctx = vm.createContext({});
 vm.runInContext(core.slice(start, core.indexOf('\n};\n', start) + 4), ctx);
@@ -46,5 +47,5 @@ test('the allowlist holds only texts that are still over the limit', () => {
 
 test('the waste order is short enough to be shown', () => {
   assert.ok(ctx.text.plain(cfg['waste.msg_instead']).length <= limit);
-  assert.match(cfg['waste.msg_instead'], /delete a cron only when nothing runs/);
+  assert.match(cfg['waste.msg_instead'], /end turns with no new state/);
 });

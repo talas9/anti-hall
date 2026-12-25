@@ -33,6 +33,7 @@ changes nothing.
 - **Phantom Primary rows:** report-only detection of Primary registrations keyed by a submodule cwd; only `--repair` archives them (nothing is deleted).
 - **Handover format:** warns (report-only, nothing moved) about handover files tracked by git or sitting outside `.anti-hall/handovers/<date>/<session_id>/`, each with its canonical destination.
 - **Statusline:** whether an older anti-hall `statusLine` remains and can be cleaned up.
+- **Dead Codex hooks:** with current global Codex hooks, a project's Node-era anti-hall entries are reported for removal; `doctor --repair` run from the project root removes those whose script is gone for good (the old file is kept beside it; a symbolic link is never edited). `maintenance.codexDeadHookCleanup` turns it off.
 - **DevSwarm RUNTIME health** (when the DevSwarm gate is active — same gate as the
   liveness supervisor section): store/journal health (sqlite `quick_check` via an
   isolated `--no-warnings` read-only probe, journal torn-line scan, store↔summary
@@ -153,8 +154,8 @@ restart is needed to see them; re-run the doctor afterwards.
 
 Plain `doctor` is **read-only**: full diagnosis, no repair pass, nothing changed. Repairs
 are **opt-in**: `doctor --repair` (alias `--fix`) runs the diagnosis AND then a **repair pass**
-that fixes what it safely can. The repair pass writes files/units, so the same
-Haiku-delegation rule applies (below). When the user asks to "repair" / "fix" anti-hall,
+that fixes what it safely can. The repair pass writes files/units, and `--repair`/`--fix` are
+owner-level (see "How to run"). When the user asks to "repair" / "fix" anti-hall,
 pass `--repair`; for "is it working?" run it plain.
 
 Flags:
@@ -226,10 +227,10 @@ Windows is not supported.
 
 ## How to run
 
-The doctor (`ah-engine doctor`) **writes units/settings** in repair mode (and the
-command-guard blocks heavy commands on the main thread), so **delegate it to a Haiku
-subagent** (`model:"haiku"` — an execution-shaped spawn with no explicit model also trips
-model-routing-guard's strict-mode block) and relay the report:
+The doctor (`ah-engine doctor`) **writes units/settings** in repair mode.
+Plain, `--check` and `--dry-run` may run in a subagent (`model:"haiku"`). `--repair`/`--fix` are
+owner-level: the main session runs them, when the owner asked for a repair.
+Relay the report:
 
 ```
 "$HOME/.anti-hall/ah-engine/bin/ah-engine" doctor           # diagnose only (default, read-only)

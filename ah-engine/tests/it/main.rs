@@ -181,6 +181,7 @@ mod dssup_recon_w4b;
 mod error_audit_ratchet;
 mod git_bad_expansion_pattern;
 mod git_program_scan;
+mod git_script_unchecked;
 mod guards_dogfood_a;
 mod hardening_bar;
 mod hedge_word_boundary;

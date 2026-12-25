@@ -1,6 +1,6 @@
 [package]
 name = "ah-engine"
-version = "0.3.66"
+version = "0.3.67"
 publish = false
 edition.workspace = true
 default-run = "ah-engine"
@@ -191,7 +191,7 @@ license = "MIT"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["float_roundtrip", "unbounded_depth"] }
 toml = { version = "1.1.6", default-features = false, features = ["parse", "serde"] }
-regex = { version = "1.13.1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
+regex = { version = "1.13.1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case", "unicode-gencat"] }
 unicode-normalization = "0.1.25"
 # SIMD substring search for the transcript scans (already in the tree through regex: no new crate in the dependency budget).
 memchr = "2.8.3"

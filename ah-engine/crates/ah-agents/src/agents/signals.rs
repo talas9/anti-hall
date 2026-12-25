@@ -261,9 +261,47 @@ fn burn(env: &Env, a: &Agent, now: u64, soft: bool) -> Option<Raised> {
     hit.then(|| (t, String::new()))
 }
 
+/// Whether the agent's role only reads (T-1180): its name, launch name or launch type marks a read-heavy role (agent_waste.relief), or the
+/// type (the part after any plugin prefix) is one of edit_guard.read_only_agent_types. Only a child's other name is a launch name: a
+/// session's are the titles of the chat that runs it, which say nothing about its role.
+fn read_only_role(a: &Agent) -> bool {
+    let (_, launched) = super::launch_of(a);
+    let bare = launched.rsplit(':').next().unwrap_or_default().to_lowercase();
+    let alias = if super::is_child(a) { a.alias.as_str() } else { "" };
+    [a.name.as_str(), alias, launched.as_str()].into_iter().any(super::waste::formula::read_heavy)
+        || defaults::raw("edit_guard.read_only_agent_types").strings().iter().any(|t| t.to_lowercase() == bare)
+}
+
+/// Whether the agent's launch type is one whose final reply is its report (burn.final_reply_types): it has no tool to send or write one.
+/// By the launch type only: a name says nothing about the tools.
+fn final_reply(a: &Agent) -> bool {
+    let (_, launched) = super::launch_of(a);
+    let bare = launched.rsplit(':').next().unwrap_or_default().to_lowercase();
+    defaults::raw("burn.final_reply_types").strings().iter().any(|t| t.to_lowercase() == bare)
+}
+
+/// Whether a paused agent has only its report to hand in (T-1180), so an order to commit would leave it no way out: a read-only role, or
+/// nothing left to commit in the repositories it worked in. One that cannot be judged keeps the commit order. It may run git, so it is
+/// asked only while the hard condition holds (mark_breaker), never per hook, and all agents of a tick share `git_left`: a tick is not
+/// held by every agent over the line in turn.
+fn report_only(a: &Agent, git_left: &mut std::time::Duration) -> bool {
+    if read_only_role(a) {
+        return true;
+    }
+    if git_left.is_zero() {
+        return false;
+    }
+    let began = std::time::Instant::now();
+    // a partly read transcript, or a full record that may have dropped entries, cannot tell where the agent worked
+    let ran = a.ran_in.as_deref().filter(|r| !a.partial && r.len() < lim("files_max") as usize);
+    let clean = super::repo::all_clean(a.files.iter().chain(a.repo_states.keys()), ran, &a.cwd, *git_left);
+    *git_left = git_left.saturating_sub(began.elapsed());
+    clean
+}
+
 /// Mirror the hard flag into the small marker file the `burn-breaker` check reads on every tool call (one file per agent key, so
 /// the hot path never parses the tracker state). Removed when the flag is down; a stale one expires by `burn.marker_ttl_ms`.
-fn mark_breaker(env: &Env, a: &Agent, burn: Option<&Raised>) {
+fn mark_breaker(env: &Env, a: &mut Agent, burn: Option<&Raised>, git_left: &mut std::time::Duration) {
     if !env.act {
         return;
     }
@@ -283,18 +321,31 @@ fn mark_breaker(env: &Env, a: &Agent, burn: Option<&Raised>) {
         }
         (None, false) => None,
     };
+    a.report_only = body.is_some() && report_only(a, git_left);
     // GH #458: a build still in flight, or a recent soft outcome within the cap, holds off the pause; the hard flag and its nudge stay.
-    // Counted per held tick by reason.
+    // So does waiting on a running command (wait_hold), and, for the waste sensor's mark only, a recent commit: the token line already
+    // restarts at a commit, so spend past it after one is real. Counted per held tick by reason.
     let doubt = defaults::raw("burn.doubt");
-    let body = match (body, hold_reason(a, env.now_ms)) {
+    let held = (burn.is_none() && committed_recently(env, a))
+        .then(|| doubt.str_field("committed"))
+        .or_else(|| hold_reason(a, env.now_ms))
+        .or_else(|| env.switch("burn.wait_hold").then(|| wait_hold(a, env.now_ms)).flatten());
+    let body = match (body, held) {
         (Some(_), Some(reason)) => {
+            // the first pause a background job holds off starts the episode's one allowance for background spend
+            let by_job = reason == doubt.str_field("background") || (reason == doubt.str_field("building") && !foreground_build(a, env.now_ms));
+            if by_job && a.bg_anchor.is_none() {
+                a.bg_anchor = Some(total_spent(a));
+            }
             crate::metrics::bump(doubt.str_field("metric"), &[(doubt.str_field("label"), reason)]);
             None
         }
         (b, _) => b,
     };
     match body {
-        Some(body) => {
+        Some(mut body) => {
+            body["report_only"] = a.report_only.into();
+            body["final_reply"] = (a.report_only && final_reply(a)).into();
             if std::fs::create_dir_all(&dir).is_ok() {
                 crate::discard::harmless(crate::atomic::write(&file, body.to_string())); // keep: the marker is a cache of the flag; the next tick rewrites it
             }
@@ -321,11 +372,62 @@ pub fn hold_reason(a: &Agent, now: u64) -> Option<&'static str> {
     if !live {
         return None;
     }
-    if building(a, now) {
+    if build_holds(a, now) {
         return Some(doubt.str_field("building"));
     }
     let last = a.soft_ts.iter().max().copied().unwrap_or(0);
     (last >= now.saturating_sub(n("hold_ms"))).then(|| doubt.str_field("soft"))
+}
+
+/// Whether the pause is held off at `now` (hold_reason, or wait_hold when `waits`): the reminder then claims no pause.
+fn held_at(a: &Agent, now: u64, waits: bool) -> bool {
+    hold_reason(a, now).is_some() || (waits && wait_hold(a, now).is_some())
+}
+
+/// Whether the agent's last landed commit is younger than burn.recent_commit_setting minutes (0 turns the hold off).
+fn committed_recently(env: &Env, a: &Agent) -> bool {
+    let min = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("burn.recent_commit_setting")).max(0.0) as u64;
+    min > 0 && a.commit_at > 0 && age_within(env.now_ms, a.commit_at, min.saturating_mul(fmtn("ms_per_s") * 60))
+}
+
+/// Whether a doubt-class call (a build or test) is running in the foreground: the agent can do nothing else, so no spend limit applies.
+fn foreground_build(a: &Agent, now: u64) -> bool {
+    let doubt = defaults::raw("burn.doubt");
+    let classes = doubt.get("classes").map(V::strings).unwrap_or_default();
+    let max = doubt.get("max_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64;
+    a.pending.values().any(|p| !p.bg && age_within(now, p.ts, max) && classes.iter().any(|c| *c == p.class))
+}
+
+/// Whether a background job among those `counts` accepts holds the pause off: started within burn.doubt.max_ms, and the agent has
+/// spent at most burn.wait_hold_max_spend both since it started and since a background job first held the pause off in this episode.
+fn job_holds(a: &Agent, now: u64, counts: impl Fn(&String) -> bool) -> bool {
+    let max_ms = defaults::raw("burn.doubt").get("max_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64;
+    let (max, spent) = (defaults::num("burn.wait_hold_max_spend"), total_spent(a));
+    let little = |at: u64| spent.saturating_sub(at) <= max;
+    a.bg_anchor.is_none_or(little)
+        && a.bg_ids.iter().any(|(id, t)| counts(id) && age_within(now, *t, max_ms) && a.bg_spent.get(id).is_some_and(|at| little(*at)))
+}
+
+/// A build or test holds the pause off: in the foreground, or in the background within its spend limit ([`job_holds`]).
+fn build_holds(a: &Agent, now: u64) -> bool {
+    foreground_build(a, now) || job_holds(a, now, |id| a.bg_builds.contains(id))
+}
+
+/// The agent waits on a running command, past the soft episode's clock (a stall mark only goes hard after it): a build or test
+/// ([`build_holds`]), or any other background command it has spent little since (a server or a sleep left running shields no work).
+/// Each job counts for burn.doubt.max_ms at most; the episode's event cap still ends the hold, and the other commands are held under
+/// the same cap on their own launches, so an endless chain of launches is paused.
+fn wait_hold(a: &Agent, now: u64) -> Option<&'static str> {
+    let doubt = defaults::raw("burn.doubt");
+    let cap = defaults::raw("burn.soft_hold").get("cap").and_then(V::as_integer).unwrap_or(0).max(0) as u64;
+    let (base, start, count) = a.soft_episode;
+    if base != a.progress || start == 0 || count > cap {
+        return None;
+    }
+    if build_holds(a, now) {
+        return Some(doubt.str_field("building"));
+    }
+    (a.bg_launches <= cap && job_holds(a, now, |_| true)).then(|| doubt.str_field("background"))
 }
 
 /// A background build counts while its task has no end notice; both bounded by burn.doubt.max_ms.
@@ -369,7 +471,7 @@ fn drift(a: &Agent, st: &State, tasks: &[Task]) -> Option<Raised> {
     let task = (!a.step_task.is_empty()).then(|| tasks.iter().find(|t| t.id == a.step_task)).flatten();
     if let Some(t) = task
         && !t.owner.is_empty()
-        && st.agents.values().any(|o| super::is_child(o) && o.parent == a.id && !o.gone && !o.dead && !o.finished && (o.name == t.owner || o.id == t.owner))
+        && st.agents.values().any(|o| super::is_child(o) && o.parent == a.id && !o.gone && !o.dead && !o.finished && compliance::answers_to(o, &t.owner))
     {
         crate::metrics::bump("agent_signal_exempt", &[("signal", "drift"), ("reason", "step_owned_elsewhere")]);
         return None;
@@ -381,11 +483,23 @@ fn drift(a: &Agent, st: &State, tasks: &[Task]) -> Option<Raised> {
     }
     // the work is compared with the declared step AND the agent's own task description (a stale step text, or one worded differently
     // from the files and commands it works on, is not drift while the work belongs to the task it was given)
-    let goal: BTreeSet<String> = step.iter().cloned().chain(words(&a.name)).collect();
-    let work: BTreeSet<&String> = a.work.iter().collect();
-    let hit = goal.iter().filter(|w| work.contains(w)).count() as u64;
-    let pct = hit * fmtn("pct") / goal.len() as u64;
-    (pct <= lim("drift_max_overlap_pct") && hit < lim("drift_min_hits")).then_some((pct, step_text))
+    let pct = off_goal(a, step)?;
+    // the declared step is one task; a session with several in progress works on any of them, and that is no drift (T-1189)
+    let doing = defaults::raw("nudges.compliance_cfg").str_field("in_progress");
+    if tasks.iter().any(|t| t.status == doing && off_goal(a, words(&t.subject).into_iter().collect()).is_none()) {
+        crate::metrics::bump("agent_signal_exempt", &[("signal", "drift"), ("reason", "other_task_in_progress")]);
+        return None;
+    }
+    Some((pct, step_text))
+}
+
+/// The overlap (percent) of the agent's recent work with `goal` and its own task description when it is too small to belong to them;
+/// None when the work matches.
+fn off_goal(a: &Agent, mut goal: BTreeSet<String>) -> Option<u64> {
+    goal.extend(words(&a.name));
+    let hit = goal.iter().filter(|w| a.work.iter().any(|x| x == *w)).count() as u64;
+    let pct = (hit * fmtn("pct")).checked_div(goal.len() as u64).unwrap_or(0); // no words to compare: no match
+    (pct <= lim("drift_max_overlap_pct") && hit < lim("drift_min_hits")).then_some(pct)
 }
 
 fn heartbeat_stale(a: &Agent, now: u64) -> Option<Raised> {
@@ -824,15 +938,20 @@ fn gap_items(reply: &str) -> Vec<String> {
         (digits > 0).then(|| marks.iter().find_map(|m| t.get(digits..).and_then(|r| r.strip_prefix(*m))).map(|r| r.trim().to_string())).flatten()
     };
     let (mut out, mut on) = (Vec::new(), false);
+    // built only for a reply that holds a gap phrase
+    let set_aside = std::cell::OnceCell::new();
+    let parked = |t: &str| compliance::parked(set_aside.get_or_init(compliance::parked_patterns), t);
     for l in reply.lines().map(str::trim) {
         if phrases.iter().any(|p| l.to_lowercase().contains(&p.to_lowercase())) {
-            on = true;
+            on = !parked(l);
             continue;
         }
         if !on || l.is_empty() {
             continue;
         }
         match bullet(l) {
+            // judged before the cut and the line limit, so a set-aside item takes no place from a live one
+            Some(i) if parked(&i) => {}
             Some(i) if !i.is_empty() && (out.len() as u64) < num(c, "gap_lines_max") => out.push(i.chars().take(num(c, "item_chars") as usize).collect()),
             Some(_) => {}
             None => on = false,
@@ -1022,7 +1141,7 @@ pub enum Target {
     Owner,
 }
 
-fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64) -> String {
+fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64, waits: bool) -> String {
     let who = label(a);
     let kind: &str = &a.kind;
     let t = match sig {
@@ -1033,19 +1152,23 @@ fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64) -> String {
             &[("agent", &who), ("kind", &kind), ("tokens", &sinks::count(f.evidence)), ("window", &age(lim("waste_window_ms")))],
         ),
         "burn_soft" => defaults::render(
-            "burn.msg_soft",
+            if read_only_role(a) { "burn.msg_soft_readonly" } else { "burn.msg_soft" },
             &[("agent", &who), ("kind", &kind), ("tokens", &sinks::count(f.evidence)), ("window", &age(lim("waste_window_ms")))],
         ),
         "burn_hard" => defaults::render(
-            match (hold_reason(a, a.samples.last().map_or(f.since, |x| x.t)).is_some(), super::waste::formula::read_heavy(&a.name)) {
+            match (held_at(a, a.samples.last().map_or(f.since, |x| x.t), waits), a.report_only || read_only_role(a)) {
                 (true, false) => "burn.msg_hard_withheld",
                 (true, true) => "burn.msg_hard_withheld_readonly",
                 (false, false) => "burn.msg_hard",
+                (false, true) if final_reply(a) => "burn.msg_hard_final",
                 (false, true) => "burn.msg_hard_readonly",
             },
             &[("agent", &who), ("kind", &kind), ("tokens", &sinks::count(f.evidence)), ("window", &age(lim("waste_window_ms")))],
         ),
-        "agent_waste" => super::waste::text(&who, a, f.evidence, &f.text),
+        "agent_waste" => {
+            let key = if final_reply(a) { "msg.agent_waste_final" } else { "msg.agent_waste" };
+            super::waste::text(key, &who, a, f.evidence, &f.text)
+        }
         "drift" => defaults::render("msg.agent_drift", &[("agent", &who), ("step", &f.text), ("overlap", &f.evidence)]),
         "heartbeat_stale" => defaults::render("msg.agent_heartbeat_stale", &[("agent", &who), ("age", &age(f.evidence * fmtn("ms_per_s"))), ("step", &f.text)]),
         "idle_open_task" => {
@@ -1282,7 +1405,7 @@ fn remind(env: &Env, st: &mut State, a: &mut Agent, sig: &str, queued: &mut u64,
         let (t, listed) = compliance::hold_render(a, now);
         (capped(&t), listed)
     } else {
-        (text_for(a, sig, &flag, now), Vec::new())
+        (text_for(a, sig, &flag, now, env.switch("burn.wait_hold")), Vec::new())
     };
     // a hold reminder that lists no task tells the session nothing: never sent, so it neither counts nor starts the cooldown
     if sig == "hold_expired" && hold_listed.is_empty() {
@@ -1535,6 +1658,7 @@ pub fn evaluate_all(env: &Env, st: &mut State) {
     take_deliveries(env, st);
     let mut queued = 0;
     let mut judge_budget = super::waste::judge_budget();
+    let mut git_left = super::repo::clean_budget();
     let ids: Vec<String> = st.agents.keys().cloned().collect();
     let roots = probe_roots(st);
     let mut procs_table: Option<Vec<super::procs::Proc>> = None; // the process table, read at most once a tick and only when a quiet agent needs it
@@ -1551,7 +1675,7 @@ pub fn evaluate_all(env: &Env, st: &mut State) {
         compliance::update_waiting(env, &mut a, st, tasks, now);
         compliance::update_held(env, &mut a, &all, now);
         let raised = raise(env, &a, st, tasks, &all, now);
-        mark_breaker(env, &a, raised.get("burn_hard"));
+        mark_breaker(env, &mut a, raised.get("burn_hard"), &mut git_left);
         apply(env, st, &mut a, raised, &mut queued);
         super::codex_wait::tick(env, &mut a);
         if env.act && !a.flags.is_empty() {
@@ -1587,7 +1711,7 @@ pub fn burn_hard_for_tests(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
 #[cfg(any(test, feature = "test-hooks"))]
 /// Test hook: the reminder text of signal `sig` raised on the agent.
 pub fn text_for_tests(a: &Agent, sig: &str, f: &Flag, now: u64) -> String {
-    text_for(a, sig, f, now)
+    text_for(a, sig, f, now, true)
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
