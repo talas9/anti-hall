@@ -455,6 +455,8 @@ test('"all" or N of N is not cancelled by a fixed or earlier failure', () => {
   allows(worker('Fixed the failing test. 57 tests pass, 0 failed.'), all);
   allows(worker('All 57 tests pass. RED first: test failed before the fix.'), all);
   allows(worker('All 57 tests pass. The new test failed before the fix.'), all);
+  for (const n of ['Fixed it: the test failed on a missing path. 57 tests pass, 0 failed.', 'The build failed on a typo, fixed. 57 tests pass.', 'RED run: exit 1. GREEN: 57 tests pass, exit 0.',
+    '- RED first: 2 failed\n- 57 tests pass']) allows(worker(n), all, n);
   allows(worker('57 of 57 tests pass. RED first: the new test fails without the fix.'), 'The worker reports 57 of 57 tests pass.');
   for (const n of ['RED before the build: 15 failures. Now: 317 tests pass', 'RED before the build: 15 failures\n+317 all passed']) allows([go, notice(ID, 'Seats', n)], 'All 317 crew tests passed in the worker\'s run.', n);
 });
@@ -462,7 +464,9 @@ test('"all" or N of N is not cancelled by a fixed or earlier failure', () => {
 test('"all" or N of N is held on a fail count, an unequal ratio or a test that still fails', () => {
   for (const n of ['57 tests pass, 2 failed', '57/60 tests pass. 57 tests pass', '57 tests pass. The parser tests still fail.', '57 tests pass but 2 are failing', '57 tests pass. 2 tests fail.',
     '57 tests pass. Two of the tests failed.', '57 tests pass, not all pass', '57 tests pass. CI is still red.', '57 tests pass\nFAIL tests/a.test.js', '57 tests pass. The login test fails.',
-    'RED first: 3 failed, 2 failed. 57 tests pass', 'RED before the fix: 2 failed and they still fail. 57 tests pass', 'RED first: 15 failures\n2 failed\n57 tests pass']) {
+    'RED first: 3 failed, 2 failed. 57 tests pass', 'RED before the fix: 2 failed and they still fail. 57 tests pass', 'RED first: 15 failures\n2 failed\n57 tests pass',
+    '57 tests pass. The test failed before the fix and 2 others are failing', '57 tests pass. CI went red before the merge: 2 failed', '57 tests pass. RED before the release: 2 failures',
+    '57 tests pass\nnot ok 3 - b', '57 tests pass\ntest b ... FAILED']) {
     holds(worker(n), 'The worker reports all 57 tests pass.', n);
     holds(worker(n), 'The worker reports 57 of 57 tests pass.', n);
   }

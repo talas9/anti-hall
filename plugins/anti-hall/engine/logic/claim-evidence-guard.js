@@ -638,13 +638,25 @@ function ceNoteFails(text0) {
   return ceShowsFailure(t) || ceAny(ah.cfg('claim_evidence.note_fail_res'), ceNoZeroFails(t)) !== null;
 }
 
+// True when a figure of `t` is a fail count above 0 (claim_evidence.output_fail_res) or an unequal ratio.
+function ceFailCount(t) {
+  var bad = ceNums(ah.cfg('claim_evidence.output_fail_res'), ah.cfg('claim_evidence.figure_re'), t).map;
+  return Object.keys(bad).some(function (k) { return Number(k) > 0; }) || Object.keys(ceRatios(t).part).length > 0;
+}
+
 // As ceNoteFails, for a message backing an 'all' or N of N count: only a failure that still stands. A failure of an earlier run
-// (claim_evidence.note_earlier_fail_res, unless note_earlier_not_re) is left out; then a failed-run count, line or ratio, or a statement
-// that tests fail (claim_evidence.note_still_fail_res).
+// (claim_evidence.note_earlier_fail_res, unless note_earlier_not_re; with a count only when a pass follows it) is left out; then a fail
+// count, an unequal ratio, or a statement that tests fail (claim_evidence.note_still_fail_res).
 function ceNoteStillFails(text0) {
   var t = cePlain(text0), list = ah.cfg('claim_evidence.note_earlier_fail_res'), not = ah.cfg('claim_evidence.note_earlier_not_re');
-  for (var i = 0; i < list.length; i++) t = ceCut(t, ah.re.findAll(list[i], 'i', t).filter(function (r) { return !ah.re.test(not, 'i', t.slice(r[0], r[1])); }), ' ');
-  return ceShowsFailure(t) || ceAny(ah.cfg('claim_evidence.note_still_fail_res'), ceNoZeroFails(t)) !== null;
+  var pass = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.note_count_res'));
+  for (var i = 0; i < list.length; i++) {
+    t = ceCut(t, ah.re.findAll(list[i], 'i', t).filter(function (r) {
+      var piece = t.slice(r[0], r[1]);
+      return !ah.re.test(not, 'i', piece) && (!ceFailCount(piece) || ceAny(pass, t.slice(r[1])) !== null);
+    }), ' ');
+  }
+  return ceFailCount(t) || ceAny(ah.cfg('claim_evidence.note_still_fail_res'), ceNoZeroFails(t)) !== null;
 }
 
 // What other agents sent: their notices and mail, and the returned reports of helper agents, each with its place in the transcript and the

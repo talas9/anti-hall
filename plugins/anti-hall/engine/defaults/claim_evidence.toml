@@ -897,19 +897,22 @@ doc = "Uses of 'fail' in another agent's message that report no failure: a zero 
 value = '\b(?:0|no|zero|none|nothing)\s+(?:(?:tests?|of\s+them|has|have)\s+)?fail(?:s|ed|ing|ures?)?\b|\bfail(?:s|ed|ing|ures?)?\s*[:=]?\s*0\b|\bfail[- ](?:open|closed|safe|fast)\b'
 
 [claim_evidence.note_earlier_fail_res]
-doc = "A failure of an earlier run in another agent's words, taken out before its 'all' or N of N count is judged: a sentence piece marked RED first / RED before, or 'the test failed before the fix'. It ends at '.', ',', ';' or the line end. Rust syntax, case-insensitive."
+doc = "A failure of an earlier run in another agent's words, taken out before its 'all' or N of N count is judged: a piece that opens a sentence, line or bullet with RED first / RED before (it ends at '.', ',', ';' or the line end), or 'the test failed before the fix'. A piece that holds a fail count is taken out only when a pass count follows it. Rust syntax, case-insensitive."
 value = [
-  '\bRED[ \t]+(?:first|before)\b[^.;,\n]*',
-  '\b(?:the[ \t]+|its[ \t]+)?(?:new[ \t]+)?tests?[ \t]+failed[ \t]+(?:before|without)\b[^.;,\n]*',
+  '(?:^|[.!?;>\n])[ \t]*(?:[-*][ \t]+)?RED[ \t]+(?:first|before)\b[^.;,\n]*',
+  '\btests?[ \t]+fail(?:s|ed)?[ \t]+(?:before|without)[ \t]+(?:the|this|its|my)[ \t]+(?:fix|change|patch)\b',
 ]
 
 [claim_evidence.note_earlier_not_re]
 doc = "A piece matched by claim_evidence.note_earlier_fail_res that holds one of these words says more than the earlier run and stays. Rust syntax, case-insensitive."
-value = '\b(?:pass\w*|green|still|now|but|after|again)\b|\+\d'
+value = '\b(?:pass\w*|green|still|now|but|after|again|and|is|are|others?|more)\b|\+\d'
 
 [claim_evidence.note_still_fail_res]
-doc = "A statement of another agent that tests fail now, which no 'all' or N of N count survives (beside a fail count, a failed-run line and an unequal ratio; claim_evidence.log_fail_res, output_fail_res). Rust syntax, case-insensitive."
+doc = "A statement of another agent that tests fail now, or a runner's line of a failed test, which no 'all' or N of N count survives (beside a fail count, claim_evidence.output_fail_res, and an unequal ratio). Rust syntax, case-insensitive."
 value = [
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?(?:fail|failed)(?:[ \t]*(?:[\n\r]|$)|[ \t:]+[^\s0:=])',
+  '\.\.\.[ \t]*failed\b',
+  '(?:^|[\n\r])[ \t]*not[ \t]+ok\b',
   '\bstill[ \t]+(?:fail(?:s|ing)?|red|broken|not[ \t]+(?:passing|green))\b',
   '\b(?:is|are|remains?|stays?)[ \t]+(?:now[ \t]+)?(?:failing|red|broken)\b',
   '\b(?:tests|specs|checks|cases|they|some|\d+|one|two|three|four|five)[ \t]+fail\b',
