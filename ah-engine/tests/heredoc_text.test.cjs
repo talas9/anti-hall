@@ -229,3 +229,13 @@ test('a commit or PR message in a quoted substitution passes the real guards', (
   assert.equal(ctx.roles.engineCalls(msg('ah-engine stop')).length, 0);
   assert.equal(ctx.roles.engineCalls(msg('ah-engine stop', 'echo "now"; bash -c "$MSG"')).map((c) => c.verb).filter(Boolean).join(), 'stop');
 });
+
+test('a written file and a remote command: fed by `<`, or run by the words after the host', () => {
+  const note = (tail, file = 'x.sh') => doc(`cat > ${file}`, 'make test', tail);
+  for (const tail of [
+    "ssh h 'bash -s' < x.sh", "ssh -p 22 h 'bash -s' < x.sh", 'ssh h bash -s < x.sh', 'ssh h "bash x.sh"', 'ssh h x.sh', 'ssh h "cd /a && bash x.sh"',
+    'ssh h bash x.sh > log 2>&1', "ssh h 'cat > remote' < x.sh",
+  ]) runs(note(tail));
+  for (const tail of ["ssh h 'bash -s' < other.sh", 'ssh h uptime > x.sh', 'ssh h "cat x.sh"', 'ssh -i x.sh h uptime']) text(note(tail));
+  for (const tail of ['ssh h "cat /tmp/notes.md"', 'ssh h cat /tmp/notes.md', 'ssh h "grep -c a /tmp/notes.md"']) text(note(tail, '/tmp/notes.md'));
+});

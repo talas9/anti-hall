@@ -1787,7 +1787,7 @@ doc = "Commands, besides the shells and roles.script_words, that run a heredoc b
 value = ["source", ".", "ssh"]
 
 [guardkit.heredoc_remote_words]
-doc = "Commands of heredoc_stdin_words that run their script on another host: a file a heredoc writes runs there only when `<` feeds it or it is the remote command itself."
+doc = "Commands of heredoc_stdin_words that run their script on another host: a file a heredoc writes runs there only when `<` feeds it or the words after the host, read as commands, run it."
 value = ["ssh"]
 
 [guardkit.script_value_flags]

@@ -1394,19 +1394,21 @@ var roles = {
       }
       return undefined;
     };
-    return laneWaste.commands(after, 0).some(function (c) {
+    var ran = function (c) {
       var w = c.words, program = name(w[0]);
       if (byPath(w[0])) return true;
       if (sourcing.indexOf(program) >= 0 && target(operand(w, 1))) return true;
       if (remote.indexOf(program) >= 0) {
-        // `ssh host < x.sh` feeds the file; the word after the host is the remote command
-        var host = -1, shell = function (b) { return (shells.has(b) || extra.indexOf(b) >= 0) && evals.indexOf(b) < 0; };
+        // `ssh host 'bash -s' < x.sh` feeds the file; the words after the host are the command the other side runs
+        var host = -1, there = [];
         for (var j = 1; j < w.length; j++) {
           var r = redirect.exec(w[j]);
           if (r !== null) { var v = r[2] !== '' ? r[2] : w[++j]; if (r[1] === '<' && target(v)) return true; continue; }
-          if (w[j].charAt(0) === '-') { if (flags.remote.indexOf(w[j]) >= 0) j++; continue; }
-          if (host < 0) host = j; else { if (byPath(w[j]) || (shell(name(w[j])) && target(operand(w, j + 1)))) return true; break; }
+          if (host >= 0) there.push(w[j]);
+          else if (w[j].charAt(0) !== '-') host = j;
+          else if (flags.remote.indexOf(w[j]) >= 0) j++;
         }
+        return laneWaste.commands(there.join(' '), 0).some(ran);
       }
       // a shell as the program, or one a launcher (`xargs`, `find -exec`) starts; a shell's name as an argument starts nothing
       return w.some(function (x, k) {
@@ -1414,7 +1416,8 @@ var roles = {
         if (!(shells.has(b) || extra.indexOf(b) >= 0) || evals.indexOf(b) >= 0) return false;
         return (k === 0 || launchers.programs.indexOf(program) >= 0 || launchers.exec_flags.indexOf(w[k - 1]) >= 0) && target(operand(w, k + 1));
       });
-    });
+    };
+    return laneWaste.commands(after, 0).some(ran);
   },
   // How the body of heredoc `q` is put into a variable a later eval or shell is given by that name: 'subst' (`S=$(cat <<EOF`),
   // 'read' (`read -r S <<EOF`), or '' (it is not).
