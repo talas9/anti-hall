@@ -205,7 +205,8 @@ fn registered_linked_lane_with_no_session_keeps_its_own_checkout() {
         }
         let start = |issue| run_from(&fx, cwd, "Bash", json!({"command":format!("ah-engine mesh spawn x -p \"PR #{issue}\"")}), env);
         assert!(!refused(&start(8888)));
-        assert!(refused(&start(7777)));
+        let v = start(7777);
+        assert!(refused(&v), "{cwd}: {v}");
     };
     check(&wt, &[("CLAUDE_PROJECT_DIR", &wt)]);
     check(&wt, &[]);
@@ -292,7 +293,8 @@ fn duplicate_session_rows_prefer_the_checkout_containing_cwd() {
     );
     let start = |issue| run_from(&fx, &wt, "Bash", json!({"command":format!("ah-engine mesh spawn x -p 'PR #{issue}'")}), &[]);
     assert!(!refused(&start(8888)));
-    assert!(refused(&start(7777)));
+    let v = start(7777);
+    assert!(refused(&v), "{v}");
 }
 
 #[test]
@@ -370,7 +372,7 @@ fn nested_lane_uuid_without_a_session_is_not_the_codex_primary() {
     assert!(!edit(&format!("{}/src/lib.rs", fx.repo), &[]).contains("live lane"));
     assert!(edit("src/lib.rs", &[]).contains(id));
     let start = run_from(&fx, &wt, "Bash", json!({"command":"ah-engine mesh spawn x -p 'PR #8888'"}), &[]);
-    assert!(refused(&start));
+    assert!(refused(&start), "{start}");
     assert!(!edit("src/lib.rs", &[("CLAUDE_PROJECT_DIR", &wt)]).contains("live lane"));
     assert!(edit(&format!("{}/src/lib.rs", fx.repo), &[("CLAUDE_PROJECT_DIR", &wt)]).contains("live lane"));
 }
@@ -411,7 +413,8 @@ fn cd_into_a_nested_worktree_keeps_the_primary_at_the_main_checkout() {
         assert!(v.contains("live lane") && v.contains(&own), "lane edit from {cwd} must go to its own lead: {v}");
         let start = |issue| run_from(&fx, cwd, "Bash", json!({"command":format!("ah-engine mesh spawn x -p \"PR #{issue}\"")}), &env);
         assert!(!refused(&start(7777)));
-        assert!(refused(&start(8888)));
+        let v = start(8888);
+        assert!(refused(&v), "{cwd}: {v}");
     }
     std::fs::remove_dir_all(&fx.h).ok();
 }
