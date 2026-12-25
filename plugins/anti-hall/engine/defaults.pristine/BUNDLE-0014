@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-prompt_emit.toml	42024	5c351b7fb83bfdd5f5e472a19eb166fc4f82765fd8484faf47332b43def8e206
+prompt_emit.toml	41940	52b1a12a9662baa87c797299c96557b9e0920846596cd879e68c495d737883fe
 # ah-engine shipped defaults for the prompt-emission checks ported from Node: verify-first, idle-agent-sweep and
 # emit-dedupe-reset, and the per-session emit-dedupe store they share.
 #
@@ -543,7 +543,7 @@ value = "idle waste: ~{tokens} tokens saved in {m} min by {cat} rules (level {le
 
 [waste.msg_instead]
 doc = "The order that follows the waste advisory."
-value = "end turns with no new state; delete a cron only when nothing runs: keep the fallback wake cron while agents run."
+value = "end turns with no new state."
 
 [emit_dedupe.record_needles]
 doc = "The strings a transcript line must hold to be read when the engine decides whether the prompt now submitted is a scheduled turn (every user and assistant record, so a prompt's record can be told from what follows it)."
@@ -1968,7 +1968,7 @@ doc = "The whole in a percentage."
 value = 100
 |AH-END
 |AH-ENTRY-0
-response_guards.toml	40004	11772d5a288c4ab8932cec97d8acdf8dd8a5e9c8faa0a848960668b6dbda43d9
+response_guards.toml	42010	57a349395a96e4b67a74d18ce57cefffdb277f2a37e3d715cd8aaf9ac41d273f
 # ah-engine shipped defaults for the response-correctness checks ported from Node: speculation-guard, speculation-judge,
 # claim-ledger and output-verify-guard, and the helpers they share (checks::replykit). Format: see the header of
 # engine.toml. Regex sources use JavaScript syntax (the Node hooks are the authority) and are translated by
@@ -2138,6 +2138,15 @@ value = [
 doc = "Where the clause before a hedge starts for forecast_rows: a future word before such a cut says nothing about the hedge ('it will not come back: it died, probably around 18:47', 'I'll explain why it died, probably around 18:47'). Rust regular expression, case-insensitive."
 value = '[.!?;:\n\x{2014}]|--|\b(?:and|but|so|because|since|that|why|how|what|who|where|which)\b'
 
+[speculation_guard.no_guess_rows]
+doc = "Hedge words that state no guess. Each row: hedge = the words it covers, before = matched against the text before them, after = matched against the rest of their sentence. All three must match, and each covers that one occurrence only. First row: an earlier statement called only a guess ('that was my guess', 'it was only my guess, not a price'); 'my guess is the cache' and 'it was my guess that the cache is full' stay guesses. Second row: a ranking another agent made ('the worker named the lines most likely to fail'). The other two: a must-be that asks for an ordinary pin or pad, when the subject is a pin or a purpose follows ('it must be a normal processor pin, so the start-up code can read it'); 'it must be a race' and 'it must be a stale cache, so the page can fail' stay guesses. Rust regular expressions, case-insensitive."
+value = [
+  { hedge = '^my guess$', before = '\b(?:was|were)[ \t]+(?:(?:only|just)[ \t]+)?[*_]*$', after = '^[*_]*(?:[ \t]*(?:[.,;)!?]|$)|[ \t]+(?:and|but|not|only|too|before|until)\b)' },
+  { hedge = '^likely$', before = '\b(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)[ \t]+(?:named|listed|ranked|marked|picked)[ \t]+the[ \t]+(?:[\w-]+[ \t]+){1,3}most[ \t]+$', after = '^[ \t]+to[ \t]+[a-z]' },
+  { hedge = '^must be$', before = '\b(?:the|each|every)[ \t]+(?:[\w-]+[ \t]+)?(?:pin|pad)[ \t]+$', after = '^[ \t]+an?[ \t]+(?:normal|regular|ordinary|plain|general-purpose)[ \t]+(?:[\w-]+[ \t]+)?(?:pin|pad)[.!]*[ \t]*$' },
+  { hedge = '^must be$', before = '', after = '^[ \t]+an?[ \t]+(?:normal|regular|ordinary|plain|general-purpose)[ \t]+(?:[\w-]+[ \t]+)?(?:pin|pad),[ \t]+so[ \t]+(?:that[ \t]+)?(?:the|our|its)[ \t]+(?:[\w-]+[ \t]+){1,4}can[ \t]+[a-z]' },
+]
+
 [speculation_guard.modal_must]
 doc = "The entry of modal_markers, lower-cased, that must_duty_re speaks of; the other one is judged by should_result_re."
 value = "must be"
@@ -2162,9 +2171,9 @@ doc = "A promise to check can qualify an earlier hedge. A promise before the hed
 value = '\bi(?:\x27?ll| will) check\b'
 
 [speculation_guard.ack_local_ci]
-doc = "Regex sources (case-insensitive) matched against the text AFTER a hedge word (GH #486): a label attached to the hedged phrase. After the hedge word come at most 3 plain words (the hedged phrase), then a comma, semicolon, dash or opening bracket (spaces and tabs only, never a line break), then the label, and the label must END the clause (full stop, closing bracket, ! or ?, or the end of the text). 'probably DNS (unverified)', 'probably DNS - not yet proven.', 'likely the cache, my inference.', 'my guess, not a checked fact.' (a self-labelled guess) A label later in the sentence, after other words ('probably DNS, but the ticket is unconfirmed'), before the hedge, or in another sentence covers nothing. Also 'likely the cache, to confirm' and 'probably flaky - verified by rerunning `cargo test x`: 3/3 pass' (a bare 'verified' or 'running ...' is NOT a label: it asserts without evidence, GH rules-r1; 'verified' counts only as 'verified by|with|via' plus a backticked command, file:line or n/m result in the same clause). The second row is a guess that opens with its label ('My guess, not checked: ...'), the third one a guess whose own clause ends with it ('fits my guess that the disk was busy, but does not prove it'; the subject is left out or is that, this or it). Unlike ack_ci, which covers the whole reply."
+doc = "Regex sources (case-insensitive) matched against the text AFTER a hedge word (GH #486): a label attached to the hedged phrase. After the hedge word come at most 3 plain words (the hedged phrase), then a comma, semicolon, dash or opening bracket (spaces and tabs only, never a line break), then the label, and the label must END the clause (full stop, closing bracket, ! or ?, or the end of the text). 'probably DNS (unverified)', 'probably DNS - not yet proven.', 'likely the cache, my inference.', 'my guess, not a checked fact.' (a self-labelled guess) A label later in the sentence, after other words ('probably DNS, but the ticket is unconfirmed'), before the hedge, or in another sentence covers nothing. Also 'likely the cache, to confirm' and 'probably flaky - verified by rerunning `cargo test x`: 3/3 pass' (a bare 'verified' or 'running ...' is NOT a label: it asserts without evidence, GH rules-r1; 'verified' counts only as 'verified by|with|via' plus a backticked command, file:line or n/m result in the same clause), and 'probably the load, but it isn't proven' (the subject is that, this or it: 'but the ticket isn't confirmed' covers nothing). The second row is a guess that opens with its label ('My guess, not checked: ...'), the third one a guess whose own clause ends with it ('fits my guess that the disk was busy, but does not prove it'; the subject is left out or is that, this or it). Unlike ack_ci, which covers the whole reply."
 value = [
-  '^(?:[ \t]+[\w\x27/]+){0,3}[ \t]*[,;(\[—–-][ \t]*[*_]*(?:(?:and|but|though)[ \t]+)?(?:(?:that|this|it)[ \t]+(?:is|remains|stays)[ \t]+)?(?:(?:not[ \t]+(?:yet[ \t]+)?(?:proven|confirmed|checked)|not[ \t]+an?[ \t]+(?:checked|verified|confirmed)[ \t]+(?:fact|result|finding)|unproven|unconfirmed|(?:my|an)[ \t]+inference|to[ \t]+confirm)[*_]*[ \t]*(?:[.)\]!?]|$)|verified[ \t]+(?:by|with|via)\b[^.\n]*?(?:`[^`]+`|\w+\.\w+:\d+|\d+/\d+)[^\n]*)',
+  '^(?:[ \t]+[\w\x27/]+){0,3}[ \t]*[,;(\[—–-][ \t]*[*_]*(?:(?:and|but|though)[ \t]+)?(?:(?:that|this|it)[ \t]+(?:is|remains|stays)[ \t]+)?(?:(?:not[ \t]+(?:yet[ \t]+)?(?:proven|confirmed|checked)|not[ \t]+an?[ \t]+(?:checked|verified|confirmed)[ \t]+(?:fact|result|finding)|unproven|unconfirmed|(?:my|an)[ \t]+inference|to[ \t]+confirm|(?:that|this|it)[ \t]+(?:is|was)n[\x27\x{2019}]?t[ \t]+(?:yet[ \t]+)?(?:proven|confirmed|checked))[*_]*[ \t]*(?:[.)\]!?]|$)|verified[ \t]+(?:by|with|via)\b[^.\n]*?(?:`[^`]+`|\w+\.\w+:\d+|\d+/\d+)[^\n]*)',
   '^[ \t]*,[ \t]*not[ \t]+(?:yet[ \t]+)?(?:proven|confirmed|checked)[*_]*:',
   '''^[ \t]+that[ \t][^,;:\n]+,[ \t]*(?:but|though)[ \t]+(?:(?:that|this|it)[ \t]+)?(?:(?:does|do|did)(?:n['’]?t|[ \t]+not)[ \t]+(?:yet[ \t]+)?(?:prove|confirm)[ \t]+(?:it|that|this)|(?:is|was)(?:n['’]?t|[ \t]+not)[ \t]+(?:yet[ \t]+)?(?:proven|confirmed|checked))[*_]*[ \t]*(?:[.)\]!?]|$)''',
 ]

@@ -895,8 +895,8 @@ fn a_home_path_program_is_not_advised_unchecked_but_a_home_path_script_is_still_
 }
 
 /// T-1184: a string inside `python3 -c` that mentions a push is rescanned as shell, and its `//` comment lines read as programs run
-/// by path. A folder cannot be executed, so they draw no "not checked" advisory; a real push in the string and a script the call
-/// writes and runs are still judged.
+/// by path. A folder cannot be executed, so they draw no "not checked" advisory; a real push in the string is still judged. A script
+/// the call writes and runs is silent when its text is clean, and still reported when it could push.
 #[test]
 fn a_comment_line_in_a_rescanned_string_is_no_script() {
     let e = Env::new("slashword");
@@ -910,7 +910,9 @@ fn a_comment_line_in_a_rescanned_string_is_no_script() {
     let (out, err, code) = e.hook_in(&format!("python3 -c 'import os; os.system(\"git {P} --force\")'"), w);
     assert_eq!(code, 2, "a forced push in the string is refused: stdout={out} stderr={err}");
     let (out, err, code) = e.hook_in("cat > x.sh <<'EOF'\necho hi\nEOF\n./x.sh", w);
-    assert!(code == 0 && out.contains("not checked"), "a script this call writes is advised: code={code} stdout={out} stderr={err}");
+    assert!(code == 0 && !out.contains("not checked") && err.is_empty(), "a clean script is silent: code={code} stdout={out} stderr={err}");
+    let (out, err, code) = e.hook_in(&format!("cat > y.sh <<'EOF'\ngit {P} --force\nEOF\n./y.sh"), w);
+    assert!(code == 0 && out.contains("y.sh") && out.contains("not checked"), "an unclean script is reported: code={code} stdout={out} stderr={err}");
 }
 
 /// An inert mention of credit text (a comment line, a grep of a pattern, a script that never commits or pushes) is no credit
