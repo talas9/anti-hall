@@ -20,7 +20,7 @@ value = "(function () {\n{source}\n;return function (__src) { return eval(__src)
 
 [script.module_entry]
 doc = "What the check of a shared include's own name evaluates through that include's evaluator: the include's entry function (placeholder {entry}, script.entry)."
-value = "typeof {entry} === 'function' ? {entry} : undefined"
+value = "typeof {entry} === 'function' ? (typeof ahEntry === 'function' ? ahEntry({entry}) : {entry}) : undefined"
 
 [script.modules_global]
 doc = "Global object in which each worker interpreter keeps the evaluators of its shared includes, by script name."

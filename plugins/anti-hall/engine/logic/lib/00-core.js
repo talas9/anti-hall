@@ -6,6 +6,17 @@
 'use strict';
 // The engine returns `undefined` for an absent optional value; the API gives `null`.
 function ahNull(v) { return v === undefined ? null : v; }
+// The hook payload's session id during the running check call, '' outside one or when the payload carries none. A runtime serves many
+// sessions, so it is set on entry and cleared on every way out (a thrown error too).
+var ahCall = { session: '' };
+// The check's entry as the engine registers it (script.check_scope, script.module_entry): it only remembers the id around the call.
+function ahEntry(f) {
+  return function (p) {
+    var sid = p && typeof p.session_id === 'string' ? p.session_id : '';
+    ahCall.session = sid;
+    try { return f.apply(this, arguments); } finally { ahCall.session = ''; }
+  };
+}
 // Node turns a lone surrogate into U+FFFD when it encodes a string to UTF-8 (a hash, a file write); the host cannot take one.
 var ahWfRe = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 function ahWf(t) { return typeof t === 'string' ? t.replace(ahWfRe, '\ufffd') : t; }
@@ -389,7 +400,11 @@ var text = {
   saveDetails: function (guard, p, session) {
     var home = ah.home();
     if (!home) return null;
-    var safe = String(session || ah.cfg('guardkit.details_session_default')).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 32);
+    // whose file this is: the caller's id, else the hook payload's, else the request's environment (never another session's file)
+    var who = session || (typeof ahCall === 'undefined' ? '' : ahCall.session);
+    var names = who || !ah.env ? [] : ah.cfg('guardkit.details_session_env');
+    for (var n = 0; !who && n < names.length; n++) who = ah.env.get(names[n]);
+    var safe = String(who || ah.cfg('guardkit.details_session_default')).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 32);
     var id = String(guard).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 48);
     // a caller that has several refusals names which one this file describes, so one refusal never overwrites another's file
     if (typeof p.detailsKey === 'string' && p.detailsKey !== '') id += '-' + p.detailsKey.replace(/[^A-Za-z0-9_.-]/g, '_');
