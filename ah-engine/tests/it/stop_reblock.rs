@@ -1410,6 +1410,7 @@ esac
 /// an empty listing, as Orca does, so an unread chat row passes only when the prefix is there. A chat's failed listing is unknown.
 /// A page shorter than the row limit with every row handled is the whole mailbox: no unread mail and no peek, which may be refused. A full
 /// page, or a row with no read mark, proves nothing and is peeked (the stub refuses the peek of the full page: unknown, never 0).
+/// No report was sent, so the four lookups of a report by Orca mail come first, once each (devswarm_gates.sw_orca_mail).
 #[test]
 fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
     let terminal = (("ORCA_TERMINAL_HANDLE", "terminal"), "terminal");
@@ -1433,7 +1434,13 @@ fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
     ] {
         let w = World::new(&format!("orca-inbox-{}-{mode}", identity.0));
         let (out, calls) = orca_child_stop(&w, identity, address, mode);
-        let mut expected = vec![format!("orchestration inbox --terminal {address} --limit {} --json", orca_limit("msg.inbox"))];
+        let mut expected = vec![
+            "agent list --json".to_string(),
+            "terminal list --json".to_string(),
+            "worktree show --worktree repo::/child --json".to_string(),
+            format!("orchestration inbox --limit {} --full --json", orca_limit("msg.log")),
+            format!("orchestration inbox --terminal {address} --limit {} --json", orca_limit("msg.inbox")),
+        ];
         if fallback {
             expected.push(format!("orchestration check --peek --terminal {address} --json"));
         }

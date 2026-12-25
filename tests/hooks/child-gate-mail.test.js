@@ -18,7 +18,8 @@ const failed = { ok: false, rows: [], truncated: false };
 // A session of one child workspace. `s` holds what the host answers and may change between two stops: inbox, peek (op answers),
 // durableUnknown (the mesh store cannot be read), beat (a fresh heartbeat exists), opDefault (the adapter's default of an op's placeholder).
 function session(identity, s) {
-  const files = { '/h/.anti-hall/devswarm/workspaces/child.json': '{"inboxPath":"/i"}' }, now = 1.8e12;
+  const files = { '/h/.anti-hall/devswarm/workspaces/child.json': '{"inboxPath":"/i"}' }, start = 1.8e12;
+  let now = start; // moves only while a hanging host call waits (s.hang)
   const C = (k) => { if (!(k in cfg)) throw new Error('missing cfg ' + k); return cfg[k]; };
   const jx = {
     read: (p) => (p in files ? { text: files[p] } : {}),
@@ -36,9 +37,10 @@ function session(identity, s) {
     harness: {
       name: () => 'orca', inWorkspace: () => true, envIdentity: (f) => identity[f] ?? null, opIs: () => false,
       opDefault: (op, arg) => ('opDefault' in s ? s.opDefault : op === 'msg.inbox' && arg in inboxOp.defaults ? String(inboxOp.defaults[arg]) : null),
-      run: (op) => {
+      run: (op, args, opts) => {
         // calls: the mailbox reads; lookups: the lineage and mail lookups
         (op === 'msg.inbox' || op === 'msg.peek' ? out.calls : out.lookups).push(op);
+        if (s.hang && s.hang.includes(op)) { now += opts.timeoutMs; out.waited += opts.timeoutMs; return failed; }
         if (op === 'msg.inbox') return s.inbox;
         if (op === 'msg.peek') return s.peek || failed;
         return s.ops && op in s.ops ? s.ops[op] : answer([]); // the lineage and mail lookups: nothing found
@@ -60,7 +62,8 @@ function session(identity, s) {
   return () => {
     const beat = '/h/.anti-hall/devswarm/heartbeats/child.json';
     if (s.beat) files[beat] = JSON.stringify({ id: 'child', ts: now }); else delete files[beat];
-    out = { calls: [], lookups: [], what: '', body: '' };
+    now = start;
+    out = { calls: [], lookups: [], waited: 0, what: '', body: '' };
     const r = gate.decide({ session_id: 's', cwd: '/w' }, { plugin_root: '/r' }, 'Stop');
     out.block = !!r.exact && r.exact.out !== '';
     return out;
@@ -190,4 +193,17 @@ test('a failed mail lookup does not hold the report duty; the setting off asks n
   const off = owed({ ops: lineage(answer([row('a', OWN, DAD)])), off: ['devswarm_gates.sw_orca_mail'] });
   assert.equal(off.block, true);
   assert.deepEqual(off.lookups, []);
+});
+
+test('a hanging host CLI: the lookups end at their own budget and leave the unread probe its time in the Stop request', () => {
+  const budget = cfg['devswarm_gates.cg_orca_mail_budget_ms'], stop = cfg['daemon.request_hard_event_ms'].Stop;
+  const lookups = ['agent.list', 'terminal.list', 'workspace.info', 'msg.log'];
+  for (const op of lookups) {
+    const o = owed({ ops: lineage(answer([])), hang: [op] });
+    assert.equal(o.waited, budget, op);
+    assert.deepEqual(o.lookups, lookups.slice(0, lookups.indexOf(op) + 1), op + ': nothing is asked after it');
+  }
+  assert.ok(owed({ ops: lineage(answer([])), hang: [...lookups, 'msg.inbox'] }).waited < stop);
+  const sent = session(CHAT, { inbox: answer([]), beat: true })();
+  assert.deepEqual(sent.lookups, [], 'a fresh heartbeat asks no lookup');
 });
