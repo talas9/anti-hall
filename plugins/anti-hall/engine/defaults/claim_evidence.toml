@@ -833,18 +833,41 @@ doc = "Where a figure in another agent's words is a pass count, beside claim_evi
 value = [
   '\b\d[\d,]*[ \t]+(?:[\w-]+[ \t]+)?(?:tests?|checks?|cases|specs)[ \t]+(?:(?:are|is|now|all)[ \t]+)*(?:pass(?:es|ed|ing)?|green)\b',
   '\b\d[\d,]*[ \t]+(?:pass|green)\b',
+  '\+\d[\d,]*[ \t]+all[ \t]+passed\b',
 ]
 
 [claim_evidence.note_fail_res]
-doc = "Words of another agent's message that report a failure, beside the failed-run lines and counts (claim_evidence.log_fail_res, output_fail_res). One such word and the message backs no role's tests and no count claimed as all or N of N. Rust syntax, case-insensitive."
+doc = "Words of another agent's message that report a failure, beside the failed-run lines and counts (claim_evidence.log_fail_res, output_fail_res). One such word and the message backs no role's tests. Rust syntax, case-insensitive."
 value = ['\bfail(?:s|ed|ing|ures?)?\b', '\bnot\s+(?:all\s+)?(?:pass(?:ing|ed)?|green)\b', '\b(?:is|are|went|still)\s+red\b', '\b(?:aborted|broken)\b']
 
 [claim_evidence.note_zero_fail_re]
-doc = "Uses of 'fail' in another agent's message that report no failure: a zero count, 'no failures', or a design term ('fail-open'). Taken out before claim_evidence.note_fail_res is read. Rust syntax, case-insensitive."
+doc = "Uses of 'fail' in another agent's message that report no failure: a zero count, 'no failures', or a design term ('fail-open'). Taken out before claim_evidence.note_fail_res and note_still_fail_res are read. Rust syntax, case-insensitive."
 value = '\b(?:0|no|zero|none|nothing)\s+(?:(?:tests?|of\s+them|has|have)\s+)?fail(?:s|ed|ing|ures?)?\b|\bfail(?:s|ed|ing|ures?)?\s*[:=]?\s*0\b|\bfail[- ](?:open|closed|safe|fast)\b'
 
+[claim_evidence.note_earlier_fail_res]
+doc = "A failure of an earlier run in another agent's words, taken out before its 'all' or N of N count is judged: a sentence piece marked RED first / RED before, or 'the test failed before the fix'. It ends at '.', ',', ';' or the line end. Rust syntax, case-insensitive."
+value = [
+  '\bRED[ \t]+(?:first|before)\b[^.;,\n]*',
+  '\b(?:the[ \t]+|its[ \t]+)?(?:new[ \t]+)?tests?[ \t]+failed[ \t]+(?:before|without)\b[^.;,\n]*',
+]
+
+[claim_evidence.note_earlier_not_re]
+doc = "A piece matched by claim_evidence.note_earlier_fail_res that holds one of these words says more than the earlier run and stays. Rust syntax, case-insensitive."
+value = '\b(?:pass\w*|green|still|now|but|after|again)\b|\+\d'
+
+[claim_evidence.note_still_fail_res]
+doc = "A statement of another agent that tests fail now, which no 'all' or N of N count survives (beside a fail count, a failed-run line and an unequal ratio; claim_evidence.log_fail_res, output_fail_res). Rust syntax, case-insensitive."
+value = [
+  '\bstill[ \t]+(?:fail(?:s|ing)?|red|broken|not[ \t]+(?:passing|green))\b',
+  '\b(?:is|are|remains?|stays?)[ \t]+(?:now[ \t]+)?(?:failing|red|broken)\b',
+  '\b(?:tests|specs|checks|cases|they|some|\d+|one|two|three|four|five)[ \t]+fail\b',
+  '\b(?:test|spec|check|case|suite|one|1)[ \t]+fails\b',
+  '\b(?:one|two|three|four|five|six|seven|eight|nine|ten|some|several)[ \t]+(?:of[ \t]+(?:the[ \t]+|them[ \t]+)?)?(?:tests?[ \t]+)?(?:failed|failures?)\b',
+  '\bnot[ \t]+(?:all[ \t]+)?(?:pass(?:ing|ed)?|green)\b|\b(?:do|does)(?:[ \t]+not|n.t)[ \t]+(?:all[ \t]+)?pass\b',
+]
+
 [claim_evidence.all_claim_re]
-doc = "A claim that says nothing was left out ('all 317 tests passed'): the message that backs its count must show no failure anywhere. Rust syntax, case-insensitive, matched against the claim's clause up to the claim's end."
+doc = "A claim that says nothing was left out ('all 317 tests passed'): the message that backs its count must report no failure that still stands (claim_evidence.note_still_fail_res). Rust syntax, case-insensitive, matched against the claim's clause up to the claim's end."
 value = '\ball\b'
 
 [claim_evidence.attribution_filler_re]

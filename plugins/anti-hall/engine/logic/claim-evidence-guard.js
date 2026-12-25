@@ -608,10 +608,7 @@ function ceSourceIn(sent, hit, list) {
 // The pass counts another agent's words state, read from the lines that hold the figure `n`, without markup: {full, part}.
 function ceNoteCounts(text0, row, n) {
   var full = {}, part = {}, k, fig = ah.cfg('claim_evidence.figure_re'), pass = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.note_count_res'), [row.re]);
-  var spans = ah.re.findAll(ah.cfg('claim_evidence.note_markup_re'), '', text0), plain = [], at = 0;
-  for (var s = 0; s < spans.length; s++) { plain.push(text0.slice(at, spans[s][0])); at = spans[s][1]; }
-  plain.push(text0.slice(at));
-  plain.join('').split('\n').forEach(function (line) {
+  cePlain(text0).split('\n').forEach(function (line) {
     if (line.replace(/,/g, '').indexOf(String(n)) < 0) return;
     var r = ceRatios(line), p = ceNums(pass, fig, r.rest, undefined, true).map;
     for (k in r.part) part[k] = true;
@@ -621,19 +618,33 @@ function ceNoteCounts(text0, row, n) {
   return { full: full, part: part };
 }
 
-// True when another agent's words show a failure: a count or line of a failed run (ceShowsFailure), or a failure word (claim_evidence.note_fail_res)
-// that is not part of a zero count or a term (claim_evidence.note_zero_fail_re: '0 failed', 'fail-open').
+// `t` without the spans [start, end], the rest joined by `sep`.
+function ceCut(t, spans, sep) {
+  var out = [], at = 0;
+  for (var i = 0; i < spans.length; i++) { out.push(t.slice(at, spans[i][0])); at = spans[i][1]; }
+  out.push(t.slice(at));
+  return out.join(sep);
+}
+
+// Another agent's words without markup (claim_evidence.note_markup_re).
+function cePlain(t) { return ceCut(t, ah.re.findAll(ah.cfg('claim_evidence.note_markup_re'), '', t), ''); }
+
+// `t` without its zero counts and design terms of 'fail' (claim_evidence.note_zero_fail_re: '0 failed', 'fail-open').
+function ceNoZeroFails(t) { return ceCut(t, ah.re.findAll(ah.cfg('claim_evidence.note_zero_fail_re'), 'i', t), ' '); }
+
+// True when another agent's words show a failure: a count or line of a failed run (ceShowsFailure), or a failure word (claim_evidence.note_fail_res).
 function ceNoteFails(text0) {
-  var spans = ah.re.findAll(ah.cfg('claim_evidence.note_markup_re'), '', text0), plain = [], at = 0;
-  for (var s = 0; s < spans.length; s++) { plain.push(text0.slice(at, spans[s][0])); at = spans[s][1]; }
-  plain.push(text0.slice(at));
-  var t = plain.join('');
-  if (ceShowsFailure(t)) return true;
-  var zero = ah.re.findAll(ah.cfg('claim_evidence.note_zero_fail_re'), 'i', t), rest = [];
-  at = 0;
-  for (var z = 0; z < zero.length; z++) { rest.push(t.slice(at, zero[z][0])); at = zero[z][1]; }
-  rest.push(t.slice(at));
-  return ceAny(ah.cfg('claim_evidence.note_fail_res'), rest.join(' ')) !== null;
+  var t = cePlain(text0);
+  return ceShowsFailure(t) || ceAny(ah.cfg('claim_evidence.note_fail_res'), ceNoZeroFails(t)) !== null;
+}
+
+// As ceNoteFails, for a message backing an 'all' or N of N count: only a failure that still stands. A failure of an earlier run
+// (claim_evidence.note_earlier_fail_res, unless note_earlier_not_re) is left out; then a failed-run count, line or ratio, or a statement
+// that tests fail (claim_evidence.note_still_fail_res).
+function ceNoteStillFails(text0) {
+  var t = cePlain(text0), list = ah.cfg('claim_evidence.note_earlier_fail_res'), not = ah.cfg('claim_evidence.note_earlier_not_re');
+  for (var i = 0; i < list.length; i++) t = ceCut(t, ah.re.findAll(list[i], 'i', t).filter(function (r) { return !ah.re.test(not, 'i', t.slice(r[0], r[1])); }), ' ');
+  return ceShowsFailure(t) || ceAny(ah.cfg('claim_evidence.note_still_fail_res'), ceNoZeroFails(t)) !== null;
 }
 
 // What other agents sent: their notices and mail, and the returned reports of helper agents, each with its place in the transcript and the
@@ -681,7 +692,7 @@ function ceAttributedBacks(st, claim, want) {
   if (!named.length && names.every(function (w) { return ah.re.test(ah.cfg('claim_evidence.attribution_role_part_re'), 'i', w); })) named = notes;
   if (!named.length && source.role) named = notes.filter(function (n) { return n.blind === true; });
   return named.some(function (n) {
-    if (whole && ceNoteFails(n.text)) return false;
+    if (whole && ceNoteStillFails(n.text)) return false;
     var c = ceNoteCounts(n.text, claim.row, want.n);
     if (want.of === null) return c.full[want.n] === true;
     return want.n === want.of ? c.full[want.n] === true : c.part[want.n + '/' + want.of] === true || c.full[want.n] === true;
