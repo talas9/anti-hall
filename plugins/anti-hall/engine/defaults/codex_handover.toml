@@ -667,6 +667,10 @@ value = "    … +{count} more"
 doc = "Heading of one user message; {i} and {ts}."
 value = "### {i}{ts}"
 
+[codex_handover.snap_other]
+doc = "Snapshot line when the handover the resume points at belongs to another session (reference only); {path} is this session's own snapshot."
+value = "Pre-compaction snapshot of this session: {path} -- git state, task-list snapshot and the last user messages, saved mechanically by anti-hall's PreCompact hook. Reference only: it matters only if this session continues the work it describes."
+
 [codex_handover.snap_newer]
 doc = "Snapshot line when the snapshot is newer than the handover; {path}."
 value = "Pre-compaction snapshot (newer than the handover): {path} -- anti-hall's PreCompact hook saved it mechanically right before compaction (git state, task-list snapshot, the last user messages verbatim). Work happened AFTER the handover was written: read this snapshot right after the handover to catch up, and carry any session rules quoted in its user messages forward."
