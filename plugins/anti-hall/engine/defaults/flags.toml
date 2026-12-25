@@ -25,6 +25,10 @@ value = "--base"
 doc = "Group the report by `project` or `session` (`jev-report`)."
 value = "--by"
 
+[flag.cancel]
+doc = "Take the request for a clear of the caller's own session back (`handovers clear`)."
+value = "--cancel"
+
 [flag.check]
 doc = "Name of one check to limit the output to (`metrics`), a read-only check without repairs (`doctor`, `update`), or validation only without writing (`config set`)."
 value = "--check"
