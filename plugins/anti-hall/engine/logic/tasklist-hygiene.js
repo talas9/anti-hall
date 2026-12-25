@@ -48,6 +48,17 @@ function twTitleOf(subject, max) {
   return { title: title, p: p };
 }
 
+// The task number a malformed subject carries, else null.
+function twCarried(raw) {
+  var m = jx.re('task_window.id_re', 'i').exec(String(raw || ''));
+  return m === null ? null : parseInt(m[1], 10);
+}
+
+// The saved rows to load, the row of number `n` first (T-1184); the rest keep their order.
+function twFirst(rows, n) {
+  return rows.slice().sort(function (a, b) { return (a.n === n ? 0 : 1) - (b.n === n ? 0 : 1); });
+}
+
 // The number a refused create is told to use: the id `own` its subject carries, unless that number was already told for another title,
 // else the first free one (`base`), moved past every number told to this session within task_window.hint_ttl_ms. So several creates
 // refused in one message get different numbers. `title` is the normalised title the number is told for. The hint is kept under the
@@ -110,10 +121,10 @@ function twSuggest(st, live, raw, keep, ownId, hint) {
   var p = full.p === null ? dflt : full.p;
   // a rename keeps its own number, priority and title as asked: only a create (or an unnumbered task) reads a saved row
   var titles = [twNorm(full.title)], saved = keep === null ? twSavedAs(st, live, titles, ownId) : null;
-  var own = jx.re('task_window.id_re', 'i').exec(String(raw || '')), n = keep;
+  var n = keep;
   if (saved !== null) { n = saved.n; p = saved.p; }
   if (n === null) {
-    var carried = own === null ? null : parseInt(own[1], 10);
+    var carried = twCarried(raw);
     if (carried !== null && !twFreeFor(st, live, carried, titles, ownId)) carried = null;
     n = hint(twNextN(st, live), titles[0], carried);
   }
@@ -655,7 +666,7 @@ function twPreRun(p, tool, inp, box) {
     // a resumed session with saved tasks still to load is told their subjects, not a new number (unless this is one of them)
     var openN = twLiveNs((live || []).filter(tk.isOpen)), missing = isCreate && base.resumed === true ? twUnloaded(base, openN, p.session_id) : [];
     var full = twNorm(twTitleOf(subject, Number.MAX_SAFE_INTEGER).title);
-    if (missing.length > 0 && twSavedAs(base, live, [full], id) === null) return twDrift(base, openN, missing, 'block_format', 'instead_create');
+    if (missing.length > 0 && twSavedAs(base, live, [full], id) === null) return twDrift(base, openN, twFirst(missing, twCarried(subject)), 'block_format', 'instead_create');
     var s = twSuggest(base, live, subject, keepN !== null ? keepN.n : null, isCreate ? '' : id, function (b, t, own) { return twHintN(sid, b, t, own); });
     var want = twSubject(s.n, s.p, s.title);
     var instead = isCreate ? twR('instead_create', { subject: want }) : twR('instead_rename', { id: id, subject: want });
@@ -763,8 +774,7 @@ function twPreRun(p, tool, inp, box) {
       // free number, so that order answers here, this number's row first
       var left = holder === '' && st.resumed === true ? twUnloaded(st, liveN, p.session_id) : [];
       if (left.length > 0) {
-        left.sort(function (a, b) { return (a.n === pr.n ? 0 : 1) - (b.n === pr.n ? 0 : 1); });
-        return twDrift(st, liveN, left, 'block_drift', 'instead_drift');
+        return twDrift(st, liveN, twFirst(left, pr.n), 'block_drift', 'instead_drift');
       }
       // a LIVE holder is renamed (or the whole list rewritten once); a store-only holder keeps the free-number step
       var dupWhat = twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) });

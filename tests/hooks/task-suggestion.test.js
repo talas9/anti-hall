@@ -459,3 +459,14 @@ test('T-1184: the rendered duplicate refusal holds the saved subject and the fre
   assert.ok(reason.includes('TaskCreate subject="' + saved(3, title) + '"'), reason);
   assert.ok(reason.includes('TaskCreate subject="T-4 [P1] Investigate the nightly import job duplicates"'), reason);
 });
+
+test('T-1184: a subject without a priority tag is told the saved row of the number it carries first', () => {
+  const h = context();
+  h.seed('s1', [row(3, 'Ship the report', { state: 'window' }), row(9, 'Dock the ship', { state: 'window' })], { resumed: true });
+  for (const subject of ['T-9 Dock the boat', '[P1] T-9 Dock the boat']) {
+    const r = h.create(subject);
+    assert.equal(told(r), saved(9, 'Dock the ship'), subject + ': ' + r.instead);
+  }
+  assert.equal(h.create(saved(9, 'Dock the ship')), null);
+  assert.equal(told(h.create('A new title')), saved(3, 'Ship the report'), 'a new title while rows are unloaded is still refused');
+});
