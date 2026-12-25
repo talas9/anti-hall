@@ -79,7 +79,7 @@ function csDayDirs(root, n) {
       if (depth === 1) out.push(next); else walk(next, depth - 1);
     }
   };
-  walk(root, 3);
+  walk(root, ah.cfgNum('codex_scripts.rollout_depth'));
   return out;
 }
 

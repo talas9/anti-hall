@@ -44,6 +44,11 @@ value = '"rate_limits"'
 doc = "The limit_id of Codex's own usage limit in a rate_limits record; a record naming another is skipped."
 value = "codex"
 
+[codex_scripts.rollout_depth]
+doc = "Folder levels under the sessions folder down to a day folder (year, month, day)."
+value = 3
+min = 1
+
 [codex_scripts.rollout_day_dirs]
 doc = "Newest day folders searched for rollout files (a resumed session keeps writing into the folder of the day it began)."
 value = 7
@@ -51,12 +56,12 @@ min = 1
 
 [codex_scripts.rollout_files]
 doc = "Most rollout files read, newest first by modification time."
-value = 20
+value = 12
 min = 1
 
 [codex_scripts.rollout_tail_bytes]
 doc = "Bytes read from the end of a rollout file."
-value = 262144
+value = 131072
 min = 4096
 unit = "bytes"
 
