@@ -3344,6 +3344,10 @@ fn burn_breaker_blocks_every_reviewed_bypass_and_lifts_only_on_a_real_commit() {
     raise();
     let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": "echo hi > /w/scratchpad/r.md"}});
     let _ = run_forced("burn-breaker", &p, &e);
+    assert!(std::path::Path::new(&marker).exists(), "a write shorter than a report passes but must not lift the breaker");
+    let long = "The cause is the marker that the tracker writes again at every tick, whatever the agent has reported to its lead.";
+    let p = json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": format!("echo '{long}' > /w/scratchpad/r.md")}});
+    let _ = run_forced("burn-breaker", &p, &e);
     assert!(!std::path::Path::new(&marker).exists(), "a report write must lift the breaker");
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }

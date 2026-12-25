@@ -903,6 +903,9 @@ fn burned_child(h: &Path, cwd: &str, meta: &Value) -> (PathBuf, PathBuf, State, 
     std::fs::write(child.with_file_name("agent-abc.meta.json"), meta.to_string()).unwrap();
     let mut st = State::default();
     ticks(h, &mut st, &[n]);
+    // a sample just before the spend: the burn count looks back one agent_tracker.limits.waste_window_ms from its tick, so the spend stays
+    // in view of the ticks a test makes after `at` (without it the pause ends by the clock alone, whatever the agent reported)
+    ticks(h, &mut st, &[n + 15 * MIN]);
     // past the hard line of a read-only role too (agent_waste.relief widens it)
     append(&child, &[asst(n + 19 * MIN, "c1", 9_000_000, 10, json!([{"type": "text", "text": "reading"}]), None)]);
     ticks(h, &mut st, &[n + 20 * MIN]);
@@ -1165,7 +1168,48 @@ fn rv3_a_report_file_shorter_than_a_report_lifts_nothing() {
         // past burn.soft_hold.hold_ms: a shell write is a soft outcome, which holds the pause off for a while
         ticks(&h, &mut st, &[at + 2 * MIN, at + 15 * MIN]);
         assert_eq!(agent(&st, "abc").waste.reset_at, 0, "{how}: the waste window goes on");
+        assert_eq!(agent(&st, "abc").progress, 0, "{how}: no outcome");
         assert_eq!(marked_report_only(&marker), Some(true), "{how}: still paused");
+    }
+}
+
+/// The same for a report file the agent never touched before: a one-byte Write (refused or not) or shell write of a NEW report path is
+/// no new-file outcome for a paused report-only agent; a long one is its report.
+#[test]
+fn rv10_a_new_report_file_shorter_than_a_report_lifts_nothing() {
+    for (how, lifts) in [("write", false), ("refused", false), ("shell", false), ("background", false), ("write-long", true), ("shell-long", true)] {
+        let h = home(&format!("rv10-{how}"));
+        let w = work_repo(&format!("rv10-{how}"));
+        let (child, marker, mut st, at) = burned_child(&h, &w.to_string_lossy(), &json!({"description": "worker one"}));
+        assert_eq!(marked_report_only(&marker), Some(true), "{how}: precondition");
+        let file = w.join("reports/r.md");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let text = if lifts { FOUND } else { "x" };
+        written(&file, text, at + MIN + 1000);
+        let path = file.to_string_lossy().into_owned();
+        let calls = match how {
+            "write" | "write-long" => {
+                vec![tool(at + MIN, "c2", 10, "r1", "Write", json!({"file_path": path, "content": text})), result(at + MIN, "r1", "ok", false)]
+            }
+            "refused" => vec![tool(at + MIN, "c2", 10, "r1", "Write", json!({"file_path": path, "content": text})), result(at + MIN, "r1", "refused", true)],
+            "background" => vec![
+                tool(at + MIN, "c2", 10, "r1", "Bash", json!({"command": format!("echo x > {path}"), "run_in_background": true})),
+                result(at + MIN, "r1", "Command running in background with ID: bg1", false),
+                notice(at + MIN, "bg1", "completed"),
+            ],
+            _ => vec![tool(at + MIN, "c2", 10, "r1", "Bash", json!({"command": format!("echo '{text}' > {path}")})), result(at + MIN, "r1", "ok", false)],
+        };
+        append(&child, &calls);
+        // past burn.soft_hold.hold_ms: a shell write is a soft outcome, which holds the pause off for a while
+        ticks(&h, &mut st, &[at + 2 * MIN, at + 15 * MIN]);
+        assert_eq!(agent(&st, "abc").progress > 0, lifts, "{how}: outcome");
+        assert_eq!(marker.exists(), !lifts, "{how}: pause");
+        // the token line itself holds on: a credited write restarts it and leaves at most the waste sensor's mark
+        if !lifts {
+            let held: Value = serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+            assert_eq!(held["source"], "burn", "{how}: token line");
+        }
+        crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
     }
 }
 
@@ -1191,6 +1235,7 @@ fn rv7_an_append_is_measured_without_its_path() {
         };
         append(&child, &[tool(at + MIN, "c2", 10, "r1", "Bash", json!({"command": command})), result(at + MIN, "r1", "ok", false)]);
         ticks(&h, &mut st, &[at + 2 * MIN, at + 15 * MIN]);
+        assert_eq!(agent(&st, "abc").progress > 0, lifts, "{how}: outcome");
         assert_eq!(agent(&st, "abc").waste.reset_at > 0, lifts, "{how}: credit");
         assert_eq!(marker.exists(), !lifts, "{how}: pause");
     }
