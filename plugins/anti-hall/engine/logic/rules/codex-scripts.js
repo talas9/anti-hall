@@ -2,7 +2,7 @@
 // and codex/scripts/write-activation-sentinel.js). `ah-engine codex-limit-status` and `codex-activate` hand in the resolved settings
 // (mode, where the mode came from, threshold, account check) and the working directory and print the text this script returns.
 // `limitStatus` prints the current figure of each bucket from all usage snapshots (csPick), with its source, age and the other
-// readings, and judges limit conservation on those figures (mode, threshold, account-switch guard); `activate` is the advisory marker the anti-hall-activate skill writes. Keys: codex_scripts.toml and ctxbudget.toml.
+// readings, and judges limit conservation on those figures (mode, threshold, account-switch guard); `codex` adds Codex's own figures from its rollout files; `activate` is the advisory marker the anti-hall-activate skill writes. Keys: codex_scripts.toml and ctxbudget.toml.
 'use strict';
 
 function csAbsent(readings) {
@@ -68,8 +68,77 @@ function csAccountStale(home, input, cacheMtime) {
   return false;
 }
 
+// The newest `n` day folders (<sessions>/<year>/<month>/<day>), newest first.
+function csDayDirs(root, n) {
+  var out = [];
+  var walk = function (dir, depth) {
+    var names = ah.fs.listDir(dir) || [];
+    for (var i = names.length - 1; i >= 0 && out.length < n; i--) {
+      var next = dir + '/' + names[i];
+      if (ah.fs.kind(next) !== 'dir') continue;
+      if (depth === 1) out.push(next); else walk(next, depth - 1);
+    }
+  };
+  walk(root, 3);
+  return out;
+}
+
+// The newest rate_limits record of Codex's own limit in the tail of one rollout file, or null.
+function csRolloutRecord(path) {
+  var tail = ah.transcript.tailLines(path, ah.cfgNum('codex_scripts.rollout_tail_bytes'), ah.cfgNum('codex_scripts.rollout_line_max_bytes'));
+  var lines = tail && tail.lines || [], marker = ah.cfg('codex_scripts.rollout_marker'), id = ah.cfg('codex_scripts.rollout_limit_id');
+  for (var i = lines.length - 1; i >= 0; i--) {
+    var text = lines[i][1];
+    if (typeof text !== 'string' || text.indexOf(marker) < 0) continue;
+    var o;
+    try { o = JSON.parse(text); } catch (e) { continue; }
+    var limits = jx.isObj(o) && jx.isObj(o.payload) ? o.payload.rate_limits : null;
+    if (!jx.isObj(limits) || (typeof limits.limit_id === 'string' && limits.limit_id !== id)) continue;
+    var ts = new Date(o.timestamp).getTime();
+    var windows = [limits.primary, limits.secondary].filter(function (w) { return jx.isObj(w) && typeof w.used_percent === 'number'; });
+    if (isFinite(ts) && windows.length) return { ts: ts, windows: windows, path: path };
+  }
+  return null;
+}
+
+// Codex's OWN usage figures, from the newest record among the rollout files under the Codex home, or null. Separate from the
+// Claude figures and never part of the conservation verdict.
+function csCodex(home) {
+  var base = ah.env.get(ah.cfg('omc_coexist.omx_home_env'));
+  if (typeof base !== 'string' || base.charAt(0) !== '/') base = home + '/' + ah.cfg('omc_coexist.omx_codex_dir');
+  var prefix = ah.cfg('codex_scripts.rollout_prefix'), ext = ah.cfg('codex_scripts.rollout_ext'), files = [];
+  csDayDirs(base + '/' + ah.cfg('codex_scripts.sessions_dir'), ah.cfgNum('codex_scripts.rollout_day_dirs')).forEach(function (dir) {
+    (ah.fs.listDir(dir) || []).forEach(function (name) {
+      if (name.indexOf(prefix) !== 0 || name.slice(-ext.length) !== ext) return;
+      var m = ah.fs.mtimeMs(dir + '/' + name);
+      if (m !== null) files.push({ path: dir + '/' + name, mtime: m });
+    });
+  });
+  files.sort(function (a, b) { return b.mtime - a.mtime; });
+  var best = null, max = Math.min(files.length, ah.cfgNum('codex_scripts.rollout_files'));
+  // a record is never newer than its file, so the search stops at the first file older than the best record
+  for (var i = 0; i < max && !(best && best.ts >= files[i].mtime); i++) {
+    var r = csRolloutRecord(files[i].path);
+    if (r && (!best || r.ts > best.ts)) best = r;
+  }
+  if (!best) return null;
+  var now = ah.clock.now(), age = now - best.ts, old = age > ah.cfgNum('codex_scripts.codex_stale_ms');
+  var windows = best.windows.map(function (w) {
+    var end = typeof w.resets_at === 'number' ? w.resets_at * 1000 : null;
+    return { usedPercent: w.used_percent, windowMinutes: typeof w.window_minutes === 'number' ? w.window_minutes : null,
+      resetsAt: end === null ? null : new Date(end).toISOString(), stale: old || (end !== null && end <= now) };
+  });
+  // the headline is the fullest window that is still current, else the fullest one (marked stale)
+  var top = windows.reduce(function (a, b) { return (a.stale && !b.stale) || (a.stale === b.stale && b.usedPercent > a.usedPercent) ? b : a; });
+  return { usedPercent: top.usedPercent, windowMinutes: top.windowMinutes, resetsAt: top.resetsAt, ageMs: age, stale: top.stale, source: best.path, windows: windows };
+}
+
 function limitStatus(input) {
   var r = csEvaluate(input);
+  try {
+    var codex = csCodex(input.home);
+    if (codex) r.codex = codex;
+  } catch (e) { /* Codex's figures are extra: without them the answer is unchanged */ }
   return { text: JSON.stringify(r, null, 2) + '\n' };
 }
 
