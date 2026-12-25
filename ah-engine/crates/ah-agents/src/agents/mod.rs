@@ -532,6 +532,11 @@ pub struct Agent {
     /// a passing check, build or test, or a verified write, earns HARD only when its repository's state differs.
     #[serde(default)]
     pub repo_states: BTreeMap<String, String>,
+    /// Where its shell commands ran and what they wrote (absolute, unless the directory was not known), at most
+    /// agent_tracker.limits.files_max of them: whether the agent's own directory holds work of its own (repo::all_clean). `None`: its
+    /// transcript was not read from the start by this tracker, so nothing recorded can tell.
+    #[serde(default)]
+    pub ran_in: Option<Vec<String>>,
     /// The hard burn condition holds and the agent has only its report to hand in (signals::report_only), as the last tick judged it
     /// (T-1180): kept, so a report written into the agent's own repository does not turn the verdict before it is credited.
     #[serde(default)]

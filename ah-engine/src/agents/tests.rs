@@ -938,7 +938,9 @@ fn t1180_a_pause_asks_for_a_report_only_when_nothing_is_left_to_commit() {
         let f = a.flags.get("burn_hard").expect("the hard flag");
         let said = signals::text_for_tests(a, "burn_hard", f, n);
         assert_eq!(said.contains("commit what works"), !want, "{tag}: {said}");
-        assert_eq!(said.contains("report findings so far"), want, "{tag}: {said}");
+        // a role with no send or write tool (burn.final_reply_types) is told to end instead
+        let order = if tag == "critic" { "the final reply is the report" } else { "report findings so far" };
+        assert_eq!(said.contains(order), want, "{tag}: {said}");
         // the soft line reads no repository: only the role decides its text
         let soft = signals::text_for_tests(a, "burn_soft", f, n);
         assert_eq!(soft.contains("Commit what works"), cwd == clean || tag == "nowhere", "{tag}: {soft}");
@@ -1066,10 +1068,10 @@ fn rv1_a_place_that_does_not_answer_is_not_clean() {
     crate::fsgate::test_place(&held, &pipe);
     let file = |w: &Path| [w.join("tracked.txt").to_string_lossy().into_owned()];
     let began = std::time::Instant::now();
-    assert!(!repo::all_clean(file(&held).iter(), "/w", repo::clean_budget()), "no answer is not clean");
-    assert!(!repo::all_clean([].iter(), &held.to_string_lossy(), repo::clean_budget()), "nor for the directory the agent runs in");
+    assert!(!repo::all_clean(file(&held).iter(), None, "/w", repo::clean_budget()), "no answer is not clean");
+    assert!(!repo::all_clean([].iter(), None, &held.to_string_lossy(), repo::clean_budget()), "nor for the directory the agent runs in");
     assert!(began.elapsed() < std::time::Duration::from_secs(10), "the gate bounds the wait");
-    assert!(repo::all_clean(file(&free).iter(), "/w", repo::clean_budget()), "a work tree that answers is judged");
+    assert!(repo::all_clean(file(&free).iter(), None, "/w", repo::clean_budget()), "a work tree that answers is judged");
     // the answer: the held helper returns
     drop(std::fs::OpenOptions::new().read(true).write(true).open(&pipe).unwrap());
     for w in [&held, &free] {
@@ -1078,17 +1080,54 @@ fn rv1_a_place_that_does_not_answer_is_not_clean() {
     crate::discard::harmless(std::fs::remove_file(&pipe)); // keep: cleanup
 }
 
-/// Review P2: the repository the agent runs in is judged also when its touched files are in another one.
+/// The repository the agent runs in counts beside another one it worked in when a command or a write of the agent was there, or when
+/// nothing recorded can tell; a dirty one it never touched does not.
 #[test]
 fn rv2_uncommitted_work_in_the_agents_own_repository_counts_beside_a_clean_one() {
     let own = work_repo("rv2-own");
     let other = work_repo("rv2-other");
     let touched = [other.join("tracked.txt").to_string_lossy().into_owned()];
-    let cwd = own.to_string_lossy();
-    assert!(repo::all_clean(touched.iter(), &cwd, repo::clean_budget()), "both clean");
+    let cwd = own.to_string_lossy().into_owned();
+    let there = [other.to_string_lossy().into_owned()];
+    let here = [cwd.clone()];
+    let wrote = [own.join("out.txt").to_string_lossy().into_owned()];
+    let clean = |ran: Option<&[String]>| repo::all_clean(touched.iter(), ran, &cwd, repo::clean_budget());
+    assert!(clean(None) && clean(Some(&here)), "both clean");
     std::fs::write(own.join("tracked.txt"), "uncommitted\n").unwrap();
-    assert!(!repo::all_clean(touched.iter(), &cwd, repo::clean_budget()), "work in its own repository");
-    assert!(repo::all_clean(touched.iter(), "/w", repo::clean_budget()), "a directory in no repository adds nothing");
+    assert!(!clean(None), "nothing recorded can tell");
+    assert!(!clean(Some(&here)), "a command ran there");
+    assert!(!clean(Some(&wrote)), "a write landed there");
+    assert!(clean(Some(&there)) && clean(Some(&[])), "a dirty directory the agent never touched");
+    assert!(!repo::all_clean([].iter(), Some(&there), &cwd, repo::clean_budget()), "nothing touched: its own directory is all there is");
+    assert!(repo::all_clean(touched.iter(), None, "/w", repo::clean_budget()), "a directory in no repository adds nothing");
+    for w in [&own, &other] {
+        crate::discard::harmless(std::fs::remove_dir_all(w)); // keep: cleanup
+    }
+}
+
+/// A worker started in a dirty main checkout that committed all its work in a clone is asked for its report; one whose shell command
+/// ran or wrote in the checkout keeps the commit order.
+#[test]
+fn rv9_the_start_directory_counts_only_when_the_agent_worked_there() {
+    let own = work_repo("rv9-own");
+    let other = work_repo("rv9-other");
+    std::fs::write(own.join("tracked.txt"), "uncommitted\n").unwrap();
+    let (cwd, there) = (own.to_string_lossy().into_owned(), other.to_string_lossy().into_owned());
+    for (tag, command, want) in [
+        ("clone", format!("cd {there} && git status"), true),
+        ("clone-semi", format!("cd {there}; git status"), true),
+        ("edit-here", "sed -i s/v0/v1/ tracked.txt".to_string(), false),
+        ("write-here", format!("echo x > f && cd {there} && git status"), false),
+        ("write-there-to-here", format!("cd {there} && echo x > {cwd}/f"), false),
+    ] {
+        let h = home(&format!("rv9-{tag}"));
+        let (child, marker, mut st, at) = burned_child(&h, &cwd, &json!({"description": "worker one"}));
+        st.agents.get_mut("abc").unwrap().files.push(other.join("tracked.txt").to_string_lossy().into_owned());
+        append(&child, &[tool(at + MIN, "c2", 10, "r1", "Bash", json!({"command": command})), result(at + MIN, "r1", "ok", false)]);
+        // past burn.soft_hold.hold_ms: a shell write is a soft outcome, which holds the pause off for a while
+        ticks(&h, &mut st, &[at + 2 * MIN, at + 15 * MIN]);
+        assert_eq!(marked_report_only(&marker), Some(want), "{tag}");
+    }
     for w in [&own, &other] {
         crate::discard::harmless(std::fs::remove_dir_all(w)); // keep: cleanup
     }

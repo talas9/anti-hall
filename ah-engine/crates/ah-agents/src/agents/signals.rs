@@ -292,7 +292,9 @@ fn report_only(a: &Agent, git_left: &mut std::time::Duration) -> bool {
         return false;
     }
     let began = std::time::Instant::now();
-    let clean = super::repo::all_clean(a.files.iter().chain(a.repo_states.keys()), &a.cwd, *git_left);
+    // a partly read transcript, or a full record that may have dropped entries, cannot tell where the agent worked
+    let ran = a.ran_in.as_deref().filter(|r| !a.partial && r.len() < lim("files_max") as usize);
+    let clean = super::repo::all_clean(a.files.iter().chain(a.repo_states.keys()), ran, &a.cwd, *git_left);
     *git_left = git_left.saturating_sub(began.elapsed());
     clean
 }

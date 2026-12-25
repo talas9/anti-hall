@@ -92,6 +92,7 @@ pub(super) fn ingest_open(a: &mut Agent, now: u64, mut f: &std::fs::File, len: u
     }
     if a.offset == 0 {
         a.transcript_from_start = true;
+        a.ran_in.get_or_insert_with(Vec::new);
     }
     let mut start = a.offset;
     let mut skip_first = false;
@@ -561,7 +562,7 @@ fn redirected(segment: &str, path: &str) -> String {
     let before = segment.rfind(path).and_then(|at| segment.get(..at)).unwrap_or_default();
     let before = before.rfind('>').and_then(|at| before.get(..at)).unwrap_or_default();
     let before = before.strip_suffix('>').unwrap_or(before).trim_start();
-    before.find(char::is_whitespace).and_then(|at| before.get(at..)).unwrap_or_default().chars().filter(|c| !matches!(c, '\'' | '"')).collect()
+    before.find(char::is_whitespace).and_then(|at| before.get(at..)).unwrap_or_default().chars().filter(|c| !matches!(*c, '\'' | '"')).collect()
 }
 
 /// The text an edit tool's input writes (`burn.report_content_fields`; a list of edits holds the same fields).
@@ -673,8 +674,9 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         // the commit and the test class and of the directory a commit runs in
         let base = if cwd.is_empty() { a.cwd.as_str() } else { cwd };
         let home = crate::bootstrap::owner_home();
-        let runs: Vec<String> = crate::script::shell_runs::runs(raw_cmd, base, home.as_deref()).iter().map(crate::script::shell_runs::Run::line).collect();
-        let run_hit = |k: &str| pat(k).is_some_and(|r| runs.iter().any(|s| r.is_match(s)));
+        let runs = crate::script::shell_runs::runs(raw_cmd, base, home.as_deref());
+        let lines: Vec<String> = runs.iter().map(crate::script::shell_runs::Run::line).collect();
+        let run_hit = |k: &str| pat(k).is_some_and(|r| lines.iter().any(|s| r.is_match(s)));
         if run_hit("commit") {
             class = "commit".into();
             // where the commit runs (its `cd`s and `git -C` followed): its HEAD tree decides the credit at the result (PR #1533)
@@ -727,6 +729,15 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
                 appended_long |= is_report(&w) && report_long(&redirected(s, &named));
                 if !writes.contains(&w) {
                     writes.push(w);
+                }
+            }
+        }
+        // where each command ran and what it wrote, whatever the call's result: a failed or background one changes files too
+        if let Some(ran) = a.ran_in.as_mut() {
+            let dirs = runs.iter().map(|r| r.dir.as_ref().map_or_else(|| base.to_string(), |d| d.to_string_lossy().into_owned()));
+            for p in dirs.chain(writes.iter().cloned()) {
+                if !ran.contains(&p) {
+                    push_ring(ran, p, lim("files_max"));
                 }
             }
         }
