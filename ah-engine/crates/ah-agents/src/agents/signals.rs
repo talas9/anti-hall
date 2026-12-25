@@ -262,11 +262,13 @@ fn burn(env: &Env, a: &Agent, now: u64, soft: bool) -> Option<Raised> {
 }
 
 /// Whether the agent's role only reads (T-1180): its name, launch name or launch type marks a read-heavy role (agent_waste.relief), or the
-/// type (the part after any plugin prefix) is one of edit_guard.read_only_agent_types.
+/// type (the part after any plugin prefix) is one of edit_guard.read_only_agent_types. Only a child's other name is a launch name: a
+/// session's are the titles of the chat that runs it, which say nothing about its role.
 fn read_only_role(a: &Agent) -> bool {
     let (_, launched) = super::launch_of(a);
     let bare = launched.rsplit(':').next().unwrap_or_default().to_lowercase();
-    [&a.name, &a.alias, &launched].into_iter().any(|n| super::waste::formula::read_heavy(n))
+    let alias = if super::is_child(a) { a.alias.as_str() } else { "" };
+    [a.name.as_str(), alias, launched.as_str()].into_iter().any(super::waste::formula::read_heavy)
         || defaults::raw("edit_guard.read_only_agent_types").strings().iter().any(|t| t.to_lowercase() == bare)
 }
 

@@ -1132,6 +1132,20 @@ fn rv4_one_tick_asks_a_hanging_git_once_for_all_paused_agents() {
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
+/// Review P2: a session's chat titles are no launch name, so a title naming a review makes no read-only role of it; a child's is.
+#[test]
+fn rv6_only_a_childs_other_name_marks_a_read_only_role() {
+    let said = |kind: &str| {
+        let a = Agent { id: "s".into(), kind: kind_name(kind).into(), alias: "Code review lane".into(), ..Default::default() };
+        let f = Flag { since: 1, evidence: 5_000_000, ..Default::default() };
+        signals::text_for_tests(&a, "burn_soft", &f, 2)
+    };
+    for kind in ["main", "workspace"] {
+        assert!(said(kind).contains("Commit what works"), "{kind}: {}", said(kind));
+    }
+    assert!(!said("subagent").contains("Commit what works"), "{}", said("subagent"));
+}
+
 /// PR #1533 review (P3): a test run is matched per top-level segment with its quoted strings blanked, at the program the segment runs
 /// (agent_tracker.patterns.test), like a check: a word in an argument (`echo jest`, `rg 'cargo test' src`) is no test run and holds
 /// nothing off, while a runner behind a `cd`, an assignment or a lock/nice wrapper still does.
