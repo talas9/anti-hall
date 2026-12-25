@@ -66,3 +66,19 @@ test('a very long line is judged quickly', () => {
   assert.equal(logged(`T-11 ${'x '.repeat(100000)}\n${'- '.repeat(100000)}\n${'T-1/'.repeat(20000)}\n`), false);
   assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
 });
+
+test('a status that says it is not done yet is no entry', () => {
+  for (const line of [
+    'T-11 not done', 'T-11 blocked; done when CI is green', 'T-11 waiting until PR 5 is done', '| T-11 | ship | not done |', '- Ship it (T-11): not done',
+    'Verified (T-11): blocked, done when green', 'PR 5 open. T-11 not done',
+  ]) assert.equal(logged(line + '\n'), false, line);
+});
+
+test('the shapes a ledger writes an entry in', () => {
+  for (const line of [
+    '✅ T-11 done', 'Done T-11', '| T-11 | ship the report | done |', '| T-11 | Do not page | ✅ done |', '### [T-11] done', '2026-12-25 01:41 UTC T-11 done',
+    'Verified (T-11 memory, owner "stop it"): Cause: a stale row.', '- Verified (#760, T-11, closes #755): Cause: the row stayed.', '## Release 0.316.0 (T-11): done',
+    '- Heal through a link (T-11) | Cause: only one path was walked', 'T-11 (#1138), T-12 (#1139): research and critique done', 'T-10 (#1138), T-11 (#1139): critique done',
+    '> - added a comment to the issue. T-11 done.', 'T-11 fix the not-found page: done', 'T-11 done (not deployed)',
+  ]) assert.equal(logged(line + '\n'), true, line);
+});
