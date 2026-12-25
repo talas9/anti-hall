@@ -86,11 +86,22 @@ function ceAttributedUnverified(scope) {
   return scope !== '' && ceAny(ah.cfg('claim_evidence.attribution_res'), scope) !== null && ceAny(ah.cfg('claim_evidence.unverified_scope_res'), scope) !== null;
 }
 
+// `t` with every closed bracket (claim_evidence.bracket_re) blanked at its length: an aside does not end the clause it stands in ('until #1 and
+// #2 (the repair) are merged').
+function ceBlankBrackets(t) {
+  var all = ah.re.findAll(ah.cfg('claim_evidence.bracket_re'), '', t), out = [], at = 0;
+  for (var i = 0; i < all.length; i++) {
+    out.push(t.slice(at, all[i][0]), ' '.repeat(all[i][1] - all[i][0]));
+    at = all[i][1];
+  }
+  return out.join('') + t.slice(at);
+}
+
 // Where the text of `sent` that governs a claim found at `a` starts: after the last clause break before it (or `win` chars back, the nearer).
 // With guards.claimEvidenceStrict on, a comma (claim_evidence.clause_join_break_re) that closes an 'according to <source>' phrase (claim_evidence.clause_join_re) does not end the
 // clause: the source still governs the words after its comma ('According to the PR body, the change is merged').
 function ceStart(sent, a) {
-  var br = ah.cfg('claim_evidence.clause_break_re'), before = sent.slice(0, a), from = 0, off = 0, strict = ceStrict();
+  var br = ah.cfg('claim_evidence.clause_break_re'), before = ceBlankBrackets(sent.slice(0, a)), from = 0, off = 0, strict = ceStrict();
   for (;;) {
     var m = ah.re.find(br, 'i', before.slice(off));
     if (!m || m[1] <= m[0]) break;
@@ -179,7 +190,7 @@ function ceLabelled(sent, hit) {
 // not as an idiom, the consequent of a claim a chain row covered (`prev`: {end, start} of that claim and of its clause), or an honest
 // label next to the claim in its own sentence. A second predicate, an unknown connector or a second phrase between them ends the reach.
 function ceReason(sent, hit, prev) {
-  var sup = ah.cfg('claim_evidence.suppress'), from = ceStart(sent, hit[0]), head = sent.slice(from, hit[0]);
+  var sup = ah.cfg('claim_evidence.suppress'), from = ceStart(sent, hit[0]), head = ceBlankBrackets(sent.slice(0, hit[0])).slice(from);
   for (var i = 0; i < sup.length; i++) {
     if (ceInReach(ah.cfg(sup[i].list), head, ah.cfgNum(sup[i].reach), sup[i])) return { reason: sup[i].reason, chain: sup[i].chain === true };
   }
@@ -253,6 +264,21 @@ function ceRelayedAfter(sent, hit, row) {
   });
 }
 
+// True when the claim is a test result without a number and a role's possessive stands right before it ('The lane's tests pass'): it says what
+// that role reports. A sentence in which the replier takes the floor (claim_evidence.own_voice_re) is the replier's own.
+function ceRoleTests(sent, hit) {
+  return ah.re.test(ah.cfg('claim_evidence.role_tests_hit_re'), 'i', sent.slice(hit[0], hit[1])) && ah.re.test(ah.cfg('claim_evidence.role_tests_before_re'), 'i', sent.slice(0, hit[0])) &&
+    !ah.re.test(ah.cfg('claim_evidence.own_voice_re'), 'i', sent);
+}
+
+// True when the claim at `at` of the reply is an item of a list whose lead-in states a condition (claim_evidence.condition_lead_res: 'it merges
+// only when:'): only plain words before the claim in its line, and no mark, own voice or 'done' in that line (claim_evidence.condition_item_re, condition_item_not_re).
+function ceConditionItem(scan, at) {
+  var g = ceLeadIn(scan, at);
+  return g.lead !== '' && ceAny(ah.cfg('claim_evidence.condition_lead_res'), g.lead) !== null && ah.re.test(ah.cfg('claim_evidence.condition_item_re'), 'i', g.own) &&
+    !ah.re.test(ah.cfg('claim_evidence.condition_item_not_re'), 'i', scan.slice(at - g.own.length).split('\n')[0]);
+}
+
 // True when a relay marker (claim_evidence.relay_res) ends `line` (only claim_evidence.relay_line_end_re may follow it).
 function ceLineRelay(line, marks) {
   var end = ah.cfg('claim_evidence.relay_line_end_re');
@@ -297,7 +323,8 @@ function ceFindClaims(scan, seen, max) {
         if (scoped === null) scoped = ceAttributedUnverified(ceScope(scan, at[k].at));
         if (scoped) why = { reason: ah.cfg('claim_evidence.attributed_reason'), chain: false };
       }
-      if (why === null && (ceRelayed(sents[k], hits[h][0], scan, at[k].at) || ceRelayedAfter(sents[k], hits[h], row))) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
+      if (why === null && (ceRelayed(sents[k], hits[h][0], scan, at[k].at) || ceRelayedAfter(sents[k], hits[h], row) || ceRoleTests(sents[k], hits[h]))) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
+      if (why === null && ceConditionItem(scan, at[k].at + hits[h][0])) why = { reason: ah.cfg('claim_evidence.condition_reason'), chain: false };
       if (why === null) {
         // words two rows share ('the process is live') are one claim: the first row's
         if (out.some(function (c) { return c.at === k && c.hit[1] > hits[h][0]; })) continue;

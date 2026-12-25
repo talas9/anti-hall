@@ -308,3 +308,29 @@ test('a claim about checks is backed by the rows of a checks table, none failing
   holds([go, ...read('b0.output', table(ok))], 'CI is green.');
   holds([go, ...read('b0.output', table(ok))], 'All tests pass.');
 });
+
+test('the tests of a role are that role\'s report, not the replier\'s claim', () => {
+  for (const r of ['The lane\'s tests pass, but it hasn\'t been tried on a real phone.', 'The lane\u2019s tests pass.', 'The worker\'s own tests passed.', 'The agent\'s unit tests are green.', 'The old faults are repaired and the builder\'s tests pass.']) allows([go], r);
+  for (const r of ['The suite\'s tests pass.', 'My tests pass.', 'The lane\'s 57 tests passed.', 'The lane\'s 57 chat tests passed.', 'The lane\'s build passed.', 'I ran them again and the lane\'s tests pass.', 'The lane\'s tests pass; I ran them too.', 'The lane\'s fix is in and tests pass.']) holds([go], r);
+});
+
+test('a closed bracket before a claim does not end its clause', () => {
+  for (const r of ['The other lanes have been told to stop until #1842 and #1844 (the LogTen repair) are merged.', 'It starts once the change (see the plan) is deployed.', 'The page is not (yet) published.']) allows([go], r);
+  for (const r of ['Once the tests ran (57 passed) the PR is merged.', 'PR 12 (the repair) is merged.', 'It waited until yesterday (as planned) and the PR is merged.', 'The change (not the plan) is merged.', 'If you ask (as usual) CI is green.']) holds([go], r);
+});
+
+test('an item of a list under a condition is a condition', () => {
+  const list = (lead, item, gap = '\n') => `${lead}${gap}- Only the page file is touched.\n- ${item}\n- The pictures match.`;
+  for (const [lead, item, gap] of [['The GO covers the repaired #1842 too, on five conditions:', 'The checks are green on the new commit.', '\n\n'], ['I am not relying on that alone, so it merges only when:', 'the tests pass'], ['**It ships only if:**', 'CI is green'],
+    ['The merge is approved on these conditions:', 'the change is merged to develop first']]) allows([go], list(lead, item, gap));
+  for (const [lead, item] of [['All five conditions are met:', 'The checks are green on the new commit.'], ['The build now waits for:', 'checks are green'], ['Report on the five conditions:', 'The checks are green.'], ['It merged only after:', 'the tests passed'],
+    ['It merges only when:', '\u2705 the checks are green'], ['It merges only when:', 'I ran them and the tests pass'], ['It merges only when:', 'the checks are green (done)'], ['It merges only when:', 'Codex has read it. The checks are green.'],
+    ['It merges only when the lane is ready. State:', 'The checks are green.']]) holds([go], list(lead, item));
+  holds([go], 'It merges only when:\n- the tests pass\n\nCI is green.', 'the paragraph after the list');
+  holds([go], 'It merges only when:\n- the pictures match\n\nState now:\n- CI is green', 'the next list');
+});
+
+test('"the \u2026 one" after a quoted phrase names the phrase', () => {
+  for (const r of ['The wrong block was the "All tests passed" one just now: the result had been shown.', 'I mean the "tests pass" one above.', 'It was the "CI is green" one.', 'The "check passed" one, for example.', 'The "All tests passed" one earlier today was wrong.']) allows([go], r);
+  for (const r of ['CI is "green".', 'CI is "green" one hour later.', 'The build is "green" one more time.']) holds([go], r);
+});

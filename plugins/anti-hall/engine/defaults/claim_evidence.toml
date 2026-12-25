@@ -107,6 +107,10 @@ value = '[.!?]+\s|\n+'
 doc = "Where a clause ends inside a sentence: negation, tense and attribution words only govern a claim in the same clause. Rust regular expression."
 value = '[,;:()]|\s[-\u2013\u2014]\s|\b(?:but|and then|however|although)\b'
 
+[claim_evidence.bracket_re]
+doc = "A closed bracket before a claim. It is an aside, so it neither ends the clause nor hides the words before it ('until #1842 and #1844 (the repair) are merged'). Rust regular expression."
+value = '\([^()\n]*\)'
+
 [claim_evidence.skip_window]
 doc = "Most characters before a claim (inside its clause) that are searched for a suppressor (claim_evidence.suppress)."
 value = 60
@@ -296,8 +300,8 @@ doc = "The text just before a quoted span that marks it as a mention (Rust synta
 value = '\b(?:false[ -](?:positives?|hits?|alarms?)|misfires?|(?:fired|held|flagged|blocked|tripped|triggered|matched))\s+(?:on|for|about)\s*$|\b(?:flagged|matched)\s*$'
 
 [claim_evidence.mention_after_re]
-doc = "The text just after a quoted span that marks it as a mention (Rust syntax, case-insensitive, starting with ^): a noun that names what the quoted words are ('\"check passes\" claim', '\"tests pass\" phrase')."
-value = '^\s*(?:claims?|phrases?|wording|text|strings?|messages?|verdicts?|labels?|false[ -]positives?|guard|hits?|match(?:es)?|words?|warnings?|blocks?|rule|detector)\b'
+doc = "The text just after a quoted span that marks it as a mention (Rust syntax, case-insensitive, starting with ^): a noun that names what the quoted words are ('\"check passes\" claim', '\"tests pass\" phrase'), or 'one' that points at them ('the \"All tests passed\" one just now', '... one above', '... one.'); 'is \"green\" one hour later' is no mention."
+value = '^\s*(?:claims?|phrases?|wording|text|strings?|messages?|verdicts?|labels?|false[ -]positives?|guard|hits?|match(?:es)?|words?|warnings?|blocks?|rule|detector)\b|^\s*ones?(?:\s+(?:just\s+now|above|earlier)\b|\s*[.,;:)!?])'
 
 [claim_evidence.mention_reach]
 doc = "How many characters before and after a quoted span are read for mention_before_re and mention_after_re."
@@ -363,6 +367,37 @@ value = [
   '(?:^|[,\s(])\s*(?:as\s+)?(?:according\s+to|per|reported\s+by|relayed\s+by)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:\x27s\s+(?:report|mail|message))?\s*(?:[.,;)]|$)',
   ',\s*(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\s+(?:reports?|reported|says?|said|states?|stated|writes?|wrote|confirms?|confirmed)\s*(?:[.,;)]|$)',
 ]
+
+[claim_evidence.role_tests_before_re]
+doc = "The possessive of a role right before a test claim: 'The lane's tests pass' says what that role reports, as relay_res does. Only a claim role_tests_hit_re matches, and only in a sentence without own_voice_re. Rust syntax, case-insensitive, matched against the sentence text before the claim; it must end with $."
+value = '\b(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)[\x27\x{2019}]s\s+(?:own\s+)?$'
+
+[claim_evidence.role_tests_hit_re]
+doc = "The claims role_tests_before_re covers: tests without a number. 'The lane's 57 tests passed' needs the lane's own message (claim_evidence.attribution_res). Rust syntax, case-insensitive, matched against the claim."
+value = '^(?:all\s+)?(?:(?:unit|integration|e2e)\s+)?tests\s'
+
+[claim_evidence.own_voice_re]
+doc = "The replier takes the floor in the sentence, so a role's possessive in it is no relay ('I ran them again and the lane's tests pass'). Rust syntax, case-insensitive."
+value = '\b(?:i|we|my|our|me|us|myself)\b'
+
+[claim_evidence.condition_lead_res]
+doc = "A line that leads into a list of conditions: '..., on five conditions:', 'it merges only when:'. An item of that list is a condition, not a result. 'All five conditions are met:', 'the build now waits for:', a report 'on the five conditions:' and a past 'merged only after:' are none. Regular expressions, case-insensitive, matched against the line; each must end with $."
+value = [
+  '(?:,|\b(?:only|go|approved|allowed|agreed|merges?|ships?|starts?|lands?|deploys?))\s+on\s+(?:(?:the\s+following|these|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+)?conditions?\s*[*_]*:[\s*_]*$',
+  '\b(?:merges|merge|ships|ship|starts|start|lands|land|deploys|deploy|goes|go|runs|run|releases|release|counts|count|happens|happen)\b[^.:;!?\n]{0,40}?\bonly\s+(?:when|if|once)\s*[*_]*:[\s*_]*$',
+]
+
+[claim_evidence.condition_item_re]
+doc = "The text before the claim in a condition item (claim_evidence.condition_lead_res): the list mark and plain words. A label, a bracket, a second sentence or a tick before the claim makes the item a report. Rust syntax, case-insensitive."
+value = '^\s*(?:[-*+]|\d+[.)])\s+(?:[\w\x27#-]+\s+)*$'
+
+[claim_evidence.condition_item_not_re]
+doc = "What makes an item of a condition list a report on that condition: a tick, 'done', 'met', 'already', 'now', a count of passed tests, or the replier's own voice. Rust syntax, case-insensitive, matched against the item's line."
+value = '[\x{2705}\x{2611}\x{2713}\x{2714}]|\[x\]|\b(?:i|we|my|our|done|met|already|now|verified|confirmed|checked|passed)\b'
+
+[claim_evidence.condition_reason]
+doc = "Log reason for a claim that is an item of a condition list (claim_evidence.condition_lead_res)."
+value = "condition"
 
 [claim_evidence.relay_after_gap_res]
 doc = "Text between a claim and a marker that follows it (relay_after_res) that ends the marker's cover, beside relay_break_res: a joining word, a negation or a break, after which the marker speaks of something else ('Tests pass and PR 12 is merged, according to the lane' covers the merge only). Regular expressions, case-insensitive."
