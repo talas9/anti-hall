@@ -265,6 +265,21 @@ function mrRepairBrief(description, prompt, corpus) {
     mrT('model_routing.strong_write_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' '));
 }
 
+// True when the custom-agent flagship notice was not yet said to this session for this agent type and model (and records it). With
+// no session, no home or no way to record it, the notice is said.
+function mrFirstNotice(p, subagentType, model) {
+  var sid = p.session_id !== undefined && p.session_id !== null ? String(p.session_id) : '';
+  var home = ah.home();
+  if (!sid || !home) return true;
+  var prefix = ah.cfg('model_routing.notice_state_prefix');
+  var name = prefix + sid.replace(jx.re('model_routing.session_safe_re', 'g'), '_') + '-' + ah.sha1(JSON.stringify([jx.asciiLower(subagentType), model])) +
+    ah.cfg('model_routing.handover_state_suffix');
+  var rel = ah.cfg('model_routing.state_dir') + '/' + name;
+  if (ah.fs.kind(home + '/' + rel) !== null) return false;
+  if (ah.state.writeAtomic(rel, ah.cfg('model_routing.handover_state_json'))) ah.state.prune(prefix, name);
+  return true;
+}
+
 // The advisor-mode review rule: the block verdict, or null (rule off, no advisor tool, not review-shaped, flagship or unknown model,
 // already blocked once for this spawn, a Stop continuation). Fails open.
 function mrAdvisorReview(p, model, omitted, description, prompt, subagentType, flagship, corpus) {
@@ -360,6 +375,8 @@ function decide(p) {
     (!mrT('model_routing.readonly_override_re', corpus) && (mrT('model_routing.write_re', corpus) || mrT('model_routing.write_imperative_re', corpus)));
   // a brief that writes a file or report or runs a script or shell commands needs a type that can: no Explore hint (it has no Write/Edit)
   var execShaped = ah.settings.bool('model_routing.explore_exec_setting') && (mrT('model_routing.exec_report_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) || mrT('model_routing.build_exec_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) || mrT('model_routing.design_ask_re', corpus));
+  // a brief told to write or save to a path needs a writing type too; only the Explore hint reads this, so a review that saves findings stays a review
+  var pathWrite = ah.settings.bool('model_routing.explore_exec_setting') && mrT('model_routing.path_write_re', corpus);
   var suppressHaiku = ownModel;
   var floorName = ah.settings.enum('model_routing.deploy_floor_setting');
   // a role agent on its own model skips the floor only when that model ranks at or above it, or its type is listed as exempt (a read-only post-deploy checker)
@@ -417,6 +434,7 @@ function decide(p) {
 
   // Row 3: mechanical-only on an explicit flagship model of a named custom agent.
   if (!suppressHaiku && mechanicalOnly && !omitted && flagship && custom) {
+    if (!mrFirstNotice(p, subagentType, model)) return mrRouted('allow', p, input, 'mechanical', tierHaiku, 'down');
     return mrRouted(mrTip(mrPass('model_routing.msg_row3_what', { model: model, subagent_type: subagentType }), ah.cfg('model_routing.msg_row3_instead'), ''), p, input, 'mechanical', tierHaiku, 'down');
   }
 
@@ -440,11 +458,11 @@ function decide(p) {
     if (ah.re.test(skipRe.reviewer, 'r', corpus)) skipReason = 'reviewer';
     else if (ah.re.test(skipRe.tests, 'r', corpus)) skipReason = 'tests';
   }
-  if (skipReason !== null && mrT('model_routing.research_re', corpus) && !writeShaped && !execShaped) {
+  if (skipReason !== null && mrT('model_routing.research_re', corpus) && !writeShaped && !execShaped && !pathWrite) {
     try { ah.metric('model_routing_explore_hint_skipped', ['reason', skipReason]); } catch (e) { /* counting never fails a hook */ }
     return mrRouted('allow', p, input, 'unknown', omitted ? ah.cfg('model_routing.tier_inherit') : model, 'allow');
   }
-  if (generic && mrT('model_routing.research_re', corpus) && !writeShaped && !execShaped) {
+  if (generic && mrT('model_routing.research_re', corpus) && !writeShaped && !execShaped && !pathWrite) {
     return mrRouted(mrTip(ah.cfg('model_routing.msg_row6_what'), ah.cfg('model_routing.msg_row6_instead'), ah.cfg('model_routing.msg_row6_why')), p, input, 'research', ah.cfg('model_routing.explore_type'), 'exempt');
   }
   return mrRouted('allow', p, input, 'unknown', omitted ? ah.cfg('model_routing.tier_inherit') : model, 'allow');

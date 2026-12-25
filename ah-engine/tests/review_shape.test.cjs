@@ -1,5 +1,6 @@
 'use strict';
-// Model routing: a repair brief with "review" in its title is no review.
+// Model routing: a repair brief with "review" in its title is no review (T-1189), the custom-agent flagship notice is said once per
+// session, type and model, and a brief that writes to a path is not sent to Explore.
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const host = require('../../tests/hooks/support/engine-host.js');
@@ -51,4 +52,42 @@ test('a real review is still caught on sonnet', () => {
   for (const type of ['anti-hall:AH-reviewer', 'anti-hall:AH-critic']) {
     assert.equal(sonnet('Check the change', 'Commit the fix and push the branch.', type), true, type);
   }
+});
+
+const FLAG = get('model_routing.msg_row3_what').slice(0, 30);
+const mech = { description: 'List files', prompt: 'run git status and list files', subagent_type: 'custom-x', model: 'opus' };
+
+test('the custom-agent flagship notice is said once per session, type and model', () => {
+  const e = engine();
+  const says = (input, more) => spawn(e, input, more).includes(FLAG);
+  assert.equal(says(mech), true);
+  assert.equal(says(mech), false);
+  assert.equal(says({ ...mech, prompt: 'run git log and list files' }), false, 'another brief, same type and model');
+  assert.equal(says({ ...mech, model: 'fable' }), true, 'another model');
+  assert.equal(says({ ...mech, subagent_type: 'custom-y' }), true, 'another type');
+  assert.equal(says(mech, { session_id: 's2' }), true, 'another session');
+  assert.equal(says(mech, { session_id: undefined }), true);
+  assert.equal(says(mech, { session_id: undefined }), true, 'no session id: nothing to remember it under');
+});
+
+const explore = (prompt) => spawn(engine(), { description: 'Look into timings', prompt, subagent_type: 'general-purpose', model: 'sonnet' }).includes('use an Explore agent');
+
+test('a brief that writes to a path is not sent to Explore, even beside "read-only"', () => {
+  for (const p of [
+    'Read-only research of the hooks. Write your notes to /tmp/x/notes.md.',
+    'Investigate the latency, read-only. Save the measuring scripts as ./scripts/measure',
+    'Investigate the latency (read-only) and write the timings to ~/work/timings.txt',
+    'Read-only survey.\n- Save each measurement to out/run1',
+    'Read-only audit: no edits, write notes to notes.md',
+    'Research this, read only. You should save what you find as `report.md`.',
+  ]) assert.equal(explore(p), false, p);
+});
+
+test('a pure search brief is still sent to Explore', () => {
+  for (const p of [
+    'Find where the timeout is set and report the file and line. Read-only.',
+    'Read-only. Find the functions that write state to ~/.anti-hall/state.',
+    'Read-only research. Do not write to /tmp/x, do not save anything as a file.',
+    'Search where settings are stored on disk and explain it.',
+  ]) assert.equal(explore(p), true, p);
 });
