@@ -103,6 +103,15 @@ function sgForecast(text, start, end) {
   });
 }
 
+// Hedge words that state no guess, by a row of speculation_guard.no_guess_rows on the text before them and the rest of their sentence: an
+// earlier guess taken back ('that was my guess'), a design property of a part ('it must be a normal processor pin, so the code can read it').
+function sgNoGuess(text, start, end) {
+  var hedge = text.slice(start, end), before = text.slice(0, start), rest = sgSentenceRest(text, end);
+  return ah.cfg('speculation_guard.no_guess_rows').some(function (r) {
+    return ah.re.test(r.hedge, 'i', hedge) && ah.re.test(r.after, 'i', rest) && (r.before === '' || ah.re.test(r.before, 'i', before));
+  });
+}
+
 // An unhedged completion claim (speculation_guard.claim_markers): true when any pattern matches.
 function sgClaim(text) {
   var cl = ah.cfg('speculation_guard.claim_markers');
@@ -142,7 +151,7 @@ function sgHit(text) {
       // A question exempts only this occurrence. A later assertion can use the same words.
       if (sgQuestion(text, all[j][0], all[j][1])) continue;
       if (isModal && sgObligation(text, all[j][0], all[j][1])) continue;
-      if (sgForecast(text, all[j][0], all[j][1])) continue;
+      if (sgForecast(text, all[j][0], all[j][1]) || sgNoGuess(text, all[j][0], all[j][1])) continue;
       if (sgLocalAck(text, all[j][1])) continue; // a hedge its own sentence labels honest, after it, is not a guess
       var hit = { text: text.slice(all[j][0], all[j][1]), at: all[j][0], promised: all[j][1] <= lastPromise };
       if (!hit.promised) return hit;

@@ -265,3 +265,88 @@ test('a run of a check script backs a claim that the check passes, not one about
   }
   holds(ran('bash bin/check-docs.sh', 'MISSING: a', { error: true }), 'The docs check passes.', 'a failed run');
 });
+
+// ---- false blocks of 0.3.67 (T-1187) ----
+const read = (file, out, o) => bash('cat /tmp/' + file, out, o);
+const gate = 'TV=65 profile=samsung\nPASS tests/a.test.js\nPASS tests/fail-open.test.js\nrun-all: all tests passed\nversion stamped: v0.12.28\nrc=0';
+const pytest = '1816 passed, 2 skipped, 864 subtests passed in 349.77s (0:05:49)\nFri Dec 25 01:12:36';
+const table = (...rows) => 'exit 0\n' + rows.map(([n, s, t]) => [n, s, t].join('\t')).join('\n') + '\n\n[exited with code 0]\nhead bfad4e27a';
+
+test('a test claim without a number is backed by the newest log read that shows a pass and no failure', () => {
+  allows([go, ...bash('cat /tmp/tasks/b1.output | cut -c1-300; grep -iE "pass|fail" /tmp/shell.log | tail -8', gate), ...bash('tail -3 progress.md', '- T-11 done: full TV gate passed')], 'All tests passed before the install.');
+  allows([go, ...bash('grep -E "passed|failed" /tmp/full.log | tail -5; date', pytest)], 'The full test suite is green on this code (40bb55a99): 1816 passed, 2 skipped, none failed.');
+  for (const out of ['57 passed in 1.2s', '==== 57 passed, 1 warning in 1.2s ====', '# tests 57\n# pass 57\n# fail 0', 'test result: ok. 57 passed; 0 failed; 0 ignored', '00:12 +57 ~2: All tests passed!', '57/57 passed',
+    '/tmp/a.log:57 passed, 2 skipped in 3s', 'Tests: 57 passed, 57 total\nFailures: 0']) allows([go, ...read('t.log', out)], 'All tests pass.', out);
+  allows([go, ...read('shell.log', gate), ...bash('tail -3 progress.md; rm -f /tmp/shell.log', '- T-11 done')], 'All tests passed.', 'a later command that only names a log file');
+  allows([go, ...read('t.log', '55 passed, 2 failed'), ...read('t2.log', '57 passed in 3s')], 'All tests pass.', 'the newest run passed');
+  allows([go, ...read('t.log', '+1576: All tests passed!')], 'All 1,576 chat tests passed.', 'the number before the noun is on the log');
+});
+
+test('a log read that shows no pass, or a failure, backs no test claim', () => {
+  for (const out of ['ok', 'done\nrc=0', '1816 passed, 2 failed', '0 passed in 0.1s', '57/60 passed', 'run-all: all tests passed\nrc=1', '57 passed in 1.2s\nFAILED tests/x.py::y', 'all tests passed\nFAIL tests/b.test.js',
+    'test result: ok. 57 passed; 0 failed\ntest b ... FAILED', '57 passed in 2s\nTraceback (most recent call last):', '- all tests passed on the TV, my note', 'the full gate passed', 'build passed 2026', 'running 57 tests', '57 passed in 1s\nexit code 2']) holds([go, ...read('t.log', out)], 'All tests passed.', out);
+  holds([go, ...read('t.log', '57 passed in 3s'), ...bash('bash scripts/all.sh', '55 passed, 2 failed')], 'All tests pass.', 'a failing run after it');
+  holds([go, ...read('t.log', '57 passed in 3s'), ...read('t2.log', '55 passed, 2 failed')], 'All tests pass.', 'a failing log after it');
+  holds([go, ...read('t.log', '57 passed in 3s'), ...read('t2.log', 'compiling')], 'All tests pass.', 'a newer log without a verdict');
+  holds([go, ...read('t.log', '57 passed in 3s'), ...bash('bash scripts/all.sh', 'aborted', { error: true })], 'All tests pass.', 'a script that failed after it');
+  holds([go, ...read('t.log', '57 passed in 3s', { error: true })], 'All tests pass.', 'the read failed');
+  holds([go, ...read('t.log', '57 passed in 3s')], 'All 608 chat page tests pass.', 'another number');
+  holds([go, ...read('t.log', '57 passed in 3s')], 'The tests pass on both branches (148 each).', 'another number after it');
+  holds([go, ...bash('ls', '57 passed in 3s')], 'All tests pass.', 'no log read');
+  for (const r of ['CI is green.', 'The build passed.', 'Lint passes.', 'The tests pass on GitHub.', 'The CI suite is green.', 'The check passed.']) holds([go, ...read('t.log', '57 passed in 3s')], r);
+  holds([go, ...read('t.log', '57 passed in 3s')], 'All tests pass.', 'switch off', { off: ['claim_evidence.log_read_counts'] });
+  holds([user('1'), ...read('t.log', '57 passed in 3s'), say('noted'), user('2'), ...bash('ls', 'a')], 'All tests pass.', 'an earlier turn');
+});
+
+test('a claim about checks is backed by the rows of a checks table, none failing or pending', () => {
+  const ok = ['analyze-and-test', 'pass', '2m25s'], skip = ['full-suite (shard 1/4)', 'skipping', '0'];
+  for (const r of ['The CI check `analyze-and-test` passed.', 'The checks are green.']) {
+    allows([go, ...read('b0.output', table(ok, skip)), ...bash('cat round/early.log', 'start')], r);
+    for (const s of ['fail', 'pending', 'cancel']) holds([go, ...read('b0.output', table(ok, ['lint', s, '3s']))], r, s);
+    holds([go, ...read('b0.output', table(skip))], r, 'only skipped rows');
+    holds([go, ...read('b0.output', table(ok)), ...read('b1.output', table(['analyze-and-test', 'pending', '0']))], r, 'a newer table');
+  }
+  holds([go, ...read('b0.output', table(ok))], 'CI is green.');
+  holds([go, ...read('b0.output', table(ok))], 'All tests pass.');
+});
+
+test('the tests of a role are that role\'s report, not the replier\'s claim', () => {
+  for (const r of ['The lane\'s tests pass, but it hasn\'t been tried on a real phone.', 'The lane\u2019s tests pass.', 'The worker\'s own tests passed.', 'The agent\'s unit tests are green.', 'The old faults are repaired and the builder\'s tests pass.']) allows([go], r);
+  for (const r of ['The suite\'s tests pass.', 'My tests pass.', 'The lane\'s 57 tests passed.', 'The lane\'s 57 chat tests passed.', 'The lane\'s build passed.', 'I ran them again and the lane\'s tests pass.', 'The lane\'s tests pass; I ran them too.', 'The lane\'s fix is in and tests pass.']) holds([go], r);
+});
+
+test('a closed bracket before a claim does not end its clause', () => {
+  for (const r of ['The other lanes have been told to stop until #1842 and #1844 (the LogTen repair) are merged.', 'It starts once the change (see the plan) is deployed.', 'The page is not (yet) published.']) allows([go], r);
+  for (const r of ['Once the tests ran (57 passed) the PR is merged.', 'PR 12 (the repair) is merged.', 'It waited until yesterday (as planned) and the PR is merged.', 'The change (not the plan) is merged.', 'If you ask (as usual) CI is green.']) holds([go], r);
+});
+
+test('an item of a list under a condition is a condition', () => {
+  const list = (lead, item, gap = '\n') => `${lead}${gap}- Only the page file is touched.\n- ${item}\n- The pictures match.`;
+  for (const [lead, item, gap] of [['The GO covers the repaired #1842 too, on five conditions:', 'The checks are green on the new commit.', '\n\n'], ['I am not relying on that alone, so it merges only when:', 'the tests pass'], ['**It ships only if:**', 'CI is green'],
+    ['The merge is approved on these conditions:', 'the change is merged to develop first']]) allows([go], list(lead, item, gap));
+  for (const [lead, item] of [['All five conditions are met:', 'The checks are green on the new commit.'], ['The build now waits for:', 'checks are green'], ['Report on the five conditions:', 'The checks are green.'], ['It merged only after:', 'the tests passed'],
+    ['It merges only when:', '\u2705 the checks are green'], ['It merges only when:', 'I ran them and the tests pass'], ['It merges only when:', 'the checks are green (done)'], ['It merges only when:', 'Codex has read it. The checks are green.'],
+    ['It merges only when the lane is ready. State:', 'The checks are green.']]) holds([go], list(lead, item));
+  holds([go], 'It merges only when:\n- the tests pass\n\nCI is green.', 'the paragraph after the list');
+  holds([go], 'It merges only when:\n- the pictures match\n\nState now:\n- CI is green', 'the next list');
+});
+
+test('"the \u2026 one" after a quoted phrase names the phrase', () => {
+  for (const r of ['The wrong block was the "All tests passed" one just now: the result had been shown.', 'I mean the "tests pass" one above.', 'It was the "CI is green" one.', 'The "check passed" one, for example.', 'The "All tests passed" one earlier today was wrong.']) allows([go], r);
+  for (const r of ['CI is "green".', 'CI is "green" one hour later.', 'The build is "green" one more time.']) holds([go], r);
+});
+
+test('a list under a line that names the reporter is that agent\'s report', () => {
+  const list = (lead, item = '**Tests:** 152 of 152 script tests pass.') => `The task list lane is now fully done, so five of seven are finished. ${lead}\n- **Task store:** both guards now find the same one, also from a git worktree.\n- **Store edits:** every role may make the edit. That comes from reading the code.\n- ${item}`;
+  const mail = (t) => [peer('fix-tasks', t)], sent = mail('Both follow-ups are done: 152/152 node tests pass, not pushed.');
+  for (const lead of ['According to its worker:', 'Its worker reports that:', 'The lane reports:']) allows(sent, list(lead), lead);
+  for (const rows of [[go], mail('151/152 node tests pass'), mail('done'), mail('152 node tests written')]) holds(rows, list('Its worker reports that:'), JSON.stringify(rows[0].message.content));
+  for (const lead of ['Status:', 'The state of the lane:']) holds(sent, list(lead), lead);
+  holds(sent, 'Its worker reports that:\n- the store is one\n\nAll 152 script tests pass.', 'the paragraph after the list');
+});
+
+test('a count with a word before "tests" is backed by the message of the agent the claim names', () => {
+  allows([go, notice(ID, 'Seats', '317 tests pass')], 'All 317 crew tests passed in the worker\'s run.');
+  for (const n of ['316 tests pass', 'done', '317 tests, 2 failed']) holds([go, notice(ID, 'Seats', n)], 'All 317 crew tests passed in the worker\'s run.', n);
+  holds([go, notice(ID, 'Seats', '317 tests pass')], 'All 317 crew tests passed.', 'nobody named');
+});
