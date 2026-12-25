@@ -28,13 +28,17 @@ test('text in a heredoc is not a command', () => {
     [doc('git commit -m "$(cat', 'make test', ')"'), 'make test'],
     [doc('cat > a | cat', 'make test'), 'make test'],
     [doc('cat > notes.md', 'make test', '', 'EOF'), 'make test'],
+    [doc('git -C . commit -F -', 'make test'), 'make test'],
+    [doc('python3 - .', 'make test'), 'make test'],
+    [doc('cat > x.sh', 'make test', 'cat x.sh\ngrep -c a x.sh'), 'make test'],
   ]) assert.ok(!has(cmd, text), cmd + ' -> ' + JSON.stringify(judged(cmd)));
 });
 
 test('a heredoc body that runs is still judged', () => {
   const b = 'make test';
   for (const cmd of [
-    doc('bash', b), doc('bash -s', b), doc('sh 2>&1', b), doc('timeout 60 bash', b), doc('source /dev/stdin', b), doc('ssh host', b),
+    doc('bash', b), doc('bash -s', b), doc('sh 2>&1', b), doc('timeout 60 bash', b), doc('source /dev/stdin', b), doc('. /dev/stdin', b), doc('ssh host', b),
+    doc('cat > x.sh', b, 'bash x.sh'), doc('cat > /tmp/x.sh', b, 'chmod +x /tmp/x.sh && /tmp/x.sh'), doc('cat > x.sh', b, './x.sh'), doc('tee x.sh', b, '. ./x.sh'),
     `cat <<EOF | sh\n${b}\nEOF\n`, `cat <<'EOF'|bash\n${b}\nEOF\n`, `cat <<'EOF' | tee log | sh\n${b}\nEOF\n`, `cat <<'EOF' > >(sh)\n${b}\nEOF\n`,
     `cat <<'EOF' |\n${b}\nEOF\nsh\n`, `(\ncat <<'EOF'\n${b}\nEOF\n) | sh`, `(cat <<'EOF') | sh\n${b}\nEOF\n`, `{ cat <<'EOF'; } | sh\n${b}\nEOF\n`,
     doc('(bash)', b),
@@ -53,8 +57,38 @@ test('text inside a script a heredoc runs stays text, and the order of its comma
   assert.equal(judged(`cd /a\n${doc('bash', 'ls')}cd /b\n`).filter((w) => /^(cd|ls)/.test(w)).join(), ['cd /a', 'ls', 'cd /b'].join());
 });
 
-test('the three command guards read through commandsRun', () => {
-  for (const f of ['lane-test-guard.js', 'wide-search-guard.js', 'cache-ttl-wait-guard.js']) {
-    assert.ok(host.read(f).includes('laneWaste.commandsRun(cmd, 0)'), f);
-  }
+// each guard's real decide() over the same lib files, as a subagent in a home the test names
+function guard(file) {
+  const g = host.load(['lib/00-core.js', 'lib/60-guards.js', 'lib/73-state.js'], { ahHost, console });
+  const off = (k) => get(k).default !== false;
+  Object.assign(g.ah, {
+    cfg: get, cfgNum: (k) => Number(get(k)), cfgGen: () => 1, re: host.re, home: () => '/Users/x', metric() {}, unable() {}, log() {}, advisory() {},
+    env: { get: () => null },
+    settings: { bool: off, skipped: () => false, enum: (k) => get(k).default, str: (k) => get(k).default, num: (k) => get(k).default, numStrict: (k) => get(k).default },
+    state: { writeAtomic: () => true, readText: () => null },
+  });
+  g.spawn.osHome = () => '/Users/x';
+  require('node:vm').runInContext(host.read(file).replace("'use strict';", ''), g);
+  return g;
+}
+const call = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_id: 'a1', session_id: 's', cwd: '/Users/x/p', tool_input: { command } });
+
+test('wide search: text in a python heredoc passes, a search a shell heredoc runs is stopped', () => {
+  const g = guard('wide-search-guard.js'), ok = (c) => g.decide(call(c), {}) === 'allow';
+  assert.ok(ok(doc('python3 -', 'rg = "/Users/x"')));
+  assert.ok(!ok(doc('bash', 'rg x /Users/x')));
+  assert.ok(!ok(doc('cat > f', 'text', 'rg x /Users/x')));
+});
+
+test('lane test run: text in a written file passes, a run is stopped', () => {
+  const g = guard('lane-test-guard.js'), ok = (c) => g.decide(call(c), {}) === 'allow';
+  assert.ok(ok(doc('cat > f', 'make test')));
+  for (const c of [`cat <<EOF | sh\nmake test\nEOF\n`, `cat > f <<EOF\n$(make test)\nEOF\n`, doc('cat > f', 'text', 'make test'), doc('cat > x.sh', 'make test', 'sh x.sh')]) assert.ok(!ok(c), c);
+});
+
+test('long wait: text in a written file passes, a sleep that runs is stopped', () => {
+  const g = guard('cache-ttl-wait-guard.js'), waits = (c) => g.cwBash({ command: c }, 240) !== null;
+  assert.ok(!waits(doc('cat > f', 'sleep 900')));
+  assert.ok(waits(doc('bash', 'sleep 900')));
+  assert.ok(waits(doc('cat > f', 'text', 'sleep 900')));
 });

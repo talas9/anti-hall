@@ -1252,15 +1252,22 @@ var roles = {
     }
     return out + cmd.slice(pos, q.s);
   },
-  // Whether a heredoc body `q` runs (roles.engineCalls, roles.heredocJudged): a shell, roles.script_words or
-  // guardkit.heredoc_stdin_words word reads it as a script; any other heredoc is text (`cat > notes.md <<'EOF'`). Looked for in:
+  // Whether a heredoc body `q` runs (roles.engineCalls, roles.heredocJudged): a shell or roles.script_words word, or a
+  // guardkit.heredoc_stdin_words program, reads it as a script, or the file it is written to is run later in the command; any other heredoc is text (`cat > notes.md <<'EOF'`). Looked for in:
   // the heredoc's own simple command; what its opener line pipes it into (`cat <<EOF | sh`, `> >(sh)`, a trailing `|` carries on
   // after the body); the command around a `$(...)` or `<(...)` that holds it (`bash -c "$(cat <<EOF`); and the group or loop it
   // closes (`(bash) <<EOF`, `(` ... `) | sh`). A doubt counts as running: the body is then judged as commands.
   heredocRuns: function (cmd, q) {
-    var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells'), ah.cfg('guardkit.heredoc_stdin_words'));
+    var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells')), stdin = ah.cfg('guardkit.heredoc_stdin_words');
+    // the program words of `seg`, after its wrappers and assignments
+    var programs = function (seg) {
+      return laneWaste.commandAt(seg.words, seg.raws).cands.map(function (c) { return seg.words[c.idx]; }).filter(Boolean);
+    };
+    var shell = function (w) { var b = shellScan.basename(w); return shells.has(b) || extra.indexOf(b) >= 0; };
+    // a shell anywhere in `t`; a stdin reader (`source`, `.`, `ssh`) only as a program, since `.` is mostly an argument
     var runs = function (t) {
-      return t.split(/[\s;&|()<>{}"'`$]+/).some(function (w) { var b = shellScan.basename(w); return shells.has(b) || extra.indexOf(b) >= 0; });
+      return t.split(/[\s;&|()<>{}"'`$]+/).some(shell) ||
+        laneWaste.split(t).some(function (s) { return programs(s).some(function (w) { return stdin.indexOf(shellScan.basename(w)) >= 0; }); });
     };
     // the opener line up to the operator, continuation lines joined, and its descriptor redirects (`2>&1`, `&>f`) removed
     var head = cmd.slice(0, q.s).replace(/\\\n/g, ' ');
@@ -1274,9 +1281,23 @@ var roles = {
     // a group or loop around the heredoc piped on a later line (`(` ... `) | sh`)
     var closers = cmd.slice(q.e).match(/^[ \t]*(\)|\}|done\b|fi\b|esac\b)[^\n]*\|[^\n]*/gm);
     if (closers && closers.some(runs)) return true;
-    if (!/\||>\(/.test(bare)) return false;
-    if (runs(rest)) return true;
-    return /\|&?\s*(\\\s*)?$/.test(bare) && runs(cmd.slice(q.e).split('\n')[0]);
+    if (/\||>\(/.test(bare)) {
+      if (runs(rest)) return true;
+      if (/\|&?\s*(\\\s*)?$/.test(bare) && runs(cmd.slice(q.e).split('\n')[0])) return true;
+    }
+    // `cat > x.sh <<EOF` ... `bash x.sh`: a file this heredoc writes (a `>` target, a `tee` argument) that is run afterwards
+    var written = [], opener = own + ' ' + rest, m, re = />>?\|?\s*["']?([^\s;&|<>()"']+)/g;
+    while ((m = re.exec(opener)) !== null) written.push(m[1]);
+    laneWaste.split(opener).forEach(function (s) {
+      if (shellScan.basename(s.words[0]) === 'tee') written = written.concat(s.words.slice(1));
+    });
+    if (written.length === 0) return false;
+    var plain = function (w) { return w.replace(/^\.\//, ''); };
+    var target = function (w) { return written.some(function (t) { return plain(t) === plain(w); }); };
+    return laneWaste.split(cmd.slice(q.e)).some(function (s) {
+      var p = programs(s);
+      return p.some(target) || ((s.words.some(shell) || p.some(function (w) { return stdin.indexOf(shellScan.basename(w)) >= 0; })) && s.words.some(target));
+    });
   },
   // `cmd` as the command guards judge it (laneWaste.commandsRun): the body of a heredoc that is only text is dropped, with its
   // operator, keeping the `$(...)` substitutions of an unquoted one; a body that runs stays where it is, its own heredocs read the same way.
