@@ -862,8 +862,8 @@ doc = "A timeout or environment assignment in front of a command. Rust syntax."
 value = '^(?:(?:timeout[ \t]+\d+[smh]?|[A-Za-z_]\w*=[^ \t"\x27]*)[ \t]+)+'
 
 [claim_evidence.note_read_quiet_re]
-doc = "A piece that prints nothing and may stand beside a read: a change of directory, an assignment, a pause, a comment. Rust syntax."
-value = '^(?:cd(?:[ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t]+))?|(?:export[ \t]+)?[A-Za-z_]\w*=(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t"\x27]*)|sleep[ \t]+\d+|set[ \t]+[-+]\w+(?:[ \t]+pipefail)?|true|#.*)$'
+doc = "A piece that cannot print a test result and may stand beside a read: a change of directory, an assignment, a pause, a comment, the time, the folder, the uptime, git status or git ls-remote. Rust syntax."
+value = '^(?:cd(?:[ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t]+))?|(?:export[ \t]+)?[A-Za-z_]\w*=(?:"[^"]*"|\x27[^\x27]*\x27|[^ \t"\x27]*)|sleep[ \t]+\d+|set[ \t]+[-+]\w+(?:[ \t]+pipefail)?|true|#.*|pwd|uptime|date(?:[ \t]+(?:-u|\+%[\w:%-]+|\+"%[\w%: -]*"|\+\x27%[\w%: -]*\x27))*|git(?:[ \t]+-C[ \t]+[^ \t]+)?[ \t]+(?:status(?:[ \t]+-[-\w]+)*|ls-remote(?:[ \t]+[\w./-]+)*))$'
 
 [claim_evidence.note_read_filter_res]
 doc = "A piece that only picks from what is piped into it and names no file. Rust syntax."

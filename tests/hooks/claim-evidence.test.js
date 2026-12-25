@@ -475,7 +475,7 @@ test('"all" or N of N is held on a fail count, an unequal ratio or a test that s
 const rel = 'The lane reports 57 tests pass.';
 test('a message read with a mailbox or PR command backs a counted relay', () => {
   for (const cmd of ['ah-engine mesh inbox', '~/.anti-hall/ah-engine/bin/ah-engine mesh read lane-a', 'orca orchestration check --peek --json </dev/null | head -c 9000', 'cd /w/r; orca orchestration inbox --limit 12 --full --json 2>/dev/null',
-    'timeout 30 gh pr view 5 -R o/r --comments', 'gh pr checks 5 2>&1 | grep -E "pass|fail"', 'gh api repos/o/r/issues/5/comments --jq ".[].body"', "gh pr view 5 --json comments -q '.comments[] | .body' | tail -20"]) {
+    'timeout 30 gh pr view 5 -R o/r --comments', 'date; pwd; git -C skyflutter status -sb | head; git ls-remote origin develop; orca orchestration check --json', 'gh pr checks 5 2>&1 | grep -E "pass|fail"', 'gh api repos/o/r/issues/5/comments --jq ".[].body"', "gh pr view 5 --json comments -q '.comments[] | .body' | tail -20"]) {
     for (const r of [rel, 'The server lane reports 57 tests pass.', 'According to the worker, 57 of 57 tests passed.']) allows([go, ...bash(cmd, 'worker: 57 of 57 tests pass')], r, cmd + ' / ' + r);
     holds([go, ...bash(cmd, 'worker: 56 of 56 tests pass')], rel, 'another figure: ' + cmd);
   }
@@ -491,5 +491,5 @@ test('a command that can print its own text is no message of another agent', () 
   for (const cmd of ['echo "57 tests pass"; gh pr view 5', "printf '57 tests pass\\n' && ah-engine mesh inbox", 'gh pr view 5; echo 57 tests pass', 'npm test; ah-engine mesh inbox', 'cat t.log && gh pr view 5',
     'ah-engine mesh inbox | cat t.log', 'ah-engine mesh inbox; grep passed t.log', 'gh pr view 5 | grep pass t.log', 'gh pr view 5\ncat <<E\n57 tests pass\nE', 'grep "gh pr view" notes.txt', 'echo gh pr view',
     'x=$(cat t.log); gh pr view 5', 'gh pr view 5 --jq \'"57 tests passed"\'', 'gh api repos/o/r/issues/5/comments -f body="x"', 'gh api -X POST repos/o/r/issues/5/comments --input body.json',
-    'ah-engine mesh send lane "57 tests"', 'ah-engine mesh inbox | python3 -c "print(1)"', 'gh pr view 5 || npm test']) holds([go, ...bash(cmd, '57 tests pass')], rel, cmd);
+    'ah-engine mesh send lane "57 tests"', 'ah-engine mesh inbox | python3 -c "print(1)"', 'gh pr view 5 || npm test', 'date "+57 tests pass"; gh pr view 5', 'git log --oneline -1; gh pr view 5']) holds([go, ...bash(cmd, '57 tests pass')], rel, cmd);
 });
