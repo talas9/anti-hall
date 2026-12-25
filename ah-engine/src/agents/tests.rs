@@ -1053,6 +1053,22 @@ fn rv1_a_place_that_does_not_answer_is_not_clean() {
     crate::discard::harmless(std::fs::remove_file(&pipe)); // keep: cleanup
 }
 
+/// Review P2: the repository the agent runs in is judged also when its touched files are in another one.
+#[test]
+fn rv2_uncommitted_work_in_the_agents_own_repository_counts_beside_a_clean_one() {
+    let own = work_repo("rv2-own");
+    let other = work_repo("rv2-other");
+    let touched = [other.join("tracked.txt").to_string_lossy().into_owned()];
+    let cwd = own.to_string_lossy();
+    assert!(repo::all_clean(touched.iter(), &cwd), "both clean");
+    std::fs::write(own.join("tracked.txt"), "uncommitted\n").unwrap();
+    assert!(!repo::all_clean(touched.iter(), &cwd), "work in its own repository");
+    assert!(repo::all_clean(touched.iter(), "/w"), "a directory in no repository adds nothing");
+    for w in [&own, &other] {
+        crate::discard::harmless(std::fs::remove_dir_all(w)); // keep: cleanup
+    }
+}
+
 /// PR #1533 review (P3): a test run is matched per top-level segment with its quoted strings blanked, at the program the segment runs
 /// (agent_tracker.patterns.test), like a check: a word in an argument (`echo jest`, `rg 'cargo test' src`) is no test run and holds
 /// nothing off, while a runner behind a `cd`, an assignment or a lock/nice wrapper still does.

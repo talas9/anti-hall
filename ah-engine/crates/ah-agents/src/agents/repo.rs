@@ -76,8 +76,8 @@ pub fn state(dir: &str) -> Option<(String, String)> {
     Some((top.to_string_lossy().into_owned(), format!("{:x}", h.finish())))
 }
 
-/// Whether nothing is left to commit (T-1180): every repository the paths `touched` are in (the one around `cwd` when they are in none)
-/// has a clean work tree. A path in no work tree (a scratch report, a removed clone) has nothing to commit and is passed over. False
+/// Whether nothing is left to commit (T-1180): every repository the paths `touched` are in, and the one around `cwd` (a shell command
+/// changes files no tool call names), has a clean work tree. A path in no work tree (a scratch report, a removed clone) has nothing to commit and is passed over. False
 /// when it cannot be judged: no repository at all, a place that does not answer (T-1181), or git missing, failing or timing out on one
 /// (one timeout_ms bounds all of them).
 pub fn all_clean<'a>(touched: impl Iterator<Item = &'a String>, cwd: &str) -> bool {
@@ -113,10 +113,8 @@ pub fn all_clean<'a>(touched: impl Iterator<Item = &'a String>, cwd: &str) -> bo
         let Some(t) = top(&cwd.join(f)) else { return false };
         tops.extend(t);
     }
-    if tops.is_empty() {
-        let Some(t) = top(cwd) else { return false };
-        tops.extend(t);
-    }
+    let Some(t) = top(cwd) else { return false };
+    tops.extend(t);
     // a record of the status that is no `#` header line is a change
     let clean = |out: &[u8]| out.split(|b| *b == 0).all(|r| r.is_empty() || r.starts_with(b"#"));
     !tops.is_empty() && tops.iter().all(|t| git(t, &list("status"), &[0], until).is_some_and(|(_, out)| clean(&out)))
