@@ -323,7 +323,7 @@ test('the tests of a role are that role\'s report, not the replier\'s claim', ()
 });
 
 test('a closed bracket before a claim does not end its clause', () => {
-  for (const r of ['The other lanes have been told to stop until #1842 and #1844 (the LogTen repair) are merged.', 'It starts once the change (see the plan) is deployed.', 'The page is not (yet) published.']) allows([go], r);
+  for (const r of ['The other lanes have been told to stop until #1842 and #1844 (the LogTen repair) are merged.', 'It starts once the change (see the plan) is deployed.', 'The page is not (yet) published.', 'We have not (yet) all tests pass.']) allows([go], r);
   for (const r of ['Once the tests ran (57 passed) the PR is merged.', 'PR 12 (the repair) is merged.', 'It waited until yesterday (as planned) and the PR is merged.', 'The change (not the plan) is merged.', 'If you ask (as usual) CI is green.']) holds([go], r);
 });
 
@@ -402,7 +402,7 @@ test('a named check needs its own row to be pass', () => {
 
 test('a bracket before a claim hides only an opener or a negation on the verb', () => {
   for (const r of ['After the rebase (no conflicts) all tests passed.', 'When I re-ran it (twice) CI is green.', 'No regressions (57 suites) and all tests pass.']) holds([go], r);
-  for (const r of ['Until #1842 and #1844 (the repair) are merged.', 'It starts once the change (see the plan) is deployed.', 'The page is not (yet) published.']) allows([go], r);
+  for (const r of ['Until #1842 and #1844 (the repair) are merged.', 'It starts once the change (see the plan) is deployed.', 'The page is not (yet) published.', 'We have not (yet) all tests pass.']) allows([go], r);
 });
 
 test('an item of a condition list with a figure, a bracket or a time is a report', () => {
@@ -492,4 +492,22 @@ test('a command that can print its own text is no message of another agent', () 
     'ah-engine mesh inbox | cat t.log', 'ah-engine mesh inbox; grep passed t.log', 'gh pr view 5 | grep pass t.log', 'gh pr view 5\ncat <<E\n57 tests pass\nE', 'grep "gh pr view" notes.txt', 'echo gh pr view',
     'x=$(cat t.log); gh pr view 5', 'gh pr view 5 --jq \'"57 tests passed"\'', 'gh api repos/o/r/issues/5/comments -f body="x"', 'gh api -X POST repos/o/r/issues/5/comments --input body.json',
     'ah-engine mesh send lane "57 tests"', 'ah-engine mesh inbox | python3 -c "print(1)"', 'gh pr view 5 || npm test', 'date "+57 tests pass"; gh pr view 5', 'git log --oneline -1; gh pr view 5']) holds([go, ...bash(cmd, '57 tests pass')], rel, cmd);
+});
+
+// ---- the cases of the Rust test a_claim_inside_an_attributed_relay_is_not_held_but_a_bare_claim_beside_it_is ----
+test('a claim inside an attributed relay is not held, a bare claim beside it is', () => {
+  for (const r of ['Lane A reports the worktree is clean and PR 12 is merged.', 'According to the lane the build is deployed and tests pass.', "The reviewer's mail says the fix is merged.",
+    'Lane A reports:\n- PR 12 is merged\n- the build is live', 'Reported by the worker: all tests pass.', '## Lane A reports\n\nPR 12 is merged.', 'Lane A reports:\n\nPR 12 is merged and tests pass.']) allows([go], r);
+  for (const r of ['PR 12 is merged.', 'Lane A reports the tree is clean but PR 12 is merged.', 'Lane A reports the tree is clean, so PR 12 is merged.', 'Lane A reports the tree is clean. PR 12 is merged.',
+    'Lane A reports the tree is clean and I verified PR 12 is merged.', 'Lane A reports X; my rerun shows tests pass.', 'Lane A reports X, then PR 12 is merged.',
+    'Codex review says GO with 2 nits:\n- a\n- b\n\nFixed both and pushed. All tests pass.', 'Codex review says GO with 2 nits:\n- a\n- b\nFixed both and pushed. All tests pass.',
+    '## Lane A reports\n\nPR 12 is merged.\n\nAll tests pass.', 'Codex review says GO with 2 nits:\n\nFixed both and pushed. All tests pass.', 'Our latest run shows tests pass.',
+    'Lane A reports X; our latest run shows tests pass.']) holds([go], r);
+});
+
+test('the number of a reference or of another statement is no test count of a relay', () => {
+  for (const r of ['Lane A reports:\n\n#12 is merged and tests pass.', 'Lane A reports PR 12 node tests pass.', 'Lane A reports pull request 12 is merged and tests pass.',
+    'Lane A reports 3 branches merged and tests pass.']) allows([go], r);
+  for (const r of ['The lane reports 152 of 152 tests pass.', 'The lane reports 152 of 152 script tests pass.', 'The lane reports all 317 crew tests passed.',
+    'Lane A reports PR 12 is merged and all 317 crew tests passed.', 'The lane reports 152 of 152 unit and script tests pass.']) holds([go], r, 'no message: ' + r);
 });
