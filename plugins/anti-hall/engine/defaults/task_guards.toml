@@ -2408,7 +2408,7 @@ value = "to load it, create it with exactly this subject: TaskCreate subject=\"{
 
 [task_window.instead_dup_next]
 doc = "The second step after the saved row's own one (task_window.instead_dup_saved, or what its exact create would be told); `{next}` the new task's subject under the next free number."
-value = "For a different task: TaskCreate subject=\"{next}\"."
+value = "For a different task: TaskCreate subject=\"{next}\""
 
 [task_window.what_save_failed]
 doc = "Block: the blocked task could not be saved to the backlog store (write failed or the saved row does not read back); `{n}` its number."

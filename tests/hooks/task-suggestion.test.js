@@ -541,3 +541,19 @@ test('T-1184: a create saved to the backlog says the task may be in the list and
   assert.ok(notice.includes('may stay visible in the list, and needs no second create'), notice);
   assert.ok(notice.includes('active window 5/5'), notice);
 });
+
+test('T-1184: an untagged subject carrying a saved number is told that row first too', () => {
+  const h = context();
+  h.seed('s1', [row(9, 'Dock the ship')]);
+  const r = h.create('T-9 Dock the boat');
+  const subjects = [...r.instead.matchAll(/subject="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(subjects, [saved(9, 'Dock the ship'), 'T-10 [P1] Dock the boat'], r.instead);
+  for (const s of subjects) {
+    const again = h.create(s);
+    assert.ok(again === null || again.notice, s + ': ' + JSON.stringify(again));
+  }
+  const cut = context();
+  cut.seed('s1', [row(9, 'Dock the ship')]);
+  const long = cut.create('T-9 Investigate why the nightly import job writes duplicate rows into the ledger table');
+  assert.ok(long.instead.endsWith('"' + cfg['task_window.instead_desc']) && long.extra[0].includes('ledger table'), long.instead);
+});

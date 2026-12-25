@@ -192,6 +192,13 @@ function twDrift(st, liveN, missing, action, instead) {
   return refusal;
 }
 
+// The unfinished saved row of number `n` when no live task holds that number, else null.
+function twSavedOnly(st, live, n) {
+  var S = twStates(), it = n === null ? null : twFind(st, n);
+  if (it === null || [S.done, S.dropped].indexOf(it.state) >= 0) return null;
+  return (live || []).some(function (t) { var q = twParse(t.content); return q !== null && q.n === n && !tk.isDone(t); }) ? null : it;
+}
+
 // T-1184: only the saved row `it` holds the number the create asked for. That row's own step is named first (an exact create loads a row
 // without a native id; a row with one gets the step its exact create would be told), the free number second. A row another create is
 // making right now is no load target.
@@ -699,6 +706,13 @@ function twPreRun(p, tool, inp, box) {
     if (missing.length > 0 && twSavedAs(base, live, [full], id) === null) return twDrift(base, openN, twFirst(missing, twCarried(subject)), 'block_format', 'instead_create');
     var s = twSuggest(base, live, subject, keepN !== null ? keepN.n : null, isCreate ? '' : id, function (b, t, own) { return twHintN(sid, b, t, own); });
     var want = twSubject(s.n, s.p, s.title);
+    // T-1184: the number it carries is held only by a saved row: that row's own step first, the free number second
+    var held = twSavedOnly(base, live, isCreate ? twCarried(subject) : null);
+    if (held !== null && twSavedAs(base, live, [full], id) === null) {
+      var dup = twDupSaved(base, held, live, p.session_id, whatFormat, want);
+      if (s.cut) { dup.instead += twC('instead_desc'); dup.extra = [twR('desc_detail', { title: s.full })]; dup.inline = true; }
+      return dup;
+    }
     var instead = isCreate ? twR('instead_create', { subject: want }) : twR('instead_rename', { id: id, subject: want });
     var refusal = twBlock('block_format', whatFormat, s.cut ? instead + twC('instead_desc') : instead, s.cut ? [twR('desc_detail', { title: s.full })] : []);
     refusal.inline = true; // the command must be read in the line itself: the whole title only goes to the saved details

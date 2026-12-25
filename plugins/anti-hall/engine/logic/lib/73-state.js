@@ -3159,8 +3159,6 @@ var dord = {
   },
   // A task was just marked completed: the record starts at its first order (the line is given now). Returns the order, or '' when the
   // record cannot be saved.
-  // GH #794: whether the session's history ledger already holds a written entry (not an engine-appended lifecycle row) for the task. false
-  // when it cannot be told (no project, no ledger, one over the read cap).
   // The T-<n> number the subject of task `id` carries (task_window.subject_re), else null (T-1186).
   number: function (p, id) {
     try {
@@ -3170,6 +3168,8 @@ var dord = {
       return m === null ? null : m[1];
     } catch (e) { return null; }
   },
+  // GH #794: whether the session's history ledger already holds a written entry (not an engine-appended lifecycle row) for the task. false
+  // when it cannot be told (no project, no ledger, one over the read cap).
   logged: function (p, id) {
     if (!ah.settings.bool('done_order.sw_skip_logged') || !p || typeof p !== 'object') return false;
     var cwd = typeof p.cwd === 'string' ? p.cwd : '', sid = typeof p.session_id === 'string' ? p.session_id : '';
