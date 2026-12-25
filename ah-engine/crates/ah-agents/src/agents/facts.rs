@@ -22,6 +22,14 @@ pub(super) fn pat(k: &str) -> Option<Regex> {
     all.iter().find(|(n, _)| n == k).and_then(|(_, r)| r.clone())
 }
 
+/// Whether `path` is a report: under patterns.report_path, or where the burn-breaker check lets a paused agent write one
+/// (burn.report_path_res), so the report that lifts the pause there is the one credited here (T-1180).
+fn is_report(path: &str) -> bool {
+    static C: crate::defaults::Cache<Vec<Regex>> = crate::defaults::Cache::new();
+    let places = C.get_or_init(|| defaults::raw("burn.report_path_res").strings().iter().filter_map(|s| Regex::new(s).ok()).collect());
+    pat("report_path").is_some_and(|r| r.is_match(path)) || places.iter().any(|r| r.is_match(path))
+}
+
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
@@ -537,10 +545,32 @@ fn note_call(a: &mut Agent, name: &str) {
 fn report_to(input: &Value) -> bool {
     let r = defaults::raw("agent_tracker.report_to");
     let to = str_of(input, r.str_field("field"));
-    let body = str_of(input, r.str_field("body_field")).trim().chars().count() as u64;
-    let min = r.get("min_chars").and_then(V::as_integer).unwrap_or(0).max(0) as u64;
     // a short ping ("still working") is no report: it would reset the runtime ladder and the waste window every time
-    body >= min && lead_name(to)
+    report_long(str_of(input, r.str_field("body_field"))) && lead_name(to)
+}
+
+/// Whether `text` is as long as a report is (`agent_tracker.report_to.min_chars`, outer blanks not counted), sent or written.
+fn report_long(text: &str) -> bool {
+    let min = defaults::raw("agent_tracker.report_to").get("min_chars").and_then(V::as_integer).unwrap_or(0).max(0) as usize;
+    text.trim().chars().count() >= min
+}
+
+/// The text an edit tool's input writes (`burn.report_content_fields`; a list of edits holds the same fields).
+fn written_text(input: &Value) -> String {
+    let fields = defaults::raw("burn.report_content_fields").strings();
+    let of = |v: &Value| fields.iter().map(|k| str_of(v, k)).collect::<String>();
+    let mut out = of(input);
+    for k in &fields {
+        out.extend(input.get(*k).and_then(Value::as_array).into_iter().flatten().map(of));
+    }
+    out
+}
+
+/// Whether the file a shell command wrote holds enough to be a report (at most `read_max_bytes` of it read, through the file gate).
+fn file_long(path: &str) -> bool {
+    let Ok(f) = crate::fsgate::open(std::path::Path::new(path)) else { return false };
+    let mut head = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(f, lim("read_max_bytes")), &mut head).is_ok() && report_long(&String::from_utf8_lossy(&head))
 }
 
 /// Whether `name` is a word for the session itself (`agent_tracker.report_to.names`, any case), not the name of one agent.
@@ -577,6 +607,10 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
             a.progress += if pat("report_path").is_some_and(|r| r.is_match(path)) { weight("report_file").max(weight("file")) } else { weight("file") };
             push_ring(&mut a.files, path.to_string(), lim("files_max"));
         }
+        // T-1180: the report a paused report-only agent was asked for counts at its result, a rewritten one too
+        if a.report_only && is_report(path) && report_long(&written_text(&input)) {
+            class = "report_file".into();
+        }
         a.step_events += 1;
         for w in words(path) {
             push_ring(&mut a.work, w, lim("work_words_max"));
@@ -587,7 +621,8 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         let r = defaults::raw("agent_tracker.report_to");
         let body: String = str_of(&input, r.str_field("body_field")).split_whitespace().collect::<Vec<_>>().join(" ");
         let key = format!("{:x}", crate::health::fnv(&body));
-        if a.report_keys.contains(&key) {
+        // T-1180: a paused report-only agent may answer the order with the report it sent before; it ends the pause once per line crossing
+        if a.report_keys.contains(&key) && !a.report_only {
             crate::metrics::bump("agent_report_repeat", &[]);
         } else {
             push_ring(&mut a.report_keys, key, r.get("dedupe_max").and_then(V::as_integer).unwrap_or(0).max(1) as u64);
@@ -681,6 +716,11 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
                     writes.push(w);
                 }
             }
+        }
+        // T-1180: the same report written by the shell (its file is checked at the result)
+        // an append adds what its command says, whatever the file held before: the command itself must be that long
+        if class.is_empty() && !amp && a.report_only && writes.iter().any(|w| is_report(w)) && (!raw_cmd.contains(">>") || report_long(raw_cmd)) {
+            class = "report_file".into();
         }
         // the directory the call ran in once its `cd`s are followed (else the transcript's): its repository's state decides HARD credit
         call_dir = dir.as_ref().map_or_else(|| base.to_string(), |d| d.to_string_lossy().into_owned());
@@ -847,9 +887,17 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
             a.blocker_writes.remove(&k);
         }
     }
-    if !failed && p.class == "report" {
+    // an edit's text was measured at the call; a file the shell wrote is measured now
+    let wrote = |w: &String| is_report(w) && written_since(w, p.ts).is_some_and(|f| file_long(&f));
+    let filed = p.class == "report_file" && !p.bg && (p.writes.is_empty() || p.writes.iter().any(wrote));
+    if !failed && (p.class == "report" || filed) {
         a.reports += 1;
-        a.progress += weight("report");
+        a.progress += weight(&p.class);
+        // T-1180: the report is all a report-only agent was paused for, so it starts the waste window afresh as a push does. Any other
+        // agent's message to its lead leaves the window alone: its uncommitted work still counts.
+        if filed || a.report_only {
+            a.waste.reset_at = ts;
+        }
     }
     // a subagent launched in the foreground returned its result to this agent
     if !failed && !p.ack && tools("agent").contains(&p.name.as_str()) {

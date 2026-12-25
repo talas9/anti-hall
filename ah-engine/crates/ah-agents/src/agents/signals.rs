@@ -261,9 +261,37 @@ fn burn(env: &Env, a: &Agent, now: u64, soft: bool) -> Option<Raised> {
     hit.then(|| (t, String::new()))
 }
 
+/// Whether the agent's role only reads (T-1180): its name, launch name or launch type marks a read-heavy role (agent_waste.relief), or the
+/// type (the part after any plugin prefix) is one of edit_guard.read_only_agent_types. Only a child's other name is a launch name: a
+/// session's are the titles of the chat that runs it, which say nothing about its role.
+fn read_only_role(a: &Agent) -> bool {
+    let (_, launched) = super::launch_of(a);
+    let bare = launched.rsplit(':').next().unwrap_or_default().to_lowercase();
+    let alias = if super::is_child(a) { a.alias.as_str() } else { "" };
+    [a.name.as_str(), alias, launched.as_str()].into_iter().any(super::waste::formula::read_heavy)
+        || defaults::raw("edit_guard.read_only_agent_types").strings().iter().any(|t| t.to_lowercase() == bare)
+}
+
+/// Whether a paused agent has only its report to hand in (T-1180), so an order to commit would leave it no way out: a read-only role, or
+/// nothing left to commit in the repositories it worked in. One that cannot be judged keeps the commit order. It may run git, so it is
+/// asked only while the hard condition holds (mark_breaker), never per hook, and all agents of a tick share `git_left`: a tick is not
+/// held by every agent over the line in turn.
+fn report_only(a: &Agent, git_left: &mut std::time::Duration) -> bool {
+    if read_only_role(a) {
+        return true;
+    }
+    if git_left.is_zero() {
+        return false;
+    }
+    let began = std::time::Instant::now();
+    let clean = super::repo::all_clean(a.files.iter().chain(a.repo_states.keys()), &a.cwd, *git_left);
+    *git_left = git_left.saturating_sub(began.elapsed());
+    clean
+}
+
 /// Mirror the hard flag into the small marker file the `burn-breaker` check reads on every tool call (one file per agent key, so
 /// the hot path never parses the tracker state). Removed when the flag is down; a stale one expires by `burn.marker_ttl_ms`.
-fn mark_breaker(env: &Env, a: &mut Agent, burn: Option<&Raised>) {
+fn mark_breaker(env: &Env, a: &mut Agent, burn: Option<&Raised>, git_left: &mut std::time::Duration) {
     if !env.act {
         return;
     }
@@ -283,6 +311,7 @@ fn mark_breaker(env: &Env, a: &mut Agent, burn: Option<&Raised>) {
         }
         (None, false) => None,
     };
+    a.report_only = body.is_some() && report_only(a, git_left);
     // GH #458: a build still in flight, or a recent soft outcome within the cap, holds off the pause; the hard flag and its nudge stay.
     // So does waiting on a running command (wait_hold), and, for the waste sensor's mark only, a recent commit: the token line already
     // restarts at a commit, so spend past it after one is real. Counted per held tick by reason.
@@ -304,7 +333,8 @@ fn mark_breaker(env: &Env, a: &mut Agent, burn: Option<&Raised>) {
         (b, _) => b,
     };
     match body {
-        Some(body) => {
+        Some(mut body) => {
+            body["report_only"] = a.report_only.into();
             if std::fs::create_dir_all(&dir).is_ok() {
                 crate::discard::harmless(crate::atomic::write(&file, body.to_string())); // keep: the marker is a cache of the flag; the next tick rewrites it
             }
@@ -1111,11 +1141,11 @@ fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64, waits: bool) -> String {
             &[("agent", &who), ("kind", &kind), ("tokens", &sinks::count(f.evidence)), ("window", &age(lim("waste_window_ms")))],
         ),
         "burn_soft" => defaults::render(
-            "burn.msg_soft",
+            if read_only_role(a) { "burn.msg_soft_readonly" } else { "burn.msg_soft" },
             &[("agent", &who), ("kind", &kind), ("tokens", &sinks::count(f.evidence)), ("window", &age(lim("waste_window_ms")))],
         ),
         "burn_hard" => defaults::render(
-            match (held_at(a, a.samples.last().map_or(f.since, |x| x.t), waits), super::waste::formula::read_heavy(&a.name)) {
+            match (held_at(a, a.samples.last().map_or(f.since, |x| x.t), waits), a.report_only || read_only_role(a)) {
                 (true, false) => "burn.msg_hard_withheld",
                 (true, true) => "burn.msg_hard_withheld_readonly",
                 (false, false) => "burn.msg_hard",
@@ -1613,6 +1643,7 @@ pub fn evaluate_all(env: &Env, st: &mut State) {
     take_deliveries(env, st);
     let mut queued = 0;
     let mut judge_budget = super::waste::judge_budget();
+    let mut git_left = super::repo::clean_budget();
     let ids: Vec<String> = st.agents.keys().cloned().collect();
     let roots = probe_roots(st);
     let mut procs_table: Option<Vec<super::procs::Proc>> = None; // the process table, read at most once a tick and only when a quiet agent needs it
@@ -1629,7 +1660,7 @@ pub fn evaluate_all(env: &Env, st: &mut State) {
         compliance::update_waiting(env, &mut a, st, tasks, now);
         compliance::update_held(env, &mut a, &all, now);
         let raised = raise(env, &a, st, tasks, &all, now);
-        mark_breaker(env, &mut a, raised.get("burn_hard"));
+        mark_breaker(env, &mut a, raised.get("burn_hard"), &mut git_left);
         apply(env, st, &mut a, raised, &mut queued);
         super::codex_wait::tick(env, &mut a);
         if env.act && !a.flags.is_empty() {

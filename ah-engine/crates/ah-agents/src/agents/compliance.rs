@@ -215,14 +215,20 @@ pub(super) fn answers_to(s: &Agent, owner: &str) -> bool {
 }
 
 fn owner_live(st: &State, a: &Agent, owner: &str) -> bool {
-    st.agents.values().any(|s| s.id != a.id && !s.gone && !s.dead && answers_to(s, owner) && (running(s) || session_works(st, s)))
+    st.agents.values().any(|s| s.id != a.id && !s.gone && !s.dead && answers_to(s, owner) && ((running(s) && !stuck(s)) || session_works(st, s)))
+}
+
+/// A session silent for longer than `limits.owner_quiet_ms`: a turn or call it still shows open is stuck, not work, and owns no task.
+/// Children are not judged here: theirs is the tracker's own done and dead rules.
+fn stuck(s: &Agent) -> bool {
+    (s.kind == kind_name("main") || s.kind == kind_name("workspace")) && !age_within(s.seen, s.last_output_ms, lim("owner_quiet_ms"))
 }
 
 /// A session with a live process that has work in progress though its state reads as waiting: a turn or call still open, a background
-/// job, or a running child. The host's word "busy" alone is no evidence (a wake-watch Monitor keeps it up all the time).
+/// job, or a running child. An open turn or call counts only while the session is not [`stuck`]. The host's word "busy" alone is no evidence (a wake-watch Monitor keeps it up all the time).
 fn session_works(st: &State, s: &Agent) -> bool {
     (s.kind == kind_name("main") || s.kind == kind_name("workspace"))
-        && (s.running || !s.pending.is_empty() || running_jobs(s, s.seen) || running_children(st, s))
+        && (((s.running || !s.pending.is_empty()) && !stuck(s)) || running_jobs(s, s.seen) || running_children(st, s))
         && super::sources::proc_live(s)
 }
 

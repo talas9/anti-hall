@@ -643,7 +643,8 @@ pub fn reconcile_children(env: &Env, st: &mut State) {
 }
 
 /// Give each live session the title and id of the Orca chat that runs it as its other names: a task's owner may be a lane named that way
-/// (T-1189). Orca's store is read only here, in the tick; a failed read keeps the names of the last good one.
+/// (T-1189). A name carried by more than one session says nothing about which of them owns a task, so none of them gets it. Orca's
+/// store is read only here, in the tick; a failed read keeps the names of the last good one.
 fn chat_names(env: &Env, st: &mut State) {
     fn session(a: &Agent) -> bool {
         !super::is_child(a) && a.kind != kind_name("heartbeat") && !a.gone
@@ -653,12 +654,25 @@ fn chat_names(env: &Env, st: &mut State) {
     }
     let Some(db) = super::codex_wait::store(env) else { return };
     let Ok(mut stmt) = db.prepare(defaults::text("agent_tracker.chat_names_query")) else { return };
-    for a in st.agents.values_mut().filter(|a| session(a)) {
+    let mut names: Vec<(String, Vec<String>)> = Vec::new();
+    for a in st.agents.values().filter(|a| session(a)) {
         let found = stmt
             .query_map([a.id.as_str()], |r| Ok([r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?]))
             .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>());
         let Ok(found) = found else { return }; // a locked store would make every further row wait as long
-        a.alias = found.iter().flatten().flatten().map(|t| t.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+        names.push((a.id.clone(), found.iter().flatten().flatten().map(|t| t.trim()).filter(|t| !t.is_empty()).map(str::to_string).collect()));
+    }
+    // by session: one session's rows may repeat its own title
+    let mut carried: std::collections::BTreeMap<&str, u32> = std::collections::BTreeMap::new();
+    for (_, own) in &names {
+        for name in own.iter().collect::<std::collections::BTreeSet<_>>() {
+            *carried.entry(name.as_str()).or_default() += 1;
+        }
+    }
+    for (id, own) in &names {
+        if let Some(a) = st.agents.get_mut(id) {
+            a.alias = own.iter().filter(|n| carried.get(n.as_str()) == Some(&1)).map(String::as_str).collect::<Vec<_>>().join("\n");
+        }
     }
 }
 
