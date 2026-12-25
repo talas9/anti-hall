@@ -428,3 +428,23 @@ test('a search inside $(...) does not spoil a command whose visible read would s
   const b = 'L=a/full.log; head -1 $L; grep -E "^(SUB)?(FAILED|ERROR)|passed|SUITE EXIT" $L\nF=r.md; cat > $F <<E\nThe whole suite is green again: $(grep passed $L), its own exit code 0.\nE\ngrep -q "SUITE EXIT 0" $L && echo ok';
   allows([go, ...bash(b, 'abc\n2323 passed, 2 skipped, 1266 subtests passed in 480.15s (0:08:00)\nSUITE EXIT 0')], 'The whole suite is green again.');
 });
+
+// ---- correct quotes of another agent's result ----
+test('a role in a counted relay names no particular sender, and an adverb is no name', () => {
+  const said = [go, peer('fix lane', '57 tests pass')];
+  for (const r of ['The auditor reports 57 tests pass.', 'The critic reports 57 tests pass.', 'The worker also reports 57 tests pass.', 'The lane now reports 57 tests pass.', 'The AH-auditor reports 57 tests pass.']) {
+    allows(said, r);
+    holds([go, peer('fix lane', '56 tests pass')], r, 'another figure: ' + r);
+  }
+  holds(said, 'Worker Kelly reports 57 tests pass.', 'a name ending in -ly is a name');
+});
+
+test('the relay patterns and the sourcing patterns list the same roles', () => {
+  const lists = (k) => [].concat(base['claim_evidence.' + k]).flatMap((p) => p.match(/(?<=\(\?:)lane\|[a-z|]+(?=\))/g) || []);
+  const want = lists('attribution_role_re')[0];
+  assert.ok(want.includes('auditor'));
+  for (const k of ['relay_res', 'relay_after_res', 'role_tests_before_re', 'attribution_role_re', 'attribution_role_part_re']) {
+    assert.ok(lists(k).length > 0, k);
+    for (const l of lists(k)) assert.equal(l, want, k);
+  }
+});

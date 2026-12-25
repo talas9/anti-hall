@@ -848,20 +848,20 @@ doc = "A claim that says nothing was left out ('all 317 tests passed'): the mess
 value = '\ball\b'
 
 [claim_evidence.attribution_filler_re]
-doc = "Words of an attribution (claim_evidence.attribution_res) that name nobody. Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:the|a|an|its|their|that|this|own|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?|as|from|says?|said|states?|stated|claims?|claimed|relays?|replied|replies|wrote|writes|mailed|messaged|sent|confirms?|confirmed|mails?|messages?|notes?|reply|summary|handover)$'
+doc = "Words of an attribution (claim_evidence.attribution_res) that name nobody, adverbs included ('the worker also reports'). Rust regular expression, case-insensitive, matched against one whole word."
+value = '^(?:the|a|an|its|their|that|this|own|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?|as|from|says?|said|states?|stated|claims?|claimed|relays?|replied|replies|wrote|writes|mailed|messaged|sent|confirms?|confirmed|mails?|messages?|notes?|reply|summary|handover|also|now|just|then|again|already|still|too|since|later|finally|separately|independently|subsequently|additionally|further|likewise|similarly|currently|today)$'
 
 [claim_evidence.possessive_re]
 doc = "The possessive ending dropped from a word of an attribution before it is compared with a sender's name ('Hopper's'). Rust regular expression."
 value = '[\x27\x{2019}]s$'
 
 [claim_evidence.attribution_role_re]
-doc = "A bare role word of an attribution: it names no particular agent, so any agent's notice or mail may carry the count. Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)$'
+doc = "A bare role word of an attribution: it names no particular agent, so any agent's notice or mail may carry the count. The same role words as claim_evidence.relay_res, relay_after_res and role_tests_before_re. Rust regular expression, case-insensitive, matched against one whole word."
+value = '^(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)$'
 
 [claim_evidence.attribution_role_part_re]
 doc = "A name built on a role word ('AH-worker', 'lane-busy', 'lane-reported'): when no sender carries that name, it is read as the bare role. Rust regular expression, case-insensitive, matched against one whole word."
-value = '(?:^|-)(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)(?:-|$)'
+value = '(?:^|-)(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)(?:-|$)'
 
 [claim_evidence.attribution_none_re]
 doc = "An attribution that names no other agent ('today's run', 'its results', 'let's run', 'reported by me'). Rust regular expression, case-insensitive, matched against the attribution."
