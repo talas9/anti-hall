@@ -1075,10 +1075,14 @@ function ceClaimCount(quote) {
 }
 
 // The count that stands a few words before a test claim ('152 of 152 script tests pass', 'all 317 crew tests passed'), as ceClaimCount, or null.
-// Only the words of the agent the claim names are compared with it (ceAttributedBacks).
+// Only the words of the agent the claim names are compared with it (ceAttributedBacks). The number of a reference ('PR 12',
+// claim_evidence.near_count_ref_re) or of an earlier statement ('3 branches merged and tests pass', near_count_not_re) is no count of the tests.
 function ceNearCount(claim) {
   var before = claim.sent.slice(0, claim.hit[0]), m = ah.re.find(ah.cfg('claim_evidence.near_count_re'), 'i', before);
-  return m === null ? null : ceClaimCount(before.slice(m[0], m[1]));
+  if (m === null) return null;
+  var said = before.slice(m[0], m[1]);
+  if (ah.re.test(ah.cfg('claim_evidence.near_count_ref_re'), 'i', before.slice(0, m[0])) || ah.re.test(ah.cfg('claim_evidence.near_count_not_re'), 'i', said)) return null;
+  return ceClaimCount(said);
 }
 
 // What the headline calls a claim: its row id, or claim_evidence.part_label for a count below its total ('261 of 263 tests passed').

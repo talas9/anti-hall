@@ -493,3 +493,21 @@ test('a command that can print its own text is no message of another agent', () 
     'x=$(cat t.log); gh pr view 5', 'gh pr view 5 --jq \'"57 tests passed"\'', 'gh api repos/o/r/issues/5/comments -f body="x"', 'gh api -X POST repos/o/r/issues/5/comments --input body.json',
     'ah-engine mesh send lane "57 tests"', 'ah-engine mesh inbox | python3 -c "print(1)"', 'gh pr view 5 || npm test', 'date "+57 tests pass"; gh pr view 5', 'git log --oneline -1; gh pr view 5']) holds([go, ...bash(cmd, '57 tests pass')], rel, cmd);
 });
+
+// ---- the cases of the Rust test a_claim_inside_an_attributed_relay_is_not_held_but_a_bare_claim_beside_it_is ----
+test('a claim inside an attributed relay is not held, a bare claim beside it is', () => {
+  for (const r of ['Lane A reports the worktree is clean and PR 12 is merged.', 'According to the lane the build is deployed and tests pass.', "The reviewer's mail says the fix is merged.",
+    'Lane A reports:\n- PR 12 is merged\n- the build is live', 'Reported by the worker: all tests pass.', '## Lane A reports\n\nPR 12 is merged.', 'Lane A reports:\n\nPR 12 is merged and tests pass.']) allows([go], r);
+  for (const r of ['PR 12 is merged.', 'Lane A reports the tree is clean but PR 12 is merged.', 'Lane A reports the tree is clean, so PR 12 is merged.', 'Lane A reports the tree is clean. PR 12 is merged.',
+    'Lane A reports the tree is clean and I verified PR 12 is merged.', 'Lane A reports X; my rerun shows tests pass.', 'Lane A reports X, then PR 12 is merged.',
+    'Codex review says GO with 2 nits:\n- a\n- b\n\nFixed both and pushed. All tests pass.', 'Codex review says GO with 2 nits:\n- a\n- b\nFixed both and pushed. All tests pass.',
+    '## Lane A reports\n\nPR 12 is merged.\n\nAll tests pass.', 'Codex review says GO with 2 nits:\n\nFixed both and pushed. All tests pass.', 'Our latest run shows tests pass.',
+    'Lane A reports X; our latest run shows tests pass.']) holds([go], r);
+});
+
+test('the number of a reference or of another statement is no test count of a relay', () => {
+  for (const r of ['Lane A reports:\n\n#12 is merged and tests pass.', 'Lane A reports PR 12 node tests pass.', 'Lane A reports pull request 12 is merged and tests pass.',
+    'Lane A reports 3 branches merged and tests pass.']) allows([go], r);
+  for (const r of ['The lane reports 152 of 152 tests pass.', 'The lane reports 152 of 152 script tests pass.', 'The lane reports all 317 crew tests passed.',
+    'Lane A reports PR 12 is merged and all 317 crew tests passed.', 'The lane reports 152 of 152 unit and script tests pass.']) holds([go], r, 'no message: ' + r);
+});
