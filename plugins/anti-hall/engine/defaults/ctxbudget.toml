@@ -516,11 +516,11 @@ value = "start no new work, agent, wait or mail reading. (1) write the handover 
 
 [ctxbudget.ah_fire_step1_owner]
 doc = "ctxbudget.ah_fire_step1 where only the owner can clear: the same rules in fewer words, so the whole order, closing line included, stays within guardkit.limits.order with a long handover path. Placeholders: {skill} (ctxbudget.ah_skill_short), {file} (ctxbudget.ah_fire_main_file_named or nothing)."
-value = "start no new work, agent, wait or mail reading. (1) write the handover YOURSELF per {skill} exactly (Write/Edit, no subagent or Bash heredoc){file}; name every open task, agent and watcher (id, job, how to check or restart) and the exact next action; "
+value = "start no new work, agent, wait or mail reading. (1) write the handover YOURSELF per {skill} exactly (Write/Edit, no subagent or Bash heredoc){file}; name each open task, agent and watcher (id, job, check/restart), exact next action; "
 
 [ctxbudget.ah_fire_main_file_named]
 doc = "The file clause of ctxbudget.ah_fire_step1_owner: the closing line below already shows the path, so a long path is not written again."
-value = "; save it at exactly the path below, own repository or workspace only"
+value = "; save at exactly the path below, own repo or workspace only"
 
 [ctxbudget.ah_skill_short]
 doc = "How ctxbudget.ah_fire_step1_owner names the handover skill, by harness."
@@ -1194,6 +1194,18 @@ value = "at the path in the command below"
 [ctxbudget.ah_block_late_words]
 doc = "What differs by harness past the latest rotation point: notes, the files beside the handover that may still be written (Codex: only the handovers folder), and stop, the short stop of the session's own background work ({min} as in ctxbudget.ah_stop_own)."
 value = { claude = { notes = "its INDEX.md and the progress notes", stop = "TaskStop your waits and background commands and list each in the handover (an agent may run on only if it ends within {min} min)" }, codex = { notes = "and its INDEX.md", stop = "End your waits and background commands, interrupt_agent your helpers and list each in the handover" } }
+
+[ctxbudget.ah_block_brief]
+doc = "The visible action of the hard stop before the latest rotation point on a session the engine cannot clear: the save path and how to end, shown whole within guardkit.limits.order with a long handover path. The list of what is allowed (ctxbudget.ah_block_instead) is in the details file, readable there. Placeholders: {skill} (ctxbudget.ah_skill_short), {writes}, {file} (the handover, or ctxbudget.ah_block_brief_named), {details} (ctxbudget.ah_block_brief_list, or nothing), {next}."
+value = "start no new work. Write the handover yourself per {skill} ({writes}) {file}: open tasks, agents, watchers, exact next action; commit and push finished work, one command per call{details}. Then {next}"
+
+[ctxbudget.ah_block_brief_named]
+doc = "How ctxbudget.ah_block_brief names the handover when its path stands in the closing line, so a long path is written once."
+value = "at the path in the line below"
+
+[ctxbudget.ah_block_brief_list]
+doc = "Where ctxbudget.ah_block_brief points for the list of what is allowed; {path} the details file."
+value = "; what else is allowed: {path}"
 
 [ctxbudget.ah_block_next_chat]
 doc = "The last step where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd)."

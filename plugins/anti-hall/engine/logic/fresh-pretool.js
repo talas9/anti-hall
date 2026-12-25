@@ -354,11 +354,23 @@ function fpBlock(p, cfg, tag, latch, role, pending) {
     writes: cb.codexPayload(p) ? wt.patch : wt.claude.join('/'), file: path && done.indexOf(path) >= 0 ? cb.c('ctxbudget.ah_block_late_named') : file, notes: words.notes, shell: shell, done: done,
     stop: text.render(words.stop, { min: cb.waitMin() }),
   });
+  var what = cb.r('ctxbudget.ah_block_what', { usedK: Math.round(used / 1000), k: Math.round(fit.hardTokens / 1000), tool: text.clean(fpStr(p.tool_name)) });
+  var why = cb.c('ctxbudget.ah_block_why'), override = cb.c('ctxbudget.ah_block_override');
+  // where the engine cannot clear the session, the save path and the way to end must be in the message itself; before the latest rotation
+  // point the long list of what is allowed can be read from the details file
+  var linked = !chat && !late;
+  if (linked) {
+    var saveAt = text.saveDetails(cb.c('ctxbudget.ah_guard'), { what: what, why: why, override: override, extra: [full] }, p.session_id);
+    brief = cb.r('ctxbudget.ah_block_brief', {
+      skill: cb.c('ctxbudget.ah_skill_short')[cb.codexPayload(p) ? 'codex' : 'claude'], writes: cb.codexPayload(p) ? wt.patch : wt.claude.join('/'),
+      file: path && !child && line.indexOf(path) >= 0 ? cb.c('ctxbudget.ah_block_brief_named') : file,
+      details: saveAt ? cb.r('ctxbudget.ah_block_brief_list', { path: saveAt }) : '', next: next,
+    });
+  }
   var reason = text.message('block', cb.c('ctxbudget.ah_guard'), {
-    what: cb.r('ctxbudget.ah_block_what', { usedK: Math.round(used / 1000), k: Math.round(fit.hardTokens / 1000), tool: text.clean(fpStr(p.tool_name)) }),
-    why: cb.c('ctxbudget.ah_block_why'),
-    instead: brief, extra: chat ? [full] : [], details: chat && !late, keepInstead: late,
-    override: cb.c('ctxbudget.ah_block_override'),
+    what: what, why: why,
+    instead: brief, extra: chat ? [full] : [], details: chat && !late, keepInstead: late, skipSave: linked,
+    override: override,
   }, p.session_id);
   return fpRefuse(p, reason);
 }
