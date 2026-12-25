@@ -259,6 +259,8 @@ function mrReviewFirst(p, spawn) {
 // A brief that clearly asks for changes (a leading write verb, a commit, or a strong write): "review" in its title then names a
 // thing in the product, not the work. The loose write words (write_re, write_phrase_re) are left out: real reviews say them.
 function mrRepairBrief(description, prompt, corpus) {
+  // a title that names what is reviewed (a PR, a diff, commits, a branch) is a review, whatever its brief quotes
+  if (mrT('model_routing.review_object_re', description)) return false;
   var lead = jx.re('model_routing.write_lead_re', 'i');
   return lead.test(description) || lead.test(prompt) ||
     mrT('model_routing.commit_phrase_re', corpus.replace(jx.re('model_routing.negated_commit_re', 'gi'), ' ')) ||
@@ -272,7 +274,7 @@ function mrFirstNotice(p, subagentType, model) {
   var home = ah.home();
   if (!sid || !home) return true;
   var prefix = ah.cfg('model_routing.notice_state_prefix');
-  var name = prefix + sid.replace(jx.re('model_routing.session_safe_re', 'g'), '_') + '-' + ah.sha1(JSON.stringify([jx.asciiLower(subagentType), model])) +
+  var name = prefix + '-' + sid.replace(jx.re('model_routing.session_safe_re', 'g'), '_') + '-' + ah.sha1(JSON.stringify([jx.asciiLower(subagentType), model])) +
     ah.cfg('model_routing.handover_state_suffix');
   var rel = ah.cfg('model_routing.state_dir') + '/' + name;
   if (ah.fs.kind(home + '/' + rel) !== null) return false;

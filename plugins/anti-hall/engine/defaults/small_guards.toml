@@ -739,6 +739,10 @@ value = { section = "guards", key = "exploreHintExec", env = "ANTIHALL_EXPLORE_H
 doc = "Regex (case-insensitive) of a brief that writes a file or report (writes a report, a report file, saves findings to a file) or runs a script or shell commands (run a script, shell commands, invoking an interpreter on a script file): such an agent needs a general-purpose type, not Explore, so the row-6 Explore hint is withheld whatever read-only words the brief quotes. A negated write is removed first (negated_write_re)."
 value = '''\bwrit(?:e|es|ing|ten)\s+(?:\S+\s+){0,4}?(?:reports?|summar(?:y|ies)|findings|results?|notes|files?|output|logs?)\b|\b(?:reports?|findings|results?|output)\s+files?\b|\b(?:run|runs|running|execut(?:e|es|ing))\s+(?:\S+\s+){0,3}?(?:scripts?|shell|bash|commands?)\b|\bshell\s+(?:commands?|scripts?)\b|\b(?:bash|sh|python3?|node)\s+(?:-\S+\s+)*\S+\.(?:sh|py|js)\b'''
 
+[model_routing.review_object_re]
+doc = "Regex (case-insensitive) of a spawn description that names what is reviewed ('Review PR 12', 'Review the commits after abc'): such a spawn is a review whatever its brief says, so the repair-brief exemption of the advisor-mode review rule never applies to it."
+value = '''^\s*(?:re-?)?review\s+(?:of\s+)?(?:(?:the|a|an|this)\s+)?(?:prs?\b|pull\s+requests?\b|#\d+|diffs?\b|commits?\b|branch\b)'''
+
 [model_routing.path_write_re]
 doc = "Regex (case-insensitive) of an instruction to write or save something to or as a path ('write your notes to /tmp/n.md', 'save the scripts as ./measure'): a writing brief, so the row-6 Explore hint is withheld whatever read-only words the brief quotes. The verb must stand in instruction position (start of a line or clause, or after then, and, also, please, must or should), so a search for 'the functions that write to ~/x' or a 'do not write' line is not one. Switched with model_routing.explore_exec_setting."
 value = '''(?:^|[\n\r\u2028\u2029]\s*(?:[-*]\s+|\d+[.)]\s+)?|[.;:!?,(]\s+|\b(?:then|and|also|please|must|should)\s+)(?:write|save)\s+(?:(?:[^\s.;]|\.[^\s.;])+\s+){0,8}?(?:to|as)\s+[`"']?(?:~|\.{1,2}/|/|[\w.-]+/|[\w-]+\.[A-Za-z]{1,5}\b)'''
@@ -897,7 +901,7 @@ value = ".json"
 
 [model_routing.notice_state_prefix]
 doc = "Prefix of the state file that records the custom-agent flagship notice was said to a session for one agent type and model (the suffix and body are those of the handover advisory cap)."
-value = "model-routing-guard-notice-state-"
+value = "model-routing-guard-notice-state"
 
 [model_routing.unknown_session]
 doc = "Fallback session id used in the handover advisory state file name."
