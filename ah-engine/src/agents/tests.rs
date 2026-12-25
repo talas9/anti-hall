@@ -1044,10 +1044,10 @@ fn rv1_a_place_that_does_not_answer_is_not_clean() {
     crate::fsgate::test_place(&held, &pipe);
     let file = |w: &Path| [w.join("tracked.txt").to_string_lossy().into_owned()];
     let began = std::time::Instant::now();
-    assert!(!repo::all_clean(file(&held).iter(), "/w"), "no answer is not clean");
-    assert!(!repo::all_clean([].iter(), &held.to_string_lossy()), "nor for the directory the agent runs in");
+    assert!(!repo::all_clean(file(&held).iter(), "/w", repo::clean_budget()), "no answer is not clean");
+    assert!(!repo::all_clean([].iter(), &held.to_string_lossy(), repo::clean_budget()), "nor for the directory the agent runs in");
     assert!(began.elapsed() < std::time::Duration::from_secs(10), "the gate bounds the wait");
-    assert!(repo::all_clean(file(&free).iter(), "/w"), "a work tree that answers is judged");
+    assert!(repo::all_clean(file(&free).iter(), "/w", repo::clean_budget()), "a work tree that answers is judged");
     // the answer: the held helper returns
     drop(std::fs::OpenOptions::new().read(true).write(true).open(&pipe).unwrap());
     for w in [&held, &free] {
@@ -1063,10 +1063,10 @@ fn rv2_uncommitted_work_in_the_agents_own_repository_counts_beside_a_clean_one()
     let other = work_repo("rv2-other");
     let touched = [other.join("tracked.txt").to_string_lossy().into_owned()];
     let cwd = own.to_string_lossy();
-    assert!(repo::all_clean(touched.iter(), &cwd), "both clean");
+    assert!(repo::all_clean(touched.iter(), &cwd, repo::clean_budget()), "both clean");
     std::fs::write(own.join("tracked.txt"), "uncommitted\n").unwrap();
-    assert!(!repo::all_clean(touched.iter(), &cwd), "work in its own repository");
-    assert!(repo::all_clean(touched.iter(), "/w"), "a directory in no repository adds nothing");
+    assert!(!repo::all_clean(touched.iter(), &cwd, repo::clean_budget()), "work in its own repository");
+    assert!(repo::all_clean(touched.iter(), "/w", repo::clean_budget()), "a directory in no repository adds nothing");
     for w in [&own, &other] {
         crate::discard::harmless(std::fs::remove_dir_all(w)); // keep: cleanup
     }
@@ -1101,6 +1101,35 @@ fn rv3_a_report_file_shorter_than_a_report_lifts_nothing() {
         assert_eq!(agent(&st, "abc").waste.reset_at, 0, "{how}: the waste window goes on");
         assert_eq!(marked_report_only(&marker), Some(true), "{how}: still paused");
     }
+}
+
+/// Review P2: the agents of one tick share one time limit for git, so a git that hangs is run once, not once for every agent over the
+/// line; with a git that answers each of them is judged.
+#[test]
+fn rv4_one_tick_asks_a_hanging_git_once_for_all_paused_agents() {
+    let w = work_repo("rv4-budget");
+    let h = home("rv4-budget");
+    let cwd = w.to_string_lossy().into_owned();
+    let meta = json!({"description": "worker one"});
+    let (first, marker, mut st, at) = burned_child(&h, &cwd, &meta);
+    let second = first.with_file_name("agent-abd.jsonl");
+    write(&second, &[prompt(at - MIN, &cwd), asst(at, "d0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+    std::fs::write(second.with_file_name("agent-abd.meta.json"), meta.to_string()).unwrap();
+    ticks(&h, &mut st, &[at + MIN]);
+    append(&second, &[asst(at + 2 * MIN, "d1", 9_000_000, 10, json!([{"type": "text", "text": "reading"}]), None)]);
+    ticks(&h, &mut st, &[at + 3 * MIN]);
+    let other = marker.with_file_name("abd.json");
+    assert_eq!((marked_report_only(&marker), marked_report_only(&other)), (Some(true), Some(true)), "git answers: both judged");
+    let (log, hang) = (h.join("git.log"), h.join("hang-git.sh"));
+    std::fs::write(&hang, format!("#!/bin/sh\necho \"$@\" >> '{}'\nsleep 5\n", log.display())).unwrap();
+    std::fs::set_permissions(&hang, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    repo::GIT_OVERRIDE.with(|g| *g.borrow_mut() = Some((hang.to_string_lossy().into_owned(), 2000)));
+    ticks(&h, &mut st, &[at + 4 * MIN]);
+    repo::GIT_OVERRIDE.with(|g| *g.borrow_mut() = None);
+    let asked = std::fs::read_to_string(&log).unwrap().lines().filter(|l| l.contains(" status ")).count();
+    assert_eq!(asked, 1, "one status run for the whole tick");
+    assert_eq!((marked_report_only(&marker), marked_report_only(&other)), (Some(false), Some(false)), "no answer in time is not clean");
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
 /// PR #1533 review (P3): a test run is matched per top-level segment with its quoted strings blanked, at the program the segment runs

@@ -76,12 +76,18 @@ pub fn state(dir: &str) -> Option<(String, String)> {
     Some((top.to_string_lossy().into_owned(), format!("{:x}", h.finish())))
 }
 
+/// The time one tracker tick may spend finding out whether paused agents have anything left to commit, all of them together
+/// (timeout_ms): an agent left with none of it is judged "not clean".
+pub fn clean_budget() -> Duration {
+    Duration::from_millis(git_and_timeout().1)
+}
+
 /// Whether nothing is left to commit (T-1180): every repository the paths `touched` are in, and the one around `cwd` (a shell command
 /// changes files no tool call names), has a clean work tree. A path in no work tree (a scratch report, a removed clone) has nothing to commit and is passed over. False
 /// when it cannot be judged: no repository at all, a place that does not answer (T-1181), or git missing, failing or timing out on one
-/// (one timeout_ms bounds all of them).
-pub fn all_clean<'a>(touched: impl Iterator<Item = &'a String>, cwd: &str) -> bool {
-    let until = Instant::now() + Duration::from_millis(git_and_timeout().1);
+/// (`within` bounds all of them).
+pub fn all_clean<'a>(touched: impl Iterator<Item = &'a String>, cwd: &str, within: Duration) -> bool {
+    let until = Instant::now() + within;
     let marker = cfg().str_field("worktree_marker");
     // whether each directory looked at holds the marker: the touched files share most of their ancestors
     let mut seen: BTreeMap<PathBuf, bool> = BTreeMap::new();
