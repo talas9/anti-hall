@@ -1029,6 +1029,30 @@ fn t1180_the_pause_stays_without_a_report_and_uncommitted_work_still_counts() {
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
+/// Review P1: a work tree in a folder that does not answer (T-1181) is "not clean", within the gate's wait; one beside it that answers
+/// is judged as before.
+#[test]
+fn rv1_a_place_that_does_not_answer_is_not_clean() {
+    let held = std::fs::canonicalize(work_repo("rv1-held")).unwrap();
+    let free = std::fs::canonicalize(work_repo("rv1-free")).unwrap();
+    let pipe = held.with_extension("answer");
+    crate::discard::harmless(std::fs::remove_file(&pipe)); // keep: a leftover of an earlier run
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    crate::fsgate::test_place(&held, &pipe);
+    let file = |w: &Path| [w.join("tracked.txt").to_string_lossy().into_owned()];
+    let began = std::time::Instant::now();
+    assert!(!repo::all_clean(file(&held).iter(), "/w"), "no answer is not clean");
+    assert!(!repo::all_clean([].iter(), &held.to_string_lossy()), "nor for the directory the agent runs in");
+    assert!(began.elapsed() < std::time::Duration::from_secs(10), "the gate bounds the wait");
+    assert!(repo::all_clean(file(&free).iter(), "/w"), "a work tree that answers is judged");
+    // the answer: the held helper returns
+    drop(std::fs::OpenOptions::new().read(true).write(true).open(&pipe).unwrap());
+    for w in [&held, &free] {
+        crate::discard::harmless(std::fs::remove_dir_all(w)); // keep: cleanup
+    }
+    crate::discard::harmless(std::fs::remove_file(&pipe)); // keep: cleanup
+}
+
 /// PR #1533 review (P3): a test run is matched per top-level segment with its quoted strings blanked, at the program the segment runs
 /// (agent_tracker.patterns.test), like a check: a word in an argument (`echo jest`, `rg 'cargo test' src`) is no test run and holds
 /// nothing off, while a runner behind a `cd`, an assignment or a lock/nice wrapper still does.

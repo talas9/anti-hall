@@ -4,7 +4,7 @@
 //! non-ignored file, hashed. It is read only when a call would otherwise earn HARD, bounded by agent_tracker.repo_state.timeout_ms;
 //! git missing, failing or timing out is None and the caller falls back to the verified-write rule, so the breaker never wedges.
 use crate::defaults::{self, V};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -78,16 +78,45 @@ pub fn state(dir: &str) -> Option<(String, String)> {
 
 /// Whether nothing is left to commit (T-1180): every repository the paths `touched` are in (the one around `cwd` when they are in none)
 /// has a clean work tree. A path in no work tree (a scratch report, a removed clone) has nothing to commit and is passed over. False
-/// when it cannot be judged: no repository at all, or git missing, failing or timing out on one (one timeout_ms bounds all of them).
+/// when it cannot be judged: no repository at all, a place that does not answer (T-1181), or git missing, failing or timing out on one
+/// (one timeout_ms bounds all of them).
 pub fn all_clean<'a>(touched: impl Iterator<Item = &'a String>, cwd: &str) -> bool {
-    let marker = cfg().str_field("worktree_marker");
-    let top = |p: &Path| p.ancestors().filter(|d| d.is_absolute()).find(|d| d.join(marker).exists()).map(Path::to_path_buf);
-    let cwd = Path::new(cwd);
-    let mut tops: BTreeSet<PathBuf> = touched.filter_map(|f| top(&cwd.join(f))).collect();
-    if tops.is_empty() {
-        tops.extend(top(cwd));
-    }
     let until = Instant::now() + Duration::from_millis(git_and_timeout().1);
+    let marker = cfg().str_field("worktree_marker");
+    // whether each directory looked at holds the marker: the touched files share most of their ancestors
+    let mut seen: BTreeMap<PathBuf, bool> = BTreeMap::new();
+    // the work tree `p` is in (`Some(None)`: in none). `None`: a place did not answer in time, so nothing can be judged
+    let mut top = |p: &Path| -> Option<Option<PathBuf>> {
+        for d in p.ancestors().filter(|d| d.is_absolute()) {
+            let holds = match seen.get(d) {
+                Some(h) => *h,
+                None => {
+                    if Instant::now() > until {
+                        return None;
+                    }
+                    let entry = d.join(marker);
+                    let probe = entry.clone();
+                    let h = crate::fsgate::run(&entry, move || probe.exists()).ok()?;
+                    seen.insert(d.to_path_buf(), h);
+                    h
+                }
+            };
+            if holds {
+                return Some(Some(d.to_path_buf()));
+            }
+        }
+        Some(None)
+    };
+    let cwd = Path::new(cwd);
+    let mut tops: BTreeSet<PathBuf> = BTreeSet::new();
+    for f in touched {
+        let Some(t) = top(&cwd.join(f)) else { return false };
+        tops.extend(t);
+    }
+    if tops.is_empty() {
+        let Some(t) = top(cwd) else { return false };
+        tops.extend(t);
+    }
     // a record of the status that is no `#` header line is a change
     let clean = |out: &[u8]| out.split(|b| *b == 0).all(|r| r.is_empty() || r.starts_with(b"#"));
     !tops.is_empty() && tops.iter().all(|t| git(t, &list("status"), &[0], until).is_some_and(|(_, out)| clean(&out)))
