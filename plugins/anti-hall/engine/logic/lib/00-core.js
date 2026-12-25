@@ -1330,6 +1330,7 @@ var roles = {
     var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells'));
     var evals = ah.cfg('lane_waste.eval_words'), sourcing = ah.cfg('git.script_run_verbs'), remote = ah.cfg('guardkit.heredoc_remote_words');
     var flags = ah.cfg('guardkit.script_value_flags'), flagRe = ah.cfg('lane_waste.script_flag_re');
+    var launchers = ah.cfg('guardkit.script_launchers');
     var redirect = /^[0-9]*(<{1,3}|>{1,2}[|&]?|&>{1,2})([\s\S]*)$/;
     // the script operand of the words from `at` on (`-c` has none: laneWaste.commands reads its string as commands)
     var operand = function (words, at) {
@@ -1351,18 +1352,19 @@ var roles = {
       if (sourcing.indexOf(program) >= 0 && target(operand(w, 1))) return true;
       if (remote.indexOf(program) >= 0) {
         // `ssh host < x.sh` feeds the file; the word after the host is the remote command
-        var host = -1;
+        var host = -1, shell = function (b) { return (shells.has(b) || extra.indexOf(b) >= 0) && evals.indexOf(b) < 0; };
         for (var j = 1; j < w.length; j++) {
           var r = redirect.exec(w[j]);
           if (r !== null) { var v = r[2] !== '' ? r[2] : w[++j]; if (r[1] === '<' && target(v)) return true; continue; }
           if (w[j].charAt(0) === '-') { if (flags.remote.indexOf(w[j]) >= 0) j++; continue; }
-          if (host < 0) host = j; else { if (byPath(w[j])) return true; break; }
+          if (host < 0) host = j; else { if (byPath(w[j]) || (shell(name(w[j])) && target(operand(w, j + 1)))) return true; break; }
         }
       }
-      // any shell word, so one behind `xargs` or `find -exec` counts too
+      // a shell as the program, or one a launcher (`xargs`, `find -exec`) starts; a shell's name as an argument starts nothing
       return w.some(function (x, k) {
         var b = name(x);
-        return (shells.has(b) || extra.indexOf(b) >= 0) && evals.indexOf(b) < 0 && target(operand(w, k + 1));
+        if (!(shells.has(b) || extra.indexOf(b) >= 0) || evals.indexOf(b) >= 0) return false;
+        return (k === 0 || launchers.programs.indexOf(program) >= 0 || launchers.exec_flags.indexOf(w[k - 1]) >= 0) && target(operand(w, k + 1));
       });
     });
   },
@@ -1383,14 +1385,27 @@ var roles = {
     if (names.length === 0) return '';
     var use = new RegExp('\\$\\{?(?:' + names.join('|') + ')(?![A-Za-z0-9_])');
     var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells')), stdin = ah.cfg('guardkit.heredoc_stdin_words');
+    var evals = ah.cfg('lane_waste.eval_words'), launchers = ah.cfg('guardkit.script_launchers');
+    // `c` reads its standard input as a script: a shell (as the program or behind a launcher), `source`, `.` or `ssh`
     var runner = function (c) {
-      return !!c && (stdin.indexOf(shellScan.basename(c.words[0])) >= 0 ||
-        c.words.some(function (w) { var b = shellScan.basename(w); return shells.has(b) || extra.indexOf(b) >= 0; }));
+      if (!c) return false;
+      var program = shellScan.basename(c.words[0]);
+      return stdin.indexOf(program) >= 0 || c.words.some(function (w, k) {
+        var b = shellScan.basename(w);
+        return (shells.has(b) || extra.indexOf(b) >= 0) && (k === 0 || launchers.programs.indexOf(program) >= 0 || launchers.exec_flags.indexOf(c.words[k - 1]) >= 0);
+      });
     };
+    var used = function (w) { return use.test(w); };
     var cs = laneWaste.commands(cmd.slice(q.o, q.b) + '\n' + cmd.slice(end), 0);
     return cs.some(function (c, i) {
-      return c.words.some(function (w) { return use.test(w); }) &&
-        (use.test(c.words[0]) || runner(c) || ((c.next === '|' || c.next === '|&') && runner(cs[i + 1])));
+      var w = c.words, program = shellScan.basename(w[0]);
+      if (!w.some(used)) return false;
+      // the variable is the command itself (also the string of `bash -c "$S"`), or what `eval`, `source` or `ssh h` is given
+      if (used(w[0]) || evals.indexOf(program) >= 0 || stdin.indexOf(program) >= 0) return true;
+      // `<<< "$S"` feeds a shell; as any other argument of a script it is only data
+      if (runner(c) && w.some(function (x, k) { return x.indexOf('<<<') >= 0 && used(x.slice(-3) === '<<<' ? String(w[k + 1]) : x); })) return true;
+      for (var j = i; j < cs.length && (cs[j].next === '|' || cs[j].next === '|&'); j++) if (runner(cs[j + 1])) return true;
+      return false;
     }) ? how : '';
   },
   // Where the loop or group opens that the last closer before position `upto` closes (`done`, `fi`, `esac`, `}`, `)`), or null when

@@ -1794,6 +1794,10 @@ value = ["ssh"]
 doc = "Flags whose next word is their value, so it is never the script operand of a shell (shell) or the host of a remote command (remote) when a file a heredoc wrote is looked for."
 value = { shell = ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"], remote = ["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"] }
 
+[guardkit.script_launchers]
+doc = "What starts a shell named later in its own words, when a file or variable a heredoc filled is looked for: programs whose words name the command they run (programs), and flags whose next word is it (exec_flags). Any other shell name among a command's words is an argument."
+value = { programs = ["xargs", "parallel", "docker", "podman"], exec_flags = ["-exec", "-execdir"] }
+
 [guardkit.heredoc_var_read_words]
 doc = "Commands that put a heredoc body into the variables named after them; when a later eval or shell is given one of those names, the body is judged as commands."
 value = ["read", "mapfile", "readarray"]

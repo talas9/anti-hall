@@ -155,3 +155,13 @@ test('a loop or group inside an open substitution keeps the command around it', 
     "bash <(\nwhile read l; do echo $l; done <<'EOF'\nmake test\nEOF\n)",
   ]) assert.equal(ctx.roles.heredocJudged(cmd, 0), cmd, cmd);
 });
+
+test('a shell name that is only an argument runs nothing', () => {
+  const note = (tail, file = 'x.sh') => doc(`cat > ${file}`, 'make test', tail);
+  text(note('shellcheck -s bash x.sh'));
+  text(note('grep -n bash notes.md', 'notes.md'));
+  for (const tail of ['find . -name x.sh -exec bash x.sh ;', 'xargs -n 1 bash x.sh', 'ssh h bash x.sh']) runs(note(tail));
+  const sub = (tail) => `S=$(cat <<'EOF'\nmake test\nEOF\n)\n${tail}\n`;
+  for (const tail of ['echo "$S" | grep bash', 'bash notify.sh "$S"']) text(sub(tail));
+  for (const tail of ['echo "$S" | tee log | sudo bash', '$S', 'bash<<<"$S"', 'source /dev/stdin <<< "$S"']) runs(sub(tail));
+});
