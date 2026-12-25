@@ -1373,6 +1373,14 @@ var roles = {
     laneWaste.split(blank).forEach(function (seg) {
       if (seg.words[0] !== 'for' || seg.words[2] !== 'in') return;
       var hit = seg.words.slice(3).filter(target);
+      // `for f in /tmp/d/*.sh`: a glob that matches a written file, in the same directory when both name one
+      seg.words.slice(3).forEach(function (w) {
+        var glob = read(w);
+        if (!/[*?]/.test(glob)) return;
+        var re = new RegExp('^' + name(glob).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+        var dir = function (p) { return p.slice(0, p.lastIndexOf('/') + 1); };
+        hit = hit.concat(files.filter(function (f) { return re.test(name(f)) && (!dir(f) || !dir(glob) || dir(f) === dir(glob)); }));
+      });
       if (hit.length > 0) vars[seg.words[1]] = read(hit[0]);
     });
     var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells'));

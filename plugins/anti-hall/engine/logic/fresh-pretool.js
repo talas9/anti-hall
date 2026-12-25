@@ -394,10 +394,9 @@ function fpKnown(used, point) { return typeof used === 'number' && isFinite(used
 
 // A subagent's own side. Its state is one small file per agent ({at, used, point, order, good, bad, fails}); between two measures the last one decides, so a batch
 // of calls reads no transcript. A measure that fails keeps the last good figures; with none, everything is allowed. Figures not measured for
-// Readings failing for ctxbudget.agent_reading_max_age_ms since the first failed one, ctxbudget.agent_reading_min_failures of them or
-// more, end that trust: an ordered subagent may then only save and finish, as at the point. Time without a reading (a long build) counts
-// for nothing. Silent until
-// the order when its own transcript cannot be found.
+// a while are still trusted: only failing readings end that trust. Readings failing for ctxbudget.agent_reading_max_age_ms since the first
+// failed one, ctxbudget.agent_reading_min_failures of them or more, end it: an ordered subagent may then only save and finish, as at the
+// point. Time without a reading (a long build) counts for nothing. Silent until the order when its own transcript cannot be found.
 function fpAgent(p, cfg, event) {
   if (typeof p.agent_id !== 'string' || p.agent_id === '') return 'allow';
   cb.pinChild(false); // a subagent has no workspace role: whatever it renders asks for none

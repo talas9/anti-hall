@@ -239,3 +239,11 @@ test('a written file and a remote command: fed by `<`, or run by the words after
   for (const tail of ["ssh h 'bash -s' < other.sh", 'ssh h uptime > x.sh', 'ssh h "cat x.sh"', 'ssh -i x.sh h uptime']) text(note(tail));
   for (const tail of ['ssh h "cat /tmp/notes.md"', 'ssh h cat /tmp/notes.md', 'ssh h "grep -c a /tmp/notes.md"']) text(note(tail, '/tmp/notes.md'));
 });
+
+test('a written file started by a launcher, or found by a loop over a glob', () => {
+  const note = (tail, file = 'x.sh') => doc(`cat > ${file}`, 'make test', tail);
+  for (const tail of ['kubectl exec p -- bash x.sh', 'tmux new-session -d bash x.sh', 'watch -n 5 bash x.sh', 'arch -arm64 bash x.sh']) runs(note(tail));
+  for (const tail of ['for f in /tmp/d/*.sh; do bash "$f"; done', 'cd /tmp/d && for f in *.sh; do bash $f; done']) runs(note(tail, '/tmp/d/x.sh'));
+  runs(note('for f in /tmp/d/?.sh; do . "$f"; done', '/tmp/d/x.sh'));
+  for (const tail of ['for f in tests/*.sh; do bash "$f"; done', 'for f in /tmp/d/*.py; do bash "$f"; done', 'for f in /tmp/d/*.sh; do cat "$f"; done']) text(note(tail, '/tmp/d/x.sh'));
+});
