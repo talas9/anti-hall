@@ -974,7 +974,7 @@ value = "read the inbox through the mesh CLI, or add the host's peek flag (a bar
 
 [command.msg_hostcmd_consuming_instead_peek]
 doc = "msg_hostcmd_consuming_instead on a host with a command.hostcmd_peek_hint (Orca), also for an entry that names a flag: the one consuming form the guard accepts, the caller's own mailbox (without --terminal it is the caller's). It must stay short enough to be shown beside the details link (T-1170); the rest is in msg_hostcmd_consuming_detail_peek."
-value = "run `orca orchestration check --json --full` by itself for your own mail."
+value = "run `orca orchestration check --json --full` by itself, no `cd ... &&` first."
 
 [command.msg_hostcmd_consuming_detail_peek]
 doc = "Saved-details line beside msg_hostcmd_consuming_instead_peek: how that command must be run, and the safe form for any other mailbox. {peek} is that safe command."
