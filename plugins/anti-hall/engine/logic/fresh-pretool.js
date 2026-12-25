@@ -392,9 +392,10 @@ function fpLatch(result, via, now, child) {
 // Whether a subagent's reading and its point are both real numbers.
 function fpKnown(used, point) { return typeof used === 'number' && isFinite(used) && typeof point === 'number' && isFinite(point); }
 
-// A subagent's own side. Its state is one small file per agent ({at, used, point, order}); between two measures the last one decides, so a batch
-// of calls reads no transcript. A measure that fails keeps the last good figures; with none, everything is allowed. Silent when its own
-// transcript cannot be found.
+// A subagent's own side. Its state is one small file per agent ({at, used, point, order, good}); between two measures the last one decides, so a batch
+// of calls reads no transcript. A measure that fails keeps the last good figures; with none, everything is allowed. Figures not measured for
+// ctxbudget.agent_reading_max_age_ms are no longer trusted: an ordered subagent may then only save and finish, as at the point. Silent until
+// the order when its own transcript cannot be found.
 function fpAgent(p, cfg, event) {
   if (typeof p.agent_id !== 'string' || p.agent_id === '') return 'allow';
   cb.pinChild(false); // a subagent has no workspace role: whatever it renders asks for none
@@ -409,14 +410,17 @@ function fpAgent(p, cfg, event) {
     var fit = result === null ? null : cb.fit(Object.assign({}, cfg, { workspaceMaxTokens: 0 }), result, p), used = result === null ? null : cb.usedOf(result);
     var point = fit !== null && fit.pointTokens > 0 ? fit.pointTokens : null;
     var order = told || (point !== null && used !== null && used >= Math.floor((point * ah.settings.num('ctxbudget.set_agent_pct')) / 100));
+    // when both were last measured (a state written without it: its measure time)
+    var good = used !== null && point !== null ? now : isFinite(st.good) ? st.good : st.at;
     // a failed reading says nothing new: the agent's last good pair stands (both or neither)
     if ((used === null || point === null) && fpKnown(st.used, st.point)) { used = st.used; point = st.point; }
-    st = { at: now, used: used, point: point, order: order };
+    st = { at: now, used: used, point: point, order: order, good: good };
     if (reserved) fpStampWrite(rel, JSON.stringify(st));
   }
   // an order whose figures are unknown orders and refuses nothing (null compares as 0)
   if (st.order !== true || !fpKnown(st.used, st.point)) return 'allow';
-  var facts = { usedK: Math.round(st.used / 1000), k: Math.round(st.point / 1000), tool: text.clean(fpStr(p.tool_name)) };
+  var age = now - (isFinite(st.good) ? st.good : st.at), stale = age >= cb.n('ctxbudget.agent_reading_max_age_ms');
+  var facts = { usedK: Math.round(st.used / 1000), k: Math.round(st.point / 1000), tool: text.clean(fpStr(p.tool_name)), min: Math.floor(age / cb.n('ctxbudget.fresh_rt_ms_per_min')) };
   // the action is kept whole (keepInstead): Read is refused at the point, so a subagent cannot open a saved-details file
   var hp = cb.orderPath(p);
   var file = hp === null ? cb.c('ctxbudget.ah_agent_no_path') : ah.path.join(hp.slice(0, hp.lastIndexOf('/')), cb.r('ctxbudget.ah_agent_save_file', { id: cb.sanitizeTag(p.agent_id) }));
@@ -429,7 +433,8 @@ function fpAgent(p, cfg, event) {
     ah.metric('auto_handover_fired', ['via', cb.c('ctxbudget.ah_via_agent')]);
     return { advisory: text.advisoryJson(event, say('order', 'ctxbudget.ah_agent_what')) };
   }
-  if (!(st.used >= st.point) || !ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
+  var over = st.used >= st.point;
+  if (!(over || stale) || !ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
   var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   if (cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0 || cb.c('ctxbudget.fresh_block_wrapper_tools').indexOf(tool) >= 0 || (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0 && fpShellAllowed(ti.command))) return 'allow';
   // saving finished work passes at the point: a write to this session's handovers folder, progress or history notes, and an anti-hall
@@ -437,7 +442,7 @@ function fpAgent(p, cfg, event) {
   var wt = cb.c('ctxbudget.fresh_block_write_tools');
   if ((wt.claude.indexOf(tool) >= 0 || tool === wt.patch || (cb.codexPayload(p) && tool === cb.c('agent_nudge.rollout').wrapper)) && fpAllowed(p, false)) return 'allow';
   if (fpReport(p, cb.sanitizeTag(p.agent_id), null)) return 'allow';
-  return fpRefuse(p, say('block', 'ctxbudget.ah_agent_refusal'));
+  return fpRefuse(p, say('block', over ? 'ctxbudget.ah_agent_refusal' : 'ctxbudget.ah_agent_stale_refusal'));
 }
 
 // The fire claim of one evaluation: every call of a batch read the same stamp, so they name the same claim (the last evaluation time,

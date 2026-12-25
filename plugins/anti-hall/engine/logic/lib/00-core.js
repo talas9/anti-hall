@@ -7,14 +7,15 @@
 // The engine returns `undefined` for an absent optional value; the API gives `null`.
 function ahNull(v) { return v === undefined ? null : v; }
 // The hook payload's session id during the running check call, '' outside one or when the payload carries none. A runtime serves many
-// sessions, so it is set on entry and cleared on every way out (a thrown error too).
+// sessions, so it is set on entry and the previous value ('' outside any entry) restored on every way out (a thrown error too).
 var ahCall = { session: '' };
 // The check's entry as the engine registers it (script.check_scope, script.module_entry): it only remembers the id around the call.
 function ahEntry(f) {
   return function (p) {
     var sid = p && typeof p.session_id === 'string' ? p.session_id : '';
+    var was = ahCall.session;
     ahCall.session = sid;
-    try { return f.apply(this, arguments); } finally { ahCall.session = ''; }
+    try { return f.apply(this, arguments); } finally { ahCall.session = was; }
   };
 }
 // Node turns a lone surrogate into U+FFFD when it encodes a string to UTF-8 (a hash, a file write); the host cannot take one.
@@ -1275,6 +1276,8 @@ var roles = {
     var cut = Math.max(line.lastIndexOf(';'), line.lastIndexOf('&'), line.lastIndexOf('|'), line.lastIndexOf('('));
     var own = line.slice(cut + 1);
     if (runs(own)) return true;
+    // the heredoc's own command is a closer (`done <<EOF`): the loop or group it closes opened on an earlier line
+    if (/^\s*(?:\)|\}|(?:done|fi|esac)\b)/.test(own) && runs(head)) return true;
     if ((/[$<]\(|`/.test(line) || /(\)|\}|\bdone|\bfi|\besac)\s*$/.test(line)) && runs(line)) return true;
     var rest = cmd.slice(q.o, q.b), bare = rest.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, ' ').replace(/\|\|/g, ';').replace(/>\|/g, '>');
     if (runs(own + ' ' + rest.split(/[;&|]/)[0])) return true;
@@ -1292,11 +1295,19 @@ var roles = {
       if (shellScan.basename(s.words[0]) === 'tee') written = written.concat(s.words.slice(1));
     });
     if (written.length === 0) return false;
-    var plain = function (w) { return w.replace(/^\.\//, ''); };
-    var target = function (w) { return written.some(function (t) { return plain(t) === plain(w); }); };
+    // by file name: a `cd` or another spelling of the path names the same file; a program named without a path is a PATH lookup
+    var name = shellScan.basename, sourcing = ah.cfg('git.script_run_verbs');
+    var target = function (w) { var b = name(w); return !!b && written.some(function (t) { return name(t) === b; }); };
+    var byPath = function (w) { return target(w) && (w.indexOf('/') >= 0 || written.indexOf(w) >= 0); };
     return laneWaste.split(cmd.slice(q.e)).some(function (s) {
-      var p = programs(s);
-      return p.some(target) || ((s.words.some(shell) || p.some(function (w) { return stdin.indexOf(shellScan.basename(w)) >= 0; })) && s.words.some(target));
+      var cands = laneWaste.commandAt(s.words, s.raws).cands, p = cands.map(function (c) { return s.words[c.idx]; }).filter(Boolean);
+      if (p.some(byPath)) return true;
+      // a shell or `.` given a name the shell builds (`bash $F`) may be given this file
+      var built = cands.some(function (c) {
+        var w = s.words[c.idx];
+        return !!w && (shell(w) || sourcing.indexOf(name(w)) >= 0) && s.words.slice(c.idx + 1).some(function (a) { return String(name(a)).indexOf('$') >= 0; });
+      });
+      return built || ((s.words.some(shell) || p.some(function (w) { return stdin.indexOf(name(w)) >= 0; })) && s.words.some(target));
     });
   },
   // `cmd` as the command guards judge it (laneWaste.commandsRun): the body of a heredoc that is only text is dropped, with its
