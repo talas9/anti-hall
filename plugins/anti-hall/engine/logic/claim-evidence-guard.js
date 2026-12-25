@@ -656,7 +656,9 @@ function ceRoleBacks(st) {
   for (var i = 0; i < notes.length; i++) {
     if (ceNoteFails(notes[i].text)) return false;
     var said = ceAny(ah.cfg('claim_evidence.log_pass_res'), notes[i].text) !== null ||
-      ceFindClaims(notes[i].text, [], ah.cfgNum('claim_evidence.max_claims')).some(function (c) { return c.row.counts === true; });
+      ceFindClaims(notes[i].text, [], ah.cfgNum('claim_evidence.max_claims')).some(function (c) {
+        return c.row.counts === true && (ah.re.test(ah.cfg('claim_evidence.log_tests_re'), 'i', c.quote) || ceClaimCount(c.quote) !== null);
+      });
     if (said) return true;
   }
   return false;
@@ -835,13 +837,15 @@ function ceExtended(p) {
   return out + p.slice(at);
 }
 
-// True when a search pattern matches one of `lines`; a pattern that cannot be compiled counts as matching.
-function ceMatches(search, lines) {
+// True when a search pattern matches one of `lines`; a pattern that cannot be judged (a variable or a construct of grep_unknown_re, or one
+// that does not compile) gives `unknown`.
+function ceMatches(search, lines, unknown) {
+  if (ah.re.test(ah.cfg('claim_evidence.grep_unknown_re'), '', search.pattern)) return unknown;
   var flags = ah.re.test(ah.cfg('claim_evidence.grep_icase_re'), '', search.flags) ? 'i' : '';
   try {
     return lines.some(function (l) { return ah.re.test(search.pattern, flags, l); });
   } catch (e) {
-    return true;
+    return unknown;
   }
 }
 
@@ -850,7 +854,8 @@ function ceReadCut(cmd) { return ceSearches(cmd).length > 0 || ah.re.find(ah.cfg
 
 // True when what a log read shows would also show a failure: each search that selects the pass line can also match a failure
 // (claim_evidence.grep_fail_res, or the output holds a zero fail count of its own, zero_fail_line_re) and shows whole lines of all matches
-// (grep_partial_re); no inverted search drops one (failure_samples); head / tail output holds the runner's full summary.
+// (grep_partial_re); no inverted search drops one (failure_samples); such a search or a plain file read shows the pass line (plain_read_re);
+// head / tail output holds the runner's full summary.
 function ceReadWhole(cmd, out) {
   var zero = ah.re.find(ah.cfg('claim_evidence.zero_fail_line_re'), 'i', out) !== null, prefix = ah.cfg('claim_evidence.grep_prefix_re'), passed = [];
   out.split('\n').forEach(function (l) {
@@ -859,14 +864,23 @@ function ceReadWhole(cmd, out) {
     passed.push(l);
     if (m) passed.push(l.slice(m[1]));
   });
-  var searched = ceSearches(cmd).every(function (g) {
+  // a search inside $(...) is left out of the judging, and accounts for nothing
+  var shown = ah.re.findAll(ah.cfg('claim_evidence.substitution_re'), '', cmd), top = '', at = 0, told = false;
+  for (var s = 0; s < shown.length; s++) { top += cmd.slice(at, shown[s][0]) + ' '; at = shown[s][1]; }
+  top += cmd.slice(at);
+  var searched = ceSearches(top).every(function (g) {
     // a count or a file list shows no pass line; an inverted search must drop no failure; else only a search that selects the pass line matters
     if (ah.re.test(ah.cfg('claim_evidence.grep_count_re'), '', g.flags)) return true;
-    if (ah.re.test(ah.cfg('claim_evidence.grep_invert_re'), '', g.flags)) return !ceMatches(g, ah.cfg('claim_evidence.failure_samples'));
-    if (!ceMatches(g, passed)) return true;
-    return !ah.re.test(ah.cfg('claim_evidence.grep_partial_re'), '', g.flags) && (zero || ceAny(ah.cfg('claim_evidence.grep_fail_res'), g.pattern) !== null);
+    if (ah.re.test(ah.cfg('claim_evidence.grep_invert_re'), '', g.flags)) return !ceMatches(g, ah.cfg('claim_evidence.failure_samples'), true);
+    if (!ceMatches(g, passed, true)) return true;
+    var fails = ceAny(ah.cfg('claim_evidence.grep_fail_res'), g.pattern) !== null && ceMatches(g, ah.cfg('claim_evidence.failure_only_samples'), false);
+    if (ah.re.test(ah.cfg('claim_evidence.grep_partial_re'), '', g.flags) || !(zero || fails)) return false;
+    if (ceMatches(g, passed, false)) told = true;
+    return true;
   });
-  return searched && (ah.re.find(ah.cfg('claim_evidence.head_tail_re'), '', cmd) === null || ceAny(ah.cfg('claim_evidence.full_summary_res'), out) !== null);
+  // the pass line must come from something this command visibly read: such a search, or a file shown by cat, head, tail or sed
+  if (!searched || !(told || ah.re.find(ah.cfg('claim_evidence.plain_read_re'), '', top) !== null)) return false;
+  return ah.re.find(ah.cfg('claim_evidence.head_tail_re'), '', cmd) === null || ceAny(ah.cfg('claim_evidence.full_summary_res'), out) !== null;
 }
 
 // The check a claim names ('the full-suite check passed', 'the check `lint` passed'), read from the reply as written: the words of the claim

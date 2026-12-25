@@ -411,3 +411,20 @@ test('an item of a condition list with a figure, a bracket or a time is a report
   allows([go], list('the change #1842 is merged'));
   allows([go], 'It merges only when:\n  1. the tests pass\n  2. the pictures match');
 });
+
+test('a role\'s tests need a pass of tests, not of a build or a check', () => {
+  for (const n of ['The build passed.', 'CI is green and the check passed.']) holds([go, peer('fix lane', n)], 'The lane\'s tests pass.', n);
+});
+
+test('a search that selects only passes, or that cannot be judged, backs nothing', () => {
+  const pass = '57 passed in 2s';
+  for (const [cmd, out] of [["grep 'passed; 0 failed' /tmp/t.log", 'test result: ok. 57 passed; 0 failed'], ['grep "$P" /tmp/t.log', '# pass 57'], ["grep '\\<passed\\>' /tmp/t.log", pass],
+    ['cat /tmp/t.log | grep "$P"', pass], ['echo "$(grep passed /tmp/t.log)"', pass]]) holds([go, ...bash(cmd, out)], 'All tests pass.', cmd);
+});
+
+test('a search inside $(...) does not spoil a command whose visible read would show a failure', () => {
+  const a = 'grep -E "passed|failed|^FAILED|^ERROR" /tmp/s/full.log | tail -5; date; echo "- $(date +%H:%M) green: $(grep -E \' passed\' /tmp/s/full.log)" >> p.md';
+  allows([go, ...bash(a, '1816 passed, 2 skipped, 864 subtests passed in 349.77s (0:05:49)\nFri Dec 25')], 'The full test suite is green.');
+  const b = 'L=a/full.log; head -1 $L; grep -E "^(SUB)?(FAILED|ERROR)|passed|SUITE EXIT" $L\nF=r.md; cat > $F <<E\nThe whole suite is green again: $(grep passed $L), its own exit code 0.\nE\ngrep -q "SUITE EXIT 0" $L && echo ok';
+  allows([go, ...bash(b, 'abc\n2323 passed, 2 skipped, 1266 subtests passed in 480.15s (0:08:00)\nSUITE EXIT 0')], 'The whole suite is green again.');
+});

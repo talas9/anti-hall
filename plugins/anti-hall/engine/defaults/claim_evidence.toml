@@ -621,6 +621,22 @@ value = '^(?:-[a-zA-Z]*[ABCmfd]|--(?:include|exclude|max-count|context))$'
 doc = "The 'file:' or 'file:line:' a search puts before a line of several files. Rust syntax."
 value = '^[^\s:]+:(?:\d+:)?'
 
+[claim_evidence.failure_only_samples]
+doc = "Lines that report a failed test and hold no pass: a search whose pattern names a failure (claim_evidence.grep_fail_res) must also match one of them ('passed; 0 failed' selects passing lines only)."
+value = ['FAIL tests/a.test.js', 'FAILED tests/x.py::y - AssertionError', 'test b ... FAILED', '# fail 1', 'not ok 3 - b', '  2 failing', '2 failed', 'test result: FAILED. 0 passed; 2 failed']
+
+[claim_evidence.grep_unknown_re]
+doc = "A search pattern that cannot be judged here: it holds a shell variable or a word-boundary escape of grep. Rust syntax."
+value = '\$[A-Za-z_{(0-9]|\\[<>]'
+
+[claim_evidence.substitution_re]
+doc = "A $(...) command substitution without brackets inside: its output goes into another word, not onto the screen by itself. Rust syntax."
+value = '\$\([^()\n]*\)'
+
+[claim_evidence.plain_read_re]
+doc = "A command that shows the lines of a file as they are. Rust syntax."
+value = '(?:^|[;&|(\n])[ \t]*(?:cat|head|tail|sed[ \t]+-n)\b'
+
 [claim_evidence.failure_samples]
 doc = "Lines that report a failed test, in the forms runners write them: an inverted search whose pattern matches one of them would drop failures."
 value = ['FAIL tests/a.test.js', 'FAILED tests/x.py::y - AssertionError', 'test b ... FAILED', '# fail 1', 'not ok 3 - b', '  2 failing', 'error: could not compile', 'Tests: 1 failed, 2 passed, 3 total']
