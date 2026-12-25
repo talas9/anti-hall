@@ -389,7 +389,7 @@ value = [
 ]
 
 [claim_evidence.role_tests_before_re]
-doc = "The possessive of a role right before a test claim: 'The lane's tests pass' says what that role reports, as relay_res does. Only a claim role_tests_hit_re matches, and only in a sentence without own_voice_re. Rust syntax, case-insensitive, matched against the sentence text before the claim; it must end with $."
+doc = "The possessive of a role right before a test claim: 'The lane's tests pass' says what that role reports, so only a notice or mail of an agent stating a pass and no failure backs it (the newest one with a verdict counts). Only a claim role_tests_hit_re matches, and only in a sentence without own_voice_re. Rust syntax, case-insensitive, matched against the sentence text before the claim; it must end with $."
 value = '\b(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)[\x27\x{2019}]s\s+(?:own\s+)?$'
 
 [claim_evidence.role_tests_hit_re]
