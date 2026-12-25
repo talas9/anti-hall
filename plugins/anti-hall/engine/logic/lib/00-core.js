@@ -1276,6 +1276,8 @@ var roles = {
     var cut = Math.max(line.lastIndexOf(';'), line.lastIndexOf('&'), line.lastIndexOf('|'), line.lastIndexOf('('));
     var own = line.slice(cut + 1);
     if (runs(own)) return true;
+    // the heredoc's own command is a closer (`done <<EOF`): the loop or group it closes opened on an earlier line
+    if (/^\s*(?:\)|\}|(?:done|fi|esac)\b)/.test(own) && runs(head)) return true;
     if ((/[$<]\(|`/.test(line) || /(\)|\}|\bdone|\bfi|\besac)\s*$/.test(line)) && runs(line)) return true;
     var rest = cmd.slice(q.o, q.b), bare = rest.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, ' ').replace(/\|\|/g, ';').replace(/>\|/g, '>');
     if (runs(own + ' ' + rest.split(/[;&|]/)[0])) return true;
