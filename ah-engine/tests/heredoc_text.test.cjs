@@ -112,3 +112,22 @@ test('a written file runs only as the program or the script operand of what foll
     `cat > x.sh <<'EOF' && bash x.sh\nmake test\nEOF\n`,
   ]) runs(cmd);
 });
+
+test('a heredoc given to a loop or group is judged from its own opener on', () => {
+  const b = 'make test';
+  for (const cmd of [
+    `bash setup.sh\nwhile read x; do\n  echo $x\ndone <<EOF\n${b}\nEOF\n`,
+    `bash setup.sh; while read x; do echo $x; done <<EOF\n${b}\nEOF\n`,
+    `bash setup.sh\nfor x in a; do\n  echo "; done" # ; done\ndone <<EOF\n${b}\nEOF\n`,
+    `git log --grep bash\nwhile read x; do echo $(date) $x; done <<EOF\n${b}\nEOF\n`,
+    `bash setup.sh\nif true; then cat; fi <<EOF\n${b}\nEOF\n`,
+    `bash setup.sh\n{ cat; } <<EOF\n${b}\nEOF\n`,
+    `bash setup.sh\n(\n  cat\n) <<EOF\n${b}\nEOF\n`,
+  ]) text(cmd);
+  for (const cmd of [
+    `while read x; do\n  bash -c "$x"\ndone <<EOF\n${b}\nEOF\n`,
+    `while read x; do\n  if true; then sh -c "$x"; fi\ndone <<EOF\n${b}\nEOF\n`,
+    `(\n  bash\n) <<EOF\n${b}\nEOF\n`,
+    `{\n  sh\n} 2>&1 <<EOF\n${b}\nEOF\n`,
+  ]) runs(cmd);
+});

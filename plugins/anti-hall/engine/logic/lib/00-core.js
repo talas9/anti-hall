@@ -1257,7 +1257,7 @@ var roles = {
   // guardkit.heredoc_stdin_words program, reads it as a script, or the file it is written to is run later in the command; any other heredoc is text (`cat > notes.md <<'EOF'`). Looked for in:
   // the heredoc's own simple command; what its opener line pipes it into (`cat <<EOF | sh`, `> >(sh)`, a trailing `|` carries on
   // after the body); the command around a `$(...)` or `<(...)` that holds it (`bash -c "$(cat <<EOF`); and the group or loop it
-  // closes (`(bash) <<EOF`, `(` ... `) | sh`). A doubt counts as running: the body is then judged as commands.
+  // closes (`(bash) <<EOF`, `(` ... `) | sh`), from its own opener on. A doubt counts as running: the body is then judged as commands.
   heredocRuns: function (cmd, q) {
     var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells')), stdin = ah.cfg('guardkit.heredoc_stdin_words');
     // the program words of `seg`, after its wrappers and assignments
@@ -1276,9 +1276,16 @@ var roles = {
     var cut = Math.max(line.lastIndexOf(';'), line.lastIndexOf('&'), line.lastIndexOf('|'), line.lastIndexOf('('));
     var own = line.slice(cut + 1);
     if (runs(own)) return true;
-    // the heredoc's own command is a closer (`done <<EOF`): the loop or group it closes opened on an earlier line
-    if (/^\s*(?:\)|\}|(?:done|fi|esac)\b)/.test(own) && runs(head)) return true;
-    if ((/[$<]\(|`/.test(line) || /(\)|\}|\bdone|\bfi|\besac)\s*$/.test(line)) && runs(line)) return true;
+    // the heredoc's own command is a closer (`done <<EOF`, `) <<EOF`): the loop or group is read from its own opener on, and
+    // whatever ran before that opener is another command; with no opener found, everything before counts
+    var ownCloser = /^\s*(?:\)|\}|(?:done|fi|esac)\b)/.test(own), lineCloser = /(\)|\}|\bdone|\bfi|\besac)\s*$/.test(line);
+    var from = ownCloser || lineCloser ? roles.heredocOpener(cmd, q.s) : null;
+    if (from !== null) {
+      if (runs(cmd.slice(from, q.s).replace(/\\\n/g, ' ').replace(/[0-9]*[<>]&[0-9-]*|&>+/g, ' '))) return true;
+    } else {
+      if (ownCloser && runs(head)) return true;
+      if ((/[$<]\(|`/.test(line) || lineCloser) && runs(line)) return true;
+    }
     var rest = cmd.slice(q.o, q.b), bare = rest.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, ' ').replace(/\|\|/g, ';').replace(/>\|/g, '>');
     if (runs(own + ' ' + rest.split(/[;&|]/)[0])) return true;
     // a group or loop around the heredoc piped on a later line (`(` ... `) | sh`)
@@ -1373,6 +1380,39 @@ var roles = {
       done = q.s;
     }
     return out;
+  },
+  // Where the loop or group opens that the last closer before position `upto` closes (`done`, `fi`, `esac`, `}`, `)`), or null when
+  // there is none to match or it closes a substitution. Words in quotes, comments and heredoc bodies are no keywords.
+  heredocOpener: function (cmd, upto) {
+    var text = cmd.slice(0, upto);
+    var blank = function (a, z) { z = Math.min(z, upto); if (z > a) text = text.slice(0, a) + text.slice(a, z).replace(/[^\n]/g, 'q') + text.slice(z); };
+    roles.quotedSpans(cmd).forEach(function (x) { if (x.s < upto) { if (x.kind === 'h') blank(x.b + 1, x.e); else blank(x.s + 1, x.e - 1); } });
+    var tokens = /#|\\[\s\S]|\$\(|[<>]\(|[();&|\n]|[^\s;&|()<>\\#][^\s;&|()<>\\]*|[<>]+/g, m;
+    var closers = { 'while': 'done', 'until': 'done', 'for': 'done', 'select': 'done', 'if': 'fi', 'case': 'esac', '{': '}' };
+    var carry = ['do', 'then', 'else', 'elif', '!', '{', 'while', 'until', 'if', 'time'];
+    var open = [], last = null, first = true;
+    while ((m = tokens.exec(text)) !== null) {
+      var t = m[0];
+      if (t === '#') {
+        if (shellScan.commentAt(text, m.index)) { var eol = text.indexOf('\n', m.index); tokens.lastIndex = eol < 0 ? text.length : eol; }
+        continue;
+      }
+      if (t === '$(' || t === '<(' || t === '>(' || t === '(') { open.push({ end: ')', at: m.index, subst: t !== '(' }); first = true; continue; }
+      if (t === ')') {
+        // a `)` with no `(` open ends a case pattern
+        if (open.length > 0 && open[open.length - 1].end === ')') last = open.pop();
+        first = true; continue;
+      }
+      if (/^[;&|\n]$/.test(t)) { first = true; continue; }
+      if (first) {
+        if (Object.prototype.hasOwnProperty.call(closers, t)) open.push({ end: closers[t], at: m.index, subst: false });
+        else if (t === 'done' || t === 'fi' || t === 'esac' || t === '}') {
+          for (var k = open.length - 1; k >= 0; k--) if (open[k].end === t) { last = open[k]; open.length = k; break; }
+        }
+      }
+      first = first && carry.indexOf(t) >= 0;
+    }
+    return last === null || last.subst ? null : last.at;
   },
   // #1289: whether the engine name inside quoted span `q` is only text. An allowlist that fails closed: the quote must be a text
   // argument of a plain, known text-taking program (roles.text_programs; for a program of roles.text_flags, the value of one of its
