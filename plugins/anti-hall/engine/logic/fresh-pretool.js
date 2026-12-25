@@ -392,9 +392,11 @@ function fpLatch(result, via, now, child) {
 // Whether a subagent's reading and its point are both real numbers.
 function fpKnown(used, point) { return typeof used === 'number' && isFinite(used) && typeof point === 'number' && isFinite(point); }
 
-// A subagent's own side. Its state is one small file per agent ({at, used, point, order, good}); between two measures the last one decides, so a batch
+// A subagent's own side. Its state is one small file per agent ({at, used, point, order, good, bad, fails}); between two measures the last one decides, so a batch
 // of calls reads no transcript. A measure that fails keeps the last good figures; with none, everything is allowed. Figures not measured for
-// ctxbudget.agent_reading_max_age_ms are no longer trusted: an ordered subagent may then only save and finish, as at the point. Silent until
+// Readings failing for ctxbudget.agent_reading_max_age_ms since the first failed one, ctxbudget.agent_reading_min_failures of them or
+// more, end that trust: an ordered subagent may then only save and finish, as at the point. Time without a reading (a long build) counts
+// for nothing. Silent until
 // the order when its own transcript cannot be found.
 function fpAgent(p, cfg, event) {
   if (typeof p.agent_id !== 'string' || p.agent_id === '') return 'allow';
@@ -412,14 +414,18 @@ function fpAgent(p, cfg, event) {
     var order = told || (point !== null && used !== null && used >= Math.floor((point * ah.settings.num('ctxbudget.set_agent_pct')) / 100));
     // when both were last measured (a state written without it: its measure time)
     var good = used !== null && point !== null ? now : isFinite(st.good) ? st.good : st.at;
+    // the first failed reading since the last good one and how many followed it (a state written without them: none yet)
+    var failed = used === null || point === null;
+    var bad = !failed ? undefined : isFinite(st.bad) ? st.bad : now, fails = !failed ? undefined : (isFinite(st.fails) ? st.fails : 0) + 1;
     // a failed reading says nothing new: the agent's last good pair stands (both or neither)
-    if ((used === null || point === null) && fpKnown(st.used, st.point)) { used = st.used; point = st.point; }
-    st = { at: now, used: used, point: point, order: order, good: good };
+    if (failed && fpKnown(st.used, st.point)) { used = st.used; point = st.point; }
+    st = { at: now, used: used, point: point, order: order, good: good, bad: bad, fails: fails };
     if (reserved) fpStampWrite(rel, JSON.stringify(st));
   }
   // an order whose figures are unknown orders and refuses nothing (null compares as 0)
   if (st.order !== true || !fpKnown(st.used, st.point)) return 'allow';
-  var age = now - (isFinite(st.good) ? st.good : st.at), stale = age >= cb.n('ctxbudget.agent_reading_max_age_ms');
+  var age = now - (isFinite(st.good) ? st.good : st.at);
+  var stale = isFinite(st.bad) && now - st.bad >= cb.n('ctxbudget.agent_reading_max_age_ms') && st.fails >= cb.n('ctxbudget.agent_reading_min_failures');
   var facts = { usedK: Math.round(st.used / 1000), k: Math.round(st.point / 1000), tool: text.clean(fpStr(p.tool_name)), min: Math.floor(age / cb.n('ctxbudget.fresh_rt_ms_per_min')) };
   // the action is kept whole (keepInstead): Read is refused at the point, so a subagent cannot open a saved-details file
   var hp = cb.orderPath(p);

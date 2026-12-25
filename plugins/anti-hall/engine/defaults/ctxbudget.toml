@@ -1228,12 +1228,16 @@ doc = "The refusal of a subagent at the point. Placeholders: {usedK}, {k}, {tool
 value = "your context is ~{usedK}K tokens, at the {k}K limit of a subagent: {tool} is refused."
 
 [ctxbudget.ah_agent_stale_refusal]
-doc = "The refusal of a subagent that was ordered to hand back and whose context has not been measured for ctxbudget.agent_reading_max_age_ms. Placeholders: {min}, {usedK}, {k} (the last good reading and its point), {tool}."
+doc = "The refusal of a subagent that was ordered to hand back and whose context has had failing readings for ctxbudget.agent_reading_max_age_ms. Placeholders: {min}, {usedK}, {k} (the last good reading and its point), {tool}."
 value = "your context could not be measured for {min} min (last ~{usedK}K of {k}K): {tool} is refused."
 
 [ctxbudget.agent_reading_max_age_ms]
-doc = "How long the last good context reading of a subagent stands while later readings fail, in milliseconds. Past it, a subagent that was given the hand-back order may only save and finish, as at the point."
+doc = "How long a subagent's context readings must have been failing, from the first failed one since the last good one, before its last good reading is no longer trusted, in milliseconds. Past it (and with agent_reading_min_failures failures), a subagent that was given the hand-back order may only save and finish, as at the point."
 value = 300000
+
+[ctxbudget.agent_reading_min_failures]
+doc = "How many failed context readings of a subagent, since the last good one, the stale refusal needs besides agent_reading_max_age_ms."
+value = 2
 
 [ctxbudget.ah_agent_why]
 doc = "Why a subagent hands back."
@@ -1256,7 +1260,7 @@ doc = "The crossing label of a subagent's order in metric.auto_handover_fired."
 value = "agent"
 
 [ctxbudget.agent_state_ext]
-doc = "File name end of a subagent's small state file beside the latches: {at, used, point, order, good} (good: when used and point were last both measured)."
+doc = "File name end of a subagent's small state file beside the latches: {at, used, point, order, good, bad, fails} (good: when used and point were last both measured; bad, fails: the first failed reading since then and how many failed, absent after a good one)."
 value = ".agent"
 
 [ctxbudget.ah_block_override]
