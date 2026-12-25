@@ -89,7 +89,13 @@
    "node": {
     "task-guard": "block"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: 2 open tasks have no agent working on them.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tg-all-completed",
@@ -235,7 +241,13 @@
    "node": {
     "task-guard": "block"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: open tasks remain unfinished.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tg-owner-running-agent",
@@ -456,6 +468,13 @@
    "progress": "none",
    "node": {
     "task-guard": "block"
+   },
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: open tasks remain unfinished.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
    }
   },
   {
@@ -578,7 +597,13 @@
    "node": {
     "task-guard": "block"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: 2 open tasks have no agent working on them.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tg-owner-subject",
@@ -799,7 +824,13 @@
    "node": {
     "task-guard": "block"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: 1 open tasks have no agent working on them.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tg-blockedby-done",
@@ -925,7 +956,13 @@
    "node": {
     "task-guard": "block"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: 1 open tasks have no agent working on them.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tg-renamed",
@@ -998,7 +1035,13 @@
    "node": {
     "task-guard": "block"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: 1 open tasks have no agent working on them.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tg-deleted",
@@ -2698,7 +2741,13 @@
    "node": {
     "task-guard": "block"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: 1 open tasks have no agent working on them.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tg-owner-chain",
@@ -2864,7 +2913,13 @@
    "node": {
     "task-guard": "block"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: open tasks remain unfinished.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tg-priority-p1",
@@ -2922,7 +2977,13 @@
    "node": {
     "task-guard": "block"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: 1 open tasks have no agent working on them.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tg-desc-owner-decision",
@@ -2977,7 +3038,13 @@
    "node": {
     "task-guard": "block"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: 1 open tasks have no agent working on them.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tg-coordinator-owner",
@@ -3050,6 +3117,13 @@
    "progress": "none",
    "node": {
     "task-guard": "block"
+   },
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: open tasks remain unfinished.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
    }
   },
   {
@@ -3125,7 +3199,13 @@
    "node": {
     "task-guard": "block"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: open tasks remain unfinished.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tg-pending-owned-unknown",
@@ -3197,6 +3277,13 @@
    "progress": "none",
    "node": {
     "task-guard": "block"
+   },
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: open tasks remain unfinished.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
    }
   },
   {
@@ -3394,7 +3481,13 @@
    "node": {
     "task-guard": "block"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: open tasks remain unfinished.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tl-3-edits-no-tasks-no-progress",
@@ -5405,7 +5498,13 @@
     "task-guard": "block",
     "tasklist-guard": "allow"
    },
-   "kept": {}
+   "kept": {
+    "task-guard": {
+     "engine": "advise",
+     "contains": "{\"systemMessage\":\"\u26d4 idle tasks check: 1 open tasks have no agent working on them.",
+     "reason": "task_guard.host_mode is note by default (owner decision 2026-12-18, commit 77eb2cbc6): the open-task check makes the same decision as Node and shows it as a system message instead of holding the Stop; with host_mode block it holds as Node did (stop_parity::with_host_mode_block_the_open_task_stops_are_held_as_node_held_them)"
+    }
+   }
   },
   {
    "id": "tl-write-new-files",
