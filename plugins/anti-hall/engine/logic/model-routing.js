@@ -261,6 +261,8 @@ function mrReviewFirst(p, spawn) {
 function mrRepairBrief(description, prompt, corpus) {
   // a title that names what is reviewed (a PR, a diff, commits, a branch) is a review, whatever its brief quotes
   if (mrT('model_routing.review_object_re', description)) return false;
+  // the same named later in the title ("Final review of PR 12"): a review unless the title itself says to write
+  if (mrT('model_routing.review_object_any_re', description) && !mrT('model_routing.title_write_re', description)) return false;
   var lead = jx.re('model_routing.write_lead_re', 'i');
   return lead.test(description) || lead.test(prompt) ||
     mrT('model_routing.commit_phrase_re', corpus.replace(jx.re('model_routing.negated_commit_re', 'gi'), ' ')) ||
