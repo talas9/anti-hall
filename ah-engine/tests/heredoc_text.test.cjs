@@ -260,3 +260,15 @@ test('what is read once per command is not carried from one written file to the 
     assert.ok(!has(cmd, 'notes'), cmd + ' -> ' + JSON.stringify(judged(cmd)));
   }
 });
+
+test('a written file handed to a shell by a script, a shell or an interpreter runs; a mere mention stays text', () => {
+  const note = (tail, file = 'x.sh') => doc(`cat > ${file}`, 'make test', tail);
+  runs(note('bash guard.sh log bash build.sh', 'build.sh'));
+  runs(note('./hv.sh log sh work/x.sh', 'work/x.sh'));
+  for (const tail of ['python3 wrap.py small bash x.sh', 'timeout 60 bash guard.sh log bash -x x.sh', 'bash guard.sh log source x.sh', '/usr/bin/python3 wrap.py . x.sh']) runs(note(tail));
+  text(note('bash lint.sh docs/notes.md', 'docs/notes.md'));
+  for (const tail of [
+    'bash s.sh $ARG', 'echo bash x.sh', 'git commit -m "bash x.sh"', 'grep bash x.sh', '/usr/bin/grep bash x.sh', '/bin/echo source x.sh',
+    'shellcheck -s bash x.sh', 'bash guard.sh log bash other.sh', 'bash guard.sh x.sh', 'python3 wrap.py bash -c x.sh',
+  ]) text(note(tail));
+});

@@ -1798,6 +1798,10 @@ value = { shell = ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"], remote = 
 doc = "What starts a shell named later in its own words, when a file or variable a heredoc filled is looked for: programs whose words name the command they run (programs), and flags whose next word is it (exec_flags). Any other shell name among a command's words is an argument."
 value = { programs = ["xargs", "parallel", "docker", "podman", "kubectl", "tmux", "watch", "arch"], exec_flags = ["-exec", "-execdir"] }
 
+[guardkit.heredoc_wrapper_re]
+doc = "Programs, besides the shells, that may hand a later word pair `<shell or source> <file>` on to be run, when a file a heredoc wrote is looked for: interpreters and scripts. After any other program (echo, grep, git) such a pair is only text."
+value = '''^(?:python[0-9.]*|node|ruby|perl|php|.*\.(?:sh|bash|zsh|py|js|mjs|cjs|rb|pl))$'''
+
 [guardkit.block_openers]
 doc = "Shell words that open a loop or group, each with the word that closes it: a heredoc given to the closer is judged from its opener on. Words after which another may follow are lane_waste.prefix_words."
 value = { "while" = "done", "until" = "done", "for" = "done", "select" = "done", "if" = "fi", "case" = "esac", "{" = "}" }

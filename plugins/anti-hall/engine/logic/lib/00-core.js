@@ -1391,7 +1391,7 @@ var roles = {
     var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells'));
     var evals = ah.cfg('lane_waste.eval_words'), sourcing = ah.cfg('git.script_run_verbs'), remote = ah.cfg('guardkit.heredoc_remote_words');
     var flags = ah.cfg('guardkit.script_value_flags'), flagRe = ah.cfg('lane_waste.script_flag_re');
-    var launchers = ah.cfg('guardkit.script_launchers');
+    var launchers = ah.cfg('guardkit.script_launchers'), wrapperRe = ah.cfg('guardkit.heredoc_wrapper_re');
     var redirect = /^[0-9]*(<{1,3}|>{1,2}[|&]?|&>{1,2})([\s\S]*)$/;
     // the script operand of the words from `at` on (`-c` has none: laneWaste.commands reads its string as commands)
     var operand = function (words, at) {
@@ -1423,11 +1423,13 @@ var roles = {
         }
         return laneWaste.commands(there.join(' '), 0).some(ran);
       }
-      // a shell as the program, or one a launcher (`xargs`, `find -exec`) starts; a shell's name as an argument starts nothing
+      // a shell as the program, or one a launcher (`xargs`, `find -exec`) starts. A script, shell or interpreter may also run a later
+      // `bash x.sh` pair of its own words (`bash guard.sh log bash x.sh`); after any other program a shell's name starts nothing
+      var wraps = function () { var own = name(read(w[0])); return shells.has(own) || extra.indexOf(own) >= 0 || ah.re.test(wrapperRe, 'r', own); };
       return w.some(function (x, k) {
-        var b = name(x);
-        if (!(shells.has(b) || extra.indexOf(b) >= 0) || evals.indexOf(b) >= 0) return false;
-        return (k === 0 || launchers.programs.indexOf(program) >= 0 || launchers.exec_flags.indexOf(w[k - 1]) >= 0) && target(operand(w, k + 1));
+        var b = name(x), shell = (shells.has(b) || extra.indexOf(b) >= 0) && evals.indexOf(b) < 0;
+        if (k > 0 && (shell || sourcing.indexOf(x) >= 0) && wraps()) return target(operand(w, k + 1));
+        return shell && (k === 0 || launchers.programs.indexOf(program) >= 0 || launchers.exec_flags.indexOf(w[k - 1]) >= 0) && target(operand(w, k + 1));
       });
     };
     return laneWaste.commands(after, 0).some(ran);
