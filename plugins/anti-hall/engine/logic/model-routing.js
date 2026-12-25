@@ -256,9 +256,18 @@ function mrReviewFirst(p, spawn) {
   }, false);
 }
 
+// A brief that clearly asks for changes (a leading write verb, a commit, or a strong write): "review" in its title then names a
+// thing in the product, not the work. The loose write words (write_re, write_phrase_re) are left out: real reviews say them.
+function mrRepairBrief(description, prompt, corpus) {
+  var lead = jx.re('model_routing.write_lead_re', 'i');
+  return lead.test(description) || lead.test(prompt) ||
+    mrT('model_routing.commit_phrase_re', corpus.replace(jx.re('model_routing.negated_commit_re', 'gi'), ' ')) ||
+    mrT('model_routing.strong_write_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' '));
+}
+
 // The advisor-mode review rule: the block verdict, or null (rule off, no advisor tool, not review-shaped, flagship or unknown model,
 // already blocked once for this spawn, a Stop continuation). Fails open.
-function mrAdvisorReview(p, model, omitted, description, prompt, subagentType, flagship) {
+function mrAdvisorReview(p, model, omitted, description, prompt, subagentType, flagship, corpus) {
   try {
     if (!ah.settings.bool('advisor.sw_review') || p.stop_hook_active === true) return null;
     // an implementation or mechanical agent (the shipped worker and mechanic) is review-shaped only when its description LEADS with a review word
@@ -269,6 +278,8 @@ function mrAdvisorReview(p, model, omitted, description, prompt, subagentType, f
       var lead = mrTokenize(description).slice(0, 1);
       if (!(mrSig(lead, new Set(lead), 'advisor.review_signals') > 0)) return null;
     } else if (!(mrSig(dTokens, new Set(dTokens), 'advisor.review_signals') > 0)) return null; // the description and agent type only: a brief that merely mentions a review is no review
+    var typeTokens = mrTokenize(subagentType); // a reviewer agent type is a review whatever its brief asks for
+    if (!(mrSig(typeTokens, new Set(typeTokens), 'advisor.review_signals') > 0) && mrRepairBrief(description, prompt, corpus)) return null;
     // A named agent without an explicit model runs on the model its own definition sets, not the session's: unknown, so allowed.
     if (omitted && ah.cfg('advisor.generic_agent_types').indexOf(jx.asciiLower(subagentType)) < 0) return null;
     var tier = omitted ? mrInheritedTier(p) : model;
@@ -339,7 +350,7 @@ function decide(p) {
   var flagship = ah.cfg('model_routing.flagship_models').indexOf(model) >= 0;
 
   // Advisor mode (GH #404): a review-shaped spawn on a non-flagship model is blocked once when the session has an advisor tool.
-  var advisorReview = mrAdvisorReview(p, model, omitted, description, prompt, subagentType, flagship);
+  var advisorReview = mrAdvisorReview(p, model, omitted, description, prompt, subagentType, flagship, corpus);
   if (advisorReview !== null) return mrRouted(advisorReview, p, input, 'planning', tierOpus, 'up');
 
   // write/exec shape is judged first: a read-only research brief (a GET or a list) is no deploy work, whatever deploy words it carries
