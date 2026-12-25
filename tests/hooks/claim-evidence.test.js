@@ -311,7 +311,14 @@ test('a claim about checks is backed by the rows of a checks table, none failing
 });
 
 test('the tests of a role are that role\'s report, not the replier\'s claim', () => {
-  for (const r of ['The lane\'s tests pass, but it hasn\'t been tried on a real phone.', 'The lane\u2019s tests pass.', 'The worker\'s own tests passed.', 'The agent\'s unit tests are green.', 'The old faults are repaired and the builder\'s tests pass.']) allows([go], r);
+  const say57 = notice(ID, 'Fix it', '57 passed, 0 failed');
+  for (const r of ['The lane\'s tests pass, but it hasn\'t been tried on a real phone.', 'The lane\u2019s tests pass.', 'The worker\'s own tests passed.', 'The agent\'s unit tests are green.', 'The old faults are repaired and the builder\'s tests pass.']) {
+    holds([go], r, 'no message from the role: ' + r);
+    for (const s of [say57, peer('fix lane', 'Done: all tests pass.')]) allows([go, s], r);
+  }
+  const lanes = 'Re-ran everything: the lane\'s tests pass.';
+  for (const s of [[notice(ID, 'x', '55 passed, 2 failed')], [say57, peer('fix lane', 'two of the tests still fail')], [notice(ID, 'x', 'all tests pass\n2 tests failed')], [notice(ID, 'x', 'done')], [notice(ID, 'Check all tests pass', 'done')]]) holds([go, ...s], lanes, JSON.stringify(s[0].message.content));
+  allows([go, peer('p', '55 passed, 2 failed'), say57], lanes, 'the newest verdict counts');
   for (const r of ['The suite\'s tests pass.', 'My tests pass.', 'The lane\'s 57 tests passed.', 'The lane\'s 57 chat tests passed.', 'The lane\'s build passed.', 'I ran them again and the lane\'s tests pass.', 'The lane\'s tests pass; I ran them too.', 'The lane\'s fix is in and tests pass.']) holds([go], r);
 });
 
@@ -349,6 +356,10 @@ test('a count with a word before "tests" is backed by the message of the agent t
   allows([go, notice(ID, 'Seats', '317 tests pass')], 'All 317 crew tests passed in the worker\'s run.');
   for (const n of ['316 tests pass', 'done', '317 tests, 2 failed']) holds([go, notice(ID, 'Seats', n)], 'All 317 crew tests passed in the worker\'s run.', n);
   holds([go, notice(ID, 'Seats', '317 tests pass')], 'All 317 crew tests passed.', 'nobody named');
+  for (const n of ['317 passed, 2 failed', '317 tests pass\n2 tests failed']) {
+    for (const r of ['All 317 crew tests passed in the worker\'s run.', 'The worker\'s run: 317/317 passed.']) holds([go, notice(ID, 'Seats', n)], r, n);
+  }
+  allows([go, notice(ID, 'Seats', '317 tests pass\n0 failed; the guard stays fail-open')], 'All 317 crew tests passed in the worker\'s run.');
 });
 
 // ---- holes of the T-1187 relaxations ----

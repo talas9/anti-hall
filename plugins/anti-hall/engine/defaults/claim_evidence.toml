@@ -700,6 +700,18 @@ value = [
   '\b\d[\d,]*[ \t]+(?:pass|green)\b',
 ]
 
+[claim_evidence.note_fail_res]
+doc = "Words of another agent's message that report a failure, beside the failed-run lines and counts (claim_evidence.log_fail_res, output_fail_res). One such word and the message backs no role's tests and no count claimed as all or N of N. Rust syntax, case-insensitive."
+value = ['\bfail(?:s|ed|ing|ures?)?\b', '\bnot\s+(?:all\s+)?(?:pass(?:ing|ed)?|green)\b', '\b(?:is|are|went|still)\s+red\b', '\b(?:aborted|broken)\b']
+
+[claim_evidence.note_zero_fail_re]
+doc = "Uses of 'fail' in another agent's message that report no failure: a zero count, 'no failures', or a design term ('fail-open'). Taken out before claim_evidence.note_fail_res is read. Rust syntax, case-insensitive."
+value = '\b(?:0|no|zero|none|nothing)\s+(?:(?:tests?|of\s+them|has|have)\s+)?fail(?:s|ed|ing|ures?)?\b|\bfail(?:s|ed|ing|ures?)?\s*[:=]?\s*0\b|\bfail[- ](?:open|closed|safe|fast)\b'
+
+[claim_evidence.all_claim_re]
+doc = "A claim that says nothing was left out ('all 317 tests passed'): the message that backs its count must show no failure anywhere. Rust syntax, case-insensitive, matched against the claim's clause up to the claim's end."
+value = '\ball\b'
+
 [claim_evidence.attribution_filler_re]
 doc = "Words of an attribution (claim_evidence.attribution_res) that name nobody. Rust regular expression, case-insensitive, matched against one whole word."
 value = '^(?:the|a|an|its|their|that|this|own|reported|relayed|by|per|according|to|results?|numbers|reports?|figures|counts?|runs?|as|from|says?|said|states?|stated|claims?|claimed|relays?|replied|replies|wrote|writes|mailed|messaged|sent|confirms?|confirmed|mails?|messages?|notes?|reply|summary|handover)$'

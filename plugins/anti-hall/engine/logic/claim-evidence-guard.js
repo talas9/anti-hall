@@ -265,7 +265,7 @@ function ceRelayedAfter(sent, hit) {
 }
 
 // True when the claim is a test result without a number and a role's possessive stands right before it ('The lane's tests pass'): it says what
-// that role reports. A sentence in which the replier takes the floor (claim_evidence.own_voice_re) is the replier's own.
+// that role reports, so only a message of that role backs it (ceRoleBacks). A sentence in which the replier takes the floor (claim_evidence.own_voice_re) is the replier's own.
 function ceRoleTests(sent, hit) {
   return ah.re.test(ah.cfg('claim_evidence.role_tests_hit_re'), 'i', sent.slice(hit[0], hit[1])) && ah.re.test(ah.cfg('claim_evidence.role_tests_before_re'), 'i', sent.slice(0, hit[0])) &&
     !ah.re.test(ah.cfg('claim_evidence.own_voice_re'), 'i', sent);
@@ -327,12 +327,12 @@ function ceFindClaims(scan, seen, max) {
         if (scoped === null) scoped = ceAttributedUnverified(ceScope(scan, at[k].at));
         if (scoped) why = { reason: ah.cfg('claim_evidence.attributed_reason'), chain: false };
       }
-      if (why === null && !counted && (relay || ceRoleTests(sents[k], hits[h]))) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
+      if (why === null && !counted && relay) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
       if (why === null && ceConditionItem(scan, at[k].at + hits[h][0])) why = { reason: ah.cfg('claim_evidence.condition_reason'), chain: false };
       if (why === null) {
         // words two rows share ('the process is live') are one claim: the first row's
         if (out.some(function (c) { return c.at === k && c.hit[1] > hits[h][0]; })) continue;
-        out.push({ row: ceRowFor(row, quote), quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan, relayed: relayed });
+        out.push({ row: ceRowFor(row, quote), quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan, relayed: relayed, role: !counted && ceRoleTests(sents[k], hits[h]) });
         if (out.length >= max) return out;
         continue;
       }
@@ -593,21 +593,61 @@ function ceSourceIn(sent, hit, list) {
   return null;
 }
 
-// The pass counts another agent's words state, read from the lines that hold the figure `n`, without markup: {full, clean (lines with no failure), part}.
+// The pass counts another agent's words state, read from the lines that hold the figure `n`, without markup: {full, part}.
 function ceNoteCounts(text0, row, n) {
-  var full = {}, clean = {}, part = {}, k, fig = ah.cfg('claim_evidence.figure_re'), pass = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.note_count_res'), [row.re]);
+  var full = {}, part = {}, k, fig = ah.cfg('claim_evidence.figure_re'), pass = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.note_count_res'), [row.re]);
   var spans = ah.re.findAll(ah.cfg('claim_evidence.note_markup_re'), '', text0), plain = [], at = 0;
   for (var s = 0; s < spans.length; s++) { plain.push(text0.slice(at, spans[s][0])); at = spans[s][1]; }
   plain.push(text0.slice(at));
   plain.join('').split('\n').forEach(function (line) {
     if (line.replace(/,/g, '').indexOf(String(n)) < 0) return;
-    var r = ceRatios(line), bad = ceNums(ah.cfg('claim_evidence.output_fail_res'), fig, line).map, ok = true, p = ceNums(pass, fig, r.rest, undefined, true).map;
-    for (k in bad) if (Number(k) > 0) ok = false;
+    var r = ceRatios(line), p = ceNums(pass, fig, r.rest, undefined, true).map;
     for (k in r.part) part[k] = true;
     for (k in r.full) p[k] = true;
-    for (k in p) { full[k] = true; if (ok) clean[k] = true; }
+    for (k in p) full[k] = true;
   });
-  return { full: full, clean: clean, part: part };
+  return { full: full, part: part };
+}
+
+// True when another agent's words show a failure: a count or line of a failed run (ceShowsFailure), or a failure word (claim_evidence.note_fail_res)
+// that is not part of a zero count or a term (claim_evidence.note_zero_fail_re: '0 failed', 'fail-open').
+function ceNoteFails(text0) {
+  var spans = ah.re.findAll(ah.cfg('claim_evidence.note_markup_re'), '', text0), plain = [], at = 0;
+  for (var s = 0; s < spans.length; s++) { plain.push(text0.slice(at, spans[s][0])); at = spans[s][1]; }
+  plain.push(text0.slice(at));
+  var t = plain.join('');
+  if (ceShowsFailure(t)) return true;
+  var zero = ah.re.findAll(ah.cfg('claim_evidence.note_zero_fail_re'), 'i', t), rest = [];
+  at = 0;
+  for (var z = 0; z < zero.length; z++) { rest.push(t.slice(at, zero[z][0])); at = zero[z][1]; }
+  rest.push(t.slice(at));
+  return ceAny(ah.cfg('claim_evidence.note_fail_res'), rest.join(' ')) !== null;
+}
+
+// What other agents sent: their notices and mail, and the returned reports of helper agents, each with its place in the transcript and the
+// words of the call that started it: {notes, started}.
+function ceNotesOf(rows) {
+  var helpers = ah.cfg('claim_evidence.helper_result_tools'), fields = ah.cfg('claim_evidence.helper_who_fields'), notes = rows.notes.slice(), started = {};
+  rows.uses.forEach(function (u) {
+    if (helpers.indexOf(u.name) < 0 || u.err || u.aid === '') return;
+    started[u.aid] = fields.map(function (f) { return u.input && typeof u.input[f] === 'string' ? u.input[f] : ''; }).join(' ');
+    notes.push({ id: u.aid, who: '', text: u.out, pos: u.rpos });
+  });
+  return { notes: notes, started: started };
+}
+
+// A role's tests ('the lane's tests pass'): the newest message of a role that gives a verdict on tests states a pass and no failure.
+function ceRoleBacks(st) {
+  var rows = ceMain(st);
+  if (rows === null) return false;
+  var notes = ceNotesOf(rows).notes.sort(function (a, b) { return b.pos - a.pos; });
+  for (var i = 0; i < notes.length; i++) {
+    if (ceNoteFails(notes[i].text)) return false;
+    var said = ceAny(ah.cfg('claim_evidence.log_pass_res'), notes[i].text) !== null ||
+      ceFindClaims(notes[i].text, [], ah.cfgNum('claim_evidence.max_claims')).some(function (c) { return c.row.counts === true; });
+    if (said) return true;
+  }
+  return false;
 }
 
 // An attributed count ('63 of 82 tests green by the builder's run'): the named agent's own notice, mail or returned report states the same count.
@@ -617,12 +657,9 @@ function ceAttributedBacks(st, claim, want) {
   var source = ceSource(claim), rows = source === null ? null : ceMain(st);
   if (rows === null) return false;
   var names = source.names;
-  var helpers = ah.cfg('claim_evidence.helper_result_tools'), fields = ah.cfg('claim_evidence.helper_who_fields'), notes = rows.notes.slice(), started = {};
-  rows.uses.forEach(function (u) {
-    if (helpers.indexOf(u.name) < 0 || u.err || u.aid === '') return;
-    started[u.aid] = fields.map(function (f) { return u.input && typeof u.input[f] === 'string' ? u.input[f] : ''; }).join(' ');
-    notes.push({ id: u.aid, who: '', text: u.out });
-  });
+  var all = ceNotesOf(rows), notes = all.notes, started = all.started;
+  // 'all' or N of N says nothing failed, so the whole message must show no failure, not only the line with the figure
+  var whole = want.of === want.n || ah.re.test(ah.cfg('claim_evidence.all_claim_re'), 'i', claim.sent.slice(ceStart(claim.sent, claim.hit[0]), claim.hit[1]));
   var named = names.length === 0 ? notes : notes.filter(function (n) {
     var who = ceNames(n.who + ' ' + (started[n.id] || ''));
     return names.every(function (w) { return who.indexOf(w) >= 0; });
@@ -630,9 +667,10 @@ function ceAttributedBacks(st, claim, want) {
   if (!named.length && names.every(function (w) { return ah.re.test(ah.cfg('claim_evidence.attribution_role_part_re'), 'i', w); })) named = notes;
   if (!named.length && source.role) named = notes.filter(function (n) { return n.blind === true; });
   return named.some(function (n) {
+    if (whole && ceNoteFails(n.text)) return false;
     var c = ceNoteCounts(n.text, claim.row, want.n);
     if (want.of === null) return c.full[want.n] === true;
-    return want.n === want.of ? c.clean[want.n] === true : c.part[want.n + '/' + want.of] === true || c.full[want.n] === true;
+    return want.n === want.of ? c.full[want.n] === true : c.part[want.n + '/' + want.of] === true || c.full[want.n] === true;
   });
 }
 
@@ -1010,6 +1048,7 @@ function ceEarlierCmd(claim, st, tools) {
 // and by what other agents sent, whenever it came (ceEarlierBacks, ceHelperBacks, ceAttributedBacks, ceMergedBacks). In a recap the calls are
 // earlier ones, so a test result (a `counts` row) needs the strict checks: a count its runner line, a bare one a run with no change after it.
 function ceBacked(claim, st, tools, cmds, recap) {
+  if (claim.role) return ceRoleBacks(st) ? ceOk('claim_evidence_source_ok', 'source', 'attributed') : false;
   if (claim.relayed) {
     var said = ceClaimCount(claim.quote) || ceNearCount(claim);
     return ceAttributedBacks(st, claim, said) ? ceOk('claim_evidence_source_ok', 'source', 'attributed') : false;
