@@ -1334,23 +1334,29 @@ fn child_gate_native_count_skips_a_non_executable_first_hivecontrol_as_dev_did()
     assert_eq!(native_verdict(&w, &out), "unread", "the later executable probe answered, as on dev: {out}");
 }
 
-/// The row limit the shipped Orca adapter sends with `msg.inbox`.
-fn orca_inbox_limit() -> usize {
+/// The row limit the shipped Orca adapter sends with `op`.
+fn orca_limit(op: &str) -> usize {
     let file = std::fs::read_to_string(crate::common::plugin_root().join("engine/defaults/harness/orca.toml")).unwrap();
     let doc: toml::Table = toml::from_str(&file).unwrap();
-    usize::try_from(doc["ops"]["msg.inbox"]["defaults"]["limit"].as_integer().unwrap()).unwrap()
+    usize::try_from(doc["ops"][op]["defaults"]["limit"].as_integer().unwrap()).unwrap()
 }
 
 /// The child gate's Stop under the real shipped Orca adapter: the host role lookup is a fixture and the CLI a stub that serves the mailbox
-/// `address` in one `mode`. `identity` is the session's own variable. Returns the answer and the CLI calls made.
+/// `address` in one `mode`. The stub also answers the gate's lookups of a report sent by Orca mail (devswarm_gates.sw_orca_mail): the child,
+/// its parent workspace and no mail between them, so the report is owed; in mode `down` every call fails. `identity` is the session's own
+/// variable. Returns the answer and the CLI calls made.
 fn orca_child_stop(w: &World, identity: (&str, &str), address: &str, mode: &str) -> (String, Vec<String>) {
     use std::os::unix::fs::PermissionsExt;
-    w.fixture("ah.harness.cached = function () { return {cold:false, role:'child', identity:{workspace_id:'child'}, workspaceId:'child'}; };");
+    // the lookups share one time budget: raised, so a loaded host cannot turn "no report" into an unknown answer
+    w.fixture(
+        "ah.harness.cached = function () { return {cold:false, role:'child', identity:{workspace_id:'child'}, workspaceId:'child'}; };\n\
+         var cfgNum = ah.cfgNum; ah.cfgNum = function (key) { return key === 'devswarm_gates.cg_orca_mail_budget_ms' ? 20000 : cfgNum(key); };",
+    );
     if !w.home.join(".anti-hall/devswarm/workspaces/child.json").exists() {
         w.write(".anti-hall/devswarm/workspaces/child.json", json!({}));
     }
     let (bin, log, page) = (w.home.join("orca"), w.home.join("calls"), w.home.join("page.json"));
-    let limit = orca_inbox_limit();
+    let (limit, log_limit) = (orca_limit("msg.inbox"), orca_limit("msg.log"));
     let rows = match mode {
         "unread" => vec![json!({"handled": false})],
         "read" => vec![json!({"handled": true})],
@@ -1360,13 +1366,23 @@ fn orca_child_stop(w: &World, identity: (&str, &str), address: &str, mode: &str)
         _ => vec![],
     };
     std::fs::write(&page, json!({"ok": true, "result": {"messages": rows}}).to_string()).unwrap();
+    let ok = |result: Value| json!({"ok": true, "result": result}).to_string();
+    let agents =
+        ok(json!({"agents": [{"orcaSessionId": "child-chat", "worktreeId": "repo::/child"}, {"orcaSessionId": "parent-chat", "worktreeId": "repo::/main"}]}));
+    let terminals = ok(json!({"terminals": [{"handle": "terminal", "worktreeId": "repo::/child"}]}));
+    let worktree = ok(json!({"worktree": {"id": "repo::/child", "isMainWorktree": false, "parentWorktreeId": "repo::/main", "lineage": null}}));
     ah_engine::discard::harmless(std::fs::remove_file(&log)); // keep: each Stop logs its own calls
     std::fs::write(
         &bin,
         format!(
             r#"#!/bin/sh
 echo "$*" >> '{}'
+[ '{mode}' = down ] && exit 1
 case "$*" in
+  'agent list --json') echo '{agents}';;
+  'terminal list --json') echo '{terminals}';;
+  'worktree show --worktree repo::/child --json') echo '{worktree}';;
+  'orchestration inbox --limit {log_limit} --full --json') echo '{{"ok":true,"result":{{"messages":[]}}}}';;
   'orchestration inbox --terminal {address} --limit {limit} --json')
     [ '{mode}' = failed ] && exit 1
     /bin/cat '{}';;
@@ -1417,7 +1433,7 @@ fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
     ] {
         let w = World::new(&format!("orca-inbox-{}-{mode}", identity.0));
         let (out, calls) = orca_child_stop(&w, identity, address, mode);
-        let mut expected = vec![format!("orchestration inbox --terminal {address} --limit {} --json", orca_inbox_limit())];
+        let mut expected = vec![format!("orchestration inbox --terminal {address} --limit {} --json", orca_limit("msg.inbox"))];
         if fallback {
             expected.push(format!("orchestration check --peek --terminal {address} --json"));
         }
@@ -1476,7 +1492,8 @@ fn harness_orca_child_block_names_the_check_that_clears_its_own_native_mail() {
 }
 
 /// A failing inbox probe is said once, also beside a missing report: the second Stop names the report alone, in the headline and in the
-/// text, and the third is let through (devswarm_gates.cg_native_unknown_cap 1, cg_max_blocks 2).
+/// text, and the third is let through (devswarm_gates.cg_native_unknown_cap 1, cg_max_blocks 2). When every host call fails, whether a report
+/// was mailed is unknown too, and that never holds the report duty: only the unreadable inbox is named, once.
 #[test]
 fn harness_orca_child_block_names_only_the_duties_with_budget_left() {
     let w = World::new("orca-spent-duty");
@@ -1490,4 +1507,13 @@ fn harness_orca_child_block_names_only_the_duties_with_budget_left() {
     assert!(details.contains("Heartbeat: before you stop") && !details.contains("NATIVE unread count is UNKNOWN"), "{details}");
     let third = stop();
     assert!(!third.contains("decision"), "both budgets are spent: {third}");
+
+    let w = World::new("orca-host-down");
+    let stop = || orca_child_stop(&w, ("ORCA_AGENT_SESSION_ID", "child-chat"), "orca_session_id:child-chat", "down");
+    let (first, calls) = stop();
+    assert!(first.contains("workspace duty unfinished: inbox state unreadable."), "{first}");
+    let inbox = format!("orchestration inbox --terminal orca_session_id:child-chat --limit {} --json", orca_limit("msg.inbox"));
+    assert_eq!(calls, ["agent list --json", inbox.as_str()], "the first failed lookup ends the lookups");
+    let second = stop().0;
+    assert!(!second.contains("decision"), "an unknown report is not owed: {second}");
 }
