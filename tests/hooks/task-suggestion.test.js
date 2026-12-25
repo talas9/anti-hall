@@ -6,6 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const { ENGINE, engineConfig } = require('./engine-config.js');
+const { libObject } = require('./support/engine-host.js');
 
 const cfg = engineConfig();
 const SUBJECT_MAX = 60;
@@ -38,6 +39,7 @@ function context() {
     },
     ho: { sanitize: (s) => s },
   });
+  vm.runInContext(libObject('lib/60-guards.js', 'taskStore'), ctx);
   vm.runInContext(fs.readFileSync(path.join(ENGINE, 'logic/tasklist-hygiene.js'), 'utf8'), ctx);
   ctx.liveTasks = [];
   const store = (sid) => '/r/' + cfg['task_window.store_dir'].join('/') + '/' + sid + '.json';
@@ -556,4 +558,25 @@ test('T-1184: an untagged subject carrying a saved number is told that row first
   cut.seed('s1', [row(9, 'Dock the ship')]);
   const long = cut.create('T-9 Investigate why the nightly import job writes duplicate rows into the ledger table');
   assert.ok(long.instead.endsWith('"' + cfg['task_window.instead_desc']) && long.extra[0].includes('ledger table'), long.instead);
+});
+
+test('T-1184: the pair guard reads the same store as the task window, at the workspace root and from a worktree', () => {
+  for (const [cwd, ownWorktreeStore] of [['/r', false], [WORKTREE, false], [WORKTREE, true]]) {
+    const h = resumedWorkspace();
+    h.seed('s1', [row(5, 'Parked', { state: 'backlog', owner: 'w1' })]);
+    const at = (top) => top + '/' + cfg['task_window.store_dir'].join('/') + '/s1.json';
+    if (ownWorktreeStore) h.files[at(WORKTREE)] = h.files[at('/r')];
+    let read = null;
+    h.ctx.tk.pairStoreRows = (st) => { read = st; return []; };
+    h.ctx.prgIsObj = h.ctx.jx.isObj;
+    vm.runInContext(fs.readFileSync(path.join(ENGINE, 'logic/task-pair-guard.js'), 'utf8'), h.ctx);
+    const kinds = [];
+    const kind = h.ctx.ah.fs.size;
+    h.ctx.ah.fs.size = (f) => { kinds.push(f); return kind(f); };
+    h.ctx.prgBacklogOwned({ session_id: 's1', cwd }, '/h');
+    const want = at(ownWorktreeStore ? WORKTREE : '/r');
+    assert.deepEqual(kinds, [want], cwd);
+    assert.equal(h.ctx.twStorePath({ cwd }, 's1').root + '/' + h.ctx.twStorePath({ cwd }, 's1').rel, want, cwd);
+    assert.equal(read.tasks[0].title, 'Parked', cwd);
+  }
 });

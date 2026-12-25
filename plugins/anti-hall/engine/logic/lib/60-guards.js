@@ -825,6 +825,32 @@ var holdClock = {
   },
 };
 
+// Where a session's task store is (task_window.store_dir), for every script that reads or writes it, so they never differ (T-1184).
+var taskStore = {
+  // The handover this session resumed from, per its resume record: {dir, old: the predecessor's session id}, or null.
+  resumeRecord: function (sid) {
+    if (!ah.settings.bool('task_window.resume_setting')) return null;
+    var raw = ah.state.readText(ah.cfg('codex_handover.state_dir') + '/' + ah.cfg('codex_handover.resume_state_prefix') + ho.sanitize(sid) + '.json');
+    if (raw === null) return null;
+    var r = jx.parse(raw);
+    if (r.unsure || r.invalid || !jx.isObj(r.v) || typeof r.v.handoverFile !== 'string' || r.v.handoverFile.indexOf('/') < 0) return null;
+    var dir = r.v.handoverFile.slice(0, r.v.handoverFile.lastIndexOf('/')), old = dir.slice(dir.lastIndexOf('/') + 1);
+    if (old === '' || old === sid || old.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') !== old) return null;
+    return { dir: dir, old: old };
+  },
+  // The project root whose store a call from `cwd` uses, else null. A shell standing in a checkout BELOW the resumed workspace (a git
+  // worktree of it) that holds no store of this session or of its predecessor uses the store of the handover's root, so a resumed list
+  // is found from any folder of the workspace.
+  root: function (cwd, sid) {
+    var root = ah.project.repoRoot(cwd), rec = root === null ? null : taskStore.resumeRecord(sid);
+    if (rec === null) return root;
+    var dir = root + '/' + ah.cfg('task_window.store_dir').join('/') + '/';
+    if (ah.fs.kind(dir + sid + '.json') !== null || ah.fs.kind(dir + rec.old + '.json') !== null) return root;
+    var top = ah.project.repoRoot(rec.dir);
+    return top !== null && root.indexOf(top + '/') === 0 ? top : root;
+  }
+};
+
 var tk = {
   // A TUI in an Orca pane has its own task list. Only apply the Orca mode to
   // chat, even when the pane inherited its parent chat's session id.
