@@ -1424,7 +1424,8 @@ var roles = {
       }
       first = first && carry.indexOf(t) >= 0;
     }
-    return last === null || last.subst ? null : last.at;
+    // a substitution still open holds the loop or group, and the command around it counts too
+    return last === null || last.subst || open.some(function (o) { return o.subst; }) ? null : last.at;
   },
   // The heredoc spans of `cmd` grouped by the opener line they share (their bodies follow one another), last group first:
   // { b: where the first body starts, end: where the last one ends, spans: by body end }.

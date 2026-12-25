@@ -148,3 +148,10 @@ test('a body put into a variable that a shell is given runs', () => {
   }
   text(`MSG=$(cat <<EOF\nmake test\nEOF\n)\ngit commit -m "$MSG"; bash test.sh\n`);
 });
+
+test('a loop or group inside an open substitution keeps the command around it', () => {
+  for (const cmd of [
+    "eval $({ cat; } <<'EOF'\nmake test\nEOF\n)", "bash <(while read l; do echo $l; done <<'EOF'\nmake test\nEOF\n)",
+    "bash <(\nwhile read l; do echo $l; done <<'EOF'\nmake test\nEOF\n)",
+  ]) assert.equal(ctx.roles.heredocJudged(cmd, 0), cmd, cmd);
+});
