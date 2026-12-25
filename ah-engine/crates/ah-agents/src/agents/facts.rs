@@ -426,10 +426,11 @@ fn task_ends(a: &mut Agent, content: Option<&Value>, ts: u64) {
             a.exited.push((id.to_string(), ts));
             // PR #472: a background check or shell write earns its HARD outcome only now, when it ended with success
             let call = a.bg_starts.remove(id);
-            if let Some((check, writes)) = a.bg_outcomes.remove(id)
+            if let Some((check, mut writes)) = a.bg_outcomes.remove(id)
                 && let Some((start, dir)) = call
                 && defaults::raw("agent_tracker.bg_success_statuses").strings().iter().any(|w| w.eq_ignore_ascii_case(st))
             {
+                writes.retain(|w| !(a.report_only && is_report(w) && !file_long(w)));
                 hard_outcome(a, check, &writes, start, &dir);
             }
         }
@@ -614,7 +615,10 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         a.edits += 1;
         let path = str_of(&input, tr("file_path"));
         if !path.is_empty() && !a.files.iter().any(|f| f == path) {
-            a.progress += if pat("report_path").is_some_and(|r| r.is_match(path)) { weight("report_file").max(weight("file")) } else { weight("file") };
+            // T-1180: a new report file shorter than a report is no outcome of a paused report-only agent: it would end the pause
+            if !(a.report_only && is_report(path) && !report_long(&written_text(&input))) {
+                a.progress += if pat("report_path").is_some_and(|r| r.is_match(path)) { weight("report_file").max(weight("file")) } else { weight("file") };
+            }
             push_ring(&mut a.files, path.to_string(), lim("files_max"));
         }
         // T-1180: the report a paused report-only agent was asked for counts at its result, a rewritten one too
@@ -930,6 +934,10 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
         a.reports += 1;
         a.progress += weight("agent_result");
     }
+    // T-1180: a paused report-only agent's shell write of a report file is an outcome only as its report: the shell's new-file credit
+    // would end the pause for a report of any length (a background launch is measured again when it ends, task_ends)
+    let no_report = a.report_only && !(if p.bg { p.class == "report_file" } else { filed });
+    let writes: Vec<String> = p.writes.iter().filter(|w| !(no_report && is_report(w))).cloned().collect();
     if p.bg
         && !failed
         && let Some(id) = pat("bg_started").and_then(|r| r.captures(&text).and_then(|c| c.get(1).map(|m| m.as_str().to_string())))
@@ -943,7 +951,7 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
         }
         // a task backgrounded inside the task as well (a top-level `&`) ends when its launching shell does: no outcome waits for it
         if !p.amp && (p.class == "check" || !p.writes.is_empty()) {
-            a.bg_outcomes.insert(id.clone(), (p.class == "check", p.writes.clone()));
+            a.bg_outcomes.insert(id.clone(), (p.class == "check", writes.clone()));
             a.bg_starts.insert(id.clone(), (p.ts, p.cwd.clone()));
         }
         // a background command that is no build, test, check, probe or write is counted on its own: a chain of them spends the cap of
@@ -982,7 +990,7 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
         a.changes += 1;
     }
     let om = defaults::raw("agent_tracker.outcome_metric");
-    let hard = !p.bg && !p.amp && hard_outcome(a, p.class == "check", &p.writes, p.ts, &p.cwd);
+    let hard = !p.bg && !p.amp && hard_outcome(a, p.class == "check", &writes, p.ts, &p.cwd);
     if !hard && (p.class == "probe" || p.class == "check" || !p.writes.is_empty()) {
         push_ring(&mut a.soft_ts, ts, lim("loop_window"));
         episode_event(a, ts);
