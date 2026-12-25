@@ -470,3 +470,45 @@ test('T-1184: a subject without a priority tag is told the saved row of the numb
   assert.equal(h.create(saved(9, 'Dock the ship')), null);
   assert.equal(told(h.create('A new title')), saved(3, 'Ship the report'), 'a new title while rows are unloaded is still refused');
 });
+
+// A workspace at /r with a git worktree below it, and another repository beside it.
+const WORKTREE = '/r/.anti-hall/wt/x';
+function resumedWorkspace() {
+  const h = context();
+  h.ctx.ah.project.repoRoot = (d) => [WORKTREE, '/other'].find((top) => d === top || d.startsWith(top + '/')) || '/r';
+  h.files[cfg['codex_handover.state_dir'] + '/' + cfg['codex_handover.resume_state_prefix'] + 's1.json'] = JSON.stringify({ handoverFile: '/r/.anti-hall/handovers/d/old/HANDOVER.md' });
+  h.from = (cwd, subject) => h.ctx.twPre({ session_id: 's1', transcript_path: '/t', cwd }, 'TaskCreate', { subject });
+  h.stores = () => Object.keys(h.files).filter((f) => f.endsWith('/s1.json') && f.includes('/' + cfg['task_window.store_dir'].join('/') + '/')).sort();
+  return h;
+}
+const AT_ROOT = '/r/' + cfg['task_window.store_dir'].join('/') + '/s1.json';
+
+test('T-1184: a shell in a worktree below the resumed workspace uses the workspace store', () => {
+  const h = resumedWorkspace();
+  h.seed('old', [row(5, 'Saved one', { state: 'window' }), row(6, 'Saved two', { state: 'window' })]);
+  assert.equal(h.from(WORKTREE, saved(5, 'Saved one')), null);
+  assert.equal(h.from('/r', saved(6, 'Saved two')), null);
+  assert.equal(h.from(WORKTREE, 'T-9 [P1] New'), null);
+  assert.deepEqual(h.stores(), [AT_ROOT]);
+  assert.deepEqual(h.saved('s1').tasks.map((t) => t.n), [5, 6, 9]);
+});
+
+test('T-1184: a list that was really not imported is still refused, from the root and from the worktree', () => {
+  const h = resumedWorkspace();
+  h.files['/r/.anti-hall/handovers/d/old/state.md'] = '## Task list snapshot\n| id | subject |\n| --- | --- |\n| 1 | T-1 [P1] Old work |\n';
+  for (const cwd of ['/r', WORKTREE]) assert.ok(h.from(cwd, 'T-9 [P1] New').what.includes('not imported'), cwd);
+  assert.deepEqual(h.stores(), []);
+});
+
+test('T-1184: a checkout that has its own store, or is not below the workspace, keeps its own', () => {
+  const own = resumedWorkspace();
+  const at = (top, sid) => top + '/' + cfg['task_window.store_dir'].join('/') + '/' + sid + '.json';
+  own.seed('old', [row(5, 'Saved one', { state: 'window' })]);
+  own.files[at(WORKTREE, 's1')] = JSON.stringify({ format: cfg['task_window.store_format'], session: 's1', tasks: [] });
+  assert.equal(own.from(WORKTREE, 'T-9 [P1] New'), null);
+  assert.deepEqual(own.stores(), [at(WORKTREE, 's1')]);
+  const other = resumedWorkspace();
+  other.seed('old', [row(5, 'Saved one', { state: 'window' })]);
+  assert.equal(other.from('/other', 'T-9 [P1] New'), null);
+  assert.deepEqual(other.stores(), [at('/other', 's1')]);
+});

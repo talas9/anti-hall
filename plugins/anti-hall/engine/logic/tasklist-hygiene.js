@@ -230,10 +230,34 @@ function twLive(p) {
   return r.tasks.filter(function (t) { return twNative(t.id); });
 }
 
+// The handover this session resumed from, per its resume record: {file, dir, old: the predecessor's session id}, or null.
+function twResumeRecord(sid) {
+  if (!ah.settings.bool('task_window.resume_setting')) return null;
+  var raw = ah.state.readText(ah.cfg('codex_handover.state_dir') + '/' + ah.cfg('codex_handover.resume_state_prefix') + ho.sanitize(sid) + '.json');
+  if (raw === null) return null;
+  var r = jx.parse(raw);
+  if (r.unsure || r.invalid || !jx.isObj(r.v) || typeof r.v.handoverFile !== 'string' || r.v.handoverFile.indexOf('/') < 0) return null;
+  var dir = r.v.handoverFile.slice(0, r.v.handoverFile.lastIndexOf('/')), old = dir.slice(dir.lastIndexOf('/') + 1);
+  if (old === '' || old === sid || old.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') !== old) return null;
+  return { dir: dir, old: old };
+}
+
+// T-1184: a shell standing in a checkout BELOW the resumed workspace (a git worktree of it) that holds no store of this session or of
+// its predecessor uses the store of the handover's root, so a resumed list is found from any folder of the workspace.
+function twHandoverRoot(root, sid) {
+  var rec = twResumeRecord(sid);
+  if (rec === null) return root;
+  var dir = root + '/' + twC('store_dir').join('/') + '/';
+  if (ah.fs.kind(dir + sid + '.json') !== null || ah.fs.kind(dir + rec.old + '.json') !== null) return root;
+  var top = ah.project.repoRoot(rec.dir);
+  return top !== null && root.indexOf(top + '/') === 0 ? top : root;
+}
+
 // {root, rel} of the session's store, or null (no absolute working directory, no project root, no usable session id).
 function twStorePath(p, sid) {
   if (sid === '' || typeof p.cwd !== 'string' || p.cwd.charAt(0) !== '/') return null;
   var root = ah.project.repoRoot(p.cwd);
+  if (root !== null) root = twHandoverRoot(root, sid);
   // GH #1331: a root that is not the home and holds no git entry has no store (the host refuses every write there, state.dead_root)
   if (root !== null && !tk.storeLive(root, ah.home())) { twMetric('dead_root'); return null; }
   return root === null ? null : { root: root, rel: twC('store_dir').join('/') + '/' + sid + '.json' };
@@ -593,13 +617,9 @@ function twSaveRow(st, pr, state, extra, now, live) {
 // The resume check of a session with no store yet: the predecessor's store (adopted), or the predecessor's markdown snapshot (to be
 // imported by tasks-reconcile). {adopt: store} | {importPath} | null.
 function twResume(sp, sid, now) {
-  if (!ah.settings.bool('task_window.resume_setting')) return null;
-  var raw = ah.state.readText(ah.cfg('codex_handover.state_dir') + '/' + ah.cfg('codex_handover.resume_state_prefix') + ho.sanitize(sid) + '.json');
-  if (raw === null) return null;
-  var r = jx.parse(raw);
-  if (r.unsure || r.invalid || !jx.isObj(r.v) || typeof r.v.handoverFile !== 'string' || r.v.handoverFile.indexOf('/') < 0) return null;
-  var dir = r.v.handoverFile.slice(0, r.v.handoverFile.lastIndexOf('/')), old = dir.slice(dir.lastIndexOf('/') + 1);
-  if (old === '' || old === sid || old.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') !== old) return null;
+  var rec = twResumeRecord(sid);
+  if (rec === null) return null;
+  var dir = rec.dir, old = rec.old;
   var prev = twReadAbs(sp.root + '/' + twC('store_dir').join('/') + '/' + old + '.json', old);
   if (prev !== null && !prev.absent) {
     var S = twStates(), st = twNew(sid);
