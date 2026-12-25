@@ -181,6 +181,10 @@ value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {
 doc = "Hard advisory for a report-only agent (a read-only role, see burn.msg_soft_readonly, or one whose repositories are all clean, T-1180), which has nothing to commit: delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Its tool calls are paused except status and its report: report findings so far, stop."
 
+[burn.msg_hard_final]
+doc = "burn.msg_hard_readonly for a type in burn.final_reply_types, which can neither send nor write a report. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Its tool calls are paused except status: end now, the final reply is the report."
+
 [burn.msg_hard_withheld_readonly]
 doc = "Hard advisory of a report-only agent (burn.msg_hard_readonly) while the pause is withheld because a build is still in flight (burn.doubt): the read-only twin of burn.msg_hard_withheld. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build, test or background command is still running or it just produced output, so its tool calls are not paused yet; report findings soon."
@@ -220,6 +224,18 @@ value = "SendMessage your findings to `main`, or write them to reports/<name>.md
 [burn.msg_allowed_report]
 doc = "Allowed line of the block for a report-only agent (burn.msg_instead_report), saved in the details: what stays possible while the breaker holds."
 value = "SendMessage (a report to your lead of at least 80 characters lifts the pause), a report written to a reports/, scratchpad/ or .anti-hall/handovers, history or progress file (lifts it too, from the same 80 characters), the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd, git status/log/diff/show, read-only gh checks, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
+
+[burn.final_reply_types]
+doc = "Launch types (the part after any plugin prefix, case-insensitive) of the role agents whose tool list holds no message or write tool (Read, Grep, Glob, Bash): their final reply is the report. A paused one is told to end now (burn.msg_instead_final, burn.msg_allowed_final, burn.msg_hard_final), never to send or write. The tracker marks the pause marker with final_reply."
+value = ["AH-reviewer", "AH-critic", "AH-auditor", "AH-investigator", "AH-verifier"]
+
+[burn.msg_instead_final]
+doc = "What to do instead for a report-only agent of a type in burn.final_reply_types (marker field final_reply): end the run, the final reply is the report. Shown whole in the block, so at most 115 characters."
+value = "end now: your final reply is the report. Give your findings so far in it."
+
+[burn.msg_allowed_final]
+doc = "Allowed line of the block for burn.msg_instead_final, saved in the details: what stays possible while the breaker holds."
+value = "your final reply, the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd, git status/log/diff/show, read-only gh checks, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
 
 [burn.msg_override]
 doc = "How the user can lift the block (shown on the last line)."

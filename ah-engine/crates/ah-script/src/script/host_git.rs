@@ -65,11 +65,24 @@ pub fn commit_dir(cwd: &str, cmd: &str, home: Option<&Path>) -> Option<PathBuf> 
 
 /// The directory of one command when it is a git commit (`Some(None)`: one whose directory is not known), else None.
 fn commit_in(run: super::shell_runs::Run, home: Option<&Path>) -> Option<Option<PathBuf>> {
+    let (sub, at) = git_call(&run, home)?;
+    (sub == cfg().str_field("commit_word")).then_some(at)
+}
+
+/// The directory one command works in: for git, where its `-C` options lead from there; else its own. `None`: not known.
+pub fn run_dir(run: &super::shell_runs::Run, home: Option<&Path>) -> Option<PathBuf> {
+    match git_call(run, home) {
+        Some((_, at)) => at,
+        None => run.dir.clone(),
+    }
+}
+
+/// A git command's subcommand and the directory it runs in (`None`: not known), else None (not git, or no subcommand).
+fn git_call<'r>(run: &'r super::shell_runs::Run, home: Option<&Path>) -> Option<(&'r str, Option<PathBuf>)> {
     let (cf, rs) = (defaults::raw("agent_tracker.cd_follow"), cfg());
     let (homes, deny) = (list(cf, "home"), cf.str_field("non_literal"));
-    let (word, dir_flag, opt_args, elsewhere) =
-        (rs.str_field("commit_word"), rs.str_field("dir_flag"), list(rs, "git_opts_with_value"), list(rs, "elsewhere_opts"));
-    let mut at = run.dir;
+    let (dir_flag, opt_args, elsewhere) = (rs.str_field("dir_flag"), list(rs, "git_opts_with_value"), list(rs, "elsewhere_opts"));
+    let mut at = run.dir.clone();
     let mut w = run.words.iter().map(String::as_str);
     if w.next() != Some(rs.str_field("git")) {
         return None;
@@ -83,7 +96,7 @@ fn commit_in(run: super::shell_runs::Run, home: Option<&Path>) -> Option<Option<
         } else if t.starts_with('-') {
             lost |= elsewhere.contains(&t.split('=').next().unwrap_or(t));
         } else {
-            return (t == word).then_some(at.filter(|_| !lost));
+            return Some((t, at.filter(|_| !lost)));
         }
     }
     None

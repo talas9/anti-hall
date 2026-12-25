@@ -2,7 +2,7 @@
 // (ah-engine, src/agents/signals.rs) keeps the hard burn flag of an agent that spent burn.hard_tokens_no_outcome tokens since its last
 // commit, finished step, passing check or new file, and mirrors it in <state>/agent-tracker/breaker/<agent key>.json. While that marker
 // is fresh this check blocks the SUBAGENT's tool calls except a lone commit or restore (burn.exempt, any message form), push, status and read-only inspection commands (grep, rg, ls, cat, head, tail, wc, git log/diff/show) and SendMessage (its report); the main
-// session is never blocked (no agent_id in its payload). An anti-hall report (burn.dogfood_bash_re, burn.dogfood_path) always passes and never lifts it. A marker with report_only (T-1180: a read-only role, or nothing left to commit) asks for the report instead of a commit. The marker is removed by the tracker when the agent produces an outcome, and at once by this check for a report write, a report-only agent's report to its lead and for the PostToolUse result of a successful commit (burn.post, #1531); a commit passes per call before it lands (PR #472).
+// session is never blocked (no agent_id in its payload). An anti-hall report (burn.dogfood_bash_re, burn.dogfood_path) always passes and never lifts it. A marker with report_only (T-1180: a read-only role, or nothing left to commit) asks for the report instead of a commit; with final_reply (burn.final_reply_types) it says to end, the final reply being the report. The marker is removed by the tracker when the agent produces an outcome, and at once by this check for a report write, a report-only agent's report to its lead and for the PostToolUse result of a successful commit (burn.post, #1531); a commit passes per call before it lands (PR #472).
 // Every name, number, pattern and text is in burn.toml. A Bash judge says yes only to a shape it fully parsed; an error while judging is
 // classification doubt and allows the call (GH #458), as a crash of the script itself does (script.failure_mode_by_check). A commit in any
 // form (the heredoc message too) and the restore class (burn.restore_bash_res) are never paused.
@@ -427,14 +427,15 @@ function bbRedirected(cmd) {
 
 // The block of a report-only agent (marker field report_only, T-1180). Not text.detailsMessage: that always shows the short commit order of
 // guardkit.brief_instead. The details file has its own key, so it never overwrites the commit order saved for another agent of the session.
-function bbReportOrder(what, sid) {
+// `final` (marker field final_reply): the agent's role has no tool to send or write a report, so it is told to end.
+function bbReportOrder(what, sid, final) {
   var guard = ah.cfg('burn.guard_name'), msg = {
     what: what,
     why: ah.cfg('burn.msg_why'),
-    instead: ah.cfg('burn.msg_instead_report'),
-    allowed: ah.cfg('burn.msg_allowed_report'),
+    instead: ah.cfg(final ? 'burn.msg_instead_final' : 'burn.msg_instead_report'),
+    allowed: ah.cfg(final ? 'burn.msg_allowed_final' : 'burn.msg_allowed_report'),
     override: ah.cfg('burn.msg_override'),
-    detailsKey: 'report',
+    detailsKey: final ? 'final' : 'report',
   };
   return text.message('block', guard, Object.assign({}, msg, { skipSave: true, savedDetails: text.saveDetails(guard, msg, sid) }), sid);
 }
@@ -497,7 +498,7 @@ function decide(p, opts, event) {
   var what = m.source === 'waste'
     ? text.render(ah.cfg('burn.msg_what_waste'), { score: String(m.score), hard: String(m.hard), tokens: String(m.tokens_text), reason: String(m.reason) })
     : text.render(ah.cfg('burn.msg_what'), { tokens: String(m.tokens_text !== undefined ? m.tokens_text : m.tokens) });
-  var reason = m.report_only === true ? bbReportOrder(what, p.session_id) : text.detailsMessage('block', ah.cfg('burn.guard_name'), {
+  var reason = m.report_only === true ? bbReportOrder(what, p.session_id, m.final_reply === true) : text.detailsMessage('block', ah.cfg('burn.guard_name'), {
     what: what,
     why: ah.cfg('burn.msg_why'),
     instead: ah.cfg('burn.msg_instead'),

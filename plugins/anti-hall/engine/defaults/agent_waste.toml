@@ -57,6 +57,10 @@ value = "lifetime: {commits} commits, {checks} passing checks, {steps} steps don
 doc = "Headings-free section names of the evidence pack sent to the judge (must match the sections of evidence.cfg.agentWaste)."
 value = { goal = "goal", calls = "tool_calls", outcomes = "outcomes", signals = "signals" }
 
+[msg.agent_waste_final]
+doc = "msg.agent_waste for a launch type in burn.final_reply_types, which has nothing to commit and no tool to hand work over. Same placeholders."
+value = "agent tracker: {kind} {agent} is spending tokens without matching outcomes (waste score {score}, {source}: {verdict}) over the last {window}: {reason}. Stop re-reading and polling; end now, the final reply is the report."
+
 [msg.agent_waste]
 doc = "Advisory: an agent spends tokens without matching outcomes. Placeholders: {agent}, {kind}, {score}, {source} (judge or formula), {verdict}, {window}, {reason}."
 value = "agent tracker: {kind} {agent} is spending tokens without matching outcomes (waste score {score}, {source}: {verdict}) over the last {window}: {reason}. Commit or finish a step, stop re-reading and polling, or hand the work over."

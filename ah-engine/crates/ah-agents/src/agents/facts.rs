@@ -92,6 +92,7 @@ pub(super) fn ingest_open(a: &mut Agent, now: u64, mut f: &std::fs::File, len: u
     }
     if a.offset == 0 {
         a.transcript_from_start = true;
+        a.ran_in.get_or_insert_with(Vec::new);
     }
     let mut start = a.offset;
     let mut skip_first = false;
@@ -555,6 +556,15 @@ fn report_long(text: &str) -> bool {
     text.trim().chars().count() >= min
 }
 
+/// The words a redirect of `segment` writes to `path`: what stands before the redirect's last `>`, without the program and the quotes
+/// (`bbRedirected` in burn-breaker.js), so the length of the path is never counted.
+fn redirected(segment: &str, path: &str) -> String {
+    let before = segment.rfind(path).and_then(|at| segment.get(..at)).unwrap_or_default();
+    let before = before.rfind('>').and_then(|at| before.get(..at)).unwrap_or_default();
+    let before = before.strip_suffix('>').unwrap_or(before).trim_start();
+    before.find(char::is_whitespace).and_then(|at| before.get(at..)).unwrap_or_default().chars().filter(|c| !matches!(*c, '\'' | '"')).collect()
+}
+
 /// The text an edit tool's input writes (`burn.report_content_fields`; a list of edits holds the same fields).
 fn written_text(input: &Value) -> String {
     let fields = defaults::raw("burn.report_content_fields").strings();
@@ -664,8 +674,9 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         // the commit and the test class and of the directory a commit runs in
         let base = if cwd.is_empty() { a.cwd.as_str() } else { cwd };
         let home = crate::bootstrap::owner_home();
-        let runs: Vec<String> = crate::script::shell_runs::runs(raw_cmd, base, home.as_deref()).iter().map(crate::script::shell_runs::Run::line).collect();
-        let run_hit = |k: &str| pat(k).is_some_and(|r| runs.iter().any(|s| r.is_match(s)));
+        let runs = crate::script::shell_runs::runs(raw_cmd, base, home.as_deref());
+        let lines: Vec<String> = runs.iter().map(crate::script::shell_runs::Run::line).collect();
+        let run_hit = |k: &str| pat(k).is_some_and(|r| lines.iter().any(|s| r.is_match(s)));
         if run_hit("commit") {
             class = "commit".into();
             // where the commit runs (its `cd`s and `git -C` followed): its HEAD tree decides the credit at the result (PR #1533)
@@ -698,6 +709,8 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         let deny = cf.str_field("non_literal");
         let homes = cf.get("home").map(V::strings).unwrap_or_default();
         let mut dir = (!base.is_empty()).then(|| std::path::PathBuf::from(base));
+        // whether the words one redirect puts into a report file are as long as a report
+        let mut appended_long = false;
         for (i, s) in segs.iter().enumerate() {
             let toks = crate::script::host_shell::tokenize(s);
             let head = toks.first().map_or("", String::as_str);
@@ -711,15 +724,28 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
             }
             for w in shell_writes(s) {
                 let p = std::path::Path::new(&w);
+                let named = w.clone();
                 let w = if p.is_absolute() { w.clone() } else { dir.as_ref().map_or(w.clone(), |d| d.join(p).to_string_lossy().into_owned()) };
+                appended_long |= is_report(&w) && report_long(&redirected(s, &named));
                 if !writes.contains(&w) {
                     writes.push(w);
                 }
             }
         }
+        // where each command ran and what it wrote, whatever the call's result: a failed or background one changes files too
+        if let Some(ran) = a.ran_in.as_mut() {
+            let dirs = runs
+                .iter()
+                .map(|r| crate::script::host_git::run_dir(r, home.as_deref()).map_or_else(|| base.to_string(), |d| d.to_string_lossy().into_owned()));
+            for p in dirs.chain(writes.iter().cloned()) {
+                if !ran.contains(&p) {
+                    push_ring(ran, p, lim("files_max"));
+                }
+            }
+        }
         // T-1180: the same report written by the shell (its file is checked at the result)
-        // an append adds what its command says, whatever the file held before: the command itself must be that long
-        if class.is_empty() && !amp && a.report_only && writes.iter().any(|w| is_report(w)) && (!raw_cmd.contains(">>") || report_long(raw_cmd)) {
+        // an append adds what its command says, whatever the file held before: the words it redirects must be that long
+        if class.is_empty() && !amp && a.report_only && writes.iter().any(|w| is_report(w)) && (!raw_cmd.contains(">>") || appended_long) {
             class = "report_file".into();
         }
         // the directory the call ran in once its `cd`s are followed (else the transcript's): its repository's state decides HARD credit

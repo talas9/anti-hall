@@ -938,10 +938,37 @@ fn t1180_a_pause_asks_for_a_report_only_when_nothing_is_left_to_commit() {
         let f = a.flags.get("burn_hard").expect("the hard flag");
         let said = signals::text_for_tests(a, "burn_hard", f, n);
         assert_eq!(said.contains("commit what works"), !want, "{tag}: {said}");
-        assert_eq!(said.contains("report findings so far"), want, "{tag}: {said}");
+        // a role with no send or write tool (burn.final_reply_types) is told to end instead
+        let order = if tag == "critic" { "the final reply is the report" } else { "report findings so far" };
+        assert_eq!(said.contains(order), want, "{tag}: {said}");
         // the soft line reads no repository: only the role decides its text
         let soft = signals::text_for_tests(a, "burn_soft", f, n);
         assert_eq!(soft.contains("Commit what works"), cwd == clean || tag == "nowhere", "{tag}: {soft}");
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+}
+
+/// A role with no send or write tool (burn.final_reply_types) is marked so and told to end; a general worker with a clean repository,
+/// whatever its name, is not.
+#[test]
+fn rv8_a_paused_role_with_no_send_tool_is_told_to_end() {
+    let w = work_repo("rv8-final");
+    let clean = w.to_string_lossy().into_owned();
+    for (tag, meta, want) in [
+        ("critic", json!({"description": "worker one", "agentType": "anti-hall:AH-critic"}), true),
+        ("verifier", json!({"description": "worker one", "agentType": "AH-verifier"}), true),
+        ("worker", json!({"description": "review the fixes"}), false),
+    ] {
+        let h = home(&format!("rv8-{tag}"));
+        let (_, marker, st, n) = burned_child(&h, &clean, &meta);
+        let body: Value = serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+        assert_eq!(body["final_reply"].as_bool(), Some(want), "{tag}");
+        let a = agent(&st, "abc");
+        let said = signals::text_for_tests(a, "burn_hard", a.flags.get("burn_hard").expect("the hard flag"), n);
+        assert_eq!(said.contains("the final reply is the report"), want, "{tag}: {said}");
+        let waste = signals::text_for_tests(a, "agent_waste", &Flag::default(), n);
+        assert_eq!(waste.contains("the final reply is the report"), want, "{tag}: {waste}");
+        assert_eq!(waste.contains("hand the work over"), !want, "{tag}: {waste}");
     }
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
@@ -1044,10 +1071,10 @@ fn rv1_a_place_that_does_not_answer_is_not_clean() {
     crate::fsgate::test_place(&held, &pipe);
     let file = |w: &Path| [w.join("tracked.txt").to_string_lossy().into_owned()];
     let began = std::time::Instant::now();
-    assert!(!repo::all_clean(file(&held).iter(), "/w", repo::clean_budget()), "no answer is not clean");
-    assert!(!repo::all_clean([].iter(), &held.to_string_lossy(), repo::clean_budget()), "nor for the directory the agent runs in");
+    assert!(!repo::all_clean(file(&held).iter(), None, "/w", repo::clean_budget()), "no answer is not clean");
+    assert!(!repo::all_clean([].iter(), None, &held.to_string_lossy(), repo::clean_budget()), "nor for the directory the agent runs in");
     assert!(began.elapsed() < std::time::Duration::from_secs(10), "the gate bounds the wait");
-    assert!(repo::all_clean(file(&free).iter(), "/w", repo::clean_budget()), "a work tree that answers is judged");
+    assert!(repo::all_clean(file(&free).iter(), None, "/w", repo::clean_budget()), "a work tree that answers is judged");
     // the answer: the held helper returns
     drop(std::fs::OpenOptions::new().read(true).write(true).open(&pipe).unwrap());
     for w in [&held, &free] {
@@ -1056,17 +1083,56 @@ fn rv1_a_place_that_does_not_answer_is_not_clean() {
     crate::discard::harmless(std::fs::remove_file(&pipe)); // keep: cleanup
 }
 
-/// Review P2: the repository the agent runs in is judged also when its touched files are in another one.
+/// The repository the agent runs in counts beside another one it worked in when a command or a write of the agent was there, or when
+/// nothing recorded can tell; a dirty one it never touched does not.
 #[test]
 fn rv2_uncommitted_work_in_the_agents_own_repository_counts_beside_a_clean_one() {
     let own = work_repo("rv2-own");
     let other = work_repo("rv2-other");
     let touched = [other.join("tracked.txt").to_string_lossy().into_owned()];
-    let cwd = own.to_string_lossy();
-    assert!(repo::all_clean(touched.iter(), &cwd, repo::clean_budget()), "both clean");
+    let cwd = own.to_string_lossy().into_owned();
+    let there = [other.to_string_lossy().into_owned()];
+    let here = [cwd.clone()];
+    let wrote = [own.join("out.txt").to_string_lossy().into_owned()];
+    let clean = |ran: Option<&[String]>| repo::all_clean(touched.iter(), ran, &cwd, repo::clean_budget());
+    assert!(clean(None) && clean(Some(&here)), "both clean");
     std::fs::write(own.join("tracked.txt"), "uncommitted\n").unwrap();
-    assert!(!repo::all_clean(touched.iter(), &cwd, repo::clean_budget()), "work in its own repository");
-    assert!(repo::all_clean(touched.iter(), "/w", repo::clean_budget()), "a directory in no repository adds nothing");
+    assert!(!clean(None), "nothing recorded can tell");
+    assert!(!clean(Some(&here)), "a command ran there");
+    assert!(!clean(Some(&wrote)), "a write landed there");
+    assert!(clean(Some(&there)) && clean(Some(&[])), "a dirty directory the agent never touched");
+    assert!(!repo::all_clean([].iter(), Some(&there), &cwd, repo::clean_budget()), "nothing touched: its own directory is all there is");
+    assert!(repo::all_clean(touched.iter(), None, "/w", repo::clean_budget()), "a directory in no repository adds nothing");
+    for w in [&own, &other] {
+        crate::discard::harmless(std::fs::remove_dir_all(w)); // keep: cleanup
+    }
+}
+
+/// A worker started in a dirty main checkout that committed all its work in a clone is asked for its report; one whose shell command
+/// ran or wrote in the checkout keeps the commit order.
+#[test]
+fn rv9_the_start_directory_counts_only_when_the_agent_worked_there() {
+    let own = work_repo("rv9-own");
+    let other = work_repo("rv9-other");
+    std::fs::write(own.join("tracked.txt"), "uncommitted\n").unwrap();
+    let (cwd, there) = (own.to_string_lossy().into_owned(), other.to_string_lossy().into_owned());
+    for (tag, command, want) in [
+        ("clone", format!("cd {there} && git status"), true),
+        ("clone-semi", format!("cd {there}; git status"), true),
+        ("edit-here", "sed -i s/v0/v1/ tracked.txt".to_string(), false),
+        ("write-here", format!("echo x > f && cd {there} && git status"), false),
+        ("git-dir", format!("git -C {there} status"), true),
+        ("git-dir-and-here", format!("git -C {there} status && sed -i s/v0/v1/ tracked.txt"), false),
+        ("write-there-to-here", format!("cd {there} && echo x > {cwd}/f"), false),
+    ] {
+        let h = home(&format!("rv9-{tag}"));
+        let (child, marker, mut st, at) = burned_child(&h, &cwd, &json!({"description": "worker one"}));
+        st.agents.get_mut("abc").unwrap().files.push(other.join("tracked.txt").to_string_lossy().into_owned());
+        append(&child, &[tool(at + MIN, "c2", 10, "r1", "Bash", json!({"command": command})), result(at + MIN, "r1", "ok", false)]);
+        // past burn.soft_hold.hold_ms: a shell write is a soft outcome, which holds the pause off for a while
+        ticks(&h, &mut st, &[at + 2 * MIN, at + 15 * MIN]);
+        assert_eq!(marked_report_only(&marker), Some(want), "{tag}");
+    }
     for w in [&own, &other] {
         crate::discard::harmless(std::fs::remove_dir_all(w)); // keep: cleanup
     }
@@ -1100,6 +1166,33 @@ fn rv3_a_report_file_shorter_than_a_report_lifts_nothing() {
         ticks(&h, &mut st, &[at + 2 * MIN, at + 15 * MIN]);
         assert_eq!(agent(&st, "abc").waste.reset_at, 0, "{how}: the waste window goes on");
         assert_eq!(marked_report_only(&marker), Some(true), "{how}: still paused");
+    }
+}
+
+/// An append is measured by the words it redirects, never by the path or what follows it: a long path to a long report lifts nothing,
+/// and long words appended to it do.
+#[test]
+fn rv7_an_append_is_measured_without_its_path() {
+    for (how, lifts) in [("plain", false), ("stderr", false), ("cd", false), ("long", true)] {
+        let h = home(&format!("rv7-{how}"));
+        let (child, marker, mut st, at) = burned_child(&h, "/w", &json!({"description": "worker one", "agentType": "Explore"}));
+        let name = format!("{}.md", "r".repeat(100));
+        let dir = h.join("scratchpad");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(&name);
+        written(&file, FOUND, at + MIN + 1000);
+        let path = file.to_string_lossy().into_owned();
+        st.agents.get_mut("abc").unwrap().files.push(path.clone());
+        let command = match how {
+            "plain" => format!("echo x >> {path}"),
+            "stderr" => format!("echo x >> {path} 2>&1"),
+            "cd" => format!("cd {} && echo x >> {name}", dir.display()),
+            _ => format!("echo '{FOUND}' >> {path}"),
+        };
+        append(&child, &[tool(at + MIN, "c2", 10, "r1", "Bash", json!({"command": command})), result(at + MIN, "r1", "ok", false)]);
+        ticks(&h, &mut st, &[at + 2 * MIN, at + 15 * MIN]);
+        assert_eq!(agent(&st, "abc").waste.reset_at > 0, lifts, "{how}: credit");
+        assert_eq!(marker.exists(), !lifts, "{how}: pause");
     }
 }
 
@@ -5243,6 +5336,27 @@ fn an_idle_workspace_primary_and_an_orphaned_in_progress_task_count_as_dispatcha
     assert!(compliance::dispatchable(&compliance::session_tasks(&e, SID), &st2, &st2.agents[SID], e.now_ms).len() == 1);
 }
 
+/// A transcript is read after the tick takes its time, so a session writing right then has output newer than `seen`: it is working,
+/// not stuck, and keeps its task. One silent past limits.owner_quiet_ms does not.
+#[test]
+fn a_session_writing_while_the_tick_reads_it_keeps_its_task() {
+    let h = home("owner-ahead");
+    let e = env(&h, now0());
+    let quiet = lim("owner_quiet_ms");
+    let dispatched = |last_output_ms: u64| {
+        let mut st = State::default();
+        let main = Agent { id: SID.into(), kind: "main".into(), ..Default::default() };
+        let owner = Agent { id: "s2".into(), name: "w".into(), kind: "main".into(), running: true, seen: e.now_ms, last_output_ms, ..Default::default() };
+        for a in [main, owner] {
+            st.agents.insert(a.id.clone(), a);
+        }
+        let t = compliance::Task { id: "1".into(), subject: "Ship".into(), status: "in_progress".into(), owner: "w".into(), ..Default::default() };
+        !compliance::dispatchable(&[t], &st, &st.agents[SID], e.now_ms).is_empty()
+    };
+    assert!(!dispatched(e.now_ms + 1000), "output newer than the tick's time");
+    assert!(dispatched(e.now_ms - quiet - 1), "silent past the limit");
+}
+
 /// T-1170: an in-progress task owned by "main" (the session itself) is worked on while a child of the session runs. A finished agent as
 /// owner, an unknown owner, a child that really carries the name, and "main" with nothing running stay reported.
 #[test]
@@ -6993,9 +7107,10 @@ fn p951_the_waste_evidence_says_no_new_outcome_and_shows_the_lifetime_outcomes()
     let s = |t: u64, tin: u64| Sample { t, tin, tout: 0, tcr: 0, tcw: 0, tools: 0, progress: 3 };
     a.samples = vec![s(n, 0), s(n + 10 * MIN, 400_000)];
     a.progress = 3;
-    a.progress_at = n;
-    let f = Flag { since: n + 12 * MIN, base_progress: 3, text: "waste".into(), ..Flag::default() };
-    let (ev, ..) = nudge::evidence_for_tests(&a, "waste", &f, n + 12 * MIN);
+    // an outcome after the agent's start (one before it counts from the start), 12 minutes before the reading
+    a.progress_at = n + 2 * MIN;
+    let f = Flag { since: n + 14 * MIN, base_progress: 3, text: "waste".into(), ..Flag::default() };
+    let (ev, ..) = nudge::evidence_for_tests(&a, "waste", &f, n + 14 * MIN);
     assert!(ev.contains("no new outcome (last one 12m ago)") && ev.contains("3 outcomes in its lifetime"), "{ev}");
     assert!(!ev.contains("0s ago"), "{ev}");
     assert!(!ev.contains("0 outcomes"), "{ev}");

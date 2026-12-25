@@ -82,11 +82,13 @@ pub fn clean_budget() -> Duration {
     Duration::from_millis(git_and_timeout().1)
 }
 
-/// Whether nothing is left to commit (T-1180): every repository the paths `touched` are in, and the one around `cwd` (a shell command
-/// changes files no tool call names), has a clean work tree. A path in no work tree (a scratch report, a removed clone) has nothing to commit and is passed over. False
+/// Whether nothing is left to commit (T-1180): every repository the paths `touched` are in has a clean work tree, and so does the one
+/// around `cwd` when it may hold work of the agent's (a shell command changes files no tool call names): no touched path is in any
+/// repository, a path of `ran` (where its commands ran and what they wrote) is in the same work tree, or `ran` is `None` (nothing
+/// recorded can tell). A path in no work tree (a scratch report, a removed clone) has nothing to commit and is passed over. False
 /// when it cannot be judged: no repository at all, a place that does not answer (T-1181), or git missing, failing or timing out on one
 /// (`within` bounds all of them).
-pub fn all_clean<'a>(touched: impl Iterator<Item = &'a String>, cwd: &str, within: Duration) -> bool {
+pub fn all_clean<'a>(touched: impl Iterator<Item = &'a String>, ran: Option<&[String]>, cwd: &str, within: Duration) -> bool {
     let until = Instant::now() + within;
     let marker = cfg().str_field("worktree_marker");
     // whether each directory looked at holds the marker: the touched files share most of their ancestors
@@ -119,8 +121,22 @@ pub fn all_clean<'a>(touched: impl Iterator<Item = &'a String>, cwd: &str, withi
         let Some(t) = top(&cwd.join(f)) else { return false };
         tops.extend(t);
     }
-    let Some(t) = top(cwd) else { return false };
-    tops.extend(t);
+    let Some(here) = top(cwd) else { return false };
+    let mut own = tops.is_empty() || ran.is_none();
+    if let Some(here) = &here {
+        let real = std::fs::canonicalize(here).ok();
+        for p in ran.into_iter().flatten() {
+            if own {
+                break;
+            }
+            let Some(t) = top(&cwd.join(p)) else { return false };
+            // the same work tree, also when the command reached it through a link
+            own = t.is_some_and(|t| t == *here || (real.is_some() && std::fs::canonicalize(t).ok() == real));
+        }
+    }
+    if own {
+        tops.extend(here);
+    }
     // a record of the status that is no `#` header line is a change
     let clean = |out: &[u8]| out.split(|b| *b == 0).all(|r| r.is_empty() || r.starts_with(b"#"));
     !tops.is_empty() && tops.iter().all(|t| git(t, &list("status"), &[0], until).is_some_and(|(_, out)| clean(&out)))
