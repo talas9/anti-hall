@@ -54,7 +54,7 @@ doc = "Tool calls the burn-breaker check paused, by reason (burn: the token line
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
 
 [metric.burn_breaker_bypass]
-doc = "Tool calls the burn-breaker check let through while the breaker held, by kind (commit: a commit or push, per call, never a lift (PR #472); restore: the restore class; lift: a successful commit's PostToolUse result removed the marker (issue #1531); report: a report write; send: a mesh send; dogfood: an anti-hall report (burn.dogfood_bash_re, burn.dogfood_path), never a lift; tool: an always-allowed tool; inspect: another allowed command; doubt: an error while judging, allowed) (GH #458)."
+doc = "Tool calls the burn-breaker check let through while the breaker held, by kind (commit: a commit or push, per call, never a lift (PR #472); restore: the restore class; lift: a successful commit's PostToolUse result removed the marker (issue #1531); report: a report write, or a report-only agent's report to its lead; send: a mesh send; dogfood: an anti-hall report (burn.dogfood_bash_re, burn.dogfood_path), never a lift; tool: an always-allowed tool; inspect: another allowed command; doubt: an error while judging, allowed) (GH #458)."
 value = { kind = "counter", unit = "calls", labels = ["kind"] }
 
 [burn.marker_dir]
@@ -208,6 +208,14 @@ value = "commit what works, naming its directory literally: `cd /path && git com
 [burn.msg_allowed]
 doc = "Allowed line of the block: what stays possible while the breaker holds."
 value = "git commit/add/push/status/log/diff (any `git commit -m` message with plain spaces, the heredoc form too, or `-F <file>`, each with an optional `-- <literal paths>` tail; no `git -c`), restore/rollback/revert/cleanup commands, the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd (bare or by absolute path such as /usr/bin/grep, with `2>/dev/null` or a `| head`/`| cut` tail), read-only gh checks, cargo build/check/clippy, report writes, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
+
+[burn.msg_instead_report]
+doc = "What to do instead for a report-only agent (the marker field report_only, set by the tracker: a read-only role, or nothing left to commit, T-1180): only the report, whose write or send lifts the pause. Shown whole in the block, so at most 115 characters; the places it names must be in burn.report_path_res."
+value = "Send your findings to `main` with SendMessage, or write them to reports/<name>.md; either ends the pause."
+
+[burn.msg_allowed_report]
+doc = "Allowed line of the block for a report-only agent (burn.msg_instead_report), saved in the details: what stays possible while the breaker holds."
+value = "SendMessage (a report to your lead of at least 80 characters lifts the pause), a report written to a reports/, scratchpad/ or .anti-hall/handovers, history or progress file (lifts it too), the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd, git status/log/diff/show, read-only gh checks, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
 
 [burn.msg_override]
 doc = "How the user can lift the block (shown on the last line)."
