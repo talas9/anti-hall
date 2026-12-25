@@ -1057,11 +1057,11 @@ value = ["Skill", "ToolSearch", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet
 
 [ctxbudget.fresh_block_shell_allow]
 doc = "GH #1356 slice 2: the single shell commands a child past its hard ceiling may still run, to finish its order (read, commit and push what is done): the command, with quoted text taken out, must be one of these words (followed by arguments or nothing), hold nothing of ctxbudget.fresh_block_chain_re and no argument of ctxbudget.fresh_block_shell_deny or ctxbudget.fresh_block_refspec, and sed only as ctxbudget.fresh_block_sed allows."
-value = ["git status", "git log", "git diff", "git show", "git rev-parse", "git branch --show-current", "git add", "git commit", "git push", "cat", "ls", "head", "tail", "rg", "sed -n"]
+value = ["git status", "git log", "git diff", "git show", "git rev-parse", "git branch --show-current", "git add", "git commit", "git push", "cat", "ls", "head", "tail", "rg", "sed -n", "ps"]
 
 [ctxbudget.fresh_block_late_shell]
-doc = "GH #1442: the same list past the latest rotation point: only what saves finished work."
-value = ["git status", "git add", "git commit", "git push"]
+doc = "GH #1442: the same list past the latest rotation point: only what saves finished work, and ps to see what of this session still runs."
+value = ["git status", "git add", "git commit", "git push", "ps"]
 
 [ctxbudget.fresh_block_wrapper_tools]
 doc = "T-1123: Claude Code Mode's own tools. REPL runs a script whose every inner call fires PreToolUse again under its usual tool name (Bash, Write, SendMessage, ...), so this guard still checks each inner call on its own; Poll only reads the output of a script already running. Past the hard stop (and the latest rotation point) both are let through: a Code Mode session has no other tools, so refusing them leaves it no way to write its handover, mail its parent or read its inbox."
@@ -1168,8 +1168,20 @@ doc = "What the hard stop still allows, and the next step. Placeholders: {reads}
 value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; {mesh}; {report}; {dogfood}. {codemode} Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
 
 [ctxbudget.ah_block_instead_late]
-doc = "The same past the latest rotation point (clearTokens of cb.fit), where reading is refused too. Placeholders as ctxbudget.ah_block_instead."
-value = "pause all actions. Allowed now: {free}; writing the handover {file} ({writes}); one shell command at a time: {shell}; {mesh}; {report}; {dogfood}. {codemode} Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
+doc = "The same past the latest rotation point (clearTokens of cb.fit), where reading is refused too. Placeholders as ctxbudget.ah_block_instead, and {notes} (ctxbudget.ah_block_late_words)."
+value = "pause all actions. Allowed now: {free}; writing the handover {file}, {notes} ({writes}); one shell command at a time: {shell}; {mesh}; {report}; {dogfood}. {codemode} Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
+
+[ctxbudget.ah_block_brief_late]
+doc = "The visible action of the hard stop past the latest rotation point on a session the engine clears. Read is refused there, so it carries all it needs and no details link: shown whole, within guardkit.limits.order with a long handover path. Placeholders: {writes} (ctxbudget.fresh_block_write_tools), {file} (the handover: ctxbudget.ah_block_late_named where the done command already shows its path), {notes}, {stop} (ctxbudget.ah_block_late_words), {shell} (ctxbudget.fresh_block_late_shell), {done} (ctxbudget.ah_handover_done_cmd)."
+value = "pause all actions. {writes} the handover {file}, {notes}. One plain command per call, no chain, pipe or redirection: {shell}. {stop}. Then run `{done}` last and end your turn."
+
+[ctxbudget.ah_block_late_named]
+doc = "How ctxbudget.ah_block_brief_late names the handover when its path stands in the done command, so a long path is written once."
+value = "at the path in the command below"
+
+[ctxbudget.ah_block_late_words]
+doc = "What differs by harness past the latest rotation point: notes, the files beside the handover that may still be written (Codex: only the handovers folder), and stop, the short stop of the session's own background work ({min} as in ctxbudget.ah_stop_own)."
+value = { claude = { notes = "its INDEX.md and the progress notes", stop = "TaskStop your waits and background commands and list each in the handover (an agent may run on only if it ends within {min} min)" }, codex = { notes = "and its INDEX.md", stop = "End your waits and background commands, interrupt_agent your helpers and list each in the handover" } }
 
 [ctxbudget.ah_block_next_chat]
 doc = "The last step where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd)."

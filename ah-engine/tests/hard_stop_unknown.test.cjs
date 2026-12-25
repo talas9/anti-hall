@@ -64,3 +64,63 @@ test('a failed reading keeps a good figure under the point: allowed', () => agen
   assert.equal(a.call(), 'allow');
   assert.equal(JSON.parse(fs.readFileSync(a.state, 'utf8')).used, under);
 }));
+
+// ---- the lead past its latest rotation point, where Read is refused ----
+const handoverDir = (s) => path.join(s.proj, '.anti-hall', 'handovers', new Date(s.now()).toISOString().slice(0, 10), s.sid);
+// A session past its latest rotation point with the order already given.
+function late(opts, fn) {
+  const s = session({ used: 990000, ...opts });
+  try {
+    const dir = path.join(s.home, '.anti-hall', 'context-pct');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, s.sid + '.json'), JSON.stringify({ pct: 99, usedTokens: 990000, maxTokens: 1000000, ts: s.now() }));
+    s.pretool('Bash', { command: 'make' });
+    fn(s);
+  } finally { s.close(); }
+}
+
+// The host's rows that name a Codex session as the lead of an Orca chat and give its reading.
+function codexLead(s) {
+  const file = path.join(s.root, 'rollout-lead.jsonl');
+  const meta = { type: 'session_meta', payload: { id: s.sid, source: 'vscode', originator: 'orca_desktop' } };
+  const count = { type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { total_tokens: 199000 }, model_context_window: 200000 } } };
+  fs.writeFileSync(file, [meta, count].map((r) => JSON.stringify(r)).join('\n') + '\n');
+  return { turn_id: 't1', model: 'gpt-5-codex', transcript_path: file };
+}
+
+test('past the latest rotation point the refusal is whole in the message, at most 800 units, with no details link', () => {
+  const sid = '01234567-89ab-cdef-0123-456789abcdef';
+  for (const codex of [false, true]) {
+    late({ sid }, (s) => {
+      const file = s.handover();
+      const v = s.pretool('WebSearch', { query: 'x' }, codex ? codexLead(s) : {});
+      const reason = JSON.parse(JSON.parse(v).exact.out).reason;
+      const action = reason.slice(reason.indexOf('Do instead: ') + 'Do instead: '.length);
+      assert.match(action, /^pause all actions\./, reason);
+      assert.doesNotMatch(reason, /details|…/);
+      const writes = codex ? ['apply_patch the handover', 'INDEX.md'] : ['Write/Edit/MultiEdit the handover', 'INDEX.md', 'progress notes'];
+      for (const part of [...writes, 'git status, git add, git commit, git push, ps', 'handovers done ' + file]) assert.ok(action.includes(part), part + ' in ' + action);
+      assert.equal(action.split(file).length, 2, 'the path is written once: ' + action);
+      assert.match(action, /last and end your turn\.$/);
+      // measured as if the path were 160 characters long
+      const units = action.length + Math.max(0, 160 - file.length);
+      assert.ok(units <= 800, `${units} units: ${action}`);
+    });
+  }
+});
+
+test('past the latest rotation point: the handover, its index, progress notes and one plain ps or git command pass', () => late({}, (s) => {
+  const dir = handoverDir(s);
+  const allowed = [
+    ['Write', { file_path: path.join(dir, 'HANDOVER.md') }], ['Edit', { file_path: path.join(s.proj, '.anti-hall', 'handovers', 'INDEX.md') }],
+    ['Write', { file_path: path.join(s.proj, '.anti-hall', 'progress', '2030-01-01', s.sid + '.md') }],
+    ['Bash', { command: 'ps' }], ['Bash', { command: 'ps aux' }], ['Bash', { command: 'git status' }],
+  ];
+  for (const [tool, input] of allowed) assert.equal(s.pretool(tool, input), 'allow', tool + ' ' + JSON.stringify(input));
+  const refused = [
+    ['Bash', { command: 'ps aux | grep x' }], ['Bash', { command: 'ps > f' }], ['Bash', { command: 'ps; rm x' }], ['Bash', { command: 'psql' }],
+    ['Bash', { command: 'git add a && git commit -m x' }], ['Bash', { command: 'echo x >> .anti-hall/progress/n.md' }],
+    ['Edit', { file_path: path.join(s.proj, 'src.js') }],
+  ];
+  for (const [tool, input] of refused) assert.notEqual(s.pretool(tool, input), 'allow', tool + ' ' + JSON.stringify(input));
+}));

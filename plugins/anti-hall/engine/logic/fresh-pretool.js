@@ -340,17 +340,24 @@ function fpBlock(p, cfg, tag, latch, role, pending) {
   if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now(), role === undefined ? cfg.child === true : role); cb.writeLatch(tag, latch); }
   if (fpReport(p, tag, latch.firedAt)) return 'allow';
   var hp = cb.orderPath(p), saved = cb.savedHandover(p, latch), line = cb.clearLine(p, saved !== null ? saved.filePath : hp);
-  var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(saved !== null ? saved.filePath : hp, p) }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
+  var path = saved !== null ? saved.filePath : hp, file = path || cb.c('ctxbudget.ah_suffix_no_path'), shell = cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').join(', ');
+  var done = chat && !child ? cb.handoverDoneCmd(path, p) : '';
+  var words = cb.c('ctxbudget.ah_block_late_words')[cb.codexPayload(p) ? 'codex' : 'claude'];
+  var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(p), done: done }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
   var full = cb.r(late ? 'ctxbudget.ah_block_instead_late' : 'ctxbudget.ah_block_instead', {
     reads: cb.c('ctxbudget.fresh_block_read_tools').join(', '), free: cb.c('ctxbudget.fresh_block_free_tools').join(', '),
-    report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), file: (saved !== null ? saved.filePath : hp) || cb.c('ctxbudget.ah_suffix_no_path'), shell: cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').join(', '), next: next,
+    report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), notes: words.notes, file: file, shell: shell, next: next,
     mesh: cb.c('ctxbudget.fresh_block_mesh_text'), codemode: cb.c('ctxbudget.fresh_block_code_mode_text'), dogfood: cb.c('ctxbudget.fresh_block_dogfood_text'),
+  });
+  // past the latest rotation point the saved details cannot be read, so a session the engine clears is told everything it needs here
+  var brief = !chat ? full : !late ? cb.briefChat(p) : cb.r('ctxbudget.ah_block_brief_late', {
+    writes: cb.codexPayload(p) ? wt.patch : wt.claude.join('/'), file: path && done.indexOf(path) >= 0 ? cb.c('ctxbudget.ah_block_late_named') : file, notes: words.notes, shell: shell, done: done,
+    stop: text.render(words.stop, { min: cb.waitMin() }),
   });
   var reason = text.message('block', cb.c('ctxbudget.ah_guard'), {
     what: cb.r('ctxbudget.ah_block_what', { usedK: Math.round(used / 1000), k: Math.round(fit.hardTokens / 1000), tool: text.clean(fpStr(p.tool_name)) }),
     why: cb.c('ctxbudget.ah_block_why'),
-    // past the latest rotation point the saved details cannot be read, so the action stays in the message
-    instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat, keepInstead: late && !chat,
+    instead: brief, extra: chat ? [full] : [], details: chat && !late, keepInstead: late,
     override: cb.c('ctxbudget.ah_block_override'),
   }, p.session_id);
   return fpRefuse(p, reason);
