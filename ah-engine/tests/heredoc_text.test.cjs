@@ -173,6 +173,9 @@ test('a later heredoc is read as text or as a script, as it is judged itself', (
   const later = (opener) => `S=$(cat <<'EOF'\nmake test\nEOF\n)\n${opener} <<'B'\neval "$S"\nB\n`;
   text(later('cat > README'));
   runs(later('bash'));
+  const laterQuoted = (opener) => `S="$(cat <<'EOF'\nmake test\nEOF\n)"\n${opener} <<'B'\neval "$S"\nB\n`;
+  text(laterQuoted('cat > README'));
+  runs(laterQuoted('bash'));
   assert.equal(ctx.roles.heredocSplit(two('cat > README')).runs.length, 0);
   assert.equal(ctx.roles.heredocSplit(two('bash')).runs.length, 2);
 });
@@ -248,4 +251,12 @@ test('a written file started by a launcher, or found by a loop over a glob', () 
   runs(note('for f in /tmp/d/*; do bash "$f"; done', '/tmp/d/x.sh'));
   text(note('for f in *; do a+=("n=$f"); done; bash ../sheet.sh "${a[@]}"', '../p/to.md'));
   for (const tail of ['for f in tests/*.sh; do bash "$f"; done', 'for f in /tmp/d/*.py; do bash "$f"; done', 'for f in /tmp/d/*.sh; do cat "$f"; done']) text(note(tail, '/tmp/d/x.sh'));
+});
+
+test('what is read once per command is not carried from one written file to the next', () => {
+  const two = (a, b) => `cat > ${a} <<'EOF'\n${a.endsWith('.sh') ? 'make test' : 'notes'}\nEOF\ncat > ${b} <<'EOF'\n${b.endsWith('.sh') ? 'make test' : 'notes'}\nEOF\nfor f in /tmp/d/*.sh; do bash "$f"; done\n`;
+  for (const cmd of [two('/tmp/d/x.sh', '/tmp/e/y.md'), two('/tmp/e/y.md', '/tmp/d/x.sh')]) {
+    runs(cmd);
+    assert.ok(!has(cmd, 'notes'), cmd + ' -> ' + JSON.stringify(judged(cmd)));
+  }
 });

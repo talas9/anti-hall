@@ -1260,8 +1260,9 @@ var roles = {
   // closes (`(bash) <<EOF`, `(` ... `) | sh`), from its own opener on. A body read into a variable that a later eval or shell is given
   // runs too (roles.heredocVar). A doubt counts as running: the body is then judged as commands.
   // `end`: where the last body of the heredocs sharing q's opener line ends (roles.heredocGroups). `tail`: the text after it with the
-  // later text bodies already taken out, so a later note that names a file runs nothing.
-  heredocRuns: function (cmd, q, end, tail) {
+  // later text bodies already taken out, so a later note that names a file runs nothing. `memo`: an object shared by every heredoc of
+  // one command, for what is read from the whole of it (roles.heredocRead).
+  heredocRuns: function (cmd, q, end, tail, memo) {
     end = end || q.e;
     tail = tail === undefined ? cmd.slice(end) : tail;
     var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells')), stdin = ah.cfg('guardkit.heredoc_stdin_words');
@@ -1288,7 +1289,7 @@ var roles = {
       if (ownCloser && runs(head)) return true;
       if ((/[$<]\(|`/.test(line) || lineCloser) && runs(line)) return true;
     }
-    var after = roles.heredocAfter(cmd, q, tail);
+    var after = roles.heredocAfter(cmd, q, tail, memo);
     if (roles.heredocVar(cmd, q, after) !== '') return true;
     var rest = cmd.slice(q.o, q.b), bare = rest.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, ' ').replace(/\|\|/g, ';').replace(/>\|/g, '>');
     if (runs(own + ' ' + rest.split(/[;&|]/)[0])) return true;
@@ -1299,7 +1300,7 @@ var roles = {
       if (runs(rest)) return true;
       if (/\|&?\s*(\\\s*)?$/.test(bare) && runs(cmd.slice(end).split('\n')[0])) return true;
     }
-    return roles.heredocFile(cmd, q, after);
+    return roles.heredocFile(cmd, q, after, memo);
   },
   // The text before the operator of `q` (`head`), its opener line up to the operator (`line`) and its own simple command (`own`).
   heredocOwn: function (cmd, q) {
@@ -1309,13 +1310,13 @@ var roles = {
     return { head: head, line: line, own: line.slice(cut + 1) };
   },
   // `cat > x.sh <<EOF` ... `bash x.sh`: whether a file this heredoc writes (a `>` target, a `tee` argument) is run in `after`.
-  heredocFile: function (cmd, q, after) {
+  heredocFile: function (cmd, q, after, memo) {
     var opener = roles.heredocOwn(cmd, q).own + ' ' + cmd.slice(q.o, q.b), written = [], m, re = />>?\|?\s*["']?([^\s;&|<>()"']+)/g;
     while ((m = re.exec(opener)) !== null) written.push(m[1]);
     laneWaste.split(opener).forEach(function (s) {
       if (shellScan.basename(s.words[0]) === 'tee') written = written.concat(s.words.slice(1));
     });
-    return written.length > 0 && roles.runsWritten(cmd, after, written);
+    return written.length > 0 && roles.runsWritten(cmd, after, written, memo);
   },
   // Whether heredoc `q` sits inside a `$( ... )`, where its body is part of one word of the command around it.
   heredocInSubst: function (cmd, q) {
@@ -1328,8 +1329,9 @@ var roles = {
   },
   // What follows heredoc `q`: the rest of its opener line, then `tail`, with the `)"` that closes each quoted `$(` holding it taken
   // out. Read on its own, that quote would open a string instead of closing one and swallow every command after it.
-  heredocAfter: function (cmd, q, tail) {
-    var spans = roles.quotedSpans(cmd);
+  heredocAfter: function (cmd, q, tail, memo) {
+    memo = memo || {};
+    var spans = memo.spans || (memo.spans = roles.quotedSpans(cmd));
     var held = spans.filter(function (x) { return x.kind === '"' && x.s < q.s && x.e > q.e; });
     if (held.length === 0) return cmd.slice(q.o, q.b) + '\n' + tail;
     var from = Math.min.apply(null, held.map(function (x) { return x.s; }));
@@ -1361,16 +1363,17 @@ var roles = {
   // Whether a command of `after` runs one of the `written` files: named as the program, or as the script operand of a shell, `source`
   // or `.` (the first word that is no flag, and what `<` feeds it); never a later argument or a redirect target. Variables are read
   // as `cmd` assigns them (heredoc bodies left out); a word still unresolved names only a target spelled the same way.
-  runsWritten: function (cmd, after, written) {
-    var blank = roles.blankBodies(cmd, roles.heredocGroups(cmd));
-    var vars = roles.assignedVars(blank, {});
+  runsWritten: function (cmd, after, written, memo) {
+    var outline = roles.heredocRead(cmd, memo || {});
+    // a copy: a loop variable set below is this file's own
+    var vars = Object.assign({}, outline.vars);
     var read = function (w) { return roles.expandVars(String(w).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '$$$1'), vars); };
     var files = written.map(read), name = shellScan.basename;
     var target = function (w) { var b = w === undefined ? '' : name(read(w)); return !!b && files.some(function (t) { return name(t) === b; }); };
     // a program named without a path is a PATH lookup
     var byPath = function (w) { return target(w) && (read(w).indexOf('/') >= 0 || files.indexOf(read(w)) >= 0); };
     // `for f in x.sh y.sh`: the loop variable may be the written file
-    laneWaste.split(blank).forEach(function (seg) {
+    outline.segs.forEach(function (seg) {
       if (seg.words[0] !== 'for' || seg.words[2] !== 'in') return;
       var hit = seg.words.slice(3).filter(target);
       // `for f in /tmp/d/*.sh`: a glob that matches a written file, in the same directory when both name one
@@ -1428,6 +1431,21 @@ var roles = {
       });
     };
     return laneWaste.commands(after, 0).some(ran);
+  },
+  // What a written file is looked for with, read once per command: its simple commands and the variables they assign, the heredoc
+  // bodies dropped.
+  heredocRead: function (cmd, memo) {
+    if (memo.outline !== undefined) return memo.outline;
+    var parts = [], at = 0;
+    roles.heredocGroups(cmd).reverse().forEach(function (g) {
+      if (g.end <= at) return;
+      parts.push(cmd.slice(at, Math.max(at, g.b)));
+      at = g.end;
+    });
+    parts.push(cmd.slice(at));
+    var text = parts.join('\n');
+    memo.outline = { segs: laneWaste.split(text), vars: roles.assignedVars(text, {}) };
+    return memo.outline;
   },
   // How the body of heredoc `q` is put into a variable a later eval or shell is given by that name: 'subst' (`S=$(cat <<EOF`),
   // 'read' (`read -r S <<EOF`), or '' (it is not).
@@ -1533,19 +1551,19 @@ var roles = {
   // operator, keeping the `$(...)` substitutions of an unquoted one; a body that runs stays where it is, its own heredocs read the same way.
   heredocJudged: function (cmd, depth) {
     if (cmd.indexOf('<<') < 0 || depth > ah.cfgNum('lane_waste.max_depth')) return cmd;
-    var groups = roles.heredocGroups(cmd), out = cmd, done = cmd.length, held = [];
+    var groups = roles.heredocGroups(cmd), out = cmd, done = cmd.length, held = [], memo = {};
     for (var i = 0; i < groups.length; i++) {
       var g = groups[i];
       if (g.end > done || cmd.charAt(g.b) !== '\n' || g.b >= g.end) continue;
       // one heredoc of the line runs: every body of the line stays
-      var tail = out.slice(g.end), runs = g.spans.some(function (q) { return roles.heredocRuns(cmd, q, g.end, tail); }), kept;
+      var tail = out.slice(g.end), runs = g.spans.some(function (q) { return roles.heredocRuns(cmd, q, g.end, tail, memo); }), kept;
       if (runs) {
         kept = roles.heredocJudged(cmd.slice(g.b + 1, g.end), depth + 1);
         // inside `$(...)` the body is one word of the line: a shell given `$S`, or the file it writes and that is run, reads it as
         // commands, so it is judged once more on its own
         var hidden = g.spans.some(function (q) {
-          var after = roles.heredocAfter(cmd, q, tail);
-          return roles.heredocVar(cmd, q, after) === 'subst' || (roles.heredocInSubst(cmd, q) && roles.heredocFile(cmd, q, after));
+          var after = roles.heredocAfter(cmd, q, tail, memo);
+          return roles.heredocVar(cmd, q, after) === 'subst' || (roles.heredocInSubst(cmd, q) && roles.heredocFile(cmd, q, after, memo));
         });
         if (hidden) held.push(kept);
       } else {
@@ -1780,11 +1798,11 @@ var roles = {
   // `cmd` with every heredoc span blanked (its body is text for `cat`, `tee`, a commit message), and the bodies that run: those fed to a
   // shell or script word (roles.heredocRuns), and the `$(...)` substitutions of an unquoted one.
   heredocSplit: function (cmd) {
-    var spans = roles.quotedSpans(cmd), text = cmd, runs = [], ran = {}, idle = [], seen = cmd;
+    var spans = roles.quotedSpans(cmd), text = cmd, runs = [], ran = {}, idle = [], seen = cmd, memo = {};
     // last group first, so each is judged against what follows with the later text bodies blanked
     roles.heredocGroups(cmd).forEach(function (g) {
       var tail = seen.slice(g.end), any = false;
-      g.spans.forEach(function (x) { ran[x.s] = roles.heredocRuns(cmd, x, g.end, tail); any = any || ran[x.s]; });
+      g.spans.forEach(function (x) { ran[x.s] = roles.heredocRuns(cmd, x, g.end, tail, memo); any = any || ran[x.s]; });
       if (!any) { idle.push(g); seen = roles.blankBodies(cmd, idle); }
     });
     for (var i = 0; i < spans.length; i++) {
