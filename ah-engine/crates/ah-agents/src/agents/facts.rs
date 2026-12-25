@@ -22,6 +22,14 @@ pub(super) fn pat(k: &str) -> Option<Regex> {
     all.iter().find(|(n, _)| n == k).and_then(|(_, r)| r.clone())
 }
 
+/// Whether `path` is a report: under patterns.report_path, or where the burn-breaker check lets a paused agent write one
+/// (burn.report_path_res), so the report that lifts the pause there is the one credited here (T-1180).
+fn is_report(path: &str) -> bool {
+    static C: crate::defaults::Cache<Vec<Regex>> = crate::defaults::Cache::new();
+    let places = C.get_or_init(|| defaults::raw("burn.report_path_res").strings().iter().filter_map(|s| Regex::new(s).ok()).collect());
+    pat("report_path").is_some_and(|r| r.is_match(path)) || places.iter().any(|r| r.is_match(path))
+}
+
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
@@ -577,6 +585,10 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
             a.progress += if pat("report_path").is_some_and(|r| r.is_match(path)) { weight("report_file").max(weight("file")) } else { weight("file") };
             push_ring(&mut a.files, path.to_string(), lim("files_max"));
         }
+        // T-1180: the report a paused report-only agent was asked for counts at its result, a rewritten one too
+        if a.report_only && is_report(path) {
+            class = "report_file".into();
+        }
         a.step_events += 1;
         for w in words(path) {
             push_ring(&mut a.work, w, lim("work_words_max"));
@@ -681,6 +693,10 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
                     writes.push(w);
                 }
             }
+        }
+        // T-1180: the same report written by the shell (its file is checked at the result)
+        if class.is_empty() && !amp && a.report_only && writes.iter().any(|w| is_report(w)) {
+            class = "report_file".into();
         }
         // the directory the call ran in once its `cd`s are followed (else the transcript's): its repository's state decides HARD credit
         call_dir = dir.as_ref().map_or_else(|| base.to_string(), |d| d.to_string_lossy().into_owned());
@@ -847,9 +863,15 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
             a.blocker_writes.remove(&k);
         }
     }
-    if !failed && p.class == "report" {
+    let filed = p.class == "report_file" && !p.bg && (p.writes.is_empty() || p.writes.iter().any(|w| is_report(w) && written_since(w, p.ts).is_some()));
+    if !failed && (p.class == "report" || filed) {
         a.reports += 1;
-        a.progress += weight("report");
+        a.progress += weight(&p.class);
+        // T-1180: the report is all a report-only agent was paused for, so it starts the waste window afresh as a push does. Any other
+        // agent's message to its lead leaves the window alone: its uncommitted work still counts.
+        if filed || a.report_only {
+            a.waste.reset_at = ts;
+        }
     }
     // a subagent launched in the foreground returned its result to this agent
     if !failed && !p.ack && tools("agent").contains(&p.name.as_str()) {

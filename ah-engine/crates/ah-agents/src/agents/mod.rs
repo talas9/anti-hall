@@ -531,6 +531,10 @@ pub struct Agent {
     /// a passing check, build or test, or a verified write, earns HARD only when its repository's state differs.
     #[serde(default)]
     pub repo_states: BTreeMap<String, String>,
+    /// The hard burn condition holds and the agent has only its report to hand in (signals::report_only), as the last tick judged it
+    /// (T-1180): kept, so a report written into the agent's own repository does not turn the verdict before it is credited.
+    #[serde(default)]
+    pub report_only: bool,
     /// `changes` at the last HARD credit (PR #472 round 5): outside a repository a check, build or test earns HARD only after a change.
     #[serde(default)]
     pub hard_changes: Option<u64>,

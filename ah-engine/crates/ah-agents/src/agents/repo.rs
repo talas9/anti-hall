@@ -4,6 +4,7 @@
 //! non-ignored file, hashed. It is read only when a call would otherwise earn HARD, bounded by agent_tracker.repo_state.timeout_ms;
 //! git missing, failing or timing out is None and the caller falls back to the verified-write rule, so the breaker never wedges.
 use crate::defaults::{self, V};
+use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -73,6 +74,23 @@ pub fn state(dir: &str) -> Option<(String, String)> {
         }
     }
     Some((top.to_string_lossy().into_owned(), format!("{:x}", h.finish())))
+}
+
+/// Whether nothing is left to commit (T-1180): every repository the paths `touched` are in (the one around `cwd` when they are in none)
+/// has a clean work tree. A path in no work tree (a scratch report, a removed clone) has nothing to commit and is passed over. False
+/// when it cannot be judged: no repository at all, or git missing, failing or timing out on one (one timeout_ms bounds all of them).
+pub fn all_clean<'a>(touched: impl Iterator<Item = &'a String>, cwd: &str) -> bool {
+    let marker = cfg().str_field("worktree_marker");
+    let top = |p: &Path| p.ancestors().filter(|d| d.is_absolute()).find(|d| d.join(marker).exists()).map(Path::to_path_buf);
+    let cwd = Path::new(cwd);
+    let mut tops: BTreeSet<PathBuf> = touched.filter_map(|f| top(&cwd.join(f))).collect();
+    if tops.is_empty() {
+        tops.extend(top(cwd));
+    }
+    let until = Instant::now() + Duration::from_millis(git_and_timeout().1);
+    // a record of the status that is no `#` header line is a change
+    let clean = |out: &[u8]| out.split(|b| *b == 0).all(|r| r.is_empty() || r.starts_with(b"#"));
+    !tops.is_empty() && tops.iter().all(|t| git(t, &list("status"), &[0], until).is_some_and(|(_, out)| clean(&out)))
 }
 
 /// Which of `paths` (absolute, inside `top`) git ignores. git failing counts none as ignored (the state check still applies).

@@ -165,16 +165,20 @@ value = '''\x27[^\x27]*\x27|\x22[^\x22]*\x22'''
 doc = "Soft advisory, delivered to the agent at its next tool call and to the coordinator's wake feed. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. Commit what works or finish a step soon; otherwise its tool calls will be paused."
 
+[burn.msg_soft_readonly]
+doc = "Soft advisory for a read-only role (agent_waste.relief.names in its name, launch name or launch type, or a type in edit_guard.read_only_agent_types), which has nothing to commit: the read-only twin of burn.msg_soft (T-1180). Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Report findings so far soon; otherwise its tool calls will be paused."
+
 [burn.msg_hard]
 doc = "Hard advisory, delivered to the agent and to the coordinator's wake feed. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. Its tool calls are paused except commit, push, status, restore/rollback/cleanup and its report: commit what works, report, stop."
 
 [burn.msg_hard_readonly]
-doc = "Hard advisory for a read-only role (an agent whose name matches agent_waste.relief.names: reviewer, explorer, auditor ...), which has nothing to commit: delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
+doc = "Hard advisory for a report-only agent (a read-only role, see burn.msg_soft_readonly, or one whose repositories are all clean, T-1180), which has nothing to commit: delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Its tool calls are paused except status and its report: report findings so far, stop."
 
 [burn.msg_hard_withheld_readonly]
-doc = "Hard advisory of a read-only role while the pause is withheld because a build is still in flight (burn.doubt): the read-only twin of burn.msg_hard_withheld. Placeholders: {agent}, {kind}, {tokens}, {window}."
+doc = "Hard advisory of a report-only agent (burn.msg_hard_readonly) while the pause is withheld because a build is still in flight (burn.doubt): the read-only twin of burn.msg_hard_withheld. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build, test or background command is still running or it just produced output, so its tool calls are not paused yet; report findings soon."
 
 [burn.msg_hard_withheld]

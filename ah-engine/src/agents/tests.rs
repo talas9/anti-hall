@@ -891,6 +891,123 @@ fn t1180_a_recent_commit_holds_off_the_waste_pause_only_for_its_window() {
     crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
 }
 
+/// A subagent `abc` in `cwd` past the hard line of the token count (T-1180), launched with the meta file `meta`: its transcript, its pause
+/// marker, the state and the time of the last tick.
+fn burned_child(h: &Path, cwd: &str, meta: &Value) -> (PathBuf, PathBuf, State, u64) {
+    let n = now0();
+    // a working child has a live launching session; without one it counts as dead
+    register(h, std::process::id(), "parent", "busy", n);
+    write(&sess(h, "parent"), &[prompt(n - 30 * MIN, "/w"), asst(n - 29 * MIN, "p1", 5, 5, json!([{"type": "text", "text": "waiting"}]), None)]);
+    let child = h.join(".claude/projects/p/parent/subagents/agent-abc.jsonl");
+    write(&child, &[prompt(n - 2 * MIN, cwd), asst(n - MIN, "c0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+    std::fs::write(child.with_file_name("agent-abc.meta.json"), meta.to_string()).unwrap();
+    let mut st = State::default();
+    ticks(h, &mut st, &[n]);
+    // past the hard line of a read-only role too (agent_waste.relief widens it)
+    append(&child, &[asst(n + 19 * MIN, "c1", 9_000_000, 10, json!([{"type": "text", "text": "reading"}]), None)]);
+    ticks(h, &mut st, &[n + 20 * MIN]);
+    (child, h.join(".anti-hall/agent-tracker/breaker/abc.json"), st, n + 20 * MIN)
+}
+
+/// What the pause marker says about the agent: `None` with no marker.
+fn marked_report_only(marker: &Path) -> Option<bool> {
+    let text = std::fs::read_to_string(marker).ok()?;
+    serde_json::from_str::<Value>(&text).unwrap()["report_only"].as_bool()
+}
+
+/// T-1180: a paused agent with nothing to commit (a read-only launch type, or a clean repository) is marked report-only and told to
+/// report; one with uncommitted work, or in a place git cannot judge, keeps the commit order.
+#[test]
+fn t1180_a_pause_asks_for_a_report_only_when_nothing_is_left_to_commit() {
+    let w = work_repo("t1180-clean");
+    let clean = w.to_string_lossy().into_owned();
+    let plain = json!({"description": "worker one"});
+    let cases = [
+        ("clean", clean.as_str(), plain.clone(), false, true),
+        ("dirty", clean.as_str(), plain.clone(), true, false),
+        ("nowhere", "/w", plain, false, false),
+        ("explore", "/w", json!({"description": "worker one", "agentType": "Explore"}), false, true),
+        ("critic", "/w", json!({"description": "worker one", "agentType": "anti-hall:AH-critic"}), false, true),
+    ];
+    for (tag, cwd, meta, dirty, want) in cases {
+        std::fs::write(w.join("tracked.txt"), if dirty { "uncommitted\n" } else { "v0\n" }).unwrap();
+        let h = home(&format!("t1180-ro-{tag}"));
+        let (_, marker, st, n) = burned_child(&h, cwd, &meta);
+        assert_eq!(marked_report_only(&marker), Some(want), "{tag}");
+        let a = agent(&st, "abc");
+        let f = a.flags.get("burn_hard").expect("the hard flag");
+        let said = signals::text_for_tests(a, "burn_hard", f, n);
+        assert_eq!(said.contains("commit what works"), !want, "{tag}: {said}");
+        assert_eq!(said.contains("report findings so far"), want, "{tag}: {said}");
+        // the soft line reads no repository: only the role decides its text
+        let soft = signals::text_for_tests(a, "burn_soft", f, n);
+        assert_eq!(soft.contains("Commit what works"), cwd == clean || tag == "nowhere", "{tag}: {soft}");
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+}
+
+/// T-1180: the report a report-only agent was paused for (rewritten, written by the shell, or in its own repository, which it makes
+/// dirty) ends the pause for good; new spend past the line with no further report pauses it again.
+#[test]
+fn t1180_a_report_ends_the_pause_of_a_report_only_agent_until_new_spend() {
+    for how in ["rewrite", "shell", "inside"] {
+        let h = home(&format!("t1180-report-{how}"));
+        let w = work_repo(&format!("t1180-report-{how}"));
+        let (child, marker, mut st, at) = burned_child(&h, &w.to_string_lossy(), &json!({"description": "worker one"}));
+        assert_eq!(marked_report_only(&marker), Some(true), "{how}: precondition");
+        let file = if how == "inside" { w.join("reports/r.md") } else { h.join("scratchpad/r.md") };
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        touch(&file, at + MIN + 1000);
+        let path = file.to_string_lossy().into_owned();
+        if how == "rewrite" {
+            // the file was written before, so a second write of it is no new file
+            st.agents.get_mut("abc").unwrap().files.push(path.clone());
+        }
+        let call = if how == "shell" {
+            tool(at + MIN, "c2", 10, "r1", "Bash", json!({"command": format!("echo 'found it' > {path}")}))
+        } else {
+            tool(at + MIN, "c2", 10, "r1", "Write", json!({"file_path": path, "content": "found it"}))
+        };
+        append(&child, &[call, result(at + MIN, "r1", "ok", false)]);
+        ticks(&h, &mut st, &[at + 2 * MIN, at + 3 * MIN]);
+        let a = agent(&st, "abc");
+        assert!(a.progress > 0 && a.waste.reset_at > 0, "{how}: the report is credited");
+        assert!(!a.flags.contains_key("burn_hard") && !marker.exists(), "{how}: the pause stays lifted");
+        append(&child, &[asst(at + 23 * MIN, "c3", 9_000_000, 10, json!([{"type": "text", "text": "still reading"}]), None)]);
+        ticks(&h, &mut st, &[at + 24 * MIN]);
+        assert!(marker.exists(), "{how}: new spend with no report is paused again");
+        crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+    }
+}
+
+/// T-1180: a report-only agent that goes on with no report stays paused, a failed report write is none, and a report by an agent with
+/// uncommitted work does not restart its waste window.
+#[test]
+fn t1180_the_pause_stays_without_a_report_and_uncommitted_work_still_counts() {
+    let w = work_repo("t1180-stays");
+    let cwd = w.to_string_lossy().into_owned();
+    let path = "/nowhere/scratchpad/r.md";
+    let meta = json!({"description": "worker one"});
+    let put = |at: u64, id: &str, input: Value| tool(at, id, 10, id, "Write", input);
+    let h = home("t1180-stays");
+    let (child, marker, mut st, at) = burned_child(&h, &cwd, &meta);
+    st.agents.get_mut("abc").unwrap().files.push(path.to_string());
+    append(&child, &[put(at + MIN, "w1", json!({"file_path": path, "content": "x"})), result(at + MIN, "w1", "refused", true)]);
+    append(&child, &[tool(at + 2 * MIN, "c3", 1000, "r2", "Read", json!({"file_path": "/w/a"})), result(at + 2 * MIN, "r2", "text", false)]);
+    ticks(&h, &mut st, &[at + 3 * MIN]);
+    assert_eq!((agent(&st, "abc").progress, agent(&st, "abc").waste.reset_at), (0, 0));
+    assert_eq!(marked_report_only(&marker), Some(true), "no report: still paused");
+    std::fs::write(w.join("tracked.txt"), "uncommitted\n").unwrap();
+    let h = home("t1180-dirty");
+    let (child, marker, mut st, at) = burned_child(&h, &cwd, &meta);
+    st.agents.get_mut("abc").unwrap().files.push(path.to_string());
+    append(&child, &[put(at + MIN, "w2", json!({"file_path": path, "content": "x"})), result(at + MIN, "w2", "ok", false)]);
+    ticks(&h, &mut st, &[at + 2 * MIN]);
+    assert_eq!((agent(&st, "abc").progress, agent(&st, "abc").waste.reset_at), (0, 0), "a rewritten report earns a worker nothing");
+    assert_eq!(marked_report_only(&marker), Some(false), "the commit order stands");
+    crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+}
+
 /// PR #1533 review (P3): a test run is matched per top-level segment with its quoted strings blanked, at the program the segment runs
 /// (agent_tracker.patterns.test), like a check: a word in an argument (`echo jest`, `rg 'cargo test' src`) is no test run and holds
 /// nothing off, while a runner behind a `cd`, an assignment or a lock/nice wrapper still does.
