@@ -2419,8 +2419,8 @@ doc = "The step that clears the number-taken block, as the generated rules refer
 value = "use a free T-<n> number, or update the task that already has this one."
 
 [task_window.what_full]
-doc = "Advisory after a create is written to the backlog store and read back; `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost."
-value = "saved to backlog as T-{n} ({k} in backlog); active window {open}/{max}."
+doc = "Advisory after a create is written to the backlog store and read back; `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost. It says whether the task is in the list (T-1184): the create goes through, so it may stay visible."
+value = "saved to backlog as T-{n} ({k} in backlog); active window {open}/{max}. This create still goes through: the task may stay visible in the list, and needs no second create."
 
 [task_window.instead_full]
 doc = "Do instead when the window is full: nothing, the task is saved (kept under 115 characters so the visible line shows it whole). `{n}` the task."

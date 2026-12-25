@@ -532,3 +532,12 @@ test('T-1184: a refused second backlog line says how to correct a finished task 
     assert.ok(h.ctx.twBacklogLine(h.saved(sid), {}).includes('next: T-9 '));
   }
 });
+
+test('T-1184: a create saved to the backlog says the task may be in the list and needs no second create', () => {
+  const h = context();
+  h.seed('s1', [1, 2, 3, 4, 5].map((k) => row(k, 'Task ' + k, { state: 'window', id: String(k), createdBy: 's1' })));
+  h.ctx.liveTasks = [1, 2, 3, 4, 5].map((k) => ({ id: String(k), content: `T-${k} [P2] Task ${k}`, status: 'pending', owner: '' }));
+  const notice = h.create('T-20 [P3] New').notice;
+  assert.ok(notice.includes('may stay visible in the list, and needs no second create'), notice);
+  assert.ok(notice.includes('active window 5/5'), notice);
+});
