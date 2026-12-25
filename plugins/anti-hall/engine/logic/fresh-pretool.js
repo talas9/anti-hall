@@ -424,8 +424,9 @@ function fpAgent(p, cfg, event) {
   }
   // an order whose figures are unknown orders and refuses nothing (null compares as 0)
   if (st.order !== true || !fpKnown(st.used, st.point)) return 'allow';
-  var age = now - (isFinite(st.good) ? st.good : st.at);
-  var stale = isFinite(st.bad) && now - st.bad >= cb.n('ctxbudget.agent_reading_max_age_ms') && st.fails >= cb.n('ctxbudget.agent_reading_min_failures');
+  // how long the readings have been failing (not how old the figures are: quiet time is no failure)
+  var age = isFinite(st.bad) ? now - st.bad : 0;
+  var stale = isFinite(st.bad) && age >= cb.n('ctxbudget.agent_reading_max_age_ms') && st.fails >= cb.n('ctxbudget.agent_reading_min_failures');
   var facts = { usedK: Math.round(st.used / 1000), k: Math.round(st.point / 1000), tool: text.clean(fpStr(p.tool_name)), min: Math.floor(age / cb.n('ctxbudget.fresh_rt_ms_per_min')) };
   // the action is kept whole (keepInstead): Read is refused at the point, so a subagent cannot open a saved-details file
   var hp = cb.orderPath(p);

@@ -44,6 +44,8 @@ test('one failed reading after a long quiet time is allowed; failures lasting pa
   a.s.advance(5 * MIN);
   const v = a.read();
   assert.ok(refused(v), v);
+  // the minutes are those of the failing readings, not the age of the last good one
+  assert.match(v, /could not be measured for 6 min/);
 });
 
 test('a good reading forgets the failures before it', (t) => {
