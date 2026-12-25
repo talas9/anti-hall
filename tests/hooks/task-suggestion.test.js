@@ -6,6 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const { ENGINE, engineConfig } = require('./engine-config.js');
+const { libObject } = require('./support/engine-host.js');
 
 const cfg = engineConfig();
 const SUBJECT_MAX = 60;
@@ -38,6 +39,7 @@ function context() {
     },
     ho: { sanitize: (s) => s },
   });
+  vm.runInContext(libObject('lib/60-guards.js', 'taskStore'), ctx);
   vm.runInContext(fs.readFileSync(path.join(ENGINE, 'logic/tasklist-hygiene.js'), 'utf8'), ctx);
   ctx.liveTasks = [];
   const store = (sid) => '/r/' + cfg['task_window.store_dir'].join('/') + '/' + sid + '.json';
@@ -285,7 +287,7 @@ test('T-1184: a second backlog line is refused with nothing to do while the guar
   const kept = h.ctx.twBacklogLine(h.saved('s1'), {});
   h.ctx.liveTasks = [{ id: '8', content: kept, status: 'pending' }];
   const r = h.create('T-∞ Backlog: my own words');
-  assert.equal(r.instead, cfg['task_window.instead_backlog_kept']);
+  assert.ok(r.instead.startsWith(cfg['task_window.instead_backlog_kept'] + ' '), r.instead);
   assert.ok(r.what.includes('8'));
   h.ctx.liveTasks = [{ id: '8', content: INDEX, status: 'pending' }];
   assert.ok(h.create(kept).instead.includes('taskId=8'));
@@ -413,5 +415,168 @@ test('T-1184: seven creates of saved tasks in one message all pass, also over ca
       if (s === subjects[0]) h.ctx.liveTasks = [{ id: '1', content: s, status: 'pending', owner: '' }];
     }
     assert.deepEqual(h.saved('s1').tasks.map((t) => t.id), ['1', '', '', '', '', '', '']);
+  }
+});
+
+const saved = (n, title) => `T-${n} [P2] ${title}`;
+
+test('T-1184: a saved row that alone holds the number is named first, the free number second, and both are accepted', () => {
+  for (const state of ['backlog', 'blocked', 'window']) {
+    const h = context();
+    h.seed('s1', [row(3, 'Ship the report', { state })], { resumed: state !== 'window' });
+    const r = h.create('T-3 [P1] Report shipping, reworded');
+    const subjects = [...r.instead.matchAll(/subject="([^"]*)"/g)].map((m) => m[1]);
+    assert.deepEqual(subjects, [saved(3, 'Ship the report'), 'T-4 [P1] Report shipping, reworded'], state + ': ' + r.instead);
+    assert.ok(r.instead.indexOf('create it with exactly this subject') < r.instead.indexOf(subjects[0]), r.instead);
+    for (const s of subjects) {
+      const again = h.create(s);
+      assert.ok(again === null || again.notice, state + ' ' + s + ': ' + JSON.stringify(again));
+    }
+  }
+});
+
+test('T-1184: a saved row with a native id gets the step its exact create is told, then the free number', () => {
+  const h = context();
+  h.seed('s1', [row(7, 'Mine', { id: '5', createdBy: 's1' }), row(8, 'Other', { id: '6' })]);
+  const mine = h.create('T-7 [P1] reworded').instead;
+  assert.ok(mine.includes('comes back by itself') && mine.includes('subject="T-9 [P1] reworded"'), mine);
+  const other = h.create('T-8 [P1] reworded too').instead;
+  assert.ok(other.includes(cfg['task_window.reconcile_skill']) && !other.includes('subject="T-8'), other);
+});
+
+test('T-1184: a number held by a live task with another meaning is still refused with a new number', () => {
+  const h = context();
+  h.seed('s1', [row(3, 'Ship the report', { state: 'window', id: '1' })]);
+  h.ctx.liveTasks = [{ id: '1', content: saved(3, 'Ship the report'), status: 'pending', owner: '' }];
+  const r = h.create('T-3 [P1] Another thing');
+  assert.ok(r.instead.includes('taskId=1') && !r.instead.includes('subject='), r.instead);
+  assert.ok(r.extra[0].includes('subject="T-4 [P1] Another thing"'), r.extra[0]);
+});
+
+test('T-1184: the rendered duplicate refusal holds the saved subject and the free number whole', () => {
+  const h = hygiene(context());
+  const title = 'Rebuild the settlement report exporter for the new tax';
+  h.seed('0a1b2c3d-1111-2222-3333-444455556666', [row(3, title)]);
+  const reason = rendered(h, 'T-3 [P1] Investigate the nightly import job duplicates');
+  assert.ok(reason.includes('TaskCreate subject="' + saved(3, title) + '"'), reason);
+  assert.ok(reason.includes('TaskCreate subject="T-4 [P1] Investigate the nightly import job duplicates"'), reason);
+});
+
+test('T-1184: a subject without a priority tag is told the saved row of the number it carries first', () => {
+  const h = context();
+  h.seed('s1', [row(3, 'Ship the report', { state: 'window' }), row(9, 'Dock the ship', { state: 'window' })], { resumed: true });
+  for (const subject of ['T-9 Dock the boat', '[P1] T-9 Dock the boat']) {
+    const r = h.create(subject);
+    assert.equal(told(r), saved(9, 'Dock the ship'), subject + ': ' + r.instead);
+  }
+  assert.equal(h.create(saved(9, 'Dock the ship')), null);
+  assert.equal(told(h.create('A new title')), saved(3, 'Ship the report'), 'a new title while rows are unloaded is still refused');
+});
+
+// A workspace at /r with a git worktree below it, and another repository beside it.
+const WORKTREE = '/r/.anti-hall/wt/x';
+function resumedWorkspace() {
+  const h = context();
+  h.ctx.ah.project.repoRoot = (d) => [WORKTREE, '/other'].find((top) => d === top || d.startsWith(top + '/')) || '/r';
+  h.files[cfg['codex_handover.state_dir'] + '/' + cfg['codex_handover.resume_state_prefix'] + 's1.json'] = JSON.stringify({ handoverFile: '/r/.anti-hall/handovers/d/old/HANDOVER.md' });
+  h.from = (cwd, subject) => h.ctx.twPre({ session_id: 's1', transcript_path: '/t', cwd }, 'TaskCreate', { subject });
+  h.stores = () => Object.keys(h.files).filter((f) => f.endsWith('/s1.json') && f.includes('/' + cfg['task_window.store_dir'].join('/') + '/')).sort();
+  return h;
+}
+const AT_ROOT = '/r/' + cfg['task_window.store_dir'].join('/') + '/s1.json';
+
+test('T-1184: a shell in a worktree below the resumed workspace uses the workspace store', () => {
+  const h = resumedWorkspace();
+  h.seed('old', [row(5, 'Saved one', { state: 'window' }), row(6, 'Saved two', { state: 'window' })]);
+  assert.equal(h.from(WORKTREE, saved(5, 'Saved one')), null);
+  assert.equal(h.from('/r', saved(6, 'Saved two')), null);
+  assert.equal(h.from(WORKTREE, 'T-9 [P1] New'), null);
+  assert.deepEqual(h.stores(), [AT_ROOT]);
+  assert.deepEqual(h.saved('s1').tasks.map((t) => t.n), [5, 6, 9]);
+});
+
+test('T-1184: a list that was really not imported is still refused, from the root and from the worktree', () => {
+  const h = resumedWorkspace();
+  h.files['/r/.anti-hall/handovers/d/old/state.md'] = '## Task list snapshot\n| id | subject |\n| --- | --- |\n| 1 | T-1 [P1] Old work |\n';
+  for (const cwd of ['/r', WORKTREE]) assert.ok(h.from(cwd, 'T-9 [P1] New').what.includes('not imported'), cwd);
+  assert.deepEqual(h.stores(), []);
+});
+
+test('T-1184: a checkout that has its own store, or is not below the workspace, keeps its own', () => {
+  const own = resumedWorkspace();
+  const at = (top, sid) => top + '/' + cfg['task_window.store_dir'].join('/') + '/' + sid + '.json';
+  own.seed('old', [row(5, 'Saved one', { state: 'window' })]);
+  own.files[at(WORKTREE, 's1')] = JSON.stringify({ format: cfg['task_window.store_format'], session: 's1', tasks: [] });
+  assert.equal(own.from(WORKTREE, 'T-9 [P1] New'), null);
+  assert.deepEqual(own.stores(), [at(WORKTREE, 's1')]);
+  const other = resumedWorkspace();
+  other.seed('old', [row(5, 'Saved one', { state: 'window' })]);
+  assert.equal(other.from('/other', 'T-9 [P1] New'), null);
+  assert.deepEqual(other.stores(), [at('/other', 's1')]);
+});
+
+test('T-1184: a refused second backlog line says how to correct a finished task it names, and the correction holds', () => {
+  const sid = '0a1b2c3d-1111-2222-3333-444455556666';
+  for (const [line, step] of [[null, 'go on without it'], [INDEX, 'TaskUpdate taskId=8']]) {
+    const h = hygiene(context());
+    h.seed(sid, [row(7, 'Shipped already', { p: 0 }), row(9, 'Still open')]);
+    const content = line || h.ctx.twBacklogLine(h.saved(sid), {});
+    h.ctx.liveTasks = [{ id: '8', content, status: 'pending' }];
+    const reason = rendered(h, 'T-∞ Backlog: my own words');
+    const path = '/r/' + cfg['task_window.store_dir'].join('/') + '/' + sid + '.json';
+    assert.ok(reason.includes(step) && reason.includes('set its row\'s state to "done" in ' + path), reason);
+    const st = h.saved(sid);
+    st.tasks[0].state = 'done';
+    h.files[path] = JSON.stringify(st);
+    h.ctx.ahHost.tasksProjectNative = () => JSON.stringify({ ok: true });
+    h.ctx.twPost({ session_id: sid, transcript_path: '/t', cwd: '/r' }, 'TaskUpdate', { taskId: '8' }, []);
+    assert.equal(h.saved(sid).tasks.find((r) => r.n === 7).state, 'done', 'the edit is not undone');
+    assert.ok(h.ctx.twBacklogLine(h.saved(sid), {}).includes('next: T-9 '));
+  }
+});
+
+test('T-1184: a create saved to the backlog says the task may be in the list and needs no second create', () => {
+  const h = context();
+  h.seed('s1', [1, 2, 3, 4, 5].map((k) => row(k, 'Task ' + k, { state: 'window', id: String(k), createdBy: 's1' })));
+  h.ctx.liveTasks = [1, 2, 3, 4, 5].map((k) => ({ id: String(k), content: `T-${k} [P2] Task ${k}`, status: 'pending', owner: '' }));
+  const notice = h.create('T-20 [P3] New').notice;
+  assert.ok(notice.includes('may stay visible in the list, and needs no second create'), notice);
+  assert.ok(notice.includes('active window 5/5'), notice);
+});
+
+test('T-1184: an untagged subject carrying a saved number is told that row first too', () => {
+  const h = context();
+  h.seed('s1', [row(9, 'Dock the ship')]);
+  const r = h.create('T-9 Dock the boat');
+  const subjects = [...r.instead.matchAll(/subject="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(subjects, [saved(9, 'Dock the ship'), 'T-10 [P1] Dock the boat'], r.instead);
+  for (const s of subjects) {
+    const again = h.create(s);
+    assert.ok(again === null || again.notice, s + ': ' + JSON.stringify(again));
+  }
+  const cut = context();
+  cut.seed('s1', [row(9, 'Dock the ship')]);
+  const long = cut.create('T-9 Investigate why the nightly import job writes duplicate rows into the ledger table');
+  assert.ok(long.instead.endsWith('"' + cfg['task_window.instead_desc']) && long.extra[0].includes('ledger table'), long.instead);
+});
+
+test('T-1184: the pair guard reads the same store as the task window, at the workspace root and from a worktree', () => {
+  for (const [cwd, ownWorktreeStore] of [['/r', false], [WORKTREE, false], [WORKTREE, true]]) {
+    const h = resumedWorkspace();
+    h.seed('s1', [row(5, 'Parked', { state: 'backlog', owner: 'w1' })]);
+    const at = (top) => top + '/' + cfg['task_window.store_dir'].join('/') + '/s1.json';
+    if (ownWorktreeStore) h.files[at(WORKTREE)] = h.files[at('/r')];
+    let read = null;
+    h.ctx.tk.pairStoreRows = (st) => { read = st; return []; };
+    h.ctx.prgIsObj = h.ctx.jx.isObj;
+    vm.runInContext(fs.readFileSync(path.join(ENGINE, 'logic/task-pair-guard.js'), 'utf8'), h.ctx);
+    const kinds = [];
+    const kind = h.ctx.ah.fs.size;
+    h.ctx.ah.fs.size = (f) => { kinds.push(f); return kind(f); };
+    h.ctx.prgBacklogOwned({ session_id: 's1', cwd }, '/h');
+    const want = at(ownWorktreeStore ? WORKTREE : '/r');
+    assert.deepEqual(kinds, [want], cwd);
+    assert.equal(h.ctx.twStorePath({ cwd }, 's1').root + '/' + h.ctx.twStorePath({ cwd }, 's1').rel, want, cwd);
+    assert.equal(read.tasks[0].title, 'Parked', cwd);
   }
 });
