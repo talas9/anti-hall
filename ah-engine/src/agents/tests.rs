@@ -1103,6 +1103,33 @@ fn rv3_a_report_file_shorter_than_a_report_lifts_nothing() {
     }
 }
 
+/// An append is measured by the words it redirects, never by the path or what follows it: a long path to a long report lifts nothing,
+/// and long words appended to it do.
+#[test]
+fn rv7_an_append_is_measured_without_its_path() {
+    for (how, lifts) in [("plain", false), ("stderr", false), ("cd", false), ("long", true)] {
+        let h = home(&format!("rv7-{how}"));
+        let (child, marker, mut st, at) = burned_child(&h, "/w", &json!({"description": "worker one", "agentType": "Explore"}));
+        let name = format!("{}.md", "r".repeat(100));
+        let dir = h.join("scratchpad");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(&name);
+        written(&file, FOUND, at + MIN + 1000);
+        let path = file.to_string_lossy().into_owned();
+        st.agents.get_mut("abc").unwrap().files.push(path.clone());
+        let command = match how {
+            "plain" => format!("echo x >> {path}"),
+            "stderr" => format!("echo x >> {path} 2>&1"),
+            "cd" => format!("cd {} && echo x >> {name}", dir.display()),
+            _ => format!("echo '{FOUND}' >> {path}"),
+        };
+        append(&child, &[tool(at + MIN, "c2", 10, "r1", "Bash", json!({"command": command})), result(at + MIN, "r1", "ok", false)]);
+        ticks(&h, &mut st, &[at + 2 * MIN, at + 15 * MIN]);
+        assert_eq!(agent(&st, "abc").waste.reset_at > 0, lifts, "{how}: credit");
+        assert_eq!(marker.exists(), !lifts, "{how}: pause");
+    }
+}
+
 /// Review P2: the agents of one tick share one time limit for git, so a git that hangs is run once, not once for every agent over the
 /// line; with a git that answers each of them is judged.
 #[test]
