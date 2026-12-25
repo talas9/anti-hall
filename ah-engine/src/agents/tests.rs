@@ -5096,7 +5096,7 @@ fn a_task_owned_by_a_working_orca_lane_is_not_unattended() {
         ]
     };
     // `status`: the host's word for the lane, None when its process is gone
-    let run = |tag: &str, owner: &str, lines: Vec<String>, status: Option<&str>| {
+    let run_twin = |tag: &str, owner: &str, lines: Vec<String>, status: Option<&str>, twin: bool| {
         let h = home(tag);
         let store = h.join("Library/Application Support/orca");
         std::fs::create_dir_all(&store).unwrap();
@@ -5107,10 +5107,19 @@ fn a_task_owned_by_a_working_orca_lane_is_not_unattended() {
             INSERT INTO agent_session_records VALUES ('chat-7', '{"conversationName":"Gauge lane, part 2"}', 'lane7'), ('chat-8', '{}', 'lane8');"#,
         )
         .unwrap();
+        if twin {
+            db.execute_batch(r#"INSERT INTO agent_session_records VALUES ('chat-9', '{"conversationName":"Gauge lane, part 2"}', 'lane9');"#).unwrap();
+        }
         drop(db);
         task_file(&h, SID, json!({"id": "1", "subject": "Ship the gauge", "status": "in_progress", "owner": owner, "blockedBy": []}));
         working_session(&h, n, reads(n - 5 * MIN, 2, "r"));
         write(&sess(&h, "lane7"), &lines);
+        if twin {
+            write(&sess(&h, "lane9"), &ended());
+            let pid = std::os::unix::process::parent_id();
+            let rec = json!({"pid": pid, "sessionId": "lane9", "cwd": "/w", "startedAt": n, "status": "idle"});
+            std::fs::write(h.join(".claude/sessions/twin.json"), rec.to_string()).unwrap();
+        }
         if let Some(status) = status {
             // not register(): it names the file by pid, and this pid is the coordinator's
             let rec = json!({"pid": std::process::id(), "sessionId": "lane7", "cwd": "/w", "startedAt": n, "status": status});
@@ -5118,14 +5127,19 @@ fn a_task_owned_by_a_working_orca_lane_is_not_unattended() {
         }
         let mut st = State::default();
         ticks(&h, &mut st, &late);
-        if status.is_some() {
+        if status.is_some() && !twin {
             assert_eq!(agent(&st, "lane7").alias, "Gauge lane, part 2\nchat-7", "{tag}");
             std::fs::remove_file(&store).unwrap();
             ticks(&h, &mut st, &[n + 18 * MIN]);
             assert_eq!(agent(&st, "lane7").alias, "Gauge lane, part 2\nchat-7", "{tag}: a failed read keeps the names");
         }
+        if twin {
+            assert_eq!(agent(&st, "lane7").alias, "chat-7", "{tag}: a title two lanes carry names neither");
+            assert_eq!(agent(&st, "lane9").alias, "chat-9", "{tag}");
+        }
         compliance_rows(&h, "inprogress_waiting").len()
     };
+    let run = |tag: &str, owner: &str, lines: Vec<String>, status: Option<&str>| run_twin(tag, owner, lines, status, false);
     let title = "Gauge lane, part 2";
     assert_eq!(run("orca-title", title, open(), Some("busy")), 0, "a working lane named by its title");
     assert_eq!(run("orca-chat", "chat-7", open(), Some("busy")), 0, "a working lane named by its chat id");
@@ -5134,6 +5148,11 @@ fn a_task_owned_by_a_working_orca_lane_is_not_unattended() {
     assert_eq!(run("orca-idle", title, ended(), Some("busy")), 1, "busy alone is no work");
     assert_eq!(run("orca-closed", title, open(), None), 1, "a closed lane");
     assert_eq!(run("orca-unknown", "Gauge lane", open(), Some("busy")), 1, "a name nobody carries");
+    // review P2: a turn left open by a lane that went silent is stuck, not work
+    let stuck = vec![prompt(n - 70 * MIN, "/w"), text(n - 60 * MIN, None)];
+    assert_eq!(run("orca-stuck", title, stuck, Some("busy")), 1, "silent past owner_quiet_ms");
+    assert_eq!(run_twin("orca-twin-title", title, open(), Some("busy"), true), 1, "a title two lanes carry");
+    assert_eq!(run_twin("orca-twin-chat", "chat-7", open(), Some("busy"), true), 0, "the chat id still names one");
 }
 
 /// T-1189: a child that completed and was then sent a new message works again, so the task it owns by its launch name is attended.
