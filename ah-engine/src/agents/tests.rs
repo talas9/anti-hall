@@ -1141,6 +1141,69 @@ fn rv9_the_start_directory_counts_only_when_the_agent_worked_there() {
     }
 }
 
+/// The pause, not the report-only mark, decides: a short report written into the agent's own repository makes it dirty (the mark turns to
+/// the commit order), and a second new file, or a background write that ends ticks later, still earns nothing. A long report keeps its
+/// credit under the commit order.
+#[test]
+fn rv11_a_short_report_earns_nothing_under_the_commit_order_either() {
+    for (how, lifts) in
+        [("second", false), ("background-later", false), ("append", false), ("ordered-write", true), ("ordered-shell", true), ("ordered-background", true)]
+    {
+        let h = home(&format!("rv11-{how}"));
+        let w = work_repo(&format!("rv11-{how}"));
+        if lifts || how == "append" {
+            std::fs::write(w.join("tracked.txt"), "uncommitted\n").unwrap();
+        }
+        let (child, marker, mut st, at) = burned_child(&h, &w.to_string_lossy(), &json!({"description": "worker one"}));
+        assert_eq!(marked_report_only(&marker), Some(!(lifts || how == "append")), "{how}: precondition");
+        std::fs::create_dir_all(w.join("reports")).unwrap();
+        let put = |name: &str, text: &str, ms: u64| {
+            let file = w.join("reports").join(name);
+            written(&file, text, ms);
+            file.to_string_lossy().into_owned()
+        };
+        let write = |t: u64, id: &str, path: &str, text: &str| {
+            [tool(t, &format!("m{id}"), 10, id, "Write", json!({"file_path": path, "content": text})), result(t, id, "ok", false)]
+        };
+        let shell = |t: u64, command: String, bg: bool| {
+            let said = if bg { "Command running in background with ID: bg1" } else { "ok" };
+            [tool(t, "c2", 10, "r1", "Bash", json!({"command": command, "run_in_background": bg})), result(t, "r1", said, false)]
+        };
+        match how {
+            "second" => {
+                append(&child, &write(at + MIN, "r1", &put("r.md", "x", at + MIN + 1000), "x"));
+                ticks(&h, &mut st, &[at + 2 * MIN]);
+                assert_eq!(marked_report_only(&marker), Some(false), "{how}: the repository is dirty now");
+                append(&child, &write(at + 3 * MIN, "r2", &put("r2.md", "x", at + 3 * MIN + 1000), "x"));
+            }
+            "background-later" => {
+                let path = put("r.md", "x", at + MIN + 1000);
+                append(&child, &shell(at + MIN, format!("echo x > {path}"), true));
+                ticks(&h, &mut st, &[at + 2 * MIN]);
+                append(&child, &[notice(at + 3 * MIN, "bg1", "completed")]);
+            }
+            "append" => {
+                let path = put("r.md", FOUND, at + MIN + 1000);
+                append(&child, &shell(at + MIN, format!("echo x >> {path}"), false));
+            }
+            "ordered-write" => append(&child, &write(at + MIN, "r1", &put("r.md", FOUND, at + MIN + 1000), FOUND)),
+            _ => {
+                let path = put("r.md", FOUND, at + MIN + 1000);
+                append(&child, &shell(at + MIN, format!("echo '{FOUND}' > {path}"), how == "ordered-background"));
+                if how == "ordered-background" {
+                    append(&child, &[notice(at + 2 * MIN, "bg1", "completed")]);
+                }
+            }
+        }
+        ticks(&h, &mut st, &[at + 4 * MIN, at + 15 * MIN]);
+        assert_eq!(agent(&st, "abc").progress > 0, lifts, "{how}: outcome");
+        // a new file is no report under the commit order: it restarts the token line, and the waste sensor's mark stays
+        let source = std::fs::read_to_string(&marker).ok().map(|t| serde_json::from_str::<Value>(&t).unwrap()["source"].clone());
+        assert_eq!(source == Some(json!("burn")), !lifts, "{how}: token line, marker {source:?}");
+        crate::discard::harmless(std::fs::remove_dir_all(&w)); // keep: cleanup
+    }
+}
+
 /// A file holding `text`, last written at `ms`.
 fn written(p: &Path, text: &str, ms: u64) {
     std::fs::write(p, text).unwrap();
@@ -6077,6 +6140,7 @@ fn a_build_exempts_only_while_its_background_task_is_outstanding() {
                     cwd: String::new(),
                     commit_dir: String::new(),
                     blocker_task: String::new(),
+                    short_append: false,
                 },
             );
         }),

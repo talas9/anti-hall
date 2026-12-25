@@ -288,6 +288,10 @@ pub struct Pending {
     /// A task update that writes this task's blocker fields: recorded in `Agent::blocker_writes` only when its result is no error.
     #[serde(default)]
     pub blocker_task: String,
+    /// A shell command that appends (`>>`) fewer words to a report file than a report is long: whatever the file holds already, it
+    /// adds no report (T-1180).
+    #[serde(default)]
+    pub short_append: bool,
 }
 
 /// A raised signal on one agent.

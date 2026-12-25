@@ -430,7 +430,8 @@ fn task_ends(a: &mut Agent, content: Option<&Value>, ts: u64) {
                 && let Some((start, dir)) = call
                 && defaults::raw("agent_tracker.bg_success_statuses").strings().iter().any(|w| w.eq_ignore_ascii_case(st))
             {
-                writes.retain(|w| !(a.report_only && is_report(w) && !file_long(w)));
+                let held = paused(a);
+                writes.retain(|w| !(held && is_report(w) && !file_long(w)));
                 hard_outcome(a, check, &writes, start, &dir);
             }
         }
@@ -577,6 +578,12 @@ fn written_text(input: &Value) -> String {
     out
 }
 
+/// Whether the agent's calls are paused, or would be but for a hold: the token line's hard flag or the waste sensor's hard mark. Not
+/// the report-only mark, which a short report written into the agent's own repository turns off (T-1180).
+fn paused(a: &Agent) -> bool {
+    a.flags.contains_key("burn_hard") || super::waste::is_hard(a)
+}
+
 /// Whether the file a shell command wrote holds enough to be a report (at most `read_max_bytes` of it read, through the file gate).
 fn file_long(path: &str) -> bool {
     let Ok(f) = crate::fsgate::open(std::path::Path::new(path)) else { return false };
@@ -611,12 +618,13 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
     let mut call_dir = if cwd.is_empty() { a.cwd.clone() } else { cwd.to_string() };
     let mut commit_dir = String::new();
     let mut blocker_task = String::new();
+    let mut short_append = false;
     if is_edit {
         a.edits += 1;
         let path = str_of(&input, tr("file_path"));
         if !path.is_empty() && !a.files.iter().any(|f| f == path) {
-            // T-1180: a new report file shorter than a report is no outcome of a paused report-only agent: it would end the pause
-            if !(a.report_only && is_report(path) && !report_long(&written_text(&input))) {
+            // T-1180: a new report file shorter than a report is no outcome of a paused agent: it would end the pause
+            if !(paused(a) && is_report(path) && !report_long(&written_text(&input))) {
                 a.progress += if pat("report_path").is_some_and(|r| r.is_match(path)) { weight("report_file").max(weight("file")) } else { weight("file") };
             }
             push_ring(&mut a.files, path.to_string(), lim("files_max"));
@@ -749,7 +757,8 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         }
         // T-1180: the same report written by the shell (its file is checked at the result)
         // an append adds what its command says, whatever the file held before: the words it redirects must be that long
-        if class.is_empty() && !amp && a.report_only && writes.iter().any(|w| is_report(w)) && (!raw_cmd.contains(">>") || appended_long) {
+        short_append = raw_cmd.contains(">>") && !appended_long;
+        if class.is_empty() && !amp && a.report_only && writes.iter().any(|w| is_report(w)) && !short_append {
             class = "report_file".into();
         }
         // the directory the call ran in once its `cd`s are followed (else the transcript's): its repository's state decides HARD credit
@@ -811,7 +820,10 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
     if !id.is_empty() {
         let bg = tools("shell").contains(&name) && input.get(tr("background")).and_then(Value::as_bool) == Some(true);
         let ack = tools("agent").contains(&name) && input.get(tr("background")).and_then(Value::as_bool) == Some(true);
-        a.pending.insert(id, Pending { name: name.to_string(), ts, label, class, bg, push, ack, writes, amp, cwd: call_dir, commit_dir, blocker_task });
+        a.pending.insert(
+            id,
+            Pending { name: name.to_string(), ts, label, class, bg, push, ack, writes, amp, cwd: call_dir, commit_dir, blocker_task, short_append },
+        );
         while a.pending.len() > lim("loop_window") as usize {
             let Some(k) = a.pending.iter().min_by_key(|(_, p)| p.ts).map(|(k, _)| k.clone()) else { break };
             a.pending.remove(&k);
@@ -934,10 +946,11 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
         a.reports += 1;
         a.progress += weight("agent_result");
     }
-    // T-1180: a paused report-only agent's shell write of a report file is an outcome only as its report: the shell's new-file credit
-    // would end the pause for a report of any length (a background launch is measured again when it ends, task_ends)
-    let no_report = a.report_only && !(if p.bg { p.class == "report_file" } else { filed });
-    let writes: Vec<String> = p.writes.iter().filter(|w| !(no_report && is_report(w))).cloned().collect();
+    // T-1180: a paused agent's shell write of a report file is an outcome only when it is as long as a report: the shell's new-file
+    // credit would end the pause for one of any length (a background launch's file is measured when it ends, task_ends)
+    let held = paused(a);
+    let short = |w: &String| p.short_append || (!p.bg && !written_since(w, p.ts).is_some_and(|f| file_long(&f)));
+    let writes: Vec<String> = p.writes.iter().filter(|w| !(held && is_report(w) && short(w))).cloned().collect();
     if p.bg
         && !failed
         && let Some(id) = pat("bg_started").and_then(|r| r.captures(&text).and_then(|c| c.get(1).map(|m| m.as_str().to_string())))
