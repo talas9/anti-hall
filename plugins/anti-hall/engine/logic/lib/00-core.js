@@ -7,14 +7,15 @@
 // The engine returns `undefined` for an absent optional value; the API gives `null`.
 function ahNull(v) { return v === undefined ? null : v; }
 // The hook payload's session id during the running check call, '' outside one or when the payload carries none. A runtime serves many
-// sessions, so it is set on entry and cleared on every way out (a thrown error too).
+// sessions, so it is set on entry and the previous value ('' outside any entry) restored on every way out (a thrown error too).
 var ahCall = { session: '' };
 // The check's entry as the engine registers it (script.check_scope, script.module_entry): it only remembers the id around the call.
 function ahEntry(f) {
   return function (p) {
     var sid = p && typeof p.session_id === 'string' ? p.session_id : '';
+    var was = ahCall.session;
     ahCall.session = sid;
-    try { return f.apply(this, arguments); } finally { ahCall.session = ''; }
+    try { return f.apply(this, arguments); } finally { ahCall.session = was; }
   };
 }
 // Node turns a lone surrogate into U+FFFD when it encodes a string to UTF-8 (a hash, a file write); the host cannot take one.
