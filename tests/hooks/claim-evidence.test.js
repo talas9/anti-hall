@@ -399,3 +399,15 @@ test('a named check needs its own row to be pass', () => {
   for (const r of ['The full-suite check passed.', 'The `full-suite` check passed.', 'The lint check passed.']) holds(rows, r);
   for (const r of ['The CI check `analyze-and-test` passed.', 'The checks are green.']) allows(rows, r);
 });
+
+test('a bracket before a claim hides only an opener or a negation on the verb', () => {
+  for (const r of ['After the rebase (no conflicts) all tests passed.', 'When I re-ran it (twice) CI is green.', 'No regressions (57 suites) and all tests pass.']) holds([go], r);
+  for (const r of ['Until #1842 and #1844 (the repair) are merged.', 'If the run (the long one) is green the change is merged.', 'The page is not (yet) published.']) allows([go], r);
+});
+
+test('an item of a condition list with a figure, a bracket or a time is a report', () => {
+  const list = (item) => `It merges only when:\n- Only the page file is touched.\n- ${item}\n- The pictures match.`;
+  for (const i of ['57 of 57 tests pass', 'the tests pass (57/57)', 'CI is green since 14:02', 'CI is green as of 14:02']) holds([go], list(i), i);
+  allows([go], list('the change #1842 is merged'));
+  allows([go], 'It merges only when:\n  1. the tests pass\n  2. the pictures match');
+});

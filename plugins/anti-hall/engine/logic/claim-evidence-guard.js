@@ -98,10 +98,11 @@ function ceBlankBrackets(t) {
 }
 
 // Where the text of `sent` that governs a claim found at `a` starts: after the last clause break before it (or `win` chars back, the nearer).
+// With `plain` a closed bracket is read as written (its brackets break the clause); else it is blanked and does not end the clause.
 // With guards.claimEvidenceStrict on, a comma (claim_evidence.clause_join_break_re) that closes an 'according to <source>' phrase (claim_evidence.clause_join_re) does not end the
 // clause: the source still governs the words after its comma ('According to the PR body, the change is merged').
-function ceStart(sent, a) {
-  var br = ah.cfg('claim_evidence.clause_break_re'), before = ceBlankBrackets(sent.slice(0, a)), from = 0, off = 0, strict = ceStrict();
+function ceStart(sent, a, plain) {
+  var br = ah.cfg('claim_evidence.clause_break_re'), before = plain ? sent.slice(0, a) : ceBlankBrackets(sent.slice(0, a)), from = 0, off = 0, strict = ceStrict();
   for (;;) {
     var m = ah.re.find(br, 'i', before.slice(off));
     if (!m || m[1] <= m[0]) break;
@@ -190,10 +191,15 @@ function ceLabelled(sent, hit) {
 // not as an idiom, the consequent of a claim a chain row covered (`prev`: {end, start} of that claim and of its clause), or an honest
 // label next to the claim in its own sentence. A second predicate, an unknown connector or a second phrase between them ends the reach.
 function ceReason(sent, hit, prev, relayed) {
-  var sup = ah.cfg('claim_evidence.suppress'), from = ceStart(sent, hit[0]), head = ceBlankBrackets(sent.slice(0, hit[0])).slice(from);
+  var sup = ah.cfg('claim_evidence.suppress'), from = ceStart(sent, hit[0], true), head = sent.slice(from, hit[0]);
   for (var i = 0; i < sup.length; i++) {
     if (relayed && sup[i].relay === true) continue; // a counted relay of a role is compared with the role's message (ceAttributedBacks)
     if (ceInReach(ah.cfg(sup[i].list), head, ah.cfgNum(sup[i].reach), sup[i])) return { reason: sup[i].reason, chain: sup[i].chain === true };
+  }
+  // the words before a closed bracket govern the claim only through claim_evidence.suppress_bracket ('until #1 (the repair) is merged')
+  var past = ah.cfg('claim_evidence.suppress_bracket'), wide = ceBlankBrackets(sent.slice(0, hit[0])).slice(ceStart(sent, hit[0]));
+  for (var w = 0; w < past.length; w++) {
+    if (ceInReach(ah.cfg(past[w].list), wide, ah.cfgNum(past[w].reach), past[w])) return { reason: past[w].reason, chain: past[w].chain === true };
   }
   var aft = ah.cfg('claim_evidence.suppress_after'), tail = sent.slice(hit[1]);
   for (var a = 0; a < aft.length; a++) {
@@ -276,7 +282,13 @@ function ceRoleTests(sent, hit) {
 function ceConditionItem(scan, at) {
   var g = ceLeadIn(scan, at);
   return g.lead !== '' && ceAny(ah.cfg('claim_evidence.condition_lead_res'), g.lead) !== null && ah.re.test(ah.cfg('claim_evidence.condition_item_re'), 'i', g.own) &&
-    !ah.re.test(ah.cfg('claim_evidence.condition_item_not_re'), 'i', scan.slice(at - g.own.length).split('\n')[0]);
+    !ah.re.test(ah.cfg('claim_evidence.condition_item_not_re'), 'i', ceUnmarked(scan.slice(at - g.own.length).split('\n')[0]));
+}
+
+// A list line without its mark (claim_evidence.list_mark_re), so the number of a numbered item is no figure of its text.
+function ceUnmarked(line) {
+  var m = ah.re.find(ah.cfg('claim_evidence.list_mark_re'), '', line);
+  return m ? line.slice(m[1]) : line;
 }
 
 // True when a relay marker (claim_evidence.relay_res) ends `line` (only claim_evidence.relay_line_end_re may follow it).
@@ -337,7 +349,7 @@ function ceFindClaims(scan, seen, max) {
         continue;
       }
       seen.push([why.reason, quote, row.id]);
-      if (why.chain && (prev === null || hits[h][1] > prev.end)) prev = { end: hits[h][1], start: ceStart(sents[k], hits[h][0]), reason: why.reason };
+      if (why.chain && (prev === null || hits[h][1] > prev.end)) prev = { end: hits[h][1], start: ceStart(sents[k], hits[h][0], true), reason: why.reason };
     }
   }
   return out;

@@ -338,6 +338,26 @@ value = [
   { reason = "condition", list = "claim_evidence.cond_coord_res", reach = "claim_evidence.reach_verb", idiom = "claim_evidence.opener_idiom_re" },
 ]
 
+[claim_evidence.suppress_bracket]
+doc = "The rows of claim_evidence.suppress that also look past a closed bracket (claim_evidence.bracket_re) before the claim: an opener of a condition, or a negation on the claim's verb. Every other row reads the clause as written, where a bracket ends it."
+value = [
+  { reason = "future", list = "claim_evidence.bracket_future_res", reach = "claim_evidence.reach_clause", idiom = "claim_evidence.opener_idiom_re", idiom_strict = "claim_evidence.opener_filler_re", chain = true },
+  { reason = "negated", list = "claim_evidence.bracket_neg_res", reach = "claim_evidence.reach_verb" },
+]
+
+[claim_evidence.bracket_future_res]
+doc = "The openers that still govern a claim past a closed bracket. Rust syntax, case-insensitive."
+value = ['\b(?:once|until|before|if)\b']
+
+[claim_evidence.bracket_neg_res]
+doc = "Negations on a verb that still govern a claim past a closed bracket ('is not (yet) published'); a negative subject ('no regressions') is none. Rust syntax, case-insensitive."
+value = [
+  '\b(?:is|are|was|were|am|be|been|has|have|had|do|does|did|can|could|will|would|should|may|might|must)\s+not\b',
+  '\bnot\s+(?:yet|fully|been)\b',
+  '\b(?:never|cannot)\b',
+  '\b(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|should|wo|ca)n.t\b',
+]
+
 [claim_evidence.ack_reason]
 doc = "Log reason for a claim covered by an honest label in its own sentence (ack_res, within claim_evidence.reach_label)."
 value = "labelled"
@@ -392,8 +412,12 @@ doc = "The text before the claim in a condition item (claim_evidence.condition_l
 value = '^\s*(?:[-*+]|\d+[.)])\s+(?:[\w\x27#-]+\s+)*$'
 
 [claim_evidence.condition_item_not_re]
-doc = "What makes an item of a condition list a report on that condition: a tick, 'done', 'met', 'already', 'now', a count of passed tests, or the replier's own voice. Rust syntax, case-insensitive, matched against the item's line."
-value = '[\x{2705}\x{2611}\x{2713}\x{2714}]|\[x\]|\b(?:i|we|my|our|done|met|already|now|verified|confirmed|checked|passed)\b'
+doc = "What makes an item of a condition list a report on that condition: a tick, 'done', 'met', 'already', 'now', a count of passed tests, a plain figure ('#12' is a name, not a figure), a bracket, 'since' or 'as of', or the replier's own voice. The list mark is taken off first (claim_evidence.list_mark_re). Rust syntax, case-insensitive, matched against the item's line."
+value = '[\x{2705}\x{2611}\x{2713}\x{2714}]|\[x\]|\b(?:i|we|my|our|done|met|already|now|verified|confirmed|checked|passed|since)\b|\bas\s+of\b|[()]|(?:^|[^#\w])\d'
+
+[claim_evidence.list_mark_re]
+doc = "The mark that opens a list line. Rust syntax."
+value = '^\s*(?:[-*+]|\d+[.)])\s+'
 
 [claim_evidence.condition_reason]
 doc = "Log reason for a claim that is an item of a condition list (claim_evidence.condition_lead_res)."
