@@ -47,3 +47,22 @@ test('no entry, another number, another word or a row of the engine is not an en
 test('a task without a number in its subject keeps the heading rule only', () => {
   assert.equal(logged('T-11 done\n', 'Ship the report'), false);
 });
+
+test('a line that only mentions the task, or says done of another one, is not its entry', () => {
+  const line = 'T-12 blocked until T-11 is done';
+  for (const n of [11, 12]) assert.equal(logged(line + '\n', `T-${n} [P1] Ship the report`), false, String(n));
+  assert.equal(logged('waiting: T-11 is done soon\n'), false);
+});
+
+test('a number at the start keeps its prefixes and a joint entry', () => {
+  for (const line of [
+    '- 2026-12-25 01:41 T-11 DONE', '## T-11 done', '## T-11 #833 cluster map (done 2026-11-27)', '* [x] **T-11** done', '2026-12-25T01:41:00Z \u00b7 T-11 done',
+    '## T-10/T-11/T-13 first wave shipped (done)', 'T-11, T-12 done', '> - [~] T-11 done', '## 18:09Z T-11 deep clean: done',
+  ]) assert.equal(logged(line + '\n'), true, line);
+});
+
+test('a very long line is judged quickly', () => {
+  const started = Date.now();
+  assert.equal(logged(`T-11 ${'x '.repeat(100000)}\n${'- '.repeat(100000)}\n${'T-1/'.repeat(20000)}\n`), false);
+  assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
+});
