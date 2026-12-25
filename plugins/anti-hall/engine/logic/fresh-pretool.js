@@ -370,8 +370,12 @@ function fpLatch(result, via, now, child) {
   return { fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_pretool_prefix') + via, lastNagPct: pct, lastNagAt: now, softFired: false, child: typeof child === 'boolean' ? child : null };
 }
 
-// A subagent's own side. Its state is one small file per agent ({at, used, order}); between two measures the last one decides, so a batch of
-// calls reads no transcript. Silent when its own transcript cannot be found.
+// Whether a subagent's reading and its point are both real numbers.
+function fpKnown(used, point) { return typeof used === 'number' && isFinite(used) && typeof point === 'number' && isFinite(point); }
+
+// A subagent's own side. Its state is one small file per agent ({at, used, point, order}); between two measures the last one decides, so a batch
+// of calls reads no transcript. A measure that fails keeps the last good figures; with none, everything is allowed. Silent when its own
+// transcript cannot be found.
 function fpAgent(p, cfg, event) {
   if (typeof p.agent_id !== 'string' || p.agent_id === '') return 'allow';
   cb.pinChild(false); // a subagent has no workspace role: whatever it renders asks for none
@@ -385,10 +389,14 @@ function fpAgent(p, cfg, event) {
     var tp = advisorKit.transcript(p), result = tp === '' ? null : cb.estimate(tp, null, null, true);
     var fit = result === null ? null : cb.fit(Object.assign({}, cfg, { workspaceMaxTokens: 0 }), result, p), used = result === null ? null : cb.usedOf(result);
     var point = fit !== null && fit.pointTokens > 0 ? fit.pointTokens : null;
-    st = { at: now, used: used, point: point, order: told || (point !== null && used !== null && used >= Math.floor((point * ah.settings.num('ctxbudget.set_agent_pct')) / 100)) };
+    var order = told || (point !== null && used !== null && used >= Math.floor((point * ah.settings.num('ctxbudget.set_agent_pct')) / 100));
+    // a failed reading says nothing new: the agent's last good pair stands (both or neither)
+    if ((used === null || point === null) && fpKnown(st.used, st.point)) { used = st.used; point = st.point; }
+    st = { at: now, used: used, point: point, order: order };
     if (reserved) fpStampWrite(rel, JSON.stringify(st));
   }
-  if (st.order !== true) return 'allow';
+  // an order whose figures are unknown orders and refuses nothing (null compares as 0)
+  if (st.order !== true || !fpKnown(st.used, st.point)) return 'allow';
   var facts = { usedK: Math.round(st.used / 1000), k: Math.round(st.point / 1000), tool: text.clean(fpStr(p.tool_name)) };
   // the action is kept whole (keepInstead): Read is refused at the point, so a subagent cannot open a saved-details file
   var hp = cb.orderPath(p);
