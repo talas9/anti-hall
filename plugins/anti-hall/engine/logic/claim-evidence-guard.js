@@ -740,26 +740,141 @@ function ceLogReadBacks(claim, st, tools) {
 }
 
 // A result without a figure ('all tests passed', 'the check passed') is backed by the newest verdict of the turn's shell results, when a log
-// read shows it. Tests or a suite: a pass line of a runner (claim_evidence.log_pass_res) and no failure; a failure, a command that failed
-// or a log file without a verdict that came later ends the search. Checks: the rows of a checks table, one passed, none failing or pending.
-// A build, a lint run or CI is never backed so (claim_evidence.log_tests_re, log_checks_re, log_remote_re).
+// read shows it. Tests or a suite: a pass line of a runner (claim_evidence.log_pass_res) and no failure, on an output that hides nothing
+// (ceReadWhole) and is not older than the last change to the work; a failure, a command that failed, or a later test script or log file read
+// without a verdict ends the search. Checks: the rows of a checks table, one passed, none failing or pending, the named check's own row passed.
+// A file read or a background task's output (claim_evidence.verdict_reads) never backs, it can only end the search. A build, a lint run or CI
+// is never backed so (claim_evidence.log_tests_re, log_checks_re, log_remote_re).
 function ceVerdictBacks(claim, st, tools) {
   var checks = ah.re.test(ah.cfg('claim_evidence.log_checks_re'), 'i', claim.quote), reads = ah.cfg('claim_evidence.log_read_res');
   if (!checks && (!ah.re.test(ah.cfg('claim_evidence.log_tests_re'), 'i', claim.quote) || ah.re.test(ah.cfg('claim_evidence.log_remote_re'), 'i', claim.sent))) return false;
-  var calls = (ceTurnCalls(st, tools) || []).filter(function (u) { return u.cmd !== ''; }).sort(function (a, b) { return b.rpos - a.rpos; });
+  var all = ceTurnCalls(st, tools) || [], edit = ceLastEdit(all);
+  var calls = all.filter(function (u) { return u.cmd !== '' || ceOutputRead(u); }).sort(function (a, b) { return b.rpos - a.rpos; });
   for (var i = 0; i < calls.length; i++) {
-    var u = calls[i], read = ceAny(reads, u.cmd, '') !== null;
+    var u = calls[i], read = u.cmd !== '' && ceAny(reads, u.cmd, '') !== null;
+    var out = u.cmd !== '' ? u.out : ceUnnumber(u.out);
+    var open = checks && ah.re.test(ah.cfg('claim_evidence.check_row_open_re'), 'i', out);
     if (checks) {
-      var bad = ah.re.test(ah.cfg('claim_evidence.check_row_open_re'), 'i', u.out);
-      if (bad || ah.re.test(ah.cfg('claim_evidence.check_row_pass_re'), 'i', u.out)) return read && !bad && !u.err;
+      if (open || ah.re.test(ah.cfg('claim_evidence.check_row_pass_re'), 'i', out)) {
+        if (u.cmd === '' && !open) continue;
+        return read && !open && !u.err && !ceReadCut(u.cmd) && ceNamedRowPassed(claim, out);
+      }
       continue;
     }
-    if (ceShowsFailure(u.out) || (u.err && !read)) return false;
-    var pass = !u.err && ceAny(ah.cfg('claim_evidence.log_pass_res'), u.out) !== null;
-    if (pass && read) return ceFiguresShown(claim, u.out);
-    if (!pass && read && ah.re.test(ah.cfg('claim_evidence.log_file_re'), 'i', u.cmd)) return false;
+    if (u.pos < edit || ceShowsFailure(out) || (u.err && !read)) return false;
+    if (u.cmd === '') {
+      if (ceAny(ah.cfg('claim_evidence.log_pass_res'), out) === null) return false;
+      continue;
+    }
+    var own = ceOwnOutput(u.cmd, out), pass = !u.err && ceAny(ah.cfg('claim_evidence.log_pass_res'), own) !== null;
+    if (pass && read) return ceReadWhole(u.cmd, own) && ceFiguresShown(claim, own);
+    if (!pass && ((read && ah.re.find(ah.cfg('claim_evidence.log_file_re'), 'i', u.cmd)) || ceAny(ah.cfg('claim_evidence.test_script_res'), u.cmd) !== null)) return false;
   }
   return false;
+}
+
+// A call that shows a command's output without being a shell command (claim_evidence.verdict_reads: a read of a log file, a background task).
+function ceOutputRead(u) {
+  return ah.cfg('claim_evidence.verdict_reads').some(function (r) {
+    return u.name === r.tool && (!r.path_re || (u.input && typeof u.input.file_path === 'string' && ah.re.test(r.path_re, 'i', u.input.file_path)));
+  });
+}
+
+// The lines of a file read without their line numbers (claim_evidence.read_line_number_re).
+function ceUnnumber(out) {
+  var re = ah.cfg('claim_evidence.read_line_number_re');
+  return out.split('\n').map(function (l) { var m = ah.re.find(re, '', l); return m ? l.slice(m[1]) : l; }).join('\n');
+}
+
+// The output without the lines whose text stands in the command itself ('echo "all tests passed"' proves nothing).
+function ceOwnOutput(cmd, out) {
+  return out.split('\n').filter(function (l) { return l.trim() === '' || cmd.indexOf(l.trim()) < 0; }).join('\n');
+}
+
+// The searches of a command (claim_evidence.grep_call_re), each as {flags, pattern}: its options, and its first other argument or those after
+// -e, without quotes and in extended syntax (a basic one swaps its escaped and bare brackets, braces, '+', '?' and '|', bre_swap_re). The value of an option that takes one (grep_value_flag_re) is no pattern.
+function ceSearches(cmd) {
+  return ah.re.findAll(ah.cfg('claim_evidence.grep_call_re'), '', cmd).map(function (r) {
+    var call = cmd.slice(r[0], r[1]), words = ah.re.findAll(ah.cfg('claim_evidence.shell_word_re'), '', call).map(function (w) { return call.slice(w[0], w[1]); });
+    var flags = [], patterns = [], next = false;
+    for (var i = 1; i < words.length; i++) {
+      var w = words[i];
+      if (w.charAt(0) === '-') {
+        flags.push(w);
+        next = ah.re.test(ah.cfg('claim_evidence.grep_pattern_flag_re'), '', w);
+        if (!next && ah.re.test(ah.cfg('claim_evidence.grep_value_flag_re'), '', w)) i++;
+        continue;
+      }
+      if (next || !patterns.length) patterns.push(w.charAt(0) === '"' || w.charAt(0) === '\'' ? w.slice(1, -1) : w);
+      next = false;
+    }
+    var extended = ah.re.test(ah.cfg('claim_evidence.grep_extended_re'), '', call);
+    return { flags: flags.join(' '), pattern: (extended ? patterns : patterns.map(ceExtended)).join('|') };
+  });
+}
+
+// A basic search pattern in extended syntax.
+function ceExtended(p) {
+  var all = ah.re.findAll(ah.cfg('claim_evidence.bre_swap_re'), '', p), out = '', at = 0;
+  for (var i = 0; i < all.length; i++) {
+    out += p.slice(at, all[i][0]) + (all[i][1] - all[i][0] === 2 ? p.charAt(all[i][0] + 1) : '\\' + p.charAt(all[i][0]));
+    at = all[i][1];
+  }
+  return out + p.slice(at);
+}
+
+// True when a search pattern matches one of `lines`; a pattern that cannot be compiled counts as matching.
+function ceMatches(search, lines) {
+  var flags = ah.re.test(ah.cfg('claim_evidence.grep_icase_re'), '', search.flags) ? 'i' : '';
+  try {
+    return lines.some(function (l) { return ah.re.test(search.pattern, flags, l); });
+  } catch (e) {
+    return true;
+  }
+}
+
+// True when a command shows only a part of a file or of an output: a search, or head / tail (claim_evidence.head_tail_re).
+function ceReadCut(cmd) { return ceSearches(cmd).length > 0 || ah.re.find(ah.cfg('claim_evidence.head_tail_re'), '', cmd) !== null; }
+
+// True when what a log read shows would also show a failure: each search that selects the pass line can also match a failure
+// (claim_evidence.grep_fail_res, or the output holds a zero fail count of its own, zero_fail_line_re) and shows whole lines of all matches
+// (grep_partial_re); no inverted search drops one (failure_samples); head / tail output holds the runner's full summary.
+function ceReadWhole(cmd, out) {
+  var zero = ah.re.find(ah.cfg('claim_evidence.zero_fail_line_re'), 'i', out) !== null, prefix = ah.cfg('claim_evidence.grep_prefix_re'), passed = [];
+  out.split('\n').forEach(function (l) {
+    if (ceAny(ah.cfg('claim_evidence.log_pass_res'), l) === null) return;
+    var m = ah.re.find(prefix, '', l);
+    passed.push(l);
+    if (m) passed.push(l.slice(m[1]));
+  });
+  var searched = ceSearches(cmd).every(function (g) {
+    // a count or a file list shows no pass line; an inverted search must drop no failure; else only a search that selects the pass line matters
+    if (ah.re.test(ah.cfg('claim_evidence.grep_count_re'), '', g.flags)) return true;
+    if (ah.re.test(ah.cfg('claim_evidence.grep_invert_re'), '', g.flags)) return !ceMatches(g, ah.cfg('claim_evidence.failure_samples'));
+    if (!ceMatches(g, passed)) return true;
+    return !ah.re.test(ah.cfg('claim_evidence.grep_partial_re'), '', g.flags) && (zero || ceAny(ah.cfg('claim_evidence.grep_fail_res'), g.pattern) !== null);
+  });
+  return searched && (ah.re.find(ah.cfg('claim_evidence.head_tail_re'), '', cmd) === null || ceAny(ah.cfg('claim_evidence.full_summary_res'), out) !== null);
+}
+
+// The check a claim names ('the full-suite check passed', 'the check `lint` passed'), read from the reply as written: the words of the claim
+// that are no filler (claim_evidence.check_name_skip_re), else the word before it; '' when it names none.
+function ceCheckName(claim) {
+  var at = claim.off + claim.hit[0], before = claim.scan.slice(0, at).split('\n'), col = before[before.length - 1].length;
+  var line = String(claim.raw).split('\n')[before.length - 1] || '', skip = ah.cfg('claim_evidence.check_name_skip_re');
+  var words = function (t) { return ah.re.findAll(ah.cfg('claim_evidence.gap_word_re'), 'i', t).map(function (r) { return t.slice(r[0], r[1]); }); };
+  var named = words(line.slice(col, col + claim.hit[1] - claim.hit[0])).filter(function (w) { return !ah.re.test(skip, 'i', w); });
+  if (named.length) return named[named.length - 1];
+  var last = words(line.slice(0, col)).pop();
+  return last === undefined || ah.re.test(skip, 'i', last) ? '' : last;
+}
+
+// True when the claim names no check, or every row of the table (claim_evidence.check_row_re) that holds the name passed.
+function ceNamedRowPassed(claim, out) {
+  var name = ceCheckName(claim).toLowerCase();
+  if (name === '') return true;
+  var rows = out.split('\n').filter(function (l) { return ah.re.test(ah.cfg('claim_evidence.check_row_re'), '', l) && l.split('\t')[0].toLowerCase().indexOf(name) >= 0; });
+  return rows.length > 0 && rows.every(function (l) { return ah.re.test(ah.cfg('claim_evidence.check_row_pass_re'), 'i', l); });
 }
 
 // True when a command output shows a failed test: a fail count above 0, an unequal ratio, or a fail line (claim_evidence.log_fail_res).
@@ -1099,6 +1214,7 @@ function decide(p) {
     // reporting verb that opens its clause, never by its quote marks alone
     var seen = [], scan1 = ah.text.maskQuoted(ceUnquote(ceMaskMentions(sreply)));
     claims = ceFindClaims(scan1, seen, ah.cfgNum('claim_evidence.max_claims'));
+    claims.forEach(function (c) { c.raw = reply; });
     // a claim that exists only inside code, a fence or a blockquote is suppressed (the masked scan cannot see it)
     if (!claims.length && scan1 !== sreply) {
       var raw = [], rawClaim = ceFindClaims(sreply, raw, 1)[0];

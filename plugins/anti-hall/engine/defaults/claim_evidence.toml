@@ -535,7 +535,102 @@ value = '(?:^|\n)[^\t\n]+\t(?:fail(?:ed|ure)?|pending|cancel(?:led)?|queued|in_p
 
 [claim_evidence.log_file_re]
 doc = "A read verb (as in claim_evidence.log_read_res) whose own argument is a log or output file. When such a read is newer than a pass and shows no verdict, the pass is no longer the state of the tests and backs nothing. Rust syntax, case-insensitive."
-value = '\b(?:cat|grep|egrep|rg|tail|head|sed\s+-n)\s+[^|;&\n]*\.(?:log|out|output)\b'
+value = '\b(?:cat|grep|egrep|rg|tail|head|sed\s+-n)\s+[^|;&\n]*\.(?:log|out|output|txt)\b'
+
+[claim_evidence.verdict_reads]
+doc = "Calls that show a command's output without a shell command: {tool, path_re (optional: the file_path it reads must match)}. They never back a test claim; one that shows a failure or no verdict ends the search for an older pass. Rust syntax, case-insensitive."
+value = [{ tool = "Read", path_re = '\.(?:log|out|output|txt)$' }, { tool = "TaskOutput" }, { tool = "BashOutput" }]
+
+[claim_evidence.read_line_number_re]
+doc = "The line number a file read puts before each line; taken off before the line is judged. Rust syntax."
+value = '^\s*\d+(?:\t|\x{2192})'
+
+[claim_evidence.test_script_res]
+doc = "Commands that run tests or a script: one newer than a pass that shows no verdict ends the search for it (a claim without a figure). Rust syntax, case-insensitive."
+value = [
+  '\b(?:cargo\s+(?:test|nextest)|node\s+--test|(?:npm|pnpm|yarn|bun|deno)\s+(?:run\s+)?test|pytest|jest|vitest|mocha|(?:go|flutter|dart|swift|dotnet|mix)\s+test|gradlew?\s+\S*test|make\s+(?:test|check)|xcodebuild\s[^\n]*\btest|mvn\s[^\n]*\btest|rspec|phpunit)\b',
+  '(?:\b(?:bash|sh|zsh)\s+(?:-[^n\s]\S*\s+)*|(?:^|[;&|(\n]\s*)(?:\./|/?(?:[\w.~-]+/)+))[\w./~-]*\.(?:sh|bash)\b',
+  '\b(?:node|python3?)\s+\S*(?:test|check|verify)\S*\.(?:js|cjs|mjs|py|ts)\b',
+]
+
+[claim_evidence.grep_call_re]
+doc = "One search of a command with its arguments; a quoted argument may hold '|'. Rust syntax."
+value = '\b(?:grep|egrep|fgrep|rg)\b(?:[ \t]+(?:"[^"\n]*"|\x27[^\x27\n]*\x27|[^\s|;&<>"\x27]+))*'
+
+[claim_evidence.shell_word_re]
+doc = "One argument of a command. Rust syntax."
+value = '"[^"\n]*"|\x27[^\x27\n]*\x27|[^\s"\x27]+'
+
+[claim_evidence.grep_pattern_flag_re]
+doc = "A search option whose next argument is a pattern. Rust syntax."
+value = '^(?:-[a-zA-Z]*e|--regexp)$'
+
+[claim_evidence.grep_partial_re]
+doc = "Search options that leave matching lines or parts of them out: a match limit, only the match. Rust syntax."
+value = '(?:^| )-[a-zA-Z]*[mo]|--(?:max-count|only-matching)'
+
+[claim_evidence.grep_count_re]
+doc = "Search options whose output is a count, a file name or nothing, never a line of the file. Rust syntax."
+value = '(?:^| )-[a-zA-Z]*[clLq]|--(?:count|files-with|quiet)'
+
+[claim_evidence.grep_invert_re]
+doc = "The search option that drops the lines the pattern matches. Rust syntax."
+value = '(?:^| )-[a-zA-Z]*v|--invert-match'
+
+[claim_evidence.grep_icase_re]
+doc = "The search option that ignores case. Rust syntax."
+value = '(?:^| )-[a-zA-Z]*i|--ignore-case'
+
+[claim_evidence.grep_extended_re]
+doc = "A search that reads its pattern in extended syntax. Rust syntax, matched against the whole search."
+value = '^(?:egrep|rg)\b|(?:^| )-[a-zA-Z]*[EP]|--(?:extended|perl)-regexp'
+
+[claim_evidence.bre_swap_re]
+doc = "The characters whose meaning basic search syntax swaps: special with a backslash, literal without one. Rust syntax."
+value = '\\?[(){}+?|]'
+
+[claim_evidence.grep_value_flag_re]
+doc = "A search option whose next argument is its value, not a pattern. Rust syntax."
+value = '^(?:-[a-zA-Z]*[ABCmfd]|--(?:include|exclude|max-count|context))$'
+
+[claim_evidence.grep_prefix_re]
+doc = "The 'file:' or 'file:line:' a search puts before a line of several files. Rust syntax."
+value = '^[^\s:]+:(?:\d+:)?'
+
+[claim_evidence.failure_samples]
+doc = "Lines that report a failed test, in the forms runners write them: an inverted search whose pattern matches one of them would drop failures."
+value = ['FAIL tests/a.test.js', 'FAILED tests/x.py::y - AssertionError', 'test b ... FAILED', '# fail 1', 'not ok 3 - b', '  2 failing', 'error: could not compile', 'Tests: 1 failed, 2 passed, 3 total']
+
+[claim_evidence.grep_fail_res]
+doc = "A search pattern that also matches failed tests: it names 'fail', or it is cargo's 'test result' line without the verdict. Rust syntax, case-insensitive."
+value = ['fail', 'test[ .]+result:?["\x27]?$']
+
+[claim_evidence.zero_fail_line_re]
+doc = "A zero fail count on a line of its own ('# fail 0', 'Failures: 0'): a search that shows it selected the fail line too. Rust syntax, case-insensitive."
+value = '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?(?:(?:#|\x{2139})[ \t]*)?(?:fail|failed|failures)[:=]?[ \t]*0[ \t]*(?:[\n\r]|$)'
+
+[claim_evidence.head_tail_re]
+doc = "A command that shows the start, the end or a slice of a file or an output. Rust syntax."
+value = '(?:^|[;&|(\n])[ \t]*(?:head|tail|sed[ \t]+-n)\b'
+
+[claim_evidence.full_summary_res]
+doc = "A runner's summary of the whole run, which also shows its failures: pytest 'N passed in Xs', node '# fail 0', jest / vitest totals, nextest Summary, 'all tests passed', Flutter '+N: All tests passed!', 'N/N passed'. head / tail output without one is only a part. A cargo 'test result' line speaks of one binary and is none. Rust syntax, case-insensitive."
+value = [
+  '\b[1-9][\d,]*[ \t]+passed\b[^\n]*[ \t]in[ \t]+[\d.]+s',
+  '(?:#|\x{2139})[ \t]+fail[ \t]+0\b',
+  '\btests:?[ \t]+[^\n]*\bpassed\b[^\n]*(?:\btotal\b|\(\d[\d,]*\))',
+  '\bsummary[ \t]+\[[^\]\n]*\][^\n]*\btests?[ \t]+run:',
+  '\ball[ \t]+tests[ \t]+passed\b',
+  '\b\d[\d,]*[ \t]*/[ \t]*\d[\d,]*[ \t]+(?:tests?[ \t]+)?passed\b',
+]
+
+[claim_evidence.check_row_re]
+doc = "A row of a checks table: the name, a tab, the state, a tab. Rust syntax."
+value = '^[^\t]+\t[a-z_]+\t'
+
+[claim_evidence.check_name_skip_re]
+doc = "Words in or before a check claim that name no particular check. Rust syntax, case-insensitive, matched against one word."
+value = '^(?:checks?|is|are|now|all|still|green|passing|passes|passed|the|a|an|both|its|that|this|ci|pr|github|gh|required|status|every|one|two|three|four|five|these|those|our|my|remaining|other|named|called)$'
 
 [claim_evidence.log_pass_res]
 doc = "A pass line of a test runner that backs a test claim without a figure (claim_evidence.log_read_counts): it stands at the start of a line, after at most one 'name:' (a file name of grep, 'run-all:', 'Tests:'), with a count above 0 or the words 'all tests passed' alone on the line. So the session's own note ('- all tests passed on the TV') is none. pytest '1816 passed, 2 skipped in 349.77s', jest, vitest, mocha, node '# pass 57', cargo, nextest, Flutter '+57: All tests passed!', '57/57 passed'. Rust syntax, case-insensitive."

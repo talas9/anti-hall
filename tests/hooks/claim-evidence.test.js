@@ -375,3 +375,27 @@ test('a count under a relay needs the named agent\'s message that states it', ()
   holds([go, ...bash('npm test', '152 passed')], 'The lane reports 152 tests passed.', 'the own run is not the lane\'s message');
   for (const r of ['The lane reports all tests pass.', 'Codex reports: test passed.', 'Lane-reported results; I haven\'t re-run them yet.\n\n- tests pass: 410/410']) allows([go], r);
 });
+
+test('a search or a slice that can hide failures backs no test claim without a number', () => {
+  const at = (cmd, out, reply = 'All tests pass.') => [[go, ...bash(cmd, out)], reply, cmd];
+  for (const [rows, r, why] of [at("grep '# pass' /tmp/t.log", '# pass 57'), at("grep 'test result: ok' /tmp/t.log", 'test result: ok. 57 passed; 0 failed'), at('grep passing /tmp/t.log', '  57 passing (2s)'),
+    at('grep -A 3 "# pass" /tmp/t.log', '# pass 57'), at("grep '^# pass' /tmp/a.log /tmp/b.log", '/tmp/a.log:# pass 57'), at('grep -v fail /tmp/t.log', '57 passed in 2s'), at('grep -m1 -E "pass|fail" /tmp/t.log', '57 passed in 2s'),
+    at('tail -1 /tmp/t.log', '# pass 57'), at('tail -3 /tmp/t.log', 'a\n57 passing (2s)'), at('grep pass /tmp/checks.log', 'analyze\tpass\t2m\t', 'The checks are green.'),
+    at('bash all.sh | tail -5; echo "all tests passed"', 'aborted\nall tests passed')]) holds(rows, r, why);
+  for (const [rows, r, why] of [at("grep -E 'passed|failed' /tmp/t.log | tail -5", '1816 passed, 2 skipped in 349.77s'), at('cat /tmp/t.log', '# pass 57\n# fail 0'), at("grep 'test result' /tmp/t.log", 'test result: ok. 57 passed; 0 failed'),
+    at('grep "pass\\|fail" /tmp/t.log', '57 passed in 2s'), at('cat /tmp/t.log; grep -rn "show(" lib; grep -c x f', '57 passed in 2s')]) allows(rows, r, why);
+});
+
+test('a newer log, task output, script or edit without a pass ends the search for an older pass', () => {
+  const old = read('t.log', '57 passed in 3s');
+  for (const [why, later] of [['a log file read', tool('Read', { file_path: '/tmp/new.log' }, '     1\t55 passed, 2 failed')], ['a task output', tool('TaskOutput', { task_id: 'b1' }, '55 passed, 2 failed')],
+    ['a script that printed no verdict', bash('bash scripts/all.sh', 'aborted')], ['a text log still building', bash('tail /tmp/new.txt', 'compiling')], ['an edit of the source', tool('Edit', { file_path: '/w/r/src/a.js' }, 'ok')]]) holds([go, ...old, ...later], 'All tests pass.', why);
+  for (const later of [bash('tail -3 progress.md', '- done'), tool('Read', { file_path: '/w/r/src/a.js' }, '     1\tfail: 2 failed'), tool('Read', { file_path: '/tmp/new.log' }, '     1\t57 passed in 3s')]) allows([go, ...old, ...later], 'All tests pass.');
+  holds([go, ...tool('Read', { file_path: '/tmp/new.log' }, '     1\t57 passed in 3s')], 'All tests pass.', 'a file read alone backs nothing');
+});
+
+test('a named check needs its own row to be pass', () => {
+  const rows = [go, ...read('b.output', table(['analyze-and-test', 'pass', '2m'], ['full-suite (shard 1/4)', 'skipping', '0']))];
+  for (const r of ['The full-suite check passed.', 'The `full-suite` check passed.', 'The lint check passed.']) holds(rows, r);
+  for (const r of ['The CI check `analyze-and-test` passed.', 'The checks are green.']) allows(rows, r);
+});
