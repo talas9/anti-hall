@@ -641,11 +641,11 @@ function ceMergedBacks(st, claim) {
 // GH #376 (claim_evidence.log_read_counts): true when a read of a log or output file ran this turn (claim_evidence.log_read_res) and every
 // figure of the claim is a whole number the output of such reads spells next to a pass / fail / test / check word
 // (claim_evidence.output_pass_res, output_fail_res, output_bare_res: a line number, a version, a hash digit or a size is no count; 1 is not found inside 142; the figure in
-// the prompt, in a command or in an earlier turn does not count). A helper agent's figure is backed only by a strict runner line (helper_runner_res) in a Bash result of the helper's own transcript (helper_evidence switch). The read verbs are matched case-sensitively (git's HEAD is not head). A claim with no figure is never backed by a read alone.
+// the prompt, in a command or in an earlier turn does not count). A helper agent's figure is backed only by a strict runner line (helper_runner_res) in a Bash result of the helper's own transcript (helper_evidence switch). The read verbs are matched case-sensitively (git's HEAD is not head). A claim with no figure: ceVerdictBacks.
 function ceLogReadBacks(claim, st, tools) {
   if (!ah.settings.bool('claim_evidence.log_read_counts')) return false;
   var re = ah.cfg('claim_evidence.figure_re'), figs = ah.re.findAll(re, 'i', claim.quote);
-  if (!figs.length) return false;
+  if (!figs.length) return ceVerdictBacks(claim, st, tools);
   if (st.log === undefined) st.log = ceLogCounts(st, tools);
   if (st.log === null) return false;
   var passHave = st.log.passed, clean = st.log.clean, part = st.log.part;
@@ -660,6 +660,50 @@ function ceLogReadBacks(claim, st, tools) {
     if (passHave[want] !== true) return false;
   }
   return true;
+}
+
+// A result without a figure ('all tests passed', 'the check passed') is backed by the newest verdict of the turn's shell results, when a log
+// read shows it. Tests or a suite: a pass line of a runner (claim_evidence.log_pass_res) and no failure; a failure, a command that failed
+// or a log file without a verdict that came later ends the search. Checks: the rows of a checks table, one passed, none failing or pending.
+// A build, a lint run or CI is never backed so (claim_evidence.log_tests_re, log_checks_re, log_remote_re).
+function ceVerdictBacks(claim, st, tools) {
+  var checks = ah.re.test(ah.cfg('claim_evidence.log_checks_re'), 'i', claim.quote), reads = ah.cfg('claim_evidence.log_read_res');
+  if (!checks && (!ah.re.test(ah.cfg('claim_evidence.log_tests_re'), 'i', claim.quote) || ah.re.test(ah.cfg('claim_evidence.log_remote_re'), 'i', claim.sent))) return false;
+  var calls = (ceTurnCalls(st, tools) || []).filter(function (u) { return u.cmd !== ''; }).sort(function (a, b) { return b.rpos - a.rpos; });
+  for (var i = 0; i < calls.length; i++) {
+    var u = calls[i], read = ceAny(reads, u.cmd, '') !== null;
+    if (checks) {
+      var bad = ah.re.test(ah.cfg('claim_evidence.check_row_open_re'), 'i', u.out);
+      if (bad || ah.re.test(ah.cfg('claim_evidence.check_row_pass_re'), 'i', u.out)) return read && !bad && !u.err;
+      continue;
+    }
+    if (ceShowsFailure(u.out) || (u.err && !read)) return false;
+    var pass = !u.err && ceAny(ah.cfg('claim_evidence.log_pass_res'), u.out) !== null;
+    if (pass && read) return ceFiguresShown(claim, u.out);
+    if (!pass && read && ah.re.test(ah.cfg('claim_evidence.log_file_re'), 'i', u.cmd)) return false;
+  }
+  return false;
+}
+
+// True when a command output shows a failed test: a fail count above 0, an unequal ratio, or a fail line (claim_evidence.log_fail_res).
+function ceShowsFailure(out) {
+  var bad = ceNums(ah.cfg('claim_evidence.output_fail_res'), ah.cfg('claim_evidence.figure_re'), out).map;
+  return Object.keys(bad).some(function (k) { return Number(k) > 0; }) || Object.keys(ceRatios(out).part).length > 0 || ceAny(ah.cfg('claim_evidence.log_fail_res'), out) !== null;
+}
+
+// The numbers a claim without a figure of its own has around it ('All 1,576 chat tests passed', 'the tests pass (148 each)') are on the
+// output that backs it: one before the claim in its clause as a pass count, one after it anywhere.
+function ceFiguresShown(claim, out) {
+  var ratio = ceRatios(out), passed = ceNums(ah.cfg('claim_evidence.output_pass_res'), ah.cfg('claim_evidence.figure_re'), ratio.rest, undefined, true).map, all = ceFigures(out);
+  var from = claim.sent.lastIndexOf(' ', ceStart(claim.sent, claim.hit[0])) + 1; // a clause cut inside '1,576' takes the whole number
+  return ceLooseFigures(claim.sent.slice(from, claim.hit[0])).every(function (n) { return passed[n] === true || ratio.full[n] === true; }) &&
+    ceLooseFigures(claim.sent.slice(claim.hit[1])).every(function (n) { return all.indexOf(n) >= 0; });
+}
+
+// The numbers of a text that stand as a word of their own: no version, hash, time or pull request.
+function ceLooseFigures(t) {
+  return ah.re.findAll(ah.cfg('claim_evidence.log_word_re'), '', t).map(function (r) { return t.slice(r[0], r[1]); })
+    .filter(function (w) { return ah.re.test(ah.cfg('claim_evidence.log_word_figure_re'), '', w); }).map(function (w) { return Number(w.replace(/\D/g, '')); });
 }
 
 // What the log reads and helper runs of the last `tools` calls show, read once per Stop: {passed: counts seen, clean: those of an output with no

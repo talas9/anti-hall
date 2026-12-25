@@ -25,7 +25,7 @@ doc = "Keep bare factual claims evidence-gated. Switch guards.claimEvidenceStric
 value = { section = "guards", key = "claimEvidenceStrict", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_STRICT", option = "", default = true }
 
 [claim_evidence.log_read_counts]
-doc = "Accept supporting log reads as evidence. Switch guards.claimEvidenceLogRead (default on): a read of a log or output file this turn (claim_evidence.log_read_res: cat, grep, tail, head, sed -n) backs a claim that carries a figure when every figure of the claim (claim_evidence.figure_re) appears in the transcript's tool output (GH #376). Off restores the earlier reading: only a command of the row's `needs` list backs a claim. A claim without a figure is never backed by a read alone."
+doc = "Accept supporting log reads as evidence. Switch guards.claimEvidenceLogRead (default on): a read of a log or output file this turn (claim_evidence.log_read_res: cat, grep, tail, head, sed -n) backs a claim that carries a figure when every figure of the claim (claim_evidence.figure_re) appears in the transcript's tool output (GH #376). A test claim without a figure is backed when the newest verdict of the turn is a runner's pass line in such a read with no failure (claim_evidence.log_pass_res, log_fail_res), a claim about checks by the rows of a checks table (check_row_pass_re, check_row_open_re). Off restores the earlier reading: only a command of the row's `needs` list backs a claim."
 value = { section = "guards", key = "claimEvidenceLogRead", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_LOG_READ", option = "", default = true }
 
 [claim_evidence.sw_orca_mail]
@@ -33,7 +33,7 @@ doc = "Read Orca mail as another agent's words. Switch guards.claimEvidenceOrcaM
 value = { section = "guards", key = "claimEvidenceOrcaMail", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_ORCA_MAIL", option = "", default = true }
 
 [metric.claim_evidence_log_read_ok]
-doc = "Claims the claim-evidence guard let pass because a read of a log or output file this turn showed the claimed figure (claim_evidence.log_read_counts; GH #376), by claim kind."
+doc = "Claims the claim-evidence guard let pass because a read of a log or output file this turn showed the claimed figure or, for a claim without one, a pass and no failure (claim_evidence.log_read_counts; GH #376), by claim kind."
 value = { kind = "counter", unit = "claims", labels = ["claim"] }
 
 [metric.claim_evidence_suppressor_rejected]
@@ -470,8 +470,65 @@ doc = "Commands (Rust syntax, matched case-sensitively so git's HEAD is not head
 value = ['\b(?:cat|grep|egrep|rg|tail|head|sed\s+-n)\s+[^|;&\n]*\S']
 
 [claim_evidence.figure_re]
-doc = "A figure inside a claim (Rust syntax): a number, thousands commas allowed. Every figure of the held claim's words must appear as a count in the tool output (claim_evidence.output_pass_res, output_fail_res, output_bare_res) for a log read to back it (claim_evidence.log_read_counts); a claim with no figure is not backed by a read."
+doc = "A figure inside a claim (Rust syntax): a number, thousands commas allowed. Every figure of the held claim's words must appear as a count in the tool output (claim_evidence.output_pass_res, output_fail_res, output_bare_res) for a log read to back it (claim_evidence.log_read_counts); a claim with no figure needs a pass verdict (claim_evidence.log_pass_res)."
 value = '\d[\d,]*'
+
+[claim_evidence.log_tests_re]
+doc = "Claims without a figure that a pass verdict in a log read can back (claim_evidence.log_pass_res): tests or a test suite. A build, a lint run or CI is none. Rust syntax, case-insensitive, matched against the claim."
+value = '\b(?:tests?|suite)\b'
+
+[claim_evidence.log_remote_re]
+doc = "Words in the claim's sentence that place its tests on a CI service: a local log then backs nothing ('the tests pass on GitHub', 'the CI suite is green'). Rust syntax, case-insensitive."
+value = '\b(?:ci|github|gitlab|pipeline)\b'
+
+[claim_evidence.log_checks_re]
+doc = "Claims without a figure that the rows of a checks table can back (claim_evidence.check_row_pass_re). Rust syntax, case-insensitive, matched against the claim."
+value = '^checks?\b'
+
+[claim_evidence.check_row_pass_re]
+doc = "A passed row of a checks table as `gh pr checks` prints it: the name, a tab, the state, a tab. A skipped row counts neither way. Rust syntax, case-insensitive."
+value = '(?:^|\n)[^\t\n]+\tpass\t'
+
+[claim_evidence.check_row_open_re]
+doc = "A row of a checks table that failed or has not finished: one such row and the table backs no claim. Rust syntax, case-insensitive."
+value = '(?:^|\n)[^\t\n]+\t(?:fail(?:ed|ure)?|pending|cancel(?:led)?|queued|in_progress|error|timed_out|action_required)\t'
+
+[claim_evidence.log_file_re]
+doc = "A command that names a log or output file. When such a read is newer than a pass and shows no verdict, the pass is no longer the state of the tests and backs nothing. Rust syntax, case-insensitive."
+value = '\.(?:log|out|output)\b'
+
+[claim_evidence.log_pass_res]
+doc = "A pass line of a test runner that backs a test claim without a figure (claim_evidence.log_read_counts): it stands at the start of a line, after at most one 'name:' (a file name of grep, 'run-all:', 'Tests:'), with a count above 0 or the words 'all tests passed' alone on the line. So the session's own note ('- all tests passed on the TV') is none. pytest '1816 passed, 2 skipped in 349.77s', jest, vitest, mocha, node '# pass 57', cargo, nextest, Flutter '+57: All tests passed!', '57/57 passed'. Rust syntax, case-insensitive."
+value = [
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?(?:=+[ \t]+)?(?:tests[ \t]+)?(?:\d+[ \t]+(?:skipped|todo),[ \t]+)*[1-9][\d,]*[ \t]+(?:tests?[ \t]+)?pass(?:ed|ing)(?:,[ \t]*\d+[ \t]+(?:skipped|warnings?|deselected|xfailed|xpassed|total|subtests[ \t]+passed))*(?:[ \t]+in[ \t]+[\d.]+[a-z]*)?(?:[ \t]+\([^()\n\r]*\))?[ \t=]*(?:[\n\r]|$)',
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?[1-9][\d,]*[ \t]*/[ \t]*\d[\d,]*[ \t]+(?:tests?[ \t]+)?passed[.!]?[ \t]*(?:[\n\r]|$)',
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?(?:#|\x{2139})[ \t]+pass[ \t]+[1-9]',
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?test[ \t]+result:[ \t]+ok\.[ \t]+[1-9][\d,]*[ \t]+passed\b',
+  '(?:^|[\n\r])[ \t]*summary[ \t]+\[[^\]\n\r]*\][ \t]+\d[\d,]*[ \t]+tests?[ \t]+run:[ \t]+[1-9][\d,]*[ \t]+passed(?:,[ \t]*\d+[ \t]+skipped)?[ \t]*(?:[\n\r]|$)',
+  '(?:^|[\n\r])[ \t]*(?:\d+:\d+[ \t]+)?\+[1-9][\d,]*(?:[ \t]+~\d[\d,]*)?:[ \t]+all[ \t]+tests[ \t]+passed!',
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?all[ \t]+tests[ \t]+passed[.!]?[ \t]*(?:[\n\r]|$)',
+]
+
+[claim_evidence.log_fail_res]
+doc = "Text of an output that shows a failure without a count (beside claim_evidence.output_fail_res): a line that opens with FAIL, FAILED or an error, 'test b ... FAILED', 'not ok 3', 'some tests failed', a non-zero exit code, a crash. A count of 0 ('Failures: 0', '# fail 0') and a file name with 'fail' in it are none. Such an output, or a later one, backs no test claim without a figure. Rust syntax, case-insensitive."
+value = [
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?(?:fail|failed|failure)(?:[ \t]*(?:[\n\r]|$)|[ \t:]+[^\s0:=])',
+  '(?:^|[\n\r])[ \t]*(?:[^\s:]+:(?:\d+:)?[ \t]*)?error(?:\[\w+\])?(?::[ \t]*[a-z]|[ \t]+[\w./-]+\.py\b)',
+  '\.\.\.[ \t]*failed\b',
+  '\bnot[ \t]+ok\b',
+  '\b(?:some|the|\w+\x27s)[ \t]+(?:tests?|suite|gate|build|run)[ \t]+failed\b',
+  '\btest[ \t]+result:[ \t]+failed\b',
+  '\b(?:rc|exit|exit[ _]code|exited[ \t]+with(?:[ \t]+code)?)[ \t]*[=:]?[ \t]*[1-9]',
+  '\btraceback[ \t]+\(most\b|\bpanicked[ \t]+at\b|\bsegmentation[ \t]+fault\b|\bcommand[ \t]+not[ \t]+found\b',
+]
+
+[claim_evidence.log_word_re]
+doc = "One word of a claim's sentence when its loose numbers are looked for: brackets and emphasis marks are no part of it. Rust syntax."
+value = '[^\s()*]+'
+
+[claim_evidence.log_word_figure_re]
+doc = "A word that is a plain number ('1,576', '148'), never a version, a hash, a time or '#12'. For a claim without a figure of its own, the ones before it in its clause must be pass counts of the log read that backs it, the ones after it must stand in that output. Rust syntax."
+value = '^\d[\d,]*[.,:;!?]*$'
 
 [claim_evidence.ratio_re]
 doc = "A pass ratio in tool output ('57/57 passed', '57 of 60 tests green', 'passed: 57/60'; Rust syntax, case-insensitive, one line). The guard compares its two numbers: equal, it is a clean pass of that many; unequal, it backs neither number as a pass count, only the same ratio."

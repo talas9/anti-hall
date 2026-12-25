@@ -265,3 +265,46 @@ test('a run of a check script backs a claim that the check passes, not one about
   }
   holds(ran('bash bin/check-docs.sh', 'MISSING: a', { error: true }), 'The docs check passes.', 'a failed run');
 });
+
+// ---- false blocks of 0.3.67 (T-1187) ----
+const read = (file, out, o) => bash('cat /tmp/' + file, out, o);
+const gate = 'TV=65 profile=samsung\nPASS tests/a.test.js\nPASS tests/fail-open.test.js\nrun-all: all tests passed\nversion stamped: v0.12.28\nrc=0';
+const pytest = '1816 passed, 2 skipped, 864 subtests passed in 349.77s (0:05:49)\nFri Dec 25 01:12:36';
+const table = (...rows) => 'exit 0\n' + rows.map(([n, s, t]) => [n, s, t].join('\t')).join('\n') + '\n\n[exited with code 0]\nhead bfad4e27a';
+
+test('a test claim without a number is backed by the newest log read that shows a pass and no failure', () => {
+  allows([go, ...bash('cat /tmp/tasks/b1.output | cut -c1-300; grep -iE "pass|fail" /tmp/shell.log | tail -8', gate), ...bash('tail -3 progress.md', '- T-11 done: full TV gate passed')], 'All tests passed before the install.');
+  allows([go, ...bash('grep -E "passed|failed" /tmp/full.log | tail -5; date', pytest)], 'The full test suite is green on this code (40bb55a99): 1816 passed, 2 skipped, none failed.');
+  for (const out of ['57 passed in 1.2s', '==== 57 passed, 1 warning in 1.2s ====', '# tests 57\n# pass 57\n# fail 0', 'test result: ok. 57 passed; 0 failed; 0 ignored', '00:12 +57 ~2: All tests passed!', '57/57 passed',
+    '/tmp/a.log:57 passed, 2 skipped in 3s', 'Tests: 57 passed, 57 total\nFailures: 0']) allows([go, ...read('t.log', out)], 'All tests pass.', out);
+  allows([go, ...read('t.log', '55 passed, 2 failed'), ...read('t2.log', '57 passed in 3s')], 'All tests pass.', 'the newest run passed');
+  allows([go, ...read('t.log', '+1576: All tests passed!')], 'All 1,576 chat tests passed.', 'the number before the noun is on the log');
+});
+
+test('a log read that shows no pass, or a failure, backs no test claim', () => {
+  for (const out of ['ok', 'done\nrc=0', '1816 passed, 2 failed', '0 passed in 0.1s', '57/60 passed', 'run-all: all tests passed\nrc=1', '57 passed in 1.2s\nFAILED tests/x.py::y', 'all tests passed\nFAIL tests/b.test.js',
+    'test result: ok. 57 passed; 0 failed\ntest b ... FAILED', '57 passed in 2s\nTraceback (most recent call last):', '- all tests passed on the TV, my note', 'the full gate passed', 'build passed 2026', 'running 57 tests', '57 passed in 1s\nexit code 2']) holds([go, ...read('t.log', out)], 'All tests passed.', out);
+  holds([go, ...read('t.log', '57 passed in 3s'), ...bash('bash scripts/all.sh', '55 passed, 2 failed')], 'All tests pass.', 'a failing run after it');
+  holds([go, ...read('t.log', '57 passed in 3s'), ...read('t2.log', '55 passed, 2 failed')], 'All tests pass.', 'a failing log after it');
+  holds([go, ...read('t.log', '57 passed in 3s'), ...read('t2.log', 'compiling')], 'All tests pass.', 'a newer log without a verdict');
+  holds([go, ...read('t.log', '57 passed in 3s'), ...bash('bash scripts/all.sh', 'aborted', { error: true })], 'All tests pass.', 'a script that failed after it');
+  holds([go, ...read('t.log', '57 passed in 3s', { error: true })], 'All tests pass.', 'the read failed');
+  holds([go, ...read('t.log', '57 passed in 3s')], 'All 608 chat page tests pass.', 'another number');
+  holds([go, ...read('t.log', '57 passed in 3s')], 'The tests pass on both branches (148 each).', 'another number after it');
+  holds([go, ...bash('ls', '57 passed in 3s')], 'All tests pass.', 'no log read');
+  for (const r of ['CI is green.', 'The build passed.', 'Lint passes.', 'The tests pass on GitHub.', 'The CI suite is green.', 'The check passed.']) holds([go, ...read('t.log', '57 passed in 3s')], r);
+  holds([go, ...read('t.log', '57 passed in 3s')], 'All tests pass.', 'switch off', { off: ['claim_evidence.log_read_counts'] });
+  holds([user('1'), ...read('t.log', '57 passed in 3s'), say('noted'), user('2'), ...bash('ls', 'a')], 'All tests pass.', 'an earlier turn');
+});
+
+test('a claim about checks is backed by the rows of a checks table, none failing or pending', () => {
+  const ok = ['analyze-and-test', 'pass', '2m25s'], skip = ['full-suite (shard 1/4)', 'skipping', '0'];
+  for (const r of ['The CI check `analyze-and-test` passed.', 'The checks are green.']) {
+    allows([go, ...read('b0.output', table(ok, skip)), ...bash('cat round/early.log', 'start')], r);
+    for (const s of ['fail', 'pending', 'cancel']) holds([go, ...read('b0.output', table(ok, ['lint', s, '3s']))], r, s);
+    holds([go, ...read('b0.output', table(skip))], r, 'only skipped rows');
+    holds([go, ...read('b0.output', table(ok)), ...read('b1.output', table(['analyze-and-test', 'pending', '0']))], r, 'a newer table');
+  }
+  holds([go, ...read('b0.output', table(ok))], 'CI is green.');
+  holds([go, ...read('b0.output', table(ok))], 'All tests pass.');
+});
