@@ -165,3 +165,14 @@ test('a shell name that is only an argument runs nothing', () => {
   for (const tail of ['echo "$S" | grep bash', 'bash notify.sh "$S"']) text(sub(tail));
   for (const tail of ['echo "$S" | tee log | sudo bash', '$S', 'bash<<<"$S"', 'source /dev/stdin <<< "$S"']) runs(sub(tail));
 });
+
+test('a later heredoc is read as text or as a script, as it is judged itself', () => {
+  const two = (opener) => `${doc('cat > x.sh', 'make test')}${opener} <<'B'\nbash x.sh\nB\n`;
+  text(two('cat > README'));
+  runs(two('bash'));
+  const later = (opener) => `S=$(cat <<'EOF'\nmake test\nEOF\n)\n${opener} <<'B'\neval "$S"\nB\n`;
+  text(later('cat > README'));
+  runs(later('bash'));
+  assert.equal(ctx.roles.heredocSplit(two('cat > README')).runs.length, 0);
+  assert.equal(ctx.roles.heredocSplit(two('bash')).runs.length, 2);
+});
