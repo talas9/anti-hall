@@ -7041,9 +7041,10 @@ fn p951_the_waste_evidence_says_no_new_outcome_and_shows_the_lifetime_outcomes()
     let s = |t: u64, tin: u64| Sample { t, tin, tout: 0, tcr: 0, tcw: 0, tools: 0, progress: 3 };
     a.samples = vec![s(n, 0), s(n + 10 * MIN, 400_000)];
     a.progress = 3;
-    a.progress_at = n;
-    let f = Flag { since: n + 12 * MIN, base_progress: 3, text: "waste".into(), ..Flag::default() };
-    let (ev, ..) = nudge::evidence_for_tests(&a, "waste", &f, n + 12 * MIN);
+    // an outcome after the agent's start (one before it counts from the start), 12 minutes before the reading
+    a.progress_at = n + 2 * MIN;
+    let f = Flag { since: n + 14 * MIN, base_progress: 3, text: "waste".into(), ..Flag::default() };
+    let (ev, ..) = nudge::evidence_for_tests(&a, "waste", &f, n + 14 * MIN);
     assert!(ev.contains("no new outcome (last one 12m ago)") && ev.contains("3 outcomes in its lifetime"), "{ev}");
     assert!(!ev.contains("0s ago"), "{ev}");
     assert!(!ev.contains("0 outcomes"), "{ev}");
