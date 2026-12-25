@@ -980,6 +980,27 @@ fn t1180_a_report_ends_the_pause_of_a_report_only_agent_until_new_spend() {
     }
 }
 
+/// T-1180: a report sent to the lead ends the pause of a report-only agent for good, and so does the same text sent again after new
+/// spend paused it again (the tracker otherwise credits a text once, #972).
+#[test]
+fn t1180_a_report_sent_to_the_lead_ends_the_pause_each_time_it_is_asked_for() {
+    let h = home("t1180-send");
+    let (child, marker, mut st, mut at) = burned_child(&h, "/w", &json!({"description": "worker one", "agentType": "Explore"}));
+    let text = "The cause is the marker that the tracker writes again at every tick, whatever the agent has already reported to its lead.";
+    for id in ["m1", "m2"] {
+        assert_eq!(marked_report_only(&marker), Some(true), "{id}: paused");
+        append(&child, &[tool(at + MIN, id, 10, id, "SendMessage", json!({"to": "main", "message": text})), result(at + MIN, id, "sent", false)]);
+        ticks(&h, &mut st, &[at + 2 * MIN, at + 3 * MIN]);
+        let a = agent(&st, "abc");
+        assert!(a.waste.reset_at > at, "{id}: the report restarts the waste window");
+        assert!(!a.flags.contains_key("burn_hard") && !marker.exists(), "{id}: the pause stays lifted");
+        append(&child, &[asst(at + 23 * MIN, &format!("s{id}"), 9_000_000, 10, json!([{"type": "text", "text": "still reading"}]), None)]);
+        at += 24 * MIN;
+        ticks(&h, &mut st, &[at]);
+    }
+    assert!(marker.exists(), "new spend with no report is paused again");
+}
+
 /// T-1180: a report-only agent that goes on with no report stays paused, a failed report write is none, and a report by an agent with
 /// uncommitted work does not restart its waste window.
 #[test]

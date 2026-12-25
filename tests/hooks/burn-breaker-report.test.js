@@ -35,6 +35,8 @@ test('a report-only agent is asked for its report, never for a commit', () => {
     assert.deepEqual(removed, []);
   }
   assert.ok([...cfg['burn.msg_instead_report']].length <= 115);
+  const to = cfg['agent_tracker.report_to'];
+  assert.ok(cfg['burn.msg_instead_report'].includes(to.min_chars + '+ characters') && to.names.includes('main'), 'the order names the rule of a report');
 });
 
 test('an agent with work to commit keeps the commit order', () => {

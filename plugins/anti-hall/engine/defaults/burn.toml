@@ -210,8 +210,8 @@ doc = "Allowed line of the block: what stays possible while the breaker holds."
 value = "git commit/add/push/status/log/diff (any `git commit -m` message with plain spaces, the heredoc form too, or `-F <file>`, each with an optional `-- <literal paths>` tail; no `git -c`), restore/rollback/revert/cleanup commands, the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd (bare or by absolute path such as /usr/bin/grep, with `2>/dev/null` or a `| head`/`| cut` tail), read-only gh checks, cargo build/check/clippy, report writes, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
 
 [burn.msg_instead_report]
-doc = "What to do instead for a report-only agent (the marker field report_only, set by the tracker: a read-only role, or nothing left to commit, T-1180): only the report, whose write or send lifts the pause. Shown whole in the block, so at most 115 characters; the places it names must be in burn.report_path_res."
-value = "Send your findings to `main` with SendMessage, or write them to reports/<name>.md; either ends the pause."
+doc = "What to do instead for a report-only agent (the marker field report_only, set by the tracker: a read-only role, or nothing left to commit, T-1180): only the report, whose write or send lifts the pause. Shown whole in the block, so at most 115 characters; the places it names must be in burn.report_path_res, the length and recipient those of agent_tracker.report_to."
+value = "SendMessage your findings (80+ characters) to `main`, or write reports/<name>.md; either ends the pause."
 
 [burn.msg_allowed_report]
 doc = "Allowed line of the block for a report-only agent (burn.msg_instead_report), saved in the details: what stays possible while the breaker holds."
