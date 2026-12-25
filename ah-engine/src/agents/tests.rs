@@ -5270,6 +5270,27 @@ fn an_idle_workspace_primary_and_an_orphaned_in_progress_task_count_as_dispatcha
     assert!(compliance::dispatchable(&compliance::session_tasks(&e, SID), &st2, &st2.agents[SID], e.now_ms).len() == 1);
 }
 
+/// A transcript is read after the tick takes its time, so a session writing right then has output newer than `seen`: it is working,
+/// not stuck, and keeps its task. One silent past limits.owner_quiet_ms does not.
+#[test]
+fn a_session_writing_while_the_tick_reads_it_keeps_its_task() {
+    let h = home("owner-ahead");
+    let e = env(&h, now0());
+    let quiet = lim("owner_quiet_ms");
+    let dispatched = |last_output_ms: u64| {
+        let mut st = State::default();
+        let main = Agent { id: SID.into(), kind: "main".into(), ..Default::default() };
+        let owner = Agent { id: "s2".into(), name: "w".into(), kind: "main".into(), running: true, seen: e.now_ms, last_output_ms, ..Default::default() };
+        for a in [main, owner] {
+            st.agents.insert(a.id.clone(), a);
+        }
+        let t = compliance::Task { id: "1".into(), subject: "Ship".into(), status: "in_progress".into(), owner: "w".into(), ..Default::default() };
+        !compliance::dispatchable(&[t], &st, &st.agents[SID], e.now_ms).is_empty()
+    };
+    assert!(!dispatched(e.now_ms + 1000), "output newer than the tick's time");
+    assert!(dispatched(e.now_ms - quiet - 1), "silent past the limit");
+}
+
 /// T-1170: an in-progress task owned by "main" (the session itself) is worked on while a child of the session runs. A finished agent as
 /// owner, an unknown owner, a child that really carries the name, and "main" with nothing running stay reported.
 #[test]

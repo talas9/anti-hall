@@ -221,7 +221,7 @@ fn owner_live(st: &State, a: &Agent, owner: &str) -> bool {
 /// A session silent for longer than `limits.owner_quiet_ms`: a turn or call it still shows open is stuck, not work, and owns no task.
 /// Children are not judged here: theirs is the tracker's own done and dead rules.
 fn stuck(s: &Agent) -> bool {
-    (s.kind == kind_name("main") || s.kind == kind_name("workspace")) && !age_within(s.seen, s.last_output_ms, lim("owner_quiet_ms"))
+    (s.kind == kind_name("main") || s.kind == kind_name("workspace")) && s.seen.saturating_sub(s.last_output_ms) > lim("owner_quiet_ms")
 }
 
 /// A session with a live process that has work in progress though its state reads as waiting: a turn or call still open, a background
