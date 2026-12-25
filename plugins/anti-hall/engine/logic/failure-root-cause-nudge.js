@@ -135,11 +135,13 @@ function fnReadOnlyVerbs(command) {
   if (gk.re('failure_nudge.read_only_unsafe').test(flat)) return null;
   var segs = fnSplitTop(flat.replace(/[0-9]?>&[0-9-]|&>\s*\/dev\/null/g, ' '), ['&&', '||', '|&', '|', ';', '\n', '&']);
   if (!segs) return null;
-  var table = ah.cfg('failure_nudge.read_only_verbs'), trivial = ah.cfg('expected_failure.trivial_verbs'), verbs = [];
+  var table = ah.cfg('failure_nudge.read_only_verbs'), forms = ah.cfg('failure_nudge.read_only_args'), trivial = ah.cfg('expected_failure.trivial_verbs'), verbs = [];
   for (var i = 0; i < segs.length; i++) {
     if (gk.re('expected_failure.comment_or_empty').test(segs[i].trim())) continue; // a comment runs nothing
     var sv = fnSimpleVerb(segs[i]);
     if (!sv) return null;
+    // a verb that can also write or run something is read-only only in the argument forms listed for it
+    if (Object.prototype.hasOwnProperty.call(forms, sv.verb) && !new RegExp(forms[sv.verb]).test(sv.args.join(' '))) return null;
     if (Object.prototype.hasOwnProperty.call(table, sv.verb)) verbs.push(sv.verb);
     else if (trivial.indexOf(sv.verb) < 0) return null;
   }

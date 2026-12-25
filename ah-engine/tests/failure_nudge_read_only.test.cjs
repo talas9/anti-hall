@@ -43,3 +43,32 @@ test('a comment is no part of the command', () => {
   assert.doesNotMatch(out, /# note/);
   assert.notEqual(nudge('npm test # grep', 'Exit code 1'), 'allow');
 });
+
+test('sed -n, jq and read-only git beside a search that found nothing are silent', () => {
+  for (const cmd of [
+    'sed -n 1,5p f; ls none', "sed -n '1,5p;$p' f && grep x f", 'sed -n -e /start/,/end/p f | grep x', "jq -r '.a | .b' f.json; ls none",
+    'git log --oneline -3; grep x f', 'git -C /x --no-pager show HEAD:a | grep x', 'git status --short && git diff --stat | grep x', 'sort -u f | uniq -c | grep x', 'cut -d: -f1 f | wc -l; ls none',
+  ]) assert.equal(nudge(cmd, 'Exit code 1'), 'allow', cmd);
+  assert.equal(nudge('sed -n 1,5p f; ls none', 'Exit code 1\nls: none: No such file or directory'), 'allow');
+});
+
+test('a form that can write or run something, or a real error, still nudges', () => {
+  for (const [cmd, err] of [
+    ['sed -i s/a/b/ f; ls none', 'Exit code 1'],
+    ['sed -ni 1p f; ls none', 'Exit code 1'],
+    ['sed -n 1p -i f; ls none', 'Exit code 1'],
+    ["sed -n 'w out' f; ls none", 'Exit code 1'],
+    ["sed -n 's/a/b/w out' f; ls none", 'Exit code 1'],
+    ['sed s/a/b/ f; ls none', 'Exit code 1'],
+    ['git push; ls none', 'Exit code 1'],
+    ['git -c core.pager=x log; ls none', 'Exit code 1'],
+    ['git diff --output=out; ls none', 'Exit code 1'],
+    ['git diff --ext-diff; ls none', 'Exit code 1'],
+    ['sort -o out f; ls none', 'Exit code 1'],
+    ['sort -uo out f; ls none', 'Exit code 1'],
+    ['uniq in out; ls none', 'Exit code 1'],
+    ["awk '{print}' f; ls none", 'Exit code 1'],
+    ['sed -n 1,5p f; ls /root', 'Exit code 1\nls: /root: Permission denied'],
+    ['npm test', 'Exit code 1'],
+  ]) assert.notEqual(nudge(cmd, err), 'allow', cmd);
+});

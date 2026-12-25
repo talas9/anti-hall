@@ -1396,7 +1396,11 @@ max = 100
 
 [failure_nudge.read_only_verbs]
 doc = "Commands that only read, each with the exit codes it gives for nothing found. A failed call made only of these (and expected_failure.trivial_verbs) that ends with such a code and no read_only_error gets no nudge."
-value = { cd = [], sort = [], uniq = [], cut = [], head = [1], tail = [1], wc = [1], stat = [1], cat = [1], ps = [1], ls = [1, 2], find = [1], grep = [1], egrep = [1], fgrep = [1], ugrep = [1], rg = [1], pgrep = [1], which = [1] }
+value = { cd = [], sort = [], uniq = [], cut = [], sed = [], jq = [], git = [], head = [1], tail = [1], wc = [1], stat = [1], cat = [1], ps = [1], ls = [1, 2], find = [1], grep = [1], egrep = [1], fgrep = [1], ugrep = [1], rg = [1], pgrep = [1], which = [1] }
+
+[failure_nudge.read_only_args]
+doc = "For a read-only verb that can also write or run something, the regex (JavaScript syntax) its words, joined by single spaces, must match to count as read-only: sed only as -n with print commands (no -i, w or e), git only log, show, status or diff without -c, --output or an external diff, sort without -o or --compress-program, uniq with at most one file. awk has no such form and is not listed as read-only."
+value = { sed = "^-n\\s+(?:-e\\s+)?(?:'(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*'|\\x22(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*\\x22|(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p(?:\\s*;\\s*(?:(?:\\d+|\\$|/[^/'\\x22]*/)(?:,(?:\\d+|\\$|/[^/'\\x22]*/))?)?p)*)(?:\\s+(?!-)\\S+)*$", git = "^(?:(?:--no-pager|-C\\s+\\S+)\\s+)*(?:log|show|status|diff)(?!\\S)(?!.*--(?:ou|ext|textc))", sort = "^(?!.*(?:^|\\s)(?:-[A-Za-z]*o|--(?:o|co)))", uniq = "^(?:(?:-[fsw]\\s*\\d+|--?[A-Za-z][\\w=-]*)(?:\\s+|$))*(?:[^-\\s]\\S*)?$" }
 
 [failure_nudge.read_only_unsafe]
 doc = "A command matching this is not read-only: find actions that change or run things, and output redirected to a file other than /dev/null."
