@@ -75,6 +75,8 @@ impl World {
             .env("AH_ENGINE_NOSPAWN", "1")
             .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
             .env("ORCA_AGENT_SESSION_ID", "child-chat")
+            // ordinary lookups search PATH before the known locations: without the override a real `orca` answers, not the stub
+            .env("ORCA_CLI_COMMAND", self.dir.join("orca"))
             .current_dir(&self.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
