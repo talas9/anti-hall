@@ -98,10 +98,11 @@ function ceBlankBrackets(t) {
 }
 
 // Where the text of `sent` that governs a claim found at `a` starts: after the last clause break before it (or `win` chars back, the nearer).
+// With `plain` a closed bracket is read as written (its brackets break the clause); else it is blanked and does not end the clause.
 // With guards.claimEvidenceStrict on, a comma (claim_evidence.clause_join_break_re) that closes an 'according to <source>' phrase (claim_evidence.clause_join_re) does not end the
 // clause: the source still governs the words after its comma ('According to the PR body, the change is merged').
-function ceStart(sent, a) {
-  var br = ah.cfg('claim_evidence.clause_break_re'), before = ceBlankBrackets(sent.slice(0, a)), from = 0, off = 0, strict = ceStrict();
+function ceStart(sent, a, plain) {
+  var br = ah.cfg('claim_evidence.clause_break_re'), before = plain ? sent.slice(0, a) : ceBlankBrackets(sent.slice(0, a)), from = 0, off = 0, strict = ceStrict();
   for (;;) {
     var m = ah.re.find(br, 'i', before.slice(off));
     if (!m || m[1] <= m[0]) break;
@@ -189,10 +190,16 @@ function ceLabelled(sent, hit) {
 // claim_evidence.suppress whose list hits the claim's clause within that row's reach (counted words between the hit and the claim) and
 // not as an idiom, the consequent of a claim a chain row covered (`prev`: {end, start} of that claim and of its clause), or an honest
 // label next to the claim in its own sentence. A second predicate, an unknown connector or a second phrase between them ends the reach.
-function ceReason(sent, hit, prev) {
-  var sup = ah.cfg('claim_evidence.suppress'), from = ceStart(sent, hit[0]), head = ceBlankBrackets(sent.slice(0, hit[0])).slice(from);
+function ceReason(sent, hit, prev, relayed) {
+  var sup = ah.cfg('claim_evidence.suppress'), from = ceStart(sent, hit[0], true), head = sent.slice(from, hit[0]);
   for (var i = 0; i < sup.length; i++) {
+    if (relayed && sup[i].relay === true) continue; // a counted relay of a role is compared with the role's message (ceAttributedBacks)
     if (ceInReach(ah.cfg(sup[i].list), head, ah.cfgNum(sup[i].reach), sup[i])) return { reason: sup[i].reason, chain: sup[i].chain === true };
+  }
+  // the words before a closed bracket govern the claim only through claim_evidence.suppress_bracket ('until #1 (the repair) is merged')
+  var past = ah.cfg('claim_evidence.suppress_bracket'), wide = ceBlankBrackets(sent.slice(0, hit[0])).slice(ceStart(sent, hit[0]));
+  for (var w = 0; w < past.length; w++) {
+    if (ceInReach(ah.cfg(past[w].list), wide, ah.cfgNum(past[w].reach), past[w])) return { reason: past[w].reason, chain: past[w].chain === true };
   }
   var aft = ah.cfg('claim_evidence.suppress_after'), tail = sent.slice(hit[1]);
   for (var a = 0; a < aft.length; a++) {
@@ -254,9 +261,8 @@ function ceRelayed(sent, a, scan, at) {
 }
 
 // True when an attribution right after the claim names who reported it (claim_evidence.relay_after_res): '... (worker report: ...)', '...,
-// according to the helper'. Only a claim without a test count, and only the claim nearest before the marker (relay_break_res, relay_after_gap_res).
-function ceRelayedAfter(sent, hit, row) {
-  if (row.counts === true && ceClaimCount(sent.slice(hit[0], hit[1])) !== null) return false;
+// according to the helper'. Only the claim nearest before the marker (relay_break_res, relay_after_gap_res).
+function ceRelayedAfter(sent, hit) {
   var tail = sent.slice(hit[1]), brk = ah.cfg('claim_evidence.relay_break_res').concat(ah.cfg('claim_evidence.relay_after_gap_res'));
   return ah.cfg('claim_evidence.relay_after_res').some(function (re) {
     var m = ah.re.find(re, 'i', tail);
@@ -265,7 +271,7 @@ function ceRelayedAfter(sent, hit, row) {
 }
 
 // True when the claim is a test result without a number and a role's possessive stands right before it ('The lane's tests pass'): it says what
-// that role reports. A sentence in which the replier takes the floor (claim_evidence.own_voice_re) is the replier's own.
+// that role reports, so only a message of that role backs it (ceRoleBacks). A sentence in which the replier takes the floor (claim_evidence.own_voice_re) is the replier's own.
 function ceRoleTests(sent, hit) {
   return ah.re.test(ah.cfg('claim_evidence.role_tests_hit_re'), 'i', sent.slice(hit[0], hit[1])) && ah.re.test(ah.cfg('claim_evidence.role_tests_before_re'), 'i', sent.slice(0, hit[0])) &&
     !ah.re.test(ah.cfg('claim_evidence.own_voice_re'), 'i', sent);
@@ -276,7 +282,13 @@ function ceRoleTests(sent, hit) {
 function ceConditionItem(scan, at) {
   var g = ceLeadIn(scan, at);
   return g.lead !== '' && ceAny(ah.cfg('claim_evidence.condition_lead_res'), g.lead) !== null && ah.re.test(ah.cfg('claim_evidence.condition_item_re'), 'i', g.own) &&
-    !ah.re.test(ah.cfg('claim_evidence.condition_item_not_re'), 'i', scan.slice(at - g.own.length).split('\n')[0]);
+    !ah.re.test(ah.cfg('claim_evidence.condition_item_not_re'), 'i', ceUnmarked(scan.slice(at - g.own.length).split('\n')[0]));
+}
+
+// A list line without its mark (claim_evidence.list_mark_re), so the number of a numbered item is no figure of its text.
+function ceUnmarked(line) {
+  var m = ah.re.find(ah.cfg('claim_evidence.list_mark_re'), '', line);
+  return m ? line.slice(m[1]) : line;
 }
 
 // True when a relay marker (claim_evidence.relay_res) ends `line` (only claim_evidence.relay_line_end_re may follow it).
@@ -318,22 +330,26 @@ function ceFindClaims(scan, seen, max) {
     hits.sort(function (x, y) { return x[0] - y[0] || x[2] - y[2]; });
     var prev = null;
     for (var h = 0; h < hits.length; h++) {
-      var why = ceReason(sents[k], hits[h], prev), quote = sents[k].slice(hits[h][0], hits[h][1]), row = rows[hits[h][2]];
+      var quote = sents[k].slice(hits[h][0], hits[h][1]), row = rows[hits[h][2]];
+      // a claim with a count is never cleared by a relay: it is compared with what the named agent sent (claim.relayed)
+      var counted = row.counts === true && (ceClaimCount(quote) !== null || ceNearCount({ sent: sents[k], hit: hits[h] }) !== null);
+      var relay = ceRelayed(sents[k], hits[h][0], scan, at[k].at) || ceRelayedAfter(sents[k], hits[h]), relayed = counted && relay;
+      var why = ceReason(sents[k], hits[h], prev, relayed);
       if (why === null) {
         if (scoped === null) scoped = ceAttributedUnverified(ceScope(scan, at[k].at));
         if (scoped) why = { reason: ah.cfg('claim_evidence.attributed_reason'), chain: false };
       }
-      if (why === null && (ceRelayed(sents[k], hits[h][0], scan, at[k].at) || ceRelayedAfter(sents[k], hits[h], row) || ceRoleTests(sents[k], hits[h]))) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
+      if (why === null && !counted && relay) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
       if (why === null && ceConditionItem(scan, at[k].at + hits[h][0])) why = { reason: ah.cfg('claim_evidence.condition_reason'), chain: false };
       if (why === null) {
         // words two rows share ('the process is live') are one claim: the first row's
         if (out.some(function (c) { return c.at === k && c.hit[1] > hits[h][0]; })) continue;
-        out.push({ row: ceRowFor(row, quote), quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan });
+        out.push({ row: ceRowFor(row, quote), quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan, relayed: relayed, role: !counted && ceRoleTests(sents[k], hits[h]) });
         if (out.length >= max) return out;
         continue;
       }
       seen.push([why.reason, quote, row.id]);
-      if (why.chain && (prev === null || hits[h][1] > prev.end)) prev = { end: hits[h][1], start: ceStart(sents[k], hits[h][0]), reason: why.reason };
+      if (why.chain && (prev === null || hits[h][1] > prev.end)) prev = { end: hits[h][1], start: ceStart(sents[k], hits[h][0], true), reason: why.reason };
     }
   }
   return out;
@@ -556,17 +572,25 @@ function ceLeadIn(scan, at) {
 // Whom the claim's own sentence, or the line that leads into its list, names as the source of its result (claim_evidence.attribution_res, with
 // no relay_break_res word between the two): {names, role}, names empty for a bare role ('the worker's run'), role true when the words name a
 // role; null when nobody is named.
+// A relayed claim is also sourced by the relay markers themselves (relay_res, relay_after_res), in its sentence, lead-in or heading.
 function ceSource(claim) {
-  var own = ceSourceIn(claim.sent, claim.hit);
+  var list = ah.cfg('claim_evidence.attribution_res');
+  if (claim.relayed) list = list.concat(ah.cfg('claim_evidence.relay_res'), ah.cfg('claim_evidence.relay_after_res'));
+  var own = ceSourceIn(claim.sent, claim.hit, list);
   if (own !== null) return own;
-  var g = ceLeadIn(claim.scan, claim.off + claim.hit[0]);
-  if (g.lead === '') return null;
-  var a = g.lead.length + 1 + g.own.length;
-  return ceSourceIn(g.lead + '\n' + g.own + claim.quote, [a, a + claim.quote.length]);
+  var at = claim.off + claim.hit[0], g = ceLeadIn(claim.scan, at), lead = g.lead, mine = g.own;
+  if (lead === '' && claim.relayed) {
+    // the heading line directly above the claim's paragraph (ceRelayed)
+    var ps = ceParaStart(claim.scan, at), head = claim.scan.slice(0, ps).replace(/\s+$/, '').split('\n').pop();
+    if (ps > 0 && ah.re.find(ah.cfg('claim_evidence.heading_line_re'), '', head)) { lead = head; mine = claim.scan.slice(ps, at); }
+  }
+  if (lead === '') return null;
+  var a = lead.length + 1 + mine.length;
+  return ceSourceIn(lead + '\n' + mine + claim.quote, [a, a + claim.quote.length], list);
 }
 
-function ceSourceIn(sent, hit) {
-  var list = ah.cfg('claim_evidence.attribution_res'), brk = ah.cfg('claim_evidence.relay_break_res'), role = ah.cfg('claim_evidence.attribution_role_re');
+function ceSourceIn(sent, hit, list) {
+  var brk = ah.cfg('claim_evidence.relay_break_res'), role = ah.cfg('claim_evidence.attribution_role_re');
   for (var i = 0; i < list.length; i++) {
     var all = ah.re.findAll(list[i], 'i', sent);
     for (var j = 0; j < all.length; j++) {
@@ -581,36 +605,124 @@ function ceSourceIn(sent, hit) {
   return null;
 }
 
-// The pass counts another agent's words state, read from the lines that hold the figure `n`, without markup: {full, clean (lines with no failure), part}.
+// The pass counts another agent's words state, read from the lines that hold the figure `n`, without markup: {full, part}.
 function ceNoteCounts(text0, row, n) {
-  var full = {}, clean = {}, part = {}, k, fig = ah.cfg('claim_evidence.figure_re'), pass = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.note_count_res'), [row.re]);
-  var spans = ah.re.findAll(ah.cfg('claim_evidence.note_markup_re'), '', text0), plain = [], at = 0;
-  for (var s = 0; s < spans.length; s++) { plain.push(text0.slice(at, spans[s][0])); at = spans[s][1]; }
-  plain.push(text0.slice(at));
-  plain.join('').split('\n').forEach(function (line) {
+  var full = {}, part = {}, k, fig = ah.cfg('claim_evidence.figure_re'), pass = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.note_count_res'), [row.re]);
+  cePlain(text0).split('\n').forEach(function (line) {
     if (line.replace(/,/g, '').indexOf(String(n)) < 0) return;
-    var r = ceRatios(line), bad = ceNums(ah.cfg('claim_evidence.output_fail_res'), fig, line).map, ok = true, p = ceNums(pass, fig, r.rest, undefined, true).map;
-    for (k in bad) if (Number(k) > 0) ok = false;
+    var r = ceRatios(line), p = ceNums(pass, fig, r.rest, undefined, true).map;
     for (k in r.part) part[k] = true;
     for (k in r.full) p[k] = true;
-    for (k in p) { full[k] = true; if (ok) clean[k] = true; }
+    for (k in p) full[k] = true;
   });
-  return { full: full, clean: clean, part: part };
+  return { full: full, part: part };
 }
 
-// An attributed count ('63 of 82 tests green by the builder's run'): the named agent's own notice, mail or returned report states the same count.
+// `t` without the spans [start, end], the rest joined by `sep`.
+function ceCut(t, spans, sep) {
+  var out = [], at = 0;
+  for (var i = 0; i < spans.length; i++) { out.push(t.slice(at, spans[i][0])); at = spans[i][1]; }
+  out.push(t.slice(at));
+  return out.join(sep);
+}
+
+// Another agent's words without markup (claim_evidence.note_markup_re).
+function cePlain(t) { return ceCut(t, ah.re.findAll(ah.cfg('claim_evidence.note_markup_re'), '', t), ''); }
+
+// `t` without its zero counts and design terms of 'fail' (claim_evidence.note_zero_fail_re: '0 failed', 'fail-open').
+function ceNoZeroFails(t) { return ceCut(t, ah.re.findAll(ah.cfg('claim_evidence.note_zero_fail_re'), 'i', t), ' '); }
+
+// True when another agent's words show a failure: a count or line of a failed run (ceShowsFailure), or a failure word (claim_evidence.note_fail_res).
+function ceNoteFails(text0) {
+  var t = cePlain(text0);
+  return ceShowsFailure(t) || ceAny(ah.cfg('claim_evidence.note_fail_res'), ceNoZeroFails(t)) !== null;
+}
+
+// True when a figure of `t` is a fail count above 0 (claim_evidence.output_fail_res) or an unequal ratio.
+function ceFailCount(t) {
+  var bad = ceNums(ah.cfg('claim_evidence.output_fail_res'), ah.cfg('claim_evidence.figure_re'), t).map;
+  return Object.keys(bad).some(function (k) { return Number(k) > 0; }) || Object.keys(ceRatios(t).part).length > 0;
+}
+
+// As ceNoteFails, for a message backing an 'all' or N of N count: only a failure that still stands. A failure of an earlier run
+// (claim_evidence.note_earlier_fail_res, unless note_earlier_not_re; with a count only when a pass follows it) is left out; then a fail
+// count, an unequal ratio, or a statement that tests fail (claim_evidence.note_still_fail_res).
+function ceNoteStillFails(text0) {
+  var t = cePlain(text0), list = ah.cfg('claim_evidence.note_earlier_fail_res'), not = ah.cfg('claim_evidence.note_earlier_not_re');
+  var pass = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.note_count_res'));
+  for (var i = 0; i < list.length; i++) {
+    t = ceCut(t, ah.re.findAll(list[i], 'i', t).filter(function (r) {
+      var piece = t.slice(r[0], r[1]);
+      return !ah.re.test(not, 'i', piece) && (!ceFailCount(piece) || ceAny(pass, t.slice(r[1])) !== null);
+    }), ' ');
+  }
+  return ceFailCount(t) || ceAny(ah.cfg('claim_evidence.note_still_fail_res'), ceNoZeroFails(t)) !== null;
+}
+
+// What other agents sent: their notices and mail, and the returned reports of helper agents, each with its place in the transcript and the
+// words of the call that started it: {notes, started}.
+function ceNotesOf(rows) {
+  var helpers = ah.cfg('claim_evidence.helper_result_tools'), fields = ah.cfg('claim_evidence.helper_who_fields'), notes = rows.notes.slice(), started = {};
+  rows.uses.forEach(function (u) {
+    if (helpers.indexOf(u.name) < 0 || u.err || u.aid === '') return;
+    started[u.aid] = fields.map(function (f) { return u.input && typeof u.input[f] === 'string' ? u.input[f] : ''; }).join(' ');
+    notes.push({ id: u.aid, who: '', text: u.out, pos: u.rpos });
+  });
+  return { notes: notes, started: started };
+}
+
+// True when every piece of a command is a read of a message (claim_evidence.note_read_res), a piece that prints nothing beside it
+// (note_read_quiet_re) or a filter it is piped into (note_read_filter_res), and at least one is a read: nothing else can have printed.
+function ceReadsMessages(cmd) {
+  if (ceAny(ah.cfg('claim_evidence.note_read_not_res'), cmd) !== null) return false;
+  var t = ceCut(cmd, ah.re.findAll(ah.cfg('claim_evidence.note_read_drop_re'), '', cmd), ' ');
+  var pieces = ah.re.findAll(ah.cfg('claim_evidence.note_read_piece_re'), '', t), gap = ah.cfg('claim_evidence.note_read_gap_re'), at = 0, read = false;
+  for (var i = 0; i < pieces.length; i++) {
+    var sep = t.slice(at, pieces[i][0]), piece = t.slice(pieces[i][0], pieces[i][1]).trim();
+    at = pieces[i][1];
+    if (!ah.re.test(gap, '', sep)) return false;
+    if (piece === '') continue;
+    var bare = ceCut(piece, ah.re.findAll(ah.cfg('claim_evidence.note_read_prefix_re'), '', piece), '');
+    if (ceAny(ah.cfg('claim_evidence.note_read_res'), bare) !== null) read = true;
+    else if (!ah.re.test(ah.cfg('claim_evidence.note_read_quiet_re'), '', piece) && !(sep.trim() === '|' && ceAny(ah.cfg('claim_evidence.note_read_filter_res'), piece) !== null)) return false;
+  }
+  return read && ah.re.test(gap, '', t.slice(at));
+}
+
+// The messages the session read itself with a mailbox or PR command, as mail of a sender that cannot be named (blind, as ceOrcaMail).
+function ceReadNotes(rows) {
+  var tools = ah.cfg('claim_evidence.helper_evidence_tools'), esc = ah.cfg('claim_evidence.note_read_escape_re');
+  return rows.uses.filter(function (u) { return tools.indexOf(u.name) >= 0 && !u.err && u.out !== '' && ceReadsMessages(u.cmd); })
+    .map(function (u) { return { id: '', who: '', blind: true, text: ceCut(u.out, ah.re.findAll(esc, '', u.out), '\n'), pos: u.rpos }; });
+}
+
+// A role's tests ('the lane's tests pass'): the newest message of a role that gives a verdict on tests states a pass and no failure.
+function ceRoleBacks(st) {
+  var rows = ceMain(st);
+  if (rows === null) return false;
+  var notes = ceNotesOf(rows).notes.sort(function (a, b) { return b.pos - a.pos; });
+  for (var i = 0; i < notes.length; i++) {
+    if (ceNoteFails(notes[i].text)) return false;
+    var said = ceAny(ah.cfg('claim_evidence.log_pass_res'), notes[i].text) !== null ||
+      ceFindClaims(notes[i].text, [], ah.cfgNum('claim_evidence.max_claims')).some(function (c) {
+        return c.row.counts === true && (ah.re.test(ah.cfg('claim_evidence.log_tests_re'), 'i', c.quote) || ceClaimCount(c.quote) !== null);
+      });
+    if (said) return true;
+  }
+  return false;
+}
+
+// An attributed count ('63 of 82 tests green by the builder's run'): the named agent's own notice, mail or returned report, or a message the
+// session read (ceReadNotes), states the same count.
 // A name picks the agents whose sender fields hold it; a bare role, or a role name no sender carries ('AH-worker'), any of them; a role with a
 // qualifier no sender carries ('the server lane') the mail whose sender cannot be read (ceOrcaMail), never a readable sender with another name.
 function ceAttributedBacks(st, claim, want) {
   var source = ceSource(claim), rows = source === null ? null : ceMain(st);
   if (rows === null) return false;
   var names = source.names;
-  var helpers = ah.cfg('claim_evidence.helper_result_tools'), fields = ah.cfg('claim_evidence.helper_who_fields'), notes = rows.notes.slice(), started = {};
-  rows.uses.forEach(function (u) {
-    if (helpers.indexOf(u.name) < 0 || u.err || u.aid === '') return;
-    started[u.aid] = fields.map(function (f) { return u.input && typeof u.input[f] === 'string' ? u.input[f] : ''; }).join(' ');
-    notes.push({ id: u.aid, who: '', text: u.out });
-  });
+  var all = ceNotesOf(rows), notes = all.notes.concat(ceReadNotes(rows)), started = all.started;
+  // 'all' or N of N says nothing failed, so the whole message must show no failure, not only the line with the figure
+  var whole = want.of === want.n || ah.re.test(ah.cfg('claim_evidence.all_claim_re'), 'i', claim.sent.slice(ceStart(claim.sent, claim.hit[0]), claim.hit[1]));
   var named = names.length === 0 ? notes : notes.filter(function (n) {
     var who = ceNames(n.who + ' ' + (started[n.id] || ''));
     return names.every(function (w) { return who.indexOf(w) >= 0; });
@@ -618,9 +730,10 @@ function ceAttributedBacks(st, claim, want) {
   if (!named.length && names.every(function (w) { return ah.re.test(ah.cfg('claim_evidence.attribution_role_part_re'), 'i', w); })) named = notes;
   if (!named.length && source.role) named = notes.filter(function (n) { return n.blind === true; });
   return named.some(function (n) {
+    if (whole && ceNoteStillFails(n.text)) return false;
     var c = ceNoteCounts(n.text, claim.row, want.n);
     if (want.of === null) return c.full[want.n] === true;
-    return want.n === want.of ? c.clean[want.n] === true : c.part[want.n + '/' + want.of] === true || c.full[want.n] === true;
+    return want.n === want.of ? c.full[want.n] === true : c.part[want.n + '/' + want.of] === true || c.full[want.n] === true;
   });
 }
 
@@ -690,26 +803,153 @@ function ceLogReadBacks(claim, st, tools) {
 }
 
 // A result without a figure ('all tests passed', 'the check passed') is backed by the newest verdict of the turn's shell results, when a log
-// read shows it. Tests or a suite: a pass line of a runner (claim_evidence.log_pass_res) and no failure; a failure, a command that failed
-// or a log file without a verdict that came later ends the search. Checks: the rows of a checks table, one passed, none failing or pending.
-// A build, a lint run or CI is never backed so (claim_evidence.log_tests_re, log_checks_re, log_remote_re).
+// read shows it. Tests or a suite: a pass line of a runner (claim_evidence.log_pass_res) and no failure, on an output that hides nothing
+// (ceReadWhole) and is not older than the last change to the work; a failure, a command that failed, or a later test script or log file read
+// without a verdict ends the search. Checks: the rows of a checks table, one passed, none failing or pending, the named check's own row passed.
+// A file read or a background task's output (claim_evidence.verdict_reads) never backs, it can only end the search. A build, a lint run or CI
+// is never backed so (claim_evidence.log_tests_re, log_checks_re, log_remote_re).
 function ceVerdictBacks(claim, st, tools) {
   var checks = ah.re.test(ah.cfg('claim_evidence.log_checks_re'), 'i', claim.quote), reads = ah.cfg('claim_evidence.log_read_res');
   if (!checks && (!ah.re.test(ah.cfg('claim_evidence.log_tests_re'), 'i', claim.quote) || ah.re.test(ah.cfg('claim_evidence.log_remote_re'), 'i', claim.sent))) return false;
-  var calls = (ceTurnCalls(st, tools) || []).filter(function (u) { return u.cmd !== ''; }).sort(function (a, b) { return b.rpos - a.rpos; });
+  var all = ceTurnCalls(st, tools) || [], edit = ceLastEdit(all);
+  var calls = all.filter(function (u) { return u.cmd !== '' || ceOutputRead(u); }).sort(function (a, b) { return b.rpos - a.rpos; });
   for (var i = 0; i < calls.length; i++) {
-    var u = calls[i], read = ceAny(reads, u.cmd, '') !== null;
+    var u = calls[i], read = u.cmd !== '' && ceAny(reads, u.cmd, '') !== null;
+    var out = u.cmd !== '' ? u.out : ceUnnumber(u.out);
+    var open = checks && ah.re.test(ah.cfg('claim_evidence.check_row_open_re'), 'i', out);
     if (checks) {
-      var bad = ah.re.test(ah.cfg('claim_evidence.check_row_open_re'), 'i', u.out);
-      if (bad || ah.re.test(ah.cfg('claim_evidence.check_row_pass_re'), 'i', u.out)) return read && !bad && !u.err;
+      if (open || ah.re.test(ah.cfg('claim_evidence.check_row_pass_re'), 'i', out)) {
+        if (u.cmd === '' && !open) continue;
+        return read && !open && !u.err && !ceReadCut(u.cmd) && ceNamedRowPassed(claim, out);
+      }
       continue;
     }
-    if (ceShowsFailure(u.out) || (u.err && !read)) return false;
-    var pass = !u.err && ceAny(ah.cfg('claim_evidence.log_pass_res'), u.out) !== null;
-    if (pass && read) return ceFiguresShown(claim, u.out);
-    if (!pass && read && ah.re.test(ah.cfg('claim_evidence.log_file_re'), 'i', u.cmd)) return false;
+    if (u.pos < edit || ceShowsFailure(out) || (u.err && !read)) return false;
+    if (u.cmd === '') {
+      if (ceAny(ah.cfg('claim_evidence.log_pass_res'), out) === null) return false;
+      continue;
+    }
+    var own = ceOwnOutput(u.cmd, out), pass = !u.err && ceAny(ah.cfg('claim_evidence.log_pass_res'), own) !== null;
+    if (pass && read) return ceReadWhole(u.cmd, own) && ceFiguresShown(claim, own);
+    if (!pass && ((read && ah.re.find(ah.cfg('claim_evidence.log_file_re'), 'i', u.cmd)) || ceAny(ah.cfg('claim_evidence.test_script_res'), u.cmd) !== null)) return false;
   }
   return false;
+}
+
+// A call that shows a command's output without being a shell command (claim_evidence.verdict_reads: a read of a log file, a background task).
+function ceOutputRead(u) {
+  return ah.cfg('claim_evidence.verdict_reads').some(function (r) {
+    return u.name === r.tool && (!r.path_re || (u.input && typeof u.input.file_path === 'string' && ah.re.test(r.path_re, 'i', u.input.file_path)));
+  });
+}
+
+// The lines of a file read without their line numbers (claim_evidence.read_line_number_re).
+function ceUnnumber(out) {
+  var re = ah.cfg('claim_evidence.read_line_number_re');
+  return out.split('\n').map(function (l) { var m = ah.re.find(re, '', l); return m ? l.slice(m[1]) : l; }).join('\n');
+}
+
+// The output without the lines whose text stands in the command itself ('echo "all tests passed"' proves nothing).
+function ceOwnOutput(cmd, out) {
+  return out.split('\n').filter(function (l) { return l.trim() === '' || cmd.indexOf(l.trim()) < 0; }).join('\n');
+}
+
+// The searches of a command (claim_evidence.grep_call_re), each as {flags, pattern}: its options, and its first other argument or those after
+// -e, without quotes and in extended syntax (a basic one swaps its escaped and bare brackets, braces, '+', '?' and '|', bre_swap_re). The value of an option that takes one (grep_value_flag_re) is no pattern.
+function ceSearches(cmd) {
+  return ah.re.findAll(ah.cfg('claim_evidence.grep_call_re'), '', cmd).map(function (r) {
+    var call = cmd.slice(r[0], r[1]), words = ah.re.findAll(ah.cfg('claim_evidence.shell_word_re'), '', call).map(function (w) { return call.slice(w[0], w[1]); });
+    var flags = [], patterns = [], next = false;
+    for (var i = 1; i < words.length; i++) {
+      var w = words[i];
+      if (w.charAt(0) === '-') {
+        flags.push(w);
+        next = ah.re.test(ah.cfg('claim_evidence.grep_pattern_flag_re'), '', w);
+        if (!next && ah.re.test(ah.cfg('claim_evidence.grep_value_flag_re'), '', w)) i++;
+        continue;
+      }
+      if (next || !patterns.length) patterns.push(w.charAt(0) === '"' || w.charAt(0) === '\'' ? w.slice(1, -1) : w);
+      next = false;
+    }
+    var extended = ah.re.test(ah.cfg('claim_evidence.grep_extended_re'), '', call);
+    return { flags: flags.join(' '), pattern: (extended ? patterns : patterns.map(ceExtended)).join('|') };
+  });
+}
+
+// A basic search pattern in extended syntax.
+function ceExtended(p) {
+  var all = ah.re.findAll(ah.cfg('claim_evidence.bre_swap_re'), '', p), out = '', at = 0;
+  for (var i = 0; i < all.length; i++) {
+    out += p.slice(at, all[i][0]) + (all[i][1] - all[i][0] === 2 ? p.charAt(all[i][0] + 1) : '\\' + p.charAt(all[i][0]));
+    at = all[i][1];
+  }
+  return out + p.slice(at);
+}
+
+// True when a search pattern matches one of `lines`; a pattern that cannot be judged (a variable or a construct of grep_unknown_re, or one
+// that does not compile) gives `unknown`.
+function ceMatches(search, lines, unknown) {
+  if (ah.re.test(ah.cfg('claim_evidence.grep_unknown_re'), '', search.pattern)) return unknown;
+  var flags = ah.re.test(ah.cfg('claim_evidence.grep_icase_re'), '', search.flags) ? 'i' : '';
+  try {
+    return lines.some(function (l) { return ah.re.test(search.pattern, flags, l); });
+  } catch (e) {
+    return unknown;
+  }
+}
+
+// True when a command shows only a part of a file or of an output: a search, or head / tail (claim_evidence.head_tail_re).
+function ceReadCut(cmd) { return ceSearches(cmd).length > 0 || ah.re.find(ah.cfg('claim_evidence.head_tail_re'), '', cmd) !== null; }
+
+// True when what a log read shows would also show a failure: each search that selects the pass line can also match a failure
+// (claim_evidence.grep_fail_res, or the output holds a zero fail count of its own, zero_fail_line_re) and shows whole lines of all matches
+// (grep_partial_re); no inverted search drops one (failure_samples); such a search or a plain file read shows the pass line (plain_read_re);
+// head / tail output holds the runner's full summary.
+function ceReadWhole(cmd, out) {
+  var zero = ah.re.find(ah.cfg('claim_evidence.zero_fail_line_re'), 'i', out) !== null, prefix = ah.cfg('claim_evidence.grep_prefix_re'), passed = [];
+  out.split('\n').forEach(function (l) {
+    if (ceAny(ah.cfg('claim_evidence.log_pass_res'), l) === null) return;
+    var m = ah.re.find(prefix, '', l);
+    passed.push(l);
+    if (m) passed.push(l.slice(m[1]));
+  });
+  // a search inside $(...) is left out of the judging, and accounts for nothing
+  var shown = ah.re.findAll(ah.cfg('claim_evidence.substitution_re'), '', cmd), top = '', at = 0, told = false;
+  for (var s = 0; s < shown.length; s++) { top += cmd.slice(at, shown[s][0]) + ' '; at = shown[s][1]; }
+  top += cmd.slice(at);
+  var searched = ceSearches(top).every(function (g) {
+    // a count or a file list shows no pass line; an inverted search must drop no failure; else only a search that selects the pass line matters
+    if (ah.re.test(ah.cfg('claim_evidence.grep_count_re'), '', g.flags)) return true;
+    if (ah.re.test(ah.cfg('claim_evidence.grep_invert_re'), '', g.flags)) return !ceMatches(g, ah.cfg('claim_evidence.failure_samples'), true);
+    if (!ceMatches(g, passed, true)) return true;
+    var fails = ceAny(ah.cfg('claim_evidence.grep_fail_res'), g.pattern) !== null && ceMatches(g, ah.cfg('claim_evidence.failure_only_samples'), false);
+    if (ah.re.test(ah.cfg('claim_evidence.grep_partial_re'), '', g.flags) || !(zero || fails)) return false;
+    if (ceMatches(g, passed, false)) told = true;
+    return true;
+  });
+  // the pass line must come from something this command visibly read: such a search, or a file shown by cat, head, tail or sed
+  if (!searched || !(told || ah.re.find(ah.cfg('claim_evidence.plain_read_re'), '', top) !== null)) return false;
+  return ah.re.find(ah.cfg('claim_evidence.head_tail_re'), '', cmd) === null || ceAny(ah.cfg('claim_evidence.full_summary_res'), out) !== null;
+}
+
+// The check a claim names ('the full-suite check passed', 'the check `lint` passed'), read from the reply as written: the words of the claim
+// that are no filler (claim_evidence.check_name_skip_re), else the word before it; '' when it names none.
+function ceCheckName(claim) {
+  var at = claim.off + claim.hit[0], before = claim.scan.slice(0, at).split('\n'), col = before[before.length - 1].length;
+  var line = String(claim.raw).split('\n')[before.length - 1] || '', skip = ah.cfg('claim_evidence.check_name_skip_re');
+  var words = function (t) { return ah.re.findAll(ah.cfg('claim_evidence.gap_word_re'), 'i', t).map(function (r) { return t.slice(r[0], r[1]); }); };
+  var named = words(line.slice(col, col + claim.hit[1] - claim.hit[0])).filter(function (w) { return !ah.re.test(skip, 'i', w); });
+  if (named.length) return named[named.length - 1];
+  var last = words(line.slice(0, col)).pop();
+  return last === undefined || ah.re.test(skip, 'i', last) ? '' : last;
+}
+
+// True when the claim names no check, or every row of the table (claim_evidence.check_row_re) that holds the name passed.
+function ceNamedRowPassed(claim, out) {
+  var name = ceCheckName(claim).toLowerCase();
+  if (name === '') return true;
+  var rows = out.split('\n').filter(function (l) { return ah.re.test(ah.cfg('claim_evidence.check_row_re'), '', l) && l.split('\t')[0].toLowerCase().indexOf(name) >= 0; });
+  return rows.length > 0 && rows.every(function (l) { return ah.re.test(ah.cfg('claim_evidence.check_row_pass_re'), 'i', l); });
 }
 
 // True when a command output shows a failed test: a fail count above 0, an unequal ratio, or a fail line (claim_evidence.log_fail_res).
@@ -998,6 +1238,11 @@ function ceEarlierCmd(claim, st, tools) {
 // and by what other agents sent, whenever it came (ceEarlierBacks, ceHelperBacks, ceAttributedBacks, ceMergedBacks). In a recap the calls are
 // earlier ones, so a test result (a `counts` row) needs the strict checks: a count its runner line, a bare one a run with no change after it.
 function ceBacked(claim, st, tools, cmds, recap) {
+  if (claim.role) return ceRoleBacks(st) ? ceOk('claim_evidence_source_ok', 'source', 'attributed') : false;
+  if (claim.relayed) {
+    var said = ceClaimCount(claim.quote) || ceNearCount(claim);
+    return ceAttributedBacks(st, claim, said) ? ceOk('claim_evidence_source_ok', 'source', 'attributed') : false;
+  }
   var strict = recap && claim.row.counts === true;
   if (tools > 0 && strict && ceClaimCount(claim.quote) === null && ceEarlierCmd(claim, st, tools)) return true;
   if (tools > 0 && !strict) {
@@ -1044,6 +1289,7 @@ function decide(p) {
     // reporting verb that opens its clause, never by its quote marks alone
     var seen = [], scan1 = ah.text.maskQuoted(ceUnquote(ceMaskMentions(sreply)));
     claims = ceFindClaims(scan1, seen, ah.cfgNum('claim_evidence.max_claims'));
+    claims.forEach(function (c) { c.raw = reply; });
     // a claim that exists only inside code, a fence or a blockquote is suppressed (the masked scan cannot see it)
     if (!claims.length && scan1 !== sreply) {
       var raw = [], rawClaim = ceFindClaims(sreply, raw, 1)[0];
