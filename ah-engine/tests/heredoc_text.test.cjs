@@ -131,3 +131,20 @@ test('a heredoc given to a loop or group is judged from its own opener on', () =
     `{\n  sh\n} 2>&1 <<EOF\n${b}\nEOF\n`,
   ]) runs(cmd);
 });
+
+test('one running heredoc keeps every body of its opener line', () => {
+  runs('bash <<A; cat <<B\nmake test\nA\nnotes\nB\n');
+  runs('cat <<A; bash <<B\nnotes\nA\nmake test\nB\n');
+  text('cat <<A; cat <<B\nmake test\nA\nnotes\nB\n');
+  text("cat > x.sh <<A; cat <<B\nbash y.sh\nA\nmake test\nB\n");
+});
+
+test('a body put into a variable that a shell is given runs', () => {
+  const sub = (tail) => `S=$(cat <<'EOF'\nmake test\nEOF\n)\n${tail}\n`;
+  const read = (tail) => `read -r -d '' S <<'EOF'\nmake test\nEOF\n${tail}\n`;
+  for (const make of [sub, read]) {
+    for (const tail of ['eval "$S"', 'bash -c "$S"', 'echo "${S}" | sh', 'bash <<< "$S"', 'ssh h "$S"']) runs(make(tail));
+    for (const tail of ['git commit -m "$S"\nbash test.sh', 'eval "$SS"', 'echo "$S"']) text(make(tail));
+  }
+  text(`MSG=$(cat <<EOF\nmake test\nEOF\n)\ngit commit -m "$MSG"; bash test.sh\n`);
+});

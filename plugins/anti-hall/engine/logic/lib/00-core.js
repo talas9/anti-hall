@@ -1257,8 +1257,11 @@ var roles = {
   // guardkit.heredoc_stdin_words program, reads it as a script, or the file it is written to is run later in the command; any other heredoc is text (`cat > notes.md <<'EOF'`). Looked for in:
   // the heredoc's own simple command; what its opener line pipes it into (`cat <<EOF | sh`, `> >(sh)`, a trailing `|` carries on
   // after the body); the command around a `$(...)` or `<(...)` that holds it (`bash -c "$(cat <<EOF`); and the group or loop it
-  // closes (`(bash) <<EOF`, `(` ... `) | sh`), from its own opener on. A doubt counts as running: the body is then judged as commands.
-  heredocRuns: function (cmd, q) {
+  // closes (`(bash) <<EOF`, `(` ... `) | sh`), from its own opener on. A body read into a variable that a later eval or shell is given
+  // runs too (roles.heredocVar). A doubt counts as running: the body is then judged as commands.
+  // `end`: where the last body of the heredocs sharing q's opener line ends (roles.heredocGroups).
+  heredocRuns: function (cmd, q, end) {
+    end = end || q.e;
     var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells')), stdin = ah.cfg('guardkit.heredoc_stdin_words');
     // the program words of `seg`, after its wrappers and assignments
     var programs = function (seg) {
@@ -1286,14 +1289,15 @@ var roles = {
       if (ownCloser && runs(head)) return true;
       if ((/[$<]\(|`/.test(line) || lineCloser) && runs(line)) return true;
     }
+    if (roles.heredocVar(cmd, q, end) !== '') return true;
     var rest = cmd.slice(q.o, q.b), bare = rest.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, ' ').replace(/\|\|/g, ';').replace(/>\|/g, '>');
     if (runs(own + ' ' + rest.split(/[;&|]/)[0])) return true;
     // a group or loop around the heredoc piped on a later line (`(` ... `) | sh`)
-    var closers = cmd.slice(q.e).match(/^[ \t]*(\)|\}|done\b|fi\b|esac\b)[^\n]*\|[^\n]*/gm);
+    var closers = cmd.slice(end).match(/^[ \t]*(\)|\}|done\b|fi\b|esac\b)[^\n]*\|[^\n]*/gm);
     if (closers && closers.some(runs)) return true;
     if (/\||>\(/.test(bare)) {
       if (runs(rest)) return true;
-      if (/\|&?\s*(\\\s*)?$/.test(bare) && runs(cmd.slice(q.e).split('\n')[0])) return true;
+      if (/\|&?\s*(\\\s*)?$/.test(bare) && runs(cmd.slice(end).split('\n')[0])) return true;
     }
     // `cat > x.sh <<EOF` ... `bash x.sh`: a file this heredoc writes (a `>` target, a `tee` argument) that is run afterwards
     var written = [], opener = own + ' ' + rest, m, re = />>?\|?\s*["']?([^\s;&|<>()"']+)/g;
@@ -1301,7 +1305,7 @@ var roles = {
     laneWaste.split(opener).forEach(function (s) {
       if (shellScan.basename(s.words[0]) === 'tee') written = written.concat(s.words.slice(1));
     });
-    return written.length > 0 && roles.runsWritten(cmd, rest + '\n' + cmd.slice(q.e), written);
+    return written.length > 0 && roles.runsWritten(cmd, rest + '\n' + cmd.slice(end), written);
   },
   // Whether a command of `after` runs one of the `written` files: named as the program, or as the script operand of a shell, `source`
   // or `.` (the first word that is no flag, and what `<` feeds it); never a later argument or a redirect target. Variables are read
@@ -1362,24 +1366,32 @@ var roles = {
       });
     });
   },
-  // `cmd` as the command guards judge it (laneWaste.commandsRun): the body of a heredoc that is only text is dropped, with its
-  // operator, keeping the `$(...)` substitutions of an unquoted one; a body that runs stays where it is, its own heredocs read the same way.
-  heredocJudged: function (cmd, depth) {
-    if (cmd.indexOf('<<') < 0 || depth > ah.cfgNum('lane_waste.max_depth')) return cmd;
-    var spans = roles.quotedSpans(cmd).filter(function (x) { return x.kind === 'h'; }).sort(function (a, b) { return b.s - a.s; });
-    var out = cmd, done = cmd.length;
-    for (var i = 0; i < spans.length; i++) {
-      var q = spans[i];
-      if (q.e > done || cmd.charAt(q.b) !== '\n' || q.b >= q.e) continue;
-      var body = cmd.slice(q.b + 1, q.e), runs = roles.heredocRuns(cmd, q), kept;
-      if (runs) kept = roles.heredocJudged(body, depth + 1);
-      else kept = q.quoted ? '' : ahHost.shellSubstitutions(body).join('\n');
-      // the text after the closing word starts on its own line
-      out = out.slice(0, q.b + 1) + kept + (kept === '' || kept.charAt(kept.length - 1) === '\n' ? '' : '\n') + out.slice(q.e);
-      if (!runs) out = out.slice(0, q.s) + ' ' + out.slice(q.o);
-      done = q.s;
+  // How the body of heredoc `q` is put into a variable a later eval or shell is given by that name: 'subst' (`S=$(cat <<EOF`),
+  // 'read' (`read -r S <<EOF`), or '' (it is not).
+  heredocVar: function (cmd, q, end) {
+    var head = cmd.slice(0, q.s).replace(/\\\n/g, ' '), line = head.slice(head.lastIndexOf('\n') + 1);
+    var names = [], how = '', m = /(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)\+?=["']?\$\(\s*[^;&|()]*$/.exec(line);
+    if (m !== null) { names = [m[1]]; how = 'subst'; }
+    else {
+      var segs = laneWaste.split(line), last = segs[segs.length - 1], readers = ah.cfg('guardkit.heredoc_var_read_words');
+      if (last) laneWaste.commandAt(last.words, last.raws).cands.forEach(function (c) {
+        if (readers.indexOf(last.words[c.idx]) < 0) return;
+        names = last.words.slice(c.idx + 1).filter(function (w) { return /^[A-Za-z_][A-Za-z0-9_]*$/.test(w); });
+        how = 'read';
+      });
     }
-    return out;
+    if (names.length === 0) return '';
+    var use = new RegExp('\\$\\{?(?:' + names.join('|') + ')(?![A-Za-z0-9_])');
+    var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words').concat(ah.cfg('lane_waste.shells')), stdin = ah.cfg('guardkit.heredoc_stdin_words');
+    var runner = function (c) {
+      return !!c && (stdin.indexOf(shellScan.basename(c.words[0])) >= 0 ||
+        c.words.some(function (w) { var b = shellScan.basename(w); return shells.has(b) || extra.indexOf(b) >= 0; }));
+    };
+    var cs = laneWaste.commands(cmd.slice(q.o, q.b) + '\n' + cmd.slice(end), 0);
+    return cs.some(function (c, i) {
+      return c.words.some(function (w) { return use.test(w); }) &&
+        (use.test(c.words[0]) || runner(c) || ((c.next === '|' || c.next === '|&') && runner(cs[i + 1])));
+    }) ? how : '';
   },
   // Where the loop or group opens that the last closer before position `upto` closes (`done`, `fi`, `esac`, `}`, `)`), or null when
   // there is none to match or it closes a substitution. Words in quotes, comments and heredoc bodies are no keywords.
@@ -1413,6 +1425,50 @@ var roles = {
       first = first && carry.indexOf(t) >= 0;
     }
     return last === null || last.subst ? null : last.at;
+  },
+  // The heredoc spans of `cmd` grouped by the opener line they share (their bodies follow one another), last group first:
+  // { b: where the first body starts, end: where the last one ends, spans: by body end }.
+  heredocGroups: function (cmd) {
+    var groups = [], at = {};
+    roles.quotedSpans(cmd).forEach(function (q) {
+      if (q.kind !== 'h') return;
+      var g = at[q.b];
+      if (g === undefined) { g = at[q.b] = { b: q.b, end: q.e, spans: [] }; groups.push(g); }
+      g.end = Math.max(g.end, q.e);
+      g.spans.push(q);
+    });
+    groups.forEach(function (g) { g.spans.sort(function (x, y) { return x.e - y.e || x.s - y.s; }); });
+    return groups.sort(function (x, y) { return y.b - x.b; });
+  },
+  // `cmd` as the command guards judge it (laneWaste.commandsRun): the body of a heredoc that is only text is dropped, with its
+  // operator, keeping the `$(...)` substitutions of an unquoted one; a body that runs stays where it is, its own heredocs read the same way.
+  heredocJudged: function (cmd, depth) {
+    if (cmd.indexOf('<<') < 0 || depth > ah.cfgNum('lane_waste.max_depth')) return cmd;
+    var groups = roles.heredocGroups(cmd), out = cmd, done = cmd.length, held = [];
+    for (var i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      if (g.end > done || cmd.charAt(g.b) !== '\n' || g.b >= g.end) continue;
+      // one heredoc of the line runs: every body of the line stays
+      var runs = g.spans.some(function (q) { return roles.heredocRuns(cmd, q, g.end); }), kept;
+      if (runs) {
+        kept = roles.heredocJudged(cmd.slice(g.b + 1, g.end), depth + 1);
+        // inside `S=$(...)` the body is one word of the line: a shell given `$S` reads it as commands, so it is judged once more on its own
+        if (g.spans.some(function (q) { return roles.heredocVar(cmd, q, g.end) === 'subst'; })) held.push(kept);
+      } else {
+        var from = g.b + 1, subs = [];
+        g.spans.forEach(function (q) {
+          if (!q.quoted) subs = subs.concat(ahHost.shellSubstitutions(cmd.slice(from, q.e)));
+          from = Math.max(from, q.e);
+        });
+        kept = subs.join('\n');
+      }
+      // the text after the closing word starts on its own line
+      out = out.slice(0, g.b + 1) + kept + (kept === '' || kept.charAt(kept.length - 1) === '\n' ? '' : '\n') + out.slice(g.end);
+      var spans = g.spans.slice().sort(function (x, y) { return y.s - x.s; });
+      if (!runs) spans.forEach(function (q) { out = out.slice(0, q.s) + ' ' + out.slice(q.o); });
+      done = spans[spans.length - 1].s;
+    }
+    return held.length > 0 ? out + '\n' + held.join('\n') : out;
   },
   // #1289: whether the engine name inside quoted span `q` is only text. An allowlist that fails closed: the quote must be a text
   // argument of a plain, known text-taking program (roles.text_programs; for a program of roles.text_flags, the value of one of its
@@ -1635,7 +1691,8 @@ var roles = {
       var q = spans[i];
       if (q.kind !== 'h') continue;
       var nl = q.b, body = cmd.charAt(nl) === '\n' && nl < q.e ? cmd.slice(nl + 1, q.e) : '';
-      if (roles.heredocRuns(cmd, q)) runs.push(body);
+      var end = spans.reduce(function (z, x) { return x.kind === 'h' && x.b === q.b ? Math.max(z, x.e) : z; }, q.e);
+      if (roles.heredocRuns(cmd, q, end)) runs.push(body);
       else if (!q.quoted) { var subs = ahHost.shellSubstitutions(body); for (var j = 0; j < subs.length; j++) runs.push(subs[j]); }
       var blank = function (t, a, z) { return t.slice(0, a) + t.slice(a, z).replace(/[^\n]/g, ' ') + t.slice(z); };
       text = blank(blank(text, q.s, q.o), q.b, q.e); // the `<<WORD` operator and the body are not commands; the rest of the opener line is

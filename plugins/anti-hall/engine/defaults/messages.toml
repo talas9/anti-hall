@@ -1794,6 +1794,10 @@ value = ["ssh"]
 doc = "Flags whose next word is their value, so it is never the script operand of a shell (shell) or the host of a remote command (remote) when a file a heredoc wrote is looked for."
 value = { shell = ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"], remote = ["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"] }
 
+[guardkit.heredoc_var_read_words]
+doc = "Commands that put a heredoc body into the variables named after them; when a later eval or shell is given one of those names, the body is judged as commands."
+value = ["read", "mapfile", "readarray"]
+
 [guardkit.details_session_env]
 doc = "Request environment variables naming the session of a details file, tried in order when neither the caller nor the hook payload has an id."
 value = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_SESSION_ID"]
