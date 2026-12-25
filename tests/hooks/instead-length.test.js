@@ -47,5 +47,5 @@ test('the allowlist holds only texts that are still over the limit', () => {
 
 test('the waste order is short enough to be shown', () => {
   assert.ok(ctx.text.plain(cfg['waste.msg_instead']).length <= limit);
-  assert.match(cfg['waste.msg_instead'], /delete a cron only when nothing runs/);
+  assert.match(cfg['waste.msg_instead'], /end turns with no new state/);
 });

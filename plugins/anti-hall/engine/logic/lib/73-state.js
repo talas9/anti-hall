@@ -3162,6 +3162,15 @@ var dord = {
   },
   // A task was just marked completed: the record starts at its first order (the line is given now). Returns the order, or '' when the
   // record cannot be saved.
+  // The T-<n> number the subject of task `id` carries (task_window.subject_re), else null (T-1186).
+  number: function (p, id) {
+    try {
+      var r = tk.tasksOf(ah.home(), p.session_id, p.transcript_path, 'state'), list = r && Array.isArray(r.tasks) ? r.tasks : [];
+      var t = list.filter(function (x) { return String(x.id) === String(id); })[0];
+      var m = t ? jx.re('task_window.subject_re').exec(t.content) : null;
+      return m === null ? null : m[1];
+    } catch (e) { return null; }
+  },
   // GH #794: whether the session's history ledger already holds a written entry (not an engine-appended lifecycle row) for the task. false
   // when it cannot be told (no project, no ledger, one over the read cap).
   logged: function (p, id) {
@@ -3172,13 +3181,15 @@ var dord = {
     if (root === null) root = ho.sessionProjectRoot(cwd);
     if (root === null) return false;
     // both day folders: the agent writes its entry under the local date, the engine appends its own rows under the UTC date
-    var re = new RegExp(text.render(ah.cfg('done_order.entry_re'), { id: String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }), 'm');
+    var res = [new RegExp(text.render(ah.cfg('done_order.entry_re'), { id: String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }), 'm')];
+    var n = dord.number(p, id);
+    if (n !== null) res.push(new RegExp(text.render(ah.cfg('done_order.entry_tn_re'), { n: n }), 'mi'));
     return ho.dayNames().some(function (date) {
       var abs = root + '/' + ah.cfg('task_lifecycle_log.history_dir').join('/') + '/' + date + '/' + task.sessionPathId(sid) + ah.cfg('task_lifecycle_log.ledger_ext');
       var size = ah.fs.size(abs);
       if (size === null || size > ah.cfgNum('script.read_max_bytes')) return false;
       var t = ah.fs.readText(abs);
-      return t !== null && re.test(t);
+      return t !== null && res.some(function (re) { return re.test(t); });
     });
   },
   fresh: function (sid, id, now, p) {
