@@ -245,5 +245,7 @@ test('a written file started by a launcher, or found by a loop over a glob', () 
   for (const tail of ['kubectl exec p -- bash x.sh', 'tmux new-session -d bash x.sh', 'watch -n 5 bash x.sh', 'arch -arm64 bash x.sh']) runs(note(tail));
   for (const tail of ['for f in /tmp/d/*.sh; do bash "$f"; done', 'cd /tmp/d && for f in *.sh; do bash $f; done']) runs(note(tail, '/tmp/d/x.sh'));
   runs(note('for f in /tmp/d/?.sh; do . "$f"; done', '/tmp/d/x.sh'));
+  runs(note('for f in /tmp/d/*; do bash "$f"; done', '/tmp/d/x.sh'));
+  text(note('for f in *; do a+=("n=$f"); done; bash ../sheet.sh "${a[@]}"', '../p/to.md'));
   for (const tail of ['for f in tests/*.sh; do bash "$f"; done', 'for f in /tmp/d/*.py; do bash "$f"; done', 'for f in /tmp/d/*.sh; do cat "$f"; done']) text(note(tail, '/tmp/d/x.sh'));
 });

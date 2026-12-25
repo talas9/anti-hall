@@ -1379,7 +1379,9 @@ var roles = {
         if (!/[*?]/.test(glob)) return;
         var re = new RegExp('^' + name(glob).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
         var dir = function (p) { return p.slice(0, p.lastIndexOf('/') + 1); };
-        hit = hit.concat(files.filter(function (f) { return re.test(name(f)) && (!dir(f) || !dir(glob) || dir(f) === dir(glob)); }));
+        // a bare `*` says nothing about the name, so its directory has to be the file's own
+        var bare = name(glob).replace(/[*?]/g, '') === '';
+        hit = hit.concat(files.filter(function (f) { return re.test(name(f)) && (dir(f) === dir(glob) || (!bare && (!dir(f) || !dir(glob)))); }));
       });
       if (hit.length > 0) vars[seg.words[1]] = read(hit[0]);
     });
