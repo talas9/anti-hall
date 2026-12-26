@@ -237,7 +237,7 @@ mod tests {
         let pair = (got["request"].as_str().unwrap(), got["check"].as_str().unwrap().chars().next().unwrap());
         assert!([("D", 'a'), ("job", 'b')].contains(&pair), "one writer's whole note: {got}");
         assert_eq!(std::fs::metadata(&path).unwrap().ino(), ino, "both wrote through the shared handle");
-        put(w, path, &rec("last", "", "")).unwrap();
+        put(&w, &path, &rec("last", "", "")).unwrap();
         assert_eq!(read(&path)["request"], "last", "the last writer wins");
     }
 
