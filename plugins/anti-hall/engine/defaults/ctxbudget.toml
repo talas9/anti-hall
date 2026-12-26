@@ -575,8 +575,8 @@ doc = "Added to a prompt that arrives after the handover of an Orca chat only it
 value = "💡 anti-hall · auto-handover: the handover is saved and this chat has no room left. Do now: add this request to the handover (its next action), then end your reply with exactly this line: {line}"
 
 [ctxbudget.ah_chat_gave_up]
-doc = "Added to a prompt on a session whose clear failed for good. Placeholder: {line} (ctxbudget.ah_clear_line)."
-value = "⚠️ anti-hall · auto-handover: the automatic clear failed. Do now: add this request to the handover, then end your reply with exactly this line: {line}"
+doc = "Added to a prompt on a session whose clear failed for good; agents that still run are named to the owner. Placeholder: {line} (ctxbudget.ah_clear_line)."
+value = "⚠️ anti-hall · auto-handover: the automatic clear failed. Do now: add this request to the handover, name any agents of yours that still run, then end your reply with exactly this line: {line}"
 
 [ctxbudget.ah_new_chat_line]
 doc = "The one line the owner of an Orca chat gets when the engine cannot clear it: after /clear in the chat box nothing runs until the next message. Placeholder: {path} (the handover)."

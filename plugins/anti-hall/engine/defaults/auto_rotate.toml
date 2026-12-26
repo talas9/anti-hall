@@ -389,8 +389,8 @@ doc = "The detail of a clear that was sent and not answered clearly."
 value = "no clear answer from Orca"
 
 [auto_rotate.owner_prompt]
-doc = "The prompt to a chat whose clear was given up: the chat is idle, so this makes it tell its owner. Placeholder: {path}."
-value = "anti-hall: this chat could not be cleared automatically. Do no other work. Reply with exactly this one line: 📝 Handover saved: {path}. Type /clear in this chat's box, then send: Continue from the handover at {path}"
+doc = "The prompt to a chat whose clear was given up: the chat is idle, so this makes it tell its owner, and name agents still running. When an agent ends later, that turn's Stop asks for the clear again (logic/auto-rotate.js). Placeholder: {path}."
+value = "anti-hall: this chat could not be cleared automatically. Do no other work. Reply with exactly this one line: 📝 Handover saved: {path}. Type /clear in this chat's box, then send: Continue from the handover at {path} . Only if agents of yours still run, add a second line naming them: Still running, wait for them before /clear: (ids)."
 
 [auto_rotate.op_id_arg]
 doc = "The placeholder of the harness ops that takes the session id."

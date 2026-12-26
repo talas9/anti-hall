@@ -1077,7 +1077,7 @@ function opRecheck(payload) {
   var hold = rows.length > 0 || rec.tasksTruncated === true ? wait : host === null && (!scan || scan.unsure || scan.truncated === true || cb.recentSpawn(tag, now)) ? Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), wait) : 0;
   if (rec.pastClear !== true && hold > 0 && now - start < hold) return out('wait', 'agents');
   var viaDone = cb.doneHandover(p) !== null && cb.doneHandover(p).filePath === h.filePath;
-  if (!cb.askClear(p, id, h.filePath, { pct: typeof rec.pct === 'number' ? rec.pct : NaN }, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), rows.map(cb.agentLine), finish ? start : now, rec.role, proof)) return out('wait', 'unwritten');
+  if (!cb.askClear(p, id, h.filePath, { pct: typeof rec.pct === 'number' ? rec.pct : NaN }, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), rows.map(cb.agentLine), finish ? start : now, rec.role, proof, rows.map(function (r) { return r.id; }))) return out('wait', 'unwritten');
   if (viaDone) hhDoneMetric('rechecked');
   return out('asked', 'asked', { handover: h.filePath });
 }

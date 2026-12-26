@@ -156,6 +156,15 @@ function arStopOrder(p, tag, latch, tasks, late, reserve) {
   return { exact: { code: 0, out: text.render(cb.c('ctxbudget.stop_block_line'), { reason: JSON.stringify(reason) }), err: '' } };
 }
 
+// Whether a given-up clear (`mark`) is out of date: the request it came from named running agents and one of them is no longer in `ids`
+// (null: the list cannot tell), or a request was already written after it.
+function arPastGiveUp(p, id, mark, ids) {
+  var req = arObject(cb.rotFile('auto_rotate.request_prefix', id));
+  if (req === null || req.sessionId !== String(p.session_id || '') || !Array.isArray(req.runningIds)) return false;
+  if (req.requestedAt > mark.gaveUpAt) return true;
+  return ids !== null && req.runningIds.some(function (x) { return ids.indexOf(x) < 0; });
+}
+
 // The host's list of background work as the recheck record keeps it (null: the host did not say): per row only what the hold and the new
 // context's note need, at most auto_rotate.recheck_tasks_max rows after excluding watches.
 function arTaskEvidence(rec, tasks) {
@@ -233,16 +242,16 @@ function arRequest(p, tp, lines) {
   var id = f.action === acts.rotate ? cb.ownChat(p) || cb.ownWorker(p) : null;
   if (id === null) { cb.declined('skipped_surface'); return false; }
   if (arInFlight(id, String(p.session_id || ''), now)) { arRecheck(p, id, latch, tp, 'in_flight', result, f.cfg, tasks); return null; }
-  // given up for this order: its owner was told what to type, and asking again would only repeat that
   var mark = arObject(cb.rotFile('auto_rotate.marker_prefix', id));
-  if (cb.gaveUp(mark, p, latch)) { cb.declined('gave_up'); return false; }
   // the host's own list of background work decides where it is given; else the transcript is scanned for running agents
   var worker = cb.ownWorker(p) === id, running = tasks !== null ? null : ah.transcript.agents(tp);
   var kinds = arC(worker ? 'auto_rotate.worker_monitors' : tasks !== null ? 'auto_rotate.task_watch_types' : 'auto_rotate.watch_kinds'), delay = Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), hold = 0;
   // A worker must also stop its background shells. Monitors may stay running.
   var rows = (tasks !== null ? tasks : running && running.rows ? running.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
   var ids = rows.map(function (r) { return r.id; }), finish = cb.agentsFinish(p);
-  var finish = cb.agentsFinish(p);
+  // given up for this order: its owner was told what to type, and asking again would only repeat that. An agent that ended since is news.
+  var known = tasks !== null || !!(running && running.rows && !running.unsure && !running.truncated);
+  if (cb.gaveUp(mark, p, latch) && !(finish && arPastGiveUp(p, id, mark, known ? ids : null))) { cb.declined('gave_up'); return false; }
   var kept = cb.askedSince(p, id, latch), since = kept === null ? now : kept, wait = cb.agentWaitMs(p);
   // at the latest rotation point nothing holds the clear, so there the agents' time is over as well
   var late = rows.length > 0 && (now - since >= wait || (finish && cb.past(result, f.cfg, 'clearTokens')));
@@ -263,7 +272,7 @@ function arRequest(p, tp, lines) {
     if (rows.length > 0) { hold = wait; cb.declined('waiting_agents'); }
     else if (tasks === null && (!running || running.unsure || running.truncated === true || cb.recentSpawn(tag, now))) hold = Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), wait);
   }
-  var asked = cb.askClear(p, id, file, result, Math.max(delay, since + hold - now), rows.map(arAgent), since, null, proof);
+  var asked = cb.askClear(p, id, file, result, Math.max(delay, since + hold - now), rows.map(arAgent), since, null, proof, ids);
   if (asked) arRecheck(p, id, latch, tp, 'asked', result, f.cfg, tasks);
   return asked;
 }

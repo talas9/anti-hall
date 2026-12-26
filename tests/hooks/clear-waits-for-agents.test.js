@@ -79,6 +79,9 @@ test('(e) past the latest rotation point nothing holds: the order names the agen
   assert.equal(held(s), base['auto_rotate.set_delay_ms'].default);
 }));
 
+// a given-up clear, as the job marks it once it gives up
+const giveUp = (s) => { s.advance(1000); s.put('marker-chat-0001.json', { sessionId: s.sid, gaveUpAt: s.now() }); s.advance(1000); };
+
 test('(f) a clear asked for by hand holds for 2 minutes', () => {
   const s = session();
   try {
@@ -89,6 +92,38 @@ test('(f) a clear asked for by hand holds for 2 minutes', () => {
     assert.equal(held(s), SHORT);
   } finally { s.close(); }
 });
+
+test('(g) given up while an agent ran: the Stop after it ends asks for the clear again', () => at({}, (s) => {
+  stop(s, agent);
+  s.advance(LEAD);
+  giveUp(s);
+  const before = s.request().requestedAt;
+  assert.equal(stop(s), '');
+  assert.ok(s.request().requestedAt > before);
+  assert.equal(held(s), base['auto_rotate.set_delay_ms'].default);
+  s.advance(MIN);
+  stop(s);
+  assert.ok(!s.request().cancelledAt, 'the old mark does not cancel the new request');
+}));
+
+test('(h) given up with two agents, one ends: the late order names the other', () => at({}, (s) => {
+  stop(s, agent, agent2);
+  s.advance(LEAD);
+  giveUp(s);
+  const out = stop(s, agent2);
+  assert.match(out, /ag2 review it/);
+  assert.match(out, /agents too/);
+  assert.doesNotMatch(out, /ag1/);
+}));
+
+test('(i) given up and the agents unchanged: the mark still counts', () => at({}, (s) => {
+  stop(s, agent);
+  s.advance(LEAD);
+  giveUp(s);
+  const before = s.request().requestedAt;
+  assert.equal(stop(s, agent), '');
+  assert.equal(s.request().requestedAt, before);
+}));
 
 test('(j) a clear by hand orders the agents stopped at the first Stop', () => {
   const s = session();
