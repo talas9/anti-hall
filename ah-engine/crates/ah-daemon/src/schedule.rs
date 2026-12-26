@@ -591,7 +591,7 @@ impl Scheduler {
     fn execute(&self, spec: &JobSpec, due_ms: u64, attempt: u32, catch_up: bool) {
         let started = now_ms();
         let _boundary = crate::crash::enter("job", "", "", "", &spec.name);
-        crate::health::write_crash_breadcrumb("job", "", "", 0, json!({"job": spec.name, "action": spec.action}));
+        crate::health::write_crash_breadcrumb(&crate::crashnote::Note { request: "job", check: &spec.name, ..Default::default() });
         let id = match (&self.db, spec.persist) {
             (Some(db), true) => db
                 .write(Op::Sched(SchedOp::Start { job: spec.name.clone(), due_ms, started_ms: started, attempt }))

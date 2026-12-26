@@ -259,12 +259,17 @@ mod tests {
         // SAFETY: this test sets the engine state dir before using health state helpers.
         unsafe { std::env::set_var(crate::defaults::env_name("dir"), &d.0) };
         std::fs::write(d.0.join(crate::defaults::text("files.run_marker")), "0").unwrap();
-        crate::health::write_crash_breadcrumb("D", "Stop", "task-guard", 7, json!({"rss_kb": 12}));
+        crate::health::write_crash_breadcrumb(&crate::crashnote::Note { request: "D", event: "Stop", check: "task-guard", uptime_s: 7 });
         crate::health::reap_marker();
         let crash = crate::health::last_crash().expect("reap wrote crash report");
         assert_eq!(crash["breadcrumb"]["request"], "D");
         assert_eq!(crash["breadcrumb"]["event"], "Stop");
         assert_eq!(crash["breadcrumb"]["check"], "task-guard");
+        // a torn note does not parse: the crash is still reported, without context
+        std::fs::write(d.0.join(crate::defaults::text("files.run_marker")), "0").unwrap();
+        std::fs::write(d.0.join(crate::defaults::text("files.crash_breadcrumb")), r#"{"request":"D","event":"St"#).unwrap();
+        crate::health::reap_marker();
+        assert_eq!(crate::health::last_crash().expect("reap wrote crash report")["breadcrumb"], json!({"context": "unknown"}));
     }
 
     /// live20.1: a restart after an OS reboot or update was recorded as `crash:unknown`. When the system booted after the dead
@@ -277,7 +282,7 @@ mod tests {
         unsafe { std::env::set_var(crate::defaults::env_name("dir"), &d.0) };
         let marker = d.0.join(crate::defaults::text("files.run_marker"));
         std::fs::write(&marker, std::process::id().to_string()).unwrap();
-        crate::health::write_crash_breadcrumb("job", "", "", 0, json!({}));
+        crate::health::write_crash_breadcrumb(&crate::crashnote::Note { request: "job", ..Default::default() });
         let boot_after = crate::health::now_ms() + 10_000;
         crate::health::reap_marker_at(Some(boot_after));
         let s = crate::health::summary();
@@ -288,7 +293,7 @@ mod tests {
         assert!(!marker.exists(), "the marker is claimed");
         // the same stale marker with the system booted BEFORE the daemon's last sign of life is a crash
         std::fs::write(&marker, std::process::id().to_string()).unwrap();
-        crate::health::write_crash_breadcrumb("job", "", "", 0, json!({}));
+        crate::health::write_crash_breadcrumb(&crate::crashnote::Note { request: "job", ..Default::default() });
         crate::health::reap_marker_at(Some(crate::health::now_ms().saturating_sub(60_000)));
         assert!(crate::health::last_crash().is_some(), "a daemon that died while the system stayed up is a crash");
         assert_eq!(crate::health::summary()["restarts"]["by_reason"]["crash:unknown"], 1);

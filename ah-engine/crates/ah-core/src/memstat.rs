@@ -290,7 +290,7 @@ unsafe impl GlobalAlloc for Counting {
 pub struct Heap {
     /// Bytes allocated and not yet freed.
     pub live: u64,
-    /// The most `live` has been.
+    /// The most `live` has been since the previous report ([`reset_peak`]).
     pub peak: u64,
     /// Allocations made since start.
     pub allocs: u64,
@@ -298,14 +298,30 @@ pub struct Heap {
 
 /// The counters (all zero when the counting allocator is not installed, as in the test binaries).
 pub fn heap() -> Heap {
-    Heap { live: LIVE.load(Relaxed), peak: PEAK.load(Relaxed), allocs: ALLOCS.load(Relaxed) }
+    Heap { live: LIVE.load(Relaxed), peak: PEAK.load(Relaxed).max(REPORT_PEAK.load(Relaxed)), allocs: ALLOCS.load(Relaxed) }
+}
+
+/// The highest heap of the request windows closed since the previous report.
+static REPORT_PEAK: AtomicU64 = AtomicU64::new(0);
+
+/// End the allocator's peak window: its peak is kept for the next report and returned, and the next window starts at the heap now.
+fn close_window() -> u64 {
+    let peak = PEAK.swap(LIVE.load(Relaxed), Relaxed);
+    REPORT_PEAK.fetch_max(peak, Relaxed);
+    peak
+}
+
+/// A request starts: the burst detector gets the peak up to here once. Were the allocator's window left open, every later look would see
+/// the same old peak again and count it as a new burst (T-1212: the crash note used to end it by building the memory report).
+pub fn start_request_peak() {
+    note_burst(close_window());
 }
 
 /// Start a new peak window: the peak becomes the current live size (so a status call can report the peak since the
 /// previous one).
 pub fn reset_peak() {
-    note_burst(PEAK.load(Relaxed));
-    PEAK.store(LIVE.load(Relaxed), Relaxed);
+    note_burst(close_window());
+    REPORT_PEAK.store(0, Relaxed);
 }
 
 /// The burst detector's window: when it started (ms since the epoch), the live heap then, the highest heap seen since.
@@ -521,5 +537,23 @@ mod tests {
     fn labels_are_stable() {
         assert_eq!(Allocator::Jemalloc.as_str(), "jemalloc");
         assert_eq!(Allocator::System.as_str(), "system");
+    }
+
+    /// T-1212: a request's start ends the burst detector's window but not the report's, so `heap_peak_kb` is the peak since the previous
+    /// report whatever was served in between, and one spike is one burst. (No allocator counts here: the test sets the counters.)
+    #[test]
+    fn a_spike_is_counted_once_and_stays_in_the_peak_until_it_is_reported() {
+        crate::defaults::init().unwrap();
+        let spike = crate::defaults::num("mem_gate.burst_bytes") + 1;
+        reset_peak();
+        let before = bursts();
+        PEAK.store(spike, Relaxed);
+        for _ in 0..3 {
+            start_request_peak();
+        }
+        assert_eq!(bursts(), before + 1);
+        assert_eq!(heap().peak, spike);
+        reset_peak();
+        assert_eq!(heap().peak, heap().live, "the next report starts over");
     }
 }

@@ -38,6 +38,8 @@ the update.
 - `mesh heartbeat <id> --summary` is accepted when the harness says the id is the caller's own workspace, so a lane without a descriptor or a registry row can report (T-1208). An id recorded for another checkout is still refused.
 - A session has one task store, the same from every folder and linked worktree (T-1206). Split stores of older versions are merged without closing or losing an open task, and a task moved out of the list comes back whole or its record is named by path. A saved task loads only by its number and title, and the first refusal names every saved subject still to load, whole, with a free number for a new task.
 - The claim check asks for the right proof (T-1209): "the build passed" needs a build run or a read of its status that shows the success, and a count from a run with failures needs those failures stated beside it. Several workers' counts said to be unchecked are their report, and an in-place `sed` on anti-hall's own notes no longer makes a test run too old. The missing-report headline names its time window, and "your checkout, work only there: <path>" in a brief names the checkout.
+- The crash note is one record of fixed size written in place (`health.crash_note_bytes`, 512), no longer a new file with a full memory report per request, which took over 200 ms at times and cost the guards their time (T-1212). `status` now shows the highest heap since the previous report.
+- The hook client, like the engine, holds a risky-looking command whose relative script it cannot find while the engine cannot answer; a harmless one still passes (T-1212).
 
 ## Unreleased (engine 0.3.66, hook client 0.3.6)
 

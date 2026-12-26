@@ -287,6 +287,49 @@ fn the_capacity_hold_corpus_is_held_and_passed_by_the_launcher_too() {
     );
 }
 
+/// T-1212: a relative script that can not be found (no folder, a relative or a wrong one) was not looked at, so it is held as unread
+/// when the command looks risky, as the engine holds it (T-1207). A harmless name, a module name, an absolute path and a script
+/// another one names are not.
+#[test]
+fn a_relative_script_that_is_not_found_is_held_only_when_risky() {
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        + 600_000;
+    let env = Env::new("e-missing-script");
+    env.set("client.risky_wait_ms", "0");
+    let p = engine(&env, "echo should-not-run");
+    std::fs::create_dir_all(&env.state).unwrap();
+    std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
+    let check = |cwd: Option<&str>, cmd: &str, want: i32| {
+        let mut v = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":cmd}});
+        if let Some(dir) = cwd {
+            v["cwd"] = dir.into();
+        }
+        let o = env.run("PreToolUse", v.to_string().as_bytes(), Some(&p), &[]);
+        assert_eq!(o.code, want, "{cwd:?}: {cmd}: {}", o.err);
+        assert!(o.out.is_empty(), "the engine is skipped: {cmd}");
+    };
+    for cwd in [None, Some("some/where"), Some("/nonexistent-1212")] {
+        for cmd in ["bash tools/deploy.sh", "./tools/deploy.sh"] {
+            check(cwd, cmd, 2);
+        }
+        for cmd in [
+            "bash tools/list.sh",
+            "python3 -m pytest tests/test_release.py",
+            "bash /nonexistent-1212/deploy.sh",
+        ] {
+            check(cwd, cmd, 0);
+        }
+    }
+    let tools = env.path("work/tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    std::fs::write(tools.join("deploy-check.sh"), ". ./no-lib.sh\necho ok\n").unwrap();
+    let work = env.path("work");
+    check(work.to_str(), "bash tools/deploy-check.sh", 0); // it was read, and does nothing risky
+}
+
 #[test]
 fn capacity_wrappers_require_every_candidate_and_split_command_to_be_read_only() {
     let until = std::time::SystemTime::now()

@@ -20,6 +20,7 @@ pub mod clidata;
 pub mod clientcfg;
 pub mod compat;
 pub mod crash;
+pub mod crashnote;
 pub mod daemonenv;
 pub mod dbglog;
 pub mod deadline;

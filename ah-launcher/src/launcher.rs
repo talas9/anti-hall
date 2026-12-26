@@ -940,7 +940,7 @@ impl L {
     /// matched by the same rules (read the way the shell does, comments gone), and the scripts each runs in turn (`script.depth`
     /// levels), from the payload's cwd and each directory the command `cd`s to: the rule (`script.rule_prefix` + the rule) and its
     /// counter. A text script within `script.scan_bytes` is matched as written by `script.scan_rules`; a bigger, binary or unreadable
-    /// one is held under `script.rule_unread` only when the command matches `script.risky`. As the engine's
+    /// one, or a relative one that is not found, is held under `script.rule_unread` only when the command matches `script.risky`. As the engine's
     /// dispatch::capacity_script.
     fn capacity_script(
         &self,
@@ -1044,6 +1044,12 @@ impl L {
                 limits::bump(Ctr::CapacityEngineProgram);
                 inspected.push(path.clone());
                 continue;
+            }
+            // T-1212: a relative script of the command itself that is not found from the call's directories was not looked at (the
+            // directory is missing or wrong), so it is unread, as in the engine (T-1207)
+            if depth == 0 && int("max_bytes") > 0 {
+                let file = shellwords::script_file(&path, &dirs, home.as_deref()).map(|(f, _)| f);
+                unread |= shellwords::unresolved(&path, file.as_deref(), home.as_deref());
             }
             // #928: a script on the trusted list (its repo-relative path matches an entry's glob AND its content hash is the entry's)
             // is not matched; any edit changes the hash and the script is checked like any other

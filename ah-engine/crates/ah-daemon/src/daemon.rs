@@ -575,7 +575,7 @@ impl Shared {
     }
 
     /// [`memory`](Self::memory) plus the live ledger (`status --memory`): the footprint, the C-library zones and the Rust heap
-    /// against the named holders. Kept out of `memory()` itself, which the crash breadcrumb and the debug sampler also call.
+    /// against the named holders. Kept out of `memory()` itself, which the debug sampler also calls.
     fn memory_with_ledger(&self) -> serde_json::Value {
         let mut m = self.memory();
         let ledger = crate::memdiag::live_ledger(m.get("budgets").unwrap_or(&serde_json::Value::Null));
@@ -2009,8 +2009,9 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
     let _breadcrumb = crate::crash::enter("request", &request, &event, "", "");
     {
         let _step = crate::deadline::waiting(defaults::text("daemon.step_breadcrumb"), "");
-        health::write_crash_breadcrumb(&request, &event, "", sh.started.elapsed().as_secs(), sh.memory());
+        health::write_crash_breadcrumb(&crate::crashnote::Note { request: &request, event: &event, check: "", uptime_s: sh.started.elapsed().as_secs() });
     }
+    crate::memstat::start_request_peak();
     telemetry::stage_begin();
     crate::failopen::begin_request();
     crate::burst::begin();
@@ -2615,6 +2616,7 @@ fn watchdog(sh: Arc<Shared>) {
             let mem = limits::mem_kb();
             sh.rss_kb.store(rss, SeqCst);
             sh.rss_peak_kb.fetch_max(rss, SeqCst);
+            crate::crashnote::sample_footprint();
             let mem_limit = cfg.effective.num("diagnostics.budget_mem_mb");
             let edge = lk(&sh.budget).mem_sample(mem, mem_limit);
             report_budget_edge(edge, &(mem / 1024).to_string(), mem_limit, "msg.log_budget_mem");
@@ -2923,6 +2925,9 @@ pub fn serve(start_reason: &str) -> i32 {
     });
     crate::jev::shared::set_resident();
     health::reap_marker();
+    // only now: the previous daemon's note is read. Written here, so the file the requests write to is made before the first of them
+    crate::crashnote::sample_footprint();
+    health::write_crash_breadcrumb(&crate::crashnote::Note { request: defaults::text("health.start_kind"), ..Default::default() });
     crate::discard::harmless(lock.set_len(0)); // keep: best effort, fail-open
     crate::discard::harmless((&lock).write_all(std::process::id().to_string().as_bytes())); // keep: best effort, fail-open
     // a stale socket FILE (from a dead daemon) is removed; anything else at that path is left alone
