@@ -172,13 +172,24 @@ function hrOwnerClear(p, root, source, now) {
 function hrConsumeRotation(p, rot, now) {
   // the note for the owner's own clear names the same handover: used with it, so a later /clear does not resume from it again
   var dir = cb.cwdOf(p), rel = dir === null ? null : cb.ownerClearRel(dir, p), own = rel === null ? null : cb.readObj(rel);
-  if (own && own.consumedAt === undefined) cb.atomic(rel, Object.assign({}, own, { consumedAt: now }));
+  // `typed`: the note itself was used (no rotation marker), so a chat still needs the recap's trigger
+  if (own && own.consumedAt === undefined) cb.atomic(rel, Object.assign({}, own, { consumedAt: now }, rot.id === null ? { typed: true } : {}));
   if (rot.id === null) return;
   try {
     ah.state.writeAtomic(rot.rel, JSON.stringify(Object.assign({}, rot.marker, { status: hrC('auto_rotate.statuses').consumed, consumedAt: now })));
     ah.state.appendFile(hrC('auto_rotate.dir') + '/' + hrC('auto_rotate.ledger_file'), JSON.stringify({ ts: now, outcome: hrC('auto_rotate.outcomes').verified, chatId: rot.id, requestedAt: rot.marker.writtenAt, detail: '' }) + '\n');
   } catch (e) { ah.unable('handover-resume:rotation_marker'); }
   ah.metric(hrC('auto_rotate.metric'), ['outcome', hrC('auto_rotate.outcomes').verified]);
+}
+
+// The last answers after a /clear typed in a terminal (clear_recap): this hook's systemMessage. An Orca chat drops that message, so the
+// auto_rotate job triggers the recap there instead. The job wrote the text; nothing is selected or rendered here.
+function hrRecap(p, rot) {
+  if (rot.id !== null || cb.orcaChat(p) || !ah.settings.bool('clear_recap.set_enabled') || ah.settings.enum('clear_recap.set_terminal_channel') !== 'system_message') return null;
+  var recap = cb.readObj(cb.rotFile('clear_recap.file_prefix', cb.ownerKey(cb.cwdOf(p), p)));
+  if (!recap || recap.sessionId !== rot.marker.sessionId || typeof recap.text !== 'string' || !recap.text) return null;
+  ah.metric(hrC('clear_recap.metric'), ['outcome', 'shown']);
+  return recap.text;
 }
 
 function hrNegative(event) {
@@ -226,11 +237,14 @@ function decide(p) {
   if (rawSid && ownFresh) {
     try { ah.state.writeAtomic(hrC('codex_handover.state_dir') + '/' + hrC('codex_handover.resume_state_prefix') + ho.sanitize(rawSid) + '.json', JSON.stringify({ handoverFile: found.filePath, ts: now })); } catch (e) { /* the verification rail just stays inactive */ }
   }
+  var recap = null;
   if (rot) {
+    try { recap = hrRecap(p, rot); } catch (e) { ah.unable('handover-resume:recap'); } // the resume never waits on the recap
     hrConsumeRotation(p, rot, now);
     var live = Array.isArray(rot.marker.running) ? rot.marker.running.filter(function (x) { return typeof x === 'string' && x; }) : [];
     var orders = hrC('auto_rotate.resume_orders'), role = typeof rot.marker.role === 'string' ? rot.marker.role : '';
     ctx += '\n\n' + (typeof orders[role] === 'string' ? text.render(orders[role], { path: found.filePath }) : hrR('auto_rotate.resume_order', { path: found.filePath })) + (live.length ? ' ' + hrR('auto_rotate.resume_running', { agents: live.join('; ') }) : '');
   }
-  return { advisory: text.advisoryJson(event, ctx) };
+  if (recap === null) return { advisory: text.advisoryJson(event, ctx) };
+  return { advisory: JSON.stringify({ systemMessage: recap, hookSpecificOutput: { hookEventName: event, additionalContext: ctx } }) };
 }

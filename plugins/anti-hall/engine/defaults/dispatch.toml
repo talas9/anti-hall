@@ -128,6 +128,10 @@ value = "Also from other hooks:\n{text}"
 doc = "Text placed between the systemMessage values of several hooks when they are joined into one."
 value = "\n"
 
+[dispatch.exclusive_checks]
+doc = "Checks whose block is the whole answer of their event: once one of them blocks, no later check of the event runs and none adds text or state. Listed first in their event's rows. clear-recap: the engine's own trigger prompt, which no other check must read as the owner's message."
+value = ["clear-recap"]
+
 [dispatch.context_cap]
 doc = "Per host, the characters of one hook's additionalContext the host delivers inline (Claude: 10000, documented at code.claude.com/docs/en/hooks; over it the host spills the whole value to a file and leaves a ~2000 character preview). The dispatcher joins several hooks' contexts into one value, so a join over the cap is logged as dispatch_context_over_cap; the host then spills it the way it spills any over-cap hook output, and nothing is cut by the engine. Codex documents its cap in tokens; the same count is a conservative proxy."
 value = { claude = 10000, codex = 10000 }
@@ -557,6 +561,7 @@ value = "the dispatch table has no well-formed row for {host} {event}: the Node 
 [dispatch.hooks_claude_UserPromptSubmit]
 doc = "The claude UserPromptSubmit hook entries, in dispatch order."
 value = [
+  { id = "clear-recap", matcher = "", timeout = 10, check = "clear-recap", when = { setting = "clearRecap.enabled" } },
   { id = "task-tracker", matcher = "", timeout = 10, check = "task-tracker" },
   { id = "idle-agent-sweep", matcher = "", timeout = 10, check = "idle-agent-sweep" },
   { id = "limit-conserve-inject", matcher = "", timeout = 10, check = "limit-conserve-inject" },
@@ -781,6 +786,7 @@ value = [
 [dispatch.hooks_codex_UserPromptSubmit]
 doc = "The codex UserPromptSubmit hook entries, in dispatch order."
 value = [
+  { id = "clear-recap", matcher = "", timeout = 10, check = "clear-recap", when = { setting = "clearRecap.enabled" } },
   { id = "task-tracker", matcher = "", timeout = 10, check = "task-tracker" },
   { id = "idle-agent-sweep", matcher = "", timeout = 10, check = "idle-agent-sweep" },
   { id = "limit-conserve-inject", matcher = "", timeout = 10, check = "limit-conserve-inject" },

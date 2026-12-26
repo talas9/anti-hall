@@ -114,7 +114,7 @@ esac
     }
 
     fn marker(&self) -> Option<Map<String, Value>> {
-        read_object(&dir_of(&self.home).join(file_name("auto_rotate.marker_prefix", ID)))
+        read_marker(&dir_of(&self.home), ID)
     }
 
     fn run(&self, now: u64, enabled: bool) -> Vec<Done> {
@@ -122,7 +122,8 @@ esac
     }
 
     fn run_cap(&self, now: u64, enabled: bool, max_per_hour: u64) -> Vec<Done> {
-        run(&self.home, now, enabled, Recheck { on: false, done: true }, 60_000, max_per_hour, &self.base_env()).expect("the lock is free")
+        run(&self.home, now, enabled, Recheck { on: false, done: true, recap: recap::Cfg::off() }, 60_000, max_per_hour, &self.base_env())
+            .expect("the lock is free")
     }
 
     /// `n` ledger lines of `outcome_key`, written `age` ms before NOW.
@@ -216,7 +217,8 @@ fn a_chat_that_no_longer_runs_the_session_ends_the_request_at_once() {
             json!({"chatId": ID, "sessionId": "s1", "cwd": f.dir, "transcript": f.dir.join("quiet.jsonl"), "orderedAt": NOW - 5000, "writtenAt": NOW - 1000});
         std::fs::write(dir.join(file_name("auto_rotate.recheck_prefix", ID)), rec.to_string()).unwrap();
         let step = defaults::num("auto_rotate.retry_ms").max(defaults::num("auto_rotate.recheck_interval_ms"));
-        let run_on = |now| run(&f.home, now, true, Recheck { on: true, done: true }, 60_000, 9, &f.base_env()).expect("the lock is free");
+        let run_on =
+            |now| run(&f.home, now, true, Recheck { on: true, done: true, recap: recap::Cfg::off() }, 60_000, 9, &f.base_env()).expect("the lock is free");
         let out = run_on(NOW);
         assert_eq!(out.len(), 1, "{tag}: {out:?}");
         assert_eq!((&out[0].outcome, out[0].detail.as_str()), (&outcome("cancelled"), defaults::text("auto_rotate.msg_native_owner")), "{tag}");
@@ -661,7 +663,7 @@ fn check_reply_backoff(mode: &str) {
 
 fn has_pending_at(f: &Fixture, now: u64) -> bool {
     let dir = dir_of(&f.home);
-    marker_files(&dir).into_iter().any(|(_, path)| reply_due(read_object(&path).as_ref(), now))
+    marker_files(&dir).into_iter().any(|(id, _)| reply_due(read_marker(&dir, &id).as_ref(), now))
 }
 
 /// A list the host cut short never proves a chat gone.
@@ -778,4 +780,195 @@ fn an_incomplete_handover_stops_blocking_recheck() {
     let dir = dir_of(&f.home);
     let handled = read_object(&dir.join(defaults::text("auto_rotate.handled_file"))).unwrap();
     assert_eq!(handled[ID], json!(NOW as f64));
+}
+
+// ---- the clear recap after a clear (invented content) ----------------------------------------------------------------------
+
+fn recap_cfg(claude: recap::Channel) -> recap::Cfg {
+    recap::Cfg { on: true, answers: 3, max_chars: 8000, oldest_first: true, claude, codex: recap::Channel::Resume, terminal: true, carry: true }
+}
+
+/// A due request whose transcript holds one answered question.
+fn with_answers(tag: &str, mode: &str) -> Fixture {
+    with_answer(tag, mode, "It is teal.")
+}
+
+fn with_answer(tag: &str, mode: &str, answer: &str) -> Fixture {
+    let f = Fixture::new(tag, mode);
+    f.request(NOW - 1000);
+    let t = f.dir.join("quiet.jsonl");
+    let rows = [
+        json!({"type": "user", "promptSource": "sdk", "message": {"content": "what colour is the kettle?"}}),
+        json!({"type": "assistant", "message": {"id": "a", "stop_reason": "end_turn", "content": [{"type": "text", "text": answer}]}}),
+    ];
+    std::fs::write(&t, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+    std::fs::File::options().write(true).open(&t).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(NOW - 1000)).unwrap();
+    f
+}
+
+fn run_recap(f: &Fixture, now: u64, claude: recap::Channel) -> Vec<Done> {
+    run(&f.home, now, true, Recheck { on: false, done: true, recap: recap_cfg(claude) }, 60_000, 2, &f.base_env()).expect("the lock is free")
+}
+
+fn recap_of(f: &Fixture) -> Value {
+    let m = f.marker().unwrap();
+    serde_json::from_str(&std::fs::read_to_string(m["recap"].as_str().unwrap()).unwrap()).unwrap()
+}
+
+fn sent_text(f: &Fixture) -> String {
+    f.calls().join("\n")
+}
+
+#[test]
+fn a_cleared_chat_gets_one_trigger_and_then_the_plain_resume_prompt_once_shown() {
+    let f = with_answers("recap-shown", "done");
+    run_recap(&f, NOW, recap::Channel::Blocked);
+    assert_eq!(f.sends().len(), 1, "the clear");
+    assert_eq!(f.prompts().len(), 1, "the trigger alone");
+    let nonce = recap_of(&f)["nonce"].as_str().unwrap().to_string();
+    assert!(f.prompts()[0].contains(&format!("anti-hall: recap {ID} {nonce}")), "{:?}", f.prompts());
+    let m = f.marker().unwrap();
+    assert!(m.contains_key("recapAt") && !m.contains_key("pokedAt"), "{m:?}");
+    // no report yet: the next run waits and repeats nothing
+    run_recap(&f, NOW + 1000, recap::Channel::Blocked);
+    assert_eq!(f.prompts().len(), 1);
+    std::fs::write(dir_of(&f.home).join(file_name("clear_recap.shown_prefix", ID)), json!({"nonce": nonce}).to_string()).unwrap();
+    run_recap(&f, NOW + 2000, recap::Channel::Blocked);
+    run_recap(&f, NOW + 3000, recap::Channel::Blocked);
+    assert_eq!(f.prompts().len(), 2, "the resume prompt, once");
+    assert!(!sent_text(&f).contains("It is teal."), "shown, so it does not travel with the prompt: {}", sent_text(&f));
+}
+
+#[test]
+fn an_unreported_recap_travels_with_the_resume_prompt_after_the_wait() {
+    let f = with_answers("recap-lost", "done");
+    run_recap(&f, NOW, recap::Channel::Blocked);
+    run_recap(&f, NOW + defaults::num("clear_recap.receipt_wait_ms") + 1, recap::Channel::Blocked);
+    assert_eq!(f.prompts().len(), 2);
+    assert!(sent_text(&f).contains("It is teal.") && f.marker().unwrap().contains_key("pokedAt"), "{}", sent_text(&f));
+    // the resume prompt goes out exactly once, and the recap with it: a late report or later ticks add nothing
+    let nonce = recap_of(&f)["nonce"].clone();
+    std::fs::write(dir_of(&f.home).join(file_name("clear_recap.shown_prefix", ID)), json!({"nonce": nonce}).to_string()).unwrap();
+    for i in 2..6 {
+        run_recap(&f, NOW + i * defaults::num("clear_recap.receipt_wait_ms"), recap::Channel::Blocked);
+    }
+    let text = sent_text(&f);
+    assert_eq!((f.prompts().len(), text.matches("It is teal.").count(), text.matches("Continue from the handover at").count()), (2, 1, 1), "{text}");
+}
+
+/// The new context's SessionStart rewrites the marker from the copy it read before the job sent the prompt: the job still knows it sent.
+#[test]
+fn a_marker_written_back_by_the_new_context_sends_no_second_prompt() {
+    let f = with_answers("recap-writeback", "done");
+    let path = dir_of(&f.home).join(file_name("auto_rotate.marker_prefix", ID));
+    run_recap(&f, NOW, recap::Channel::Blocked);
+    let mut copy = read_object(&path).unwrap(); // the slow SessionStart reads here
+    let sent = NOW + defaults::num("clear_recap.receipt_wait_ms") + 1;
+    run_recap(&f, sent, recap::Channel::Blocked);
+    assert_eq!(f.prompts().len(), 2, "the trigger and the resume prompt");
+    copy.insert("consumedAt".to_string(), json!(sent + 1));
+    std::fs::write(&path, Value::Object(copy).to_string()).unwrap();
+    for i in 1..4 {
+        run_recap(&f, sent + i * 5000, recap::Channel::Blocked);
+    }
+    assert_eq!(f.prompts().len(), 2, "{:?}", f.prompts());
+    assert!(f.marker().unwrap().contains_key("pokedAt"));
+}
+
+/// What the job noted for one clear says nothing about the next clear of the same chat.
+#[test]
+fn a_second_clear_of_the_same_chat_gets_its_own_resume_prompt() {
+    let f = Fixture::new("second-clear", "done");
+    f.request(NOW - 1000);
+    f.run(NOW, true);
+    assert_eq!((f.sends().len(), f.prompts().len()), (1, 1));
+    f.request(NOW + 600_000);
+    f.run(NOW + 601_000, true);
+    assert_eq!((f.sends().len(), f.prompts().len()), (2, 2), "{:?}", f.calls());
+}
+
+/// Every file below `dir` that holds `word`.
+fn files_holding(dir: &Path, word: &str, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            files_holding(&p, word, out);
+        } else if std::fs::read(&p).is_ok_and(|b| String::from_utf8_lossy(&b).contains(word)) {
+            out.push(p);
+        }
+    }
+}
+
+/// A program that refuses the prompt may repeat any part of it, the recap too: nothing of that reaches the outcome, the ledger or a log.
+#[test]
+fn a_refused_resume_prompt_leaves_the_recap_text_in_the_recap_file_alone() {
+    // of this run alone: the test state directory outlives a run
+    let word = format!("zirconium{}x{}", std::process::id(), crate::health::now_ms());
+    let f = with_answer("recap-refused-log", "done", &word);
+    let bin = f.dir.join("orca");
+    let script =
+        std::fs::read_to_string(&bin).unwrap().replace("  'agent send')\n", "  'agent send')\n    echo \"$*\" | tail -n 1 >&2; exit 1;;\n  'never')\n");
+    std::fs::write(&bin, script).unwrap();
+    let mut out = vec![];
+    for i in 0..defaults::num("auto_rotate.max_attempts") {
+        out.extend(run_recap(&f, NOW + i * 60_000, recap::Channel::Resume));
+    }
+    assert!(sent_text(&f).contains(&word), "the prompt carried the recap");
+    assert_eq!(out.last().unwrap().outcome, outcome("gave_up"), "{out:?}");
+    assert!(!format!("{out:?}").contains(&word), "{out:?}");
+    let mut held = vec![];
+    files_holding(&f.home, &word, &mut held);
+    files_holding(&crate::paths::dir(), &word, &mut held);
+    let recap = dir_of(&f.home).join(file_name("clear_recap.file_prefix", ID));
+    assert_eq!(held, [recap]);
+}
+
+/// A clock set back between the trigger and the wait does not hold the prompt.
+#[test]
+fn a_clock_set_back_does_not_hold_the_resume_prompt() {
+    let f = with_answers("recap-clock", "done");
+    run_recap(&f, NOW, recap::Channel::Blocked);
+    run_recap(&f, NOW - 5000, recap::Channel::Blocked);
+    assert_eq!(f.prompts().len(), 2);
+}
+
+#[test]
+fn a_refused_trigger_sends_the_resume_prompt_with_the_recap_at_once() {
+    let f = with_answers("recap-refused", "done");
+    // the first send is refused, every later one accepted
+    let bin = f.dir.join("orca");
+    let script = std::fs::read_to_string(&bin).unwrap().replace(
+        "  'agent send')\n",
+        "  'agent send')\n    if [ ! -e \"$d/refused\" ]; then touch \"$d/refused\"; echo '{\"ok\":false,\"error\":{\"code\":\"x\",\"message\":\"no\"}}'; exit 1; fi\n",
+    );
+    std::fs::write(&bin, script).unwrap();
+    run_recap(&f, NOW, recap::Channel::Blocked);
+    assert_eq!(f.prompts().len(), 2);
+    assert!(sent_text(&f).contains("It is teal.") && f.marker().unwrap().contains_key("pokedAt"));
+}
+
+#[test]
+fn the_resume_prompt_channel_sends_one_prompt_with_the_recap() {
+    let f = with_answers("recap-resume", "done");
+    run_recap(&f, NOW, recap::Channel::Resume);
+    assert_eq!(f.prompts().len(), 1);
+    assert!(sent_text(&f).contains("It is teal."));
+}
+
+#[test]
+fn a_recap_that_cannot_be_written_never_stops_the_clear_or_the_resume() {
+    let f = with_answers("recap-unwritable", "done");
+    let dir = dir_of(&f.home);
+    std::fs::create_dir_all(dir.join(file_name("clear_recap.file_prefix", ID))).unwrap();
+    run_recap(&f, NOW, recap::Channel::Blocked);
+    assert_eq!((f.sends().len(), f.prompts().len()), (1, 1), "cleared and resumed");
+    assert!(!f.marker().unwrap().contains_key("recap"));
+}
+
+#[test]
+fn with_the_channel_off_nothing_is_captured() {
+    let f = with_answers("recap-off", "done");
+    run_recap(&f, NOW, recap::Channel::Off);
+    assert_eq!(f.prompts().len(), 1);
+    assert!(!dir_of(&f.home).join(file_name("clear_recap.file_prefix", ID)).exists());
 }

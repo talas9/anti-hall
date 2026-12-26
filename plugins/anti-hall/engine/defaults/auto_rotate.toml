@@ -406,6 +406,10 @@ value = ".anti-hall/auto-rotate"
 doc = "File name start of a request (`<prefix><chat id><ext>`)."
 value = "request-"
 
+[auto_rotate.resume_state_prefix]
+doc = "File name start of the job's own record of a cleared chat (`<prefix><chat id><ext>`): the marker's writtenAt, when the recap trigger and the resume prompt were sent, the attempts and how it ended. Apart from the marker, because the new context's SessionStart rewrites the marker from the copy it read."
+value = "resume-"
+
 [auto_rotate.marker_prefix]
 doc = "File name start of a rotation marker (`<prefix><chat id><ext>`): Orca chat id -> handover path."
 value = "marker-"

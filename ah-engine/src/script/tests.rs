@@ -6516,6 +6516,47 @@ mod afk_mode {
         crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
     }
 
+    /// T-1205: the prompt that starts a cleared session is the engine's, with the clear recap appended too. An old owner line the recap
+    /// quotes is no new order: no no-stop, no owner turn, no task-capture directive (nor its Jev question), no handover hint.
+    #[test]
+    fn the_resume_prompt_with_the_recap_is_not_the_owners_voice() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let h = home("t1205-voice");
+        drained();
+        let old = "please update the handover and go on, do not stop until it is all done";
+        let recap = format!("── You asked:\n{old}\n── Answer:\nThe lamp is on.");
+        let appendix = defaults::fill_once(defaults::text("clear_recap.resume_appendix"), &[("recap", &recap)]);
+        let mut resumes = vec![defaults::text("auto_rotate.resume_prompt").to_string()];
+        resumes.extend(defaults::raw("auto_rotate.resume_prompts").as_table().unwrap().iter().map(|(_, v)| v.as_str().unwrap().to_string()));
+        assert!(resumes.len() > 1);
+        let e = env(&h);
+        let scripted = |check: &str, prompt: &str| {
+            let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": h, "prompt": prompt});
+            crate::script::run_forced(check, &p, &Value::Null, "UserPromptSubmit", &e)
+        };
+        let hinted = |prompt: &str| format!("{:?}", scripted("auto-handover", prompt)).contains(defaults::text("ctxbudget.handover_hint_skill_claude"));
+        super::put_override(&h, "ship-it-guard", "function decide(p) { return {block: String(advisorKit.owner(p.e))}; }");
+        let owner = |content: &str| {
+            let p = json!({"e": {"type": "user", "origin": {"kind": "human"}, "message": {"content": content}}});
+            super::run_forced("ship-it-guard", &p, &e)
+        };
+        for resume in &resumes {
+            let prompt = resume.replace("{path}", "/tmp/HANDOVER.md") + &appendix;
+            run(&h, "UserPromptSubmit", json!({"prompt": prompt}), &[]);
+            assert!(nostop(&h).is_null(), "no owner order: {prompt}");
+            assert_eq!(owner(&prompt), Some(Some(Verdict::Block("false".into()))), "{prompt}");
+            assert_eq!(scripted("task-tracker", &prompt), Some(Some(Verdict::Allow)), "{prompt}");
+            assert!(!hinted(&prompt), "{prompt}");
+        }
+        // the same line typed by the owner is an order
+        assert_eq!(owner(old), Some(Some(Verdict::Block("true".into()))));
+        assert_ne!(scripted("task-tracker", old), Some(Some(Verdict::Allow)));
+        assert!(hinted(old));
+        run(&h, "UserPromptSubmit", json!({"prompt": old}), &[]);
+        assert_eq!(nostop(&h)["on"], json!(true));
+        crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    }
+
     /// T-1170: no-stop holds only work nothing covers. A stated blockedOn, a parked/held marker (both for nudges.hold.hold_max_ms) and,
     /// for an in-progress task, a running background Agent (also one resumed by SendMessage) cover it; a plain task stays held, and the
     /// hold names the owner and blockedOn fields.

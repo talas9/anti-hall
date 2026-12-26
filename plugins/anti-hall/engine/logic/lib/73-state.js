@@ -929,11 +929,15 @@ var cb = {
   },
   // The handover a clear typed by the owner resumes from: after a /clear the session id is new, so one small file per Orca chat, else per
   // working directory, names it (handover-resume reads it on the SessionStart that follows and marks it used).
-  ownerClearRel: function (dir, p) { return cb.rotFile('auto_rotate.owner_prefix', ah.sha1(cb.ownChat(p) || dir).slice(0, 16)); },
+  ownerKey: function (dir, p) { return ah.sha1(cb.ownChat(p) || dir).slice(0, 16); },
+  ownerClearRel: function (dir, p) { return cb.rotFile('auto_rotate.owner_prefix', cb.ownerKey(dir, p)); },
   noteOwnerClear: function (p, file) {
     var dir = cb.cwdOf(p);
     if (dir === null) return;
-    try { ah.state.writeAtomic(cb.ownerClearRel(dir, p), JSON.stringify({ handoverPath: file, sessionId: String(p.session_id || ''), writtenAt: ah.clock.now() })); } catch (e) { ah.unable('auto-rotate:owner_marker'); }
+    var note = { handoverPath: file, sessionId: String(p.session_id || ''), writtenAt: ah.clock.now() };
+    // the transcript, chat and host let the auto_rotate job read the last answers for the recap (clear_recap); without them the note still resumes
+    try { Object.assign(note, { transcript: typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null, chat: cb.ownChat(p), codex: cb.codexPayload(p) }); } catch (e) { ah.unable('auto-rotate:recap_note'); }
+    try { ah.state.writeAtomic(cb.ownerClearRel(dir, p), JSON.stringify(note)); } catch (e) { ah.unable('auto-rotate:owner_marker'); }
   },
   // Why a session at its point was not cleared: counted, and kept for the doctor line.
   declined: function (key) {

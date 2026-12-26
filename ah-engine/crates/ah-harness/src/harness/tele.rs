@@ -37,6 +37,24 @@ impl Sink for FileSink {
     }
 }
 
+/// The events file, for a call whose arguments hold the owner's conversation: a failed program may repeat them, so the event says that it
+/// failed (the outcome) and `harness.event_error_withheld` in place of the program's words.
+pub struct WithheldSink;
+
+fn withhold(event: &Value) -> Value {
+    let mut event = event.clone();
+    if let Some(error) = event.get_mut("error") {
+        *error = Value::from(defaults::text("harness.event_error_withheld"));
+    }
+    event
+}
+
+impl Sink for WithheldSink {
+    fn emit(&self, event: &Value) {
+        FileSink.emit(&withhold(event));
+    }
+}
+
 /// The events file under an explicit engine state directory (the caller's own: the action layer's, a request's).
 pub struct DirSink(pub std::path::PathBuf);
 

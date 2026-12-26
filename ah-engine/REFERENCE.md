@@ -382,6 +382,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 | `git-audit` | Block after a Bash call: a commit git wrote in the last 15 minutes (reflog) carries an AI self-credit; one HEAD reaches and no remote has is blocked until reworded, one a remote already has (committed and pushed in one call) is blocked once and reported as published. |
 | `verify-first-subagent` | Deliver the verify-first protocol to subagents. SubagentStart context: injects the verify-first protocol (compact, or full when context.protocolLevel is full) into every spawned subagent. |
 | `verify-first-full` | Deliver session verify-first rules. SessionStart context: injects the verify-first protocol and discipline index for the session, Claude or Codex text. |
+| `clear-recap` | UserPromptSubmit: answers the engine's own trigger after a clear with a block that shows the last answers, so no model turn runs. |
 | `fable-availability` | SessionStart: records whether a Fable model is available (from the host's model cache) in ~/.anti-hall/fable-availability.json and tells the session when it is. |
 | `rule-digest` | SessionStart: puts the essential rules (enforced ones and instruction-only ones, one source with the engine-rules skill) into the session context; context.ruleDigest turns it off. |
 | `session-banner` | SessionStart: one user-visible line with the plugin version, the rules enforced and last session's blocks; ui.banner turns it off. |
@@ -3415,6 +3416,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.default_timeout_s` | `600` |  | s | The timeout of a Node hook whose hooks.json entry has none (0 in the table): the host's own default for a command hook (600 s on Claude per docs/KB-claude-code-hooks.md; Codex's default is not verified here, so the same bound is used). Never zero: a zero timeout would kill the hook at its first poll. |
 | `dispatch.defer_exit` | `75` |  |  | Exit code with which the dispatcher asks its wrapper to run the event's Node hooks one by one, as the host does (the joined output could not be delivered faithfully). EX_TEMPFAIL; the host reads it as a non-blocking hook error and shows stderr, so without a wrapper the deferral is visible, never silent. |
 | `dispatch.exact_chars` | `_- ,\|` |  |  | Besides letters and digits, the characters a Claude matcher may contain and still be an exact name or list. |
+| `dispatch.exclusive_checks` | `clear-recap` |  |  | Checks whose block is the whole answer of their event: once one of them blocks, no later check of the event runs and none adds text or state. Listed first in their event's rows. clear-recap: the engine's own trigger prompt, which no other check must read as the owner's message. |
 | `dispatch.fail_open_counter` | `fail_open` |  |  | The status counter group (status.advisory.<group>.<check>) that counts the unanswered guard entries let through under guards.failOpenNonSafety. |
 | `dispatch.fail_open_notice_tag` | `dispatch-fail-open` |  |  | The stamp tag of the could-not-run notice (a non-safety check let through unanswered, or a call passed because the daemon gave no reply): joined with the hook event, it is told at most once per session and event family, on stderr, and only once it is in the final answer. |
 | `dispatch.fail_open_setting` | `6 entries` |  |  | Non-safety guards pass when unanswered. Setting guards.failOpenNonSafety (default on): a guard event's entry whose check gave no answer (a late or missing daemon reply, a spent event budget) and that is not a safety guard (script.failure_mode_by_check lists the safety guards as `closed`: git, command, api-guard, edit-guard, ship-it-guard, merge-gate, compact-declaration-guard, devswarm-comms-guard, inbox-read-guard, ask-guard) is let through instead of blocking the tool call or holding the Stop. The pass is counted per check (status: advisory.fail_open) and told to the user once per session (script.msg_guard_down). Off = every unanswered guard entry blocks, as before. |
@@ -3435,7 +3437,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_SubagentStop` | `4 entries` |  |  | The claude SubagentStop hook entries, in dispatch order. |
 | `dispatch.hooks_claude_TaskCompleted` | `4 entries` |  |  | The claude TaskCompleted hook entries, in dispatch order. |
 | `dispatch.hooks_claude_TaskCreated` | `4 entries` |  |  | The claude TaskCreated hook entries, in dispatch order. |
-| `dispatch.hooks_claude_UserPromptSubmit` | `15 items` |  |  | The claude UserPromptSubmit hook entries, in dispatch order. |
+| `dispatch.hooks_claude_UserPromptSubmit` | `16 items` |  |  | The claude UserPromptSubmit hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PostCompact` | `4 entries` |  |  | The codex PostCompact hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PostToolUse` | `9 items` |  |  | The codex PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreCompact` | `4 entries` |  |  | The codex PreCompact hook entries, in dispatch order. |
@@ -3443,7 +3445,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_codex_SessionStart` | `22 items` |  |  | The codex SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_codex_Stop` | `15 items` |  |  | The codex Stop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SubagentStop` | `4 entries` |  |  | The codex SubagentStop hook entries, in dispatch order. |
-| `dispatch.hooks_codex_UserPromptSubmit` | `15 items` |  |  | The codex UserPromptSubmit hook entries, in dispatch order. |
+| `dispatch.hooks_codex_UserPromptSubmit` | `16 items` |  |  | The codex UserPromptSubmit hook entries, in dispatch order. |
 | `dispatch.in_process` | `0` | `AH_ENGINE_DISPATCH_IN_PROCESS` |  | Run the built-in checks inside the hook client (1) instead of asking the daemon (0, the default). |
 | `dispatch.list_banner` | `# Generated from the dispatch table by `ah-engine gen-hooks`. Event rows are:...` |  |  | The first line of the generated fallback list. |
 | `dispatch.list_comment_mark` | `#` |  |  | The mark that starts a comment line of the generated fallback list. |
@@ -4455,7 +4457,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `notice_turn.events` | `UserPromptSubmit` |  |  | The hook events whose prompt is tested for a notice kind (and whose dispatch entries notice_turn.skip_checks can drop). |
 | `notice_turn.kinds` | `9 entries` |  |  | Notice kinds by name, each a regular expression (Rust regex syntax, case-insensitive) anchored at the start of the prompt, so a human sentence that only mentions a notice never matches. The first match in table order wins; the name is the kind label of metric.notice_turn_matched and metric.notice_turn_skipped. notification = a harness task notification (optionally wrapped in a system reminder); mesh_tick = the mesh inbox tick cron prompt; goal_checkin = a goal check-in; peer = a message from another session; teammate = a teammate message; wake_watch = the one-line wake the session wake monitor prints; loop_wake = the scheduled self-pacing wake of a /loop (ScheduleWakeup), which arrives as the <<autonomous-loop>> sentinel; a human-typed /loop command is a human turn and never matches; orca_mail = Orca mail delivered into a chat (`orchestration send` to a chat, a bot or a worker), which arrives as a user turn headed `──── From: <SENDER> (<id>) (<type>) ────`, never the owner typing (#1259; also refused as owner-force consent); engine_order = an order the engine itself puts into a chat (the resume after a clear), refused as owner-force consent as well. |
-| `notice_turn.non_owner_prompt_res` | `11 items` |  |  | Prompts that are not the owner typing (harness notifications, injected reminders, messages of other agents, the line Orca types to announce mail), beside notice_turn.orca_mail_res. The one test of no-stop arming, AFK presence, the handover hint, the advisor guard's last owner message and the task tracker. Regular expressions (case-insensitive), anchored at the start of the prompt, so an owner prompt that quotes such a message further down stays the owner's. |
+| `notice_turn.non_owner_prompt_res` | `12 items` |  |  | Prompts that are not the owner typing (harness notifications, injected reminders, messages of other agents, the line Orca types to announce mail, the engine's own prompt that starts a cleared session: auto_rotate.resume_prompt and resume_prompts all begin this way, and the clear recap in them quotes old owner lines), beside notice_turn.orca_mail_res. The one test of no-stop arming, AFK presence, the handover hint, the advisor guard's last owner message and the task tracker. Regular expressions (case-insensitive), anchored at the start of the prompt, so an owner prompt that quotes such a message further down stays the owner's. |
 | `notice_turn.orca_mail_res` | `^\s*────\s*From:\s, ^\s*\[Orca: \d+ messages?\b` |  |  | Prompts that are mail of another agent delivered through Orca: the message header line, or the line that heads several messages. Regular expressions (case-insensitive), anchored at the start of the prompt. Part of the not-the-owner test (notice_turn.non_owner_prompt_res). |
 | `notice_turn.prompt_chars` | `400` |  |  | How many characters from the start of the prompt are tested against notice_turn.kinds. A notice announces itself at the start; the rest of a long prompt is never read. |
 | `notice_turn.skip_checks` | `task-tracker, procwatch-advisory, gh-rt-advisory, switch-notice` |  |  | The UserPromptSubmit dispatch entry ids (a variant suffix is ignored) dropped on a notice turn while notice_turn.sw_main is on: the pure per-prompt reminders. Not idle-agent-sweep or agent-reminders (a notification usually reports a finished agent, and they carry that fact), not devswarm-parent-inbox or devswarm-rt-advisory (the tick turn is the inbox turn), and not auto-handover, afk-mode, repair-on-reload or limit-conserve-inject (state or mode, not reminders). |
@@ -5782,7 +5784,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.neg_instead` | `the handover skill writes under .anti-hall/handovers/; check there.` |  |  | Advice line when no handover exists at all. |
 | `codex_handover.neg_what` | `No session handover found under .anti-hall/handovers/.` |  |  | Headline when no handover exists at all. |
 | `codex_handover.neg_why` | `If one was written this session, it may be misplaced.` |  |  | Reason line when no handover exists at all. |
-| `codex_handover.not_typed_re` | `^<(task-notification\|local-command-\|system-reminder\|bash-std(out\|err)\|command...` |  |  | JavaScript source of the harness-injected user entries that are not something the user typed. |
+| `codex_handover.not_typed_re` | `^(<(task-notification\|local-command-\|system-reminder\|bash-std(out\|err)\|comman...` |  |  | JavaScript source of the user entries that are not something the user typed: harness-injected ones, and the engine's own prompt that starts a cleared session (auto_rotate.resume_prompt and resume_prompts), which can hold the clear recap. |
 | `codex_handover.nudge_agent_re` | `^codex\b\|^codex:` |  |  | JavaScript source (flag i) of an agent type that is a Codex agent. |
 | `codex_handover.nudge_agent_tools` | `Agent, Task` |  |  | Tool names that spawn an agent. |
 | `codex_handover.nudge_allowed` | `skip it if the change is trivial, already reviewed, or Codex is unavailable.` |  |  | Allowed line of the Codex nudge. |
@@ -10386,7 +10388,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.check_scope` | `(function () {\n{source}\n;return typeof {entry} === 'function' ? (typeof ahE...` |  |  | How a check's own files (its includes, then its script, joined by newlines) are evaluated in the one context a worker thread shares between all checks: as the body of a function, so the check's top-level declarations (its entry and helpers) stay private to it while the lib files are evaluated once per thread. The value it evaluates to must be the check's entry function. Placeholders: {entry} (script.entry), {source}. Measured 2026-10-09 (DECISIONS.md 1.111, one thread, the 16 shipped scripts): a context per check held 3.3 MB of interpreter heap (about 150 KB per check for the intrinsics, host bindings and lib files again), one shared context 1.0 MB. |
 | `script.cut_at_request_deadline` | `1` | `AH_ENGINE_SCRIPT_CUT_AT_DEADLINE` |  | 1 = a scripted check still running when its request's client stops waiting (client.deadline_ms minus daemon.reply_slack_ms) is interrupted there, and a check not yet started by then is not started: each such entry takes its check's failure policy while the entries answered in time keep the engine's answer, so a loaded machine costs single checks instead of the whole event (before, the reply came after the client had given up). Not counted as a script error. A check whose failure mode is closed (script.failure_mode_by_check) keeps only its own limit on a guard event. 0 = the checks run to their own limits whatever the client's deadline (the Node parity harness sets AH_ENGINE_SCRIPT_CUT_AT_DEADLINE=0 so its daemon answers every case, however loaded the machine). |
 | `script.enabled` | `1` | `AH_ENGINE_SCRIPT` |  | 1: a check whose script exists runs the script instead of its compiled port; 0: the compiled port always runs (the parity baseline). |
-| `script.engine_only_checks` | `96 items` |  |  | Every registered check: none has a Node twin that is launched (the dispatcher starts no hook command), so a check that cannot answer is resolved by its failure mode (script.failure_mode_by_check): `open` allows (logged, counted, and told to the user once per session), `closed` blocks on a guard event (dispatch.guard_events). A test fails when a registered check is missing here, so a new check is classified on purpose. |
+| `script.engine_only_checks` | `97 items` |  |  | Every registered check: none has a Node twin that is launched (the dispatcher starts no hook command), so a check that cannot answer is resolved by its failure mode (script.failure_mode_by_check): `open` allows (logged, counted, and told to the user once per session), `closed` blocks on a guard event (dispatch.guard_events). A test fails when a registered check is missing here, so a new check is classified on purpose. |
 | `script.entry` | `decide` |  |  | Global function a check script defines; it is called with the hook payload and returns the verdict. |
 | `script.exec_max_calls` | `64` |  |  | Most `ah.exec` runs one script call may start; past it the call answers null. |
 | `script.exec_output_max_bytes` | `4194304` |  | bytes | Largest stdout (and, separately, stderr) `ah.exec` hands back; the rest is cut and `truncated` is set. |
@@ -10863,9 +10865,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `531 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `538 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
-| `settings_cli.sections` | `26 items` |  |  | The settings sections in display order: key, label, description. |
+| `settings_cli.sections` | `27 items` |  |  | The settings sections in display order: key, label, description. |
 
 ### webapi.toml / webapi
 
@@ -15562,6 +15564,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.resume_prompts` | `3 entries` |  |  | The prompt that starts the new context, by role word (auto_rotate.done_roles); a role without a row, or a clear with no role on record, uses auto_rotate.resume_prompt. Placeholder: {path} (the handover). |
 | `auto_rotate.resume_running` | `Still running when the session was cleared (check their result or output befo...` |  |  | Added when agents were still running at the clear. Placeholder: {agents}. |
 | `auto_rotate.resume_sources` | `2 entries` |  |  | The SessionStart sources that follow a rotation: clear (a terminal), startup (Orca's own clear ends the process, and the next message starts a fresh one). On startup only this very chat's marker or note counts, never one of its folder. |
+| `auto_rotate.resume_state_prefix` | `resume-` |  |  | File name start of the job's own record of a cleared chat (`<prefix><chat id><ext>`): the marker's writtenAt, when the recap trigger and the resume prompt were sent, the attempts and how it ended. Apart from the marker, because the new context's SessionStart rewrites the marker from the copy it read. |
 | `auto_rotate.retry_ms` | `60000` |  | ms | The pause before the next attempt, and before a request over the hourly limit is looked at again. |
 | `auto_rotate.retry_outcomes` | `send_failed, list_failed, marker_failed, busy` |  |  | The outcome keys after which the clear is asked again (an unconfirmed send always is), unless a turn ran since. |
 | `auto_rotate.set_delay_ms` | `9 entries` |  |  | The autoRotate.delayMs setting: how long after the Stop hook the clear may be sent, so it never lands inside a turn. |
@@ -15669,6 +15672,60 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `job.auto_rotate` | `12 entries` |  |  | Handle the auto-rotate requests (T-321): runs `ah-engine auto-rotate --json` as a subprocess. Only started when a request or an unconfirmed rotation is pending. Off when auto_rotate.tick_ms is 0. |
+
+### clear_recap.toml / clear_recap
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `clear_recap.already_shown` | `The last answers were already shown.` |  |  | The block reason of a repeated trigger. |
+| `clear_recap.answer_label` | `── Answer:` |  |  | The line before an answer. |
+| `clear_recap.codex_final_phase` | `final_answer` |  |  | The phase of a Codex assistant message that is the answer (commentary is narration). |
+| `clear_recap.cut_line` | `[cut here to fit; the whole text is in {path}]` |  |  | The last line of an answer that was cut to fit. Placeholder: {path} (the transcript). |
+| `clear_recap.end_reasons` | `end_turn, stop_sequence` |  |  | The stop reasons of a Claude assistant message that closes a turn (text before a tool call is narration). |
+| `clear_recap.exclude_prefixes` | `10 items` |  |  | A user row that starts with one of these is a machine envelope (mail, pokes, notices), not the owner's question. |
+| `clear_recap.file_max_bytes` | `1048576` |  | bytes | The most bytes of a recap file read (a larger file is read as absent). |
+| `clear_recap.file_prefix` | `recap-` |  |  | File name start of a recap (`<prefix><key><ext>`): key is the chat id, else the hash of the owner-clear note. |
+| `clear_recap.header` | `Nothing is wrong and nothing was blocked for you: these are the last answers ...` |  |  | The first line of the recap. The chat labels it as a blocked hook, so it says what it is. |
+| `clear_recap.keep_s` | `604800` |  | s | The recap files hold conversation text: the `maintain` job (daily, schedule.maintain_ms) removes one last written this long ago (7 days). |
+| `clear_recap.later_label` | `── Later:` |  |  | The line before a report written after the first reply. |
+| `clear_recap.log_kind` | `clear_recap` |  |  | The event-log kind of a recap failure. |
+| `clear_recap.log_panic` | `the recap panicked` |  |  | Logged when the recap code panicked; the clear and its resume prompt go on without it. |
+| `clear_recap.log_unreadable` | `the transcript could not be read` |  |  | Logged when the transcript could not be read. |
+| `clear_recap.metric` | `clear_recap_total` |  |  | The counter name (label `outcome`: captured, empty, failed, triggered, shown, appended) of the recap. |
+| `clear_recap.min_older_chars` | `400` |  |  | An older answer that does not fit whole is shown only when at least this many characters of its text fit beside its question and the cut line; else one line names the transcript. |
+| `clear_recap.min_report_chars` | `600` |  |  | A closing text written after the first reply (a report once agents finished) is shown too when it has at least this many characters. |
+| `clear_recap.nonce_chars` | `16` |  |  | The length of the nonce of a recap (hexadecimal digits); clear_recap.trigger_re must accept it. |
+| `clear_recap.note_quiet_ms` | `2000` |  | ms | A transcript named by a note for a typed /clear is read once it has been quiet for this long. |
+| `clear_recap.omitted_line` | `[older answers did not fit; they are in {path}]` |  |  | The line that stands for older answers that did not fit. Placeholder: {path} (the transcript). |
+| `clear_recap.question_label` | `── You asked:` |  |  | The line before a question. |
+| `clear_recap.question_max_chars` | `300` |  |  | A question longer than this is shortened, with clear_recap.short_mark. |
+| `clear_recap.read_max_bytes` | `8388608` |  | bytes | The most bytes read from the end of the transcript. |
+| `clear_recap.receipt_wait_ms` | `15000` |  | ms | How long the job waits for the hook to report the recap shown before it sends the resume prompt with the recap appended. The resume prompt goes out at the first tick (auto_rotate.tick_ms) after the report, so this bounds the delay only when no report comes. |
+| `clear_recap.resume_appendix` | `\n\nThe owner could not see the earlier answers after the clear. The text bel...` |  |  | What is added to the resume prompt when the recap travels with it. Placeholder: {recap}. |
+| `clear_recap.send_failed` | `the prompt with the recap was not accepted (exit {code})` |  |  | The failure detail of a resume prompt that carried the recap. The program's own message can hold its whole command line, and with it the recap, so only the exit code ({code}) is recorded. |
+| `clear_recap.set_answers` | `10 entries` |  |  | The clearRecap.answers setting: how many of the last question and answer pairs are shown. |
+| `clear_recap.set_claude_channel` | `9 entries` |  |  | The clearRecap.claudeChannel setting: how a Claude chat the engine cleared shows the recap. blocked_prompt: the engine sends a trigger prompt that its own hook blocks, so the text appears as a notice without a model turn. resume_prompt: the text is appended to the prompt that starts the new context. off: not shown. |
+| `clear_recap.set_codex_channel` | `9 entries` |  |  | The clearRecap.codexChannel setting: as clearRecap.claudeChannel, for a Codex chat. |
+| `clear_recap.set_enabled` | `8 entries` |  |  | The clearRecap.enabled setting: after a clear, show the last answers again, each with its question. Default ON. |
+| `clear_recap.set_max_chars` | `10 entries` |  |  | The clearRecap.maxChars setting: the most characters shown in all (two pages of 4000). The lower bound leaves room for the header, a question and the two lines that name the transcript. |
+| `clear_recap.set_order` | `9 entries` |  |  | The clearRecap.order setting: oldest_first puts the newest answer last, nearest the prompt. |
+| `clear_recap.set_terminal_channel` | `9 entries` |  |  | The clearRecap.terminalChannel setting: how a terminal session shows the recap after a /clear. system_message: a SessionStart message. off: not shown. |
+| `clear_recap.short_mark` | ` ...` |  |  | The mark at the end of a shortened question. |
+| `clear_recap.shown_prefix` | `shown-recap-` |  |  | File name start of the hook's receipt that a recap was shown (nonce and time only, no conversation text). |
+| `clear_recap.summary` | `UserPromptSubmit: answers the engine's own trigger after a clear with a block...` |  |  | One-line description of the clear-recap check in the generated reference. |
+| `clear_recap.synthetic_model` | `<synthetic>` |  |  | The model name of a Claude row the host made up itself. |
+| `clear_recap.terminal_header` | `Nothing is wrong and nothing was blocked for you: these are the last answers ...` |  |  | The first line of a terminal's recap. Placeholder: {time}, when the newest answer was written (clear_recap.time_format). Terminals open in one folder share the note of a clear, so the time tells the owner whether these are the answers of this terminal. Without a time in the transcript clear_recap.header is used. |
+| `clear_recap.terminal_max_chars` | `7500` |  |  | The most characters of a terminal's recap, when clearRecap.maxChars is larger. The host shows a hook's start message whole up to about 10,000 characters (9,943 shown, 15,523 cut to a preview), and that message also holds the other checks' start messages, so this leaves them room. |
+| `clear_recap.time_format` | `{year}-{month}-{day} {hour}:{minute}` |  |  | How a time is written, in the local time zone. Placeholders: {year}, {month}, {day}, {hour}, {minute}. |
+| `clear_recap.trigger` | `anti-hall: recap {chat} {nonce} (shows the last answers again; if you can rea...` |  |  | The prompt the engine sends to make the chat's own hook show the recap. Placeholders: {chat}, {nonce}. If the hook does not block it, the model reads it, so it says that nothing is to be done. |
+| `clear_recap.trigger_re` | `^anti-hall: recap ([A-Za-z0-9][A-Za-z0-9_-]{7,127}) ([0-9a-f]{16}) \(shows th...` |  |  | What the trigger prompt looks like; the first group is the chat id, the second the nonce. The whole prompt must match. |
+
+### clear_recap.toml / telemetry
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `telemetry.block_withheld_checks` | `clear-recap` |  |  | Checks whose block text is never kept: the block is counted and its row says telemetry.block_withheld_text instead. clear-recap: its reason is the owner's own conversation. |
+| `telemetry.block_withheld_text` | `[text not kept]` |  |  | What a block row holds in place of the message of a check in telemetry.block_withheld_checks. |
 
 ### engine_update.toml / engine_update
 
@@ -17987,6 +18044,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_wait_missing` | `{file}: op {op}: a wait op needs a `wait` table (arg, unit_ms) or `timeout_ms...` |  |  | A wait op (the safety table marks it `wait`) with neither `wait` nor `timeout_ms`. Placeholders: {file}, {op}. |
 | `harness.err_wait_value` | `op {op}: wait argument {name} = {value} is not a whole number` |  |  | The value of a wait op's wait argument is not a whole number. Placeholders: {op}, {name}, {value}. |
 | `harness.event_error_chars` | `512` |  |  | Maximum characters of scrubbed stderr or failure detail kept in a failed harness event. |
+| `harness.event_error_withheld` | `[text not kept]` |  |  | What a failed harness event holds in place of the program's words when the call carried the owner's conversation (the resume prompt with the clear recap): the program may repeat its arguments. |
 | `harness.event_hash_chars` | `16` |  |  | Number of SHA-256 hex characters recorded for session and worktree attribution in harness op events. |
 | `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
 | `harness.events_keep` | `3` |  |  | How many rotated generations of the harness events file are kept. |

@@ -10,7 +10,7 @@
 //! recorded before the send so it never goes twice, and counts it as resumed once the chat is working or was updated after it (a first turn that runs long is a resume, never a failure). Only the session's OWN
 //! chat id is ever targeted: it comes from the request file name, matches `auto_rotate.id_re`, and Orca's record must show that chat
 //! running the very session that asked. Every path, program, argument, pattern, limit and text is in `engine/defaults/auto_rotate.toml`.
-//! Nothing is deleted.
+//! Nothing is deleted here; the recap files ([`recap`]) age out with the `maintain` job.
 // Discard triage (E3): every `.ok()` / `unwrap_or_default()` in this file is a deliberate keep, for these reasons:
 // - an unreadable optional state file is the same as an absent one (fail-open: nothing is sent)
 // - an unwritten record repeats nothing worse than a skipped step (a request is marked handled only after its outcome)
@@ -19,7 +19,8 @@ use crate::checks::guardkit::nodelock::{self, Params};
 use crate::clidata::Parsed;
 use crate::defaults;
 use crate::harness::safety::Caller;
-use crate::meshw::hivecontrol::{Full, op_full};
+use crate::harness::tele::{FileSink, Sink, WithheldSink};
+use crate::meshw::hivecontrol::{Full, op_full, op_full_to};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -59,6 +60,8 @@ pub struct Recheck {
     pub on: bool,
     /// The done signal is on: a recorded handover's time counts as a change of the chat.
     pub done: bool,
+    /// The clear recap's settings.
+    pub recap: recap::Cfg,
 }
 
 /// `ah-engine auto-rotate`.
@@ -80,7 +83,7 @@ pub fn run_cmd(p: &Parsed) -> i32 {
     let verify_ms = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_verify_timeout_ms")).max(0.0) as u64;
     let max_per_hour = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_max_per_hour")).max(0.0) as u64;
     let base: HashMap<String, String> = ah_core::envsnap::process_vars().collect();
-    let recheck = Recheck { on: env.switch("auto_rotate.set_recheck"), done: env.switch("auto_rotate.set_done") };
+    let recheck = Recheck { on: env.switch("auto_rotate.set_recheck"), done: env.switch("auto_rotate.set_done"), recap: recap::Cfg::load(&env.settings) };
     let Some(out) = run(&home, env.now_ms, enabled, recheck, verify_ms, max_per_hour, &base) else {
         let busy = defaults::text("auto_rotate.msg_busy");
         if p.json {
@@ -133,7 +136,7 @@ pub fn run(
         if (now_ms as f64) < due {
             continue;
         }
-        let mut done = handle(home, &dir, &id, &req, at, now_ms, enabled, max_per_hour, base_env, &mut handled, &handled_path);
+        let mut done = handle(home, &dir, &id, &req, at, now_ms, enabled, max_per_hour, base_env, &mut handled, &handled_path, &recheck.recap);
         // Retry delays move notBefore, but cannot renew an incomplete handover indefinitely.
         if done.outcome == outcome("unsettled") && (now_ms as f64) - at >= defaults::num("auto_rotate.request_ttl_ms") as f64 {
             done.outcome = outcome("expired");
@@ -182,6 +185,8 @@ pub fn run(
         out.extend(resume(&dir, now_ms, base_env));
     }
     crate::discard::harmless(write_file(&handled_path, &Value::Object(handled).to_string())); // keep: an unwritten record only repeats a skipped request
+    // last: it reads whole transcripts, and nothing of a clear or its resume prompt may wait for it
+    recap::typed(&dir, &recheck.recap, now_ms, enabled, base_env);
     held.release(); // a lock not released (no longer ours, or gone) is left alone; one left behind goes stale and is taken over
     Some(out)
 }
@@ -240,7 +245,7 @@ fn again(dir: &Path, id: &str, path: &Path, at: f64, now_ms: u64, handled: &mut 
     }
     // the chat is idle, so nothing would say it: one prompt makes the session tell its owner what to do
     let handover = req.get("handover").and_then(Value::as_str).unwrap_or_default();
-    let told = prompt(id, &defaults::render("auto_rotate.owner_prompt", &[("path", &handover)]), base_env);
+    let told = prompt(id, &defaults::render("auto_rotate.owner_prompt", &[("path", &handover)]), base_env, &FileSink);
     let d = Done { id: id.to_string(), outcome: outcome("gave_up"), detail: if told.call.ok { String::new() } else { why(&told) } };
     record(dir, &d, at, now_ms);
     Some(d)
@@ -275,41 +280,81 @@ fn unresumed(m: Option<&Map<String, Value>>, now_ms: u64) -> bool {
     })
 }
 
+/// The file with the job's own fields of chat `id` (`pokedAt` and what follows it). The SessionStart of the new context rewrites the marker
+/// from the copy it read, so a field the job wrote there meanwhile would be lost and the prompt sent again. A worker's marker is read by no
+/// hook, and an older plugin names no such file: both keep the fields in the marker.
+fn job_path(dir: &Path, id: &str, marker: &Map<String, Value>) -> PathBuf {
+    let own = !marker.contains_key("workerId") && defaults::has("auto_rotate.resume_state_prefix");
+    dir.join(file_name(if own { "auto_rotate.resume_state_prefix" } else { "auto_rotate.marker_prefix" }, id))
+}
+
+/// The job's own fields for this very marker (`writtenAt` tells one clear of a chat from the next).
+fn job_fields(dir: &Path, id: &str, marker: &Map<String, Value>) -> Map<String, Value> {
+    let of = |m: &Map<String, Value>| m.get("writtenAt").cloned().unwrap_or(Value::Null);
+    read_object(&job_path(dir, id, marker)).filter(|j| of(j) == of(marker)).unwrap_or_else(|| Map::from_iter([("writtenAt".to_string(), of(marker))]))
+}
+
+/// The marker of chat `id` with the job's own fields over it.
+fn read_marker(dir: &Path, id: &str) -> Option<Map<String, Value>> {
+    let mut m = read_object(&dir.join(file_name("auto_rotate.marker_prefix", id)))?;
+    m.extend(job_fields(dir, id, &m));
+    Some(m)
+}
+
+/// Write the job's own fields of `marker` (a null takes the field back).
+fn note_job(dir: &Path, id: &str, marker: &Map<String, Value>, fields: &[(&str, Value)]) -> std::io::Result<()> {
+    let mut job = job_fields(dir, id, marker);
+    for (k, v) in fields {
+        if v.is_null() {
+            job.remove(*k)
+        } else {
+            job.insert((*k).to_string(), v.clone())
+        };
+    }
+    write_file(&job_path(dir, id, marker), &Value::Object(job).to_string())
+}
+
 /// Start the new context of every confirmed clear with one prompt to its own chat. `pokedAt` is written before the send, so a run killed
 /// in between never sends twice; a refused send takes it back and is tried again, `auto_rotate.max_attempts` times in all.
 fn resume(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<Done> {
     let mut out = vec![];
-    for (id, path) in marker_files(dir) {
-        let Some(m) = read_object(&path).filter(|m| unresumed(Some(m), now_ms)) else { continue };
+    for (id, _) in marker_files(dir) {
+        let Some(m) = read_marker(dir, &id).filter(|m| unresumed(Some(m), now_ms)) else { continue };
+        let extra = match recap::step(dir, &id, &m, now_ms, base_env) {
+            recap::Step::Wait => continue,
+            recap::Step::Go(extra) => extra,
+        };
+        // read again: the step above records its own field, and a trigger starts the context that consumes the marker
+        let Some(m) = read_marker(dir, &id).filter(|m| unresumed(Some(m), now_ms)) else { continue };
         let tried = m.get("resumeAttempts").and_then(Value::as_u64).unwrap_or(0) + 1;
         let handover = m.get("handoverPath").and_then(Value::as_str).unwrap_or_default().to_string();
         let role = m.get("role").and_then(Value::as_str).unwrap_or_default().to_string();
-        let mut marker = Value::Object(m);
-        set(&mut marker, "pokedAt", json!(now_ms));
-        set(&mut marker, "resumeAttempts", json!(tried));
-        if write_file(&path, &marker.to_string()).is_err() {
+        if note_job(dir, &id, &m, &[("pokedAt", json!(now_ms)), ("resumeAttempts", json!(tried))]).is_err() {
             continue; // not recorded, so not sent: the next tick tries again
         }
         // the role the engine had on record when the request was written picks the wording; none, or none known, the general one
         let template = defaults::raw("auto_rotate.resume_prompts").get(&role).map(|v| v.as_str().unwrap_or_default().to_string()).filter(|t| !t.is_empty());
         let text =
             template.map_or_else(|| defaults::render("auto_rotate.resume_prompt", &[("path", &handover)]), |t| defaults::fill(&t, &[("path", &handover)]));
-        let sent = prompt(&id, &text, base_env);
-        let key = if sent.call.ok || in_doubt(&sent) {
-            "resume_sent"
+        let events: &dyn Sink = if extra.is_some() { &WithheldSink } else { &FileSink };
+        let sent = prompt(&id, &(text + extra.as_deref().unwrap_or_default()), base_env, events);
+        let (key, undo) = if sent.call.ok || in_doubt(&sent) {
+            ("resume_sent", None)
         } else if tried >= defaults::num("auto_rotate.max_attempts") {
-            set(&mut marker, "gaveUpAt", json!(now_ms));
-            "gave_up"
+            ("gave_up", Some(("gaveUpAt", json!(now_ms))))
         } else {
-            if let Some(fields) = marker.as_object_mut() {
-                fields.remove("pokedAt");
-            }
-            "resume_failed"
+            ("resume_failed", Some(("pokedAt", Value::Null)))
         };
-        if key != "resume_sent" {
-            crate::discard::harmless(write_file(&path, &marker.to_string())); // keep: unwritten, the prompt is not sent again; the owner's own prompt starts the turn
+        if let Some(field) = undo {
+            crate::discard::harmless(note_job(dir, &id, &m, &[field])); // keep: unwritten, the prompt is not sent again; the owner's own prompt starts the turn
         }
-        let d = Done { id, outcome: outcome(key), detail: if key == "resume_sent" { String::new() } else { why(&sent) } };
+        // a failed call names its whole command line: with the recap in it, only its exit code is recorded
+        let detail = match (key, &extra) {
+            ("resume_sent", _) => String::new(),
+            (_, Some(_)) => defaults::render("clear_recap.send_failed", &[("code", &sent.code.map_or_else(String::new, |c| c.to_string()))]),
+            _ => why(&sent),
+        };
+        let d = Done { id, outcome: outcome(key), detail };
         record(dir, &d, now_ms as f64, now_ms);
         out.push(d);
     }
@@ -317,13 +362,14 @@ fn resume(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<Do
 }
 
 /// Queue one prompt to the chat itself.
-fn prompt(id: &str, text: &str, base_env: &HashMap<String, String>) -> Full {
-    op_full(
+fn prompt(id: &str, text: &str, base_env: &HashMap<String, String>, events: &dyn Sink) -> Full {
+    op_full_to(
         defaults::text("auto_rotate.op_resume"),
         &[(defaults::text("auto_rotate.op_id_arg"), chat_target(id).as_str()), (defaults::text("auto_rotate.op_prompt_arg"), text)],
         &op_env(id, base_env),
         None,
         Caller::Automatic(defaults::text("auto_rotate.resume_kind").to_string()),
+        events,
     )
 }
 
@@ -388,8 +434,8 @@ fn worker_reply(home: &Path, id: &str, m: &Map<String, Value>, poked: u64) -> Op
 /// silently after the age limit. These observations never authorize another prompt.
 fn replies(home: &Path, dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<Done> {
     let mut out = vec![];
-    for (id, path) in marker_files(dir) {
-        let Some(m) = read_object(&path).filter(|m| reply_due(Some(m), now_ms)) else { continue };
+    for (id, _) in marker_files(dir) {
+        let Some(m) = read_marker(dir, &id).filter(|m| reply_due(Some(m), now_ms)) else { continue };
         let poked = m.get("pokedAt").and_then(Value::as_u64).unwrap_or(0);
         let worker = m.contains_key("workerId");
         let at = if worker {
@@ -413,9 +459,7 @@ fn replies(home: &Path, dir: &Path, now_ms: u64, base_env: &HashMap<String, Stri
             None => ("", "listFailedAt"),
             _ => continue,
         };
-        let mut marker = Value::Object(m);
-        set(&mut marker, mark, json!(now_ms));
-        if write_file(&path, &marker.to_string()).is_err() {
+        if note_job(dir, &id, &m, &[(mark, json!(now_ms))]).is_err() {
             continue; // not recorded: the next tick looks again
         }
         if key.is_empty() {
@@ -506,10 +550,11 @@ pub fn has_pending(home: &Path) -> bool {
         || !stalls(&dir, now_ms).is_empty()
         || (recheck::due(&dir, now_ms)
             && crate::agents::Env::current().is_some_and(|e| e.switch("auto_rotate.set_recheck") && e.switch("auto_rotate.set_enabled")))
-        || marker_files(&dir).into_iter().any(|(_, path)| {
-            let m = read_object(&path);
+        || marker_files(&dir).into_iter().any(|(id, _)| {
+            let m = read_marker(&dir, &id);
             unconfirmed(m.as_ref()) || unresumed(m.as_ref(), now_ms) || reply_due(m.as_ref(), now_ms)
         })
+        || crate::agents::Env::current().is_some_and(|e| recap::typed_due(&dir, &recap::Cfg::load(&e.settings), now_ms))
 }
 
 /// The state of a marker: sent, not consumed and not already reported unverified.
@@ -533,6 +578,7 @@ fn handle(
     base_env: &HashMap<String, String>,
     handled: &mut Map<String, Value>,
     handled_path: &Path,
+    recap_cfg: &recap::Cfg,
 ) -> Done {
     let done = |key: &str, detail: String| Done { id: id.to_string(), outcome: outcome(key), detail };
     if !enabled {
@@ -645,6 +691,8 @@ fn handle(
     if req.get("codex") == Some(&Value::Bool(true)) {
         set(&mut marker, "codex", json!(true));
     }
+    // the last answers, read now from the recorded transcript; a failure only leaves them out
+    recap::attach(dir, id, req, &mut marker, recap_cfg, now_ms);
     if write_file(&marker_path, &marker.to_string()).is_err() {
         return done("marker_failed", defaults::text("auto_rotate.msg_marker_unwritten").to_string());
     }
@@ -1065,6 +1113,7 @@ pub fn last_rotation(home: &Path) -> Option<(String, String, u64)> {
 
 pub mod force_stop;
 mod native;
+pub mod recap;
 mod recheck;
 #[cfg(test)]
 mod tests;

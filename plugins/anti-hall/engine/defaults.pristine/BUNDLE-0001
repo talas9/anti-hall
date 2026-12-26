@@ -916,7 +916,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	63938	eac7d39561311442e4258d992c22bfcc62d1e09362dff392470afc993f896b78
+auto_rotate.toml	64301	93202b3710ccdf43bce4297c9f4727a448d73c08acc463d5bac34b9b63383450
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -1324,6 +1324,10 @@ value = ".anti-hall/auto-rotate"
 [auto_rotate.request_prefix]
 doc = "File name start of a request (`<prefix><chat id><ext>`)."
 value = "request-"
+
+[auto_rotate.resume_state_prefix]
+doc = "File name start of the job's own record of a cleared chat (`<prefix><chat id><ext>`): the marker's writtenAt, when the recap trigger and the resume prompt were sent, the attempts and how it ended. Apart from the marker, because the new context's SessionStart rewrites the marker from the copy it read."
+value = "resume-"
 
 [auto_rotate.marker_prefix]
 doc = "File name start of a rotation marker (`<prefix><chat id><ext>`): Orca chat id -> handover path."

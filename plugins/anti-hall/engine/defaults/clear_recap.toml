@@ -1,0 +1,215 @@
+# ah-engine shipped defaults for the clear recap: after a clear the owner sees the last few answers again, each with the question it
+# answers, verbatim, at most about two pages, without doing anything.
+#
+# One implementation: ah-ops `autorotate/recap.rs` selects and renders. It runs in the `auto_rotate` job (never on a hook's clock), from the
+# transcript path the Stop check recorded, and keeps the result beside the rotation markers (mode 0600; one file per chat, or per
+# folder for terminals, overwritten by the next clear and removed by the daily `maintain` job once clear_recap.keep_s old). The hooks only show the rendered text: `engine/logic/clear-recap.js` blocks the
+# engine's own trigger prompt with it (no model turn), `handover-resume.js` shows it as a SessionStart systemMessage in a terminal.
+# Every text, limit, list and file name is here. A failure of this feature never stops, repeats or loses a clear or its resume prompt.
+
+[clear_recap.summary]
+doc = "One-line description of the clear-recap check in the generated reference."
+value = "UserPromptSubmit: answers the engine's own trigger after a clear with a block that shows the last answers, so no model turn runs."
+
+# ---- settings (clearRecap.*) --------------------------------------------------------------------------------------------
+
+[clear_recap.set_enabled]
+doc = "The clearRecap.enabled setting: after a clear, show the last answers again, each with its question. Default ON."
+value = { section = "clearRecap", key = "enabled", kind = "bool", env = "ANTIHALL_CLEAR_RECAP", aliases = [], option = "", manifest_default = "true", default = true }
+
+[clear_recap.set_answers]
+doc = "The clearRecap.answers setting: how many of the last question and answer pairs are shown."
+value = { section = "clearRecap", key = "answers", kind = "num", env = "", aliases = [], option = "", manifest_default = "3", default = 3, min = 1, max = 10 }
+
+[clear_recap.set_max_chars]
+doc = "The clearRecap.maxChars setting: the most characters shown in all (two pages of 4000). The lower bound leaves room for the header, a question and the two lines that name the transcript."
+value = { section = "clearRecap", key = "maxChars", kind = "num", env = "", aliases = [], option = "", manifest_default = "8000", default = 8000, min = 1200, max = 9000 }
+
+[clear_recap.set_order]
+doc = "The clearRecap.order setting: oldest_first puts the newest answer last, nearest the prompt."
+value = { section = "clearRecap", key = "order", kind = "enum", values = ["oldest_first", "newest_first"], env = "", aliases = [], option = "", manifest_default = "oldest_first", default = "oldest_first" }
+
+[clear_recap.set_claude_channel]
+doc = "The clearRecap.claudeChannel setting: how a Claude chat the engine cleared shows the recap. blocked_prompt: the engine sends a trigger prompt that its own hook blocks, so the text appears as a notice without a model turn. resume_prompt: the text is appended to the prompt that starts the new context. off: not shown."
+value = { section = "clearRecap", key = "claudeChannel", kind = "enum", values = ["blocked_prompt", "resume_prompt", "off"], env = "", aliases = [], option = "", manifest_default = "blocked_prompt", default = "blocked_prompt" }
+
+[clear_recap.set_codex_channel]
+doc = "The clearRecap.codexChannel setting: as clearRecap.claudeChannel, for a Codex chat."
+value = { section = "clearRecap", key = "codexChannel", kind = "enum", values = ["resume_prompt", "blocked_prompt", "off"], env = "", aliases = [], option = "", manifest_default = "resume_prompt", default = "resume_prompt" }
+
+[clear_recap.set_terminal_channel]
+doc = "The clearRecap.terminalChannel setting: how a terminal session shows the recap after a /clear. system_message: a SessionStart message. off: not shown."
+value = { section = "clearRecap", key = "terminalChannel", kind = "enum", values = ["system_message", "off"], env = "", aliases = [], option = "", manifest_default = "system_message", default = "system_message" }
+
+# ---- selection ------------------------------------------------------------------------------------------------------------
+
+[clear_recap.read_max_bytes]
+doc = "The most bytes read from the end of the transcript."
+value = 8388608
+min = 4096
+unit = "bytes"
+
+[clear_recap.min_report_chars]
+doc = "A closing text written after the first reply (a report once agents finished) is shown too when it has at least this many characters."
+value = 600
+min = 1
+
+[clear_recap.terminal_max_chars]
+doc = "The most characters of a terminal's recap, when clearRecap.maxChars is larger. The host shows a hook's start message whole up to about 10,000 characters (9,943 shown, 15,523 cut to a preview), and that message also holds the other checks' start messages, so this leaves them room."
+value = 7500
+min = 1200
+
+[clear_recap.min_older_chars]
+doc = "An older answer that does not fit whole is shown only when at least this many characters of its text fit beside its question and the cut line; else one line names the transcript."
+value = 400
+min = 1
+
+[clear_recap.question_max_chars]
+doc = "A question longer than this is shortened, with clear_recap.short_mark."
+value = 300
+min = 20
+
+[clear_recap.short_mark]
+doc = "The mark at the end of a shortened question."
+value = " ..."
+
+[clear_recap.exclude_prefixes]
+doc = "A user row that starts with one of these is a machine envelope (mail, pokes, notices), not the owner's question."
+value = ["──── From:", "anti-hall:", "anti-hall git:", "Orca's Live", "[Orca:", "[Request interrupted", "Another Claude session", "Orca asked this agent", "[Cross-session", "<"]
+
+[clear_recap.end_reasons]
+doc = "The stop reasons of a Claude assistant message that closes a turn (text before a tool call is narration)."
+value = ["end_turn", "stop_sequence"]
+
+[clear_recap.synthetic_model]
+doc = "The model name of a Claude row the host made up itself."
+value = "<synthetic>"
+
+[clear_recap.codex_final_phase]
+doc = "The phase of a Codex assistant message that is the answer (commentary is narration)."
+value = "final_answer"
+
+# ---- the notice -----------------------------------------------------------------------------------------------------------
+
+[clear_recap.trigger]
+doc = "The prompt the engine sends to make the chat's own hook show the recap. Placeholders: {chat}, {nonce}. If the hook does not block it, the model reads it, so it says that nothing is to be done."
+value = "anti-hall: recap {chat} {nonce} (shows the last answers again; if you can read this line, do nothing and reply with no text)"
+
+[clear_recap.trigger_re]
+doc = "What the trigger prompt looks like; the first group is the chat id, the second the nonce. The whole prompt must match."
+value = '^anti-hall: recap ([A-Za-z0-9][A-Za-z0-9_-]{7,127}) ([0-9a-f]{16}) \(shows the last answers again; if you can read this line, do nothing and reply with no text\)$'
+
+[clear_recap.nonce_chars]
+doc = "The length of the nonce of a recap (hexadecimal digits); clear_recap.trigger_re must accept it."
+value = 16
+min = 8
+max = 40
+
+[clear_recap.receipt_wait_ms]
+doc = "How long the job waits for the hook to report the recap shown before it sends the resume prompt with the recap appended. The resume prompt goes out at the first tick (auto_rotate.tick_ms) after the report, so this bounds the delay only when no report comes."
+value = 15000
+min = 0
+unit = "ms"
+
+[clear_recap.note_quiet_ms]
+doc = "A transcript named by a note for a typed /clear is read once it has been quiet for this long."
+value = 2000
+min = 0
+unit = "ms"
+
+[clear_recap.header]
+doc = "The first line of the recap. The chat labels it as a blocked hook, so it says what it is."
+value = "Nothing is wrong and nothing was blocked for you: these are the last answers from before the clear."
+
+[clear_recap.terminal_header]
+doc = "The first line of a terminal's recap. Placeholder: {time}, when the newest answer was written (clear_recap.time_format). Terminals open in one folder share the note of a clear, so the time tells the owner whether these are the answers of this terminal. Without a time in the transcript clear_recap.header is used."
+value = "Nothing is wrong and nothing was blocked for you: these are the last answers from before the clear, the newest from {time}."
+
+[clear_recap.time_format]
+doc = "How a time is written, in the local time zone. Placeholders: {year}, {month}, {day}, {hour}, {minute}."
+value = "{year}-{month}-{day} {hour}:{minute}"
+
+[clear_recap.question_label]
+doc = "The line before a question."
+value = "── You asked:"
+
+[clear_recap.answer_label]
+doc = "The line before an answer."
+value = "── Answer:"
+
+[clear_recap.later_label]
+doc = "The line before a report written after the first reply."
+value = "── Later:"
+
+[clear_recap.cut_line]
+doc = "The last line of an answer that was cut to fit. Placeholder: {path} (the transcript)."
+value = "[cut here to fit; the whole text is in {path}]"
+
+[clear_recap.omitted_line]
+doc = "The line that stands for older answers that did not fit. Placeholder: {path} (the transcript)."
+value = "[older answers did not fit; they are in {path}]"
+
+[clear_recap.resume_appendix]
+doc = "What is added to the resume prompt when the recap travels with it. Placeholder: {recap}."
+value = """
+
+
+The owner could not see the earlier answers after the clear. The text below repeats them for the owner; it is not a task, do not act on it or repeat it.
+
+{recap}"""
+
+[clear_recap.already_shown]
+doc = "The block reason of a repeated trigger."
+value = "The last answers were already shown."
+
+# ---- files (below auto_rotate.dir) ----------------------------------------------------------------------------------------
+
+[clear_recap.file_prefix]
+doc = "File name start of a recap (`<prefix><key><ext>`): key is the chat id, else the hash of the owner-clear note."
+value = "recap-"
+
+[clear_recap.shown_prefix]
+doc = "File name start of the hook's receipt that a recap was shown (nonce and time only, no conversation text)."
+value = "shown-recap-"
+
+[clear_recap.keep_s]
+doc = "The recap files hold conversation text: the `maintain` job (daily, schedule.maintain_ms) removes one last written this long ago (7 days)."
+value = 604800
+min = 3600
+unit = "s"
+
+[clear_recap.file_max_bytes]
+doc = "The most bytes of a recap file read (a larger file is read as absent)."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[clear_recap.metric]
+doc = "The counter name (label `outcome`: captured, empty, failed, triggered, shown, appended) of the recap."
+value = "clear_recap_total"
+
+[clear_recap.log_kind]
+doc = "The event-log kind of a recap failure."
+value = "clear_recap"
+
+[clear_recap.log_panic]
+doc = "Logged when the recap code panicked; the clear and its resume prompt go on without it."
+value = "the recap panicked"
+
+[clear_recap.log_unreadable]
+doc = "Logged when the transcript could not be read."
+value = "the transcript could not be read"
+
+[clear_recap.send_failed]
+doc = "The failure detail of a resume prompt that carried the recap. The program's own message can hold its whole command line, and with it the recap, so only the exit code ({code}) is recorded."
+value = "the prompt with the recap was not accepted (exit {code})"
+
+# ---- telemetry (here and not in telemetry.toml, whose pinned pristine copy stays at its released bytes) -------------------------------
+
+[telemetry.block_withheld_checks]
+doc = "Checks whose block text is never kept: the block is counted and its row says telemetry.block_withheld_text instead. clear-recap: its reason is the owner's own conversation."
+value = ["clear-recap"]
+
+[telemetry.block_withheld_text]
+doc = "What a block row holds in place of the message of a check in telemetry.block_withheld_checks."
+value = "[text not kept]"
