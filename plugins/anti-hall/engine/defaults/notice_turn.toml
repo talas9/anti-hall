@@ -24,7 +24,7 @@ doc = "Prompts that are mail of another agent delivered through Orca: the messag
 value = ['^\s*────\s*From:\s', '^\s*\[Orca: \d+ messages?\b']
 
 [notice_turn.non_owner_prompt_res]
-doc = "Prompts that are not the owner typing (harness notifications, injected reminders, messages of other agents, the line Orca types to announce mail, the engine's own prompt that starts a cleared session: auto_rotate.resume_prompt and resume_prompts all begin this way, and the clear recap in them quotes old owner lines), beside notice_turn.orca_mail_res. The one test of no-stop arming, AFK presence, the handover hint, the advisor guard's last owner message and the task tracker. Regular expressions (case-insensitive), anchored at the start of the prompt, so an owner prompt that quotes such a message further down stays the owner's."
+doc = "Prompts that are not the owner typing (harness notifications, injected reminders, messages of other agents, the line Orca types to announce mail, the engine's own prompt that starts a cleared session: auto_rotate.resume_prompt and resume_prompts all begin this way, and the clear recap in them quotes old owner lines), beside notice_turn.orca_mail_res. The one test of no-stop arming, AFK presence, the handover hint, the advisor guard's last owner message (which also takes the prompts of advisor.turn_start_res as the start of a turn) and the task tracker. Regular expressions (case-insensitive), anchored at the start of the prompt, so an owner prompt that quotes such a message further down stays the owner's."
 value = [
   '^\s*<task-notification>',
   '^\s*<system-reminder>',
