@@ -562,6 +562,11 @@ functions = ["advisory", "append_locked", "degraded_notice_in", "diagnostics_fro
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
 
 [[allow]]
+file = "crates/ah-core/src/crashnote.rs"
+functions = ["create"]
+reason = "engine state: the crash note's path is built from the engine state directory (health::state_file); no payload or project path"
+
+[[allow]]
 file = "crates/ah-core/src/health/exits.rs"
 functions = ["lock_ring", "snapshot"]
 reason = "home or engine state: paths built from the home folder, the DevSwarm or engine state directory or a store; no payload or project path"
