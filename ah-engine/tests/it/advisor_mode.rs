@@ -168,7 +168,7 @@ fn a_teammate_message_starts_no_turn_and_codex_has_no_advisor_guard() {
     let t: toml::Table = toml::from_str(&std::fs::read_to_string(plugin().join("engine/defaults/dispatch.toml")).unwrap()).unwrap();
     let hosts = |host: &str| {
         let rows = t["dispatch"].as_table().unwrap().iter().filter(|(k, _)| k.starts_with(&format!("hooks_{host}_")));
-        rows.filter(|(_, v)| v["value"].to_string().contains("\"advisor-guard\"")).count()
+        rows.filter(|(_, v)| v["value"].as_array().unwrap().iter().any(|r| r["check"].as_str() == Some("advisor-guard"))).count()
     };
     assert!(hosts("claude") > 0);
     assert_eq!(hosts("codex"), 0);
