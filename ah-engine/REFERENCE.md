@@ -4265,7 +4265,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.lc_codex` | `Conserve Codex usage. Finish the current step and avoid starting extra helpers.` |  |  | The conservation directive for the Codex account. Window names come from its own rollout. |
 | `ctxbudget.lc_dedupe_key` | `limit-conserve` |  |  | The emit-dedupe key of the limit-conservation directive. |
 | `ctxbudget.lc_downshift` | `Main-model downshift: you cannot switch your own model (/model is a user acti...` |  |  | The main-model downshift text at the end of the directive. |
-| `ctxbudget.lc_downshift_no_codex` | `Main-model downshift: you cannot switch your own model (/model is a user acti...` |  |  | ctxbudget.lc_downshift while limitConserve.suggestCodex is off. |
+| `ctxbudget.lc_downshift_no_codex` | `Main-model downshift: on Opus, ask the user to set Sonnet (1M context). NEVER...` |  |  | ctxbudget.lc_downshift while limitConserve.suggestCodex is off. |
 | `ctxbudget.lc_guard` | `limit-conserve` |  |  | The guard name the limit-conservation directive carries . |
 | `ctxbudget.lc_instead` | `route routine execution to Codex or cheaper Claude helpers.` |  |  | The start of the Do instead line of the directive (the reset clause and the downshift text follow). |
 | `ctxbudget.lc_instead_no_codex` | `route routine execution to cheaper Claude helpers.` |  |  | ctxbudget.lc_instead while limitConserve.suggestCodex is off. |

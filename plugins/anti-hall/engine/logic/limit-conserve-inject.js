@@ -44,11 +44,9 @@ function decide(p) {
   var resets = active.resetsAt !== null ? text.render(ah.cfg('ctxbudget.lc_resets_at'), { at: lcMinuteRounded(active.resetsAt) }) : ah.cfg('ctxbudget.lc_resets_next');
   // limitConserve.suggestCodex off: the same advice without naming Codex
   var codexToo = ah.settings.bool('ctxbudget.set_limit_suggest_codex');
-  var instead = codexToo ? ah.cfg('ctxbudget.lc_instead') : ah.cfg('ctxbudget.lc_instead_no_codex');
-  var downshift = codexToo ? ah.cfg('ctxbudget.lc_downshift') : ah.cfg('ctxbudget.lc_downshift_no_codex');
   var built = text.message('warn', ah.cfg('ctxbudget.lc_guard'), {
     what: text.render(ah.cfg('ctxbudget.lc_what'), { reason: active.reason }), why: ah.cfg('ctxbudget.lc_why'),
-    instead: cb.codexPayload(p) ? ah.cfg('ctxbudget.lc_codex') + resets : instead + resets + ' ' + downshift,
+    instead: cb.codexPayload(p) ? ah.cfg('ctxbudget.lc_codex') + resets : ah.cfg(codexToo ? 'ctxbudget.lc_instead' : 'ctxbudget.lc_instead_no_codex') + resets + ' ' + ah.cfg(codexToo ? 'ctxbudget.lc_downshift' : 'ctxbudget.lc_downshift_no_codex'),
   });
   var sid = p && typeof p.session_id === 'string' ? p.session_id : null;
   var emit = true;
