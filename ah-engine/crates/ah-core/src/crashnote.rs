@@ -134,7 +134,10 @@ fn record(note: &Note<'_>, ts: u64, footprint_kb: Option<u64>, size: usize) -> S
     }
     texts.sort_by_key(|(i, _)| *i);
     let [(_, request), (_, event), (_, check)] = &texts;
-    format!("{:<size$}", object(request, event, check))
+    let mut rec = object(request, event, check);
+    // a format width counts characters; the record is a number of bytes
+    rec.push_str(&" ".repeat(size.saturating_sub(rec.len())));
+    rec
 }
 
 /// `text` cut between characters to at most `room` bytes. A character JSON would escape becomes a space, so the text is as long in the
