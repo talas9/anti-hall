@@ -32,6 +32,10 @@ the update.
 - Late answers (T-1131): a step before the first check that takes longer than `daemon.step_slow_ms` (200) is named in the event log. The owner-force check of a prompt under Orca reads only the prompt's window of Orca's store and waits at most `owner_force.origin_db_read_ms` (500) for it; past that the prompt is not consent, as with any store that cannot answer. Noting a hook's directory no longer syncs to disk, and the "failed open" notice counts requests instead of checks, with the present number.
 - Model routing (T-1189): a spawn whose title starts with a review of a pull request, diff, commits or branch is a review, and one that names such a review later in the title is one unless the title says to write; a repair brief with "review" in its title is none. The notice about a custom agent on the flagship model is said once per session, agent type and model, and a brief told to write to a path gets no Explore hint.
 - A details file of a long hook message is named after the session even when the caller gives no id, so sessions no longer overwrite each other's (`guardkit.details_session_env`, T-1190).
+- A command the host moved to the background at its time limit, or by the user, counts as a background job like a launched one (T-1208): the burn breaker no longer stops a subagent that waits for it, and what it printed before the move proves no test or build.
+- Files edited by a script (Python, Node and other interpreters, `sed -i`, `git apply`) count as an outcome when the repository changed while the script ran (T-1208). A read-only script, a file under `/tmp` or one git ignores counts for nothing.
+- A test wrapper script (`bash run-tests.sh`) counts as a passed test run when its output holds a test runner's summary line and the repository changed since the last outcome (T-1208). A printed old log and the same green run repeated count for nothing.
+- `mesh heartbeat <id> --summary` is accepted when the harness says the id is the caller's own workspace, so a lane without a descriptor or a registry row can report (T-1208). An id recorded for another checkout is still refused.
 
 ## Unreleased (engine 0.3.66, hook client 0.3.6)
 

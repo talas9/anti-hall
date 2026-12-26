@@ -38,6 +38,30 @@ fn git(dir: &Path, args: &[&str], ok_exits: &[i32], until: Instant) -> Option<(i
     crate::script::host_git::run_git(&bin, dir, args, ok_exits, until)
 }
 
+/// The canonical top-level directory of the repository `dir` is in.
+fn top_of(dir: &str, until: Instant) -> Option<PathBuf> {
+    let (_, top) = git(Path::new(dir), &list("toplevel"), &[0], until)?;
+    std::fs::canonicalize(String::from_utf8_lossy(&top).trim_end_matches(['\n', '\r'])).ok()
+}
+
+/// The modified and untracked, non-ignored files of the repository `dir` is in that were last written from `from` to `to` (both in
+/// milliseconds since the epoch): what a command that ran in that time changed, when its text names no file (T-1208). At most files_max
+/// files are looked at. Empty outside a repository, or with git missing, failing or timing out.
+pub fn touched(dir: &str, from: u64, to: u64) -> Vec<String> {
+    if dir.is_empty() {
+        return Vec::new();
+    }
+    let until = Instant::now() + Duration::from_millis(git_and_timeout().1);
+    let Some(top) = top_of(dir, until) else { return Vec::new() };
+    let Some((_, paths)) = git(&top, &list("paths"), &[0], until) else { return Vec::new() };
+    let written = |p: &PathBuf| {
+        let at = std::fs::symlink_metadata(p).ok().filter(std::fs::Metadata::is_file).and_then(|m| m.modified().ok());
+        at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|d| (from..=to).contains(&(d.as_millis() as u64)))
+    };
+    let files = paths.split(|b| *b == 0).filter(|r| !r.is_empty()).take(num("files_max") as usize);
+    files.map(|r| top.join(String::from_utf8_lossy(r).as_ref())).filter(written).map(|p| p.to_string_lossy().into_owned()).collect()
+}
+
 /// The repository `dir` is in (its canonical top-level directory) and its state hash, or None (no repo, git missing, failed, timeout).
 pub fn state(dir: &str) -> Option<(String, String)> {
     if dir.is_empty() {
@@ -46,9 +70,7 @@ pub fn state(dir: &str) -> Option<(String, String)> {
     let ok = [0];
     // one bound for the whole read (every git run and the content hashing): past it the state is unknown (None)
     let until = Instant::now() + Duration::from_millis(git_and_timeout().1);
-    let (_, top) = git(Path::new(dir), &list("toplevel"), &ok, until)?;
-    let top = String::from_utf8_lossy(&top).trim_end_matches(['\n', '\r']).to_string();
-    let top = std::fs::canonicalize(&top).ok()?;
+    let top = top_of(dir, until)?;
     let (_, status) = git(&top, &list("status"), &ok, until)?;
     let (_, paths) = git(&top, &list("paths"), &ok, until)?;
     let mut h = DefaultHasher::new();

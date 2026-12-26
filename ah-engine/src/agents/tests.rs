@@ -769,6 +769,101 @@ fn t1180_waiting_on_a_background_command_holds_the_pause_and_working_beside_it_d
     }
 }
 
+/// T-1208: the text the host puts at the end of a foreground command's result when it moved it to the background.
+fn moved_text(id: &str) -> String {
+    format!(
+        "Command did not complete within its 120s timeout and was moved to the background (ID: {id}). Output is being written to: /tmp/x.\nLater commands start afresh."
+    )
+}
+
+/// T-1208: a command the host moved to the background is a background job: waiting on it is no reason to pause. Heavy spend beside it,
+/// its end, and a notice only quoted in some output still pause.
+#[test]
+fn t1208_waiting_on_a_command_the_host_moved_to_the_background_holds_the_pause() {
+    let by_user = "Command was manually backgrounded by user with ID: bgm. Output is being written to: /tmp/x".to_string();
+    for (tag, said, spend, ended, paused) in [
+        ("t1208-wait", format!("compiling\n{}", moved_text("bgm")), 10_000u64, false, false),
+        ("t1208-user", by_user, 10_000, false, false),
+        ("t1208-busy", moved_text("bgm"), 2_000_000, false, true),
+        ("t1208-ended", moved_text("bgm"), 10_000, true, true),
+        ("t1208-quoted", format!("{}\nnext line\nlast line", moved_text("bgm")), 10_000, false, true),
+        ("t1208-inline", format!("log: {}", moved_text("bgm")), 10_000, false, true),
+    ] {
+        let h = home(tag);
+        let n = now0();
+        let p = sess(&h, "s1");
+        let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("s1.json");
+        write(&p, &[prompt(n - 40 * MIN, "/w"), asst(n - 39 * MIN, "m0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+        let mut st = State::default();
+        ticks(&h, &mut st, &[n - 39 * MIN, n - 14 * MIN]);
+        append(
+            &p,
+            &[
+                asst(n - 12 * MIN, "m1", 3_500_000, 10, json!([{"type": "text", "text": "planning"}]), None),
+                tool(n - 11 * MIN, "m2", 10, "u2", "Bash", json!({"command": "bash gate.sh"})),
+                result(n - 9 * MIN, "u2", &said, false),
+                asst(n - MIN, "m3", spend, 10, json!([{"type": "text", "text": "still running"}]), None),
+            ],
+        );
+        if ended {
+            append(&p, &[notice(n - MIN, "bgm", "failed")]);
+        }
+        let e = env(&h, n);
+        arm_all(&e);
+        tick(&e, &mut st);
+        assert!(agent(&st, "s1").flags.contains_key("burn_hard"), "{tag}: the hard flag stands either way");
+        assert_eq!(marker.exists(), paused, "{tag}");
+    }
+}
+
+/// T-1208: a moved job began when it was called, so it counts no longer than a launched one (burn.doubt.max_ms), and the test lines it
+/// printed before the move are no passed run.
+#[test]
+fn t1208_a_moved_test_run_is_dated_from_its_call_and_its_partial_output_earns_nothing() {
+    let h = home("t1208-partial");
+    let n = now0();
+    let p = sess(&h, "s1");
+    let said = format!("test result: ok. 5 passed; 0 failed\n{}", moved_text("bgm"));
+    write(
+        &p,
+        &[prompt(n - 5 * MIN, "/w"), tool(n - 4 * MIN, "m1", 10, "u1", "Bash", json!({"command": "cargo test"})), result(n - 2 * MIN, "u1", &said, false)],
+    );
+    let mut st = State::default();
+    ticks(&h, &mut st, &[n]);
+    let a = agent(&st, "s1");
+    assert_eq!((a.progress, a.tests_pass), (0, 0), "the run has not ended");
+    let max = defaults::raw("burn.doubt").get("max_ms").and_then(defaults::V::as_integer).unwrap() as u64;
+    let end = n - 4 * MIN + max;
+    assert!(crate::agents::signals::building(a, end), "a running test within the limit");
+    assert!(!crate::agents::signals::building(a, end + 1000), "older than the limit, counted from the call");
+}
+
+/// T-1208: an endless chain of commands the host moved to the background is paused like a chain of launched ones.
+#[test]
+fn t1208_endless_moved_commands_are_paused() {
+    let h = home("t1208-chain");
+    let n = now0();
+    let p = sess(&h, "s1");
+    let marker = h.join(".anti-hall").join("agent-tracker").join("breaker").join("s1.json");
+    write(&p, &[prompt(n - 2 * MIN, "/w"), asst(n - MIN, "m0", 1000, 10, json!([{"type": "text", "text": "start"}]), None)]);
+    let mut st = State::default();
+    ticks(&h, &mut st, &[n]);
+    for k in 0..24u64 {
+        let t = n + (5 * k + 1) * MIN;
+        let id = format!("j{k}");
+        append(
+            &p,
+            &[
+                tool(t, &format!("mj{k}"), 700_000, &id, "Bash", json!({"command": "bash gate.sh"})),
+                result(t + 1000, &id, &moved_text(&format!("bgj{k}")), false),
+            ],
+        );
+        ticks(&h, &mut st, &[t + MIN]);
+    }
+    assert_eq!(agent(&st, "s1").progress, 0, "a job that never ends is no outcome");
+    assert!(marker.exists(), "the chain is paused");
+}
+
 /// A background launch and its acknowledgment: the two rows of task `bg{id}`.
 fn bg_launch(ts: u64, id: &str, cmd: &str) -> [String; 2] {
     let call = format!("u{id}");
@@ -4662,6 +4757,136 @@ fn r5e_a_shell_write_earns_hard_only_when_it_changes_the_repo_pr472r5() {
     assert!(step("out/new.txt", "n1\n", "w4") > 0, "an untracked non-ignored new file is HARD");
     assert_eq!(step("out/new.txt", "n1\n", "w5"), 0, "the identical untracked write again is none");
     assert_eq!(step("ignored/x.txt", "i1\n", "w6"), 0, "a gitignored write is none");
+}
+
+/// T-1208: one Bash call of `cmd` at `t` whose result came ten seconds later, `err` when it failed.
+fn timed_bash(p: &Path, t: u64, k: &str, tin: u64, cmd: &str, out: &str, err: bool) {
+    append(p, &[tool(t, &format!("m{k}"), tin, k, "Bash", json!({"command": cmd})), result(t + 10_000, k, out, err)]);
+}
+
+/// T-1208: a script that edits a file its command does not name earns HARD when the repository changed while it ran. One that only read
+/// earns nothing, as the first call in a clean repository and beside changes that are not its own; neither does an unchanged rewrite, an
+/// ignored or temp file, a file written after the result, a failed script, or a command that is no script.
+#[test]
+fn t1208_a_script_edit_is_an_outcome_only_when_the_repository_changed() {
+    let (h, p, _marker, mut st, n) = fresh_in_repo("t1208-script");
+    let w = h.join("w");
+    let read = "python3 - <<'EOF'\nprint(open('tracked.txt').read())\nEOF";
+    let edit = "python3 - <<'EOF'\nopen('tracked.txt', 'w').write('v')\nEOF";
+    let tmp = crate::testtmp::child("ah-test-agents", format!("t1208-script-out-{}.txt", std::process::id()));
+    std::fs::create_dir_all(tmp.parent().unwrap()).unwrap();
+    let (there, tmp) = (format!("cd {} && node fix.js", w.display()), tmp.to_string_lossy().into_owned());
+    let mut wrong = Vec::new();
+    // command, the file written, its text, when it was written (ms after the call), whether the call failed, whether it is an outcome
+    for (k, (cmd, file, text, at, failed, earns)) in [
+        (read, "", "", 0, false, false),
+        (edit, "tracked.txt", "v1", 5000i64, false, true),
+        (read, "", "", 0, false, false),
+        (edit, "tracked.txt", "v1", 5000, false, false),
+        (read, "tracked.txt", "v2", -60_000, false, false),
+        (read, "tracked.txt", "v3", 60_000, false, false),
+        ("sed -i '' 's/a/b/' tracked.txt", "tracked.txt", "v4", 5000, false, true),
+        ("sed -n '/a -i/p' tracked.txt", "tracked.txt", "v5", 5000, false, false),
+        ("git apply fix.patch", "tracked.txt", "v6", 5000, false, true),
+        (there.as_str(), "out/new.txt", "v7", 5000, false, true),
+        (edit, "tracked.txt", "v8", 5000, true, false),
+        (edit, "ignored/x.txt", "v9", 5000, false, false),
+        (edit, tmp.as_str(), "v10", 5000, false, false),
+        ("rg -n v tracked.txt", "tracked.txt", "v11", 5000, false, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let t = n + (6 * k as u64 + 7) * MIN;
+        if !file.is_empty() {
+            put(&w.join(file), text, t.saturating_add_signed(at));
+        }
+        let before = agent(&st, "s1").progress;
+        timed_bash(&p, t, &format!("s{k}"), 10, cmd, "done", failed);
+        ticks(&h, &mut st, &[t + 2 * MIN]);
+        if (agent(&st, "s1").progress > before) != earns {
+            wrong.push(format!("{k}: `{cmd}` writing {file:?} {} an outcome", if earns { "must be" } else { "is no" }));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T-1208: a read-only script repeated for two hours is paused like any other poll; one that changes a file each time never is.
+#[test]
+fn t1208_a_read_only_script_loop_is_paused_and_an_editing_one_is_not() {
+    for edits in [false, true] {
+        let (h, p, marker, mut st, n) = fresh_in_repo(if edits { "t1208-edits" } else { "t1208-reads" });
+        for k in 0..20u64 {
+            let t = n + (6 * k + 1) * MIN;
+            if edits {
+                put(&h.join("w/tracked.txt"), &format!("round {k}\n"), t + 5000);
+            }
+            timed_bash(&p, t, &format!("l{k}"), 700_000, "python3 tools/step.py", "", false);
+            ticks(&h, &mut st, &[t + MIN]);
+            assert!(!(edits && marker.exists()), "an editing script is work (round {k})");
+        }
+        assert_eq!(agent(&st, "s1").progress > 0, edits);
+        assert_eq!(marker.exists(), !edits, "edits: {edits}");
+    }
+}
+
+/// T-1208: a test wrapper script is a passed test run when its output holds a runner's summary line. Without one, with a failure in it,
+/// repeated on an unchanged repository, moved to the background halfway, or for a printed old log it is none.
+#[test]
+fn t1208_a_test_wrapper_counts_when_its_output_holds_a_runners_pass_line() {
+    let (h, p, _marker, mut st, n) = fresh_in_repo("t1208-wrapper");
+    let cargo = "running 5 tests\ntest result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
+    let moved = format!("{cargo}\n{}", moved_text("bgw"));
+    let mut wrong = Vec::new();
+    // command, its output, whether the repository changed before it, whether it is a passed run
+    for (k, (cmd, out, change, earns)) in [
+        ("bash t.sh", cargo, true, true),
+        ("bash t.sh", cargo, false, false),
+        ("./scripts/run-tests.sh", "==== 12 passed, 1 skipped in 0.42s ====", true, true),
+        ("nice sh ci/test_all.sh", "Tests:       1 skipped, 12 passed, 13 total", true, true),
+        ("python3 tools/suite.py", "12 passed in 0.42s", true, true),
+        ("node tests/run.test.js", "\u{2139} tests 7\n\u{2139} pass 7\n\u{2139} fail 0", true, true),
+        ("bash unit-test.sh", "ok  \texample.com/pkg\t0.012s", true, true),
+        ("bash nextest-suite.sh", "     Summary [   0.420s] 12 tests run: 12 passed, 0 skipped", true, true),
+        ("bash widget.spec.sh", "00:03 +12: All tests passed!", true, true),
+        ("cat old-test.log", cargo, true, false),
+        ("tail -5 test.log", cargo, true, false),
+        ("bash latest.sh", cargo, true, false),
+        ("test -f old.log", cargo, true, false),
+        ("bash t.sh", "ok", true, false),
+        ("bash t.sh", "the notes say 12 passed", true, false),
+        ("bash t.sh", "test result: ok. 0 passed; 0 failed", true, false),
+        ("bash t.sh", "Tests:       2 failed, 12 passed, 14 total", true, false),
+        ("bash t.sh", "test result: ok. 5 passed; 0 failed\ntest result: FAILED. 1 passed; 2 failed", true, false),
+        ("bash t.sh", moved.as_str(), true, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let t = n + (6 * k as u64 + 7) * MIN;
+        if change {
+            // well before the call, so the change is not the script's own
+            put(&h.join("w/tracked.txt"), &format!("change {k}\n"), t - MIN);
+        }
+        let before = agent(&st, "s1").tests_pass;
+        let progress = agent(&st, "s1").progress;
+        timed_bash(&p, t, &format!("w{k}"), 10, cmd, out, false);
+        ticks(&h, &mut st, &[t + 2 * MIN]);
+        let a = agent(&st, "s1");
+        if (a.progress > progress) != earns || (earns && a.tests_pass == before) {
+            wrong.push(format!("{k}: `{cmd}` {} a passed run: {out}", if earns { "must be" } else { "is no" }));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T-1208: a wrapper in flight holds no pause off by its name alone, unlike a runner the tracker knows.
+#[test]
+fn t1208_a_test_wrappers_name_alone_holds_no_pause_off() {
+    let (h, p, marker, mut st, n) = burned("t1208-name");
+    append(&p, &[tool(n + 21 * MIN, "m2", 10, "u2", "Bash", json!({"command": "bash run-tests.sh"}))]);
+    ticks(&h, &mut st, &[n + 22 * MIN]);
+    assert!(marker.exists());
 }
 
 /// Spec (f): git missing, or git hanging past agent_tracker.repo_state.timeout_ms, falls back to the verified-write rule: a fresh write

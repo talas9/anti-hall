@@ -277,3 +277,21 @@ fn issue_1270_the_real_heartbeat_verb_releases_the_gate() {
     assert_eq!(v["heartbeat"]["id"], json!(own), "{out}");
     assert!(!blocks(&w.stop()), "the real heartbeat satisfies the report duty");
 }
+
+/// T-1208: an Orca lane with no descriptor and no registry row records its summary under the id its harness gives it, from a Claude and
+/// from a Codex chat; a sibling's id is not its own.
+#[test]
+fn t1208_an_orca_lane_without_a_descriptor_records_its_summary() {
+    for (tag, extra) in [("claude", ("CLAUDECODE", "1")), ("codex", ("CODEX_THREAD_ID", "t-1"))] {
+        let mut w = World::new(&format!("t1208-{tag}"), child_row());
+        linked_child(&mut w);
+        let own = mesh_id(CHILD_WT);
+        let (code, out, err) = w.run(&["mesh", "heartbeat", &own, "--summary", "working", "--json"], &[extra], "");
+        assert_eq!(code, 0, "{tag}: {out}{err}");
+        let v: Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(v["meshBroadcast"]["ok"], json!(true), "{tag}: {out}");
+        let (_, out, _) = w.run(&["mesh", "heartbeat", &mesh_id("repo::/sibling"), "--summary", "working", "--json"], &[extra], "");
+        let sibling: Value = serde_json::from_str(out.trim()).unwrap_or(Value::Null);
+        assert_ne!(sibling["meshBroadcast"]["ok"], json!(true), "{tag}: {out}");
+    }
+}

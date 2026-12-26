@@ -285,6 +285,15 @@ pub struct Pending {
     /// must have changed for the commit to earn credit (PR #1533). Empty: not a commit, or the directory is unknown.
     #[serde(default)]
     pub commit_dir: String,
+    /// The command runs a script named as a test wrapper (patterns.test_script): a passed test run when its output holds a runner's pass
+    /// line (patterns.script_pass). No `class`: a script's name alone holds no pause off (T-1208).
+    #[serde(default)]
+    pub test_script: bool,
+    /// The directory a script or patch command of the call runs in (patterns.script_edit: an interpreter, `sed -i`, `git apply`): the
+    /// files it changed in that repository while the call ran are its writes, since its text names none (T-1208). Empty: no such
+    /// command, or the directory is unknown.
+    #[serde(default)]
+    pub script_dir: String,
     /// A task update that writes this task's blocker fields: recorded in `Agent::blocker_writes` only when its result is no error.
     #[serde(default)]
     pub blocker_task: String,

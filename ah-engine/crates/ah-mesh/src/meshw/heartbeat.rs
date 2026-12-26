@@ -509,6 +509,26 @@ fn family_owns_inner(
     Ok(ident::read_descriptor(&inv.home, id).is_none() && !had_prior)
 }
 
+/// The harness serving the call says `id` is the caller's own workspace (T-1208: a lane with no registry row and no descriptor is known
+/// by nothing else). The place recorded for `id` still decides: a registry row must name the caller's checkout
+/// ([`ident::declared_self_id`]), and with no row a descriptor must, so an id variable alone never claims a workspace that lives elsewhere.
+fn harness_owns(inv: &Inv, rows: &[ident::Row], id: &str, cwd: &str) -> R<bool> {
+    if ident::caller_workspace_id(&inv.env).as_deref() != Some(id) {
+        return Ok(false);
+    }
+    if rows.iter().any(|r| r.id == id && r.worktree_path.as_deref().is_some_and(|p| !p.is_empty())) {
+        return Ok(ident::declared_self_id(&inv.env, cwd, rows)?.is_some());
+    }
+    let desc = ident::read_descriptor(&inv.home, id);
+    let Some(OVal::Str(wt)) = desc.as_ref().and_then(|d| d.get(defaults::text("mesh_write.field_worktree_path"))) else { return Ok(true) };
+    if wt.is_empty() {
+        return Ok(true);
+    }
+    let Some(own) = ident::resolve_caller_worktree(cwd)? else { return Ok(false) };
+    let own = ident::canonical_worktree_real_path(&own)?;
+    Ok(own.is_some() && ident::canonical_worktree_real_path(wt)? == own)
+}
+
 /// Everything the `--summary` broadcast needs, decided before the first write.
 #[allow(clippy::too_many_arguments)]
 fn plan_broadcast(inv: &Inv, a: &Args, id: &str, session_flag: Option<&str>, had_prior: bool, app_archived: bool) -> Plan {
@@ -575,7 +595,8 @@ fn plan_broadcast(inv: &Inv, a: &Args, id: &str, session_flag: Option<&str>, had
     let own_entry = soft(site, crate::meshw::send::resolve_mesh_target(inv, None, &rows, Some(&caller.identity)));
     let owns = caller.identity == id
         || own_entry.as_ref().is_some_and(|e| e.id == id)
-        || family_owns(inv, &rows, own_entry.as_ref(), id, &cwd, &caller.kind, session_flag, had_prior);
+        || family_owns(inv, &rows, own_entry.as_ref(), id, &cwd, &caller.kind, session_flag, had_prior)
+        || soft(defaults::text("mesh_write.hb_site_owns"), harness_owns(inv, &rows, id, &cwd));
     if owns {
         return Plan::Send(Broadcast { st, repo_key, urgency });
     }
@@ -1131,6 +1152,37 @@ mod tests {
         assert_eq!(code, 0);
         let mb = field(&v, "meshBroadcast");
         assert_eq!((field(mb, "ok"), field(mb, "sent")), (&OVal::Bool(true), &OVal::Bool(true)), "{}", v.stringify());
+    }
+
+    /// T-1208: a lane with no registry row and no descriptor owns the id its harness gives it, and no other. An id recorded for another
+    /// checkout, in the registry or by a descriptor, is not the caller's whatever the variable says.
+    #[test]
+    fn t1208_the_harness_id_owns_its_summary_unless_it_is_recorded_elsewhere() {
+        for (tag, id, recorded, sent) in
+            [("none", "lane-1", "", true), ("foreign", "lane-2", "", false), ("row", "lane-1", "row", false), ("desc", "lane-1", "desc", false)]
+        {
+            let mut inv = scratch_inv(&format!("t1208-{tag}"));
+            init_repo(&mut inv);
+            inv.env.insert(defaults::text("mesh_write.env_builder_id").to_string(), "lane-1".into());
+            inv.env.insert(defaults::text("mesh_write.env_source_branch").to_string(), "b".into());
+            let elsewhere = inv.home.join("elsewhere");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            assert!(std::process::Command::new("git").current_dir(&elsewhere).args(["init", "-q", "-b", "main"]).status().unwrap().success());
+            let elsewhere = elsewhere.canonicalize().unwrap().to_string_lossy().into_owned();
+            if recorded == "row" {
+                let key = ident::repo_key_for_worktree(&inv.cwd).unwrap().unwrap();
+                let st = crate::meshw::common::open_store(&inv, &key).unwrap();
+                let row = store::RegistryRow { id: id.into(), worktree_path: Some(elsewhere), session_id: Some("s9".into()), ..Default::default() };
+                assert!(st.upsert_registry(&row, 1, |_, _| true).unwrap());
+            } else if recorded == "desc" {
+                let dir = crate::meshw::idlock::devswarm_root(&inv.home).join(defaults::text("mesh_write.dir_workspaces"));
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("lane-1.json"), format!(r#"{{"id":"lane-1","worktreePath":{}}}"#, OVal::Str(elsewhere).stringify())).unwrap();
+            }
+            let (code, v) = run_args(&inv, &["heartbeat", id, "--summary", "working", "--session", "s1"]);
+            assert_eq!(code, 0, "{tag}");
+            assert_eq!(field(field(&v, "meshBroadcast"), "ok"), &OVal::Bool(sent), "{tag}: {}", v.stringify());
+        }
     }
 
     /// #844 item 3: a child at the root of its own checkout is reported by its builder id, its checkout label beside it (the label
