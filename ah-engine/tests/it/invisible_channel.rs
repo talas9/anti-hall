@@ -116,6 +116,8 @@ struct Scenario {
     speaks: usize,
     /// The Bash command of a tool-call scenario (`tool_name` Bash in the payload), or none.
     command: Option<&'static str>,
+    /// The key of the text a UserPromptSubmit scenario sends as its prompt ({chat} and {nonce} filled as in the files), or none.
+    prompt: Option<&'static str>,
     /// Extra setup on the laid-out home (its `proj` directory exists), or none.
     prep: Option<fn(&Path)>,
 }
@@ -167,6 +169,7 @@ fn scenarios() -> Vec<Scenario> {
             runs: 1,
             speaks: 1,
             command: Some("ah-engine mesh spawn fix/other -p \"also review PR #1450\""),
+            prompt: None,
             prep: Some(live_workspace),
         },
         // a DevSwarm child workspace with nothing reported: two blocks (devswarm_gates.cg_max_blocks), then the cap notice
@@ -178,9 +181,25 @@ fn scenarios() -> Vec<Scenario> {
             runs: 4,
             speaks: 3,
             command: None,
+            prompt: None,
             prep: None,
         },
-        Scenario { check: "session-banner", event: "SessionStart", files: vec![], env: vec![], runs: 1, speaks: 1, command: None, prep: None },
+        Scenario { check: "session-banner", event: "SessionStart", files: vec![], env: vec![], runs: 1, speaks: 1, command: None, prompt: None, prep: None },
+        // the engine's own trigger prompt after a clear, in the Orca chat it cleared: a block whose reason is the recap
+        Scenario {
+            check: "clear-recap",
+            event: "UserPromptSubmit",
+            files: vec![(
+                ".anti-hall/auto-rotate/recap-chat-aaaa1111.json",
+                r#"{"key":"chat-aaaa1111","sessionId":"s0","nonce":"0123456789abcdef","text":"the lamp is teal"}"#,
+            )],
+            env: vec![("ORCA_AGENT_SESSION_ID", "chat-aaaa1111"), ("ORCA_STRUCTURED_SESSION", "1"), ("CLAUDE_CODE_ENTRYPOINT", "orca")],
+            runs: 1,
+            speaks: 1,
+            command: None,
+            prompt: Some("clear_recap.trigger"),
+            prep: None,
+        },
         // a DevSwarm child past its context ceiling on a tool call (GH #1356 slice 2): the fresh context record ({MS} is now) makes the
         // mid-turn check give its finish order once, as PreToolUse additionalContext (the latch is armed by the first run)
         Scenario {
@@ -191,6 +210,7 @@ fn scenarios() -> Vec<Scenario> {
             runs: 2,
             speaks: 1,
             command: None,
+            prompt: None,
             prep: None,
         },
         // a Primary's send of new work to an archived workspace (GH #1129): held with a PreToolUse block reason
@@ -202,6 +222,7 @@ fn scenarios() -> Vec<Scenario> {
             runs: 1,
             speaks: 1,
             command: Some("ah-engine mesh send --to W1 --message-file m.md"),
+            prompt: None,
             prep: Some(archived_workspace),
         },
     ]
@@ -292,6 +313,9 @@ fn observe() -> (BTreeSet<Key>, BTreeSet<(String, String)>) {
             if let Some(cmd) = sc.command {
                 payload["tool_name"] = json!("Bash");
                 payload["tool_input"] = json!({"command": cmd});
+            }
+            if let Some(key) = sc.prompt {
+                payload["prompt"] = json!(defaults::render(key, &[("chat", &"chat-aaaa1111"), ("nonce", &"0123456789abcdef")]));
             }
             spoke = 0;
             for _ in 0..sc.runs {
