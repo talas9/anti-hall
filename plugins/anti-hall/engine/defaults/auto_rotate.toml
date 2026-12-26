@@ -389,7 +389,7 @@ doc = "The detail of a clear that was sent and not answered clearly."
 value = "no clear answer from Orca"
 
 [auto_rotate.owner_prompt]
-doc = "The prompt to a chat whose clear was given up: the chat is idle, so this makes it tell its owner, and name agents still running. When an agent ends later, that turn's Stop asks for the clear again (logic/auto-rotate.js). Placeholder: {path}."
+doc = "The prompt to a chat whose clear was given up: the chat is idle, so this makes it tell its owner, and name agents still running. When an agent ends later, that turn's Stop asks for the clear again. Placeholder: {path}."
 value = "anti-hall: this chat could not be cleared automatically. Do no other work. If agents of yours still run, first name them in one line and say to wait for them before /clear. Then end your reply with exactly this line: 📝 Handover saved: {path}. Type /clear in this chat's box, then send: Continue from the handover at {path}"
 
 [auto_rotate.op_id_arg]
