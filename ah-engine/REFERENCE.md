@@ -6430,7 +6430,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `tasklist_guard.details_ext` | `.md` |  |  | File extension of the tasklist-guard details file. |
 | `tasklist_guard.details_head` | `Task list and progress file: what to do` |  |  | First line of the tasklist-guard details file. |
 | `tasklist_guard.details_label` | `details: ` |  |  | Label of the last line of a tasklist-guard block: the file with the long instructions. |
-| `tasklist_guard.digest_no_tasks` | `Track work in the task list (titles: T-n [P0-3] title) and a fresh progress f...` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
+| `tasklist_guard.digest_no_tasks` | `A stop needs the tasks listed as T-n [P0-3] title and a fresh progress file.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
 | `tasklist_guard.env_path_vars` | `TMPDIR, ORCA_CHAT_SCRATCH_DIR` |  |  | Environment variables that name a directory: a Bash write to a path that starts with one of them is judged where it lands (a scratch folder outside the project counts nothing). Each must be in request_env.allow. An unknown variable still counts as a project file. |
 | `tasklist_guard.evidence_deferred_prefix` | `deferred_tools` |  |  | Prefix of the attachment type that lists deferred tools. |
 | `tasklist_guard.evidence_names` | `TaskCreate, TaskUpdate, TodoWrite, task_reminder` |  |  | Tool names, attachment types and prefixes that can make a transcript line evidence of task tools (the cheap pre-filter). |

@@ -576,7 +576,7 @@ doc = "The override of the tab-close block."
 value = "skip the host-command guard only on the owner's explicit instruction"
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	166655	1a21a22b940879864acf74abcf02e96bb05970b798bb41f3d5f9aa6f0a85cdf1
+task_guards.toml	166626	fe05602594914c48ddc81c1aeec8fe778a48bfcdbd393e378869c49193e24292
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -1855,7 +1855,7 @@ value = "{n} files changed but no tasks tracked."
 
 [tasklist_guard.digest_no_tasks]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "Track work in the task list (titles: T-n [P0-3] title) and a fresh progress file, or the stop is blocked."
+value = "A stop needs the tasks listed as T-n [P0-3] title and a fresh progress file."
 
 [tasklist_guard.why_no_tasks]
 doc = "Block reason when no task was tracked."
