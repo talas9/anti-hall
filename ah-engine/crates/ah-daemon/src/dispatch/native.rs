@@ -1213,6 +1213,53 @@ mod tests {
         (got, reasons.into_inner(), took)
     }
 
+    /// T-1207: a whole request past its deadline, as Claude and as Codex send it: the guards of a deploy script run by a relative path
+    /// still give their own answer, those of a harmless script are cut. The guards' answers are the test's own (held calls), so this
+    /// shows that they run, not what the shipped guards say about the command.
+    #[test]
+    fn past_the_deadline_the_guards_of_a_relative_deploy_script_still_answer() {
+        let dir = crate::testkit::TempDir::new("late-relative");
+        std::fs::create_dir_all(dir.0.join("tools")).unwrap();
+        std::fs::write(dir.0.join("tools/run.sh"), "firebase deploy --only functions\n").unwrap();
+        std::fs::write(dir.0.join("tools/look.sh"), "echo ok\n").unwrap();
+        let event = "PreToolUse";
+        let late = crate::deadline::ceiling_ms(event) + crate::defaults::num("diagnostics.deadline_grace_cap_ms") + 1000;
+        let scan = std::time::Duration::from_millis(20);
+        let guards = ["git-guard", "command-guard"];
+        for host in ["claude", "codex"] {
+            let m = Meta {
+                host: host.into(),
+                env: crate::reqenv::RequestEnv::from_pairs([("HOME", dir.0.to_str().unwrap()), ("PATH", "/usr/bin:/bin")]),
+                only: Some(guards.map(String::from).to_vec()),
+                ..meta()
+            };
+            let run = |script: &str| {
+                let mut p = json!({"session_id": format!("s-1207-{host}"), "cwd": dir.0, "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": format!("bash tools/{script}")}});
+                if host == "codex" {
+                    p["turn_id"] = "turn".into();
+                    p["model"] = "gpt".into();
+                }
+                crate::script::hold::set(&[("git", scan, Some(r#"{"block":"git verdict"}"#)), ("command", scan, Some(r#"{"block":"command verdict"}"#))]);
+                crate::deadline::begin(std::time::Instant::now() - std::time::Duration::from_millis(late));
+                crate::deadline::set_event(event);
+                let reasons = std::cell::RefCell::new(Vec::new());
+                let got = evaluate(&m, &p, &|_| false, &|e, _, _| {
+                    if let Some(r) = crate::budget::take_drop_reason() {
+                        reasons.borrow_mut().push(format!("{}:{r}", e.id));
+                    }
+                });
+                crate::deadline::end();
+                crate::script::hold::set(&[]);
+                (got, reasons.into_inner())
+            };
+            let (got, reasons) = run("run.sh");
+            assert!(guards.iter().all(|id| blocks(&got, id)) && reasons.is_empty(), "{host}: {got:?}, {reasons:?}");
+            let (got, reasons) = run("look.sh");
+            assert!(!guards.iter().any(|id| blocks(&got, id)), "{host}: a harmless script is let through: {got:?}");
+            assert_eq!(reasons, guards.map(|id| format!("{id}:hard_deadline")), "{host}");
+        }
+    }
+
     fn blocks(got: &[(String, Answer)], id: &str) -> bool {
         got.iter().any(|(i, a)| i == id && matches!(a, Answer::Decided(r, _) if r.code == Some(2)))
     }

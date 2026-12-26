@@ -1471,6 +1471,88 @@ mod tests {
         }
     }
 
+    /// T-1207: the hold reader finds a script run by a relative path from the payload's `cwd`. The copy of the call the deadline
+    /// code classifies dropped it, so a deploy run that way was read as a plain read: cut, and let through unchecked.
+    #[test]
+    fn a_deploy_script_run_by_a_relative_path_is_held_at_the_deadline() {
+        let dir = crate::testkit::TempDir::new("relative-deploy");
+        std::fs::create_dir_all(dir.0.join("tools")).unwrap();
+        std::fs::write(dir.0.join("tools/run.sh"), "firebase deploy --only functions\n").unwrap();
+        std::fs::write(dir.0.join("tools/look.sh"), "echo ok\n").unwrap();
+        let env = crate::reqenv::RequestEnv::capture();
+        crate::script::set_call_env(&env);
+        let call = |script: &str| serde_json::json!({"tool_name":"Bash", "cwd": dir.0, "tool_input":{"command":format!("bash tools/{script}")}});
+        let held = call("run.sh");
+        assert_eq!(crate::capcore::capacity_hold(&held, &env).as_deref(), Some("script:deploy"));
+        crate::script::set_call(&held);
+        for check in ["command", "git"] {
+            assert!(!crate::script::cut_at_deadline(check, "PreToolUse"), "{check} must not be cut for a held call");
+            assert!(matches!(crate::script::cut(check, "PreToolUse"), crate::checks::Verdict::Block(_)), "{check}");
+        }
+        crate::script::set_call(&call("look.sh"));
+        assert!(crate::script::cut_at_deadline("git", "PreToolUse"), "a harmless script is still a plain read");
+    }
+
+    /// T-1207: a relative script that can not be found (no folder, a relative or a wrong one) was not looked at, so it is held as unread
+    /// when the command looks risky; a harmless name, a module name, an absolute path and a script another one names are not.
+    #[test]
+    fn a_relative_script_without_a_usable_folder_is_held_only_when_risky() {
+        let rule = |cwd: Option<&str>, command: &str| {
+            let mut p = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":command}});
+            if let Some(dir) = cwd {
+                p["cwd"] = dir.into();
+            }
+            capacity_decide(&p).rule
+        };
+        for cwd in [None, Some("some/where"), Some("/nonexistent-1207")] {
+            for held in ["bash tools/deploy.sh", "./tools/deploy.sh"] {
+                assert_eq!(rule(cwd, held).as_deref(), Some("script-unread"), "{cwd:?}: {held}");
+            }
+            for pass in ["bash tools/list.sh", "python3 -m pytest tests/test_release.py", "bash /nonexistent-1207/deploy.sh"] {
+                assert_eq!(rule(cwd, pass), None, "{cwd:?}: {pass}");
+            }
+        }
+        let dir = crate::testkit::TempDir::new("unresolved-script");
+        std::fs::create_dir_all(dir.0.join("tools")).unwrap();
+        std::fs::write(dir.0.join("tools/deploy-check.sh"), ". ./no-lib.sh\necho ok\n").unwrap();
+        assert_eq!(rule(dir.0.to_str(), "bash tools/deploy-check.sh"), None, "it was read, and does nothing risky");
+    }
+
+    /// T-1207: an owner's `script.cwd_field` that is empty, names no field or names one that holds no directory falls back to the shipped
+    /// field, so the deploy script is still read and its guards are not cut. A field that does hold the directory is used.
+    #[test]
+    fn a_wrong_cwd_field_setting_cannot_unhold_a_relative_deploy_script() {
+        let dir = crate::testkit::TempDir::new("cwd-field");
+        std::fs::create_dir_all(dir.0.join("tools")).unwrap();
+        std::fs::write(dir.0.join("tools/run.sh"), "firebase deploy --only functions\n").unwrap();
+        let log = dir.0.join("log.jsonl");
+        std::fs::write(&log, "").unwrap();
+        let env = crate::reqenv::RequestEnv::capture();
+        crate::script::set_call_env(&env);
+        let key = "dispatch.capacity_hold";
+        let call = |field: &str| {
+            let mut p = serde_json::json!({"session_id":"s", "transcript_path":log, "tool_name":"Bash", "tool_input":{"command":"bash tools/run.sh"}});
+            p[field] = serde_json::json!(dir.0);
+            p
+        };
+        let mut got = Vec::new();
+        for (field, held_in) in [("", "cwd"), ("no_such_field", "cwd"), ("session_id", "cwd"), ("transcript_path", "cwd"), ("work_dir", "work_dir")] {
+            let mut cfg = defaults::shipped(key).to_json();
+            cfg["script"]["cwd_field"] = field.into();
+            defaults::set_overlay(&[(key, cfg)]);
+            let set = defaults::raw(key).get("script").map(|s| s.str_field("cwd_field"));
+            let p = call(held_in);
+            crate::script::set_call(&p);
+            let cut = ["command", "git"].map(|check| crate::script::cut_at_deadline(check, "PreToolUse"));
+            got.push((field, set, crate::capcore::capacity_hold(&p, &env), cut));
+        }
+        defaults::set_overlay(&[]);
+        for (field, set, rule, cut) in got {
+            assert_eq!(set, Some(field), "the owner's setting is in force");
+            assert_eq!((rule.as_deref(), cut), (Some("script:deploy"), [false, false]), "cwd_field = {field:?}");
+        }
+    }
+
     #[test]
     #[should_panic(expected = "unheld guard class: gh repo synthetic-write")]
     fn guard_class_drift_rejects_an_unheld_class() {

@@ -307,6 +307,26 @@ fn env_os<'a>(env: &'a crate::reqenv::RequestEnv, name: &str) -> Option<&'a std:
     Some(name).filter(|n| !n.is_empty()).and_then(|n| env.get(n)).map(std::ffi::OsStr::new)
 }
 
+/// The payload field the plugin ships as the call's working directory (`dispatch.capacity_hold` `script.cwd_field`), whatever the owner
+/// set: the field a kept copy of a call carries its directory in.
+pub fn shipped_cwd_field() -> &'static str {
+    cwd_field(defaults::shipped("dispatch.capacity_hold"))
+}
+
+fn cwd_field(cfg: &defaults::V) -> &'static str {
+    cfg.get("script").map(|s| s.str_field("cwd_field")).unwrap_or_default()
+}
+
+/// The directory a script named by a relative path is read from: the configured `script.cwd_field` of `payload`. T-1207: an owner's
+/// field that is empty, missing from the payload or holds no directory falls back to the shipped one, so a wrong name can not make a
+/// deploy script read as harmless. `None` when neither holds an absolute path.
+pub fn call_dir<'a>(cfg: &defaults::V, payload: &'a Value) -> Option<&'a str> {
+    let at = |field: &str| payload.get(field).and_then(Value::as_str).filter(|d| std::path::Path::new(d).is_absolute());
+    let (own, shipped) = (cwd_field(cfg), shipped_cwd_field());
+    let own_dir = if own == shipped { None } else { at(own).filter(|d| std::path::Path::new(d).is_dir()) };
+    own_dir.or_else(|| at(shipped))
+}
+
 /// [`capacity_hold`] with how it was decided. The rules match the raw command and the command read the way the shell reads it
 /// (#907: in-word quotes and backslashes gone, only an unquoted separator splits, the free text of a gh pr/issue/release command
 /// blanked); a git subcommand that is no known one (an alias, an external command) is held under its own rule.
@@ -430,11 +450,7 @@ pub fn capacity_decide_in(payload: &Value, env: &crate::reqenv::RequestEnv) -> D
         let rule = unknown.and_then(|u| u.get("rule")).and_then(|v| v.as_str()).unwrap_or_default();
         let lookup = unknown.and_then(|u| u.get("path_lookup")).and_then(|v| v.as_integer()) != Some(0);
         let path = env_os(env, unknown.and_then(|u| u.get("path_env")).and_then(|v| v.as_str()).unwrap_or_default());
-        let dirs = shellwords::dirs(
-            payload.get(cfg.get("script").and_then(|s| s.get("cwd_field")).and_then(|v| v.as_str()).unwrap_or_default()).and_then(Value::as_str),
-            &n.cds,
-            None,
-        );
+        let dirs = shellwords::dirs(call_dir(cfg, payload), &n.cds, None);
         let mut local: Vec<String> = Vec::new();
         let mut unresolved = false;
         for c in &n.unknown_cmds {
@@ -476,8 +492,9 @@ pub fn capacity_decide_in(payload: &Value, env: &crate::reqenv::RequestEnv) -> D
 /// scripts each one runs in turn (`script.depth` levels); a relative path is read from the payload's cwd and each directory the
 /// command `cd`s to, a leading `~` from `script.home_env`; the rules in `script.body_skip` are not matched in a script. Held under `script.rule_prefix` + the rule. A text script over
 /// `max_bytes` but within `script.scan_bytes` is matched as written by the `script.scan_rules`. A script that is still bigger, binary or
-/// unreadable is held under `script.rule_unread` only when the command is otherwise risky-looking (it matches `script.risky`); a
-/// path that is no file, or reading off (`max_bytes` 0), holds nothing.
+/// unreadable is held under `script.rule_unread` only when the command is otherwise risky-looking (it matches `script.risky`), and
+/// so is a relative one of the command itself that is not found from the call's directories (T-1207: the directory is missing or
+/// wrong). An absolute path that is no file, a script another one names, or reading off (`max_bytes` 0) holds nothing.
 #[allow(clippy::too_many_arguments)] // the request's environment joins the call, the config and the parsed command
 pub fn capacity_script(
     cfg: &defaults::V,
@@ -496,7 +513,7 @@ pub fn capacity_script(
     let raw_rules: Vec<&str> = sc.get("raw_rules").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
     let scan_rules: Vec<&str> = sc.get("scan_rules").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
     let home = env_os(env, text("home_env"));
-    let dirs = shellwords::dirs(payload.get(text("cwd_field")).and_then(Value::as_str), &n.cds, home);
+    let dirs = shellwords::dirs(call_dir(cfg, payload), &n.cds, home);
     let ro_home = env_os(env, &ncfg.ro_home);
     let compile = |pat: &str| regex::RegexBuilder::new(pat).case_insensitive(true).build().ok();
     let trusted: Vec<(&str, &str)> = sc
@@ -540,9 +557,11 @@ pub fn capacity_script(
         }
         // T-1181: a script in a place macOS guards (or on a volume) is opened off this thread; one that cannot be read there is
         // held under its own rule, whatever else the command names, so the call never counts as read-only
-        let guarded = shellwords::script_file(&path, &dirs, home)
+        let file = shellwords::script_file(&path, &dirs, home).map(|(full, _)| full);
+        unread |= depth == 0 && int("max_bytes") > 0 && shellwords::unresolved(&path, file.as_deref(), home);
+        let guarded = file
             .filter(|_| int("max_bytes") > 0)
-            .map(|(full, _)| std::fs::canonicalize(&full).unwrap_or(full))
+            .map(|full| std::fs::canonicalize(&full).unwrap_or(full))
             .filter(|real| crate::fsgate::place_of(real).is_some());
         let blocked = || {
             Some(Decision {

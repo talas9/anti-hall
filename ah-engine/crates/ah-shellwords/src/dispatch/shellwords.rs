@@ -2714,6 +2714,13 @@ pub fn script_file(path: &str, dirs: &[std::path::PathBuf], home: Option<&std::f
     found.filter(|(_, m)| m.is_file())
 }
 
+/// T-1207: whether the script `path` names is one nobody could look at: a relative path that was not found (`found` `None`) or was found
+/// only below a relative directory, which is this process's own and not the call's. A word that is no file name (`python3 -m pytest`: no
+/// `/` and no `.`), one the shell expands first, and an absolute path are none.
+pub fn unresolved(path: &str, found: Option<&std::path::Path>, home: Option<&std::ffi::OsStr>) -> bool {
+    path.contains(['/', '.']) && !path.contains(['$', '`']) && !found.map_or_else(|| tilde(path, home), std::path::Path::to_path_buf).is_absolute()
+}
+
 /// Reads the script at `path` (see [`script_file`]) when it is at most
 /// `cap` bytes (0 = never read), or as written when it is at most `scan` bytes.
 pub fn read_script(path: &str, dirs: &[std::path::PathBuf], home: Option<&std::ffi::OsStr>, cap: usize, scan: usize) -> Script {
@@ -3615,6 +3622,19 @@ mod tests {
         assert_eq!(read_script("big.sh", &ds, None, 50, 0), Script::Unread, "over the cap, no scan");
         assert!(matches!(read_script("big.sh", &ds, None, 50, 500), Script::Large(t) if t.ends_with("git push\n")), "within the scan cap");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_relative_script_nobody_could_look_at_is_unresolved() {
+        let home = std::ffi::OsString::from("/h");
+        for path in ["tools/x.sh", "./x", "x.sh"] {
+            assert!(unresolved(path, None, Some(&home)), "{path}");
+            assert!(unresolved(path, Some(std::path::Path::new("tools/x.sh")), None), "found below this process's own directory: {path}");
+            assert!(!unresolved(path, Some(std::path::Path::new("/w/tools/x.sh")), None), "{path}");
+        }
+        for path in ["/w/x.sh", "~/x.sh", "pytest", "$D/x.sh"] {
+            assert!(!unresolved(path, None, Some(&home)), "{path}");
+        }
     }
 
     #[test]
