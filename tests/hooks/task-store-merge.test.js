@@ -125,6 +125,19 @@ test('a moved-out record that cannot be put back is named by its path, and the t
   }
 });
 
+test('a moved-out record whose file is gone is not named', (t) => {
+  const { s, root, side } = movedOut(t, { ...sixth, owner: 'lane-a' });
+  s.update(root, { taskId: '2', status: 'in_progress' });
+  assert.notEqual(rows(s, root).find((r) => r.n === 6).keptAt, undefined);
+  fs.renameSync(side, side + '-gone');
+  const out = s.update(root, { taskId: '1', status: 'completed' });
+  assert.match(out, /next: T-6 \[P2\] job 6/);
+  assert.doesNotMatch(out, /older archive|read \//);
+  const made = s.create(root, sixth.subject);
+  assert.notEqual(made.id, null, made.out);
+  assert.doesNotMatch(made.out, /older archive|read \//);
+});
+
 test('the path of a moved-out record is still told after a clear', (t) => {
   const { s, root, file } = movedOut(t, { ...sixth, owner: 'lane-a' });
   s.update(root, { taskId: '2', status: 'in_progress' });

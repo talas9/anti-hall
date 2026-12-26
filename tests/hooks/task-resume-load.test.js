@@ -141,3 +141,26 @@ test('a saved row whose create never got a result is still there after a clear; 
   next.create(root, 'T-9 [P1] new');
   assert.deepEqual(live(next, root).map((r) => r.title).filter((x) => x !== 'new'), ['Paint the garden fence']);
 });
+
+test('a saved row without a priority is ordered with the default one, and that subject loads it', (t) => {
+  const none = { n: 1, p: null, title: 'Paint the garden fence' };
+  for (const [state, resume, asked] of [['window', true, 'T-9 [P1] new'], ['backlog', true, 'T-1 [P1] new'], ['window', false, 'T-1 [P1] new'], ['window', true, 'paint the garden fence']]) {
+    const s = scratch(t), root = s.repo('repo');
+    s.seed(root, [{ ...none, state }], { resumed: resume });
+    const out = said(s.create(root, asked).out), want = 'T-1 [P1] Paint the garden fence';
+    assert.ok(out.includes('TaskCreate subject="' + want + '"'), out);
+    assert.ok(!out.split('TaskCreate').slice(1).join('').includes('[P<'), out);
+    assert.equal(s.create(root, want).id, '1');
+    assert.deepEqual(live(s, root).map((r) => [r.n, r.p, r.id]), [[1, 1, '1']]);
+  }
+});
+
+test('a long saved title sent without its number, in other letter case, is answered with the whole subject', (t) => {
+  const title = 'Sort the archive boxes by year and '.padEnd(84, 'x'), want = 'T-1 [P1] ' + title;
+  assert.equal(title.length, 84);
+  const { s, root } = resumed(t, [{ n: 1, p: 1, title }]);
+  const out = said(s.create(root, title.toLowerCase()).out);
+  assert.ok(out.includes('TaskCreate subject="' + want + '"'), out);
+  assert.doesNotMatch(out, /rest in description/);
+  assert.equal(s.create(root, want).id, '1');
+});

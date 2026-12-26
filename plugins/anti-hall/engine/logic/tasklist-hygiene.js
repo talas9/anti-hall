@@ -40,6 +40,8 @@ function twNorm(s) {
   return t.replace(jx.re('task_window.title_end_re'), '') || t;
 }
 function twSubject(n, p, title) { return twR('subject_form', { n: String(n), p: p === null ? twC('p_unknown') : String(p), title: title }); }
+// The subject a create loads saved row `it` with. A row without a priority is given the default one: the unknown slot is no valid subject.
+function twLoadSubject(it) { return twSubject(it.n, it.p === null ? ah.cfgNum('task_guard.priority_default_rank') : it.p, it.title); }
 
 // The title of a malformed subject (its id and tags removed) and the priority its tag names, if a valid one. A bare leading
 // P0-P3 counts as the tag when there is none; one that disagrees with the tag stays in the title.
@@ -126,13 +128,14 @@ function twSuggest(st, live, raw, keep, ownId, hint) {
   // a rename keeps its own number, priority and title as asked: only a create (or an unnumbered task) reads a saved row
   var titles = [twNorm(full.title)], saved = keep === null ? twSavedAs(st, live, titles, ownId) : null;
   var n = keep;
-  if (saved !== null) { n = saved.n; p = saved.p; }
+  if (saved !== null) { n = saved.n; if (saved.p !== null) p = saved.p; }
   if (n === null) {
     var carried = twCarried(raw);
     if (carried !== null && !twFreeFor(st, live, carried, titles, ownId)) carried = null;
     n = hint(twNextN(st, live), titles[0], carried);
   }
-  var title = twFit(saved !== null ? saved.title : full.title, n, p);
+  // a saved title is never shortened: only the whole one loads its row
+  var title = saved !== null ? saved.title : twFit(full.title, n, p);
   return { n: n, p: p, title: title, full: full.title, cut: twNorm(title) !== twNorm(full.title) };
 }
 
@@ -192,10 +195,10 @@ function twDriftWhat(missing) {
 // subject `next`, under a free number, for a task that is none of them. `held` (optional): the saved row that has the number the create
 // asked for; one that is not among `missing` (it waits in the backlog) is named too.
 function twDrift(st, liveN, missing, action, next, held) {
-  var subs = missing.map(function (it) { return twSubject(it.n, it.p, it.title); });
+  var subs = missing.map(twLoadSubject);
   var more = subs.length > 1 ? twR('drift_more', { list: subs.slice(1).map(function (s) { return twR('drift_quoted', { subject: s }); }).join(twC('drift_sep')) }) : '';
   var line = [twR('instead_drift', { subject: subs[0], more: more })];
-  if (held && !held.id && missing.indexOf(held) < 0) line.push(twR('drift_held', { n: String(held.n), subject: twSubject(held.n, held.p, held.title) }));
+  if (held && !held.id && missing.indexOf(held) < 0) line.push(twR('drift_held', { n: String(held.n), subject: twLoadSubject(held) }));
   line.push(twR('drift_next', { next: next }));
   var refusal = twBlock(action, twDriftWhat(missing), line.join(' '), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st, liveN)]);
   refusal.keepInstead = true; // T-1184: the saved subject is read in the line itself, whole
@@ -220,7 +223,7 @@ function twDupSaved(st, it, live, session, what, next) {
       : it.state === twStates().backlog && it.createdBy === session ? twR('instead_existing_waiting', { n: String(it.n) }) : twR('instead_existing', { skill: twC('reconcile_skill') });
     step += ' ' + other;
   } else if (!(twUnconfirmed(it) && !twExpired(it, ah.clock.now()))) {
-    step = twR('instead_dup_saved', { subject: twSubject(it.n, it.p, it.title) }) + ' ' + other;
+    step = twR('instead_dup_saved', { subject: twLoadSubject(it) }) + ' ' + other;
   }
   var refusal = twBlock('block_dup', what, step === null ? twR('instead_create', { subject: next }) : step);
   refusal.keepInstead = step !== null; // the saved subject is read in the line itself, whole
@@ -361,12 +364,12 @@ function twReadopt(st, sp, p, sid, live) {
 }
 
 // The notices that name where the full record of a row is, when it could not be put back: with the order to load the row (`top`), else once
-// a create loaded it.
+// a create loaded it. A record that is gone is not named.
 function twKeptNotes(st, top) {
   var out = [];
   st.tasks.forEach(function (it) {
     if (!it.keptAt || it.archived === true || (it !== top && !it.id)) return;
-    if (it.keptTold !== true) out.push({ what: twR('what_kept', { n: String(it.n) }), instead: twR('instead_kept', { path: it.keptAt }), keepInstead: true, once: false });
+    if (it.keptTold !== true && ah.fs.kind(it.keptAt) !== null) out.push({ what: twR('what_kept', { n: String(it.n) }), instead: twR('instead_kept', { path: it.keptAt }), keepInstead: true, once: false });
     if (it.id) { delete it.keptAt; delete it.keptTold; } else it.keptTold = true;
   });
   return out;
@@ -1173,7 +1176,7 @@ function twPreRun(p, tool, inp, box) {
     var priorTop = mine === null && ah.settings.bool('task_window.priority_setting') ? twTop(st, pr.n) : null;
     var priorityNote = priorTop !== null && priorTop.p < pr.p ? twR('what_order', { n: String(pr.n), p: String(pr.p), bn: String(priorTop.n), bp: String(priorTop.p) }) + ' ' +
       (twHeld(st, open, agents, p.session_id, sid !== p.session_id) >= size ? twR('instead_order_wait', { bn: String(priorTop.n) })
-        : twOwnedElsewhere(priorTop, p.session_id) && !priorTop.id ? twR('instead_order_saved', { subject: twSubject(priorTop.n, priorTop.p, priorTop.title) }) : twR('instead_order')) : '';
+        : twOwnedElsewhere(priorTop, p.session_id) && !priorTop.id ? twR('instead_order_saved', { subject: twLoadSubject(priorTop) }) : twR('instead_order')) : '';
     if (twRank(st, open, agents, p.session_id, sid !== p.session_id)) dirty = true;
     var count = twWindowCount(st, open, agents, sid !== p.session_id);
     var waitingBlocked = mine !== null && mine.state === S.blocked;
@@ -1308,7 +1311,7 @@ function twPost(p, tool, inp, notices) {
     if (projectionNotice !== null) notices.push(projectionNotice);
     if (top === null) return '';
     twMetric('slot_free');
-    return twSubject(top.n, top.p, top.title);
+    return twLoadSubject(top);
   } finally { ah.state.unlock(lock); }
 }
 
