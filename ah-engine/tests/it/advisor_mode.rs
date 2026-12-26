@@ -126,6 +126,54 @@ fn plan_blocked_once_without_advisor_this_task() {
     assert_eq!(run("advisor-guard", &[], &other), 0, "an ordinary file is not a plan");
 }
 
+/// The shipped prompts that start a cleared session (auto_rotate.resume_prompt and every role of resume_prompts), with a recap below.
+fn resume_prompts() -> Vec<String> {
+    let t: toml::Table = toml::from_str(&std::fs::read_to_string(plugin().join("engine/defaults/auto_rotate.toml")).unwrap()).unwrap();
+    let mut all = vec![t["auto_rotate"]["resume_prompt"]["value"].as_str().unwrap().to_string()];
+    all.extend(t["auto_rotate"]["resume_prompts"]["value"].as_table().unwrap().values().map(|v| v.as_str().unwrap().to_string()));
+    assert!(all.len() > 2);
+    all.iter().map(|p| format!("{p}\n\nYou: please fix the lamp\nAnswer: done")).collect()
+}
+
+/// A cleared session has a new transcript whose only prompt is the engine's: it starts a turn for the plan rule, and an advisor call counts.
+#[test]
+fn the_resume_prompt_of_a_cleared_session_starts_a_turn_for_the_plan_rule() {
+    for (i, text) in resume_prompts().iter().enumerate() {
+        for (shape, content) in [("text", json!(text)), ("blocks", json!([{"type": "text", "text": text}]))] {
+            let name = format!("clr-{i}-{shape}");
+            let resume = json!({"type": "user", "message": {"role": "user", "content": content}}).to_string();
+            let tp = transcript(&name, &[&resume, WORK]);
+            let exit = |plan: &str| {
+                let mut p = tool(&name, &tp, "PreToolUse", "ExitPlanMode", json!({"plan": plan}));
+                p["tools"] = json!(["Bash", "advisor"]);
+                p
+            };
+            assert_eq!(run("advisor-guard", &[], &exit("x")), 2, "{name}: a plan with no advisor call since the clear");
+            let tp2 = transcript(&format!("{name}-asked"), &[&resume, ADVISOR, WORK]);
+            let mut asked = tool(&format!("{name}-asked"), &tp2, "PreToolUse", "ExitPlanMode", json!({"plan": "x"}));
+            asked["tools"] = json!(["Bash", "advisor"]);
+            assert_eq!(run("advisor-guard", &[], &asked), 0, "{name}: the advisor was called since the clear");
+        }
+    }
+}
+
+/// Another agent's message still starts no turn, and Codex runs no advisor guard, so its resume prompt needs no turn.
+#[test]
+fn a_teammate_message_starts_no_turn_and_codex_has_no_advisor_guard() {
+    let mail = json!({"type": "user", "message": {"role": "user", "content": "<teammate-message from=\"a\">go</teammate-message>"}}).to_string();
+    let tp = transcript("clr-mail", &[&mail, WORK]);
+    let mut exit = tool("clr-mail", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": "x"}));
+    exit["tools"] = json!(["Bash", "advisor"]);
+    assert_eq!(run("advisor-guard", &[], &exit), 0);
+    let t: toml::Table = toml::from_str(&std::fs::read_to_string(plugin().join("engine/defaults/dispatch.toml")).unwrap()).unwrap();
+    let hosts = |host: &str| {
+        let rows = t["dispatch"].as_table().unwrap().iter().filter(|(k, _)| k.starts_with(&format!("hooks_{host}_")));
+        rows.filter(|(_, v)| v["value"].to_string().contains("\"advisor-guard\"")).count()
+    };
+    assert!(hosts("claude") > 0);
+    assert_eq!(hosts("codex"), 0);
+}
+
 #[test]
 fn plan_allowed_after_advisor_off_and_stop() {
     let tp = transcript("plan3", &[USER, ADVISOR, WORK]);
