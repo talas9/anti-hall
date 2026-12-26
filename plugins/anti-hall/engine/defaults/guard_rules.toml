@@ -151,6 +151,7 @@ value = [
   { id = "merge_gate.msg", setting = "", tier = "skill", source = "merge_gate.msg_what" },
   { id = "edit_guard.launcher", setting = "", tier = "skill", source = "edit_guard.msg_launcher_what" },
   { id = "edit_guard.read_only", setting = "", tier = "skill", source = "edit_guard.msg_read_only_what" },
+  { id = "edit_guard.read_only_bash", setting = "", tier = "skill", source = "edit_guard.msg_read_only_bash_what" },
   { id = "edit_guard.cap", setting = "", tier = "skill", source = "edit_guard.msg_cap_what" },
   { id = "transcript_protect.write", setting = "guards.transcriptProtect", tier = "skill", source = "transcript_protect.msg_what" },
   { id = "transcript_protect.record_write", setting = "guards.transcriptProtect", tier = "skill", source = "transcript_protect.record_msg_what" },
