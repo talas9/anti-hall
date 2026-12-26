@@ -5610,11 +5610,7 @@ fn a_task_owned_by_a_running_agents_launch_name_is_not_unattended() {
         task_file(&h, SID, json!({"id": "1", "subject": "Ship the gauge", "status": "in_progress", "owner": owner, "blockedBy": []}));
         working_session(&h, n, reads(n - 5 * MIN, 2, "r"));
         running_sub(&h, SID, n + 16 * MIN, 1);
-        std::fs::write(
-            h.join(format!(".claude/projects/p/{SID}/subagents/agent-w1.meta.json")),
-            r#"{"description":"gate worker","name":"fixer-a"}"#,
-        )
-        .unwrap();
+        std::fs::write(h.join(format!(".claude/projects/p/{SID}/subagents/agent-w1.meta.json")), r#"{"description":"gate worker","name":"fixer-a"}"#).unwrap();
         let mut st = State::default();
         ticks(&h, &mut st, &[n, n + 16 * MIN, n + 17 * MIN]);
         assert_eq!((agent(&st, "w1").name.as_str(), agent(&st, "w1").alias.as_str()), ("gate worker", "fixer-a"));

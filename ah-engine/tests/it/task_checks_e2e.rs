@@ -1940,7 +1940,8 @@ fn a_resumed_handover_is_asked_at_the_first_stop_and_only_a_line_of_its_own_veri
         std::fs::write(home.join("h.md"), body).unwrap();
         std::fs::write(home.join(".anti-hall/handover-resume-state-s1.json"), serde_json::json!({"handoverFile": home.join("h.md")}).to_string()).unwrap();
         std::fs::write(w.path("t.jsonl"), "").unwrap();
-        let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
+        let payload =
+            serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
         let out = stop_run(&w, "tasklist-guard", &payload).1;
         assert_eq!(out.contains("add the line `resume-verified: <time> -- <summary>` to ~/h.md"), asked, "{tag}: {out}");
         assert!(!stop_run(&w, "tasklist-guard", &payload).1.contains("not verified"), "{tag}: asked once");
@@ -1956,19 +1957,29 @@ fn a_session_that_just_resumed_a_handover_is_not_told_that_none_was_saved() {
         if let Some(age) = age_ms {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
             std::fs::write(w.path("h.md"), "resume-verified: ok\n").unwrap();
-            std::fs::write(w.path("home/.anti-hall/handover-resume-state-s1.json"), serde_json::json!({"handoverFile": w.path("h.md"), "ts": now - age}).to_string()).unwrap();
+            std::fs::write(
+                w.path("home/.anti-hall/handover-resume-state-s1.json"),
+                serde_json::json!({"handoverFile": w.path("h.md"), "ts": now - age}).to_string(),
+            )
+            .unwrap();
         }
         let edit = |n: u32| serde_json::json!({"type": "assistant", "timestamp": iso_ago(60_000 - n as u64), "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "Edit", "input": {"file_path": format!("{}/f{n}.js", cwd.display())}}]}});
         std::fs::write(w.path("t.jsonl"), format!("{}\n{}\n{}\n", edit(1), edit(2), edit(3))).unwrap();
         let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": cwd, "transcript_path": w.path("t.jsonl")}).to_string();
         let out = stop_run(&w, "tasklist-guard", &payload).1;
-        assert_eq!(w.path("home/.anti-hall").read_dir().unwrap().filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().contains("handover-advisory")), told, "{tag}: {out}");
+        assert_eq!(
+            w.path("home/.anti-hall").read_dir().unwrap().filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().contains("handover-advisory")),
+            told,
+            "{tag}: {out}"
+        );
     }
 }
 
 #[test]
 fn a_write_through_a_scratch_variable_is_no_project_work_and_other_variables_still_count() {
-    for (tag, target, in_project, blocked) in [("scratch", "$ORCA_CHAT_SCRATCH_DIR", false, false), ("into-project", "$ORCA_CHAT_SCRATCH_DIR", true, true), ("unknown", "$SOMEWHERE", false, true)] {
+    for (tag, target, in_project, blocked) in
+        [("scratch", "$ORCA_CHAT_SCRATCH_DIR", false, false), ("into-project", "$ORCA_CHAT_SCRATCH_DIR", true, true), ("unknown", "$SOMEWHERE", false, true)]
+    {
         let w = World::new(&format!("env-path-{tag}"));
         let cwd = std::fs::canonicalize(w.path("proj")).unwrap();
         let scratch = if in_project { cwd.join("out") } else { std::path::PathBuf::from("/opt/scratch-folder") };
@@ -2003,7 +2014,13 @@ fn the_details_file_keeps_the_counted_list_the_short_message_may_cut() {
     let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": cwd, "transcript_path": w.path("t.jsonl")}).to_string();
     let out = stop_run(&w, "tasklist-guard", &payload).1;
     let dir = w.path("home/.anti-hall");
-    let details = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).filter(|e| e.path().is_dir()).flat_map(|e| std::fs::read_dir(e.path()).unwrap().filter_map(Result::ok)).map(|e| read(&e.path())).collect::<String>();
+    let details = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .flat_map(|e| std::fs::read_dir(e.path()).unwrap().filter_map(Result::ok))
+        .map(|e| read(&e.path()))
+        .collect::<String>();
     assert!(details.contains("file_number_3/module.js"), "{out}\n{details}");
 }
 

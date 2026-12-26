@@ -466,9 +466,7 @@ fn behind(new: &serde_json::Value, old: &serde_json::Value) -> bool {
     let (new, old) = (&new["data"], &old["data"]);
     defaults::raw("statusline.usage_snapshot_map").as_array().unwrap_or_default().iter().any(|row| {
         let (pct, resets) = (row.str_field("pct"), row.str_field("resets"));
-        new.get(resets).is_some()
-            && new.get(resets) == old.get(resets)
-            && new[pct].as_f64().zip(old[pct].as_f64()).is_some_and(|(n, o)| n < o)
+        new.get(resets).is_some() && new.get(resets) == old.get(resets) && new[pct].as_f64().zip(old[pct].as_f64()).is_some_and(|(n, o)| n < o)
     })
 }
 

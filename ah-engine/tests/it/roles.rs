@@ -630,10 +630,8 @@ fn the_guard_reads_quoted_text_as_text_and_a_quoted_script_as_a_call() {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }
     // T-1177: a body `cat` only writes to a file is text (roles.file_text_*)
-    for cmd in [
-        "cat > docs/x.md <<'EOF'\nrun ah-engine devswarm archive --id 1 to archive\nEOF",
-        "cat >> docs/x.md <<EOF\nuse ah-engine devswarm archive\nEOF",
-    ] {
+    for cmd in ["cat > docs/x.md <<'EOF'\nrun ah-engine devswarm archive --id 1 to archive\nEOF", "cat >> docs/x.md <<EOF\nuse ah-engine devswarm archive\nEOF"]
+    {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
     }
     // #1289 fail closed: every other heredoc body is judged; so is one of `tee`, one the line runs afterwards, an unquoted one

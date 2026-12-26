@@ -489,19 +489,11 @@ fn evidence(a: &Agent, sig: &str, f: &super::Flag, now: u64, why: &str) -> (Stri
     } else if spent > 0 && a.progress == f.base_progress {
         // T-1189: the age of the last outcome, never the age of the flag (a flag raised this tick read "0s ago")
         let outcome_age = now.saturating_sub(last_outcome_ms(a));
-        let last = if a.progress > 0 && outcome_age >= min_ms {
-            defaults::fill(ef.str_field("waste_last"), &[("age", &age(outcome_age))])
-        } else {
-            String::new()
-        };
+        let last =
+            if a.progress > 0 && outcome_age >= min_ms { defaults::fill(ef.str_field("waste_last"), &[("age", &age(outcome_age))]) } else { String::new() };
         parts.push(defaults::fill(
             ef.str_field("waste"),
-            &[
-                ("tokens", &tokens(spent)),
-                ("cache_pct", &super::lim("cache_read_pct")),
-                ("last", &last),
-                ("outcomes", &a.progress),
-            ],
+            &[("tokens", &tokens(spent)), ("cache_pct", &super::lim("cache_read_pct")), ("last", &last), ("outcomes", &a.progress)],
         ));
     }
     if super::signals::waiting_on_ci(a) {
