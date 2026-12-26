@@ -170,6 +170,11 @@ function decideInner(p) {
   var planPath = cwd === '' ? '' : ah.path.join(cwd, ah.cfg('ship_it.plan_file'));
   var planAbs = cwd === '' ? '' : ah.path.join(cwdAbs, ah.cfg('ship_it.plan_file'));
   var planExists = planAbs !== '' && ah.fs.isFile(planAbs);
+  // a call from a subfolder: the plan in the repository root counts too
+  if (!planExists && planAbs !== '') {
+    var rootPlan = ah.path.join(ah.project.repoRoot(cwdAbs) || cwdAbs, ah.cfg('ship_it.plan_file'));
+    if (ah.fs.isFile(rootPlan)) { planAbs = rootPlan; planPath = rootPlan; planExists = true; }
+  }
   var risky = code.filter(isHardRisk);
   if (risky.length && !planExists) {
     return {

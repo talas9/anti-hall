@@ -219,9 +219,31 @@ fn task_lock(dir: &Path, name: &str) -> Result<Lock> {
     Lock::acquire(&anchor, &path)
 }
 
-fn check_index_owner(rec: &Value, owner: &str) -> Result<()> {
+/// Whether `claim`, the store path that claimed a native list, is the same session's store in a linked worktree of the repository `root`.
+/// The session's one store is in the main checkout, so that claim is taken over; every other one is foreign. `parts` is the store's path
+/// below its project root.
+fn worktree_claim(claim: &str, root: &Path, parts: &[&str]) -> bool {
+    let claim = Path::new(claim);
+    let Some(worktree) = claim.ancestors().nth(parts.len()) else { return false };
+    if parts.iter().fold(worktree.to_path_buf(), |path, part| path.join(part)) != claim {
+        return false;
+    }
+    let layout = defaults::raw("task_window.git_layout");
+    let entry = defaults::text("taskkit.git_entry");
+    let max = defaults::num("taskstate.store_file_max_bytes");
+    let Ok(link) = read(&worktree.join(entry), max) else { return false };
+    let Some(dir) = link.strip_prefix(layout.str_field("link_prefix")).map(|d| worktree.join(d.trim())) else { return false };
+    let Ok(common) = read(&dir.join(layout.str_field("common_file")), max) else { return false };
+    match (std::fs::canonicalize(dir.join(common.trim())), std::fs::canonicalize(root.join(entry))) {
+        (Ok(shared), Ok(main)) => shared == main,
+        _ => false,
+    }
+}
+
+/// `owners`: this store, then the claim it takes over, if any.
+fn check_index_owner(rec: &Value, owners: &[String]) -> Result<()> {
     if let Some(saved) = rec.get("metadata").and_then(|m| m.get(defaults::text("task_window.native_store_owner_field")))
-        && saved.as_str() != Some(owner)
+        && !owners.iter().any(|owner| saved.as_str() == Some(owner.as_str()))
     {
         return Err("foreign_store".into());
     }
@@ -237,9 +259,9 @@ fn check_unowned_pending(rec: &Value) -> Result<()> {
     Ok(())
 }
 
-fn check_index_session(rec: &Value, owner: &str, session: &str) -> Result<()> {
-    check_index_owner(rec, owner)?;
-    if rec.get("metadata").and_then(|m| m.get(defaults::text("task_window.native_store_owner_field"))).and_then(Value::as_str) != Some(owner)
+fn check_index_session(rec: &Value, owners: &[String], session: &str) -> Result<()> {
+    check_index_owner(rec, owners)?;
+    if rec.get("metadata").and_then(|m| m.get(defaults::text("task_window.native_store_owner_field"))).is_none()
         || rec.get("metadata").and_then(|m| m.get("createdBy")).and_then(Value::as_str) != Some(session)
     {
         return Err(native_message("task_not_owned").into());
@@ -247,7 +269,7 @@ fn check_index_session(rec: &Value, owner: &str, session: &str) -> Result<()> {
     check_unowned_pending(rec)
 }
 
-fn archive_index(dir: &Path, archive_dir: &Path, id: &str, backlog_re: &regex::Regex, owner: &str, session: &str) -> Result<()> {
+fn archive_index(dir: &Path, archive_dir: &Path, id: &str, backlog_re: &regex::Regex, owners: &[String], session: &str) -> Result<()> {
     let name = format!("{id}{}", defaults::text("taskstate.store_file_suffix"));
     let path = safe_join(dir, &[&name], false)?;
     let lock = task_lock(dir, &name)?;
@@ -256,7 +278,7 @@ fn archive_index(dir: &Path, archive_dir: &Path, id: &str, backlog_re: &regex::R
     if !rec.get("subject").and_then(Value::as_str).is_some_and(|s| backlog_re.is_match(s)) {
         return Err(native_message("index_changed").into());
     }
-    check_index_session(&rec, owner, session)?;
+    check_index_session(&rec, owners, session)?;
     lock.refresh()?;
     archive(archive_dir, &path, &raw)
 }
@@ -316,8 +338,15 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
     let list_lock = Lock::acquire(&anchor, &safe_join(&dir, &[&lock_name], false)?)?;
     let owner = std::fs::canonicalize(store_path).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
     let owner_file = safe_join(&dir, &[defaults::text("task_window.native_owner_file")], false)?;
-    if owner_file.exists() && read(&owner_file, defaults::num("task_window.store_max_bytes"))? != owner {
-        return Err("foreign_store".into());
+    let mut owners = vec![owner.clone()];
+    if owner_file.exists() {
+        let claim = read(&owner_file, defaults::num("task_window.store_max_bytes"))?;
+        if claim != owner {
+            if !worktree_claim(&claim, root, &parts) {
+                return Err("foreign_store".into());
+            }
+            owners.push(claim);
+        }
     }
     let suffix = defaults::text("taskstate.store_file_suffix");
     let backlog_re = regex::Regex::new(defaults::text("task_window.backlog_re")).map_err(|e| e.to_string())?;
@@ -342,8 +371,8 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
         high = high.max(numeric_id(name)?);
         let rec: Value = serde_json::from_str(&read(&entry.path(), defaults::num("taskstate.store_file_max_bytes"))?).map_err(|e| e.to_string())?;
         if rec.get("subject").and_then(Value::as_str).is_some_and(|s| backlog_re.is_match(s)) {
-            check_index_owner(&rec, &owner)?;
-            index_mutable = check_index_session(&rec, &owner, session).is_ok();
+            check_index_owner(&rec, &owners)?;
+            index_mutable = check_index_session(&rec, &owners, session).is_ok();
             if index.replace(name.to_string()).is_some() {
                 return Err(native_message("duplicate_index").into());
             }
@@ -530,7 +559,7 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
     if let Some(subject) = plan.backlog {
         // TaskList sorts by native ID. Move an older index behind a newly promoted work row without renumbering task subjects.
         if index.as_deref().map(numeric_id).transpose()?.is_some_and(|id| id < work_high) {
-            archive_index(&dir, archive_dir, index.as_deref().ok_or(native_message("index_missing"))?, &backlog_re, &owner, session)?;
+            archive_index(&dir, archive_dir, index.as_deref().ok_or(native_message("index_missing"))?, &backlog_re, &owners, session)?;
             index = None;
         }
         let id = match index {
@@ -553,7 +582,7 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
             return Err(native_message("index_changed").into());
         }
         if path.exists() {
-            check_index_session(&rec, &owner, session)?;
+            check_index_session(&rec, &owners, session)?;
         }
         rec["subject"] = json!(subject);
         if rec.get("metadata").is_none() {
@@ -567,7 +596,7 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
         Ok(json!({"ok":true,"removed":removed,"restored":restored,"unavailable":unavailable,"backlogId":id}))
     } else {
         if let Some(id) = index {
-            archive_index(&dir, archive_dir, &id, &backlog_re, &owner, session)?;
+            archive_index(&dir, archive_dir, &id, &backlog_re, &owners, session)?;
         }
         Ok(json!({"ok":true,"removed":removed,"restored":restored,"unavailable":unavailable,"backlogId":null}))
     }
@@ -816,6 +845,38 @@ mod tests {
         assert_eq!(std::fs::read_to_string(f.native.join("7.json")).unwrap(), summary_before);
         assert_eq!(std::fs::read_to_string(f.native.join(".highwatermark")).unwrap(), "7");
         assert!(!f.native.join(".lock.lock").exists());
+    }
+    /// The store moved from a linked worktree to the main checkout: its claim and its backlog index are taken over.
+    #[test]
+    fn native_window_projection_takes_over_the_claim_of_a_linked_worktree() {
+        let f = Fixture::new("worktree-claim");
+        let (git, worktree) = (f.root.join("proj/.git/worktrees/wt"), f.root.join("wt"));
+        let old = worktree.join(".anti-hall/tasks/store/s1.json");
+        std::fs::create_dir_all(&git).unwrap();
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(worktree.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
+        std::fs::write(git.join("commondir"), "../..\n").unwrap();
+        std::fs::copy(&f.store, &old).unwrap();
+        let old = std::fs::canonicalize(&old).unwrap().to_string_lossy().into_owned();
+        let owner_file = f.native.join(defaults::text("task_window.native_owner_file"));
+        std::fs::write(&owner_file, &old).unwrap();
+        f.native("6", "T-6 [P1] later");
+        let field = defaults::text("task_window.native_store_owner_field");
+        let mut index = json!({"id":"7","subject":"T-∞ Backlog: 2 tasks","status":"pending","blocks":[],"blockedBy":[],"metadata":{"createdBy":"s1"}});
+        index["metadata"][field] = json!(old);
+        std::fs::write(f.native.join("7.json"), index.to_string()).unwrap();
+        let result = f.run(json!({"remove":[{"id":"6","subject":"T-6 [P1] later"}],"backlog":"T-∞ Backlog: 1 task"})).unwrap();
+        assert_eq!(result["removed"], json!(["6"]));
+        assert_eq!(result["backlogId"], "7");
+        let owner = std::fs::canonicalize(&f.store).unwrap().to_string_lossy().into_owned();
+        assert_eq!(std::fs::read_to_string(&owner_file).unwrap(), owner);
+        let index: Value = serde_json::from_str(&std::fs::read_to_string(f.native.join("7.json")).unwrap()).unwrap();
+        assert_eq!(index["metadata"][field], json!(owner));
+        // a worktree of another repository is still foreign
+        std::fs::create_dir_all(f.root.join("other/.git")).unwrap();
+        std::fs::write(git.join("commondir"), f.root.join("other/.git").to_string_lossy().as_ref()).unwrap();
+        std::fs::write(&owner_file, &old).unwrap();
+        assert_eq!(f.run(json!({"remove":[],"backlog":null})).unwrap_err(), "foreign_store");
     }
     #[test]
     fn native_window_no_index_declines_unproven_shared_tasks_before_removal() {

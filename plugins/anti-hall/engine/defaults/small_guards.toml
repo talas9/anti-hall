@@ -311,7 +311,7 @@ doc = "Where the opt-in switch is read from (guards.shipitGate, default off)."
 value = { section = "guards", key = "shipitGate", env = "ANTIHALL_SHIPIT_GATE", aliases = [], option = "guards_shipit_gate", default = false }
 
 [ship_it.plan_file]
-doc = "Name of the plan file looked for in the working directory."
+doc = "Name of the plan file looked for in the working directory, then in the repository root."
 value = "PLAN.md"
 
 [ship_it.hard_risk]

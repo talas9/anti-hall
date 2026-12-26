@@ -1276,7 +1276,7 @@ value = "{n} files changed but no tasks tracked."
 
 [tasklist_guard.digest_no_tasks]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "Track work in the task list and a fresh progress file, or the stop is blocked."
+value = "Track work in the task list (titles: T-n [P0-3] title) and a fresh progress file, or the stop is blocked."
 
 [tasklist_guard.why_no_tasks]
 doc = "Block reason when no task was tracked."
@@ -2245,6 +2245,10 @@ doc = "Longest title the guard quotes in an expected form (UTF-16 units); longer
 value = 50
 min = 8
 
+[task_window.title_end_re]
+doc = "Regex source of the closing punctuation left out when two task titles are compared (letter case and repeated spaces are left out too). A create loads a saved task only when the number and the title so compared agree. Signs that carry meaning (`C#`, `C++`, a closing bracket) are not in it."
+value = '[\s.,;:!?…]+$'
+
 [task_window.suggest_title_max]
 doc = "Longest title (UTF-16 units) kept in the ready-to-paste subject a refused TaskCreate or rename is told to use. The title is also cut, at a word end, so the whole subject stays within handover.taskSubjectMax."
 value = 200
@@ -2264,8 +2268,16 @@ doc = "How the guard names the reconcile skill in its orders."
 value = "/anti-hall:tasks-reconcile"
 
 [task_window.store_dir]
-doc = "Path parts, under the session's project root (ah.project.repoRoot), of the task store directory: one `<session>.json` per session. Must start with paths.base_dir (the scoped writer's rule)."
+doc = "Path parts, under the session's project root, of the task store directory: one `<session>.json` per session, the same from every folder (task_window.root_rel). A linked git worktree's store is kept in the main checkout. Must start with paths.base_dir (the scoped writer's rule)."
 value = [".anti-hall", "tasks", "store"]
+
+[task_window.root_rel]
+doc = "The file (relative to the home, under paths.base_dir) holding the project root a session's store was first written in; every later call from any folder uses that store, and stores written elsewhere are merged into it (their files stay). Ignored once that folder is no project root. A shared named list is not pinned. `{sid}` is the session key."
+value = ".anti-hall/task-window/{sid}.root"
+
+[task_window.git_layout]
+doc = "Git's on-disk layout of linked worktrees, read to keep one store per repository checkout set: a `.git` file starting with `link_prefix` names the worktree's git directory, its `common_file` the shared git directory, and `<main>/.git/<worktrees_dir>/<name>/<back_file>` the worktree's own `.git` file. `link_max_bytes` caps each read; at most `worktrees_max` worktrees are looked at for split stores, once per store and again when git adds or removes one."
+value = { link_prefix = "gitdir: ", common_file = "commondir", worktrees_dir = "worktrees", back_file = "gitdir", link_max_bytes = 4096, worktrees_max = 512 }
 
 [task_window.store_format]
 doc = "Version stamped in a store file; a file with another version is read as absent (the guard starts a new one only when the old one is not there, so nothing is overwritten: a file it cannot read is left alone and no store rule runs)."
@@ -2277,6 +2289,11 @@ doc = "Largest store file read or written; a bigger one is left alone (no store 
 value = 262144
 min = 1024
 unit = "bytes"
+
+[task_window.merge_max_bytes]
+doc = "Largest store (bytes) another store of the session may be merged into it: above it the finished rows are left out, then the other store stays apart and the agent is told once. Below task_window.store_max_bytes, so a merge always leaves room for later saves."
+value = 196608
+min = 1024
 
 [task_window.states]
 doc = "The store states of a task: in the live window, waiting in the backlog, blocked (in the backlog, waiting on something or the owner), done (finished, to be logged and cleared by tasks-reconcile), dropped (deleted from the live list without being finished; kept, never deleted)."
@@ -2438,6 +2455,38 @@ value = "saved to backlog as T-{n} ({k} in backlog); active window {open}/{max}.
 doc = "Do instead when the window is full: nothing, the task is saved (kept under 115 characters so the visible line shows it whole). `{n}` the task."
 value = "T-{n} is saved. Do not retry it."
 
+[task_window.closed_moved]
+doc = "Notice on finishing or deleting a task the full window had moved out of the list; `{n}` its number, `{state}` the saved row's new state."
+value = "T-{n} had left the list: its saved row is now {state}. \"Task not found\" for this call is expected, do nothing more."
+
+[task_window.closed_unsure]
+doc = "Notice on finishing or deleting a task that left the list when more than one saved row had its id: none is closed. `{id}` the id, `{list}` the rows, joined by task_window.drift_sep."
+value = "task {id} left the list and stands for more than one saved task, so none was closed: {list}."
+
+[task_window.what_kept]
+doc = "Notice when a saved task's full record waits in the archive of an older store of the session and could not be put back by itself; `{n}` the task's number."
+value = "the full record of T-{n} is in an older archive."
+
+[task_window.instead_kept]
+doc = "Do instead for task_window.what_kept; `{path}` the record (JSON), which is left as it is."
+value = "read {path} and use its description for the task."
+
+[task_window.what_store_apart]
+doc = "Notice, told once per store file, when an older store of this session is too big to merge; `{open}` its open tasks."
+value = "an older task store of this session is too big to merge; {open} open task(s) stay there."
+
+[task_window.instead_store_apart]
+doc = "Do instead for task_window.what_store_apart; `{path}` the store file, which is left as it is."
+value = "read {path} and create the tasks you still need."
+
+[task_window.what_store_unreadable]
+doc = "Notice, told once per store file, when an older store of this session cannot be read."
+value = "an older task store of this session cannot be read; its tasks are not in the list."
+
+[task_window.instead_store_unreadable]
+doc = "Do instead for task_window.what_store_unreadable; `{path}` the store file, which is left as it is and merged once it can be read."
+value = "look at {path}; it is merged once it can be read."
+
 [task_window.what_ranked]
 doc = "Advisory when a higher-priority create takes a window slot and another task moves to backlog; `{n}` the new task, `{k}` the backlog count."
 value = "T-{n} is active; {k} task(s) saved in backlog after priority ranking."
@@ -2514,6 +2563,10 @@ value = "T-{bn} [P{bp}] in the backlog outranks T-{n} [P{p}]."
 doc = "Advisory accompanying priority selection of a saved backlog task."
 value = "The higher-priority task enters the window automatically."
 
+[task_window.instead_order_wait]
+doc = "Action for task_window.what_order when every window slot is held by a task that cannot move; `{bn}` the backlog task."
+value = "T-{bn} waits for a free slot; nothing to do now."
+
 [task_window.instead_order_saved]
 doc = "Action for task_window.what_order when the higher row was saved by an earlier session: only a create brings it into the window; `{subject}` its exact subject."
 value = "Load it next: TaskCreate subject=\"{subject}\""
@@ -2535,8 +2588,8 @@ doc = "Advisory when a blocked task exceeds the visibility threshold; `{n}` its 
 value = "{keep} blocked tasks are already visible: T-{n} is saved as blocked and remains visible to preserve its full record."
 
 [task_window.instead_blocked]
-doc = "Keep the complete native record when a blocked update exceeds the advisory threshold; `{id}` the task id."
-value = "Keep task {id} live and apply the requested blocked update."
+doc = "Added to task_window.what_blocked: the blocked update is already allowed and saved, so nothing is ordered; `{id}` the task id."
+value = "Saved as blocked; nothing more to do."
 
 [task_window.what_drift]
 doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet, `{list}` their numbers. Only a row with no saved native id is counted (T-331): a row with one is loaded while its id is live under any number, and otherwise task_window.what_existing takes its create, so the drift check never demands a create that is refused."
@@ -2547,8 +2600,24 @@ doc = "One saved task in `{list}` of task_window.what_drift; `{n}` its number. J
 value = "T-{n}"
 
 [task_window.instead_drift]
-doc = "Do instead: load the saved window; `{subject}` the first saved window subject."
-value = "TaskCreate subject=\"{subject}\" (load the saved window first)"
+doc = "Do instead: load the saved window; `{subject}` the first saved window subject, `{more}` task_window.drift_more for the others (empty with one)."
+value = "TaskCreate subject=\"{subject}\"{more} (load the saved window first; length is fine for a saved title)."
+
+[task_window.drift_more]
+doc = "The other saved subjects in task_window.instead_drift; `{list}` each as task_window.drift_quoted, joined by task_window.drift_sep."
+value = ", then: {list}"
+
+[task_window.drift_held]
+doc = "Added to task_window.instead_drift when the number the refused create asked for belongs to a saved task that waits in the backlog; `{n}` the number, `{subject}` its exact subject."
+value = "T-{n} is saved too: TaskCreate subject=\"{subject}\" loads it."
+
+[task_window.drift_next]
+doc = "The end of task_window.instead_drift: how the refused create goes through once the saved tasks are loaded, when it is none of them; `{next}` its subject under a free number."
+value = "Then, for a different task, use a free number: TaskCreate subject=\"{next}\""
+
+[task_window.drift_quoted]
+doc = "One saved subject in task_window.drift_more."
+value = "\"{subject}\""
 
 [task_window.drift_detail]
 doc = "Details line: the saved window subjects to create, in order; `{list}` joined by task_window.drift_sep."
@@ -2615,8 +2684,12 @@ doc = "Native backlog-index metadata field identifying the owning canonical proj
 value = "antiHallTaskStore"
 
 [task_window.what_moved]
-doc = "Notice after a task call made the guard move tasks out of the full window; `{list}` the tasks (task_window.moved_item), joined by task_window.backlog_count_sep. Their ids no longer answer."
-value = "the window is full: {list} left the list and waits in the saved backlog."
+doc = "Notice after a task call made the guard move tasks out of the full window; `{list}` the tasks (task_window.moved_item), joined by task_window.backlog_count_sep, `{by}` task_window.moved_by or empty. Their ids no longer answer."
+value = "the window is full: {list} left the list and waits in the saved backlog{by}."
+
+[task_window.moved_by]
+doc = "Names the created task that took the place in task_window.what_moved; `{n}` its number."
+value = " (T-{n} took the place)"
 
 [task_window.moved_item]
 doc = "One task in `{list}` of task_window.what_moved; `{n}` its number, `{id}` its task id."

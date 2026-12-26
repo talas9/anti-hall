@@ -838,16 +838,68 @@ var taskStore = {
     if (old === '' || old === sid || old.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') !== old) return null;
     return { dir: dir, old: old };
   },
-  // The project root whose store a call from `cwd` uses, else null. A shell standing in a checkout BELOW the resumed workspace (a git
-  // worktree of it) that holds no store of this session or of its predecessor uses the store of the handover's root, so a resumed list
-  // is found from any folder of the workspace.
-  root: function (cwd, sid) {
+  // The folder's own answer, before the session's one store is chosen. A shell standing in a checkout BELOW the resumed workspace (a git
+  // worktree of it) that holds no store of this session or of its predecessor uses the store of the handover's root.
+  here: function (cwd, sid) {
     var root = ah.project.repoRoot(cwd), rec = root === null ? null : taskStore.resumeRecord(sid);
     if (rec === null) return root;
     var dir = root + '/' + ah.cfg('task_window.store_dir').join('/') + '/';
     if (ah.fs.kind(dir + sid + '.json') !== null || ah.fs.kind(dir + rec.old + '.json') !== null) return root;
     var top = ah.project.repoRoot(rec.dir);
     return top !== null && root.indexOf(top + '/') === 0 ? top : root;
+  },
+  // The main checkout of the repository `root` is a linked worktree of, else `root` itself. A removed worktree takes its files with it,
+  // so a session's list is never kept in one.
+  mainCheckout: function (root) {
+    var g = ah.cfg('task_window.git_layout'), entry = ah.cfg('taskkit.git_entry'), raw = ah.fs.readText(root + '/' + entry, g.link_max_bytes);
+    if (raw === null || raw.indexOf(g.link_prefix) !== 0) return root;
+    var dir = ah.path.resolve(root, raw.slice(g.link_prefix.length).trim()), common = ah.fs.readText(dir + '/' + g.common_file, g.link_max_bytes);
+    if (common === null) return root;
+    var abs = ah.path.resolve(dir, common.trim()), tail = '/' + entry;
+    return abs.length > tail.length && abs.slice(-tail.length) === tail && ah.fs.isDir(abs) ? abs.slice(0, -tail.length) : root;
+  },
+  // The linked worktrees of the main checkout `main`.
+  linked: function (main) {
+    var g = ah.cfg('task_window.git_layout'), dir = main + '/' + ah.cfg('taskkit.git_entry') + '/' + g.worktrees_dir, names = ah.fs.readdir(dir), out = [];
+    (names || []).slice(0, g.worktrees_max).forEach(function (n) {
+      var raw = ah.fs.readText(dir + '/' + n + '/' + g.back_file, g.link_max_bytes);
+      if (raw === null) return;
+      var link = ah.path.resolve(dir + '/' + n, raw.trim()), tail = '/' + ah.cfg('taskkit.git_entry');
+      if (link.slice(-tail.length) === tail && ah.fs.kind(link) !== null) out.push(link.slice(0, -tail.length));
+    });
+    return out;
+  },
+  pinRel: function (sid) { return text.render(ah.cfg('task_window.root_rel'), { sid: sid }); },
+  // The folder the session's store was first written in, while it is still a project root; else null.
+  pinned: function (sid) {
+    var raw = ah.state.readText(taskStore.pinRel(sid)), root = raw === null ? '' : raw.trim();
+    return root.charAt(0) === '/' && tk.storeLive(root, ah.home()) ? root : null;
+  },
+  // A home without a git entry is not pinned: the native list cannot be kept in step with a store there, so a repository takes over.
+  pin: function (sid, root) {
+    if (taskStore.pinned(sid) !== null || ah.fs.kind(root + '/' + ah.cfg('taskkit.git_entry')) === null) return;
+    try { ah.state.writeAtomic(taskStore.pinRel(sid), root + '\n'); } catch (e) { /* the next write tries again */ }
+  },
+  // The root whose store the native list was last projected from (its owner file), else null: another store would be refused there.
+  claimed: function (sid) {
+    var tail = '/' + ah.cfg('task_window.store_dir').join('/') + '/' + sid + '.json', out = null;
+    tk.storeDirs(ah.home(), sid).forEach(function (d) {
+      var raw = ah.fs.readText(d + '/' + ah.cfg('task_window.native_owner_file'), ah.cfgNum('task_window.store_max_bytes'));
+      if (out === null && raw !== null && raw.slice(-tail.length) === tail && ah.fs.kind(raw) !== null) out = raw.slice(0, -tail.length);
+    });
+    return out;
+  },
+  // The project root whose store a call from `cwd` uses, else null: ONE per session, the same from every folder. A session's own list
+  // keeps the root its store was first written in. A `shared` list (a named or pointed-to list other sessions use) is never pinned: it
+  // stays with the repository of the calling folder, so two projects never share one store. A list claimed by a store in a linked worktree
+  // goes to the main checkout like every other (tasksProjectNative takes the claim over; the worktree's rows are merged).
+  root: function (cwd, sid, shared) {
+    var pin = shared ? null : taskStore.pinned(sid);
+    if (pin !== null) return pin;
+    var here = taskStore.here(cwd, sid);
+    if (here === null) return null;
+    var claimed = shared ? null : taskStore.claimed(sid);
+    return taskStore.mainCheckout(claimed === null ? here : claimed);
   }
 };
 

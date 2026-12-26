@@ -15,12 +15,17 @@ function context() {
     'tasklist_hygiene.create_tool': 'TaskCreate',
     'task_window.store_format': 1,
     'task_window.store_dir': ['.anti-hall', 'tasks', 'store'],
+    'task_window.git_layout': { worktrees_dir: 'worktrees' },
+    'taskkit.git_entry': '.git',
+    'task_window.title_end_re': '[\\s.,;:!?…]+$',
   };
   const ctx = {
     ah: {
       cfg: k => config[k], cfgNum: k => config[k], clock: { now: () => 200000 }, metric() {},
       settings: { num: () => 1, bool: k => k === 'task_window.priority_setting' },
+      fs: { kind: () => null, size: () => null, mtimeMs: () => null, realpath: x => x }, home: () => '/h',
     },
+    taskStore: { resumeRecord: () => null, mainCheckout: r => r, linked: () => [] },
     jx: { isObj: x => x !== null && typeof x === 'object' && !Array.isArray(x), re: k => new RegExp(config[k]) },
     tk: { statusLc: t => t.status, isDone: t => t.status === 'completed' },
   };
