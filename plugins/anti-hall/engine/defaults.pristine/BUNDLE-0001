@@ -920,7 +920,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	66281	8614f01472d9f4375a4221e2e0fc42fabf31795d1d2eaaabfc7ddae6395139a4
+auto_rotate.toml	66258	d866f8a71447d71527cee84091c39f493e1c0b66e8bdf2b5d48580d728b21046
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -1312,7 +1312,7 @@ doc = "The detail of a clear that was sent and not answered clearly."
 value = "no clear answer from Orca"
 
 [auto_rotate.owner_prompt]
-doc = "The prompt to a chat whose clear was given up: the chat is idle, so this makes it tell its owner, and name agents still running. When an agent ends later, that turn's Stop asks for the clear again (logic/auto-rotate.js). Placeholder: {path}."
+doc = "The prompt to a chat whose clear was given up: the chat is idle, so this makes it tell its owner, and name agents still running. When an agent ends later, that turn's Stop asks for the clear again. Placeholder: {path}."
 value = "anti-hall: this chat could not be cleared automatically. Do no other work. If agents of yours still run, first name them in one line and say to wait for them before /clear. Then end your reply with exactly this line: 📝 Handover saved: {path}. Type /clear in this chat's box, then send: Continue from the handover at {path}"
 
 [auto_rotate.op_id_arg]

@@ -2324,7 +2324,7 @@ min = 1024
 max = 16777216
 |AH-END
 |AH-ENTRY-0
-mcp_reaper.toml	15694	300ee67553b89d0c4e660a5218317ce8c6565067d72f9ae59af69a60c26a8f4c
+mcp_reaper.toml	15632	9bdb39d00788b30dc98044b5d840ac6cfeb92c9e29e4c861d8c819c177c6c0f5
 # ah-engine shipped defaults for the `session-end-mcp-reaper` check:
 # the SessionEnd sweep that terminates orphaned MCP server processes a crashed earlier session left behind. Format: see the
 # header of engine.toml.
@@ -2526,7 +2526,9 @@ env = "AH_ENGINE_MCP_REAPER_MS"
 unit = "ms"
 
 [mcp_reaper.job_setting]
-doc = "The switch of the reaper job, maintenance.mcpReaperJob: off never runs it; on always runs it; auto (the default) runs it once the Node reaper's opt-in was carried over, which `ah-engine units heal` records when it retires a Node reaper unit. The Node reaper was opt-in (installed by hand), so auto keeps exactly the machines that had it."
+# auto runs the job once the Node reaper's opt-in was carried over, which `ah-engine units heal` records when it retires a Node reaper
+# unit. The Node reaper was opt-in (installed by hand), so auto keeps exactly the machines that had it.
+doc = "The MCP reaper job: on, off or auto."
 value = { section = "maintenance", key = "mcpReaperJob", env = "ANTIHALL_MCP_REAPER_JOB", aliases = [], option = "", default = "auto", values = ["auto", "on", "off"] }
 
 [mcp_reaper.job_word_off]

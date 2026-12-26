@@ -1830,7 +1830,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	103052	11513f090738e0403104dc90ca78d81f0d8454ff7165efd7e0fd4b7efd355d1a
+ctxbudget.toml	102901	8b8ac57854ea7f1cfa0510391678d2b3f1d19e87b687d6acf0c3f84b84cb547b
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -1992,7 +1992,7 @@ doc = "The limitConserve.accountCheck setting: hold a high usage reading stale a
 value = { section = "limitConserve", key = "accountCheck", kind = "bool", env = "ANTIHALL_LIMIT_ACCOUNT_CHECK", aliases = [], option = "", manifest_default = "", default = true }
 
 [ctxbudget.set_limit_suggest_codex]
-doc = "The limitConserve.suggestCodex setting (default on): whether the conservation texts name Codex as a place to route work. Off changes the wording only; when conservation starts is unchanged."
+doc = "Limit texts name Codex (wording only)."
 value = { section = "limitConserve", key = "suggestCodex", kind = "bool", env = "ANTIHALL_LIMIT_SUGGEST_CODEX", aliases = [], option = "", manifest_default = "", default = true }
 
 [ctxbudget.claude_json]
