@@ -36,6 +36,8 @@ the update.
 - Files edited by a script (Python, Node and other interpreters, `sed -i`, `git apply`) count as an outcome when the repository changed while the script ran (T-1208). A read-only script, a file under `/tmp` or one git ignores counts for nothing.
 - A test wrapper script (`bash run-tests.sh`) counts as a passed test run when its output holds a test runner's summary line and the repository changed since the last outcome (T-1208). A printed old log and the same green run repeated count for nothing.
 - `mesh heartbeat <id> --summary` is accepted when the harness says the id is the caller's own workspace, so a lane without a descriptor or a registry row can report (T-1208). An id recorded for another checkout is still refused.
+- A session has one task store, the same from every folder and linked worktree (T-1206). Split stores of older versions are merged without closing or losing an open task, and a task moved out of the list comes back whole or its record is named by path. A saved task loads only by its number and title, and the first refusal names every saved subject still to load, whole, with a free number for a new task.
+- The claim check asks for the right proof (T-1209): "the build passed" needs a build run or a read of its status that shows the success, and a count from a run with failures needs those failures stated beside it. Several workers' counts said to be unchecked are their report, and an in-place `sed` on anti-hall's own notes no longer makes a test run too old. The missing-report headline names its time window, and "your checkout, work only there: <path>" in a brief names the checkout.
 
 ## Unreleased (engine 0.3.66, hook client 0.3.6)
 
