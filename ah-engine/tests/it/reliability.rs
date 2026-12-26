@@ -1092,8 +1092,9 @@ fn a_cold_hook_client_starts_the_daemon_before_any_last_known_good_copy_is_writt
             ch.wait()
         })
         .unwrap();
-    // a cold guard call waits for the daemon it starts (client.cold_guard_wait_ms) and returns its decision: DENY_IN is a block
-    assert_eq!(o.code(), Some(2), "a cold guard call returns the daemon's block, not an empty allow{}", e.diag());
+    // DENY_IN never passes on a cold start: the daemon's block when it answers within client.cold_guard_wait_ms, else the client's hold.
+    // Which of the two is not judged here (a debug daemon can start slower than that wait); the wrapper test below pins the daemon's block.
+    assert_eq!(o.code(), Some(2), "a cold guard call is blocked or held, never an empty allow{}", e.diag());
     assert!(wait_for(|| e.pid().is_some()), "the cold call started no daemon{}", e.diag());
     let stamp =
         || std::fs::read_dir(e.eng().join("defaults.lkg")).ok()?.flatten().find_map(|d| std::fs::metadata(d.path().join("STAMP")).ok()?.modified().ok());
@@ -1141,7 +1142,7 @@ fn a_cold_first_wrapper_call_starts_the_daemon() {
     // git check, which answers this force push before the test rule, uses the second). The wrapper's own fail-closed exit 2
     // (no engine answer) is not the engine's decision, and neither is a Node fallback answer.
     assert_eq!(code, 2, "a cold first guard call waits for the daemon and gets its decision: stdout={out} stderr={err}");
-    let engine_block = out.contains("\"decision\":\"block\"") || (!err.trim().is_empty() && !err.contains("fail closed"));
+    let engine_block = out.contains("\"decision\":\"block\"") || (!err.trim().is_empty() && !err.contains("fail closed") && !err.contains("too risky"));
     assert!(engine_block, "a cold first guard call gets the engine's block: stdout={out} stderr={err}");
     let invocations = std::fs::read_to_string(e.invocation_log()).unwrap_or_default();
     assert!(invocations.lines().any(|l| l.contains("--event PreToolUse")), "the engine answered the guard call itself: {invocations}");
@@ -2269,7 +2270,8 @@ fn rss_over_cap_restarts_cleanly_and_next_client_respawns() {
     }
     assert!(wait_for(|| daemon.try_wait().unwrap().is_some() || !alive(old)), "daemon above its RSS cap must exit");
     assert!(std::fs::read_to_string(e.eng().join("ah-engine.log")).unwrap().contains("rss"));
-    let (out, _, code, _) = e.hook(DENY_IN, true);
+    // a harmless call: a risky one (DENY_IN) is held with exit 2 while the restarting daemon cannot answer
+    let (out, _, code, _) = e.hook(READ_IN, true);
     assert_eq!(code, 0, "first post-rss hook fails open while it restarts: {out}");
     assert!(wait_for(|| e.pid().is_some_and(|p| p != old)), "next client must respawn the daemon after RSS exit; log:\n{}", e.health_log());
     drop(e.ctl("stop"));
@@ -3417,7 +3419,8 @@ fn a_client_that_is_gone_before_the_ack_is_not_judged() {
     // reads no request itself, so the single worker meets the holder first and the request second, and a status call third.
     let e = Env::new("ackgone", &[("AH_ENGINE_WORKERS", "1"), ("AH_ENGINE_QUEUE", "8")]);
     e.warm();
-    let before = wire_ctl_status(&e)["requests"].as_u64().unwrap();
+    let baseline = wire_ctl_status(&e);
+    let before = baseline["requests"].as_u64().unwrap();
     let sock = ah_engine::paths::socket_in(&e.eng());
     let mut holder = sleep_holder_for(&sock, 2_000);
     let body = format!("V 0.1.0\n{}\n{DENY_IN}", ah_engine::reqenv::RequestEnv::from_pairs([("HOME", "/h")]).to_line());
@@ -3433,7 +3436,8 @@ fn a_client_that_is_gone_before_the_ack_is_not_judged() {
     let mut released = [0u8; 64];
     assert!(holder.read(&mut released).unwrap() > 0, "the sleep holder is answered when its sleep ends");
     let st = wire_ctl_status(&e);
-    assert_eq!(dropped(&st), 1, "{}", st);
+    // against the baseline: on a slow daemon start a warm-up call gives up and is counted as dropped too
+    assert_eq!(dropped(&st) - dropped(&baseline), 1, "{}", st);
     // the sleep holder and this status call are the only requests counted; the abandoned one added none
     assert_eq!(st["requests"].as_u64().unwrap(), before + 2, "only the holder and the status call were counted");
 }
