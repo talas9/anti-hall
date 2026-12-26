@@ -4659,7 +4659,7 @@ fn a_direct_child_stop_without_a_root_option_still_requires_a_report() {
     }));
     let got = golden::run_case("devswarm-child-gate", &case, 1).expect("a shipped gate");
     let Some(Verdict::Exact(out)) = got else { panic!("a child must report: {got:?}") };
-    assert!(out.out.contains("workspace duty unfinished: no heartbeat or report sent"), "{}", out.out);
+    assert!(out.out.contains("workspace duty unfinished: for 15 min no heartbeat or report sent"), "{}", out.out);
     let details = std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-child-gate-direct-stop.md", case.home)).unwrap();
     assert!(details.contains("Heartbeat: before you stop") && details.contains("ah-engine mesh"), "{details}");
     assert!(!out.out.contains("devswarm.js"), "{}", out.out);
@@ -4688,7 +4688,7 @@ fn a_child_gate_honours_the_latest_heartbeat_of_this_child() {
     let fresh = gate("b-1", -300_000);
     assert!(!fresh.contains("no heartbeat or report sent"), "a heartbeat 5 min old is a report: {fresh}");
     let stale = gate("b-1", -1_000_000);
-    assert!(stale.contains("workspace duty unfinished: no heartbeat or report sent"), "older than cg_report_fresh_ms: {stale}");
+    assert!(stale.contains("workspace duty unfinished: for 15 min no heartbeat or report sent"), "older than cg_report_fresh_ms: {stale}");
     let other = gate("b-2", -300_000);
     assert!(other.contains("no heartbeat or report sent"), "a record under another id: {other}");
 }

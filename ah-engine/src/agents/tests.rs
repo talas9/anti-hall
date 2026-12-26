@@ -4884,7 +4884,7 @@ fn t1208_a_script_edit_beside_another_running_agent_is_at_most_soft() {
         lines.push(asst(t - MIN, "o1", 10, 10, json!([{"type": "text", "text": "on it"}]), if running { None } else { Some("end_turn") }));
         write(&sess(&h, "s2"), &lines);
         ticks(&h, &mut st, &[t - 1]);
-        assert_eq!(signals::running(&agent(&st, "s2")), running, "case {k}");
+        assert_eq!(signals::running(agent(&st, "s2")), running, "case {k}");
         let before = agent(&st, "s1").clone();
         put(&h.join("w/tracked.txt"), "changed\n", t + 5000);
         timed_bash(&p, t, "b1", 10, cmd, "done", false);
