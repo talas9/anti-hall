@@ -15,7 +15,7 @@ const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return 
 const stat = (p, l) => { try { return l ? fs.lstatSync(p) : fs.statSync(p); } catch { return null; } };
 
 // opts: sid, window (tokens of the model), used (tokens of the newest reply, null: no usage yet), env, off (switch keys), surface
-// ('chat' | 'terminal'), child (a child workspace), overlay (config keys).
+// ('chat' | 'terminal'), child (a child workspace), worker (a recorded worker's id), overlay (config keys).
 function session(opts = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ah-clear-')));
   const home = path.join(root, 'home'), proj = path.join(root, 'proj'), sid0 = opts.sid || 'sess-1';
@@ -97,6 +97,8 @@ function session(opts = {}) {
     Object.assign(ctx.ah, ah);
     Object.assign(ctx.spawn, spawnStub());
     ctx.cb.childWorkspace = () => !!opts.child;
+    // opts.worker: the id of an engine-recorded worker terminal this session is
+    if (opts.worker) ctx.cb.ownWorker = () => opts.worker;
     ctx.dedupe = { advisory: () => true };
     return ctx;
   }

@@ -352,7 +352,7 @@ function fpBlock(p, cfg, tag, latch, role, pending) {
   // past the latest rotation point the saved details cannot be read, so a session the engine clears is told everything it needs here
   var brief = !chat ? full : !late ? cb.briefChat(p) : cb.r('ctxbudget.ah_block_brief_late', {
     writes: cb.codexPayload(p) ? wt.patch : wt.claude.join('/'), file: path && done.indexOf(path) >= 0 ? cb.c('ctxbudget.ah_block_late_named') : file, notes: words.notes, shell: shell, done: done,
-    stop: text.render(words.stop, { min: cb.waitMin() }),
+    stop: text.render(words.stop, { min: cb.minutes(cb.n('auto_rotate.agent_wait_short_ms')) }),
   });
   var what = cb.r('ctxbudget.ah_block_what', { usedK: Math.round(used / 1000), k: Math.round(fit.hardTokens / 1000), tool: text.clean(fpStr(p.tool_name)) });
   var why = cb.c('ctxbudget.ah_block_why'), override = cb.c('ctxbudget.ah_block_override');

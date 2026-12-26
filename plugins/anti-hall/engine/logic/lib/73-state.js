@@ -1248,9 +1248,24 @@ var cb = {
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c(asked ? 'ctxbudget.ah_fire_why_asked' : 'ctxbudget.ah_fire_why'), instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat }, p.session_id);
   },
   // The stop of the session's own background work before its clear (Orca refuses to clear a chat that still has any).
-  briefChat: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').brief : cb.c('ctxbudget.ah_brief_chat'); },
-  stopOwn: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').stop : cb.r('ctxbudget.ah_stop_own', { min: cb.waitMin() }); },
-  waitMin: function () { return Math.round(cb.n('auto_rotate.agent_wait_ms') / cb.n('ctxbudget.fresh_rt_ms_per_min')); },
+  briefChat: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').brief : cb.c(cb.agentsFinish(p) ? 'ctxbudget.ah_brief_chat' : 'ctxbudget.ah_brief_chat_now'); },
+  stopOwn: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').stop : cb.r(cb.agentsFinish(p) ? 'ctxbudget.ah_stop_own' : 'ctxbudget.ah_stop_own_now', { min: cb.waitMin(p) }); },
+  // Whether this session's agents finish before its clear: a Claude session at the automatic clear. A worker terminal, a Codex session
+  // and a clear asked for by hand have their agents stopped with the rest.
+  agentsFinish: function (p) { return !cb.codexPayload(p) && cb.ownWorker(p) === null && !cb.demanded(p); },
+  // How long running agents may hold this session's clear.
+  agentWaitMs: function (p) {
+    if (cb.codexPayload(p) || cb.ownWorker(p) !== null) return cb.n('auto_rotate.agent_wait_short_ms');
+    return cb.demanded(p) ? cb.n('auto_rotate.agent_wait_asked_ms') : cb.n('auto_rotate.agent_wait_ms');
+  },
+  minutes: function (ms) { return Math.round(ms / cb.n('ctxbudget.fresh_rt_ms_per_min')); },
+  waitMin: function (p) { return cb.minutes(cb.agentWaitMs(p)); },
+  // When this order's clear was first asked for, as the chat's request file keeps it (a later Stop renews the request, not this time),
+  // else null.
+  askedSince: function (p, id, latch) {
+    var r = cb.readObj(cb.rotFile('auto_rotate.request_prefix', id));
+    return r !== null && r.sessionId === String(p.session_id || '') && r.askedAt >= latch.firedAt && r.askedAt <= ah.clock.now() ? r.askedAt : null;
+  },
   // The one line the owner gets where nothing can send the clear: the handover and the command to type.
   // In an Orca chat nothing runs after it until the next message, so its line says what to send.
   clearLine: function (p, hp) { return cb.r(cb.orcaChat(p) ? 'ctxbudget.ah_new_chat_line' : 'ctxbudget.ah_clear_line', { path: hp || cb.c('ctxbudget.ah_suffix_no_path'), clear: cb.codexPayload(p) ? cb.c('ctxbudget.ah_clear_codex') : cb.c('ctxbudget.ah_clear_claude') }); },

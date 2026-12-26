@@ -126,7 +126,7 @@ test('running agents hold the request; a request never reaches the hard stop', (
   assert.equal(s.request(), null);
   s.stop({ background_tasks: [agent] });
   const req = s.request();
-  assert.ok(req.notBefore - req.requestedAt >= base['auto_rotate.agent_wait_ms'] - 1000, 'held for the agents');
+  assert.ok(req.notBefore - req.requestedAt >= base['auto_rotate.agent_wait_asked_ms'] - 1000, 'held for the agents');
 }));
 
 test('cancel ends the request: the mark, the order and a written request', () => run({}, (s) => {
@@ -203,12 +203,12 @@ test('cancel then ask again: the agent wait starts anew', () => run({}, (s) => {
   s.stop({ background_tasks: [agent] });
   s.stop({ background_tasks: [agent] });
   s.cli(['clear', '--cancel']);
-  s.advance(base['auto_rotate.agent_wait_ms'] + 60000);
+  s.advance(base['auto_rotate.agent_wait_asked_ms'] + 60000);
   s.cli(['clear']);
   s.stop({ background_tasks: [agent] });
   s.stop({ background_tasks: [agent] });
   const req = s.request();
-  assert.ok(req.notBefore - req.requestedAt >= base['auto_rotate.agent_wait_ms'] - 1000);
+  assert.ok(req.notBefore - req.requestedAt >= base['auto_rotate.agent_wait_asked_ms'] - 1000);
 }));
 
 test('typed words take a current recorded handover as it is', () => run({}, (s) => {
