@@ -20,6 +20,7 @@ the update.
 - Messages an agent can act on (T-1210): the reminder to start agents is not sent while every spawn is refused, a stopped read-only role is told why its command was stopped, the role note lists owner-only verbs apart, and a resumed session is told that it started from the handover it is shown. The failure nudge no longer names the wrong step of a chain or fires on a plain "no such file". `limitConserve.suggestCodex` (default on) set to off keeps Codex out of the limit texts.
 - The crash note is one record of fixed size written in place (`health.crash_note_bytes`, 512), no longer a new file with a full memory report per request, which took over 200 ms at times and cost the guards their time (T-1212). `status` now shows the highest heap since the previous report.
 - The hook client, like the engine, holds a risky-looking command whose relative script it cannot find while the engine cannot answer; a harmless one still passes (T-1212).
+- The automatic clear waits for running agents (T-1217): 45 minutes instead of 2 (`auto_rotate.agent_wait_ms`), and until then the stop order names only background waits and commands, so a lead no longer stops agents that the next context would start again. A clear that was given up while agents ran is asked again when one of them ends. A clear asked for by hand, a worker terminal and a Codex session behave as before.
 
 ## Unreleased (engine 0.3.67)
 

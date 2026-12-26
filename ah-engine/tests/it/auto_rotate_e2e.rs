@@ -307,6 +307,16 @@ esac
         out
     }
 
+    /// Moves the order and the first time the clear was asked for `ms` into the past.
+    fn age_order(&self, ms: u64) {
+        let at: serde_json::Value = (now_ms() - ms).into();
+        for (path, key) in [(self.home().join(format!(".anti-hall/auto-handover/{SID}.json")), "firedAt"), (self.request_path(), "askedAt")] {
+            let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            v[key] = at.clone();
+            std::fs::write(path, v.to_string()).unwrap();
+        }
+    }
+
     fn request_path(&self) -> PathBuf {
         self.rot_dir().join(format!("request-{ID}.json"))
     }
@@ -378,7 +388,7 @@ fn each_failing_condition_sends_nothing() {
     }
 }
 
-/// A running agent holds the clear for auto_rotate.agent_wait_ms and is named to the next context; one that cannot be ruled out holds it
+/// A running agent holds the automatic clear for auto_rotate.agent_wait_ms (45 minutes) and is named to the next context; one that cannot be ruled out holds it
 /// only as long as a spawn counts as activity. An open task holds nothing (GH #1442).
 #[test]
 fn a_running_agent_delays_the_clear_and_an_open_task_does_not() {
@@ -389,7 +399,7 @@ fn a_running_agent_delays_the_clear_and_an_open_task_does_not() {
     let e = Env::new("agent-wait", Break::RunningAgent);
     e.stop(Break::None);
     let (ms, running) = wait(&e);
-    assert!(ms == 120_000 && running.as_array().is_some_and(|a| a.len() == 1), "{ms} {running}");
+    assert!(ms == 2_700_000 && running.as_array().is_some_and(|a| a.len() == 1), "{ms} {running}");
     let o = Env::new("agent-unsure", Break::AgentOutsideWindow);
     o.stop(Break::None);
     assert_eq!(wait(&o).0, 120_000);
@@ -721,9 +731,9 @@ fn every_step_comes_before_the_real_compaction() {
     e.assert_no_script_error();
 }
 
-/// GH #1442: Orca refuses to clear a chat with background work, so a Stop with some orders the session to stop it, by name, and writes no
-/// request; the same work is named once, agents once more after their hold, never more than twice. The host's empty list ends every doubt
-/// of the transcript scan: no hold.
+/// GH #1442: Orca refuses to clear a chat with background work, so a Stop with some orders the session to stop its waits and commands, by
+/// name, and writes no request; agents finish first and are named only once their wait is over, never more than two orders. The host's
+/// empty list ends every doubt of the transcript scan: no hold.
 #[test]
 fn own_background_work_is_ordered_to_stop_before_the_clear() {
     let req = |e: &Env| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(e.request_path()).expect("a request")).unwrap() };
@@ -732,23 +742,22 @@ fn own_background_work_is_ordered_to_stop_before_the_clear() {
     let agent = serde_json::json!({"id": "ag1", "type": "subagent", "status": "running", "description": "Review it"});
     let e = Env::new("own-work", Break::None);
     let out = e.stop_tasks(Break::None, true, Some(serde_json::json!([shell])));
-    assert!(out.contains("\"block\"") && out.contains("bg1 Wait for the build") && out.contains("TaskStop") && out.contains("within 2 min"), "{out}");
+    assert!(out.contains("\"block\"") && out.contains("bg1 Wait for the build") && out.contains("TaskStop") && out.contains("agents get 45 min"), "{out}");
     assert!(!e.request_path().exists(), "a request Orca would refuse");
     let out = e.stop_tasks(Break::None, true, Some(serde_json::json!([shell])));
     assert!(!out.contains("bg1"), "ordered twice: {out}");
     assert!(wait(&req(&e)) == 15_000, "the job tries, and tries again");
     e.assert_no_script_error();
     let a = Env::new("own-agent", Break::None);
-    assert!(a.stop_tasks(Break::None, false, Some(serde_json::json!([agent]))).contains("ag1 Review it"));
-    assert!(!a.stop_tasks(Break::None, true, Some(serde_json::json!([agent]))).contains("ag1"));
-    let mut r = req(&a);
-    assert!(wait(&r) == 120_000 && r["running"] == serde_json::json!(["ag1 Review it"]), "{r}");
-    let latch: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(a.home().join(format!(".anti-hall/auto-handover/{SID}.json"))).unwrap()).unwrap();
-    r["askedAt"] = latch["firedAt"].as_u64().unwrap().into(); // two minutes ago
-    std::fs::write(a.request_path(), r.to_string()).unwrap();
+    assert!(!a.stop_tasks(Break::None, false, Some(serde_json::json!([agent]))).contains("ag1"), "an agent with time left is not ordered");
+    let r = req(&a);
+    assert!(wait(&r) == 2_700_000 && r["running"] == serde_json::json!(["ag1 Review it"]), "{r}");
+    a.age_order(2_760_000);
     assert!(a.stop_tasks(Break::None, false, Some(serde_json::json!([agent]))).contains("agents too"), "past their hold");
-    assert!(!a.stop_tasks(Break::None, false, Some(serde_json::json!([agent, shell]))).contains("bg1"), "two orders are the most");
+    let out = a.stop_tasks(Break::None, false, Some(serde_json::json!([agent, shell])));
+    assert!(out.contains("bg1"), "new work past the hold: {out}");
+    let other = serde_json::json!({"id": "bg2", "type": "shell", "status": "running", "description": "Wait again", "command": "x"});
+    assert!(!a.stop_tasks(Break::None, false, Some(serde_json::json!([agent, other]))).contains("bg2"), "two orders are the most");
     let n = Env::new("own-none", Break::AgentOutsideWindow);
     assert!(!n.stop_tasks(Break::None, false, Some(serde_json::json!([]))).contains("block"));
     assert_eq!(wait(&req(&n)), 15_000);
@@ -761,8 +770,8 @@ fn a_later_stop_renews_the_request_and_the_hold_is_counted_once() {
     let req = |e: &Env| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(e.request_path()).expect("a request")).unwrap() };
     let e = Env::new("renew", Break::RunningAgent);
     e.stop(Break::None);
+    e.age_order(2_690_000); // ten seconds of the agents' time are left
     let mut first = req(&e);
-    first["askedAt"] = (now_ms() - 110_000).into();
     first["requestedAt"] = (now_ms() - 110_000).into();
     std::fs::write(e.request_path(), first.to_string()).unwrap();
     e.stop(Break::None);
