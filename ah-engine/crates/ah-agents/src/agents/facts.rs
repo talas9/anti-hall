@@ -88,6 +88,7 @@ pub(super) fn ingest_open(a: &mut Agent, now: u64, mut f: &std::fs::File, len: u
             first_seen: a.first_seen,
             seen: a.seen,
             script_edits: a.script_edits,
+            neighbours: a.neighbours.clone(),
             ..Agent::default()
         };
     }
@@ -991,7 +992,9 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
     let short = |w: &String| p.short_append || (!p.bg && !written_since(w, p.ts).is_some_and(|f| file_long(&f)));
     // T-1208: what a script changed while it ran. Without a change it wrote nothing, so a read-only one is no outcome of any kind
     let edited = if failed || p.bg || a.script_edits == ScriptEdits::Skip { Vec::new() } else { super::repo::touched(&p.script_dir, p.ts, ts) };
-    let writes: Vec<String> = p.writes.iter().chain(&edited).filter(|w| !(held && is_report(w) && short(w))).cloned().collect();
+    // the repository says that a file changed, not who changed it: with another running agent in it the edit is at most SOFT
+    let shared = !edited.is_empty() && super::repo::shared(&p.script_dir, a.neighbours.iter().filter(|(id, _)| *id != a.id).flat_map(|(_, dirs)| dirs));
+    let writes: Vec<String> = p.writes.iter().chain(edited.iter().filter(|_| !shared)).filter(|w| !(held && is_report(w) && short(w))).cloned().collect();
     if p.bg
         && !failed
         && let Some(id) = moved.or_else(|| id_in("bg_started"))
@@ -1045,7 +1048,7 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
     }
     let om = defaults::raw("agent_tracker.outcome_metric");
     let hard = !p.bg && !p.amp && hard_outcome(a, p.class == "check", &writes, p.ts, if edited.is_empty() { &p.cwd } else { &p.script_dir });
-    if !hard && (p.class == "probe" || p.class == "check" || !p.writes.is_empty()) {
+    if !hard && (p.class == "probe" || p.class == "check" || !p.writes.is_empty() || shared) {
         push_ring(&mut a.soft_ts, ts, lim("loop_window"));
         episode_event(a, ts);
         count_outcome(if p.class == "probe" || p.class == "check" { p.class.as_str() } else { om.str_field("shell_file") });

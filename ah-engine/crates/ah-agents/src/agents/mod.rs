@@ -384,6 +384,10 @@ pub struct Agent {
     /// How this read treats files a script changed.
     #[serde(skip)]
     pub script_edits: ScriptEdits,
+    /// Where the other running agents work, as the last tick left them (absolute directories): a file a script changed in a repository
+    /// one of them is in may be theirs (T-1208). Set by the tick before each read, never stored.
+    #[serde(skip)]
+    pub neighbours: std::sync::Arc<Vec<(String, Vec<String>)>>,
     /// The agent id (a session id, a subagent id, a heartbeat id).
     pub id: String,
     /// `main`, `subagent`, `teammate`, `codex`, `workspace` or `heartbeat`.

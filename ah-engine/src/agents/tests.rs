@@ -4838,7 +4838,7 @@ impl Drop for LoggedGit {
 /// after it still finds the edit and counts it.
 #[test]
 fn t1208_a_guards_read_starts_no_git_for_a_script_and_the_tick_still_counts_it() {
-    let (h, p, _marker, mut st, n) = fresh_in_repo("t1208-guard");
+    let (h, p, _marker, st, n) = fresh_in_repo("t1208-guard");
     let t = n + 7 * MIN;
     let e = env(&h, t + MIN);
     save_state(&e, &st);
@@ -4855,6 +4855,70 @@ fn t1208_a_guards_read_starts_no_git_for_a_script_and_the_tick_still_counts_it()
     ticks(&h, &mut st, &[t + 2 * MIN]);
     assert!(git.runs() > 0);
     assert!(agent(&st, "s1").progress > before, "the tick counts the edit");
+}
+
+/// T-1208: in a checkout another running agent works in, a file that changed while a script ran may be the other's: the call is a soft
+/// outcome, never a hard one, and a stuck script loop beside a working agent is paused. An agent that ended, one in another repository
+/// (also one below this checkout) and the agent's own rows take nothing away; a write the command names stays hard.
+#[test]
+fn t1208_a_script_edit_beside_another_running_agent_is_at_most_soft() {
+    let script = "python3 tools/step.py";
+    // the place of the other agent below the scratch home, whether it is running, the command, whether it earns HARD
+    for (k, (place, running, cmd, hard)) in [
+        ("w", true, script, false),
+        ("w/out", true, script, false),
+        ("w", false, script, true),
+        ("elsewhere", true, script, true),
+        ("w/ignored/clone", true, script, true),
+        ("w", true, "printf x > tracked.txt", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (h, p, _marker, mut st, n) = fresh_in_repo(&format!("t1208-beside{k}"));
+        if !place.starts_with("w") || place.ends_with("clone") {
+            git_repo(&h.join(place));
+        }
+        let t = n + 7 * MIN;
+        let mut lines = vec![prompt(t - 2 * MIN, &h.join(place).to_string_lossy())];
+        lines.push(asst(t - MIN, "o1", 10, 10, json!([{"type": "text", "text": "on it"}]), if running { None } else { Some("end_turn") }));
+        write(&sess(&h, "s2"), &lines);
+        ticks(&h, &mut st, &[t - 1]);
+        assert_eq!(signals::running(&agent(&st, "s2")), running, "case {k}");
+        let before = agent(&st, "s1").clone();
+        put(&h.join("w/tracked.txt"), "changed\n", t + 5000);
+        timed_bash(&p, t, "b1", 10, cmd, "done", false);
+        ticks(&h, &mut st, &[t + MIN]);
+        let after = agent(&st, "s1");
+        assert_eq!(after.progress > before.progress, hard, "case {k}");
+        assert_eq!(after.soft_ts.len() > before.soft_ts.len(), !hard, "case {k}: soft instead");
+    }
+    let (h, p, marker, mut st, n) = fresh_in_repo("t1208-stuck");
+    let other = sess(&h, "s2");
+    write(&other, &[prompt(n, &h.join("w").to_string_lossy())]);
+    for k in 0..20u64 {
+        let t = n + (6 * k + 1) * MIN;
+        append(&other, &[asst(t, &format!("o{k}"), 10, 10, json!([{"type": "text", "text": "editing"}]), None)]);
+        put(&h.join("w/tracked.txt"), &format!("round {k}\n"), t + 5000);
+        timed_bash(&p, t, &format!("l{k}"), 700_000, script, "", false);
+        ticks(&h, &mut st, &[t + MIN]);
+    }
+    assert!(marker.exists(), "the other agent's saves do not keep a stuck script loop going");
+}
+
+/// T-1208: a file in a tool's own state folder that changed while a script ran is no edit of the script.
+#[test]
+fn t1208_a_tool_state_file_is_no_script_edit() {
+    let (h, p, _marker, mut st, n) = fresh_in_repo("t1208-state");
+    for (k, dir) in defaults::raw("agent_tracker.repo_state").get("tool_dirs").unwrap().strings().into_iter().enumerate() {
+        let t = n + (6 * k as u64 + 7) * MIN;
+        std::fs::create_dir_all(h.join("w/out").join(dir)).unwrap();
+        put(&h.join("w/out").join(dir).join("state.json"), "{}", t + 5000);
+        let before = agent(&st, "s1").progress;
+        timed_bash(&p, t, &format!("d{k}"), 10, "python3 look.py", "done", false);
+        ticks(&h, &mut st, &[t + MIN]);
+        assert_eq!(agent(&st, "s1").progress, before, "{dir}");
+    }
 }
 
 /// T-1208: a read-only script repeated for two hours is paused like any other poll; one that changes a file each time never is.
