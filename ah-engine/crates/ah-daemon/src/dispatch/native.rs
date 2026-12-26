@@ -344,7 +344,7 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
         let alone = matches!(&a, Answer::Decided(r, _) if is_block(r)) && exclusive(check);
         out.push((e.id.clone(), a));
         if alone {
-            out.extend(entries[i + 1..].iter().map(|x| (x.id.clone(), Answer::Decided(HookResult::quiet(&x.id), Vec::new()))));
+            out.extend(entries.iter().skip(i + 1).map(|x| (x.id.clone(), Answer::Decided(HookResult::quiet(&x.id), Vec::new()))));
             notice = None;
             break;
         }

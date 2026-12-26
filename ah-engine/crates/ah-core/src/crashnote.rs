@@ -51,51 +51,45 @@ impl Held {
 }
 
 /// The one writer of a note file, shared by every thread that writes it. The last writer wins.
-struct Writer(Mutex<Option<Held>>);
+type Writer = Mutex<Option<Held>>;
 
-static WRITER: Writer = Writer::new();
+static WRITER: Mutex<Option<Held>> = Mutex::new(None);
 
 /// Write `note` over the previous one.
 pub(crate) fn write(path: &Path, note: &Note<'_>) {
     let kb = Some(FOOTPRINT_KB.load(Relaxed)).filter(|kb| *kb > 0);
     let rec = record(note, crate::health::now_ms(), kb, defaults::num("health.crash_note_bytes") as usize);
-    crate::discard::logged("crash_breadcrumb_write", WRITER.put(path, &rec));
+    crate::discard::logged("crash_breadcrumb_write", put(&WRITER, path, &rec));
 }
 
-impl Writer {
-    const fn new() -> Writer {
-        Writer(Mutex::new(None))
-    }
+fn held(writer: &Writer) -> MutexGuard<'_, Option<Held>> {
+    writer.lock().unwrap_or_else(|e| e.into_inner())
+}
 
-    fn held(&self) -> MutexGuard<'_, Option<Held>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Put `rec` in the file at `path`: over the previous record, or as a new file when there is no handle on the one `path` names.
-    fn put(&self, path: &Path, rec: &str) -> io::Result<()> {
-        let file = {
-            let mut held = self.held();
-            match held.as_ref().filter(|h| h.is_current(path, rec.len())) {
-                Some(h) => h.file.clone(),
-                None => {
-                    *held = None;
-                    *held = Some(create(path, rec)?);
-                    return Ok(());
-                }
-            }
-        };
-        // outside the lock: a write that waits for the disk holds up nobody but the kernel's own order of writes to this file
-        let started = std::time::Instant::now();
-        let done = file.write_all_at(rec.as_bytes(), 0);
-        crate::web::io::path_op(path, rec.len() as u64, done.is_ok(), true, Some(started.elapsed().as_micros() as u64));
-        if done.is_err() {
-            let mut held = self.held();
-            if held.as_ref().is_some_and(|h| Arc::ptr_eq(&h.file, &file)) {
-                *held = None; // the next note starts over with a new file
+/// Put `rec` in the file at `path`: over the previous record, or as a new file when there is no handle on the one `path` names.
+fn put(writer: &Writer, path: &Path, rec: &str) -> io::Result<()> {
+    let file = {
+        let mut held = held(writer);
+        match held.as_ref().filter(|h| h.is_current(path, rec.len())) {
+            Some(h) => h.file.clone(),
+            None => {
+                *held = None;
+                *held = Some(create(path, rec)?);
+                return Ok(());
             }
         }
-        done
+    };
+    // outside the lock: a write that waits for the disk holds up nobody but the kernel's own order of writes to this file
+    let started = std::time::Instant::now();
+    let done = file.write_all_at(rec.as_bytes(), 0);
+    crate::web::io::path_op(path, rec.len() as u64, done.is_ok(), true, Some(started.elapsed().as_micros() as u64));
+    if done.is_err() {
+        let mut held = held(writer);
+        if held.as_ref().is_some_and(|h| Arc::ptr_eq(&h.file, &file)) {
+            *held = None; // the next note starts over with a new file
+        }
     }
+    done
 }
 
 /// A new file holding `rec`, renamed over whatever is at `path` (an older build's longer note, a link), and the handle on it.
@@ -133,8 +127,9 @@ fn record(note: &Note<'_>, ts: u64, footprint_kb: Option<u64>, size: usize) -> S
         shares -= 1;
     }
     texts.sort_by_key(|(i, _)| *i);
-    let [(_, request), (_, event), (_, check)] = &texts;
-    let mut rec = object(request, event, check);
+    let mut words = texts.iter().map(|(_, text)| text.as_str());
+    let mut next = || words.next().unwrap_or_default();
+    let mut rec = object(next(), next(), next());
     // a format width counts characters; the record is a number of bytes
     rec.push_str(&" ".repeat(size.saturating_sub(rec.len())));
     rec
@@ -182,10 +177,10 @@ mod tests {
     #[test]
     fn a_shorter_note_after_a_longer_one_leaves_nothing_behind_and_keeps_the_file() {
         let d = crate::testkit::TempDir::new("note-shorter");
-        let (path, w) = (d.0.join("note.json"), Writer::new());
-        w.put(&path, &rec("D", "PreToolUse", &"long-check-name-".repeat(10))).unwrap();
+        let (path, w) = (d.0.join("note.json"), Writer::new(None));
+        put(&w, &path, &rec("D", "PreToolUse", &"long-check-name-".repeat(10))).unwrap();
         let ino = std::fs::metadata(&path).unwrap().ino();
-        w.put(&path, &rec("S", "", "")).unwrap();
+        put(&w, &path, &rec("S", "", "")).unwrap();
         assert_eq!((read(&path)["request"].as_str(), read(&path)["check"].as_str()), (Some("S"), Some("")));
         let m = std::fs::metadata(&path).unwrap();
         assert_eq!((m.ino(), m.len()), (ino, SIZE as u64), "written in place, no new file");
@@ -197,7 +192,7 @@ mod tests {
         let d = crate::testkit::TempDir::new("note-old");
         let path = d.0.join("note.json");
         std::fs::write(&path, json!({"request": "D", "memory": {"budgets": "x".repeat(SIZE * 4)}}).to_string()).unwrap();
-        Writer::new().put(&path, &rec("V", "Stop", "")).unwrap();
+        put(&Writer::new(None), &path, &rec("V", "Stop", "")).unwrap();
         assert_eq!(read(&path)["request"], "V");
         assert_eq!(std::fs::metadata(&path).unwrap().len(), SIZE as u64);
     }
@@ -205,35 +200,35 @@ mod tests {
     #[test]
     fn a_replaced_or_removed_file_and_a_new_record_size_are_followed() {
         let d = crate::testkit::TempDir::new("note-replaced");
-        let (path, w) = (d.0.join("note.json"), Writer::new());
-        w.put(&path, &rec("one", "", "")).unwrap();
+        let (path, w) = (d.0.join("note.json"), Writer::new(None));
+        put(&w, &path, &rec("one", "", "")).unwrap();
         let other = d.0.join("other.json");
         std::fs::write(&other, "{}").unwrap();
         std::fs::rename(&other, &path).unwrap();
-        w.put(&path, &rec("two", "", "")).unwrap();
+        put(&w, &path, &rec("two", "", "")).unwrap();
         assert_eq!(read(&path)["request"], "two", "the note is in the file the name points to now");
         std::fs::write(&path, "x".repeat(SIZE * 2)).unwrap();
-        w.put(&path, &rec("two again", "", "")).unwrap();
+        put(&w, &path, &rec("two again", "", "")).unwrap();
         assert_eq!(read(&path)["request"], "two again", "a file somebody else made longer is replaced");
         std::fs::remove_file(&path).unwrap();
-        w.put(&path, &rec("three", "", "")).unwrap();
+        put(&w, &path, &rec("three", "", "")).unwrap();
         assert_eq!(read(&path)["request"], "three");
-        w.put(&path, &record(&Note { request: "four", ..Note::default() }, 1, None, SIZE / 2)).unwrap();
+        put(&w, &path, &record(&Note { request: "four", ..Note::default() }, 1, None, SIZE / 2)).unwrap();
         assert_eq!(read(&path)["request"], "four", "nothing of the longer record is left");
     }
 
     #[test]
     fn two_writers_share_the_file_and_leave_one_whole_note() {
         let d = crate::testkit::TempDir::new("note-two");
-        let (path, w) = (d.0.join("note.json"), Writer::new());
-        w.put(&path, &rec("first", "", "")).unwrap();
+        let (path, w) = (d.0.join("note.json"), Writer::new(None));
+        put(&w, &path, &rec("first", "", "")).unwrap();
         let ino = std::fs::metadata(&path).unwrap().ino();
         std::thread::scope(|s| {
             for (request, check) in [("D", "a".repeat(200)), ("job", "b".to_string())] {
                 let (w, path) = (&w, &path);
                 s.spawn(move || {
                     for _ in 0..500 {
-                        w.put(path, &rec(request, "", &check)).unwrap();
+                        put(w, path, &rec(request, "", &check)).unwrap();
                     }
                 });
             }
@@ -242,7 +237,7 @@ mod tests {
         let pair = (got["request"].as_str().unwrap(), got["check"].as_str().unwrap().chars().next().unwrap());
         assert!([("D", 'a'), ("job", 'b')].contains(&pair), "one writer's whole note: {got}");
         assert_eq!(std::fs::metadata(&path).unwrap().ino(), ino, "both wrote through the shared handle");
-        w.put(&path, &rec("last", "", "")).unwrap();
+        put(w, path, &rec("last", "", "")).unwrap();
         assert_eq!(read(&path)["request"], "last", "the last writer wins");
     }
 

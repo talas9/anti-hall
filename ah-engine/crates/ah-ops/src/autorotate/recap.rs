@@ -164,7 +164,7 @@ fn claude_rows(lines: &[Value]) -> Vec<Row> {
     let mut open = Message::default();
     let ends = defaults::list("clear_recap.end_reasons");
     for row in lines {
-        if ["isSidechain", "isCompactSummary", "isVisibleInTranscriptOnly"].iter().any(|k| flag(row, k)) {
+        if flag(row, "isSidechain") || flag(row, "isCompactSummary") || flag(row, "isVisibleInTranscriptOnly") {
             continue;
         }
         let origin = row.get("origin").map(|o| str_of(o, "kind")).filter(|k| !k.is_empty());
@@ -329,7 +329,7 @@ fn take(s: &str, max: usize) -> &str {
     for (at, c) in s.char_indices() {
         used += c.len_utf16();
         if used > max {
-            return &s[..at];
+            return s.get(..at).unwrap_or(s);
         }
     }
     s
@@ -347,8 +347,8 @@ fn shorten(q: &str, max: usize) -> String {
 /// The start of `s` that fits, ended at a line end where there is one.
 fn cut(s: &str, max: usize) -> &str {
     let head = take(s, max);
-    match head.rfind('\n') {
-        Some(at) if at > 0 => &head[..at],
+    match head.rsplit_once('\n') {
+        Some((lines, _)) if !lines.is_empty() => lines,
         _ => head,
     }
 }
@@ -379,13 +379,13 @@ fn block(item: &Item, room: usize, path: &str) -> String {
     if full > room {
         // the question never takes more than half of what the answer needs too
         question = asked(&shorten(&item.q, room.saturating_sub(frame(item, path)) / 2));
-        let mut order: Vec<usize> = (0..item.parts.len()).collect();
-        order.sort_by_key(|&i| (item.parts[i].0, std::cmp::Reverse(width(&item.parts[i].1))));
+        let mut order: Vec<_> = item.parts.iter().zip(shown.iter_mut()).collect();
+        order.sort_by_key(|(part, _)| (part.0, std::cmp::Reverse(width(&part.1))));
         let mut left = room.saturating_sub(width(&question) + width(&cut_line) + 1);
-        for i in order {
-            let over = width(label(&item.parts[i])) + 2;
-            shown[i] = width(&item.parts[i].1).min(left.saturating_sub(over));
-            left = left.saturating_sub(if shown[i] == 0 { 0 } else { shown[i] + over });
+        for (part, units) in order {
+            let over = width(label(part)) + 2;
+            *units = width(&part.1).min(left.saturating_sub(over));
+            left = left.saturating_sub(if *units == 0 { 0 } else { *units + over });
         }
     }
     let mut out = question;
