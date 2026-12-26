@@ -4811,6 +4811,52 @@ fn t1208_a_script_edit_is_an_outcome_only_when_the_repository_changed() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A git that writes one line per run to `log` and then runs the real one, for this thread until the guard is dropped.
+struct LoggedGit(PathBuf);
+
+impl LoggedGit {
+    fn new(h: &Path) -> LoggedGit {
+        let (log, bin) = (h.join("git-runs.log"), h.join("logged-git.sh"));
+        std::fs::write(&log, "").unwrap();
+        std::fs::write(&bin, format!("#!/bin/sh\necho run >> '{}'\nexec git \"$@\"\n", log.display())).unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        repo::GIT_OVERRIDE.with(|g| *g.borrow_mut() = Some((bin.to_string_lossy().into_owned(), 10_000)));
+        LoggedGit(log)
+    }
+    fn runs(&self) -> usize {
+        std::fs::read_to_string(&self.0).unwrap().lines().count()
+    }
+}
+
+impl Drop for LoggedGit {
+    fn drop(&mut self) {
+        repo::GIT_OVERRIDE.with(|g| *g.borrow_mut() = None);
+    }
+}
+
+/// T-1208: a guard's read of the rows starts no git for a script's result (it runs inside a hook and uses no outcome); the tick that comes
+/// after it still finds the edit and counts it.
+#[test]
+fn t1208_a_guards_read_starts_no_git_for_a_script_and_the_tick_still_counts_it() {
+    let (h, p, _marker, mut st, n) = fresh_in_repo("t1208-guard");
+    let t = n + 7 * MIN;
+    let e = env(&h, t + MIN);
+    save_state(&e, &st);
+    let before = agent(&st, "s1").progress;
+    put(&h.join("w/tracked.txt"), "changed\n", t + 5000);
+    timed_bash(&p, t, "g1", 10, "python3 fix.py", "done", false);
+    let git = LoggedGit::new(&h);
+    for _ in 0..2 {
+        let rows = guard_rows(&e, "s1", "", "");
+        assert_eq!(rows[0]["lastSeenMs"], json!(t + 10_000), "the result was read: {rows:?}");
+    }
+    assert_eq!(git.runs(), 0, "a hook's read starts no git");
+    let mut st = load_state(&e);
+    ticks(&h, &mut st, &[t + 2 * MIN]);
+    assert!(git.runs() > 0);
+    assert!(agent(&st, "s1").progress > before, "the tick counts the edit");
+}
+
 /// T-1208: a read-only script repeated for two hours is paused like any other poll; one that changes a file each time never is.
 #[test]
 fn t1208_a_read_only_script_loop_is_paused_and_an_editing_one_is_not() {

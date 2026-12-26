@@ -368,9 +368,22 @@ pub struct HoldDue {
     pub owner: bool,
 }
 
+/// What a read of a transcript does about files a script changed that its command does not name (T-1208). Set by the reader, never stored.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ScriptEdits {
+    /// Look for them with git: the tracker tick, which counts outcomes.
+    #[default]
+    Count,
+    /// Start no git for them: a guard's read of the rows, which uses no outcome and must not spend the hook's time.
+    Skip,
+}
+
 /// Everything the tracker keeps about one agent.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Agent {
+    /// How this read treats files a script changed.
+    #[serde(skip)]
+    pub script_edits: ScriptEdits,
     /// The agent id (a session id, a subagent id, a heartbeat id).
     pub id: String,
     /// `main`, `subagent`, `teammate`, `codex`, `workspace` or `heartbeat`.
