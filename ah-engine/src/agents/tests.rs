@@ -6364,6 +6364,8 @@ fn a_build_exempts_only_while_its_background_task_is_outstanding() {
                     amp: false,
                     cwd: String::new(),
                     commit_dir: String::new(),
+                    script_dir: String::new(),
+                    test_script: false,
                     blocker_task: String::new(),
                     short_append: false,
                 },
