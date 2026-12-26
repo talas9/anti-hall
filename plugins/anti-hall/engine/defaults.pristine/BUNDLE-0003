@@ -1830,7 +1830,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	100902	ae146c6afef8f8186c0c15f950ccef20a9bd4bd9c1c8e7d7d2932453e18a849c
+ctxbudget.toml	102412	d231c9f948512a3d20e7e559b2125ee5d983e0b1613e9046c70c0b113858c3cd
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -1991,6 +1991,10 @@ value = { section = "limitConserve", key = "threshold", kind = "num", env = "ANT
 doc = "The limitConserve.accountCheck setting: hold a high usage reading stale after an account switch until the cache is refreshed."
 value = { section = "limitConserve", key = "accountCheck", kind = "bool", env = "ANTIHALL_LIMIT_ACCOUNT_CHECK", aliases = [], option = "", manifest_default = "", default = true }
 
+[ctxbudget.set_limit_suggest_codex]
+doc = "The limitConserve.suggestCodex setting (default on): whether the conservation texts name Codex as a place to route work. Off changes the wording only; when conservation starts is unchanged."
+value = { section = "limitConserve", key = "suggestCodex", kind = "bool", env = "ANTIHALL_LIMIT_SUGGEST_CODEX", aliases = [], option = "", manifest_default = "", default = true }
+
 [ctxbudget.claude_json]
 doc = "The host config file naming the logged-in account, relative to the host config directory (see ctxbudget.config_dir_env)."
 value = ".claude.json"
@@ -2076,6 +2080,10 @@ value = "Usage is near a plan limit."
 doc = "The start of the Do instead line of the directive (the reset clause and the downshift text follow)."
 value = "route routine execution to Codex or cheaper Claude helpers."
 
+[ctxbudget.lc_instead_no_codex]
+doc = "ctxbudget.lc_instead while limitConserve.suggestCodex is off."
+value = "route routine execution to cheaper Claude helpers."
+
 [ctxbudget.lc_resets_at]
 doc = "The reset clause when a tripped bucket states its reset time ({at}, rounded per ctxbudget.lc_reset_round)."
 value = " Defer non-urgent heavy work until reset at {at}."
@@ -2091,6 +2099,10 @@ value = " Defer non-urgent heavy work until the next reset."
 [ctxbudget.lc_downshift]
 doc = "The main-model downshift text at the end of the directive."
 value = "Main-model downshift: you cannot switch your own model (/model is a user action), so tell the user: if the main agent is on the flagship model (Claude Opus or Codex frontier category), switch to the cheaper 1M-context variant, which draws the shared pool down more slowly: Claude → Sonnet (1M context), Codex → the workhorse category's 1M-context model (slug from the live catalog; never pin one). An orchestration layer that can set the model (OMC/OMX) routes main itself. NEVER downshift to a smaller-context model; check the catalog's context window first. Keep the flagship for delegated hard-reasoning subagents and on-demand escalation."
+
+[ctxbudget.lc_downshift_no_codex]
+doc = "ctxbudget.lc_downshift while limitConserve.suggestCodex is off."
+value = "Main-model downshift: you cannot switch your own model (/model is a user action), so tell the user: if the main agent is on the flagship model (Claude Opus), switch to the cheaper 1M-context variant, which draws the shared pool down more slowly: Claude → Sonnet (1M context). An orchestration layer that can set the model (OMC) routes main itself. NEVER downshift to a smaller-context model; check the catalog's context window first. Keep the flagship for delegated hard-reasoning subagents and on-demand escalation."
 
 [ctxbudget.ups_line]
 doc = "The stdout line of a UserPromptSubmit hook that injects {text} (already JSON-quoted), newline included."
@@ -3079,6 +3091,10 @@ value = "A subagent cannot be cleared and is never compacted; its parent starts 
 [ctxbudget.ah_agent_instead]
 doc = "What a subagent does then, kept whole in the message (Read is refused at the point). Placeholders: {file}."
 value = "hand back now. Save unsaved work with Write to {file}. Commit with one command per call, no cd, && or heredoc: git -C <dir> add <path>, then git -C <dir> commit -m '<msg>'. Then reply \"HANDED BACK (context limit):\" done, left, next step, and stop. Report a wrong anti-hall message: ah-engine defect dogfood --check <check> --text '<quote + contradicting fact>'."
+
+[ctxbudget.ah_agent_instead_final]
+doc = "ctxbudget.ah_agent_instead for a subagent whose launch type is in burn.final_reply_types, which cannot save a file or commit."
+value = "end now: your final reply is your report. Start it \"HANDED BACK (context limit):\" and give done, left, next step."
 
 [ctxbudget.ah_agent_save_file]
 doc = "File name of a subagent's save file in its session's handovers folder; {id} is the sanitized agent id. It must not match handovers.handover_re, so it never counts as the session's handover."

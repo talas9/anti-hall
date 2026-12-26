@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-small_guards.toml	164051	9488d9767664207eb94bb9f71bcc058c77d48f45388ccd15fc6aad0fa698d899
+small_guards.toml	165603	a04b9e5045f82988981e902daa145bcd8adc9c907c53429fe77bf6217f134f65
 # ah-engine shipped defaults for the small Bash guards ported from Node (merge-side-pick, ship-it-guard,
 # scan-throttle, coordinator-work-guard, compact-declaration-guard) and the helpers they share (D17, D30).
 #
@@ -315,7 +315,7 @@ doc = "Where the opt-in switch is read from (guards.shipitGate, default off)."
 value = { section = "guards", key = "shipitGate", env = "ANTIHALL_SHIPIT_GATE", aliases = [], option = "guards_shipit_gate", default = false }
 
 [ship_it.plan_file]
-doc = "Name of the plan file looked for in the working directory."
+doc = "Name of the plan file looked for in the working directory, then in the repository root."
 value = "PLAN.md"
 
 [ship_it.hard_risk]
@@ -1438,6 +1438,14 @@ value = '\bpermission denied\b|\boperation not permitted\b|\bcommand not found\b
 doc = "A line saying nothing was found; required for a read-only exit code other than 1."
 value = '\bno such file or directory\b|\bno matches found\b'
 
+[failure_nudge.not_found_line]
+doc = "Regex source (JavaScript syntax, case-insensitive) of a whole output line in which a command says one of its arguments does not exist: group 1 is the command, group 2 the argument without its quotes (`ls: x: No such file or directory`, `ls: cannot access 'x': No such file or directory`)."
+value = '^([\w.-]+): (?:cannot (?:access|open|stat|statx) )?[\x27\x22\u2018]?(.+?)[\x27\x22\u2019]?(?: for reading)?: no such file or directory$'
+
+[failure_nudge.arg_word]
+doc = "Regex source (JavaScript syntax) of one word of the failed part; its text without quotes is the one group that matched."
+value = '\x22([^\x22]*)\x22|\x27([^\x27]*)\x27|([^\s\x27\x22|;&<>]+)'
+
 [failure_nudge.gate_key]
 doc = "The turn-gate key under which the once-per-turn state of this advisory is kept."
 value = "failure-root-cause-nudge"
@@ -2030,13 +2038,21 @@ value = [
 doc = "Read-only agent fence block headline; {agent} is the agent type, {tool} the tool name."
 value = "{agent} is a read-only role: the {tool} call was stopped."
 
+[edit_guard.msg_read_only_bash_what]
+doc = "edit_guard.msg_read_only_what for a Bash call, naming what was stopped; {agent} is the agent type, {reason} a row of edit_guard.msg_read_only_reasons. Never shortened."
+value = "{agent} is a read-only role: the Bash call was stopped ({reason})."
+
+[edit_guard.msg_read_only_reasons]
+doc = "Why a read-only role's Bash call was stopped: git (it commits or pushes), unreadable (the guard cannot read the command), hidden (something in it keeps the guard from telling the real target, see edit_guard.scratch_unsafe_res), target (a write it cannot read or that is not a temp file)."
+value = { git = "it commits or pushes", unreadable = "the command cannot be read", hidden = "a `..`, link or nested shell hides the write target", target = "a write target is unreadable or not a temp file" }
+
 [edit_guard.msg_read_only_why]
 doc = "Read-only agent fence block reason."
 value = "Read-only roles report findings; changing files is the worker's job."
 
 [edit_guard.msg_read_only_instead]
 doc = "Read-only agent fence block advice: who makes the change, and where temp files may be written."
-value = "report the finding to the lead for anti-hall:AH-worker to change; temp files go under /tmp outside a git checkout."
+value = "report the finding to the lead; temp files: under /tmp, not a git checkout, by a literal path with no `..`."
 
 # ---- coordinator detection --------------------------------------------------
 
@@ -2844,7 +2860,7 @@ value = [
 
 |AH-END
 |AH-ENTRY-0
-spawn_guards.toml	50843	9c83320725af2274012b6b0a0d18355b27f3cf909c9a60f0b7c97f39ef100535
+spawn_guards.toml	50977	8e8d86c4c565a0082715f604b429f891e93d75658f8864e1740116c64f8dcc89
 # ah-engine shipped defaults for the spawn and comms guards ported from Node: swarm-guard and
 # devswarm-comms-guard. Format: see the header of engine.toml. Regex sources use
 # JavaScript syntax (the Node guards are the authority) and are translated by `checks::guardkit::jsre`.
@@ -3384,7 +3400,7 @@ value = [
 [swarm_guard.re_checkout_place]
 doc = "JavaScript regex sources (case-insensitive): statements of a spawn's working place (Repo:, cwd, cd, work in), each ending in the path. The git toplevel of an existing path (a submodule, a nested worktree) is the checkout the spawn writes in."
 value = [
-  '''(?:\b(?:repo(?:sitory)?|checkout)\s*:|\b(?:cwd(?:\s+is)?|cd(?:\s+into)?|work(?:ing)?\s+(?:only\s+)?(?:in|inside|from)|working\s+dir(?:ectory)?)\s*[:=]?)\s*[\x60'"]?(?:~|\.{1,2})?/?[\w.][^\s\x60'",;)]*''',
+  '''(?:\b(?:repo(?:sitory)?|checkout)\s*:|(?:^|[.;!\n]\s*)your\s+(?:own\s+)?(?:repo(?:sitory)?|checkout)\s*[,(]\s*(?:work|stay|edit|commit)\s+(?:only\s+)?(?:there|here)\)?\s*:|\b(?:cwd(?:\s+is)?|cd(?:\s+into)?|work(?:ing)?\s+(?:only\s+)?(?:in|inside|from)|working\s+dir(?:ectory)?)\s*[:=]?)\s*[\x60'"]?(?:~|\.{1,2})?/?[\w.][^\s\x60'",;)]*''',
 ]
 
 [swarm_guard.re_checkout_foreign]
@@ -3888,69 +3904,4 @@ unit = "bytes"
 [stop_channel.counters]
 doc = "The outcomes of the metric stop_channel, in the order the telemetry summary lists them (detail.stop_channel); one count per moved note. emitted: the note was sent as Stop additionalContext. over_k: the chain already took stop_channel.num_k of this channel's own continuations since the last human prompt. over_total: the chain's continuations of both shapes together reached stop_channel.num_total. limit_clamped: a configured limit was above its maximum and was lowered to it (counted besides the note's own outcome). no_background_field: the payload has no background-tasks array, so pending work is unknown. background_pending: background tasks are running. transcript_unreadable: the transcript is absent, unreadable, not UTF-8 JSON lines of a known shape, or the last human prompt is further back than stop_channel.tail_max_bytes. over_length: the combined context would pass stop_channel.context_max_chars. blocked_kept: the answer is a hard block; the notes stay where they are and the block is untouched. Every outcome but emitted leaves the answer exactly as it is without the Stop channel."
 value = ["emitted", "over_k", "over_total", "limit_clamped", "no_background_field", "background_pending", "transcript_unreadable", "over_length", "blocked_kept"]
-|AH-END
-|AH-ENTRY-0
-stopmemo.toml	3358	aaaa349e247c9e6bd8882cc15da954f73d4b4132e6260cd9114c0e202dc287e5
-# #857 R5/R6: the Stop memo (src/dispatch/stopmemo.rs). A Stop dispatch whose every check answered quiet (allow, no output) is
-# remembered per session by a key of the request and the state it read; a repeated Stop with an unchanged key returns that answer
-# without running the checks. Any new transcript bytes, a changed task or settings file, a config reload or the ttl miss. A block or an
-# advisory is never remembered (a repeated block escalates). Every value lives here.
-
-[stopmemo.enabled]
-doc = "1 = a repeated Stop whose key is unchanged and whose last answer was quiet is answered from the memo; 0 = every Stop runs its checks and no key is computed. Off since T-381: the key stats every entry of the stamp paths before the first check, a cold walk of one folder of 6,566 files took 5.2 s, and the live counter metric.stopmemo held 40,582 misses, 18,518 stored answers and no hit, so the memo only cost."
-value = 0
-min = 0
-max = 1
-
-[stopmemo.max_dir_entries]
-doc = "The most entries of one directory in stopmemo.stamp_paths that are stamped. A directory holding more makes the memo not apply to that Stop: a partial stamp could repeat an outdated answer."
-value = 512
-min = 1
-max = 100000
-
-[stopmemo.events]
-doc = "The events the memo applies to."
-value = ["Stop"]
-
-[stopmemo.ttl_ms]
-doc = "How long one remembered answer stays valid, in milliseconds (state no stamp covers, such as time passing, cannot outlive this)."
-value = 30000
-min = 1000
-max = 600000
-
-[stopmemo.tail_bytes]
-doc = "How many bytes at the end of the transcript are hashed into the key (its length is always part of it)."
-value = 65536
-min = 1024
-max = 4194304
-
-[stopmemo.max_sessions]
-doc = "How many sessions the memo keeps (the oldest is dropped past it)."
-value = 64
-min = 1
-max = 4096
-
-[stopmemo.home_env]
-doc = "The environment variable that names the home directory the stamp paths start from."
-value = "HOME"
-
-[stopmemo.stamp_paths]
-doc = "Paths whose state is part of the key ({home}, {session_id}). A directory is stamped by the name, size and modification time of each entry in it (at most stopmemo.max_dir_entries), a file by its size and modification time; a missing path stamps as absent. Task lists, anti-hall settings, and the state the Stop checks that can block read outside the transcript: the runtime escalations and the runtime block counts (silent-agent-nudge), the devswarm summaries and parent-gate replies (devswarm-parent-gate)."
-value = ["{home}/.claude/tasks/{session_id}", "{home}/.claude/tasks/session-{session_id}", "{home}/.anti-hall/settings.json", "{home}/.claude/settings.json", "{home}/.anti-hall/agent-tracker/runtime-escalations.json", "{home}/.anti-hall/ah-engine/runtime-block-stops.json", "{home}/.anti-hall/devswarm/summaries", "{home}/.anti-hall/devswarm/parent-gate"]
-
-[stopmemo.outcome_hit]
-doc = "Metric stopmemo outcome label: a Stop was answered from the memo."
-value = "hit"
-
-[stopmemo.outcome_miss]
-doc = "Metric stopmemo outcome label: a Stop ran its checks (no memo, or its key changed)."
-value = "miss"
-
-[stopmemo.outcome_stored]
-doc = "Metric stopmemo outcome label: a quiet Stop answer was remembered."
-value = "stored"
-
-[metric.stopmemo]
-doc = "Stop memo outcomes (#857 R5/R6, defaults/stopmemo.toml), by event and outcome (hit, miss, stored)."
-value = { kind = "counter", unit = "calls", labels = ["event", "outcome"] }
 |AH-END

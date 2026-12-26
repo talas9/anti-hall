@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	186492	9d96183504f1a4e3c9fdeff5b1dfdbb490de02c94043da3059259e27bbb227e9
+engine.toml	186941	37d6af8dda24b9216ae1b25e739321214e399dc34a189830ce0434716131808a
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -271,7 +271,7 @@ doc = "Short-lived client single-flight lock: only the client that creates it at
 value = "daemon.spawn.lock"
 
 [files.crash_breadcrumb]
-doc = "Last request/job/check breadcrumb written at boundary entry so an abnormal exit can be reported with context on the next start."
+doc = "Last request/job/check breadcrumb written at boundary entry so an abnormal exit can be reported with context on the next start: one JSON object padded with spaces to health.crash_note_bytes and written in place, so a request never waits for a file to be created."
 value = "crash-breadcrumb.json"
 
 [files.last_crash]
@@ -1235,6 +1235,13 @@ unit = "chars"
 [health.event_text_cut]
 doc = "Appended to an event-log kind, code or detail that health.event_text_max cut, so a truncated line is visible as such."
 value = " [cut]"
+
+[health.crash_note_bytes]
+doc = "Size of the crash note (files.crash_breadcrumb), written over the previous one at every request and scheduled job. The note is padded with spaces to this size; the request, event and check names are shortened when they do not fit."
+value = 512
+min = 256
+max = 4096
+unit = "bytes"
 
 [health.spawn_kinds]
 doc = "Event kinds that count as one daemon start for the crash-loop spawn-rate rule (client.spawn_n within client.spawn_window_s): a client's spawn attempt and a service-manager start that won the singleton lock."

@@ -76,13 +76,16 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 - `task_window.live_as` (skill, `guards.taskWindow`): T-... is live as T-.... Instead: update T-... (taskId=...) instead of creating T-....
 - `task_window.ranked` (skill, `guards.taskWindow`): T-... is active; ... task(s) saved in backlog after priority ranking. Instead: Work the active tasks in priority order.
 - `task_window.projection_failed` (skill, `guards.taskWindow`): Task store saved; native window update is pending. Instead: Run ... to retry the native window update.
-- `task_window.moved` (skill, `guards.taskWindow`): the window is full: ... left the list and waits in the saved backlog. Instead: do not update that id; the task comes back by itself when a slot is free.
+- `task_window.moved` (skill, `guards.taskWindow`): the window is full: ... left the list and waits in the saved backlog.... Instead: do not update that id; the task comes back by itself when a slot is free.
 - `task_window.projection_foreign` (skill, `guards.taskWindow`): the task list belongs to another project store or session: it is left as it is, your tasks are saved. Instead: go on working and keep the T-∞ Backlog line yourself; leave tasks you did not make.
+- `task_window.store_apart` (skill, `guards.taskWindow`): an older task store of this session is too big to merge; ... open task(s) stay there. Instead: read ... and create the tasks you still need.
+- `task_window.store_unreadable` (skill, `guards.taskWindow`): an older task store of this session cannot be read; its tasks are not in the list. Instead: look at ...; it is merged once it can be read.
+- `task_window.kept` (skill, `guards.taskWindow`): the full record of T-... is in an older archive. Instead: read ... and use its description for the task.
 - `task_window.order` (skill, `guards.taskWindow`): T-... [P...] in the backlog outranks T-... [P...]. Instead: The higher-priority task enters the window automatically.
 - `task_window.owner` (skill, `guards.taskWindow`): task ... goes in progress with no owner. Instead: TaskUpdate taskId=... status=in_progress owner="..."
-- `task_window.blocked` (skill, `guards.taskWindow`): ... blocked tasks are already visible: T-... is saved as blocked and remains visible to preserve its full record. Instead: Keep task ... live and apply the requested blocked update.
+- `task_window.blocked` (skill, `guards.taskWindow`): ... blocked tasks are already visible: T-... is saved as blocked and remains visible to preserve its full record. Instead: Saved as blocked; nothing more to do.
 - `task_window.save_failed` (skill, `guards.taskWindow`): T-... could not be saved to the backlog store. Instead: keep task ... live and do not delete it; retry the blocked update later.
-- `task_window.drift` (skill, `guards.taskWindow`): resumed list: ... saved window task(s) not loaded yet (...). Instead: TaskCreate subject="..." (load the saved window first)
+- `task_window.drift` (skill, `guards.taskWindow`): resumed list: ... saved window task(s) not loaded yet (...). Instead: TaskCreate subject="..."... (load the saved window first; length is fine for a saved title).
 - `task_window.import` (skill, `guards.taskWindow`): resumed list not imported from .... Instead: TaskCreate its window tasks yourself, or run ... if loaded
 - `task_window.backlog_dup` (skill, `guards.taskWindow`): a backlog line already exists (task ...). Instead: TaskUpdate taskId=... with the new backlog subject.
 - `task_window.backlog_kept` (skill, `guards.taskWindow`): the backlog line is already in the list and current (task ...). Instead: go on without it: it is rewritten for you after each task call.
