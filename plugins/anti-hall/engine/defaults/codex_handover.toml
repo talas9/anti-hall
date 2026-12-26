@@ -471,6 +471,10 @@ value = '^codex[:/-]?(?:codex-)?rescue$'
 doc = "The whole resume pointer for a handover this session did not write, or that work has overtaken; {path}, {date} and {sid}. Names the path only: it never claims to replace the compaction summary."
 value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- stale/other session, reference only."
 
+[codex_handover.resume_started]
+doc = "codex_handover.resume_stale when this session's resume state names the same handover: an earlier resume of this session started from it, and work went on since. Not treated as fresh. {path}, {date} and {sid}."
+value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- this session started from it; work has gone on since, reference only."
+
 [codex_handover.inline_headings]
 doc = "The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark), in injection order: the rules first, so a cap never cuts them for the next action."
 value = ["Session rules (verbatim)", "Next action"]

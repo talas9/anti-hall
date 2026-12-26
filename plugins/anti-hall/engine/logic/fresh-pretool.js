@@ -392,6 +392,12 @@ function fpLatch(result, via, now, child) {
 // Whether a subagent's reading and its point are both real numbers.
 function fpKnown(used, point) { return typeof used === 'number' && isFinite(used) && typeof point === 'number' && isFinite(point); }
 
+// Whether the payload's agent_type (the part after any plugin prefix, case-insensitive) is in burn.final_reply_types.
+function fpFinalReply(p) {
+  var t = fpStr(p.agent_type), bare = jx.asciiLower(t.slice(t.lastIndexOf(':') + 1));
+  return bare !== '' && cb.c('burn.final_reply_types').some(function (a) { return jx.asciiLower(a) === bare; });
+}
+
 // A subagent's own side. Its state is one small file per agent ({at, used, point, order, good, bad, fails}); between two measures the last one decides, so a batch
 // of calls reads no transcript. A measure that fails keeps the last good figures; with none, everything is allowed. Figures not measured for
 // a while are still trusted: only failing readings end that trust. Readings failing for ctxbudget.agent_reading_max_age_ms since the first
@@ -430,8 +436,10 @@ function fpAgent(p, cfg, event) {
   // the action is kept whole (keepInstead): Read is refused at the point, so a subagent cannot open a saved-details file
   var hp = cb.orderPath(p);
   var file = hp === null ? cb.c('ctxbudget.ah_agent_no_path') : ah.path.join(hp.slice(0, hp.lastIndexOf('/')), cb.r('ctxbudget.ah_agent_save_file', { id: cb.sanitizeTag(p.agent_id) }));
+  // a role whose final reply is its report (burn.final_reply_types) has no tool to save or commit with: never order either
+  var instead = fpFinalReply(p) ? cb.c('ctxbudget.ah_agent_instead_final') : cb.r('ctxbudget.ah_agent_instead', { file: file });
   var say = function (kind, key) {
-    return text.message(kind, cb.c('ctxbudget.ah_guard'), { what: cb.r(key, facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.r('ctxbudget.ah_agent_instead', { file: file }), keepInstead: true, detailsKey: cb.c('ctxbudget.ah_via_agent'), override: kind === 'block' ? cb.c('ctxbudget.ah_block_override') : undefined }, p.session_id);
+    return text.message(kind, cb.c('ctxbudget.ah_guard'), { what: cb.r(key, facts), why: cb.c('ctxbudget.ah_agent_why'), instead: instead, keepInstead: true, detailsKey: cb.c('ctxbudget.ah_via_agent'), override: kind === 'block' ? cb.c('ctxbudget.ah_block_override') : undefined }, p.session_id);
   };
   if (!told) {
     // the order is given once, by the call that recorded it

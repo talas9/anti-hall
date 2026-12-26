@@ -9,7 +9,8 @@
 
 // Split on top-level separators only: outside quotes, backticks, $(...) and ${...}; null when quoting is unbalanced.
 function fnSplitTop(cmd, seps) {
-  var out = [], cur = [], i = 0, depth = 0, quote = '', n = cmd.length;
+  // `subs`: the depth at each open $( that started within double quotes; its `)` leads back into them
+  var out = [], cur = [], i = 0, depth = 0, subs = [], quote = '', n = cmd.length;
   while (i < n) {
     var c = cmd[i];
     if (quote === "'") { cur.push(c); if (c === "'") quote = ''; i++; continue; }
@@ -17,13 +18,17 @@ function fnSplitTop(cmd, seps) {
     if (quote === '"') {
       cur.push(c);
       if (c === '"') quote = '';
-      else if (c === '$' && cmd[i + 1] === '(') { depth++; cur.push('('); i++; }
+      else if (c === '$' && cmd[i + 1] === '(') { subs.push(depth++); quote = ''; cur.push('('); i++; }
       i++; continue;
     }
     if (quote === '`') { cur.push(c); if (c === '`') quote = ''; i++; continue; }
     if (c === "'" || c === '"' || c === '`') { quote = c; cur.push(c); i++; continue; }
     if (c === '(' || c === '{') { depth++; cur.push(c); i++; continue; }
-    if (c === ')' || c === '}') { if (depth > 0) depth--; cur.push(c); i++; continue; }
+    if (c === ')' || c === '}') {
+      if (depth > 0) depth--;
+      if (c === ')' && subs.length > 0 && subs[subs.length - 1] === depth) { subs.pop(); quote = '"'; }
+      cur.push(c); i++; continue;
+    }
     if (depth === 0) {
       var hit = null;
       for (var k = 0; k < seps.length; k++) { if (cmd.startsWith(seps[k], i)) { hit = seps[k]; break; } }
@@ -31,7 +36,7 @@ function fnSplitTop(cmd, seps) {
     }
     cur.push(c); i++;
   }
-  if (quote) return null;
+  if (quote || subs.length > 0) return null;
   out.push(cur.join(''));
   return out;
 }
@@ -180,13 +185,37 @@ function fnFailedPart(command) {
   return last;
 }
 
+// A chain whose earlier steps write something is not read-only as a whole, so its failed last part is judged alone, and only on its own word:
+// the output is nothing but "not found" lines (failure_nudge.not_found_line), each naming another argument of that part, beside the exit
+// code and the shell's glob complaint. Any other line may be a failure earlier in the chain.
+function fnIsPartNothingFound(part, errorText) {
+  if (part === null || !fnIsNothingFound(part, errorText)) return false;
+  var verbs = fnReadOnlyVerbs(part), art = gk.re('failure_nudge.artifact_line'), exit = gk.re('expected_failure.exit_code'), none = gk.re('failure_nudge.not_found_line', 'i');
+  var args = [], own = false;
+  part.replace(gk.re('failure_nudge.arg_word', 'g'), function (w, a, b, c) { args.push(a || b || c); return w; });
+  return errorText.split('\n').every(function (raw) {
+    var l = raw.trim(), m = none.exec(l), at = m && verbs.indexOf(m[1]) >= 0 ? args.indexOf(m[2]) : -1;
+    if (at >= 0) { args.splice(at, 1); own = true; return true; }
+    return l === '' || exit.test(l) || art.test(l);
+  }) && own;
+}
+
+// The command's only statement, or '' when it has several (which one failed is then not known).
+function fnOnlyStatement(command) {
+  var stmts = fnSplitTop(command.replace(/\\\n/g, ' '), [';', '\n']);
+  if (!stmts) return '';
+  var idle = gk.re('expected_failure.comment_or_empty');
+  stmts = stmts.map(function (x) { return x.trim(); }).filter(function (x) { return !idle.test(x); });
+  return stmts.length === 1 ? stmts[0] : '';
+}
+
 function decide(p) {
   if (!ah.settings.bool('failure_nudge.setting') || ah.settings.skipped(ah.cfg('failure_nudge.guard_name'))) return 'allow';
   if (!p || p.tool_name !== 'Bash') return 'allow';
   var ti = p.tool_input, cmd = ti && typeof ti.command === 'string' ? ti.command : '';
   if (ah.settings.bool('failure_nudge.filter_setting')) {
     var errorText = typeof p.error === 'string' ? p.error : '';
-    if (p.is_interrupt === true || fnIsHarnessRefusal(errorText) || fnIsExpectedNonzero(cmd, errorText) || fnIsNothingFound(cmd, errorText)) return 'allow';
+    if (p.is_interrupt === true || fnIsHarnessRefusal(errorText) || fnIsExpectedNonzero(cmd, errorText) || fnIsNothingFound(cmd, errorText) || fnIsPartNothingFound(fnFailedPart(cmd), errorText)) return 'allow';
     if (ah.settings.bool('failure_nudge.harmless_setting') && fnIsHarmlessArtifact(errorText)) return 'allow';
     // with no home for the gate's state the gate cannot persist and shows the nudge, as the Node gate does
     if (!turnGate.firstThisTurn({
@@ -194,7 +223,8 @@ function decide(p) {
       key: ah.cfg('failure_nudge.gate_key'),
     })) return 'allow';
   }
-  var failed = fnFailedPart(cmd), one = (failed || cmd).replace(/\s+/g, ' ').trim(), max = ah.cfgNum('failure_nudge.max_cmd_len');
+  // an unknown failed part names no command: the first one of a chain would read as the one that failed
+  var failed = fnFailedPart(cmd), one = (failed || fnOnlyStatement(cmd)).replace(/\s+/g, ' ').trim(), max = ah.cfgNum('failure_nudge.max_cmd_len');
   var shown = one.length <= max ? one : one.slice(0, max) + ah.cfg('failure_nudge.ellipsis');
   var part = shown ? ah.cfg('failure_nudge.cmd_open') + shown + ah.cfg('failure_nudge.cmd_close') : '';
   var t = text.message('order', ah.cfg('failure_nudge.message_guard'), {

@@ -684,6 +684,23 @@ function hhCheck(fast) {
   return { problems: problems, staleDays: staleDays, plan: plan };
 }
 
+// The first files behind the fast check's one "recorded" line, read from the day sidecars of the last index run, as problem lines.
+// At most `max` lines, and no further sidecar is read once they are full.
+function hhRecordedFiles(plan, max) {
+  var out = [], days = (plan.root && plan.root.days) || [];
+  for (var i = 0; i < days.length && out.length < max; i++) {
+    var c = days[i].problems || {};
+    if (!((c.error || 0) + (c.warn || 0))) continue;
+    var side = hhReadJson(hh.hdir + '/' + days[i].date + '/' + ah.cfg('handovers.day_sidecar'));
+    if (!side) continue;
+    var rows = [];
+    (side.entries || []).forEach(function (e) { (e.problems || []).forEach(function (p) { rows.push(Object.assign({}, p, { where: e.path })); }); });
+    (side.problems || []).forEach(function (p) { rows.push(Object.assign({}, p, { where: days[i].date })); });
+    rows.forEach(function (p) { if (out.length < max && (p.severity === 'error' || p.severity === 'warn')) out.push(hhProblemLine(p)); });
+  }
+  return out;
+}
+
 function hhCountable(problems) {
   var n = 0;
   problems.forEach(function (p) { if (p.severity === 'error' || p.severity === 'warn') n += p.count || 1; });
@@ -895,6 +912,7 @@ function opAdvisory(payload) {
   var lines = c.problems.filter(function (p) { return p.severity === 'error' || p.severity === 'warn'; }), max = ah.cfgNum('handovers.advisory_max_lines');
   var extra = lines.slice(0, max).map(hhProblemLine);
   if (lines.length > max) extra.push(hhTpl('handovers.msg_more', { n: lines.length - max }));
+  if (lines.some(function (p) { return p.code === 'recorded'; })) extra = extra.concat(hhRecordedFiles(c.plan, max));
   // the order carries the runnable command and, for a problem only an edit fixes, the first such file by its full path
   var cmd = hhTpl('handovers.msg_advisory_cmd', { bin: cb.shWord(hhBin()), flag: ah.cfg('handovers.project_flag'), project: cb.shWord(hh.root) });
   var byHand = lines.filter(function (p) { return p.where && ah.cfg('handovers.fix_by_hand_codes').indexOf(p.code) >= 0; })[0];

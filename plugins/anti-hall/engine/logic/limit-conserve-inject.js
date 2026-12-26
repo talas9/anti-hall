@@ -42,9 +42,11 @@ function decide(p) {
     return off === null ? lcEmpty() : { exact: { code: 0, out: text.render(ah.cfg('ctxbudget.ups_line'), { text: JSON.stringify(off) }), err: '' } };
   }
   var resets = active.resetsAt !== null ? text.render(ah.cfg('ctxbudget.lc_resets_at'), { at: lcMinuteRounded(active.resetsAt) }) : ah.cfg('ctxbudget.lc_resets_next');
+  // limitConserve.suggestCodex off: the same advice without naming Codex
+  var variant = ah.settings.bool('ctxbudget.set_limit_suggest_codex') ? '' : '_no_codex';
   var built = text.message('warn', ah.cfg('ctxbudget.lc_guard'), {
     what: text.render(ah.cfg('ctxbudget.lc_what'), { reason: active.reason }), why: ah.cfg('ctxbudget.lc_why'),
-    instead: cb.codexPayload(p) ? ah.cfg('ctxbudget.lc_codex') + resets : ah.cfg('ctxbudget.lc_instead') + resets + ' ' + ah.cfg('ctxbudget.lc_downshift'),
+    instead: cb.codexPayload(p) ? ah.cfg('ctxbudget.lc_codex') + resets : ah.cfg('ctxbudget.lc_instead' + variant) + resets + ' ' + ah.cfg('ctxbudget.lc_downshift' + variant),
   });
   var sid = p && typeof p.session_id === 'string' ? p.session_id : null;
   var emit = true;

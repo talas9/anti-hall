@@ -2819,11 +2819,14 @@ var wd = {
       return wd.scratchTarget(to) && !ah.fs.isDir(to);
     });
   },
+  // A device file or one of anti-hall's own bookkeeping files: a read-only role may write it.
+  roleOwnFile: function (abs) {
+    return ah.cfg('workdetect.excluded_path_res').some(function (r) { return new RegExp(r).test(abs); }) || wd.re('workdetect.state_dir').test(abs);
+  },
   // Whether a read-only role's Bash command commits, pushes, or writes anything but a device file, anti-hall's own bookkeeping files or a
   // scratch target. It reads shell words only: what a program does (python or node code, a script file that is run) is not seen.
   roleBlocked: function (cmd, cwd) {
-    var texts = wd.roleTexts(cmd), always = ah.cfg('workdetect.excluded_path_res'), makers = ah.cfg('command.scratch_dir_verbs');
-    var ours = function (abs) { return always.some(function (r) { return new RegExp(r).test(abs); }) || wd.re('workdetect.state_dir').test(abs); };
+    var texts = wd.roleTexts(cmd), makers = ah.cfg('command.scratch_dir_verbs'), ours = wd.roleOwnFile;
     // a command that cannot be split into its texts gets no scratch exemption
     if (texts === null) return wd.roleGit(cmd) || wd.bashWrites(cmd, { cwd: cwd, vars: {} }).some(function (w) { return w.abs === null || !ours(w.abs); });
     if (texts.some(function (t) { return wd.roleGit(t); })) return true;

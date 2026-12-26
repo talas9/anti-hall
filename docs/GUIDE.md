@@ -1535,6 +1535,7 @@ Derived from the settings schema; if a row disagrees with `settings show --all`,
 | `limitConserve.mode` | `auto` (auto/on/off) | `ANTIHALL_LIMIT_CONSERVE` | Force conservation mode on/off, or auto-detect from the OMC usage cache. |
 | `limitConserve.threshold` | `85` [1..99] | `ANTIHALL_LIMIT_THRESHOLD` | Usage percent that triggers conservation mode. |
 | `limitConserve.accountCheck` adv | `true` | `ANTIHALL_LIMIT_ACCOUNT_CHECK` | Guard against stale usage-cache readings after an account switch. |
+| `limitConserve.suggestCodex` adv | `true` | `ANTIHALL_LIMIT_SUGGEST_CODEX` | Whether the limit-conservation texts name Codex as a place to route work (wording only). |
 | `limitConserve.usageSource` adv | `auto` | `ANTIHALL_LIMIT_USAGE_SOURCE` | Where usage readings come from (GH #981): `omc-cache` (the OMC usage cache), `statusline` (the host's rate limits the anti-hall statusline saves to `~/.anti-hall/usage-statusline.json`) or `auto` (the fresher). A snapshot older than 6 h is unknown whatever its reset times: limit conservation, the spawn stand-down and the small-edit relief do not act on it, and doctor warns. Counter `usage_snapshot_stale`. |
 | `jev.enabled` | `false` | `ANTIHALL_JEV` | Enable Jev (ANTIHALL_JEV=0 always force-disables regardless of this). |
 | `jev.transport` | `vercel` (vercel/typesafe) | — | Vercel AI Gateway passthrough (default) or a direct TypeSafe API call. |

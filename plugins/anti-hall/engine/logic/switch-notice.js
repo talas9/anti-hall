@@ -53,7 +53,7 @@ function decide(p, opts, event) {
   if (pend.w) pend.w(); // after the commit: a cut before it must not leave a notice saved as told that was never shown
   if (told) {
     adv.commit(d);
-    out.push(text.message('tip', ah.cfg('upfront.guard_name'), { what: content === '' ? ah.cfg('upfront.msg_clear') : content }));
+    out.push(text.message('tip', ah.cfg('upfront.guard_name'), { what: content === '' ? ah.cfg('upfront.msg_clear') : content, keepWhat: true }));
   }
   // not text.message: its claim is cut at 115 characters, and this one must name the source files whole
   if (usageNote !== '') out.push(text.render(ah.cfg('usage_state.msg_form'), { icon: ah.cfg('guardkit.icons').warn, name: ah.cfg('usage_state.guard_name'), what: usageNote, why: ah.cfg('usage_state.msg_why') }));

@@ -53,6 +53,9 @@ function decide(p) {
   var liveWatcher = sess.wakeWatchLive(home, session, ah.clock.now());
   var ended = arEnded(p[f.prompt]), nags = ah.cfg('agent_reminders.done_signals');
   var limit = ah.cfg('agent_tracker.spam').max_per_delivery, items = [], rows = [];
+  // A reminder to start agents contradicts a guard that refuses every spawn right now. Asked once, only when such a row is queued. The routing
+  // stop refuses one kind of task (read here from the prompt), not every spawn.
+  var spawns = ah.cfg('agent_reminders.spawn_signals'), stop;
   for (var i = taken; i < lines.length && items.length < limit; i++) {
     taken = i + 1;
     var r;
@@ -62,6 +65,10 @@ function decide(p) {
     if (r.signal === ah.cfg('agent_reminders.monitor_signal') && liveWatcher) continue;
     // T-1170: the child's completion is in this very prompt, so a nag to stop, message or snooze it is out of date.
     if (r.agent !== key && ended['#' + r.agent] === true && nags.indexOf(r.signal) >= 0) continue;
+    if (spawns.indexOf(r.signal) >= 0) {
+      if (stop === undefined) { try { stop = sd.can_spawn(p).stop; } catch (e) { stop = null; } }
+      if (stop !== null && stop.kind !== 'routing') continue;
+    }
     items.push(r.text);
     rows.push(JSON.stringify({ id: r.id, key: name, signal: r.signal, agent: r.agent, ts: Date.now() }));
   }

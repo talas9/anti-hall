@@ -437,6 +437,7 @@ var text = {
     var icons = ah.cfg('guardkit.icons'), labels = ah.cfg('guardkit.msg_labels');
     var names = ah.cfg('guardkit.plain_names');
     var name = text.short(text.plain(names[guard] || String(guard).replace(/-/g, ' ')), 40);
+    // p.keepWhat: the claim is a list whose every part matters (the session switches), so it is never shortened
     // p.keepInstead (T-1184): the action carries text the agent must paste exactly (a saved task subject), so it is neither
     // stripped of characters nor shortened, whatever its length
     var keep = p.keepInstead === true;
@@ -463,7 +464,7 @@ var text = {
     // shows only when it fits whole beside the tail (a cut head reads as a stub, "this heavy…"), else the tail stands alone
     var tail = typeof p.whatTail === 'string' ? text.plain(p.whatTail) : '', lim = fit(room);
     if (tail) return prefix + (what && what.length + 1 + tail.length <= lim ? what + ' ' + tail : text.short(tail, lim)) + second;
-    return prefix + text.short(what, lim) + second;
+    return prefix + (p.keepWhat === true ? what : text.short(what, lim)) + second;
   },
   detailsMessage: function (kind, guard, p, session) {
     var what = ah.cfg('guardkit.brief_what')[guard];

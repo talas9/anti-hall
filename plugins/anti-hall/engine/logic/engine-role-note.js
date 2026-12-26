@@ -34,11 +34,24 @@ function decide(p, opts) {
       return { advisory: text.advisoryJson(event, line) };
     }
   }
-  var shown = verbs.slice();
+  // Verbs the guard refuses here without the owner's request (a harness that locks owner verbs against agents) are listed apart, asked of
+  // the guard's own judgement, so the note never offers what the next call refuses.
+  var lockText = optCfg('roles.msg_note_locked'), h = spawn.harness(), locked = [];
+  if (typeof lockText === 'string' && h !== null && h.ownerAgentLock === true) {
+    var refusal = ah.cfg('mesh_write.roles_msg_agent_owner_lock');
+    locked = verbs.filter(function (v) { return roles.judgeRole(role, v, []).why === text.render(refusal, { verb: v }); });
+    verbs = verbs.filter(function (v) { return locked.indexOf(v) < 0; }).concat(locked);
+  }
+  var shown = verbs.slice(), free = verbs.length - locked.length;
+  function list() {
+    var open = shown.slice(0, free), owner = shown.slice(free);
+    var head = open.length > 0 ? open.join(', ') : ah.cfg('roles.msg_none');
+    return owner.length > 0 ? head + text.render(lockText, { verbs: owner.join(', ') }) : head;
+  }
   function build() {
     var more = shown.length < verbs.length ? text.render(ah.cfg('roles.msg_note_more'), { n: verbs.length - shown.length }) : '';
     return text.render(ah.cfg('roles.msg_note'), {
-      role: role, what: what, verbs: shown.length > 0 ? shown.join(', ') : ah.cfg('roles.msg_none'), more: more, skill: skill,
+      role: role, what: what, verbs: list(), more: more, skill: skill,
     });
   }
   var t = build();

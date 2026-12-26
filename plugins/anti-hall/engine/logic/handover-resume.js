@@ -92,8 +92,11 @@ function hrInline(cand) {
 
 // The pointer for a handover this session did not write, or that work has overtaken: its path only, never a claim that it replaces the
 // compaction summary.
-function hrStale(cand) {
-  return hrR('codex_handover.resume_stale', { path: cand.filePath, date: cand.date, sid: cand.sessionId });
+// `want`: when this session's own resume state (written by an earlier resume) names this very file, unchanged since, say that instead of
+// "other session".
+function hrStale(cand, want) {
+  var seen = want ? cb.readObj(hrC('codex_handover.state_dir') + '/' + hrC('codex_handover.resume_state_prefix') + want + '.json') : null;
+  return hrR(seen && seen.handoverFile === cand.filePath && cand.mtimeMs <= seen.ts ? 'codex_handover.resume_started' : 'codex_handover.resume_stale', { path: cand.filePath, date: cand.date, sid: cand.sessionId });
 }
 
 function hrBuild(cand, outcome, prefix, freshness, writer, told) {
@@ -214,7 +217,7 @@ function decide(p) {
   }
   var prefix = compactOrClear ? hrC('codex_handover.prefix_continuation') : hrC('codex_handover.prefix_previous');
   var home = ah.home(), ownFresh = hrOwnFresh(p, found, want, rot, cwd);
-  var ctx = ownFresh ? hrBuild(found, hrIndexOutcome(root, found.date, found.sessionId, found.seq), prefix, hrFreshness(cwd, found.mtimeMs), hrWriterLine(cwd, root, found, home), !!rot) : hrStale(found);
+  var ctx = ownFresh ? hrBuild(found, hrIndexOutcome(root, found.date, found.sessionId, found.seq), prefix, hrFreshness(cwd, found.mtimeMs), hrWriterLine(cwd, root, found, home), !!rot) : hrStale(found, want);
   // a fresh handover of this session makes the mechanical snapshot noise: it is still written, just not advertised
   // beside another session's handover (reference only) the snapshot, always this session's own, orders nothing; beside this session's own
   // overtaken handover a newer snapshot is ordered read

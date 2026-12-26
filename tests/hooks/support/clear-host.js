@@ -64,13 +64,16 @@ function session(opts = {}) {
     clock: { now: () => now, local: (ms) => { const d = new Date(ms); return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() }; } },
     date: { parse: (t) => ({ ms: Date.parse(t) }) },
     state: {
-      readText: (r) => read(at(r)), writeAtomic, prune() {}, sweep() {}, op: (h, _o, rel, t) => writeAtomic(rel, t),
+      readText: (r) => read(at(r)), writeAtomic, prune() {}, sweep() {}, lock: () => true, unlock() {}, mkdir: () => true,
+      // a write under the project (`handovers index`) names its root; a state write is relative to the home
+      op: (h, _o, rel, t) => { const f = path.resolve(h === home || !h ? home : h, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); if (t !== undefined) fs.writeFileSync(f, t); return true; },
     },
     fs: {
       size: (p) => { const s = stat(p); return s ? s.size : null; }, readText: (p) => read(p),
       mtimeMs: (p) => { const s = stat(p); return s ? Math.floor(s.mtimeMs) : null; },
       lstat: (p) => { const s = stat(p, true); return s ? { kind: s.isFile() ? 'file' : s.isDirectory() ? 'dir' : 'link', mtimeMs: Math.floor(s.mtimeMs), size: s.size } : null; },
       kind: (p) => { const s = stat(p); return s ? (s.isDirectory() ? 'dir' : 'file') : null; },
+      isDir: (p) => !!stat(p) && stat(p).isDirectory(), blocked: () => null, listDir: (p) => { try { return fs.readdirSync(p); } catch { return null; } },
       isFile: (p) => !!stat(p) && stat(p).isFile(), realpath: (p) => { try { return fs.realpathSync(p); } catch { return null; } },
       readdir: (p) => { try { return fs.readdirSync(p); } catch { return null; } }, tailLines: (p, ...rest) => { reads.push(p); return lines(p, ...rest); },
       readEnd: (p, n) => { const t = read(p); return t === null ? null : t.slice(-n); },
@@ -134,6 +137,8 @@ function session(opts = {}) {
     state: (name) => { const t = read(path.join(home, '.anti-hall', 'auto-rotate', name)); return t === null ? null : JSON.parse(t); },
     request: () => s.state('request-chat-0001.json'),
     latch: () => { const t = read(path.join(home, '.anti-hall', 'auto-handover', sid + '.json')); return t === null ? {} : JSON.parse(t); },
+    // any check's raw answer, for the checks without a helper above
+    call,
     close() { fs.rmSync(root, { recursive: true, force: true }); },
   };
   return s;

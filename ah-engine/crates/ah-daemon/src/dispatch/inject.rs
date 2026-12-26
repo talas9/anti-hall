@@ -74,6 +74,8 @@ struct Cuts {
     task: Option<u64>,
     comms: Option<u64>,
     swarm: Option<u64>,
+    /// The key of the limit keepalive text (limitConserve.suggestCodex picks the wording).
+    limit_keep: &'static str,
 }
 
 impl Cuts {
@@ -87,6 +89,11 @@ impl Cuts {
             task: cut("inject_gate.sw_task", "inject_gate.num_task_every"),
             comms: cut("inject_gate.sw_comms", "inject_gate.num_comms_every"),
             swarm: cut("inject_gate.sw_swarm", "inject_gate.num_swarm_every"),
+            limit_keep: if get_bool(st, defaults::raw("ctxbudget.set_limit_suggest_codex")) {
+                "inject_gate.limit_keepalive"
+            } else {
+                "inject_gate.limit_keepalive_no_codex"
+            },
         };
         (c.limit.is_some() || c.task.is_some() || c.comms.is_some() || c.swarm.is_some()).then_some(c)
     }
@@ -98,7 +105,7 @@ fn parts_of(id: &str, ctx: &str, cuts: &Cuts) -> Vec<Part> {
     let whole = |text: &str, gate: Option<(Query, Option<String>)>| vec![Part { sep: String::new(), text: text.to_string(), gate }];
     if id == defaults::text("inject_gate.limit_hook") {
         let Some(every) = cuts.limit else { return Vec::new() };
-        let keep = defaults::text("inject_gate.limit_keepalive");
+        let keep = defaults::text(cuts.limit_keep);
         return whole(ctx, Some(query("limit", defaults::text("inject_gate.cut_limit"), ctx, &round_times(ctx), every, Some(keep), false)));
     }
     if defaults::list("inject_gate.swarm_hooks").contains(&id) {
