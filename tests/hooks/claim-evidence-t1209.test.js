@@ -241,3 +241,11 @@ test('the runs of a turn are judged once, however many claims the reply makes', 
   assert.equal(looks([go, ...green], six), one);
   assert.equal(looks([go, ...green, ...Array.from({ length: 30 }, (_, i) => bash('node tool' + i + '.js', '# pass 57\n# fail 1')).flat()], six), one, 'a call that is no test run and no log read is not judged');
 });
+
+test('a quoted own count said to be wrongly blocked, and a count the agent did not report, stay held', () => {
+  const quoted = 'My replies ("57 tests passed") were wrongly blocked.', relayed = 'Its agent reports 57 of 57 Node tests passing; I haven\'t rerun them.';
+  holds([go], quoted);
+  allows([go, ...bash('npm test', '# pass 57\n# fail 0')], quoted, 'with the run that shows it');
+  holds([go, ...[notice('a1', 'w1', 'Tests failed: 7 failed, 50 passed.')].flat()], relayed, 'the agent reported failures');
+  allows([go, ...[notice('a1', 'w1', 'Done. 57 of 57 Node tests pass.')].flat()], relayed, 'the agent reported this count');
+});
