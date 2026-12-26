@@ -684,6 +684,9 @@ pub fn refresh(env: &Env, st: &mut State) -> Listing {
     let (found, headless) = discover(env, sessions.as_deref().unwrap_or(&[]), &st.agents, &st.headless);
     st.agents.retain(|id, a| !headless.contains(id) && !headless.contains(&a.parent));
     st.headless = headless;
+    // where each running agent works: its own directory and those its commands ran in
+    let places = |a: &Agent| std::iter::once(&a.cwd).chain(a.ran_in.iter().flatten()).filter(|d| Path::new(d).is_absolute()).cloned().collect();
+    let running = std::sync::Arc::new(st.agents.values().filter(|a| super::signals::running(a)).map(|a| (a.id.clone(), places(a))).collect::<Vec<_>>());
     for f in found {
         let a = st.agents.entry(f.id.clone()).or_insert_with(|| Agent {
             id: f.id.clone(),
@@ -717,6 +720,7 @@ pub fn refresh(env: &Env, st: &mut State) -> Listing {
             live::codex_state(env, a, f.mtime);
             continue;
         }
+        a.neighbours = running.clone();
         facts::ingest(a, now);
         // Host metadata can identify a rescue before its transcript has any tool uses.
         let nw = defaults::raw("agent_tracker.no_work");
