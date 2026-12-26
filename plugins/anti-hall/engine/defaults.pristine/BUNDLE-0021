@@ -2057,7 +2057,7 @@ doc = "Detail of that log line. Placeholder: {count} (sheds of this reason so fa
 value = "shed so far: {count}"
 |AH-END
 |AH-ENTRY-0
-workspace_gates.toml	32776	cc7648528b526adc67f323031f0e134f0b39bd3492cbae8f652ee966bcc1eba3
+workspace_gates.toml	33021	4436a9217491a85982539f948a16238e8715bf90a1f4a7e6ac51a35df85de6e0
 # ah-engine shipped defaults for the DevSwarm gate checks (devswarm-child-gate, devswarm-parent-reply-tracker,
 # devswarm-child-drain). Format: see the header of engine.toml. The checks decide natively what the Node hooks decide (the role and
 # switch gates, the child's own mailbox through the mesh store, the stop budgets, the reply records); what they cannot read exactly
@@ -2324,7 +2324,11 @@ doc = "Duty name in the child gate headline: the mailbox tick cron job is not sc
 value = "the mailbox tick cron is not armed"
 
 [devswarm_gates.cg_duty_report]
-doc = "Duty name in the child gate headline: no heartbeat or report was sent this episode."
+doc = "Duty name in the child gate headline: no heartbeat or report within cg_report_fresh_ms. {min} is that window in minutes."
+value = "for {min} min no heartbeat or report sent"
+
+[devswarm_gates.cg_duty_report_episode]
+doc = "cg_duty_report when the window is off (cg_report_fresh_ms = 0): only a report of this stop episode counts."
 value = "no heartbeat or report sent"
 
 [devswarm_gates.cg_duty_inbox]

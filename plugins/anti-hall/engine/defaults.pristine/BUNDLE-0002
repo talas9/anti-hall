@@ -1,6 +1,201 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+chain_of_command.toml	11087	f935d733beaa4ba7c2a5c07502b8c4a9f459145b28eee6b52eb980af481d4872
+# ah-engine shipped defaults for the "chain-of-command-guard" check (GH #1449, T-388): PreToolUse on Bash and on the file-edit tools.
+# Two parts, one switch (guards.chainOfCommand):
+#  1. Before a new workspace starts: if the new brief is part of the SAME unfinished job as a live workspace, the start is refused and
+#     the order names that lead and the exact mail command. "Same job" is a plain rule, never a reading of wording: the new matter shares
+#     an issue, task or PR number with the live lane's working_on line, or names its branch, or the new branch is the lane's branch. A
+#     fresh task, or any doubt, goes through; shared files only warn. `--override "<reason>"` is recorded and lets a start through.
+#  2. The Primary does no hands-on edits inside a live lane's checkout: the order is to hand it to that lead. Reading, reviewing, merging
+#     and releasing are not edits and stay allowed. A lead that is gone, or whose direct mail stays unread past a limit, lifts the hold
+#     (recorded), so the Primary is never locked out.
+# "Live and unfinished" = a summary row that is not archived and whose done gate is not set: the exact complement of the finished test in
+# workspace-reuse-guard, so the two guards can never refuse the same request. The caller's own rows (its partition id, its session's row, every row
+# on its own checkout) are never a lane. Orca has no done signal: its starts only warn.
+# The owner's own turn lifts both parts (chain_of_command.sw_owner_lift), and the caller's own .anti-hall state never goes through part 2.
+# Format: see the header of engine.toml. State is read from files only (the Primary's mesh summary and the checkouts' git files).
+
+[chain_of_command.summary]
+doc = "One-line description of the chain-of-command-guard check in the generated reference."
+value = "Refuses a new workspace for a matter that is part of a live lane's unfinished job (naming its lead), and holds the Primary's own edits inside a live lane's checkout; fresh tasks, unclear cases, dead or silent leads and overrides with a reason go through."
+
+[chain_of_command.guard_name]
+doc = "The guard id this check answers to in skip.json and in messages."
+value = "chain-of-command-guard"
+
+[chain_of_command.sw_main]
+doc = "Switch guards.chainOfCommand (default on): refuse a spawn that belongs to a live lane's job and hold the Primary's edits inside a live lane's checkout. The owner's skip.json entry for guard_name also lifts it."
+value = { section = "guards", key = "chainOfCommand", env = "ANTIHALL_CHAIN_OF_COMMAND", aliases = [], option = "", default = true }
+
+[chain_of_command.sw_owner_lift]
+doc = "Switch guards.chainOfCommandOwnerLift (default on, T-388): when the Primary's CURRENT turn was started by the owner's own typed chat message (the owner-force consent record, still the latest turn of the session: no notice, agent mail, Orca agent turn, resume order, Stop or session start since), both parts let the action through, counted as chain_of_command_passed{why=owner} and logged. A subagent's call never inherits it, a child is never held at all, and an unknown turn is no lift (fail closed; no daemon, no lift). No environment override: a variable an agent sets cannot turn it on."
+value = { section = "guards", key = "chainOfCommandOwnerLift", env = "", aliases = [], option = "", default = true }
+
+[chain_of_command.child_env]
+doc = "Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which the guard never touches."
+value = "DEVSWARM_SOURCE_BRANCH"
+
+[chain_of_command.spawn_sets]
+doc = "Word sets that make a Bash command a workspace start (every word of a set, ASCII case-insensitive). The branch is the first non-flag word after the set's last word. Same-job starts are refused."
+value = [["mesh", "spawn"], ["mesh", "create"], ["devswarm", "create"], ["devswarm", "spawn"]]
+
+[chain_of_command.warn_sets]
+doc = "Word sets of workspace starts on a host with no done signal (Orca): shared files only warn, nothing is refused."
+value = [["orca", "worktree", "create"]]
+
+[chain_of_command.script_ext_re]
+doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the word sets."
+value = '\.js$'
+
+[chain_of_command.prompt_flags]
+doc = "The flags that carry the new workspace's brief (`-p text` or `--prompt=text`)."
+value = ["-p", "--prompt"]
+
+[chain_of_command.override_flag]
+doc = "The flag that lets a start through despite a live lane's job; it needs a non-empty reason after it (`--override \"reason\"`), and the reason is recorded."
+value = "--override"
+
+[chain_of_command.flag_eq]
+doc = "The character that joins a flag and its value in one word."
+value = "="
+
+[chain_of_command.flag_prefix]
+doc = "The character every flag starts with."
+value = "-"
+
+[chain_of_command.max_commands]
+doc = "Most simple commands of one Bash call read for a workspace start; the rest are not read."
+value = 64
+min = 1
+max = 10000
+
+[chain_of_command.text_max]
+doc = "Most characters of a brief or a working_on line read for references; longer text is cut."
+value = 20000
+min = 100
+max = 1000000
+
+[chain_of_command.ref_re]
+doc = "Pattern (flags i) for an issue, task or PR reference in a brief; its first group is the number. A reference shared by the new brief and a live lane's working_on line makes the two the same job."
+value = '(?:#|\bPR[ #]?|\bpull[ #]?|\bissue[ #]?|\bT-)(\d{1,7})\b'
+
+[chain_of_command.path_re]
+doc = "Pattern (flags g) for a file path in a brief (a word holding a slash and a name). A path both the new brief and a live lane's working_on line name only warns."
+value = '[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+'
+
+[chain_of_command.min_ref_len]
+doc = "Fewest digits a reference needs to count (a one or two digit number is too common to prove a shared job)."
+value = 3
+min = 1
+max = 7
+
+[chain_of_command.summary_ext]
+doc = "File extension of the Primary's mesh summary."
+value = ".json"
+
+[chain_of_command.git_file]
+doc = "Name of a checkout's git entry (a file in a linked worktree, a directory otherwise)."
+value = ".git"
+
+[chain_of_command.git_gitdir_prefix]
+doc = "Prefix of the line of a linked worktree's git file that names its git directory."
+value = "gitdir:"
+
+[chain_of_command.git_head_file]
+doc = "Name of the file in a git directory that names the checked-out branch."
+value = "HEAD"
+
+[chain_of_command.git_ref_prefix]
+doc = "Prefix of the HEAD line that names a branch."
+value = "ref: refs/heads/"
+
+[chain_of_command.git_read_max]
+doc = "Most bytes read from a git file."
+value = 4096
+min = 64
+max = 1048576
+
+[chain_of_command.edit_tools]
+doc = "Tool names that edit a file by path (the path is in tool_input.file_path, or notebook_path for the notebook tool)."
+value = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+
+[chain_of_command.patch_tool]
+doc = "Tool name of the Codex patch tool; its edited paths are read from the patch text."
+value = "apply_patch"
+
+[chain_of_command.patch_path_re]
+doc = "Pattern (flags g) for a file line of a patch; its first group is the path."
+value = '^\*\*\* (?:Update|Add|Delete) File: (.+)$'
+
+[chain_of_command.exempt_rel]
+doc = "Folders of the caller's OWN checkout (paths relative to its root, each ending in a slash) whose files never go through part 2: the Primary's own state (handovers, history, progress, tasks, the auto handover). A lane's own folders of the same name are not exempt. Counted as chain_of_command_passed{why=own_state}."
+value = [".anti-hall/"]
+
+[chain_of_command.lead_silent_ms]
+doc = "A live lane whose oldest unread direct mail has waited this long (milliseconds) is taken as not answering: the Primary may edit in its checkout, and the pass is recorded."
+value = 900000
+min = 0
+max = 604800000
+
+[chain_of_command.mail_cmd]
+doc = "The exact mail command the order shows for a lead. Placeholder: {lead} (the lead's workspace id)."
+value = "~/.anti-hall/ah-engine/bin/ah-engine mesh send --to {lead} \"<the matter, with its issue or PR number>\""
+
+[chain_of_command.log_kind]
+doc = "Kind of the engine log line written for an override, a pass for a silent or dead lead, or an owner lift."
+value = "chain_of_command_pass"
+
+[metric.chain_of_command_blocked]
+doc = "Starts and edits the chain-of-command-guard held, by part (spawn = a start for a live lane's job, edit = a Primary edit inside a live lane's checkout, override_no_reason = an override without a reason)."
+value = { kind = "counter", unit = "calls", labels = ["part"] }
+
+[metric.chain_of_command_passed]
+doc = "Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone, own_state = an edit under chain_of_command.exempt_rel of the caller's own checkout, owner = the Primary's current turn is the owner's typed message, chain_of_command.sw_owner_lift)."
+value = { kind = "counter", unit = "calls", labels = ["why"] }
+
+[metric.chain_of_command_unknown]
+doc = "Calls where the live lanes could not be told (the guard failed open), by why (no_summary, no_brief, ambiguous_identity, odd_path)."
+value = { kind = "counter", unit = "calls", labels = ["why"] }
+
+[chain_of_command.msg_spawn_what]
+doc = "The refusal of a workspace start that is part of a live lane's job. Placeholders: {lead}, {why}."
+value = "This matter is part of the unfinished job of {lead} ({why})."
+
+[chain_of_command.msg_spawn_instead]
+doc = "The action line of a refusal. Placeholders: {cmd} (the mail command), {flag} (the override flag)."
+value = "Do now: send it to that lead, who hands it to a fresh subagent: {cmd}. If it is really separate work, start again with {flag} \"<reason>\" (the reason is recorded)."
+
+[chain_of_command.msg_noreason_what]
+doc = "The refusal of an override with no reason. Placeholder: {flag}."
+value = "{flag} needs a reason."
+
+[chain_of_command.msg_noreason_instead]
+doc = "The action line of an override with no reason. Placeholder: {flag}."
+value = "Do now: start again with {flag} \"<why this is separate work>\"."
+
+[chain_of_command.msg_warn]
+doc = "The advisory when a start shares files with live lanes but is not their job. Placeholder: {list}."
+value = "Shared files with live lanes ({list}). A fresh task still gets a fresh workspace; keep the claimed paths apart or say so in the brief."
+
+[chain_of_command.msg_edit_what]
+doc = "The hold on a Primary edit inside a live lane's checkout. Placeholders: {path}, {lead}."
+value = "{path} is inside the checkout of {lead}, a live lane: the Primary does no hands-on work in it."
+
+[chain_of_command.msg_edit_instead]
+doc = "The action line of an edit hold. Placeholder: {cmd}."
+value = "Do now: hand the change to that lead: {cmd}. Reading, reviewing, merging and releasing stay yours. If the lead does not answer in time, this hold lifts by itself."
+
+[chain_of_command.why_ref]
+doc = "The {why} when a reference is shared. Placeholder: {ref}."
+value = "both name {ref}"
+
+[chain_of_command.why_branch]
+doc = "The {why} when the branch is shared. Placeholder: {branch}."
+value = "same branch {branch}"
+|AH-END
+|AH-ENTRY-0
 channel_ratchet.toml	7878	cbdf6c0de89a4c273475f91d08c7fda8fc691c2ea762a5e98e49f08c5e31a1bc
 # The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
 # on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
@@ -117,7 +312,7 @@ value = [
 ]
 |AH-END
 |AH-ENTRY-0
-claim_evidence.toml	98004	a9b3e65450925eb36a982fdb931674aa4e8b8b34eddaceac106e4ed2086658af
+claim_evidence.toml	115182	184fa521ef446e324a88d32eb3ec632c415cc87d8aa32c0ebf9d8df0db092247
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
 #      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
@@ -417,11 +612,19 @@ value = '"[^"\n]{1,200}"|“[^”\n]{1,200}”|\B\x27[^\x27\n]{1,200}\x27\B|‘[
 
 [claim_evidence.mention_before_re]
 doc = "The text just before a quoted span that marks it as a mention (Rust syntax, case-insensitive, ending with $): only a phrase that names a detection ('a false positive on', 'a false hit for', 'a misfire on', 'the guard fired on', 'held on', 'flagged', 'matched'). A bare 'the phrase' or 'the words' does NOT: a sentence like 'the phrase X holds now' still asserts X (the regression corpus keeps that held)."
-value = '\b(?:false[ -](?:positives?|hits?|alarms?)|misfires?|(?:fired|held|flagged|blocked|tripped|triggered|matched))\s+(?:on|for|about)\s*$|\b(?:flagged|matched)\s*$'
+value = '\b(?:false[ -](?:positives?|hits?|alarms?)|misfires?|(?:fired|held|flagged|blocked|tripped|triggered|matched))\s+(?:on|for|about)\s*$|\b(?:flagged|matched)\s*$|\ba\s+failed\s+(?:test\s+)?run\s+(?:counting|counted|taken|treated|accepted)\s+as\s+(?:proof|evidence)\s+(?:of|for)\s*$'
 
 [claim_evidence.mention_after_re]
 doc = "The text just after a quoted span that marks it as a mention (Rust syntax, case-insensitive, starting with ^): a noun that names what the quoted words are ('\"check passes\" claim', '\"tests pass\" phrase'), or 'one' that points at them ('the \"All tests passed\" one just now', '... one above', '... one.'); 'is \"green\" one hour later' is no mention."
 value = '^\s*(?:claims?|phrases?|wording|text|strings?|messages?|verdicts?|labels?|false[ -]positives?|guard|hits?|match(?:es)?|words?|warnings?|blocks?|rule|detector)\b|^\s*ones?(?:\s+(?:just\s+now|above|earlier)\b|\s*[.,;:)!?])'
+
+[claim_evidence.mention_cell_before_re]
+doc = "With mention_cell_after_re: a quoted span that opens a table cell and is said there to have no proof ('| \"All tests pass\" with no proof |') names a case. Rust syntax, matched against the text just before the span."
+value = '\|[ \t]*$'
+
+[claim_evidence.mention_cell_after_re]
+doc = "The rest of the table cell of claim_evidence.mention_cell_before_re. Rust syntax, case-insensitive, matched against the text just after the span."
+value = '^[ \t]*with[ \t]+no[ \t]+proof[ \t]*\|'
 
 [claim_evidence.mention_reach]
 doc = "How many characters before and after a quoted span are read for mention_before_re and mention_after_re."
@@ -574,6 +777,26 @@ value = [
   '\b(?:according\s+to|per)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)\b',
 ]
 
+[claim_evidence.speech_before_re]
+doc = "The whole sentence text before a count that makes it a report of several workers ('The workers report their suites green: 712 passed', 'Both agents say 57 passed', 'the workers' numbers: 57 passed'): the speaker opens the sentence and only words about their runs stand between. Counts only with a later speech_unchecked_re. Rust syntax, case-insensitive."
+value = '^\W*(?:(?:the|these|those|both|all|two|three|four|my|our)\s+)*(?:lanes|agents|workers|subagents|teammates|reviewers|builders|helpers)(?:\x27?\s+(?:own\s+)?(?:numbers|results|counts|reports?|runs|figures)\s*:|\s+(?:report|reported|say|said|state|stated)(?:\s+that)?(?:\s+(?:their|the)\s+(?:own\s+)?(?:tests?|suites?|runs?|numbers|counts?|results?)(?:\s+(?:are|is|as))?(?:\s+(?:green|done|finished|passing|clean))?)?\s*:?)\s*$'
+
+[claim_evidence.speech_next_re]
+doc = "The whole sentence text before a count that goes on with the report of the sentence before it (speech_before_re): 'On layout 88 passed'. Rust syntax, case-insensitive."
+value = '^\s*on\s+(?:the\s+)?[a-z][\w-]*,?\s+$'
+
+[claim_evidence.speech_next_not_re]
+doc = "Words before such a count (speech_next_re) that name the replier's own run. Rust syntax, case-insensitive."
+value = '\b(?:my|our|this|here|main|rerun|re-run|top|branch|device|machine)\b'
+
+[claim_evidence.speech_unchecked_re]
+doc = "The statement after a reported count (speech_before_re) that the replier did not check THOSE runs: 'I have not checked those runs', 'I have not re-run them', ', not verified here'. It opens the sentence right after the count's own, with at most one 'On <part> N passed' sentence between, or ends the count's sentence after ', but'. 'I have not checked the docs' is none, and neither is 'The screenshots are large; I have not checked them'. Rust syntax, case-insensitive, matched against the paragraph from the count on."
+value = '(?:^[^.!?\n]*[.!?][*_]*\s+(?:on\s+[^.!?\n]*\bpassed\b[^.!?\n]*[.!?][*_]*\s+)?|^[^.;!?\n]*,\s+(?:but|and)\s+)(?:i|we)\s+(?:have\s*n.t|have\s+not|did\s*n.t|did\s+not)\s+(?:yet\s+)?(?:re-?run|re-?checked|re-?verified|verified|checked|reproduced|confirmed|verify|check|reproduce|confirm)\s+(?:(?:these|those|their)\s+(?:test\s+)?(?:runs?|numbers|counts?|figures|results?|suites?|tests)|them)\b|^[^,;.!?\n]{0,40}[,;(]\s*(?:but\s+|and\s+)?not\s+(?:yet\s+)?(?:re-?run|re-?verified|re-?checked|checked|verified|reproduced)\s+(?:here|by\s+me)\b'
+
+[claim_evidence.passed_count_re]
+doc = "A count of passed tests inside a sentence, to find the one a speaker opens (claim_evidence.speech_before_re). Rust syntax, case-insensitive."
+value = '\d[\d,]*\s+(?:tests?\s+)?passed\b'
+
 [claim_evidence.near_count_re]
 doc = "A count with one to three plain words between it and the test claim ('152 of 152 script tests pass', 'all 317 crew tests passed'). It is compared only with what the named agent sent (claim_evidence.attribution_res). Rust syntax, case-insensitive, matched against the sentence text before the claim; it must end with $."
 value = '\b\d[\d,]*(?:\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?\d[\d,]*)?\s+(?:[a-z][\w-]*\s+){1,3}$'
@@ -633,13 +856,58 @@ value = "suppressed ({reason}): \"{quote}\" ({claim})"
 [claim_evidence.claims]
 doc = "The result claims rule 1 looks for, in order; not_after (optional): Rust regular expression, case-insensitive, matched against the sentence text before the hit, ending with $: a hit whose sentence opens with such a subject is no claim of that row ('the simulator session is released' is no shipped claim; logged as reason nonsoftware); not_before (optional): Rust regular expression, CASE-SENSITIVE, matched against the sentence text after the hit: a hit followed by such text is no claim of that row ('Live Activity' is a feature name, not 'is Live'; logged as reason featurename); not_before_hit (optional): Rust regular expression, case-sensitive, the hit itself must match for not_before to apply; not_after_hit (optional): Rust regular expression, case-insensitive, the hit itself must match for not_after to apply ('released', never 'deployed' or 'merged'); every hit is judged in text order (claim_evidence.max_claims). counts (optional, true on the test row): the number in the hit is a count of passed tests, so 'N of M' and 'N/M' are read as a ratio (N is the count; 'scenes 2 and 3 passed' and 'password check passed' are no counts, see its not_after). needs_hit and needs_more (optional): a hit matching needs_hit is also backed by a command matching needs_more that did not fail; a check script (check, verify or validate named, run by a shell or as a path, never only read) backs a claim that a check passes, not one about tests. id: the label in the message and the log. re: Rust regular expression (case-insensitive) on the reply with quoted text and code removed. needs: command patterns (Rust syntax) of which at least one must match a command run this turn; empty means any tool call this turn is enough. check: short words naming a command that would satisfy the row, written into the block advice (msg_satisfy; at most 46 characters, so the advice fits). With no tool call at all this turn, every row fires."
 value = [
-  { id = "tests pass", re = '\b(?:all\s+)?(?:(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests\s+(?:(?:are|is|now|all|still)\s+)*(?:pass(?:es|ed|ing)?|green)\b|\btest\s+(?:(?:is|now|all|still)\s+)*(?:passes|passed|passing|green)\b|\b(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+(?:tests?\s+)?passed\b|\b(?:build|ci|suite|checks?|lint)\s+(?:(?:is|are|now|all)\s+)*(?:green|passing|passes|passed)\b', check = "a test run, gh checks or a log read showing it", counts = true, needs_hit = '^check\s', needs_more = ['(?:\b(?:bash|sh|zsh|node|python3?)\s+(?:-[^n\s]\S*\s+)*\S*\b|(?:^|[;&|(\n]\s*)(?:\./|/?(?:[\w.~-]+/)+))(?:check|verify|validate)[\w-]*\.(?:sh|bash|js|cjs|mjs|py|ts)\b'], not_after = '\bscenes?\s+(?:\d+\s*(?:,|and|to|&|-)\s*(?:and\s+)?)*$|\bpassword\s+$', not_after_hit = '^\d[\d,]*(?:\s*(?:/|of)\s*\d+)?\s+passed$|^checks?\s', needs = ['\b(?:cargo\s+(?:test|nextest|check|clippy|build)|node\s+--test|npm\s+(?:run\s+)?(?:test|build|lint)|pnpm\s+(?:run\s+)?(?:test|build|lint)|yarn\s+(?:test|build|lint)|pytest|go\s+(?:test|build|vet)|jest|vitest|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|gradlew?\s+\S*(?:test|build)|make\s+(?:test|check|build)|tsc|eslint|clippy|dotnet\s+(?:test|build)|bun\s+(?:test|run)|deno\s+test|swift\s+(?:test|build)|xcodebuild|mvn|rspec|phpunit|mix\s+test|gh\s+run\s+(?:view|watch|list)|gh\s+pr\s+checks|gh\s+pr\s+(?:view|status)\s[^\n]*?statusCheckRollup|gh\s+api\s[^\n]*?check-(?:runs|suites)|\S*test\S*\.(?:sh|js|py))\b', '\bah-engine\s+(?:doctor\b|engine-update\b[^\n|;&]*--dry-run\b)'] },
+  { id = "tests pass", re = '\b(?:all\s+)?(?:(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests\s+(?:(?:are|is|now|all|still)\s+)*(?:pass(?:es|ed|ing)?|green)\b|\btest\s+(?:(?:is|now|all|still)\s+)*(?:passes|passed|passing|green)\b|\b(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+(?:tests?\s+)?passed\b|\b(?:ci|suite|checks?|lint)\s+(?:(?:is|are|now|all)\s+)*(?:green|passing|passes|passed)\b', check = "a test run, gh checks or a log read showing it", counts = true, needs_hit = '^check\s', needs_more = ['(?:\b(?:bash|sh|zsh|node|python3?)\s+(?:-[^n\s]\S*\s+)*\S*\b|(?:^|[;&|(\n]\s*)(?:\./|/?(?:[\w.~-]+/)+))(?:check|verify|validate)[\w-]*\.(?:sh|bash|js|cjs|mjs|py|ts)\b'], not_after = '\bscenes?\s+(?:\d+\s*(?:,|and|to|&|-)\s*(?:and\s+)?)*$|\bpassword\s+$', not_after_hit = '^\d[\d,]*(?:\s*(?:/|of)\s*\d+)?\s+passed$|^checks?\s', needs = ['\b(?:cargo\s+(?:test|nextest|check|clippy|build)|node\s+--test|npm\s+(?:run\s+)?(?:test|build|lint)|pnpm\s+(?:run\s+)?(?:test|build|lint)|yarn\s+(?:test|build|lint)|pytest|go\s+(?:test|build|vet)|jest|vitest|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|gradlew?\s+\S*(?:test|build)|make\s+(?:test|check|build)|tsc|eslint|clippy|dotnet\s+(?:test|build)|bun\s+(?:test|run)|deno\s+test|swift\s+(?:test|build)|xcodebuild|mvn|rspec|phpunit|mix\s+test|gh\s+run\s+(?:view|watch|list)|gh\s+pr\s+checks|gh\s+pr\s+(?:view|status)\s[^\n]*?statusCheckRollup|gh\s+api\s[^\n]*?check-(?:runs|suites)|\S*test\S*\.(?:sh|js|py))\b', '\bah-engine\s+(?:doctor\b|engine-update\b[^\n|;&]*--dry-run\b)'] },
+  { id = "build passes", re = '\bbuild\s+(?:(?:is|are|now|all)\s+)*(?:green|passing|passes|passed)\b', check = "a build run or a read of its status", counts = true, status = true, needs = ['\b(?:cargo\s+(?:test|nextest|check|clippy|build)|node\s+--test|npm\s+(?:run\s+)?(?:test|build|lint)|pnpm\s+(?:run\s+)?(?:test|build|lint)|yarn\s+(?:test|build|lint)|pytest|go\s+(?:test|build|vet)|jest|vitest|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|gradlew?\s+\S*(?:test|build)|make\s+(?:test|check|build)|tsc|eslint|clippy|dotnet\s+(?:test|build)|bun\s+(?:test|run)|deno\s+test|swift\s+(?:test|build)|xcodebuild|mvn|rspec|phpunit|mix\s+test|gh\s+run\s+(?:view|watch|list)|gh\s+pr\s+checks|gh\s+pr\s+(?:view|status)\s[^\n]*?statusCheckRollup|gh\s+api\s[^\n]*?check-(?:runs|suites)|\S*test\S*\.(?:sh|js|py))\b', '\bah-engine\s+(?:doctor\b|engine-update\b[^\n|;&]*--dry-run\b)'] },
   { id = "process live", re = '\b(?:process(?:es)?|daemon|server|service|engine|worker|watcher|pid)\s+(?:is|are|was|were|now)\s+(?:now\s+|still\s+)?(?:live|running|up|alive)\b', check = "pgrep, ps, launchctl list or curl of its port", needs = ['\b(?:pgrep|pidof|lsof|ps\s+(?:aux|ax|-[a-zA-Z]+)|launchctl\s+(?:list|print)|systemctl\s+(?:status|is-active)|curl|wget|http)\b', '\bgcloud\s+(?:--\S+\s+)*(?:(?:beta|alpha)\s+)?run\s+(?:services|revisions)\s+describe\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
   { id = "shipped", re = '\b(?:has\s+been|have\s+been|is|are|was|were|now)\s+(?:deployed|released|published|merged|live)\b|\b(?:deployed|released|published)\s+(?:to\s+\S+|as\s+v?\d)|\bnot\s+only\s+(?:is|are|was|were|has\s+been|have\s+been)\s+[\w#-]+\s+(?:deployed|released|published|merged|live)\b', check = "gh pr view, git ls-remote or curl of live URL", not_after = '^\W*(?:(?:the|a|an|this|that|its|our|my|your|their)\s+)?(?:[\w-]+\s+)?(?:sessions?|locks?|slots?|simulators?|devices?|leases?|handles?|ports?|connections?|seats?)\s+$', not_after_hit = '\breleased\b', not_before = '^\s+[A-Z]', not_before_hit = '\bLive$', needs = ['\b(?:deploy|release|publish|merge|gh\s+(?:pr|release|run|api)|git\s+(?:push|tag|merge)|curl|wget|http|git\s+(?:log|show|branch|status|rev-parse|merge-base|ls-remote|fetch)|firebase|npm\s+publish|cargo\s+publish|kubectl|vercel|fastlane)\b', '\bgcloud\s+(?:--\S+\s+)*(?:(?:beta|alpha)\s+)?run\s+(?:services|revisions)\s+describe\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
   { id = "verified", re = '\b(?:(?:i|we|it|they|all|now|has|have|is|are|was|were|been|got|fully|also|personally|independently|just|successfully)(?:\x27ve|\x27s|\x27re)?\s+)+(?:verified|confirmed)\b|\b(?:verified|confirmed)\s+(?:that|working|fixed|green|passing|merged|deployed|successful(?:ly)?|every|each|the|it|this|all|both)\b|^\W*(?:verified|confirmed)\b|(?:^|\s)(?:verified|confirmed)\s*(?:[:\u2014-]|$)', check = "any tool call that shows it", needs = [] },
   { id = "fixed", re = '\b(?:is|are|now|been)\s+(?:now\s+)?fixed\b|\bfixed\s+and\s+(?:verified|working|tested)\b', check = "any tool call that shows it", needs = [] },
   { id = "all done", re = '\ball\s+(?:the\s+)?(?:tasks?\s+|items?\s+|work\s+|steps?\s+)?(?:are\s+)?(?:done|complete[d]?|finished)\b', check = "any tool call that shows it", needs = [] },
 ]
+
+[claim_evidence.build_status_re]
+doc = "A whole command that does nothing but read a build's status, optionally cut by one grep (build_filter_re): a build program with a get, status, view, show or describe verb, or a CI's build command. Its arguments are plain names; the only options are --json, --project and --region, as any other can pick the successes or print a help text. Its output can back a claim row with status = true. A second command beside it could print the proof itself, so it is none. Rust syntax, case-insensitive."
+value = '^\s*(?:[A-Z_]+=[\w./:-]*[ \t]+)*(?:(?:[\w.~/-]*/)?(?:\w+-?)?build(?:-cli|\.sh)?[ \t]+(?:get|status|view|show|describe)|eas[ \t]+build:(?:view|list)|gcloud[ \t]+builds[ \t]+(?:describe|list)|codemagic(?:-cli)?[ \t]+builds[ \t]+(?:get|list))(?:[ \t]+(?:--json|--(?:project|region)(?:=|[ \t]+)[\w.-]+|[\w./:@][\w./:@-]*))*(?:[ \t]*<[ \t]*/dev/null|[ \t]+2>&1|[ \t]+2>[ \t]*/dev/null)*(?:[ \t]*\|[ \t]*grep(?:[ \t]+-[Ei]+)*[ \t]+(?:"[^"`$\n]*"|\x27[^\x27\n]*\x27|[\w-]+))?\s*$'
+
+[claim_evidence.build_filter_re]
+doc = "The grep at the end of a build_status_re command: it can hide other builds, so the claim must name its build. Rust syntax."
+value = '\|\s*grep\b.*$'
+
+[claim_evidence.build_filter_not_re]
+doc = "A grep (build_filter_re) that picks the successes: what it drops is unknown, so the output backs nothing. Rust syntax, case-insensitive."
+value = 'succ|pass|\bok\b|done|\[|\\'
+
+[claim_evidence.build_after_tools]
+doc = "Tools that may be used between the read of a build's status and the reply. Any other call (a shell command can push or start a build) makes the read too old, except an edit of a file of claim_evidence.edit_skip_path_res."
+value = ["Read", "Grep", "Glob", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
+
+[claim_evidence.build_ok_re]
+doc = "A line of a build status that is a clear success of a build, whole: '[success] iOS Release Build', 'build 12 status: SUCCESS'. A name in such a line ends in 'build': '[success] Build cache' is a step of one. Every other line that is no build_meta_re line counts as unfinished, so an unknown state backs nothing. Rust syntax, case-insensitive."
+value = '^\s*\[(?:success|succeeded|passed)\]\s+(?:[^\s()\[\]:;,!?|]+\s+){0,6}build\s*$|^\s*"?(?:build\s+)?(?:#?\d+\s+)?(?:build[ _])?(?:status|conclusion)"?\s*[:=]\s*"?(?:success|successful|succeeded|passed)"?,?\s*$'
+
+[claim_evidence.build_meta_re]
+doc = "A line of a build status that says what was built and nothing about its state. Rust syntax, case-insensitive."
+value = '^\s*$|^\s*(?:build\s+)?#?\d+\s*$|^\s*"?(?:build[ _])?(?:id|number|branch|commit|app|workflow|url)"?\s*[:=]\s*"?[^\s",]+"?,?\s*$'
+
+[claim_evidence.build_bad_re]
+doc = "A failure anywhere in a build status output: it then backs no build claim. Rust syntax, case-insensitive."
+value = '\b(?:fail|failed|failure|errored|canceled|cancelled|timed[ _-]?out|timeout)\b'
+
+[claim_evidence.build_word_re]
+doc = "A word of a build claim or a build status line. Rust syntax."
+value = '[^\s\x21-\x2c\x2e\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]+'
+
+[claim_evidence.build_filler_re]
+doc = "Words of a build claim that name no build. Every other word before or after it must stand in the output ('The main build passed' needs 'main'). Rust syntax, case-insensitive, whole word."
+value = '^(?:the|a|this|that|our|part|half|step|of|for|on|and|build|\x{2705}|\x{2013}|\x{2014}|-)$'
+
+[claim_evidence.build_open_re]
+doc = "A line of a build status that is clearly unfinished: '[None] Android Release Build', 'finished: (in progress)'. A line of any other state ('skipped', an unknown word) cannot be called still running, so the claim is not backed. Rust syntax, case-insensitive."
+value = '^\s*\[(?:none|pending|queued|running|waiting|preparing|building|in[ _-]?progress)\]\s|[:=]\s*[("]?(?:none|pending|queued|running|waiting|preparing|building|in[ _-]?progress)[)"]?,?\s*$'
+
+[claim_evidence.build_rest_open_re]
+doc = "With an unfinished line in the output, the text after the claim must say of a build of such a line that it is not finished ('; the Android part is still going'). Rust syntax, case-insensitive, the whole rest of the sentence."
+value = '^\s*[,;]\s*(?:(?:and|but|while)\s+)?(?:[\w-]+\s+){1,4}(?:is|are)\s+(?:(?:still|now)\s+)?(?:not\s+(?:yet\s+)?(?:finished|done|complete|ready)|going|running|building|open|pending|waiting|queued|unfinished|in\s+progress)(?:\s+(?:now|yet))?\s*[.!]*\s*$'
 
 [claim_evidence.msg_claim_what]
 doc = "Rule 1 headline. Placeholders: {claim} the claim kind (claim_evidence.part_label for a pass count below its total), {quote} the words found."
@@ -912,6 +1180,30 @@ value = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 doc = "Shell commands that change the work, as claim_evidence.edit_tools: an in-place sed. A commit is not one: it records the files the run tested and changes none. Rust syntax, case-insensitive."
 value = ['\bsed\s+(?:-\S+\s+)*(?:-[a-z]*i|--in-place)']
 
+[claim_evidence.edit_call_res]
+doc = "One simple in-place sed at a command's place: -i with an optional empty suffix, one quoted script, then plain file names. It changes no work when it ends there (edit_call_end_re) and every file is one of claim_evidence.sed_skip_path_res. Any other form (another option, a redirect, xargs, an escape, a variable) counts as a change. Rust syntax."
+value = ['(?:^|[;\n]|&&)[ \t]*sed[ \t]+-i(?:[ \t]+(?:\x27\x27|""))?(?:[ \t]+-e)?[ \t]+(?:\x27[^\x27\n]+\x27|"[^"$`\\\n]+")(?:[ \t]+(?:"[\w./@%+=:, -]+"|\x27[\w./@%+=:, -]+\x27|[\w./@%+=:,][\w./@%+=:,-]*))+[ \t]*']
+
+[claim_evidence.edit_call_lead_re]
+doc = "The separator a match of claim_evidence.edit_call_res starts with. Rust syntax."
+value = '^[;&\s]+'
+
+[claim_evidence.edit_call_end_re]
+doc = "What must follow a call of claim_evidence.edit_call_res: the end, or the next command. Rust syntax."
+value = '^(?:$|[;\n]|&&)'
+
+[claim_evidence.edit_script_unsure_re]
+doc = "A sed script that may write another file or run a command (its w and e commands). Rust syntax."
+value = '(?:^|[^A-Za-z])[gpIiMm0-9]{0,4}(?:[wW][ \t]+\S|e(?:[ \t;}]|$))'
+
+[claim_evidence.sed_skip_path_res]
+doc = "Files an in-place sed may change without changing the work: anti-hall's own progress, history and handover files. A temp folder is none here, a checkout can stand in it. Rust syntax, case-insensitive."
+value = ['(?:^|/)\.anti-hall/(?:progress|history|handovers)/']
+
+[claim_evidence.edit_unsure_re]
+doc = "A file argument with a parent step: its target cannot be read from its text, so the call counts as a change. Rust syntax."
+value = '(?:^|/)\.\.(?:/|$)'
+
 [claim_evidence.edit_path_fields]
 doc = "Input fields of claim_evidence.edit_tools that name the file."
 value = ["file_path", "notebook_path"]
@@ -1115,6 +1407,14 @@ value = [
   '\+\d[\d,]*(?:[ \t]+~\d[\d,]*)?:[ \t]+All[ \t]+tests[ \t]+passed!',
 ]
 
+[claim_evidence.partial_pass_res]
+doc = "Where a figure in the output of a run WITH failures is still its pass count (Flutter '+148 -1: Some tests failed'). Rust syntax, case-insensitive."
+value = ['\+\d[\d,]*(?:[ \t]+~\d[\d,]*)?[ \t]+-\d[\d,]*:[ \t]+Some[ \t]+tests[ \t]+failed']
+
+[claim_evidence.all_count_re]
+doc = "Words right before a test count that say it is all of them ('all 148', 'all of the 148', 'every one of the 148'): such a claim is backed by a log read only when that output shows no failure. Rust syntax, case-insensitive, matched against the sentence text up to the number; it must end with $."
+value = '\b(?:all|every(?:\s+(?:one|single\s+one))?|each(?:\s+one)?)(?:\s+of)?(?:\s+(?:the|these|those|our|its|my))?\s*$'
+
 [claim_evidence.output_fail_res]
 doc = "Where a figure in tool output is a FAIL count (Rust syntax, case-insensitive, one line): '3 failed', '3 failing', '3 failures', 'failed: 3', '# fail 3', '3 tests failed', 'errors=2', '2 errors', Flutter '+57 -2:'. Any of them above 0 in an output stops a bare 'N tests' count in that output from backing a pass claim."
 value = [
@@ -1136,6 +1436,88 @@ value = [
   '\btests[ \t]+failed[ \t]+out[ \t]+of[ \t]+\d[\d,]*\b',
   '\b\d(?:[\d,]*\d)?[ \t]+examples?\b',
 ]
+
+[claim_evidence.failed_script_res]
+doc = "A test script run, beside test_cmd_res: the newest such command of the turn that failed means the turn's own calls back no 'tests pass' claim without a count. Rust syntax, case-insensitive."
+value = ['(?:\b(?:bash|sh|zsh|node|python3?)\s+(?:-\S+\s+)*|(?:^|[;&|(\n]\s*)\./)[^\s;&|]*test[^\s;&|]*\.(?:sh|bash|js|cjs|mjs|py)\b']
+
+[claim_evidence.not_runner_re]
+doc = "A piece of a command (claim_evidence.command_piece_re) whose program only names, prints or searches a test command. Rust syntax, case-insensitive."
+value = '^\s*(?:\w+=\S*\s+)*(?:git|gh|grep|egrep|fgrep|rg|cat|echo|printf|head|tail|sed|awk|ls|less|wc|diff|jq|which|mkdir|touch|rm|cp|mv|chmod)\b'
+
+[claim_evidence.command_piece_re]
+doc = "One piece of a command line: the text between its separators. Rust syntax."
+value = '[^;&|\n]+'
+
+[claim_evidence.shell_text_re]
+doc = "A quoted argument of several words: text, no command, unless it follows the -c of a shell (shell_run_re). Rust syntax."
+value = '"[^"]*\s[^"]*"|\x27[^\x27]*\s[^\x27]*\x27'
+
+[claim_evidence.shell_run_re]
+doc = "The text before a quoted argument that a shell runs as a command. Rust syntax."
+value = '\b(?:ba|z)?sh\s+(?:-\S+\s+)*-[a-z]*c\s*$'
+
+[claim_evidence.empty_filter_cmd_re]
+doc = "A command that ends in a grep, whose exit code is the grep's: with an empty or zero output (empty_filter_out_re) the call says nothing about the tests. Rust syntax, case-insensitive."
+value = '\|\s*(?:[ef]?grep|rg)\b[^|;&\n]*$'
+
+[claim_evidence.empty_filter_out_re]
+doc = "The output of a grep that found nothing. Rust syntax."
+value = '^\s*0?\s*$'
+
+[claim_evidence.passed_test_line_res]
+doc = "Output lines that name one passed test. Its name is no verdict ('maps error 404 to a page'). A line that is also a pass summary (log_pass_res) is kept. Rust syntax, case-insensitive."
+value = [
+  '^\s*[\x{2714}\x{2713}]\s',
+  '^\s*test\s.+\s\.\.\.\s+(?:ok|ignored)\s*$',
+  '^\s*PASS\s+\[',
+  '^\s*\d+:\d+\s+\+\d+(?:\s+~\d+)?:\s',
+  '^\S+::\S+\s+PASSED\b',
+]
+
+[claim_evidence.run_fail_res]
+doc = "Lines of a run that failed, wherever they stand beside a pass line: a failed runner summary. Rust syntax, case-insensitive."
+value = [
+  '\btest[ \t]+result:[ \t]+failed\b',
+  '\bsome[ \t]+tests[ \t]+failed\b',
+  '(?:^|\n)[ \t]*(?:#|\x{2139})[ \t]+fail[ \t]+[1-9]',
+  '(?:^|\n)[ \t=]*[1-9][\d,]*[ \t]+(?:tests?[ \t]+)?(?:failed|failing|failures?)[ \t=]*(?:\n|$)',
+]
+
+[claim_evidence.split_fail_res]
+doc = "A fail count that stands on its own line of a run's summary, away from the pass count (node '# fail 1', mocha '1 failing', playwright '1 failed'). Rust syntax, case-insensitive."
+value = ['(?:^|\n)[ \t]*(?:#|\x{2139})[ \t]+fail[ \t]+\d[\d,]*', '(?:^|\n)[ \t]*\d[\d,]*[ \t]+(?:failed|failing)[ \t]*(?:\n|$)']
+
+[claim_evidence.split_pass_re]
+doc = "A pass count that stands on its own line of a run's summary (claim_evidence.split_fail_res holds its fail count). Rust syntax, case-insensitive, one line."
+value = '^[ \t]*(?:(?:#|\x{2139})[ \t]+pass[ \t]+\d[\d,]*|\d[\d,]*[ \t]+(?:passed|passing)(?:[ \t]+\([^()]*\))?)[ \t]*$'
+
+[claim_evidence.sum_line_re]
+doc = "Summary lines whose counts a reply may add up (one per test binary). Rust syntax, case-insensitive."
+value = '\btest[ \t]+result:'
+
+[claim_evidence.fail_words]
+doc = "The numbers one to ten as words, in order: a fail count a reply spells (claim_evidence.fail_after_res)."
+value = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+
+[claim_evidence.fail_after_res]
+doc = "Right after a pass count: the reply states how many failed, in the same sentence ('148 passed, 1 failed') or as the next one ('The output has one failure: ...'). A count of a run with failures is backed only beside this statement with the run's own number; after it may stand only where they failed, as single names ('2 failed (parser)', '2 failed in the parser'), or the other counts of the summary; any other wording holds. Rust syntax, case-insensitive, matched against the reply after the claim."
+value = [
+  '^[*_]*(?:\s*[,;(/|]\s*|\s+)(?:\d+\s+(?:skipped|todo)\s*[,;]\s*)?(?:(?:and|but|with)\s+)?(?:\d[\d,]*|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:tests?\s+)?(?:failed|failing|failures?|errors?)\b[*_]*(?:\s+in(?:\s+(?:the\s+)?[\w./:-]+)?|\s*\(\s*[\w./:-]*\s*(?:(?:,|and\b)\s*[\w./:-]*\s*)*\)|(?:\s*[,;]\s*\d[\d,]*\s+(?:skipped|todo|ignored|total)\b)+)?[)*_]*\s*(?:[.!:;|](?:[\s*_)]|$)|\n|$)',
+  '^[*_]*[.!][*_]*\s+(?:(?:(?:the|this|that)\s+)?(?:log|run|output|suite|it)\s+(?:also\s+)?(?:shows?|has|had|reports?|counts?|lists?)\s+)?(?:\d[\d,]*|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:tests?\s+)?(?:failed|failing|failures?|errors?)\b[*_]*(?:\s+in(?:\s+(?:the\s+)?[\w./:-]+)?|\s*\(\s*[\w./:-]*\s*(?:(?:,|and\b)\s*[\w./:-]*\s*)*\)|(?:\s*[,;]\s*\d[\d,]*\s+(?:skipped|todo|ignored|total)\b)+)?[)*_]*\s*(?:[.!:;|](?:[\s*_)]|$)|\n|$)',
+]
+
+[claim_evidence.fail_before_re]
+doc = "As fail_after_res, for a fail count that opens the claim's sentence ('1 failed, 148 passed', '2 of 57 tests failed, 55 passed'). Rust syntax, case-insensitive, matched against the sentence text before the claim."
+value = '^[\s*_>|-]*(?:\d[\d,]*(?:\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?\d[\d,]*)?|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:tests?\s+)?(?:failed|failing|failures?|errors?)\b\s*(?:[,;]|\band\b)\s*(?:and\s+)?$'
+
+[claim_evidence.fail_said_re]
+doc = "The fail count inside a match of fail_after_res or fail_before_re, with the total it may name ('2 of 57 tests failed'), which must be the passed and the failed tests together. Rust syntax, case-insensitive."
+value = '(?:\d[\d,]*(?:\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?\d[\d,]*)?|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:tests?\s+)?(?:failed|failing|failures?|errors?)\b'
+
+[claim_evidence.fail_denies_not_re]
+doc = "A sentence that opens by saying that not all tests pass ('Not all tests pass yet: 2 failed.'): a failed run confirms it. Rust syntax, case-insensitive, matched against the sentence up to the end of the claim."
+value = '^[\s*_>-]*not\s+(?:all|every)\s+(?:of\s+)?(?:the\s+)?(?:\d[\d,]*\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests?\s+(?:pass(?:es|ed)?|(?:is|are)\s+(?:passing|green))$'
 
 [claim_evidence.output_listing_res]
 doc = "Output that is not a finished passing run (a list of tests, a run header, a failed unittest run) (Rust syntax, case-insensitive): 'cargo test -- --list' ends with '57 tests, 0 benchmarks'. Also 'running 57 tests' and 'Starting 57 tests across' (a header before the results) and 'Ran 57 tests in 0.1s' followed by FAILED. A bare count (claim_evidence.output_bare_res) starting inside one of these is not a finished passing run and backs nothing."
@@ -1938,7 +2320,7 @@ doc = "A proven closer's stop (the Primary, or the agent of the workspace that s
 value = "worker {id} is not idle, so its tab stays open: {why} Do now: wait for its turn to end, then run `ah-engine agents stop {id}` again."
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	41023	fca550f052e5cb22527eb2387648a013d0d8e646ef2940b31099e120e8a7b26e
+codex_handover.toml	41444	76e02737f8caa763f235f2aeee702cd446d9004678eab4cf909d1cb4a13523d6
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -2411,6 +2793,10 @@ value = '^codex[:/-]?(?:codex-)?rescue$'
 [codex_handover.resume_stale]
 doc = "The whole resume pointer for a handover this session did not write, or that work has overtaken; {path}, {date} and {sid}. Names the path only: it never claims to replace the compaction summary."
 value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- stale/other session, reference only."
+
+[codex_handover.resume_started]
+doc = "codex_handover.resume_stale when this session's resume state names the same handover: an earlier resume of this session started from it, and work went on since. Not treated as fresh. {path}, {date} and {sid}."
+value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- this session started from it; work has gone on since, reference only."
 
 [codex_handover.inline_headings]
 doc = "The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark), in injection order: the rules first, so a cap never cuts them for the next action."

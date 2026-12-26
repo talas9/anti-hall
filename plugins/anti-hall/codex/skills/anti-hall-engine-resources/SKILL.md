@@ -55,6 +55,7 @@ Daemon status, metrics, backups, schedules and limits.
 - `guards.injectionRepeatEvery` = 10: Turns between full re-injections of a static UserPromptSubmit reminder block (VERIFY-FIRST, the...
 - `limitConserve.accountCheck` = true: Guard against stale usage-cache readings after an account switch
 - `limitConserve.mode` = "auto": Force conservation mode on/off, or auto-detect from the OMC usage cache
+- `limitConserve.suggestCodex` = true: The limitConserve.suggestCodex setting (default on): whether the conservation texts name Codex...
 - `limitConserve.threshold` = 85: Usage percent that triggers conservation mode
 - `context.injectGateCommsEvery` = 30: Turns between keepalives of the unchanged comms-override line
 - `context.injectGateLimitEvery` = 10: Turns between keepalives of an unchanged limit-conservation directive

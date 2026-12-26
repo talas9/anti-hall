@@ -2490,7 +2490,7 @@ doc = "Block headline of an unsupported inference; {sentence} is the reply's own
 value = "your reply states a cause as fact ('{sentence}') but no tool output in this session mentions it."
 |AH-END
 |AH-ENTRY-0
-inject_gate.toml	10431	94363327cd652adc35cfea060c5dc883cebd2cd1b6de506d184bef6d52c424af
+inject_gate.toml	10767	d26e3a20f1361178369c576646f3b7e2eb3e12207f62b9bdc1592567f91e2671
 # ah-engine shipped defaults for the injection gate (src/gate.rs, src/dispatch/inject.rs): the engine-side cut of repeated
 # hook context. The Node hooks keep running unchanged; the dispatcher reads what they printed and, per session, passes it on
 # only when it is new, changed, or due again (a keepalive). Switching a cut off hands the Node output through byte for byte.
@@ -2571,6 +2571,10 @@ value = "swarm"
 [inject_gate.limit_keepalive]
 doc = "What an unchanged limit-conservation directive becomes on its keepalive turn (the full directive was injected earlier in the same context)."
 value = "⚠️ anti-hall · limit-conserve: still active (directive unchanged since it was injected earlier this session). Route heavy work to Codex or cheaper Claude models; defer non-urgent heavy work until the usage reset."
+
+[inject_gate.limit_keepalive_no_codex]
+doc = "inject_gate.limit_keepalive while limitConserve.suggestCodex is off."
+value = "⚠️ anti-hall · limit-conserve: still active (directive unchanged since it was injected earlier this session). Route heavy work to cheaper Claude models; defer non-urgent heavy work until the usage reset."
 
 [inject_gate.task_short]
 doc = "The exact short task-tracker reminder the task-tracker hook prints on a turn that is not the long form (a test keeps it equal to the Node text)."
