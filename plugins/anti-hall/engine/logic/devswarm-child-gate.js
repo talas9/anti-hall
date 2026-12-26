@@ -99,7 +99,8 @@ function cgWakeLine(l) {
 function cgHeadline(kinds) {
   var names = {};
   names[ah.cfg('devswarm_gates.cg_kind_cron')] = ah.cfg('devswarm_gates.cg_duty_cron');
-  names[ah.cfg('devswarm_gates.cg_kind_report')] = ah.cfg('devswarm_gates.cg_duty_report');
+  var fresh = ah.cfgNum('devswarm_gates.cg_report_fresh_ms');
+  names[ah.cfg('devswarm_gates.cg_kind_report')] = fresh > 0 ? text.render(ah.cfg('devswarm_gates.cg_duty_report'), { min: Math.max(1, Math.round(fresh / 60000)) }) : ah.cfg('devswarm_gates.cg_duty_report_episode');
   names[ah.cfg('devswarm_gates.cg_kind_inbox')] = ah.cfg('devswarm_gates.cg_duty_inbox');
   names[ah.cfg('devswarm_gates.cg_kind_unknown')] = ah.cfg('devswarm_gates.cg_duty_unknown');
   var list = (kinds || []).filter(function (k) { return Object.prototype.hasOwnProperty.call(names, k); }).map(function (k) { return names[k]; });

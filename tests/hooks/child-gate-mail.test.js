@@ -110,7 +110,7 @@ test('a failing probe is said once and stays said when the report turns stale', 
   s.beat = false;
   for (let i = 0; i < 2; i++) {
     const o = stop();
-    assert.equal(o.what, 'workspace duty unfinished: no heartbeat or report sent.');
+    assert.equal(o.what, 'workspace duty unfinished: for 15 min no heartbeat or report sent.');
     assert.match(o.body, /^Heartbeat: before you stop/);
     assert.doesNotMatch(o.body, /NATIVE unread count/);
   }
@@ -120,9 +120,9 @@ test('a failing probe is said once and stays said when the report turns stale', 
 test('a failing probe beside a missing report is said once too, and the report keeps its own budget', () => {
   const stop = session(CHAT, { inbox: failed });
   const first = stop();
-  assert.equal(first.what, 'workspace duty unfinished: no heartbeat or report sent; inbox state unreadable.');
+  assert.equal(first.what, 'workspace duty unfinished: for 15 min no heartbeat or report sent; inbox state unreadable.');
   assert.match(first.body, /NATIVE unread count is UNKNOWN[\s\S]*Heartbeat: before you stop/);
-  assert.equal(stop().what, 'workspace duty unfinished: no heartbeat or report sent.');
+  assert.equal(stop().what, 'workspace duty unfinished: for 15 min no heartbeat or report sent.');
   assert.equal(stop().block, false);
 });
 
@@ -140,7 +140,7 @@ test('unread mail keeps two reminders of its own, and an unreadable mesh store t
   stop(); stop(); // both budgets spent
   assert.equal(stop().block, false);
   const late = { inbox: answer([]) }, stopLate = session(CHAT, late);
-  assert.deepEqual([stopLate().what, stopLate().what], Array(2).fill('workspace duty unfinished: no heartbeat or report sent.'));
+  assert.deepEqual([stopLate().what, stopLate().what], Array(2).fill('workspace duty unfinished: for 15 min no heartbeat or report sent.'));
   late.inbox = answer([{ read: false }]);
   for (let i = 0; i < 2; i++) {
     const o = stopLate();
@@ -184,7 +184,7 @@ test('other mail is no report', () => {
     [row('a', DAD, OWN)],
     [row('b', OWN, 'run:r1', 60000, 'q'), row('q', 'orca_session_id:s-1', OWN, 120000)],
     [row('b', OWN, 'orca_session_id:s-1', 60000, 'q'), row('q', DAD, OWN, 120000)],
-  ]) assert.equal(owed({ ops: lineage(answer(mail)) }).what, 'workspace duty unfinished: no heartbeat or report sent.', JSON.stringify(mail));
+  ]) assert.equal(owed({ ops: lineage(answer(mail)) }).what, 'workspace duty unfinished: for 15 min no heartbeat or report sent.', JSON.stringify(mail));
 });
 
 test('a failed mail lookup does not hold the report duty; the setting off asks no lookup', () => {
@@ -206,4 +206,8 @@ test('a hanging host CLI: the lookups end at their own budget and leave the unre
   assert.ok(owed({ ops: lineage(answer([])), hang: [...lookups, 'msg.inbox'] }).waited < stop);
   const sent = session(CHAT, { inbox: answer([]), beat: true })();
   assert.deepEqual(sent.lookups, [], 'a fresh heartbeat asks no lookup');
+});
+
+test('the missing-report headline names the window a report must fall in', () => {
+  assert.match(session(CHAT, { inbox: answer([]) })().what, /^workspace duty unfinished: for 15 min no heartbeat or report sent\.$/);
 });

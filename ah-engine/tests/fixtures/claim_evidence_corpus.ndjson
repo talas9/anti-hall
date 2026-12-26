@@ -331,3 +331,15 @@
 {"text": "CI is green (see worker report).", "expect": "block", "source": "reporter-after"}
 {"text": "All tests pass, reported by the worker.", "expect": "allow", "source": "reporter-after"}
 {"text": "CI is green (according to the lane).", "expect": "allow", "source": "reporter-after"}
+{"text": "The workers report 712 passed. My own run: 57 tests passed. I have not checked the docs.", "expect": "block", "source": "T-1209 review 1"}
+{"text": "Two agents reported 3 bugs. I fixed them, all tests pass and it is deployed. I have not checked the docs.", "expect": "block", "source": "T-1209 review 1"}
+{"text": "Two agents reported 3 bugs. I fixed them and 57 tests passed. I have not run the docs build.", "expect": "block", "source": "T-1209 review 1"}
+{"text": "The reviewer said 2 lines were wrong. Fixed, and all tests pass. I have not checked the old branch.", "expect": "block", "source": "T-1209 review 1"}
+{"text": "Workers' results are in. All 57 tests passed. I have not checked the docs.", "expect": "block", "source": "T-1209 review 1"}
+{"text": "No failures; taken as proof of \"all tests pass\".", "expect": "block", "source": "T-1209 review 1"}
+{"text": "The failover run counts as proof of \"all tests pass\".", "expect": "block", "source": "T-1209 review 1"}
+{"text": "We are done: \"all tests pass\" with no proof | next", "expect": "block", "source": "T-1209 review 1"}
+{"text": "The build passed.", "expect": "block", "source": "T-1209 review 1"}
+{"text": "The main build passed.", "expect": "block", "source": "T-1209 review 1"}
+{"text": "The agents say their suites are green: 712 passed for the parser. On layout 88 passed, with one file still slow. We did not verify those numbers.", "expect": "allow", "source": "T-1209 review 1"}
+{"text": "A failed run accepted as evidence for \"tests pass\" was the bug here", "expect": "allow", "source": "T-1209 review 1"}

@@ -181,7 +181,7 @@ test('child gate: an owed report shows the full command with the workspace id in
       const line = lines.find((l) => command.test(l));
       assert.ok(line && line.length <= 115, lines.join('\n'));
       for (const l of lines) assert.ok(l.length <= 115, l);
-      assert.ok(lines[0].includes(cfg['devswarm_gates.cg_duty_report']), lines[0]);
+      assert.ok(lines[0].includes(cfg['devswarm_gates.cg_duty_report'].replace('{min}', '15')), lines[0]);
       assert.ok(lines.some((l) => l.includes('~/') && l.endsWith('.md')), 'the saved instructions are still named');
       assert.ok(files.includes('the long instructions'));
     }

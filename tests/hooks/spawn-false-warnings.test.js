@@ -58,3 +58,20 @@ test('a flag such as --no-checkout negates nothing; a real negation beside a fla
     assert.equal(nested('No new clone into /home/u/work/dst, run with --no-cache and commit.'), true);
   } finally { ctx.ah.settings.bool = bool; }
 });
+
+test('"your checkout, work only there: <path>" states the working place', () => {
+  const real = ctx.ah.fs.realpath, repo = ctx.ah.repo;
+  ctx.ah.fs.realpath = (p) => p;
+  ctx.ah.repo = { context: (d) => ({ unsure: false, toplevel: d, root: d }) };
+  const at = (prompt) => ctx.swgCheckout({ prompt, subagent_type: 'general-purpose' }, tree);
+  try {
+    for (const said of ['Your checkout, work only there: /home/u/work/a', 'Your checkout (work there): /home/u/work/a', 'Your own checkout, edit only there: /home/u/work/a'])
+      assert.equal(at(said + '\nFix the bug and commit.'), '/home/u/work/a', said);
+    assert.notEqual(at('Your checkout, work only there: /home/u/work/a'), at('Your checkout, work only there: /home/u/work/b'), 'two places, two trees');
+    assert.equal(at('Your checkout, work only there: /home/u/work/a'), at('Your checkout, work only there: /home/u/work/a'), 'the same place is shared');
+    for (const none of ['Fix the bug and commit.', 'The checkout, never edit it: /home/u/work/a', 'Do not use your checkout, work only there: /home/u/work/a',
+      'Read the checkout, then the log: /home/u/work/a', 'Checkout, edit only here: /home/u/work/a', "Lane B's checkout, work is going on there: /home/u/work/a. Fix this repo.", "The lead's checkout, work happens there: /home/u/work/a",
+      "Another agent's checkout (working there): /home/u/work/a. Leave it alone.", 'The other checkout, work is done there: /home/u/work/a. Yours is this one.', 'This is not your checkout, work only there: /home/u/work/a'])
+      assert.equal(at(none), tree.dirs[0], none);
+  } finally { ctx.ah.fs.realpath = real; ctx.ah.repo = repo; }
+});

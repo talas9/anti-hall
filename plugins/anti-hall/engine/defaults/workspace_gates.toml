@@ -264,7 +264,11 @@ doc = "Duty name in the child gate headline: the mailbox tick cron job is not sc
 value = "the mailbox tick cron is not armed"
 
 [devswarm_gates.cg_duty_report]
-doc = "Duty name in the child gate headline: no heartbeat or report was sent this episode."
+doc = "Duty name in the child gate headline: no heartbeat or report within cg_report_fresh_ms. {min} is that window in minutes."
+value = "for {min} min no heartbeat or report sent"
+
+[devswarm_gates.cg_duty_report_episode]
+doc = "cg_duty_report when the window is off (cg_report_fresh_ms = 0): only a report of this stop episode counts."
 value = "no heartbeat or report sent"
 
 [devswarm_gates.cg_duty_inbox]

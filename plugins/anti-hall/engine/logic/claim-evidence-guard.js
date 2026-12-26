@@ -86,6 +86,17 @@ function ceAttributedUnverified(scope) {
   return scope !== '' && ceAny(ah.cfg('claim_evidence.attribution_res'), scope) !== null && ceAny(ah.cfg('claim_evidence.unverified_scope_res'), scope) !== null;
 }
 
+// True when the count at `hit` of sentence `k` is what several workers report, said to be unchecked: the speaker opens the claim's own sentence
+// (claim_evidence.speech_before_re) or the sentence right before a bare 'On <part> N passed' (speech_next_re), and the text after the claim, in
+// its paragraph, says those runs were not checked (speech_unchecked_re).
+function ceSpeechUnchecked(scan, at, k, hit) {
+  var says = function (n, end) { return ah.re.test(ah.cfg('claim_evidence.speech_before_re'), 'i', at[n].s.slice(0, end)); }, own = at[k].s.slice(0, hit[0]);
+  var next = k > 0 && ah.re.test(ah.cfg('claim_evidence.speech_next_re'), 'i', own) && !ah.re.test(ah.cfg('claim_evidence.speech_next_not_re'), 'i', own);
+  if (!says(k, hit[0]) && !(next && ah.re.findAll(ah.cfg('claim_evidence.passed_count_re'), 'i', at[k - 1].s).some(function (r) { return says(k - 1, r[0]); }))) return false;
+  var rest = scan.slice(at[k].at + hit[1]), br = ah.re.find(ah.cfg('claim_evidence.paragraph_break_re'), '', rest);
+  return ah.re.test(ah.cfg('claim_evidence.speech_unchecked_re'), 'i', br ? rest.slice(0, br[0]) : rest);
+}
+
 // `t` with every closed bracket (claim_evidence.bracket_re) blanked at its length: an aside does not end the clause it stands in ('until #1 and
 // #2 (the repair) are merged').
 function ceBlankBrackets(t) {
@@ -339,6 +350,7 @@ function ceFindClaims(scan, seen, max) {
         if (scoped === null) scoped = ceAttributedUnverified(ceScope(scan, at[k].at));
         if (scoped) why = { reason: ah.cfg('claim_evidence.attributed_reason'), chain: false };
       }
+      if (why === null && row.counts === true && ceClaimCount(quote) !== null && ceSpeechUnchecked(scan, at, k, hits[h])) why = { reason: ah.cfg('claim_evidence.attributed_reason'), chain: false };
       if (why === null && !counted && relay) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
       if (why === null && ceConditionItem(scan, at[k].at + hits[h][0])) why = { reason: ah.cfg('claim_evidence.condition_reason'), chain: false };
       if (why === null) {
@@ -373,8 +385,9 @@ function ceMaskMentions(t) {
   var spans = ah.re.findAll(ah.cfg('claim_evidence.mention_span_re'), '', t), out = '', at = 0;
   for (var i = 0; i < spans.length; i++) {
     var a = spans[i][0], b = spans[i][1];
-    if (!ah.re.find(ah.cfg('claim_evidence.mention_before_re'), 'i', t.slice(Math.max(0, a - ah.cfgNum('claim_evidence.mention_reach')), a)) &&
-        !ah.re.find(ah.cfg('claim_evidence.mention_after_re'), 'i', t.slice(b, b + ah.cfgNum('claim_evidence.mention_reach')))) continue;
+    var reach = ah.cfgNum('claim_evidence.mention_reach'), left = t.slice(Math.max(0, a - reach), a), right = t.slice(b, b + reach);
+    if (!ah.re.find(ah.cfg('claim_evidence.mention_before_re'), 'i', left) && !ah.re.find(ah.cfg('claim_evidence.mention_after_re'), 'i', right) &&
+        !(ah.re.test(ah.cfg('claim_evidence.mention_cell_before_re'), '', left) && ah.re.test(ah.cfg('claim_evidence.mention_cell_after_re'), 'i', right))) continue;
     out += t.slice(at, a) + t.slice(a, b).replace(/[^\n]/g, ' ');
     at = b;
   }
@@ -487,6 +500,21 @@ function ceTurnCalls(st, n) {
   return rows === null ? null : rows.uses.slice(Math.max(0, rows.uses.length - n));
 }
 
+// `cmd` without the in-place seds (claim_evidence.edit_call_res) whose files are all bookkeeping files (sed_skip_path_res).
+function ceWorkCmd(cmd) {
+  var skip = ah.cfg('claim_evidence.sed_skip_path_res'), unsure = ah.cfg('claim_evidence.edit_unsure_re');
+  var drop = ceSpans(ah.cfg('claim_evidence.edit_call_res'), cmd).filter(function (r) {
+    if (!ah.re.test(ah.cfg('claim_evidence.edit_call_end_re'), '', cmd.slice(r[1]))) return false;
+    var call = cmd.slice(r[0], r[1]), lead = ah.re.find(ah.cfg('claim_evidence.edit_call_lead_re'), '', call);
+    if (lead !== null) call = call.slice(lead[1]);
+    var args = ah.re.findAll(ah.cfg('claim_evidence.shell_word_re'), '', call).slice(1).map(function (w) { var a = call.slice(w[0], w[1]); return a.charAt(0) === '"' || a.charAt(0) === '\'' ? a.slice(1, -1) : a; })
+      .filter(function (a) { return a !== '' && a.charAt(0) !== '-'; });
+    return args.length > 1 && !ah.re.test(ah.cfg('claim_evidence.edit_script_unsure_re'), '', args[0]) &&
+      args.slice(1).every(function (f) { return !ah.re.test(unsure, '', f) && ceAny(skip, f) !== null; });
+  });
+  return ceCut(cmd, drop, ' ');
+}
+
 // Where the last change to the work stands (an edit tool that did not fail, or a shell command of claim_evidence.edit_cmd_res): a test run
 // before it says nothing about the work as it is now.
 function ceLastEdit(uses) {
@@ -495,7 +523,7 @@ function ceLastEdit(uses) {
   // a bookkeeping or temp file is no part of what a test run tested
   var kept = function (input) { return fields.some(function (f) { return input && typeof input[f] === 'string' && ceAny(skip, input[f]) !== null; }); };
   for (var i = 0; i < uses.length; i++) {
-    if ((tools.indexOf(uses[i].name) >= 0 && !uses[i].err && !kept(uses[i].input)) || (uses[i].cmd !== '' && ceAny(cmds, uses[i].cmd) !== null)) last = uses[i].pos;
+    if ((tools.indexOf(uses[i].name) >= 0 && !uses[i].err && !kept(uses[i].input)) || (uses[i].cmd !== '' && ceAny(cmds, ceWorkCmd(uses[i].cmd)) !== null)) last = uses[i].pos;
   }
   return last;
 }
@@ -794,10 +822,11 @@ function ceLogReadBacks(claim, st, tools) {
     // 'N of M': N === M is a full pass, so only an output with no failure shows it; else N is the count
     return want2.n === want2.of ? clean[want2.n] === true : part[want2.n + '/' + want2.of] === true || passHave[want2.n] === true;
   }
+  var seen = ceSaysAll(claim) ? clean : passHave;
   for (var q = 0; q < figs.length; q++) {
     var want = Number(claim.quote.slice(figs[q][0], figs[q][1]).replace(/,/g, ''));
-    if (!isFinite(want)) return false;
-    if (passHave[want] !== true) return false;
+    // the count of a run with failures counts only beside a statement of them
+    if (!isFinite(want) || (seen === passHave && st.log.mixed[want] ? !ceFailureStated(claim, st.log.mixed[want]) : seen[want] !== true)) return false;
   }
   return true;
 }
@@ -974,13 +1003,13 @@ function ceLooseFigures(t) {
 }
 
 // What the log reads and helper runs of the last `tools` calls show, read once per Stop: {passed: counts seen, clean: those of an output with no
-// failure, part: unequal ratios ('57/60')}, or null when the transcript cannot be read.
+// failure, part: unequal ratios ('57/60'), mixed: the counts of a run with failures (ceMixedCounts)}, or null when the transcript cannot be read.
 function ceLogCounts(st, tools) {
   var re = ah.cfg('claim_evidence.figure_re'), calls = ceTurnCalls(st, tools), reads = ah.cfg('claim_evidence.log_read_res');
   if (calls === null) return null;
   var passRes = ah.cfg('claim_evidence.output_pass_res'), failRes = ah.cfg('claim_evidence.output_fail_res');
   var bareRes = ah.cfg('claim_evidence.output_bare_res'), listRes = ah.cfg('claim_evidence.output_listing_res');
-  var passHave = {}, clean = {}, part = {};
+  var passHave = {}, clean = {}, part = {}, mixed = {};
   var helpers = ah.cfg('claim_evidence.helper_result_tools');
   for (var i = calls.length - 1; i >= 0; i--) { // newest first: the helper budget goes to the last ones
     if (helpers.indexOf(calls[i].name) >= 0) {
@@ -996,11 +1025,13 @@ function ceLogCounts(st, tools) {
     for (k in f.map) if (Number(k) > 0) failSeen = true;
     for (k in ratio.part) part[k] = failSeen = true;
     for (k in ratio.full) p.map[k] = true;
+    var bad = ceMixedCounts(ceVerdictText(out));
+    for (k in bad) if (passHave[k] !== true) mixed[k] = bad[k]; // the newest output that shows a count decides
     for (k in p.map) { passHave[k] = true; if (!failSeen) clean[k] = true; }
     // a bare "N tests" count says nothing about pass or fail: it backs a pass claim only when this output shows no failure
     if (!failSeen) for (k in bare.map) passHave[k] = clean[k] = true;
   }
-  return { passed: passHave, clean: clean, part: part };
+  return { passed: passHave, clean: clean, part: part, mixed: mixed };
 }
 
 // The tool uses since the last OWNER prompt of the transcript, plus those of the `back` owner turns before it (claim_evidence.prev_turn_window,
@@ -1213,6 +1244,148 @@ function ceOk(metric, label, value) {
   return true;
 }
 
+// True when the words up to the claim's number say it is every test (claim_evidence.all_count_re): one failure then denies it.
+function ceSaysAll(claim) {
+  var before = claim.sent.slice(0, claim.hit[0]), f = ah.re.find(ah.cfg('claim_evidence.figure_re'), 'i', claim.quote);
+  if (f !== null) return ah.re.test(ah.cfg('claim_evidence.all_count_re'), 'i', before + claim.quote.slice(0, f[0]));
+  var near = ah.re.find(ah.cfg('claim_evidence.near_count_re'), 'i', before);
+  return near !== null && ah.re.test(ah.cfg('claim_evidence.all_count_re'), 'i', before.slice(0, near[0]));
+}
+
+// True when the reply states, right beside the claim, that as many tests failed as one of `fails` says (claim_evidence.fail_after_res, fail_before_re).
+function ceFailureStated(claim, fails) {
+  var after = claim.scan.slice(claim.off + claim.hit[1]), before = claim.sent.slice(0, claim.hit[0]), said = [];
+  ah.cfg('claim_evidence.fail_after_res').concat([ah.cfg('claim_evidence.fail_before_re')]).forEach(function (re, i, all) {
+    var t = i === all.length - 1 ? before : after, m = ah.re.find(re, 'i', t);
+    if (m !== null) said.push(t.slice(m[0], m[1]));
+  });
+  var words = ah.cfg('claim_evidence.fail_words'), passed = (ceClaimCount(claim.quote) || ceNearCount(claim) || { n: 0 }).n;
+  return said.some(function (t) {
+    var at = ah.re.find(ah.cfg('claim_evidence.fail_said_re'), 'i', t);
+    if (at === null) return false;
+    var c = t.slice(at[0], at[1]), figs = ceFigures(c), n = figs.length ? figs[0] : 0;
+    if (!figs.length) ceNames(c).forEach(function (w) { if (words.indexOf(w) >= 0) n = words.indexOf(w) + 1; });
+    return n > 0 && fails.indexOf(n) >= 0 && (figs.length < 2 || figs[1] === passed + n);
+  });
+}
+
+// An output without the lines that name one passed test (claim_evidence.passed_test_line_res).
+function ceVerdictText(out) {
+  return out.split('\n').filter(function (l) { return ceAny(ah.cfg('claim_evidence.passed_test_line_res'), l) === null || ceAny(ah.cfg('claim_evidence.log_pass_res'), l) !== null; }).join('\n');
+}
+
+// The lines of `t` a match of one of the patterns `res` starts in, each once. The patterns match inside one line.
+function ceLinesWith(res, t) {
+  var at = {};
+  ceSpans(res, t).forEach(function (r) { at[t.lastIndexOf('\n', r[0] - 1) + 1] = true; });
+  return Object.keys(at).map(Number).sort(function (a, b) { return a - b; }).map(function (a) { var end = t.indexOf('\n', a); return t.slice(a, end < 0 ? t.length : end); });
+}
+
+// 'fail', 'pass' or '' (no verdict) of one output (`t`, its ceVerdictText), by the runner's summary: a failed summary anywhere,
+// or a failure after the last pass line, is a failed run; what stands before a pass line is only what the tests printed. Without a pass line any failure counts.
+function ceRunVerdict(t) {
+  var last = -1;
+  ceSpans(ah.cfg('claim_evidence.log_pass_res'), t).forEach(function (r) { last = Math.max(last, r[1]); });
+  if (last < 0) return ceShowsFailure(t) ? 'fail' : '';
+  var both = ceLinesWith(ah.cfg('claim_evidence.output_pass_res'), t).some(ceFailCount);
+  return both || ceAny(ah.cfg('claim_evidence.run_fail_res'), t) !== null || ceShowsFailure('\n' + t.slice(last)) ? 'fail' : 'pass';
+}
+
+// The pass counts of an output (`t`, its ceVerdictText) that belong to a run with failures: {n: [its fail counts]}. The fail
+// count stands on the same line or on its own line of the summary (claim_evidence.split_pass_re, split_fail_res); the lines of sum_line_re also give their sum.
+function ceMixedCounts(t) {
+  var re = ah.cfg('claim_evidence.figure_re'), passRes = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.partial_pass_res')), failRes = ah.cfg('claim_evidence.output_fail_res');
+  var mixed = {}, sum = [0, 0], above = function (m) { return Object.keys(m).map(Number).filter(function (n) { return n > 0; }); };
+  var add = function (n, fails) { mixed[n] = (mixed[n] || []).concat(fails); };
+  var split = above(ceNums(ah.cfg('claim_evidence.split_fail_res'), re, t).map);
+  ceLinesWith(passRes, t).forEach(function (l) {
+    var p = Object.keys(ceNums(passRes, re, l, undefined, true).map), f = above(ceNums(failRes, re, l, undefined).map);
+    if (p.length && ah.re.test(ah.cfg('claim_evidence.partial_pass_res')[0], 'i', l)) f = [ceFigures(l.slice(ah.re.find(ah.cfg('claim_evidence.partial_pass_res')[0], 'i', l)[0])).pop()];
+    if (!f.length && ah.re.test(ah.cfg('claim_evidence.split_pass_re'), 'i', l)) f = split;
+    if (f.length) p.forEach(function (n) { add(n, f); });
+    if (p.length && ah.re.test(ah.cfg('claim_evidence.sum_line_re'), 'i', l)) { sum[0] += Number(p[0]); sum[1] += f.length ? f[0] : 0; }
+  });
+  if (sum[1] > 0) add(sum[0], [sum[1]]);
+  return mixed;
+}
+
+// True when a command runs tests (claim_evidence.test_cmd_res, failed_script_res): one of its pieces does, and is no command that only names
+// one (not_runner_re, a quoted text).
+function ceRunsTests(cmd) {
+  var texts = ah.re.findAll(ah.cfg('claim_evidence.shell_text_re'), '', cmd), tests = ah.cfg('claim_evidence.test_cmd_res').concat(ah.cfg('claim_evidence.failed_script_res'));
+  var t = ceCut(cmd, texts.filter(function (r) { return !ah.re.test(ah.cfg('claim_evidence.shell_run_re'), '', cmd.slice(0, r[0])); }), ' ');
+  return ah.re.findAll(ah.cfg('claim_evidence.command_piece_re'), '', t).some(function (r) {
+    var piece = t.slice(r[0], r[1]);
+    return !ah.re.test(ah.cfg('claim_evidence.not_runner_re'), 'i', piece) && ceAny(tests, piece) !== null;
+  });
+}
+
+// The words of `t` that can name a build (claim_evidence.build_word_re), lower case.
+function ceBuildWords(t) {
+  return ah.re.findAll(ah.cfg('claim_evidence.build_word_re'), '', t).map(function (r) { return t.slice(r[0], r[1]).toLowerCase(); })
+    .filter(function (w) { return !ah.re.test(ah.cfg('claim_evidence.build_filler_re'), 'i', w); });
+}
+
+// A build claim is backed by the newest read of a build's status (claim_evidence.build_status_re), when nothing that could change the state came
+// after it and every line of the output is a clear success of a build or says nothing of a state (build_ok_re, build_meta_re). Every word of
+// the claim's sentence that can name a build stands in the output. With other lines, all clearly unfinished (build_open_re), the claim must
+// name a build that stands on success lines only, and go on to say that a build of the other lines is not finished (build_rest_open_re).
+function ceStatusBacks(claim, st, tools) {
+  var uses = ceTurnCalls(st, tools) || [], at = -1, ok = [], meta = [], open = [];
+  uses.forEach(function (u, i) { if (u.cmd !== '' && ah.re.test(ah.cfg('claim_evidence.build_status_re'), 'i', u.cmd)) at = i; });
+  if (at < 0 || uses[at].err) return false;
+  var after = uses.slice(at + 1), quiet = ah.cfg('claim_evidence.build_after_tools'), edits = ah.cfg('claim_evidence.edit_tools');
+  if (after.some(function (u) { return quiet.indexOf(u.name) < 0 && edits.indexOf(u.name) < 0; }) || ceLastEdit(after) >= 0) return false;
+  var cut = ah.re.find(ah.cfg('claim_evidence.build_filter_re'), '', uses[at].cmd);
+  if (cut !== null && ah.re.test(ah.cfg('claim_evidence.build_filter_not_re'), 'i', uses[at].cmd.slice(cut[0]))) return false;
+  if (ah.re.test(ah.cfg('claim_evidence.build_bad_re'), 'i', uses[at].out)) return false;
+  uses[at].out.split('\n').forEach(function (l) {
+    (ah.re.test(ah.cfg('claim_evidence.build_ok_re'), 'i', l) ? ok : ah.re.test(ah.cfg('claim_evidence.build_meta_re'), 'i', l) ? meta : open).push(l);
+  });
+  if (!ok.length) return false;
+  var done = ceBuildWords(ok.join('\n')), about = done.concat(ceBuildWords(meta.join('\n'))), left = ceBuildWords(open.join('\n'));
+  var known = function (w) { return about.indexOf(w) >= 0; }, only = function (w) { return done.indexOf(w) >= 0 && left.indexOf(w) < 0; };
+  var named = ceBuildWords(claim.sent.slice(0, claim.hit[0])), rest = claim.sent.slice(claim.hit[1]);
+  if (!named.every(known) || (cut !== null && !named.length)) return false;
+  if (!open.length) return ceBuildWords(rest).every(known);
+  if (!open.every(function (l) { return ah.re.test(ah.cfg('claim_evidence.build_open_re'), 'i', l); })) return false;
+  return named.some(only) && ah.re.test(ah.cfg('claim_evidence.build_rest_open_re'), 'i', rest) && ceBuildWords(rest).some(function (w) { return left.indexOf(w) >= 0 && done.indexOf(w) < 0; });
+}
+
+// One fact of a call (name) by fn, worked out once per Stop: every claim of a reply asks for it.
+function ceFact(u, name, fn) {
+  if (u.facts === undefined) u.facts = {};
+  if (u.facts[name] === undefined) u.facts[name] = fn();
+  return u.facts[name];
+}
+
+// True when a claim about tests is denied by the newest test run of the turn that shows a verdict (ceRunVerdict): that run failed. A run
+// without a verdict is passed over, unless a later log read shows a pass. A count of the failed run stands when the reply
+// states its failures beside it, and a sentence that says not all tests pass (fail_denies_not_re) is not denied.
+function ceRunFailed(claim, st, tools) {
+  if (tools <= 0 || claim.row.counts !== true || claim.row.status === true) return false;
+  var n = ceClaimCount(claim.quote) || ceNearCount(claim);
+  if ((n === null && !ah.re.test(ah.cfg('claim_evidence.log_tests_re'), 'i', claim.quote)) || (n !== null && n.of !== null && n.of !== n.n)) return false;
+  if (ah.re.test(ah.cfg('claim_evidence.fail_denies_not_re'), 'i', claim.sent.slice(0, claim.hit[1]))) return false;
+  var uses = (ceTurnCalls(st, tools) || []).slice().sort(function (a, b) { return b.rpos - a.rpos; }), pass = false;
+  for (var i = 0; i < uses.length; i++) {
+    var u = uses[i], shown = function () { return ceFact(u, 'text', function () { return ceVerdictText(u.out); }); };
+    var verdict = function () { return ceFact(u, 'verdict', function () { return ceRunVerdict(shown()); }); };
+    if (u.cmd === '' || !ceFact(u, 'tests', function () { return ceRunsTests(u.cmd); })) {
+      if (!pass && !u.err && ceFact(u, 'read', function () { return ceOutputRead(u) || (u.cmd !== '' && ceAny(ah.cfg('claim_evidence.log_read_res'), u.cmd, '') !== null); }) && verdict() === 'pass') pass = true;
+      continue;
+    }
+    var v = verdict();
+    if (v === '' && ah.re.test(ah.cfg('claim_evidence.empty_filter_cmd_re'), 'i', u.cmd) && ah.re.test(ah.cfg('claim_evidence.empty_filter_out_re'), '', u.out)) continue;
+    if (v === 'fail' || u.err === true) {
+      var fails = n === null || n.of !== null || ceSaysAll(claim) ? undefined : ceFact(u, 'mixed', function () { return ceMixedCounts(shown()); })[n.n];
+      return fails === undefined || !ceFailureStated(claim, fails);
+    }
+    if (v === 'pass' || pass) return false;
+  }
+  return false;
+}
+
 // The count is on a strict runner line of the session's OWN shell results (the last claim_evidence.earlier_scan_calls calls, whatever the turn),
 // from a run no change to the work and no failed run came after. With claim_evidence.log_read_counts off a read of a log is no run: only a
 // command of the claim row's `needs` counts.
@@ -1248,12 +1421,14 @@ function ceBacked(claim, st, tools, cmds, recap) {
     return ceAttributedBacks(st, claim, said) ? ceOk('claim_evidence_source_ok', 'source', 'attributed') : false;
   }
   var strict = recap && claim.row.counts === true;
+  if (ceRunFailed(claim, st, tools)) tools = 0; // the own calls of the turn say the opposite: only a report or an earlier count can back
   if (tools > 0 && strict && ceClaimCount(claim.quote) === null && ceEarlierCmd(claim, st, tools)) return true;
   if (tools > 0 && !strict) {
     if (claim.row.more !== undefined && (ceTurnCalls(st, tools) || []).some(function (u) { return !u.err && u.cmd !== '' && ceAny(claim.row.more, u.cmd) !== null; })) return ceOk('claim_evidence_tool_ok', 'claim', claim.row.id);
     if (claim.row.needs.length === 0 || cmds === null || ceAnyCmd(claim.row.needs, ceEvidenceCmds(cmds))) return true;
     if (ceLogReadBacks(claim, st, tools)) return ceOk('claim_evidence_log_read_ok', 'claim', claim.row.id);
     if (ceToolBacks(claim, st, tools)) return ceOk('claim_evidence_tool_ok', 'claim', claim.row.id);
+    if (claim.row.status === true && ceStatusBacks(claim, st, tools)) return ceOk('claim_evidence_log_read_ok', 'claim', claim.row.id);
   }
   var want = claim.row.counts === true ? ceClaimCount(claim.quote) : null;
   if (want !== null && ceEarlierBacks(st, want, claim.row.needs)) return ceOk('claim_evidence_source_ok', 'source', 'earlier_run');
