@@ -92,8 +92,11 @@ function hrInline(cand) {
 
 // The pointer for a handover this session did not write, or that work has overtaken: its path only, never a claim that it replaces the
 // compaction summary.
-function hrStale(cand) {
-  return hrR('codex_handover.resume_stale', { path: cand.filePath, date: cand.date, sid: cand.sessionId });
+// `want`: when this session's own resume state (written by an earlier resume) names this very file, unchanged since, say that instead of
+// "other session".
+function hrStale(cand, want) {
+  var seen = want ? cb.readObj(hrC('codex_handover.state_dir') + '/' + hrC('codex_handover.resume_state_prefix') + want + '.json') : null;
+  return hrR(seen && seen.handoverFile === cand.filePath && cand.mtimeMs <= seen.ts ? 'codex_handover.resume_started' : 'codex_handover.resume_stale', { path: cand.filePath, date: cand.date, sid: cand.sessionId });
 }
 
 function hrBuild(cand, outcome, prefix, freshness, writer, told) {
@@ -169,13 +172,24 @@ function hrOwnerClear(p, root, source, now) {
 function hrConsumeRotation(p, rot, now) {
   // the note for the owner's own clear names the same handover: used with it, so a later /clear does not resume from it again
   var dir = cb.cwdOf(p), rel = dir === null ? null : cb.ownerClearRel(dir, p), own = rel === null ? null : cb.readObj(rel);
-  if (own && own.consumedAt === undefined) cb.atomic(rel, Object.assign({}, own, { consumedAt: now }));
+  // `typed`: the note itself was used (no rotation marker), so a chat still needs the recap's trigger
+  if (own && own.consumedAt === undefined) cb.atomic(rel, Object.assign({}, own, { consumedAt: now }, rot.id === null ? { typed: true } : {}));
   if (rot.id === null) return;
   try {
     ah.state.writeAtomic(rot.rel, JSON.stringify(Object.assign({}, rot.marker, { status: hrC('auto_rotate.statuses').consumed, consumedAt: now })));
     ah.state.appendFile(hrC('auto_rotate.dir') + '/' + hrC('auto_rotate.ledger_file'), JSON.stringify({ ts: now, outcome: hrC('auto_rotate.outcomes').verified, chatId: rot.id, requestedAt: rot.marker.writtenAt, detail: '' }) + '\n');
   } catch (e) { ah.unable('handover-resume:rotation_marker'); }
   ah.metric(hrC('auto_rotate.metric'), ['outcome', hrC('auto_rotate.outcomes').verified]);
+}
+
+// The last answers after a /clear typed in a terminal (clear_recap): this hook's systemMessage. An Orca chat drops that message, so the
+// auto_rotate job triggers the recap there instead. The job wrote the text; nothing is selected or rendered here.
+function hrRecap(p, rot) {
+  if (rot.id !== null || cb.orcaChat(p) || !ah.settings.bool('clear_recap.set_enabled') || ah.settings.enum('clear_recap.set_terminal_channel') !== 'system_message') return null;
+  var recap = cb.readObj(cb.rotFile('clear_recap.file_prefix', cb.ownerKey(cb.cwdOf(p), p)));
+  if (!recap || recap.sessionId !== rot.marker.sessionId || typeof recap.text !== 'string' || !recap.text) return null;
+  ah.metric(hrC('clear_recap.metric'), ['outcome', 'shown']);
+  return recap.text;
 }
 
 function hrNegative(event) {
@@ -214,7 +228,7 @@ function decide(p) {
   }
   var prefix = compactOrClear ? hrC('codex_handover.prefix_continuation') : hrC('codex_handover.prefix_previous');
   var home = ah.home(), ownFresh = hrOwnFresh(p, found, want, rot, cwd);
-  var ctx = ownFresh ? hrBuild(found, hrIndexOutcome(root, found.date, found.sessionId, found.seq), prefix, hrFreshness(cwd, found.mtimeMs), hrWriterLine(cwd, root, found, home), !!rot) : hrStale(found);
+  var ctx = ownFresh ? hrBuild(found, hrIndexOutcome(root, found.date, found.sessionId, found.seq), prefix, hrFreshness(cwd, found.mtimeMs), hrWriterLine(cwd, root, found, home), !!rot) : hrStale(found, want);
   // a fresh handover of this session makes the mechanical snapshot noise: it is still written, just not advertised
   // beside another session's handover (reference only) the snapshot, always this session's own, orders nothing; beside this session's own
   // overtaken handover a newer snapshot is ordered read
@@ -223,11 +237,14 @@ function decide(p) {
   if (rawSid && ownFresh) {
     try { ah.state.writeAtomic(hrC('codex_handover.state_dir') + '/' + hrC('codex_handover.resume_state_prefix') + ho.sanitize(rawSid) + '.json', JSON.stringify({ handoverFile: found.filePath, ts: now })); } catch (e) { /* the verification rail just stays inactive */ }
   }
+  var recap = null;
   if (rot) {
+    try { recap = hrRecap(p, rot); } catch (e) { ah.unable('handover-resume:recap'); } // the resume never waits on the recap
     hrConsumeRotation(p, rot, now);
     var live = Array.isArray(rot.marker.running) ? rot.marker.running.filter(function (x) { return typeof x === 'string' && x; }) : [];
     var orders = hrC('auto_rotate.resume_orders'), role = typeof rot.marker.role === 'string' ? rot.marker.role : '';
     ctx += '\n\n' + (typeof orders[role] === 'string' ? text.render(orders[role], { path: found.filePath }) : hrR('auto_rotate.resume_order', { path: found.filePath })) + (live.length ? ' ' + hrR('auto_rotate.resume_running', { agents: live.join('; ') }) : '');
   }
-  return { advisory: text.advisoryJson(event, ctx) };
+  if (recap === null) return { advisory: text.advisoryJson(event, ctx) };
+  return { advisory: JSON.stringify({ systemMessage: recap, hookSpecificOutput: { hookEventName: event, additionalContext: ctx } }) };
 }

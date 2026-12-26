@@ -3789,6 +3789,21 @@ function ownerApprovalPass(command, payload) {
   return { advisory: text.advisoryJson('PreToolUse', text.render(ah.cfg('owner_approval.msg_allowed'), { kind: kind.id, ts: prompt.ts })) };
 }
 
+// Which kind of thing wd.roleBlocked stopped, for the block's text only: it decides nothing.
+function roleBlockReason(command, cwd) {
+  const why = ah.cfg('edit_guard.msg_read_only_reasons');
+  const texts = wd.roleTexts(command);
+  if (texts === null) return why.unreadable;
+  if (texts.some(function (t) { return wd.roleGit(t); })) return why.git;
+  if (texts.every(wd.scratchCommand)) return why.target;
+  // something could hide a target, but a target that is plainly no temp file is the reason to name
+  const vars = wd.certainVars(texts[0]);
+  const plain = texts.some(function (t) {
+    return wd.bashWrites(t, { cwd: cwd, vars: vars, fixed: true }).some(function (w) { return w.abs !== null && !wd.roleOwnFile(w.abs) && !wd.scratchTarget(w.abs); });
+  });
+  return plain ? why.target : why.hidden;
+}
+
 function mainFlow(payload) {
   const isSkipped = (name) => cmdSkipped(name);
   const command = (payload && payload.tool_input && payload.tool_input.command) || '';
@@ -3899,10 +3914,11 @@ function mainFlow(payload) {
     const bare = t.slice(t.lastIndexOf(':') + 1).toLowerCase();
     if (!ah.cfg('edit_guard.read_only_agent_types').some(function (a) { return a.toLowerCase() === bare; })) return undefined;
     // a temp or scratch target in no git checkout passes (wd.roleBlocked, the same rule as for the edit tools)
-    if (!wd.roleBlocked(command, payload && typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : null)) return undefined;
+    const cwd = payload && typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : null;
+    if (!wd.roleBlocked(command, cwd)) return undefined;
     return blockExact(text.message('block', ah.cfg('edit_guard.guard_name'), {
-      what: text.render(ah.cfg('edit_guard.msg_read_only_what'), { agent: t, tool: 'Bash' }), why: ah.cfg('edit_guard.msg_read_only_why'),
-      instead: ah.cfg('edit_guard.msg_read_only_instead'),
+      what: text.render(ah.cfg('edit_guard.msg_read_only_bash_what'), { agent: t, reason: roleBlockReason(command, cwd) }), keepWhat: true,
+      why: ah.cfg('edit_guard.msg_read_only_why'), instead: ah.cfg('edit_guard.msg_read_only_instead'),
     }));
   });
   if (hit) return hit;

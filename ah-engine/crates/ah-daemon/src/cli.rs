@@ -649,6 +649,9 @@ fn cmd_reset(p: &Parsed) -> i32 {
 
 fn cmd_maintain(p: &Parsed) -> i32 {
     let dir = crate::paths::dir();
+    if let Some(home) = defaults::env_var("home").filter(|h| !h.is_empty()) {
+        crate::autorotate::recap::sweep(std::path::Path::new(&home)); // copied conversation text does not stay
+    }
     let res = crate::limits::ensure_private_dir(&dir).map_err(|e| e.to_string()).and_then(|_| crate::maintain::run(&dir).map_err(|e| e.to_string()));
     report_result(p, res)
 }

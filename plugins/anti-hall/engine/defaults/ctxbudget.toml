@@ -158,6 +158,10 @@ value = { section = "limitConserve", key = "threshold", kind = "num", env = "ANT
 doc = "The limitConserve.accountCheck setting: hold a high usage reading stale after an account switch until the cache is refreshed."
 value = { section = "limitConserve", key = "accountCheck", kind = "bool", env = "ANTIHALL_LIMIT_ACCOUNT_CHECK", aliases = [], option = "", manifest_default = "", default = true }
 
+[ctxbudget.set_limit_suggest_codex]
+doc = "Limit texts name Codex (wording only)."
+value = { section = "limitConserve", key = "suggestCodex", kind = "bool", env = "ANTIHALL_LIMIT_SUGGEST_CODEX", aliases = [], option = "", manifest_default = "", default = true }
+
 [ctxbudget.claude_json]
 doc = "The host config file naming the logged-in account, relative to the host config directory (see ctxbudget.config_dir_env)."
 value = ".claude.json"
@@ -243,6 +247,10 @@ value = "Usage is near a plan limit."
 doc = "The start of the Do instead line of the directive (the reset clause and the downshift text follow)."
 value = "route routine execution to Codex or cheaper Claude helpers."
 
+[ctxbudget.lc_instead_no_codex]
+doc = "ctxbudget.lc_instead while limitConserve.suggestCodex is off."
+value = "route routine execution to cheaper Claude helpers."
+
 [ctxbudget.lc_resets_at]
 doc = "The reset clause when a tripped bucket states its reset time ({at}, rounded per ctxbudget.lc_reset_round)."
 value = " Defer non-urgent heavy work until reset at {at}."
@@ -258,6 +266,10 @@ value = " Defer non-urgent heavy work until the next reset."
 [ctxbudget.lc_downshift]
 doc = "The main-model downshift text at the end of the directive."
 value = "Main-model downshift: you cannot switch your own model (/model is a user action), so tell the user: if the main agent is on the flagship model (Claude Opus or Codex frontier category), switch to the cheaper 1M-context variant, which draws the shared pool down more slowly: Claude → Sonnet (1M context), Codex → the workhorse category's 1M-context model (slug from the live catalog; never pin one). An orchestration layer that can set the model (OMC/OMX) routes main itself. NEVER downshift to a smaller-context model; check the catalog's context window first. Keep the flagship for delegated hard-reasoning subagents and on-demand escalation."
+
+[ctxbudget.lc_downshift_no_codex]
+doc = "ctxbudget.lc_downshift while limitConserve.suggestCodex is off."
+value = "Main-model downshift: on Opus, ask the user to set Sonnet (1M context). NEVER downshift to a smaller context."
 
 [ctxbudget.ups_line]
 doc = "The stdout line of a UserPromptSubmit hook that injects {text} (already JSON-quoted), newline included."
@@ -535,11 +547,19 @@ doc = "The end of the order where only the owner can clear. Placeholder: {line} 
 value = "(2) end your reply with exactly this line, once: {line}"
 
 [ctxbudget.ah_stop_own]
-doc = "GH #1442: the stop of a session's own background work before its clear (Orca refuses to clear a chat that still has any), shared by the order, the hard stop, the prompt note and auto-rotate's Stop order. Placeholder: {min} (auto_rotate.agent_wait_ms in minutes)."
+doc = "GH #1442: what a Claude session does with its own background work before its automatic clear (Orca refuses to clear a chat that still has any), shared by the order, the hard stop, the prompt note and the clear verb: agents finish, waits and commands stop. Placeholder: {min} (auto_rotate.agent_wait_ms in minutes)."
+value = "let your agents finish (never TaskStop one before {min} min have passed; each result starts a turn: add it to the handover, run the done command again and end your turn) and stop every background wait, monitor and background command of yours with TaskStop, listing each in the handover (what it waited for, how to start it again)"
+
+[ctxbudget.ah_stop_own_now]
+doc = "The same for a session whose agents are stopped with the rest: a worker terminal, a clear asked for by hand. Placeholder: {min} (auto_rotate.agent_wait_short_ms or agent_wait_asked_ms in minutes)."
 value = "stop every background wait, monitor and background command of yours with TaskStop and list each in the handover (what it waited for, how to start it again); an agent may run on only if it ends within {min} min, else list and stop it too"
 
 [ctxbudget.ah_brief_chat]
 doc = "The visible action of the order and of the hard stop on a session the engine clears, kept short: the full text, the done command included, is in its details file."
+value = "save the handover, TaskStop waits, not agents (list each), run the done command in the details, end your turn."
+
+[ctxbudget.ah_brief_chat_now]
+doc = "ctxbudget.ah_brief_chat for a session whose agents are stopped with the rest (ctxbudget.ah_stop_own_now)."
 value = "save the handover, TaskStop your waits (list each), run the done command from the details file last, end your turn."
 
 [ctxbudget.ah_clear_line]
@@ -547,7 +567,7 @@ doc = "The one line the owner gets where nothing can send the clear. Placeholder
 value = "📝 Handover saved: {path}. Type {clear} now: the work goes on from it."
 
 [ctxbudget.ah_chat_saved]
-doc = "Added to a prompt that arrives between the saved handover and the clear, on a session the engine clears. Placeholder: {stop} (ctxbudget.ah_stop_own)."
+doc = "Added to a prompt that arrives between the saved handover and the clear, on a session the engine clears. Placeholder: {stop} (ctxbudget.ah_stop_own or ah_stop_own_now)."
 value = "💡 anti-hall · auto-handover: the handover is saved and this session is cleared when the turn ends. Do now: add this request to the handover (its next action) and start nothing; {stop}; say so in one line and end your turn. The next context does it."
 
 [ctxbudget.ah_chat_owner]
@@ -555,8 +575,8 @@ doc = "Added to a prompt that arrives after the handover of an Orca chat only it
 value = "💡 anti-hall · auto-handover: the handover is saved and this chat has no room left. Do now: add this request to the handover (its next action), then end your reply with exactly this line: {line}"
 
 [ctxbudget.ah_chat_gave_up]
-doc = "Added to a prompt on a session whose clear failed for good. Placeholder: {line} (ctxbudget.ah_clear_line)."
-value = "⚠️ anti-hall · auto-handover: the automatic clear failed. Do now: add this request to the handover, then end your reply with exactly this line: {line}"
+doc = "Added to a prompt on a session whose clear failed for good; agents that still run are named to the owner. Placeholder: {line} (ctxbudget.ah_clear_line)."
+value = "⚠️ anti-hall · auto-handover: the automatic clear failed. Do now: add this request to the handover, name any agents of yours that still run, then end your reply with exactly this line: {line}"
 
 [ctxbudget.ah_new_chat_line]
 doc = "The one line the owner of an Orca chat gets when the engine cannot clear it: after /clear in the chat box nothing runs until the next message. Placeholder: {path} (the handover)."
@@ -1192,7 +1212,7 @@ doc = "How ctxbudget.ah_block_brief_late names the handover when its path stands
 value = "at the path in the command below"
 
 [ctxbudget.ah_block_late_words]
-doc = "What differs by harness past the latest rotation point: notes, the files beside the handover that may still be written (Codex: only the handovers folder), and stop, the short stop of the session's own background work ({min} as in ctxbudget.ah_stop_own)."
+doc = "What differs by harness past the latest rotation point: notes, the files beside the handover that may still be written (Codex: only the handovers folder), and stop, the short stop of the session's own background work ({min}: auto_rotate.agent_wait_short_ms in minutes, for nothing holds the clear there)."
 value = { claude = { notes = "its INDEX.md and the progress notes", stop = "TaskStop your waits and background commands and list each in the handover (an agent may run on only if it ends within {min} min)" }, codex = { notes = "and its INDEX.md", stop = "End your waits and background commands, interrupt_agent your helpers and list each in the handover" } }
 
 [ctxbudget.ah_block_brief]
@@ -1246,6 +1266,10 @@ value = "A subagent cannot be cleared and is never compacted; its parent starts 
 [ctxbudget.ah_agent_instead]
 doc = "What a subagent does then, kept whole in the message (Read is refused at the point). Placeholders: {file}."
 value = "hand back now. Save unsaved work with Write to {file}. Commit with one command per call, no cd, && or heredoc: git -C <dir> add <path>, then git -C <dir> commit -m '<msg>'. Then reply \"HANDED BACK (context limit):\" done, left, next step, and stop. Report a wrong anti-hall message: ah-engine defect dogfood --check <check> --text '<quote + contradicting fact>'."
+
+[ctxbudget.ah_agent_instead_final]
+doc = "ctxbudget.ah_agent_instead for a subagent whose launch type is in burn.final_reply_types, which cannot save a file or commit."
+value = "end now: your final reply is your report. Start it \"HANDED BACK (context limit):\" and give done, left, next step."
 
 [ctxbudget.ah_agent_save_file]
 doc = "File name of a subagent's save file in its session's handovers folder; {id} is the sanitized agent id. It must not match handovers.handover_re, so it never counts as the session's handover."

@@ -1,6 +1,201 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+chain_of_command.toml	11087	f935d733beaa4ba7c2a5c07502b8c4a9f459145b28eee6b52eb980af481d4872
+# ah-engine shipped defaults for the "chain-of-command-guard" check (GH #1449, T-388): PreToolUse on Bash and on the file-edit tools.
+# Two parts, one switch (guards.chainOfCommand):
+#  1. Before a new workspace starts: if the new brief is part of the SAME unfinished job as a live workspace, the start is refused and
+#     the order names that lead and the exact mail command. "Same job" is a plain rule, never a reading of wording: the new matter shares
+#     an issue, task or PR number with the live lane's working_on line, or names its branch, or the new branch is the lane's branch. A
+#     fresh task, or any doubt, goes through; shared files only warn. `--override "<reason>"` is recorded and lets a start through.
+#  2. The Primary does no hands-on edits inside a live lane's checkout: the order is to hand it to that lead. Reading, reviewing, merging
+#     and releasing are not edits and stay allowed. A lead that is gone, or whose direct mail stays unread past a limit, lifts the hold
+#     (recorded), so the Primary is never locked out.
+# "Live and unfinished" = a summary row that is not archived and whose done gate is not set: the exact complement of the finished test in
+# workspace-reuse-guard, so the two guards can never refuse the same request. The caller's own rows (its partition id, its session's row, every row
+# on its own checkout) are never a lane. Orca has no done signal: its starts only warn.
+# The owner's own turn lifts both parts (chain_of_command.sw_owner_lift), and the caller's own .anti-hall state never goes through part 2.
+# Format: see the header of engine.toml. State is read from files only (the Primary's mesh summary and the checkouts' git files).
+
+[chain_of_command.summary]
+doc = "One-line description of the chain-of-command-guard check in the generated reference."
+value = "Refuses a new workspace for a matter that is part of a live lane's unfinished job (naming its lead), and holds the Primary's own edits inside a live lane's checkout; fresh tasks, unclear cases, dead or silent leads and overrides with a reason go through."
+
+[chain_of_command.guard_name]
+doc = "The guard id this check answers to in skip.json and in messages."
+value = "chain-of-command-guard"
+
+[chain_of_command.sw_main]
+doc = "Switch guards.chainOfCommand (default on): refuse a spawn that belongs to a live lane's job and hold the Primary's edits inside a live lane's checkout. The owner's skip.json entry for guard_name also lifts it."
+value = { section = "guards", key = "chainOfCommand", env = "ANTIHALL_CHAIN_OF_COMMAND", aliases = [], option = "", default = true }
+
+[chain_of_command.sw_owner_lift]
+doc = "Switch guards.chainOfCommandOwnerLift (default on, T-388): when the Primary's CURRENT turn was started by the owner's own typed chat message (the owner-force consent record, still the latest turn of the session: no notice, agent mail, Orca agent turn, resume order, Stop or session start since), both parts let the action through, counted as chain_of_command_passed{why=owner} and logged. A subagent's call never inherits it, a child is never held at all, and an unknown turn is no lift (fail closed; no daemon, no lift). No environment override: a variable an agent sets cannot turn it on."
+value = { section = "guards", key = "chainOfCommandOwnerLift", env = "", aliases = [], option = "", default = true }
+
+[chain_of_command.child_env]
+doc = "Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which the guard never touches."
+value = "DEVSWARM_SOURCE_BRANCH"
+
+[chain_of_command.spawn_sets]
+doc = "Word sets that make a Bash command a workspace start (every word of a set, ASCII case-insensitive). The branch is the first non-flag word after the set's last word. Same-job starts are refused."
+value = [["mesh", "spawn"], ["mesh", "create"], ["devswarm", "create"], ["devswarm", "spawn"]]
+
+[chain_of_command.warn_sets]
+doc = "Word sets of workspace starts on a host with no done signal (Orca): shared files only warn, nothing is refused."
+value = [["orca", "worktree", "create"]]
+
+[chain_of_command.script_ext_re]
+doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the word sets."
+value = '\.js$'
+
+[chain_of_command.prompt_flags]
+doc = "The flags that carry the new workspace's brief (`-p text` or `--prompt=text`)."
+value = ["-p", "--prompt"]
+
+[chain_of_command.override_flag]
+doc = "The flag that lets a start through despite a live lane's job; it needs a non-empty reason after it (`--override \"reason\"`), and the reason is recorded."
+value = "--override"
+
+[chain_of_command.flag_eq]
+doc = "The character that joins a flag and its value in one word."
+value = "="
+
+[chain_of_command.flag_prefix]
+doc = "The character every flag starts with."
+value = "-"
+
+[chain_of_command.max_commands]
+doc = "Most simple commands of one Bash call read for a workspace start; the rest are not read."
+value = 64
+min = 1
+max = 10000
+
+[chain_of_command.text_max]
+doc = "Most characters of a brief or a working_on line read for references; longer text is cut."
+value = 20000
+min = 100
+max = 1000000
+
+[chain_of_command.ref_re]
+doc = "Pattern (flags i) for an issue, task or PR reference in a brief; its first group is the number. A reference shared by the new brief and a live lane's working_on line makes the two the same job."
+value = '(?:#|\bPR[ #]?|\bpull[ #]?|\bissue[ #]?|\bT-)(\d{1,7})\b'
+
+[chain_of_command.path_re]
+doc = "Pattern (flags g) for a file path in a brief (a word holding a slash and a name). A path both the new brief and a live lane's working_on line name only warns."
+value = '[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+'
+
+[chain_of_command.min_ref_len]
+doc = "Fewest digits a reference needs to count (a one or two digit number is too common to prove a shared job)."
+value = 3
+min = 1
+max = 7
+
+[chain_of_command.summary_ext]
+doc = "File extension of the Primary's mesh summary."
+value = ".json"
+
+[chain_of_command.git_file]
+doc = "Name of a checkout's git entry (a file in a linked worktree, a directory otherwise)."
+value = ".git"
+
+[chain_of_command.git_gitdir_prefix]
+doc = "Prefix of the line of a linked worktree's git file that names its git directory."
+value = "gitdir:"
+
+[chain_of_command.git_head_file]
+doc = "Name of the file in a git directory that names the checked-out branch."
+value = "HEAD"
+
+[chain_of_command.git_ref_prefix]
+doc = "Prefix of the HEAD line that names a branch."
+value = "ref: refs/heads/"
+
+[chain_of_command.git_read_max]
+doc = "Most bytes read from a git file."
+value = 4096
+min = 64
+max = 1048576
+
+[chain_of_command.edit_tools]
+doc = "Tool names that edit a file by path (the path is in tool_input.file_path, or notebook_path for the notebook tool)."
+value = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+
+[chain_of_command.patch_tool]
+doc = "Tool name of the Codex patch tool; its edited paths are read from the patch text."
+value = "apply_patch"
+
+[chain_of_command.patch_path_re]
+doc = "Pattern (flags g) for a file line of a patch; its first group is the path."
+value = '^\*\*\* (?:Update|Add|Delete) File: (.+)$'
+
+[chain_of_command.exempt_rel]
+doc = "Folders of the caller's OWN checkout (paths relative to its root, each ending in a slash) whose files never go through part 2: the Primary's own state (handovers, history, progress, tasks, the auto handover). A lane's own folders of the same name are not exempt. Counted as chain_of_command_passed{why=own_state}."
+value = [".anti-hall/"]
+
+[chain_of_command.lead_silent_ms]
+doc = "A live lane whose oldest unread direct mail has waited this long (milliseconds) is taken as not answering: the Primary may edit in its checkout, and the pass is recorded."
+value = 900000
+min = 0
+max = 604800000
+
+[chain_of_command.mail_cmd]
+doc = "The exact mail command the order shows for a lead. Placeholder: {lead} (the lead's workspace id)."
+value = "~/.anti-hall/ah-engine/bin/ah-engine mesh send --to {lead} \"<the matter, with its issue or PR number>\""
+
+[chain_of_command.log_kind]
+doc = "Kind of the engine log line written for an override, a pass for a silent or dead lead, or an owner lift."
+value = "chain_of_command_pass"
+
+[metric.chain_of_command_blocked]
+doc = "Starts and edits the chain-of-command-guard held, by part (spawn = a start for a live lane's job, edit = a Primary edit inside a live lane's checkout, override_no_reason = an override without a reason)."
+value = { kind = "counter", unit = "calls", labels = ["part"] }
+
+[metric.chain_of_command_passed]
+doc = "Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone, own_state = an edit under chain_of_command.exempt_rel of the caller's own checkout, owner = the Primary's current turn is the owner's typed message, chain_of_command.sw_owner_lift)."
+value = { kind = "counter", unit = "calls", labels = ["why"] }
+
+[metric.chain_of_command_unknown]
+doc = "Calls where the live lanes could not be told (the guard failed open), by why (no_summary, no_brief, ambiguous_identity, odd_path)."
+value = { kind = "counter", unit = "calls", labels = ["why"] }
+
+[chain_of_command.msg_spawn_what]
+doc = "The refusal of a workspace start that is part of a live lane's job. Placeholders: {lead}, {why}."
+value = "This matter is part of the unfinished job of {lead} ({why})."
+
+[chain_of_command.msg_spawn_instead]
+doc = "The action line of a refusal. Placeholders: {cmd} (the mail command), {flag} (the override flag)."
+value = "Do now: send it to that lead, who hands it to a fresh subagent: {cmd}. If it is really separate work, start again with {flag} \"<reason>\" (the reason is recorded)."
+
+[chain_of_command.msg_noreason_what]
+doc = "The refusal of an override with no reason. Placeholder: {flag}."
+value = "{flag} needs a reason."
+
+[chain_of_command.msg_noreason_instead]
+doc = "The action line of an override with no reason. Placeholder: {flag}."
+value = "Do now: start again with {flag} \"<why this is separate work>\"."
+
+[chain_of_command.msg_warn]
+doc = "The advisory when a start shares files with live lanes but is not their job. Placeholder: {list}."
+value = "Shared files with live lanes ({list}). A fresh task still gets a fresh workspace; keep the claimed paths apart or say so in the brief."
+
+[chain_of_command.msg_edit_what]
+doc = "The hold on a Primary edit inside a live lane's checkout. Placeholders: {path}, {lead}."
+value = "{path} is inside the checkout of {lead}, a live lane: the Primary does no hands-on work in it."
+
+[chain_of_command.msg_edit_instead]
+doc = "The action line of an edit hold. Placeholder: {cmd}."
+value = "Do now: hand the change to that lead: {cmd}. Reading, reviewing, merging and releasing stay yours. If the lead does not answer in time, this hold lifts by itself."
+
+[chain_of_command.why_ref]
+doc = "The {why} when a reference is shared. Placeholder: {ref}."
+value = "both name {ref}"
+
+[chain_of_command.why_branch]
+doc = "The {why} when the branch is shared. Placeholder: {branch}."
+value = "same branch {branch}"
+|AH-END
+|AH-ENTRY-0
 channel_ratchet.toml	7878	cbdf6c0de89a4c273475f91d08c7fda8fc691c2ea762a5e98e49f08c5e31a1bc
 # The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
 # on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
@@ -117,7 +312,7 @@ value = [
 ]
 |AH-END
 |AH-ENTRY-0
-claim_evidence.toml	98004	a9b3e65450925eb36a982fdb931674aa4e8b8b34eddaceac106e4ed2086658af
+claim_evidence.toml	115182	184fa521ef446e324a88d32eb3ec632c415cc87d8aa32c0ebf9d8df0db092247
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
 #      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
@@ -417,11 +612,19 @@ value = '"[^"\n]{1,200}"|“[^”\n]{1,200}”|\B\x27[^\x27\n]{1,200}\x27\B|‘[
 
 [claim_evidence.mention_before_re]
 doc = "The text just before a quoted span that marks it as a mention (Rust syntax, case-insensitive, ending with $): only a phrase that names a detection ('a false positive on', 'a false hit for', 'a misfire on', 'the guard fired on', 'held on', 'flagged', 'matched'). A bare 'the phrase' or 'the words' does NOT: a sentence like 'the phrase X holds now' still asserts X (the regression corpus keeps that held)."
-value = '\b(?:false[ -](?:positives?|hits?|alarms?)|misfires?|(?:fired|held|flagged|blocked|tripped|triggered|matched))\s+(?:on|for|about)\s*$|\b(?:flagged|matched)\s*$'
+value = '\b(?:false[ -](?:positives?|hits?|alarms?)|misfires?|(?:fired|held|flagged|blocked|tripped|triggered|matched))\s+(?:on|for|about)\s*$|\b(?:flagged|matched)\s*$|\ba\s+failed\s+(?:test\s+)?run\s+(?:counting|counted|taken|treated|accepted)\s+as\s+(?:proof|evidence)\s+(?:of|for)\s*$'
 
 [claim_evidence.mention_after_re]
 doc = "The text just after a quoted span that marks it as a mention (Rust syntax, case-insensitive, starting with ^): a noun that names what the quoted words are ('\"check passes\" claim', '\"tests pass\" phrase'), or 'one' that points at them ('the \"All tests passed\" one just now', '... one above', '... one.'); 'is \"green\" one hour later' is no mention."
 value = '^\s*(?:claims?|phrases?|wording|text|strings?|messages?|verdicts?|labels?|false[ -]positives?|guard|hits?|match(?:es)?|words?|warnings?|blocks?|rule|detector)\b|^\s*ones?(?:\s+(?:just\s+now|above|earlier)\b|\s*[.,;:)!?])'
+
+[claim_evidence.mention_cell_before_re]
+doc = "With mention_cell_after_re: a quoted span that opens a table cell and is said there to have no proof ('| \"All tests pass\" with no proof |') names a case. Rust syntax, matched against the text just before the span."
+value = '\|[ \t]*$'
+
+[claim_evidence.mention_cell_after_re]
+doc = "The rest of the table cell of claim_evidence.mention_cell_before_re. Rust syntax, case-insensitive, matched against the text just after the span."
+value = '^[ \t]*with[ \t]+no[ \t]+proof[ \t]*\|'
 
 [claim_evidence.mention_reach]
 doc = "How many characters before and after a quoted span are read for mention_before_re and mention_after_re."
@@ -574,6 +777,26 @@ value = [
   '\b(?:according\s+to|per)\s+(?:(?:the|its|their|that|this)\s+(?:[\w#.-]+\s+)?)?(?:lane|agent|worker|subagent|teammate|reviewer|builder|codex|helper)\b',
 ]
 
+[claim_evidence.speech_before_re]
+doc = "The whole sentence text before a count that makes it a report of several workers ('The workers report their suites green: 712 passed', 'Both agents say 57 passed', 'the workers' numbers: 57 passed'): the speaker opens the sentence and only words about their runs stand between. Counts only with a later speech_unchecked_re. Rust syntax, case-insensitive."
+value = '^\W*(?:(?:the|these|those|both|all|two|three|four|my|our)\s+)*(?:lanes|agents|workers|subagents|teammates|reviewers|builders|helpers)(?:\x27?\s+(?:own\s+)?(?:numbers|results|counts|reports?|runs|figures)\s*:|\s+(?:report|reported|say|said|state|stated)(?:\s+that)?(?:\s+(?:their|the)\s+(?:own\s+)?(?:tests?|suites?|runs?|numbers|counts?|results?)(?:\s+(?:are|is|as))?(?:\s+(?:green|done|finished|passing|clean))?)?\s*:?)\s*$'
+
+[claim_evidence.speech_next_re]
+doc = "The whole sentence text before a count that goes on with the report of the sentence before it (speech_before_re): 'On layout 88 passed'. Rust syntax, case-insensitive."
+value = '^\s*on\s+(?:the\s+)?[a-z][\w-]*,?\s+$'
+
+[claim_evidence.speech_next_not_re]
+doc = "Words before such a count (speech_next_re) that name the replier's own run. Rust syntax, case-insensitive."
+value = '\b(?:my|our|this|here|main|rerun|re-run|top|branch|device|machine)\b'
+
+[claim_evidence.speech_unchecked_re]
+doc = "The statement after a reported count (speech_before_re) that the replier did not check THOSE runs: 'I have not checked those runs', 'I have not re-run them', ', not verified here'. It opens the sentence right after the count's own, with at most one 'On <part> N passed' sentence between, or ends the count's sentence after ', but'. 'I have not checked the docs' is none, and neither is 'The screenshots are large; I have not checked them'. Rust syntax, case-insensitive, matched against the paragraph from the count on."
+value = '(?:^[^.!?\n]*[.!?][*_]*\s+(?:on\s+[^.!?\n]*\bpassed\b[^.!?\n]*[.!?][*_]*\s+)?|^[^.;!?\n]*,\s+(?:but|and)\s+)(?:i|we)\s+(?:have\s*n.t|have\s+not|did\s*n.t|did\s+not)\s+(?:yet\s+)?(?:re-?run|re-?checked|re-?verified|verified|checked|reproduced|confirmed|verify|check|reproduce|confirm)\s+(?:(?:these|those|their)\s+(?:test\s+)?(?:runs?|numbers|counts?|figures|results?|suites?|tests)|them)\b|^[^,;.!?\n]{0,40}[,;(]\s*(?:but\s+|and\s+)?not\s+(?:yet\s+)?(?:re-?run|re-?verified|re-?checked|checked|verified|reproduced)\s+(?:here|by\s+me)\b'
+
+[claim_evidence.passed_count_re]
+doc = "A count of passed tests inside a sentence, to find the one a speaker opens (claim_evidence.speech_before_re). Rust syntax, case-insensitive."
+value = '\d[\d,]*\s+(?:tests?\s+)?passed\b'
+
 [claim_evidence.near_count_re]
 doc = "A count with one to three plain words between it and the test claim ('152 of 152 script tests pass', 'all 317 crew tests passed'). It is compared only with what the named agent sent (claim_evidence.attribution_res). Rust syntax, case-insensitive, matched against the sentence text before the claim; it must end with $."
 value = '\b\d[\d,]*(?:\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?\d[\d,]*)?\s+(?:[a-z][\w-]*\s+){1,3}$'
@@ -633,13 +856,58 @@ value = "suppressed ({reason}): \"{quote}\" ({claim})"
 [claim_evidence.claims]
 doc = "The result claims rule 1 looks for, in order; not_after (optional): Rust regular expression, case-insensitive, matched against the sentence text before the hit, ending with $: a hit whose sentence opens with such a subject is no claim of that row ('the simulator session is released' is no shipped claim; logged as reason nonsoftware); not_before (optional): Rust regular expression, CASE-SENSITIVE, matched against the sentence text after the hit: a hit followed by such text is no claim of that row ('Live Activity' is a feature name, not 'is Live'; logged as reason featurename); not_before_hit (optional): Rust regular expression, case-sensitive, the hit itself must match for not_before to apply; not_after_hit (optional): Rust regular expression, case-insensitive, the hit itself must match for not_after to apply ('released', never 'deployed' or 'merged'); every hit is judged in text order (claim_evidence.max_claims). counts (optional, true on the test row): the number in the hit is a count of passed tests, so 'N of M' and 'N/M' are read as a ratio (N is the count; 'scenes 2 and 3 passed' and 'password check passed' are no counts, see its not_after). needs_hit and needs_more (optional): a hit matching needs_hit is also backed by a command matching needs_more that did not fail; a check script (check, verify or validate named, run by a shell or as a path, never only read) backs a claim that a check passes, not one about tests. id: the label in the message and the log. re: Rust regular expression (case-insensitive) on the reply with quoted text and code removed. needs: command patterns (Rust syntax) of which at least one must match a command run this turn; empty means any tool call this turn is enough. check: short words naming a command that would satisfy the row, written into the block advice (msg_satisfy; at most 46 characters, so the advice fits). With no tool call at all this turn, every row fires."
 value = [
-  { id = "tests pass", re = '\b(?:all\s+)?(?:(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests\s+(?:(?:are|is|now|all|still)\s+)*(?:pass(?:es|ed|ing)?|green)\b|\btest\s+(?:(?:is|now|all|still)\s+)*(?:passes|passed|passing|green)\b|\b(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+(?:tests?\s+)?passed\b|\b(?:build|ci|suite|checks?|lint)\s+(?:(?:is|are|now|all)\s+)*(?:green|passing|passes|passed)\b', check = "a test run, gh checks or a log read showing it", counts = true, needs_hit = '^check\s', needs_more = ['(?:\b(?:bash|sh|zsh|node|python3?)\s+(?:-[^n\s]\S*\s+)*\S*\b|(?:^|[;&|(\n]\s*)(?:\./|/?(?:[\w.~-]+/)+))(?:check|verify|validate)[\w-]*\.(?:sh|bash|js|cjs|mjs|py|ts)\b'], not_after = '\bscenes?\s+(?:\d+\s*(?:,|and|to|&|-)\s*(?:and\s+)?)*$|\bpassword\s+$', not_after_hit = '^\d[\d,]*(?:\s*(?:/|of)\s*\d+)?\s+passed$|^checks?\s', needs = ['\b(?:cargo\s+(?:test|nextest|check|clippy|build)|node\s+--test|npm\s+(?:run\s+)?(?:test|build|lint)|pnpm\s+(?:run\s+)?(?:test|build|lint)|yarn\s+(?:test|build|lint)|pytest|go\s+(?:test|build|vet)|jest|vitest|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|gradlew?\s+\S*(?:test|build)|make\s+(?:test|check|build)|tsc|eslint|clippy|dotnet\s+(?:test|build)|bun\s+(?:test|run)|deno\s+test|swift\s+(?:test|build)|xcodebuild|mvn|rspec|phpunit|mix\s+test|gh\s+run\s+(?:view|watch|list)|gh\s+pr\s+checks|gh\s+pr\s+(?:view|status)\s[^\n]*?statusCheckRollup|gh\s+api\s[^\n]*?check-(?:runs|suites)|\S*test\S*\.(?:sh|js|py))\b', '\bah-engine\s+(?:doctor\b|engine-update\b[^\n|;&]*--dry-run\b)'] },
+  { id = "tests pass", re = '\b(?:all\s+)?(?:(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests\s+(?:(?:are|is|now|all|still)\s+)*(?:pass(?:es|ed|ing)?|green)\b|\btest\s+(?:(?:is|now|all|still)\s+)*(?:passes|passed|passing|green)\b|\b(?:\d[\d,]*\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?)?\d[\d,]*\s+(?:tests?\s+)?passed\b|\b(?:ci|suite|checks?|lint)\s+(?:(?:is|are|now|all)\s+)*(?:green|passing|passes|passed)\b', check = "a test run, gh checks or a log read showing it", counts = true, needs_hit = '^check\s', needs_more = ['(?:\b(?:bash|sh|zsh|node|python3?)\s+(?:-[^n\s]\S*\s+)*\S*\b|(?:^|[;&|(\n]\s*)(?:\./|/?(?:[\w.~-]+/)+))(?:check|verify|validate)[\w-]*\.(?:sh|bash|js|cjs|mjs|py|ts)\b'], not_after = '\bscenes?\s+(?:\d+\s*(?:,|and|to|&|-)\s*(?:and\s+)?)*$|\bpassword\s+$', not_after_hit = '^\d[\d,]*(?:\s*(?:/|of)\s*\d+)?\s+passed$|^checks?\s', needs = ['\b(?:cargo\s+(?:test|nextest|check|clippy|build)|node\s+--test|npm\s+(?:run\s+)?(?:test|build|lint)|pnpm\s+(?:run\s+)?(?:test|build|lint)|yarn\s+(?:test|build|lint)|pytest|go\s+(?:test|build|vet)|jest|vitest|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|gradlew?\s+\S*(?:test|build)|make\s+(?:test|check|build)|tsc|eslint|clippy|dotnet\s+(?:test|build)|bun\s+(?:test|run)|deno\s+test|swift\s+(?:test|build)|xcodebuild|mvn|rspec|phpunit|mix\s+test|gh\s+run\s+(?:view|watch|list)|gh\s+pr\s+checks|gh\s+pr\s+(?:view|status)\s[^\n]*?statusCheckRollup|gh\s+api\s[^\n]*?check-(?:runs|suites)|\S*test\S*\.(?:sh|js|py))\b', '\bah-engine\s+(?:doctor\b|engine-update\b[^\n|;&]*--dry-run\b)'] },
+  { id = "build passes", re = '\bbuild\s+(?:(?:is|are|now|all)\s+)*(?:green|passing|passes|passed)\b', check = "a build run or a read of its status", counts = true, status = true, needs = ['\b(?:cargo\s+(?:test|nextest|check|clippy|build)|node\s+--test|npm\s+(?:run\s+)?(?:test|build|lint)|pnpm\s+(?:run\s+)?(?:test|build|lint)|yarn\s+(?:test|build|lint)|pytest|go\s+(?:test|build|vet)|jest|vitest|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|gradlew?\s+\S*(?:test|build)|make\s+(?:test|check|build)|tsc|eslint|clippy|dotnet\s+(?:test|build)|bun\s+(?:test|run)|deno\s+test|swift\s+(?:test|build)|xcodebuild|mvn|rspec|phpunit|mix\s+test|gh\s+run\s+(?:view|watch|list)|gh\s+pr\s+checks|gh\s+pr\s+(?:view|status)\s[^\n]*?statusCheckRollup|gh\s+api\s[^\n]*?check-(?:runs|suites)|\S*test\S*\.(?:sh|js|py))\b', '\bah-engine\s+(?:doctor\b|engine-update\b[^\n|;&]*--dry-run\b)'] },
   { id = "process live", re = '\b(?:process(?:es)?|daemon|server|service|engine|worker|watcher|pid)\s+(?:is|are|was|were|now)\s+(?:now\s+|still\s+)?(?:live|running|up|alive)\b', check = "pgrep, ps, launchctl list or curl of its port", needs = ['\b(?:pgrep|pidof|lsof|ps\s+(?:aux|ax|-[a-zA-Z]+)|launchctl\s+(?:list|print)|systemctl\s+(?:status|is-active)|curl|wget|http)\b', '\bgcloud\s+(?:--\S+\s+)*(?:(?:beta|alpha)\s+)?run\s+(?:services|revisions)\s+describe\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
   { id = "shipped", re = '\b(?:has\s+been|have\s+been|is|are|was|were|now)\s+(?:deployed|released|published|merged|live)\b|\b(?:deployed|released|published)\s+(?:to\s+\S+|as\s+v?\d)|\bnot\s+only\s+(?:is|are|was|were|has\s+been|have\s+been)\s+[\w#-]+\s+(?:deployed|released|published|merged|live)\b', check = "gh pr view, git ls-remote or curl of live URL", not_after = '^\W*(?:(?:the|a|an|this|that|its|our|my|your|their)\s+)?(?:[\w-]+\s+)?(?:sessions?|locks?|slots?|simulators?|devices?|leases?|handles?|ports?|connections?|seats?)\s+$', not_after_hit = '\breleased\b', not_before = '^\s+[A-Z]', not_before_hit = '\bLive$', needs = ['\b(?:deploy|release|publish|merge|gh\s+(?:pr|release|run|api)|git\s+(?:push|tag|merge)|curl|wget|http|git\s+(?:log|show|branch|status|rev-parse|merge-base|ls-remote|fetch)|firebase|npm\s+publish|cargo\s+publish|kubectl|vercel|fastlane)\b', '\bgcloud\s+(?:--\S+\s+)*(?:(?:beta|alpha)\s+)?run\s+(?:services|revisions)\s+describe\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
   { id = "verified", re = '\b(?:(?:i|we|it|they|all|now|has|have|is|are|was|were|been|got|fully|also|personally|independently|just|successfully)(?:\x27ve|\x27s|\x27re)?\s+)+(?:verified|confirmed)\b|\b(?:verified|confirmed)\s+(?:that|working|fixed|green|passing|merged|deployed|successful(?:ly)?|every|each|the|it|this|all|both)\b|^\W*(?:verified|confirmed)\b|(?:^|\s)(?:verified|confirmed)\s*(?:[:\u2014-]|$)', check = "any tool call that shows it", needs = [] },
   { id = "fixed", re = '\b(?:is|are|now|been)\s+(?:now\s+)?fixed\b|\bfixed\s+and\s+(?:verified|working|tested)\b', check = "any tool call that shows it", needs = [] },
   { id = "all done", re = '\ball\s+(?:the\s+)?(?:tasks?\s+|items?\s+|work\s+|steps?\s+)?(?:are\s+)?(?:done|complete[d]?|finished)\b', check = "any tool call that shows it", needs = [] },
 ]
+
+[claim_evidence.build_status_re]
+doc = "A whole command that does nothing but read a build's status, optionally cut by one grep (build_filter_re): a build program with a get, status, view, show or describe verb, or a CI's build command. Its arguments are plain names; the only options are --json, --project and --region, as any other can pick the successes or print a help text. Its output can back a claim row with status = true. A second command beside it could print the proof itself, so it is none. Rust syntax, case-insensitive."
+value = '^\s*(?:[A-Z_]+=[\w./:-]*[ \t]+)*(?:(?:[\w.~/-]*/)?(?:\w+-?)?build(?:-cli|\.sh)?[ \t]+(?:get|status|view|show|describe)|eas[ \t]+build:(?:view|list)|gcloud[ \t]+builds[ \t]+(?:describe|list)|codemagic(?:-cli)?[ \t]+builds[ \t]+(?:get|list))(?:[ \t]+(?:--json|--(?:project|region)(?:=|[ \t]+)[\w.-]+|[\w./:@][\w./:@-]*))*(?:[ \t]*<[ \t]*/dev/null|[ \t]+2>&1|[ \t]+2>[ \t]*/dev/null)*(?:[ \t]*\|[ \t]*grep(?:[ \t]+-[Ei]+)*[ \t]+(?:"[^"`$\n]*"|\x27[^\x27\n]*\x27|[\w-]+))?\s*$'
+
+[claim_evidence.build_filter_re]
+doc = "The grep at the end of a build_status_re command: it can hide other builds, so the claim must name its build. Rust syntax."
+value = '\|\s*grep\b.*$'
+
+[claim_evidence.build_filter_not_re]
+doc = "A grep (build_filter_re) that picks the successes: what it drops is unknown, so the output backs nothing. Rust syntax, case-insensitive."
+value = 'succ|pass|\bok\b|done|\[|\\'
+
+[claim_evidence.build_after_tools]
+doc = "Tools that may be used between the read of a build's status and the reply. Any other call (a shell command can push or start a build) makes the read too old, except an edit of a file of claim_evidence.edit_skip_path_res."
+value = ["Read", "Grep", "Glob", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
+
+[claim_evidence.build_ok_re]
+doc = "A line of a build status that is a clear success of a build, whole: '[success] iOS Release Build', 'build 12 status: SUCCESS'. A name in such a line ends in 'build': '[success] Build cache' is a step of one. Every other line that is no build_meta_re line counts as unfinished, so an unknown state backs nothing. Rust syntax, case-insensitive."
+value = '^\s*\[(?:success|succeeded|passed)\]\s+(?:[^\s()\[\]:;,!?|]+\s+){0,6}build\s*$|^\s*"?(?:build\s+)?(?:#?\d+\s+)?(?:build[ _])?(?:status|conclusion)"?\s*[:=]\s*"?(?:success|successful|succeeded|passed)"?,?\s*$'
+
+[claim_evidence.build_meta_re]
+doc = "A line of a build status that says what was built and nothing about its state. Rust syntax, case-insensitive."
+value = '^\s*$|^\s*(?:build\s+)?#?\d+\s*$|^\s*"?(?:build[ _])?(?:id|number|branch|commit|app|workflow|url)"?\s*[:=]\s*"?[^\s",]+"?,?\s*$'
+
+[claim_evidence.build_bad_re]
+doc = "A failure anywhere in a build status output: it then backs no build claim. Rust syntax, case-insensitive."
+value = '\b(?:fail|failed|failure|errored|canceled|cancelled|timed[ _-]?out|timeout)\b'
+
+[claim_evidence.build_word_re]
+doc = "A word of a build claim or a build status line. Rust syntax."
+value = '[^\s\x21-\x2c\x2e\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]+'
+
+[claim_evidence.build_filler_re]
+doc = "Words of a build claim that name no build. Every other word before or after it must stand in the output ('The main build passed' needs 'main'). Rust syntax, case-insensitive, whole word."
+value = '^(?:the|a|this|that|our|part|half|step|of|for|on|and|build|\x{2705}|\x{2013}|\x{2014}|-)$'
+
+[claim_evidence.build_open_re]
+doc = "A line of a build status that is clearly unfinished: '[None] Android Release Build', 'finished: (in progress)'. A line of any other state ('skipped', an unknown word) cannot be called still running, so the claim is not backed. Rust syntax, case-insensitive."
+value = '^\s*\[(?:none|pending|queued|running|waiting|preparing|building|in[ _-]?progress)\]\s|[:=]\s*[("]?(?:none|pending|queued|running|waiting|preparing|building|in[ _-]?progress)[)"]?,?\s*$'
+
+[claim_evidence.build_rest_open_re]
+doc = "With an unfinished line in the output, the text after the claim must say of a build of such a line that it is not finished ('; the Android part is still going'). Rust syntax, case-insensitive, the whole rest of the sentence."
+value = '^\s*[,;]\s*(?:(?:and|but|while)\s+)?(?:[\w-]+\s+){1,4}(?:is|are)\s+(?:(?:still|now)\s+)?(?:not\s+(?:yet\s+)?(?:finished|done|complete|ready)|going|running|building|open|pending|waiting|queued|unfinished|in\s+progress)(?:\s+(?:now|yet))?\s*[.!]*\s*$'
 
 [claim_evidence.msg_claim_what]
 doc = "Rule 1 headline. Placeholders: {claim} the claim kind (claim_evidence.part_label for a pass count below its total), {quote} the words found."
@@ -912,6 +1180,30 @@ value = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 doc = "Shell commands that change the work, as claim_evidence.edit_tools: an in-place sed. A commit is not one: it records the files the run tested and changes none. Rust syntax, case-insensitive."
 value = ['\bsed\s+(?:-\S+\s+)*(?:-[a-z]*i|--in-place)']
 
+[claim_evidence.edit_call_res]
+doc = "One simple in-place sed at a command's place: -i with an optional empty suffix, one quoted script, then plain file names. It changes no work when it ends there (edit_call_end_re) and every file is one of claim_evidence.sed_skip_path_res. Any other form (another option, a redirect, xargs, an escape, a variable) counts as a change. Rust syntax."
+value = ['(?:^|[;\n]|&&)[ \t]*sed[ \t]+-i(?:[ \t]+(?:\x27\x27|""))?(?:[ \t]+-e)?[ \t]+(?:\x27[^\x27\n]+\x27|"[^"$`\\\n]+")(?:[ \t]+(?:"[\w./@%+=:, -]+"|\x27[\w./@%+=:, -]+\x27|[\w./@%+=:,][\w./@%+=:,-]*))+[ \t]*']
+
+[claim_evidence.edit_call_lead_re]
+doc = "The separator a match of claim_evidence.edit_call_res starts with. Rust syntax."
+value = '^[;&\s]+'
+
+[claim_evidence.edit_call_end_re]
+doc = "What must follow a call of claim_evidence.edit_call_res: the end, or the next command. Rust syntax."
+value = '^(?:$|[;\n]|&&)'
+
+[claim_evidence.edit_script_unsure_re]
+doc = "A sed script that may write another file or run a command (its w and e commands). Rust syntax."
+value = '(?:^|[^A-Za-z])[gpIiMm0-9]{0,4}(?:[wW][ \t]+\S|e(?:[ \t;}]|$))'
+
+[claim_evidence.sed_skip_path_res]
+doc = "Files an in-place sed may change without changing the work: anti-hall's own progress, history and handover files. A temp folder is none here, a checkout can stand in it. Rust syntax, case-insensitive."
+value = ['(?:^|/)\.anti-hall/(?:progress|history|handovers)/']
+
+[claim_evidence.edit_unsure_re]
+doc = "A file argument with a parent step: its target cannot be read from its text, so the call counts as a change. Rust syntax."
+value = '(?:^|/)\.\.(?:/|$)'
+
 [claim_evidence.edit_path_fields]
 doc = "Input fields of claim_evidence.edit_tools that name the file."
 value = ["file_path", "notebook_path"]
@@ -1115,6 +1407,14 @@ value = [
   '\+\d[\d,]*(?:[ \t]+~\d[\d,]*)?:[ \t]+All[ \t]+tests[ \t]+passed!',
 ]
 
+[claim_evidence.partial_pass_res]
+doc = "Where a figure in the output of a run WITH failures is still its pass count (Flutter '+148 -1: Some tests failed'). Rust syntax, case-insensitive."
+value = ['\+\d[\d,]*(?:[ \t]+~\d[\d,]*)?[ \t]+-\d[\d,]*:[ \t]+Some[ \t]+tests[ \t]+failed']
+
+[claim_evidence.all_count_re]
+doc = "Words right before a test count that say it is all of them ('all 148', 'all of the 148', 'every one of the 148'): such a claim is backed by a log read only when that output shows no failure. Rust syntax, case-insensitive, matched against the sentence text up to the number; it must end with $."
+value = '\b(?:all|every(?:\s+(?:one|single\s+one))?|each(?:\s+one)?)(?:\s+of)?(?:\s+(?:the|these|those|our|its|my))?\s*$'
+
 [claim_evidence.output_fail_res]
 doc = "Where a figure in tool output is a FAIL count (Rust syntax, case-insensitive, one line): '3 failed', '3 failing', '3 failures', 'failed: 3', '# fail 3', '3 tests failed', 'errors=2', '2 errors', Flutter '+57 -2:'. Any of them above 0 in an output stops a bare 'N tests' count in that output from backing a pass claim."
 value = [
@@ -1136,6 +1436,88 @@ value = [
   '\btests[ \t]+failed[ \t]+out[ \t]+of[ \t]+\d[\d,]*\b',
   '\b\d(?:[\d,]*\d)?[ \t]+examples?\b',
 ]
+
+[claim_evidence.failed_script_res]
+doc = "A test script run, beside test_cmd_res: the newest such command of the turn that failed means the turn's own calls back no 'tests pass' claim without a count. Rust syntax, case-insensitive."
+value = ['(?:\b(?:bash|sh|zsh|node|python3?)\s+(?:-\S+\s+)*|(?:^|[;&|(\n]\s*)\./)[^\s;&|]*test[^\s;&|]*\.(?:sh|bash|js|cjs|mjs|py)\b']
+
+[claim_evidence.not_runner_re]
+doc = "A piece of a command (claim_evidence.command_piece_re) whose program only names, prints or searches a test command. Rust syntax, case-insensitive."
+value = '^\s*(?:\w+=\S*\s+)*(?:git|gh|grep|egrep|fgrep|rg|cat|echo|printf|head|tail|sed|awk|ls|less|wc|diff|jq|which|mkdir|touch|rm|cp|mv|chmod)\b'
+
+[claim_evidence.command_piece_re]
+doc = "One piece of a command line: the text between its separators. Rust syntax."
+value = '[^;&|\n]+'
+
+[claim_evidence.shell_text_re]
+doc = "A quoted argument of several words: text, no command, unless it follows the -c of a shell (shell_run_re). Rust syntax."
+value = '"[^"]*\s[^"]*"|\x27[^\x27]*\s[^\x27]*\x27'
+
+[claim_evidence.shell_run_re]
+doc = "The text before a quoted argument that a shell runs as a command. Rust syntax."
+value = '\b(?:ba|z)?sh\s+(?:-\S+\s+)*-[a-z]*c\s*$'
+
+[claim_evidence.empty_filter_cmd_re]
+doc = "A command that ends in a grep, whose exit code is the grep's: with an empty or zero output (empty_filter_out_re) the call says nothing about the tests. Rust syntax, case-insensitive."
+value = '\|\s*(?:[ef]?grep|rg)\b[^|;&\n]*$'
+
+[claim_evidence.empty_filter_out_re]
+doc = "The output of a grep that found nothing. Rust syntax."
+value = '^\s*0?\s*$'
+
+[claim_evidence.passed_test_line_res]
+doc = "Output lines that name one passed test. Its name is no verdict ('maps error 404 to a page'). A line that is also a pass summary (log_pass_res) is kept. Rust syntax, case-insensitive."
+value = [
+  '^\s*[\x{2714}\x{2713}]\s',
+  '^\s*test\s.+\s\.\.\.\s+(?:ok|ignored)\s*$',
+  '^\s*PASS\s+\[',
+  '^\s*\d+:\d+\s+\+\d+(?:\s+~\d+)?:\s',
+  '^\S+::\S+\s+PASSED\b',
+]
+
+[claim_evidence.run_fail_res]
+doc = "Lines of a run that failed, wherever they stand beside a pass line: a failed runner summary. Rust syntax, case-insensitive."
+value = [
+  '\btest[ \t]+result:[ \t]+failed\b',
+  '\bsome[ \t]+tests[ \t]+failed\b',
+  '(?:^|\n)[ \t]*(?:#|\x{2139})[ \t]+fail[ \t]+[1-9]',
+  '(?:^|\n)[ \t=]*[1-9][\d,]*[ \t]+(?:tests?[ \t]+)?(?:failed|failing|failures?)[ \t=]*(?:\n|$)',
+]
+
+[claim_evidence.split_fail_res]
+doc = "A fail count that stands on its own line of a run's summary, away from the pass count (node '# fail 1', mocha '1 failing', playwright '1 failed'). Rust syntax, case-insensitive."
+value = ['(?:^|\n)[ \t]*(?:#|\x{2139})[ \t]+fail[ \t]+\d[\d,]*', '(?:^|\n)[ \t]*\d[\d,]*[ \t]+(?:failed|failing)[ \t]*(?:\n|$)']
+
+[claim_evidence.split_pass_re]
+doc = "A pass count that stands on its own line of a run's summary (claim_evidence.split_fail_res holds its fail count). Rust syntax, case-insensitive, one line."
+value = '^[ \t]*(?:(?:#|\x{2139})[ \t]+pass[ \t]+\d[\d,]*|\d[\d,]*[ \t]+(?:passed|passing)(?:[ \t]+\([^()]*\))?)[ \t]*$'
+
+[claim_evidence.sum_line_re]
+doc = "Summary lines whose counts a reply may add up (one per test binary). Rust syntax, case-insensitive."
+value = '\btest[ \t]+result:'
+
+[claim_evidence.fail_words]
+doc = "The numbers one to ten as words, in order: a fail count a reply spells (claim_evidence.fail_after_res)."
+value = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+
+[claim_evidence.fail_after_res]
+doc = "Right after a pass count: the reply states how many failed, in the same sentence ('148 passed, 1 failed') or as the next one ('The output has one failure: ...'). A count of a run with failures is backed only beside this statement with the run's own number; after it may stand only where they failed, as single names ('2 failed (parser)', '2 failed in the parser'), or the other counts of the summary; any other wording holds. Rust syntax, case-insensitive, matched against the reply after the claim."
+value = [
+  '^[*_]*(?:\s*[,;(/|]\s*|\s+)(?:\d+\s+(?:skipped|todo)\s*[,;]\s*)?(?:(?:and|but|with)\s+)?(?:\d[\d,]*|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:tests?\s+)?(?:failed|failing|failures?|errors?)\b[*_]*(?:\s+in(?:\s+(?:the\s+)?[\w./:-]+)?|\s*\(\s*[\w./:-]*\s*(?:(?:,|and\b)\s*[\w./:-]*\s*)*\)|(?:\s*[,;]\s*\d[\d,]*\s+(?:skipped|todo|ignored|total)\b)+)?[)*_]*\s*(?:[.!:;|](?:[\s*_)]|$)|\n|$)',
+  '^[*_]*[.!][*_]*\s+(?:(?:(?:the|this|that)\s+)?(?:log|run|output|suite|it)\s+(?:also\s+)?(?:shows?|has|had|reports?|counts?|lists?)\s+)?(?:\d[\d,]*|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:tests?\s+)?(?:failed|failing|failures?|errors?)\b[*_]*(?:\s+in(?:\s+(?:the\s+)?[\w./:-]+)?|\s*\(\s*[\w./:-]*\s*(?:(?:,|and\b)\s*[\w./:-]*\s*)*\)|(?:\s*[,;]\s*\d[\d,]*\s+(?:skipped|todo|ignored|total)\b)+)?[)*_]*\s*(?:[.!:;|](?:[\s*_)]|$)|\n|$)',
+]
+
+[claim_evidence.fail_before_re]
+doc = "As fail_after_res, for a fail count that opens the claim's sentence ('1 failed, 148 passed', '2 of 57 tests failed, 55 passed'). Rust syntax, case-insensitive, matched against the sentence text before the claim."
+value = '^[\s*_>|-]*(?:\d[\d,]*(?:\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?\d[\d,]*)?|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:tests?\s+)?(?:failed|failing|failures?|errors?)\b\s*(?:[,;]|\band\b)\s*(?:and\s+)?$'
+
+[claim_evidence.fail_said_re]
+doc = "The fail count inside a match of fail_after_res or fail_before_re, with the total it may name ('2 of 57 tests failed'), which must be the passed and the failed tests together. Rust syntax, case-insensitive."
+value = '(?:\d[\d,]*(?:\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?\d[\d,]*)?|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:tests?\s+)?(?:failed|failing|failures?|errors?)\b'
+
+[claim_evidence.fail_denies_not_re]
+doc = "A sentence that opens by saying that not all tests pass ('Not all tests pass yet: 2 failed.'): a failed run confirms it. Rust syntax, case-insensitive, matched against the sentence up to the end of the claim."
+value = '^[\s*_>-]*not\s+(?:all|every)\s+(?:of\s+)?(?:the\s+)?(?:\d[\d,]*\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests?\s+(?:pass(?:es|ed)?|(?:is|are)\s+(?:passing|green))$'
 
 [claim_evidence.output_listing_res]
 doc = "Output that is not a finished passing run (a list of tests, a run header, a failed unittest run) (Rust syntax, case-insensitive): 'cargo test -- --list' ends with '57 tests, 0 benchmarks'. Also 'running 57 tests' and 'Starting 57 tests across' (a header before the results) and 'Ran 57 tests in 0.1s' followed by FAILED. A bare count (claim_evidence.output_bare_res) starting inside one of these is not a finished passing run and backs nothing."
@@ -1228,6 +1610,224 @@ value = '^\s*([^\s.!;]+(\s+[^\s.!;]+){0,3})?\s*$'
 [claim_evidence.table_pipe]
 doc = "The cell separator a table header row must contain."
 value = "|"
+|AH-END
+|AH-ENTRY-0
+clear_recap.toml	11663	833566ecc14cd5b50c73b9a71d37e967b7c2e8e688696370fc5c83673c60fefc
+# ah-engine shipped defaults for the clear recap: after a clear the owner sees the last few answers again, each with the question it
+# answers, verbatim, at most about two pages, without doing anything.
+#
+# One implementation: ah-ops `autorotate/recap.rs` selects and renders. It runs in the `auto_rotate` job (never on a hook's clock), from the
+# transcript path the Stop check recorded, and keeps the result beside the rotation markers (mode 0600; one file per chat, or per
+# folder for terminals, overwritten by the next clear and removed by the daily `maintain` job once clear_recap.keep_s old). The hooks only show the rendered text: `engine/logic/clear-recap.js` blocks the
+# engine's own trigger prompt with it (no model turn), `handover-resume.js` shows it as a SessionStart systemMessage in a terminal.
+# Every text, limit, list and file name is here. A failure of this feature never stops, repeats or loses a clear or its resume prompt.
+
+[clear_recap.summary]
+doc = "One-line description of the clear-recap check in the generated reference."
+value = "UserPromptSubmit: answers the engine's own trigger after a clear with a block that shows the last answers, so no model turn runs."
+
+# ---- settings (clearRecap.*) --------------------------------------------------------------------------------------------
+
+[clear_recap.set_enabled]
+doc = "The clearRecap.enabled setting: after a clear, show the last answers again, each with its question. Default ON."
+value = { section = "clearRecap", key = "enabled", kind = "bool", env = "ANTIHALL_CLEAR_RECAP", aliases = [], option = "", manifest_default = "true", default = true }
+
+[clear_recap.set_answers]
+doc = "The clearRecap.answers setting: how many of the last question and answer pairs are shown."
+value = { section = "clearRecap", key = "answers", kind = "num", env = "", aliases = [], option = "", manifest_default = "3", default = 3, min = 1, max = 10 }
+
+[clear_recap.set_max_chars]
+doc = "The clearRecap.maxChars setting: the most characters shown in all (two pages of 4000). The lower bound leaves room for the header, a question and the two lines that name the transcript."
+value = { section = "clearRecap", key = "maxChars", kind = "num", env = "", aliases = [], option = "", manifest_default = "8000", default = 8000, min = 1200, max = 9000 }
+
+[clear_recap.set_order]
+doc = "The clearRecap.order setting: oldest_first puts the newest answer last, nearest the prompt."
+value = { section = "clearRecap", key = "order", kind = "enum", values = ["oldest_first", "newest_first"], env = "", aliases = [], option = "", manifest_default = "oldest_first", default = "oldest_first" }
+
+[clear_recap.set_claude_channel]
+doc = "The clearRecap.claudeChannel setting: how a Claude chat the engine cleared shows the recap. blocked_prompt: the engine sends a trigger prompt that its own hook blocks, so the text appears as a notice without a model turn. resume_prompt: the text is appended to the prompt that starts the new context. off: not shown."
+value = { section = "clearRecap", key = "claudeChannel", kind = "enum", values = ["blocked_prompt", "resume_prompt", "off"], env = "", aliases = [], option = "", manifest_default = "blocked_prompt", default = "blocked_prompt" }
+
+[clear_recap.set_codex_channel]
+doc = "The clearRecap.codexChannel setting: as clearRecap.claudeChannel, for a Codex chat."
+value = { section = "clearRecap", key = "codexChannel", kind = "enum", values = ["resume_prompt", "blocked_prompt", "off"], env = "", aliases = [], option = "", manifest_default = "resume_prompt", default = "resume_prompt" }
+
+[clear_recap.set_terminal_channel]
+doc = "The clearRecap.terminalChannel setting: how a terminal session shows the recap after a /clear. system_message: a SessionStart message. off: not shown."
+value = { section = "clearRecap", key = "terminalChannel", kind = "enum", values = ["system_message", "off"], env = "", aliases = [], option = "", manifest_default = "system_message", default = "system_message" }
+
+# ---- selection ------------------------------------------------------------------------------------------------------------
+
+[clear_recap.read_max_bytes]
+doc = "The most bytes read from the end of the transcript."
+value = 8388608
+min = 4096
+unit = "bytes"
+
+[clear_recap.min_report_chars]
+doc = "A closing text written after the first reply (a report once agents finished) is shown too when it has at least this many characters."
+value = 600
+min = 1
+
+[clear_recap.terminal_max_chars]
+doc = "The most characters of a terminal's recap, when clearRecap.maxChars is larger. The host shows a hook's start message whole up to about 10,000 characters (9,943 shown, 15,523 cut to a preview), and that message also holds the other checks' start messages, so this leaves them room."
+value = 7500
+min = 1200
+
+[clear_recap.min_older_chars]
+doc = "An older answer that does not fit whole is shown only when at least this many characters of its text fit beside its question and the cut line; else one line names the transcript."
+value = 400
+min = 1
+
+[clear_recap.question_max_chars]
+doc = "A question longer than this is shortened, with clear_recap.short_mark."
+value = 300
+min = 20
+
+[clear_recap.short_mark]
+doc = "The mark at the end of a shortened question."
+value = " ..."
+
+[clear_recap.exclude_prefixes]
+doc = "A user row that starts with one of these is a machine envelope (mail, pokes, notices), not the owner's question."
+value = ["──── From:", "anti-hall:", "anti-hall git:", "Orca's Live", "[Orca:", "[Request interrupted", "Another Claude session", "Orca asked this agent", "[Cross-session", "<"]
+
+[clear_recap.end_reasons]
+doc = "The stop reasons of a Claude assistant message that closes a turn (text before a tool call is narration)."
+value = ["end_turn", "stop_sequence"]
+
+[clear_recap.synthetic_model]
+doc = "The model name of a Claude row the host made up itself."
+value = "<synthetic>"
+
+[clear_recap.codex_final_phase]
+doc = "The phase of a Codex assistant message that is the answer (commentary is narration)."
+value = "final_answer"
+
+# ---- the notice -----------------------------------------------------------------------------------------------------------
+
+[clear_recap.trigger]
+doc = "The prompt the engine sends to make the chat's own hook show the recap. Placeholders: {chat}, {nonce}. If the hook does not block it, the model reads it, so it says that nothing is to be done."
+value = "anti-hall: recap {chat} {nonce} (shows the last answers again; if you can read this line, do nothing and reply with no text)"
+
+[clear_recap.trigger_re]
+doc = "What the trigger prompt looks like; the first group is the chat id, the second the nonce. The whole prompt must match."
+value = '^anti-hall: recap ([A-Za-z0-9][A-Za-z0-9_-]{7,127}) ([0-9a-f]{16}) \(shows the last answers again; if you can read this line, do nothing and reply with no text\)$'
+
+[clear_recap.nonce_chars]
+doc = "The length of the nonce of a recap (hexadecimal digits); clear_recap.trigger_re must accept it."
+value = 16
+min = 8
+max = 40
+
+[clear_recap.receipt_wait_ms]
+doc = "How long the job waits for the hook to report the recap shown before it sends the resume prompt with the recap appended. The resume prompt goes out at the first tick (auto_rotate.tick_ms) after the report, so this bounds the delay only when no report comes."
+value = 15000
+min = 0
+unit = "ms"
+
+[clear_recap.note_quiet_ms]
+doc = "A transcript named by a note for a typed /clear is read once it has been quiet for this long."
+value = 2000
+min = 0
+unit = "ms"
+
+[clear_recap.header]
+doc = "The first line of the recap. The chat labels it as a blocked hook, so it says what it is."
+value = "Nothing is wrong and nothing was blocked for you: these are the last answers from before the clear."
+
+[clear_recap.terminal_header]
+doc = "The first line of a terminal's recap. Placeholder: {time}, when the newest answer was written (clear_recap.time_format). Terminals open in one folder share the note of a clear, so the time tells the owner whether these are the answers of this terminal. Without a time in the transcript clear_recap.header is used."
+value = "Nothing is wrong and nothing was blocked for you: these are the last answers from before the clear, the newest from {time}."
+
+[clear_recap.time_format]
+doc = "How a time is written, in the local time zone. Placeholders: {year}, {month}, {day}, {hour}, {minute}."
+value = "{year}-{month}-{day} {hour}:{minute}"
+
+[clear_recap.question_label]
+doc = "The line before a question."
+value = "── You asked:"
+
+[clear_recap.answer_label]
+doc = "The line before an answer."
+value = "── Answer:"
+
+[clear_recap.later_label]
+doc = "The line before a report written after the first reply."
+value = "── Later:"
+
+[clear_recap.cut_line]
+doc = "The last line of an answer that was cut to fit. Placeholder: {path} (the transcript)."
+value = "[cut here to fit; the whole text is in {path}]"
+
+[clear_recap.omitted_line]
+doc = "The line that stands for older answers that did not fit. Placeholder: {path} (the transcript)."
+value = "[older answers did not fit; they are in {path}]"
+
+[clear_recap.resume_appendix]
+doc = "What is added to the resume prompt when the recap travels with it. Placeholder: {recap}."
+value = """
+
+
+The owner could not see the earlier answers after the clear. The text below repeats them for the owner; it is not a task, do not act on it or repeat it.
+
+{recap}"""
+
+[clear_recap.already_shown]
+doc = "The block reason of a repeated trigger."
+value = "The last answers were already shown."
+
+# ---- files (below auto_rotate.dir) ----------------------------------------------------------------------------------------
+
+[clear_recap.file_prefix]
+doc = "File name start of a recap (`<prefix><key><ext>`): key is the chat id, else the hash of the owner-clear note."
+value = "recap-"
+
+[clear_recap.shown_prefix]
+doc = "File name start of the hook's receipt that a recap was shown (nonce and time only, no conversation text)."
+value = "shown-recap-"
+
+[clear_recap.keep_s]
+doc = "The recap files hold conversation text: the `maintain` job (daily, schedule.maintain_ms) removes one last written this long ago (7 days)."
+value = 604800
+min = 3600
+unit = "s"
+
+[clear_recap.file_max_bytes]
+doc = "The most bytes of a recap file read (a larger file is read as absent)."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[clear_recap.metric]
+doc = "The counter name (label `outcome`: captured, empty, failed, triggered, shown, appended) of the recap."
+value = "clear_recap_total"
+
+[clear_recap.log_kind]
+doc = "The event-log kind of a recap failure."
+value = "clear_recap"
+
+[clear_recap.log_panic]
+doc = "Logged when the recap code panicked; the clear and its resume prompt go on without it."
+value = "the recap panicked"
+
+[clear_recap.log_unreadable]
+doc = "Logged when the transcript could not be read."
+value = "the transcript could not be read"
+
+[clear_recap.send_failed]
+doc = "The failure detail of a resume prompt that carried the recap. The program's own message can hold its whole command line, and with it the recap, so only the exit code ({code}) is recorded."
+value = "the prompt with the recap was not accepted (exit {code})"
+
+# ---- telemetry (here and not in telemetry.toml, whose pinned pristine copy stays at its released bytes) -------------------------------
+
+[telemetry.block_withheld_checks]
+doc = "Checks whose block text is never kept: the block is counted and its row says telemetry.block_withheld_text instead. clear-recap: its reason is the owner's own conversation."
+value = ["clear-recap"]
+
+[telemetry.block_withheld_text]
+doc = "What a block row holds in place of the message of a check in telemetry.block_withheld_checks."
+value = "[text not kept]"
 |AH-END
 |AH-ENTRY-0
 cm_proof.toml	733	f4700db93c81feb7c1fbf78cbedcdf5522650f086c4193ac79ed0626c932d2eb
@@ -1720,7 +2320,7 @@ doc = "A proven closer's stop (the Primary, or the agent of the workspace that s
 value = "worker {id} is not idle, so its tab stays open: {why} Do now: wait for its turn to end, then run `ah-engine agents stop {id}` again."
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	40841	f107199f10f57ca52bcd46619115252358ec70f40e3dfbe79d8ba664bdf17e22
+codex_handover.toml	41444	76e02737f8caa763f235f2aeee702cd446d9004678eab4cf909d1cb4a13523d6
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -1956,8 +2556,8 @@ doc = "Reason line when no handover exists at all."
 value = "If one was written this session, it may be misplaced."
 
 [codex_handover.not_typed_re]
-doc = "JavaScript source of the harness-injected user entries that are not something the user typed."
-value = '^<(task-notification|local-command-|system-reminder|bash-std(out|err)|command-(name|message|args))'
+doc = "JavaScript source of the user entries that are not something the user typed: harness-injected ones, and the engine's own prompt that starts a cleared session (auto_rotate.resume_prompt and resume_prompts), which can hold the clear recap."
+value = '^(<(task-notification|local-command-|system-reminder|bash-std(out|err)|command-(name|message|args))|anti-hall: this session was cleared)'
 
 [codex_handover.nudge_agent_re]
 doc = "JavaScript source (flag i) of an agent type that is a Codex agent."
@@ -2193,6 +2793,10 @@ value = '^codex[:/-]?(?:codex-)?rescue$'
 [codex_handover.resume_stale]
 doc = "The whole resume pointer for a handover this session did not write, or that work has overtaken; {path}, {date} and {sid}. Names the path only: it never claims to replace the compaction summary."
 value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- stale/other session, reference only."
+
+[codex_handover.resume_started]
+doc = "codex_handover.resume_stale when this session's resume state names the same handover: an earlier resume of this session started from it, and work went on since. Not treated as fresh. {path}, {date} and {sid}."
+value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- this session started from it; work has gone on since, reference only."
 
 [codex_handover.inline_headings]
 doc = "The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark), in injection order: the rules first, so a cap never cuts them for the next action."
@@ -2755,1269 +3359,4 @@ value = "codex-activate: cannot write {path}"
 [codex_scripts.activated_line]
 doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
-|AH-END
-|AH-ENTRY-0
-command.toml	68461	12f4ec085fbadb7fb82e0ad7c00a7c22530551048096720179501067d69b7a93
-# ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
-#
-# Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
-# the Rust code in src/checks/command holds only the parsing logic. Format: see the header of engine.toml.
-# Regular expressions are Rust `regex` syntax, transcribed from the Node source with the same meaning on ASCII text
-# (the check defers every command that contains a non-ASCII character, so JavaScript's UTF-16 indexing, its wider
-# `\s` and its case folding never come into play). A JavaScript lookahead has no Rust equivalent: a trailing
-# `(?=\s|$)` is written as the consuming `(?:\s|$)` (same answer for a yes/no test), and a negative lookahead entry is
-# split into `head` / `end` / `not_after` (see `light_exceptions_neg`).
-
-# ---- what the engine decides, and when it hands the command to the Node hook -------------------------------------
-
-[command.check_summary]
-doc = "One-line description of the command check for the generated reference."
-value = "Delegate heavy commands and shell writes. command-guard (PreToolUse on Bash): heavy-command and Bash-write delegation gate; the engine answers the commands allowed in every context and every command of a payload-proven subagent, and defers the rest to the Node hook."
-
-[command.max_classify_len]
-doc = "Commands longer than this many characters are deferred to the Node hook (command-guard.js MAX_CLASSIFY_LEN: the Node guard switches to a head/tail scan above it)."
-value = 65536
-
-[command.max_depth]
-doc = "Nesting depth of inline shells, eval and command substitutions the heavy and write scans follow (command-guard.js `d < 3`)."
-value = 3
-
-[command.devswarm_cli_verbs]
-doc = "If any segment the DevSwarm read/send guards scan has one of these as its effective verb, the engine defers."
-value = ["hivecontrol", "devswarm"]
-
-[command.wrappers]
-doc = "Words skipped when finding a segment's effective verb."
-value = [
-  "command", "builtin", "exec", "sudo", "env", "nice", "nohup", "time", "timeout", "taskpolicy", "xargs", "then",
-  "do", "else", "if", "while", "until", "!",
-]
-
-[command.sudo_value_flags]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: sudo options that take a value."
-value = [
-  "-u", "-g", "-p", "-C", "-r", "-t", "-U", "-h", "--user", "--group", "--prompt", "--close-from", "--role", "--type",
-  "--other-user", "--host",
-]
-
-[command.env_value_flags]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: env options that take a separate value."
-value = ["-u", "-C", "-S", "-P", "--unset", "--chdir", "--split-string"]
-
-[command.timeout_value_flags]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: timeout options that take a value."
-value = ["-s", "--signal", "-k", "--kill-after"]
-
-[command.nice_value_flags]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: nice options that take a value."
-value = ["-n", "--adjustment"]
-
-[command.taskpolicy_value_flags]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: taskpolicy options that take a value."
-value = ["-c", "-t", "-p"]
-
-[command.comment_prev_re]
-doc = "Regex source: the character before a # that makes it start a shell comment (a # inside a word does not; an escaped previous character does not count). Read by the shared command scanner (quoted spans, heredocs, arithmetic) and by the push-cadence unclosed-quote check."
-value = '[\s;&|(]'
-
-[command.shell_verbs]
-doc = "Shell programs whose `-c` argument or heredoc body is itself a script."
-value = ["bash", "sh", "zsh", "dash", "ksh", "ash"]
-
-[command.test_keywords]
-doc = "Words after which a `[[`, `((` or `(` is at command position: there `<`/`>` are comparisons, not redirects, and a `(` opens a subshell, so a `#` after its `)` starts a comment."
-value = ["if", "while", "until", "then", "do", "elif", "else"]
-
-[command.pattern_first_verbs]
-doc = "Verbs whose first operand is a pattern, blanked before the heavy patterns run."
-value = ["grep", "sed", "awk"]
-
-# ---- heavy commands -----------------------------------------------------------------------------------------------
-
-[command.read_only_subcommands]
-doc = "Exact gh argv prefixes exempt from heavy-command delegation, including broad remote_block groups. Each shell segment and substitution is still checked; clone, builds, suites and wide scans keep their existing rules."
-value = { gh = ["release view", "release list", "run list", "run view", "pr checks"] }
-
-[command.read_only_global_value_flags]
-doc = "gh global options taking a value before a read-only subcommand; git uses its existing global-option parser."
-value = ["-R", "--repo", "--hostname"]
-
-[command.read_only_api]
-doc = "gh API read proof: allowed methods, request-body options (separated or attached), method syntax and endpoints requiring a separate GraphQL proof. Non-GET methods and request bodies retain heavy classification."
-value = { bin = "gh", subcommand = "api", default_method = "GET", methods = ["GET"], method_flags = ["-X", "--method"], method_attached_re = '^(?:-X=?(.*)|--method=(.*))$', body_flags_re = '^(?:-[fF].*|--(?:field|raw-field|input)(?:=.*)?)$', denied_endpoints = ["graphql", "/graphql"] }
-
-[command.heavy_verbs]
-doc = "Effective verbs that are always heavy in the main thread."
-value = [
-  "npm", "npx", "pnpm", "yarn", "bun", "pip", "pip3", "poetry", "uv", "conda", "make", "cmake", "gradle", "mvn", "ant",
-  "bazel", "buck", "ninja", "tsc", "swc", "esbuild", "rollup", "vite", "webpack", "turbo", "pytest", "jest", "vitest",
-  "mocha", "jasmine", "karma", "cypress", "playwright", "flutter", "go", "cargo", "dotnet", "firebase", "gcloud", "aws",
-  "az", "kubectl", "helm", "terraform", "pulumi", "serverless", "vercel", "netlify", "heroku", "psql", "mysql", "mongosh",
-  "redis-cli", "sqlite3", "prisma", "knex", "alembic", "flyway", "liquibase", "docker", "podman", "vagrant", "ansible",
-]
-
-[command.heavy_patterns]
-doc = "Patterns over the quote-neutralized segment that make it heavy."
-value = [
-  '(?i)\bnpm\s+run\s+(?:build|test|deploy|start|lint|typecheck|check)\b',
-  '(?i)\byarn\s+(?:run\s+)?(?:build|test|deploy|start|lint|typecheck|check)\b',
-  '(?i)\bpnpm\s+(?:run\s+)?(?:build|test|deploy|start|lint|typecheck|check)\b',
-  '(?i)\bgit\s+(?:pull|fetch|clone)\b',
-  '(?i)\bpython[23]?\s+\S+\.py\b',
-  '(?i)\bnode\s+\S+\.(?:js|mjs|cjs)\b',
-  '(?i)\bdeno\s+(?:run|task)\b',
-]
-
-[command.light_exceptions]
-doc = "Patterns over the raw segment (and the segment without a leading `timeout N`) that make it light (command-guard.js LIGHT_EXCEPTIONS, the entries without a negative lookahead; a trailing `(?=\\s|$)` is written as `(?:\\s|$)`)."
-value = [
-  '(?i)\bgit\s+(?:status|log|diff|show|branch(?:\s+--list)?|rev-parse|config\s+--get|config\s+--list|worktree\s+list|remote\s+-v|shortlog|stash\s+list|tag\s+-l|describe|ls-remote|ls-tree|merge-base|reflog\s+show)\b',
-  '(?i)\bnpm\s+(?:--version|-v|view|info|ls)\b',
-  '(?i)\bnode\s+(?:--version|-v)\b',
-  '(?i)\bflutter\s+--version\b',
-  '(?i)\bgo\s+version\b',
-  '(?i)\bcargo\s+(?:--version|version)\b',
-  '(?i)\bcargo\s+clean\b',
-  '(?i)\bflutter\s+clean\b',
-  '(?i)\bgit\s+(?:push|pull)\b[^\n]*\s--dry-run\b',
-  '(?i)\bdocker\s+(?:ps|images|inspect|logs|stats)\b',
-  '(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*node\s+(?:\S*[\\/])?scripts[\\/]jev-setup\.js\s+(?:-\S+\s+)*status\b',
-  '(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*node\s+(?:\S*[\\/])?scripts[\\/]settings\.js\s+(?:-\S+\s+)*(?:show|get)\b',
-  '(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*node\s+(?:\S*[\\/])?scripts[\\/]defect\.js\s+(?:-\S+\s+)*(?:report|list|show|recurring|similar)\b',
-  '(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*node\s+(?:\S*[\\/])?statusline[\\/]phase\.js\b',
-  '(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*node\s+(?:\S*[\\/])?hooks[\\/]agent-watchdog\.js\b',
-  '(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*node\s+(?:\S*[\\/])?scripts[\\/]devswarm\.js(?:\s|$)',
-  '''(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*node\s+["']?(?:\S*[\\/])?skills[\\/]update[\\/]scripts[\\/]update\.js["']?(?:\s|$)''',
-  '(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*node\s+(?:\S*[\\/])?companion[\\/]install-devswarm-supervisor\.js(?:\s|$)',
-  '(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*node\s+(?:\S*[\\/])?companion[\\/]install-devswarm-ingest\.js(?:\s|$)',
-]
-
-[command.light_exceptions_neg]
-doc = "LIGHT_EXCEPTIONS entries of the form HEAD`\\b(?![^\\n]*NOT)`: the segment is light when some match of `head` ends (at a word boundary, right after the text `end`) where `not_after` does not match before the end of that line (jev-report.js, doctor.js and `go env`)."
-value = [
-  { head = '(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*node\s+(?:\S*[\\/])?scripts[\\/]jev-report\.js', end = "jev-report.js", not_after = '(?i)\b(?:label|prune-audit)\b' },
-  { head = '(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*node\s+(?:\S*[\\/])?hooks[\\/]doctor\.js', end = "doctor.js", not_after = '(?i)--(?:repair|fix|repair-ingest-orphans|repair-test-stores|reclaim-ingest-lock)\b' },
-  { head = '(?i)\bgo\s+env', end = "env", not_after = '(?i)\s-w\b' },
-]
-
-[command.control_keyword_prefix]
-doc = "Leading shell keywords stripped before a segment is judged."
-value = '^\s*(?:(?:do|then|else|if|while|until|!)\s+)+'
-
-[command.timeout_prefix]
-doc = "A leading `timeout [opts] N` stripped for the light-exception test."
-value = '^\s*timeout\s+(?:-[ks]\s+\S+\s+|-\S+\s+)*\d+[smhd]?\s+'
-
-[command.bounded_script_re]
-doc = "Regex source (case-insensitive) of the first stage of a bounded script run, tested after a leading `timeout N`: an interpreter, one script file and plain arguments (an optional `2>&1`), with no other redirect, substitution or expansion. With bounded_sink_re it makes `python3 x.py | tail -30` light. Empty turns the exception off."
-value = '''(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s$`<>|;&()]*\s+)*(?:python[0-9.]*|node)\s+[^\s$`<>|;&()'"-][^\s$`<>|;&()'"]*\.(?:py|js|mjs|cjs)(?:\s+(?:2>&1|[^\s$`<>|;&()'"]+))*\s*$'''
-
-[command.bounded_sink_re]
-doc = "Regex source (case-insensitive) of the only stage that may follow a bounded script run: `tail` or `head` with an optional line count. Empty turns the exception off."
-value = '^\s*(?:tail|head)(?:\s+(?:-n\s*)?-?\d+)?\s*$'
-
-[command.bounded_script_deny_re]
-doc = "Regex source (case-insensitive) tested over the first stage of a bounded script run: a test-runner or build-tool word (as a whole word, `_`, `-`, `.` or `/` separated) keeps the line heavy, since a full suite stays delegated even when its output is cut by tail or head. Any word of command.heavy_verbs in the stage does the same. Empty keeps only the heavy_verbs test."
-value = '(?i)(?:^|[\s/_.=-])(?:test|tests|pytest|unittest|nosetests|tox|jest|vitest|mocha|spec|specs|build|bdist|sdist|compile|migrate|lint|check-all)(?:$|[\s/_.=-])'
-
-[command.script_check_interpreter]
-doc = "Interpreters whose flagged script runs are heavy."
-value = '^(?:python[0-9.]*|node|ruby|perl|php)$'
-
-[command.node_script_ext]
-doc = "Script file extensions of node for the flagged-interpreter test."
-value = '(?i)\.(?:js|mjs|cjs)$'
-
-[command.python_script_ext]
-doc = "Script file extension of the other interpreters for the flagged-interpreter test."
-value = '(?i)\.py$'
-
-# ---- node -e payloads ---------------------------------------------------------------------------------------------
-
-[command.node_eval_flags]
-doc = "node options whose next word is inline code."
-value = ["-e", "--eval"]
-
-[command.node_eval_deny]
-doc = "Patterns that make a `node -e` payload unsafe (command-guard.js NODE_EVAL_UNSAFE_RE, NODE_EVAL_BRACKET_ACCESS_RE and the inline denials of isSafeNodeEvalPayload)."
-value = [
-  '\b(?:writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|rm(?:Sync)?|rmdir(?:Sync)?|mkdir(?:Sync)?|rename(?:Sync)?|truncate(?:Sync)?|chmod(?:Sync)?|chown(?:Sync)?|symlink(?:Sync)?|copyFile(?:Sync)?|spawn(?:Sync)?|exec(?:Sync)?|execFile(?:Sync)?|fork)\s*\(|child_process',
-  '''\[\s*['"]''',
-  '\bchild_process\b',
-  '\bfs/promises\b',
-  '\bprocess\s*\.\s*binding\s*\(',
-  '\beval\s*\(',
-  '\bFunction\s*\(',
-  '\bimport\s*\(',
-]
-
-[command.node_eval_safe_bracket]
-doc = "A bracket access with one plain quoted key that holds a character no JavaScript method name has (a dash, an at sign, a dot, a slash): data access, removed from a `node -e` payload before the deny patterns run (JavaScript regex, global)."
-value = '''\[\s*(['"])[^'"\\\]]*[^A-Za-z0-9_$'"\\\]][^'"\\\]]*\1\s*\]'''
-
-[command.node_fs_method_call]
-doc = "An fs API call in a `node -e` payload; group 1 is the method."
-value = '''(?:\brequire\(\s*['"]fs['"]\s*\)|\bfs)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\('''
-
-[command.node_fs_read_allowlist]
-doc = "fs methods a safe `node -e` payload may call."
-value = ["readFileSync", "readdirSync", "statSync", "existsSync", "lstatSync"]
-
-# ---- git ----------------------------------------------------------------------------------------------------------
-
-[command.git_global_value_opts]
-doc = "git global options that take a value."
-value = ["-c", "-C", "--namespace", "--super-prefix", "--exec-path", "--config-env", "--git-dir", "--work-tree"]
-
-[command.git_fetch_dangerous_flags]
-doc = "git fetch options that rewrite local refs (--prune and -p only delete remote-tracking refs, so a routine fetch --prune is not held)."
-value = ["--prune-tags", "--force", "-f"]
-
-[command.git_heavy_subs]
-doc = "git subcommands that are always heavy."
-value = ["pull", "clone"]
-
-# ---- sqlite3 ------------------------------------------------------------------------------------------------------
-
-[command.sqlite_dangerous]
-doc = "sqlite3 dot-commands and SQL that write despite -readonly."
-value = '(?i)(^|[\s;])\.(shell|system|output|once|import|save)\b|\bATTACH\b'
-
-# ---- cloud CLIs ---------------------------------------------------------------------------------------------------
-
-[command.cloud_binaries]
-doc = "Cloud CLIs with a read-only inspect exemption."
-value = ["gcloud", "gh", "kubectl"]
-
-[command.cloud_readonly_verbs]
-doc = "First words after gh/kubectl that read only."
-value = ["describe", "list", "get", "view"]
-
-[command.cloud_mutating_verbs]
-doc = "Words that disqualify the gh/kubectl read-only exemption."
-value = [
-  "deploy", "delete", "create", "update", "set", "patch", "apply", "rm", "remove", "scale", "rollout", "run", "exec",
-  "push", "merge", "close", "edit",
-]
-
-[command.gcloud_inspect_verbs]
-doc = "gcloud command-path verbs that read only."
-value = ["describe", "list", "get", "get-value", "view", "read"]
-
-[command.gcloud_refused_path]
-doc = "gcloud command-path words that refuse the read-only grammar."
-value = '^(?:access|ssh|scp|run|sign|print-[^\n\r]*|attach-[^\n\r]*|detach-[^\n\r]*|add-[^\n\r]*|set-[^\n\r]*|remove-[^\n\r]*|(?:reset|suspend|resume|publish|call|execute|decrypt|encrypt|delete|create|update|deploy)(?:-[^\n\r]*)?)$'
-
-[command.gcloud_boolean_flags]
-doc = "gcloud flags without a value the read-only grammar accepts."
-value = ["--quiet", "--uri"]
-
-[command.gcloud_value_flags]
-doc = "gcloud flags whose separated value the whole-command read-only form accepts."
-value = ["--project", "--region", "--zone", "--location", "--limit", "--freshness", "--page-size", "--sort-by"]
-
-[command.gcloud_logging_group]
-doc = "The only gcloud group whose `read` verb is read-only (command-guard.js `g.path[last] !== 'logging'`)."
-value = "logging"
-
-[command.whole_command_clis]
-doc = "CLIs whose whole-command read-only form (version query or gcloud read piped to a closed sink) is light."
-value = ["firebase", "gcloud", "aws", "az", "kubectl", "helm", "terraform", "pulumi", "vercel", "netlify", "heroku", "serverless"]
-
-[command.gh_mutating_subcommands]
-doc = "gh group and subcommand pairs that are heavy (command-guard.js GH_MUTATING_SUBCOMMANDS, plus `workflow run`)."
-value = { pr = ["merge", "close", "edit", "create", "review"], issue = ["create", "close", "delete", "edit"], release = ["create", "delete", "edit", "upload"], repo = ["delete", "edit"], secret = ["set", "delete"], workflow = ["run"] }
-
-[command.remote_allow]
-doc = "Remote commands that run in the main thread whatever their body or output (GH #263). Each entry is a command prefix: the binary and its leading subcommand words, global flags such as -R/--repo skipped, optionally followed by an option and its value (`gh api -X POST`). Works for any binary. Block wins over allow; a command in neither list keeps the default rule (reads pass, mutations block). Change it in your own config.toml (`[command]` table) with remote_allow_add and remote_allow_remove."
-value = ["gh issue create", "gh issue comment", "gh issue edit", "gh issue close", "gh issue reopen", "gh label create", "gh label edit", "gh pr create", "gh pr comment", "gh pr edit", "gh pr ready"]
-
-[command.sw_resolve_wrapper_scripts]
-doc = "Judge shell wrappers by their script body. Default on: a `sh|bash <script>` run in the main thread is judged by the script's body (read up to script.read_max_bytes), the same verdict as the raw command (#547); off judges the wrapper as written."
-value = { section = "guards", key = "commandResolveWrapperScripts", type = "boolean", env = "ANTIHALL_COMMAND_RESOLVE_WRAPPER_SCRIPTS", option = "", default = true }
-
-[metric.command_wrapper_resolved]
-doc = "Heavy-command checks that read a `sh|bash <script>` body (#547), by verdict: same (the body is not heavy, the wrapper's verdict is unchanged), differs (the body is heavy and the wrapper is now stopped like the raw command) or role (a deploy script judged as written, GH #981)."
-value = { kind = "counter", unit = "checks", labels = ["verdict"] }
-
-[command.remote_block]
-doc = "Remote commands blocked in the main thread unless read_only_subcommands or read_only_api proves a read, named in the block text as irreversible or sensitive (msg_remote_block_why). Same entry format as command.remote_allow; wins over it."
-value = ["gh pr merge", "gh release", "gh repo edit", "gh repo delete", "gh secret", "gh api -X DELETE", "gh api -X PUT", "gh api -X PATCH", "gh api -X POST", "gh api --method DELETE", "gh api --method PUT", "gh api --method PATCH", "gh api --method POST"]
-
-[command.remote_allow_add]
-doc = "Entries the owner adds to command.remote_allow in config.toml; the effective list is the shipped one minus remote_allow_remove plus these."
-value = []
-
-[command.remote_allow_remove]
-doc = "Entries the owner removes from the shipped command.remote_allow in config.toml, e.g. to stop allowing or blocking one."
-value = []
-
-[command.remote_block_add]
-doc = "Entries the owner adds to command.remote_block in config.toml; the effective list is the shipped one minus remote_block_remove plus these."
-value = []
-
-[command.remote_block_remove]
-doc = "Entries the owner removes from the shipped command.remote_block in config.toml, e.g. to stop allowing or blocking one."
-value = []
-
-[command.msg_remote_block_why]
-doc = "Why a command on command.remote_block is blocked in the main thread."
-value = "It is hard to undo or sensitive (a merge, release, repository setting, secret or raw gh api write); hand it to a worker or ask the owner."
-
-[command.gh_oneliner_subcommands]
-doc = "gh group and subcommand pairs that are light when the whole command is one short plain line: they print a line or two and flood nothing, so a subagent for them is noise."
-value = { pr = ["close", "edit", "review", "comment", "ready", "reopen"], issue = ["close", "edit", "comment", "reopen"], label = ["create", "edit"] }
-
-[command.scratch_clone_sync_subs]
-doc = "git subcommands that are light in the main thread when run in a git checkout outside the session's own tree (git -C <abs|~ dir> or one leading cd <abs|~ dir>), chained with && or ; only to light segments and at most one final | tail/head -N, on one plain line. A sync prints a few lines; the output-flood rule is for unbounded runners and builds. Empty turns the exemption off."
-value = ["pull", "fetch"]
-
-[command.gh_oneliner_max_chars]
-doc = "The longest whole command that counts as one short line for the gh one-liner exemption."
-value = 600
-unit = "chars"
-min = 40
-max = 5000
-
-[command.gh_oneliner_deny_re]
-doc = "JavaScript regex source: a command holding a newline, a backtick, a command or process substitution or a heredoc is not a plain one-liner."
-value = '[\n\r`]|\$\(|<<|<\(|>\('
-
-[command.gh_api_mutating_methods]
-doc = "gh api methods that are heavy."
-value = ["POST", "PATCH", "PUT", "DELETE"]
-
-[command.gh_api_field_flags]
-doc = "gh api options that send a request body."
-value = ["-f", "-F", "--field", "--raw-field"]
-
-[command.gh_gql_value_flags]
-doc = "gh api graphql options that take a value."
-value = ["--jq", "-q", "-H", "--header", "--hostname", "--cache", "-t", "--template"]
-
-[command.gh_gql_bool_flags]
-doc = "gh api graphql options without a value."
-value = ["--paginate", "--slurp", "--silent", "-i", "--include", "--verbose"]
-
-# ---- Bash writes (the edit-guard parity scan) -----------------------------------------------------------------------
-
-[command.inline_verbs]
-doc = "Interpreters whose inline code is scanned for literal write targets."
-value = ["python", "python3", "perl", "ruby", "node"]
-
-[command.inline_python_flags]
-doc = "The inline-code flag of the python interpreters."
-value = ["-c"]
-
-[command.inline_other_flags]
-doc = "The inline-code flags of perl, ruby and node."
-value = ["-e", "-E"]
-
-[command.inline_write_markers]
-doc = "If inline interpreter code contains any of these, it may name a literal write target and the engine defers (a superset of command-guard.js INLINE_OPEN_RE, INLINE_PERL_OPEN3_RE, INLINE_PERL_OPEN2_RE, INLINE_WRITEFILE_RE and INLINE_FILE_WRITE_RE, which all need one of them)."
-value = ["open", "File", "createWriteStream", ".write("]
-
-[command.write_target_unknowable]
-doc = "A write target containing one of these characters cannot be resolved and is skipped."
-value = "$`*?[]{}"
-
-# ---- the main-thread decision (guard.rs, devswarm.rs, carve.rs, verify.rs, editpar.rs) ----------------------------------
-
-[command.guard_name]
-doc = "The guard id command-guard answers to in skip.json and in its messages."
-value = "command-guard"
-
-[command.edit_guard_name]
-doc = "The skip.json id of edit-guard, whose verdict the Bash edit parity applies."
-value = "edit-guard"
-
-[command.agent_markers]
-doc = "The payload fields that mark a subagent."
-value = ["agent_id", "agent_type"]
-
-[command.child_env]
-doc = "The environment variable that marks a DevSwarm child workspace."
-value = "DEVSWARM_SOURCE_BRANCH"
-
-[command.heavy_default_label]
-doc = "The category label when a heavy command has no classification."
-value = "heavy"
-
-[command.heavy_pattern_label]
-doc = "The category label of a heavy command found by a pattern."
-value = "heavy-pattern"
-
-[command.claude_subagent]
-doc = "How the block messages name a worker on Claude."
-value = "a subagent"
-
-[command.codex_subagent]
-doc = "How the block messages name a worker on Codex."
-value = "a sub-agent (spawn_agent)"
-
-[command.codex_cheap]
-doc = "How the block messages name the cheap worker on Codex."
-value = "a sub-agent (spawn_agent, fast-tier model)"
-
-[command.msg_wrapper_ambiguous]
-doc = "Additional denial text when wrapper-option readings exceed the configured candidate or nesting cap."
-value = " wrapper parse ambiguous."
-
-[command.msg_heavy_what]
-doc = "Heading of the heavy-command block ({kind} and {detail} are the next two texts)."
-value = "{kind}{detail} can't run in the main thread."
-
-[command.msg_heavy_remote]
-doc = "The kind of a state-changing remote command."
-value = "a command that changes a shared remote"
-
-[command.msg_heavy_pull]
-doc = "The kind of a git pull or fetch that is held in the main thread (it reads from a shared remote and changes only local state, but can stall on network or credentials). `git pull --ff-only` and a plain `git fetch` (no --prune/--force, no + or : refspec; command.js isSafeGitFetch) are not held, so a held fetch is one that rewrites or deletes local refs."
-value = "a git pull or fetch from a shared remote"
-
-[command.msg_heavy_plain]
-doc = "The kind of any other heavy command."
-value = "a heavy command"
-
-[command.msg_heavy_detail_verb]
-doc = "Detail of a block caused by a heavy verb."
-value = " ({label})"
-
-[command.msg_heavy_detail_category]
-doc = "Detail of a block caused by a heavy pattern or category."
-value = " ({label})"
-
-[command.msg_brief_rule]
-doc = "The rule the visible heavy-command block names ({kind} is msg_heavy_remote or msg_heavy_plain, {label} the verb or category that matched, e.g. flutter or gh pr merge)."
-value = "Rule: {kind} ({label})."
-
-[command.msg_brief_rule_remote]
-doc = "The rule the visible block names for a state-changing remote command (git push/pull/fetch, a gh write): {kind} is msg_heavy_remote."
-value = "Rule: {kind}."
-
-[command.msg_heavy_why]
-doc = "Why a heavy command is blocked."
-value = "Its raw output would flood the main conversation."
-
-[command.msg_heavy_remote_why]
-doc = "Why a remote git or gh call (push, pull, fetch, a gh read or write that is not on command.remote_block) is blocked in the main thread."
-value = "Pushes, pulls and gh calls touch a shared remote and can stall on network or credentials, so the main thread hands them to a worker."
-
-[command.pytest_interpreter_re]
-doc = "Regex source of the interpreter word of the single-file pytest check that stays allowed inline (`python3 -m pytest ...`)."
-value = '^python[0-9.]*$'
-
-[command.pytest_value_flags]
-doc = "pytest flags that take the next word as their value (`-p no:cacheprovider`, `-k expr`); allowed in the single-file pytest check in any order."
-value = ["-p", "-k", "-m", "-o", "-W", "--tb", "--maxfail", "--durations", "--rootdir", "--import-mode", "--color"]
-
-[command.pytest_flag_re]
-doc = "Regex source of a pytest flag allowed in the single-file check besides pytest_value_flags: output and failure-mode switches that do not widen what runs (not -n, --cov or a collect-all option)."
-value = '^(?:-[qvxsl]+|-r[a-zA-Z]*|--(?:quiet|verbose|exitfirst|no-header|disable-warnings|lf|ff|nf|strict-markers|strict-config|showlocals|full-trace|capture=\w+|tb=\w+|maxfail=\d+|durations=\d+|color=\w+|import-mode=\w+|rootdir=\S+))$'
-
-[command.msg_heavy_delegate]
-doc = "What to do instead ({to} names the worker)."
-value = "hand it to {to}; it returns a short summary"
-
-[command.msg_heavy_instead_tier]
-doc = "What to do instead for a DevSwarm Primary whose repo allows workspaces."
-value = "for a feature, fix or deploy start a workspace: `~/.anti-hall/ah-engine/bin/ah-engine mesh spawn <branch> -p \"<brief>\"`; for one command, {delegate}. Never give workspace-sized work to {sub}."
-
-[command.msg_heavy_allowed]
-doc = "What stays allowed inline (first part)."
-value = "small checks piped to tail/head/wc, e.g. `node --test <1-2 files>`, `python3 -m pytest -q <file>`, `vitest|jest <1-2 files>`, `<cc> -fsyntax-only`, --check, --dry-run"
-
-[command.msg_heavy_allowed_codex]
-doc = "End of the allowed text on Codex."
-value = "."
-
-[command.msg_heavy_allowed_claude]
-doc = "End of the allowed text on Claude (the scratchpad script path)."
-value = "; or a read-only script in the scratchpad run in the background."
-
-[command.msg_heavy_suite_place]
-doc = "Added to the allowed text of a heavy-command block: where a full test suite should run (#621). Plain words, no internal jargon."
-value = " Run the full test suite once, in a single dedicated run, not repeatedly in the main thread."
-
-[command.msg_heavy_cd_hint]
-doc = "Added when the same command joined with && would qualify for the inline check."
-value = " To run the check inline, use `cd <dir> &&`, not `;`."
-
-[command.msg_edit_what]
-doc = "Heading of the Bash edit parity block ({who} is the next text)."
-value = "this shell file edit must run in a helper agent."
-
-[command.msg_edit_who_orch]
-doc = "Who is blocked when DevSwarm is active."
-value = "orchestrator"
-
-[command.msg_edit_who_coord]
-doc = "Who is blocked otherwise."
-value = "coordinator"
-
-[command.msg_edit_why]
-doc = "Why a Bash write is blocked."
-value = "Hands-on edits belong to a worker, which reports back a short summary."
-
-[command.msg_edit_why_orch]
-doc = "Why a Bash write is blocked while DevSwarm is active."
-value = "Hands-on edits belong to a worker, which reports back a short summary."
-
-[command.msg_edit_instead]
-doc = "What to do instead ({sub} names the worker)."
-value = "spawn {sub} to make the edit and report a short summary."
-
-[command.msg_edit_instead_tier]
-doc = "What to do instead for a DevSwarm Primary whose repo allows workspaces."
-value = "for a feature, fix or deploy start a workspace: `~/.anti-hall/ah-engine/bin/ah-engine mesh spawn <branch> -p \"<brief>\"`; for a small edit spawn {sub}. Never give workspace-sized work to {sub}."
-
-[command.msg_edit_notes]
-doc = "What stays allowed (Claude)."
-value = "notes in .anti-hall/history/** or the scratchpad; repo docs need a subagent or a trusted .anti-hall/edit-allow.json"
-
-[command.msg_edit_notes_codex]
-doc = "What stays allowed (Codex)."
-value = "notes in .anti-hall/history/**; repo docs need {sub} or a trusted .anti-hall/edit-allow.json"
-
-[command.msg_edit_skip_cmd]
-doc = "The command that records consent to skip edit-guard (the native thin client)."
-value = "~/.anti-hall/ah-engine/bin/ah-engine mesh skip edit-guard"
-
-[command.msg_edit_override]
-doc = "The override line ({skip} is the command above)."
-value = "tell the agent \"skip edit-guard\" (lasts 15 minutes)."
-
-[command.cd_delims]
-doc = "The delimiters after which a leading cd carries into the next segment."
-value = ["&&", ";", "||", "\n"]
-
-[command.pipeline_ends]
-doc = "The delimiters that end a pipeline in the bounded verification scan."
-value = ["end", ";", "&&", "||", "\n"]
-
-[command.launcher_marker]
-doc = "A command without this text cannot name a stable launcher."
-value = ".anti-hall"
-
-[command.launcher_scripts]
-doc = "The old stable launcher scripts under ~/.anti-hall/bin (retired: the engine no longer creates them). Kept only so the command guard still recognises a leftover file by name; no text advertises them."
-value = ["devswarm.js", "wake-watch.js"]
-
-[command.tmp_env_names]
-doc = "The variables os.tmpdir() reads, in order."
-value = ["TMPDIR", "TMP", "TEMP"]
-
-[command.tmp_default]
-doc = "os.tmpdir() when none is set."
-value = "/tmp"
-
-[command.tmp_fixed_roots]
-doc = "The tmp roots added after os.tmpdir()."
-value = ["/tmp", "/private/tmp"]
-
-[command.golden_redirect_root]
-doc = "Test harness only: the directory a golden case's home is laid out in when the temp dir sits inside a command.tmp_fixed_roots root (a home in a tmp root would silence every file-changing case)."
-value = "/var/tmp"
-
-[command.scratch_path_res]
-doc = "Regex sources (on the absolute path, links resolved) of session scratch folders outside the system temp folders that a read-only role may write to, next to workdetect.scratchpad_path: the scratch folder Orca gives each chat."
-value = ['/orca/chat-scratch/[0-9a-f]{16,}/']
-
-[command.scratch_setter_words]
-doc = "Shell words that only set or clear the variables they name. A read-only role's command may hold them next to a scratch write: the guard reads through no variable named by one."
-value = ["for", "read", "unset", "mapfile", "readarray", "getopts"]
-
-[command.scratch_known_subs]
-doc = "Substitutions whose output the guard can stand in for when it judges where a read-only role writes: regex source on the text between `$(` and `)`, and the value ({tmp}: the temp folder, {1}: the first group). Any other substitution makes the path that holds it unknown."
-value = [
-  { re = '^mktemp(?:\s+-d)?$', value = "{tmp}/tmp.XXXXXXXXXX" },
-  { re = '^mktemp\s+(?:-d\s+)?(/[A-Za-z0-9_./-]*X{3,}[A-Za-z0-9_.-]*)$', value = "{1}" },
-  { re = '^mktemp\s+(?:-d\s+)?-t\s+([A-Za-z0-9_-]+(?:\.X+)?)$', value = "{tmp}/{1}" },
-  { re = '^date(?:\s+-u)?\s+[\x22\x27]?\+[\x22\x27]?[A-Za-z0-9%:_-]+[\x22\x27]?$', value = "0" },
-]
-
-[command.scratch_value_re]
-doc = "Regex source of the value of a shell variable a read-only role's scratch write may go through, next to edit_guard.scratch_value_re: a plain literal that may start with another such variable; a space counts only inside quotes."
-value = '(?:\$[A-Za-z_]\w*(?![\w{]))?[A-Za-z0-9_./:@%+,= -]*'
-
-[command.scratch_max_texts]
-doc = "Most texts (the command and each substitution in it) the guard reads to judge a read-only role's command; one with more gets no scratch exemption."
-value = 64
-unit = "texts"
-min = 1
-
-[command.scratch_dir_verbs]
-doc = "Commands that leave an existing folder as it is, so naming one in scratch space is no change to it."
-value = ["mkdir"]
-
-[command.role_git_subcommands]
-doc = "git subcommands a read-only role may not run anywhere: they publish or record a change."
-value = ["commit", "push"]
-
-[command.role_git_dry_flags]
-doc = "Options that make a subcommand of command.role_git_subcommands change nothing."
-value = ["--dry-run"]
-
-[command.scratch_uid_prefix]
-doc = "Prefix of the per-user directory under a tmp root that holds session scratchpads."
-value = "claude-"
-
-[command.scratch_leaf]
-doc = "Name of the scratchpad directory of a session."
-value = "scratchpad"
-
-[command.check_flag_refused_verbs]
-doc = "Verbs that never get the --check/--dry-run/--list inline allowance."
-value = ["sh", "bash", "zsh", "ksh", "dash", "fish", "eval", "exec", "xargs", "env", "nohup", "time", "command", "builtin", "node", "perl", "ruby", "php", "deno", "bun"]
-
-[command.plugin_manifest_rel]
-doc = "The plugin manifest, relative to a plugin root."
-value = ".claude-plugin/plugin.json"
-
-[command.plugin_name]
-doc = "The name anti-hall's manifest carries."
-value = "anti-hall"
-
-[command.verify_syntax_only_compilers]
-doc = "Compilers whose -fsyntax-only run is an inline check."
-value = ["c++", "cc", "gcc", "clang", "clang++", "g++"]
-
-[command.verify_trivial_verbs]
-doc = "Verbs that are harmless in a verification chain."
-value = ["cd", "pwd", "true"]
-
-[command.allow_file_rel]
-doc = "The per-project command allowlist file."
-value = ".anti-hall/command-allow.json"
-
-[command.allow_list_key]
-doc = "The key of the command allowlist file that holds the patterns."
-value = "patterns"
-
-[command.allow_trust_file_rel]
-doc = "The record of trusted command allowlists, relative to the home directory."
-value = ".anti-hall/trusted-command-allow.json"
-
-[command.edit_file_rel]
-doc = "The per-project edit allowlist file."
-value = ".anti-hall/edit-allow.json"
-
-[command.edit_list_key]
-doc = "The key of the edit allowlist file that holds the paths."
-value = "paths"
-
-[command.edit_trust_file_rel]
-doc = "The record of trusted edit allowlists, relative to the home directory."
-value = ".anti-hall/trusted-edit-allow.json"
-
-[command.audit_state_dir]
-doc = "The anti-hall state directory under the home directory."
-value = ".anti-hall"
-
-[command.audit_logs_dir]
-doc = "The log directory under the state directory."
-value = "logs"
-
-[command.audit_file]
-doc = "The audit log of allowlisted commands."
-value = "command-allow.ndjson"
-
-[command.realpath_max_links]
-doc = "How many symbolic links one real-path walk follows before it gives up (the walk of fs.realpathSync, which keeps every component's spelling)."
-value = 40
-
-[command.git_timeout_ms]
-doc = "How long a git question of the plain-push carve-out may take (command-guard.js: 5000 ms)."
-value = 5000
-unit = "ms"
-min = 100
-
-[command.background_script_interpreters]
-doc = "Interpreters of a background scratch script."
-value = ["python3", "node", "sh", "bash"]
-
-[command.background_script_safe_flags]
-doc = "Per interpreter, the valueless flags that may sit between the interpreter and a background scratch script (`python3 -I probe.py`); none takes a value, loads code or changes which file runs."
-value = { python3 = ["-I", "-B", "-u", "-E", "-s", "-S", "-O", "-OO", "-q"], node = ["--no-warnings", "--trace-warnings", "--enable-source-maps"] }
-
-[command.plain_read_git_kinds]
-doc = "classifyPlainGitChainSegment kinds that count as one read-only unit of a chain whose other units are whole read-only forms."
-value = ["log", "status", "show", "revparse"]
-
-[command.background_chain_delims]
-doc = "Delimiters a background scratch script chain may use."
-value = [";", "&&", "|", "end"]
-
-[command.jq_safe_flags]
-doc = "jq flags the narrow gcloud read accepts."
-value = ["-r", "-c", "-e", "-S", "-M", "--raw-output", "--compact-output", "--sort-keys", "--monochrome-output"]
-
-[command.jq_refused_words]
-doc = "jq words the narrow gcloud read refuses in a filter (environment, input and import access)."
-value = ["env", "input", "inputs", "input_filename", "import", "include"]
-
-[command.gcloud_sink_verbs]
-doc = "Sinks the narrow gcloud read may pipe into besides jq."
-value = ["tail", "head", "wc", "grep"]
-
-[command.gcloud_read_verbs]
-doc = "The gcloud verbs of the narrow read-only access."
-value = ["describe", "list", "get-iam-policy", "read"]
-
-[command.curl_bare_flags]
-doc = "Valueless curl flags of the token-authorized silent GET."
-value = ["--silent", "--show-error", "--fail"]
-
-[command.gcloud_token_vars]
-doc = "Variable names the gcloud token prefix may use."
-value = ["T", "TOKEN", "ACCESS_TOKEN", "GCLOUD_TOKEN"]
-
-[command.stash_global_value_opts]
-doc = "git global options that take a value, skipped to find the subcommand (git-stash guard)."
-value = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"]
-
-[command.stash_push_value_flags]
-doc = "git stash push flags that take a value."
-value = ["-m", "--message"]
-
-[command.stash_read_subs]
-doc = "git stash subcommands that never mutate."
-value = ["list", "show", "branch"]
-
-[command.stash_mutating_subs]
-doc = "git stash subcommands the guard blocks."
-value = ["push", "pop", "drop", "clear", "apply", "save"]
-
-[command.stash_marker_rel]
-doc = "The per-repository file that arms the stash guard, relative to the toplevel."
-value = ".anti-hall/protected-stashes"
-
-[command.file_read_verbs]
-doc = "Verbs that read file contents (the raw DevSwarm inbox read guard)."
-value = ["cat", "head", "tail", "less", "more", "od", "xxd", "strings", "nl", "grep", "sed", "awk"]
-
-[command.devswarm_root_rel]
-doc = "The DevSwarm state root under the home directory."
-value = ".anti-hall/devswarm"
-
-[command.devswarm_inbox_dir]
-doc = "The inbox directory under the DevSwarm root (a raw read is blocked)."
-value = "inbox"
-
-[command.devswarm_store_dir]
-doc = "The store directory under the DevSwarm root."
-value = "store"
-
-[command.store_deny_patterns]
-doc = "Paths under the store directory that are raw store files. A raw store read depends on the store module being present, so the engine defers it."
-value = ["^[a-z0-9-]{1,40}-[0-9a-f]{6}/devswarm\\.db$", "^[a-z0-9-]{1,40}-[0-9a-f]{6}/devswarm\\.db-(wal|shm|journal)$", "^[a-z0-9-]{1,40}-[0-9a-f]{6}/journal/[^/]+\\.ndjson$", "^[0-9a-fA-F]{8}/devswarm\\.db$", "^[0-9a-fA-F]{8}/devswarm\\.db-(wal|shm|journal)$", "^[0-9a-fA-F]{8}/journal/[^/]+\\.ndjson$", "^devswarm\\.db$", "^devswarm\\.db-(wal|shm|journal)$", "^journal/[^/]+\\.ndjson$"]
-
-[command.dsread_guard]
-doc = "The skip id and message id of the DevSwarm destructive-read guard."
-value = "devswarm-read-guard"
-
-[command.dssend_guard]
-doc = "The skip id of the DevSwarm native-send guard."
-value = "devswarm-send-guard"
-
-[command.hostcmd_guard]
-doc = "The skip id and message id of the host-command guard (a harness other than DevSwarm: its [guards] verb lists)."
-value = "host-command-guard"
-
-[command.mailbox_guard]
-doc = "The skip id of the subagent mailbox guard."
-value = "devswarm-subagent-mailbox-guard"
-
-[command.stash_guard]
-doc = "The skip id and message id of the git stash guard."
-value = "git-stash-guard"
-
-[command.msg_send_guard]
-doc = "The message id of the native-send block."
-value = "devswarm-mesh-only"
-
-[command.msg_send_what]
-doc = "Heading of the native-send block."
-value = "`hivecontrol workspace {kind}` is blocked."
-
-[command.msg_send_why]
-doc = "Why a native send is blocked."
-value = "anti-hall's shared mesh store is the only agent-initiated messaging transport."
-
-[command.msg_send_instead]
-doc = "What to do instead of a native send."
-value = "send the message through the DevSwarm mesh."
-
-[command.msg_send_override]
-doc = "The override of the native-send block."
-value = "set DISABLE_ANTIHALL_DEVSWARM=1 to disable this guard entirely"
-
-[command.msg_mailbox_guard]
-doc = "The message id of the mailbox block."
-value = "devswarm-mailbox"
-
-[command.msg_mailbox_what]
-doc = "Heading of the subagent mailbox block."
-value = "a helper tried to drain the DevSwarm mailbox."
-
-[command.msg_mailbox_why]
-doc = "Why a subagent may not touch the mailbox."
-value = "A subagent that acks or reads advances the shared cursor, so the main thread silently misses mail."
-
-[command.msg_mailbox_instead]
-doc = "What to do instead."
-value = "report back so the main agent can drain it."
-
-[command.msg_mailbox_allowed]
-doc = "What stays allowed."
-value = "`inbox count`, `inbox peek-primary`, `mesh read --peek`, plain `roster`."
-
-[command.msg_mailbox_override]
-doc = "The override of the mailbox block."
-value = "set ANTIHALL_ALLOW_SUBAGENT_MAILBOX=1 to disable this guard entirely"
-
-[command.msg_stash_what]
-doc = "Heading of the git stash block ({sub} is the subcommand, {scope} the next two texts)."
-value = "`git stash {sub}` is blocked for {scope}."
-
-[command.msg_stash_scope_subagent]
-doc = "Scope text for a subagent."
-value = "a subagent (workers must never touch the coordinator's working tree via stash)"
-
-[command.msg_stash_scope_armed]
-doc = "Scope text for an armed repository."
-value = "this repo (guard armed: .anti-hall/protected-stashes exists or ANTIHALL_STASH_GUARD=1)"
-
-[command.msg_stash_why]
-doc = "Why a stash is blocked."
-value = "A stash can swallow another agent's protected WIP (defect b08b26566b92)."
-
-[command.msg_stash_instead]
-doc = "What to do instead of a stash."
-value = "save the work in a WIP commit."
-
-[command.msg_stash_allowed]
-doc = "What stays allowed."
-value = "`git stash list` (read-only)."
-
-[command.msg_rawread_inbox_guard]
-doc = "The message id of the raw inbox read block."
-value = "devswarm-inbox-read"
-
-[command.msg_rawread_inbox_what]
-doc = "Heading of the raw inbox read block."
-value = "a shell read of the raw DevSwarm inbox file is blocked."
-
-[command.msg_rawread_inbox_why]
-doc = "Why a raw inbox read is blocked."
-value = "It bypasses the durable cursor, so messages get re-processed or skipped."
-
-[command.msg_rawread_inbox_instead]
-doc = "What to do instead of a raw inbox read."
-value = "read the inbox through the mesh CLI."
-
-[command.msg_rawread_override]
-doc = "The override of the raw read block."
-value = "set DISABLE_ANTIHALL_DEVSWARM=1 to disable this guard entirely"
-
-[command.msg_dsread_monitor_what]
-doc = "Heading of the monitor block."
-value = "`hivecontrol workspace monitor` is blocked."
-
-[command.msg_dsread_monitor_why]
-doc = "Why monitor is blocked."
-value = "It is a long-poll with no default timeout: it hangs the shell until a message arrives and consumes the queue."
-
-[command.msg_dsread_rm_what]
-doc = "Heading of the read-messages block."
-value = "`hivecontrol workspace read-messages` is blocked."
-
-[command.msg_dsread_rm_why]
-doc = "Why read-messages is blocked."
-value = "It mark-reads and drains the native queue, losing messages the durable inbox still needs."
-
-[command.msg_dsread_rm_allowed]
-doc = "What stays allowed."
-value = "`message-count` reflects the NATIVE queue only; a 0 does not mean nothing is pending."
-
-[command.msg_dsread_instead]
-doc = "What to do instead of a native read."
-value = "read the inbox through the mesh CLI."
-
-[command.msg_dsread_inbox_cmd_prefix]
-doc = "Added before the text above when a consumer-configured inbox command is set."
-value = "read via the configured ANTIHALL_DEVSWARM_INBOX_CMD, or "
-
-[command.msg_dsread_override]
-doc = "The override of the native read block."
-value = "set DISABLE_ANTIHALL_DEVSWARM=1 to disable the read-guard entirely"
-
-[command.msg_hostcmd_consuming_what]
-doc = "Heading of the consuming-read block of the host-command guard. {cmd} is the matched verb phrase."
-value = "`{cmd}` consumes the host's message queue."
-
-[command.msg_hostcmd_consuming_why]
-doc = "Why a consuming read is blocked."
-value = "It marks messages read, losing them from the durable inbox."
-
-[command.msg_hostcmd_destructive_what]
-doc = "Heading of the destructive block of the host-command guard. {cmd} is the matched verb phrase."
-value = "`{cmd}` is blocked."
-
-[command.msg_hostcmd_destructive_why]
-doc = "Why a destructive host command is blocked."
-value = "It removes or interrupts live work and cannot be undone."
-
-[command.msg_hostcmd_focus_what]
-doc = "Heading of the focus-steal block of the host-command guard. {cmd} is the matched verb phrase."
-value = "`{cmd}` is blocked."
-
-[command.msg_hostcmd_focus_why]
-doc = "Why a focus-stealing host command is blocked."
-value = "It pulls the host window to the front and interrupts the owner."
-
-[command.msg_hostcmd_interrupt_what]
-doc = "Heading of the interrupt block of the host-command guard (a [guards] interrupt verb run by a caller whose role is not in command.hostcmd_interrupt_roles). {cmd} is the matched verb phrase."
-value = "`{cmd}` is blocked for this agent."
-
-[command.msg_hostcmd_interrupt_why]
-doc = "Why an interrupting host command is blocked for a caller whose role is not in command.hostcmd_interrupt_roles."
-value = "It cuts or steers another session's running turn (the Primary's or the owner's); an interrupt is a human action."
-
-[command.msg_hostcmd_interrupt_instead]
-doc = "What to do instead of a blocked interrupting host command."
-value = "send it as agent mail without the interrupt flag so it queues, or ask the owner to interrupt."
-
-[command.msg_hostcmd_typed_what]
-doc = "Heading of the typed-send block of the host-command guard (a [guards] typed_send verb, #1450). {cmd} is the matched verb phrase."
-value = "`{cmd}` types into another agent's chat; agents use agent mail."
-
-[command.msg_hostcmd_typed_why]
-doc = "Why an agent may not type into another agent's chat."
-value = "Typed text waits behind the whole turn; agent mail reaches a running agent."
-
-[command.msg_hostcmd_typed_instead]
-doc = "The order of the typed-send block, on its own line: the exact mail command. Placeholders: {to} (the recipient of the refused command, or hostcmd_typed_to), {on} (hostcmd_typed_on for a paired server, else empty). handoff and question wake the recipient; the default type (status) does not."
-value = 'Do now: orca orchestration send --to {to}{on} --type handoff --subject "<topic>" --body "<your message>"'
-
-[command.hostcmd_typed_to]
-doc = "The {to} of msg_hostcmd_typed_instead when the refused command names its recipient in a way the guard cannot read (a variable, none)."
-value = "orca_session_id:<chat id>"
-
-[command.hostcmd_typed_on]
-doc = "The {on} of msg_hostcmd_typed_instead. Placeholder: {server} (the value of a hostcmd_typed_server_flag)."
-value = " --on {server}"
-
-[command.hostcmd_typed_to_flag]
-doc = "The flag of a typed_send verb that names its recipient; without it the first free word does."
-value = "--id"
-
-[command.hostcmd_typed_server_flag]
-doc = "The flag of a typed_send verb that names a paired server."
-value = "--environment"
-
-[command.hostcmd_typed_local]
-doc = "Values of hostcmd_typed_server_flag that mean this computer."
-value = ["", "local"]
-
-[command.hostcmd_typed_word_re]
-doc = "A recipient or server the guard copies into the order; anything else (a shell expansion) is replaced by the placeholder."
-value = '^[A-Za-z0-9_.:-]+$'
-
-[command.hostcmd_interrupt_roles]
-doc = "The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed). Ships empty: until #1141/#1173 make the Primary role trustworthy (a child that cd's into the main checkout resolves as Primary), no agent may interrupt, and it stays a human action."
-value = []
-
-[command.msg_hostcmd_consuming_instead]
-doc = "What to do instead of a blocked consuming read of the host's queue."
-value = "read the inbox through the mesh CLI, or add the host's peek flag (a bare flag, placed before any `--`)."
-
-[command.msg_hostcmd_consuming_instead_peek]
-doc = "msg_hostcmd_consuming_instead on a host with a command.hostcmd_peek_hint (Orca), also for an entry that names a flag: the one consuming form the guard accepts, the caller's own mailbox (without --terminal it is the caller's). It must stay short enough to be shown beside the details link (T-1170); the rest is in msg_hostcmd_consuming_detail_peek."
-value = "run `orca orchestration check --json --full` by itself, no `cd ... &&` first."
-
-[command.msg_hostcmd_consuming_detail_peek]
-doc = "Saved-details line beside msg_hostcmd_consuming_instead_peek: how that command must be run, and the safe form for any other mailbox. {peek} is that safe command."
-value = "Run it with no pipe, redirect or variable, and act on every message it returns. To look without consuming: `{peek}`."
-
-[command.msg_hostcmd_flagged_detail_peek]
-doc = "Saved-details line before msg_hostcmd_consuming_detail_peek when the matched entry names a flag (such as --ack)."
-value = "Drop the flag that marks messages handled."
-
-[command.hostcmd_peek_hint]
-doc = "Per serving harness (ah.harness.name()): the safe, non-consuming read of its queue shown in a consuming-read block (defect 9be3c57d6d39). {target} is the mailbox the blocked command named (command.hostcmd_peek_target; nothing when it named none, so the hint never reads another mailbox than the one asked for), {timeout_ms} is the wait bound read from the harness op named by command.hostcmd_peek_timeout."
-value = { orca = "orca orchestration check{target} --peek --wait --timeout-ms {timeout_ms} --json" }
-
-[command.hostcmd_peek_hint_named]
-doc = "Per serving harness: the peek guidance when the blocked command named a mailbox that command.hostcmd_peek_hint cannot restate (a variable, a value needing quoting): the same peek, told to keep that mailbox option, never the default inbox. {flag} is the flag of command.hostcmd_peek_target, {timeout_ms} as in command.hostcmd_peek_hint."
-value = { orca = "orca orchestration check <your original {flag} option> --peek --wait --timeout-ms {timeout_ms} --json" }
-
-[command.hostcmd_peek_target]
-doc = "Per serving harness: the flag by which a consuming read names the mailbox it reads, `bare` the shape of a value that needs no shell quoting (any other value is not carried over), and `format` how the peek hint (command.hostcmd_peek_hint {target}) states it, `{value}` the value."
-value = { orca = { flag = "--terminal", bare = "^[A-Za-z0-9_.:-]+$", format = " --terminal {value}" } }
-
-[command.hostcmd_peek_timeout]
-doc = "Where {timeout_ms} of command.hostcmd_peek_hint comes from: the serving harness op `op` and its `defaults` entry `arg` (Orca: harness/orca.toml [ops.\"msg.watch\"] defaults.timeout_ms), so the hint and the watcher share one configured value."
-value = { op = "msg.watch", arg = "timeout_ms" }
-
-[command.msg_hostcmd_flagged_instead]
-doc = "What to do instead of a blocked consuming read whose matched entry names a flag (such as --ack): a peek flag does not lift it."
-value = "drop the flag that marks messages handled and read the inbox through the mesh CLI."
-
-[command.msg_hostcmd_destructive_instead]
-doc = "What to do instead of a blocked destructive host command."
-value = "leave live work running; ask the owner before removing or interrupting it."
-
-[command.hostcmd_entry_msgs]
-doc = "Per matched host-command entry (the verb phrase of a [guards] list), its own block text in place of the generic one of its kind: `what`, `why`, `instead`, and `instead_none` when the command names no workspace. `worktree rm` is the removal of a workspace checkout: the Primary closes a finished one through the engine's workspace archive verb, which reads its state and removes it only when it is safe, so the block is an order with that command, never `ask the owner`. `terminal close`: a Code Mode worker's tab is closed by `ah-engine agents stop <id>` (the owner, or the proven Primary that spawned an idle worker), which also closes its record; the hook cannot prove the Primary, so the raw close stays blocked. `arg_flags` name the flag whose value fills {arg}; `arg_map` rewrites it first (pattern, replacement): a full workspace id becomes its shorter `path:` form. Keep `instead` within the 115-character inline action limit, or the message shows only a pointer to a saved file (which holds the full command). {cmd} is the matched phrase."
-value = { "terminal close" = { what = "`{cmd}` is blocked.", why = "A raw close skips the engine's checks and leaves a Code Mode worker's record open, so its checkout cannot be archived.", instead = "for a Code Mode worker you spawned: ah-engine agents stop <worker id>; any other terminal: ask the owner." }, "worktree rm" = { what = "`{cmd}` is not the way to close a workspace.", why = "A raw removal does not check that the checkout is clean, pushed and idle, and does not save its ignored files.", instead = "ah-engine workspace archive --id {arg}", instead_none = "ah-engine workspace list, then ah-engine workspace archive --id with the id of that workspace", arg_flags = ["--worktree"], arg_map = [["^(?:id:)?[^:/ ]+::(?=/)", "path:"]], arg_bare = "^[A-Za-z0-9_./:@%+=,-]+$" } }
-
-[command.msg_hostcmd_focus_instead]
-doc = "What to do instead of a blocked focus-stealing host command."
-value = "work headless; ask the owner before bringing a host window to the front."
-
-[command.hostcmd_false_values]
-doc = "Values that turn a `--flag=value` off (`--peek=false` is not a peek). Compared lowercase."
-value = ["false", "0", "no", "off", ""]
-
-[command.msg_hostcmd_override]
-doc = "The override of the host-command block."
-value = "skip the host-command guard only on the owner's explicit instruction"
-
-# ---- settings the main-thread decision reads ---------------------------------------------------------------------------
-
-[command.allow_subagent_mailbox_setting]
-doc = "Allow subagent mailbox verbs. a one-off allow of the subagent mailbox verbs (default off)."
-value = { section = "guards", key = "allowSubagentMailbox", type = "boolean", env = "ANTIHALL_ALLOW_SUBAGENT_MAILBOX", aliases = [], option = "guards_allow_subagent_mailbox", default = false }
-
-[command.stash_guard_setting]
-doc = "arms the git stash guard for every repository (default off)."
-value = { section = "guards", key = "stashGuard", type = "boolean", env = "ANTIHALL_STASH_GUARD", aliases = [], option = "guards_stash_guard", default = false }
-
-[command.inbox_cmd_setting]
-doc = "devswarm.inboxCmd: a consumer-configured command to read pending mesh messages (no default)."
-value = { section = "devswarm", key = "inboxCmd", env = "ANTIHALL_DEVSWARM_INBOX_CMD", aliases = [], option = "devswarm_inbox_cmd", default = "" }
-
-[command.setting_allow_read_only_verify]
-doc = "the bounded single-target verification allowance (default on)."
-value = { section = "guards", key = "allowReadOnlyVerify", type = "boolean", env = "ANTIHALL_ALLOW_READ_ONLY_VERIFY", aliases = [], option = "guards_allow_read_only_verify", default = true }
-
-[command.setting_allow_read_only_verify_scripts]
-doc = "the script form of that allowance (default on)."
-value = { section = "guards", key = "allowReadOnlyVerifyScripts", type = "boolean", env = "ANTIHALL_ALLOW_READ_ONLY_VERIFY_SCRIPTS", aliases = [], option = "guards_allow_read_only_verify_scripts", default = true }
-
-[command.setting_project_command_allow]
-doc = "the per-project command allowlist (default on)."
-value = { section = "guards", key = "projectCommandAllow", type = "boolean", env = "ANTIHALL_PROJECT_COMMAND_ALLOW", aliases = [], option = "guards_project_command_allow", default = true }
-
-[command.setting_allow_plain_push]
-doc = "the plain git push chain allowance (default on)."
-value = { section = "guards", key = "allowPlainPush", type = "boolean", env = "ANTIHALL_ALLOW_PLAIN_PUSH", aliases = [], option = "guards_allow_plain_push", default = true }
-
-[command.setting_allow_bg_scratch]
-doc = "Allowance for background scratch scripts (default on)."
-value = { section = "guards", key = "allowBackgroundScratchScripts", type = "boolean", env = "ANTIHALL_ALLOW_BACKGROUND_SCRATCH_SCRIPTS", aliases = [], option = "guards_allow_background_scratch_scripts", default = true }
-
-[command.setting_allow_gcloud_reads]
-doc = "the narrow read-only Google Cloud access (default on)."
-value = { section = "guards", key = "allowGcloudReads", type = "boolean", env = "ANTIHALL_ALLOW_GCLOUD_READS", aliases = [], option = "guards_allow_gcloud_reads", default = true }
-
-[command.setting_bash_edit_parity]
-doc = "edit-guard's verdict applied to Bash writes (default on)."
-value = { section = "guards", key = "bashEditParity", type = "boolean", env = "ANTIHALL_BASH_EDIT_PARITY", aliases = [], option = "", default = true }
-
-[command.setting_project_edit_allow]
-doc = "the per-project edit allowlist (default on)."
-value = { section = "guards", key = "projectEditAllow", type = "boolean", env = "ANTIHALL_PROJECT_EDIT_ALLOW", aliases = [], option = "guards_project_edit_allow", default = true }
-
-[command.eg_allow_setting]
-doc = "extra file globs edit-guard allows (comma or colon separated, empty by default)."
-value = { section = "guards", key = "editGuardAllow", env = "ANTIHALL_EDIT_GUARD_ALLOW", aliases = [], option = "guards_edit_guard_allow", default = "" }
-
-[command.tier_repos_setting]
-doc = "jev.dispatchTierNoWorkspaceRepos: repositories where workspaces are off-limits (comma separated, empty by default)."
-value = { section = "jev", key = "dispatchTierNoWorkspaceRepos", env = "ANTIHALL_JEV_DISPATCH_TIER_NO_WORKSPACE_REPOS", aliases = [], option = "", default = "" }
-
-[command.tier_detect_setting]
-doc = "jev.dispatchTierDetectNoWorkspaces: also read CLAUDE.md and AGENTS.md for the no-workspaces rule (default on)."
-value = { section = "jev", key = "dispatchTierDetectNoWorkspaces", type = "boolean", env = "ANTIHALL_JEV_DISPATCH_TIER_DETECT_NO_WORKSPACES", aliases = [], option = "", default = true }
-
-[command.tier_text_setting]
-doc = "devswarm.dispatchTierText: the DevSwarm Primary dispatch-tier text (default on)."
-value = { section = "devswarm", key = "dispatchTierText", type = "boolean", env = "ANTIHALL_DEVSWARM_DISPATCH_TIER_TEXT", aliases = [], option = "", default = true }
-
-[command.tier_doc_files]
-doc = "The repository docs searched for the no-workspaces rule."
-value = ["CLAUDE.md", "AGENTS.md"]
-
-[command.tier_doc_levels]
-doc = "How many directory levels the no-workspaces search climbs."
-value = 8
-
-[command.eg_default_allow]
-doc = "Files and globs edit-guard always allows."
-value = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude/**", ".omc/**", ".anti-hall/**", "**/.anti-hall/history/**", "**/.anti-hall/dogfood/**", "PLAN.md", "plan.md", "STATE.json", "**/.claude/projects/**/memory/**"]
-
-[command.eg_home_allow]
-doc = "Globs, relative to the home directory and written in lower case (paths are folded), that edit-guard allows from any working directory: a narrow named list inside the host's configuration folder (the global instructions file and its variants such as CLAUDE.shareable.md, the memory, the skills and the agents), which the global rule lets the main thread write directly (GH #783), and the anti-hall dogfood inbox (.anti-hall/dogfood-inbox.ndjson), which every agent may always append a report to. Never the whole folder: plugin code and the usage cache live in it. Empty = none."
-value = [".claude/claude.md", ".claude/claude.*.md", ".claude/projects/*/memory/**", ".claude/skills/**", ".claude/agents/**", ".anti-hall/dogfood-inbox.ndjson"]
-
-[command.eg_home_deny_globs]
-doc = "Globs, relative to the home directory, that command.eg_home_allow never reaches, checked first: the installed plugins (their rules, their logic and the usage cache read by the usage relief), and the host's settings and hook configuration under any name."
-value = [".claude/plugins/**", ".claude/settings*.json", ".claude/**/settings*.json", ".claude/hooks.json", ".claude/**/hooks.json"]
-
-[command.eg_home_deny_files]
-doc = "File names (lower case) that command.eg_home_allow never reaches: the host's settings and hook configuration."
-value = ["settings.json", "settings.local.json", "hooks.json"]
-
-[command.eg_project_deny_segments]
-doc = "Path segments the per-project edit allowlist never reaches."
-value = [".git", ".anti-hall", ".claude", ".codex", ".husky", ".githooks"]
-
-[command.eg_hooks_file]
-doc = "A file with this name is never allowed by the per-project edit allowlist."
-value = "hooks.json"
-
-[command.eg_claude_dir]
-doc = "The host's configuration directory under the home directory."
-value = ".claude"
-
-[command.eg_edit_allow_file]
-doc = "The repository-relative path of the edit allowlist, which no one edits through the guard."
-value = ".anti-hall/edit-allow.json"
-
-[command.eg_plans_rel]
-doc = "The host's plan directory under the home directory."
-value = ".claude/plans"
-
-[command.eg_plan_mode]
-doc = "The permission mode in which non-source files may be edited."
-value = "plan"
-
-[command.git_branch_argv]
-doc = "The git arguments that print the current branch (plain-push carve-out)."
-value = ["symbolic-ref", "--short", "HEAD"]
-
-[command.mailbox_flag_skip]
-doc = "Regex source: optional flags (with an optional value each) before a ah-engine mesh verb."
-value = "(?:-\\S+(?:\\s+[^-\\s]\\S*)?\\s+)*"
-
-[command.mailbox_js_prefix]
-doc = "Regex source: an invocation of the old devswarm.js shim CLI (kept so the guard still recognises it)."
-value = "(?:node\\s+)?(?:\\S*[\\\\/])?scripts[\\\\/]devswarm\\.js"
-
-[command.cd_contexts_max]
-doc = "Most working-directory possibilities kept per segment after a cd."
-value = 8
-
-[command.classify_push_subs]
-doc = "git subcommands that label a block a remote push."
-value = ["push"]
-
-[command.pull_light_flags]
-doc = "The only flags a `git pull --ff-only` may carry to stay light in the main thread (it fast-forwards the local branch and nothing else). Any other flag (--squash, --autostash, --no-commit, a rebase, prune or force flag, an unknown one) makes the pull heavy; --ff-only itself must be present."
-value = ["--ff-only", "--quiet", "--verbose", "-q", "-v"]
-
-[command.pull_light_short]
-doc = "The letters a bundled short flag of a light `git pull --ff-only` may hold (-qv); any other letter or a digit makes the pull heavy."
-value = ["q", "v"]
-
-[command.classify_pull_subs]
-doc = "git subcommands that label a block a remote pull or fetch."
-value = ["pull", "fetch"]
-
-[command.port_max]
-doc = "Largest TCP port a URL may carry."
-value = 65535
-
-[command.port_digits_max]
-doc = "Most digits a URL port may have."
-value = 5
-
-# ---- the command classifier and the scripted decision -------------------------------------------
-
-[command.git_global_flag_opts]
-doc = "git global options without a value, skipped to find the subcommand."
-value = ["--no-pager", "-p", "-P", "--paginate", "--bare", "--no-replace-objects", "--literal-pathspecs", "--no-optional-locks"]
-
-[command.git_always_work]
-doc = "git subcommands that always count as work for the coordinator work window."
-value = ["commit", "am", "revert", "merge", "rebase", "cherry-pick", "reset", "push", "pull", "restore", "rm", "mv"]
-
-[command.git_tag_value_flags]
-doc = "git tag options that take a value."
-value = ["-m", "--message", "-F", "--file", "-u", "--local-user", "--cleanup", "--sort", "--format", "--trailer"]
-
-[command.script_shells]
-doc = "Shells whose script run counts as work."
-value = ["sh", "bash", "zsh", "dash"]
-
-[command.script_interpreters]
-doc = "Interpreters whose script-file run is classified."
-value = ["sh", "bash", "zsh", "dash", "node", "python", "python3", "ruby", "perl"]
-
-[command.script_not_a_run_flag]
-doc = "Per interpreter family, the flag pattern that means the command is not a script-file run: inline code, module, syntax check or stdin."
-value = { shell = '^-[A-Za-z]*[cns]', python = '^-[A-Za-z]*[cm]', node = '^(?:-[A-Za-z]*[epc]|--(?:eval|print|check|interactive)(?:=|$))', rubyperl = '^-[A-Za-z]*[eEc]' }
-
-[command.script_value_flags]
-doc = "Per interpreter family, the options whose next word is their value, not the script. python's -I (isolated mode) takes no value: read as one it made the inline code of 'python3 -I -c ...' the script file, and a $VAR in that code an unresolvable script run, counted as work (#900). -I is a value option only of perl and ruby."
-value = { shell = ["-o", "+o", "-O", "+O"], python = ["-W", "-X"], node = ["-r", "--require", "--import", "--loader", "--experimental-loader"], rubyperl = ["-I", "-r"] }
-
-[command.binary_magics]
-doc = "The first four bytes (hex) of a file that is a compiled binary, not a text script."
-value = ["7f454c46", "feedface", "feedfacf", "cafebabe", "cffaedfe", "cefaedfe", "bebafeca"]
-
-[command.home_managed_dirs]
-doc = "Directories under the home directory that hold managed tool installs: a script run from there is not work."
-value = [".nvm", ".pyenv", ".rbenv", ".cargo/bin", ".volta", ".asdf", "go/bin", ".dotnet/tools", ".bun/bin"]
-
-[command.home_personal_dirs]
-doc = "Directories under the home directory that hold personal tools: an old script run from there is not work."
-value = [".local/bin", "Library", ".claude/plugins"]
-
-[command.anti_hall_cli_patterns]
-doc = "Segments that run anti-hall's own CLI (the plugin-relative old devswarm.js shim entry, still recognised; the stable launchers are built from the request's home directories)."
-value = ['(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*node\s+(?:\S*[\\/])?scripts[\\/]devswarm\.js(?=\s|$)']
-
-[command.tier_doc_pattern]
-doc = "The rule in a repository's CLAUDE.md or AGENTS.md that opts the repository out of workspaces."
-value = '(?i)no\s+workspaces?\s+for\s+real\s+work'
-
-[command.plugin_walk_levels]
-doc = "How many directory levels above a script the plugin-manifest search climbs to tell a script of the anti-hall plugin."
-value = 16
-min = 1
-
-[command.git_status_timeout_ms]
-doc = "How long the `git status` question about a script file may take (command-guard.js gitCleanTracked: 2000 ms)."
-value = 2000
-unit = "ms"
-min = 100
-
-[command.name_segment_setting]
-doc = "Name the heavy segment in command blocks. Off switch (guards.commandNameSegment, default on): a heavy-command block in a chain names the heavy segment and says the other segments are fine to run on their own."
-value = { section = "guards", key = "commandNameSegment", type = "boolean", env = "ANTIHALL_COMMAND_NAME_SEGMENT", aliases = [], option = "", default = true }
-
-[command.segment_label_max]
-doc = "Longest text (characters) of the named heavy segment; a longer one is cut (the visible block text holds 115 characters)."
-value = 24
-min = 8
-
-[command.segment_ellipsis]
-doc = "Appended to a cut segment."
-value = "..."
-
-
-[command.msg_heavy_segment]
-doc = "Added to the heavy-command block of a chain; {seg} is the heavy segment (whitespace collapsed, cut), {n} the number of other segments. The block is all-or-nothing: the hook cannot run part of a command."
-value = " Heavy: {seg}. The other {n} are fine alone."
-
-[metric.command_heavy_segment_named]
-doc = "Heavy-command blocks of a chain that named the heavy segment and said the other segments are fine to run on their own."
-value = { kind = "counter", unit = "blocks", labels = ["kind"] }
-
-[command.codex_worker_mail]
-doc = "Mail sent with a parent chat id would falsely identify a worker as that chat. Only an Orca lead may use its inherited session sender."
-value = { verbs = ["orchestration send", "orchestration reply", "orchestration dispatch"], what = "This Codex worker inherited an Orca chat sender.", why = "Mail would appear under the launching chat’s identity.", instead = "Return the result to the lead. Launch workers with ORCA_AGENT_SESSION_ID unset and use a separate Orca chat for an independent sender." }
 |AH-END

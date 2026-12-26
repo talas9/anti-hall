@@ -41,7 +41,9 @@ fn never_routine_words_keep_a_flagship_spawn_off_haiku_routing() {
 #[test]
 fn security_and_durability_work_keeps_its_flagship() {
     // T-1189: cryptography and data-durability work is never routine
-    for prompt in ["install nothing, run tests of the encryption layer", "build the durability harness", "run tests for the key exchange", "build a data-loss repro"] {
+    for prompt in
+        ["install nothing, run tests of the encryption layer", "build the durability harness", "run tests for the key exchange", "build a data-loss repro"]
+    {
         let (code, out) = route(&spawn(Some("opus"), "", prompt), &[]);
         assert_eq!(code, 0, "{prompt}: {out}");
         assert!(!out.contains("flagship"), "{prompt}: {out}");

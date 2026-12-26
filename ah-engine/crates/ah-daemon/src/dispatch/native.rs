@@ -122,6 +122,11 @@ pub(crate) fn sheds(check: &str, guard_event: bool, shedding: bool) -> bool {
         && shed_tier(check) == crate::defaults::text("diagnostics.shed_tier_optional")
 }
 
+/// Whether a block of `check` is the whole answer of its event (`dispatch.exclusive_checks`; an older plugin names none).
+fn exclusive(check: &str) -> bool {
+    crate::defaults::raw_if_shipped("dispatch.exclusive_checks").is_some_and(|v| v.strings().contains(&check))
+}
+
 /// The shed tier of `check`: its row in `diagnostics.shed_tier_by_check`, else `diagnostics.shed_tier_default`.
 pub(crate) fn shed_tier(check: &str) -> &'static str {
     crate::defaults::raw("diagnostics.shed_tier_by_check")
@@ -335,7 +340,14 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
             crate::load::note_check_cpu(crate::limits::thread_cpu_us().saturating_sub(cpu_before));
             observe(e, &a, started.elapsed().as_micros() as u64);
         }
+        // a block of an exclusive check is the whole answer: the later checks answer quietly without running
+        let alone = matches!(&a, Answer::Decided(r, _) if is_block(r)) && exclusive(check);
         out.push((e.id.clone(), a));
+        if alone {
+            out.extend(entries.iter().skip(i + 1).map(|x| (x.id.clone(), Answer::Decided(HookResult::quiet(&x.id), Vec::new()))));
+            notice = None;
+            break;
+        }
     }
     if let Some(entry) = notice {
         upfront_notice(meta, p, &mut out, entry, observe);
@@ -1213,6 +1225,53 @@ mod tests {
         (got, reasons.into_inner(), took)
     }
 
+    /// T-1207: a whole request past its deadline, as Claude and as Codex send it: the guards of a deploy script run by a relative path
+    /// still give their own answer, those of a harmless script are cut. The guards' answers are the test's own (held calls), so this
+    /// shows that they run, not what the shipped guards say about the command.
+    #[test]
+    fn past_the_deadline_the_guards_of_a_relative_deploy_script_still_answer() {
+        let dir = crate::testkit::TempDir::new("late-relative");
+        std::fs::create_dir_all(dir.0.join("tools")).unwrap();
+        std::fs::write(dir.0.join("tools/run.sh"), "firebase deploy --only functions\n").unwrap();
+        std::fs::write(dir.0.join("tools/look.sh"), "echo ok\n").unwrap();
+        let event = "PreToolUse";
+        let late = crate::deadline::ceiling_ms(event) + crate::defaults::num("diagnostics.deadline_grace_cap_ms") + 1000;
+        let scan = std::time::Duration::from_millis(20);
+        let guards = ["git-guard", "command-guard"];
+        for host in ["claude", "codex"] {
+            let m = Meta {
+                host: host.into(),
+                env: crate::reqenv::RequestEnv::from_pairs([("HOME", dir.0.to_str().unwrap()), ("PATH", "/usr/bin:/bin")]),
+                only: Some(guards.map(String::from).to_vec()),
+                ..meta()
+            };
+            let run = |script: &str| {
+                let mut p = json!({"session_id": format!("s-1207-{host}"), "cwd": dir.0, "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": format!("bash tools/{script}")}});
+                if host == "codex" {
+                    p["turn_id"] = "turn".into();
+                    p["model"] = "gpt".into();
+                }
+                crate::script::hold::set(&[("git", scan, Some(r#"{"block":"git verdict"}"#)), ("command", scan, Some(r#"{"block":"command verdict"}"#))]);
+                crate::deadline::begin(std::time::Instant::now() - std::time::Duration::from_millis(late));
+                crate::deadline::set_event(event);
+                let reasons = std::cell::RefCell::new(Vec::new());
+                let got = evaluate(&m, &p, &|_| false, &|e, _, _| {
+                    if let Some(r) = crate::budget::take_drop_reason() {
+                        reasons.borrow_mut().push(format!("{}:{r}", e.id));
+                    }
+                });
+                crate::deadline::end();
+                crate::script::hold::set(&[]);
+                (got, reasons.into_inner())
+            };
+            let (got, reasons) = run("run.sh");
+            assert!(guards.iter().all(|id| blocks(&got, id)) && reasons.is_empty(), "{host}: {got:?}, {reasons:?}");
+            let (got, reasons) = run("look.sh");
+            assert!(!guards.iter().any(|id| blocks(&got, id)), "{host}: a harmless script is let through: {got:?}");
+            assert_eq!(reasons, guards.map(|id| format!("{id}:hard_deadline")), "{host}");
+        }
+    }
+
     fn blocks(got: &[(String, Answer)], id: &str) -> bool {
         got.iter().any(|(i, a)| i == id && matches!(a, Answer::Decided(r, _) if r.code == Some(2)))
     }
@@ -1236,6 +1295,33 @@ mod tests {
         let cuts = CUT_LINES.with(|l| l.borrow().clone());
         assert!(blocks(&got, "command-guard"), "cap at 80 ms: {cap:?}, drops: {reasons:?}, cuts: {cuts:?}");
         assert!(blocks(&got, "broad-kill-guard"), "the later guard must answer too: {reasons:?}");
+    }
+
+    /// The engine's own trigger prompt is answered by the recap alone: no later check runs, is observed or adds text.
+    #[test]
+    fn a_block_of_the_clear_recap_is_the_whole_answer_on_both_hosts() {
+        let p = json!({"session_id": "s-1205", "cwd": "/", "hook_event_name": "UserPromptSubmit", "prompt": "please fix the lamp"});
+        let block = r#"{"exact":{"code":0,"out":"{\"decision\":\"block\",\"reason\":\"the kettle is teal\"}\n","err":""}}"#;
+        for host in ["claude", "codex"] {
+            let m = Meta { host: host.into(), event: "UserPromptSubmit".into(), ..meta() };
+            let entries = table::select(host, "UserPromptSubmit", &p, None);
+            assert_eq!(entries[0].id, "clear-recap", "{host}: listed first");
+            assert!(entries.len() > 3, "{host}");
+            let run = |verdict| {
+                crate::script::hold::set(&[("clear-recap", std::time::Duration::ZERO, Some(verdict))]);
+                let seen = std::cell::RefCell::new(Vec::new());
+                let got = evaluate_checks(&m, &p, &|_| false, &|e, _, _| seen.borrow_mut().push(e.id.clone()));
+                crate::script::hold::set(&[]);
+                (got, seen.into_inner())
+            };
+            let (got, seen) = run(block);
+            assert_eq!(seen, ["clear-recap"], "{host}");
+            assert!(matches!(&got[0].1, Answer::Decided(r, _) if is_block(r) && r.out.contains("teal")), "{host}: {got:?}");
+            assert_eq!(got.len(), entries.len(), "{host}: every entry is answered");
+            assert!(got[1..].iter().all(|(id, a)| *a == Answer::Decided(HookResult::quiet(id), Vec::new())), "{host}: {got:?}");
+            // the same prompt that is not the trigger: the later checks do run
+            assert!(run(r#""allow""#).1.len() > 1, "{host}");
+        }
     }
 
     #[test]

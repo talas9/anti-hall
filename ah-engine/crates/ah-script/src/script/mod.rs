@@ -1098,7 +1098,13 @@ pub fn set_check_call(payload: &Value) {
     CALL_CWD.with(|c| *c.borrow_mut() = payload.get("cwd").and_then(Value::as_str).map(str::to_string));
     let call = payload.get("tool_name").map(|t| {
         let subagent = crate::roles::subagent_payload(payload);
-        serde_json::json!({"tool_name": t, "tool_input": payload.get("tool_input").cloned().unwrap_or(Value::Null), "subagent": subagent})
+        let mut call = serde_json::json!({"tool_name": t, "tool_input": payload.get("tool_input").cloned().unwrap_or(Value::Null), "subagent": subagent});
+        // T-1207: the hold reader finds a script run by a relative path from this directory; without it a deploy run that way
+        // read as a plain read, so its guards were cut at the deadline and the call passed unchecked
+        if let Some(dir) = crate::capcore::call_dir(defaults::raw("dispatch.capacity_hold"), payload) {
+            call[crate::capcore::shipped_cwd_field()] = dir.into();
+        }
+        call
     });
     CALL.with(|c| *c.borrow_mut() = call);
 }

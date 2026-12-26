@@ -537,7 +537,7 @@ value = [
 [swarm_guard.re_checkout_place]
 doc = "JavaScript regex sources (case-insensitive): statements of a spawn's working place (Repo:, cwd, cd, work in), each ending in the path. The git toplevel of an existing path (a submodule, a nested worktree) is the checkout the spawn writes in."
 value = [
-  '''(?:\b(?:repo(?:sitory)?|checkout)\s*:|\b(?:cwd(?:\s+is)?|cd(?:\s+into)?|work(?:ing)?\s+(?:only\s+)?(?:in|inside|from)|working\s+dir(?:ectory)?)\s*[:=]?)\s*[\x60'"]?(?:~|\.{1,2})?/?[\w.][^\s\x60'",;)]*''',
+  '''(?:\b(?:repo(?:sitory)?|checkout)\s*:|(?:^|[.;!\n]\s*)your\s+(?:own\s+)?(?:repo(?:sitory)?|checkout)\s*[,(]\s*(?:work|stay|edit|commit)\s+(?:only\s+)?(?:there|here)\)?\s*:|\b(?:cwd(?:\s+is)?|cd(?:\s+into)?|work(?:ing)?\s+(?:only\s+)?(?:in|inside|from)|working\s+dir(?:ectory)?)\s*[:=]?)\s*[\x60'"]?(?:~|\.{1,2})?/?[\w.][^\s\x60'",;)]*''',
 ]
 
 [swarm_guard.re_checkout_foreign]

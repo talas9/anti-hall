@@ -1,7 +1,7 @@
 //! Read-only guard projections. Cache the tracker seeds and dated transcript facts,
 //! never the verdict, child completion evidence or time-dependent liveness.
 //! Readers own immutable snapshots. No cache lock covers a file read or a scan.
-use super::{Agent, Env, State, facts, kind_name, lim, live, pth};
+use super::{Agent, Env, ScriptEdits, State, facts, kind_name, lim, live, pth};
 use crate::defaults;
 use crate::mem::{BoundedCache, Spec};
 use std::collections::{BTreeMap, BTreeSet};
@@ -183,6 +183,7 @@ fn refresh(env: &Env, seed: &Agent, registration: live::Registration, old: Optio
         live::codex_state_with_tail(env, &mut a, mtime as u64, rollout.as_deref());
         rollout.is_some()
     } else {
+        a.script_edits = ScriptEdits::Skip; // this copy is never saved: the tick reads the same lines from its own offset and counts them
         facts::ingest_open(&mut a, env.now_ms, &file, stamp.len)
     };
     let readable = codex || a.transcript_complete;

@@ -4659,7 +4659,7 @@ fn a_direct_child_stop_without_a_root_option_still_requires_a_report() {
     }));
     let got = golden::run_case("devswarm-child-gate", &case, 1).expect("a shipped gate");
     let Some(Verdict::Exact(out)) = got else { panic!("a child must report: {got:?}") };
-    assert!(out.out.contains("workspace duty unfinished: no heartbeat or report sent"), "{}", out.out);
+    assert!(out.out.contains("workspace duty unfinished: for 15 min no heartbeat or report sent"), "{}", out.out);
     let details = std::fs::read_to_string(format!("{}/.anti-hall/block-details/devswarm-child-gate-direct-stop.md", case.home)).unwrap();
     assert!(details.contains("Heartbeat: before you stop") && details.contains("ah-engine mesh"), "{details}");
     assert!(!out.out.contains("devswarm.js"), "{}", out.out);
@@ -4688,7 +4688,7 @@ fn a_child_gate_honours_the_latest_heartbeat_of_this_child() {
     let fresh = gate("b-1", -300_000);
     assert!(!fresh.contains("no heartbeat or report sent"), "a heartbeat 5 min old is a report: {fresh}");
     let stale = gate("b-1", -1_000_000);
-    assert!(stale.contains("workspace duty unfinished: no heartbeat or report sent"), "older than cg_report_fresh_ms: {stale}");
+    assert!(stale.contains("workspace duty unfinished: for 15 min no heartbeat or report sent"), "older than cg_report_fresh_ms: {stale}");
     let other = gate("b-2", -300_000);
     assert!(other.contains("no heartbeat or report sent"), "a record under another id: {other}");
 }
@@ -6513,6 +6513,47 @@ mod afk_mode {
             assert_eq!(track(p), Some(Some(Verdict::Allow)), "{p}");
         }
         assert_ne!(track("add a retry to the uploader and open a PR"), Some(Some(Verdict::Allow)), "an owner request is still tracked");
+        crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    }
+
+    /// T-1205: the prompt that starts a cleared session is the engine's, with the clear recap appended too. An old owner line the recap
+    /// quotes is no new order: no no-stop, no owner turn, no task-capture directive (nor its Jev question), no handover hint.
+    #[test]
+    fn the_resume_prompt_with_the_recap_is_not_the_owners_voice() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let h = home("t1205-voice");
+        drained();
+        let old = "please update the handover and go on, do not stop until it is all done";
+        let recap = format!("── You asked:\n{old}\n── Answer:\nThe lamp is on.");
+        let appendix = defaults::fill_once(defaults::text("clear_recap.resume_appendix"), &[("recap", &recap)]);
+        let mut resumes = vec![defaults::text("auto_rotate.resume_prompt").to_string()];
+        resumes.extend(defaults::raw("auto_rotate.resume_prompts").as_table().unwrap().iter().map(|(_, v)| v.as_str().unwrap().to_string()));
+        assert!(resumes.len() > 1);
+        let e = env(&h);
+        let scripted = |check: &str, prompt: &str| {
+            let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": h, "prompt": prompt});
+            crate::script::run_forced(check, &p, &Value::Null, "UserPromptSubmit", &e)
+        };
+        let hinted = |prompt: &str| format!("{:?}", scripted("auto-handover", prompt)).contains(defaults::text("ctxbudget.handover_hint_skill_claude"));
+        super::put_override(&h, "ship-it-guard", "function decide(p) { return {block: String(advisorKit.owner(p.e))}; }");
+        let owner = |content: &str| {
+            let p = json!({"e": {"type": "user", "origin": {"kind": "human"}, "message": {"content": content}}});
+            super::run_forced("ship-it-guard", &p, &e)
+        };
+        for resume in &resumes {
+            let prompt = resume.replace("{path}", "/tmp/HANDOVER.md") + &appendix;
+            run(&h, "UserPromptSubmit", json!({"prompt": prompt}), &[]);
+            assert!(nostop(&h).is_null(), "no owner order: {prompt}");
+            assert_eq!(owner(&prompt), Some(Some(Verdict::Block("false".into()))), "{prompt}");
+            assert_eq!(scripted("task-tracker", &prompt), Some(Some(Verdict::Allow)), "{prompt}");
+            assert!(!hinted(&prompt), "{prompt}");
+        }
+        // the same line typed by the owner is an order
+        assert_eq!(owner(old), Some(Some(Verdict::Block("true".into()))));
+        assert_ne!(scripted("task-tracker", old), Some(Some(Verdict::Allow)));
+        assert!(hinted(old));
+        run(&h, "UserPromptSubmit", json!({"prompt": old}), &[]);
+        assert_eq!(nostop(&h)["on"], json!(true));
         crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
     }
 

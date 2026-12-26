@@ -684,6 +684,23 @@ function hhCheck(fast) {
   return { problems: problems, staleDays: staleDays, plan: plan };
 }
 
+// The first files behind the fast check's one "recorded" line, read from the day sidecars of the last index run, as problem lines.
+// At most `max` lines, and no further sidecar is read once they are full.
+function hhRecordedFiles(plan, max) {
+  var out = [], days = (plan.root && plan.root.days) || [];
+  for (var i = 0; i < days.length && out.length < max; i++) {
+    var c = days[i].problems || {};
+    if (!((c.error || 0) + (c.warn || 0))) continue;
+    var side = hhReadJson(hh.hdir + '/' + days[i].date + '/' + ah.cfg('handovers.day_sidecar'));
+    if (!side) continue;
+    var rows = [];
+    (side.entries || []).forEach(function (e) { (e.problems || []).forEach(function (p) { rows.push(Object.assign({}, p, { where: e.path })); }); });
+    (side.problems || []).forEach(function (p) { rows.push(Object.assign({}, p, { where: days[i].date })); });
+    rows.forEach(function (p) { if (out.length < max && (p.severity === 'error' || p.severity === 'warn')) out.push(hhProblemLine(p)); });
+  }
+  return out;
+}
+
 function hhCountable(problems) {
   var n = 0;
   problems.forEach(function (p) { if (p.severity === 'error' || p.severity === 'warn') n += p.count || 1; });
@@ -895,6 +912,7 @@ function opAdvisory(payload) {
   var lines = c.problems.filter(function (p) { return p.severity === 'error' || p.severity === 'warn'; }), max = ah.cfgNum('handovers.advisory_max_lines');
   var extra = lines.slice(0, max).map(hhProblemLine);
   if (lines.length > max) extra.push(hhTpl('handovers.msg_more', { n: lines.length - max }));
+  if (lines.some(function (p) { return p.code === 'recorded'; })) extra = extra.concat(hhRecordedFiles(c.plan, max));
   // the order carries the runnable command and, for a problem only an edit fixes, the first such file by its full path
   var cmd = hhTpl('handovers.msg_advisory_cmd', { bin: cb.shWord(hhBin()), flag: ah.cfg('handovers.project_flag'), project: cb.shWord(hh.root) });
   var byHand = lines.filter(function (p) { return p.where && ah.cfg('handovers.fix_by_hand_codes').indexOf(p.code) >= 0; })[0];
@@ -1049,13 +1067,17 @@ function opRecheck(payload) {
   var fresh = proof ? true : cb.isFresh(lines, h.mtimeMs, ah.fs.realpath(rec.cwd) || rec.cwd);
   if (fresh !== true && !(fresh === false && rec.pastHard === true)) return out('wait', 'overtaken');
   // the host's own list of background work, as the Stop check kept it in the record, decides where it was given; else the transcript is scanned
-  var host = Array.isArray(rec.tasks) ? rec.tasks : null, wait = ah.cfgNum('auto_rotate.agent_wait_ms');
+  var codex = rec.codex === true || cb.codexPayload(p), finish = !codex && cb.agentsFinish(p);
+  var host = Array.isArray(rec.tasks) ? rec.tasks : null, wait = codex ? cb.n('auto_rotate.agent_wait_short_ms') : cb.agentWaitMs(p);
+  // a Claude session's agents are counted from when this clear was first asked for, as at the Stop; else from the record's Stop
+  var written = typeof rec.writtenAt === 'number' ? rec.writtenAt : now, asked = finish ? cb.askedSince(p, id, latch) : null;
+  var start = asked === null ? written : asked;
   var kinds = ah.cfg(host !== null ? 'auto_rotate.task_watch_types' : 'auto_rotate.watch_kinds'), scan = host !== null ? null : ah.transcript.agents(rec.transcript);
   var rows = (host !== null ? host : scan && scan.rows ? scan.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
   var hold = rows.length > 0 || rec.tasksTruncated === true ? wait : host === null && (!scan || scan.unsure || scan.truncated === true || cb.recentSpawn(tag, now)) ? Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), wait) : 0;
-  if (rec.pastClear !== true && hold > 0 && now - (typeof rec.writtenAt === 'number' ? rec.writtenAt : now) < hold) return out('wait', 'agents');
+  if (rec.pastClear !== true && hold > 0 && now - start < hold) return out('wait', 'agents');
   var viaDone = cb.doneHandover(p) !== null && cb.doneHandover(p).filePath === h.filePath;
-  if (!cb.askClear(p, id, h.filePath, { pct: typeof rec.pct === 'number' ? rec.pct : NaN }, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), rows.map(cb.agentLine), now, rec.role, proof)) return out('wait', 'unwritten');
+  if (!cb.askClear(p, id, h.filePath, { pct: typeof rec.pct === 'number' ? rec.pct : NaN }, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), rows.map(cb.agentLine), finish ? start : now, rec.role, proof, rows.map(function (r) { return r.id; }))) return out('wait', 'unwritten');
   if (viaDone) hhDoneMetric('rechecked');
   return out('asked', 'asked', { handover: h.filePath });
 }

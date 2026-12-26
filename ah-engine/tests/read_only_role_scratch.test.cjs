@@ -5,7 +5,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { guards } = require('./common/guard_logic.cjs');
+const { root, config, guards } = require('./common/guard_logic.cjs');
 
 let r, home, repo, wd;
 before(() => {
@@ -88,3 +88,19 @@ test('the limit of the guard: what a script or a program does is not read', () =
   `cat > ${r}/plain/w.sh <<'E'\necho x > ${'/some/repo'}/a\nE\nsh ${r}/plain/w.sh`,
   `python3 -c "open('src/a', 'w')"`,
 ], false));
+
+test('the block names what was stopped, and the advice states the path rule', () => {
+  const ctx = guards({ env: { HOME: home, TMPDIR: `${r}/tmpd/` }, mount: { [home]: path.join(r, 'home') } });
+  const src = fs.readFileSync(path.join(root, 'logic/command.js'), 'utf8'), at = src.indexOf('function roleBlockReason(');
+  require('node:vm').runInContext(src.slice(at, src.indexOf('\n}\n', at) + 3), ctx);
+  const why = config('edit_guard.msg_read_only_reasons');
+  for (const [cmd, reason] of [
+    ['git commit -m x', why.git], [`echo x > ${r}/plain/a; git push`, why.git], ['echo x > src/a', why.target], [`echo x > ${r}/plain/$NOPE`, why.target],
+    ['cat ../x > src/a', why.target], ['cat ../x > src/a 2>/dev/null', why.target], [`cat ../x > ${r}/plain/a 2>/dev/null`, why.hidden],
+    [`cat ../x > ${r}/plain/a`, why.hidden], [`ln -s ${repo} ${r}/plain/l && echo x > ${r}/plain/l/f`, why.hidden],
+  ]) {
+    assert.equal(ctx.wd.roleBlocked(cmd, repo), true, cmd);
+    assert.equal(ctx.roleBlockReason(cmd, repo), reason, cmd);
+  }
+  assert.match(config('edit_guard.msg_read_only_instead'), /literal path with no `\.\.`/);
+});

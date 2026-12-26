@@ -15,7 +15,7 @@ const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return 
 const stat = (p, l) => { try { return l ? fs.lstatSync(p) : fs.statSync(p); } catch { return null; } };
 
 // opts: sid, window (tokens of the model), used (tokens of the newest reply, null: no usage yet), env, off (switch keys), surface
-// ('chat' | 'terminal'), child (a child workspace), overlay (config keys).
+// ('chat' | 'terminal'), child (a child workspace), worker (a recorded worker's id), overlay (config keys).
 function session(opts = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ah-clear-')));
   const home = path.join(root, 'home'), proj = path.join(root, 'proj'), sid0 = opts.sid || 'sess-1';
@@ -57,20 +57,23 @@ function session(opts = {}) {
     env: { get: (k) => (k in env ? env[k] : null), passwdHome: () => env.HOME, all: () => ({ ...env }) },
     path: { isAbsolute: path.isAbsolute, resolveAbs: (p) => path.resolve(p), resolve: (a, b) => path.resolve(a, b), join: (...a) => path.join(...a), dirname: path.dirname, basename: path.basename },
     settings: {
-      bool: (k) => (off.has(k) ? false : setting(k).default !== false), num: (k) => setting(k).default, str: (k) => setting(k).default,
+      bool: (k) => (off.has(k) ? false : setting(k).default !== false), num: (k) => setting(k).default, enum: (k) => setting(k).default, str: (k) => setting(k).default,
       numStrict: (k) => setting(k).default, numOverridden: () => null, skipped: () => false,
     },
     harness: { name: () => get('auto_rotate.harness'), envIdentity: () => (chat ? 'chat-0001' : null) },
     clock: { now: () => now, local: (ms) => { const d = new Date(ms); return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() }; } },
     date: { parse: (t) => ({ ms: Date.parse(t) }) },
     state: {
-      readText: (r) => read(at(r)), writeAtomic, prune() {}, sweep() {}, op: (h, _o, rel, t) => writeAtomic(rel, t),
+      readText: (r) => read(at(r)), writeAtomic, prune() {}, sweep() {}, lock: () => true, unlock() {}, mkdir: () => true,
+      // a write under the project (`handovers index`) names its root; a state write is relative to the home
+      op: (h, o, rel, t) => { if (o === 'after_reply' && opts.undelivered) return true; const f = path.resolve(h === home || !h ? home : h, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); if (t !== undefined) fs.writeFileSync(f, t); return true; },
     },
     fs: {
       size: (p) => { const s = stat(p); return s ? s.size : null; }, readText: (p) => read(p),
       mtimeMs: (p) => { const s = stat(p); return s ? Math.floor(s.mtimeMs) : null; },
       lstat: (p) => { const s = stat(p, true); return s ? { kind: s.isFile() ? 'file' : s.isDirectory() ? 'dir' : 'link', mtimeMs: Math.floor(s.mtimeMs), size: s.size } : null; },
       kind: (p) => { const s = stat(p); return s ? (s.isDirectory() ? 'dir' : 'file') : null; },
+      isDir: (p) => !!stat(p) && stat(p).isDirectory(), blocked: () => null, listDir: (p) => { try { return fs.readdirSync(p); } catch { return null; } },
       isFile: (p) => !!stat(p) && stat(p).isFile(), realpath: (p) => { try { return fs.realpathSync(p); } catch { return null; } },
       readdir: (p) => { try { return fs.readdirSync(p); } catch { return null; } }, tailLines: (p, ...rest) => { reads.push(p); return lines(p, ...rest); },
       readEnd: (p, n) => { const t = read(p); return t === null ? null : t.slice(-n); },
@@ -94,6 +97,8 @@ function session(opts = {}) {
     Object.assign(ctx.ah, ah);
     Object.assign(ctx.spawn, spawnStub());
     ctx.cb.childWorkspace = () => !!opts.child;
+    // opts.worker: the id of an engine-recorded worker terminal this session is
+    if (opts.worker) ctx.cb.ownWorker = () => opts.worker;
     ctx.dedupe = { advisory: () => true };
     return ctx;
   }
@@ -108,6 +113,9 @@ function session(opts = {}) {
     now: () => now,
     // the context reading the libs give for a transcript path
     reading: (p) => host_().cb.getContextPct(p, sid, null),
+    // any check file, answered as the engine would call it
+    run: (file, payload, event) => call(file, payload, event),
+    ownerKey: () => host_().cb.ownerKey(proj, s.payload()),
     // time passes for the engine and for the files written afterwards
     advance(ms) { now += ms; },
     // a transcript row of real work: a write of a project file
@@ -134,6 +142,8 @@ function session(opts = {}) {
     state: (name) => { const t = read(path.join(home, '.anti-hall', 'auto-rotate', name)); return t === null ? null : JSON.parse(t); },
     request: () => s.state('request-chat-0001.json'),
     latch: () => { const t = read(path.join(home, '.anti-hall', 'auto-handover', sid + '.json')); return t === null ? {} : JSON.parse(t); },
+    // any check's raw answer, for the checks without a helper above
+    call,
     close() { fs.rmSync(root, { recursive: true, force: true }); },
   };
   return s;

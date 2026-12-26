@@ -18,9 +18,14 @@ and tasks created by another session when reconciling a shared plan.
 
 ## The store
 
-`.anti-hall/tasks/store/<session>.json` in the project root:
+`.anti-hall/tasks/store/<session>.json` in the project root, one store per session from every folder (a linked git
+worktree's store is in the main checkout; `~/.anti-hall/task-window/<session>.root`, when present, names the root):
 `{"format": 1, "session", "from", "resumed", "tasks": [{"n", "p", "title", "state", "id", "owner", "blockedOn", "at"}]}`.
 States: `window` (in the plan), `backlog`, `blocked` (backlog, waiting on something or the owner), `done`, `dropped`.
+A saved row is loaded by its number and exact title (letter case, spaces and closing punctuation aside); a row merged
+from an older store of the session may carry
+`otherTitle` (its title there), `wasId` (the task id it had) and `keptAt` (the file with its
+full record: use its description when you load the task; the Claude guard puts such a task back whole when it can).
 Never delete the file or an item: finished or dropped work keeps its state.
 The Claude guard can project supported disk-backed native lists automatically; Codex maintains its plan manually.
 Stores remain project-scoped. Cross-project native projection is refused before any removal, including when

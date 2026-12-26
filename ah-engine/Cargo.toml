@@ -1,6 +1,6 @@
 [package]
 name = "ah-engine"
-version = "0.3.67"
+version = "0.3.68"
 publish = false
 edition.workspace = true
 default-run = "ah-engine"
@@ -170,6 +170,11 @@ opt-level = 3
 # build and link are faster than with full debuginfo.
 [profile.dev]
 debug = "line-tables-only"
+
+# Unoptimized, the interpreter's C frames are so large that ordinary shell parsing overflows `script.stack_bytes`, which is sized for
+# the shipped build: a guard then fails in a debug build only. Every profile runs the same interpreter.
+[profile.dev.package.rquickjs-sys]
+opt-level = 3
 
 # The QuickJS-NG interpreter (C, built by rquickjs-sys) is the hot loop of every scripted check: build it for speed, not size
 # (D88 spike, measured: the interpreter runs about 2.4x faster at opt-level 3 than at "z").

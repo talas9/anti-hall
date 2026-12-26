@@ -207,6 +207,8 @@ fn engine_that_stops_reading_stalls_the_write_for_at_most_the_write_timeout() {
 #[test]
 fn wall_clock_backstop_fires_when_the_launcher_itself_hangs() {
     let env = Env::new("wall");
+    // the planned path holds the late wait of a slow engine; the shipped one alone would put the alarm 100 ms before the limit below
+    env.set("client.slow_fallback_max_ms", "300");
     let e = engine(&env, "exit 0");
     let o = env.run(
         "UserPromptSubmit",

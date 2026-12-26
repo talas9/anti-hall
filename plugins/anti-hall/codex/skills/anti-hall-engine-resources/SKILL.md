@@ -55,6 +55,7 @@ Daemon status, metrics, backups, schedules and limits.
 - `guards.injectionRepeatEvery` = 10: Turns between full re-injections of a static UserPromptSubmit reminder block (VERIFY-FIRST, the...
 - `limitConserve.accountCheck` = true: Guard against stale usage-cache readings after an account switch
 - `limitConserve.mode` = "auto": Force conservation mode on/off, or auto-detect from the OMC usage cache
+- `limitConserve.suggestCodex` = true: Limit texts name Codex (wording only)
 - `limitConserve.threshold` = 85: Usage percent that triggers conservation mode
 - `context.injectGateCommsEvery` = 30: Turns between keepalives of the unchanged comms-override line
 - `context.injectGateLimitEvery` = 10: Turns between keepalives of an unchanged limit-conservation directive
@@ -68,7 +69,7 @@ Daemon status, metrics, backups, schedules and limits.
 - `context.injectGateNoSpill` = false: Drop lowest-priority SessionStart/UserPromptSubmit context over a per-event budget instead of...
 - `context.injectGateNoticeTurns` = false: Token cut 5: no per-prompt reminders on a harness notice
 - `guards.reaperExclude` = "": Excludes matching processes from the MCP reaper
-- `maintenance.mcpReaperJob` = "auto": The switch of the reaper job, maintenance.mcpReaperJob: off never runs it; on always runs it;...
+- `maintenance.mcpReaperJob` = "auto": The MCP reaper job: on, off or auto
 - `guards.reaperMatch` = "": Extra process-name pattern for the MCP session-end reaper
 - `maintenance.sessionEndReaper` = true: session-end-mcp-reaper (SessionEnd): kill orphaned MCP-server processes this session left behind
 - `diagnostics.engineCurrencyCheckout` = "": The git checkout the engine currency job compares against (a local path; empty = the job does...

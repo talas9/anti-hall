@@ -142,7 +142,7 @@ function prgBacklogOwned(p, home) {
   if (typeof p.cwd !== 'string' || p.cwd.charAt(0) !== '/') return [];
   var sid = raw0;
   try { sid = ahHost.tasksStoreSession(home, raw0) || raw0; } catch (e) { return []; }
-  var root = taskStore.root(p.cwd, sid);
+  var root = taskStore.root(p.cwd, sid, sid !== raw0);
   if (root === null || !tk.storeLive(root, home)) return []; // no store at a dead root (GH #1331)
   var abs = root + '/' + ah.cfg('task_window.store_dir').join('/') + '/' + sid + '.json', max = ah.cfgNum('task_window.store_max_bytes');
   var size = ah.fs.size(abs);

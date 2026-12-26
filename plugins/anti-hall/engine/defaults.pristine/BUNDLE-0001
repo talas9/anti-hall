@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-agent_tracker.toml	102149	ec17db303fecefaadcc863f1ad59146ab3757aaa7cbaaa7e458ad79d99bbcbba
+agent_tracker.toml	104883	6ce3f48ee318baaceb14ff8a0137dfcbeaa47f25e9f40597eaed96a813496e16
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
 # subagents and background tasks, workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
@@ -281,8 +281,8 @@ doc = "How long each kind of wake path keeps the session reachable, in milliseco
 value = { monitor = 1800000, persistent = 86400000, cron = 604800000, wakeup_slack = 300000 }
 
 [agent_tracker.patterns]
-doc = "Regular expressions (Rust syntax, case-insensitive) over a shell command: commit (a git commit) and test (a test run; the bare runners only as the whole program name) are matched on each command the call runs, once its keywords, assignments and wrappers are taken off (agent_tracker.runs), so `echo jest` is no test run (PR #1533); push (a git push, counted by the cost report); push, check and probe are matched per top-level segment of the engine shell splitter with quoted strings blanked and anchored at the program run, so `rg 'git commit' src` is no commit (PR #472 round 4), guard_fire (a tool result that carries an anti-hall guard block heading, counted by the cost report), test_pass (output that says tests passed), test_fail (output that says they failed; the bare FAILED is matched case-sensitively, so the `0 failed` of a passing cargo run is no failure), task_created (the result of a task-list create: captures the new task id), bg_started (the result of a background shell command: captures the task id whose end notice is awaited), ci_wait (a command that checks or watches CI), mail_wait (a timed wait for Orca mail and nothing else, matched on the call's label, tool name first: repeating it is no loop, T-1170), merge (a pull-request merge, counted as an outcome), deploy (a deploy command, counted as an outcome), build (a compile or check: cargo build, check, clippy, or an npm/go/make/flutter build), build_pass (output that shows it finished), build_fail (output that shows it failed), report_path (a file path that is a report: written under a scratchpad, reports or findings directory), check (a lint, format or type check whose success is an outcome), probe (a live probe of a device or service: its completed result is an outcome); check and probe are anchored at the program run (argv[0] after environment assignments and the lockf/nice/timeout/env/time wrappers) and, like shell_write, tested on the command with quoted strings blanked (burn.quoted_re), so `printf 'git diff --check'` is no check, shell_write (a file a shell command creates or appends: a redirect, tee, a download's output option; the first group that matched is the path), shell_write_skip (a written path that is no file of the agent: a device), owner_skip (the start of a user line that is not the owner talking: a task notice, a reminder block, a command echo, Orca mail and its announcement, a wake-watch line, a message of another agent or session, a mesh inbox tick)."
-value = { commit = '''^git\s+(?:(?:-[Cc]\s+\S+|-\S+)\s+)*commit(?:\s|$)''', push = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*push\\b", build = "\\b(cargo\\s+(build|check|clippy)|go\\s+build|flutter\\s+build|make\\s+build|npm\\s+run\\s+build)\\b", build_pass = "\\b(Finished|Compiling|Built target|build succeeded|Built)\\b", build_fail = "(error(\\[E\\d+\\])?:|could not compile|FAILED|build failed)", guard_fire = "⛔ anti-hall · [a-z0-9-]+:", test = '''^(?:cargo(?:\s+[+-]\S+)*\s+(?:test|nextest)(?:\s|$)|(?:go|flutter)\s+test(?:\s|$)|(?:npm\s+(?:run\s+)?|make\s+|node(?:\s+-\S+)*\s+--)test\b|(?:python[0-9.]*(?:\s+-\S+)*\s+-m\s+)?pytest(?:\s|$)|(?:jest|vitest)(?:\s|$))''', test_pass = "(\\btest result: ok\\b|\\b[0-9]+ passed\\b|\\bpass(ed)?\\b\\s*[0-9]+|\\ball tests passed\\b|^ok\\b)", task_created = "Task\\s*#?([A-Za-z0-9_-]+)\\s+created", bg_started = "running in background with ID:\\s*([A-Za-z0-9_-]+)", test_fail = "((?-i:\\bFAILED\\b)|\\b[1-9][0-9]* failed\\b|\\btest result: FAILED\\b|\\bfail\\s+[1-9])", ci_wait = "\\bgh\\s+(run\\s+(watch|view|list)|pr\\s+(checks|view|status)|api\\s+\\S*(check-runs|actions/runs))\\b", mail_wait = '''^\S+\s+(?:cd\s(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*&&\s*)?(?:\S*/)?orca\s+orchestration\s+check\s(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*(?:--wait\b(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*--timeout-ms\b|--timeout-ms\b(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*--wait\b)(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*(?:\|\s*(?:jq|tail|head|cat)\b(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*)*$''', merge = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*gh\\s+pr\\s+merge\\b|(?:^|[;&|(]\\s*)(?:hivecontrol|devswarm)\\s+workspace\\s+merge-into-source\\b", deploy = "(?:^|[;&|(]\\s*)(?:(?:bash|sh|python3?|node)\\s+)?(?:\\S*/)?(?:[\\w.-]*deploy[\\w.-]*|firebase\\s+deploy|npm\\s+run\\s+deploy\\S*|gcloud\\s+\\S+(?:\\s+\\S+)?\\s+deploy|vercel\\s+deploy)" , codex_job = '\btask-[A-Za-z0-9][A-Za-z0-9_-]*\b', report_path = "(?:^|/)(?:scratchpad|reports?|findings)/", check = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:cargo\s+fmt\b[^;&|]*--check|npm\s+run\s+(?:lint|typecheck|check)\b|npx\s+(?:eslint|tsc)\b|eslint\b|tsc\b|ruff\b|mypy\b|shellcheck\b|(?:\S*/)?ah-regen\b[^;&|]*--check|git\s+diff\b[^;&|]*--check|node\s+--check\b)''', probe = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:curl|wget|https?|nc|ssh|websocat|mosquitto_(?:pub|sub)|grpcurl|adb|ping)\s''', shell_write = '''(?:^|[^<>=-])\d?>>?\s*([^\s\x22\x27&;|<>()][^\s\x22\x27;|<>()]*)|\btee\s+(?:-a\s+)?([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)|\b(?:curl|wget)\b[^;&|]*\s(?:-o|-O|--output)\s+([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)''', shell_write_skip = '''^/dev/|^&''', owner_skip = "^\\s*(?:<(?:task-notification|system-reminder|local-command|user-prompt-submit-hook|cross-session-message|teammate-message|agent-message)|─{2,}\\s*From:\\s|\\[Orca: \\d+ messages?\\b|\\[wake-watch\\]|Goal check-in:|Stop hook feedback:|Another (?:Claude|Codex) session sent a message|You have \\d+ orchestration messages?\\b|\\S*ah-engine\\s+mesh\\s+inbox\\s+tick\\b)" }
+doc = "Regular expressions (Rust syntax, case-insensitive) over a shell command: commit (a git commit) and test (a test run; the bare runners only as the whole program name) are matched on each command the call runs, once its keywords, assignments and wrappers are taken off (agent_tracker.runs), so `echo jest` is no test run (PR #1533); push (a git push, counted by the cost report); push, check and probe are matched per top-level segment of the engine shell splitter with quoted strings blanked and anchored at the program run, so `rg 'git commit' src` is no commit (PR #472 round 4), guard_fire (a tool result that carries an anti-hall guard block heading, counted by the cost report), test_pass (output that says tests passed), test_fail (output that says they failed; the bare FAILED is matched case-sensitively, so the `0 failed` of a passing cargo run is no failure), task_created (the result of a task-list create: captures the new task id), bg_started (the result of a background shell command: captures the task id whose end notice is awaited), bg_moved (the end of the result of a foreground shell command the host moved to the background, at its time limit or because the user did it: captures the task id; the job then counts like a launched one, from the time of the call, and the output before this line proves no test or build; anchored at a line start with at most one line after it, so a quoted notice is none, T-1208), ci_wait (a command that checks or watches CI), mail_wait (a timed wait for Orca mail and nothing else, matched on the call's label, tool name first: repeating it is no loop, T-1170), merge (a pull-request merge, counted as an outcome), deploy (a deploy command, counted as an outcome), build (a compile or check: cargo build, check, clippy, or an npm/go/make/flutter build), build_pass (output that shows it finished), build_fail (output that shows it failed), report_path (a file path that is a report: written under a scratchpad, reports or findings directory), check (a lint, format or type check whose success is an outcome), probe (a live probe of a device or service: its completed result is an outcome); check and probe are anchored at the program run (argv[0] after environment assignments and the lockf/nice/timeout/env/time wrappers) and, like shell_write, tested on the command with quoted strings blanked (burn.quoted_re), so `printf 'git diff --check'` is no check, shell_write (a file a shell command creates or appends: a redirect, tee, a download's output option; the first group that matched is the path), shell_write_skip (a written path that is no file of the agent: a device), test_script (a script whose name holds the word t, test, spec or suite, run by a shell or an interpreter or as the program itself; matched like test on each command the call runs. It is a passed test run only when its output matches script_pass and not test_fail, and the repository changed since the last outcome; it holds no pause off while it runs, T-1208), script_pass (a runner's own summary line with at least one passed test: cargo, nextest, pytest, jest, vitest, node, go, flutter), script_edit (a command that may edit files its text does not name: an interpreter, `sed -i`, `git apply`, `patch`; no test_script; matched like test on each command the call runs. After a successful one the files git lists as modified or untracked and that were written while the call ran are its writes, under the rule of a shell write: only a changed repository state is an outcome, T-1208), owner_skip (the start of a user line that is not the owner talking: a task notice, a reminder block, a command echo, Orca mail and its announcement, a wake-watch line, a message of another agent or session, a mesh inbox tick)."
+value = { commit = '''^git\s+(?:(?:-[Cc]\s+\S+|-\S+)\s+)*commit(?:\s|$)''', push = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*push\\b", build = "\\b(cargo\\s+(build|check|clippy)|go\\s+build|flutter\\s+build|make\\s+build|npm\\s+run\\s+build)\\b", build_pass = "\\b(Finished|Compiling|Built target|build succeeded|Built)\\b", build_fail = "(error(\\[E\\d+\\])?:|could not compile|FAILED|build failed)", guard_fire = "⛔ anti-hall · [a-z0-9-]+:", test = '''^(?:cargo(?:\s+[+-]\S+)*\s+(?:test|nextest)(?:\s|$)|(?:go|flutter)\s+test(?:\s|$)|(?:npm\s+(?:run\s+)?|make\s+|node(?:\s+-\S+)*\s+--)test\b|(?:python[0-9.]*(?:\s+-\S+)*\s+-m\s+)?pytest(?:\s|$)|(?:jest|vitest)(?:\s|$))''', test_pass = "(\\btest result: ok\\b|\\b[0-9]+ passed\\b|\\bpass(ed)?\\b\\s*[0-9]+|\\ball tests passed\\b|^ok\\b)", task_created = "Task\\s*#?([A-Za-z0-9_-]+)\\s+created", bg_started = "running in background with ID:\\s*([A-Za-z0-9_-]+)", bg_moved = '''(?m:^)Command (?:did not complete within its \S+ timeout and was moved to the background \(|was manually backgrounded by user with )ID: ([A-Za-z0-9_-]+)[^\n]*(?:\n[^\n]*)?\n?\z''', test_fail = "((?-i:\\bFAILED\\b)|\\b[1-9][0-9]* failed\\b|\\btest result: FAILED\\b|\\bfail\\s+[1-9])", ci_wait = "\\bgh\\s+(run\\s+(watch|view|list)|pr\\s+(checks|view|status)|api\\s+\\S*(check-runs|actions/runs))\\b", mail_wait = '''^\S+\s+(?:cd\s(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*&&\s*)?(?:\S*/)?orca\s+orchestration\s+check\s(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*(?:--wait\b(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*--timeout-ms\b|--timeout-ms\b(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*--wait\b)(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*(?:\|\s*(?:jq|tail|head|cat)\b(?:[^;&|'"]|&1|'[^']*'|"[^"]*")*)*$''', merge = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*gh\\s+pr\\s+merge\\b|(?:^|[;&|(]\\s*)(?:hivecontrol|devswarm)\\s+workspace\\s+merge-into-source\\b", deploy = "(?:^|[;&|(]\\s*)(?:(?:bash|sh|python3?|node)\\s+)?(?:\\S*/)?(?:[\\w.-]*deploy[\\w.-]*|firebase\\s+deploy|npm\\s+run\\s+deploy\\S*|gcloud\\s+\\S+(?:\\s+\\S+)?\\s+deploy|vercel\\s+deploy)" , codex_job = '\btask-[A-Za-z0-9][A-Za-z0-9_-]*\b', report_path = "(?:^|/)(?:scratchpad|reports?|findings)/", check = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:cargo\s+fmt\b[^;&|]*--check|npm\s+run\s+(?:lint|typecheck|check)\b|npx\s+(?:eslint|tsc)\b|eslint\b|tsc\b|ruff\b|mypy\b|shellcheck\b|(?:\S*/)?ah-regen\b[^;&|]*--check|git\s+diff\b[^;&|]*--check|node\s+--check\b)''', probe = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:curl|wget|https?|nc|ssh|websocat|mosquitto_(?:pub|sub)|grpcurl|adb|ping)\s''', shell_write = '''(?:^|[^<>=-])\d?>>?\s*([^\s\x22\x27&;|<>()][^\s\x22\x27;|<>()]*)|\btee\s+(?:-a\s+)?([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)|\b(?:curl|wget)\b[^;&|]*\s(?:-o|-O|--output)\s+([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)''', shell_write_skip = '''^/dev/|^&''', test_script = '''^(?:(?:bash|sh|zsh|dash|node|deno|bun|tsx|ruby|perl|php|(?:python|pypy)[0-9.]*)(?:\s+-\S+)*\s+(?:\S*/)?(?:[\w.-]*[_.-])?(?:t|tests?|specs?|suite)(?:[_.-][\w.-]*)?|[\w.-]*[_.-](?:t|tests?|specs?|suite)(?:[_.-][\w.-]*)?|(?:t|tests?|specs?|suite)[_.-][\w.-]*)(?:\s|$)''', script_pass = '''(?m:^)(?:\s*Summary \[.*\] .*\b[1-9][0-9]* passed\b|test result: ok\. [1-9][0-9]* passed\b|=+ (?:.*, )?[1-9][0-9]* passed\b.* in [0-9.]+m?s\b|[1-9][0-9]* passed\b.* in [0-9.]+m?s\b|\s*Tests:?\s+(?:.*[,|] )?[1-9][0-9]* passed\b|\S+ pass [1-9][0-9]*\s*(?m:$)|ok\s+\S+\s+(?:[0-9.]+s\b|\(cached\))|(?:\d+:)*\d+ \+[1-9][0-9]*(?: ~[0-9]+)?: All tests passed!)''', script_edit = '''^(?:(?:python|pypy)[0-9.]*|node|deno|bun|tsx|ruby|perl|php|bash|sh|zsh|dash)(?:\s|$)|^g?sed\s(?:.*\s)?(?:-[a-z]*i|--in-place)|^git\s+(?:(?:-[Cc]\s+\S+|-\S+)\s+)*apply(?:\s|$)|^patch(?:\s|$)''', owner_skip = "^\\s*(?:<(?:task-notification|system-reminder|local-command|user-prompt-submit-hook|cross-session-message|teammate-message|agent-message)|─{2,}\\s*From:\\s|\\[Orca: \\d+ messages?\\b|\\[wake-watch\\]|Goal check-in:|Stop hook feedback:|Another (?:Claude|Codex) session sent a message|You have \\d+ orchestration messages?\\b|\\S*ah-engine\\s+mesh\\s+inbox\\s+tick\\b)" }
 
 [agent_tracker.words]
 doc = "Words left out when a step is compared with the work done (drift), as one list; the split characters that cut a path or command into words."
@@ -366,7 +366,7 @@ value = "agent tracker: teammate {agent} claims running work but nothing is runn
 
 [msg.agent_underparallel]
 doc = "Reminder of the underparallel signal (GH #517): open items (unassigned tasks, gap lines of the last reply not in the task list) while fewer agents than the cap run. Placeholders: {n}, {items}, {running}, {cap}."
-value = "agent tracker: Do now: {n} dispatchable item(s) ({items}) and only {running} agent(s) running (cap {cap}). Write the split, then launch every independent piece in parallel, in one message. A step that waits on another (review, push) or shares its files or a build lock: keep it as a task with blockedBy. Waiting on a test place, a prototype or another lane: say so in metadata.blockedOn. A small job stays whole."
+value = "agent tracker: Do now: {n} dispatchable item(s) ({items}) and only {running} agent(s) running (cap {cap}). Write the split, then launch every independent piece in parallel, in one message. A step that waits on another or shares its files or a lock: a task with blockedBy; an outside wait: metadata.blockedOn."
 
 [agent_tracker.no_work]
 doc = "The no_work signal requires a valid transcript scanned from its start through its current end. Partial, truncated or unread scans are unknown and never notify. Rescue wrappers (agent type or Codex job id in a result) are excluded because their work happens elsewhere. max_tools controls the threshold."
@@ -591,8 +591,8 @@ doc = "The task-notification statuses that mean a subagent returned a result to 
 value = ["completed"]
 
 [agent_tracker.repo_state]
-doc = "How the state of a call's repository is read (PR #472 round 5): a passing check, build or test, or a verified shell write, earns HARD credit only when that state changed since the last HARD credit there; the command text never counts. It is read only for a call that would otherwise earn HARD. git (the program), dir_flag (its run-in-directory option, followed by the call's directory), toplevel (args printing the repository's top-level directory), status (args whose output is hashed: the status with HEAD in its branch.oid line), paths (args listing the modified and untracked, non-ignored files, NUL-separated, whose content is hashed too: at most files_max files, a file over file_max_bytes by its size and modification time), ignored (args, followed by the written paths, printing those git ignores; ignored_exits: its exit statuses that mean it ran), env (NAME=value added to each run: no optional index locks, no prompt), env_remove (variables that would point git elsewhere), timeout_ms (the bound of one whole state read: every git run and the content hashing; also the time one tracker tick spends, all paused agents together, finding out whether anything is left to commit, an agent left with none of it keeping the commit order; poll_ms: how often a run is checked). git missing, failing or timing out falls back to the verified-write rule, so the breaker never wedges), tmp_prefixes and tmp_env (temp directories, and the variables naming one) and worktree_marker (the entry marking a work tree): when no repository state is readable, a write under a temp directory that is in no work tree never earns HARD, whatever directory the call ran in or cd-ed to. Commit credit (PR #1533, script::host_git, shared by the tracker, agent_waste's HEAD watch and the burn-breaker PostToolUse lift): a commit earns credit only when it changed HEAD's tree while its own call ran. moves (args printing HEAD's latest moves from its reflog, newest first, one per line, tab-separated: the entry with its time in seconds, the commit, its tree, what moved it) must hold a move made between the call's start and end whose description matches commit_move_re (Rust syntax: a commit, a cherry-pick or a merge, never a reset, checkout or revert) and whose tree differs from the tree of the move before it, in the top-level directory of a real work tree (it holds worktree_marker) that is not under tmp_prefixes or a tmp_env directory. The first commit of a repository has no move before it: the oldest move, when its description matches initial_move_re (Rust syntax), is compared with the empty tree (empty_tree: the git args that print its name), so a first commit with files counts and an empty one does not. move_slack_ms: how much earlier than the call's start a move may read, since the reflog keeps whole seconds. A commit call that moved nothing, an empty commit, an amend that changes nothing, a scratch repository, no reflog, or git missing, failing or timing out earns none. The commit runs where its `cd`s (agent_tracker.cd_follow) and `git -C` (dir_flag, its operand read like a `cd`'s) lead: the first command, behind its wrappers (agent_tracker.runs), whose words are git, its options (git_opts_with_value take the next word), then commit_word. Where that is not known (a directory that is not literal, one of elsewhere_opts or a variable of env_remove, which point git at another repository) it earns none: a commit found in the call's own directory may be another agent's."
-value = { git = "git", dir_flag = "-C", toplevel = ["rev-parse", "--show-toplevel"], status = ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], paths = ["--no-optional-locks", "ls-files", "-z", "--modified", "--others", "--exclude-standard"], ignored = ["check-ignore", "-z", "--"], ignored_exits = [0, 1], env = ["GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"], env_remove = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_NAMESPACE"], timeout_ms = 2000, poll_ms = 10, file_max_bytes = 4194304, files_max = 2000, tmp_prefixes = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"], tmp_env = ["TMPDIR"], worktree_marker = ".git", moves = ["--no-optional-locks", "log", "-g", "-n", "50", "--no-show-signature", "--date=unix", "--format=%gd%x09%H%x09%T%x09%gs", "HEAD"], commit_move_re = '''^(?:commit|cherry-pick|merge)\b''', initial_move_re = '''^commit \(initial\)''', empty_tree = ["hash-object", "-t", "tree", "/dev/null"], move_slack_ms = 999, commit_word = "commit", git_opts_with_value = ["-c"], elsewhere_opts = ["--git-dir", "--work-tree", "--namespace"] }
+doc = "How the state of a call's repository is read (PR #472 round 5): a passing check, build or test, or a verified shell write, earns HARD credit only when that state changed since the last HARD credit there; the command text never counts. It is read only for a call that would otherwise earn HARD. git (the program), dir_flag (its run-in-directory option, followed by the call's directory), toplevel (args printing the repository's top-level directory), status (args whose output is hashed: the status with HEAD in its branch.oid line), paths (args listing the modified and untracked, non-ignored files, NUL-separated, whose content is hashed too: at most files_max files, a file over file_max_bytes by its size and modification time), ignored (args, followed by the written paths, printing those git ignores; ignored_exits: its exit statuses that mean it ran), env (NAME=value added to each run: no optional index locks, no prompt), env_remove (variables that would point git elsewhere), timeout_ms (the bound of one whole state read: every git run and the content hashing; also the time one tracker tick spends, all paused agents together, finding out whether anything is left to commit, an agent left with none of it keeping the commit order; poll_ms: how often a run is checked). git missing, failing or timing out falls back to the verified-write rule, so the breaker never wedges), tool_dirs (folders, anywhere in the repository, that hold the state of a tool: a file that changed there while a script ran is not the script's edit), tmp_prefixes and tmp_env (temp directories, and the variables naming one) and worktree_marker (the entry marking a work tree): when no repository state is readable, a write under a temp directory that is in no work tree never earns HARD, whatever directory the call ran in or cd-ed to. Commit credit (PR #1533, script::host_git, shared by the tracker, agent_waste's HEAD watch and the burn-breaker PostToolUse lift): a commit earns credit only when it changed HEAD's tree while its own call ran. moves (args printing HEAD's latest moves from its reflog, newest first, one per line, tab-separated: the entry with its time in seconds, the commit, its tree, what moved it) must hold a move made between the call's start and end whose description matches commit_move_re (Rust syntax: a commit, a cherry-pick or a merge, never a reset, checkout or revert) and whose tree differs from the tree of the move before it, in the top-level directory of a real work tree (it holds worktree_marker) that is not under tmp_prefixes or a tmp_env directory. The first commit of a repository has no move before it: the oldest move, when its description matches initial_move_re (Rust syntax), is compared with the empty tree (empty_tree: the git args that print its name), so a first commit with files counts and an empty one does not. move_slack_ms: how much earlier than the call's start a move may read, since the reflog keeps whole seconds. A commit call that moved nothing, an empty commit, an amend that changes nothing, a scratch repository, no reflog, or git missing, failing or timing out earns none. The commit runs where its `cd`s (agent_tracker.cd_follow) and `git -C` (dir_flag, its operand read like a `cd`'s) lead: the first command, behind its wrappers (agent_tracker.runs), whose words are git, its options (git_opts_with_value take the next word), then commit_word. Where that is not known (a directory that is not literal, one of elsewhere_opts or a variable of env_remove, which point git at another repository) it earns none: a commit found in the call's own directory may be another agent's."
+value = { git = "git", dir_flag = "-C", toplevel = ["rev-parse", "--show-toplevel"], status = ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], paths = ["--no-optional-locks", "ls-files", "-z", "--modified", "--others", "--exclude-standard"], ignored = ["check-ignore", "-z", "--"], ignored_exits = [0, 1], env = ["GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"], env_remove = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_NAMESPACE"], timeout_ms = 2000, poll_ms = 10, file_max_bytes = 4194304, files_max = 2000, tool_dirs = [".anti-hall", ".omc", ".omx"], tmp_prefixes = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"], tmp_env = ["TMPDIR"], worktree_marker = ".git", moves = ["--no-optional-locks", "log", "-g", "-n", "50", "--no-show-signature", "--date=unix", "--format=%gd%x09%H%x09%T%x09%gs", "HEAD"], commit_move_re = '''^(?:commit|cherry-pick|merge)\b''', initial_move_re = '''^commit \(initial\)''', empty_tree = ["hash-object", "-t", "tree", "/dev/null"], move_slack_ms = 999, commit_word = "commit", git_opts_with_value = ["-c"], elsewhere_opts = ["--git-dir", "--work-tree", "--namespace"] }
 
 [agent_tracker.bg_success_statuses]
 doc = "The task-notification statuses that mean a background shell task ended with success (PR #472): only then does a background check or shell write earn its HARD outcome; its launch acknowledgment is at most a soft one."
@@ -621,6 +621,10 @@ value = { class = "wake_scope", dropped = "dropped", foreign_agent = "foreign_ag
 [agent_reminders.done_signals]
 doc = "Queued signals about a child that say it needs attention while it runs. One of them is not delivered in a prompt that opens with that child's own completion notice (transcript.terminal_statuses): the child has ended, so stopping, messaging or snoozing it is moot (T-1170). Any other signal is delivered."
 value = ["nudge", "hung", "looping", "token_waste", "agent_waste", "burn_soft", "burn_hard", "drift", "stalled", "idle_open_task"]
+
+[agent_reminders.spawn_signals]
+doc = "Queued signals whose reminder orders new agents. One of them is not delivered while the spawn guards would refuse a spawn (usage stop, spawn ceiling, burn marker and the like): the order could not be followed. Any other signal is delivered."
+value = ["underparallel"]
 
 [agent_reminders.monitor_signal]
 doc = "Queued signal suppressed at delivery when a live session heartbeat already covers wake-watch. Other agent events are delivered unchanged."
@@ -916,7 +920,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	63938	eac7d39561311442e4258d992c22bfcc62d1e09362dff392470afc993f896b78
+auto_rotate.toml	66258	d866f8a71447d71527cee84091c39f493e1c0b66e8bdf2b5d48580d728b21046
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -1308,8 +1312,8 @@ doc = "The detail of a clear that was sent and not answered clearly."
 value = "no clear answer from Orca"
 
 [auto_rotate.owner_prompt]
-doc = "The prompt to a chat whose clear was given up: the chat is idle, so this makes it tell its owner. Placeholder: {path}."
-value = "anti-hall: this chat could not be cleared automatically. Do no other work. Reply with exactly this one line: 📝 Handover saved: {path}. Type /clear in this chat's box, then send: Continue from the handover at {path}"
+doc = "The prompt to a chat whose clear was given up: the chat is idle, so this makes it tell its owner, and name agents still running. When an agent ends later, that turn's Stop asks for the clear again. Placeholder: {path}."
+value = "anti-hall: this chat could not be cleared automatically. Do no other work. If agents of yours still run, first name them in one line and say to wait for them before /clear. Then end your reply with exactly this line: 📝 Handover saved: {path}. Type /clear in this chat's box, then send: Continue from the handover at {path}"
 
 [auto_rotate.op_id_arg]
 doc = "The placeholder of the harness ops that takes the session id."
@@ -1324,6 +1328,10 @@ value = ".anti-hall/auto-rotate"
 [auto_rotate.request_prefix]
 doc = "File name start of a request (`<prefix><chat id><ext>`)."
 value = "request-"
+
+[auto_rotate.resume_state_prefix]
+doc = "File name start of the job's own record of a cleared chat (`<prefix><chat id><ext>`): the marker's writtenAt, when the recap trigger and the resume prompt were sent, the attempts and how it ended. Apart from the marker, because the new context's SessionStart rewrites the marker from the copy it read."
+value = "resume-"
 
 [auto_rotate.marker_prefix]
 doc = "File name start of a rotation marker (`<prefix><chat id><ext>`): Orca chat id -> handover path."
@@ -1423,7 +1431,19 @@ unit = "ms"
 min = 1000
 
 [auto_rotate.agent_wait_ms]
-doc = "How long agents that still run may hold the clear, counted from the first time it was asked for (a later Stop renews the request, not this time). At the latest rotation point (clearTokens of cb.fit) nothing holds it. The new context is told the ids of agents still running (auto_rotate.resume_running)."
+doc = "How long the agents of a Claude session may hold its automatic clear, counted from the first time it was asked for (a later Stop renews the request, not this time). Agents finish first: until this time is over the Stop order names only the session's waits and background commands, and each agent's result starts a turn that adds it to the handover. After it the order names the agents too. 45 min because measured: about 90% of the agents running at a clear end within that time, 11% within 2 min. At the latest rotation point (clearTokens of cb.fit) nothing holds the clear. The new context is told the ids of agents still running (auto_rotate.resume_running)."
+value = 2700000
+unit = "ms"
+min = 1000
+
+[auto_rotate.agent_wait_asked_ms]
+doc = "The same for a clear asked for by hand (the verb or the typed words): the first Stop orders the waits and the agents stopped, and agents hold the clear this long only, because a person asked for it."
+value = 120000
+unit = "ms"
+min = 1000
+
+[auto_rotate.agent_wait_short_ms]
+doc = "The same for an engine-recorded worker terminal and a Codex session, whose Stop orders the agents stopped with the rest, and the time named by the hard stop past the latest rotation point, where nothing holds the clear."
 value = 120000
 unit = "ms"
 min = 1000
@@ -1437,7 +1457,7 @@ doc = "The same for the types of the host's own list of running background work 
 value = ["shell", "monitor"]
 
 [auto_rotate.stop_orders_max]
-doc = "How many times in all, per handover order, a Stop tells a session to stop its own background work before its clear: once for each piece of work it was not told of, once more for agents that outlast auto_rotate.agent_wait_ms. After that the clear is requested as it is (a refused one is retried, auto_rotate.retry_outcomes)."
+doc = "How many times in all, per handover order, a Stop tells a session to stop its own background work before its clear: once for each piece of work it was not told of, once more for agents that outlast their wait (auto_rotate.agent_wait_ms). While the agents of a Claude session still have time, one of these is kept for that last order. After that the clear is requested as it is (a refused one is retried, auto_rotate.retry_outcomes)."
 value = 2
 min = 0
 
@@ -1455,7 +1475,7 @@ doc = "The end of the list when there are more. Placeholder: {n}."
 value = "{n} more"
 
 [auto_rotate.stop_order_what]
-doc = "What that order says is wrong. Placeholder: {tasks} (id and description of each)."
+doc = "What that order says is wrong. Placeholder: {tasks} (id and description of each; before the agents' wait is over a Claude session is told of the waits and commands only)."
 value = "still running, so the chat cannot be cleared: {tasks}."
 
 [auto_rotate.stop_order_what_max]
@@ -1464,15 +1484,19 @@ value = 100
 min = 20
 
 [auto_rotate.stop_order_why]
-doc = "Why, in the details file."
+doc = "Why that order stops the named work, in the details file."
 value = "The handover is saved, and Orca refuses to clear a chat while its background work runs."
 
 [auto_rotate.stop_order_instead]
-doc = "What the session does, at most 115 characters (a longer action is shown only in the details file). Placeholder: {min} (auto_rotate.agent_wait_ms in minutes)."
-value = "TaskStop them, list each in the handover (what, how to restart), end your turn; an agent may finish within {min} min."
+doc = "What a Claude session does at the automatic clear while its agents still have time, at most 115 characters (a longer action is shown only in the details file): the named work is waits and commands only, and the agents finish. Placeholder: {min} (auto_rotate.agent_wait_ms in minutes)."
+value = "TaskStop only these (agents get {min} min). List them in the handover, add agent results, rerun done, end turn."
+
+[auto_rotate.stop_order_instead_now]
+doc = "The same for a session whose agents are stopped with the rest (a worker terminal, a clear asked for by hand). Placeholder: {min} (auto_rotate.agent_wait_short_ms or agent_wait_asked_ms in minutes)."
+value = "TaskStop them, list each in the handover (how to restart), end your turn; an agent may finish within {min} min."
 
 [auto_rotate.stop_order_late]
-doc = "The same once the agents have had their time."
+doc = "The same once the agents have had their time (auto_rotate.agent_wait_ms)."
 value = "TaskStop them all, agents too, list each in the handover (what, how to restart), then end your turn."
 
 [auto_rotate.agent_keys]
@@ -1627,7 +1651,7 @@ min = 20
 
 [auto_rotate.summary]
 doc = "One-line description of the auto-rotate check in the generated reference."
-value = "Stop: when a session is at its context point and its own handover is saved and current, writes the request that the auto_rotate job turns into a clear of the session's own Orca chat (open tasks never hold it, running agents hold it for a bounded time); while the session still has background work of its own, orders it, a bounded number of times, to stop that first; a session the engine cannot clear gets its handover noted for the owner's own /clear."
+value = "Stop: when a session is at its context point and its own handover is saved and current, writes the request that the auto_rotate job turns into a clear of the session's own Orca chat (open tasks never hold it, running agents hold it for a bounded time); while the session still has background work of its own, orders it, a bounded number of times, to stop its waits and commands first, and its agents only once their wait is over; a session the engine cannot clear gets its handover noted for the owner's own /clear."
 
 [auto_rotate.doctor_label]
 doc = "Doctor line label of the auto-rotate state."
@@ -2449,199 +2473,4 @@ value = '''[;&|`<>]|\$\('''
 [burn.send_heredoc_opener_re]
 doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regular expression (Rust syntax)."
 value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
-|AH-END
-|AH-ENTRY-0
-chain_of_command.toml	11087	f935d733beaa4ba7c2a5c07502b8c4a9f459145b28eee6b52eb980af481d4872
-# ah-engine shipped defaults for the "chain-of-command-guard" check (GH #1449, T-388): PreToolUse on Bash and on the file-edit tools.
-# Two parts, one switch (guards.chainOfCommand):
-#  1. Before a new workspace starts: if the new brief is part of the SAME unfinished job as a live workspace, the start is refused and
-#     the order names that lead and the exact mail command. "Same job" is a plain rule, never a reading of wording: the new matter shares
-#     an issue, task or PR number with the live lane's working_on line, or names its branch, or the new branch is the lane's branch. A
-#     fresh task, or any doubt, goes through; shared files only warn. `--override "<reason>"` is recorded and lets a start through.
-#  2. The Primary does no hands-on edits inside a live lane's checkout: the order is to hand it to that lead. Reading, reviewing, merging
-#     and releasing are not edits and stay allowed. A lead that is gone, or whose direct mail stays unread past a limit, lifts the hold
-#     (recorded), so the Primary is never locked out.
-# "Live and unfinished" = a summary row that is not archived and whose done gate is not set: the exact complement of the finished test in
-# workspace-reuse-guard, so the two guards can never refuse the same request. The caller's own rows (its partition id, its session's row, every row
-# on its own checkout) are never a lane. Orca has no done signal: its starts only warn.
-# The owner's own turn lifts both parts (chain_of_command.sw_owner_lift), and the caller's own .anti-hall state never goes through part 2.
-# Format: see the header of engine.toml. State is read from files only (the Primary's mesh summary and the checkouts' git files).
-
-[chain_of_command.summary]
-doc = "One-line description of the chain-of-command-guard check in the generated reference."
-value = "Refuses a new workspace for a matter that is part of a live lane's unfinished job (naming its lead), and holds the Primary's own edits inside a live lane's checkout; fresh tasks, unclear cases, dead or silent leads and overrides with a reason go through."
-
-[chain_of_command.guard_name]
-doc = "The guard id this check answers to in skip.json and in messages."
-value = "chain-of-command-guard"
-
-[chain_of_command.sw_main]
-doc = "Switch guards.chainOfCommand (default on): refuse a spawn that belongs to a live lane's job and hold the Primary's edits inside a live lane's checkout. The owner's skip.json entry for guard_name also lifts it."
-value = { section = "guards", key = "chainOfCommand", env = "ANTIHALL_CHAIN_OF_COMMAND", aliases = [], option = "", default = true }
-
-[chain_of_command.sw_owner_lift]
-doc = "Switch guards.chainOfCommandOwnerLift (default on, T-388): when the Primary's CURRENT turn was started by the owner's own typed chat message (the owner-force consent record, still the latest turn of the session: no notice, agent mail, Orca agent turn, resume order, Stop or session start since), both parts let the action through, counted as chain_of_command_passed{why=owner} and logged. A subagent's call never inherits it, a child is never held at all, and an unknown turn is no lift (fail closed; no daemon, no lift). No environment override: a variable an agent sets cannot turn it on."
-value = { section = "guards", key = "chainOfCommandOwnerLift", env = "", aliases = [], option = "", default = true }
-
-[chain_of_command.child_env]
-doc = "Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which the guard never touches."
-value = "DEVSWARM_SOURCE_BRANCH"
-
-[chain_of_command.spawn_sets]
-doc = "Word sets that make a Bash command a workspace start (every word of a set, ASCII case-insensitive). The branch is the first non-flag word after the set's last word. Same-job starts are refused."
-value = [["mesh", "spawn"], ["mesh", "create"], ["devswarm", "create"], ["devswarm", "spawn"]]
-
-[chain_of_command.warn_sets]
-doc = "Word sets of workspace starts on a host with no done signal (Orca): shared files only warn, nothing is refused."
-value = [["orca", "worktree", "create"]]
-
-[chain_of_command.script_ext_re]
-doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the word sets."
-value = '\.js$'
-
-[chain_of_command.prompt_flags]
-doc = "The flags that carry the new workspace's brief (`-p text` or `--prompt=text`)."
-value = ["-p", "--prompt"]
-
-[chain_of_command.override_flag]
-doc = "The flag that lets a start through despite a live lane's job; it needs a non-empty reason after it (`--override \"reason\"`), and the reason is recorded."
-value = "--override"
-
-[chain_of_command.flag_eq]
-doc = "The character that joins a flag and its value in one word."
-value = "="
-
-[chain_of_command.flag_prefix]
-doc = "The character every flag starts with."
-value = "-"
-
-[chain_of_command.max_commands]
-doc = "Most simple commands of one Bash call read for a workspace start; the rest are not read."
-value = 64
-min = 1
-max = 10000
-
-[chain_of_command.text_max]
-doc = "Most characters of a brief or a working_on line read for references; longer text is cut."
-value = 20000
-min = 100
-max = 1000000
-
-[chain_of_command.ref_re]
-doc = "Pattern (flags i) for an issue, task or PR reference in a brief; its first group is the number. A reference shared by the new brief and a live lane's working_on line makes the two the same job."
-value = '(?:#|\bPR[ #]?|\bpull[ #]?|\bissue[ #]?|\bT-)(\d{1,7})\b'
-
-[chain_of_command.path_re]
-doc = "Pattern (flags g) for a file path in a brief (a word holding a slash and a name). A path both the new brief and a live lane's working_on line name only warns."
-value = '[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+'
-
-[chain_of_command.min_ref_len]
-doc = "Fewest digits a reference needs to count (a one or two digit number is too common to prove a shared job)."
-value = 3
-min = 1
-max = 7
-
-[chain_of_command.summary_ext]
-doc = "File extension of the Primary's mesh summary."
-value = ".json"
-
-[chain_of_command.git_file]
-doc = "Name of a checkout's git entry (a file in a linked worktree, a directory otherwise)."
-value = ".git"
-
-[chain_of_command.git_gitdir_prefix]
-doc = "Prefix of the line of a linked worktree's git file that names its git directory."
-value = "gitdir:"
-
-[chain_of_command.git_head_file]
-doc = "Name of the file in a git directory that names the checked-out branch."
-value = "HEAD"
-
-[chain_of_command.git_ref_prefix]
-doc = "Prefix of the HEAD line that names a branch."
-value = "ref: refs/heads/"
-
-[chain_of_command.git_read_max]
-doc = "Most bytes read from a git file."
-value = 4096
-min = 64
-max = 1048576
-
-[chain_of_command.edit_tools]
-doc = "Tool names that edit a file by path (the path is in tool_input.file_path, or notebook_path for the notebook tool)."
-value = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
-
-[chain_of_command.patch_tool]
-doc = "Tool name of the Codex patch tool; its edited paths are read from the patch text."
-value = "apply_patch"
-
-[chain_of_command.patch_path_re]
-doc = "Pattern (flags g) for a file line of a patch; its first group is the path."
-value = '^\*\*\* (?:Update|Add|Delete) File: (.+)$'
-
-[chain_of_command.exempt_rel]
-doc = "Folders of the caller's OWN checkout (paths relative to its root, each ending in a slash) whose files never go through part 2: the Primary's own state (handovers, history, progress, tasks, the auto handover). A lane's own folders of the same name are not exempt. Counted as chain_of_command_passed{why=own_state}."
-value = [".anti-hall/"]
-
-[chain_of_command.lead_silent_ms]
-doc = "A live lane whose oldest unread direct mail has waited this long (milliseconds) is taken as not answering: the Primary may edit in its checkout, and the pass is recorded."
-value = 900000
-min = 0
-max = 604800000
-
-[chain_of_command.mail_cmd]
-doc = "The exact mail command the order shows for a lead. Placeholder: {lead} (the lead's workspace id)."
-value = "~/.anti-hall/ah-engine/bin/ah-engine mesh send --to {lead} \"<the matter, with its issue or PR number>\""
-
-[chain_of_command.log_kind]
-doc = "Kind of the engine log line written for an override, a pass for a silent or dead lead, or an owner lift."
-value = "chain_of_command_pass"
-
-[metric.chain_of_command_blocked]
-doc = "Starts and edits the chain-of-command-guard held, by part (spawn = a start for a live lane's job, edit = a Primary edit inside a live lane's checkout, override_no_reason = an override without a reason)."
-value = { kind = "counter", unit = "calls", labels = ["part"] }
-
-[metric.chain_of_command_passed]
-doc = "Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone, own_state = an edit under chain_of_command.exempt_rel of the caller's own checkout, owner = the Primary's current turn is the owner's typed message, chain_of_command.sw_owner_lift)."
-value = { kind = "counter", unit = "calls", labels = ["why"] }
-
-[metric.chain_of_command_unknown]
-doc = "Calls where the live lanes could not be told (the guard failed open), by why (no_summary, no_brief, ambiguous_identity, odd_path)."
-value = { kind = "counter", unit = "calls", labels = ["why"] }
-
-[chain_of_command.msg_spawn_what]
-doc = "The refusal of a workspace start that is part of a live lane's job. Placeholders: {lead}, {why}."
-value = "This matter is part of the unfinished job of {lead} ({why})."
-
-[chain_of_command.msg_spawn_instead]
-doc = "The action line of a refusal. Placeholders: {cmd} (the mail command), {flag} (the override flag)."
-value = "Do now: send it to that lead, who hands it to a fresh subagent: {cmd}. If it is really separate work, start again with {flag} \"<reason>\" (the reason is recorded)."
-
-[chain_of_command.msg_noreason_what]
-doc = "The refusal of an override with no reason. Placeholder: {flag}."
-value = "{flag} needs a reason."
-
-[chain_of_command.msg_noreason_instead]
-doc = "The action line of an override with no reason. Placeholder: {flag}."
-value = "Do now: start again with {flag} \"<why this is separate work>\"."
-
-[chain_of_command.msg_warn]
-doc = "The advisory when a start shares files with live lanes but is not their job. Placeholder: {list}."
-value = "Shared files with live lanes ({list}). A fresh task still gets a fresh workspace; keep the claimed paths apart or say so in the brief."
-
-[chain_of_command.msg_edit_what]
-doc = "The hold on a Primary edit inside a live lane's checkout. Placeholders: {path}, {lead}."
-value = "{path} is inside the checkout of {lead}, a live lane: the Primary does no hands-on work in it."
-
-[chain_of_command.msg_edit_instead]
-doc = "The action line of an edit hold. Placeholder: {cmd}."
-value = "Do now: hand the change to that lead: {cmd}. Reading, reviewing, merging and releasing stay yours. If the lead does not answer in time, this hold lifts by itself."
-
-[chain_of_command.why_ref]
-doc = "The {why} when a reference is shared. Placeholder: {ref}."
-value = "both name {ref}"
-
-[chain_of_command.why_branch]
-doc = "The {why} when the branch is shared. Placeholder: {branch}."
-value = "same branch {branch}"
 |AH-END

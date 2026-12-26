@@ -584,7 +584,19 @@ fn identity_differs(reg: &crate::harness::Registry, manifest: Option<&defaults::
 /// with the texts the callers have always reported (`spawnSync <bin> ENOENT`, `<bin> <args> exited <n>: <stderr>`), so the delivery
 /// log, the pull results and [`failure_detail`] are unchanged. No harness for the call reads as a missing CLI.
 pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, caller: crate::harness::safety::Caller) -> Full {
-    use crate::harness::{ErrorKind, op, runner::System, safety::Table, tele::FileSink};
+    op_full_to(op, args, env, cwd, caller, &crate::harness::tele::FileSink)
+}
+
+/// [`op_full`], its event recorded in `sink`.
+pub fn op_full_to(
+    op: &str,
+    args: &[(&str, &str)],
+    env: &Env,
+    cwd: Option<&str>,
+    caller: crate::harness::safety::Caller,
+    sink: &dyn crate::harness::tele::Sink,
+) -> Full {
+    use crate::harness::{ErrorKind, op, runner::System, safety::Table};
     let enoent = defaults::text("devswarm_cli.errno_enoent");
     // no harness (or a tie) is the resolver's own notice, never a missing binary: the CLI may well be on PATH
     let h = match serving(env) {
@@ -603,7 +615,7 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
         own_bin: false,
         known_bin_only: false,
     };
-    let out = op::run(&h, &Table::current(), &req, &System::configured(), &FileSink);
+    let out = op::run(&h, &Table::current(), &req, &System::configured(), sink);
     // more than the cap was printed: what was kept is a cut-off document, never a success (Node's `ENOBUFS`, no stdout)
     if out.capped || out.stderr_capped {
         return Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() };

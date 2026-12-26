@@ -121,7 +121,10 @@ fn limit_status_prints_the_higher_figure_of_one_window_from_any_source() {
     let snap = |rel: &str, source: &str, pct: u64, age: u64| {
         h.put(
             rel,
-            &format!(r#"{{"accountId":"a","source":"{source}","timestamp":{},"data":{{"weeklyPercent":{pct},"weeklyResetsAt":"2099-01-01T00:00:00.000Z"}}}}"#, now - age),
+            &format!(
+                r#"{{"accountId":"a","source":"{source}","timestamp":{},"data":{{"weeklyPercent":{pct},"weeklyResetsAt":"2099-01-01T00:00:00.000Z"}}}}"#,
+                now - age
+            ),
         );
     };
     snap(".anti-hall/usage-statusline.json", "statusline", 24, 1_000);

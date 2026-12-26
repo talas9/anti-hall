@@ -285,6 +285,15 @@ pub struct Pending {
     /// must have changed for the commit to earn credit (PR #1533). Empty: not a commit, or the directory is unknown.
     #[serde(default)]
     pub commit_dir: String,
+    /// The command runs a script named as a test wrapper (patterns.test_script): a passed test run when its output holds a runner's pass
+    /// line (patterns.script_pass). No `class`: a script's name alone holds no pause off (T-1208).
+    #[serde(default)]
+    pub test_script: bool,
+    /// The directory a script or patch command of the call runs in (patterns.script_edit: an interpreter, `sed -i`, `git apply`): the
+    /// files it changed in that repository while the call ran are its writes, since its text names none (T-1208). Empty: no such
+    /// command, or the directory is unknown.
+    #[serde(default)]
+    pub script_dir: String,
     /// A task update that writes this task's blocker fields: recorded in `Agent::blocker_writes` only when its result is no error.
     #[serde(default)]
     pub blocker_task: String,
@@ -359,9 +368,26 @@ pub struct HoldDue {
     pub owner: bool,
 }
 
+/// What a read of a transcript does about files a script changed that its command does not name (T-1208). Set by the reader, never stored.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ScriptEdits {
+    /// Look for them with git: the tracker tick, which counts outcomes.
+    #[default]
+    Count,
+    /// Start no git for them: a guard's read of the rows, which uses no outcome and must not spend the hook's time.
+    Skip,
+}
+
 /// Everything the tracker keeps about one agent.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Agent {
+    /// How this read treats files a script changed.
+    #[serde(skip)]
+    pub script_edits: ScriptEdits,
+    /// Where the other running agents work, as the last tick left them (absolute directories): a file a script changed in a repository
+    /// one of them is in may be theirs (T-1208). Set by the tick before each read, never stored.
+    #[serde(skip)]
+    pub neighbours: std::sync::Arc<Vec<(String, Vec<String>)>>,
     /// The agent id (a session id, a subagent id, a heartbeat id).
     pub id: String,
     /// `main`, `subagent`, `teammate`, `codex`, `workspace` or `heartbeat`.

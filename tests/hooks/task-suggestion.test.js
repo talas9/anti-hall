@@ -22,7 +22,8 @@ function context() {
         num: (k) => (k === 'ctxbudget.set_h_task_subject' ? SUBJECT_MAX : 5),
       },
       project: { repoRoot: () => '/r' },
-      fs: { kind: (p) => (p in files ? 'file' : null), size: (p) => (p in files ? files[p].length : null), readText: (p) => (p in files ? files[p] : null) },
+      fs: { kind: (p) => (p in files ? 'file' : null), size: (p) => (p in files ? files[p].length : null), readText: (p) => (p in files ? files[p] : null), readdir: () => null, mtimeMs: () => null, realpath: (p) => p, isDir: () => false },
+      path: { resolve: (a, b) => path.resolve(a, b) },
       state: {
         readText: (r) => (r in files ? files[r] : null), writeAtomic: (r, s) => { files[r] = s; return true; },
         op: (root, _o, rel, s) => { files[root + '/' + rel] = s; return true; }, flock: () => ({}), unlock() {},
@@ -35,7 +36,7 @@ function context() {
     tk: {
       oneLine: (s, m) => String(s).replace(/\s+/g, ' ').trim().slice(0, m), storeLive: () => true,
       tasksOf: () => ({ tasks: ctx.liveTasks }), statusLc: (t) => t.status, isDone: (t) => t.status === 'completed',
-      isOpen: (t) => t.status !== 'completed', coverRows: () => [],
+      isOpen: (t) => t.status !== 'completed', coverRows: () => [], storeDirs: () => [],
     },
     ho: { sanitize: (s) => s },
   });
@@ -339,10 +340,15 @@ test('T-1184: a higher saved task is ordered by its create, never while a saved 
   h.seed('s1', [row(8, 'Urgent', { p: 0 }), row(9, 'Calm')]);
   assert.equal(h.create('T-9 [P2] Calm'), null);
   assert.ok(h.create('T-20 [P2] New').notice.includes('TaskCreate subject="T-8 [P0] Urgent"'));
-  const own = context();
-  own.seed('s1', [row(8, 'Urgent', { p: 0, id: '4', createdBy: 's1' })]);
-  own.ctx.liveTasks = [1, 2, 3, 5, 6].map((k) => ({ id: String(k), content: `T-${k} [P0] Busy ${k}`, status: 'in_progress' }));
-  assert.ok(own.create('T-20 [P2] New').notice.includes(cfg['task_window.instead_order']), 'a task of this session enters by itself');
+  // T-1206: it enters by itself only while some slot can be taken; five busy tasks leave none
+  const busy = (ks) => {
+    const own = context();
+    own.seed('s1', [row(8, 'Urgent', { p: 0, id: '4', createdBy: 's1' })]);
+    own.ctx.liveTasks = ks.map((k) => ({ id: String(k), content: `T-${k} [P0] Busy ${k}`, status: 'in_progress' }));
+    return own.create('T-20 [P2] New').notice;
+  };
+  assert.ok(busy([1, 2, 3, 5]).includes(cfg['task_window.instead_order']), 'a task of this session enters by itself');
+  assert.ok(busy([1, 2, 3, 5, 6]).includes('T-8 waits for a free slot'), 'no slot to take');
 });
 
 test('T-1184: a saved create says when it will take the place of a listed task', () => {

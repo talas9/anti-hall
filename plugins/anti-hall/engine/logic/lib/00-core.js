@@ -437,6 +437,7 @@ var text = {
     var icons = ah.cfg('guardkit.icons'), labels = ah.cfg('guardkit.msg_labels');
     var names = ah.cfg('guardkit.plain_names');
     var name = text.short(text.plain(names[guard] || String(guard).replace(/-/g, ' ')), 40);
+    // p.keepWhat: the claim is a list whose every part matters (the session switches), so it is never shortened
     // p.keepInstead (T-1184): the action carries text the agent must paste exactly (a saved task subject), so it is neither
     // stripped of characters nor shortened, whatever its length
     var keep = p.keepInstead === true;
@@ -463,7 +464,7 @@ var text = {
     // shows only when it fits whole beside the tail (a cut head reads as a stub, "this heavy…"), else the tail stands alone
     var tail = typeof p.whatTail === 'string' ? text.plain(p.whatTail) : '', lim = fit(room);
     if (tail) return prefix + (what && what.length + 1 + tail.length <= lim ? what + ' ' + tail : text.short(tail, lim)) + second;
-    return prefix + text.short(what, lim) + second;
+    return prefix + (p.keepWhat === true ? what : text.short(what, lim)) + second;
   },
   detailsMessage: function (kind, guard, p, session) {
     var what = ah.cfg('guardkit.brief_what')[guard];
@@ -2670,13 +2671,18 @@ var advisorKit = {
   // "anti-hall could not tell the advisor is there".
   silence: function (why) { var n = ah.cfg('advisor.silence_metrics')[why]; if (typeof n === 'string') advisorKit.raw('advisor.kind_availability', n); },
   // Is a user entry the owner typing (not harness text, a reminder, a task notification or a peer)?
-  owner: function (e) {
+  owner: function (e) { return advisorKit.typed(e, false); },
+  // Does a user entry start a turn for the advisor rules: the owner typing, or the engine's prompt that starts a cleared session
+  // (advisor.turn_start_res; a new session with that prompt alone would have no turn). The owner's voice stays `owner`.
+  startsTurn: function (e) { return advisorKit.typed(e, true); },
+  typed: function (e, engine) {
     if (e[ah.cfg('advisor.owner_skip_meta')] === true) return false;
     if (jx.isObj(e.origin) && typeof e.origin.kind === 'string' && ah.cfg('advisor.owner_origin_kinds').indexOf(e.origin.kind) < 0) return false;
-    var c = e.message.content, skip = ah.cfg('advisor.non_owner_text_re');
-    if (typeof c === 'string') return c !== '' && !ah.re.test(skip, 'r', c) && !promptFrom.notOwner(c);
+    var c = e.message.content, skip = ah.cfg('advisor.non_owner_text_re'), starts = engine ? ah.cfg('advisor.turn_start_res') : [];
+    var own = function (t) { return !ah.re.test(skip, 'r', t) && (!promptFrom.notOwner(t) || starts.some(function (r) { return ah.re.test(r, 'i', t); })); };
+    if (typeof c === 'string') return c !== '' && own(c);
     if (!Array.isArray(c)) return false;
-    for (var k = 0; k < c.length; k++) if (jx.isObj(c[k]) && c[k].type === 'text' && typeof c[k].text === 'string' && !ah.re.test(skip, 'r', c[k].text) && !promptFrom.notOwner(c[k].text)) return true;
+    for (var k = 0; k < c.length; k++) if (jx.isObj(c[k]) && c[k].type === 'text' && typeof c[k].text === 'string' && own(c[k].text)) return true;
     return false;
   },
   ts: function (e) { var t = typeof e.timestamp === 'string' ? Date.parse(e.timestamp) : NaN; return isFinite(t) ? t : -1; },
@@ -2743,7 +2749,7 @@ var advisorKit = {
       if (!jx.isObj(e.message)) continue;
       var c = e.message.content;
       if (e.type === 'user') {
-        if (advisorKit.owner(e) && off > tx.lastUser) { tx.lastUser = off; tx.userTs = advisorKit.ts(e); tx.sayAt = -1; }
+        if (advisorKit.startsTurn(e) && off > tx.lastUser) { tx.lastUser = off; tx.userTs = advisorKit.ts(e); tx.sayAt = -1; }
       } else if (e.type === 'assistant') {
         var m = e.message.model;
         // the LATEST main-thread assistant entry only (never an earlier one's model, never a sidechain entry's): rank rule

@@ -2,7 +2,7 @@
 //!
 //! The transcript is read incrementally from a byte offset kept in the agent's state, so the cost of a tick follows what happened, not
 //! the size of the file. Only complete lines are consumed; a half-written last line waits for the next tick.
-use super::{Agent, Pending, cap, fmtn, lim, pth, tools, tr, weight};
+use super::{Agent, Pending, ScriptEdits, cap, fmtn, lim, pth, tools, tr, weight};
 use crate::checks::agent_scan;
 use crate::defaults::{self, V};
 use regex::Regex;
@@ -87,6 +87,8 @@ pub(super) fn ingest_open(a: &mut Agent, now: u64, mut f: &std::fs::File, len: u
             source: a.source.clone(),
             first_seen: a.first_seen,
             seen: a.seen,
+            script_edits: a.script_edits,
+            neighbours: a.neighbours.clone(),
             ..Agent::default()
         };
     }
@@ -617,6 +619,8 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
     let mut amp = false;
     let mut call_dir = if cwd.is_empty() { a.cwd.clone() } else { cwd.to_string() };
     let mut commit_dir = String::new();
+    let mut script_dir = String::new();
+    let mut test_script = false;
     let mut blocker_task = String::new();
     let mut short_append = false;
     if is_edit {
@@ -708,6 +712,16 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
             class = "check".into();
         } else if seg_hit("probe") {
             class = "probe".into();
+        }
+        let wrapper = pat("test_script");
+        let is_wrapper = |l: &str| wrapper.as_ref().is_some_and(|w| w.is_match(l));
+        test_script = class.is_empty() && lines.iter().any(|l| is_wrapper(l));
+        // T-1208: a script names no file it edits, so its result is judged by what changed in the repository it ran in
+        if class.is_empty()
+            && !amp
+            && let Some(r) = pat("script_edit").and_then(|re| runs.iter().zip(&lines).find(|(_, l)| re.is_match(l) && !is_wrapper(l)).map(|(r, _)| r))
+        {
+            script_dir = crate::script::host_git::run_dir(r, home.as_deref()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
         }
         // the directory each segment runs in: a `cd`/`pushd` to one literal directory, chained by a delimiter that runs the next segment
         // only after it (agent_tracker.cd_follow), is followed; any other directory change makes the later relative writes unresolvable
@@ -822,7 +836,23 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         let ack = tools("agent").contains(&name) && input.get(tr("background")).and_then(Value::as_bool) == Some(true);
         a.pending.insert(
             id,
-            Pending { name: name.to_string(), ts, label, class, bg, push, ack, writes, amp, cwd: call_dir, commit_dir, blocker_task, short_append },
+            Pending {
+                name: name.to_string(),
+                ts,
+                label,
+                class,
+                bg,
+                push,
+                ack,
+                writes,
+                amp,
+                cwd: call_dir,
+                commit_dir,
+                script_dir,
+                test_script,
+                blocker_task,
+                short_append,
+            },
         );
         while a.pending.len() > lim("loop_window") as usize {
             let Some(k) = a.pending.iter().min_by_key(|(_, p)| p.ts).map(|(k, _)| k.clone()) else { break };
@@ -911,8 +941,18 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
     if pat("codex_job").is_some_and(|r| r.is_match(&text)) {
         a.codex_rescue = true;
     }
-    let Some(p) = a.pending.remove(str_of(b, tr("tool_use_id"))) else { return };
+    let Some(mut p) = a.pending.remove(str_of(b, tr("tool_use_id"))) else { return };
     let failed = b.get(tr("is_error")).and_then(Value::as_bool) == Some(true);
+    let id_in = |k: &str| pat(k).and_then(|r| r.captures(&text).and_then(|c| c.get(1).map(|m| m.as_str().to_string())));
+    // T-1208: a foreground shell command the host moved to the background (its time limit, or the user) is a background job from here on,
+    // started when it was called; what it printed so far is no result
+    let moved = if !failed && !p.bg && tools("shell").contains(&p.name.as_str()) { id_in("bg_moved") } else { None };
+    let mut started = ts;
+    if moved.is_some() {
+        p.bg = true;
+        started = p.ts;
+        push_ring(&mut a.bg_bash, p.ts, lim("loop_window"));
+    }
     if !failed
         && tools("task_create").contains(&p.name.as_str())
         && let Some(id) = pat("task_created").and_then(|r| r.captures(&text).and_then(|c| c.get(1).map(|m| m.as_str().to_string())))
@@ -950,10 +990,14 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
     // credit would end the pause for one of any length (a background launch's file is measured when it ends, task_ends)
     let held = paused(a);
     let short = |w: &String| p.short_append || (!p.bg && !written_since(w, p.ts).is_some_and(|f| file_long(&f)));
-    let writes: Vec<String> = p.writes.iter().filter(|w| !(held && is_report(w) && short(w))).cloned().collect();
+    // T-1208: what a script changed while it ran. Without a change it wrote nothing, so a read-only one is no outcome of any kind
+    let edited = if failed || p.bg || a.script_edits == ScriptEdits::Skip { Vec::new() } else { super::repo::touched(&p.script_dir, p.ts, ts) };
+    // the repository says that a file changed, not who changed it: with another running agent in it the edit is at most SOFT
+    let shared = !edited.is_empty() && super::repo::shared(&p.script_dir, a.neighbours.iter().filter(|(id, _)| *id != a.id).flat_map(|(_, dirs)| dirs));
+    let writes: Vec<String> = p.writes.iter().chain(edited.iter().filter(|_| !shared)).filter(|w| !(held && is_report(w) && short(w))).cloned().collect();
     if p.bg
         && !failed
-        && let Some(id) = pat("bg_started").and_then(|r| r.captures(&text).and_then(|c| c.get(1).map(|m| m.as_str().to_string())))
+        && let Some(id) = moved.or_else(|| id_in("bg_started"))
     {
         if defaults::raw("burn.doubt").get("classes").map(V::strings).unwrap_or_default().iter().any(|c| *c == p.class) {
             push_ring(&mut a.bg_builds, id.clone(), lim("loop_window"));
@@ -976,7 +1020,7 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
             a.bg_launches += 1;
         }
         a.bg_spent.insert(id.clone(), super::signals::total_spent(a));
-        a.bg_ids.insert(id, ts);
+        a.bg_ids.insert(id, started);
         while a.bg_ids.len() > lim("loop_window") as usize {
             let Some(k) = a.bg_ids.iter().min_by_key(|(_, t)| **t).map(|(k, _)| k.clone()) else { break };
             a.bg_ids.remove(&k);
@@ -1003,8 +1047,8 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
         a.changes += 1;
     }
     let om = defaults::raw("agent_tracker.outcome_metric");
-    let hard = !p.bg && !p.amp && hard_outcome(a, p.class == "check", &writes, p.ts, &p.cwd);
-    if !hard && (p.class == "probe" || p.class == "check" || !p.writes.is_empty()) {
+    let hard = !p.bg && !p.amp && hard_outcome(a, p.class == "check", &writes, p.ts, if edited.is_empty() { &p.cwd } else { &p.script_dir });
+    if !hard && (p.class == "probe" || p.class == "check" || !p.writes.is_empty() || shared) {
         push_ring(&mut a.soft_ts, ts, lim("loop_window"));
         episode_event(a, ts);
         count_outcome(if p.class == "probe" || p.class == "check" { p.class.as_str() } else { om.str_field("shell_file") });
@@ -1047,6 +1091,8 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
             a.waste.reset_at = ts; // a commit in any repo the command ran git in starts the waste window afresh
             a.commit_at = ts;
         }
+    } else if p.bg {
+        // the output of a job still running (the first lines of one the host moved to the background) proves no build or test
     } else if p.class == "build" {
         if pat("build_pass").is_some_and(|r| r.is_match(&text)) && !pat("build_fail").is_some_and(|r| r.is_match(&text)) {
             a.builds_ok += 1;
@@ -1056,8 +1102,9 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
                 a.waste.reset_at = ts;
             }
         }
-    } else if p.class == "test" {
-        let ok = pat("test_pass").is_some_and(|r| r.is_match(&text)) && !pat("test_fail").is_some_and(|r| r.is_match(&text));
+    } else if p.class == "test" || p.test_script {
+        let passed = if p.test_script { "script_pass" } else { "test_pass" };
+        let ok = pat(passed).is_some_and(|r| r.is_match(&text)) && !pat("test_fail").is_some_and(|r| r.is_match(&text));
         if ok {
             a.tests_pass += 1;
             if repo_changed(a, super::repo::state(&p.cwd)) {

@@ -736,10 +736,22 @@ fn a_backlog_task_of_higher_priority_is_pulled_first() {
 fn an_in_progress_task_without_an_owner_gets_actionable_advice() {
     let s = Scratch::new("owner");
     s.live(&[("1", "T-1 [P1] One", "pending", "")]);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
     let out = s.update(json!({"taskId": "1", "status": "in_progress"}));
     assert!(!blocked(&out) && out.contains("additionalContext") && out.contains("TaskUpdate taskId=1 status=in_progress owner="), "{out}");
     let owned = s.update(json!({"taskId": "1", "status": "in_progress", "owner": "lane-a"}));
     assert!(!blocked(&owned) && !owned.contains("no owner"), "{owned}");
+}
+
+/// With no agent running there is nobody else to name: the advice is silent, and no owner is stored for the task.
+#[test]
+fn an_in_progress_task_without_an_owner_is_silent_with_no_agent_running() {
+    let s = Scratch::new("owner-alone");
+    s.live(&[("1", "T-1 [P1] One", "pending", "")]);
+    let out = s.update(json!({"taskId": "1", "status": "in_progress"}));
+    assert!(!blocked(&out) && !out.contains("no owner"), "{out}");
+    assert_eq!(s.native_tasks()[0]["owner"], "");
 }
 
 #[test]
@@ -1968,6 +1980,9 @@ fn a_reworded_saved_task_is_told_to_load_the_saved_subject_whole() {
 
     let out = s.create("T-6 [P2] Repair the release pipeline");
     assert!(blocked(&out) && out.contains("not loaded yet") && out.contains(&order(&want)), "{out}");
+    assert!(out.contains("T-8 [P1] Wire the reaper"), "the first refusal names every missing saved title: {out}");
+    assert!(out.contains(&order("T-9 [P2] Repair the release pipeline")), "and the free number for a different task: {out}");
+    assert_eq!(item(&s.store(), 6)["title"], title, "a refused create never retitles the saved row");
     let out = s.create("T-8 [P1] Reaper wiring");
     assert!(blocked(&out) && out.contains(&order("T-8 [P1] Wire the reaper")), "the number's own row comes first: {out}");
     let out = s.create("T-9 [P1] A new task");

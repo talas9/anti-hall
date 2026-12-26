@@ -682,6 +682,37 @@ fn precompact_snapshot_writes_its_file_and_prints_nothing() {
     );
 }
 
+/// The prompt that starts a cleared session can hold the clear recap: the snapshot, a file of the project, copies none of it.
+#[test]
+fn the_snapshot_copies_no_resume_prompt_and_so_no_recap() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    use ah_engine::defaults;
+    let mut resumes = vec![defaults::text("auto_rotate.resume_prompt").to_string()];
+    resumes.extend(defaults::raw("auto_rotate.resume_prompts").as_table().unwrap().iter().map(|(_, v)| v.as_str().unwrap().to_string()));
+    let recap = defaults::fill_once(defaults::text("clear_recap.resume_appendix"), &[("recap", &"the zirconiumkettle is teal")]);
+    for codex in [false, true] {
+        let e = Env::new(if codex { "recap-snap-codex" } else { "recap-snap-claude" });
+        let r = repo(&e);
+        let row = |text: &str| {
+            if codex {
+                serde_json::json!({"type": "event_msg", "payload": {"type": "user_message", "message": text}})
+            } else {
+                serde_json::json!({"type": "user", "message": {"content": [{"type": "text", "text": text}]}})
+            }
+        };
+        let mut rows = vec![row("keep this rule")];
+        rows.extend(resumes.iter().map(|p| row(&(p.clone() + &recap))));
+        let tp = e.write("t.jsonl", &rows.iter().map(|v| format!("{v}\n")).collect::<String>());
+        let p = serde_json::json!({"session_id": "sess-1", "cwd": r, "transcript_path": tp, "hook_event_name": "PreCompact", "trigger": "manual"}).to_string();
+        let (code, _, err) = e.run("PreCompact", "precompact-snapshot", true, &p, &[]);
+        assert_eq!((code, err.as_str()), (0, ""));
+        let file = walk(&r.join(".anti-hall/handovers")).into_iter().find(|f| f.ends_with("PRECOMPACT-1.md")).unwrap();
+        let text = std::fs::read_to_string(file).unwrap();
+        assert!(text.contains("keep this rule") && !text.contains("zirconiumkettle") && !text.contains("this session was cleared"), "codex {codex}: {text}");
+    }
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {

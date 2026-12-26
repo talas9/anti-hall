@@ -311,7 +311,7 @@ doc = "Where the opt-in switch is read from (guards.shipitGate, default off)."
 value = { section = "guards", key = "shipitGate", env = "ANTIHALL_SHIPIT_GATE", aliases = [], option = "guards_shipit_gate", default = false }
 
 [ship_it.plan_file]
-doc = "Name of the plan file looked for in the working directory."
+doc = "Name of the plan file looked for in the working directory, then in the repository root."
 value = "PLAN.md"
 
 [ship_it.hard_risk]
@@ -1434,6 +1434,14 @@ value = '\bpermission denied\b|\boperation not permitted\b|\bcommand not found\b
 doc = "A line saying nothing was found; required for a read-only exit code other than 1."
 value = '\bno such file or directory\b|\bno matches found\b'
 
+[failure_nudge.not_found_line]
+doc = "Regex source (JavaScript syntax, case-insensitive) of a whole output line in which a command says one of its arguments does not exist: group 1 is the command, group 2 the argument without its quotes (`ls: x: No such file or directory`, `ls: cannot access 'x': No such file or directory`)."
+value = '^([\w.-]+): (?:cannot (?:access|open|stat|statx) )?[\x27\x22\u2018]?(.+?)[\x27\x22\u2019]?(?: for reading)?: no such file or directory$'
+
+[failure_nudge.arg_word]
+doc = "Regex source (JavaScript syntax) of one word of the failed part; its text without quotes is the one group that matched."
+value = '\x22([^\x22]*)\x22|\x27([^\x27]*)\x27|([^\s\x27\x22|;&<>]+)'
+
 [failure_nudge.gate_key]
 doc = "The turn-gate key under which the once-per-turn state of this advisory is kept."
 value = "failure-root-cause-nudge"
@@ -2026,13 +2034,21 @@ value = [
 doc = "Read-only agent fence block headline; {agent} is the agent type, {tool} the tool name."
 value = "{agent} is a read-only role: the {tool} call was stopped."
 
+[edit_guard.msg_read_only_bash_what]
+doc = "edit_guard.msg_read_only_what for a Bash call, naming what was stopped; {agent} is the agent type, {reason} a row of edit_guard.msg_read_only_reasons. Never shortened."
+value = "{agent} is a read-only role: the Bash call was stopped ({reason})."
+
+[edit_guard.msg_read_only_reasons]
+doc = "Why a read-only role's Bash call was stopped: git (it commits or pushes), unreadable (the guard cannot read the command), hidden (something in it keeps the guard from telling the real target, see edit_guard.scratch_unsafe_res), target (a write it cannot read or that is not a temp file)."
+value = { git = "it commits or pushes", unreadable = "the command cannot be read", hidden = "a `..`, link or nested shell hides the write target", target = "a write target is unreadable or not a temp file" }
+
 [edit_guard.msg_read_only_why]
 doc = "Read-only agent fence block reason."
 value = "Read-only roles report findings; changing files is the worker's job."
 
 [edit_guard.msg_read_only_instead]
 doc = "Read-only agent fence block advice: who makes the change, and where temp files may be written."
-value = "report the finding to the lead for anti-hall:AH-worker to change; temp files go under /tmp outside a git checkout."
+value = "report the finding to the lead; temp files: under /tmp, not a git checkout, by a literal path with no `..`."
 
 # ---- coordinator detection --------------------------------------------------
 

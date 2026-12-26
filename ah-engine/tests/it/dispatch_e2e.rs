@@ -1916,3 +1916,66 @@ fn a_larger_valid_git_scan_depth_is_accepted_and_follows_deeper() {
     let (code, err) = git_cfg_run("git-deep-5", Some(("inline_depth", 5)), INLINE_PUSH_DEEP);
     assert_eq!(code, 2, "inline_depth = 5 follows it: {err}");
 }
+
+/// Every file below `dir` that holds `word`.
+fn files_holding(dir: &Path, word: &str, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            files_holding(&p, word, out);
+        } else if std::fs::read(&p).is_ok_and(|b| String::from_utf8_lossy(&b).contains(word)) {
+            out.push(p);
+        }
+    }
+}
+
+/// The recap a chat shows after a clear is the owner's conversation: through a real daemon the answer holds it, and nothing the engine
+/// keeps or serves does (the guard_blocks rows the web page and `query` read, the databases, the logs).
+#[test]
+fn the_shown_recap_reaches_the_chat_and_no_store_or_log() {
+    const WORD: &str = "zirconiumkettle";
+    let args = ["hook", "--event", "UserPromptSubmit", "--host", "claude"];
+    let (chat, nonce) = ("chat-aaaa1111", "0123456789abcdef");
+    let extra = [("ORCA_AGENT_SESSION_ID", chat), ("ORCA_STRUCTURED_SESSION", "1"), ("CLAUDE_CODE_ENTRYPOINT", "orca"), ("DEVSWARM_REPO_ID", "")]; // no DevSwarm here: the chat is Orca's
+    let e = Env::new("recap-store");
+    let recap = e.dir.join(format!("home/.anti-hall/auto-rotate/recap-{chat}.json"));
+    std::fs::create_dir_all(recap.parent().unwrap()).unwrap();
+    std::fs::write(&recap, serde_json::json!({"key": chat, "sessionId": "s0", "nonce": nonce, "text": format!("the {WORD} is teal")}).to_string()).unwrap();
+    warm(&e, &args, &extra);
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let prompt = ah_engine::defaults::render("clear_recap.trigger", &[("chat", &chat), ("nonce", &nonce)]);
+    let payload = serde_json::json!({"session_id": "s1", "hook_event_name": "UserPromptSubmit", "cwd": e.dir, "prompt": prompt}).to_string();
+    let (code, out, err) = e.run_with(&args, false, &payload, true, &extra);
+    let answer: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|x| panic!("{x}: {code} {out} {err}"));
+    assert_eq!((answer["decision"].as_str(), answer["reason"].as_str()), (Some("block"), Some(format!("the {WORD} is teal").as_str())), "{out}");
+    let kept = std::cell::RefCell::new(String::new());
+    let until = Instant::now() + Duration::from_secs(20);
+    while !kept.borrow().contains("clear-recap") && Instant::now() < until {
+        *kept.borrow_mut() = e.run(&["query", "guard_blocks", "--json"], false, "", true).1;
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    e.stop();
+    let kept = kept.into_inner();
+    assert!(kept.contains("clear-recap") && kept.contains(ah_engine::defaults::text("telemetry.block_withheld_text")) && !kept.contains(WORD), "{kept}");
+    let mut held = vec![];
+    files_holding(&e.dir, WORD, &mut held);
+    assert_eq!(held, [recap]);
+}
+
+/// The daily `maintain` job removes the recap files past their age.
+#[test]
+fn maintain_removes_an_old_recap_file() {
+    let e = Env::new("recap-maintain");
+    let dir = e.dir.join("home/.anti-hall/auto-rotate");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (old, young) = (dir.join("recap-chat-aaaa1111.json"), dir.join("recap-chat-bbbb2222.json"));
+    for f in [&old, &young] {
+        std::fs::write(f, "{}").unwrap();
+    }
+    let month = Duration::from_secs(30 * 24 * 3600);
+    std::fs::File::options().write(true).open(&old).unwrap().set_modified(std::time::SystemTime::now() - month).unwrap();
+    // as the scheduler runs it: under no harness
+    let (_, out, err) = e.run_with(&["maintain"], true, "", true, &[("DEVSWARM_REPO_ID", "")]);
+    assert!(!old.exists() && young.exists(), "{out} {err}");
+}

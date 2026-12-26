@@ -885,14 +885,15 @@ var cb = {
     for (var i = 0; i < keys.length; i++) if (r && typeof r[keys[i]] === 'string' && r[keys[i]] !== '' && parts.indexOf(r[keys[i]]) < 0) parts.push(r[keys[i]].slice(0, ah.cfgNum('auto_rotate.agent_text_max')));
     return parts.join(' ');
   },
-  // Ask the job to clear this chat and resume it from `file`. `wait` ms before the send, `running` the agents still at work. False when
+  // Ask the job to clear this chat and resume it from `file`. `wait` ms before the send, `running` the agents still at work, `ids` theirs. False when
   // the request could not be written.
   // `since`: when this clear was first asked for, so a renewed request never holds longer than one. `roleOf`: the role word the engine had on
   // record when the Stop check saw the session (the idle recheck runs outside the session's environment), used when no done record names one.
-  askClear: function (p, id, file, result, wait, running, since, roleOf, proof) {
+  askClear: function (p, id, file, result, wait, running, since, roleOf, proof, ids) {
     var now = ah.clock.now(), tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
     var rec = cb.doneHandover(p), role = rec !== null && typeof rec.role === 'string' ? rec.role : typeof roleOf === 'string' && roleOf !== '' ? roleOf : cb.doneRole();
     var req = { chatId: id, sessionId: String(p.session_id || ''), handover: file, role: role, cwd: cb.cwdOf(p), transcript: tp, pct: result && isFinite(result.pct) ? Math.round(result.pct) : null, running: running || [], requestedAt: now, askedAt: since === undefined ? now : since, notBefore: now + wait };
+    if (ids) req.runningIds = ids; // a Stop after a given-up clear tells from these which agents ended
     if (cb.codexPayload(p)) {
       if (!cb.codexLead(p) || !proof || !proof.fresh || proof.tasks.length || req.running.length || ah.fs.size(tp) !== proof.size) return false;
       req.codex = true;
@@ -929,11 +930,15 @@ var cb = {
   },
   // The handover a clear typed by the owner resumes from: after a /clear the session id is new, so one small file per Orca chat, else per
   // working directory, names it (handover-resume reads it on the SessionStart that follows and marks it used).
-  ownerClearRel: function (dir, p) { return cb.rotFile('auto_rotate.owner_prefix', ah.sha1(cb.ownChat(p) || dir).slice(0, 16)); },
+  ownerKey: function (dir, p) { return ah.sha1(cb.ownChat(p) || dir).slice(0, 16); },
+  ownerClearRel: function (dir, p) { return cb.rotFile('auto_rotate.owner_prefix', cb.ownerKey(dir, p)); },
   noteOwnerClear: function (p, file) {
     var dir = cb.cwdOf(p);
     if (dir === null) return;
-    try { ah.state.writeAtomic(cb.ownerClearRel(dir, p), JSON.stringify({ handoverPath: file, sessionId: String(p.session_id || ''), writtenAt: ah.clock.now() })); } catch (e) { ah.unable('auto-rotate:owner_marker'); }
+    var note = { handoverPath: file, sessionId: String(p.session_id || ''), writtenAt: ah.clock.now() };
+    // the transcript, chat and host let the auto_rotate job read the last answers for the recap (clear_recap); without them the note still resumes
+    try { Object.assign(note, { transcript: typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null, chat: cb.ownChat(p), codex: cb.codexPayload(p) }); } catch (e) { ah.unable('auto-rotate:recap_note'); }
+    try { ah.state.writeAtomic(cb.ownerClearRel(dir, p), JSON.stringify(note)); } catch (e) { ah.unable('auto-rotate:owner_marker'); }
   },
   // Why a session at its point was not cleared: counted, and kept for the doctor line.
   declined: function (key) {
@@ -1244,9 +1249,24 @@ var cb = {
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c(asked ? 'ctxbudget.ah_fire_why_asked' : 'ctxbudget.ah_fire_why'), instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat }, p.session_id);
   },
   // The stop of the session's own background work before its clear (Orca refuses to clear a chat that still has any).
-  briefChat: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').brief : cb.c('ctxbudget.ah_brief_chat'); },
-  stopOwn: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').stop : cb.r('ctxbudget.ah_stop_own', { min: cb.waitMin() }); },
-  waitMin: function () { return Math.round(cb.n('auto_rotate.agent_wait_ms') / cb.n('ctxbudget.fresh_rt_ms_per_min')); },
+  briefChat: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').brief : cb.c(cb.agentsFinish(p) ? 'ctxbudget.ah_brief_chat' : 'ctxbudget.ah_brief_chat_now'); },
+  stopOwn: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').stop : cb.r(cb.agentsFinish(p) ? 'ctxbudget.ah_stop_own' : 'ctxbudget.ah_stop_own_now', { min: cb.waitMin(p) }); },
+  // Whether this session's agents finish before its clear: a Claude session at the automatic clear. A worker terminal, a Codex session
+  // and a clear asked for by hand have their agents stopped with the rest.
+  agentsFinish: function (p) { return !cb.codexPayload(p) && cb.ownWorker(p) === null && !cb.demanded(p); },
+  // How long running agents may hold this session's clear.
+  agentWaitMs: function (p) {
+    if (cb.codexPayload(p) || cb.ownWorker(p) !== null) return cb.n('auto_rotate.agent_wait_short_ms');
+    return cb.demanded(p) ? cb.n('auto_rotate.agent_wait_asked_ms') : cb.n('auto_rotate.agent_wait_ms');
+  },
+  minutes: function (ms) { return Math.round(ms / cb.n('ctxbudget.fresh_rt_ms_per_min')); },
+  waitMin: function (p) { return cb.minutes(cb.agentWaitMs(p)); },
+  // When this order's clear was first asked for, as the chat's request file keeps it (a later Stop renews the request, not this time),
+  // else null.
+  askedSince: function (p, id, latch) {
+    var r = cb.readObj(cb.rotFile('auto_rotate.request_prefix', id));
+    return r !== null && r.sessionId === String(p.session_id || '') && r.askedAt >= latch.firedAt && r.askedAt <= ah.clock.now() ? r.askedAt : null;
+  },
   // The one line the owner gets where nothing can send the clear: the handover and the command to type.
   // In an Orca chat nothing runs after it until the next message, so its line says what to send.
   clearLine: function (p, hp) { return cb.r(cb.orcaChat(p) ? 'ctxbudget.ah_new_chat_line' : 'ctxbudget.ah_clear_line', { path: hp || cb.c('ctxbudget.ah_suffix_no_path'), clear: cb.codexPayload(p) ? cb.c('ctxbudget.ah_clear_codex') : cb.c('ctxbudget.ah_clear_claude') }); },

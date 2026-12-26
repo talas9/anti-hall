@@ -389,8 +389,8 @@ doc = "The detail of a clear that was sent and not answered clearly."
 value = "no clear answer from Orca"
 
 [auto_rotate.owner_prompt]
-doc = "The prompt to a chat whose clear was given up: the chat is idle, so this makes it tell its owner. Placeholder: {path}."
-value = "anti-hall: this chat could not be cleared automatically. Do no other work. Reply with exactly this one line: 📝 Handover saved: {path}. Type /clear in this chat's box, then send: Continue from the handover at {path}"
+doc = "The prompt to a chat whose clear was given up: the chat is idle, so this makes it tell its owner, and name agents still running. When an agent ends later, that turn's Stop asks for the clear again. Placeholder: {path}."
+value = "anti-hall: this chat could not be cleared automatically. Do no other work. If agents of yours still run, first name them in one line and say to wait for them before /clear. Then end your reply with exactly this line: 📝 Handover saved: {path}. Type /clear in this chat's box, then send: Continue from the handover at {path}"
 
 [auto_rotate.op_id_arg]
 doc = "The placeholder of the harness ops that takes the session id."
@@ -405,6 +405,10 @@ value = ".anti-hall/auto-rotate"
 [auto_rotate.request_prefix]
 doc = "File name start of a request (`<prefix><chat id><ext>`)."
 value = "request-"
+
+[auto_rotate.resume_state_prefix]
+doc = "File name start of the job's own record of a cleared chat (`<prefix><chat id><ext>`): the marker's writtenAt, when the recap trigger and the resume prompt were sent, the attempts and how it ended. Apart from the marker, because the new context's SessionStart rewrites the marker from the copy it read."
+value = "resume-"
 
 [auto_rotate.marker_prefix]
 doc = "File name start of a rotation marker (`<prefix><chat id><ext>`): Orca chat id -> handover path."
@@ -504,7 +508,19 @@ unit = "ms"
 min = 1000
 
 [auto_rotate.agent_wait_ms]
-doc = "How long agents that still run may hold the clear, counted from the first time it was asked for (a later Stop renews the request, not this time). At the latest rotation point (clearTokens of cb.fit) nothing holds it. The new context is told the ids of agents still running (auto_rotate.resume_running)."
+doc = "How long the agents of a Claude session may hold its automatic clear, counted from the first time it was asked for (a later Stop renews the request, not this time). Agents finish first: until this time is over the Stop order names only the session's waits and background commands, and each agent's result starts a turn that adds it to the handover. After it the order names the agents too. 45 min because measured: about 90% of the agents running at a clear end within that time, 11% within 2 min. At the latest rotation point (clearTokens of cb.fit) nothing holds the clear. The new context is told the ids of agents still running (auto_rotate.resume_running)."
+value = 2700000
+unit = "ms"
+min = 1000
+
+[auto_rotate.agent_wait_asked_ms]
+doc = "The same for a clear asked for by hand (the verb or the typed words): the first Stop orders the waits and the agents stopped, and agents hold the clear this long only, because a person asked for it."
+value = 120000
+unit = "ms"
+min = 1000
+
+[auto_rotate.agent_wait_short_ms]
+doc = "The same for an engine-recorded worker terminal and a Codex session, whose Stop orders the agents stopped with the rest, and the time named by the hard stop past the latest rotation point, where nothing holds the clear."
 value = 120000
 unit = "ms"
 min = 1000
@@ -518,7 +534,7 @@ doc = "The same for the types of the host's own list of running background work 
 value = ["shell", "monitor"]
 
 [auto_rotate.stop_orders_max]
-doc = "How many times in all, per handover order, a Stop tells a session to stop its own background work before its clear: once for each piece of work it was not told of, once more for agents that outlast auto_rotate.agent_wait_ms. After that the clear is requested as it is (a refused one is retried, auto_rotate.retry_outcomes)."
+doc = "How many times in all, per handover order, a Stop tells a session to stop its own background work before its clear: once for each piece of work it was not told of, once more for agents that outlast their wait (auto_rotate.agent_wait_ms). While the agents of a Claude session still have time, one of these is kept for that last order. After that the clear is requested as it is (a refused one is retried, auto_rotate.retry_outcomes)."
 value = 2
 min = 0
 
@@ -536,7 +552,7 @@ doc = "The end of the list when there are more. Placeholder: {n}."
 value = "{n} more"
 
 [auto_rotate.stop_order_what]
-doc = "What that order says is wrong. Placeholder: {tasks} (id and description of each)."
+doc = "What that order says is wrong. Placeholder: {tasks} (id and description of each; before the agents' wait is over a Claude session is told of the waits and commands only)."
 value = "still running, so the chat cannot be cleared: {tasks}."
 
 [auto_rotate.stop_order_what_max]
@@ -545,15 +561,19 @@ value = 100
 min = 20
 
 [auto_rotate.stop_order_why]
-doc = "Why, in the details file."
+doc = "Why that order stops the named work, in the details file."
 value = "The handover is saved, and Orca refuses to clear a chat while its background work runs."
 
 [auto_rotate.stop_order_instead]
-doc = "What the session does, at most 115 characters (a longer action is shown only in the details file). Placeholder: {min} (auto_rotate.agent_wait_ms in minutes)."
-value = "TaskStop them, list each in the handover (what, how to restart), end your turn; an agent may finish within {min} min."
+doc = "What a Claude session does at the automatic clear while its agents still have time, at most 115 characters (a longer action is shown only in the details file): the named work is waits and commands only, and the agents finish. Placeholder: {min} (auto_rotate.agent_wait_ms in minutes)."
+value = "TaskStop only these (agents get {min} min). List them in the handover, add agent results, rerun done, end turn."
+
+[auto_rotate.stop_order_instead_now]
+doc = "The same for a session whose agents are stopped with the rest (a worker terminal, a clear asked for by hand). Placeholder: {min} (auto_rotate.agent_wait_short_ms or agent_wait_asked_ms in minutes)."
+value = "TaskStop them, list each in the handover (how to restart), end your turn; an agent may finish within {min} min."
 
 [auto_rotate.stop_order_late]
-doc = "The same once the agents have had their time."
+doc = "The same once the agents have had their time (auto_rotate.agent_wait_ms)."
 value = "TaskStop them all, agents too, list each in the handover (what, how to restart), then end your turn."
 
 [auto_rotate.agent_keys]
@@ -708,7 +728,7 @@ min = 20
 
 [auto_rotate.summary]
 doc = "One-line description of the auto-rotate check in the generated reference."
-value = "Stop: when a session is at its context point and its own handover is saved and current, writes the request that the auto_rotate job turns into a clear of the session's own Orca chat (open tasks never hold it, running agents hold it for a bounded time); while the session still has background work of its own, orders it, a bounded number of times, to stop that first; a session the engine cannot clear gets its handover noted for the owner's own /clear."
+value = "Stop: when a session is at its context point and its own handover is saved and current, writes the request that the auto_rotate job turns into a clear of the session's own Orca chat (open tasks never hold it, running agents hold it for a bounded time); while the session still has background work of its own, orders it, a bounded number of times, to stop its waits and commands first, and its agents only once their wait is over; a session the engine cannot clear gets its handover noted for the owner's own /clear."
 
 [auto_rotate.doctor_label]
 doc = "Doctor line label of the auto-rotate state."
