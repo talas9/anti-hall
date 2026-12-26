@@ -2,7 +2,7 @@
 //!
 //! The transcript is read incrementally from a byte offset kept in the agent's state, so the cost of a tick follows what happened, not
 //! the size of the file. Only complete lines are consumed; a half-written last line waits for the next tick.
-use super::{Agent, Pending, cap, fmtn, lim, pth, tools, tr, weight};
+use super::{Agent, Pending, ScriptEdits, cap, fmtn, lim, pth, tools, tr, weight};
 use crate::checks::agent_scan;
 use crate::defaults::{self, V};
 use regex::Regex;
@@ -87,6 +87,7 @@ pub(super) fn ingest_open(a: &mut Agent, now: u64, mut f: &std::fs::File, len: u
             source: a.source.clone(),
             first_seen: a.first_seen,
             seen: a.seen,
+            script_edits: a.script_edits,
             ..Agent::default()
         };
     }
@@ -989,7 +990,7 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
     let held = paused(a);
     let short = |w: &String| p.short_append || (!p.bg && !written_since(w, p.ts).is_some_and(|f| file_long(&f)));
     // T-1208: what a script changed while it ran. Without a change it wrote nothing, so a read-only one is no outcome of any kind
-    let edited = if failed || p.bg { Vec::new() } else { super::repo::touched(&p.script_dir, p.ts, ts) };
+    let edited = if failed || p.bg || a.script_edits == ScriptEdits::Skip { Vec::new() } else { super::repo::touched(&p.script_dir, p.ts, ts) };
     let writes: Vec<String> = p.writes.iter().chain(&edited).filter(|w| !(held && is_report(w) && short(w))).cloned().collect();
     if p.bg
         && !failed
