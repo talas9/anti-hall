@@ -122,6 +122,11 @@ pub(crate) fn sheds(check: &str, guard_event: bool, shedding: bool) -> bool {
         && shed_tier(check) == crate::defaults::text("diagnostics.shed_tier_optional")
 }
 
+/// Whether a block of `check` is the whole answer of its event (`dispatch.exclusive_checks`; an older plugin names none).
+fn exclusive(check: &str) -> bool {
+    crate::defaults::raw_if_shipped("dispatch.exclusive_checks").is_some_and(|v| v.strings().contains(&check))
+}
+
 /// The shed tier of `check`: its row in `diagnostics.shed_tier_by_check`, else `diagnostics.shed_tier_default`.
 pub(crate) fn shed_tier(check: &str) -> &'static str {
     crate::defaults::raw("diagnostics.shed_tier_by_check")
@@ -335,7 +340,14 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
             crate::load::note_check_cpu(crate::limits::thread_cpu_us().saturating_sub(cpu_before));
             observe(e, &a, started.elapsed().as_micros() as u64);
         }
+        // a block of an exclusive check is the whole answer: the later checks answer quietly without running
+        let alone = matches!(&a, Answer::Decided(r, _) if is_block(r)) && exclusive(check);
         out.push((e.id.clone(), a));
+        if alone {
+            out.extend(entries[i + 1..].iter().map(|x| (x.id.clone(), Answer::Decided(HookResult::quiet(&x.id), Vec::new()))));
+            notice = None;
+            break;
+        }
     }
     if let Some(entry) = notice {
         upfront_notice(meta, p, &mut out, entry, observe);
@@ -1283,6 +1295,33 @@ mod tests {
         let cuts = CUT_LINES.with(|l| l.borrow().clone());
         assert!(blocks(&got, "command-guard"), "cap at 80 ms: {cap:?}, drops: {reasons:?}, cuts: {cuts:?}");
         assert!(blocks(&got, "broad-kill-guard"), "the later guard must answer too: {reasons:?}");
+    }
+
+    /// The engine's own trigger prompt is answered by the recap alone: no later check runs, is observed or adds text.
+    #[test]
+    fn a_block_of_the_clear_recap_is_the_whole_answer_on_both_hosts() {
+        let p = json!({"session_id": "s-1205", "cwd": "/", "hook_event_name": "UserPromptSubmit", "prompt": "please fix the lamp"});
+        let block = r#"{"exact":{"code":0,"out":"{\"decision\":\"block\",\"reason\":\"the kettle is teal\"}\n","err":""}}"#;
+        for host in ["claude", "codex"] {
+            let m = Meta { host: host.into(), event: "UserPromptSubmit".into(), ..meta() };
+            let entries = table::select(host, "UserPromptSubmit", &p, None);
+            assert_eq!(entries[0].id, "clear-recap", "{host}: listed first");
+            assert!(entries.len() > 3, "{host}");
+            let run = |verdict| {
+                crate::script::hold::set(&[("clear-recap", std::time::Duration::ZERO, Some(verdict))]);
+                let seen = std::cell::RefCell::new(Vec::new());
+                let got = evaluate_checks(&m, &p, &|_| false, &|e, _, _| seen.borrow_mut().push(e.id.clone()));
+                crate::script::hold::set(&[]);
+                (got, seen.into_inner())
+            };
+            let (got, seen) = run(block);
+            assert_eq!(seen, ["clear-recap"], "{host}");
+            assert!(matches!(&got[0].1, Answer::Decided(r, _) if is_block(r) && r.out.contains("teal")), "{host}: {got:?}");
+            assert_eq!(got.len(), entries.len(), "{host}: every entry is answered");
+            assert!(got[1..].iter().all(|(id, a)| *a == Answer::Decided(HookResult::quiet(id), Vec::new())), "{host}: {got:?}");
+            // the same prompt that is not the trigger: the later checks do run
+            assert!(run(r#""allow""#).1.len() > 1, "{host}");
+        }
     }
 
     #[test]

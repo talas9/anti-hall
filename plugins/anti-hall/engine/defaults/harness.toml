@@ -67,6 +67,10 @@ doc = "Maximum characters of scrubbed stderr or failure detail kept in a failed 
 value = 512
 min = 1
 
+[harness.event_error_withheld]
+doc = "What a failed harness event holds in place of the program's words when the call carried the owner's conversation (the resume prompt with the clear recap): the program may repeat its arguments."
+value = "[text not kept]"
+
 [harness.events_max_bytes]
 doc = "Size past which the harness events file is rotated before an event is appended."
 value = 1048576

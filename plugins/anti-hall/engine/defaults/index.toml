@@ -114,6 +114,7 @@ files = [
     "wake_watch.toml",
     "refresh.toml",
     "auto_rotate.toml",
+    "clear_recap.toml",
     "engine_update.toml",
     "engine_currency.toml",
     "post_update.toml",

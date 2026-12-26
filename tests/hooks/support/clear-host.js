@@ -57,7 +57,7 @@ function session(opts = {}) {
     env: { get: (k) => (k in env ? env[k] : null), passwdHome: () => env.HOME, all: () => ({ ...env }) },
     path: { isAbsolute: path.isAbsolute, resolveAbs: (p) => path.resolve(p), resolve: (a, b) => path.resolve(a, b), join: (...a) => path.join(...a), dirname: path.dirname, basename: path.basename },
     settings: {
-      bool: (k) => (off.has(k) ? false : setting(k).default !== false), num: (k) => setting(k).default, str: (k) => setting(k).default,
+      bool: (k) => (off.has(k) ? false : setting(k).default !== false), num: (k) => setting(k).default, enum: (k) => setting(k).default, str: (k) => setting(k).default,
       numStrict: (k) => setting(k).default, numOverridden: () => null, skipped: () => false,
     },
     harness: { name: () => get('auto_rotate.harness'), envIdentity: () => (chat ? 'chat-0001' : null) },
@@ -66,7 +66,7 @@ function session(opts = {}) {
     state: {
       readText: (r) => read(at(r)), writeAtomic, prune() {}, sweep() {}, lock: () => true, unlock() {}, mkdir: () => true,
       // a write under the project (`handovers index`) names its root; a state write is relative to the home
-      op: (h, _o, rel, t) => { const f = path.resolve(h === home || !h ? home : h, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); if (t !== undefined) fs.writeFileSync(f, t); return true; },
+      op: (h, o, rel, t) => { if (o === 'after_reply' && opts.undelivered) return true; const f = path.resolve(h === home || !h ? home : h, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); if (t !== undefined) fs.writeFileSync(f, t); return true; },
     },
     fs: {
       size: (p) => { const s = stat(p); return s ? s.size : null; }, readText: (p) => read(p),
@@ -111,6 +111,9 @@ function session(opts = {}) {
     now: () => now,
     // the context reading the libs give for a transcript path
     reading: (p) => host_().cb.getContextPct(p, sid, null),
+    // any check file, answered as the engine would call it
+    run: (file, payload, event) => call(file, payload, event),
+    ownerKey: () => host_().cb.ownerKey(proj, s.payload()),
     // time passes for the engine and for the files written afterwards
     advance(ms) { now += ms; },
     // a transcript row of real work: a write of a project file

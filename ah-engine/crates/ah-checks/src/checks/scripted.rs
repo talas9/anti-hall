@@ -54,6 +54,9 @@ pub static ORCH_ON_SPAWN: Scripted = Scripted::new("orch-on-spawn", "orch_on_spa
 /// `verify-first-subagent` (SubagentStart).
 pub static VERIFY_FIRST_SUBAGENT: Scripted = Scripted::new("verify-first-subagent", "verify_first.summary_subagent");
 
+/// `clear-recap` (UserPromptSubmit).
+pub static CLEAR_RECAP: Scripted = Scripted::new("clear-recap", "clear_recap.summary");
+
 /// `verify-first-full` (SessionStart).
 pub static VERIFY_FIRST_FULL: Scripted = Scripted::new("verify-first-full", "verify_first.summary_full");
 

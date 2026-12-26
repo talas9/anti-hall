@@ -215,6 +215,11 @@ fn keep_block_text(text: &str, cap: usize) -> String {
     kept
 }
 
+/// Whether nothing of what `check` says may be kept: its text is the owner's conversation (`telemetry.block_withheld_checks`).
+pub fn text_withheld(check: &str) -> bool {
+    defaults::raw_if_shipped("telemetry.block_withheld_checks").is_some_and(|v| v.strings().contains(&check))
+}
+
 impl Telemetry {
     fn sink(&self, item: Staged) {
         match staged(item) {
@@ -467,7 +472,7 @@ impl Telemetry {
         }
         if let Some(text) = block_text {
             let cap = defaults::num("telemetry.block_reason_chars") as usize;
-            let reason = keep_block_text(&text, cap);
+            let reason = if text_withheld(check) { defaults::text("telemetry.block_withheld_text").to_string() } else { keep_block_text(&text, cap) };
             self.sink(Staged::Block(crate::storage::BlockRow {
                 ts_ms: now_ms(),
                 guard: check.into(),
@@ -1153,6 +1158,19 @@ mod tests {
         assert!(a.reason.ends_with(marker) && !marker.is_empty(), "a cut message is marked: {}", a.reason);
         assert_eq!(a.reason.chars().count(), cap + marker.chars().count(), "cut at the configured cap, then the marker");
         assert_eq!(b.reason, "short\nmessage", "a short message is kept whole");
+    }
+
+    #[test]
+    fn a_block_that_shows_the_owners_conversation_is_counted_without_its_text() {
+        let kept = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let t = Telemetry::with_store(Box::new(Blocks(MemStore::new(8, 8, "other"), kept.clone())));
+        let out = "{\"decision\":\"block\",\"reason\":\"the kettle is teal\"}\n";
+        for v in [Verdict::Block("the kettle is teal".into()), Verdict::Exact(Exact { code: 0, out: out.into(), err: String::new() })] {
+            t.observe_check_who("UserPromptSubmit", "clear-recap", "clear-recap", &v, 1, "p", &Who::default());
+        }
+        let rows = kept.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(rows.iter().map(|r| r.reason.as_str()).collect::<Vec<_>>(), [defaults::text("telemetry.block_withheld_text"); 2]);
+        assert!(!format!("{rows:?}").contains("teal"), "{rows:?}");
     }
 
     #[test]

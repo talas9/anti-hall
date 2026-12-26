@@ -68,7 +68,7 @@ pub(super) fn due(dir: &Path, now_ms: u64) -> bool {
 
 /// Whether the chat's rotation marker shows a clear for this order (so the record has nothing left to do), or a give-up for it.
 fn marker_end(dir: &Path, id: &str, ordered: f64) -> Option<String> {
-    let m = read_object(&dir.join(file_name("auto_rotate.marker_prefix", id)))?;
+    let m = read_marker(dir, id)?;
     let slack = defaults::num("auto_rotate.cancel_slack_ms") as f64;
     let this_order = num_of(&m, "writtenAt").is_some_and(|w| w + slack >= ordered);
     let cleared = defaults::list("auto_rotate.ended_marks").iter().any(|k| *k != "unverifiedAt" && m.contains_key(*k));
