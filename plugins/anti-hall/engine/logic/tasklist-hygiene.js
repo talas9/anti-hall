@@ -3,14 +3,15 @@
 // (1) PostToolUse: a task just marked completed gets an ORDER (done_order.msg_fresh, lib/73-state.js (86-done-order)) to record the outcome in the history
 // ledger and delete it; a completed task that stays in the list is ordered again at UserPromptSubmit (task-tracker) and, with taskListEnforce = block, at Stop (task-guard);
 // (2) PostToolUse: a created or renamed task whose subject is over handover.taskSubjectMax, or a list with more open tasks than
-// handover.taskListBudget, gets one advisory line with the numbers (a state table of the advisory layer, so an unchanged state is not repeated);
+// handover.taskListBudget, gets one advisory line with the numbers (a state table of the advisory layer, so an unchanged state is not repeated,
+// and a subject notice speaks for the calls of tasklist_hygiene.batch_quiet_ms after it);
 // (3) PreToolUse: only with handover.taskListEnforce = block, the same two breaches refuse the call instead.
 // The open count comes from the transcript (ah.transcript.tasks, variant state); a call not yet in it is added. An unreadable transcript
 // leaves the count out (subject length is still judged). Never blocks unless the owner turned that on. Keys and texts: task_guards.toml
 // (tasklist_hygiene.*), ctxbudget.toml (ctxbudget.set_h_task_*), advisory.toml.
 // (4) The task window (GH #982, guards.taskWindow, on by default): at PreToolUse the list rules are enforced when a task is created or
 // changed (subject format `T-<n> [P<0-3>] title`, a free number, the window size, the top priorities in the window, an owner on an
-// in-progress task, a blocked task moved to the backlog, the resume check), each refusal naming the exact form to use; at PostToolUse the
+// in-progress task, a blocked task moved to the backlog, no second task of a saved one), each refusal naming the exact form to use; at PostToolUse the
 // per-session task store (the full list, task_window.store_dir) mirrors the call and a freed slot orders tasks-reconcile. A call that
 // finishes or deletes a task is never refused, and the format is judged only when the call sets a subject, so no existing list can lock.
 // The store is read and written under a per-session lock; a create that passes holds its slot (a reservation) until it shows in the live
@@ -60,11 +61,6 @@ function twCarried(raw) {
   return m === null ? null : parseInt(m[1], 10);
 }
 
-// The saved rows to load, the row of number `n` first (T-1184); the rest keep their order.
-function twFirst(rows, n) {
-  return rows.slice().sort(function (a, b) { return (a.n === n ? 0 : 1) - (b.n === n ? 0 : 1); });
-}
-
 // The number a refused create is told to use: the id `own` its subject carries, unless that number was already told for another title,
 // else the first free one (`base`), moved past every number told to this session within task_window.hint_ttl_ms. So several creates
 // refused in one message get different numbers. `title` is the normalised title the number is told for. The hint is kept under the
@@ -84,6 +80,8 @@ function twHintHeld(sid, base, title, own) {
   var told = jx.isObj(rec.told) ? rec.told : {}, last = rec.n;
   var free = function (k) { return told[k] === undefined || told[k] === title; };
   var n = own !== null && own !== undefined && free(own) ? own : null;
+  // the same title asked again keeps the number it was told
+  if (n === null) Object.keys(told).forEach(function (k) { if (n === null && told[k] === title && Number(k) >= base) n = Number(k); });
   if (n === null) {
     n = Math.max(base, last + 1);
     while (!free(n)) n++;
@@ -131,7 +129,7 @@ function twSuggest(st, live, raw, keep, ownId, hint) {
   if (saved !== null) { n = saved.n; if (saved.p !== null) p = saved.p; }
   if (n === null) {
     var carried = twCarried(raw);
-    if (carried !== null && !twFreeFor(st, live, carried, titles, ownId)) carried = null;
+    if (carried !== null && (!twFreeFor(st, live, carried, titles, ownId) || twUsedBefore(st, carried, full.title))) carried = null;
     n = hint(twNextN(st, live), titles[0], carried);
   }
   // a saved title is never shortened: only the whole one loads its row
@@ -186,23 +184,24 @@ function twUnloaded(st, liveN, session) {
   });
 }
 
-// What a resumed list still misses: how many rows and every number.
-function twDriftWhat(missing) {
-  return twR('what_drift', { missing: String(missing.length), list: missing.map(function (it) { return twR('drift_number', { n: String(it.n) }); }).join(twC('backlog_count_sep')) });
+// A new task before the saved window of a resumed list is loaded is accepted: no list holds these rows, so they wait in the backlog (its
+// line counts them, a free slot orders the next one, a create of its exact subject loads one). The note that names them, told by the one
+// create that moves them.
+function twParkUnloaded(rows, st, now) {
+  rows.forEach(function (it) { it.state = twStates().backlog; });
+  st.loadToldAt = now;
+  twMetric('resume_note');
+  return twR('what_drift', { missing: String(rows.length) }) + ' ' + twR('instead_drift', { list: rows.map(function (it) { return twR('drift_quoted', { subject: twLoadSubject(it) }); }).join(twC('drift_sep')) });
 }
 
-// The refusal that names the saved subjects to load, every one of them in the line itself, so one message can create them all, and the
-// subject `next`, under a free number, for a task that is none of them. `held` (optional): the saved row that has the number the create
-// asked for; one that is not among `missing` (it waits in the backlog) is named too.
-function twDrift(st, liveN, missing, action, next, held) {
-  var subs = missing.map(twLoadSubject);
-  var more = subs.length > 1 ? twR('drift_more', { list: subs.slice(1).map(function (s) { return twR('drift_quoted', { subject: s }); }).join(twC('drift_sep')) }) : '';
-  var line = [twR('instead_drift', { subject: subs[0], more: more })];
-  if (held && !held.id && missing.indexOf(held) < 0) line.push(twR('drift_held', { n: String(held.n), subject: twLoadSubject(held) }));
-  line.push(twR('drift_next', { next: next }));
-  var refusal = twBlock(action, twDriftWhat(missing), line.join(' '), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st, liveN)]);
-  refusal.keepInstead = true; // T-1184: the saved subject is read in the line itself, whole
-  return refusal;
+// The saved row, under another number and without a native id, that already is the task `pr` (the same title), else null: a create loads
+// it by its own subject, so this one would be a second task. A row whose create is under way, or never had a result, is none.
+function twSavedTwin(st, pr, liveN) {
+  var hit = st.tasks.filter(function (it) {
+    return it.archived !== true && !it.recoveryStore && !it.id && it.n !== pr.n && !twFinished(it) && liveN[it.n] !== true && !twNeverMade(it) &&
+      !(twUnconfirmed(it) && !twExpired(it, ah.clock.now())) && twNorm(it.title) === twNorm(pr.title);
+  });
+  return hit.length > 0 ? hit[0] : null;
 }
 
 // The unfinished saved row of number `n` when no live task holds that number, else null.
@@ -519,6 +518,7 @@ function twMergeSplit(rd, sp, p, sid, live, skip) {
     good.forEach(function (f) { if (!rd.v.from && f.store.v.from) rd.v.from = f.store.v.from; if (f.store.v.resumed === true) rd.v.resumed = true; });
     rd.absent = false;
   }
+  good.forEach(function (f) { if (typeof f.store.v.topN === 'number' && f.store.v.topN > (rd.v.topN || 0)) rd.v.topN = f.store.v.topN; });
   found.forEach(function (f) {
     var ok = good.indexOf(f) >= 0, joined = ok ? twJoin(rd.v, f.store.v, live, { root: f.root, base: sp.root, sid: sid, again: f.again }) : null;
     if (joined !== null) {
@@ -642,10 +642,16 @@ function twBacklogLine(st, liveN) {
 }
 
 function twNextN(st, live) {
-  var max = 0;
+  var max = typeof st.topN === 'number' ? st.topN : 0; // the numbers of the sessions before, finished tasks too
   st.tasks.forEach(function (it) { if (it.archived !== true && it.n > max) max = it.n; });
   (live || []).forEach(function (t) { var pr = twParse(t.content); if (pr && pr.n > max) max = pr.n; });
   return max + 1;
+}
+
+// True when `n` is at or below the highest number of the sessions before (topN) and no saved row holds it, nor an archived one of this title:
+// a finished task may have had it.
+function twUsedBefore(st, n, title) {
+  return typeof st.topN === 'number' && n <= st.topN && twFind(st, n) === null && !st.tasks.some(function (r) { return r.n === n && twNorm(r.title) === twNorm(title); });
 }
 
 // Mirror the live list into the store: every live task in the window form is in the store with its id; a finished one is done. A
@@ -815,8 +821,15 @@ function twBusy(t) {
   return t.ownerUnknown || String(t.owner || '').trim() !== '' || ah.cfg('taskstate.in_progress_statuses').indexOf(tk.statusLc(t)) >= 0;
 }
 
-// The owner a saved row kept through its load counts as busy while its task is live.
-function twKeptOwner(it) { return it.ownerKept === true && String(it.owner || '') !== ''; }
+// The saved row names an owner other than the session itself (`main`): after a clear that one works on nothing yet, and such a row would
+// hold its slot against every more urgent task (T-1206).
+function twLaneOwner(it) {
+  var owner = String(it.owner || '').trim();
+  return owner !== '' && !jx.re('task_guard.coordinator_owner_re', 'i').test(owner);
+}
+
+// Such an owner, kept through the load, counts as busy while its task is live.
+function twKeptOwner(it) { return it.ownerKept === true && twLaneOwner(it); }
 
 function twProtected(it, open, session) {
   return twOwnedElsewhere(it, session) || open.some(function (t) { return String(t.id) === String(it.id) && (twBusy(t) || twKeptOwner(it)); });
@@ -921,6 +934,7 @@ function twResume(sp, p, sid, now, has) {
   if (prev !== null && !prev.absent) {
     var S = twStates(), st = twNew(sid);
     st.from = old; st.resumed = true;
+    st.topN = prev.v.tasks.reduce(function (n, it) { return jx.isObj(it) && typeof it.n === 'number' && !twNeverMade(it) && it.n > n ? it.n : n; }, typeof prev.v.topN === 'number' ? prev.v.topN : 0);
     prev.v.tasks.forEach(function (it) {
       if (!jx.isObj(it) || twNeverMade(it) || typeof it.n !== 'number' || [S.window, S.backlog, S.blocked].indexOf(it.state) < 0) return;
       // a row without a native id was never loaded into the predecessor's list: it waits in the backlog and is not demanded
@@ -1016,17 +1030,10 @@ function twPreRun(p, tool, inp, box) {
     // a subject within the limit and a real priority: it is ready to paste (a rename keeps the task's own number)
     var base = st0 || twNew(sid), keepN = !isCreate && target !== null ? twParse(target.content) : null;
     var whatFormat = twR('what_format', { subject: tk.oneLine(subject, ah.cfgNum('task_window.title_max')), max: ah.settings.num('ctxbudget.set_h_task_subject') });
-    // a resumed session with saved tasks still to load is told their subjects, not a new number first (unless this is one of them)
-    var openN = twLiveNs((live || []).filter(tk.isOpen)), missing = isCreate && base.resumed === true ? twUnloaded(base, openN, p.session_id) : [];
     var full = twNorm(twTitleOf(subject, Number.MAX_SAFE_INTEGER).title);
     var s = twSuggest(base, live, subject, keepN !== null ? keepN.n : null, isCreate ? '' : id, function (b, t, own) { return twHintN(sid, b, t, own); });
     var want = twSubject(s.n, s.p, s.title);
     var held = twSavedOnly(base, live, isCreate ? twCarried(subject) : null);
-    if (missing.length > 0 && twSavedAs(base, live, [full], id) === null) {
-      var drift = twDrift(base, openN, twFirst(missing, twCarried(subject)), 'block_format', want, held);
-      if (s.cut) { drift.instead += twC('instead_desc'); drift.extra.push(twR('desc_detail', { title: s.full })); }
-      return drift;
-    }
     // T-1184: the number it carries is held only by a saved row: that row's own step first, the free number second
     if (held !== null && twSavedAs(base, live, [full], id) === null) {
       var dup = twDupSaved(base, held, live, p.session_id, whatFormat, want);
@@ -1111,7 +1118,7 @@ function twPreRun(p, tool, inp, box) {
       if (String(tOwner || '').trim() !== '' || target.ownerUnknown || ah.cfg('taskstate.in_progress_statuses').indexOf(status !== '' ? status : tk.statusLc(target)) >= 0 || twProtected(sourceRow || {}, [target], p.session_id)) { twMetric('blocked_running'); return null; }
       var keep = ah.settings.num('task_window.blocked_keep_setting');
       // the blocked tasks already visible in the live list (not this one): the cap keeps the window readable
-      var shown = live.filter(function (t) { var q = twParse(t.content), it = q === null ? null : twFind(st, q.n); return it !== null && it.state === S.blocked && q.n !== tpr.n && !tk.isDone(t) && !running(tk.statusLc(t), t.owner); }).length;
+      var visible = live.filter(function (t) { var q = twParse(t.content), it = q === null ? null : twFind(st, q.n); return it !== null && it.state === S.blocked && q.n !== tpr.n && !tk.isDone(t) && !running(tk.statusLc(t), t.owner); }), shown = visible.length;
       var saved = twSaveRow(st, tpr, S.blocked, { blockedOn: reason, owner: String(target.owner || ''), id: id }, now, live);
       // a rename leaves the task's old row behind in the window: archive it (kept), the blocked row is the task now
       st.tasks.forEach(function (it) { if (it !== saved.row && it.id === id && it.state === S.window && it.n !== saved.row.n) { it.state = S.dropped; it.archived = true; } });
@@ -1124,7 +1131,8 @@ function twPreRun(p, tool, inp, box) {
       tpr = { n: saved.row.n, p: saved.row.p, title: saved.row.title };
       if (shown < keep) { twMetric('blocked_kept'); return null; } // saved, and it stays visible
       twMetric('blocked_kept');
-      return { notice: twR('what_blocked', { n: String(tpr.n), keep: String(keep) }) + ' ' + twR('instead_blocked', { id: id }) };
+      var names = visible.map(function (t) { return twR('moved_item', { n: String(twParse(t.content).n), id: String(t.id) }); }).concat(twR('moved_item', { n: String(tpr.n), id: id }));
+      return { notice: twR('what_blocked', { k: String(names.length), list: names.join(twC('backlog_count_sep')) }) + ' ' + twR('instead_blocked', { n: String(tpr.n) }) };
     }
     var pr = twParse(subject), open = live.filter(tk.isOpen), liveN = twLiveNs(open), mine = twFind(st, pr.n);
     var write = function () { if (dirty) twWrite(sp, st); };
@@ -1137,13 +1145,9 @@ function twPreRun(p, tool, inp, box) {
     if (taken !== null && twNorm(taken) === twNorm(pr.title) && holder !== '') { write(); return null; }
     if (taken !== null) {
       write();
-      // T-1184: a saved row holds the number, no live task does, and rows are still to load: the load order below would refuse the next
-      // free number, so that order answers here, this number's row first
-      var left = holder === '' && st.resumed === true ? twUnloaded(st, liveN, p.session_id) : [];
       // a LIVE holder is renamed (or the whole list rewritten once); a store-only holder keeps the free-number step
       var dupWhat = twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) });
       var nextSub = twSubject(twHintHeld(sid, twNextN(st, live), twNorm(pr.title), null), pr.p, pr.title);
-      if (left.length > 0) return twDrift(st, liveN, twFirst(left, pr.n), 'block_drift', nextSub, mine);
       return holder !== '' ? twBlock('block_dup', dupWhat, twR('instead_dup_holder', { holder: holder }), [twR('dup_holder_detail', { next: nextSub })]) : twDupSaved(st, mine, live, p.session_id, dupWhat, nextSub);
     }
     // T-331: a saved row of this task whose native id is live under ANOTHER number: the create would be a second native task of it
@@ -1159,22 +1163,35 @@ function twPreRun(p, tool, inp, box) {
       if (mine.state === S.backlog && mine.createdBy === p.session_id) return twBlock('block_dup', twR('what_existing_waiting', { n: String(mine.n) }), twR('instead_existing_waiting', { n: String(mine.n) }));
       return twBlock('block_dup', twR('what_existing', { n: String(mine.n) }), twR('instead_existing', { skill: twC('reconcile_skill') }));
     }
-    // a resumed session loads its saved window first
+    // the task is saved under another number: that row's own subject loads it
+    var twin = mine === null && holder === '' ? twSavedTwin(st, pr, liveN) : null;
+    if (twin !== null) {
+      write();
+      var twinRefusal = twBlock('block_dup', twR('what_saved_twin', { n: String(twin.n) }), twR('instead_dup_saved', { subject: twLoadSubject(twin) }));
+      twinRefusal.keepInstead = true; // the saved subject is read in the line itself, whole
+      return twinRefusal;
+    }
+    // a number the sessions before may have used, with no saved row to load: the next free one, and nothing else to do
+    if (mine === null && holder === '' && twUsedBefore(st, pr.n, pr.title)) {
+      write();
+      return twBlock('block_dup', twR('what_used', { n: String(pr.n), top: String(st.topN) }), twR('instead_create', { subject: twSubject(twHintHeld(sid, twNextN(st, live), twNorm(pr.title), null), pr.p, pr.title) }));
+    }
+    // T-1206: a resumed list still has saved rows to load. A create of one of them loads it; a new task goes through and the rows wait.
+    var loadNote = '';
     if (st.resumed === true) {
-      // T-331: only a row a create can load is demanded. A row with a saved native id is loaded while that id is live (under any
-      // number); when it is not, the saved-record refusal above takes its create and tasks-reconcile or its archive restores it.
+      // T-331: only a row a create can load counts. A row with a saved native id is loaded while that id is live (under any number); when
+      // it is not, the saved-record refusal above takes its create and tasks-reconcile or its archive restores it.
       var missing = twUnloaded(st, liveN, p.session_id), saved0 = twUnloaded(st, liveN);
       if (saved0.length === 0) { st.resumed = false; dirty = true; }
-      else if (missing.length > 0 && !saved0.some(function (it) { return it.n === pr.n; })) {
-        write(); // the refused create itself is not saved
-        return twDrift(st, liveN, missing, 'block_drift', twSubject(twHintHeld(sid, twNextN(st, live), twNorm(pr.title), pr.n), pr.p, pr.title));
-      }
+      else if (missing.length > 0 && !saved0.some(function (it) { return it.n === pr.n; })) { loadNote = twParkUnloaded(missing, st, now); dirty = true; }
     }
     var size = ah.settings.num('task_window.size_setting'), agents = twAgentRows(p);
     // a create that loads a saved row follows the load order: it is not told that another row outranks it. A row this session made is
     // ranked into the window by itself; any other one only enters with a create
     var priorTop = mine === null && ah.settings.bool('task_window.priority_setting') ? twTop(st, pr.n) : null;
-    var priorityNote = priorTop !== null && priorTop.p < pr.p ? twR('what_order', { n: String(pr.n), p: String(pr.p), bn: String(priorTop.n), bp: String(priorTop.p) }) + ' ' +
+    // the note that names the saved rows says it for the whole message
+    var toldNow = typeof st.loadToldAt === 'number' && now - st.loadToldAt < ah.cfgNum('tasklist_hygiene.batch_quiet_ms');
+    var priorityNote = loadNote !== '' ? loadNote : priorTop !== null && priorTop.p < pr.p && !(toldNow && !priorTop.id) ? twR('what_order', { n: String(pr.n), p: String(pr.p), bn: String(priorTop.n), bp: String(priorTop.p) }) + ' ' +
       (twHeld(st, open, agents, p.session_id, sid !== p.session_id) >= size ? twR('instead_order_wait', { bn: String(priorTop.n) })
         : twOwnedElsewhere(priorTop, p.session_id) && !priorTop.id ? twR('instead_order_saved', { subject: twLoadSubject(priorTop) }) : twR('instead_order')) : '';
     if (twRank(st, open, agents, p.session_id, sid !== p.session_id)) dirty = true;
@@ -1200,7 +1217,7 @@ function twPreRun(p, tool, inp, box) {
       if (back !== null && !back.absent) back.v.tasks.forEach(function (it) { if (it.n === saved.row.n && it.archived !== true && it.title === pr.title && twWaiting(it)) kept = true; });
       if (!kept) { twMetric('save_unverified'); return twBlock('block_full_unsaved', twR('what_backlog_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_backlog_unsaved', { n: String(pr.n) })); }
       twMetric('saved_backlog');
-      return { notice: [twR('what_full', { n: String(saved.row.n), k: String(twHidden(st, liveN).length), open: String(Math.min(count, size)), max: String(size) }), twR('instead_full', { n: String(saved.row.n), skill: twC('reconcile_skill') }), twDisplaces(st, pr, open, p.session_id) ? twC('full_displaces') : '', twBacklogLine(st, liveN), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };
+      return { notice: [twR('what_full', { n: String(saved.row.n), k: String(twHidden(st, liveN).length), open: String(Math.min(count, size)), max: String(size) }), (saved.row.state === S.blocked ? twC('full_blocked') : twLaneOwner(saved.row) ? twC('full_owned') : twDisplaces(st, pr, open, p.session_id) ? twC('full_displaces') : twC('full_waits')), twR('instead_full', { n: String(saved.row.n), skill: twC('reconcile_skill') }), twBacklogLine(st, liveN), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };
     }
     twMetric('reserved');
     if (live.some(function (t) { var q = twParse(t.content), it = q === null ? null : twFind(st, q.n); return it !== null && it.state === S.backlog; })) return { notice: [twR('what_ranked', { n: String(pr.n), k: String(twHidden(st, liveN).length) }), twBacklogLine(st, liveN), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };
@@ -1366,6 +1383,23 @@ function thCompose(b) {
   return parts.join(ah.cfg('tasklist_hygiene.join'));
 }
 
+// The advisory line of breach `b` when it is to be told now, else ''. The lengths of one message's subjects all differ, so their text says
+// nothing new: a subject breach is told once in tasklist_hygiene.batch_quiet_ms. Under the session store lock, as the hooks of one message
+// may run at the same time.
+function thTell(b, sid, storeSid) {
+  if (thCompose(b) === '') return '';
+  var kind = ah.cfg('advisory.kind_tasklist_budget'), lock = storeSid === '' ? null : twLock(storeSid);
+  try {
+    var last = adv.entry(adv.load(sid), kind);
+    if (last.n > 0 && ah.clock.now() - last.t < ah.cfgNum('tasklist_hygiene.batch_quiet_ms')) b.sub = null;
+    var content = thCompose(b), d = content === '' ? null : adv.decide(kind, sid, content);
+    if (d === null || !d.emit) return '';
+    ah.commit();
+    adv.commit(d);
+    return content;
+  } finally { if (lock !== null) ah.state.unlock(lock); }
+}
+
 function decide(p, opts, event) {
   if (!jx.isObj(p) || (event !== 'PostToolUse' && event !== 'PreToolUse')) return 'allow';
   twSeenDirs = { main: {}, linked: {} };
@@ -1432,11 +1466,8 @@ function decide(p, opts, event) {
     }
   }
   if (mode !== 'off') {
-    var content = thCompose(thBreach(p, tool, false));
-    if (content !== '') {
-      var kind = ah.cfg('advisory.kind_tasklist_budget'), d = adv.decide(kind, sid, content);
-      if (d.emit) { ah.commit(); adv.commit(d); whats.push(content); if (instead === '') instead = ah.cfg('tasklist_hygiene.instead_budget'); }
-    }
+    var content = thTell(thBreach(p, tool, false), sid, twSid(p));
+    if (content !== '') { whats.push(content); if (instead === '') instead = ah.cfg('tasklist_hygiene.instead_budget'); }
   }
   // the task window: the store mirrors the call; a freed slot with a waiting backlog orders tasks-reconcile, folded into the done order
   // when there is one (one order per message)

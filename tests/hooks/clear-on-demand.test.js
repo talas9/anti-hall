@@ -284,3 +284,16 @@ test('"clear chat" and "cancel the chat clear" work like the session words', () 
   assert.match(s.prompt('cancel the chat clear'), /cancelled/);
   assert.equal(s.prompt('clear the chat history table in the database'), '');
 }));
+
+test('done says a clear failed only while no newer request was written for it', () => run({}, (s) => {
+  s.cli(['clear']);
+  const { file } = save(s);
+  s.stop();
+  s.advance(1000);
+  s.put('marker-chat-0001.json', { sessionId: s.sid, gaveUpAt: s.now() });
+  s.put('request-chat-0001.json', { sessionId: s.sid, requestedAt: s.now() - 1000 });
+  assert.match(done(s, file).out, /last automatic clear failed/);
+  s.put('request-chat-0001.json', { sessionId: s.sid, requestedAt: s.now() + 1000 });
+  s.advance(2000);
+  assert.doesNotMatch(done(s, file).out, /last automatic clear failed/);
+}));

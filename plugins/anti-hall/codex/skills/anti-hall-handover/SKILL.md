@@ -325,7 +325,7 @@ as `.anti-hall/progress/INDEX.md`:
 The owner does not have to wait for the context point: `ah-engine handovers clear` (the `anti-hall-clear` skill, or the typed words "clear session" /
 "handover and clear") runs the same sequence now. Follow its answer: write the handover, run the done command, end your turn. A complete
 handover that nothing followed is taken as it is. "don't clear" or `handovers clear --cancel` takes the request back; it also ends after
-two hours and with the session. A plain `handovers done` below the context point only records the handover.
+two hours and with the session. It works past the hard stop too. A plain `handovers done` below the context point only records the handover.
 
 ## Automatic resume
 

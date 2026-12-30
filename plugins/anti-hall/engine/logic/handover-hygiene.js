@@ -962,16 +962,37 @@ function hhBin() { return text.render(ah.cfg('devswarm_role.engine_bin'), { home
 function hhClearCmd() { return hhTpl('auto_rotate.msg_clear_cmd', { bin: cb.shWord(hhBin()), verb: ah.cfg('auto_rotate.clear_verb') }); }
 
 // Whether a clear follows a recorded handover: one was asked for, the order of the context point was given, or the session is at its point.
-function hhClearFollows(sid, cwd, transcript) {
-  var p = { session_id: String(sid), cwd: cwd, transcript_path: transcript || undefined }, tag = cb.sessionTag(p), cfg = cb.resolveEffective();
-  if (!cfg.enabled || !tag) return false;
-  var latch = cb.readLatch(tag);
-  if (cb.demanded(p) || (latch.fired === true && latch.demanded !== true)) return true;
+// {follows, hard, late}: `hard` and `late` say whether the session is past its hard stop and its latest rotation point.
+function hhClearFollows(p) {
+  var tag = cb.sessionTag(p), cfg = cb.resolveEffective(), transcript = p.transcript_path;
+  if (!cfg.enabled || !tag) return { follows: false };
+  var latch = cb.readLatch(tag), ordered = cb.demanded(p) || (latch.fired === true && latch.demanded !== true);
   // measured from the transcript first; without one, the hook writer's record may still answer
   var reading = cb.getContextPct(transcript || null, p.session_id, null) || (transcript ? null : cb.cheapReading(p.session_id));
-  if (!reading) return false;
-  var via = cb.freshness(p, reading, cfg).via;
-  return via !== null && via !== 'pct-unknown-window';
+  if (!reading) return { follows: ordered };
+  var f = cb.freshness(p, reading, cfg);
+  return { follows: ordered || (f.via !== null && f.via !== 'pct-unknown-window'), hard: cb.past(reading, f.cfg, 'hardTokens'), late: cb.past(reading, f.cfg, 'clearTokens') };
+}
+
+// What the clear that follows waits for, as the Stop check will decide it: {n, until}, or null when no agent is known to hold it.
+function hhClearWait(p, at) {
+  if (cb.ownWorker(p) !== null) return null; // a worker's clear is asked for only once its agents have ended
+  var scan = p.transcript_path && !at.late ? ah.transcript.agents(p.transcript_path) : null, kinds = ah.cfg('auto_rotate.watch_kinds');
+  if (!scan || !scan.rows || scan.unsure || scan.truncated === true) return null;
+  var n = scan.rows.filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; }).length;
+  if (n === 0) return null;
+  var tag = cb.sessionTag(p), latch = cb.readLatch(tag);
+  if (at.hard && cb.agentsFinish(p)) latch = cb.lock(tag, latch); // the time named here is the one the Stop check holds to
+  var now = ah.clock.now(), since = cb.askedSince(p, cb.rotationId(p), latch);
+  return { n: n, until: Math.max(cb.holdEnd(p, latch, since === null ? now : since, at.hard), now + ah.settings.num('auto_rotate.set_delay_ms')) };
+}
+
+// Whether the clear of this session's order was given up and no request for it was written since: a newer one is tried again.
+function hhGiveUpStands(p) {
+  var id = cb.rotationId(p), mark = cb.readObj(cb.rotFile('auto_rotate.marker_prefix', id));
+  if (!cb.gaveUp(mark, p, cb.readLatch(cb.sessionTag(p)))) return false;
+  var req = cb.readObj(cb.rotFile('auto_rotate.request_prefix', id));
+  return !(req !== null && req.sessionId === String(p.session_id || '') && req.cancelledAt === undefined && req.requestedAt > mark.gaveUpAt);
 }
 
 // `handovers clear [--cancel]`: the session asks for its own clear (cb.demandClear), or takes it back.
@@ -1020,11 +1041,13 @@ function opDone(payload) {
   var rec = { sessionId: String(sid), chatId: order ? chat : cb.ownChat(), handover: real, mtimeMs: ah.fs.mtimeMs(real), role: role, claimedRole: claimed, roleMismatch: outcome === 'role_mismatch', doneAt: ah.clock.now(), cwd: cwd, transcript: order ? order.transcript_path : hhDoneTranscript(String(sid)) };
   try { ah.state.writeAtomic(cb.doneRel(sid), JSON.stringify(rec)); } catch (e) { ah.unable('handovers:done_record'); return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: real })); }
   hhDoneMetric(outcome);
-  var follows = hhClearFollows(sid, cwd, rec.transcript);
   // a main session the engine cannot clear is never promised a clear (a Codex shell cannot tell its surface; a child reports and stops)
   var self = { session_id: String(sid), cwd: cwd, transcript_path: rec.transcript || undefined }, codexShell = order !== null || !!ah.env.get(ah.cfg('auto_rotate.clear_codex_env'));
+  var clear = hhClearFollows(self), follows = clear.follows, sends = follows && cb.canClear(self);
+  // the job gave this order's clear up: the next Stop asks for nothing, only a new request does
+  var gave = sends && hhGiveUpStands(self);
   var ownerClears = follows && !codexShell && !cb.canClear(self) && !cb.childWorkspace();
-  var line = (ownerClears ? hhTpl('auto_rotate.msg_done_owner', { path: real, role: role, line: cb.clearLine(self, real) }) : follows ? hhTpl('auto_rotate.msg_done_ok', { path: real, role: role }) : hhTpl('auto_rotate.msg_done_no_clear', { path: real, role: role, cmd: hhClearCmd() })) + (note.length ? ' ' + note.join(' ') : '');
+  var line = (ownerClears ? hhTpl('auto_rotate.msg_done_owner', { path: real, role: role, line: cb.clearLine(self, real) }) : gave ? hhTpl('auto_rotate.msg_done_gave_up', { path: real, role: role, cmd: hhClearCmd() }) : follows ? hhTpl('auto_rotate.msg_done_ok', { path: real, role: role }) : hhTpl('auto_rotate.msg_done_no_clear', { path: real, role: role, cmd: hhClearCmd() })) + (sends && !gave ? ' ' + cb.clearNote(codexShell ? null : hhClearWait(self, clear)) : '') + (note.length ? ' ' + note.join(' ') : '');
   return payload.json === true ? hhOut(0, JSON.stringify({ ok: true, handover: real, role: role, claimedRole: claimed, roleMismatch: rec.roleMismatch, message: line }) + '\n') : hhOut(0, line + '\n');
 }
 
@@ -1068,10 +1091,11 @@ function opRecheck(payload) {
   if (fresh !== true && !(fresh === false && rec.pastHard === true)) return out('wait', 'overtaken');
   // the host's own list of background work, as the Stop check kept it in the record, decides where it was given; else the transcript is scanned
   var codex = rec.codex === true || cb.codexPayload(p), finish = !codex && cb.agentsFinish(p);
-  var host = Array.isArray(rec.tasks) ? rec.tasks : null, wait = codex ? cb.n('auto_rotate.agent_wait_short_ms') : cb.agentWaitMs(p);
+  var host = Array.isArray(rec.tasks) ? rec.tasks : null;
   // a Claude session's agents are counted from when this clear was first asked for, as at the Stop; else from the record's Stop
   var written = typeof rec.writtenAt === 'number' ? rec.writtenAt : now, asked = finish ? cb.askedSince(p, id, latch) : null;
   var start = asked === null ? written : asked;
+  var wait = codex ? cb.n('auto_rotate.agent_wait_short_ms') : cb.holdEnd(p, latch, start, rec.pastHard === true) - start;
   var kinds = ah.cfg(host !== null ? 'auto_rotate.task_watch_types' : 'auto_rotate.watch_kinds'), scan = host !== null ? null : ah.transcript.agents(rec.transcript);
   var rows = (host !== null ? host : scan && scan.rows ? scan.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
   var hold = rows.length > 0 || rec.tasksTruncated === true ? wait : host === null && (!scan || scan.unsure || scan.truncated === true || cb.recentSpawn(tag, now)) ? Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), wait) : 0;

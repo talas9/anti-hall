@@ -319,6 +319,21 @@ function ceRowFor(row, quote) {
   return Object.assign({}, row, { more: row.needs_more });
 }
 
+// True when the number of the claim `hit` is the name of a thing by the text before it (claim_evidence.id_ref_hit_re, id_ref_res, id_ref_not_re).
+function ceIdRef(before, hit) {
+  if (!ah.re.test(ah.cfg('claim_evidence.id_ref_hit_re'), 'i', hit) || ah.re.test(ah.cfg('claim_evidence.id_ref_not_re'), 'i', before)) return false;
+  return ah.cfg('claim_evidence.id_ref_res').some(function (r) { return ah.re.test(r.before, '', before) && ah.re.test(r.hit, '', hit); });
+}
+
+// True when `t` holds `name` with no letter, digit or dotted digit beside it.
+function ceNamesId(t, name) {
+  var edge = ah.cfg('claim_evidence.id_edge_re');
+  for (var at = t.indexOf(name); at >= 0; at = t.indexOf(name, at + 1)) {
+    if (!ah.re.test(edge, '', t.charAt(at - 1) + t.charAt(at)) && !ah.re.test(edge, '', t.charAt(at + name.length - 1) + t.charAt(at + name.length))) return true;
+  }
+  return false;
+}
+
 // The claims of the reply that are stated as fact, in text order, at most `max`. EVERY match of every row is judged on its own clause (a skip never reaches the rest
 // of the sentence); a hit whose clause is negated, future/conditional, reported speech or a rule/criterion statement is passed over and
 // pushed to `seen` as [reason, quote, claim id] for the log.
@@ -335,7 +350,15 @@ function ceFindClaims(scan, seen, max) {
         if (typeof rows[i].not_after === 'string' && (typeof rows[i].not_after_hit !== 'string' || ah.re.find(rows[i].not_after_hit, 'i', hitText)) && ah.re.find(rows[i].not_after, 'i', sents[k].slice(0, all[j][0]))) { seen.push([ah.cfg('claim_evidence.nonsoftware_reason'), sents[k].slice(all[j][0], all[j][1]), rows[i].id]); continue; }
         // a name, not a claim: the hit ends in a capitalised word that a capitalised word follows ('is Live Activity'); case-sensitive
         if (typeof rows[i].not_before === 'string' && (typeof rows[i].not_before_hit !== 'string' || ah.re.find(rows[i].not_before_hit, '', hitText)) && ah.re.find(rows[i].not_before, '', sents[k].slice(all[j][1]))) { seen.push([ah.cfg('claim_evidence.featurename_reason'), hitText, rows[i].id]); continue; }
-        hits.push([all[j][0], all[j][1], i]);
+        var ref = rows[i].counts === true && ceIdRef(sents[k].slice(0, all[j][0]), hitText);
+        if (!ref) { hits.push([all[j][0], all[j][1], i]); continue; }
+        // the number names a pull request, task or run: no count, and no claim when a review is what it passed (unless a check word stands beside it)
+        if (!ah.re.test(ah.cfg('claim_evidence.id_check_before_re'), 'i', sents[k].slice(0, all[j][0])) && !ah.re.test(ah.cfg('claim_evidence.id_check_after_re'), 'i', sents[k].slice(all[j][1])) &&
+            ah.re.test(ah.cfg('claim_evidence.id_review_after_re'), 'i', sents[k].slice(all[j][1]))) {
+          seen.push([ah.cfg('claim_evidence.nonsoftware_reason'), hitText, rows[i].id]);
+          continue;
+        }
+        hits.push([all[j][0] + hitText.search(/[a-z]+$/i), all[j][1], i, hitText]);
       }
     }
     hits.sort(function (x, y) { return x[0] - y[0] || x[2] - y[2]; });
@@ -343,8 +366,10 @@ function ceFindClaims(scan, seen, max) {
     for (var h = 0; h < hits.length; h++) {
       var quote = sents[k].slice(hits[h][0], hits[h][1]), row = rows[hits[h][2]];
       // a claim with a count is never cleared by a relay: it is compared with what the named agent sent (claim.relayed)
-      var counted = row.counts === true && (ceClaimCount(quote) !== null || ceNearCount({ sent: sents[k], hit: hits[h] }) !== null);
-      var relay = ceRelayed(sents[k], hits[h][0], scan, at[k].at) || ceRelayedAfter(sents[k], hits[h]), relayed = counted && relay;
+      var idref = hits[h][3] !== undefined;
+      var counted = row.counts === true && (ceClaimCount(quote) !== null || ceNearCount({ sent: sents[k], hit: hits[h], idref: idref }) !== null);
+      var relay = ceRelayed(sents[k], hits[h][0], scan, at[k].at) || ceRelayedAfter(sents[k], hits[h]) ||
+        (idref && ah.re.test(ah.cfg('claim_evidence.id_source_after_re'), 'i', sents[k].slice(hits[h][1]))), relayed = counted && relay;
       var why = ceReason(sents[k], hits[h], prev, relayed);
       if (why === null) {
         if (scoped === null) scoped = ceAttributedUnverified(ceScope(scan, at[k].at));
@@ -356,7 +381,7 @@ function ceFindClaims(scan, seen, max) {
       if (why === null) {
         // words two rows share ('the process is live') are one claim: the first row's
         if (out.some(function (c) { return c.at === k && c.hit[1] > hits[h][0]; })) continue;
-        out.push({ row: ceRowFor(row, quote), quote: quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan, relayed: relayed, role: !counted && ceRoleTests(sents[k], hits[h]) });
+        out.push({ row: ceRowFor(row, quote), quote: quote, idref: idref, shown: hits[h][3] || quote, sent: sents[k], hit: [hits[h][0], hits[h][1]], at: k, off: at[k].at, scan: scan, relayed: relayed, role: !counted && ceRoleTests(sents[k], hits[h]) });
         if (out.length >= max) return out;
         continue;
       }
@@ -440,11 +465,12 @@ function ceRows(path, bytes, needles) {
       if (b.type === 'tool_use') uses.push({ id: b.id, name: typeof b.name === 'string' ? b.name : '', cmd: b.input && typeof b.input.command === 'string' ? b.input.command : '', input: b.input, pos: pos });
       else if (b.type === 'tool_result') {
         // the host writes the spawned agent's id into the ROW's toolUseResult; the result text is the helper's own words
-        res[b.tool_use_id] = { out: ceBlockText(b.content), err: b.is_error === true, aid: e.toolUseResult && typeof e.toolUseResult.agentId === 'string' ? e.toolUseResult.agentId : '', rpos: pos };
+        var tur = e.toolUseResult && typeof e.toolUseResult === 'object' ? e.toolUseResult : {};
+        res[b.tool_use_id] = { out: ceBlockText(b.content), err: b.is_error === true, aid: typeof tur.agentId === 'string' ? tur.agentId : '', tur: tur, rpos: pos };
       }
     }
   }
-  uses.forEach(function (u) { var o = res[u.id] || { out: '', err: false, aid: '', rpos: u.pos }; u.out = o.out; u.err = o.err; u.aid = o.aid; u.rpos = o.rpos; });
+  uses.forEach(function (u) { var o = res[u.id] || { out: '', err: false, aid: '', rpos: u.pos }; u.out = o.out; u.err = o.err; u.aid = o.aid; u.tur = o.tur || {}; u.rpos = o.rpos; });
   return { uses: uses, notes: notes };
 }
 
@@ -633,14 +659,27 @@ function ceSourceIn(sent, hit, list) {
   return null;
 }
 
-// The pass counts another agent's words state, read from the lines that hold the figure `n`, without markup: {full, part}.
+// The pass counts another agent's words state, read from the lines that hold the figure `n`, without markup: {full, part}. A form that says
+// less than 'N passed' (claim_evidence.note_bare_count_res, note_last_res, note_ratio_res) counts only in a message that shows no failure
+// (ceNoteFails) and on a line that speaks of a run (not note_not_run_re); a bare ratio also needs a pass or runner word there (note_ratio_ok_re).
 function ceNoteCounts(text0, row, n) {
-  var full = {}, part = {}, k, fig = ah.cfg('claim_evidence.figure_re'), pass = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.note_count_res'), [row.re]);
+  var full = {}, part = {}, k, fig = ah.cfg('claim_evidence.figure_re'), pass = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.note_count_res'), [row.re]), clean = !ceNoteFails(text0);
   cePlain(text0).split('\n').forEach(function (line) {
     if (line.replace(/,/g, '').indexOf(String(n)) < 0) return;
     var r = ceRatios(line), p = ceNums(pass, fig, r.rest, undefined, true).map;
     for (k in r.part) part[k] = true;
     for (k in r.full) p[k] = true;
+    var last = function (key, equal) {
+      ceSpans(ah.cfg(key), r.rest).forEach(function (s) {
+        var f = ceFigures(r.rest.slice(s[0], s[1]));
+        if (f.length && (!equal || (f.length > 1 && f[f.length - 2] === f[f.length - 1]))) p[f[f.length - 1]] = true;
+      });
+    };
+    if (clean && !ah.re.test(ah.cfg('claim_evidence.note_not_run_re'), 'i', line)) {
+      Object.keys(ceNums(ah.cfg('claim_evidence.note_bare_count_res'), fig, r.rest, undefined, true).map).forEach(function (x) { p[x] = true; });
+      last('claim_evidence.note_last_res', false);
+      if (ah.re.test(ah.cfg('claim_evidence.note_ratio_ok_re'), 'i', line)) last('claim_evidence.note_ratio_res', true);
+    }
     for (k in p) full[k] = true;
   });
   return { full: full, part: part };
@@ -1109,11 +1148,21 @@ function ceClaimCount(quote) {
 // Only the words of the agent the claim names are compared with it (ceAttributedBacks). The number of a reference ('PR 12',
 // claim_evidence.near_count_ref_re) or of an earlier statement ('3 branches merged and tests pass', near_count_not_re) is no count of the tests.
 function ceNearCount(claim) {
+  if (claim.idref) return null;
   var before = claim.sent.slice(0, claim.hit[0]), m = ah.re.find(ah.cfg('claim_evidence.near_count_re'), 'i', before);
   if (m === null) return null;
   var said = before.slice(m[0], m[1]);
   if (ah.re.test(ah.cfg('claim_evidence.near_count_ref_re'), 'i', before.slice(0, m[0])) || ah.re.test(ah.cfg('claim_evidence.near_count_not_re'), 'i', said)) return null;
   return ceClaimCount(said);
+}
+
+// The count that stands one plain word before a test claim ('all 40 parser tests passed', claim_evidence.one_word_count_re), as ceClaimCount,
+// or null: only a runner line of a run with that count backs it (ceEarlierBacks).
+function ceOneWordCount(claim) {
+  if (claim.idref) return null;
+  var before = claim.sent.slice(0, claim.hit[0]), m = ah.re.find(ah.cfg('claim_evidence.one_word_count_re'), 'i', before);
+  if (m === null || ah.re.test(ah.cfg('claim_evidence.one_word_not_re'), 'i', before.slice(m[0]))) return null;
+  return ceClaimCount(before.slice(m[0], m[1]));
 }
 
 // What the headline calls a claim: its row id, or claim_evidence.part_label for a count below its total ('261 of 263 tests passed').
@@ -1365,7 +1414,7 @@ function ceFact(u, name, fn) {
 function ceRunFailed(claim, st, tools) {
   if (tools <= 0 || claim.row.counts !== true || claim.row.status === true) return false;
   var n = ceClaimCount(claim.quote) || ceNearCount(claim);
-  if ((n === null && !ah.re.test(ah.cfg('claim_evidence.log_tests_re'), 'i', claim.quote)) || (n !== null && n.of !== null && n.of !== n.n)) return false;
+  if ((n === null && !claim.idref && !ah.re.test(ah.cfg('claim_evidence.log_tests_re'), 'i', claim.quote)) || (n !== null && n.of !== null && n.of !== n.n)) return false;
   if (ah.re.test(ah.cfg('claim_evidence.fail_denies_not_re'), 'i', claim.sent.slice(0, claim.hit[1]))) return false;
   var uses = (ceTurnCalls(st, tools) || []).slice().sort(function (a, b) { return b.rpos - a.rpos; }), pass = false;
   for (var i = 0; i < uses.length; i++) {
@@ -1411,6 +1460,39 @@ function ceEarlierCmd(claim, st, tools) {
   return uses.some(function (u) { return u.pos >= edit && !u.err && u.cmd !== '' && ceAny(claim.row.needs, u.cmd) !== null; });
 }
 
+// The helper agents the record shows as at work: for each, the words of the call that started it. A start is a background launch
+// (claim_evidence.agent_launch_status) or a message that resumed one (agent_resume_fields); a later task notice of that id, or a stop call
+// that names it (agent_stop_fields), ends it. A start before the read window is not seen.
+function ceAgentsAtWork(rows) {
+  var fields = ah.cfg('claim_evidence.helper_who_fields'), launch = ah.cfg('claim_evidence.agent_launch_status'), names = {}, marks = [];
+  rows.uses.forEach(function (u) {
+    if (u.err) return;
+    if (u.aid !== '') names[u.aid] = fields.map(function (f) { return u.input && typeof u.input[f] === 'string' ? u.input[f] : ''; }).join(' ');
+    if (u.tur.status === launch && u.aid !== '') marks.push({ pos: u.rpos, id: u.aid, on: true });
+    ah.cfg('claim_evidence.agent_resume_fields').forEach(function (f) { if (typeof u.tur[f] === 'string') marks.push({ pos: u.rpos, id: u.tur[f], on: true }); });
+    ah.cfg('claim_evidence.agent_stop_fields').forEach(function (f) { if (typeof u.tur[f] === 'string') marks.push({ pos: u.rpos, id: u.tur[f], on: false }); });
+  });
+  rows.notes.forEach(function (n) { if (n.id !== '') marks.push({ pos: n.pos, id: n.id, on: false }); });
+  var on = {};
+  marks.sort(function (a, b) { return a.pos - b.pos; }).forEach(function (m) {
+    if (m.on) on[m.id] = names[m.id] || '';
+    else delete on[m.id];
+  });
+  return Object.keys(on).map(function (a) { return on[a]; });
+}
+
+// 'The worker is still running': the record shows a helper agent at work whose start call holds every word that describes the worker: the words
+// between its article (claim_evidence.agent_article_re) and 'worker'. A bare 'the worker' may be any of them; 'the deploy worker' of a site is
+// none, and stays a claim about a process, as does any sentence that names a place where a program runs (claim_evidence.agent_place_re).
+function ceAgentRunning(st, claim) {
+  if (!ah.re.test(ah.cfg('claim_evidence.agent_live_hit_re'), 'i', claim.quote) || ah.re.test(ah.cfg('claim_evidence.agent_place_re'), 'i', claim.sent)) return false;
+  var rows = ceMain(st);
+  if (rows === null) return false;
+  var before = claim.sent.slice(ceStart(claim.sent, claim.hit[0], true), claim.hit[0]), art = ah.re.findAll(ah.cfg('claim_evidence.agent_article_re'), 'i', before).pop();
+  var said = (art ? before.slice(art[1]) : before).toLowerCase(), words = ah.re.findAll(ah.cfg('claim_evidence.agent_word_re'), '', said).map(function (r) { return said.slice(r[0], r[1]); });
+  return ceAgentsAtWork(rows).some(function (who) { return words.every(function (w) { return ceNamesId(who.toLowerCase(), w); }); });
+}
+
 // True when the claim is backed: by the `tools` calls that count for this reply (cmds, as ceCommandsErr), or by a run of the session or a helper
 // and by what other agents sent, whenever it came (ceEarlierBacks, ceHelperBacks, ceAttributedBacks, ceMergedBacks). In a recap the calls are
 // earlier ones, so a test result (a `counts` row) needs the strict checks: a count its runner line, a bare one a run with no change after it.
@@ -1420,6 +1502,7 @@ function ceBacked(claim, st, tools, cmds, recap) {
     var said = ceClaimCount(claim.quote) || ceNearCount(claim);
     return ceAttributedBacks(st, claim, said) ? ceOk('claim_evidence_source_ok', 'source', 'attributed') : false;
   }
+  if (ceAgentRunning(st, claim)) return ceOk('claim_evidence_source_ok', 'source', 'attributed');
   var strict = recap && claim.row.counts === true;
   if (ceRunFailed(claim, st, tools)) tools = 0; // the own calls of the turn say the opposite: only a report or an earlier count can back
   if (tools > 0 && strict && ceClaimCount(claim.quote) === null && ceEarlierCmd(claim, st, tools)) return true;
@@ -1431,7 +1514,8 @@ function ceBacked(claim, st, tools, cmds, recap) {
     if (claim.row.status === true && ceStatusBacks(claim, st, tools)) return ceOk('claim_evidence_log_read_ok', 'claim', claim.row.id);
   }
   var want = claim.row.counts === true ? ceClaimCount(claim.quote) : null;
-  if (want !== null && ceEarlierBacks(st, want, claim.row.needs)) return ceOk('claim_evidence_source_ok', 'source', 'earlier_run');
+  var run = want === null && claim.row.counts === true ? ceOneWordCount(claim) : want;
+  if (run !== null && ceEarlierBacks(st, run, claim.row.needs)) return ceOk('claim_evidence_source_ok', 'source', 'earlier_run');
   if (want !== null && ceHelperBacks(st, want)) return ceOk('claim_evidence_source_ok', 'source', 'helper_run');
   var told = want === null && claim.row.counts === true ? ceNearCount(claim) : want;
   if (told !== null && ceAttributedBacks(st, claim, told)) return ceOk('claim_evidence_source_ok', 'source', 'attributed');
@@ -1514,7 +1598,7 @@ function decide(p) {
       if (tools > 0 && cmds === null && claims[q].row.needs.length > 0) cmds = ceCommandsErr(st, tools);
       if (ceBacked(claims[q], st, tools, cmds, recap)) continue;
       claim = claims[q];
-      what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: ceClaimLabel(claim), quote: text.clean(claim.quote) });
+      what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: ceClaimLabel(claim), quote: text.clean(claim.shown) });
     }
   }
   if (what === null) return 'allow';

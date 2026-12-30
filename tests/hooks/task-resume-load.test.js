@@ -1,5 +1,5 @@
 'use strict';
-// Loading a resumed list: every saved subject is in the refusal, and a create loads a saved row only by its number and title.
+// Loading a resumed list: every saved subject is in the note, and a create loads a saved row only by its number and title.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { scratch } = require('./support/task-host.js');
@@ -13,12 +13,11 @@ function resumed(t, rows = saved) {
   return { s, root };
 }
 
-test('the refusal of a resumed list names every saved subject, and says a saved title may be long', (t) => {
+test('the note of a resumed list names every saved subject, also a long one', (t) => {
   const long = 'x'.repeat(70);
   const { s, root } = resumed(t, [...saved.slice(0, 2), { n: 3, p: 1, title: long }]);
   const out = s.create(root, 'T-9 [P1] something new').out;
-  for (const title of ['saved task 1', 'saved task 2', long]) assert.ok(out.split('details')[0].includes(title), title + ' in the line: ' + out);
-  assert.match(out, /length is fine for a saved title/);
+  for (const title of ['saved task 1', 'saved task 2', long]) assert.ok(out.includes(title), title + ' in the note: ' + out);
   assert.equal(('T-3 [P1] ' + long).length, 79);
   assert.notEqual(s.create(root, 'T-3 [P1] ' + long).id, null);
 });
@@ -85,16 +84,13 @@ test('five exact creates sent at once all load', (t) => {
   assert.deepEqual(live(s, root).map((r) => [r.n, r.title, r.state, r.id]), five.map((r) => [r.n, r.title, 'window', String(r.n)]));
 });
 
-test('five reworded creates sent at once are refused and change no row; the first refusal is enough to go on', (t) => {
+test('five reworded creates sent at once are refused and change no row; each refusal is enough to go on', (t) => {
   const { s, root } = resumed(t, five), before = s.store(root).tasks;
   const outs = together(s, root, exact.map((x) => x + ', second part'));
-  for (const out of outs) {
-    assert.ok(s.refused(out), out);
-    for (const subject of exact) assert.ok(said(out).includes('"' + subject + '"'), subject + ' whole in the line: ' + out);
-  }
+  outs.forEach((out, i) => assert.ok(s.refused(out) && said(out).includes('"' + exact[i] + '"'), exact[i] + ' whole in the line: ' + out));
   assert.deepEqual(s.store(root).tasks, before);
   // each is told a free number of its own, so none of the five blocks another
-  const free = outs.map((o) => /use a free number: TaskCreate subject="([^"]*)"/.exec(said(o))[1]);
+  const free = outs.map((o) => /[Ff]or a different task: TaskCreate subject="([^"]*)"/.exec(said(o))[1]);
   assert.deepEqual(free.map((x) => /^T-(\d+)/.exec(x)[1]), ['6', '7', '8', '9', '10']);
   for (const out of together(s, root, exact)) assert.ok(!s.refused(out), out);
   confirm(s, root, exact);
@@ -102,11 +98,11 @@ test('five reworded creates sent at once are refused and change no row; the firs
   assert.equal(made.id, '20');
 });
 
-test('every refusal of a list still to load ends with a free number, in one line', (t) => {
-  for (const [subject, next] of [['T-9 [P1] paint the shed', 'T-9 [P1] paint the shed'], ['paint the shed', 'T-6 [P1] paint the shed'], ['T-2 [P0] paint the shed', 'T-6 [P0] paint the shed']]) {
+test('every refusal of a list still to load ends with a free number that is accepted', (t) => {
+  for (const [subject, next] of [['paint the shed', 'T-6 [P1] paint the shed'], ['T-2 [P0] paint the shed', 'T-6 [P0] paint the shed']]) {
     const { s, root } = resumed(t, five), out = said(s.create(root, subject).out);
-    for (const want of exact) assert.ok(out.includes(want), want + ': ' + out);
-    assert.ok(out.includes('use a free number: TaskCreate subject="' + next + '"'), out);
+    assert.ok(out.includes('TaskCreate subject="' + next + '"'), out);
+    assert.ok(s.create(root, next).id);
   }
 });
 
@@ -114,7 +110,7 @@ test('a number held by a saved backlog task names that task too', (t) => {
   for (const subject of ['T-6 [P2] water the ferns, again', 'T-6 water the ferns, again']) {
     const { s, root } = resumed(t, [...five, { n: 6, p: 2, title: 'water the ferns', state: 'backlog' }]);
     const out = said(s.create(root, subject).out);
-    for (const want of [...exact, 'T-6 [P2] water the ferns" loads it', 'T-7 [P']) assert.ok(out.includes(want), want + ': ' + out);
+    for (const want of ['TaskCreate subject="T-6 [P2] water the ferns"', 'T-7 [P']) assert.ok(out.includes(want), want + ': ' + out);
   }
 });
 
@@ -144,7 +140,7 @@ test('a saved row whose create never got a result is still there after a clear; 
 
 test('a saved row without a priority is ordered with the default one, and that subject loads it', (t) => {
   const none = { n: 1, p: null, title: 'Paint the garden fence' };
-  for (const [state, resume, asked] of [['window', true, 'T-9 [P1] new'], ['backlog', true, 'T-1 [P1] new'], ['window', false, 'T-1 [P1] new'], ['window', true, 'paint the garden fence']]) {
+  for (const [state, resume, asked] of [['window', true, 'T-1 [P0] new'], ['backlog', true, 'T-1 [P1] new'], ['window', false, 'T-1 [P1] new'], ['window', true, 'paint the garden fence']]) {
     const s = scratch(t), root = s.repo('repo');
     s.seed(root, [{ ...none, state }], { resumed: resume });
     const out = said(s.create(root, asked).out), want = 'T-1 [P1] Paint the garden fence';

@@ -80,19 +80,18 @@ test('2b: a saved title gives back its own number and priority', () => {
   assert.equal(told(h.create('Fix logins')), 'T-10 [P1] Fix logins', 'only an exact title matches');
 });
 
-test('2b: a resumed session with saved tasks to load is told their subjects, not a new number', () => {
+test('2b: in a resumed session a new title is told a free number, and the exact saved title is the saved task', () => {
   const h = context();
   h.seed('s1', [row(3, 'Ship the report', { state: 'window' })], { resumed: true });
   const r = h.create('Carry on with the work');
-  assert.equal(told(r), 'T-3 [P2] Ship the report');
+  assert.equal(told(r), 'T-4 [P1] Carry on with the work');
   assert.equal(h.create('Ship the report'), null, 'the exact saved title is the saved task itself');
 });
 
 test('2c: refused creates of one batch are told different numbers on every suggestion path, and a refused create is not saved', () => {
   const h = context();
   h.seed('s1', [row(3, 'Ship the report', { state: 'window' })], { resumed: true });
-  const drift = h.create('T-8 [P1] new work');
-  assert.ok(drift.what, 'refused while the saved window is not loaded');
+  assert.deepEqual(['new work', 'more work'].map((x) => told(h.create(x))), ['T-4 [P1] new work', 'T-5 [P1] more work']);
   assert.deepEqual(h.saved('s1').tasks.map((t) => t.n), [3]);
 
   const d = context();
@@ -129,14 +128,13 @@ test('2c: a carried id is told once, and an automatic number steps over it', () 
   assert.equal(told(h.create('[P0] T-54 Z')), 'T-56 [P0] Z');
 });
 
-test('2e: a row the predecessor never loaded is imported as backlog; a loaded open one is still demanded', () => {
+test('2e: a row the predecessor never loaded is imported as backlog; a loaded open one is named in the note', () => {
   const h = context();
   h.files[cfg['codex_handover.state_dir'] + '/' + cfg['codex_handover.resume_state_prefix'] + 's1.json'] = JSON.stringify({ handoverFile: '/r/h/old/HANDOVER.md' });
   h.seed('old', [row(1, 'Loaded open', { state: 'window', id: '11' }), row(2, 'Never loaded', { state: 'window' })]);
   const r = h.create('T-9 [P1] new work');
-  assert.ok(r.extra[0].includes('T-1 [P2] Loaded open'));
-  assert.ok(!r.extra[0].includes('Never loaded'), r.extra[0]);
-  assert.deepEqual(h.saved('s1').tasks.map((t) => [t.n, t.state]), [[1, 'window'], [2, 'backlog']]);
+  assert.ok(r.notice.includes('T-1 [P2] Loaded open') && !r.notice.includes('Never loaded'), r.notice);
+  assert.deepEqual(h.saved('s1').tasks.map((t) => [t.n, t.state]), [[1, 'backlog'], [2, 'backlog'], [9, 'window']]);
   const dup = h.create('T-2 [P1] something else');
   assert.ok(dup.what, 'a duplicate number stays refused');
 });
@@ -162,11 +160,11 @@ test('the rendered refusal of a long title holds the whole command', () => {
   assert.ok(Object.values(h.files).some((f) => f.includes('into the ledger table')), 'the whole title is saved');
 });
 
-test('the rendered refusal of a resumed session holds the saved subject, also a long one', () => {
+test('the rendered refusal of a reworded saved task holds the saved subject, also a long one', () => {
   const h = hygiene(context());
   const title = 'Rebuild the settlement report exporter for the new tax';
   h.seed('0a1b2c3d-1111-2222-3333-444455556666', [row(3, title, { state: 'window' })], { resumed: true });
-  assert.ok(rendered(h, 'carry on').includes('TaskCreate subject="T-3 [P2] ' + title + '"'));
+  assert.ok(rendered(h, 'T-3 carry on').includes('TaskCreate subject="T-3 [P2] ' + title + '"'));
 });
 
 test('T-1170: an exact saved title is accepted, and the task it makes takes the saved number and priority', () => {
@@ -242,11 +240,11 @@ test('T-1184: the first creates of a session bind no saved row to a tool call id
   assert.equal(h.saved('s1').tasks[0].createdBy, 's1');
 });
 
-test('T-1184: a new task before any saved one is loaded is still refused', () => {
+test('T-1206: a new task before any saved one is loaded goes through, with the saved one named', () => {
   const h = context();
   h.seed('s1', [row(3, 'Ship', { state: 'window' })], { resumed: true });
   h.ctx.liveTasks = [{ id: PENDING, content: 'T-9 [P1] New', status: 'pending' }];
-  assert.equal(told(h.create('T-9 [P1] New')), 'T-3 [P2] Ship');
+  assert.ok(h.create('T-9 [P1] New').notice.includes('T-3 [P2] Ship'));
 });
 
 test('T-1184: a saved row that carries a tool call id can be created and survives a resume; a native id is still a saved record', () => {
@@ -329,10 +327,10 @@ test('T-1184: a create of a task the window moved out is told that it comes back
   assert.ok(h.create('T-8 [P2] Other').instead.includes(cfg['task_window.reconcile_skill']));
 });
 
-test('T-1184: the resumed block names every saved number', () => {
+test('T-1206: the note of a resumed list names every saved subject', () => {
   const h = context();
   h.seed('s1', [row(3, 'Ship', { state: 'window' }), row(12, 'Dock', { state: 'window' })], { resumed: true });
-  for (const subject of ['T-20 [P1] New', 'New']) assert.match(h.create(subject).what, /T-3, T-12/);
+  assert.match(h.create('T-20 [P1] New').notice, /2 saved task.*"T-3 \[P2\] Ship" \| "T-12 \[P2\] Dock"/);
 });
 
 test('T-1184: a higher saved task is ordered by its create, never while a saved one is being loaded', () => {
@@ -474,9 +472,10 @@ test('T-1184: a subject without a priority tag is told the saved row of the numb
   for (const subject of ['T-9 Dock the boat', '[P1] T-9 Dock the boat']) {
     const r = h.create(subject);
     assert.equal(told(r), saved(9, 'Dock the ship'), subject + ': ' + r.instead);
+    assert.ok(r.instead.includes('T-10 [P1] Dock the boat'), 'asked again, the same number: ' + r.instead);
   }
   assert.equal(h.create(saved(9, 'Dock the ship')), null);
-  assert.equal(told(h.create('A new title')), saved(3, 'Ship the report'), 'a new title while rows are unloaded is still refused');
+  assert.equal(told(h.create('A new title')), 'T-11 [P1] A new title', 'T-10 was told for the boat');
 });
 
 // A workspace at /r with a git worktree below it, and another repository beside it.
@@ -541,12 +540,12 @@ test('T-1184: a refused second backlog line says how to correct a finished task 
   }
 });
 
-test('T-1184: a create saved to the backlog says the task may be in the list and needs no second create', () => {
+test('T-1184: a create saved to the backlog says the task leaves the list and needs no second create', () => {
   const h = context();
   h.seed('s1', [1, 2, 3, 4, 5].map((k) => row(k, 'Task ' + k, { state: 'window', id: String(k), createdBy: 's1' })));
   h.ctx.liveTasks = [1, 2, 3, 4, 5].map((k) => ({ id: String(k), content: `T-${k} [P2] Task ${k}`, status: 'pending', owner: '' }));
   const notice = h.create('T-20 [P3] New').notice;
-  assert.ok(notice.includes('may stay visible in the list, and needs no second create'), notice);
+  assert.ok(notice.includes(cfg['task_window.full_waits']) && notice.includes('Do not retry it'), notice);
   assert.ok(notice.includes('active window 5/5'), notice);
 });
 

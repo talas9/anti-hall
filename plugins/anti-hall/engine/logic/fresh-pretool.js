@@ -271,6 +271,11 @@ function fpAllowed(p, late) {
     if (!read || !fpShellAllowed(command, true)) return false;
     return read.words.some(function (word) { return ownNote(word, true) && fpDoneMatches(fpDoneCanonical(command.trim()), word); });
   }
+  // the session's own request for its clear, in every zone and harness; here and not in fpShellAllowed, which also serves subagents
+  function clears(command) {
+    var ask = fpUnquote(fpStr(command).trim());
+    return ask !== null && !ah.re.test(cb.c('ctxbudget.fresh_block_chain_re'), '', ask.bare) && fpIsListed(ask, 'ctxbudget.fresh_block_clear_shell');
+  }
   if (tool === wt.patch || wrapped) {
     var patch = ti.command || (cb.codexPayload(p) && (ti[protocol.input] || ti[protocol.patch] || (typeof p.tool_input === 'string' ? p.tool_input : '')));
     if (wrapped) {
@@ -284,7 +289,7 @@ function fpAllowed(p, late) {
       if (!match) return false;
       patch = fpCodexLiteral(match[1]);
       if (patch === null) return false;
-      if (shell) return done(patch);
+      if (shell) return done(patch) || clears(patch);
     }
     var cwd = fpStr(p.cwd), parsed = applyPatch.parse(patch);
     if (!parsed.ok || cwd.charAt(0) !== '/') return false;
@@ -297,6 +302,7 @@ function fpAllowed(p, late) {
     return paths.length > 0 && paths.every(function (file) { return fpInbox(file) || (codex ? ownNote(file, false) : under(file)); });
   }
   if (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0) {
+    if (clears(ti.command)) return true;
     if (codex) {
       var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
       var prefix = cb.r('ctxbudget.ah_handover_done_prefix', { bin: cb.shWord(bin) });
@@ -339,19 +345,22 @@ function fpBlock(p, cfg, tag, latch, role, pending) {
   var child = cb.finishes(p, cfg.child === true), chat = cb.canClear(p), wt = cb.c('ctxbudget.fresh_block_write_tools');
   if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now(), role === undefined ? cfg.child === true : role); cb.writeLatch(tag, latch); }
   if (fpReport(p, tag, latch.firedAt)) return 'allow';
+  latch = cb.lock(tag, latch); // from its first refused call on the session can do nothing: its agents hold the clear a short time only
   var hp = cb.orderPath(p), saved = cb.savedHandover(p, latch), line = cb.clearLine(p, saved !== null ? saved.filePath : hp);
   var path = saved !== null ? saved.filePath : hp, file = path || cb.c('ctxbudget.ah_suffix_no_path'), shell = cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').join(', ');
   var done = chat && !child ? cb.handoverDoneCmd(path, p) : '';
   var words = cb.c('ctxbudget.ah_block_late_words')[cb.codexPayload(p) ? 'codex' : 'claude'];
-  var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(p), done: done }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
+  var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(p, true), done: done }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
   var full = cb.r(late ? 'ctxbudget.ah_block_instead_late' : 'ctxbudget.ah_block_instead', {
     reads: cb.c('ctxbudget.fresh_block_read_tools').join(', '), free: cb.c('ctxbudget.fresh_block_free_tools').join(', '),
     report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), notes: words.notes, file: file, shell: shell, next: next,
     mesh: cb.c('ctxbudget.fresh_block_mesh_text'), codemode: cb.c('ctxbudget.fresh_block_code_mode_text'), dogfood: cb.c('ctxbudget.fresh_block_dogfood_text'),
   });
+  // a session the engine clears is told that it does, unless that clear was given up
+  var note = chat && !child && !cb.gaveUp(cb.readObj(cb.rotFile('auto_rotate.marker_prefix', cb.rotationId(p))), p, latch) ? cb.clearNote(late ? null : cb.pendingClear(p, latch, true)) + ' ' : '';
   // past the latest rotation point the saved details cannot be read, so a session the engine clears is told everything it needs here
-  var brief = !chat ? full : !late ? cb.briefChat(p) : cb.r('ctxbudget.ah_block_brief_late', {
-    writes: cb.codexPayload(p) ? wt.patch : wt.claude.join('/'), file: path && done.indexOf(path) >= 0 ? cb.c('ctxbudget.ah_block_late_named') : file, notes: words.notes, shell: shell, done: done,
+  var brief = !chat ? full : !late ? (cb.briefChat(p, true) + ' ' + note).trim() : cb.r('ctxbudget.ah_block_brief_late', {
+    writes: cb.codexPayload(p) ? wt.patch : wt.claude.join('/'), file: path && done.indexOf(path) >= 0 ? cb.c('ctxbudget.ah_block_late_named') : file, notes: words.notes, shell: shell, done: done, clear: note,
     stop: text.render(words.stop, { min: cb.minutes(cb.n('auto_rotate.agent_wait_short_ms')) }),
   });
   var what = cb.r('ctxbudget.ah_block_what', { usedK: Math.round(used / 1000), k: Math.round(fit.hardTokens / 1000), tool: text.clean(fpStr(p.tool_name)) });
@@ -369,7 +378,7 @@ function fpBlock(p, cfg, tag, latch, role, pending) {
   }
   var reason = text.message('block', cb.c('ctxbudget.ah_guard'), {
     what: what, why: why,
-    instead: brief, extra: chat ? [full] : [], details: chat && !late, keepInstead: late, skipSave: linked,
+    instead: brief, extra: chat ? [(full + ' ' + note).trim()] : [], details: chat && !late, keepInstead: late, skipSave: linked,
     override: override,
   }, p.session_id);
   return fpRefuse(p, reason);

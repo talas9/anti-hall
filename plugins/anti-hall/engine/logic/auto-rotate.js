@@ -4,7 +4,8 @@
 // `auto_rotate` scheduler job clears the session's own chat after autoRotate.delayMs, once it re-reads the chat as idle, then sends the
 // prompt that starts the new context, and handover-resume points that at the handover.
 // Open tasks never hold the clear: they are in the handover. Agents still running hold it for auto_rotate.agent_wait_ms at most (their
-// result starts a turn, and that turn's Stop asks again); past it they are named to the new context. Orca refuses to clear a chat with any
+// result starts a turn, and that turn's Stop asks again), past the hard stop, where the session can do nothing, for
+// auto_rotate.agent_wait_locked_ms (cb.holdEnd; an idle chat gets no Stop then, so its first Stop there names them); past it they are named to the new context. Orca refuses to clear a chat with any
 // background work, so a Stop that finds some orders the session to stop it, by name, a bounded number of times (arStopOrder). At the
 // automatic clear of a Claude session (cb.agentsFinish) that order names only waits and commands until the agents' time is over.
 // A session the engine cannot clear (a terminal or auto-rotate off) only gets its handover noted, so the owner's own /clear resumes from it; a child workspace nothing
@@ -135,11 +136,15 @@ function arTasks(p) {
 // The order to stop that work before the clear, or null. Once for each piece of work, once more for agents that outlast their hold
 // (`late`), and auto_rotate.stop_orders_max times in all per handover order; the latch keeps the count, and an order whose count could not
 // be kept is never sent. `reserve`: agents still have time, so the last of those times is kept for the order that names them.
-function arStopOrder(p, tag, latch, tasks, late, reserve) {
+// `locked`: the session is past its hard stop, and the order names its agents at once.
+// `last`: the clear of a locked session was given up while agents ran; the order that names them all goes out once more than
+// auto_rotate.stop_orders_max allows if it was never sent (0 still means no order).
+function arStopOrder(p, tag, latch, tasks, late, reserve, locked, last) {
   if (tasks === null || tasks.length === 0) return null;
   var was = latch.stopOrders && typeof latch.stopOrders === 'object' && Array.isArray(latch.stopOrders.ids) ? latch.stopOrders : { n: 0, ids: [], late: false };
   var ids = tasks.map(function (r) { return r.id; }), fresh = ids.some(function (id) { return was.ids.indexOf(id) < 0; });
-  if (!(was.n < ah.cfgNum('auto_rotate.stop_orders_max') - (reserve ? 1 : 0)) || (!fresh && !(late && was.late !== true))) return null;
+  var most = ah.cfgNum('auto_rotate.stop_orders_max'), room = last ? most > 0 : was.n < most - (reserve ? 1 : 0);
+  if (!room || (!fresh && !(late && was.late !== true)) || (last && was.late === true)) return null;
   var next = { n: was.n + 1, ids: was.ids.concat(ids.filter(function (id) { return was.ids.indexOf(id) < 0; })), late: late || was.late === true };
   cb.writeLatch(tag, Object.assign({}, latch, { stopOrders: next }));
   var kept = cb.readLatch(tag).stopOrders;
@@ -148,9 +153,10 @@ function arStopOrder(p, tag, latch, tasks, late, reserve) {
   var max = ah.cfgNum('auto_rotate.stop_order_list_max'), names = tasks.slice(0, max).map(function (r) { return text.clean(arAgent(r)); });
   if (tasks.length > max) names.push(text.render(arC('auto_rotate.stop_order_more'), { n: tasks.length - max }));
   var what = text.render(arC('auto_rotate.stop_order_what'), { tasks: names.join(arC('auto_rotate.stop_order_sep')) });
-  var key = late ? 'auto_rotate.stop_order_late' : cb.agentsFinish(p) ? 'auto_rotate.stop_order_instead' : 'auto_rotate.stop_order_instead_now';
+  // less than a minute of the wait left is no time to promise: every one of them is stopped
+  var min = cb.waitMin(p, locked), key = late || min < 1 ? 'auto_rotate.stop_order_late' : cb.agentsFinish(p) && !locked ? 'auto_rotate.stop_order_instead' : 'auto_rotate.stop_order_instead_now';
   var reason = text.message('order', cb.c('ctxbudget.ah_guard'), {
-    what: what, why: arC('auto_rotate.stop_order_why'), instead: cb.codexPayload(p) ? cb.stopOwn(p) : text.render(arC(key), { min: cb.waitMin(p) }),
+    what: what, why: arC('auto_rotate.stop_order_why'), instead: cb.codexPayload(p) ? cb.stopOwn(p) : text.render(arC(key), { min: min }),
     details: what.length > ah.cfgNum('auto_rotate.stop_order_what_max'), // a list too long to show is in the session's details file
   }, p.session_id);
   return { exact: { code: 0, out: text.render(cb.c('ctxbudget.stop_block_line'), { reason: JSON.stringify(reason) }), err: '' } };
@@ -214,6 +220,8 @@ function arRequest(p, tp, lines) {
   if (f.action === acts.finish) { arChildFinish(tag); return false; } // nothing can clear this child: its fire ordered handover + DONE
   var latch = cb.readLatch(tag), now = ah.clock.now(), dir = cb.cwdOf(p), file = null, h = cb.savedHandover(p, latch);
   var codex = cb.codexPayload(p) && f.action === acts.rotate, tasks = arTasks(p), proof;
+  var locked = cb.agentsFinish(p) && cb.past(result, f.cfg, 'hardTokens');
+  if (locked) latch = cb.lock(tag, latch);
   if (codex) cb.codexStalled(p, cb.ownChat(p));
   if (codex && h !== null) {
     proof = cb.rolloutProof(p, h.mtimeMs);
@@ -251,13 +259,21 @@ function arRequest(p, tp, lines) {
   var ids = rows.map(function (r) { return r.id; }), finish = cb.agentsFinish(p);
   // given up for this order: its owner was told what to type, and asking again would only repeat that. An agent that ended since is news.
   var known = tasks !== null || !!(running && running.rows && !running.unsure && !running.truncated);
-  if (cb.gaveUp(mark, p, latch) && !(finish && arPastGiveUp(p, id, mark, known ? ids : null))) { cb.declined('gave_up'); return false; }
-  var kept = cb.askedSince(p, id, latch), since = kept === null ? now : kept, wait = cb.agentWaitMs(p);
+  // A session past its hard stop can do nothing else, a clear asked for by hand included: there the unused last order goes out first, once,
+  // and the Stop after its agents ended asks again.
+  var stuck = !codex && !worker && cb.past(result, f.cfg, 'hardTokens');
+  if (cb.gaveUp(mark, p, latch) && !((finish || stuck) && arPastGiveUp(p, id, mark, known ? ids : null))) {
+    var last = stuck && rows.length > 0 ? arStopOrder(p, tag, latch, tasks, true, false, true, true) : null;
+    if (last !== null) return last;
+    cb.declined('gave_up');
+    return false;
+  }
+  var kept = cb.askedSince(p, id, latch), since = kept === null ? now : kept, until = cb.holdEnd(p, latch, since, locked);
   // at the latest rotation point nothing holds the clear, so there the agents' time is over as well
-  var late = rows.length > 0 && (now - since >= wait || (finish && cb.past(result, f.cfg, 'clearTokens')));
-  // while a Claude session's agents have time, the order leaves them out
-  var named = worker ? rows : tasks === null || !finish || late ? tasks : tasks.filter(function (r) { return rows.indexOf(r) < 0; });
-  var order = arStopOrder(p, tag, latch, named, late, finish && rows.length > 0 && !late);
+  var late = rows.length > 0 && (now >= until || (finish && cb.past(result, f.cfg, 'clearTokens')));
+  // while a Claude session's agents have time, the order leaves them out (not past the hard stop: no Stop may come at the end of that time)
+  var named = worker ? rows : tasks === null || !finish || late || locked ? tasks : tasks.filter(function (r) { return rows.indexOf(r) < 0; });
+  var order = arStopOrder(p, tag, latch, named, late, finish && rows.length > 0 && !late && !locked, locked);
   if (order !== null) return order;
   if (codex && rows.length) return false;
   if (worker) {
@@ -269,8 +285,8 @@ function arRequest(p, tp, lines) {
   // they hold it for a short time counted from the first time it was asked for, as does (only where the host gives no list) a count that
   // proves no absence or a spawn of the last minutes; at the latest rotation point nothing holds it
   if (!cb.past(result, f.cfg, 'clearTokens')) {
-    if (rows.length > 0) { hold = wait; cb.declined('waiting_agents'); }
-    else if (tasks === null && (!running || running.unsure || running.truncated === true || cb.recentSpawn(tag, now))) hold = Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), wait);
+    if (rows.length > 0) { hold = until - since; cb.declined('waiting_agents'); }
+    else if (tasks === null && (!running || running.unsure || running.truncated === true || cb.recentSpawn(tag, now))) hold = Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), until - since);
   }
   var asked = cb.askClear(p, id, file, result, Math.max(delay, since + hold - now), rows.map(arAgent), since, null, proof, ids);
   if (asked) arRecheck(p, id, latch, tp, 'asked', result, f.cfg, tasks);

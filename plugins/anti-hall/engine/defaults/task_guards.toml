@@ -1674,6 +1674,11 @@ doc = "With handover.taskListEnforce = block: a task subject over handover.taskS
 value = 20
 min = 0
 
+[tasklist_hygiene.batch_quiet_ms]
+doc = "How long a notice speaks for the calls after it, as the calls of one message come one by one: a subject over handover.taskSubjectMax is told once in this time, and after the note that names the saved tasks of a resumed list no create in this time is told to load one of them again. 0: every call is told."
+value = 60000
+min = 0
+
 [tasklist_hygiene.msg_subject]
 doc = "The subject breach; {n} is the subject length and {max} handover.taskSubjectMax."
 value = "task subject is {n} chars (max {max})."
@@ -2177,7 +2182,7 @@ doc = "guards.taskWindowBlockedKeep: visible blocked-task advisory threshold. Bl
 value = { section = "guards", key = "taskWindowBlockedKeep", env = "ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", aliases = [], min = 0, default = 2 }
 
 [task_window.resume_setting]
-doc = "Switch guards.taskWindowResume (default on): in a session resumed from a handover, task creates are checked against the predecessor's task store (adopted into this session's store) or, when it has none, its markdown task snapshot, so the list is rebuilt from the saved one and not from memory."
+doc = "Switch guards.taskWindowResume (default on): in a session resumed from a handover, task creates are checked against the predecessor's task store (adopted into this session's store): a new task goes through and the saved ones not loaded yet wait in the backlog, a create that would double a saved task is refused. Without such a store, its markdown task snapshot is imported first."
 value = { section = "guards", key = "taskWindowResume", env = "ANTIHALL_TASK_WINDOW_RESUME", aliases = [], default = true }
 
 [task_window.subject_re]
@@ -2427,6 +2432,14 @@ value = "TaskUpdate taskId={holder} to rename the holder, or TaskCreate with the
 doc = "Saved detail of the live-holder duplicate block; `{next}` the new task's subject under the next free number."
 value = "TaskCreate subject=\"{next}\" takes the next free number."
 
+[task_window.what_used]
+doc = "Block: a new task has a number at or below the highest one the sessions before used, and no saved task holds it, so a finished task may have had it; `{n}` the number, `{top}` that highest number. Followed by task_window.instead_create with the next free number."
+value = "T-{n} may be a finished task's number: earlier sessions used numbers up to T-{top}."
+
+[task_window.what_saved_twin]
+doc = "Block (T-1206): the create has the title of a saved task that is not in the list, under another number, so it would be a second task; `{n}` the saved task's number. Followed by task_window.instead_dup_saved."
+value = "this task is saved already as T-{n}."
+
 [task_window.instead_dup_saved]
 doc = "Do instead (T-1184) when only a saved row without a native id holds the number the create asks for; `{subject}` that row's exact subject. Followed by task_window.instead_dup_next."
 value = "to load it, create it with exactly this subject: TaskCreate subject=\"{subject}\"."
@@ -2448,8 +2461,8 @@ doc = "The step that clears the number-taken block, as the generated rules refer
 value = "use a free T-<n> number, or update the task that already has this one."
 
 [task_window.what_full]
-doc = "Advisory after a create is written to the backlog store and read back; `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost. It says whether the task is in the list (T-1184): the create goes through, so it may stay visible."
-value = "saved to backlog as T-{n} ({k} in backlog); active window {open}/{max}. This create still goes through: the task may stay visible in the list, and needs no second create."
+doc = "Advisory after a create is written to the backlog store and read back; `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost, and the create goes through. Followed by what happens to it then: task_window.full_waits, task_window.full_displaces, task_window.full_owned or task_window.full_blocked."
+value = "saved to backlog as T-{n} ({k} in backlog); active window {open}/{max}. This create goes through."
 
 [task_window.instead_full]
 doc = "Do instead when the window is full: nothing, the task is saved (kept under 115 characters so the visible line shows it whole). `{n}` the task."
@@ -2575,6 +2588,18 @@ value = "Load it next: TaskCreate subject=\"{subject}\""
 doc = "Added to task_window.what_full when the new task ranks above a pending one of this session: after the create it takes that place."
 value = "It ranks higher than a listed task and takes its place once created."
 
+[task_window.full_waits]
+doc = "Added to task_window.what_full when the new task ranks below the listed ones: after the create it is moved out of the list, as task_window.what_moved then says."
+value = "The task then leaves the list and comes back by itself when a slot is free."
+
+[task_window.full_owned]
+doc = "Added to task_window.what_full when the create loads a saved task that names an owner other than the session itself: that owner keeps it in the list."
+value = "Its saved owner keeps it in the list."
+
+[task_window.full_blocked]
+doc = "Added to task_window.what_full when the create loads a saved blocked task: such a task stays in the list and takes no slot."
+value = "It is saved as blocked: it stays in the list and takes no slot."
+
 [task_window.what_owner]
 doc = "Advice for an in-progress task with no owner; `{id}` the task id."
 value = "task {id} goes in progress with no owner."
@@ -2584,47 +2609,27 @@ doc = "Do instead; `{id}` the task id, `{owner}` task_window.owner_hint."
 value = "TaskUpdate taskId={id} status=in_progress owner=\"{owner}\""
 
 [task_window.what_blocked]
-doc = "Advisory when a blocked task exceeds the visibility threshold; `{n}` its number, `{keep}` the threshold. Its blocked state is saved while the native record remains intact."
-value = "{keep} blocked tasks are already visible: T-{n} is saved as blocked and remains visible to preserve its full record."
+doc = "Advisory when a blocked update leaves more blocked tasks in the list than guards.taskWindowBlockedKeep; `{k}` how many, `{list}` each as task_window.moved_item, joined by task_window.backlog_count_sep."
+value = "{k} blocked tasks are in the list: {list}."
 
 [task_window.instead_blocked]
-doc = "Added to task_window.what_blocked: the blocked update is already allowed and saved, so nothing is ordered; `{id}` the task id."
-value = "Saved as blocked; nothing more to do."
+doc = "Added to task_window.what_blocked: the step that makes one of them active again; `{n}` the number of the task this update saved as blocked."
+value = "T-{n} is saved as blocked. When one of them can go on: TaskUpdate taskId=<id> status=in_progress"
 
 [task_window.what_drift]
-doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet, `{list}` their numbers. Only a row with no saved native id is counted (T-331): a row with one is loaded while its id is live under any number, and otherwise task_window.what_existing takes its create, so the drift check never demands a create that is refused."
-value = "resumed list: {missing} saved window task(s) not loaded yet ({list})."
-
-[task_window.drift_number]
-doc = "One saved task in `{list}` of task_window.what_drift; `{n}` its number. Joined by task_window.backlog_count_sep."
-value = "T-{n}"
+doc = "Note, told once (T-1206): a resumed session made a new task before it loaded the saved window; `{missing}` how many saved tasks wait. The create goes through and the saved rows go to the backlog. Only a row with no saved native id counts (T-331): one with an id is live, or restored from its archive."
+value = "resumed list: {missing} saved task(s) not loaded yet now wait in the backlog."
 
 [task_window.instead_drift]
-doc = "Do instead: load the saved window; `{subject}` the first saved window subject, `{more}` task_window.drift_more for the others (empty with one)."
-value = "TaskCreate subject=\"{subject}\"{more} (load the saved window first; length is fine for a saved title)."
-
-[task_window.drift_more]
-doc = "The other saved subjects in task_window.instead_drift; `{list}` each as task_window.drift_quoted, joined by task_window.drift_sep."
-value = ", then: {list}"
-
-[task_window.drift_held]
-doc = "Added to task_window.instead_drift when the number the refused create asked for belongs to a saved task that waits in the backlog; `{n}` the number, `{subject}` its exact subject."
-value = "T-{n} is saved too: TaskCreate subject=\"{subject}\" loads it."
-
-[task_window.drift_next]
-doc = "The end of task_window.instead_drift: how the refused create goes through once the saved tasks are loaded, when it is none of them; `{next}` its subject under a free number."
-value = "Then, for a different task, use a free number: TaskCreate subject=\"{next}\""
+doc = "Added to task_window.what_drift: how to load a saved task; `{list}` every exact subject as task_window.drift_quoted, joined by task_window.drift_sep."
+value = "To load one, TaskCreate with exactly its subject: {list}"
 
 [task_window.drift_quoted]
-doc = "One saved subject in task_window.drift_more."
+doc = "One saved subject in task_window.instead_drift."
 value = "\"{subject}\""
 
-[task_window.drift_detail]
-doc = "Details line: the saved window subjects to create, in order; `{list}` joined by task_window.drift_sep."
-value = "Load these saved window tasks first: {list}\nCreate no backlog line: the guard writes it after the first task call, unless a notice tells you to keep it."
-
 [task_window.drift_sep]
-doc = "Separator of the saved window subjects in the drift details."
+doc = "Separator of the saved subjects in task_window.instead_drift and of the rows in task_window.closed_unsure."
 value = " | "
 
 [task_window.what_import]
@@ -2692,7 +2697,7 @@ doc = "Names the created task that took the place in task_window.what_moved; `{n
 value = " (T-{n} took the place)"
 
 [task_window.moved_item]
-doc = "One task in `{list}` of task_window.what_moved; `{n}` its number, `{id}` its task id."
+doc = "One task in `{list}` of task_window.what_moved and task_window.what_blocked: `{n}` its number, `{id}` its task id."
 value = "T-{n} (id {id})"
 
 [task_window.instead_moved]

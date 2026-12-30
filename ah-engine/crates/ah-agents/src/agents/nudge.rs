@@ -527,7 +527,7 @@ fn health_req(a: &Agent, now: u64) -> Value {
         signals.push(defaults::raw("agent_nudge.evidence_fmt").str_field("ci_wait").to_string());
     }
     json!({
-        "id": defaults::text("agent_nudge.health_integration"), "child": a.id, "dur": age(now.saturating_sub(super::started_ms(a))),
+        "id": defaults::text("agent_nudge.health_integration"), "child": a.id, "dur": age(now.saturating_sub(super::since_ms(a))),
         "facts": {"tool_calls": calls.len()},
         "sections": {"goal": goal, "tool_calls": calls, "outcomes": [defaults::render("agent_nudge.outcomes_line", &[("commits", &a.commits), ("steps", &a.steps_done), ("checks", &a.tests_pass), ("files", &a.files.len()), ("reports", &a.reports), ("owner", &owner_text(a, now))])], "signals": signals},
         "blocking": false,
@@ -646,9 +646,9 @@ fn rt_reached(a: &Agent, now: u64, steps: &[Step]) -> u64 {
     }
 }
 
-/// When the agent's last outcome came, as the sampler saw it (its start when it was never sampled).
+/// When the agent's last outcome came, as the sampler saw it, never before its start or last resume.
 fn last_outcome_ms(a: &Agent) -> u64 {
-    if a.progress_at > 0 { a.progress_at.max(super::started_ms(a)) } else { super::started_ms(a) }
+    a.progress_at.max(super::since_ms(a))
 }
 
 fn rt_text(n: &Nudge, a: &Agent, step: &Step, now: u64) -> String {
@@ -657,7 +657,7 @@ fn rt_text(n: &Nudge, a: &Agent, step: &Step, now: u64) -> String {
         &[
             ("kind", &n.child_kind),
             ("name", &n.child_name),
-            ("dur", &age(now.saturating_sub(super::started_ms(a)))),
+            ("dur", &age(now.saturating_sub(super::since_ms(a)))),
             ("tokens", &tokens(super::signals::total_spent(a))),
             ("cache_pct", &super::lim("cache_read_pct")),
             ("outcome_age", &age(now.saturating_sub(last_outcome_ms(a)))),
@@ -746,7 +746,7 @@ fn open_runtime(env: &Env, st: &mut State) {
             walked,
             trigger: rt_trigger().into(),
             signal: word("signal").into(),
-            ev_dur_ms: now.saturating_sub(super::started_ms(&a)),
+            ev_dur_ms: now.saturating_sub(super::since_ms(&a)),
             ev_tokens: super::signals::total_spent(&a),
             ev_outcomes: a.progress,
             prog_mark: a.progress,
@@ -943,7 +943,7 @@ fn open_new(env: &Env, st: &mut State, budget: &mut u64) {
             walked,
             trigger: trig.into(),
             signal: sig.clone(),
-            ev_dur_ms: now.saturating_sub(super::started_ms(&a)),
+            ev_dur_ms: now.saturating_sub(super::since_ms(&a)),
             ev_tokens: super::signals::total_spent(&a),
             ev_idle_min: idle_min,
             ev_step: step,

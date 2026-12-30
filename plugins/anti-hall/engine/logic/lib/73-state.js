@@ -809,10 +809,14 @@ var cb = {
   },
   // Arms the order for a live request. `firedAt` is always now (a new order: an earlier give-up or agent hold is not this one's);
   // `current`, a saved handover nothing followed, is taken by its own time (`accepted`, read by cb.savedHandover).
-  armAsked: function (p, cfg, surface, current) {
+  // `held` (cb.heldUntil) is the end of a wait already running: it stays the latest end, and a locked session stays locked.
+  armAsked: function (p, cfg, surface, current, held) {
     var tag = cb.sessionTag(p), latch = cb.readLatch(tag), now = ah.clock.now(), next;
-    if (latch.fired === true) next = Object.assign({}, latch, { firedAt: now });
-    else {
+    if (latch.fired === true) {
+      next = Object.assign({}, latch, { firedAt: now });
+      if (cb.isLocked(latch)) next.lockedAt = now;
+      if (typeof held === 'number') next.holdBy = held; else delete next.holdBy;
+    } else {
       var reading = cb.confirmed(p, cb.cheapReading(p.session_id)), pct = reading && isFinite(reading.pct) ? reading.pct : undefined;
       next = { fired: true, firedAt: now, firedPct: pct, firedVia: cb.c('ctxbudget.ah_via_asked'), lastNagPct: pct, lastNagAt: now, softFired: false, child: cfg.child === true, demanded: true };
     }
@@ -826,7 +830,7 @@ var cb = {
   demandClear: function (p, word, later) {
     var cfg = cb.resolveEffective(), tag = cb.sessionTag(p), path = cb.orderPath(p);
     if (!cfg.enabled || !tag || ah.settings.skipped(cb.c('ctxbudget.skip_auto_handover'))) { cb.demandMetric('off'); return { kind: 'off', path: path, chat: false }; }
-    var rel = cb.demandRel(p), now = ah.clock.now();
+    var rel = cb.demandRel(p), now = ah.clock.now(), held = cb.heldUntil(p, cb.readLatch(tag));
     if (rel !== null) cb.atomic(rel, { sessionId: String(p.session_id), askedAt: now, source: word });
     if (!cb.demanded(p)) return { kind: 'unwritten', path: path, chat: false };
     cb.demandMetric(word);
@@ -838,7 +842,7 @@ var cb = {
     var surfaces = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p, cfg.child === true), chat = surface === surfaces.chat && cb.canClear(p);
     var latch = cb.readLatch(tag), h = latch.fired === true ? cb.savedHandover(p, latch) : cb.foundHandover(p);
     var current = h !== null && cb.currentHandover(p, h.mtimeMs) ? h : null;
-    cb.armAsked(p, cfg, surface, current);
+    cb.armAsked(p, cfg, surface, current, held);
     return { kind: surface === surfaces.child ? 'child' : current !== null ? 'saved' : 'write', path: current !== null ? current.filePath : path, chat: chat };
   },
   // The text of an answer of demandClear: {brief, full} (`brief` fits a visible line).
@@ -855,7 +859,14 @@ var cb = {
     if (!cb.demanded(p)) return false;
     var rel = cb.demandRel(p), now = ah.clock.now(), tag = cb.sessionTag(p);
     cb.atomic(rel, Object.assign({}, cb.readObj(rel), { cancelledAt: now }));
-    if (tag && cb.readLatch(tag).demanded === true) cb.writeLatch(tag, { fired: false });
+    var latch = tag ? cb.readLatch(tag) : {};
+    if (latch.demanded === true) cb.writeLatch(tag, { fired: false });
+    else if (tag && latch.holdBy !== undefined) {
+      // the order stays; the end the request carried over to it goes with the request
+      var kept = Object.assign({}, latch);
+      delete kept.holdBy;
+      cb.writeLatch(tag, kept);
+    }
     var id = cb.rotationId(p), file = id === null ? null : cb.rotFile('auto_rotate.request_prefix', id), req = file === null ? null : cb.readObj(file);
     if (req !== null && req.sessionId === String(p.session_id) && typeof req.cancelledAt !== 'number') cb.atomic(file, Object.assign({}, req, { cancelledAt: now }));
     cb.demandMetric('cancelled');
@@ -1239,18 +1250,20 @@ var cb = {
       ? cb.r('ctxbudget.ah_what_point', { usedK: k(used), k: k(cfg.pointTokens), key: cb.pointKey(cfg, via), label: label })
       : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     if (surface === s.child) return cb.childFire(what, p, hp);
-    var chat = surface === s.chat && cb.canClear(p);
+    var chat = surface === s.chat && cb.canClear(p), locked = cb.past(result, cfg, 'hardTokens');
     // where only the owner can clear, the order ends with the line that carries the path: shorter words, and the path is not written twice
     var file = hp ? chat ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : cb.c('ctxbudget.ah_fire_main_file_named') : '';
-    var end = chat ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
+    var end = chat ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(p, locked), done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
     var step = !chat ? cb.c('ctxbudget.ah_fire_step1_owner') : codex ? cb.c('ctxbudget.codex_chat').step : cb.c('ctxbudget.ah_fire_step1');
     var full = text.render(step, { skill: chat ? w.skill : cb.c('ctxbudget.ah_skill_short')[codex ? 'codex' : 'claude'], file: file }) + end;
     // the details file is the session's own: it names its handover path
-    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c(asked ? 'ctxbudget.ah_fire_why_asked' : 'ctxbudget.ah_fire_why'), instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat }, p.session_id);
+    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c(asked ? 'ctxbudget.ah_fire_why_asked' : 'ctxbudget.ah_fire_why'), instead: chat ? cb.briefChat(p, locked) : full, extra: chat ? [full] : [], details: chat }, p.session_id);
   },
   // The stop of the session's own background work before its clear (Orca refuses to clear a chat that still has any).
-  briefChat: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').brief : cb.c(cb.agentsFinish(p) ? 'ctxbudget.ah_brief_chat' : 'ctxbudget.ah_brief_chat_now'); },
-  stopOwn: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').stop : cb.r(cb.agentsFinish(p) ? 'ctxbudget.ah_stop_own' : 'ctxbudget.ah_stop_own_now', { min: cb.waitMin(p) }); },
+  // `locked`: the session is past its hard stop, so its agents hold the clear only cb.holdEnd's short time and are told to stop at once.
+  briefChat: function (p, locked) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').brief : cb.c(cb.agentsFinish(p) && !locked && cb.waitMin(p, locked) >= 1 ? 'ctxbudget.ah_brief_chat' : 'ctxbudget.ah_brief_chat_now'); },
+  stopOwn: function (p, locked) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').stop : cb.stopOwnClaude(p, locked, cb.waitMin(p, locked)); },
+  stopOwnClaude: function (p, locked, min) { return min < 1 ? cb.c('ctxbudget.ah_stop_own_all') : cb.r(cb.agentsFinish(p) && !locked ? 'ctxbudget.ah_stop_own' : 'ctxbudget.ah_stop_own_now', { min: min }); },
   // Whether this session's agents finish before its clear: a Claude session at the automatic clear. A worker terminal, a Codex session
   // and a clear asked for by hand have their agents stopped with the rest.
   agentsFinish: function (p) { return !cb.codexPayload(p) && cb.ownWorker(p) === null && !cb.demanded(p); },
@@ -1260,12 +1273,63 @@ var cb = {
     return cb.demanded(p) ? cb.n('auto_rotate.agent_wait_asked_ms') : cb.n('auto_rotate.agent_wait_ms');
   },
   minutes: function (ms) { return Math.round(ms / cb.n('ctxbudget.fresh_rt_ms_per_min')); },
-  waitMin: function (p) { return cb.minutes(cb.agentWaitMs(p)); },
+  // The minutes a text may promise the agents: that time, and never more than is left of a wait already running (cb.holdEnd), in whole
+  // minutes; 0 when less than one is left.
+  waitMin: function (p, locked) {
+    var full = cb.minutes(locked && cb.agentsFinish(p) ? Math.min(cb.n('auto_rotate.agent_wait_locked_ms'), cb.agentWaitMs(p)) : cb.agentWaitMs(p));
+    var tag = cb.sessionTag(p), latch = tag ? cb.readLatch(tag) : {};
+    if (latch.fired !== true) return full;
+    var id = cb.rotationId(p), since = id === null ? null : cb.askedSince(p, id, latch), now = ah.clock.now();
+    if (since === null && !cb.isLocked(latch) && typeof latch.holdBy !== 'number') return full;
+    // a locked session not yet marked so is marked now, so its short time starts now
+    var at = locked && !cb.isLocked(latch) ? Object.assign({}, latch, { lockedAt: now }) : latch;
+    var left = cb.holdEnd(p, at, since === null ? now : since, locked) - now;
+    return Math.max(0, Math.min(full, Math.floor(left / cb.n('ctxbudget.fresh_rt_ms_per_min'))));
+  },
+  // The latch with the time this order's session was first seen past its hard stop (`lockedAt`: its first refused tool call, or the first
+  // Stop past it), written once per order.
+  isLocked: function (latch) { return typeof latch.lockedAt === 'number' && !(latch.lockedAt < latch.firedAt); },
+  lock: function (tag, latch) {
+    if (latch.fired !== true || cb.isLocked(latch)) return latch;
+    var next = Object.assign({}, latch, { lockedAt: ah.clock.now() });
+    cb.writeLatch(tag, next);
+    return next;
+  },
+  // When running agents stop holding this session's clear, first asked for at `since`. A locked session can do nothing meanwhile, so there
+  // they hold it only auto_rotate.agent_wait_locked_ms from the lock on, and never longer than without it. `holdBy` (cb.heldUntil): the end
+  // a request for the clear found already running, which it never moves later.
+  holdEnd: function (p, latch, since, locked) {
+    var end = Math.min(since + cb.agentWaitMs(p), typeof latch.holdBy === 'number' ? latch.holdBy : Infinity);
+    if (!locked || !cb.agentsFinish(p)) return end;
+    return Math.min(end, (cb.isLocked(latch) ? latch.lockedAt : since) + cb.n('auto_rotate.agent_wait_locked_ms'));
+  },
+  // When the agents' present wait ends, read before a new request for the clear is marked: a time still ahead, or of a locked session also
+  // one already over (there a request gives no new time). Null when no wait runs.
+  heldUntil: function (p, latch) {
+    if (latch.fired !== true) return null;
+    var id = cb.rotationId(p), since = id === null ? null : cb.askedSince(p, id, latch), locked = cb.isLocked(latch), now = ah.clock.now();
+    if (since === null && !locked && typeof latch.holdBy !== 'number') return null;
+    var end = cb.holdEnd(p, latch, since === null ? now : since, locked);
+    return locked || end > now ? end : null;
+  },
   // When this order's clear was first asked for, as the chat's request file keeps it (a later Stop renews the request, not this time),
   // else null.
   askedSince: function (p, id, latch) {
     var r = cb.readObj(cb.rotFile('auto_rotate.request_prefix', id));
     return r !== null && r.sessionId === String(p.session_id || '') && r.askedAt >= latch.firedAt && r.askedAt <= ah.clock.now() ? r.askedAt : null;
+  },
+  // The clear this session waits for because of its agents: {n, until}, or null when none is pending or nothing holds it.
+  pendingClear: function (p, latch, locked) {
+    var id = cb.rotationId(p), r = id === null ? null : cb.readObj(cb.rotFile('auto_rotate.request_prefix', id)), now = ah.clock.now();
+    if (r === null || r.cancelledAt !== undefined || !Array.isArray(r.running) || r.running.length === 0 || !(r.notBefore > now) || cb.askedSince(p, id, latch) === null) return null;
+    var until = Math.min(r.notBefore, cb.holdEnd(p, latch, r.askedAt, locked));
+    return until > now ? { n: r.running.length, until: until } : null;
+  },
+  // What a session the engine clears is told about that clear, so it never sends its owner to do it. `wait`: {n, until} or null.
+  clearNote: function (wait) {
+    if (wait === null) return cb.c('auto_rotate.clear_note_follows');
+    var ms = cb.n('ctxbudget.fresh_rt_ms_per_min'), t = ah.clock.local(Math.ceil(wait.until / ms) * ms), two = function (n) { return ('0' + n).slice(-2); };
+    return cb.r('auto_rotate.clear_note_waits', { n: wait.n, time: cb.r('auto_rotate.clear_note_time', { h: two(t.hour), m: two(t.minute) }) });
   },
   // The one line the owner gets where nothing can send the clear: the handover and the command to type.
   // In an Orca chat nothing runs after it until the next message, so its line says what to send.

@@ -17,9 +17,9 @@ function save(s) {
   s.tool('ah-engine handovers done ' + f + ' --role primary');
   s.cli(['done', f, '--role', 'primary']);
 }
-// a session past its context point, ordered, with a saved and recorded handover
+// a session past its context point (400K) but not its hard stop (420K), ordered, with a saved and recorded handover
 function at(opts, fn) {
-  const s = session({ used: 450000, ...opts });
+  const s = session({ used: 410000, ...opts });
   try { s.prompt('go on'); save(s); fn(s); } finally { s.close(); }
 }
 const stop = (s, ...tasks) => s.stop({ background_tasks: tasks }).rotate;
@@ -132,14 +132,14 @@ test('(j) a clear by hand orders the agents stopped at the first Stop', () => {
     save(s);
     const out = stop(s, agent, shell);
     assert.match(out, /ag1 build it; bg1 wait for the build/);
-    assert.match(out, /may finish within 2 min/);
+    assert.match(out, /ends within 2 min/);
   } finally { s.close(); }
 });
 
 test('a worker keeps the former behaviour: the order names its agents at once', () => at({ surface: 'terminal', worker: 'worker-1' }, (s) => {
   const out = stop(s, agent);
   assert.match(out, /ag1 build it/);
-  assert.match(out, /may finish within 2 min/);
+  assert.match(out, /ends within 2 min/);
 }));
 
 test('the idle recheck waits 45 minutes from the first time the clear was asked for', () => at({}, (s) => {

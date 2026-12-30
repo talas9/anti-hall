@@ -2,10 +2,10 @@
 // Runs the handover checks (auto-handover, its Stop side, auto-rotate, `handovers done|clear|recheck`) on the whole real lib files and the
 // real TOML, in a temporary home and project, with Node stand-ins of the engine's host calls. One `session` is one temporary machine.
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const host = require('./engine-host.js');
+const { tempDir } = require('./temp-dir.js');
 
 const base = host.defaults();
 const LIBS = ['lib/00-core.js', 'lib/60-guards.js', 'lib/73-state.js'];
@@ -17,7 +17,7 @@ const stat = (p, l) => { try { return l ? fs.lstatSync(p) : fs.statSync(p); } ca
 // opts: sid, window (tokens of the model), used (tokens of the newest reply, null: no usage yet), env, off (switch keys), surface
 // ('chat' | 'terminal'), child (a child workspace), worker (a recorded worker's id), overlay (config keys).
 function session(opts = {}) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ah-clear-')));
+  const root = fs.realpathSync(tempDir('ah-clear-'));
   const home = path.join(root, 'home'), proj = path.join(root, 'proj'), sid0 = opts.sid || 'sess-1';
   let sid = sid0;
   let tp = path.join(home, '.claude', 'projects', 'p', sid + '.jsonl');
@@ -61,7 +61,7 @@ function session(opts = {}) {
       numStrict: (k) => setting(k).default, numOverridden: () => null, skipped: () => false,
     },
     harness: { name: () => get('auto_rotate.harness'), envIdentity: () => (chat ? 'chat-0001' : null) },
-    clock: { now: () => now, local: (ms) => { const d = new Date(ms); return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() }; } },
+    clock: { now: () => now, local: (ms) => { const d = new Date(ms); return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), hour: d.getUTCHours(), minute: d.getUTCMinutes() }; } },
     date: { parse: (t) => ({ ms: Date.parse(t) }) },
     state: {
       readText: (r) => read(at(r)), writeAtomic, prune() {}, sweep() {}, lock: () => true, unlock() {}, mkdir: () => true,

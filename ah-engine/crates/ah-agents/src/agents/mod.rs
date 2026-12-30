@@ -89,6 +89,11 @@ pub fn started_ms(a: &Agent) -> u64 {
         (b, f) => b.min(f),
     }
 }
+/// Where the agent's own clocks start: its last resume, else its start (T-1189: the silence of a resumed child is not counted from
+/// its first launch).
+pub fn since_ms(a: &Agent) -> u64 {
+    started_ms(a).max(a.resumed_at)
+}
 /// Reads a weight setting by key.
 pub fn weight(k: &str) -> u64 {
     defaults::raw("agent_tracker.weights").get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64
@@ -755,6 +760,12 @@ pub struct Agent {
     /// only by a new turn after its stop; its later lines without one are the tail of the killed turn (#972 round 3).
     #[serde(default)]
     pub inbound_ms: u64,
+    /// The last reply ended the turn (`end_turn`) and no new turn has opened since.
+    #[serde(default)]
+    pub turn_over: bool,
+    /// When a child last got a message after its turn had ended or it had been stopped (0 = never): see [`since_ms`].
+    #[serde(default)]
+    pub resumed_at: u64,
     /// Task id -> the hold key the session confirmed by writing the task after a reminder named it, and when (#972, #961): that hold is
     /// silent for `nudges.hold.confirm_ms`, tied to the reason it confirmed (a later new reason without a reminder runs the plain clock).
     #[serde(default)]

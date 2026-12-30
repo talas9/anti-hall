@@ -242,6 +242,12 @@ test-group = 'no-node-worlds'
 filter = 'binary(script_latency)'
 slow-timeout = { period = "300s", terminate-after = 6 }
 
+# The consumers gate of the task reader needs about 136 s of CPU (315 s real on a busy dev Mac), so the default 180 s cut kills it
+# and leaves its temp folder behind: the same slow-timeout as script_latency.
+[[profile.default.overrides]]
+filter = 'binary(it) & test(=task_reader_open_set::the_consumers_of_the_task_reader_never_decide_less_than_the_base)'
+slow-timeout = { period = "300s", terminate-after = 6 }
+
 # The Node parity lanes (a test or binary named parity, the mesh / dssup lanes, parent_inbox and child_turn among them) each spawn Node
 # and the engine per scenario: the 8 that TIMED OUT at the 180 s cut in the live19 gate (mesh_tick, mesh_readprimary, verify_first,
 # merge_gate, operator_parity statusline / install_project_scope, doctor_parity omc_detection, dssup_liveness random corpora) passed
