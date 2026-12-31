@@ -189,6 +189,15 @@ test('receipt warn records and reports without touching tool output', () => {
 });
 const now = Date.parse('2030-01-10T00:00:00Z'), hour = 3600000;
 const check = 'orca orchestration worker-list --environment local --json';
+test('SessionStart advisory matches the invisible_channel golden after a worker start', () => {
+  // This case needs the warm lead identity supplied by the hook fixture.
+  const golden = JSON.parse(fs.readFileSync(path.join(__dirname, 'golden/orch-on-spawn.ndjson'), 'utf8'));
+  const state = {};
+  post(state, response('ctx_A'), start, { now });
+  const c = fixture('orch-on-spawn', { state, now });
+  const result = c.decide({ ...payload('', {}, 'new'), hook_event_name: golden.event, source: 'startup' });
+  assert.equal(result.advisory, golden.expect.text);
+});
 test('both hosts read recent receipts newest first, no status queries or delivery state', () => {
   const state = {}, calls = [];
   for (const age of [49, 48, 4, 1]) post(state, response('ctx_' + age), start, { now: now - age * hour });
