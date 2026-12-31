@@ -1,0 +1,1 @@
+{"event":"SessionStart","expect":{"v":"advisory","text":"{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"## Recent external worker starts\\n- ctx_A \\\"task-1\\\" \\\"/job.md\\\" 2030-01-10T00:00:00.000Z\\nCheck state before restarting any job — orca orchestration worker-list --environment local --json\"}}"}}

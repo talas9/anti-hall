@@ -417,6 +417,63 @@ value = "[{severity}] {code} {where} {detail}"
 doc = "The last advisory line when more problems exist. Placeholder: {n}."
 value = "... and {n} more (run `ah-engine handovers check`)"
 
+# ---- the brief (T-1224) ------------------------------------------------------------------------------------------
+# A handover is a brief with an index; the detail lives in files beside it. `handovers done` records the handover first and
+# then, at most once per file, never past the hard stop and never to a Code Mode worker, says what to move. It never refuses on size or index, so a chat
+# at its hard stop can always finish and be cleared, and an existing long handover keeps working. None of these keys is in
+# sig_keys: they do not change what a day brief holds.
+
+[handovers.brief_max_bytes]
+doc = "Most bytes of a HANDOVER.md, not counting its verbatim rules section, before `handovers done` advises moving detail into the files beside it. Advice only. 0 = no size advice."
+value = 5120
+unit = "bytes"
+min = 0
+
+[handovers.brief_rules_heading_re]
+doc = "A section heading (any case) whose text does not count towards brief_max_bytes and is never named as movable: the owner's orders stay in the brief however long they are."
+value = '\b(?:session rules|hard (?:constraints|limits)|open orders|(?:owner|user)\b.*\b(?:orders|rules|instructions|limits|constraints))\b'
+
+[handovers.brief_keep_heading_re]
+doc = "A section heading (any case) that belongs in the brief and is not named as movable; next_heading_re, situation_heading_re and open_decisions_heading_re count too, and preferences_heading_re counts as rules."
+value = '^(?:situation|trigger|next action|next step|goal|running now|open items|open tasks|waiting for the owner|decisions summary|do-not-repeat|detail files|references|index|predecessor|resume-verification)\b'
+
+[handovers.brief_moves]
+doc = "Allowed detail headings and destinations as [case-insensitive regex, file] pairs. Keep a section if it or any subheading is protected or unrecognized."
+value = [['^(?:done(?:\s*\+\s*verified)?|verified|not verified|state|repo state|git state|task list snapshot|commands(?: run)?|running processes)$', "state.md"], ['^(?:decisions made|decision log)$', "decisions.md"], ['^(?:trials|tried|abandoned|dead ends|attempts)$', "trials.md"], ['^(?:background|evidence|details|knowledge)$', "knowledge.md"]]
+
+[handovers.brief_moves_max]
+doc = "Most sections one advice names (the largest first)."
+value = 4
+min = 1
+
+[handovers.brief_index_heading_re]
+doc = "Headings for an index of detail files. The first column names each indexed file."
+value = '^(?:detail files|index|references)\b'
+
+[handovers.brief_companion_re]
+doc = "A file name in the handover's folder that the brief's index must name."
+value = '^(?!HANDOVER|PRECOMPACT-|BRIEF\.|\.).*\.md$'
+
+[handovers.msg_done_brief]
+doc = "What the done signal prints instead of auto_rotate.msg_done_ok (or its siblings) when the recorded handover is not a brief yet. Placeholders: {path}, {role}, {problems}."
+value = "recorded: {path} (role {role}). Your handover is saved; nothing is refused. It is not a brief yet: {problems}. Keep the next action and all open orders and hard limits word for word in HANDOVER.md. If time and tools allow, move only supporting detail, index each file under `## Detail files` (path, contents, read when), then run the done command again. At the hard stop or if a tool is refused, end your turn. The handover already counts."
+
+[handovers.msg_brief_over]
+doc = "The size problem of msg_done_brief. Placeholders: {size}, {max}, {moves}."
+value = "it is {size} bytes without the session rules (limit {max}): {moves}"
+
+[handovers.msg_brief_move]
+doc = "One section to move. Placeholders: {heading}, {size}, {file}."
+value = "move \"{heading}\" ({size} bytes) to {file}"
+
+[handovers.msg_brief_flat]
+doc = "Size advice when no whole section is safe to move."
+value = "keep the sections in place and move only supporting evidence to a detail file if needed"
+
+[handovers.msg_brief_unindexed]
+doc = "The index problem of msg_done_brief. Placeholder: {files}."
+value = "the index does not name {files}"
+
 # ---- CLI ---------------------------------------------------------------------------------------------------------
 
 [handovers.verbs]

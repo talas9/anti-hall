@@ -45,6 +45,9 @@ What the guards check and how to read a block.
 - `guards.exploreHintExec` = true: No Explore hint for a brief that writes a file or runs a command
 - `guards.exploreHintSkip` = true: No Explore hint for a review seat or a brief that runs tests
 - `guards.modelRouting` = "strict": model-routing-guard (PreToolUse Agent/Task): strict blocks a mis-tiered spawn, advisory only...
+- `guards.externalWork` = "enforce": Orca leads only
+- `context.externalJobs` = "enforce": Record external jobs for resume
+- `guards.externalWorkWarnProject` = "": Absolute checkout root where externalWork enforce becomes warn
 - `guards.allowAnthropicEnvKey` = false: SAFETY, home-settings only (no env / project override)
 - `guards.stallProgressPr` = true: stalled-delivery orders (GH #1297): PR progress is opened, review activity, merged or closed
 - `guards.stallProgressTasks` = true: stalled-delivery orders (GH #1297): a task the workspace completed is progress

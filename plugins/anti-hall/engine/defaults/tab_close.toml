@@ -7,7 +7,7 @@
 
 [tab_close.summary]
 doc = "One-line description of the tab-open-record check in the generated reference."
-value = "Records the terminal tab the main session opens (`terminal create --json`, `agent launch --json`), so that session may close it later when it is idle."
+value = "Records supervised worker receipts separately from the terminal tab the main session opens (`terminal create --json`, `agent launch --json`), so that session may close it later when it is idle."
 
 [tab_close.sw_main]
 doc = "Switch guards.closeOwnTabs (default on): the main session may close an idle tab it opened itself, and a tab the owner named in chat with an order to close it. Off: every `terminal close` stays refused, and no tab is recorded."

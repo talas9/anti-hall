@@ -5,6 +5,37 @@ description: "Swarm playbook: non-blocking main thread, parallel background agen
 
 # Orchestration
 
+## Orca lead chats, including OMC and OMX
+
+For implementation or long work, use an Orca worker. A clear can kill even a
+background shell job launched with `nohup` and `disown`. Keep native helpers
+short and read-only. The native fan-out instructions below apply only where
+the launch policy allows them. Follow a direct owner order and keep all
+resource and safety checks in force.
+
+Write the brief first. Include the task ID, goal, scope and files owned,
+dependencies, limits, checks, log and result paths under
+`.anti-hall/progress/<date>/<job>/`, and a short `worker_done` report with
+evidence and blockers. Run **one** command per job, alone, with the actual
+brief path. Use the current checkout for disjoint work or a child for
+conflicting edits. Replace HEAD with the intended base ref when needed.
+
+```sh
+orca orchestration worker-start --environment local --worktree current --agent claude --spec-file /absolute/path/job.md --json
+orca orchestration worker-start --environment local --worktree new-child --base-branch HEAD --agent claude --spec-file /absolute/path/job.md --json
+```
+
+Keep the dispatch ID. If the receipt is missing, check
+`orca orchestration worker-list --environment local --json` before retrying.
+Leave external workers running across handover and clear.
+
+`guards.externalWork` defaults to `enforce`. `warn` shows the command and lets
+the call proceed. `off` skips redirection. For warnings only in this checkout,
+the owner has `ah-engine settings set guards.externalWorkWarnProject <checkout root>`
+run. Reset that key to restore the global mode. `context.externalJobs`
+defaults to `enforce` for silent recording and continuity. `warn` also announces
+each receipt. `off` skips both recording and listing.
+
 ## When to use
 
 Swarm orchestration with a non-blocking main thread. Use whenever work is heavy, long-running, or parallelizable - builds, tests, deploys, data dumps, research, codebase sweeps, multi-part features, or any operation that would otherwise make the user wait. The main conversation stays a coordinator: it decomposes work, launches background and parallel subagents for anything that can run without conflict, keeps itself free to talk to the user, then collects and synthesizes results. Trigger on multi-step tasks, 2+ independent subtasks, anything expected to take more than ~30s or produce verbose output, or any time the user signals the main thread feels blocked/slow.

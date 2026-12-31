@@ -45,7 +45,12 @@
             "command": "[ -x \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" ] && exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" PostToolUse --host codex || exec sh \"${PLUGIN_ROOT}/hooks/install.sh\" PostToolUse --host codex",
             "timeout": 10,
             "id": "devswarm-child-drain"
-          },
+          }
+        ]
+      },
+      {
+        "matcher": "^(?:Bash|exec_command|shell_command|shell|local_shell)$",
+        "hooks": [
           {
             "type": "command",
             "command": "[ -x \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" ] && exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" PostToolUse --host codex || exec sh \"${PLUGIN_ROOT}/hooks/install.sh\" PostToolUse --host codex",
@@ -154,7 +159,7 @@
         ]
       },
       {
-        "matcher": "^(?:collaboration)?spawn_agent$",
+        "matcher": "^(?:collaboration[.]?)?spawn_agent$",
         "hooks": [
           {
             "type": "command",
@@ -422,6 +427,12 @@
             "command": "[ -f \"${PLUGIN_ROOT}/hooks/install.sh\" ] && AH_CLIENT=\"$HOME/.anti-hall/ah-engine/bin/ah-hook\" exec sh \"${PLUGIN_ROOT}/hooks/install.sh\" SessionStart --host codex || exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" SessionStart --host codex",
             "timeout": 10,
             "id": "afk-mode:start"
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"${PLUGIN_ROOT}/hooks/install.sh\" ] && AH_CLIENT=\"$HOME/.anti-hall/ah-engine/bin/ah-hook\" exec sh \"${PLUGIN_ROOT}/hooks/install.sh\" SessionStart --host codex || exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" SessionStart --host codex",
+            "timeout": 10,
+            "id": "orch-on-spawn:resume"
           }
         ]
       }

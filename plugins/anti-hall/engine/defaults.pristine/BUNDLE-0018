@@ -2552,7 +2552,7 @@ doc = "A regex that matches no text at all. A settings pattern that does not com
 value = '\b\B'
 |AH-END
 |AH-ENTRY-0
-spawn_context.toml	16452	a6203910f523e3cba1943e138ae4eec47edece7829ffe3781d20fd2b440e0ef9
+spawn_context.toml	21108	e76521879d71606e1c3f42207c6af57f568e1ab6381a562e78189f668350fcc2
 # ah-engine shipped defaults for the spawn/path context checks ported from Node: inbox-read-guard, phase-tracker,
 # orch-on-spawn and verify-first-orch (port batch 3). Every name, path, switch, message and limit of those checks lives
 # here; the Node hooks stay the reference. Format: see the header of engine.toml.
@@ -2754,11 +2754,11 @@ value = "full"
 
 [orch_on_spawn.summary]
 doc = "One-line description of the orch-on-spawn check in the generated reference."
-value = "Silent unless a spawn-time delivery is pending: answers every case where Node would print nothing; a pending marker takes the claim (a file created only when absent) and sends the full rules; only the retry slot after the claim lease, which needs the transcript scan, defers to Node."
+value = "Redirects implementation starts on verified Orca leads and lists dispatches after resume. For the independent reminder, a pending marker takes the claim (a file created only when absent) and sends the full rules; only the retry slot after the claim lease, which needs the transcript scan, defers to Node."
 
 [orch_on_spawn.spawn_tools]
 doc = "Tool names that are a spawn: a call to any other named tool is ignored."
-value = ["Agent", "Task", "Workflow", "spawn_agent", "collaborationspawn_agent"]
+value = ["Agent", "Task", "Workflow", "spawn_agent", "collaborationspawn_agent", "collaboration.spawn_agent"]
 
 [orch_on_spawn.agent_markers]
 doc = "Payload fields whose mere presence (not null) marks a subagent's own call."
@@ -2858,6 +2858,93 @@ value = [
   "  C. Workers do not re-delegate; research -> a read-only sub-agent; parallel spawns = one flat spawn_agent fan-out. Model per seat (planning/review: frontier, build: workhorse, mechanical: fast); never all-frontier.",
 ]
 
+
+# Only a resolved Orca primary may be redirected. This policy is independent of the reminder.
+[external_work.launch]
+doc = "guards.externalWork redirects implementation starts to supervised workers. Warn prints the replacement without denying the tool."
+value = { section = "guards", key = "externalWork", kind = "enum", values = ["off", "warn", "enforce"], env = "", aliases = [], option = "", manifest_default = "enforce", default = "enforce" }
+
+[external_work.warn_project]
+doc = "guards.externalWorkWarnProject is one absolute checkout root where enforce becomes warn. Only the owner's settings select it."
+value = { section = "guards", key = "externalWorkWarnProject", kind = "str", env = "", aliases = [], option = "", manifest_default = "", default = "" }
+
+[external_work.receipts]
+doc = "context.externalJobs records worker-start receipts for resume. Warn also shows a receipt advisory. Neither mode holds a clear."
+value = { section = "context", key = "externalJobs", kind = "enum", values = ["off", "warn", "enforce"], env = "", aliases = [], option = "", manifest_default = "enforce", default = "enforce" }
+
+[external_work.helpers]
+doc = "Exact short read-only helper types, case insensitive. A Workflow cannot claim a helper type."
+value = ["Explore", "web-fetch", "claude-code-guide", "ah-investigator", "ah-verifier", "ah-reviewer", "ah-auditor", "ah-critic", "anti-hall:ah-investigator", "anti-hall:ah-verifier", "anti-hall:ah-reviewer", "anti-hall:ah-auditor", "anti-hall:ah-critic"]
+
+[external_work.owner_order]
+doc = "An explicit native launch at the start of the owner's current typed turn. Never match tool arguments, reports, questions or a negation."
+value = '^(?![\s\S]*(?:[?\x27’]|\b(?:no|not|never|without|cannot|avoid|cancel|unless|instead)\b))(?:please,?\s+)?(?:use|start|run|launch|spawn|call|delegate to)\s+(?:(?:a|an|the|one|two|three|[0-9]+)\s+)?(?:(?:(?:claude(?: code)?|codex)\s+)?(?:native|chat[- ]owned|in[- ]chat|built[- ]in)\s+(?:(?:claude(?: code)?|codex)\s+)?(?:sub[- ]?agents?|agents?|workflow|task tool)|(?:collaboration[.]?)?spawn_agent)(?:\s+(?:now|here|please|(?:for|to|on|in|with)\s+(?:[^.!?\n]|[.](?=\w))+))?[.!]?$'
+
+[external_work.redirect]
+doc = "Copyable alternatives for the lead. HEAD is an explicit base ref for the new child."
+value = '''A clear can end chat-owned work. Start one Orca worker instead.
+orca orchestration worker-start --environment local --worktree current --agent {agent} --spec-file /absolute/path/job.md --json
+orca orchestration worker-start --environment local --worktree new-child --base-branch HEAD --agent {agent} --spec-file /absolute/path/job.md --json
+Brief — task ID, goal, scope, limits, checks, log and result paths, worker_done report.'''
+
+[external_work.program]
+doc = "Local worker CLI name on the calling chat's PATH."
+value = "orca"
+
+[external_work.dir]
+doc = "Home-relative root of atomic dispatch records. The next levels are the checkout hash and stable Orca chat ID."
+value = ".anti-hall/external-jobs"
+
+[external_work.id_re]
+doc = "A single safe dispatch identifier for receipt file names and printed instructions."
+value = '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$'
+
+[external_work.failed]
+doc = "Start failures and ambiguous outcomes cannot attest to a supervised start."
+value = ["failed", "outcome_unknown", "error"]
+
+[external_work.recent_ms]
+doc = "Show starts from the last 48 hours by default."
+value = 172800000
+min = 1
+unit = "ms"
+
+[external_work.archive_ms]
+doc = "Move receipts older than seven days to finished/ on a new start, regardless of worker state."
+value = 604800000
+min = 1
+unit = "ms"
+
+[external_work.archive_batch]
+doc = "Maximum old receipts moved per new receipt."
+value = 10
+min = 1
+
+[external_work.max_rows]
+doc = "Maximum recent starts to list, newest first."
+value = 10
+min = 1
+max = 30
+
+[external_work.heading]
+doc = "The header identifies the entries as start receipts."
+value = "## Recent external worker starts"
+
+[external_work.more]
+doc = "Other recent receipts beyond the row limit."
+value = "{count} more"
+
+[external_work.manual]
+doc = "Manual state check after the list or when the folder cannot be read."
+value = "Check state before restarting any job — orca orchestration worker-list --environment local --json"
+
+[external_work.received]
+doc = "Receipt diagnostic in warn mode."
+value = "Recorded external dispatch {dispatch}."
+
+[external_work.unrecorded]
+doc = "A receipt could not be persisted. Keep the original answer and avoid double starts."
+value = "External job receipt unavailable. Check orca orchestration worker-list --environment local --json before retrying."
 |AH-END
 |AH-ENTRY-0
 spawn_guards.toml	55766	2c826da7648c29e686f76f6612ca7e323b022e07d98ff3df117a11a2e24f84a1

@@ -1006,7 +1006,7 @@ doc = "Checks whose public guard names differ, for per-guard threshold overrides
 value = { command = "command-guard", git = "git-guard", model-routing = "model-routing-guard" }
 |AH-END
 |AH-ENTRY-0
-settings_cli.toml	188243	528e0fd1e5199603b3b0a5fcea1de4dde7faa05b44681b5a9e5687b657fd6ab2
+settings_cli.toml	188928	bdc8a10797f91a4f3ac2ccbeb06483aec74e06bd3563e787c0713c0e7492b27c
 # The settings schema as `ah-engine settings` shows it (the shipped schema). One JSON object per item.
 
 [settings_cli.sections]
@@ -1044,6 +1044,9 @@ value = [
 [settings_cli.items]
 doc = "Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description."
 value = [
+  "{\"section\":\"guards\",\"key\":\"externalWork\",\"type\":\"enum\",\"values\":[\"off\",\"warn\",\"enforce\"],\"default\":\"enforce\",\"description\":\"Orca leads only. Redirect native starts to worker-start, warn without refusal, or disable.\"}",
+  "{\"section\":\"guards\",\"key\":\"externalWorkWarnProject\",\"type\":\"string\",\"default\":\"\",\"description\":\"Absolute checkout root where externalWork enforce becomes warn.\"}",
+  "{\"section\":\"context\",\"key\":\"externalJobs\",\"type\":\"enum\",\"values\":[\"off\",\"warn\",\"enforce\"],\"default\":\"enforce\",\"description\":\"Record external jobs for resume. Warn also reports each receipt. Off disables tracking.\"}",
   "{\"section\":\"cm\",\"key\":\"permissionMode\",\"type\":\"enum\",\"values\":[\"auto\",\"default\",\"acceptEdits\",\"plan\",\"bypassPermissions\"],\"default\":\"auto\",\"locked\":true,\"safetyNote\":\"bypassPermissions lets every new Code Mode worker run any command without asking\",\"description\":\"The --permission-mode new Code Mode workers start with. Only this setting chooses it: the spawn command has no flag for it. (safety key: `ah-engine settings set --confirmed`)\"}",
   "{\"section\":\"devswarm\",\"key\":\"childStateOnly\",\"type\":\"boolean\",\"default\":true,\"advanced\":true,\"description\":\"Suppress delivered static child reminders until state changes; undelivered copies retry. Off restores keepalives.\"}",
   "{\"section\":\"devswarm\",\"key\":\"parkedMaxWaitMin\",\"type\":\"number\",\"default\":60,\"advanced\":true,\"description\":\"Maximum human-wait age in minutes before roster status flags return.\",\"min\":0}",
