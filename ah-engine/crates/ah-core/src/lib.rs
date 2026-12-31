@@ -41,6 +41,7 @@ pub mod limits;
 pub mod mem;
 pub mod memstat;
 pub mod metrics;
+pub mod owner_schema;
 pub mod paths;
 pub mod proc;
 pub mod procid;

@@ -131,6 +131,21 @@ pub fn resolutions() -> Vec<(&'static str, u64, u64)> {
         .collect()
 }
 
+/// Keep the snapshot `text` as the current bucket of every resolution; with `apply` (`retention.mode`), minute rows past
+/// `retention.rollup_minute_keep_s` go, at most `retention.rollup_prune_per_save` per save, so they cannot pile up
+/// between maintenance runs and a backlog never holds the archive for long (the daily run takes the rest).
+fn save_rollups(c: &rusqlite::Connection, ts_ms: u64, text: &str, apply: bool) -> rusqlite::Result<()> {
+    for (name, bucket, _) in resolutions() {
+        c.prepare_cached(sql::ROLLUP_SAVE)?.execute(rusqlite::params![name, (ts_ms - ts_ms % bucket) as i64, ts_ms as i64, text])?;
+    }
+    if apply {
+        let cutoff = ts_ms.saturating_sub(crate::defaults::secs("retention.rollup_minute_keep_s").as_millis() as u64);
+        let some = crate::defaults::num("retention.rollup_prune_per_save") as i64;
+        c.prepare_cached(sql::ROLLUP_PRUNE_SOME)?.execute(rusqlite::params![crate::defaults::text("retention.rollup_minute_name"), cutoff as i64, some])?;
+    }
+    Ok(())
+}
+
 /// The in-memory store: a ring of recent events plus exact per-combination counters.
 pub struct MemStore {
     inner: Mutex<MemInner>,
@@ -305,12 +320,8 @@ impl Store for SqliteStore {
         if self.db.write(Op::Metrics { ts_ms, body: text.clone() }).is_err() {
             return false;
         }
-        crate::discard::harmless(self.db.archive(|c| {
-            for (name, bucket, _) in resolutions() {
-                c.prepare_cached(sql::ROLLUP_SAVE)?.execute(rusqlite::params![name, (ts_ms - ts_ms % bucket) as i64, ts_ms as i64, text])?;
-            }
-            Ok(())
-        })); // keep: formatting into a String cannot fail
+        let apply = crate::maintain::apply_mode(); // reads files: not while the archive is held
+        crate::discard::harmless(self.db.archive(|c| Ok(save_rollups(c, ts_ms, &text, apply)?))); // keep: formatting into a String cannot fail
         true
     }
 
@@ -406,6 +417,36 @@ mod tests {
         let s = SqliteStore::new(db.clone());
         conformance(&s);
         assert!(s.persisted() && !MemStore::new(1, 1, "o").persisted());
+    }
+
+    #[test]
+    fn one_save_removes_only_a_few_of_a_backlog() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        for m in sql::ARCHIVE_MIGRATIONS {
+            c.execute_batch(m).unwrap();
+        }
+        for i in 0..40i64 {
+            c.execute(sql::ROLLUP_SAVE, rusqlite::params!["minute", i * 60_000, i * 60_000, "{}"]).unwrap();
+        }
+        let minutes = || c.query_row("SELECT COUNT(*) FROM metrics_rollup WHERE resolution = 'minute'", [], |r| r.get::<_, i64>(0)).unwrap();
+        save_rollups(&c, 100_000_000, "{}", true).unwrap();
+        let per_save = crate::defaults::num("retention.rollup_prune_per_save") as i64;
+        assert_eq!(minutes(), 41 - per_save);
+    }
+
+    #[test]
+    fn minute_rows_are_pruned_on_write_only_in_apply_mode() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        for m in sql::ARCHIVE_MIGRATIONS {
+            c.execute_batch(m).unwrap();
+        }
+        let n = |res: &str| c.query_row("SELECT COUNT(*) FROM metrics_rollup WHERE resolution = ?1", [res], |r| r.get::<_, i64>(0)).unwrap();
+        save_rollups(&c, 1_000_000, "{}", false).unwrap();
+        save_rollups(&c, 9_000_000, "{}", false).unwrap();
+        assert_eq!(n("minute"), 2, "list mode keeps the old minute row");
+        save_rollups(&c, 9_060_000, "{}", true).unwrap();
+        assert_eq!(n("minute"), 2, "the row older than the keep time is gone");
+        assert_eq!(n("hour"), 2, "hour rows are not touched");
     }
 
     #[test]

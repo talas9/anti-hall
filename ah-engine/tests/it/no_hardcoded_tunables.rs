@@ -33,6 +33,26 @@ use std::path::{Path, PathBuf};
 /// (file suffix, substring of the offending line, reason it is structural).
 const ALLOW: &[(&str, &str, &str)] = &[
     (
+        "crates/ah-store/src/maintain.rs",
+        "const LIMIT_SECTIONS",
+        "the sections whose owner keys can hold removal in list mode: a setting for it could drop one and let a mistyped limit remove data, so it is fixed in code",
+    ),
+    (
+        "crates/ah-store/src/maintain.rs",
+        "const MODE_APPLY",
+        "the word that turns removal on: a setting for it could turn the shipped list mode into removal, so it is fixed in code",
+    ),
+    (
+        "crates/ah-ops/src/retention.rs",
+        "const ALWAYS_PROTECTED",
+        "the one name no file rule may remove: a safety floor under retention.protected_names, kept in code so no setting can switch it off",
+    ),
+    (
+        "crates/ah-ops/src/retention.rs",
+        "const VCS_MARK",
+        "the name that marks version-controlled work, which file retention never removes: a safety floor, not a setting",
+    ),
+    (
         "crates/ah-core/src/error.rs",
         "pub(crate) const fn all() -> [Self; 7]",
         "the DbKind variants define the length and order of the per-kind I/O counters, independent of the configurable SQLite code capacity",

@@ -5,7 +5,9 @@
 //! what agents wrote (message bodies, values, recorded results) go through the same scrubber as diagnostics (secrets
 //! and the home path removed, `health.scrub_patterns`), and the file is VACUUMed so the unscrubbed pages are gone, then
 //! checked with `PRAGMA integrity_check`. Project keys are kept as they are, because a restore needs them to find each
-//! project's data; the snapshot directory is private (0700). A `manifest.json` lists the files.
+//! project's data; the snapshot directory is private (0700). A `manifest.json` lists the files. Tables in
+//! `backup.omit_tables` (derived metric history) are left empty. Older copies in the backups folder are pruned to
+//! `backup.keep_copies` and `backup.max_bytes` when `retention.mode` is apply; pre-restore snapshots never are.
 //!
 //! **Restore** first takes an unscrubbed snapshot of the current state into a `pre-restore-<time>` directory, which it
 //! never deletes, then stops the daemon, takes the daemon's singleton lock so none can start, and copies each database
@@ -75,8 +77,19 @@ fn stamp() -> String {
     crate::health::now_ms().to_string()
 }
 
-/// Snapshot both databases of `dir` into `dest` (created, private). `scrubbed` runs the scrubber; a pre-restore copy
-/// is not scrubbed, because it must be able to bring back exactly what was there.
+/// Empty the `backup.omit_tables` tables of a copy (the schema stays, so a restore works).
+fn omit(c: &Connection) -> Result<(), DbError> {
+    for table in defaults::list("backup.omit_tables") {
+        let exists: bool = c.query_row(sql::TABLE_EXISTS, params![table], |r| r.get(0))?;
+        if exists {
+            c.execute(&sql::OMIT_TABLE.replace("{table}", table), [])?;
+        }
+    }
+    Ok(())
+}
+
+/// Snapshot both databases of `dir` into `dest` (created, private). `scrubbed` runs the scrubber and leaves out
+/// `backup.omit_tables`; a pre-restore copy does neither, because it must be able to bring back exactly what was there.
 pub fn snapshot(dir: &Path, dest: &Path, scrubbed: bool) -> Result<Value, DbError> {
     let io = |e: String| DbError::Sql(e);
     crate::limits::ensure_private_dir(dest.parent().unwrap_or(dest)).map_err(|e| io(e.to_string()))?;
@@ -90,7 +103,12 @@ pub fn snapshot(dir: &Path, dest: &Path, scrubbed: bool) -> Result<Value, DbErro
         let dst = dest.join(name);
         copy(&src, &dst)?;
         let c = Connection::open(&dst)?;
-        let changed = if scrubbed { scrub(&c)? } else { 0 };
+        let changed = if scrubbed {
+            omit(&c)?; // before the scrubber, whose VACUUM drops the emptied pages
+            scrub(&c)?
+        } else {
+            0
+        };
         let check = integrity(&c)?;
         let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         drop(c);
@@ -101,6 +119,7 @@ pub fn snapshot(dir: &Path, dest: &Path, scrubbed: bool) -> Result<Value, DbErro
         "created_ms": crate::health::now_ms(),
         "engine_version": crate::version(),
         "scrubbed": scrubbed,
+        "omitted_tables": if scrubbed { defaults::list("backup.omit_tables") } else { vec![] },
         "files": files,
         "path": dest.to_string_lossy(),
     });
@@ -114,7 +133,114 @@ pub fn backup(dir: &Path, to: Option<&Path>) -> Result<Value, DbError> {
     if dest.join(defaults::text("backup.manifest_file")).exists() {
         return Err(DbError::Sql(defaults::render("msg.backup_exists", &[("path", &dest.display())])));
     }
-    snapshot(dir, &dest, true)
+    // only a folder made here is removed when the backup fails: `--to` may name one that holds other things
+    crate::limits::ensure_private_dir(dest.parent().unwrap_or(&dest)).map_err(|e| DbError::Sql(e.to_string()))?;
+    let made = std::fs::create_dir(&dest).is_ok();
+    // a copy that cannot stand in for the live databases is a failure, and nothing older is pruned on its account
+    let copied = snapshot(dir, &dest, true).and_then(|manifest| match incomplete(dir, &dest, false) {
+        Some(why) => Err(DbError::Sql(defaults::render("msg.backup_incomplete", &[("path", &dest.display()), ("why", &why)]))),
+        None => Ok(manifest),
+    });
+    if copied.is_err()
+        && made
+        && let Err(e) = std::fs::remove_dir_all(&dest)
+    {
+        crate::health::log_event("retention", "backup_partial_kept", &e.to_string());
+    }
+    let mut manifest = copied?;
+    if to.is_none() {
+        manifest["older_copies"] = prune_copies(dir, crate::maintain::apply_mode());
+    }
+    Ok(manifest)
+}
+
+/// What a snapshot's manifest says, when it can be read.
+fn manifest_of(copy: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(copy.join(defaults::text("backup.manifest_file"))).ok()?).ok()
+}
+
+/// Why the snapshot in `copy` is not a whole copy of the databases in `dir`, or `None` when it is: it holds hot.db and
+/// every database `dir` has, its manifest recorded each as `ok`, and each file still has the size recorded. With
+/// `recheck`, each is also integrity-checked again, as it may have been damaged since.
+fn incomplete(dir: &Path, copy: &Path, recheck: bool) -> Option<String> {
+    let Some(manifest) = manifest_of(copy) else { return Some(defaults::text("backup.manifest_file").into()) };
+    let listed = manifest["files"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let hot = db_files()[0];
+    for name in db_files() {
+        let Some(file) = listed.iter().find(|f| f["name"] == name) else {
+            if name == hot || dir.join(name).exists() {
+                return Some(name.into());
+            }
+            continue;
+        };
+        let p = copy.join(name);
+        let sized = std::fs::metadata(&p).is_ok_and(|m| m.is_file() && Some(m.len()) == file["bytes"].as_u64());
+        let sound = !recheck || Connection::open_with_flags(&p, OpenFlags::SQLITE_OPEN_READ_ONLY).is_ok_and(|c| integrity(&c).is_ok_and(|r| r == "ok"));
+        if file["integrity"] != "ok" || !sized || !sound {
+            return Some(name.into());
+        }
+    }
+    None
+}
+
+/// Bytes of the files directly in a snapshot directory.
+fn copy_bytes(p: &Path) -> u64 {
+    std::fs::read_dir(p).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+}
+
+/// Select the backups in the state directory's backups folder past `backup.keep_copies` or `backup.max_bytes`, and with
+/// `apply` remove them. Only real directories named by a timestamp and holding a manifest count, so pre-restore
+/// snapshots, `--to` directories and anything else are never touched; the newest copy always stays, and unless it checks
+/// out as whole right now nothing is removed at all.
+pub fn prune_copies(dir: &Path, apply: bool) -> Value {
+    let root = dir.join(defaults::text("files.backups_dir"));
+    let mut copies: Vec<(u64, PathBuf)> = std::fs::read_dir(&root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) // a symlink is not a directory here
+        .filter_map(|e| Some((e.file_name().to_str()?.parse::<u64>().ok()?, e.path())))
+        .filter(|(_, p)| p.join(defaults::text("backup.manifest_file")).is_file())
+        // a pre-restore copy is unscrubbed, whatever an owner's prefix made of its name
+        .filter(|(_, p)| manifest_of(p).is_none_or(|m| m["scrubbed"] != false))
+        .collect();
+    copies.sort_by_key(|c| std::cmp::Reverse(c.0));
+    let (keep, cap) = (defaults::num("backup.keep_copies") as usize, defaults::num("backup.max_bytes"));
+    let (mut held, mut bytes, mut names) = (0u64, 0u64, vec![]);
+    let over = copies.len() > keep || copies.iter().map(|c| copy_bytes(&c.1)).sum::<u64>() > cap;
+    let unverified = over && copies.len() > 1 && copies.first().is_some_and(|c| incomplete(dir, &c.1, true).is_some());
+    for (i, (stamp, path)) in copies.iter().enumerate().filter(|_| !unverified) {
+        let size = copy_bytes(path);
+        if i == 0 || (i < keep && held.saturating_add(size) <= cap) {
+            held = held.saturating_add(size);
+            continue;
+        }
+        if apply && let Err(e) = remove_copy(path) {
+            crate::health::log_event("retention", "backup_copy_kept", &e.to_string());
+            continue;
+        }
+        bytes = bytes.saturating_add(size);
+        names.push(stamp.to_string());
+    }
+    let mut line = crate::maintain::rule_report("backup_copies", names.len(), bytes, apply);
+    line["names"] = json!(names);
+    if unverified {
+        line["skipped"] = json!("newest_unverified");
+    }
+    line
+}
+
+/// Remove one snapshot directory, its manifest last: a reader that found the manifest first then knows every file it
+/// should have found.
+fn remove_copy(copy: &Path) -> std::io::Result<()> {
+    let manifest = std::ffi::OsStr::new(defaults::text("backup.manifest_file"));
+    for entry in std::fs::read_dir(copy)? {
+        let entry = entry?;
+        if entry.file_name() != manifest && !entry.file_type()?.is_dir() {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    std::fs::remove_dir_all(copy)
 }
 
 /// Stop the daemon (if one answers) and wait until it is gone, then hold its singleton lock so none starts while
@@ -135,10 +261,18 @@ fn quiesce(dir: &Path) -> Result<std::fs::File, DbError> {
     Err(DbError::Sql(defaults::text("msg.restore_daemon_busy").to_string()))
 }
 
-/// `ah-engine restore <snapshot>`: keep the current state as a pre-restore snapshot (never deleted), then swap.
-pub fn restore(dir: &Path, from: &Path) -> Result<Value, DbError> {
-    // validate the snapshot before touching anything
-    let mut present = vec![];
+/// A snapshot checked and held open: the source of a swap.
+struct Sources {
+    from: PathBuf,
+    dbs: Vec<(&'static str, Connection)>,
+    omitted: Vec<String>,
+}
+
+/// Open and check every database of the snapshot in `from` before anything changes. The connections opened here are the
+/// ones copied from, so a snapshot pruned meanwhile cannot leave the swap half done.
+fn open_sources(from: &Path) -> Result<Sources, DbError> {
+    let manifest = manifest_of(from).unwrap_or(Value::Null);
+    let mut dbs = vec![];
     for name in db_files() {
         let p = from.join(name);
         if !p.exists() {
@@ -154,19 +288,33 @@ pub fn restore(dir: &Path, from: &Path) -> Result<Value, DbError> {
         if version > known as i64 {
             return Err(DbError::Schema { db: name.to_string(), found: version, known });
         }
-        present.push(name);
+        dbs.push((name, c));
     }
-    if !present.contains(&db_files()[0]) {
+    if !dbs.iter().any(|d| d.0 == db_files()[0]) {
         return Err(DbError::Sql(defaults::render("msg.restore_no_hot", &[("path", &from.display())])));
     }
+    let listed = manifest["files"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if let Some(gone) = listed.iter().filter_map(|f| f["name"].as_str()).find(|n| !dbs.iter().any(|d| d.0 == *n)) {
+        return Err(DbError::Sql(defaults::render("msg.restore_incomplete", &[("path", &from.display()), ("name", &gone)])));
+    }
+    let omitted = manifest["omitted_tables"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter_map(Value::as_str).map(String::from).collect();
+    Ok(Sources { from: from.to_path_buf(), dbs, omitted })
+}
+
+/// `ah-engine restore <snapshot>`: keep the current state as a pre-restore snapshot (never deleted), then swap.
+pub fn restore(dir: &Path, from: &Path) -> Result<Value, DbError> {
+    swap(dir, open_sources(from)?)
+}
+
+fn swap(dir: &Path, sources: Sources) -> Result<Value, DbError> {
+    let Sources { from, dbs, omitted } = sources;
     let _lock = quiesce(dir)?;
     let pre: PathBuf = dir.join(defaults::text("files.backups_dir")).join(format!("{}{}", defaults::text("backup.pre_restore_prefix"), stamp()));
     let kept = snapshot(dir, &pre, false)?;
     let mut restored = vec![];
-    for name in present {
+    for (name, src) in dbs {
         let migrations = if name == db_files()[0] { sql::HOT_MIGRATIONS } else { sql::ARCHIVE_MIGRATIONS };
         let sync = if name == db_files()[0] { "storage.hot_synchronous" } else { "storage.archive_synchronous" };
-        let src = Connection::open_with_flags(from.join(name), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let mut live = Connection::open(dir.join(name))?;
         live.busy_timeout(defaults::millis("storage.busy_timeout_ms"))?;
         Backup::new(&src, &mut live)?.run_to_completion(defaults::num("backup.pages_per_step") as i32, defaults::millis("backup.pause_ms"), None)?;
@@ -179,7 +327,11 @@ pub fn restore(dir: &Path, from: &Path) -> Result<Value, DbError> {
         restored.push(json!({"name": name, "integrity": check}));
     }
     crate::health::log_event("restore", "-", &defaults::render("msg.log_restored", &[("from", &from.display()), ("kept", &pre.display())]));
-    Ok(json!({"restored_from": from.to_string_lossy(), "restored": restored, "pre_restore_snapshot": kept}))
+    let mut out = json!({"restored_from": from.to_string_lossy(), "restored": restored, "pre_restore_snapshot": kept});
+    if !omitted.is_empty() {
+        out["notice"] = json!(defaults::render("msg.restore_omitted", &[("tables", &omitted.join(", ")), ("kept", &pre.display())]));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -239,6 +391,133 @@ mod tests {
         assert_eq!(bodies(&d.0.join("hot.db")).len(), 2);
         let mode: String = db.read(|c| c.query_row("PRAGMA journal_mode", [], |r| r.get(0))).unwrap();
         assert_eq!(mode.to_lowercase(), "wal", "the live database is back in WAL");
+    }
+
+    #[test]
+    fn a_backup_leaves_metric_history_out_and_still_restores() {
+        let d = TempDir::new("bk-omit");
+        let db = Db::open(&d.0).unwrap();
+        put(&db, "kept");
+        db.archive(|c| Ok(c.execute(sql::ROLLUP_SAVE, params!["hour", 1, 1, "x".repeat(1 << 20)]).map(|_| ())?)).unwrap();
+        let snap = d.0.join("snap");
+        backup(&d.0, Some(&snap)).unwrap();
+        assert!(std::fs::metadata(snap.join("archive.db")).unwrap().len() < 1 << 19, "the history is not in the copy");
+        db.close();
+        drop(db);
+        let r = restore(&d.0, &snap).unwrap();
+        assert_eq!(bodies(&d.0.join("hot.db")), vec!["kept"]);
+        let db = Db::open(&d.0).unwrap();
+        let rows = |p: &Path| Connection::open(p).unwrap().query_row("SELECT COUNT(*) FROM metrics_rollup", [], |r| r.get::<_, i64>(0)).unwrap();
+        db.archive(|c| Ok(c.execute(sql::ROLLUP_SAVE, params!["hour", 2, 2, "{}"]).map(|_| ())?)).unwrap();
+        assert_eq!(rows(&d.0.join("archive.db")), 1, "the restored archive takes new rows");
+        let kept = PathBuf::from(r["pre_restore_snapshot"]["path"].as_str().unwrap());
+        assert_eq!(rows(&kept.join("archive.db")), 1, "the history before the restore is in the pre-restore copy");
+    }
+
+    fn fake_copy(p: &Path) {
+        std::fs::create_dir_all(p).unwrap();
+        let c = Connection::open(p.join("hot.db")).unwrap();
+        c.execute_batch("CREATE TABLE IF NOT EXISTS t (x)").unwrap();
+        drop(c);
+        let bytes = std::fs::metadata(p.join("hot.db")).unwrap().len();
+        std::fs::write(p.join("manifest.json"), json!({"files": [{"name": "hot.db", "bytes": bytes, "integrity": "ok"}]}).to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_failed_backup_removes_only_the_folder_it_made() {
+        let d = TempDir::new("bk-failed");
+        std::fs::write(d.0.join("hot.db"), b"not a database, long enough to be read as one and refused").unwrap();
+        let fresh = d.0.join("made");
+        assert!(backup(&d.0, Some(&fresh)).is_err());
+        assert!(!fresh.exists(), "the partial copy is gone");
+        let theirs = d.0.join("theirs");
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join("keep.txt"), "x").unwrap();
+        assert!(backup(&d.0, Some(&theirs)).is_err());
+        assert!(theirs.join("keep.txt").exists(), "a folder that was there stays");
+    }
+
+    #[test]
+    fn a_damaged_or_partial_newest_copy_keeps_every_older_one() {
+        let d = TempDir::new("bk-damaged");
+        let root = d.0.join("backups");
+        let all = ["100", "200", "300", "400"];
+        all.iter().for_each(|n| fake_copy(&root.join(n)));
+        let newest = root.join("400").join("hot.db");
+        let good = std::fs::read(&newest).unwrap();
+        let mut garbled = good.clone();
+        garbled.iter_mut().skip(100).for_each(|b| *b = 0xff);
+        for bad in [garbled, good[..good.len() / 2].to_vec()] {
+            std::fs::write(&newest, bad).unwrap();
+            let line = prune_copies(&d.0, true);
+            assert_eq!((line["count"].as_u64(), line["skipped"].as_str()), (Some(0), Some("newest_unverified")), "{line}");
+        }
+        std::fs::write(&newest, good).unwrap();
+        std::fs::write(d.0.join("archive.db"), b"x").unwrap();
+        assert_eq!(prune_copies(&d.0, true)["count"], 0, "the state has a database the newest copy lacks");
+        assert!(all.iter().all(|n| root.join(n).join("hot.db").exists()));
+    }
+
+    #[test]
+    fn a_backup_of_a_state_without_hot_db_fails_and_prunes_nothing() {
+        let d = TempDir::new("bk-nohot");
+        let root = d.0.join("backups");
+        ["100", "200", "300"].iter().for_each(|n| fake_copy(&root.join(n)));
+        assert!(backup(&d.0, None).is_err());
+        assert!(["100", "200", "300"].iter().all(|n| root.join(n).exists()));
+    }
+
+    #[test]
+    fn a_snapshot_removed_after_it_was_opened_still_comes_back_whole_and_says_what_is_empty() {
+        let d = TempDir::new("rs-race");
+        let db = Db::open(&d.0).unwrap();
+        put(&db, "before");
+        db.archive(|c| Ok(c.execute(sql::ROLLUP_SAVE, params!["hour", 1, 1, "{}"]).map(|_| ())?)).unwrap();
+        let snap = d.0.join("snap");
+        backup(&d.0, Some(&snap)).unwrap();
+        put(&db, "after");
+        db.close();
+        drop(db);
+        let sources = open_sources(&snap).unwrap();
+        remove_copy(&snap).unwrap();
+        let r = swap(&d.0, sources).unwrap();
+        assert_eq!(r["restored"].as_array().unwrap().len(), 2, "{r}");
+        assert_eq!(bodies(&d.0.join("hot.db")), vec!["before"]);
+        let kept = r["pre_restore_snapshot"]["path"].as_str().unwrap();
+        let notice = r["notice"].as_str().unwrap();
+        assert!(notice.contains("metrics_rollup") && notice.contains(kept), "{notice}");
+    }
+
+    #[test]
+    fn a_snapshot_missing_a_listed_database_changes_nothing() {
+        let d = TempDir::new("rs-half");
+        let db = Db::open(&d.0).unwrap();
+        put(&db, "live");
+        db.archive(|_| Ok(())).unwrap();
+        let snap = d.0.join("snap");
+        backup(&d.0, Some(&snap)).unwrap();
+        std::fs::remove_file(snap.join("archive.db")).unwrap();
+        assert!(restore(&d.0, &snap).is_err());
+        assert!(!d.0.join("backups").exists(), "nothing was touched");
+    }
+
+    #[test]
+    fn older_copies_are_listed_then_removed_and_nothing_else_is() {
+        let d = TempDir::new("bk-prune");
+        let root = d.0.join("backups");
+        for name in ["100", "200", "300", "400", "pre-restore-50", "mine"] {
+            fake_copy(&root.join(name));
+        }
+        std::fs::create_dir_all(root.join("500")).unwrap(); // no manifest: not a backup
+        std::os::unix::fs::symlink(root.join("mine"), root.join("600")).unwrap();
+        let there = |n: &str| root.join(n).exists();
+        let listed = prune_copies(&d.0, false);
+        assert_eq!(listed["names"], json!(["200", "100"]), "{listed}");
+        assert!(["100", "200"].iter().all(|n| there(n)), "list mode removes nothing");
+        let applied = prune_copies(&d.0, true);
+        assert_eq!(applied["names"], listed["names"]);
+        assert!(!there("100") && !there("200"));
+        assert!(["300", "400", "500", "600", "pre-restore-50", "mine"].iter().all(|n| there(n)));
     }
 
     #[test]

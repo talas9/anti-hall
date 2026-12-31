@@ -41,6 +41,7 @@ pub mod nodeback;
 pub mod operator;
 pub mod ops;
 pub mod refresh;
+pub mod retention;
 pub mod setup;
 pub mod web;
 pub mod webcli;

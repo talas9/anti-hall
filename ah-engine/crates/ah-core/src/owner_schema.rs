@@ -1,15 +1,22 @@
-//! Portable validation of the owner's TOML setting values, shared with the capacity fallback.
+//! Portable validation of the owner's setting values: used by the settings loader and by the retention mode check.
 use std::collections::BTreeMap;
 
-pub(super) struct Schema {
-    pub(super) value: toml::Value,
-    pub(super) min: Option<i64>,
-    pub(super) max: Option<i64>,
-    pub(super) locked: bool,
+/// What a shipped setting accepts.
+pub struct Schema {
+    /// The shipped value, which gives the shape.
+    pub value: toml::Value,
+    /// Least integer accepted.
+    pub min: Option<i64>,
+    /// Largest integer accepted.
+    pub max: Option<i64>,
+    /// True when owner files may not change it.
+    pub locked: bool,
 }
 
+/// The type of a TOML value, as the messages name it.
 #[derive(Clone, Copy)]
-pub(super) enum Kind {
+#[allow(missing_docs)]
+pub enum Kind {
     Integer,
     Boolean,
     String,
@@ -19,7 +26,8 @@ pub(super) enum Kind {
 }
 
 impl Kind {
-    pub(super) fn message_key(self) -> &'static str {
+    /// The defaults key of the type's name.
+    pub fn message_key(self) -> &'static str {
         match self {
             Self::Integer => "msg.cfg_type_integer",
             Self::Boolean => "msg.cfg_type_boolean",
@@ -31,7 +39,9 @@ impl Kind {
     }
 }
 
-pub(super) enum Error {
+/// Why an owner setting was not accepted.
+#[allow(missing_docs)]
+pub enum Error {
     Unknown(String, Kind),
     UnknownField(String),
     Locked(String),
@@ -39,6 +49,17 @@ pub(super) enum Error {
     Range { key: String, value: i64, min: i64, max: i64 },
     Unsupported(String),
     Schema(String),
+}
+
+impl Error {
+    /// The setting at fault (empty for a schema that could not be looked up).
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Unknown(key, _) | Self::UnknownField(key) | Self::Locked(key) | Self::Unsupported(key) => key,
+            Self::Type { key, .. } | Self::Range { key, .. } => key,
+            Self::Schema(_) => "",
+        }
+    }
 }
 
 fn kind(value: &toml::Value) -> Kind {
@@ -62,7 +83,8 @@ fn supported(key: &str, value: &toml::Value) -> Result<(), Error> {
     }
 }
 
-pub(super) fn shape(key: &str, default: &toml::Value, value: &toml::Value) -> Result<(), Error> {
+/// Check that `value` has the shape of `default`: the same type, and in a table only fields the default has.
+pub fn shape(key: &str, default: &toml::Value, value: &toml::Value) -> Result<(), Error> {
     let bad = || Error::Type { key: key.to_string(), expected: kind(default), found: kind(value) };
     match (default, value) {
         (toml::Value::Table(d), toml::Value::Table(v)) => {
@@ -93,7 +115,7 @@ pub(super) fn shape(key: &str, default: &toml::Value, value: &toml::Value) -> Re
 }
 
 /// Validate a whole shipped setting. A partial table is still one setting.
-pub(super) fn check(key: &str, entry: &Schema, value: &toml::Value) -> Result<(), Error> {
+pub fn check(key: &str, entry: &Schema, value: &toml::Value) -> Result<(), Error> {
     if entry.locked {
         return Err(Error::Locked(key.into()));
     }
@@ -111,7 +133,7 @@ pub(super) fn check(key: &str, entry: &Schema, value: &toml::Value) -> Result<()
 
 /// Validate independent settings before insertion. The caller decides whether
 /// rejected settings invalidate an edit. Schema lookup failures are fatal.
-pub(super) fn flatten(
+pub fn flatten(
     prefix: &str,
     table: &toml::Table,
     out: &mut BTreeMap<String, toml::Value>,

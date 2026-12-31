@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 // formatted by the engine's rustfmt.toml, not the launcher's
 #[rustfmt::skip]
 #[allow(dead_code)] // Only per-setting validation is needed here. The engine reports the diagnostics.
-#[path = "../../ah-engine/crates/ah-scan/src/owner_schema.rs"]
+#[path = "../../ah-engine/crates/ah-core/src/owner_schema.rs"]
 mod owner_schema;
 #[rustfmt::skip]
 #[path = "../../ah-engine/crates/ah-scan/src/checks/guardkit/settings_json.rs"]

@@ -165,7 +165,7 @@ doc = "Stop memo outcomes (#857 R5/R6, defaults/stopmemo.toml), by event and out
 value = { kind = "counter", unit = "calls", labels = ["event", "outcome"] }
 |AH-END
 |AH-ENTRY-0
-storage.toml	11784	def44b7593b693a60a9652b0c83d27c11f3738b0a65c48dcbd237e9704d7faae
+storage.toml	18621	0bdc520982258d56302c38e3f60ec2397f3778b69a1f6767473cf1c39c243dff
 # ah-engine shipped storage defaults (D19-D27, D73): file names, SQLite durability settings, the writer queue, the
 # in-memory tier, the spool, retention and backups. Format: see the header of engine.toml.
 #
@@ -416,7 +416,7 @@ value = 2592000
 unit = "s"
 
 [retention.archive_delete_after_s]
-doc = "Archived user data (messages, key values, impact events) older than this is deleted; 0 means never, the default (D26: hard delete only with an explicit value)."
+doc = "Archived user data (messages, key values, impact events) older than this is deleted; 0 means never, the default (D26: hard delete only with an explicit value). Impact events also have retention.archived_impact_max_age_s (see retention.mode)."
 value = 0
 unit = "s"
 
@@ -434,6 +434,114 @@ min = 1
 doc = "Most batches one maintenance run moves per table, so a run stays bounded."
 value = 10000
 min = 1
+
+# ---- limits added on top of the above ------------------------------------------------------------------
+# Every key from here to the backup section is gated by retention.mode: in "list" mode the limit is computed and
+# reported and nothing is removed; the limits above keep working in both modes.
+
+[retention.mode]
+doc = "What the newer size and age limits do (archive.db minute rollups, archived impact events, the archive size cap, old backup copies, the retention file rules): \"list\" only reports what they would remove; \"apply\" removes it. Any other value counts as \"list\", and so does a file holding this setting that does not load as edited, or any retention.* or backup.* key in an owner file that is unknown, rejected or of the wrong type."
+value = "list"
+
+[retention.rollup_minute_keep_s]
+doc = "In apply mode, minute metric rollups older than this are removed as each new one is written and by `maintain` (hour rollups keep their telemetry.rollups keep_s)."
+value = 3600
+unit = "s"
+min = 60
+
+[retention.rollup_minute_name]
+doc = "The telemetry.rollups resolution retention.rollup_minute_keep_s applies to."
+value = "minute"
+
+[retention.rollup_prune_per_save]
+doc = "Most old minute rollups removed as one new one is written, so a backlog never holds archive.db for long; `maintain` takes the rest."
+value = 5
+unit = "rows"
+min = 1
+
+[retention.archive_keep_recent_s]
+doc = "The archive size cap never removes rollups newer than this, nor the newest one before it per resolution (what the reports of their default window read)."
+value = 604800
+unit = "s"
+min = 1
+
+[retention.vacuum_free_factor]
+doc = "`maintain` VACUUMs a database only when the volume has at least this many times its size free, plus retention.vacuum_free_reserve_bytes."
+value = 2
+min = 1
+
+[retention.vacuum_free_reserve_bytes]
+doc = "Free space kept beyond retention.vacuum_free_factor before a VACUUM."
+value = 104857600
+unit = "bytes"
+min = 0
+
+[retention.archived_impact_max_age_s]
+doc = "In apply mode, impact events in archive.db older than this (by event time) are removed by `maintain` (their totals stay in hot.db)."
+value = 7776000
+unit = "s"
+min = 1
+
+[retention.archive_max_bytes]
+doc = "Largest amount of data archive.db should hold. In apply mode `maintain` removes the oldest metric rollups (derived data only; never messages, key values or events) until it fits; what retention.archive_keep_recent_s protects stays, and the report says cannot_fit."
+value = 419430400
+unit = "bytes"
+min = 1
+
+# ---- file rules (`ah-engine maintain`) ------------------------------------------------------------------
+# Removing is gated by retention.mode. Only the direct entries of a rule's folder are looked at, symlinks are skipped
+# and never followed, and an entry that is open or changed within retention.fresh_s stays.
+
+[retention.files]
+doc = "File retention rules. root: \"base\" (the anti-hall directory in the home), \"state\" (the engine state directory) or \"tmp\" (the temp directory); dir: folder under it (empty: the root itself); unit: \"file\" or \"dir\"; patterns: names, with * for any text; max_age_s: remove older entries (0: no age limit); max_bytes: remove the oldest until the matching entries fit (0: no size limit). In patterns # also stands for one or more digits and ? for one letter or digit. Every field is required; a rule with a missing or extra field, an absolute or `..` dir, a folder that is or is inside the backups folder, or a pattern at a root with a literal start shorter than retention.root_prefix_min_chars is skipped."
+value = [
+  { name = "devswarm_wal_archive", root = "base", dir = "devswarm/wal/archive", unit = "file", patterns = ["*"], max_age_s = 2592000, max_bytes = 314572800 },
+  { name = "memory_leak_reports", root = "state", dir = "mem", unit = "file", patterns = ["leak-*.json"], max_age_s = 1209600, max_bytes = 20971520 },
+  { name = "temp_folders", root = "tmp", dir = "", unit = "dir", patterns = ["ah-tasks-*", "ah-script-*-#", "ah-reblock-*", "ah-golden-*", "ah-arrival-*", "ah-jev-shared-*", "ahd-*", "ah-ingest-status-*", "antihall-judge-*", "ah-hostd-*", "ah-cfg-*", "ah-doctor-#-#", "ah-doctor-sc-#-#", "ah-doctor-logs-*-#", "ah-doctor-jev-*-#", "ah-doctor-rootless-#", "ah-engine-child-home*", "ah-codex-recovery*", "ah-quiet-??????", "ah-quiettick-#-*", "ah-orca-wal*", "ah-task-e2e-*-#", "ah-recovery-cmd*"], max_age_s = 86400, max_bytes = 0 },
+]
+
+[retention.root_prefix_min_chars]
+doc = "A file rule aimed at a root folder itself needs this many literal characters before the first *, ? or # of each pattern, so that a pattern such as *.* cannot take everything there."
+value = 3
+unit = "chars"
+min = 3
+
+[retention.protected_names]
+doc = "Names no file rule ever removes, whatever its patterns say (* for any text). `anti-hall-*` holds undelivered messages and the fallback socket directory and is kept even when this list leaves it out."
+value = ["anti-hall-*"]
+
+[retention.fresh_s]
+doc = "A file rule leaves any entry changed within this long (a folder counts its newest content)."
+value = 3600
+unit = "s"
+
+[retention.time_budget_s]
+doc = "Most time the file rules of one `maintain` run take; what is left waits for the next run (the maintain job has its own timeout)."
+value = 120
+unit = "s"
+min = 1
+
+[retention.open_probe_programs]
+doc = "Where to find the program that lists open files; the first that exists is used. Without one, or when it fails, the file rules remove nothing."
+value = ["/usr/sbin/lsof", "/usr/bin/lsof", "/bin/lsof"]
+
+[retention.open_probe_args]
+doc = "Its arguments: one `n<path>` output line for each file the user's processes have open ({uid}: the user id)."
+value = ["-w", "-F", "n", "-u", "{uid}"]
+
+[retention.open_probe_timeout_ms]
+doc = "How long the open-file listing may run."
+value = 30000
+unit = "ms"
+min = 1
+
+[retention.report_file]
+doc = "File in the state directory that holds the last retention report (rule, count, bytes, removed or would remove)."
+value = "retention-report.json"
+
+[retention.report_max_names]
+doc = "Most entry names one rule lists in the report; the count and bytes always cover all of them."
+value = 200
 
 # ---- backup and restore (D27) ---------------------------------------------------------------------------
 
@@ -455,6 +563,21 @@ value = "DELETE"
 [backup.manifest_file]
 doc = "File in each snapshot directory that lists its databases, their sizes, schema versions and integrity checks."
 value = "manifest.json"
+
+[backup.omit_tables]
+doc = "Tables (in either database) a backup leaves empty: derived data that would dominate the copy. A pre-restore snapshot keeps everything."
+value = ["metrics_rollup"]
+
+[backup.keep_copies]
+doc = "Newest backups kept in the state directory's backups folder; older ones are removed when retention.mode is apply. Pre-restore snapshots and `--to` directories are never touched."
+value = 2
+min = 1
+
+[backup.max_bytes]
+doc = "Largest total size of the backups in the state directory; older copies past it are removed when retention.mode is apply (the newest always stays)."
+value = 419430400
+unit = "bytes"
+min = 1
 
 [backup.scrub_columns]
 doc = "Text columns (`table.column`) a backup scrubs of secrets and the home path, in both databases where the table exists; project keys are kept so a restore can find each project's data."

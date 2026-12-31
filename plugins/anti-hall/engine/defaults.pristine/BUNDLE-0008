@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	186941	37d6af8dda24b9216ae1b25e739321214e399dc34a189830ce0434716131808a
+engine.toml	187029	fd60b22e5f0bd4fbd5af8aef00516b281de9a2cbe39009f87c68c65ac39b13bd
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -311,7 +311,7 @@ doc = "Spool records that could not be parsed or that the store refused for good
 value = "spool.quarantine"
 
 [files.backups_dir]
-doc = "Directory inside the state directory that holds backups and pre-restore snapshots (D27); nothing in it is ever deleted by the engine."
+doc = "Directory inside the state directory that holds backups and pre-restore snapshots (D27); the engine removes only old timestamped backups there, and only when retention.mode is apply (backup.keep_copies, backup.max_bytes)."
 value = "backups"
 
 [files.schedules_override]

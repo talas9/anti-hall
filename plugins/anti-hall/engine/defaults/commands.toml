@@ -190,7 +190,7 @@ doc = "Make a consistent online snapshot of hot.db and archive.db with SQLite's 
 value = { args = "[--to <dir>]", read_only = false, status = "implemented" }
 
 [cmd.restore]
-doc = "Restore a snapshot directory: first keep the current state as an unscrubbed pre-restore snapshot (never deleted), stop the daemon, then swap the databases."
+doc = "Restore a snapshot directory: first keep the current state as an unscrubbed pre-restore snapshot (never deleted), stop the daemon, then swap the databases. A backup leaves the tables of backup.omit_tables empty (metric history), so restoring one empties them; the reply says so and names the pre-restore snapshot that holds them."
 value = { args = "<snapshot-dir>", read_only = false, status = "implemented" }
 
 [cmd.devswarm]
