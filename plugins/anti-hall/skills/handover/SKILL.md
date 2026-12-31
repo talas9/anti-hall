@@ -108,7 +108,13 @@ Trigger: <auto-threshold|user-request|restart-pending|task-boundary> · context:
 
 ## Before ending
 
-Reach a safe point: for each background item, await it, stop it, or list it under `## Running now`. While something is unresolved,
+**External jobs.** Orca worker dispatches are not chat-owned work: never wait for them or stop them to clear.
+List each under `## Running now` with its dispatch ID, task, last known state and result path, finished ones too.
+On resume, check each before redispatch:
+`orca orchestration worker-show --environment local --dispatch <id> --json` (`worker-read ... --limit 20` for its output).
+A background command in the chat shell can die on clear even with `nohup` and `disown`. Treat it as chat-owned.
+
+Reach a safe point: for each chat-owned background item, await it, stop it, or list it under `## Running now`. While something is unresolved,
 say `⏳ **NOT SAFE to clear yet** — waiting on: <items>`.
 
 - Ordered by the engine, asked to clear, or context at the handover point: end with exactly

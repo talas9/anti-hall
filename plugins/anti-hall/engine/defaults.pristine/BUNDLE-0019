@@ -603,7 +603,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-tab_close.toml	10159	85e969388ee7245ac0aeeec0f785e28b71cc24169dc13195f571ea557e02af99
+tab_close.toml	10202	26411da55b97665944e9376a794d871aa44ed3538adc3d39927b25aa19482791
 # ah-engine shipped defaults for closing a terminal tab (build #1169, owner 2026-12-13): the host-command guard refuses `terminal close`
 # to every agent. The main session of a project may close (a) an idle tab it opened itself (a record made when it opened the tab) and
 # (b) a tab the owner named in chat together with an order to close it (the owner's recorded prompt, the same consent record owner force
@@ -613,7 +613,7 @@ tab_close.toml	10159	85e969388ee7245ac0aeeec0f785e28b71cc24169dc13195f571ea557e0
 
 [tab_close.summary]
 doc = "One-line description of the tab-open-record check in the generated reference."
-value = "Records the terminal tab the main session opens (`terminal create --json`, `agent launch --json`), so that session may close it later when it is idle."
+value = "Records supervised worker receipts separately from the terminal tab the main session opens (`terminal create --json`, `agent launch --json`), so that session may close it later when it is idle."
 
 [tab_close.sw_main]
 doc = "Switch guards.closeOwnTabs (default on): the main session may close an idle tab it opened itself, and a tab the owner named in chat with an order to close it. Off: every `terminal close` stays refused, and no tab is recorded."

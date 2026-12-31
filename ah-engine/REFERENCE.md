@@ -389,7 +389,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 | `session-summary` | SessionEnd: one user-visible line with this session's blocks and the rules that fired most; ui.sessionSummary = off turns it off. |
 | `inbox-read-guard` | Require bounded DevSwarm inbox reads. Blocks a Read of the raw DevSwarm inbox; a Read of the raw store defers to Node, which probes the wrapper; dormant unless DevSwarm is active. |
 | `phase-tracker` | Records each Agent or Task spawn in ~/.anti-hall (the statusline's live swarm bar and the running-agents heartbeat); never blocks. |
-| `orch-on-spawn` | Silent unless a spawn-time delivery is pending: answers every case where Node would print nothing; a pending marker takes the claim (a file created only when absent) and sends the full rules; only the retry slot after the claim lease, which needs the transcript scan, defers to Node. |
+| `orch-on-spawn` | Redirects implementation starts on verified Orca leads and lists dispatches after resume. For the independent reminder, a pending marker takes the claim (a file created only when absent) and sends the full rules; only the retry slot after the claim lease, which needs the transcript scan, defers to Node. |
 | `verify-first-orch` | SessionStart orchestration text for the Claude entry: composes the full or compact text (with the workspace-tier rule for a DevSwarm Primary) and keeps the delivery marker (port of verify-first-orch.js --host=claude). |
 | `verify-first-orch-codex` | SessionStart orchestration text for the Codex entry (the same hook without --host=claude, so never Claude-confident): composes the full or compact text (with the workspace-tier rule for a DevSwarm Primary) and keeps the delivery marker. |
 | `idle-agent-sweep` | UserPromptSubmit: lists agents that finished but were never stopped or closed, and the call that ends each. |
@@ -456,7 +456,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 | `devswarm-child-gate` | DevSwarm child Stop gate: makes a child workspace report to its parent (a heartbeat summary) and drain its parent mail before it stops, within a per-kind block budget; an archived workspace and the shapes it cannot read exactly defer to the Node gate. |
 | `devswarm-parent-reply-tracker` | DevSwarm Primary reply tracker: records a direct `devswarm send` (or a send receipt of this turn) as the Primary's reply to that child, so the Stop gate stops counting the child's question as unanswered; silent for every other Bash call. |
 | `devswarm-child-drain` | DevSwarm child mailbox drain nudge: after a Bash call of a child workspace's main thread, tells the child how many parent messages it has not read (its durable inbox plus the mesh store) and how to drain them, throttled while the count is unchanged. |
-| `tab-open-record` | Records the terminal tab the main session opens (`terminal create --json`, `agent launch --json`), so that session may close it later when it is idle. |
+| `tab-open-record` | Records supervised worker receipts separately from the terminal tab the main session opens (`terminal create --json`, `agent launch --json`), so that session may close it later when it is idle. |
 | `sibling-sweep` | Stop and SubagentStop reminder: when the reply states the cause of a bug in a fix context and the turn shows no search for other occurrences of the same pattern, asks once per cause to search, fix or list every occurrence and state the search run; counts reminders and follow-through (engine-only, no Node twin). |
 | `handover-hygiene` | SessionStart advisory (engine-only, no Node twin): reports handovers that are unindexed, stale, missing a brief or malformed (no front matter, no Situation or Next action, a broken reference) once per distinct problem set; the same script builds the handover brief tree (`ah-engine handovers index\|check\|search`) and runs as the `handovers` scheduled job. |
 | `agent-reminders` | Delivers the agent tracker's queued reminders and advisories to the session or subagent that owns them, at its next UserPromptSubmit or PostToolUse (engine-only, advisory). |
@@ -567,7 +567,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `daemon.advisory_checks` | `1 entries` |  |  | Audited checks by event that cannot block or supply guard state. Only these can be skipped to preserve guard time. Locked to the shipped table. Re-audit when a script changes. |
 | `daemon.advisory_min_ms` | `10` |  | ms | A capped advisory needs at least this much spare wall time after later guards' reserves to start. A smaller share skips it quietly. |
 | `daemon.bucket_cap` | `4096` |  |  | Most distinct keys one token-bucket map tracks; idle full buckets are dropped first and unknown keys are refused under a key flood. |
-| `daemon.check_reserve_by_check_ms` | `2 entries` |  | ms | Per-check reserve in milliseconds, overriding the event reserve. On PreToolUse the two risk-weighted shell guards each keep 500 ms and other cut-eligible guards keep 50 ms each. This fits both guards and the Bash tail in the unscaled request window. A call that fails closed remains uncapped. |
+| `daemon.check_reserve_by_check_ms` | `3 entries` |  | ms | Per-check reserve in milliseconds, overriding the event reserve. On PreToolUse the two risk-weighted shell guards each keep 500 ms and other cut-eligible guards keep 50 ms each. This fits both guards and the Bash tail in the unscaled request window. The final external-job check reserves no time from resume or other earlier checks. A call that fails closed remains uncapped. |
 | `daemon.check_reserve_event_ms` | `3 entries` |  | ms | Per hook event, the reserve of each cut-eligible check (see daemon.check_reserve_ms). PreToolUse reserves 50 ms per ordinary guard. In a debug build across 20 warm Claude and 20 warm Codex Bash requests with pkill -f node, the highest p95 among these guards was 0.482 ms (coordinator-work-guard). In a scratch repository with a local bare remote, 20 warm git push origin HEAD calls per host gave push-cadence p95 of 1.841 ms on Claude and 3.816 ms on Codex, and uncommitted-guard p95 of 0.427 and 0.411 ms respectively. The maximum push-cadence time was 36.130 ms. Bash only records writes in uncommitted-guard. These timings exclude the git push itself. The reserve leaves room for slower paths while fitting 16 ordinary checks and two 500 ms shell checks in 1950 ms. Stop and SubagentStop have the 8000 ms ceiling and about 15 cut-eligible checks: 300 ms each (4500 ms) covers every Stop check run the engine log recorded past the client's fail-fast wait (the slowest after the first check: speculation-guard 279 ms, task-pair-guard 197 ms, devswarm-parent-gate 188 ms) and still leaves the first check (task-guard) about 3450 ms. |
 | `daemon.check_reserve_ms` | `100` |  | ms | Default time reserved for each later cut-eligible check (#763). A check may spend the remaining request time minus later reserves. If the reserves no longer fit, each check gets a proportional share of the time left in microseconds. Checks with diagnostics.deadline_grace_ms get a minimum equal to their remaining grace divided among this and later grace checks, up to daemon.check_reserve_ms. This does not extend the hard deadline for ordinary checks or the absolute grace deadline. Checks in daemon.advisory_cap_ms have no reserve and can spend only surplus time up to their cap. A check that fails closed for this call or has deadline policy finish has no cap and needs no reserve. A cut drops the verdict and records check_cut. See daemon.check_reserve_event_ms and daemon.check_reserve_by_check_ms for overrides. |
 | `daemon.close_max_ms` | `30000` |  | ms | Longest a drain's exit timer waits for the database close (the commit of everything queued) once it has started, so a timer that fires during the close cannot lose queued commits. A close wedged longer than this is cut off. |
@@ -2970,6 +2970,30 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `turn_gate.sig_max` | `200` |  |  | Longest signature, in UTF-16 units, kept for one advisory (a longer one is cut). |
 | `turn_gate.tail_bytes` | `524288` |  |  | How many bytes at the end of the transcript are read to find the newest human prompt. |
 
+### spawn_context.toml / external_work
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `external_work.archive_batch` | `10` |  |  | Maximum old receipts moved per new receipt. |
+| `external_work.archive_ms` | `604800000` |  | ms | Move receipts older than seven days to finished/ on a new start, regardless of worker state. |
+| `external_work.dir` | `.anti-hall/external-jobs` |  |  | Home-relative root of atomic dispatch records. The next levels are the checkout hash and stable Orca chat ID. |
+| `external_work.failed` | `failed, outcome_unknown, error` |  |  | Start failures and ambiguous outcomes cannot attest to a supervised start. |
+| `external_work.heading` | `## Recent external worker starts` |  |  | The header identifies the entries as start receipts. |
+| `external_work.helpers` | `13 items` |  |  | Exact short read-only helper types, case insensitive. A Workflow cannot claim a helper type. |
+| `external_work.id_re` | `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` |  |  | A single safe dispatch identifier for receipt file names and printed instructions. |
+| `external_work.launch` | `9 entries` |  |  | guards.externalWork redirects implementation starts to supervised workers. Warn prints the replacement without denying the tool. |
+| `external_work.manual` | `Check state before restarting any job — orca orchestration worker-list --envi...` |  |  | Manual state check after the list or when the folder cannot be read. |
+| `external_work.max_rows` | `10` |  |  | Maximum recent starts to list, newest first. |
+| `external_work.more` | `{count} more` |  |  | Other recent receipts beyond the row limit. |
+| `external_work.owner_order` | `^(?![\s\S]*(?:[?\x27’]\|\b(?:no\|not\|never\|without\|cannot\|avoid\|cancel\|unless\|i...` |  |  | An explicit native launch at the start of the owner's current typed turn. Never match tool arguments, reports, questions or a negation. |
+| `external_work.program` | `orca` |  |  | Local worker CLI name on the calling chat's PATH. |
+| `external_work.receipts` | `9 entries` |  |  | context.externalJobs records worker-start receipts for resume. Warn also shows a receipt advisory. Neither mode holds a clear. |
+| `external_work.received` | `Recorded external dispatch {dispatch}.` |  |  | Receipt diagnostic in warn mode. |
+| `external_work.recent_ms` | `172800000` |  | ms | Show starts from the last 48 hours by default. |
+| `external_work.redirect` | `A clear can end chat-owned work. Start one Orca worker instead.\norca orchest...` |  |  | Copyable alternatives for the lead. HEAD is an explicit base ref for the new child. |
+| `external_work.unrecorded` | `External job receipt unavailable. Check orca orchestration worker-list --envi...` |  |  | A receipt could not be persisted. Keep the original answer and avoid double starts. |
+| `external_work.warn_project` | `8 entries` |  |  | guards.externalWorkWarnProject is one absolute checkout root where enforce becomes warn. Only the owner's settings select it. |
+
 ### spawn_context.toml / inbox_read
 
 | Key | Default | Env override | Unit | What it is |
@@ -2993,8 +3017,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `orch_on_spawn.agent_markers` | `agent_id, agent_type` |  |  | Payload fields whose mere presence (not null) marks a subagent's own call. |
-| `orch_on_spawn.spawn_tools` | `Agent, Task, Workflow, spawn_agent, collaborationspawn_agent` |  |  | Tool names that are a spawn: a call to any other named tool is ignored. |
-| `orch_on_spawn.summary` | `Silent unless a spawn-time delivery is pending: answers every case where Node...` |  |  | One-line description of the orch-on-spawn check in the generated reference. |
+| `orch_on_spawn.spawn_tools` | `Agent, Task, Workflow, spawn_agent, collaborationspawn_agent, collaboration.s...` |  |  | Tool names that are a spawn: a call to any other named tool is ignored. |
+| `orch_on_spawn.summary` | `Redirects implementation starts on verified Orca leads and lists dispatches a...` |  |  | One-line description of the orch-on-spawn check in the generated reference. |
 
 ### spawn_context.toml / orch_state
 
@@ -3435,7 +3459,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.context_cap` | `2 entries` |  |  | Per host, the characters of one hook's additionalContext the host delivers inline (Claude: 10000, documented at code.claude.com/docs/en/hooks; over it the host spills the whole value to a file and leaves a ~2000 character preview). The dispatcher joins several hooks' contexts into one value, so a join over the cap is logged as dispatch_context_over_cap; the host then spills it the way it spills any over-cap hook output, and nothing is cut by the engine. Codex documents its cap in tokens; the same count is a conservative proxy. |
 | `dispatch.context_joiner` | `\n\n` |  |  | Text placed between the additionalContext values of several hooks when they are joined into one. |
 | `dispatch.context_pin_priority` | `80` |  |  | A hook entry at or above this priority is pinned: it is placed first and is meant to stay inline. A pinned context that still had to spill (the pinned ones alone are over the cap) is counted in `status` delivery.pinned_spills and logged, so the cap or the priorities can be tuned. |
-| `dispatch.context_priority` | `29 entries` |  |  | Per hook entry id (a variant suffix after ':' or '#' takes its base name's row), the priority of its additionalContext in the combined output of an event that cannot block: protocol and role text and the reminders an agent must act on are pinned (>= dispatch.context_pin_priority), housekeeping notices are lowest. Blocks and decisions are not contexts and are never spilled. |
+| `dispatch.context_priority` | `30 entries` |  |  | Per hook entry id (a variant suffix after ':' or '#' takes its base name's row), the priority of its additionalContext in the combined output of an event that cannot block: protocol and role text and the reminders an agent must act on are pinned (>= dispatch.context_pin_priority), housekeeping notices are lowest. Blocks and decisions are not contexts and are never spilled. |
 | `dispatch.context_priority_default` | `50` |  |  | The priority of a hook entry that has no row in dispatch.context_priority. |
 | `dispatch.crashloop_minute_secs` | `60` |  |  | Seconds in the minute the crash-loop hold text counts its resume time in (the time left is rounded up to whole minutes, at least one). |
 | `dispatch.decision_precedence` | `deny, defer, ask, allow` |  |  | PreToolUse permissionDecision values, strongest first: the combined decision is the strongest any hook returned (Claude docs: deny > defer > ask > allow). |
@@ -3458,7 +3482,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_PreCompact` | `4 entries` |  |  | The claude PreCompact hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PreToolUse` | `42 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionEnd` | `4 entries, 4 entries` |  |  | The claude SessionEnd hook entries, in dispatch order. |
-| `dispatch.hooks_claude_SessionStart` | `22 items` |  |  | The claude SessionStart hook entries, in dispatch order. |
+| `dispatch.hooks_claude_SessionStart` | `23 items` |  |  | The claude SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_claude_Stop` | `19 items` |  |  | The claude Stop hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SubagentStart` | `4 entries, 4 entries` |  |  | The claude SubagentStart hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SubagentStop` | `4 entries` |  |  | The claude SubagentStop hook entries, in dispatch order. |
@@ -3469,7 +3493,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_codex_PostToolUse` | `9 items` |  |  | The codex PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreCompact` | `4 entries` |  |  | The codex PreCompact hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreToolUse` | `24 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
-| `dispatch.hooks_codex_SessionStart` | `22 items` |  |  | The codex SessionStart hook entries, in dispatch order. |
+| `dispatch.hooks_codex_SessionStart` | `23 items` |  |  | The codex SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_codex_Stop` | `15 items` |  |  | The codex Stop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SubagentStop` | `4 entries` |  |  | The codex SubagentStop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_UserPromptSubmit` | `16 items` |  |  | The codex UserPromptSubmit hook entries, in dispatch order. |
@@ -4140,9 +4164,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_soft_why` | `This session's context window is unknown, so treat this as a soft heads-up.` |  |  | The soft advisory's Why line. |
 | `ctxbudget.ah_spawn_activity_ms` | `120000` |  | ms | How recent a logged subagent spawn must be to hold back the pause nag (statusline phase-bar ACTIVITY_MS). |
 | `ctxbudget.ah_spawn_log` | `.anti-hall/agent-spawns.log` |  |  | The subagent spawn log, relative to the home directory (one `<ms> <session tag>` line per spawn). |
-| `ctxbudget.ah_stop_own` | `let your agents finish (never TaskStop one before {min} min have passed; each...` |  |  | GH #1442: what a Claude session does with its own background work before its automatic clear (Orca refuses to clear a chat that still has any), shared by the order, the hard stop, the prompt note and the clear verb: agents finish, waits and commands stop. Past the hard stop the same, with the minutes left of auto_rotate.agent_wait_locked_ms. Placeholder: {min} (those minutes). |
-| `ctxbudget.ah_stop_own_all` | `stop all your background work with TaskStop, agents too, and list each in the...` |  |  | ctxbudget.ah_stop_own and ah_stop_own_now once less than a minute of the agents' wait is left: nothing may run on. |
-| `ctxbudget.ah_stop_own_now` | `stop every background wait, monitor and background command of yours with Task...` |  |  | The same for a session whose agents are stopped with the rest: a worker terminal, a clear asked for by hand. Placeholder: {min} (auto_rotate.agent_wait_short_ms or agent_wait_asked_ms in minutes). |
+| `ctxbudget.ah_stop_own` | `for chat-owned work only, let your agents finish (never TaskStop one before {...` |  |  | GH #1442: what a Claude session does with its own background work before its automatic clear (Orca refuses to clear a chat that still has any), shared by the order, the hard stop, the prompt note and the clear verb: agents finish, waits and commands stop. Past the hard stop the same, with the minutes left of auto_rotate.agent_wait_locked_ms. Placeholder: {min} (those minutes). |
+| `ctxbudget.ah_stop_own_all` | `for chat-owned work only, stop all your background work with TaskStop, agents...` |  |  | ctxbudget.ah_stop_own and ah_stop_own_now once less than a minute of the agents' wait is left: nothing may run on. |
+| `ctxbudget.ah_stop_own_now` | `for chat-owned work only, stop every background wait, monitor and background ...` |  |  | The same for a session whose agents are stopped with the rest: a worker terminal, a clear asked for by hand. Placeholder: {min} (auto_rotate.agent_wait_short_ms or agent_wait_asked_ms in minutes). |
 | `ctxbudget.ah_suffix_fresh` | `\n\nEnd your reply with exactly this line: {line}` |  |  | Added to a Stop reminder when the handover is current. Placeholder: {line}. |
 | `ctxbudget.ah_suffix_no_path` | `<the HANDOVER*.md path you saved>` |  |  | The handover path the decisive line shows when none is known. |
 | `ctxbudget.ah_suffix_stale` | `\n\n⚠️ Work continued after the saved handover: refresh it now, then end your...` |  |  | Added to a Stop reminder when work followed the handover. Placeholder: {line}. |
@@ -7054,7 +7078,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `tab_close.session_chars` | `64` |  |  | Most characters of a session id used for its record file name. |
 | `tab_close.session_re` | `^[A-Za-z0-9_-]+$` |  |  | Characters a session id must be made of to have a record file (JavaScript pattern, whole id). Any other id has no record and no tab to close. |
 | `tab_close.simple_re` | `^[A-Za-z0-9_ ./=:-]+$` |  |  | The characters a whole close command may hold (JavaScript pattern): words, spaces, dots, slashes, dashes, equals. No quote, variable, pipe, list, redirect or substitution, so one command is one literal close and the guard reads all of it. |
-| `tab_close.summary` | `Records the terminal tab the main session opens (`terminal create --json`, `a...` |  |  | One-line description of the tab-open-record check in the generated reference. |
+| `tab_close.summary` | `Records supervised worker receipts separately from the terminal tab the main ...` |  |  | One-line description of the tab-open-record check in the generated reference. |
 | `tab_close.sw_main` | `6 entries` |  |  | Switch guards.closeOwnTabs (default on): the main session may close an idle tab it opened itself, and a tab the owner named in chat with an order to close it. Off: every `terminal close` stays refused, and no tab is recorded. |
 | `tab_close.title_min_chars` | `3` |  |  | Shortest tab title that counts as naming a tab in the owner's message (a shorter title would match any text). |
 
@@ -11004,7 +11028,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `538 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `541 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `27 items` |  |  | The settings sections in display order: key, label, description. |
 

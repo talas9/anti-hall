@@ -388,8 +388,8 @@ value = { PreToolUse = 50, Stop = 300, SubagentStop = 300 }
 unit = "ms"
 
 [daemon.check_reserve_by_check_ms]
-doc = "Per-check reserve in milliseconds, overriding the event reserve. On PreToolUse the two risk-weighted shell guards each keep 500 ms and other cut-eligible guards keep 50 ms each. This fits both guards and the Bash tail in the unscaled request window. A call that fails closed remains uncapped."
-value = { git = 500, command = 500 }
+doc = "Per-check reserve in milliseconds, overriding the event reserve. On PreToolUse the two risk-weighted shell guards each keep 500 ms and other cut-eligible guards keep 50 ms each. This fits both guards and the Bash tail in the unscaled request window. The final external-job check reserves no time from resume or other earlier checks. A call that fails closed remains uncapped."
+value = { git = 500, command = 500, orch-on-spawn = 0 }
 unit = "ms"
 
 [daemon.advisory_checks]
@@ -404,7 +404,7 @@ unit = "ms"
 
 [daemon.advisory_cap_ms]
 doc = "Wall time limit in milliseconds by event and advisory. These checks reserve no time and use only spare time after later guards have been budgeted. The loader drops each unlisted row with a notice. Less than daemon.advisory_min_ms of surplus skips them before execution and increments advisory_no_surplus. Other checks keep their normal reserves, even when their failure policy is open."
-value = { PreToolUse = { scan-throttle = 100, phase-tracker = 100, orch-on-spawn = 100, stale-agent-stop-note = 100 } }
+value = { PreToolUse = { scan-throttle = 100, phase-tracker = 100, stale-agent-stop-note = 100 } }
 unit = "ms"
 
 [daemon.request_wall_warn_ms]

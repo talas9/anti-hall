@@ -3729,3 +3729,85 @@ var usage = {
     });
   }
 };
+
+// External dispatches belong to the stable chat, never to rotation's native agent list.
+var externalJobs = {
+  lead: function (p, cachedOnly) {
+    if (!p || !p.session_id || !p.cwd || spawn.subagentByPayload(p) || devswarmGate.isChild() ||
+        ah.env.get(ah.cfg('coordinator_work.entrypoint_env')) === ah.cfg('coordinator_work.subagent_entrypoint') ||
+        ah.env.get(ah.cfg('cm.env_worker')) || ah.env.get(ah.cfg('spawn_ctx.judge_child_env')) === ah.cfg('spawn_ctx.judge_child_value')) return null;
+    var role = ah.env.get(ah.cfg('roles.declared_env'));
+    if (role && role !== 'main' && role !== 'codex') return null;
+    var chat = cb.ownChat(p);
+    if (!chat || ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle'))) return null;
+    if (cachedOnly) {
+      var info = ah.harness.cached();
+      if (!info || info.cold || info.refresh || info.role !== ah.cfg('harness.role_primary')) return null;
+    } else if (ah.harness.role() !== ah.cfg('harness.role_primary')) return null;
+    if (JSON.parse(ah.cmWorkerRole(p.cwd)) !== null) return null;
+    return chat;
+  },
+  cli: function () {
+    var dirs = (ah.env.get(ah.cfg('env.path')) || '').split(':'), bin = ah.cfg('external_work.program');
+    return dirs.some(function (dir) {
+      if (!ah.path.isAbsolute(dir)) return false;
+      var real = ah.fs.realpath(dir + '/' + bin), st = real && ah.fs.lstat(real);
+      return st && st.kind === 'file' && (st.mode & 73) !== 0;
+    });
+  },
+  valid: function (id) {
+    return typeof id === 'string' && ah.re.test(ah.cfg('external_work.id_re'), '', id);
+  },
+  scope: function (p, chat) {
+    var project = chat && ho.repoRoot(p.cwd);
+    if (!project || !ah.path.isAbsolute(project)) return null;
+    return { chat: chat, project: project, dir: ah.cfg('external_work.dir') + '/' + ah.fnv(project) + '/' + chat };
+  },
+  archived: function (scope, id) { return scope.dir + '/finished/' + id + '.json'; },
+  read: function (scope, name) {
+    if (!name.endsWith('.json') || !externalJobs.valid(name.slice(0, -5))) return null;
+    var job = cb.readObj(scope.dir + '/' + name);
+    return job && job.project === scope.project && job.chatId === scope.chat && job.dispatchId === name.slice(0, -5) &&
+      typeof job.startedAt === 'number' && isFinite(job.startedAt) ? job : null;
+  },
+  // Writes can drain a directory above readdir's cap. Never replace an archive.
+  archive: function (scope) {
+    var files = ah.fs.listDir(ah.home() + '/' + scope.dir);
+    if (!files) return false;
+    var cutoff = ah.clock.now() - ah.cfgNum('external_work.archive_ms'), left = ah.cfgNum('external_work.archive_batch');
+    for (var i = 0; i < files.length && left > 0; i++) {
+      var job = externalJobs.read(scope, files[i]);
+      if (!job || job.startedAt >= cutoff) continue;
+      var to = externalJobs.archived(scope, job.dispatchId);
+      if (ah.fs.lstat(ah.home() + '/' + to)) continue;
+      ah.state.op(ah.home(), 'rename', scope.dir + '/' + files[i], to);
+      left--;
+    }
+    return true;
+  },
+  // Last SessionStart entry. The environment locates the folder but cannot authorize a read.
+  resume: function (p) {
+    var chat = ah.env.get(ah.cfg('owner_force.origin_db_session_env'));
+    if (!chat || !ah.re.test(ah.cfg('auto_rotate.id_re'), '', chat) || !p.cwd) return 'allow';
+    var scope = externalJobs.scope(p, chat);
+    var dir = scope && ah.fs.lstat(ah.home() + '/' + scope.dir);
+    if (!dir || ah.settings.enum('external_work.receipts') === 'off' || !ah.settings.bool('codex_handover.setting_resume') ||
+        externalJobs.lead(p, true) !== chat) return 'allow';
+    var lines = [], now = ah.clock.now(), cutoff = now - ah.cfgNum('external_work.recent_ms');
+    var files = dir.kind === 'dir' && ah.fs.readdir(ah.home() + '/' + scope.dir);
+    if (files) {
+      var recent = files.map(function (f) { return externalJobs.read(scope, f); })
+        .filter(function (j) { return j && j.startedAt >= cutoff && j.startedAt <= now; })
+        .sort(function (a, b) { return b.startedAt - a.startedAt; });
+      if (!recent.length) return 'allow';
+      lines.push(ah.cfg('external_work.heading'));
+      var limit = ah.cfgNum('external_work.max_rows');
+      recent.slice(0, limit).forEach(function (j) {
+        lines.push('- ' + j.dispatchId + ' ' + JSON.stringify(j.taskId || '-') + ' ' + JSON.stringify(j.specFile || '-') + ' ' + new Date(j.startedAt).toISOString());
+      });
+      if (recent.length > limit) lines.push(text.render(ah.cfg('external_work.more'), { count: recent.length - limit }));
+    }
+    lines.push(ah.cfg('external_work.manual'));
+    return { advisory: text.advisoryJson(p.hook_event_name, lines.join('\n')) };
+  },
+};
