@@ -3195,3 +3195,148 @@ fn orca_command_lookup_cost() {
         assert_eq!(cli, 0);
     }
 }
+
+// ---- a handover is a brief with an index (T-1224) ----
+
+/// An old-style long handover: about `done` bytes of evidence and `rules` bytes of the owner's rules among the sections a brief keeps.
+fn long_handover(done: usize, rules: usize) -> String {
+    format!(
+        "# Handover\n\n## Situation\nwork\n\n## Next action\ngo on with the next step\n\n## Session rules (verbatim)\n{}\n## Done + Verified\n{}\n## Open items\n1. the only one\n",
+        "- \"keep this\"\n".repeat(rules / 14 + 1),
+        "- a row of evidence with its result\n".repeat(done / 36 + 1),
+    )
+}
+
+#[test]
+fn the_done_signal_records_a_long_handover_first_and_says_once_what_to_move() {
+    let e = Env::on("brief-long", Surface::ChatPrimary);
+    let h = e.own_handover();
+    std::fs::write(&h, long_handover(12_000, 0)).unwrap();
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert_eq!(code, 0, "advice never refuses: {out} {err}");
+    assert!(out.contains("recorded:") && out.contains("not a brief yet") && out.contains("move \"Done + Verified\"") && out.contains("state.md"), "{out}");
+    assert!(!out.contains("move \"Session rules") && !out.contains("move \"Next action"), "{out}");
+    assert!(e.done_record().is_some(), "the handover was not recorded before the advice");
+    let (code, out, _) = e.done(&h, Some("primary"));
+    assert!(code == 0 && out.contains("Do nothing else") && !out.contains("not a brief yet"), "the advice is given once per file: {out}");
+}
+
+#[test]
+fn the_owners_rules_never_count_towards_the_brief_limit() {
+    let e = Env::on("brief-rules", Surface::ChatPrimary);
+    let h = e.own_handover();
+    let rules = long_handover(0, 90_000).replace("\n", "\r\n");
+    std::fs::write(&h, &rules).unwrap();
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert!(code == 0 && out.contains("Do nothing else") && !out.contains("not a brief yet"), "{out} {err}");
+    assert_eq!(std::fs::read_to_string(&h).unwrap(), rules);
+    // Positive control: the same text outside a protected section must trigger advice.
+    let evidence = rules.replace("Session rules (verbatim)", "Evidence");
+    std::fs::write(&h, evidence).unwrap();
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert!(code == 0 && out.contains("move \"Evidence\""), "{out} {err}");
+}
+
+#[test]
+fn the_done_signal_names_a_detail_file_the_index_leaves_out() {
+    let e = Env::on("brief-index", Surface::ChatPrimary);
+    let h = e.own_handover();
+    let text = std::fs::read_to_string(&h).unwrap();
+    std::fs::write(&h, format!("{text}Mention state.md in passing.\n## Detail files\n| old-state.md | past | on request |\n")).unwrap();
+    std::fs::write(h.with_file_name("state.md"), "# state\n").unwrap();
+    std::fs::write(h.with_file_name("old-state.md"), "# history\n").unwrap();
+    std::fs::write(h.with_file_name("PRECOMPACT-1.md"), "# snapshot\n").unwrap();
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(out.contains("the index does not name state.md") && !out.contains("old-state.md") && !out.contains("PRECOMPACT"), "{out}");
+}
+
+/// Never locked, part one: an advised handover that nobody edits still clears the chat.
+#[test]
+fn an_advised_handover_left_as_it_is_still_clears_the_chat() {
+    let e = Env::on("brief-ignored", Surface::ChatPrimary);
+    let h = e.own_handover();
+    std::fs::write(&h, long_handover(17_000, 0)).unwrap();
+    let (code, out, _) = e.done(&h, Some("primary"));
+    assert!(code == 0 && out.contains("not a brief yet"), "{out}");
+    e.stop(Break::None);
+    assert!(e.request_path().exists(), "the advice held the clear back");
+    e.job(Break::None);
+    assert_eq!(e.sends().len(), 1, "{:?}", e.sends());
+}
+
+/// Never locked, part two: past the hard stop there is no advice at all, and an old 17 KB handover is taken as it is.
+#[test]
+fn past_the_hard_stop_a_long_old_handover_is_recorded_without_advice_and_the_chat_is_cleared() {
+    let e = Env::on("brief-locked", Surface::ChatPrimary);
+    let now = now_ms();
+    std::fs::write(
+        e.home().join(format!(".anti-hall/auto-handover/{SID}.json")),
+        serde_json::json!({"fired": true, "firedAt": now - 120_000, "firedPct": 90, "handoverPct": 85, "lockedAt": now - 1_000}).to_string(),
+    )
+    .unwrap();
+    let h = e.own_handover();
+    std::fs::write(&h, long_handover(17_000, 0)).unwrap();
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(out.contains("Do nothing else") && !out.contains("not a brief yet"), "{out}");
+    e.stop(Break::None);
+    assert!(e.request_path().exists(), "no clear was asked for");
+    e.job(Break::None);
+    assert_eq!(e.sends().len(), 1, "{:?}", e.sends());
+    assert!(e.prompts().iter().any(|p| p.contains("HANDOVER.md") && p.contains("do not read the previous transcript")), "{:?}", e.prompts());
+}
+
+/// Never locked, part three: the hard stop read from the transcript alone, with nothing marked on the latch yet.
+#[test]
+fn a_transcript_past_the_hard_stop_gets_no_advice_and_the_chat_is_cleared() {
+    let e = Env::on("brief-hard", Surface::ChatPrimary);
+    e.at(190_000);
+    // Stop receives tr.jsonl directly. The CLI only sees the host transcript store.
+    let project = e.home().join(".claude/projects/test");
+    std::fs::create_dir_all(&project).unwrap();
+    let transcript = project.join(format!("{SID}.jsonl"));
+    std::fs::hard_link(e.dir.join("tr.jsonl"), &transcript).unwrap();
+    let h = e.own_handover();
+    std::fs::write(&h, long_handover(17_000, 0)).unwrap();
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(out.contains("Do nothing else") && !out.contains("not a brief yet"), "{out}");
+    assert_eq!(e.done_record().unwrap()["transcript"], serde_json::json!(transcript));
+    e.stop(Break::None);
+    assert!(e.request_path().exists(), "no clear was asked for");
+    e.job(Break::None);
+    assert_eq!(e.sends().len(), 1, "{:?}", e.sends());
+    assert!(e.prompts().iter().any(|p| p.contains("HANDOVER.md") && p.contains("do not read the previous transcript")), "{:?}", e.prompts());
+}
+
+#[test]
+fn the_next_steps_and_the_owners_standing_rules_are_never_named_as_movable() {
+    let e = Env::on("brief-names", Surface::ChatPrimary);
+    let h = e.own_handover();
+    let rows = "- a row that is long enough to matter here\n".repeat(60);
+    std::fs::write(&h, format!("# Handover\n\n## Next steps\nnext step: go on\n{rows}\n## Standing rules\n{rows}\n## Hard limits\n{rows}{rows}{rows}\n## Open orders\n{rows}{rows}\n## Background\n{rows}{rows}")).unwrap();
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert!(code == 0 && out.contains("move \"Background\""), "{out} {err}");
+    assert!(!out.contains("Hard limits") && !out.contains("Open orders"), "{out}");
+    assert!(!out.contains("\"Next steps\"") && !out.contains("\"Standing rules\""), "{out}");
+}
+
+/// Every resume text sends the new context to the brief alone.
+#[test]
+fn the_resume_texts_order_the_brief_and_nothing_else_up_front() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults/auto_rotate.toml");
+    let cfg: toml::Value = toml::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let value = |key: &str| cfg["auto_rotate"][key]["value"].clone();
+    let mut texts: Vec<(String, bool)> = vec![(value("resume_prompt").as_str().unwrap().into(), true), (value("resume_order").as_str().unwrap().into(), false)];
+    for (key, prompt) in [("resume_prompts", true), ("resume_orders", false)] {
+        texts.extend(value(key).as_table().unwrap().values().map(|v| (v.as_str().unwrap().to_string(), prompt)));
+    }
+    assert_eq!(texts.len(), 8);
+    for (t, prompt) in texts {
+        assert!(t.contains("only when the task in hand needs it") && t.contains("do not read the previous transcript"), "{t}");
+        assert!(!t.contains("in full") && t.contains("AGENTS.md") && t.contains("open orders and hard limits"), "{t}");
+        // the engine tells its own prompt from a typed one by this start; the orders keep the task rebuild
+        assert!(if prompt { t.starts_with("anti-hall: this session was cleared") } else { t.contains("rebuild the task list from it") }, "{t}");
+    }
+}

@@ -1017,6 +1017,57 @@ function opClear(payload) {
   return out(r.kind === 'unwritten' ? 1 : 0, r.kind !== 'unwritten', t.full, { next: r.kind, handover: r.path });
 }
 
+// ---- the brief (T-1224): what of a recorded handover belongs in a file beside it -------------------------------------------
+
+function hhBytes(s) { return encodeURIComponent(s).replace(/%[0-9A-F]{2}/g, 'x').length; }
+
+// What keeps `file` from being a brief: a list of problem texts, empty when it is one. Size leaves the owner's rules out.
+function hhBriefProblems(file) {
+  // Do not infer missing entries or advise edits from a truncated legacy handover.
+  var cap = ah.cfgNum('handovers.read_max_bytes');
+  if (ah.fs.size(file) > cap) return [];
+  var body = ah.fs.readText(file, cap);
+  if (body === null) return [];
+  var out = [], lines = body.split('\n'), max = ah.cfgNum('handovers.brief_max_bytes');
+  var rulesRe = hhRe('handovers.brief_rules_heading_re', 'i'), keepRe = hhRe('handovers.brief_keep_heading_re', 'i');
+  var size = hhBytes(body), moves = [], kept = [], indexed = new Set();
+  var indexRe = hhRe('handovers.brief_index_heading_re', 'i');
+  // the patterns the index reads a handover with count too, so a heading it takes as rules or next action is never named as movable
+  var prefRe = hhRe('handovers.preferences_heading_re', 'i');
+  var readRes = ['handovers.next_heading_re', 'handovers.situation_heading_re', 'handovers.open_decisions_heading_re'].map(function (k) { return hhRe(k, 'i'); });
+  hhSections(lines, hhFrontMatter(lines).next).forEach(function (s) {
+    if (s.level !== 2) return;
+    var title = hhClean(s.title).replace(/^[\d.)a-z]{1,3}[.)]\s+/, '').replace(/[*_`]/g, '');
+    // Retain CRLF and count a newline only when it is present.
+    var bytes = hhBytes(lines.slice(s.at, s.end).join('\n') + (s.end < lines.length ? '\n' : ''));
+    if (indexRe.test(title)) {
+      lines.slice(s.start, s.end).forEach(function (line) {
+        var cell = line.trim().replace(/^\|/, '').split('|')[0].trim();
+        indexed.add(cell.replace(/^\[.*?\]\((.+)\)$/, '$1').replace(/^`|`$/g, '').replace(/^\.\//, ''));
+      });
+    }
+    if (rulesRe.test(title) || prefRe.test(title)) { size -= bytes; return; }
+    var row = { heading: title, size: bytes, file: ah.cfg('handovers.brief_move_default') };
+    var map = ah.cfg('handovers.brief_moves');
+    for (var i = 0; i < map.length; i++) if (new RegExp(map[i][0], 'i').test(title)) { row.file = map[i][1]; break; }
+    (keepRe.test(title) || readRes.some(function (re) { return re.test(title); }) ? kept : moves).push(row);
+  });
+  if (max > 0 && size > max) {
+    var bySize = function (a, b) { return b.size - a.size; };
+    var say = moves.sort(bySize).slice(0, ah.cfgNum('handovers.brief_moves_max')).map(function (m) { return hhTpl('handovers.msg_brief_move', m); });
+    if (say.length === 0) {
+      var nextRe = hhRe('handovers.next_heading_re', 'i'), big = kept.filter(function (k) { return !nextRe.test(k.heading); }).sort(bySize)[0];
+      if (big) say.push(hhTpl('handovers.msg_brief_shorten', big));
+    }
+    if (say.length === 0) say.push(ah.cfg('handovers.msg_brief_flat'));
+    out.push(hhTpl('handovers.msg_brief_over', { size: size, max: max, moves: say.join('; ') }));
+  }
+  var dir = ah.path.resolveAbs(file + '/..'), names = ah.fs.readdir(dir) || [], companion = hhRe('handovers.brief_companion_re');
+  var lost = names.filter(function (n) { companion.lastIndex = 0; return companion.test(n) && !indexed.has(n) && ah.fs.isFile(dir + '/' + n); }).sort();
+  if (lost.length > 0) out.push(hhTpl('handovers.msg_brief_unindexed', { files: lost.join(', ') }));
+  return out;
+}
+
 // The agent's last step once its handover is saved. Checks the file exists, is complete (cb.complete), is one of this session's own
 // handovers in a handovers folder of its own workspace (cb.ownedHandover), then records it for the session (cb.doneRel). It never asks
 // for a clear (it runs inside the turn; the Stop check and the idle recheck do that once the turn is over).
@@ -1039,6 +1090,9 @@ function opDone(payload) {
   if (claimed === null || roles.indexOf(claimed) < 0) note.push(hhTpl('auto_rotate.msg_done_bad_role', { roles: roles.join(', '), role: role }));
   else if (claimed !== role) { outcome = 'role_mismatch'; note.push(hhTpl('auto_rotate.msg_done_role', { claimed: claimed, role: role })); }
   var rec = { sessionId: String(sid), chatId: order ? chat : cb.ownChat(), handover: real, mtimeMs: ah.fs.mtimeMs(real), role: role, claimedRole: claimed, roleMismatch: outcome === 'role_mismatch', doneAt: ah.clock.now(), cwd: cwd, transcript: order ? order.transcript_path : hhDoneTranscript(String(sid)) };
+  // which handover was already advised on: one advice per file, so the answer can never repeat itself into a loop
+  var before = cb.readObj(cb.doneRel(sid));
+  if (before !== null && typeof before.advised === 'string') rec.advised = before.advised;
   try { ah.state.writeAtomic(cb.doneRel(sid), JSON.stringify(rec)); } catch (e) { ah.unable('handovers:done_record'); return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: real })); }
   hhDoneMetric(outcome);
   // a main session the engine cannot clear is never promised a clear (a Codex shell cannot tell its surface; a child reports and stops)
@@ -1048,6 +1102,18 @@ function opDone(payload) {
   var gave = sends && hhGiveUpStands(self);
   var ownerClears = follows && !codexShell && !cb.canClear(self) && !cb.childWorkspace();
   var line = (ownerClears ? hhTpl('auto_rotate.msg_done_owner', { path: real, role: role, line: cb.clearLine(self, real) }) : gave ? hhTpl('auto_rotate.msg_done_gave_up', { path: real, role: role, cmd: hhClearCmd() }) : follows ? hhTpl('auto_rotate.msg_done_ok', { path: real, role: role }) : hhTpl('auto_rotate.msg_done_no_clear', { path: real, role: role, cmd: hhClearCmd() })) + (sends && !gave ? ' ' + cb.clearNote(codexShell ? null : hhClearWait(self, clear)) : '') + (note.length ? ' ' + note.join(' ') : '');
+  // the handover is recorded whatever follows: the advice below can only replace the text of a success
+  try {
+    // a Code Mode worker is left alone: its clear wants the file exactly as recorded, so an edit that is not recorded again would miss it
+    // Reuse the clear decision's transcript or stored reading. A locked latch also suffices on its own.
+    var skip = clear.hard || cb.isLocked(cb.readLatch(cb.sessionTag(self))) || rec.advised === real || cb.ownWorker(self) !== null;
+    var problems = skip ? [] : hhBriefProblems(real);
+    if (problems.length > 0) {
+      rec.advised = real;
+      ah.state.writeAtomic(cb.doneRel(sid), JSON.stringify(rec));
+      line = hhTpl('handovers.msg_done_brief', { path: real, role: role, problems: problems.join('; ') }) + (note.length ? ' ' + note.join(' ') : '');
+    }
+  } catch (e) { ah.unable('handovers:done_brief'); }
   return payload.json === true ? hhOut(0, JSON.stringify({ ok: true, handover: real, role: role, claimedRole: claimed, roleMismatch: rec.roleMismatch, message: line }) + '\n') : hhOut(0, line + '\n');
 }
 

@@ -12001,6 +12001,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `handovers.advisory_max_files` | `2000` |  |  | A SessionStart check looks at no more than this many files; a larger tree is checked by the scheduled job and the CLI only. |
 | `handovers.advisory_max_lines` | `6` |  |  | Most problem lines the SessionStart advisory lists. |
+| `handovers.brief_companion_re` | `^(?!HANDOVER\|PRECOMPACT-\|BRIEF\.\|\.).*\.md$` |  |  | A file name in the handover's folder that the brief's index must name. |
+| `handovers.brief_index_heading_re` | `^(?:detail files\|index\|references)\b` |  |  | Headings for an index of detail files. The first column names each indexed file. |
+| `handovers.brief_keep_heading_re` | `^(?:situation\|trigger\|next action\|next step\|goal\|running now\|open items\|open ...` |  |  | A section heading (any case) that belongs in the brief and is not named as movable; next_heading_re, situation_heading_re and open_decisions_heading_re count too, and preferences_heading_re counts as rules. |
+| `handovers.brief_max_bytes` | `5120` |  | bytes | Most bytes of a HANDOVER.md, not counting its verbatim rules section, before `handovers done` advises moving detail into the files beside it. Advice only. 0 = no size advice. |
+| `handovers.brief_move_default` | `knowledge.md` |  |  | The file beside the handover for a detail section no brief_moves pair matches. |
+| `handovers.brief_moves` | `^open (?:items\\\|tasks)\b, state.md, ^(?:done\\\|verified\\\|not verified\\\|sta...` |  |  | Where each detail section belongs, as [heading regex (any case), file beside the handover] pairs; the first match wins, and a section that matches none goes to brief_move_default. |
+| `handovers.brief_moves_max` | `4` |  |  | Most sections one advice names (the largest first). |
+| `handovers.brief_rules_heading_re` | `\b(?:session rules\|hard (?:constraints\|limits)\|open orders\|(?:owner\|user)\b.*...` |  |  | A section heading (any case) whose text does not count towards brief_max_bytes and is never named as movable: the owner's orders stay in the brief however long they are. |
 | `handovers.bullet_re` | `^\s*(?:[-*+]\|\d+[.)])\s+(.*\S)\s*$` |  |  | A bullet or numbered list line; group 1 = its text. |
 | `handovers.child_env` | `ANTIHALL_JUDGE_CHILD` |  |  | The environment variable the judge and Jev children carry; a hook that runs inside one does nothing. |
 | `handovers.child_value` | `1` |  |  | The value of the child variable that means this process is a judge or Jev child. |
@@ -12062,9 +12070,15 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `handovers.msg_advisory_what` | `{count} handover problem(s) and {days} day brief(s) out of date in {project}` |  |  | The advisory's first line. Placeholders: {count} (problems), {days} (days needing a rebuild), {project}. |
 | `handovers.msg_advisory_why` | `Searches for earlier work read these briefs; a malformed or unindexed handove...` |  |  | Why it matters. |
 | `handovers.msg_blocked` | `the handover files cannot be read: macOS is keeping ah-engine out of that fol...` |  |  | Printed, with the exit status of a busy run, when an index run stops because a folder or file of the handover tree cannot be read where macOS guards it; nothing further is written. |
+| `handovers.msg_brief_flat` | `move supporting evidence to knowledge.md and add a row saying when to read it` |  |  | Said when the brief is over the limit and has no section to name. |
+| `handovers.msg_brief_move` | `move "{heading}" ({size} bytes) to {file}` |  |  | One section to move. Placeholders: {heading}, {size}, {file}. |
+| `handovers.msg_brief_over` | `it is {size} bytes without the session rules (limit {max}): {moves}` |  |  | The size problem of msg_done_brief. Placeholders: {size}, {max}, {moves}. |
+| `handovers.msg_brief_shorten` | `shorten "{heading}" ({size} bytes) to one line per item and put the detail in...` |  |  | Said when the brief is over the limit and holds only brief sections. Placeholders: {heading}, {size}, {file}. |
+| `handovers.msg_brief_unindexed` | `the index does not name {files}` |  |  | The index problem of msg_done_brief. Placeholder: {files}. |
 | `handovers.msg_busy` | `another handover index run is in progress for this project; try again shortly` |  |  | Printed when another index run holds the project's lock. |
 | `handovers.msg_check_clean` | `{project}: {handovers} handover(s) in {days} day(s): indexed, no problems` |  |  | Printed by `check` when everything is indexed and valid. Placeholders: {project}, {handovers}, {days}. |
 | `handovers.msg_check_summary` | `{project}: {problems} problem(s), {stale} day brief(s) out of date` |  |  | Summary line of `check` with problems. Placeholders: {project}, {problems}, {stale}. |
+| `handovers.msg_done_brief` | `recorded: {path} (role {role}). Your handover is saved; nothing is refused. I...` |  |  | What the done signal prints instead of auto_rotate.msg_done_ok (or its siblings) when the recorded handover is not a brief yet. Placeholders: {path}, {role}, {problems}. |
 | `handovers.msg_index_done` | `{project}: {handovers} handover(s) in {days} day(s); rebuilt {rebuilt} day(s)...` |  |  | Summary of an index run. Placeholders: {project}, {handovers}, {days}, {rebuilt}, {written}, {problems}. |
 | `handovers.msg_loose_title` | `Without a handover` |  |  | Heading of the day-brief section that lists session directories with snapshots or companion files but no handover. |
 | `handovers.msg_more` | `... and {n} more (run `ah-engine handovers check`)` |  |  | The last advisory line when more problems exist. Placeholder: {n}. |
@@ -15710,7 +15724,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.request_prefix` | `request-` |  |  | File name start of a request (`<prefix><chat id><ext>`). |
 | `auto_rotate.request_ttl_ms` | `300000` |  | ms | A request not handled this long after it was due is never sent (it is recorded as expired), so a late job never clears a session that moved on. For an unsettled handover the same limit runs from the original request, regardless of retries. |
 | `auto_rotate.resume_kind` | `poke` |  |  | The automatic-caller kind of that prompt (the `auto` word on the session.poke row of harness_ops.toml). |
-| `auto_rotate.resume_order` | `Do now: read {path} in full, rebuild the task list from it, then go on with i...` |  |  | Added to the resume pointer of a cleared session. Placeholder: {path}. |
+| `auto_rotate.resume_order` | `Do now: read {path} and check all open orders and hard limits. On Codex, re-r...` |  |  | Added to the resume pointer of a cleared session. Placeholder: {path}. |
 | `auto_rotate.resume_orders` | `3 entries` |  |  | The resume pointer (as auto_rotate.resume_order) by role word; a role without a row uses auto_rotate.resume_order. Placeholder: {path}. |
 | `auto_rotate.resume_prompt` | `anti-hall: this session was cleared (at its context point, or on request). Co...` |  |  | The prompt that starts the new context. Placeholder: {path} (the handover). |
 | `auto_rotate.resume_prompts` | `3 entries` |  |  | The prompt that starts the new context, by role word (auto_rotate.done_roles); a role without a row, or a clear with no role on record, uses auto_rotate.resume_prompt. Placeholder: {path} (the handover). |

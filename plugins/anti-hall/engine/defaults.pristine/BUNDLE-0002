@@ -1,6 +1,314 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+burn.toml	40497	e5f7273e993132f93ed8e478b221765a25f274e4d5b1529707776ed0b98fc9cb
+# Burn breaker (GH #270): tokens spent versus outcome. The agent tracker (src/agents/signals.rs) counts the tokens an agent spent since its
+# last outcome (a commit, a finished step, a passing check, a new file) inside the waste window. Soft line: warn the agent through its
+# next tool-call context and notify the coordinator's wake feed. Hard line: the `burn-breaker` check (engine/logic/burn-breaker.js,
+# PreToolUse on every tool, subagents only) blocks the subagent's tool calls except commit, push, status, the restore class and its
+# report; a build still in flight withholds the pause (GH #458). An outcome (also a file the shell wrote, a passing check, a live probe)
+# resets the count. Every number, list, pattern and text is here (D88).
+
+[burn.sw]
+doc = "Switch agents.burnBreaker (default on): off raises no burn signal and lets the burn-breaker check allow every call."
+value = { section = "agents", key = "burnBreaker", env = "ANTIHALL_BURN_BREAKER", option = "", default = true }
+
+[burn.guard_name]
+doc = "The guard id the burn-breaker check answers to in skip.json and in its messages."
+value = "burn-breaker"
+
+[burn.summary]
+doc = "One-line description of the burn-breaker check in the generated reference."
+value = "Hold wasteful subagents at the hard burn limit. PreToolUse on every tool, subagents only: while the agent tracker holds the hard burn flag (tokens spent since the last commit, finished step, passing check or new file past burn.hard_tokens_no_outcome) blocks every call except commit (any message form, burn.heredoc), push, status, the restore class (burn.restore_bash_res), read-only inspection commands (grep, rg, ls, cat, head, tail, wc, git log/diff/show, bare or by absolute path), the Read tool and SendMessage (the report); a successful commit lifts the pause at once (PostToolUse, burn.post); an error while judging allows (GH #458)."
+
+[burn.soft_tokens_no_outcome]
+doc = "Soft line: tokens (cache reads weighted by agent_tracker.limits.cache_read_pct) spent since the last outcome, within agent_tracker.limits.waste_window_ms, at which the agent is warned and the coordinator notified. 0 = no soft line. Chosen from the 2026-10-23 incident (alerts of 1.5M to 7.7M per 30 minutes with no commit)."
+value = 1500000
+
+[burn.hard_tokens_no_outcome]
+doc = "Hard line: tokens spent since the last outcome, within the waste window, at which the subagent's tool calls are blocked (see burn.allowed_tools and burn.allowed_bash_re). 0 = no hard line."
+value = 3000000
+
+[burn.doubt]
+doc = "Classification doubt (GH #458): while a tool call of one of these classes (agent_tracker.patterns: a build waiting on or holding the build lock, or a test run, which is class `test` and spends minutes in a compile and a suite) is still in flight the agent waits on work, so the tracker withholds the pause marker; the hard flag and its nudge stay. max_ms: a call (or a background build task with no end notice yet) older than this no longer counts, so an interrupted call cannot withhold the pause for ever. Only a call in the foreground is free of a spend limit: a background build or test withholds the pause within burn.wait_hold_max_spend. metric/label/building: the counter, its label and the reason value it is counted under. In the breaker check an error while judging a call allows it (counted as burn_breaker_bypass kind=doubt)."
+value = { classes = ["build", "test"], metric = "burn_pause_withheld", label = "reason", building = "building", soft = "soft", background = "background", committed = "committed", max_ms = 2700000 }
+
+[burn.soft_hold]
+doc = "The burn episode (PR #472): it starts at the last hard outcome (progress: a commit, push, passing test or check, finished step, new file, a file the shell wrote for the first time) or when the agent is first seen. Inside a live episode a build still in flight (burn.doubt; a background one within burn.wait_hold_max_spend) or a soft outcome within hold_ms (a completed live probe, a shell write to a file already written; agent_tracker.patterns probe, shell_write) holds off the pause (the hard flag and its nudge stay). Every soft outcome and every build launch is one event of the episode; once it has had more than cap events or lasted episode_ms the pause fires whatever follows, until a hard outcome starts a new episode (a polling loop or an endless chain of builds of any pace is paused)."
+value = { hold_ms = 600000, cap = 6, episode_ms = 1800000 }
+
+[burn.wait_hold]
+doc = "Switch agents.burnHoldBackground (default on): no pause while the subagent waits on a running command, also after burn.soft_hold.episode_ms has passed: a build or test in the foreground, or a background command within burn.wait_hold_max_spend. A job counts for burn.doubt.max_ms at most and the episode's cap (burn.soft_hold.cap) still ends the hold; background commands that are no build, test, check, probe or write have the same cap of their own."
+value = { section = "agents", key = "burnHoldBackground", env = "ANTIHALL_BURN_HOLD_BACKGROUND", option = "", default = true }
+
+[burn.wait_hold_max_spend]
+doc = "Most tokens (weighted like burn.soft_tokens_no_outcome) a subagent may spend and still count as waiting on a background command, a build or test included: since that command started, and since a background command first withheld the pause after the last outcome (one allowance for chained commands). More is work, and the running command holds nothing. Applies with burn.wait_hold off too."
+value = 1500000
+
+[burn.recent_commit_setting]
+doc = "Setting agents.burnRecentCommitMinutes (default 20, 0 = off, at most 30): after a commit that changed the tree, the waste sensor's hard mark pauses nothing for this many minutes. The token line is not affected: it restarts at the commit."
+value = { section = "agents", key = "burnRecentCommitMinutes", env = "ANTIHALL_BURN_RECENT_COMMIT_MINUTES", option = "", min = 0, max = 30, default = 20 }
+
+[metric.burn_pause_withheld]
+doc = "Ticks the agent tracker held the hard burn flag but withheld the pause marker, by reason (building: a build or test still in flight; soft: a recent soft outcome within burn.soft_hold; background: waiting on a running background command (burn.wait_hold); committed: a commit within burn.recent_commit_setting, waste sensor only). The nudge still goes out (GH #458)."
+value = { kind = "counter", unit = "ticks", labels = ["reason"] }
+
+[metric.burn_breaker_paused]
+doc = "Tool calls the burn-breaker check paused, by reason (burn: the token line; waste: the waste sensor's hard mark) (GH #458)."
+value = { kind = "counter", unit = "calls", labels = ["reason"] }
+
+[metric.burn_breaker_bypass]
+doc = "Tool calls the burn-breaker check let through while the breaker held, by kind (commit: a commit or push, per call, never a lift (PR #472); restore: the restore class; lift: a successful commit's PostToolUse result removed the marker (issue #1531); report: a report write, or a report-only agent's report to its lead; send: a mesh send; dogfood: an anti-hall report (burn.dogfood_bash_re, burn.dogfood_path), never a lift; tool: an always-allowed tool; inspect: another allowed command; doubt: an error while judging, allowed) (GH #458)."
+value = { kind = "counter", unit = "calls", labels = ["kind"] }
+
+[burn.marker_dir]
+doc = "Directory under the tracker directory that holds one marker file per agent while its hard flag is up."
+value = "breaker"
+
+[burn.marker_ext]
+doc = "Extension of a marker file."
+value = ".json"
+
+[burn.marker_ttl_ms]
+doc = "A marker older than this is ignored by the check and removed by the tracker. The tracker rewrites a standing marker on every tick, so an old one means the flag is no longer being kept up (the engine stopped, or the agent left the state without clearing it): the block lifts by itself."
+value = 900000
+
+[burn.agent_field]
+doc = "Hook payload field that names a subagent; a call without it is the main session and is never blocked."
+value = "agent_id"
+
+[burn.allowed_tools]
+doc = "Tools a blocked subagent may still call: SendMessage carries its final report; Read only looks (the block message offers read-only inspection, and a paused worker needs to read a file to finish its report) and writes nothing; TaskStop only ends the agent's own background work, and ToolSearch only loads the schema of a tool (SendMessage and TaskStop may be deferred, so the way out needs it). The Skill tool is not listed (PR #1533): a context:fork skill runs in a subagent the breaker has no marker for, and a skill's `!` command lines run shell, so a skill is not read-only."
+value = ["SendMessage", "Read", "TaskStop", "ToolSearch"]
+
+[burn.report_tools]
+doc = "Tools whose write into a report path (burn.report_path_res) passes while the breaker blocks, and lifts it: writing the report is the outcome the block asks for."
+value = ["Write", "Edit"]
+
+[burn.report_path_field]
+doc = "The tool-input field that holds the path a report tool writes."
+value = "file_path"
+
+[burn.report_content_fields]
+doc = "The tool-input fields that hold the text an edit tool writes (Write content, Edit new_string, the new_string of each entry of a MultiEdit's edits). A report file lifts a pause only when what is written into it is at least agent_tracker.report_to.min_chars characters; a shorter write passes and lifts nothing."
+value = ["content", "new_string", "edits"]
+
+[burn.report_path_res]
+doc = "Where a blocked subagent may still write its report: a scratchpad directory, a reports directory, the anti-hall handover, history and progress notes. Regular expressions (Rust syntax) tested on the path; a path holding `..` never passes."
+value = [
+  '''(?:^|/)scratchpad/[^\s]+\.(?:md|txt|json|log)$''',
+  '''(?:^|/)reports?/[^\s]+\.(?:md|txt|json)$''',
+  '''(?:^|/)\.anti-hall/(?:handovers|history|progress)/[^\s]+\.md$''',
+]
+
+[burn.report_bash_re]
+doc = "The one Bash line a blocked subagent may use to write a report: `cat`, `echo` or `printf` with plain words or plain quoted strings (no file operand beyond words) and one redirect (`>` or `>>`) into one path, nothing else, on a single line (a heredoc never passes: the whole command is first screened by burn.reject_re, burn.charset_re and burn.max_cmd_chars). The path after the last `>` is checked against burn.report_path_res. Regular expression (Rust syntax)."
+value = '''^\s*(?:cat|echo|printf)(?:\s+(?:\x27[^\x27]*\x27|\x22[^\x22]*\x22|[A-Za-z0-9_.,:/@%+=-]+))+\s*>>?\s*[A-Za-z0-9_./~+-]+\s*$'''
+
+[burn.send_bash_re]
+doc = "A mesh or agents send, which a blocked subagent may always run (the escalation to the parent and every mesh send): the engine launcher (`ah-engine` or `ah-hook`, bare or under ~/.anti-hall/bin) with `mesh` or `agents`, then `send`, then plain words or plain quoted strings, on one line. No environment-variable prefix and no other path is accepted; the whole command is first screened by burn.reject_re, burn.charset_re and burn.max_cmd_chars, and a `#`, `;`, `&`, pipe or redirect outside quotes fails it (burn.forbidden_bash_re). Regular expression (Rust syntax)."
+value = '''^\s*(?:~/\.anti-hall/bin/)?ah-(?:engine|hook)\s+(?:mesh|agents)\s+send(?:\s+(?:\x27[^\x27]*\x27|\x22[^\x22]*\x22|[A-Za-z0-9_.,:/@%+=-]+))*\s*$'''
+
+[burn.dogfood_bash_re]
+doc = "An anti-hall report, which a paused subagent may always run and which never lifts the pause (an agent must always be able to report an anti-hall defect): the engine launcher (`ah-engine`, bare or under ~/.anti-hall/bin or ~/.anti-hall/ah-engine/bin) with `defect dogfood` or `defect report`, then plain words or plain quoted strings, on one line. The whole command is first screened by burn.max_cmd_chars, burn.dogfood_charset_re, burn.reject_re and burn.deny_res, and a `#`, `;`, `&`, pipe or redirect outside quotes fails it (burn.forbidden_bash_re). Counted as burn_breaker_bypass kind=dogfood. Regular expression (Rust syntax)."
+value = '''^\s*(?:~/\.anti-hall/(?:ah-engine/)?bin/)?ah-engine\s+defect\s+(?:dogfood|report)(?:\s+(?:\x27[^\x27]*\x27|\x22[^\x22]*\x22|[A-Za-z0-9_.,:/@%+=-]+))*\s*$'''
+
+[burn.dogfood_charset_re]
+doc = "The characters an anti-hall report line (burn.dogfood_bash_re) may hold: any printable character, non-ASCII too (a quoted guard message often carries a symbol), but no control character (no CR, newline, tab or NUL). Outside quotes burn.dogfood_bash_re admits plain ASCII words only. Regular expression (Rust syntax)."
+value = '''^[^\x00-\x1f\x7f]+$'''
+
+[burn.dogfood_path]
+doc = "The dogfood inbox ({home}: the home directory, {base}: paths.base_dir, {file}: defect.dogfood_file, the file `defect dogfood` appends to): a write of exactly this file by one of burn.report_tools passes while the breaker holds and never lifts it (counted as burn_breaker_bypass kind=dogfood). An anti-hall report is never paused."
+value = "{home}/{base}/{file}"
+
+[burn.bash_tools]
+doc = "Tools whose command text is checked against burn.allowed_bash_re while the breaker blocks."
+value = ["Bash"]
+
+[burn.allowed_bash_re]
+doc = "A segment of a command a blocked subagent may still run (a commit has its own strict form, burn.commit_re). Git (optionally with any number of -C <dir> options; -c is denied by burn.deny_res) followed by add, push, status, log, diff, show, rev-parse or branch; read-only GitHub status (gh pr|run|issue checks, view, status, list, diff); a compile or check (cargo build|check|clippy, optionally behind lockf <file> and nice -n N), which is a step outcome when it finishes. Regular expression (Rust syntax), tested on each segment with its quoted strings blanked."
+value = '''^\s*(?:git(?:\s+-C\s+\S+)*\s+(?:add|push|status|log|diff|show|rev-parse|branch)|gh\s+(?:pr|run|issue)\s+(?:checks|view|status|list|diff)|(?:lockf\s+\S+\s+)?(?:nice\s+-n\s+\d+\s+)?cargo\s+(?:build|check|clippy))(?:\s|$)'''
+
+[burn.rm_target_re]
+doc = "The one removal a blocked subagent may run: its own build output, `rm -rf <dir>/target` with exactly one plain path (dot-free components, no `..`, no `~`, no glob, no further argument) that ends at the end of the segment; a bare `/target` is refused. Tested on the RAW segment. Regular expression (Rust syntax)."
+value = '''^\s*rm\s+-[rf]+\s+(?:/?\.?[A-Za-z0-9_+-][A-Za-z0-9_.+-]*/)+target/?\s*$'''
+
+[burn.allowed_readonly_re]
+doc = "A read-only inspection command a blocked subagent may still run, so it can look at its state before committing: grep, egrep, fgrep, rg, ls, cat, head, tail, wc, pwd, stat, by bare name or by the absolute path of a standard system or package-manager bin directory (/usr/bin/grep, /bin/ls, /usr/local/bin/rg, /opt/homebrew/bin/rg; any other path stays refused) (judged like burn.allowed_bash_re: one segment, no pipe or redirect except burn.allowed_suffix_re, no command substitution). `file` is not listed: `file -C` writes a compiled magic file. Regular expression (Rust syntax)."
+value = '''^\s*(?:/(?:usr/(?:local/)?|opt/homebrew/)?bin/)?(?:grep|egrep|fgrep|rg|ls|cat|head|tail|wc|pwd|stat)(?:\s|$)'''
+
+[burn.deny_res]
+doc = "Options and settings that make an otherwise allowed command run another program or write a file. Each is a regular expression (Rust syntax, case-insensitive unless it says otherwise) tested on the RAW command text before any quote handling, and again on that text with its quote characters taken out (PR #1533: the shell joins the quoted parts of a word), so an option quoted whole or in part is caught too. Any match blocks the whole command: ripgrep --pre and --hostname-bin; git --output, --ext-diff, --textconv, --upload-pack, --receive-pack, --exec, --exec-path, --config-env, --open-files-in-pager and their abbreviations; git `-c` (case-sensitive; among git's own options before the subcommand, so `git log -c` and text inside a quoted message pass); the `ext::` transport."
+value = [
+  '''(?i)--(?:pre|pr|hostname[a-z-]*|ho|output|ext|ext-[a-z-]*|e|ex|exe|exec[a-z-]*|textconv|textc[a-z]*|upload[a-z-]*|up|upl[a-z]*|receive[a-z-]*|rec|rece[a-z]*|conf[a-z-]*|open-files-in-pager|op|ope[a-z-]*)(?:[=\s]|$)''',
+  '''(?-i)(?:^|&&|;)\s*git(?:\s+(?:-C\s+\S+|--?[A-Za-z][A-Za-z-]*(?:=\S+)?))*\s+-c''',
+  '''(?i)\b(?:ext|fd)::''',
+]
+
+[burn.quote_char_re]
+doc = "A quote character left in a command after its balanced quoted strings are blanked: the quotes are unbalanced, so the command is not judged and not allowed. Regular expression (Rust syntax)."
+value = '''[\x27\x22]'''
+
+[burn.allowed_cd_re]
+doc = "The other segment a blocked subagent may run: `cd <dir>` (so `cd <dir> && git ...` passes). Regular expression (Rust syntax), tested like burn.allowed_bash_re."
+value = '''^\s*cd\s+\S+\s*$'''
+
+[burn.separator_re]
+doc = "What splits a command into segments that are judged one by one: `&&` and `;`. Every segment must be allowed (burn.allowed_bash_re or burn.allowed_cd_re) for the command to pass. Regular expression (Rust syntax)."
+value = '''&&|;'''
+
+[burn.allowed_suffix_re]
+doc = "A harmless tail of a segment, removed before the segment is judged: optionally `2>&1` or `2>/dev/null` (the one redirect target that writes nothing), optionally piped into tail, head or wc with a line count or -l, or into cut with its -d, -f or -c options, each value letters, digits, `,`, `:` or `-` only (a quoted delimiter is blanked to letters first). No part of the tail can match a pipe, redirect, `;`, `&`, `$` or backtick: the tail is cut off before burn.forbidden_bash_re sees the segment (PR #1533), and the pattern is anchored at the end, so a tail with anything glued on after it is not cut at all. Any other pipe or redirect stays forbidden. Regular expression (Rust syntax)."
+value = '''(?:\s+2>(?:&1|/dev/null))?(?:\s*\|\s*(?:(?:tail|head|wc)(?:\s+-[nl]?\s*\d*)?|cut(?:\s+-[dfc]\s*[A-Za-z0-9,:-]+)+))?\s*$'''
+
+[burn.forbidden_bash_re]
+doc = "What makes an otherwise allowed segment a hidden command: a pipe, lone `&` (background), redirect, backtick, `#` (comment), newline, CR, parenthesis (a substitution, and zsh's `=(..)` and glob qualifiers, which run commands too) or brace expansion (it builds words the option rules never saw) outside quoted text. (`&&` and `;` are separators, see burn.separator_re.) Regular expression (Rust syntax), tested on each segment with its quoted strings blanked."
+value = '''[&|`<>#()\n\r]|\{[^}\s]*(?:,|\.\.)'''
+
+[burn.quoted_re]
+doc = "A quoted string (single or double; the command has no backslash, backtick or dollar by then, so a quote cannot be escaped and nothing inside expands): blanked before the separator split and the hidden-command check, so a message may hold `;` or `&`. Regular expression (Rust syntax)."
+value = '''\x27[^\x27]*\x27|\x22[^\x22]*\x22'''
+
+[burn.msg_soft]
+doc = "Soft advisory, delivered to the agent at its next tool call and to the coordinator's wake feed. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. Commit what works or finish a step soon; otherwise its tool calls will be paused."
+
+[burn.msg_soft_readonly]
+doc = "Soft advisory for a read-only role (agent_waste.relief.names in its name, launch name or launch type, or a type in edit_guard.read_only_agent_types), which has nothing to commit: the read-only twin of burn.msg_soft (T-1180). Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Report findings so far soon; otherwise its tool calls will be paused."
+
+[burn.msg_hard]
+doc = "Hard advisory, delivered to the agent and to the coordinator's wake feed. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. Its tool calls are paused except commit, push, status, restore/rollback/cleanup and its report: commit what works, report, stop."
+
+[burn.msg_hard_readonly]
+doc = "Hard advisory for a report-only agent (a read-only role, see burn.msg_soft_readonly, or one whose repositories are all clean, T-1180), which has nothing to commit: delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Its tool calls are paused except status and its report: report findings so far, stop."
+
+[burn.msg_hard_final]
+doc = "burn.msg_hard_readonly for a type in burn.final_reply_types, which can neither send nor write a report. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Its tool calls are paused except status: end now, the final reply is the report."
+
+[burn.msg_hard_withheld_readonly]
+doc = "Hard advisory of a report-only agent (burn.msg_hard_readonly) while the pause is withheld because a build is still in flight (burn.doubt): the read-only twin of burn.msg_hard_withheld. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build, test or background command is still running or it just produced output, so its tool calls are not paused yet; report findings soon."
+
+[burn.msg_hard_withheld]
+doc = "Hard advisory while the pause is withheld because a build is still in flight (burn.doubt): delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. A build, test or background command is still running or it just produced output, so its tool calls are not paused yet; commit what works soon."
+
+[burn.msg_what]
+doc = "Heading of the block. Placeholders: {tokens} the tokens spent since the last outcome."
+value = "this tool call is paused after work with no recorded outcome."
+
+[burn.msg_what_waste]
+doc = "Heading of the block when the waste sensor (agent_waste.toml) holds the hard mark rather than the token line. Placeholders: {score} the waste score (thousands of tokens per outcome unit), {hard} the hard threshold, {tokens} the tokens of the window, {reason} the sensor's own reason."
+value = "this tool call is paused after repeated work with no outcome."
+
+[burn.lift_bash_re]
+doc = "A segment that is a git commit or push (optionally with `-C <dir>`): the pass is counted as burn_breaker_bypass kind=commit. It never lifts the block (PR #472: per call, no credit); the tracker clears the marker once it sees the commit land. Regular expression (Rust syntax), tested like burn.allowed_bash_re."
+value = '''^\s*git(?:\s+-C\s+\S+)*\s+(?:commit|push)\b'''
+
+[burn.msg_why]
+doc = "Why the breaker blocks."
+value = "Tokens spent with nothing to show are wasted; parallel agents are fine."
+
+[burn.msg_instead]
+doc = "What to do instead: the exact actions that lift the block, with the allowed command forms. A commit whose directory is held in a variable earns no credit."
+value = "commit what works, naming its directory literally: `cd /path && git commit` or `git -C /path commit` (a successful commit lifts the pause at once), or save a report of the outcome and stop."
+
+[burn.msg_allowed]
+doc = "Allowed line of the block: what stays possible while the breaker holds."
+value = "git commit/add/push/status/log/diff (any `git commit -m` message with plain spaces, the heredoc form too, or `-F <file>`, each with an optional `-- <literal paths>` tail; no `git -c`), restore/rollback/revert/cleanup commands, the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd (bare or by absolute path such as /usr/bin/grep, with `2>/dev/null` or a `| head`/`| cut` tail), read-only gh checks, cargo build/check/clippy, report writes, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
+
+[burn.msg_instead_report]
+doc = "What to do instead for a report-only agent (the marker field report_only, set by the tracker: a read-only role, or nothing left to commit, T-1180): only the report, whose write or send lifts the pause. Shown whole in the block, so at most 115 characters; the places it names must be in burn.report_path_res, the length and recipient those of agent_tracker.report_to."
+value = "SendMessage your findings to `main`, or write them to reports/<name>.md; 80+ characters ends the pause."
+
+[burn.msg_allowed_report]
+doc = "Allowed line of the block for a report-only agent (burn.msg_instead_report), saved in the details: what stays possible while the breaker holds."
+value = "SendMessage (a report to your lead of at least 80 characters lifts the pause), a report written to a reports/, scratchpad/ or .anti-hall/handovers, history or progress file (lifts it too, from the same 80 characters), the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd, git status/log/diff/show, read-only gh checks, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
+
+[burn.final_reply_types]
+doc = "Launch types (the part after any plugin prefix, case-insensitive) of the role agents whose tool list holds no message or write tool (Read, Grep, Glob, Bash): their final reply is the report. A paused one is told to end now (burn.msg_instead_final, burn.msg_allowed_final, burn.msg_hard_final), never to send or write. The tracker marks the pause marker with final_reply."
+value = ["AH-reviewer", "AH-critic", "AH-auditor", "AH-investigator", "AH-verifier"]
+
+[burn.msg_instead_final]
+doc = "What to do instead for a report-only agent of a type in burn.final_reply_types (marker field final_reply): end the run, the final reply is the report. Shown whole in the block, so at most 115 characters."
+value = "end now: your final reply is the report. Give your findings so far in it."
+
+[burn.msg_allowed_final]
+doc = "Allowed line of the block for burn.msg_instead_final, saved in the details: what stays possible while the breaker holds."
+value = "your final reply, the Read tool, TaskStop, ToolSearch, read-only grep/rg/ls/cat/head/tail/wc/stat/pwd, git status/log/diff/show, read-only gh checks, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
+
+[burn.msg_override]
+doc = "How the user can lift the block (shown on the last line)."
+value = "tell the agent \"skip burn-breaker\" (or turn off agents.burnBreaker)."
+
+
+[burn.commit_re]
+doc = "The commit a blocked subagent may always run (GH #458: an allowed way out is never paused): `git [-C <dir>] commit [options] -m '<text>' [-m '<text>']...` (or `-m` at the end of a cluster of -a, -q, -s and -v: `-am`, `-qm`, `-aqm`; or double quotes), the same with `-F <path>` (a plain file path), or `--amend --no-edit`, each optionally followed by `-- <path>...` (plain literal paths: no quote, variable or glob). -n never joins a cluster: it skips the commit hooks. Options: -a/--all, -q/--quiet, -s/--signoff, -n/--no-verify, --amend, -v/--verbose (no --allow-empty: an empty commit is no outcome, PR #1533). A single-quoted <text> holds any printable character but the single quote; a double-quoted one any printable character but the double quote (a `$`, backtick and backslash never reach here: burn.reject_re), so nothing in it expands or chains. The heredoc message form is rewritten to this one first (burn.heredoc). Tested on the RAW segment. Regular expression (Rust syntax)."
+value = '''^\s*git(?:\s+-C\s+[A-Za-z0-9_./~+-]+)?\s+commit(?:\s+(?:-a|--all|-q|--quiet|-s|--signoff|-n|--no-verify|--amend|-v|--verbose))*\s+(?:-[aqsv]*m\s+(?:\x27[\x20-\x26\x28-\x7e]*\x27|\x22[\x20\x21\x23-\x7e]*\x22)(?:\s+-m\s+(?:\x27[\x20-\x26\x28-\x7e]*\x27|\x22[\x20\x21\x23-\x7e]*\x22))*|-F\s+[A-Za-z0-9_./~+-]+|--no-edit)(?:\s+--(?:\s+[A-Za-z0-9_./+@-]+)+)?\s*$'''
+
+[burn.post]
+doc = "The commit that lifts the pause at once (issue #1531): the `burn-breaker` check also runs on PostToolUse of a Bash call (dispatch.hooks_*_PostToolUse). When a flagged subagent's call was a commit (judged by the same rules as burn.exempt, kind commit) whose result is a success and which changed HEAD's tree in a real work tree outside the temp directories (agent_tracker.repo_state, the judge the tracker's commit credit uses too, PR #1533: a call that committed nothing, an empty commit, an amend that changes nothing or a scratch repository's commit lifts nothing; the commit must have been made since the call began, which PreToolUse records in a file named like the marker with start_ext), the check removes the pause marker right then, so the calls after the commit are not paused until the tracker's next tick (every 60 s). The tracker counts the commit on its next tick and raises the flag again only if the condition still holds. lift_delims: the only delimiters allowed between the commands of a lifting call (`&&`: with any other, a failed commit could still end in success); fail_flags: boolean fields of the result that mean the call did not succeed; Only positive evidence of success lifts (PR #1533; a missing exit field is no evidence, and the Codex PostToolUse result shape is unverified): an object result whose exit code (output_verify.exit_fields) is 0, or one with no exit field that holds every field of ok_fields (Claude's Bash result: its PostToolUse runs only after a success); a plain-string result with the zero-exit line ok_re (Rust syntax) and nothing fail_re matches. fail_re: for a result that is a plain string, the text that means the commit did not land (case-insensitive, Rust syntax); kind: the burn_breaker_bypass label value counted for a lift. The exit code of an object result is read from the fields of output_verify.exit_fields. A failed call (no positive evidence above, or the event fail_event, Claude's PostToolUseFailure) lifts too when its last command is a push (push_re) after the commit, HEAD's tree changed, and the call's text holds a line git prints for a failed push (T-1148: push_fail_re, Rust syntax, read in error_field, a result string, or the stream_fields of a result object; with `&&` between all commands a push that ran means the commit succeeded, and another agent's commit in the same checkout would otherwise count), unless one of interrupt_flags is set. An error text without such a line keeps the pause."
+value = { lift_delims = ["&&"], ok_fields = ["stdout", "interrupted"], ok_re = '''(?im)^\s*(?:exit code:? ?0|process exited with code 0)\s*$''', fail_flags = ["interrupted", "is_error", "isError"], fail_re = '''(?i)(?:nothing (?:added )?to commit|nothing added|^\s*(?:error|fatal):|\bexit code:? ?[1-9]|\bexited with [1-9])''', kind = "lift", start_ext = ".commit", fail_event = "PostToolUseFailure", push_re = '''^\s*git(?:\s+-C\s+\S+)*\s+push\b''', error_field = "error", stream_fields = ["stdout", "stderr"], push_fail_re = '''(?m)^(?:\s*! \[(?:remote )?(?:rejected|remote failure)\]|error: failed to push some refs|fatal: (?:No configured push destination|The current branch .* has no upstream branch|Could not read from remote repository|unable to access ))''', interrupt_flags = ["interrupted", "is_interrupt"] }
+
+[burn.heredoc]
+doc = "The heredoc commit message (`git commit -m \"$(cat <<'EOF'` newline, body lines, `EOF`, `)\"`), the form Claude workers write: open_re is the opening quote to the end of its line (a QUOTED delimiter, so the body never expands; `<<-` allowed), standing outside any quote and after nothing live_re matches (a stray quote, a comment, another redirect); the body ends at the first line that is the delimiter, and close_re must follow it. A delimiter line the shell would not accept (blanks around it) ends the body only when no exact one follows. bad_re (a control character other than tab and newline, so no CR trick) appears nowhere. The command is then judged with each message replaced by placeholder, so the commit, the chain around it and the lift follow the one-line rules; a command other than a commit that holds the placeholder is refused, since the replaced text was never judged as an argument (PR #1533). Regular expressions (Rust syntax)."
+value = { open_re = '''\x22\$\(\s*cat\s+<<-?\s*(?:\x27[A-Za-z_][A-Za-z0-9_]*\x27|\x22[A-Za-z_][A-Za-z0-9_]*\x22)[ \t]*\n''', close_re = '''^\s*\)\x22''', live_re = '''[\x27\x22#<>]''', bad_re = '''[\x00-\x08\x0b-\x1f\x7f]''', placeholder = "'heredoc message'" }
+
+[burn.shell_quotes]
+doc = "How the shell reads quotes, for the texts that may hold an escape (the commit/restore exemption, burn.exempt, and the text before a heredoc message, burn.heredoc). span_re (Rust syntax), matched left to right: a backslash escape outside quotes, a `$'..'` string, a single-quoted string (no escape in it), a double-quoted string with its escapes (PR #1533)."
+value = { span_re = '''(?s)\\.|\$\x27(?:[^\x27\\]|\\.)*\x27|\x27[^\x27]*\x27|\x22(?:[^\x22\\]|\\.)*\x22''' }
+
+[burn.shell_space]
+doc = "The white space characters the shell splits words on: space, tab, newline. A command holding any other character JavaScript calls white space (a carriage return, a no-break space, U+FEFF ...), in a commit message or a report too, is judged by no allowance and stays paused: the patterns' blank class would split there and the shell does not (PR #1533)."
+value = " \t\n"
+
+[burn.exempt]
+doc = "The commit/restore exemption (PR #472): a lone `git commit` (burn.commit_re) or restore-class command (burn.restore_bash_res) is never paused, per call and with no credit (the pause marker stays; the tracker clears it once it sees a real outcome). Burn is counted in model tokens, so a wrong exemption costs at most that one call; the raw `$`/`<<`/newline screen (burn.reject_re) does NOT apply here. The command is judged by the engine's quote- and heredoc-aware shell splitter: it must be commands joined only by chain_delims (`&&`, `;`, newline; never `||`, `|` or `&`), the last ended by one of end_delims, each a commit/restore or a command the usual rules allow on its own (git add/push/status, cd, read-only inspection), at least one a commit or restore, and once its heredoc messages (burn.heredoc) are replaced it holds no command substitution, no expansion that runs its value as shell text (expand_re: zsh `${(..)..}`, bash `${..@P}`), no escape outside quotes (burn.shell_quotes) and no redirect outside quotes in a commit or restore (redirect_re, PR #1533). Its words are then rebuilt, a word after one message_flag_re matches (the same clusters burn.commit_re reads) or any word not matching word_re replaced by placeholder, and the line is judged by burn.commit_re, else burn.restore_bash_res, with burn.deny_res and burn.restore_deny_res disqualifying. Every `git -c` is refused, whatever its key. A commit (never a restore) may carry leading environment assignments (assign_re), none matching assign_deny_re (a variable that names a command or changes what git or the shell runs: GIT_*, EDITOR, PAGER, PATH, the directories git and gpg read their configuration from, loader, shell start-up and interpreter variables; any letter case, since zsh ties `path` to PATH). Regular expressions (Rust syntax). Counted as burn_breaker_bypass kind=commit or kind=restore."
+value = { end_delims = ["end", "\n", "heredoc"], chain_delims = ["&&", ";", "\n"], redirect_re = '''[<>]''', expand_re = '''\$\{(?:\(|[^}]*@P)''', message_flag_re = '''^-[aqsv]*m$''', word_re = '''^[A-Za-z0-9_./~+@:,=%^-]+$''', placeholder = "'m'", assign_re = '''^[A-Za-z_][A-Za-z0-9_]*=''', assign_deny_re = '''(?i)^(?:GIT_[A-Z0-9_]*|EDITOR|VISUAL|PAGER|LESS|LESSOPEN|PATH|HOME|XDG_[A-Z_]*|GNUPGHOME|ZDOTDIR|SHELL|ENV|BASH_[A-Z_]*|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|IFS|LD_[A-Z_]*|DYLD_[A-Z_]*|NODE_[A-Z_]*|PYTHON[A-Z]*|PERL[A-Z0-9_]*|RUBY[A-Z]*)=''' }
+
+[burn.restore_deny_res]
+doc = "Options that disqualify a restore-class segment (it then has to pass the usual rules): an evaluate, command, file or directory option (-c, -e, -f, -C, --eval, --exec, --command, --file, --directory, --makefile), or an assignment. Regular expressions (Rust syntax) tested on the segment with quoted strings blanked."
+value = ['''(?:^|\s)(?:-[cefC]|--(?:eval|exec|command|file|directory|makefile)\S*)(?:\s|=|$)''', '''=''']
+
+[burn.restore_bash_res]
+doc = "The restore class (GH #458): a command that puts earlier state back (a device or config restore, a rollback, a revert, an undo, a teardown or cleanup, git restore/checkout --/stash pop|apply/reset/revert, or taking a temporary screen-lock PIN off a named shared device: `adb -s <serial> shell locksettings clear --old <digits>`). It is NEVER paused, whatever else it holds: a paused restore leaves live systems in test configuration. Judged first by burn.exempt (the engine shell splitter, no raw `$`/`<<` screen) on the rebuilt words of each segment; on the fallback path the command must pass the usual screen (burn.max_cmd_chars, burn.charset_re, burn.reject_re, burn.deny_res). Each regular expression (Rust syntax) is then tested per segment on the text with quoted strings blanked, anchored at the program and matching an exact single-target form (a program or script whose name holds a restore word with plain arguments, an interpreter running such a script, exactly one make target, git restore [--staged|--worktree] [--] <path>, git checkout -- <path>, stash pop|apply, revert <sha>, reset --hard with one target; burn.restore_deny_res disqualifies). It is a per-call exemption, never progress credit; an argument, an environment assignment, a quoted message or a word after `#` never qualifies (a word in a quoted message or after `#` does not count; a pipe, redirect or comment in that segment fails it), and every other segment must be allowed by the usual rules (counted as burn_breaker_bypass kind=restore)."
+value = [
+  '''(?i)^\s*(?:\.{0,2}/)?(?:[\w.-]+/)*[\w-]*(?:restore|rollback|roll-back|revert|undo|teardown|tear-down|cleanup|clean-up)[\w-]*(?:\.(?:sh|py|js|mjs))?(?:\s+[\w./@:,-]+)*\s*$''',
+  '''(?i)^\s*(?:python3?|node|bash|sh)\s+(?:\.{0,2}/)?(?:[\w.-]+/)*[\w-]*(?:restore|rollback|roll-back|revert|undo|teardown|tear-down|cleanup|clean-up)[\w-]*\.(?:py|js|mjs|sh)(?:\s+[\w./@:,-]+)*\s*$''',
+  '''(?i)^\s*make\s+[\w-]*(?:restore|rollback|roll-back|revert|undo|teardown|tear-down|cleanup|clean-up)[\w-]*\s*$''',
+  '''^\s*git(?:\s+-C\s+[\w./~-]+)?\s+(?:restore(?:\s+--(?:staged|worktree))*(?:\s+--)?\s+[\w./-]+|checkout\s+--\s+[\w./-]+|stash\s+(?:pop|apply)|revert\s+(?:--no-edit\s+)?[0-9a-f]{7,40}|reset\s+--hard(?:\s+[\w./~^@-]+)?)\s*$''',
+  '''^\s*adb\s+-s\s+[A-Za-z0-9._:-]+\s+shell\s+locksettings\s+clear\s+--old\s+[0-9]{4,16}\s*$''',
+]
+
+[burn.reject_re]
+doc = "On the inspect, report, send and fallback paths (NOT the commit/restore exemption, burn.exempt, PR #472): what rejects the whole command up front, before any quote handling: a backslash, a backtick, a dollar sign (so no `$(`, `${` or `$VAR`), a heredoc `<<`, and process substitution `<(` or `>(`. Regular expression (Rust syntax)."
+value = '''[\\`$]|<<|<\(|>\('''
+
+[burn.charset_re]
+doc = "The whole command must be this: printable ASCII only (so no CR, no newline, no tab, no NUL, no other control or non-ASCII character). Regular expression (Rust syntax)."
+value = '''^[\x20-\x7e]+$'''
+
+[burn.max_cmd_chars]
+doc = "Longest command (characters) the breaker will judge while it holds; a longer one is not allowed (bounds the work of every pattern)."
+value = 4000
+
+[burn.report_heredoc_re]
+doc = "A heredoc opener with a QUOTED delimiter (its body is inert data, nothing expands). JavaScript syntax; tested on the first line of a report-writing command that has a body; group 2 is the delimiter, which must end the body with nothing after it."
+value = '''<<-?\s*([\x27"])([A-Za-z_][A-Za-z0-9_]*)\1\s*$'''
+
+[burn.send_chain_re]
+doc = "What chains a second command onto a send line (after quoted text is blanked and a heredoc opener removed): `;`, `&`, a pipe, a backtick, `$(` or a redirect. Regular expression (Rust syntax)."
+value = '''[;&|`<>]|\$\('''
+
+[burn.send_heredoc_opener_re]
+doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regular expression (Rust syntax)."
+value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
+|AH-END
+|AH-ENTRY-0
 chain_of_command.toml	11087	f935d733beaa4ba7c2a5c07502b8c4a9f459145b28eee6b52eb980af481d4872
 # ah-engine shipped defaults for the "chain-of-command-guard" check (GH #1449, T-388): PreToolUse on Bash and on the file-edit tools.
 # Two parts, one switch (guards.chainOfCommand):
@@ -2463,1045 +2771,4 @@ value = { code_mode = "code-mode", mailbox = "mesh-mailbox", heartbeat = "heartb
 [cm.msg_stop_busy]
 doc = "A proven closer's stop (the Primary, or the agent of the workspace that spawned the worker) was refused because the worker is mid-turn or its state could not be read. {id}, {why} (the agent check's own refusal)."
 value = "worker {id} is not idle, so its tab stays open: {why} Do now: wait for its turn to end, then run `ah-engine agents stop {id}` again."
-|AH-END
-|AH-ENTRY-0
-codex_handover.toml	41444	76e02737f8caa763f235f2aeee702cd446d9004678eab4cf909d1cb4a13523d6
-# ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
-# codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
-#
-# Every pattern, message, file name, setting name and limit of these checks lives here. Regex sources use JavaScript
-# syntax (the Node hooks are the authority) and are translated by `checks::guardkit::jsre`. Format: see the header of
-# engine.toml.
-
-[codex_handover.avail_context_codex]
-doc = "The availability text for a Codex session (no Claude models, Workflow scripts or codex:codex-rescue agent type)."
-value = "Codex binary detected on PATH (per a SessionStart PATH probe). This is NECESSARY BUT NOT SUFFICIENT -- it does NOT prove Codex is authenticated or functional, only that a spawn is worth ATTEMPTING. If a nested Codex run fails or returns nothing, fall back one gpt tier down for that seat -- that check is still the real backstop no matter what this probe says. Coordinators should read ~/.anti-hall/codex-availability.json instead of re-probing."
-
-[codex_handover.avail_event]
-doc = "The hook event name in the availability advisory."
-value = "SessionStart"
-
-[codex_handover.avail_guard]
-doc = "The guard id the availability messages answer to."
-value = "codex-availability"
-
-[codex_handover.avail_told_prefix]
-doc = "Per-session record of what the availability check already told, so each state is told once."
-value = "codex-availability-told"
-
-[codex_handover.avail_note_instead]
-doc = "Advice of the unavailability warning; {tier} is where to route the review."
-value = "route correctness review to {tier} until then."
-
-[codex_handover.avail_note_what]
-doc = "Headline of the warning that Codex is unavailable; {until} is an ISO time and {reason} the recorded reason."
-value = "Codex unavailable until {until} ({reason})."
-
-[codex_handover.avail_source]
-doc = "The source recorded with a PATH probe result."
-value = "path-probe"
-
-[codex_handover.avail_summary]
-doc = "One-line description of the codex-availability check in the generated reference."
-value = "SessionStart: probes PATH for a real codex executable, records it, folds a Codex job-log usage-limit error into the quota record and tells the session."
-
-[codex_handover.avail_tier_claude]
-doc = "Where a Claude session routes review while Codex is unavailable (a flagship seat: reviews never run on Sonnet or Haiku)."
-value = "an Opus or Fable agent"
-
-[codex_handover.avail_tier_codex]
-doc = "Where a Codex session routes review while Codex is unavailable."
-value = "a lower gpt tier"
-
-[codex_handover.avail_what]
-doc = "Headline of the availability tip when the Codex binary is on PATH."
-value = "Codex binary detected on PATH (for information only; not proof it is signed in)."
-
-[codex_handover.avail_why]
-doc = "Reason line of the availability tip."
-value = "Not proof Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
-
-[codex_handover.availability_file]
-doc = "The shared Codex availability and quota file, relative to the home directory."
-value = ".anti-hall/codex-availability.json"
-
-[codex_handover.branch_prefix]
-doc = "The prefix of the branch line of `git status --porcelain --branch`."
-value = "## "
-
-[codex_handover.branch_unknown]
-doc = "The branch shown when git gives no branch line."
-value = "(unknown)"
-
-[codex_handover.cell_max]
-doc = "Longest table cell in a snapshot, in UTF-16 units."
-value = 200
-
-[codex_handover.codex_binary]
-doc = "The executable name probed on PATH."
-value = "codex"
-
-[codex_handover.codex_dir_name]
-doc = "The directory name that marks a Codex path."
-value = ".codex"
-
-[codex_handover.cooldown_default_label]
-doc = "What the quota advisory says when the outage has no end time."
-value = "(cooldown default)"
-
-[codex_handover.date_max_ms]
-doc = "The largest time a JavaScript Date holds, in milliseconds either side of the epoch."
-value = 8640000000000000
-unit = "ms"
-
-[codex_handover.default_cooldown_ms]
-doc = "How long an outage with no usable end time is assumed to last."
-value = 21600000
-unit = "ms"
-
-[codex_handover.detect_echo_min_chars]
-doc = "A line of the agent's own prompt at least this long (trimmed, in UTF-16 units) is removed from its result before the quota search, as is its JSON-escaped form: a result that quotes the brief back (a brief that mentions a quota limit) is not a quota message."
-value = 8
-
-[codex_handover.detect_scan_cap]
-doc = "How much of a Codex result is searched for a quota message, in UTF-16 units."
-value = 20000
-
-[codex_handover.detect_summary]
-doc = "One-line description of the codex-quota-detect check in the generated reference."
-value = "Advisory: records a Codex quota or rate-limit exhaustion reported by a codex:codex-rescue Agent result, once, in the shared availability file."
-
-[codex_handover.git_binary]
-doc = "The git executable the hooks run."
-value = "git"
-
-[codex_handover.git_max_buffer]
-doc = "Most output a git call may produce before it counts as failed."
-value = 1048576
-unit = "bytes"
-
-[codex_handover.git_poll_ms]
-doc = "How often a running git call is checked for completion."
-value = 2
-unit = "ms"
-
-[codex_handover.git_scrub_env]
-doc = "Git location variables removed before the identity resolver asks git, so its answer derives from the directory alone."
-value = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX"]
-
-[codex_handover.gitdir_key]
-doc = "The key of a `.git` file that names the real git directory."
-value = "gitdir:"
-
-[codex_handover.handover_plain]
-doc = "The name of the first handover of a session."
-value = "HANDOVER.md"
-
-[codex_handover.handover_prefix]
-doc = "The start of a handover file name."
-value = "HANDOVER"
-
-[codex_handover.handovers_dir]
-doc = "Where handovers and snapshots live, relative to the repository root."
-value = ".anti-hall/handovers"
-
-[codex_handover.head_none]
-doc = "The HEAD shown when the repository has no commit."
-value = "(no commits)"
-
-[codex_handover.identity_git_timeout_ms]
-doc = "Time limit of the git call that finds a superproject."
-value = 10000
-unit = "ms"
-
-[codex_handover.index_file]
-doc = "The handover index file name."
-value = "INDEX.md"
-
-[codex_handover.index_sep]
-doc = "The column separator of an INDEX.md row."
-value = "·"
-
-[codex_handover.index_seq_prefix]
-doc = "The text before the sequence number in the sequence column of an INDEX.md row."
-value = "seq "
-
-[codex_handover.job_log_suffix]
-doc = "The suffix of a Codex job log file name."
-value = ".log"
-
-[codex_handover.job_logs_dir]
-doc = "The directory of job logs inside each repository state directory."
-value = "jobs"
-
-[codex_handover.job_max_age_ms]
-doc = "Oldest job log that is scanned, by modification time."
-value = 86400000
-unit = "ms"
-
-[codex_handover.job_max_dirs]
-doc = "How many repository job directories are scanned for a usage-limit error."
-value = 20
-
-[codex_handover.job_max_files]
-doc = "How many job logs are scanned for a usage-limit error."
-value = 10
-
-[codex_handover.job_state_dir]
-doc = "Where the Codex companion keeps its background job state, relative to the home directory."
-value = ".claude/plugins/data/codex-openai-codex/state"
-
-[codex_handover.job_tail_bytes]
-doc = "How much of the end of a job log is read."
-value = 8192
-unit = "bytes"
-
-[codex_handover.judge_child_env]
-doc = "Environment variable that marks a Jev judge child process, whose hooks do nothing."
-value = "ANTIHALL_JUDGE_CHILD"
-
-[codex_handover.judge_child_on]
-doc = "Value of the judge child variable that turns the hooks into no-ops."
-value = "1"
-
-[codex_handover.max_dirty_listed]
-doc = "How many dirty files a snapshot lists."
-value = 50
-
-[codex_handover.max_message_chars]
-doc = "Longest user message a snapshot keeps whole, in UTF-16 units."
-value = 4000
-
-[codex_handover.max_submodule_hops]
-doc = "Most superproject levels the identity resolver climbs."
-value = 32
-
-[codex_handover.max_user_messages]
-doc = "How many of the last user messages a snapshot keeps."
-value = 10
-
-[codex_handover.md_suffix]
-doc = "The suffix of a handover or snapshot file name."
-value = ".md"
-
-[codex_handover.months]
-doc = "Month names, lower case, in calendar order (a date string may use the full name or its first three letters)."
-value = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
-
-[codex_handover.neg_instead]
-doc = "Advice line when no handover exists at all."
-value = "the handover skill writes under .anti-hall/handovers/; check there."
-
-[codex_handover.neg_what]
-doc = "Headline when no handover exists at all."
-value = "No session handover found under .anti-hall/handovers/."
-
-[codex_handover.neg_why]
-doc = "Reason line when no handover exists at all."
-value = "If one was written this session, it may be misplaced."
-
-[codex_handover.not_typed_re]
-doc = "JavaScript source of the user entries that are not something the user typed: harness-injected ones, and the engine's own prompt that starts a cleared session (auto_rotate.resume_prompt and resume_prompts), which can hold the clear recap."
-value = '^(<(task-notification|local-command-|system-reminder|bash-std(out|err)|command-(name|message|args))|anti-hall: this session was cleared)'
-
-[codex_handover.nudge_agent_re]
-doc = "JavaScript source (flag i) of an agent type that is a Codex agent."
-value = '^codex\b|^codex:'
-
-[codex_handover.nudge_agent_tools]
-doc = "Tool names that spawn an agent."
-value = ["Agent", "Task"]
-
-[codex_handover.nudge_allowed]
-doc = "Allowed line of the Codex nudge."
-value = "skip it if the change is trivial, already reviewed, or Codex is unavailable."
-
-[codex_handover.nudge_child_keys]
-doc = "Keys under which a transcript entry nests further entries that may hold tool calls."
-value = ["content", "message", "messages", "tool_uses", "parts"]
-
-[codex_handover.nudge_code_ext_re]
-doc = "JavaScript source (flag i) of the file names that count as code for the Codex nudge."
-value = '\.(js|jsx|mjs|cjs|ts|tsx|vue|svelte|dart|py|go|rs|java|kt|swift|c|cc|cpp|h|hpp|rb|php|cs|scala|sh|bash|sql)$'
-
-[codex_handover.nudge_codex_word]
-doc = "The word in a skill call that marks a Codex review (compared without case)."
-value = "codex"
-
-[codex_handover.nudge_edit_tools]
-doc = "Tool names whose calls count as code edits."
-value = ["Edit", "Write", "MultiEdit"]
-
-[codex_handover.nudge_guard]
-doc = "The guard id of the Codex nudge: its messages, its skip-file key and its escape hatch."
-value = "codex-nudge"
-
-[codex_handover.nudge_instead]
-doc = "Advice line of the Codex nudge."
-value = "request a Codex review of the diff."
-
-[codex_handover.nudge_jev_id]
-doc = "The Jev integration the Codex nudge consults."
-value = "codexNudgeSubstantial"
-
-[codex_handover.nudge_jev_instructions]
-doc = "The question the Codex nudge puts to Jev (a noul question; Node: the `instructions` of the codexNudgeSubstantial consult)."
-value = 'This session is about to be nudged to get an independent Codex review because it made several "substantial" code-file edits. Judge the edit summary below: are these edits genuinely substantial (logic/behavior changes worth a second-opinion review), as opposed to only comments/strings/log lines /formatting?'
-
-[codex_handover.nudge_jev_true]
-doc = "The criterion of a true answer to the Codex nudge question."
-value = "genuinely substantial — logic/behavior changed"
-
-[codex_handover.nudge_jev_false]
-doc = "The criterion of a false answer to the Codex nudge question."
-value = "trivial — only comments/strings/log lines/formatting changed"
-
-[codex_handover.nudge_jev_files]
-doc = "How many edited file names the Codex nudge question's summary lists."
-value = 20
-min = 1
-
-[codex_handover.nudge_jev_files_label]
-doc = "The first line of the Codex nudge question's summary, before the file list."
-value = "files: "
-
-[codex_handover.nudge_jev_edits_label]
-doc = "The second line of the Codex nudge question's summary, before the edit count."
-value = "edits: "
-
-[codex_handover.nudge_max]
-doc = "The most Codex nudges a session gets."
-value = 2
-
-[codex_handover.nudge_min_default]
-doc = "Edits needed before the Codex nudge fires when nothing sets the threshold."
-value = 3
-
-[codex_handover.nudge_min_env]
-doc = "Environment variable of the Codex nudge threshold."
-value = "ANTIHALL_CODEX_NUDGE_MIN"
-
-[codex_handover.nudge_min_floor]
-doc = "Lowest value the Codex nudge threshold can take (a smaller setting is raised to it)."
-value = 1
-
-[codex_handover.nudge_min_key]
-doc = "Settings key of the Codex nudge threshold (codexNudge.min)."
-value = "min"
-
-[codex_handover.nudge_more]
-doc = "Text after the listed file names when there are more."
-value = ", …"
-
-[codex_handover.nudge_names_sep]
-doc = "Separator of the file names the nudge lists."
-value = ", "
-
-[codex_handover.nudge_override]
-doc = "Override line of the Codex nudge."
-value = "set ANTIHALL_CODEX_NUDGE=off to silence"
-
-[codex_handover.nudge_section]
-doc = "Settings section of the Codex nudge threshold."
-value = "codexNudge"
-
-[codex_handover.nudge_session_hash_len]
-doc = "Length of the transcript-path hash used as the session key when a payload has no session id."
-value = 16
-
-[codex_handover.nudge_sig_sep]
-doc = "Separator of the sorted base names the nudge signature hashes."
-value = "|"
-
-[codex_handover.nudge_skill_tool]
-doc = "The tool name that invokes a skill."
-value = "Skill"
-
-[codex_handover.nudge_state_prefix]
-doc = "The start of the Codex nudge per-session state file name (and the prune stamp key)."
-value = "codex-nudge-state"
-
-[codex_handover.nudge_summary]
-doc = "One-line description of the codex-nudge check in the generated reference."
-value = "Stop: one soft nudge to get a Codex second opinion after several substantial code edits with no Codex review; defers when Jev is enabled for it."
-
-[codex_handover.nudge_tail_bytes]
-doc = "How much of the end of the transcript the Codex nudge reads."
-value = 524288
-unit = "bytes"
-
-[codex_handover.nudge_what]
-doc = "Headline of the Codex nudge; {edits} edits across {files} files, {names} the first file names and {more} the sign of more."
-value = "{edits} edits across {files} files have no Codex review."
-
-[codex_handover.nudge_why]
-doc = "Reason line of the Codex nudge."
-value = "An independent Codex review catches correctness bugs (off-by-one, races, subtle low-level bugs)."
-
-[codex_handover.ordinal_re]
-doc = "JavaScript source (flag i) of a day number with its ordinal suffix."
-value = '(\d)(?:st|nd|rd|th)\b'
-
-[codex_handover.path_separator]
-doc = "Separator of the entries of the PATH variable."
-value = ":"
-
-[codex_handover.precompact_git_timeout_ms]
-doc = "Time limit of each git call of the PreCompact snapshot."
-value = 2000
-unit = "ms"
-
-[codex_handover.precompact_guard]
-doc = "The guard id of the PreCompact snapshot (its skip-file key)."
-value = "precompact-snapshot"
-
-[codex_handover.precompact_prefix]
-doc = "The start of a PreCompact snapshot file name, through the dash before its number."
-value = "PRECOMPACT-"
-
-[codex_handover.precompact_summary]
-doc = "One-line description of the precompact-snapshot check in the generated reference."
-value = "PreCompact: refuses every auto-compact (autoHandover.refuseAutoCompact; a /compact the user types is never refused), writes a mechanical continuation snapshot (git state, task list, last user messages), and at the end of the window asks for the clear."
-
-[codex_handover.refuse_claude]
-doc = "The reason of a refused auto-compact of a Claude session."
-value = "anti-hall: auto-compact refused: the handover and a fresh context replace it."
-
-[codex_handover.refuse_agent]
-doc = "The reason of a refused auto-compact of a subagent."
-value = "anti-hall: auto-compact refused: a subagent hands back to its parent instead."
-
-[codex_handover.refuse_codex]
-doc = "What Codex shows when the check stops it before an auto-compact."
-value = "anti-hall: this session is never compacted. Write the handover if there is none yet, then type /clear: the work goes on from it."
-
-[codex_handover.prefix_continuation]
-doc = "Lead-in of the resume pointer after a clear or compaction."
-value = "A session handover was found for this continuation"
-
-[codex_handover.prefix_previous]
-doc = "Lead-in of the resume pointer at a fresh start."
-value = "A previous session left a handover"
-
-[codex_handover.projects_dir]
-doc = "The host's per-project transcript directory, relative to the home directory."
-value = ".claude/projects"
-
-[codex_handover.proto_key]
-doc = "A key whose merge into an object JavaScript treats specially; a state file holding it is left to the Node hook."
-value = "__proto__"
-
-[codex_handover.quota_default_reason]
-doc = "The reason recorded for an outage that gives none."
-value = "quota exhausted"
-
-[codex_handover.quota_event]
-doc = "The hook event name in the quota advisory."
-value = "PostToolUse"
-
-[codex_handover.quota_guard]
-doc = "The guard id the quota advisory answers to."
-value = "codex-quota"
-
-[codex_handover.quota_instead]
-doc = "Advice line of the quota advisory."
-value = "route correctness review to an Opus or Fable agent."
-
-[codex_handover.quota_re]
-doc = "JavaScript source (flag i) of the Codex quota or rate-limit exhaustion message."
-value = '\b(out of|exceed(?:ed|s)?|exhausted|hit (?:your|the)|ran out of)\b[^.\n]{0,40}\b(quota|rate limit|usage limit)\b'
-
-[codex_handover.quota_reason_chars]
-doc = "How much of a quota message is kept as its reason, in UTF-16 units."
-value = 120
-
-[codex_handover.quota_reason_max]
-doc = "Longest reason stored in the quota record, in UTF-16 units."
-value = 300
-
-[codex_handover.quota_target_words]
-doc = "Words a quota message needs; text with none of them cannot be one (compared without case)."
-value = ["quota", "rate limit", "usage limit"]
-
-[codex_handover.quota_what]
-doc = "Headline of the quota advisory; {reason} is the reason found in the result."
-value = "codex:codex-rescue reported quota exhaustion ({reason})."
-
-[codex_handover.quota_why]
-doc = "Reason line of the quota advisory; {until} is an ISO time or the cooldown label."
-value = "Recorded to ~/.anti-hall/codex-availability.json until {until}; Codex is unavailable until then."
-
-[codex_handover.rescue_re]
-doc = "JavaScript source (flag i) of the agent type of the Codex rescue seat."
-value = '^codex[:/-]?(?:codex-)?rescue$'
-
-[codex_handover.resume_stale]
-doc = "The whole resume pointer for a handover this session did not write, or that work has overtaken; {path}, {date} and {sid}. Names the path only: it never claims to replace the compaction summary."
-value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- stale/other session, reference only."
-
-[codex_handover.resume_started]
-doc = "codex_handover.resume_stale when this session's resume state names the same handover: an earlier resume of this session started from it, and work went on since. Not treated as fresh. {path}, {date} and {sid}."
-value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- this session started from it; work has gone on since, reference only."
-
-[codex_handover.inline_headings]
-doc = "The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark), in injection order: the rules first, so a cap never cuts them for the next action."
-value = ["Session rules (verbatim)", "Next action"]
-
-[codex_handover.inline_section]
-doc = "One inline section; {heading} and {body}."
-value = "## {heading}\n{body}"
-
-[codex_handover.inline_max_lines]
-doc = "The most lines of EACH inline handover section the resume injects (each section is capped on its own)."
-value = 10
-unit = "lines"
-min = 1
-
-[codex_handover.inline_max_chars]
-doc = "The most characters of EACH inline handover section the resume injects (each section is capped on its own; a cut never splits a surrogate pair)."
-value = 1500
-unit = "chars"
-min = 1
-
-[codex_handover.inline_read_bytes]
-doc = "The most bytes of the handover file the inline resume reads (a longer file is read to this and the sections found in it are used)."
-value = 65536
-unit = "bytes"
-min = 1024
-
-[codex_handover.inline_more]
-doc = "The line after inline sections cut by the caps; {path} the handover."
-value = "... (cut; the rest is in {path})"
-
-[codex_handover.resume_event]
-doc = "The hook event name in the resume advisory when the payload names none."
-value = "SessionStart"
-
-[codex_handover.resume_freshness]
-doc = "The git freshness line; {head}, {commits} and {dirty}."
-value = "Freshness (measured now): HEAD {head}; {commits} commit(s) since this handover was written (committer date after its mtime); {dirty} dirty file(s) in the working tree. Any non-zero count means the handover's git/state claims may be stale -- re-verify them before trusting them."
-
-[codex_handover.resume_git_timeout_ms]
-doc = "Time limit of each git call of the handover resume."
-value = 1500
-unit = "ms"
-
-[codex_handover.resume_guard]
-doc = "The guard id the handover resume messages answer to."
-value = "handover-resume"
-
-[codex_handover.resume_head]
-doc = "First line of the resume pointer; {prefix}, {path}, {seq_label}, {pred}, {date}, {sid} and {outcome}."
-value = "💡 anti-hall · handover-resume: {prefix}: {path} ({seq_label}{pred} | date {date} | session {sid}){outcome}"
-
-[codex_handover.resume_max_age_ms]
-doc = "Oldest handover or snapshot the resume still points at."
-value = 604800000
-unit = "ms"
-
-[codex_handover.resume_outcome]
-doc = "The outcome part of the resume pointer; {outcome}."
-value = " -- INDEX.md outcome: {outcome}"
-
-[codex_handover.resume_pred]
-doc = "The predecessor part of the resume pointer; {pred}."
-value = ", predecessor {pred}"
-
-[codex_handover.resume_sources]
-doc = "The SessionStart sources that count as a continuation (clear or compaction)."
-value = ["clear", "compact"]
-
-[codex_handover.resume_state_prefix]
-doc = "The start of the per-session resume state file name."
-value = "handover-resume-state-"
-
-[codex_handover.resume_summary]
-doc = "One-line description of the handover-resume check in the generated reference."
-value = "SessionStart: points a fresh or compacted session at the newest handover with git facts measured now."
-
-[codex_handover.resume_writer]
-doc = "The writer-kept-running line; {sid}, {min} and {iso}."
-value = "Writer kept running: session {sid} kept running {min} min after this handover was written (its transcript last wrote at {iso}) -- its Next Action may be stale; check what it did after the handover (mesh mail, workspaces, uncommitted edits) before acting on it."
-
-[codex_handover.rollout_prefix]
-doc = "The start of a Codex rollout transcript file name."
-value = "rollout-"
-
-[codex_handover.rollout_suffix]
-doc = "The end of a Codex rollout transcript file name."
-value = ".jsonl"
-
-[codex_handover.scratch_leaf]
-doc = "The scratchpad directory name inside the session directory."
-value = "scratchpad"
-
-[codex_handover.scratch_prefix]
-doc = "The start of the per-user scratchpad directory name, before the user id."
-value = "claude-"
-
-[codex_handover.seq_max_digits]
-doc = "Most digits of a handover sequence number the port reads; more is left to the Node hook."
-value = 15
-
-[codex_handover.serde_range_msg]
-doc = "Start of the error text of the engine's JSON parser for a number out of range (JavaScript parses it)."
-value = "number out of range"
-
-[codex_handover.serde_recursion_msg]
-doc = "Start of the error text of the engine's JSON parser for nesting past its limit (JavaScript parses it)."
-value = "recursion limit exceeded"
-
-[codex_handover.setting_nudge]
-doc = "Where the Codex nudge switch is read from (codexNudge.enabled, default on)."
-value = { section = "codexNudge", key = "enabled", env = "ANTIHALL_CODEX_NUDGE", option = "codex_nudge_enabled", default = true }
-
-[codex_handover.setting_precompact]
-doc = "Where the PreCompact snapshot switch is read from (maintenance.precompactSnapshot, default on)."
-value = { section = "maintenance", key = "precompactSnapshot", option = "maintenance_precompact_snapshot", default = true }
-
-[codex_handover.setting_quota_detect]
-doc = "Where the Codex quota detection switch is read from (guards.codexQuotaDetect, default on)."
-value = { section = "guards", key = "codexQuotaDetect", env = "ANTIHALL_CODEX_QUOTA_DETECT", option = "guards_codex_quota_detect", default = true }
-
-[codex_handover.setting_resume]
-doc = "Where the handover resume switch is read from (context.handoverResume, default on)."
-value = { section = "context", key = "handoverResume", option = "context_handover_resume", default = true }
-
-[codex_handover.snap_branch]
-doc = "The branch line of a snapshot."
-value = "branch: {branch}"
-
-[codex_handover.snap_clean]
-doc = "The suffix of the dirty files line when none is dirty."
-value = " (clean)"
-
-[codex_handover.snap_dirty]
-doc = "The dirty files line of a snapshot; {count} and {clean}."
-value = "dirty files: {count}{clean}"
-
-[codex_handover.snap_fence_close]
-doc = "The line that closes a quoted message."
-value = "````"
-
-[codex_handover.snap_fence_open]
-doc = "The line that opens a quoted message."
-value = "````text"
-
-[codex_handover.snap_h_custom]
-doc = "Heading of the compact instructions section of a snapshot."
-value = "## /compact instructions (verbatim)"
-
-[codex_handover.snap_h_handover]
-doc = "Heading of the newest handover section of a snapshot."
-value = "## Newest handover"
-
-[codex_handover.snap_h_messages]
-doc = "Heading of the user messages section; {count}."
-value = "## Last {count} user message(s), verbatim, oldest first"
-
-[codex_handover.snap_h_repo]
-doc = "Heading of the repository state section of a snapshot."
-value = "## Repo state"
-
-[codex_handover.snap_h_tasks]
-doc = "Heading of the task list section of a snapshot."
-value = "## Task list snapshot (from the transcript)"
-
-[codex_handover.snap_handover_found]
-doc = "The newest handover line; {path} and {modified} (an ISO time)."
-value = "{path} (modified {modified})"
-
-[codex_handover.snap_handover_none]
-doc = "The newest handover line when none exists."
-value = "none found under .anti-hall/handovers/ — no HANDOVER*.md exists for this repo"
-
-[codex_handover.snap_head]
-doc = "The HEAD line of a snapshot."
-value = "HEAD: {head}"
-
-[codex_handover.snap_indent]
-doc = "The indent of a listed dirty file."
-value = "    "
-
-[codex_handover.snap_intro]
-doc = "Explanation line of a snapshot; {trigger} is the compaction trigger."
-value = "Mechanical crash dump written by anti-hall's PreCompact hook right before compaction (trigger: {trigger}). NOT a handover: no model judgment went into it. Read it with the newest handover; the user messages below are verbatim (they may carry session rules the compact summary dropped)."
-
-[codex_handover.snap_messages_none]
-doc = "The user messages line when none was found."
-value = "none found in the readable transcript tail"
-
-[codex_handover.snap_more]
-doc = "The line after the listed dirty files when more exist; {count}."
-value = "    … +{count} more"
-
-[codex_handover.snap_msg_head]
-doc = "Heading of one user message; {i} and {ts}."
-value = "### {i}{ts}"
-
-[codex_handover.snap_other]
-doc = "Snapshot line when the handover the resume points at belongs to another session (reference only); {path} is this session's own snapshot."
-value = "Pre-compaction snapshot of this session: {path} -- git state, task-list snapshot and the last user messages, saved mechanically by anti-hall's PreCompact hook. Reference only: it matters only if this session continues the work it describes."
-
-[codex_handover.snap_newer]
-doc = "Snapshot line when the snapshot is newer than the handover; {path}."
-value = "Pre-compaction snapshot (newer than the handover): {path} -- anti-hall's PreCompact hook saved it mechanically right before compaction (git state, task-list snapshot, the last user messages verbatim). Work happened AFTER the handover was written: read this snapshot right after the handover to catch up, and carry any session rules quoted in its user messages forward."
-
-[codex_handover.snap_not_git]
-doc = "The git line of a snapshot outside a repository."
-value = "git: not a git repository (or git unavailable)"
-
-[codex_handover.snap_older]
-doc = "Snapshot line when the handover is newer; {path}."
-value = "Pre-compaction snapshot (older than the handover, which already covers it): {path} -- open it only if the handover is missing something."
-
-[codex_handover.snap_pwd]
-doc = "The working directory line of a snapshot."
-value = "pwd: {cwd}"
-
-[codex_handover.snap_table_head]
-doc = "The header row of the task table."
-value = "| id | subject | status |"
-
-[codex_handover.snap_table_row]
-doc = "One task table row; {id}, {subject} and {status}."
-value = "| {id} | {subject} | {status} |"
-
-[codex_handover.snap_table_rule]
-doc = "The rule row of the task table."
-value = "|---|---|---|"
-
-[codex_handover.snap_tasks_empty]
-doc = "The task list line for an empty list."
-value = "empty list"
-
-[codex_handover.snap_tasks_none]
-doc = "The task list line when no list could be read."
-value = "not derivable — no TodoWrite/TaskCreate/TaskUpdate calls in the readable transcript tail"
-
-[codex_handover.snap_title]
-doc = "First line of a snapshot; {session}, {n} and {now}."
-value = "# PRECOMPACT snapshot — {session} · #{n} · {now}"
-
-[codex_handover.snap_truncated]
-doc = "A message cut at the limit; {head} is what is kept and {count} how much was cut."
-value = "{head}\n[… truncated {count} chars]"
-
-[codex_handover.snap_ts_sep]
-doc = "Separator before a message timestamp."
-value = " · "
-
-[codex_handover.snaponly_instead]
-doc = "Advice line when only a snapshot exists."
-value = "Read {path} before continuing."
-
-[codex_handover.snaponly_what]
-doc = "Headline when only a snapshot exists; {written}. The path is in the order."
-value = "a snapshot exists, but no session handover was saved."
-
-[codex_handover.snaponly_why]
-doc = "Reason line when only a snapshot exists."
-value = "It holds git state, a task-list snapshot and the last user messages, which may carry dropped rules. A crash dump, not a handover."
-
-[codex_handover.state_dir]
-doc = "The per-user state directory, relative to the home directory."
-value = ".anti-hall"
-
-[codex_handover.status_deleted]
-doc = "The status that removes a task from the snapshot."
-value = "deleted"
-
-[codex_handover.status_pending]
-doc = "The status of a task that has none."
-value = "pending"
-
-[codex_handover.task_created_re]
-doc = "JavaScript source of the result text that carries a new task's number."
-value = 'Task #(\d+) created successfully'
-
-[codex_handover.task_line_words]
-doc = "Words a transcript line must contain to be parsed for the task list."
-value = ["TodoWrite", "TaskCreate", "TaskUpdate", "created successfully"]
-
-[codex_handover.tmp_default]
-doc = "The temporary directory when none of those variables is set."
-value = "/tmp"
-
-[codex_handover.tmp_env]
-doc = "Environment variables that name the temporary directory, first set one wins."
-value = ["TMPDIR", "TMP", "TEMP"]
-
-[codex_handover.tmp_roots]
-doc = "Temporary directories always searched for the session scratchpad, besides the one the environment names."
-value = ["/tmp", "/private/tmp"]
-
-[codex_handover.transcript_tail_bytes]
-doc = "How much of the end of the transcript the PreCompact snapshot reads."
-value = 1572864
-unit = "bytes"
-
-[codex_handover.trigger_unknown]
-doc = "What a snapshot records for any other trigger."
-value = "unknown-trigger"
-
-[codex_handover.triggers]
-doc = "The PreCompact trigger values a snapshot records as they are."
-value = ["manual", "auto"]
-
-[codex_handover.trigger_auto]
-doc = "The PreCompact and PostCompact trigger value of an auto-compact."
-value = "auto"
-
-[codex_handover.precompact_min_gap_ms]
-doc = "A refused auto-compact is tried again before every request: a new snapshot is written at most this often, except at the end of the window."
-value = 600000
-unit = "ms"
-min = 0
-
-[codex_handover.try_again_re]
-doc = "JavaScript source (flag i) of the usage-limit wording that names when to try again."
-value = '\btry again (?:at|after|on)?\s*([A-Za-z0-9:,+\-\/ ]{1,60})'
-
-[codex_handover.unknown_session]
-doc = "The session name used when a payload carries no usable session id."
-value = "unknown-session"
-
-[codex_handover.until_re]
-doc = "JavaScript source (flag i) of a trailing clause that names when Codex is back; the original lookahead after the terminator is written as a consumed character, which changes neither the match start nor the capture."
-value = '\b(?:until|resets?(?: at)?|resum(?:e|ing)(?: at)?|available again(?: at)?)\s+([^\n]{1,80}?)(?:[.,;](?:\s|$)|\n|$)'
-
-[codex_handover.utc_words]
-doc = "Words after a date and time that mean UTC (compared without case)."
-value = ["utc", "gmt", "z"]
-
-[codex_handover.weekdays]
-doc = "Weekday names, lower case (a date string may lead with one, full or its first three letters)."
-value = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
-
-[codex_handover.writer_grace_ms]
-doc = "How long after a handover its writer may keep writing before the resume says it kept running."
-value = 300000
-unit = "ms"
-
-[codex_handover.agent_type_keys]
-doc = "The fields of a spawn that can name the agent type, in the order they are tried."
-value = ["subagent_type", "agentType", "agent_type"]
-
-[codex_handover.argv_status]
-doc = "The git arguments that list the branch line and the dirty files for a snapshot."
-value = ["status", "--porcelain=v1", "--branch"]
-
-[codex_handover.argv_log]
-doc = "The git arguments that print the newest commit's short hash and subject."
-value = ["log", "-1", "--format=%h %s"]
-
-[codex_handover.argv_head]
-doc = "The git arguments that print the short HEAD hash."
-value = ["rev-parse", "--short", "HEAD"]
-
-[codex_handover.argv_count]
-doc = "The git arguments that count the commits since a time; {since} is epoch seconds."
-value = ["rev-list", "--count", "--since=@{since}", "HEAD"]
-
-[codex_handover.argv_porcelain]
-doc = "The git arguments that list the dirty files for the resume freshness line."
-value = ["status", "--porcelain"]
-
-[codex_handover.argv_super]
-doc = "The git arguments that print the superproject checkout of a repository; {root} is the repository."
-value = ["-C", "{root}", "rev-parse", "--show-superproject-working-tree"]
-
-[codex_handover.precompact_unsure_log_kind]
-doc = "Engine log kind of a precompact-snapshot case the engine cannot reproduce exactly, so it defers (logged, before anything is written): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_cwd (a relative working directory), local_date (a request time zone other than UTC), repo_root (a checkout the resolver cannot classify exactly), seq_digits (a PRECOMPACT sequence number longer than codex_handover.seq_max_digits)."
-value = "precompact_unsure"
-
-[codex_handover.nudge_unsure_log_kind]
-doc = "Engine log kind of a codex-nudge case the engine cannot reproduce exactly, so it defers (logged, before anything is written): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or the real home under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_transcript, relative_cwd, relative_path (a relative path with no absolute payload cwd), repo_root (a checkout the resolver cannot classify exactly), transcript_line, job_logs, quota, state_parse (a transcript line, Codex job log, quota record or nudge state only V8 reads exactly), state_big (the nudge state over script.read_max_bytes), stale_link (a stale linked nudge state file Node's sweep would unlink; the host never removes a link)."
-value = "codex_nudge_unsure"
-
-[codex_handover.tz_var]
-doc = "The environment variable that sets the time zone; a request whose value differs from this process's has its local-time conversions left to the Node hook."
-value = "TZ"
-
-[codex_handover.utc_zone_names]
-doc = "Values of the TZ variable that name UTC itself (no offset, no daylight saving): a request that sets one of these has its local date computed from the UTC clock; any other value of TZ hands the hook to Node."
-value = ["UTC", "GMT", "Etc/UTC", "Etc/GMT", "UCT", "Etc/UCT", "Zulu", "Etc/Zulu", "Universal", "Etc/Universal", "Greenwich", "Etc/Greenwich"]
-
-[codex_handover.recovery_sessions_dir]
-doc = "Codex live rollout directory relative to HOME."
-value = ".codex/sessions"
-
-[codex_handover.recovery_max_depth]
-doc = "Maximum directory depth below the Codex sessions root (year/month/day)."
-value = 3
-
-[codex_handover.recovery_tail_bytes]
-doc = "Maximum tail bytes inspected for the newest Codex rate-limit observation."
-value = 1048576
-unit = "bytes"
-
-[codex_handover.recovery_windows]
-doc = "Codex rate-limit windows checked for headroom. Every reported window must have headroom."
-value = ["primary", "secondary"]
-
-[codex_handover.recovery_limit_percent]
-doc = "Usage percentage at which a reported Codex quota window is exhausted."
-value = 100
-
-[codex_handover.recovery_completed_status]
-doc = "Completed status used by Agent wrappers and Codex companion job metadata."
-value = "completed"
-
-[codex_handover.recovery_job_suffix]
-doc = "Completed Codex companion job metadata file suffix, alongside job logs."
-value = ".json"
-
-[codex_handover.recovery_rollout_count]
-doc = "Maximum completed rollout candidates inspected for rate-limit evidence, newest first, the active transcript included."
-value = 8
-
-[codex_handover.recovery_limit_id]
-doc = "Codex account rate-limit bucket eligible to recover the shared outage."
-value = "codex"
-
-[codex_handover.recovery_failure_re]
-doc = "Failure text that prevents a foreground Codex result from recovering an outage."
-value = '(?:fail(?:ed|ure)?|error|unauthori[sz]ed|unauthenticated|authentication|not authenticated|not logged in|login required|sign.?in required|network|connection|timed? out|command not found|no such file|missing binary|not installed|turn\.failed)'
-
-[codex_handover.recovery_review_keys]
-doc = "Result fields holding the review's own text; never scanned for failure words when deciding whether a Codex result recovers an outage."
-value = ["rawOutput", "reasoningSummary", "touchedFiles"]
-
-[agent_nudge.rollout]
-doc = "Codex activity and tool protocol in 0.172–0.177. A completed item is independent of the outer exec wrapper. Only helper activities establish helper identities. File-changing tools can overtake a handover."
-value = { event = "event_msg", completed = "item_completed", item = "item", activity = "SubAgentActivity", kind = "kind", start = "started", end = "completed", interaction = "interacted", thread = "agent_thread_id", path = "agent_path", change = "FileChange", changes = "changes", moved = "move_path", command = "CommandExecution", argv = "command", cwd = "cwd", shell_flags = ["-lc", "-c"], harmless = ["Reasoning", "CollabAgentToolCall", "AgentMessage", "UserMessage", "ContextCompaction", "ImageView", "Extension", "HookPrompt", "WebSearch", "Plan"], capable = ["McpToolCall", "DynamicToolCall", "ImageGeneration"], read_only = "readOnlyHint", tool = "tool", custom = "custom_tool_call", custom_output = "custom_tool_call_output", output = "function_call_output", call_id = "call_id", result = "output", timeout = "timed_out", input = "input", wrapper = "exec", interrupt = "interrupt_agent", spawn = "spawn_agent", task = "task_name", local_shell = "local_shell_call", action = "action", cmd = "cmd", patch = "patch", count = "token_count", source = "source", limits = "rate_limits", bucket = "limit_id", percent = "used_percent", resets = "resets_at", info = "info", window = "model_context_window", total = "total_tokens" }
-
-[agent_nudge.helper_turn]
-doc = "The lead supplies the helper IDs. Look up each UUIDv7 in the rollout's date tree, allowing for the local date either side of UTC. The tracker tail and stale limits also govern helper evidence."
-value = { interrupted = "interrupted", uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$', tree = '/\d{4}/\d{2}/\d{2}$', offsets = [0, -1, 1], max_helpers = 128 }
-
-[ctxbudget.codex_inactive]
-doc = "Once per handover, name the helpers not counted because their turn history is missing or too old."
-value = "Codex helper rollout missing or inactive. Treating these helpers as stopped for clear — {ids}."
-
-[auto_rotate.codex_stall_ms]
-doc = "After this long without a clear, notify the Primary once and allow Codex to compact instead of repeatedly refusing the next request."
-value = 300000
-unit = "ms"
-
-[auto_rotate.codex_compact_markers]
-doc = "Candidate Codex compaction rows. The event type and timestamp must confirm the boundary."
-value = ["compacted", "context_compacted"]
-
-[auto_rotate.codex_stall_prefix]
-doc = "Start of a Codex rotation that needs a bounded fallback."
-value = "codex-stall-"
-
-[auto_rotate.codex_told_prefix]
-doc = "One notification receipt per chat for the last stalled interval of its thread."
-value = "codex-told-"
-
-[auto_rotate.codex_stall_message]
-doc = "Notice for the project's Primary when a Codex handover cannot lead to a clear."
-value = "Codex chat {chat} in {cwd} has not cleared after its handover order. Check the helper turns and handover. Automatic compaction is now allowed."
-
-[auto_rotate.codex_stall_signal]
-doc = "Stable signal for a Codex clear that has reached its compaction fallback."
-value = "codex_clear_stalled"
-|AH-END
-|AH-ENTRY-0
-codex_scripts.toml	4674	ed47e0dab9acf4db7ce2641f810c87c35b3cdddddb8cc1f1c9d181b2284a7164
-# ah-engine shipped defaults for the two Codex-only helper scripts as engine verbs (v1.0 lane L16): `codex-limit-status` and `codex-activate`. Format: see
-# the header of engine.toml. The logic is the plugin script `engine/logic/rules/codex-scripts.js`; the bucket fields, the usage
-# snapshot files, the account files and the snapshot-age bound it reads are the ctxbudget.* keys (ctxbudget.toml, omc_coexist.toml).
-
-[cmd.codex-limit-status]
-doc = "Print the current usage figures and whether limit conservation is active, as JSON (active, reason, weekly, fiveHour, sonnetWeekly, source, stale, resetsAt, weeklySource, weeklyAgeMs, weeklyResetsAt, readings): the Codex skill anti-hall-context-conserve runs it. Reads the configured usage snapshots and the host figure (ctxbudget.usage_host_file); a reading older than ctxbudget.usage_max_stale_ms or of a window that has reset is listed but not used; of the readings of one window the higher figure wins. The age is that of the snapshot's stamp. Conservation follows limitConserve.mode (on, off, auto) and threshold on those figures, with the account-switch guard. Read-only apart from the account-switch state file the hook keeps current. Fail-open: no usable reading is inactive. Every figure above is Claude's. `codex` (usedPercent, windowMinutes, resetsAt, ageMs, stale, source, windows) is Codex's own usage, read from the newest rate_limits record of the rollout files under the Codex home; it is left out when no such record is found, is stale when its window has reset or it is older than codex_scripts.codex_stale_ms, and never changes `active`."
-value = { args = "", read_only = true, status = "implemented" }
-
-[cmd.codex-activate]
-doc = "Write the advisory Codex activation marker ~/.anti-hall/codex-activated.json ({activatedAt, scope = the working directory}) that the anti-hall-activate skill leaves after installing the hooks; it changes no real configuration and deleting it is harmless."
-value = { args = "", read_only = false, status = "implemented" }
-
-[codex_scripts.script]
-doc = "The plugin script that holds the logic of both verbs (`script::call_fn`): its name and the entry function of each verb."
-value = { script = "rules/codex-scripts", status = "limitStatus", activate = "activate" }
-
-[codex_scripts.stale_ms]
-doc = "A weekly reading older than this is reported stale; the reading is still evaluated."
-value = 900000
-unit = "ms"
-
-[codex_scripts.reset_match_ms]
-doc = "Two usage readings belong to the same window when their reset times differ by at most this."
-value = 60000
-unit = "ms"
-
-[codex_scripts.sessions_dir]
-doc = "Codex's rollout folder under the Codex home (omc_coexist.omx_home_env, else omc_coexist.omx_codex_dir under the home directory), holding <year>/<month>/<day> folders."
-value = "sessions"
-
-[codex_scripts.rollout_prefix]
-doc = "File name prefix of a Codex rollout file."
-value = "rollout-"
-
-[codex_scripts.rollout_ext]
-doc = "File name ending of a Codex rollout file."
-value = ".jsonl"
-
-[codex_scripts.rollout_marker]
-doc = "Text a rollout line must hold to be parsed for Codex's usage figures."
-value = '"rate_limits"'
-
-[codex_scripts.rollout_limit_id]
-doc = "The limit_id of Codex's own usage limit in a rate_limits record; a record naming another is skipped."
-value = "codex"
-
-[codex_scripts.rollout_depth]
-doc = "Folder levels under the sessions folder down to a day folder (year, month, day)."
-value = 3
-min = 1
-
-[codex_scripts.rollout_day_dirs]
-doc = "Newest day folders searched for rollout files (a resumed session keeps writing into the folder of the day it began)."
-value = 7
-min = 1
-
-[codex_scripts.rollout_files]
-doc = "Most rollout files read, newest first by modification time."
-value = 12
-min = 1
-
-[codex_scripts.rollout_tail_bytes]
-doc = "Bytes read from the end of a rollout file."
-value = 131072
-min = 4096
-unit = "bytes"
-
-[codex_scripts.rollout_line_max_bytes]
-doc = "A rollout line longer than this is skipped."
-value = 65536
-min = 1024
-unit = "bytes"
-
-[codex_scripts.codex_stale_ms]
-doc = "A Codex usage record older than this is reported stale."
-value = 900000
-unit = "ms"
-
-[codex_scripts.sentinel_rel]
-doc = "The activation marker, relative to the home directory (under the state directory)."
-value = ".anti-hall/codex-activated.json"
-
-[codex_scripts.err_script]
-doc = "Printed when the plugin script cannot answer (scripts off or missing)."
-value = "{verb}: the plugin script is not available"
-
-[codex_scripts.err_write]
-doc = "Printed when the activation marker cannot be written."
-value = "codex-activate: cannot write {path}"
-
-[codex_scripts.activated_line]
-doc = "Printed after the marker was written; {path} is the file."
-value = "wrote {path}"
 |AH-END

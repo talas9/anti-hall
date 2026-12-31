@@ -1,6 +1,1558 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+ctxbudget.toml	104350	900fc5d1ab7e8d01d42ef831436efbd94e9e7d3b1292f74f27f25db40e62a913
+# ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
+# auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
+#
+# Every file name, setting name, limit and message of these checks lives here. The settings tables
+# (`ctxbudget.set_*`) describe one settings entry each: `kind` is bool, num or enum; `env` and
+# `aliases` are the environment names; `option` is the plugin option name (empty: none); `manifest_default` is the text
+# a stored plugin option must equal to count as "never touched" (the default the plugin manifest or the schema carries);
+# `default` is the schema default; `min`/`max` clamp a number, `values` lists the words of an enum. Format of the file:
+# see the header of engine.toml.
+
+# ---- shared ---------------------------------------------------------------------------------------------------
+
+[ctxbudget.judge_child_env]
+doc = "Environment variable the judge child sets to 1 so that every hook is a no-op."
+value = "ANTIHALL_JUDGE_CHILD"
+
+[ctxbudget.judge_child_on]
+doc = "The value of the judge child variable that turns the hooks into no-ops."
+value = "1"
+
+[ctxbudget.ups_empty]
+doc = "The exact stdout line of a UserPromptSubmit hook that injects nothing (an empty additionalContext), newline included."
+value = "{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":\"\"}}\n"
+
+[ctxbudget.skip_limit_conserve]
+doc = "The skip-file name of the limit-conserve-inject guard."
+value = "limit-conserve"
+
+[ctxbudget.skip_auto_handover]
+doc = "The skip-file name of the auto-handover and auto-handover-pause-nag guards."
+value = "auto-handover"
+
+[ctxbudget.skip_compact_advice]
+doc = "The skip-file name of the compact-advice-guard."
+value = "compact-advice-guard"
+
+[ctxbudget.tail_bytes]
+doc = "How many bytes of the end of a transcript the guards read."
+value = 1572864
+unit = "bytes"
+
+[ctxbudget.session_tag_max]
+doc = "Characters of a session id kept in a state file tag."
+value = 64
+
+[ctxbudget.state_root]
+doc = "The directory under the home directory that holds the guards' state files."
+value = ".anti-hall"
+
+[ctxbudget.latch_dir]
+doc = "The directory under the state root that holds the per-session auto-handover latch files."
+value = "auto-handover"
+
+[ctxbudget.pct_dir]
+doc = "The directory under the state root that holds the statusline context readings (context-pct) and the inferred-window latches."
+value = "context-pct"
+
+[ctxbudget.inferred_suffix]
+doc = "File name suffix of the inferred one-million-token window latch next to a session's context reading."
+value = ".inferred-1m.json"
+
+[ctxbudget.context_window_env]
+doc = "Environment variable that overrides the context window size, in tokens (always wins over the other window sources)."
+value = "ANTIHALL_CONTEXT_WINDOW_TOKENS"
+
+[ctxbudget.pct_source_key]
+doc = "Field of a context reading that names who wrote it. The statusline writer leaves it out (an exact reading); the hook writer (context-pct-writer, GH #1310) sets it to ctxbudget.pct_source_hook (an estimate from the transcript)."
+value = "source"
+
+[ctxbudget.pct_source_hook]
+doc = "The value of ctxbudget.pct_source_key on a reading the hook writer made."
+value = "hook"
+
+[ctxbudget.pct_hook_known_key]
+doc = "Field of a hook-written reading that says whether its window size was stated by a source (true) or guessed from the default (false)."
+value = "windowKnown"
+
+[ctxbudget.pct_hook_label_key]
+doc = "Field of a hook-written reading that names where its window size came from (env, sticky, inferred-1m or default)."
+value = "windowLabel"
+
+[ctxbudget.pct_reset_event]
+doc = "The hook event after which the hook writer drops its stored context figure (a marker with no percent): right after a compaction the transcript's newest usage row is still the pre-compact one."
+value = "PostCompact"
+
+[ctxbudget.pct_hook_interval_ms]
+doc = "Least time between two writes of the context reading by the hook writer for one session, in milliseconds. Within it the writer does not even open the transcript."
+value = 30000
+unit = "ms"
+
+[ctxbudget.pct_fresh_ms]
+doc = "How old a statusline context reading may be and still be used: when the transcript gives no usage, and by the context-pct writer to leave that reading in place."
+value = 600000
+unit = "ms"
+
+[ctxbudget.default_window]
+doc = "The context window assumed when no source states one, in tokens (the reading is then flagged as unknown)."
+value = 200000
+unit = "tokens"
+
+[ctxbudget.inferred_window]
+doc = "The window assumed once the observed usage has exceeded the default window, in tokens."
+value = 1000000
+unit = "tokens"
+
+[ctxbudget.token_count_marker]
+doc = "Substring that a Codex rollout line must hold to be parsed as a token_count reading."
+value = "token_count"
+
+[ctxbudget.compact_marker]
+doc = "The subtype of the Claude transcript's system row that marks a compaction (and the substring such a line must hold). Usage rows older than it are not a context reading."
+value = "compact_boundary"
+
+[ctxbudget.usage_marker]
+doc = "Substring that a Claude transcript line must hold to be parsed as an assistant usage reading."
+value = '"usage"'
+
+[ctxbudget.usage_iterations_key]
+doc = "The key of an assistant usage object that lists the model requests of one message (a message holding a server-tool call, such as an advisor call, reports the SUM of its main-model requests at the top level)."
+value = "iterations"
+
+[ctxbudget.usage_iteration_type_key]
+doc = "The key of one usage iteration that names its kind."
+value = "type"
+
+[ctxbudget.usage_context_iteration_types]
+doc = "The iteration kinds whose last member is the real context size of the session. The top-level usage stays the billing sum; an empty list reads the top-level fields only."
+value = ["message"]
+
+[ctxbudget.codex_usage_key]
+doc = "The key of a Codex token_count info object that holds the LAST request's usage (the context size). total_token_usage is the cumulative billing total over the whole session and passes the model's context window; it is never used to measure context."
+value = "last_token_usage"
+
+# ---- limit-conserve-inject -------------------------
+
+[ctxbudget.summary_limit_conserve]
+doc = "One-line description of the limit-conserve-inject check in the generated reference."
+value = "UserPromptSubmit: injects the limit-conservation directive while conservation is on or a usage bucket is at the threshold (account-switch guard and emit-dedupe as in Node), else an empty context; defers only what JavaScript could read differently."
+
+[ctxbudget.usage_cache]
+doc = "The OMC usage cache file, relative to the home directory."
+value = ".claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json"
+
+[ctxbudget.usage_max_stale_ms]
+doc = "Snapshot age beyond which a usage reading is unknown (GH #981: whatever its reset times say); limit conservation, the spawn stand-down and the small-edit relief do not act on it, and doctor warns."
+value = 21600000
+unit = "ms"
+
+[ctxbudget.set_limit_mode]
+doc = "The limitConserve.mode setting: force conservation on or off, or auto-detect from the usage cache."
+value = { section = "limitConserve", key = "mode", kind = "enum", values = ["auto", "on", "off"], env = "ANTIHALL_LIMIT_CONSERVE", aliases = [], option = "limit_conserve_mode", manifest_default = "auto", default = "auto" }
+
+[ctxbudget.set_limit_threshold]
+doc = "The limitConserve.threshold setting: the usage percent at which conservation starts."
+value = { section = "limitConserve", key = "threshold", kind = "num", env = "ANTIHALL_LIMIT_THRESHOLD", aliases = [], option = "limit_conserve_threshold", manifest_default = "85", default = 85, min = 1, max = 99 }
+
+[ctxbudget.set_limit_account_check]
+doc = "The limitConserve.accountCheck setting: hold a high usage reading stale after an account switch until the cache is refreshed."
+value = { section = "limitConserve", key = "accountCheck", kind = "bool", env = "ANTIHALL_LIMIT_ACCOUNT_CHECK", aliases = [], option = "", manifest_default = "", default = true }
+
+[ctxbudget.set_limit_suggest_codex]
+doc = "Limit texts name Codex (wording only)."
+value = { section = "limitConserve", key = "suggestCodex", kind = "bool", env = "ANTIHALL_LIMIT_SUGGEST_CODEX", aliases = [], option = "", manifest_default = "", default = true }
+
+[ctxbudget.claude_json]
+doc = "The host config file naming the logged-in account, relative to the host config directory (see ctxbudget.config_dir_env)."
+value = ".claude.json"
+
+[ctxbudget.config_dir_env]
+doc = "The environment variable naming the host config directory that holds ctxbudget.claude_json (an Orca profile or any other relocated config sets it). When it is unset or empty the home directory is used. Reading the home file while the session runs on another config directory reads the wrong account."
+value = "CLAUDE_CONFIG_DIR"
+
+[ctxbudget.account_field]
+doc = "The path of keys, inside ctxbudget.claude_json, of the logged-in account id (the account uuid, which changes when another account logs in)."
+value = ["oauthAccount", "accountUuid"]
+
+[ctxbudget.account_fallback_field]
+doc = "The path of keys read only when ctxbudget.account_field is absent. userID is an install id, not the account, so it is a stand-in that still changes with a relocated config."
+value = ["userID"]
+
+[ctxbudget.account_hash_len]
+doc = "How many leading hex characters of the SHA-256 of the account id are stored and compared. The raw id is never stored or logged."
+value = 16
+
+[ctxbudget.account_state_field]
+doc = "The field of a config directory's entry in the account-switch state file holding the hashed account id."
+value = "account"
+
+[ctxbudget.account_state_dirs_field]
+doc = "The field of the account-switch state file holding one entry per config directory, keyed by the leading ctxbudget.account_hash_len hex characters of the SHA-256 of the resolved config directory. One file under the home directory serves every config directory, so two sessions on different accounts never read each other's account as a switch. Migration: a state file written before this field existed (raw install id at the top level) counts as no state yet: no switch is reported and the next write replaces it with the hashed per-directory form."
+value = "dirs"
+
+[ctxbudget.account_unable_dir_relative]
+doc = "The native_unable kind logged when the config directory variable (ctxbudget.config_dir_env) holds a relative path: it resolves against an unknown directory, so no account change is assumed."
+value = "limit-conserve-inject:config_dir_relative"
+
+[ctxbudget.account_unable_dir_missing]
+doc = "The native_unable kind logged when the config directory variable (ctxbudget.config_dir_env) is set but ctxbudget.claude_json is absent there: no account change is assumed (HOME's file is not read in its place)."
+value = "limit-conserve-inject:config_dir_missing"
+
+[ctxbudget.account_state]
+doc = "The account-switch state file of limit conservation, relative to the home directory."
+value = ".anti-hall/limit-conserve-account.json"
+
+[ctxbudget.lc_bucket_pct]
+doc = "The usage-cache fields holding each bucket percent, in the order the trips are listed."
+value = ["fiveHourPercent", "weeklyPercent", "sonnetWeeklyPercent"]
+
+[ctxbudget.lc_bucket_resets]
+doc = "The usage-cache fields holding each bucket reset time, parallel to lc_bucket_pct."
+value = ["fiveHourResetsAt", "weeklyResetsAt", "sonnetWeeklyResetsAt"]
+
+[ctxbudget.lc_bucket_trip]
+doc = "The name each tripped bucket has in the directive reason, parallel to lc_bucket_pct."
+value = ["5h", "weekly", "sonnetWeekly"]
+
+[ctxbudget.lc_reason_manual]
+doc = "The directive reason when the mode setting forces conservation on."
+value = "manual-on"
+
+[ctxbudget.lc_guard]
+doc = "The guard name the limit-conservation directive carries ."
+value = "limit-conserve"
+
+[ctxbudget.lc_dedupe_key]
+doc = "The emit-dedupe key of the limit-conservation directive."
+value = "limit-conserve"
+
+[ctxbudget.lc_keepalive_turns]
+doc = "The emit-dedupe keepalive of the directive: an unchanged, delivered directive is re-sent after this many turns. 0 = state-only, never re-sent while delivered: the directive is said when conservation turns on (or its reason changes, or the context was lost) and once more, as lc_off, when it turns off."
+value = 0
+unit = "turns"
+
+[ctxbudget.lc_off]
+doc = "The line said once when limit conservation turns off (the directive was delivered earlier in this context)."
+value = "limit conservation is over; use the normal model and effort routing again."
+
+[ctxbudget.lc_what]
+doc = "The first line of the directive; {reason} is the tripped buckets joined with + (or the manual reason)."
+value = "limit conservation is active ({reason})."
+
+[ctxbudget.lc_why]
+doc = "The Why line of the directive."
+value = "Usage is near a plan limit."
+
+[ctxbudget.lc_instead]
+doc = "The start of the Do instead line of the directive (the reset clause and the downshift text follow)."
+value = "route routine execution to Codex or cheaper Claude helpers."
+
+[ctxbudget.lc_instead_no_codex]
+doc = "ctxbudget.lc_instead while limitConserve.suggestCodex is off."
+value = "route routine execution to cheaper Claude helpers."
+
+[ctxbudget.lc_resets_at]
+doc = "The reset clause when a tripped bucket states its reset time ({at}, rounded per ctxbudget.lc_reset_round)."
+value = " Defer non-urgent heavy work until reset at {at}."
+
+[ctxbudget.lc_reset_round]
+doc = "The reset time in the reset clause is rounded to the nearest `ms` (a minute) and printed as an ISO time with a whole-minute `cut` replaced by `to`: the usage API reports the reset with millisecond jitter, which would change the directive every turn and defeat emit-dedupe. A reset time that is not a date is printed as written."
+value = { ms = 60000, cut = ":00.000Z", to = "Z" }
+
+[ctxbudget.lc_resets_next]
+doc = "The reset clause when no tripped bucket states a reset time."
+value = " Defer non-urgent heavy work until the next reset."
+
+[ctxbudget.lc_downshift]
+doc = "The main-model downshift text at the end of the directive."
+value = "Main-model downshift: you cannot switch your own model (/model is a user action), so tell the user: if the main agent is on the flagship model (Claude Opus or Codex frontier category), switch to the cheaper 1M-context variant, which draws the shared pool down more slowly: Claude → Sonnet (1M context), Codex → the workhorse category's 1M-context model (slug from the live catalog; never pin one). An orchestration layer that can set the model (OMC/OMX) routes main itself. NEVER downshift to a smaller-context model; check the catalog's context window first. Keep the flagship for delegated hard-reasoning subagents and on-demand escalation."
+
+[ctxbudget.lc_downshift_no_codex]
+doc = "ctxbudget.lc_downshift while limitConserve.suggestCodex is off."
+value = "Main-model downshift: on Opus, ask the user to set Sonnet (1M context). NEVER downshift to a smaller context."
+
+[ctxbudget.ups_line]
+doc = "The stdout line of a UserPromptSubmit hook that injects {text} (already JSON-quoted), newline included."
+value = "{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":{text}}}\n"
+
+# ---- auto-handover and auto-handover-pause-nag ----------------------------------------------------------------
+
+[ctxbudget.summary_auto_handover]
+doc = "One-line description of the auto-handover check in the generated reference."
+value = "UserPromptSubmit: the threshold fire, the soft advisory, the milestone nag, the latch re-arm and the post-handover gate with its backstop, latch and inferred-window writes as in Node; defers the gate on a prompt with text (Node logs a Jev decision row there) and what JavaScript could read differently."
+
+[ctxbudget.summary_pause_nag]
+doc = "One-line description of the auto-handover-pause-nag check in the generated reference."
+value = "Stop: the Stop-side fire with the decisive good-point line, the pause nag (step, quiet window, open tasks, recent spawns, handover freshness) and the re-arm, latch writes as in Node; defers only what JavaScript could read differently."
+
+[ctxbudget.env_pct_off]
+doc = "Environment variable that, when it parses to 0, disables auto-handover outright (the one rule the settings schema cannot express)."
+value = "ANTIHALL_AUTO_HANDOVER_PCT"
+
+[ctxbudget.set_ah_enabled]
+doc = "The autoHandover.enabled setting: write an automatic handover before the context runs out."
+value = { section = "autoHandover", key = "enabled", kind = "bool", env = "", aliases = [], option = "auto_handover_enabled", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_pct]
+doc = "The autoHandover.pct setting: the share of the session's real window its context point may take, in percent. The point is the lower of this and autoHandover.maxTokens, so a 200K model hands over at 140K and a 1M model at maxTokens."
+value = { section = "autoHandover", key = "pct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_PCT", aliases = [], option = "auto_handover_pct", manifest_default = "70", default = 70, min = 1, max = 99 }
+
+[ctxbudget.set_ah_max_tokens]
+doc = "The autoHandover.maxTokens setting (GH #1442): the context point of a session on a large window, in tokens (0: only autoHandover.pct counts). The handover order, the hard stop and the clear all derive from the one point (cb.fit)."
+value = { section = "autoHandover", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_MAX_TOKENS", aliases = [], option = "auto_handover_max_tokens", manifest_default = "400000", default = 400000, min = 0 }
+
+[ctxbudget.set_ah_ws_max_tokens]
+doc = "The autoHandover.workspaceMaxTokens setting (GH #884, #1427): a lower context point for child workspaces, in tokens. 0 (the default): a child workspace has the same point as every session."
+value = { section = "autoHandover", key = "workspaceMaxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_WORKSPACE_MAX_TOKENS", aliases = [], option = "", manifest_default = "0", default = 0, min = 0 }
+
+[ctxbudget.set_ah_nag]
+doc = "The autoHandover.nag setting: remind when a handover is due."
+value = { section = "autoHandover", key = "nag", kind = "bool", env = "", aliases = [], option = "auto_handover_nag", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_nag_step]
+doc = "The autoHandover.nagStepPct setting: the context points between two nags."
+value = { section = "autoHandover", key = "nagStepPct", kind = "num", env = "", aliases = [], option = "auto_handover_nag_step_pct", manifest_default = "5", default = 5, min = 1, max = 100 }
+
+[ctxbudget.set_ah_nag_quiet]
+doc = "The autoHandover.nagQuietMin setting: the minutes between two nags at a quiet pause."
+value = { section = "autoHandover", key = "nagQuietMin", kind = "num", env = "", aliases = [], option = "auto_handover_nag_quiet_min", manifest_default = "15", default = 15, min = 1 }
+
+[ctxbudget.set_ah_pct_hooks]
+doc = "The autoHandover.contextPctFromHooks setting (GH #1310): keep the session's context reading (context-pct/<session>.json) current from the hook payloads' transcript when no fresh statusline reading exists (the host statusLine belongs to another tool). A fresh exact statusline reading is never overwritten."
+value = { section = "autoHandover", key = "contextPctFromHooks", kind = "bool", env = "", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_pretool]
+doc = "The autoHandover.preToolCheck setting enables a mid-turn check at ctxbudget.fresh_pretool_interval_ms. Orca Codex leads use their rollout. Other sessions use the stored context reading. The prompt, tool and Stop checks share one handover latch."
+value = { section = "autoHandover", key = "preToolCheck", kind = "bool", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_pretool_block]
+doc = "The autoHandover.preToolBlock setting (GH #1356 slice 2): after its finish order, a child workspace whose context is past the hard ceiling (autoHandover.preToolBlockPct) has every tool call refused except reading (ctxbudget.fresh_block_read_tools), skills and the task list (ctxbudget.fresh_block_free_tools), writing in its own handovers folder (ctxbudget.fresh_block_write_tools, ctxbudget.fresh_block_path_re), single read or commit-and-push shell commands (ctxbudget.fresh_block_shell_allow) and its done command (ctxbudget.ah_child_done_prefix), so it ends before the auto-compact. Main sessions are never blocked."
+value = { section = "autoHandover", key = "preToolBlock", kind = "bool", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_pretool_block_pct]
+doc = "The autoHandover.preToolBlockPct setting (GH #1442): the hard stop of every session, in percent of its context point (a value under 100 counts as 100). From it on autoHandover.preToolBlock refuses every tool but what the handover needs. The room above 100 lets the step in hand land and the handover be written: at a 326500-token point, 112 is about 39000 tokens, and writing one took 30000 to 40000 (real usage peaked 36000 to 55000 past the point, measured 31 Dec)."
+value = { section = "autoHandover", key = "preToolBlockPct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK_PCT", aliases = [], option = "", manifest_default = "112", default = 112, min = 50, max = 130 }
+
+[ctxbudget.set_agent_pct]
+doc = "The autoHandover.agentPct setting (GH #1442): where a subagent is told to hand back to its parent, in percent of the context point (measured on its own transcript). At the point itself its tools are refused, except its commit and its report."
+value = { section = "autoHandover", key = "agentPct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_AGENT_PCT", aliases = [], option = "", manifest_default = "90", default = 90, min = 50, max = 100 }
+
+[ctxbudget.set_refuse_compact]
+doc = "The autoHandover.refuseAutoCompact setting (GH #1442): refuse every auto-compact (PreCompact, trigger auto) of main sessions, workspaces and subagents; the handover and the clear replace it. Off: the host compacts as it likes. The context point stays below its threshold either way (ctxbudget.handover_gap_tokens). Only acts while autoHandover.enabled is on. /compact typed by the user is never refused."
+value = { section = "autoHandover", key = "refuseAutoCompact", kind = "bool", env = "ANTIHALL_AUTO_HANDOVER_REFUSE_COMPACT", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.model_windows]
+doc = "The context window of a model id, first match wins (case ignored): the real window of a session whose statusline states none. A reading above the row's window means a larger one (ctxbudget.inferred_window). Source: the model configuration page of the Claude Code docs, checked 2026-12-12."
+value = [
+  { re = '\[1m\]', tokens = 1000000 },
+  { re = '-3(?:-[0-9])?-(?:haiku|sonnet|opus)|haiku-4|sonnet-4|opus-4-(?:[0-6](?:-|$)|20)', tokens = 200000 },
+  { re = 'claude-(?:fable|mythos|opus|sonnet|haiku)-', tokens = 1000000 },
+]
+
+[ctxbudget.window_hold]
+doc = "The environment variable that holds 1M models at a smaller window, the value that turns it on and that window."
+value = { env = "CLAUDE_CODE_DISABLE_1M_CONTEXT", on = "1", tokens = 200000 }
+
+[ctxbudget.codex_limit]
+doc = "Where Codex keeps its own auto-compact limit (relative to the home directory), how to read it and how much of the file to read: the context point stays ctxbudget.handover_gap_tokens below it."
+value = { file = ".codex/config.toml", re = '^\s*model_auto_compact_token_limit\s*=\s*([0-9]+)', max_bytes = 65536 }
+
+[ctxbudget.summary_pct_writer]
+doc = "One-line description of the context-pct-writer check in the generated reference."
+value = "UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session (no percent when the window is unknown; PostCompact drops the figure); says nothing."
+
+[ctxbudget.ah_guard]
+doc = "The guard name every auto-handover message carries."
+value = "auto-handover"
+
+[ctxbudget.ah_skill_claude]
+doc = "How the Claude texts name the handover skill."
+value = "the /anti-hall:handover skill"
+
+[ctxbudget.ah_reset_claude]
+doc = "How the owner of a Claude session ends its context."
+value = "type /clear (the work goes on from the handover)"
+
+[ctxbudget.ah_reset_orca]
+doc = "How the owner of an Orca chat ends its context (ctxbudget.ah_new_chat_line)."
+value = "type /clear in the chat box, then send \"Continue from the handover\""
+
+[ctxbudget.ah_skill_codex]
+doc = "How the Codex texts name the handover skill."
+value = "the anti-hall-handover skill (pick it with /skills if it is not already loaded)"
+
+[ctxbudget.ah_reset_codex]
+doc = "How the owner of a Codex session ends its context."
+value = "type /clear (the work goes on from the handover)"
+
+[ctxbudget.ah_bloat]
+doc = "Why a large context is ended."
+value = "The larger the context, the less efficient and the more error-prone the model."
+
+[ctxbudget.set_ah_gate]
+doc = "The autoHandover.gateNewWork setting: the post-handover new-work gate."
+value = { section = "autoHandover", key = "gateNewWork", kind = "bool", env = "", aliases = [], option = "auto_handover_gate_new_work", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_gate_budget]
+doc = "The autoHandover.gateBudgetPct setting: the context points a request may use after the handover, and the backstop step."
+value = { section = "autoHandover", key = "gateBudgetPct", kind = "num", env = "", aliases = [], option = "auto_handover_gate_budget_pct", manifest_default = "5", default = 5, min = 1, max = 50 }
+
+[ctxbudget.set_ah_decisive]
+doc = "The autoHandover.decisivePrompt setting: the decisive good-point line at a Stop once the handover exists."
+value = { section = "autoHandover", key = "decisivePrompt", kind = "bool", env = "", aliases = [], option = "auto_handover_decisive_prompt", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_markers]
+doc = "The autoHandover.gateHousekeepingMarkers setting: extra comma-separated housekeeping prompt markers (a text)."
+value = { section = "autoHandover", key = "gateHousekeepingMarkers", kind = "str", env = "", aliases = [], option = "", manifest_default = "", default = "" }
+
+[ctxbudget.set_h_task_budget]
+doc = "Most active tasks the session task list may hold at a handover."
+value = { section = "handover", key = "taskListBudget", kind = "num", env = "", aliases = [], option = "", manifest_default = "12", default = 12, min = 1 }
+
+[ctxbudget.set_h_task_subject]
+doc = "Longest task subject (characters) allowed at a handover."
+value = { section = "handover", key = "taskSubjectMax", kind = "num", env = "", aliases = [], option = "", manifest_default = "60", default = 60, min = 1 }
+
+[ctxbudget.set_h_task_enforce]
+doc = "The handover.taskListEnforce setting: what happens when a created task subject is over handover.taskSubjectMax or the open-task count is over handover.taskListBudget. off = silent, advisory = one line with the numbers, block = the TaskCreate/TaskUpdate call is refused."
+value = { section = "handover", key = "taskListEnforce", kind = "enum", values = ["off", "advisory", "block"], env = "", aliases = [], option = "", manifest_default = "advisory", default = "advisory" }
+
+[ctxbudget.set_h_task_done_note]
+doc = "The handover.taskDoneNote setting: when a task is marked completed, tell the agent once, in one line, that the session's task entries are not user data: record the outcome in the named history ledger path (.anti-hall/history/<date>/<session>.md), then delete the task from the session list."
+value = { section = "handover", key = "taskDoneNote", kind = "bool", env = "", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.set_h_mem_lines]
+doc = "Most lines the MEMORY.md index may hold at a handover."
+value = { section = "handover", key = "memoryIndexMaxLines", kind = "num", env = "", aliases = [], option = "", manifest_default = "100", default = 100, min = 1 }
+
+[ctxbudget.set_h_mem_chars]
+doc = "Most characters the MEMORY.md index may hold at a handover."
+value = { section = "handover", key = "memoryIndexMaxChars", kind = "num", env = "", aliases = [], option = "", manifest_default = "12000", default = 12000, min = 1 }
+
+[ctxbudget.ah_housekeeping]
+doc = "The built-in markers (case-insensitive substrings) of a scheduled housekeeping prompt that never gets the new-work gate."
+value = ["inbox tick", "peer check", "BROADCAST bug sweep"]
+
+[ctxbudget.ah_marker_seps]
+doc = "The characters that separate the extra housekeeping markers of the setting (csvToMarkers splits on each)."
+value = [",", ":"]
+
+[ctxbudget.ah_mtime_slack_ms]
+doc = "How much older than the fire a handover file may be and still count as this arm's handover."
+value = 2000
+unit = "ms"
+
+[ctxbudget.ah_spawn_log]
+doc = "The subagent spawn log, relative to the home directory (one `<ms> <session tag>` line per spawn)."
+value = ".anti-hall/agent-spawns.log"
+
+[ctxbudget.ah_spawn_activity_ms]
+doc = "How recent a logged subagent spawn must be to hold back the pause nag (statusline phase-bar ACTIVITY_MS)."
+value = 120000
+unit = "ms"
+
+[ctxbudget.ah_freshness_grace_ms]
+doc = "How much later than the handover file the last counted work may be and the handover still count as fresh."
+value = 1000
+unit = "ms"
+
+[ctxbudget.ah_open_statuses]
+doc = "The task statuses that count as open work and hold back the pause nag."
+value = ["pending", "in_progress"]
+
+[ctxbudget.ah_task_tools]
+doc = "The tool names whose calls the open-task scan reads: the list writer, the task creator, the task updater (in that order)."
+value = ["TodoWrite", "TaskCreate", "TaskUpdate"]
+
+[ctxbudget.ah_task_id_keys]
+doc = "The input fields a task update names its task by, in order."
+value = ["taskId", "id", "task_id"]
+
+[ctxbudget.ah_default_status]
+doc = "The status a task without one has."
+value = "pending"
+
+[ctxbudget.ah_handover_dir_rel]
+doc = "The handovers directory relative to the repository, as the fire directive shows it."
+value = ".anti-hall/handovers"
+
+[ctxbudget.ah_nested_depth]
+doc = "How many folder levels below the workspace's top the search for the session's own handover in submodules and nested repositories goes (0 = the top only). It runs only when the workspace's own handovers folder holds nothing."
+value = 4
+min = 0
+
+[ctxbudget.ah_nested_max_dirs]
+doc = "The most folders that search looks into in one call; it stops there."
+value = 400
+min = 1
+
+[ctxbudget.ah_nested_skip]
+doc = "Folder names that search never enters (dependency, build and version-control folders; the handovers folder itself is looked at, never entered)."
+value = [".git", "node_modules", "target", "dist", "build", ".anti-hall", ".venv", "vendor", "Pods", ".gradle"]
+
+[ctxbudget.ah_handover_name]
+doc = "The name of a session's first handover file."
+value = "HANDOVER.md"
+
+[ctxbudget.ah_handover_name_n]
+doc = "The name of a session's n-th handover file ({n} from 2)."
+value = "HANDOVER-{n}.md"
+
+[ctxbudget.ah_what_pct]
+doc = "The fire directive's first line for a percent crossing; {pct} is the rounded percent, {label} the estimate clause."
+value = "context is at ~{pct}%{label}: write the ah handover and pause all actions."
+
+[ctxbudget.ah_what_point]
+doc = "The fire's first sentence (GH #1442, #1427). Placeholders: {usedK} and {k} (the context and the point, thousands of tokens), {key} (the setting that set the point), {label} (how the context was measured)."
+value = "context is ~{usedK}K tokens{label}, at the {k}K point of this session (set by {key}): write the ah handover and pause all actions."
+
+[ctxbudget.ah_point_keys]
+doc = "The setting each crossing names (the keys are the values of ctxbudget.ah_via_tokens, ah_via_pct and ah_via_workspace)."
+value = { tokens = "autoHandover.maxTokens", pct = "autoHandover.pct", workspace = "autoHandover.workspaceMaxTokens" }
+
+[ctxbudget.ah_label_inferred]
+doc = "The estimate clause when the window was inferred to be one million tokens."
+value = " (inferred 1M window: observed usage already exceeded the standard 200k, so this session is estimated against 1,000,000 tokens)"
+
+[ctxbudget.ah_label_estimated]
+doc = "The estimate clause for any other estimated window."
+value = " (ESTIMATED, assuming a standard 200k window; for a 1M-context session set ANTIHALL_CONTEXT_WINDOW_TOKENS or install the anti-hall statusline for an exact reading)"
+
+[ctxbudget.ah_fire_why]
+doc = "Why the handover is ordered now."
+value = "This session is never compacted: the handover carries the work, open tasks included, into a clean context."
+
+[ctxbudget.ah_fire_step1]
+doc = "The order: the handover itself. Placeholders: {skill}, {file} (ctxbudget.ah_fire_main_file or nothing)."
+value = "start no new work, agent, wait or mail reading. (1) write the handover YOURSELF following {skill} exactly (Write/Edit tool, never a subagent, never a Bash heredoc){file}; name every open task, every agent and watcher (its id, what it does, how to check or restart it) and the exact next action; "
+
+[ctxbudget.ah_fire_step1_owner]
+doc = "ctxbudget.ah_fire_step1 where only the owner can clear: the same rules in fewer words, so the whole order, closing line included, stays within guardkit.limits.order with a long handover path. Placeholders: {skill} (ctxbudget.ah_skill_short), {file} (ctxbudget.ah_fire_main_file_named or nothing)."
+value = "start no new work, agent, wait or mail reading. (1) write the handover YOURSELF per {skill} exactly (Write/Edit, no subagent or Bash heredoc){file}; name each open task, agent and watcher (id, job, check/restart), exact next action; "
+
+[ctxbudget.ah_fire_main_file_named]
+doc = "The file clause of ctxbudget.ah_fire_step1_owner: the closing line below already shows the path, so a long path is not written again."
+value = "; save at exactly the path below, own repo or workspace only"
+
+[ctxbudget.ah_skill_short]
+doc = "How ctxbudget.ah_fire_step1_owner names the handover skill, by harness."
+value = { claude = "/anti-hall:handover", codex = "anti-hall-handover (/skills)" }
+
+[ctxbudget.ah_fire_end_chat]
+doc = "The end of the order where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd, or auto_rotate.set_done off: ctxbudget.ah_done_off_cmd)."
+value = "(2) {stop}; (3) as your very last step run `{done}` (it records that the handover is saved and complete; if it refuses, do what its answer says and run it again), then do nothing else and end your turn. The session is then cleared and goes on from the handover by itself: do not ask anyone, do not start new work here."
+
+[ctxbudget.ah_fire_end_owner]
+doc = "The end of the order where only the owner can clear. Placeholder: {line} (ctxbudget.ah_clear_line)."
+value = "(2) end your reply with exactly this line, once: {line}"
+
+[ctxbudget.ah_stop_own]
+doc = "GH #1442: what a Claude session does with its own background work before its automatic clear (Orca refuses to clear a chat that still has any), shared by the order, the hard stop, the prompt note and the clear verb: agents finish, waits and commands stop. Past the hard stop the same, with the minutes left of auto_rotate.agent_wait_locked_ms. Placeholder: {min} (those minutes)."
+value = "let your agents finish (never TaskStop one before {min} min have passed; each result starts a turn: add it to the handover, run the done command again and end your turn) and stop every background wait, monitor and background command of yours with TaskStop, listing each in the handover (what it waited for, how to start it again)"
+
+[ctxbudget.ah_stop_own_now]
+doc = "The same for a session whose agents are stopped with the rest: a worker terminal, a clear asked for by hand. Placeholder: {min} (auto_rotate.agent_wait_short_ms or agent_wait_asked_ms in minutes)."
+value = "stop every background wait, monitor and background command of yours with TaskStop and list each in the handover (what it waited for, how to start it again); an agent may run on only if it ends within {min} min, else list and stop it too"
+
+[ctxbudget.ah_stop_own_all]
+doc = "ctxbudget.ah_stop_own and ah_stop_own_now once less than a minute of the agents' wait is left: nothing may run on."
+value = "stop all your background work with TaskStop, agents too, and list each in the handover (what it did or waited for, how to start it again)"
+
+[ctxbudget.ah_brief_chat]
+doc = "The visible action of the order and of the hard stop on a session the engine clears, kept short: the full text, the done command included, is in its details file."
+value = "save the handover with Edit/Write, TaskStop waits, not agents (list each), run the done command (details) alone, end your turn."
+
+[ctxbudget.ah_brief_chat_now]
+doc = "ctxbudget.ah_brief_chat for a session whose agents are stopped with the rest (ctxbudget.ah_stop_own_now)."
+value = "save the handover with Edit/Write, TaskStop your waits (list each), run the done command (details) alone, end your turn."
+
+[ctxbudget.ah_clear_line]
+doc = "The one line the owner gets where nothing can send the clear. Placeholders: {path} (the handover), {clear} (the command)."
+value = "📝 Handover saved: {path}. Type {clear} now: the work goes on from it."
+
+[ctxbudget.ah_chat_saved]
+doc = "Added to a prompt that arrives between the saved handover and the clear, on a session the engine clears. Placeholder: {stop} (ctxbudget.ah_stop_own or ah_stop_own_now)."
+value = "💡 anti-hall · auto-handover: the handover is saved and this session is cleared when the turn ends. Do now: add this request to the handover (its next action) and start nothing; {stop}; say so in one line and end your turn. The next context does it."
+
+[ctxbudget.ah_chat_owner]
+doc = "Added to a prompt that arrives after the handover of an Orca chat only its owner can move on. Placeholder: {line} (ctxbudget.ah_new_chat_line)."
+value = "💡 anti-hall · auto-handover: the handover is saved and this chat has no room left. Do now: add this request to the handover (its next action), then end your reply with exactly this line: {line}"
+
+[ctxbudget.ah_chat_gave_up]
+doc = "Added to a prompt on a session whose clear failed for good; agents that still run are named to the owner. Placeholder: {line} (ctxbudget.ah_clear_line)."
+value = "⚠️ anti-hall · auto-handover: the automatic clear failed. Do now: add this request to the handover, name any agents of yours that still run, then end your reply with exactly this line: {line}"
+
+[ctxbudget.ah_new_chat_line]
+doc = "The one line the owner of an Orca chat gets when the engine cannot clear it: after /clear in the chat box nothing runs until the next message. Placeholder: {path} (the handover)."
+value = "📝 Handover saved: {path}. Type /clear in this chat's box, then send: Continue from the handover at {path}"
+
+[ctxbudget.ah_fire_main_file]
+doc = "The clause naming the expected main handover file ({path})."
+value = "; save it at exactly {path} (this session's own repository or workspace, nowhere else)"
+
+[ctxbudget.ah_nag_what]
+doc = "The milestone nag's first line; {pct} is the rounded percent."
+value = "context is now ~{pct}% (handover already saved earlier this session)."
+
+[ctxbudget.ah_nag_instead]
+doc = "The milestone nag's instructions; {bloat} the bloat sentence, {reset} the reset commands."
+value = "remind the user to {reset}."
+
+[ctxbudget.ah_soft_what]
+doc = "The soft advisory's first line; {pct} is the rounded percent."
+value = "context looks high (~{pct}%, ESTIMATED)."
+
+[ctxbudget.ah_soft_why]
+doc = "The soft advisory's Why line."
+value = "This session's context window is unknown, so treat this as a soft heads-up."
+
+[ctxbudget.ah_soft_instead]
+doc = "The soft advisory's instructions; {bloat} the bloat sentence."
+value = "offer to save a handover."
+
+[ctxbudget.ah_pause_what]
+doc = "The pause nag's first line; {pct} is the rounded percent."
+value = "good stopping point: context is still ~{pct}% and a handover is already saved."
+
+[ctxbudget.ah_pause_instead]
+doc = "The pause nag's instructions; {bloat} the bloat sentence, {reset} the reset commands."
+value = "tell the user to {reset}."
+
+[ctxbudget.ah_clear_claude]
+doc = "The command that starts a fresh session on Claude."
+value = "/clear"
+
+[ctxbudget.ah_clear_codex]
+doc = "The command for a manual Codex clear after the handover (Codex SessionStart has a `clear` source, which resumes from it)."
+value = "/clear"
+
+[ctxbudget.ah_suffix_no_path]
+doc = "The handover path the decisive line shows when none is known."
+value = "<the HANDOVER*.md path you saved>"
+
+[ctxbudget.ah_suffix_stale]
+doc = "Added to a Stop reminder when work followed the handover. Placeholder: {line}."
+value = "\n\n⚠️ Work continued after the saved handover: refresh it now, then end your reply with exactly this line: {line}"
+
+[ctxbudget.ah_suffix_fresh]
+doc = "Added to a Stop reminder when the handover is current. Placeholder: {line}."
+value = "\n\nEnd your reply with exactly this line: {line}"
+
+[ctxbudget.compact_window_env]
+doc = "Claude Code's auto-compact window variable (tokens, clamped to the model window), read from the hook's own environment. When it, or the percent override below, puts the compaction before the model window, the post-handover budget, the backstop and the nag step are sized against that compaction point. Not used on Codex."
+value = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+[ctxbudget.compact_pct_env]
+doc = "Claude Code's auto-compact percent override (1-100, a percent of the compact window), read from the hook's own environment; see compact_window_env."
+value = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+
+[ctxbudget.compact_reserve_tokens]
+doc = "Tokens Claude Code keeps back below CLAUDE_CODE_AUTO_COMPACT_WINDOW: the host compacts at window minus this reserve, not at the window (and not at window x CLAUDE_AUTOCOMPACT_PCT_OVERRIDE). Measured from session transcripts (compact_boundary preTokens): a 300000 window compacts at a median 267630 tokens (p10 266.9k, p90 269.6k), a 550000 window at 517273, a 450000 window at 415k to 426k, so about 33.5k. Without the window variable the model window takes its place; the percent override still wins when it gives a LOWER point."
+value = 33500
+unit = "tokens"
+min = 0
+
+[ctxbudget.handover_gap_tokens]
+doc = "The context point stays at least this many tokens below the host's compaction where a setting states it (CLAUDE_CODE_AUTO_COMPACT_WINDOW, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, Codex model_auto_compact_token_limit): room for the handover, the hard stop and the rotation. Worked example, window 450000: compaction 416500, order 371500, hard stop 389000, latest rotation 406500."
+value = 45000
+unit = "tokens"
+min = 10000
+
+[ctxbudget.handover_gap_default_tokens]
+doc = "The same gap where the compaction follows from the model window alone (no such setting): a 200000 window compacts near 166500, so its order comes at 146500 at the latest and autoHandover.pct (140000) decides."
+value = 20000
+unit = "tokens"
+min = 10000
+
+[ctxbudget.clear_margin_tokens]
+doc = "The latest rotation point lies this many tokens below the host's compaction: from it on nothing holds the rotation back and the hard stop also refuses reading. The hard stop itself is at most half way from the context point to it."
+value = 10000
+unit = "tokens"
+min = 1000
+
+[ctxbudget.ah_handover_ready]
+doc = "When a saved handover counts as complete: at least min_chars long and matching next_re (it names the next action). An incomplete one is asked for again and never replaces a context. read_bytes: how much of the file is read."
+value = { min_chars = 200, next_re = 'next (action|step)', read_bytes = 262144 }
+
+[ctxbudget.ah_handover_turn_ms]
+doc = "How long after a handover nobody ordered (the owner asked for it) was saved the mail gates leave the turn alone."
+value = 120000
+unit = "ms"
+min = 1000
+
+[ctxbudget.ah_point_host]
+doc = "What the order names as the source of a point set by the host's own compaction."
+value = "the host's own compaction point"
+
+[ctxbudget.handover_min_point_pct]
+doc = "The lowest ctxbudget.handover_gap_tokens may push the context point, in percent of the host's compaction point, so a small compaction window never fires on every prompt."
+value = 50
+unit = "percent"
+min = 10
+
+[ctxbudget.ah_window_model]
+doc = "The window name in the budget label when the compaction point is unknown: the model's context window."
+value = "context window"
+
+[ctxbudget.ah_budget]
+doc = "The budget label of the gate; {b} is the budget percent, {win} the window it is a percent of, {tok} the token clause."
+value = "~{b}% of the {win}{tok}"
+
+[ctxbudget.ah_budget_tokens]
+doc = "The token clause of the budget label; {k} is the budget in thousands of tokens."
+value = " (~{k}K tokens)"
+
+[ctxbudget.ah_gate_ask_claude]
+doc = "How the gate asks on Claude."
+value = "ask the user with AskUserQuestion (two options)"
+
+[ctxbudget.ah_gate_ask_codex]
+doc = "How the gate asks on Codex."
+value = "ask the user to choose between two options"
+
+[ctxbudget.ah_gate_what]
+doc = "The gate's first line; {pct} context percent, {hp} handover percent, {budget} the budget label."
+value = "new work exceeds the post-handover budget ({budget})."
+
+[ctxbudget.ah_gate_why]
+doc = "The gate's Why line."
+value = "Before starting this request, judge YOURSELF whether it needs more than that budget."
+
+[ctxbudget.ah_gate_instead]
+doc = "The gate's instructions; {ask} how to ask, {reset} the reset commands."
+value = "ask whether to save the work for after {reset}."
+
+[ctxbudget.ah_gate_allowed]
+doc = "The gate's Allowed line."
+value = "a quick question, finishing the in-flight task the handover names, or spawning a workspace (it runs in its own context)."
+
+[ctxbudget.ah_gate_override]
+doc = "The gate's override line."
+value = "if the user has explicitly insisted on proceeding, proceed"
+
+[ctxbudget.ah_backstop_what]
+doc = "The backstop's first line; {pct} context percent, {b} budget, {hp} handover percent."
+value = "context is ~{pct}%, past the post-handover budget."
+
+[ctxbudget.ah_backstop_instead]
+doc = "The backstop's instructions; {skill} the handover skill, {reset} the reset commands."
+value = "refresh the handover with {skill}."
+
+[ctxbudget.ah_parts_sep]
+doc = "What joins the parts of one auto-handover context (backstop, gate, nag)."
+value = "\n\n"
+
+[ctxbudget.ah_via_stop_prefix]
+doc = "The prefix the Stop-side fire records in the latch's firedVia."
+value = "stop-"
+
+[ctxbudget.stop_block_line]
+doc = "The stdout line of a Stop hook that blocks with {reason} (already JSON-quoted), newline included."
+value = "{\"decision\":\"block\",\"reason\":{reason}}\n"
+
+[ctxbudget.ah_hash_tag_len]
+doc = "Hex digits of the transcript path's SHA-1 that tag a session without a usable id."
+value = 16
+
+[ctxbudget.ah_via_pct]
+doc = "The firedVia word of a percent crossing."
+value = "pct"
+
+[ctxbudget.ah_via_workspace]
+doc = "The firedVia word of a workspace context-ceiling crossing (autoHandover.workspaceMaxTokens)."
+value = "workspace"
+
+[ctxbudget.fresh_surfaces]
+doc = "The chat surface covers Claude and Codex main sessions and rotating workspace leads in Orca. A child without automatic clear finishes its work. Other main sessions get manual instructions."
+value = { child = "child", chat = "chat", other = "other" }
+
+[ctxbudget.fresh_actions]
+doc = "GH #1356: the action words of the shared freshness decision. none: under the threshold. Over it every surface writes its handover first; then finish: a child reports DONE and ends (a fresh workspace replaces it, never compacted or reused); rotate: the chat Primary is cleared by the auto_rotate job; advise: the handover advice stands (the surface has no actor that can clear it)."
+value = { none = "none", finish = "finish", rotate = "rotate", advise = "advise" }
+
+[ctxbudget.ah_why_workspace]
+doc = "The Why line of a child workspace's finish order (GH #1356; its auto-handover fire, the workspace ceiling (GH #884) or the shared threshold)."
+value = "A child workspace never compacts and never takes new scope: the Primary starts a fresh workspace from your handover."
+
+[ctxbudget.ah_instead_workspace]
+doc = "GH #1356: the instructions of a child workspace's finish order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty), {done} the done command (ctxbudget.ah_child_done_cmd)."
+value = "(1) pause all actions: commit and push what is done, start nothing more; (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) report DONE to the Primary with the handover path: `{done}`; then stop. Do not compact or clear this session and do not start new scope here."
+
+[ctxbudget.ah_child_done_cmd]
+doc = "GH #1356: the command a child runs to report DONE (the engine's done verb: sets its done gate and messages the Primary); {bin} is the shell-quoted engine binary (devswarm_role.engine_bin), {verb} the mesh verb (devswarm_role.engine_verb)."
+value = "{bin} {verb} done --summary \"handover: <path>\""
+
+[ctxbudget.ah_pause_instead_child]
+doc = "GH #1356: the pause nag's instructions in a child workspace (it has no user to tell): finish instead of stopping or compacting; {done} is the done command (ctxbudget.ah_child_done_cmd)."
+value = "this workspace is past its handover point: cut scope to the current step, refresh the handover if it is stale, report DONE to the Primary (`{done}`) and stop. Never compact or clear it."
+
+[ctxbudget.ah_reset_child]
+doc = "GH #1356: how the texts of a child workspace name the reset (its milestone nag, gate and backstop): the finish, never a compaction or clear."
+value = "write the handover, report DONE to the Primary and end this workspace (a fresh workspace continues; never compact or clear it)"
+
+[metric.context_pct_hook_writes]
+doc = "Context readings the hook writer stored (GH #1310, autoHandover.contextPctFromHooks), by the source of the figure: estimate (a Claude transcript's newest usage) or codex-transcript."
+value = { kind = "counter", unit = "writes", labels = ["source"] }
+
+[metric.auto_handover_fired]
+doc = "Auto-handover fires (the once-per-arm handover order), by via: asked (a clear asked for on demand), pct (the percent line), tokens (autoHandover.maxTokens), workspace (a workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the PreToolUse-side prefix (ctxbudget.ah_via_pretool_prefix) when fresh-pretool fired it mid-turn, or with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
+value = { kind = "counter", unit = "fires", labels = ["via"] }
+
+[ctxbudget.ah_gate_profile]
+doc = "The on-change profile (tool_advisory.profiles) of the post-handover new-work gate (GH #894)."
+value = "handover_gate"
+
+[ctxbudget.ah_via_tokens]
+doc = "The firedVia word of a token-ceiling crossing."
+value = "tokens"
+
+[ctxbudget.ah_heading_mark]
+doc = "The Markdown mark that opens a handover section heading (followed by white space)."
+value = "##"
+
+[ctxbudget.ah_jev_id]
+doc = "The Jev integration the post-handover gate consults (detached, never changes the injected text)."
+value = "postHandoverGate"
+
+[ctxbudget.ah_jev_instructions]
+doc = "The question put to Jev about the user's request; {b} is the budget percent, {win} the window it is a percent of and {tok} the token estimate text."
+value = "The session is past its auto-handover threshold and a handover is saved. Does the user's request below fit in the remaining post-handover budget of about {b}% of the {win}{tok} \u2014 e.g. a quick question, finishing the in-flight task, or spawning a separate workspace \u2014 rather than needing a fresh context?"
+
+[ctxbudget.ah_jev_tokens]
+doc = "Token estimate appended to the Jev question; {k} is thousands of tokens."
+value = " (about {k}K tokens)"
+
+[ctxbudget.ah_jev_true]
+doc = "The label of a Jev answer that the request fits."
+value = "fits in the remaining budget"
+
+[ctxbudget.ah_jev_false]
+doc = "The label of a Jev answer that the request needs more than the budget."
+value = "needs more than the remaining budget"
+
+[ctxbudget.ah_jev_state_chars]
+doc = "How much of the prompt, in UTF-16 units, the Jev question carries."
+value = 4000
+min = 100
+
+# ---- compact-advice-guard ------------------------------------------------------------------------------------
+
+[ctxbudget.summary_compact_advice]
+doc = "One-line description of the compact-advice-guard check in the generated reference."
+value = "Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); the closing /clear line (ctxbudget.ca_clear_line) is judged the same way when nobody ordered or asked for the clear, and passes when one did; defers a text with a line terminator other than LF and what JavaScript could read differently."
+
+[ctxbudget.set_compact_advice_guard]
+doc = "The guards.compactAdviceGuard setting: block a /compact recommendation made at low context or just after a compact."
+value = { section = "guards", key = "compactAdviceGuard", kind = "bool", env = "", aliases = [], option = "guards_compact_advice_guard", manifest_default = "true", default = true }
+[ctxbudget.set_ca_margin]
+doc = "The guards.compactAdviceMarginPct setting: context points below autoHandover.pct at which a /compact recommendation counts as low-context."
+value = { section = "guards", key = "compactAdviceMarginPct", kind = "num", env = "", aliases = [], option = "", manifest_default = "", default = 10, min = 0, max = 50 }
+
+[ctxbudget.set_ca_recent]
+doc = "The guards.compactAdviceRecentTurns setting: a compact boundary within this many turns makes a /compact recommendation a block (0: off)."
+value = { section = "guards", key = "compactAdviceRecentTurns", kind = "num", env = "", aliases = [], option = "guards_compact_advice_recent_turns", manifest_default = "10", default = 10, min = 0, max = 100 }
+
+[ctxbudget.ah_unsure_log_kind]
+doc = "Engine log kind of an auto-handover, auto-handover-pause-nag or limit-conserve-inject case the engine cannot reproduce exactly, so it is decided on the stated stand-in (logged and counted as native_unable): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_transcript, relative_cwd (a relative path with no absolute payload cwd: Node resolves it against its own directory), local_date (a request time zone other than UTC), repo_root (a checkout the resolver cannot classify exactly), fresh_line, fresh_timestamp, fresh_path (a transcript line or work timestamp only V8 reads, a relative written path with no cwd), handover_big, spawn_log_big, usage_big, claude_json_big, config_dir_relative, config_dir_missing, account_big (a file over script.read_max_bytes), task_line (a task line only V8 parses), resets_object (a reset time that is an object: V8's legacy date parser reads its text), dedupe_unsure (an emit-dedupe transcript timestamp only V8 reads)."
+value = "ctxbudget_unsure"
+
+[ctxbudget.ca_unsure_log_kind]
+doc = "Engine log kind of a compact-advice-guard Stop decided without Node's exact reading. Deferred (the justified failure paths of a blocking guard, never weaker than Node): home_relative (a HOME that is set but relative or empty: libuv takes it as it is and Node resolves every state path against its own process directory), relative_transcript (a relative transcript path with no absolute payload cwd), transcript_line (a transcript line the interpreter cannot parse as V8 does), compact_timestamp (the latch comparison needs a compact boundary time that neither jx.isoMs nor jx.dateParse reads). Allowed, as the Node hook ends with an error that never blocks: home_none (neither HOME nor the passwd entry gives a home), home_test_guard (the real home under a spawn_ctx.test_markers variable), refused as the test-home guard does)."
+value = "compact_advice_unsure"
+
+[ctxbudget.ca_guard]
+doc = "The guard name of the compact-advice block."
+value = "compact-advice-guard"
+
+[ctxbudget.ca_state_dir]
+doc = "The directory under the state root that holds the once-per-declaration records of the compact-advice guard."
+value = "compact-advice"
+
+[ctxbudget.ca_tokens_vias]
+doc = "The firedVia words of a token-ceiling fire, whose SAFE declaration is allowed even at a low percent."
+value = ["tokens", "stop-tokens"]
+
+[ctxbudget.ca_what]
+doc = "The block's first line; {phrase} is the recommendation, {why} the reasons."
+value = 'your reply recommends compacting ("{phrase}") but {why}.'
+
+[ctxbudget.ca_why_pct]
+doc = "The reason when the context is known; {pct} rounded, {threshold} the auto-handover threshold."
+value = "context is {pct}% (auto-handover threshold {threshold}%)"
+
+[ctxbudget.ca_why_unknown]
+doc = "The reason when the context is unknown."
+value = "context % is unknown"
+
+[ctxbudget.ca_recent_now]
+doc = "The reason when a compact happened in this very turn."
+value = "a compact happened earlier in this turn"
+
+[ctxbudget.ca_recent_one]
+doc = "The reason when a compact happened one turn ago ({n})."
+value = "a compact happened {n} turn ago"
+
+[ctxbudget.ca_recent_n]
+doc = "The reason when a compact happened {n} turns ago."
+value = "a compact happened {n} turns ago"
+
+[ctxbudget.ca_why_join]
+doc = "What joins the reasons."
+value = ", and "
+
+[ctxbudget.ca_why]
+doc = "The block's Why line."
+value = '"No background agents running" is not enough; only the auto-handover threshold directive (or high context) justifies a SAFE TO COMPACT line.'
+
+[ctxbudget.ca_instead]
+doc = "The block's instructions; {ctx} is the context clause."
+value = "retract the compact advice and continue."
+
+[ctxbudget.ca_ctx_pct]
+doc = "The context clause of the instructions when the percent is known ({pct} rounded)."
+value = "{pct}%"
+
+[ctxbudget.ca_ctx_low]
+doc = "The context clause of the instructions when the percent is unknown."
+value = "low"
+
+[ctxbudget.ca_clear_line]
+doc = "The closing line of a handover that ends the context (ctxbudget.ah_clear_line and ah_new_chat_line), as a pattern read line by line in a reply whose quoted and fenced parts are blanked. A reply holding it passes when the engine orders that line itself (latched order, recorded request, or a session at its context point); otherwise it is judged like compact advice."
+value = '^[^\w\n]*Handover saved[*_]*:[^\n]*\bType[ \t]+/clear\b'
+
+[ctxbudget.ca_clear_needs]
+doc = "Text that every ca_clear_line match holds (lower case): the cheap first test."
+value = "handover saved"
+
+[ctxbudget.ca_clear_phrase]
+doc = "How the block messages quote the closing line."
+value = "Handover saved ... Type /clear"
+
+[ctxbudget.ca_clear_what]
+doc = "The block's first line for an unordered closing /clear line; {phrase} is the quote, {why} the reasons."
+value = 'your reply tells the owner to clear ("{phrase}") but {why}.'
+
+[ctxbudget.ca_clear_why]
+doc = "The Why line of that block."
+value = "Nobody ordered or asked for this clear, and only the auto-handover threshold (or high context) justifies one unasked."
+
+[ctxbudget.ca_clear_instead]
+doc = "The instructions of that block."
+value = "retract it with a line that starts with RETRACT, say the handover is saved, and continue."
+
+[ctxbudget.hb_done_statuses]
+doc = "Task statuses that count as finished: a finished task still in the session task list at a restart-ready declaration is over budget."
+value = ["completed", "deleted"]
+
+[ctxbudget.hb_mem_dir]
+doc = "The directory beside the session transcript that holds the project's memory files."
+value = "memory"
+
+[ctxbudget.hb_mem_file]
+doc = "The memory index file inside hb_mem_dir."
+value = "MEMORY.md"
+
+[ctxbudget.hb_tasks_over]
+doc = "Reason: the session task list holds {n} active tasks, more than the {max} budget (handover.taskListBudget)."
+value = "the task list holds {n} active tasks (budget {max})"
+
+[ctxbudget.hb_tasks_done]
+doc = "Reason: {n} finished tasks are still in the session task list."
+value = "{n} finished tasks are still in the task list"
+
+[ctxbudget.hb_subjects_over]
+doc = "Reason: {n} task subjects are longer than {max} characters (handover.taskSubjectMax)."
+value = "{n} task subjects exceed {max} characters"
+
+[ctxbudget.hb_mem_lines_over]
+doc = "Reason: the MEMORY.md index has {n} lines, more than {max} (handover.memoryIndexMaxLines)."
+value = "the MEMORY.md index has {n} lines (budget {max})"
+
+[ctxbudget.hb_mem_chars_over]
+doc = "Reason: the MEMORY.md index has {n} characters, more than {max} (handover.memoryIndexMaxChars)."
+value = "the MEMORY.md index has {n} characters (budget {max})"
+
+[ctxbudget.hb_what]
+doc = "The first line of the handover-budget block; {phrase} is the declaration, {why} the breaches."
+value = 'your reply declares ready to compact/restart ("{phrase}") but the handover is not consolidated: {why}.'
+
+[ctxbudget.hb_why]
+doc = "The Why line of the handover-budget block."
+value = "A restart-ready declaration needs a consolidated task list and memory index."
+
+[ctxbudget.hb_instead]
+doc = "The instructions of the handover-budget block."
+value = "consolidate the task list and the MEMORY.md index within the budgets (handover skill, step 3), then declare again."
+
+[ctxbudget.advice_needs_safe]
+doc = "Words that, together with the word safe, can form a compact recommendation (safe to compact, safe to /clear, safe for a reset or /new); a final text with none of the pairs holds no recommendation."
+value = ["compact", "/clear", "reset", "/new"]
+
+[ctxbudget.advice_safe_word]
+doc = "The word that opens the safe-to and safe-for recommendation wordings."
+value = "safe"
+
+[ctxbudget.advice_slash_compact]
+doc = "The slash command whose mention alone can be a recommendation (run /compact, a standalone /compact line)."
+value = "/compact"
+
+[ctxbudget.advice_good_word]
+doc = "The word that opens the good-point-to recommendation wording."
+value = "good"
+
+[ctxbudget.advice_needs_good]
+doc = "Words that, together with the word good, can form a good-point-to recommendation (good point to compact, /clear or /new)."
+value = ["compact", "clear", "/new"]
+
+[ctxbudget.advice_prefilter]
+doc = "Substrings whose absence from the whole transcript tail (and from every unicode escape) proves that no assistant text of it can hold a compact recommendation."
+value = ["compact", "clear", "reset", "/new"]
+
+# ---- quiet mode (GH #958 (b)): no stopping-point, /compact or /clear advice while the session must keep working ----
+# While the machine-wide AFK flag or the session's no-stop state (afk.toml) is on, or the session has an open task, a context warning is
+# never "reach a good stopping point" and never advises /compact or /clear (auto-compact is refused, GH #1442). The one message left is the
+# refresh nudge: update the handover with what changed, sent only when the saved handover is older than the last task or milestone change.
+
+[ctxbudget.refresh_stale_ms]
+doc = "How much older than the session's last task-store or progress-file change the saved handover must be before the refresh nudge is sent (a handover with no newer change is current). 0 = any newer change."
+value = 300000
+unit = "ms"
+min = 0
+max = 86400000
+
+[ctxbudget.refresh_interval_ms]
+doc = "Least time between two refresh nudges of one session (the nudge is an order, so it is not repeated while the model is on it)."
+value = 900000
+unit = "ms"
+min = 0
+max = 86400000
+
+[ctxbudget.refresh_what]
+doc = "The refresh nudge's first line; {pct} is the rounded context percent."
+value = "context is ~{pct}% and the saved handover is behind the work."
+
+[ctxbudget.refresh_instead]
+doc = "The refresh nudge's action (an order, \"Do now:\"); {min} is how many minutes ago the handover was saved."
+value = "update the handover with what changed since it was saved {min} min ago: the next context goes on from it (a session is never compacted)."
+
+[ctxbudget.refresh_instead_none]
+doc = "The refresh nudge's action when the session has no saved handover yet."
+value = "write the handover with the work so far: the next context goes on from it (a session is never compacted)."
+
+[ctxbudget.summary_fresh_pretool]
+doc = "One-line description of the fresh-pretool check in the generated reference."
+value = "PreToolUse (Claude and Codex): the mid-turn freshness check (GH #1356). Reads only the context file and the latch, rate-limited; over the shared threshold a child gets its finish order and an Orca chat Primary its handover order, once per arm; past the hard ceiling a child may only read, commit and push, write its handover and report DONE."
+
+[ctxbudget.fresh_pretool_interval_ms]
+doc = "GH #1356 slice 2: least time between two freshness evaluations of fresh-pretool for one session, in milliseconds (the rate limit; the stamp file named by ctxbudget.fresh_pretool_at_ext holds the last one). Within it a tool call reads only the latch and the stamp. The hard-ceiling block is not rate-limited: once a child's order has fired, every call reads the context file."
+value = 20000
+
+[ctxbudget.fresh_pretool_max_age_ms]
+doc = "GH #1356 slice 2: how old the context file (statusline or hook record) may be for fresh-pretool to act on it, in milliseconds. Older, the check says nothing (the next prompt or Stop decides from the transcript). A statusline record at or past a limit is measured from the transcript before an order or a refusal."
+value = 600000
+
+[ctxbudget.fresh_pretool_at_ext]
+doc = "GH #1356 slice 2: the name ending (after the session tag) of fresh-pretool's rate-limit stamp in the latch folder: when it last evaluated (ms). A file of its own, so a call that does not fire never writes the latch (it could overwrite one another call armed). Swept by the migrate.retention_sweeps row sweep-auto-handover-pretool-at."
+value = ".pretool-at"
+
+[ctxbudget.ah_via_pretool_prefix]
+doc = "The prefix the PreToolUse-side fire (fresh-pretool) records in the latch's firedVia."
+value = "pretool-"
+
+[ctxbudget.fresh_pretool_acts]
+doc = "The actions (ctxbudget.fresh_actions) whose order is given mid-turn: all of them."
+value = ["finish", "rotate", "advise"]
+
+[ctxbudget.fresh_pretool_codex_context]
+doc = "Whether Codex delivers advisory context on PreToolUse. When false, an Orca Codex lead receives the order as a refusal if preToolBlock is enabled. Other Codex sessions keep the prompt and Stop orders and hard ceiling."
+value = false
+
+[ctxbudget.fresh_pretool_claim_suffix]
+doc = "GH #1356 slice 2: the name part (after the session tag, before the evaluation time) of fresh-pretool's fire claim in the latch folder. Parallel tool calls of one batch read the same stamp; only the call that creates the claim fires the order."
+value = ".pretool-claim-"
+
+[ctxbudget.fresh_pretool_claim_ext]
+doc = "GH #1356 slice 2: the name ending of fresh-pretool's fire claim (after the evaluation time). Claims the per-call sweep misses (a session that ended) are removed by the migrate.retention_sweeps row sweep-auto-handover-claims."
+value = ".pretool-claim"
+
+[ctxbudget.fresh_pretool_due_suffix]
+doc = "The name part (after the session or subagent tag, before the last evaluation time) of fresh-pretool's evaluation reservation in the latch folder, ending in ctxbudget.fresh_pretool_claim_ext. Concurrent tool calls that find an evaluation due all read the same last time; only the call that creates this file (created only when absent) measures and stamps, the others allow at once. Swept like the fire claims."
+value = ".pretool-due-"
+
+[ctxbudget.fresh_pretool_claim_sweep]
+doc = "GH #1356 slice 2: at most this many of a session's fire claims older than ctxbudget.fresh_pretool_interval_ms are removed per evaluation."
+value = 8
+
+[ctxbudget.fresh_block_read_tools]
+doc = "GH #1356 slice 2: the read-only tools a child past its hard ceiling may still call (Claude names; Codex reads through its shell: ctxbudget.fresh_block_shell_allow)."
+value = ["Read", "Grep", "Glob"]
+
+[ctxbudget.fresh_block_free_tools]
+doc = "GH #1356 slice 2: the other tools a session past its hard stop may still call: its skills (the handover skill), the task list, and looking at or stopping its own background work."
+value = ["Skill", "ToolSearch", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskOutput", "TaskStop", "TodoWrite"]
+
+[ctxbudget.fresh_block_shell_allow]
+doc = "GH #1356 slice 2: the single shell commands a child past its hard ceiling may still run, to finish its order (read, commit and push what is done): the command, with quoted text taken out, must be one of these words (followed by arguments or nothing), hold nothing of ctxbudget.fresh_block_chain_re and no argument of ctxbudget.fresh_block_shell_deny or ctxbudget.fresh_block_refspec, and sed only as ctxbudget.fresh_block_sed allows."
+value = ["git status", "git log", "git diff", "git show", "git rev-parse", "git branch --show-current", "git add", "git commit", "git push", "cat", "ls", "head", "tail", "rg", "sed -n", "ps"]
+
+[ctxbudget.fresh_block_late_shell]
+doc = "GH #1442: the same list past the latest rotation point: only what saves finished work, and ps to see what of this session still runs."
+value = ["git status", "git add", "git commit", "git push", "ps"]
+
+[ctxbudget.fresh_block_wrapper_tools]
+doc = "T-1123: Claude Code Mode's own tools. REPL runs a script whose every inner call fires PreToolUse again under its usual tool name (Bash, Write, SendMessage, ...), so this guard still checks each inner call on its own; Poll only reads the output of a script already running. Past the hard stop (and the latest rotation point) both are let through: a Code Mode session has no other tools, so refusing them leaves it no way to write its handover, mail its parent or read its inbox."
+value = ["REPL", "Poll"]
+
+[ctxbudget.fresh_block_mesh_shell]
+doc = "T-1123: the mailbox commands a session past its hard stop (and past the latest rotation point) may still run, one at a time and unchained (ctxbudget.fresh_block_chain_re), not counted as reports: the command's first words must be one of bins ({bin}: the engine binary) followed by one of verbs, and no later word may be an argument of deny (the full listing would fill what is left of the context)."
+value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["mesh inbox pull", "mesh inbox read", "mesh inbox ack", "mesh inbox count", "mesh heartbeat"], deny = ["--full"] }
+
+[ctxbudget.fresh_block_mesh_text]
+doc = "T-1123: how the hard stop names the mailbox commands it allows (ctxbudget.fresh_block_mesh_shell)."
+value = "your mailbox (`ah-engine mesh inbox pull|read|ack|count <id>`, `ah-engine mesh heartbeat <id>`)"
+
+[ctxbudget.fresh_block_dogfood_shell]
+doc = "The anti-hall report commands a session past its hard stop (and past the latest rotation point) and a subagent at its point may always run, one at a time and unchained (ctxbudget.fresh_block_chain_re), not counted as reports to the parent: the command's first words must be one of bins ({bin}: the engine binary) followed by one of verbs, and no later word may be an argument of deny. An agent must always be able to report an anti-hall defect, in every state."
+value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["defect dogfood", "defect report"], deny = [] }
+
+[ctxbudget.fresh_block_dogfood_path]
+doc = "The dogfood inbox ({home}: the home directory, {base}: paths.base_dir, {file}: defect.dogfood_file, the file `defect dogfood` appends to): a Write, Edit or MultiEdit (Codex: apply_patch) of exactly this file passes past the hard stop, past the latest rotation point and at a subagent's point. An anti-hall report is never refused."
+value = "{home}/{base}/{file}"
+
+[ctxbudget.fresh_block_dogfood_text]
+doc = "How the hard stop names the anti-hall report it always allows (ctxbudget.fresh_block_dogfood_shell, ctxbudget.fresh_block_dogfood_path). One line, the text in single quotes: a newline, or a backtick or $( outside single quotes, is refused."
+value = "an anti-hall report, never refused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line, text in single quotes)"
+
+[ctxbudget.fresh_block_code_mode_text]
+doc = "T-1123: the hard stop's line for a Code Mode session: the REPL still runs, and each call inside it is checked alone."
+value = "In Code Mode the REPL still runs and each call in it is checked alone: one `$` command per call, absolute paths, no `cd ... &&`."
+
+[ctxbudget.fresh_block_dir_flag]
+doc = "GH #1442: the option that names the folder a command works in (`git -C <folder> commit`): past the hard stop it is read as if it were not there, because a subagent cannot change its folder."
+value = { cmd = "git", flag = "-C" }
+
+[ctxbudget.fresh_block_report_tools]
+doc = "GH #1442: the message tools a session past its hard stop (and a subagent at the point) may still use to report to its parent, ctxbudget.fresh_block_report_max times."
+value = ["SendMessage"]
+
+[ctxbudget.fresh_block_report_shell]
+doc = "GH #1442: the shell commands that report to the parent past the hard stop: the command's first words must be one of these, unchained (ctxbudget.fresh_block_chain_re). {bin} is the engine binary."
+value = ["{bin} mesh send", "~/.anti-hall/ah-engine/bin/ah-engine mesh send", "$HOME/.anti-hall/ah-engine/bin/ah-engine mesh send", "ah-engine mesh send", "orca orchestration send", "orca orchestration reply"]
+
+[ctxbudget.fresh_block_report_max]
+doc = "GH #1442: how many reports one crossing allows: one is meant, the others are for a send that failed. Messages to the session's own running agents are counted apart, up to the same number."
+value = 3
+
+[ctxbudget.fresh_block_report_ext]
+doc = "GH #1442: file name end of the small count of reports sent past the hard stop, beside the latch: {at, n}."
+value = ".reports"
+
+[ctxbudget.fresh_block_report_text]
+doc = "GH #1442: how the hard stop names the report it allows."
+value = "one report to your parent (SendMessage, `orca orchestration send` or `reply`, or `ah-engine mesh send`) and messages to your running agents"
+
+[ctxbudget.fresh_block_shell_deny]
+doc = "GH #1356 slice 2: the arguments an allowed single shell command may not take past the hard ceiling, because they write a file, run another program or rewrite history: `*` for every command, else per command start (the words of ctxbudget.fresh_block_shell_allow). An argument matches the same word, the word with `=value`, (a one-letter option) a cluster of short options holding its letter, or (a long option) its abbreviation (ctxbudget.fresh_block_abbrev)."
+value = { "*" = ["--output", "--pre", "--receive-pack", "--upload-pack", "--exec", "--ext-diff", "--textconv"], "git push" = ["--force", "-f", "--force-with-lease", "--force-if-includes", "--mirror", "--delete", "-d", "--prune"], "git commit" = ["--amend"] }
+
+[ctxbudget.fresh_block_refspec]
+doc = "GH #1356 slice 2: the push refspecs refused past the hard ceiling: after cmd (a word of ctxbudget.fresh_block_shell_allow), a word that starts with one of prefixes (+ forces the branch it names, a leading : deletes it). No remote name starts with either, so every word after cmd is checked."
+value = { cmd = "git push", prefixes = ["+", ":"] }
+
+[ctxbudget.fresh_block_sed]
+doc = "GH #1356 slice 2: sed past the hard ceiling fails closed (sed can write a file or run a program in too many forms to deny one by one): cmd the program; it runs only with options of allow_opts (every one of require_opts present) followed by exactly one script word matching allow_script_re (a read-only print of a line or line range), then file words; any other option, an option after the script, or an expansion anywhere in the command outside single quotes (expand_re, on the command with its quoted text taken out) is refused."
+value = { cmd = "sed", require_opts = ["-n"], allow_opts = ["-n"], allow_script_re = '^(\$|[0-9]+(,([0-9]+|\$))?)p$', expand_re = '\$' }
+
+[ctxbudget.fresh_block_abbrev]
+doc = "GH #1356 slice 2: git and GNU tools take a long option by any unambiguous start of it, so past the hard ceiling a long option word (up to its =) with at least min letters after -- that starts a denied option of ctxbudget.fresh_block_shell_deny is that option (git push --forc, git commit --amen); exact lists whole options that merely start a denied one (git diff --text, not --textconv)."
+value = { min = 3, exact = ["--text"] }
+
+[ctxbudget.fresh_block_write_tools]
+doc = "GH #1356 slice 2: the file-writing tools a child past its hard ceiling may call when every target path matches ctxbudget.fresh_block_path_re (Claude tool_input.file_path / notebook_path; Codex apply_patch, every touched path)."
+value = { claude = ["Write", "Edit", "MultiEdit"], patch = "apply_patch" }
+
+[ctxbudget.fresh_block_path_re]
+doc = "GH #1356 slice 2: a path a session past its hard stop may still write: its own handovers folder (any date; {sid} is the sanitized session id), the handover index, and the session's progress and history notes."
+value = "(^|/)\\.anti-hall/(handovers/([^/]+/{sid}/|INDEX\\.md$)|(progress|history)/)"
+
+[ctxbudget.fresh_block_path_bad_re]
+doc = "GH #1356 slice 2: a path that is refused even inside the handovers folder: one with a parent-directory step (it could leave the folder)."
+value = "(^|/)\\.\\.(/|$)"
+
+[ctxbudget.fresh_block_shell_tools]
+doc = "GH #1356 slice 2: the shell tools whose command may be the done command (Claude Bash, Codex Bash)."
+value = ["Bash"]
+
+[ctxbudget.ah_child_done_prefix]
+doc = "GH #1356 slice 2: the start of the done command a child past its hard ceiling may still run (ctxbudget.ah_child_done_cmd without its summary); {bin} is the shell-quoted engine binary, {verb} the mesh verb. The command must be it alone or it followed by arguments, and hold nothing of ctxbudget.fresh_block_chain_re outside quotes."
+value = "{bin} {verb} done"
+
+[ctxbudget.fresh_block_chain_re]
+doc = "GH #1356 slice 2: what makes a shell command more than one command (a chain, a pipe, a background job, a substitution, a redirection, a subshell, a second line; the Bash tool runs the user's shell, zsh on macOS, so also zsh's =(...) and glob qualifiers such as *(e:...:), both refused with every unquoted parenthesis, and ${...} parameter flags), tested with its quoted text taken out (a double-quoted $( ${ or ` is kept): such a command is refused past the hard ceiling."
+value = "[;&|`<>()\\n]|\\$\\{"
+
+[ctxbudget.ah_block_what]
+doc = "The hard stop's first sentence. The long order below it leaves it guardkit.limits.what_min characters, so it stays short. Placeholders: {usedK}, {k} (the hard stop, thousands of tokens), {tool}."
+value = "~{usedK}K, past the {k}K hard stop: {tool} is refused."
+
+[ctxbudget.ah_block_why]
+doc = "Why the hard stop refuses."
+value = "A session is never compacted: from here only its handover is left to do."
+
+[ctxbudget.ah_block_instead]
+doc = "What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {mesh} (ctxbudget.fresh_block_mesh_text), {report} (ctxbudget.fresh_block_report_text), {dogfood} (ctxbudget.fresh_block_dogfood_text), {codemode} (ctxbudget.fresh_block_code_mode_text), {next}."
+value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; {mesh}; {report}; {dogfood}. {codemode} Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
+
+[ctxbudget.ah_block_instead_late]
+doc = "The same past the latest rotation point (clearTokens of cb.fit), where reading is refused too. Placeholders as ctxbudget.ah_block_instead, and {notes} (ctxbudget.ah_block_late_words)."
+value = "pause all actions. Allowed now: {free}; writing the handover {file}, {notes} ({writes}); one shell command at a time: {shell}; {mesh}; {report}; {dogfood}. {codemode} Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
+
+[ctxbudget.ah_block_brief_late]
+doc = "The visible action of the hard stop past the latest rotation point on a session the engine clears. Read is refused there, so it carries all it needs and no details link: shown whole, within guardkit.limits.order with a long handover path. Placeholders: {writes} (ctxbudget.fresh_block_write_tools), {file} (the handover: ctxbudget.ah_block_late_named where the done command already shows its path), {notes}, {stop} (ctxbudget.ah_block_late_words), {shell} (ctxbudget.fresh_block_late_shell), {clear} (auto_rotate.clear_note_follows, or nothing), {done} (ctxbudget.ah_handover_done_cmd)."
+value = "pause all actions. {writes} the handover {file}, {notes}. One plain command per call, no chain, pipe or redirection: {shell}. {stop}. {clear}Then run `{done}` alone last and end your turn."
+
+[ctxbudget.ah_block_late_named]
+doc = "How ctxbudget.ah_block_brief_late names the handover when its path stands in the done command, so a long path is written once."
+value = "at the path in the command below"
+
+[ctxbudget.ah_block_late_words]
+doc = "What differs by harness past the latest rotation point: notes, the files beside the handover that may still be written (Codex: only the handovers folder), and stop, the short stop of the session's own background work ({min}: auto_rotate.agent_wait_short_ms in minutes, for nothing holds the clear there)."
+value = { claude = { notes = "its INDEX.md and the progress notes", stop = "TaskStop your waits and background commands and list each in the handover (an agent may run on only if it ends within {min} min)" }, codex = { notes = "and its INDEX.md", stop = "End your waits and background commands, interrupt_agent your helpers and list each in the handover" } }
+
+[ctxbudget.ah_block_brief]
+doc = "The visible action of the hard stop before the latest rotation point on a session the engine cannot clear: the save path and how to end, shown whole within guardkit.limits.order with a long handover path. The list of what is allowed (ctxbudget.ah_block_instead) is in the details file, readable there. Placeholders: {skill} (ctxbudget.ah_skill_short), {writes}, {file} (the handover, or ctxbudget.ah_block_brief_named), {details} (ctxbudget.ah_block_brief_list, or nothing), {next}."
+value = "start no new work. Write the handover yourself per {skill} ({writes}) {file}: open tasks, agents, watchers, exact next action; commit and push finished work, one command per call{details}. Then {next}"
+
+[ctxbudget.ah_block_brief_named]
+doc = "How ctxbudget.ah_block_brief names the handover when its path stands in the closing line, so a long path is written once."
+value = "at the path in the line below"
+
+[ctxbudget.ah_block_brief_list]
+doc = "Where ctxbudget.ah_block_brief points for the list of what is allowed; {path} the details file."
+value = "; what else is allowed: {path}"
+
+[ctxbudget.ah_block_next_chat]
+doc = "The last step where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd)."
+value = "{stop}, then run `{done}` alone, as your last step, and end your turn: the session is cleared and goes on from the handover by itself."
+
+[ctxbudget.ah_block_next_child]
+doc = "The last step of a child workspace nothing can clear. Placeholder: {done}."
+value = "run the done command `{done}` and stop."
+
+[ctxbudget.ah_block_next_owner]
+doc = "The last step where only the owner can clear. Placeholder: {line} (ctxbudget.ah_clear_line)."
+value = "end your reply with exactly this line: {line}"
+
+[ctxbudget.ah_agent_what]
+doc = "The start of the hand-back order of a subagent (GH #1442); an order cuts it to 20 characters, so the order itself is in ctxbudget.ah_agent_instead. Placeholders: {usedK}, {k} (the point, thousands of tokens)."
+value = "~{usedK}K of {k}K:"
+
+[ctxbudget.ah_agent_refusal]
+doc = "The refusal of a subagent at the point. Placeholders: {usedK}, {k}, {tool}."
+value = "your context is ~{usedK}K tokens, at the {k}K limit of a subagent: {tool} is refused."
+
+[ctxbudget.ah_agent_stale_refusal]
+doc = "The refusal of a subagent that was ordered to hand back and whose context has had failing readings for ctxbudget.agent_reading_max_age_ms. Placeholders: {min} (how long the readings have been failing), {usedK}, {k} (the last good reading and its point), {tool}."
+value = "your context could not be measured for {min} min (last ~{usedK}K of {k}K): {tool} is refused."
+
+[ctxbudget.agent_reading_max_age_ms]
+doc = "How long a subagent's context readings must have been failing, from the first failed one since the last good one, before its last good reading is no longer trusted, in milliseconds. Past it (and with agent_reading_min_failures failures), a subagent that was given the hand-back order may only save and finish, as at the point."
+value = 300000
+
+[ctxbudget.agent_reading_min_failures]
+doc = "How many failed context readings of a subagent, since the last good one, the stale refusal needs besides agent_reading_max_age_ms."
+value = 2
+
+[ctxbudget.ah_agent_why]
+doc = "Why a subagent hands back."
+value = "A subagent cannot be cleared and is never compacted; its parent starts a fresh one from your report."
+
+[ctxbudget.ah_agent_instead]
+doc = "What a subagent does then, kept whole in the message (Read is refused at the point). Placeholders: {file}."
+value = "hand back now. Save unsaved work with Write to {file}. Commit with one command per call, no cd, && or heredoc: git -C <dir> add <path>, then git -C <dir> commit -m '<msg>'. Then reply \"HANDED BACK (context limit):\" done, left, next step, and stop. Report a wrong anti-hall message: ah-engine defect dogfood --check <check> --text '<quote + contradicting fact>'."
+
+[ctxbudget.ah_agent_instead_final]
+doc = "ctxbudget.ah_agent_instead for a subagent whose launch type is in burn.final_reply_types, which cannot save a file or commit."
+value = "end now: your final reply is your report. Start it \"HANDED BACK (context limit):\" and give done, left, next step."
+
+[ctxbudget.ah_agent_save_file]
+doc = "File name of a subagent's save file in its session's handovers folder; {id} is the sanitized agent id. It must not match handovers.handover_re, so it never counts as the session's handover."
+value = "agent-{id}.md"
+
+[ctxbudget.ah_agent_no_path]
+doc = "What names the save file when the handovers folder is not known."
+value = "a file in this session's .anti-hall/handovers folder"
+
+[ctxbudget.ah_via_agent]
+doc = "The crossing label of a subagent's order in metric.auto_handover_fired."
+value = "agent"
+
+[ctxbudget.agent_state_ext]
+doc = "File name end of a subagent's small state file beside the latches: {at, used, point, order, good, bad, fails} (good: when used and point were last both measured; bad, fails: the first failed reading since then and how many failed, absent after a good one)."
+value = ".agent"
+
+[ctxbudget.ah_block_override]
+doc = "GH #1356 slice 2: how the owner lifts the hard-ceiling block."
+value = "the owner may set autoHandover.preToolBlock to false."
+
+[metric.fresh_pretool_blocked]
+doc = "GH #1356 slice 2, #1442: tool calls refused at the hard stop of a session (autoHandover.preToolBlockPct) or the limit of a subagent, by tool."
+value = { kind = "counter", unit = "calls", labels = ["tool"] }
+
+[metric.auto_compact_total]
+doc = "Auto-compacts (GH #1442), by outcome: refused (a main session or workspace), refused_agent (a subagent), ran (one was not stopped: a defect)."
+value = { kind = "counter", unit = "compactions", labels = ["outcome"] }
+
+[ctxbudget.set_rt_warn_min]
+doc = "The devswarm.runtimeCap.warnMin setting (GH #1129): minutes a child workspace session may run before fresh-pretool tells it to wrap up (finish the current PR, handover, report done). Once per session; never kills. 0 is off."
+value = { section = "devswarm", key = "runtimeCap.warnMin", kind = "num", env = "ANTIHALL_DEVSWARM_RUNTIME_WARN_MIN", aliases = [], option = "", manifest_default = "180", default = 180, min = 0, max = 100000 }
+
+[ctxbudget.set_rt_hard_min]
+doc = "The devswarm.runtimeCap.hardMin setting (GH #1129): minutes after which a child workspace session gets the finish order (handover, report done, stop; a fresh workspace replaces it). Once per session; never kills. 0 is off."
+value = { section = "devswarm", key = "runtimeCap.hardMin", kind = "num", env = "ANTIHALL_DEVSWARM_RUNTIME_HARD_MIN", aliases = [], option = "", manifest_default = "360", default = 360, min = 0, max = 100000 }
+
+[ctxbudget.fresh_rt_ms_per_min]
+doc = "Milliseconds in a minute, for the runtime cap's minute settings."
+value = 60000
+
+[ctxbudget.fresh_rt_started_ext]
+doc = "File suffix of a child session's first-seen stamp (epoch ms of its first tool call), beside the freshness latch; the runtime cap measures a session's age from it."
+value = ".started"
+
+[ctxbudget.fresh_rt_warn_ext]
+doc = "File suffix of the marker that the runtime-cap warning was given to a session (once per session)."
+value = ".rtwarn"
+
+[ctxbudget.fresh_rt_hard_ext]
+doc = "File suffix of the marker that the runtime-cap finish order was given to a session (once per session)."
+value = ".rthard"
+
+[ctxbudget.fresh_rt_what_warn]
+doc = "What the runtime-cap warning says. Placeholders: {min} (minutes this session has run), {cap} (the warning threshold, minutes)."
+value = "this workspace session has run {min} min (warn at {cap} min); long-running workspaces drift and are never reused"
+
+[ctxbudget.fresh_rt_what_hard]
+doc = "What the runtime-cap finish order says. Placeholders: {min} (minutes run), {cap} (the hard threshold, minutes)."
+value = "this workspace session has run {min} min (cap {cap} min)"
+
+[ctxbudget.fresh_rt_instead_warn]
+doc = "What to do on the runtime-cap warning."
+value = "Wrap up: finish and push the current PR, write a handover and report DONE so a fresh workspace takes the next task. Do not start new scope here. Nothing is killed."
+
+[ctxbudget.fresh_rt_why_warn]
+doc = "Why the runtime-cap warning is given (the why of rule ctxbudget.fresh_rt; the finish order uses the workspace finish order's why, ctxbudget.ah_why_workspace)."
+value = "a workspace past its runtime cap is closed and replaced by a fresh one, never extended (GH #1129)"
+
+[metric.fresh_pretool_stamp_failed]
+doc = "fresh-pretool rate-limit stamps (a session's evaluation time, a subagent's state) that could not be written. The evaluation reservation still holds concurrent calls off until it is swept one interval later."
+value = { kind = "counter", unit = "writes", labels = [] }
+
+[metric.fresh_rt_fired]
+doc = "Runtime-cap notices given to a child workspace session, by tier (warn, hard)."
+value = { kind = "counter", unit = "fires", labels = ["tier"] }
+
+[ctxbudget.ah_handover_done_cmd]
+doc = "The command a session runs as the last step once its handover is saved (GH #1442): the engine's done signal. Placeholders: {bin} (the shell-quoted engine binary, devswarm_role.engine_bin), {path} (the handover's absolute path, or ctxbudget.ah_done_path_placeholder), {role} (the engine's own role record of the caller, auto_rotate.done_role_map)."
+value = "{bin} handovers done {path} --role {role}"
+
+[ctxbudget.ah_done_path_placeholder]
+doc = "What the done command shows for the path when the order does not know it."
+value = "<the exact path you saved>"
+
+[ctxbudget.ah_done_off_cmd]
+doc = "What the order says in place of the done command when autoRotate.doneSignal is off."
+value = "(no command: end your turn)"
+
+[ctxbudget.ah_handover_done_prefix]
+doc = "The start of the done command a session past its hard stop may still run (ctxbudget.ah_handover_done_cmd without its path and role); {bin} is the shell-quoted engine binary. The command must be it alone or it followed by arguments, and hold nothing of ctxbudget.fresh_block_chain_re outside quotes."
+value = "{bin} handovers done"
+
+[ctxbudget.fresh_block_done_shell]
+doc = "The done signal in every spelling of the engine binary ({bin}: its shell-quoted path) that a session past its hard stop, and a subagent at its point, may run while autoRotate.doneSignal is on, one at a time and unchained (ctxbudget.fresh_block_chain_re): the command's first words must be one of bins followed by one of verbs, and no later word an argument of deny. Codex also needs the session's own handover (ctxbudget.ah_handover_done_cmd)."
+value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["handovers done"], deny = [] }
+
+[ctxbudget.fresh_block_clear_shell]
+doc = "T-1217: the request of a session past its hard stop (and past the latest rotation point) for its own clear, one at a time and unchained (ctxbudget.fresh_block_chain_re): the command's first words must be one of bins ({bin}: the engine binary) followed by one of verbs, and no later word an argument of deny (taking the clear back would leave the session stopped). Never for a subagent, which shares its parent's session."
+value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["handovers clear"], deny = ["--cancel"] }
+
+[ctxbudget.fresh_block_child_done_shell]
+doc = "The child's done command (ctxbudget.ah_child_done_prefix) in every spelling of the engine binary ({bin}: its shell-quoted path), allowed where the full path form is, one at a time and unchained (ctxbudget.fresh_block_chain_re): the command's first words must be one of bins followed by one of verbs, and no later word an argument of deny."
+value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["mesh done"], deny = [] }
+
+[ctxbudget.ah_pause_instead_chat]
+doc = "The pause nag's instructions in a chat the engine clears (autoRotate.enabled): the handover is saved, so run the done command and end the turn. Placeholder: {done} (ctxbudget.ah_handover_done_cmd)."
+value = "your handover is saved: run `{done}` as your last step, then do nothing else and end your turn; the chat is cleared after it and goes on from the handover."
+
+[ctxbudget.codex_chat]
+doc = "The Orca Codex handover order. Use the Codex skill, patch and helper controls. Placeholders match ah_fire_step1 and ah_stop_own."
+value = { step = "Start no new work. (1) Use {skill} yourself with apply_patch{file}. Include every open task, helper, wait, restart instruction and next action. ", stop = "end your waits and background commands, stop your helpers with interrupt_agent and record how to restart them", brief = "Use anti-hall-handover, stop your work, run the done command from the details file last and end your turn." }
+
+[ctxbudget.lc_codex]
+doc = "The conservation directive for the Codex account. Window names come from its own rollout."
+value = "Conserve Codex usage. Finish the current step and avoid starting extra helpers."
+
+[ctxbudget.codex_uncertain]
+doc = "One Stop notice when a Codex rollout cannot prove a safe handover."
+value = "Automatic clear paused. The Codex rollout is incomplete or contains unrecognized activity, so the engine cannot verify helper completion and handover freshness."
+
+[ctxbudget.codex_stale]
+doc = "A Codex handover must cover the last completed edit even at the hard stop."
+value = "Automatic clear paused. Work followed the handover. Update it with anti-hall-handover and run the done command again."
+
+[ctxbudget.codex_patch_wrapper]
+doc = "A single literal apply_patch call inside exec. No code or interpolation is evaluated or allowed."
+value = '^await\s+tools\.apply_patch\(\s*("(?:[^"\\]|\\.)*"|(?:String\.raw)?\x60(?:[^\x60\\]|\\[\s\S])*\x60)\s*\)$'
+
+[ctxbudget.codex_text_wrapper]
+doc = "The optional code-mode text result around a single awaited call."
+value = '^text\(\s*([\s\S]+)\s*\)$'
+
+[ctxbudget.codex_done_wrapper]
+doc = "Only a literal command argument. The hard stop also checks it against the exact handover done command and ctxbudget.fresh_block_clear_shell."
+value = '^await\s+tools\.exec_command\(\s*\{\s*(?:"cmd"|cmd)\s*:\s*("(?:[^"\\]|\\.)*"|\x60[^\x60\\]*\x60)\s*\}\s*\)$'
+
+[ctxbudget.codex_interrupt_tools]
+doc = "Codex helper interruption as a plain, flattened or namespaced tool."
+value = ["interrupt_agent", "collaborationinterrupt_agent", "collaboration.interrupt_agent"]
+
+[ctxbudget.codex_fallback_limit]
+doc = "Base compaction estimate when Codex gives no explicit limit. A child lane may raise this with codex_lane_fallback_pct. The real window caps the estimate before handover_gap_tokens is subtracted."
+value = 200000
+unit = "tokens"
+
+[ctxbudget.codex_lane_fallback_pct]
+doc = "For a Codex child with a measured rollout window and no explicit compaction limit, use the larger of this percent of the window and codex_fallback_limit. Zero keeps the fixed fallback. The handover token and percent caps still apply."
+value = 80
+unit = "percent"
+min = 0
+max = 100
+
+[ctxbudget.ah_lane_origin]
+doc = "How a workspace handover names the winning setting and distinguishes an override from its default."
+value = { default = "{key} (default)", overridden = "{key} (overridden)", codex = "model_auto_compact_token_limit", base = "ctxbudget.codex_fallback_limit", scaled = "ctxbudget.codex_lane_fallback_pct" }
+
+[ctxbudget.codex_usage_misses]
+doc = "One byte per Codex spawn checked without a current usage sample. Doctor reports the count without reading any session or usage data."
+value = ".anti-hall/codex-usage-misses"
+
+[ctxbudget.usage_reader_codex_spawn]
+doc = "Reader label for Codex lead spawns in the shared usage_unjudged_total counter."
+value = "codex_spawn"
+
+[doctor_msg.codex_usage_misses]
+doc = "Cumulative count of spawn checks that could not evaluate Codex usage."
+value = "Codex usage was missing or stale for {count} spawn checks. The usage gate allowed those requests."
+
+[ctxbudget.set_ah_clear_words]
+doc = "The autoHandover.clearWords setting: the owner's typed words (ctxbudget.ah_clear_ask_res) ask for a clear of the session now, and ctxbudget.ah_clear_cancel_res take it back. Default ON. Off: only `ah-engine handovers clear` and the clear skill ask."
+value = { section = "autoHandover", key = "clearWords", kind = "bool", env = "", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.ah_clear_ask_res]
+doc = "Prompts that ask for a clear now. Regular expressions (case ignored) anchored at both ends of the trimmed prompt, so a longer sentence, a question or a quoted phrase never matches."
+value = [
+  '''^(?:(?:ok|okay|now|please|pls)[, ]+)*clear (?:(?:the|this|my) )?(?:session|chat)(?:[, ]+(?:now|please))*\s*[.!]*$''',
+  '''^(?:(?:ok|okay|now|please|pls)[, ]+)*(?:(?:do|write|save)(?: a| the)? )?handover,? (?:and|then) clear(?: (?:(?:the|this|my) )?(?:session|chat))?(?:[, ]+(?:now|please))*\s*[.!]*$''',
+]
+
+[ctxbudget.ah_clear_cancel_res]
+doc = "Prompts that take a live request for a clear back. Same rules as ctxbudget.ah_clear_ask_res."
+value = [
+  '''^(?:please[, ]+)?(?:don['’]?t|do not) clear(?: (?:(?:the|this|my) )?(?:session|chat))?(?: (?:now|yet))?(?:[, ]+please)?\s*[.!]*$''',
+  '''^(?:please[, ]+)?cancel (?:the |that )?(?:session |chat )?clear(?:[, ]+please)?\s*[.!]*$''',
+]
+
+[ctxbudget.ah_clear_words_max]
+doc = "The longest prompt (trimmed, in characters) read as a request for a clear."
+value = 60
+min = 1
+
+[ctxbudget.clear_demand_max_age_ms]
+doc = "How long a request for a clear stays live. Past it the session is treated as if nobody asked."
+value = 7200000
+unit = "ms"
+min = 1
+
+[ctxbudget.ah_via_asked]
+doc = "The firedVia word of an order given because a clear was asked for."
+value = "asked"
+
+[ctxbudget.clear_demand_metric]
+doc = "The counter name (label `reason`, one of ctxbudget.clear_demand_reasons) of every request for a clear."
+value = "auto_handover_clear_asked"
+
+[ctxbudget.clear_demand_reasons]
+doc = "The reason words of ctxbudget.clear_demand_metric: words (typed by the owner), verb (the command), cancelled, off (automatic handover is off)."
+value = { words = "words", verb = "verb", cancelled = "cancelled", off = "off" }
+
+[metric.auto_handover_clear_asked]
+doc = "Requests for a clear of a session on demand, by reason (ctxbudget.clear_demand_reasons)."
+value = { kind = "counter", unit = "requests", labels = ["reason"] }
+
+[ctxbudget.ah_instead_asked]
+doc = "The step that clears the order given because a clear was asked for, as the rule lists show it."
+value = "write the handover, run the done command the order names, then end your turn."
+
+[ctxbudget.ah_what_asked]
+doc = "The first line of an order given because a clear was asked for."
+value = "a clear of this session was asked for."
+
+[ctxbudget.ah_fire_why_asked]
+doc = "Why the handover is ordered when a clear was asked for."
+value = "A clear was asked for: the handover carries the work, open tasks included, into a clean context."
+
+[ctxbudget.clear_what]
+doc = "The first words of the visible line that answers a request for a clear, by case."
+value = { off = "handover is off, so no clear.", unwritten = "the clear was not noted.", later = "clear noted.", child = "this session cannot be cleared.", write_chat = "clear asked.", write_owner = "clear asked.", saved_chat = "clear asked.", saved_owner = "clear asked." }
+
+[ctxbudget.clear_brief]
+doc = "The visible instruction of the answer to a request for a clear, by case (the full text is in the details file). With ctxbudget.clear_what it stays within 115 characters before the details path."
+value = { off = "save a handover; the owner clears.", unwritten = "tell the owner.", later = "end your turn; the order follows.", child = "save the handover, report done, stop.", write_chat = "save the handover, run done, end turn.", write_owner = "save the handover, then tell the owner.", saved_chat = "handover is current: end your turn.", saved_owner = "tell the owner how to clear." }
+
+[ctxbudget.clear_off]
+doc = "Answer to a request for a clear while automatic handover is off or skipped. Placeholders: {path}, {skill}, {line} (what the owner types)."
+value = "Automatic handover is off, so the engine does not clear this session. Save a handover with {skill} at {path}, then tell the owner: {line}"
+
+[ctxbudget.clear_unwritten]
+doc = "Answer when the request could not be noted. Placeholder: {line}."
+value = "The request could not be noted, so no clear follows. Save a handover, then tell the owner: {line}"
+
+[ctxbudget.clear_later]
+doc = "Answer when the session's surface is not known yet."
+value = "The clear is noted. End your turn now; the engine orders the handover when the turn ends."
+
+[ctxbudget.clear_child]
+doc = "Answer in a child workspace nothing can clear. Placeholders: {path}, {skill}, {done}."
+value = "This child workspace cannot be cleared. Save a handover with {skill} at {path}, report with `{done}` and stop: a fresh workspace continues from it."
+
+[ctxbudget.clear_write_chat]
+doc = "Answer where the engine clears the session and a handover is still to be written. Placeholders: {skill}, {path}, {stop}, {done}."
+value = "Save a handover now with {skill} at {path}; {stop}; as your very last step run `{done}`, then end your turn. The session is then cleared and goes on from the handover."
+
+[ctxbudget.clear_write_owner]
+doc = "Answer where the engine cannot clear the session. Placeholders: {skill}, {path}, {done}, {line}."
+value = "Save a handover now with {skill} at {path}, run `{done}`, then end your turn and tell the owner: {line}"
+
+[ctxbudget.clear_saved_chat]
+doc = "Answer where the engine clears the session and its handover is already complete and current. Placeholders: {path}, {stop}."
+value = "The handover {path} is complete and current, so no new one is needed: {stop}, then end your turn now. The session is then cleared and goes on from it."
+
+[ctxbudget.clear_saved_owner]
+doc = "Answer where the engine cannot clear the session and its handover is already complete and current. Placeholder: {line}."
+value = "The handover is complete and current. End your turn and tell the owner: {line}"
+
+[ctxbudget.clear_cancelled]
+doc = "Answer when a live request for a clear was taken back."
+value = "anti-hall: the clear is cancelled; this session goes on."
+
+[ctxbudget.clear_none]
+doc = "Answer to `handovers clear --cancel` with nothing to cancel."
+value = "there is no live request for a clear to cancel."
+|AH-END
+|AH-ENTRY-0
 devswarm_act.toml	33317	3294a37d32835328b47c6be07741f552fdbee59a799032a13ea0cbe9f778b8e6
 # ah-engine shipped defaults for the DevSwarm action layer (src/dsact): the engine runs the hivecontrol actions Node used to run
 # (auto-archive, poke/escalate, on-demand archive/create/merge, owner-approved delete). Format: see the header of engine.toml.
