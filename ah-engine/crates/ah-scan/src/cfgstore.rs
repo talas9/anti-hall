@@ -776,8 +776,7 @@ pub fn toml_to_json(path: &Path, key: &str, v: &toml::Value) -> Result<Json, Con
 
 /// Walk a TOML table: a path that is a shipped setting takes the whole value, any other table is descended into, and
 /// anything else is an unknown key.
-#[path = "owner_schema.rs"]
-mod owner_schema;
+use ah_core::owner_schema;
 
 pub(crate) fn flatten(path: &Path, prefix: &str, t: &toml::Table, out: &mut BTreeMap<String, Json>) -> Result<(), ConfigError> {
     let mut rejected = Vec::new();

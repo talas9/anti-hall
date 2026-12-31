@@ -341,7 +341,7 @@ doc = "Where a prior reader key's WAL is claimed to, under the WAL directory."
 value = "adopted"
 
 [devswarm_ingest.dir_archive]
-doc = "Where a full, fully-processed WAL is renamed to, under the WAL directory (kept, never deleted)."
+doc = "Where a full, fully-processed WAL is renamed to, under the WAL directory (kept until the retention.files rule for it ages it out)."
 value = "archive"
 
 [devswarm_ingest.last_resort_prefix]

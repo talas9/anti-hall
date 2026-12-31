@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-messages.toml	111371	fffe45b8d2fae4201d3dfaa8e02fdb437cf0de86aef78a1f2a1b9a1737be39c7
+messages.toml	112528	e9d0d77900032448855cf69f0fc599513d5ced714890b42517cbb6369d1d22ee
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -682,6 +682,26 @@ value = "forgot {n} applied write ids past retention"
 [msg.backup_exists]
 doc = "A backup destination already holds a snapshot. Placeholder: {path}."
 value = "{path} already holds a snapshot; choose another directory"
+
+[msg.backup_incomplete]
+doc = "A backup did not produce a whole, sound copy. Placeholders: {path}, {why}."
+value = "the backup in {path} is not complete ({why}); it is kept as it is and no older copy was removed"
+
+[msg.restore_incomplete]
+doc = "A snapshot lacks a database its manifest lists. Placeholders: {path}, {name}."
+value = "{path} lists {name} but does not hold it; nothing was changed"
+
+[msg.restore_omitted]
+doc = "Said after restoring a backup that left tables out. Placeholders: {tables}, {kept}."
+value = "these tables were left out of the backup and are now empty: {tables}; their rows from before the restore are in {kept}"
+
+[msg.retention_mode_held]
+doc = "In the retention report when a file holding retention.mode did not load as edited. Placeholder: {path}."
+value = "retention.mode is taken as list: {path} did not load as edited"
+
+[msg.retention_mode_held_key]
+doc = "In the retention report when a limit in a settings file cannot be taken as written, or is not the loaded value. Placeholders: {key}, {path}."
+value = "retention.mode is taken as list: {key} in {path} is unknown, rejected, of the wrong type or not the loaded value"
 
 [msg.restore_daemon_busy]
 doc = "A restore could not stop the daemon or take its lock in time."

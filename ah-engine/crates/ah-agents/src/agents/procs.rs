@@ -23,10 +23,23 @@ fn argv(key: &str) -> Vec<&'static str> {
     defaults::raw("agent_stall.procs").get(key).map(defaults::V::strings).unwrap_or_default()
 }
 
-fn run(argv: &[&str], extra: Option<&str>) -> Option<String> {
+fn command(argv: &[&str]) -> Option<std::process::Command> {
     let (cmd, args) = argv.split_first()?;
     let mut c = std::process::Command::new(cmd);
-    c.args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    c.args(args);
+    Some(c)
+}
+
+/// What a process listing command wrote to stdout, killed after `timeout`; `None` when it could not run, ran too long, did not
+/// exit with success or wrote more than the process cap keeps: a caller never gets part of a listing.
+pub fn listing(argv: &[&str], what: &str, timeout: std::time::Duration, poll: std::time::Duration) -> Option<Vec<u8>> {
+    let done = crate::proc::run_by_flagged(command(argv)?, what, std::time::Instant::now().checked_add(timeout)?, poll).ok()?;
+    (done.output.status.success() && !done.stdout_cut).then_some(done.output.stdout)
+}
+
+fn run(argv: &[&str], extra: Option<&str>) -> Option<String> {
+    let mut c = command(argv)?;
+    c.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     if let Some(e) = extra {
         c.arg(e);
     }

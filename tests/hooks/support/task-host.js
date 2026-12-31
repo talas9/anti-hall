@@ -30,7 +30,9 @@ function scratch(t, opts = {}) {
   // opts.top joins the scratch HOME another process made; only its maker removes it
   const SID = opts.sid || FIRST;
   const top = opts.top || fs.realpathSync(tempDir('ah-tasks-'));
-  if (!opts.top) t.after(() => fs.rmSync(top, { recursive: true, force: true }));
+  // t.after does not run when the test process is killed: a test that makes many scratch HOMEs calls s.remove() after each one
+  const remove = () => { if (!opts.top) fs.rmSync(top, { recursive: true, force: true }); };
+  if (!opts.top) t.after(remove);
   const home = path.join(top, 'home'), native = path.join(home, '.claude/tasks/session-' + SID.slice(0, 8));
   fs.mkdirSync(native, { recursive: true });
   const cfg = { ...base, ...(opts.cfg || {}) };
@@ -118,7 +120,7 @@ function scratch(t, opts = {}) {
   const transcript = path.join(top, 't.jsonl');
   fs.appendFileSync(transcript, '');
   const s = {
-    top, home, native, ctx, metrics, env, SID,
+    top, home, native, ctx, metrics, env, SID, remove,
     dir(name) { const d = path.join(top, name); fs.mkdirSync(d, { recursive: true }); return d; },
     repo(name) { const d = s.dir(name); fs.mkdirSync(path.join(d, '.git'), { recursive: true }); return d; },
     worktree(repo, name) {

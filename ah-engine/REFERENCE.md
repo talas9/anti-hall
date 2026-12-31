@@ -51,7 +51,7 @@ Every command accepts `--json`. Read-only commands never change state.
 | `proj` | `<cwd> <put\|take\|len\|set\|setex\|get> [args]` | no | implemented | Per-project state in hot.db: a mailbox (put, take, len) and key-value pairs (set, setex with a TTL in seconds, get); the partition is derived from the cwd. |
 | `query` | `[<source>] [--limit <n>] [--offset <n>] [--where <field=value,...>] [--since <7d>] [--window <7d>] [--schema]` | yes | implemented | Read-only, paginated query over the existing stores: `query <source> [--limit N] [--offset N] [--where field=value,...] [--since 7d] [--schema]`; `query sources` lists the sources (per-check stats, outcomes, kinds, events, counters, agents, health, config history) with their filters, and `--schema` shows one source's row fields. |
 | `reset` | `` | no | implemented | Clear the client breaker, the crash-loop stop and the failure record. |
-| `restore` | `<snapshot-dir>` | no | implemented | Restore a snapshot directory: first keep the current state as an unscrubbed pre-restore snapshot (never deleted), stop the daemon, then swap the databases. |
+| `restore` | `<snapshot-dir>` | no | implemented | Restore a snapshot directory: first keep the current state as an unscrubbed pre-restore snapshot (never deleted), stop the daemon, then swap the databases. A backup leaves the tables of backup.omit_tables empty (metric history), so restoring one empties them; the reply says so and names the pre-restore snapshot that holds them. |
 | `schedule` | `<list\|run <job>\|history> [--job <name>] [--limit <n>]` | no | implemented | The scheduler (D33): `list` the jobs with their next run and last result, `run <job>` now (waits briefly for the result), or show the run `history` from hot.db; adding and removing jobs from the command line is planned (D33), today they come from schedules.toml and schedules.json. |
 | `serve` | `` | no | implemented | Run the resident daemon in the foreground (the client starts it detached when needed). |
 | `settings` | `<show\|get\|set\|reset\|judge\|tunables\|trust-command-allow\|trust-edit-allow> [args] [--section <key>] [--all] [--confirmed] [--json]` | no | implemented | Show or change any anti-hall setting: `show [--section <key>] [--all]`, `get <section.key>`, `set <section.key> <value> [--confirmed]`, `reset <section.key> [--confirmed]`, `judge on\|off\|status`, `tunables [<category\|key prefix>] [--all]` (every key of the plugin's engine/defaults/*.toml with its default, env variable and description, grouped by file; read-only, edit the file to change one), and `trust-command-allow` / `trust-edit-allow [<repo>] [--confirmed]`; the settings.json file and the registry are the plugin's own. |
@@ -741,7 +741,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `files.advised_dir` | `advised` |  |  | Directory with one empty file per session that has already seen the failure advisory. |
-| `files.backups_dir` | `backups` |  |  | Directory inside the state directory that holds backups and pre-restore snapshots (D27); nothing in it is ever deleted by the engine. |
+| `files.backups_dir` | `backups` |  |  | Directory inside the state directory that holds backups and pre-restore snapshots (D27); the engine removes only old timestamped backups there, and only when retention.mode is apply (backup.keep_copies, backup.max_bytes). |
 | `files.breaker_until` | `breaker.until` |  |  | Marker holding the time (ms since the epoch) until which the client breaker stays open. |
 | `files.cli_crash` | `cli-crash.json` |  |  | Last panic of a non-daemon process (a CLI verb or the hook client). Kept apart from last-crash.json so it never counts as a daemon crash or restart. |
 | `files.cold_guard_notice` | `cold-guard.notice` |  |  | Holds the session id that already got the cold-start notice, so the notice is shown once per session (the next session overwrites it). |
@@ -1985,7 +1985,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `backup.journal_mode` | `DELETE` |  |  | Journal mode a snapshot file is left in: DELETE makes it one self-contained file with no WAL beside it. |
+| `backup.keep_copies` | `2` |  |  | Newest backups kept in the state directory's backups folder; older ones are removed when retention.mode is apply. Pre-restore snapshots and `--to` directories are never touched. |
 | `backup.manifest_file` | `manifest.json` |  |  | File in each snapshot directory that lists its databases, their sizes, schema versions and integrity checks. |
+| `backup.max_bytes` | `419430400` |  | bytes | Largest total size of the backups in the state directory; older copies past it are removed when retention.mode is apply (the newest always stays). |
+| `backup.omit_tables` | `metrics_rollup` |  |  | Tables (in either database) a backup leaves empty: derived data that would dominate the copy. A pre-restore snapshot keeps everything. |
 | `backup.pages_per_step` | `256` |  |  | Pages the online backup copies per step; between steps the daemon's writer can commit. |
 | `backup.pause_ms` | `0` |  | ms | Pause between backup steps (and after a step finds the source busy). |
 | `backup.pre_restore_prefix` | `pre-restore-` |  |  | Name prefix of the snapshot a restore takes of the current state before it swaps (the time in ms follows). |
@@ -1997,14 +2000,33 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `retention.applied_s` | `2592000` |  | s | Applied write ids older than this are forgotten (derived bookkeeping, D59); a spooled write older than this would be applied again, so it is far longer than any spool wait. |
-| `retention.archive_delete_after_s` | `0` |  | s | Archived user data (messages, key values, impact events) older than this is deleted; 0 means never, the default (D26: hard delete only with an explicit value). |
+| `retention.archive_delete_after_s` | `0` |  | s | Archived user data (messages, key values, impact events) older than this is deleted; 0 means never, the default (D26: hard delete only with an explicit value). Impact events also have retention.archived_impact_max_age_s (see retention.mode). |
+| `retention.archive_keep_recent_s` | `604800` |  | s | The archive size cap never removes rollups newer than this, nor the newest one before it per resolution (what the reports of their default window read). |
+| `retention.archive_max_bytes` | `419430400` |  | bytes | Largest amount of data archive.db should hold. In apply mode `maintain` removes the oldest metric rollups (derived data only; never messages, key values or events) until it fits; what retention.archive_keep_recent_s protects stays, and the report says cannot_fit. |
+| `retention.archived_impact_max_age_s` | `7776000` |  | s | In apply mode, impact events in archive.db older than this (by event time) are removed by `maintain` (their totals stay in hot.db). |
 | `retention.batch_rows` | `1000` |  |  | Rows moved per archive transaction (archive.db commits in batches). |
+| `retention.files` | `7 entries, 7 entries, 7 entries` |  |  | File retention rules. root: "base" (the anti-hall directory in the home), "state" (the engine state directory) or "tmp" (the temp directory); dir: folder under it (empty: the root itself); unit: "file" or "dir"; patterns: names, with * for any text; max_age_s: remove older entries (0: no age limit); max_bytes: remove the oldest until the matching entries fit (0: no size limit). In patterns # also stands for one or more digits and ? for one letter or digit. Every field is required; a rule with a missing or extra field, an absolute or `..` dir, a folder that is or is inside the backups folder, or a pattern at a root with a literal start shorter than retention.root_prefix_min_chars is skipped. |
+| `retention.fresh_s` | `3600` |  | s | A file rule leaves any entry changed within this long (a folder counts its newest content). |
 | `retention.impact_hot_rows` | `100000` |  | rows | Most impact events kept in hot.db; the oldest beyond this move to archive.db. |
 | `retention.impact_hot_s` | `2592000` |  | s | An impact event moves from hot.db to archive.db once it is this old (its totals stay in hot.db). |
 | `retention.kv_expired_s` | `86400` |  | s | A key value moves from hot.db to archive.db this long after its TTL ended. |
 | `retention.mailbox_consumed_s` | `604800` |  | s | A consumed mailbox message moves from hot.db to archive.db this long after it was consumed. |
 | `retention.max_batches` | `10000` |  |  | Most batches one maintenance run moves per table, so a run stays bounded. |
+| `retention.mode` | `list` |  |  | What the newer size and age limits do (archive.db minute rollups, archived impact events, the archive size cap, old backup copies, the retention file rules): "list" only reports what they would remove; "apply" removes it. Any other value counts as "list", and so does a file holding this setting that does not load as edited, or any retention.* or backup.* key in an owner file that is unknown, rejected or of the wrong type. |
+| `retention.open_probe_args` | `-w, -F, n, -u, {uid}` |  |  | Its arguments: one `n<path>` output line for each file the user's processes have open ({uid}: the user id). |
+| `retention.open_probe_programs` | `/usr/sbin/lsof, /usr/bin/lsof, /bin/lsof` |  |  | Where to find the program that lists open files; the first that exists is used. Without one, or when it fails, the file rules remove nothing. |
+| `retention.open_probe_timeout_ms` | `30000` |  | ms | How long the open-file listing may run. |
+| `retention.protected_names` | `anti-hall-*` |  |  | Names no file rule ever removes, whatever its patterns say (* for any text). `anti-hall-*` holds undelivered messages and the fallback socket directory and is kept even when this list leaves it out. |
+| `retention.report_file` | `retention-report.json` |  |  | File in the state directory that holds the last retention report (rule, count, bytes, removed or would remove). |
+| `retention.report_max_names` | `200` |  |  | Most entry names one rule lists in the report; the count and bytes always cover all of them. |
+| `retention.rollup_minute_keep_s` | `3600` |  | s | In apply mode, minute metric rollups older than this are removed as each new one is written and by `maintain` (hour rollups keep their telemetry.rollups keep_s). |
+| `retention.rollup_minute_name` | `minute` |  |  | The telemetry.rollups resolution retention.rollup_minute_keep_s applies to. |
+| `retention.rollup_prune_per_save` | `5` |  | rows | Most old minute rollups removed as one new one is written, so a backlog never holds archive.db for long; `maintain` takes the rest. |
+| `retention.root_prefix_min_chars` | `3` |  | chars | A file rule aimed at a root folder itself needs this many literal characters before the first *, ? or # of each pattern, so that a pattern such as *.* cannot take everything there. |
 | `retention.schedule_runs_s` | `2592000` |  | s | Scheduler run history older than this is forgotten by `maintain` (a derived log, D59). |
+| `retention.time_budget_s` | `120` |  | s | Most time the file rules of one `maintain` run take; what is left waits for the next run (the maintain job has its own timeout). |
+| `retention.vacuum_free_factor` | `2` |  |  | `maintain` VACUUMs a database only when the volume has at least this many times its size free, plus retention.vacuum_free_reserve_bytes. |
+| `retention.vacuum_free_reserve_bytes` | `104857600` |  | bytes | Free space kept beyond retention.vacuum_free_factor before a VACUUM. |
 
 ### storage.toml / spool
 
@@ -14519,7 +14541,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.container_keys` | `messages, data` |  |  | The object keys that hold a batch's message list, tried in order. |
 | `devswarm_ingest.created_key` | `createdAt` |  |  | The message field that holds its creation time. |
 | `devswarm_ingest.dir_adopted` | `adopted` |  |  | Where a prior reader key's WAL is claimed to, under the WAL directory. |
-| `devswarm_ingest.dir_archive` | `archive` |  |  | Where a full, fully-processed WAL is renamed to, under the WAL directory (kept, never deleted). |
+| `devswarm_ingest.dir_archive` | `archive` |  |  | Where a full, fully-processed WAL is renamed to, under the WAL directory (kept until the retention.files rule for it ages it out). |
 | `devswarm_ingest.dir_heartbeats` | `heartbeats` |  |  | The heartbeat directory, relative to the DevSwarm state directory. |
 | `devswarm_ingest.dir_quarantine` | `quarantine` |  |  | Where a batch of no known shape is preserved, relative to the DevSwarm state directory. |
 | `devswarm_ingest.dir_wal` | `wal` |  |  | The delivery write-ahead log directory, relative to the DevSwarm state directory. |
@@ -18516,6 +18538,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.advisory_env` | Once-per-session advisory for an environment-class failure. Placeholder: {hint}. |
 | `msg.advisory_permanent` | Once-per-session advisory for a permanent failure; nothing is ever filed automatically. Placeholders: {reason}, {diagnostics}. |
 | `msg.backup_exists` | A backup destination already holds a snapshot. Placeholder: {path}. |
+| `msg.backup_incomplete` | A backup did not produce a whole, sound copy. Placeholders: {path}, {why}. |
 | `msg.cli_help` | Printed for `ah-engine <command> --help` (or -h): usage only, nothing runs. Placeholders: {command}, {args} (the command's argument form from the command registry), {doc} (what the command does). |
 | `msg.cli_no_daemon` | Printed to stderr when a control command finds no daemon. |
 | `msg.cli_not_running` | Printed in place of a report when no daemon is running (`--json` output carries running=false). |
@@ -18755,7 +18778,11 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.request_label` | How the stuck-worker line names the request a worker serves. Placeholders: {kind} (the request kind: V, D, G, P or CTL), {what} (the hook event, or the control verb; never arguments). |
 | `msg.restore_daemon_busy` | A restore could not stop the daemon or take its lock in time. |
 | `msg.restore_damaged` | A snapshot database failed its integrity check. Placeholders: {path}, {check}. |
+| `msg.restore_incomplete` | A snapshot lacks a database its manifest lists. Placeholders: {path}, {name}. |
 | `msg.restore_no_hot` | A snapshot directory has no hot.db. Placeholder: {path}. |
+| `msg.restore_omitted` | Said after restoring a backup that left tables out. Placeholders: {tables}, {kept}. |
+| `msg.retention_mode_held` | In the retention report when a file holding retention.mode did not load as edited. Placeholder: {path}. |
+| `msg.retention_mode_held_key` | In the retention report when a limit in a settings file cannot be taken as written, or is not the loaded value. Placeholders: {key}, {path}. |
 | `msg.role_gate_installed_unreadable` | Refusal of the command line's role gate when the installed plugin lacks a setting this engine reads and could not be read as an older release either: the call is judged on no other plugin's files, so it is refused. An update run from the owner's own terminal repairs it. |
 | `msg.run_engine_missing` | Printed on stderr by the thin client (`ah-hook <verb>`) when no engine can run the command, which exits launcher.cli_no_engine_exit: nothing else runs in its place. Placeholder: {what} (the verb). |
 | `msg.schedule_agent_planned` | Result of an agent-targeted job until mailbox delivery exists (D45). |

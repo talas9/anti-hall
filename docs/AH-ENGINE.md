@@ -1082,16 +1082,37 @@ the binary, so there is nothing to install; it was chosen over redb by measureme
   impact events older than `retention.impact_hot_s` or beyond `retention.impact_hot_rows` (their totals stay). Each
   batch is committed to `archive.db` before it leaves `hot.db`, and a repeated copy is a no-op, so a crash in between
   loses and duplicates nothing. It then forgets applied write ids older than `retention.applied_s` (derived
-  bookkeeping, D59), checkpoints both WALs and VACUUMs both databases, and records the run. Archived user data is never
-  deleted unless `retention.archive_delete_after_s` is set (default 0, D26). It runs in its own process against the
+  bookkeeping, D59), checkpoints both WALs and VACUUMs both databases, and records the run. Archived messages and key
+  values are never deleted unless `retention.archive_delete_after_s` is set (default 0, D26). It runs in its own process against the
   files, beside a live daemon or without one; SQLite's locks keep the two apart, and a daemon write that meets the lock
   is retried and, if need be, spooled. The scheduler runs it as the daily `maintain` job (`schedule.maintain_ms`).
+- **Size and age limits.** `retention.mode` is `list` as shipped: the limits below only report what they would remove,
+  and `apply` removes exactly that. Any other word, or a file holding the setting that
+  does not load as edited, counts as `list`, and the report says why. Backup copies and file rules run before the database
+  work; a VACUUM the volume has no room for is skipped. The limits above (and `telemetry.rollups` `keep_s`) work in both modes.
+  - `archive.db`: minute metric rollups older than `retention.rollup_minute_keep_s` (in `apply` also removed as new ones
+    are written), impact events older than `retention.archived_impact_max_age_s`, then the oldest rollups until the data
+    fits `retention.archive_max_bytes`; rollups of the last `retention.archive_keep_recent_s` (and the newest one before)
+    stay, and the report says `cannot_fit` when that is not enough. A new rollup removes at most
+    `retention.rollup_prune_per_save` old minute rows.
+  - Backups: copies past `backup.keep_copies` or `backup.max_bytes` (the newest always stays, and unless it checks out
+    as whole nothing is removed; `pre-restore-*` and `--to` directories are never touched). `backup` fails when its copy
+    lacks `hot.db` or a database fails its integrity check.
+  - Files: each rule of `retention.files` (folder, patterns, age, size). Only direct entries of the folder, never a
+    symlink, never a name in `retention.protected_names` (`anti-hall-*` is kept whatever that list says), never a folder
+    holding `.git`, never one a process has open (`retention.open_probe_programs`, `retention.open_probe_args`,
+    `retention.open_probe_timeout_ms`; a listing that failed or was cut removes nothing) or changed within
+    `retention.fresh_s`, and each entry is looked at again right before it goes. A rule with a missing or extra field, a
+    `dir` that leaves its root or a bare `*` at a root is skipped. The pass stops after `retention.time_budget_s`.
+  - The report (rule, count, bytes, `removed` or `would_remove`, up to `retention.report_max_names` names) is part of the
+    `maintain` output and is written to `retention.report_file` in the state directory.
 - **Backup and restore (D27).** `ah-engine backup` copies both databases with SQLite's online backup API, so the
   snapshot is consistent while the daemon writes, into `backups/<ms>/` in the state directory (or `--to <dir>`, never
   over an existing snapshot). The copy is scrubbed: message bodies, values and recorded results
   (`backup.scrub_columns`) lose anything that looks like a secret and the home path, the file is VACUUMed so no
   unscrubbed page remains, and each file is integrity-checked and listed in `manifest.json`. Project keys stay as they
-  are, because a restore needs them. `ah-engine restore <dir>` checks the snapshot first (integrity, schema version),
+  are, because a restore needs them. Tables in `backup.omit_tables` (the metric history) are left empty in the copy, so a
+  restore starts that history again; the `pre-restore` snapshot keeps it. `ah-engine restore <dir>` checks the snapshot first (integrity, schema version),
   then keeps the current state as an unscrubbed `backups/pre-restore-<ms>/` snapshot that it never deletes, stops the
   daemon and holds its lock so none starts, and copies each database into place with the same API. The next hook call
   starts a daemon on the restored state.

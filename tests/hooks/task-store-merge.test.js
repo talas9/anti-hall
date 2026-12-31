@@ -329,5 +329,6 @@ test('random split stores: no open task disappears or closes', (t) => {
     const next = s.clear(main);
     next.create(main, 'T-990 [P1] after the clear');
     assert.deepEqual(next.store(main).tasks.map((r) => r.title).filter((x) => x !== 'after the clear').sort(), open, 'after a clear, seed ' + seed);
+    s.remove();
   }
 });

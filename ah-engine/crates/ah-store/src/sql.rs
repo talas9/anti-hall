@@ -197,6 +197,27 @@ pub const ROLLUP_OLDEST: &str = "SELECT ts_ms, body FROM metrics_rollup WHERE re
 /// Forget rollups of one resolution older than bucket ?2 (derived data, D59).
 pub const ROLLUP_PRUNE: &str = "DELETE FROM metrics_rollup WHERE resolution = ?1 AND bucket_ms < ?2";
 
+/// Metric rollup rows oldest first: resolution, bucket, body bytes, time (retention limits).
+pub const ROLLUP_SIZES: &str = "SELECT resolution, bucket_ms, LENGTH(CAST(body AS BLOB)), ts_ms FROM metrics_rollup ORDER BY ts_ms, resolution, bucket_ms";
+
+/// [`ROLLUP_PRUNE`] for at most ?3 rows, oldest first (the per-save prune, which holds the archive lock).
+pub const ROLLUP_PRUNE_SOME: &str = "DELETE FROM metrics_rollup WHERE resolution = ?1 AND bucket_ms IN (SELECT bucket_ms FROM metrics_rollup WHERE resolution = ?1 AND bucket_ms < ?2 ORDER BY bucket_ms LIMIT ?3)";
+
+/// Remove one rollup row (retention limits).
+pub const ROLLUP_DELETE: &str = "DELETE FROM metrics_rollup WHERE resolution = ?1 AND bucket_ms = ?2";
+
+/// Archived impact events older than ?1 (event time): id, row bytes (retention limits).
+pub const ARCH_IMPACT_OLD: &str = "SELECT id, LENGTH(kind) + LENGTH(check_name) + LENGTH(reason) + LENGTH(project) FROM impact WHERE ts_ms < ?1";
+
+/// Remove one archived impact event (retention limits).
+pub const ARCH_IMPACT_DELETE: &str = "DELETE FROM impact WHERE id = ?1";
+
+/// Bytes of a database that hold data (free pages left out).
+pub const LIVE_BYTES: &str = "SELECT (page_count - freelist_count) * page_size FROM pragma_page_count, pragma_freelist_count, pragma_page_size";
+
+/// Empty one table of a backup copy; `{table}` comes from `backup.omit_tables`.
+pub const OMIT_TABLE: &str = "DELETE FROM {table}";
+
 /// Save one job's schedule.
 pub const SCHED_SAVE: &str = "INSERT INTO schedule_state (job, next_ms, failures, cooldown_until_ms, updated_ms) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (job) DO UPDATE SET next_ms = excluded.next_ms, failures = excluded.failures, cooldown_until_ms = excluded.cooldown_until_ms, updated_ms = excluded.updated_ms";
 

@@ -315,6 +315,8 @@ pub struct Report {
     pub unlisted_advisories: Vec<String>,
     /// Every fallback, in order.
     pub notes: Vec<Note>,
+    /// The edited set as a whole was rejected, so every value comes from a later layer.
+    pub edited_rejected: bool,
     /// Per edited file, the settings it lacks that the pristine copy has.
     pub missing: std::collections::BTreeMap<String, Vec<String>>,
     /// The edited files that validated in full, with their text.
@@ -702,6 +704,7 @@ fn load_as(root: &Path, lkg_base: Option<&Path>, prev: Option<&Data>, older: boo
                     report.notes.insert(0, Note { code: e.code, file: e.file.clone(), key: e.key.clone(), layer: base, detail: e.detail.clone() });
                     report.missing.clear();
                     report.clean.clear();
+                    report.edited_rejected = true;
                 }
                 data.report = report;
                 data.print = print;

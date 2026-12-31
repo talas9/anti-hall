@@ -4,7 +4,7 @@
 //!
 //! One append-only NDJSON file per reader (`wal/monitor-<project key>.ndjson`): a `batch` record (the exact stdout, fsynced)
 //! before anything parses it, then a `done` or `quarantine` record once it is imported. A batch without a closing record is
-//! PENDING and is replayed before the next destructive read. Nothing here deletes: a full file with nothing pending is
+//! PENDING and is replayed before the next destructive read. Nothing here deletes (`retention.files` later removes old archived files): a full file with nothing pending is
 //! RENAMED into `wal/archive/`; a spilled batch is renamed to `.absorbed`.
 // Discard triage (E3): every `.ok()` / `unwrap_or_default()` in this module is a deliberate keep, for these reasons:
 // - a torn or unreadable line is skipped and never glues onto the next record (Node: `catch (_) { continue }`)
@@ -340,7 +340,7 @@ pub fn adopt_for_worktree(devswarm_root: &Path, kind: &str, worktree: &str, self
     out
 }
 
-/// `maybeRotate`: nothing pending and over the size threshold: RENAME into `wal/archive/` (never deleted).
+/// `maybeRotate`: nothing pending and over the size threshold: RENAME into `wal/archive/` (kept until `retention.files` ages it out).
 pub fn maybe_rotate(file: &Path, now: i64) {
     let Ok(md) = std::fs::metadata(file) else { return };
     if md.len() < defaults::num("devswarm_ingest.wal_rotate_bytes") || pending(file).is_ok_and(|p| !p.is_empty()) {

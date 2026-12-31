@@ -307,7 +307,7 @@ doc = "Spool records that could not be parsed or that the store refused for good
 value = "spool.quarantine"
 
 [files.backups_dir]
-doc = "Directory inside the state directory that holds backups and pre-restore snapshots (D27); nothing in it is ever deleted by the engine."
+doc = "Directory inside the state directory that holds backups and pre-restore snapshots (D27); the engine removes only old timestamped backups there, and only when retention.mode is apply (backup.keep_copies, backup.max_bytes)."
 value = "backups"
 
 [files.schedules_override]
