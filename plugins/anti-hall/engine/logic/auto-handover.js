@@ -124,7 +124,7 @@ function decide(p) {
         if (action === 'write') out = cb.fire(result, over, p, cfg, cb.orderPath(p));
         else if (action === 'refresh') out = cb.fire(result, over, p, cfg, saved.filePath);
         else if (action === 'owner') out = cb.r('ctxbudget.ah_chat_owner', { line: cb.clearLine(p, saved.filePath) });
-        else out = action === 'gave-up' ? cb.r('ctxbudget.ah_chat_gave_up', { line: cb.clearLine(p, saved.filePath) }) : cb.r('ctxbudget.ah_chat_saved', { stop: cb.stopOwn(p, cb.past(result, cfg, 'hardTokens')) }) + ' ' + cb.clearNote(cb.pendingClear(p, latch, cb.past(result, cfg, 'hardTokens')));
+        else out = action === 'gave-up' ? cb.r('ctxbudget.ah_chat_gave_up', { line: cb.clearLine(p, saved.filePath) }) : cb.r('ctxbudget.ah_chat_saved', { stop: cb.stopOwn(p, cb.past(result, cfg, 'hardTokens'), cb.past(result, cfg, 'clearTokens')) }) + ' ' + cb.clearNote(cb.pendingClear(p, latch, cb.past(result, cfg, 'hardTokens')));
         w.latch = Object.assign({}, latch, { chatNotice: notice });
       }
     } else if (fr.surface === cb.c('ctxbudget.fresh_surfaces').other && cb.quiet(p)) {

@@ -466,9 +466,12 @@ fn a_turn_after_the_request_means_the_job_sends_nothing() {
     let e = Env::new("turn-after", Break::None);
     e.stop(Break::None);
     assert!(e.request_path().is_file());
-    // the session worked on: its transcript moved a minute past the request
+    // the session worked on: a turn line a minute past the request
     let when = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
-    std::fs::File::options().write(true).open(e.dir.join("tr.jsonl")).unwrap().set_modified(when).unwrap();
+    let at = when.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let mut tr = std::fs::File::options().append(true).open(e.dir.join("tr.jsonl")).unwrap();
+    std::io::Write::write_all(&mut tr, format!("\n{{\"type\":\"user\",\"timestamp\":{at}}}\n").as_bytes()).unwrap();
+    tr.set_modified(when).unwrap();
     let out = e.job(Break::None);
     assert!(e.sends().is_empty(), "a clear reached a session that moved on: {out}");
     assert!(out.contains("cancelled"), "{out}");
@@ -2801,9 +2804,9 @@ fn lane_window_pending_lookup_keeps_the_child_window_until_the_role_resolves() {
         ("order", "{child:false,staleLead:true}", false, 155_000, 2),
         ("explicit", "{child:false,staleLead:true}", false, 160_000, 2),
         ("disabled", "{child:false,staleLead:true}", false, 160_000, 2),
-        ("lead", "{cold:true}", true, 165_000, 2),
-        ("failed", "{cold:true,failed:true}", false, 165_000, 2),
-        ("hard", "{cold:true}", false, 420_000, 2),
+        ("lead", "{cold:true}", true, 175_000, 2),
+        ("failed", "{cold:true,failed:true}", false, 175_000, 2),
+        ("hard", "{cold:true}", false, 450_000, 2),
     ] {
         let e = Env::on(&format!("cx-{tag}"), Surface::OrcaChild);
         e.unfire();

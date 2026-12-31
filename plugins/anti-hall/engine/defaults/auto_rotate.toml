@@ -72,7 +72,7 @@ unit = "ms"
 min = 1000
 
 [auto_rotate.recheck_idle_ms]
-doc = "How long a chat must have been quiet (no change of its transcript, of its chat row and of its handover) before the idle recheck asks for its clear."
+doc = "How long a chat must have been quiet (no turn and no new handover; for Codex no change of its transcript or chat row either) before the idle recheck asks for its clear. A Claude transcript that grows only with agent bookkeeping does not count."
 value = 60000
 unit = "ms"
 min = 1000
@@ -147,7 +147,7 @@ doc = "The reason words a recheck record carries (why the Stop check did or did 
 value = { stale = "stale", in_flight = "in_flight", asked = "asked" }
 
 [auto_rotate.recheck_ends]
-doc = "The reason words of an ended recheck record (kept in the chat's recheck note): cleared (the chat was cleared for this order), turn (the session ran a turn since, whose Stop decides again), moved (the chat row changed since), aged (auto_rotate.recheck_max_age_ms), given_up (the clear was given up for this order), gone (no such chat), invalid (the record could not be used)."
+doc = "The reason words of an ended recheck record (kept in the chat's recheck note): cleared (the chat was cleared for this order), turn (the session ran a turn since, whose Stop decides again), moved (the chat row changed since, read for Codex and for a clear other than the host's own only), aged (auto_rotate.recheck_max_age_ms), given_up (the clear was given up for this order), gone (no such chat), invalid (the record could not be used)."
 value = { cleared = "cleared", turn = "turn", moved = "moved", aged = "aged", given_up = "given_up", gone = "gone", invalid = "invalid" }
 
 [auto_rotate.ended_marks]
@@ -502,10 +502,28 @@ unit = "ms"
 min = 1000
 
 [auto_rotate.cancel_slack_ms]
-doc = "A request is abandoned (outcome cancelled) when the chat row's updatedAt or the transcript's modification time is newer than the request's requestedAt by more than this: a turn ran after the request, so the session moved on. The slack covers the chat row flipping to done right after the Stop that wrote the request."
+doc = "A request is abandoned (outcome cancelled) when a turn of the session is newer than the request's requestedAt by more than this, so the session moved on: for Claude a turn line in the transcript (auto_rotate.turn_types, auto_rotate.turn_queue), for Codex the transcript's modification time or a changed size. The chat row's updatedAt counts too for Codex and for a clear other than the host's own (auto_rotate.via_socket). The slack covers the lines and the row the Stop itself writes late."
 value = 10000
 unit = "ms"
 min = 0
+
+[auto_rotate.turn_types]
+doc = "The values of the type field (auto_rotate.turn_fields) of a Claude transcript line that only a turn of the session writes. A transcript also grows while only its agents work (untimed bookkeeping lines, a pull request link), so only these lines, not of a side chain, count as a turn."
+value = ["user", "assistant"]
+
+[auto_rotate.turn_fields]
+doc = "The fields of a transcript line read for that: its type, its time (ISO 8601) and the mark of a side chain."
+value = { kind = "type", time = "timestamp", side = "isSidechain" }
+
+[auto_rotate.turn_queue]
+doc = "The transcript line that also counts as a turn: a queued prompt taken up (its type, field and value). The prompt's own user line can follow it by many seconds. A line that queues or drops a prompt does not count."
+value = { kind = "queue-operation", field = "operation", value = "dequeue" }
+
+[auto_rotate.turn_tail_bytes]
+doc = "How many bytes of the end of a Claude transcript are read to see whether a turn ran since a request. Read only when the file changed after it. With no turn line in them and no line timed before the request, a turn is assumed. Larger than the longest line measured (4.4 MB)."
+value = 8388608
+unit = "bytes"
+min = 1024
 
 [auto_rotate.marker_max_age_ms]
 doc = "handover-resume uses a rotation marker only within this age of the send, so an old marker never hijacks a manual /clear."
@@ -530,8 +548,8 @@ unit = "ms"
 min = 1000
 
 [auto_rotate.agent_wait_locked_ms]
-doc = "The same for a Claude session past its hard stop (hardTokens of cb.fit): its tools are refused, so it and its owner can only wait. Counted from the time it was first seen there (its first refused tool call, or the first Stop past it), and never past the end of auto_rotate.agent_wait_ms. The first Stop there orders the agents stopped with the waits, because an idle chat gets no Stop when this time is over."
-value = 300000
+doc = "The same for a Claude session past its hard stop (hardTokens of cb.fit): its tools are refused, so it and its owner can only wait, but its agents go on, and their results reach the handover or the new context. Counted from the time it was first seen there (its first refused tool call, or the first Stop past it), and never past the end of auto_rotate.agent_wait_ms. No order names the agents while this time runs. An idle chat gets no Stop when it is over: the job sends the clear then, and while Orca shows the chat working or refuses the clear it is retried auto_rotate.max_attempts times in all, auto_rotate.retry_ms apart; lines an agent adds to the transcript do not cancel it. After that the clear is given up (about 24 min after the lock began) and the chat is prompted to tell its owner; that turn's Stop orders the agents still running stopped, once per order, and the Stop after it asks again. An agent that ends before that order gets the clear asked by the Stop of its result's turn, auto_rotate.delayMs later. With the prompt undelivered, the order ignored or already used, the lock lasts until an agent ends. Only where the point lies well below the compaction does the hard stop (112 percent of the point by default) leave this room; a hard stop capped near the compaction does not. 15 min because measured (31 Dec): about 88% of the agents running when a session was first refused ended within 15 min, 90% within 20, 74% within 5."
+value = 900000
 unit = "ms"
 min = 1000
 
@@ -556,7 +574,7 @@ doc = "The same for the types of the host's own list of running background work 
 value = ["shell", "monitor"]
 
 [auto_rotate.stop_orders_max]
-doc = "How many times in all, per handover order, a Stop tells a session to stop its own background work before its clear: once for each piece of work it was not told of, once more for agents that outlast their wait (auto_rotate.agent_wait_ms). While the agents of a Claude session still have time, one of these is kept for the order that names them (that last order, or the first one past the hard stop). A session past its hard stop whose clear was given up gets that last order once even so, if it was never sent. After that the clear is requested as it is (a refused one is retried, auto_rotate.retry_outcomes)."
+doc = "How many times in all, per handover order, a Stop tells a session to stop its own background work before its clear: once for each piece of work it was not told of, once more for agents that outlast their wait (auto_rotate.agent_wait_ms). While the agents of a Claude session still have time, one of these is kept for the order that names them (that last order). A session past its hard stop whose clear was given up gets that last order once even so, if it was never sent. After that the clear is requested as it is (a refused one is retried, auto_rotate.retry_outcomes)."
 value = 2
 min = 0
 
@@ -587,11 +605,11 @@ doc = "Why that order stops the named work, in the details file."
 value = "The handover is saved, and Orca refuses to clear a chat while its background work runs."
 
 [auto_rotate.stop_order_instead]
-doc = "What a Claude session does at the automatic clear while its agents still have time, at most 115 characters (a longer action is shown only in the details file): the named work is waits and commands only, and the agents finish. Placeholder: {min} (auto_rotate.agent_wait_ms in minutes)."
+doc = "What a Claude session does at the automatic clear while its agents still have time, at most 115 characters (a longer action is shown only in the details file): the named work is waits and commands only, and the agents finish. Past the hard stop too. Placeholder: {min} (auto_rotate.agent_wait_ms, past the hard stop what is left of agent_wait_locked_ms, in minutes)."
 value = "TaskStop only these (agents get {min} min). List them in the handover, add agent results, rerun done, end turn."
 
 [auto_rotate.stop_order_instead_now]
-doc = "The same for a session whose agents are stopped with the rest (a worker terminal, a clear asked for by hand, a session past its hard stop). Placeholder: {min} (auto_rotate.agent_wait_short_ms, agent_wait_asked_ms or agent_wait_locked_ms in minutes)."
+doc = "The same for a session whose agents are stopped with the rest (a worker terminal, a clear asked for by hand). Placeholder: {min} (auto_rotate.agent_wait_short_ms or agent_wait_asked_ms in minutes)."
 value = "Let an agent finish only if it ends within {min} min; TaskStop the rest, list each in the handover, end your turn."
 
 [auto_rotate.stop_order_late]
@@ -724,6 +742,22 @@ value = "auto-rotate: no home directory"
 [auto_rotate.msg_no_handover]
 doc = "The detail of a request whose handover file is gone or not an absolute path (nothing is sent)."
 value = "no handover file"
+
+[auto_rotate.msg_cancelled_stop]
+doc = "The detail of a request a later Stop of the session marked cancelled (nothing is sent)."
+value = "a later Stop withdrew the request"
+
+[auto_rotate.msg_cancelled_transcript]
+doc = "The detail of a request whose transcript (of a Codex chat: rollout or helper files) is missing or changed since it was asked."
+value = "the transcript changed after the request"
+
+[auto_rotate.msg_cancelled_row]
+doc = "The detail of a request whose chat row was updated after it was asked, by more than auto_rotate.cancel_slack_ms. Only checked for Codex and for a clear other than the host's own: the row can change without a turn, for example while a request is held for running agents."
+value = "the chat row changed after the request"
+
+[auto_rotate.msg_cancelled_before_send]
+doc = "The detail of a request whose transcript changed between the first check and the send."
+value = "the transcript changed just before the send"
 
 [auto_rotate.msg_marker_unwritten]
 doc = "The detail when the rotation marker could not be written (nothing is sent)."

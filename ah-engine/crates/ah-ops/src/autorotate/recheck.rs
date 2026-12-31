@@ -141,10 +141,10 @@ pub(super) fn recheck(dir: &Path, now_ms: u64, base_env: &HashMap<String, String
             continue;
         }
         let transcript = rec.get("transcript").and_then(Value::as_str).unwrap_or_default();
-        let t_mtime = mtime_ms(transcript);
+        let codex = rec.get("codex") == Some(&Value::Bool(true));
         let end = if (now_ms as f64) - written > defaults::num("auto_rotate.recheck_max_age_ms") as f64 {
             Some(why("aged"))
-        } else if t_mtime.is_some_and(|m| m > written + slack) {
+        } else if ran_since(transcript, codex, written + slack) == Some(true) {
             Some(why("turn"))
         } else {
             marker_end(dir, &id, ordered)
@@ -173,14 +173,16 @@ pub(super) fn recheck(dir: &Path, now_ms: u64, base_env: &HashMap<String, String
             note(dir, &id, now_ms, Some((written, why("gone"))));
             continue;
         }
-        let updated = row.get("updated_at").and_then(time_ms);
+        let updated = method().filter(|way| row_proves_a_turn(way, codex)).and_then(|_| row.get("updated_at").and_then(time_ms));
         if updated.is_some_and(|u| u > written + slack) {
             note(dir, &id, now_ms, Some((written, why("moved"))));
             continue;
         }
         let idle = defaults::list("auto_rotate.idle_states").contains(&row.get("state").and_then(Value::as_str).unwrap_or_default());
         let quiet_for = defaults::num("auto_rotate.recheck_idle_ms") as f64;
-        let last_change = [t_mtime, updated, done_on.then(|| done_handover_mtime(dir, &rec)).flatten()].into_iter().flatten().fold(0.0_f64, f64::max);
+        // no turn since the record was written (checked above): for Claude that write is the last change, whatever the transcript grew by
+        let spoke = if codex { mtime_ms(transcript) } else { mtime_ms(transcript).map(|m| m.min(written)) };
+        let last_change = [spoke, updated, done_on.then(|| done_handover_mtime(dir, &rec)).flatten()].into_iter().flatten().fold(0.0_f64, f64::max);
         if !idle || (now_ms as f64) - last_change < quiet_for {
             continue; // busy or not yet quiet: the next interval looks again
         }
