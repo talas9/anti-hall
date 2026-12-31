@@ -19,7 +19,7 @@ value = [
   "{\"section\":\"autoHandover\",\"key\":\"clearWords\",\"type\":\"boolean\",\"default\":true}",
   "{\"section\":\"autoHandover\",\"key\":\"preToolCheck\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_AUTO_HANDOVER_PRETOOL\"}",
   "{\"section\":\"autoHandover\",\"key\":\"preToolBlock\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK\"}",
-  "{\"section\":\"autoHandover\",\"key\":\"preToolBlockPct\",\"type\":\"number\",\"default\":105,\"min\":50,\"max\":130,\"env\":\"ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK_PCT\"}",
+  "{\"section\":\"autoHandover\",\"key\":\"preToolBlockPct\",\"type\":\"number\",\"default\":112,\"min\":50,\"max\":130,\"env\":\"ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK_PCT\"}",
   "{\"section\":\"autoHandover\",\"key\":\"agentPct\",\"type\":\"number\",\"default\":90,\"min\":50,\"max\":100,\"env\":\"ANTIHALL_AUTO_HANDOVER_AGENT_PCT\"}",
   "{\"section\":\"autoHandover\",\"key\":\"refuseAutoCompact\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_AUTO_HANDOVER_REFUSE_COMPACT\"}",
   "{\"section\":\"autoHandover\",\"key\":\"nag\",\"type\":\"boolean\",\"default\":true,\"pluginOption\":\"auto_handover_nag\"}",

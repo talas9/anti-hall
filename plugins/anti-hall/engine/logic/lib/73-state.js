@@ -1250,20 +1250,26 @@ var cb = {
       ? cb.r('ctxbudget.ah_what_point', { usedK: k(used), k: k(cfg.pointTokens), key: cb.pointKey(cfg, via), label: label })
       : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     if (surface === s.child) return cb.childFire(what, p, hp);
-    var chat = surface === s.chat && cb.canClear(p), locked = cb.past(result, cfg, 'hardTokens');
+    var chat = surface === s.chat && cb.canClear(p), locked = cb.past(result, cfg, 'hardTokens'), over = cb.past(result, cfg, 'clearTokens');
     // where only the owner can clear, the order ends with the line that carries the path: shorter words, and the path is not written twice
     var file = hp ? chat ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : cb.c('ctxbudget.ah_fire_main_file_named') : '';
-    var end = chat ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(p, locked), done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
+    var end = chat ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(p, locked, over), done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
     var step = !chat ? cb.c('ctxbudget.ah_fire_step1_owner') : codex ? cb.c('ctxbudget.codex_chat').step : cb.c('ctxbudget.ah_fire_step1');
     var full = text.render(step, { skill: chat ? w.skill : cb.c('ctxbudget.ah_skill_short')[codex ? 'codex' : 'claude'], file: file }) + end;
     // the details file is the session's own: it names its handover path
-    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c(asked ? 'ctxbudget.ah_fire_why_asked' : 'ctxbudget.ah_fire_why'), instead: chat ? cb.briefChat(p, locked) : full, extra: chat ? [full] : [], details: chat }, p.session_id);
+    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c(asked ? 'ctxbudget.ah_fire_why_asked' : 'ctxbudget.ah_fire_why'), instead: chat ? cb.briefChat(p, locked, over) : full, extra: chat ? [full] : [], details: chat }, p.session_id);
   },
   // The stop of the session's own background work before its clear (Orca refuses to clear a chat that still has any).
-  // `locked`: the session is past its hard stop, so its agents hold the clear only cb.holdEnd's short time and are told to stop at once.
-  briefChat: function (p, locked) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').brief : cb.c(cb.agentsFinish(p) && !locked && cb.waitMin(p, locked) >= 1 ? 'ctxbudget.ah_brief_chat' : 'ctxbudget.ah_brief_chat_now'); },
-  stopOwn: function (p, locked) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').stop : cb.stopOwnClaude(p, locked, cb.waitMin(p, locked)); },
-  stopOwnClaude: function (p, locked, min) { return min < 1 ? cb.c('ctxbudget.ah_stop_own_all') : cb.r(cb.agentsFinish(p) && !locked ? 'ctxbudget.ah_stop_own' : 'ctxbudget.ah_stop_own_now', { min: min }); },
+  // `locked`: the session is past its hard stop, so its agents hold the clear only cb.holdEnd's shorter time: the minutes named are what is
+  // left of it, and only with less than one left are they told to stop.
+  // `over`: it is at or past the latest rotation point, where nothing holds the clear: an agent may run on only the short time.
+  briefChat: function (p, locked, over) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').brief : cb.c(!over && cb.agentsFinish(p) && cb.waitMin(p, locked) >= 1 ? 'ctxbudget.ah_brief_chat' : 'ctxbudget.ah_brief_chat_now'); },
+  stopOwn: function (p, locked, over) {
+    if (cb.codexPayload(p)) return cb.c('ctxbudget.codex_chat').stop;
+    if (over && cb.agentsFinish(p)) return cb.r('ctxbudget.ah_stop_own_now', { min: cb.minutes(cb.n('auto_rotate.agent_wait_short_ms')) });
+    return cb.stopOwnClaude(p, cb.waitMin(p, locked));
+  },
+  stopOwnClaude: function (p, min) { return min < 1 ? cb.c('ctxbudget.ah_stop_own_all') : cb.r(cb.agentsFinish(p) ? 'ctxbudget.ah_stop_own' : 'ctxbudget.ah_stop_own_now', { min: min }); },
   // Whether this session's agents finish before its clear: a Claude session at the automatic clear. A worker terminal, a Codex session
   // and a clear asked for by hand have their agents stopped with the rest.
   agentsFinish: function (p) { return !cb.codexPayload(p) && cb.ownWorker(p) === null && !cb.demanded(p); },

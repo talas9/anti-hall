@@ -5,9 +5,11 @@
 // prompt that starts the new context, and handover-resume points that at the handover.
 // Open tasks never hold the clear: they are in the handover. Agents still running hold it for auto_rotate.agent_wait_ms at most (their
 // result starts a turn, and that turn's Stop asks again), past the hard stop, where the session can do nothing, for
-// auto_rotate.agent_wait_locked_ms (cb.holdEnd; an idle chat gets no Stop then, so its first Stop there names them); past it they are named to the new context. Orca refuses to clear a chat with any
+// auto_rotate.agent_wait_locked_ms (cb.holdEnd). Orca refuses to clear a chat with any
 // background work, so a Stop that finds some orders the session to stop it, by name, a bounded number of times (arStopOrder). At the
-// automatic clear of a Claude session (cb.agentsFinish) that order names only waits and commands until the agents' time is over.
+// automatic clear of a Claude session (cb.agentsFinish) that order names only waits and commands until the agents' time is over, past the
+// hard stop too. An idle chat gets no Stop when that time ends: the job sends the clear then, a chat whose agent still runs is busy and is
+// tried again (auto_rotate.retry_outcomes, max_attempts), and the give-up prompt starts the turn whose Stop sends the last order.
 // A session the engine cannot clear (a terminal or auto-rotate off) only gets its handover noted, so the owner's own /clear resumes from it; a child workspace nothing
 // can clear got the finish order (cb.freshness). Every decline of a session at its point is counted and kept for `doctor` (cb.declined).
 // Keys and texts: auto_rotate.toml (auto_rotate.*).
@@ -136,7 +138,7 @@ function arTasks(p) {
 // The order to stop that work before the clear, or null. Once for each piece of work, once more for agents that outlast their hold
 // (`late`), and auto_rotate.stop_orders_max times in all per handover order; the latch keeps the count, and an order whose count could not
 // be kept is never sent. `reserve`: agents still have time, so the last of those times is kept for the order that names them.
-// `locked`: the session is past its hard stop, and the order names its agents at once.
+// `locked`: the session is past its hard stop, so the minutes named are what is left of its shorter wait (cb.waitMin).
 // `last`: the clear of a locked session was given up while agents ran; the order that names them all goes out once more than
 // auto_rotate.stop_orders_max allows if it was never sent (0 still means no order).
 function arStopOrder(p, tag, latch, tasks, late, reserve, locked, last) {
@@ -154,7 +156,7 @@ function arStopOrder(p, tag, latch, tasks, late, reserve, locked, last) {
   if (tasks.length > max) names.push(text.render(arC('auto_rotate.stop_order_more'), { n: tasks.length - max }));
   var what = text.render(arC('auto_rotate.stop_order_what'), { tasks: names.join(arC('auto_rotate.stop_order_sep')) });
   // less than a minute of the wait left is no time to promise: every one of them is stopped
-  var min = cb.waitMin(p, locked), key = late || min < 1 ? 'auto_rotate.stop_order_late' : cb.agentsFinish(p) && !locked ? 'auto_rotate.stop_order_instead' : 'auto_rotate.stop_order_instead_now';
+  var min = cb.waitMin(p, locked), key = late || min < 1 ? 'auto_rotate.stop_order_late' : cb.agentsFinish(p) ? 'auto_rotate.stop_order_instead' : 'auto_rotate.stop_order_instead_now';
   var reason = text.message('order', cb.c('ctxbudget.ah_guard'), {
     what: what, why: arC('auto_rotate.stop_order_why'), instead: cb.codexPayload(p) ? cb.stopOwn(p) : text.render(arC(key), { min: min }),
     details: what.length > ah.cfgNum('auto_rotate.stop_order_what_max'), // a list too long to show is in the session's details file
@@ -271,9 +273,11 @@ function arRequest(p, tp, lines) {
   var kept = cb.askedSince(p, id, latch), since = kept === null ? now : kept, until = cb.holdEnd(p, latch, since, locked);
   // at the latest rotation point nothing holds the clear, so there the agents' time is over as well
   var late = rows.length > 0 && (now >= until || (finish && cb.past(result, f.cfg, 'clearTokens')));
-  // while a Claude session's agents have time, the order leaves them out (not past the hard stop: no Stop may come at the end of that time)
-  var named = worker ? rows : tasks === null || !finish || late || locked ? tasks : tasks.filter(function (r) { return rows.indexOf(r) < 0; });
-  var order = arStopOrder(p, tag, latch, named, late, finish && rows.length > 0 && !late && !locked, locked);
+  // while a Claude session's agents have time, the order leaves them out, past the hard stop too: their results start turns, and the job
+  // sends the clear when the time ends. With less than a minute left the order's text stops them all, so it names them too.
+  var spent = late || (finish && rows.length > 0 && cb.waitMin(p, locked) < 1);
+  var named = worker ? rows : tasks === null || !finish || spent ? tasks : tasks.filter(function (r) { return rows.indexOf(r) < 0; });
+  var order = arStopOrder(p, tag, latch, named, spent, finish && rows.length > 0 && !spent, locked);
   if (order !== null) return order;
   if (codex && rows.length) return false;
   if (worker) {

@@ -225,7 +225,9 @@ fn again(dir: &Path, id: &str, path: &Path, at: f64, now_ms: u64, handled: &mut 
     if req.get("requestedAt").and_then(Value::as_f64) != Some(at) {
         return None;
     }
-    let moved = req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_some_and(|m| m > at + defaults::num("auto_rotate.cancel_slack_ms") as f64);
+    let limit = at + defaults::num("auto_rotate.cancel_slack_ms") as f64;
+    let codex = req.get("codex") == Some(&Value::Bool(true));
+    let moved = req.get("transcript").and_then(Value::as_str).and_then(|p| ran_since(p, codex, limit)) == Some(true);
     if moved || req.get("cancelledAt").is_some() {
         return None; // the session went on: its next Stop asks again
     }
@@ -599,10 +601,10 @@ fn handle(
     // (the next Stop that finds it large and quiet asks again)
     let slack = defaults::num("auto_rotate.cancel_slack_ms") as f64;
     if req.get("cancelledAt").and_then(Value::as_f64).is_some_and(|c| c.is_finite()) {
-        return done("cancelled", String::new());
+        return done("cancelled", defaults::text("auto_rotate.msg_cancelled_stop").to_string());
     }
     if transcript_changed(req, at, slack) {
-        return done("cancelled", String::new());
+        return done("cancelled", defaults::text("auto_rotate.msg_cancelled_transcript").to_string());
     }
     // the per-hour cap again, at send time (a failed attempt counts too): the Stop check's count may be stale by now
     if attempts_in_window(dir, id, now_ms) >= max_per_hour {
@@ -627,7 +629,8 @@ fn handle(
         let mut sent = false;
         let send = crate::agents::cmw::rotate_terminal(home, id, cwd, session, None, |_| {
             if unsettled(handover, crate::health::now_ms()).is_some()
-                || req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_none_or(|m| m > at + slack)
+                || req.get("transcript").and_then(Value::as_str).and_then(|p| ran_since(p, req.get("codex") == Some(&Value::Bool(true)), at + slack))
+                    != Some(false)
                 || read_object(&dir.join(file_name("auto_rotate.request_prefix", id))).as_ref() != Some(req)
             {
                 return false;
@@ -660,8 +663,8 @@ fn handle(
     if row.get("kind").and_then(Value::as_str) != Some(defaults::text("auto_rotate.chat_kind")) {
         return done("not_chat", String::new());
     }
-    if row.get("updated_at").and_then(time_ms).is_some_and(|u| u > at + slack) {
-        return done("cancelled", String::new());
+    if row_proves_a_turn(way, req.get("codex") == Some(&Value::Bool(true))) && row.get("updated_at").and_then(time_ms).is_some_and(|u| u > at + slack) {
+        return done("cancelled", defaults::text("auto_rotate.msg_cancelled_row").to_string());
     }
     let state = row.get("state").and_then(Value::as_str).unwrap_or_default();
     if !defaults::list("auto_rotate.idle_states").contains(&state) {
@@ -709,7 +712,7 @@ fn handle(
     if transcript_changed(req, at, slack) {
         set(&mut marker, "status", json!(status("failed")));
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: an unwritten marker ages out
-        return done("cancelled", String::new());
+        return done("cancelled", defaults::text("auto_rotate.msg_cancelled_before_send").to_string());
     }
     let op = native::operation_id(crate::health::now_ms()).unwrap_or_default();
     set(&mut marker, "operationId", json!(op));
@@ -905,7 +908,63 @@ fn transcript_changed(req: &Map<String, Value>, at: f64, slack: f64) -> bool {
     {
         return true;
     }
-    mtime_ms(path).is_none_or(|m| m > at + slack)
+    ran_since(path, req.get("codex") == Some(&Value::Bool(true)), at + slack) != Some(false)
+}
+
+/// Whether the session of the transcript at `path` ran a turn after `limit` (ms since the epoch); `None` when the file cannot be dated.
+/// A Claude transcript also grows while only the session's agents work (that adds no line of `auto_rotate.turn_types`), so its modification
+/// time alone proves nothing: a line of those types, not of a side chain, with a later time does, and so does a later
+/// `auto_rotate.turn_queue` line (a prompt taken from the queue, whose own line can follow much later). A last line still being written
+/// counts as a turn. The last `auto_rotate.turn_tail_bytes` are
+/// read; when they hold no such line, no turn is proven only if they also reach the start of the file or hold a line timed at or before
+/// `limit`. Anything less is taken as a turn. Codex keeps the modification time.
+fn ran_since(path: &str, codex: bool, limit: f64) -> Option<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let meta = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file)?; // before the open: a pipe would block it
+    if mtime_ms(path)? <= limit {
+        return Some(false);
+    }
+    if codex {
+        return Some(true);
+    }
+    let start = meta.len().saturating_sub(defaults::num("auto_rotate.turn_tail_bytes"));
+    let mut bytes = vec![];
+    let Ok(mut f) = std::fs::File::open(path) else { return Some(true) };
+    if f.seek(SeekFrom::Start(start)).and_then(|_| f.read_to_end(&mut bytes)).is_err() {
+        return Some(true);
+    }
+    let fields = defaults::raw("auto_rotate.turn_fields");
+    let (kind, time, side) = (fields.str_field("kind"), fields.str_field("time"), fields.str_field("side"));
+    let types = defaults::list("auto_rotate.turn_types");
+    let queue = defaults::raw("auto_rotate.turn_queue");
+    let (queued, field, taken) = (queue.str_field("kind"), queue.str_field("field"), queue.str_field("value"));
+    let text = String::from_utf8_lossy(&bytes);
+    // a line still being written may be the start of a turn
+    if !text.ends_with('\n') && text.lines().next_back().is_some_and(|l| serde_json::from_str::<Value>(l).is_err()) {
+        return Some(true);
+    }
+    let mut older = start == 0;
+    // a tail that begins inside a line loses that line
+    for line in text.lines().skip(usize::from(start > 0)).filter(|l| l.contains(time)) {
+        let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(at) = row.get(time).and_then(time_ms) else { continue };
+        if at <= limit {
+            older = true;
+            continue;
+        }
+        let Some(k) = row.get(kind).and_then(Value::as_str) else { continue };
+        let turn = types.contains(&k) || (k == queued && row.get(field).and_then(Value::as_str) == Some(taken));
+        if turn && row.get(side) != Some(&Value::Bool(true)) {
+            return Some(true);
+        }
+    }
+    Some(!older)
+}
+
+/// Whether a chat row updated after a request proves a turn of the session that asked. It does not for a Claude chat cleared by the host's
+/// own clear: the transcript shows its turns, the clear itself refuses another session, and the row also changes without a turn.
+fn row_proves_a_turn(way: &defaults::V, codex: bool) -> bool {
+    codex || way.str_field("via") != defaults::text("auto_rotate.via_socket")
 }
 
 /// The modification time of a file in ms since the epoch.

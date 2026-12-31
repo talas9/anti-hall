@@ -27,7 +27,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// `mode` is the fake chat: `done` (idle), `working`, `terminal` (kind is not chat), `absent` (not listed), `listfail`, `sendfail`, `touch` (idle, but listing it touches the file named in `transcript`: a turn began after the first check).
+    /// `mode` is the fake chat: `done` (idle), `working`, `terminal` (kind is not chat), `absent` (not listed), `listfail`, `sendfail`, `touch` (idle, but listing it touches the file named in `transcript`: a turn line is appended to it: a turn began after the first check).
     fn new(tag: &str, mode: &str) -> Fixture {
         let dir = crate::tmpsweep::scratch("ah-autorotate-", tag);
         let home = dir.join("home");
@@ -50,7 +50,7 @@ case "$1 $2" in
       terminal) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"terminal","state":"done"}}]}}}}';;
       working) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"working"}}]}}}}';;
       vanish) mv "$d/quiet.jsonl" "$d/moved.jsonl"; echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
-      touch) touch "$(cat "$d/transcript")"; echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
+      touch) echo '{{"type":"user","timestamp":'$(date +%s)000'}}' >> "$(cat "$d/transcript")"; echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
       replied) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done","lastAssistantMessage":"on it","updatedAt":'$(cat "$d/updated")'}}]}}}}';;
       moved) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done","updatedAt":'$(cat "$d/updated")'}}]}}}}';;
       *) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
@@ -394,15 +394,126 @@ fn a_missing_transcript_cancels_at_either_check() {
     }
 }
 
+/// Append `lines` to the transcript at `path`; its modification time is `at` (ms).
+fn append(path: &Path, lines: &str, at: u64) {
+    use std::io::Write;
+    let mut f = std::fs::File::options().append(true).create(true).open(path).unwrap();
+    f.write_all(lines.as_bytes()).unwrap();
+    f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(at)).unwrap();
+}
+
+/// A transcript line of `kind` timed `at` (ms).
+fn line_at(kind: &str, at: u64) -> String {
+    format!("{}\n", json!({"type": kind, "timestamp": at}))
+}
+
+/// What a running agent makes the host append: lines with no time.
+fn untimed() -> String {
+    format!("{}\n", json!({"type": "data-flow-records", "v": 1, "records": []})).repeat(3)
+}
+
+/// A request held five minutes for agents, its transcript last holding the Stop's own answer.
+fn held(f: &Fixture, tag: &str) -> PathBuf {
+    let tr = f.dir.join(format!("{tag}.jsonl"));
+    let asked = NOW - 300_000;
+    append(&tr, &line_at("assistant", asked), asked);
+    request_with_transcript(f, asked, &tr);
+    tr
+}
+
+#[test]
+fn untimed_lines_and_late_links_during_a_hold_are_no_turn() {
+    for (tag, lines) in [("untimed", untimed()), ("link", format!("{}{}", untimed(), line_at("pr-link", NOW - 60_000)))] {
+        let f = Fixture::new(&format!("held-{tag}"), "done");
+        append(&held(&f, tag), &lines, NOW - 1_000);
+        let out = f.run(NOW, true);
+        assert_eq!(out[0].outcome, outcome("sent"), "{tag}: {out:?}");
+        assert_eq!(f.sends().len(), 1, "{tag}");
+    }
+}
+
+#[test]
+fn a_prompt_taken_from_the_queue_is_a_turn_before_its_own_line() {
+    let queued = |op: &str| format!("{}\n", json!({"type": "queue-operation", "operation": op, "timestamp": NOW - 5_000}));
+    for (tag, lines, wanted) in [
+        ("dequeue", queued("dequeue"), "cancelled"),
+        ("queued", format!("{}{}", queued("enqueue"), queued("remove")), "sent"),
+        // a last line still being written may be the start of a turn
+        ("partial", String::from("{\"type\":\"us"), "cancelled"),
+    ] {
+        let f = Fixture::new(&format!("held-{tag}"), "done");
+        append(&held(&f, tag), &lines, NOW - 1_000);
+        assert_eq!(f.run(NOW, true)[0].outcome, outcome(wanted), "{tag}");
+        assert_eq!(f.sends().len(), usize::from(wanted == "sent"), "{tag}");
+    }
+}
+
+#[test]
+fn a_real_turn_during_a_hold_cancels_it() {
+    let f = Fixture::new("held-turn", "done");
+    append(&held(&f, "tr"), &format!("{}{}", line_at("user", NOW - 60_000), untimed()), NOW - 1_000);
+    assert_eq!(f.run(NOW, true)[0].detail, defaults::text("auto_rotate.msg_cancelled_transcript"));
+    assert!(f.sends().is_empty());
+}
+
+#[test]
+fn a_busy_chat_with_a_growing_transcript_is_asked_again_not_dropped() {
+    let f = Fixture::new("held-busy", "working");
+    let tr = held(&f, "tr");
+    append(&tr, &untimed(), NOW - 1_000);
+    assert_eq!(f.run(NOW, true)[0].outcome, outcome("busy"));
+    std::fs::write(f.dir.join("mode"), "done").unwrap();
+    let later = NOW + defaults::num("auto_rotate.retry_ms");
+    append(&tr, &untimed(), later);
+    assert_eq!(f.run(later, true)[0].outcome, outcome("sent"));
+}
+
+#[test]
+fn a_tail_that_cannot_show_there_was_no_turn_counts_as_one() {
+    let f = Fixture::new("held-blind", "done");
+    let tr = held(&f, "tr");
+    // more untimed bytes than the tail holds: the last timed line is out of it
+    let many = untimed().repeat(defaults::num("auto_rotate.turn_tail_bytes") as usize / untimed().len() + 1);
+    append(&tr, &many, NOW - 1_000);
+    assert_eq!(f.run(NOW, true)[0].outcome, outcome("cancelled"));
+    assert!(f.sends().is_empty());
+}
+
+#[test]
+fn a_recheck_record_survives_untimed_lines_and_a_moved_row_but_not_a_turn() {
+    let turn = defaults::raw("auto_rotate.recheck_ends").str_field("turn");
+    for (tag, extra, codex, ends) in
+        [("claude", untimed(), false, false), ("turn", line_at("user", NOW - 1_000), false, true), ("codex", untimed(), true, true)]
+    {
+        let f = Fixture::new(&format!("recheck-{tag}"), "moved");
+        std::fs::write(f.dir.join("updated"), (NOW - 1_000).to_string()).unwrap();
+        let dir = dir_of(&f.home);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tr = f.dir.join("tr.jsonl");
+        let written = NOW - 300_000;
+        append(&tr, &format!("{}{extra}", line_at("assistant", written)), NOW - 1_000);
+        let rec = json!({"chatId": ID, "sessionId": "s1", "cwd": f.dir, "transcript": tr, "orderedAt": written - 1, "writtenAt": written, "codex": codex});
+        std::fs::write(dir.join(file_name("auto_rotate.recheck_prefix", ID)), rec.to_string()).unwrap();
+        recheck::recheck(&dir, NOW, &f.base_env(), &Map::new(), true);
+        let note = read_object(&dir.join(file_name("auto_rotate.recheck_note_prefix", ID))).expect("looked at");
+        let why = note.get("endedWhy").and_then(Value::as_str);
+        // a Claude record may go on to ask the script, which can end it for its own reason: never as a turn or a moved row
+        if ends {
+            assert_eq!(why, Some(turn), "{tag}");
+        } else {
+            assert!(why.is_none_or(|w| w != turn && w != defaults::raw("auto_rotate.recheck_ends").str_field("moved")), "{tag}: {why:?}");
+        }
+    }
+}
+
 #[test]
 fn a_turn_after_the_request_abandons_it_by_transcript_mtime() {
     let f = Fixture::new("turn-mtime", "done");
     let tr = f.dir.join("tr.jsonl");
     std::fs::write(&tr, "{}\n").unwrap();
     request_with_transcript(&f, NOW - 1000, &tr);
-    // the transcript was written a minute after the request: a turn ran since
-    let when = std::time::UNIX_EPOCH + std::time::Duration::from_millis(NOW + 60_000);
-    std::fs::File::options().write(true).open(&tr).unwrap().set_modified(when).unwrap();
+    // a turn line a minute after the request
+    append(&tr, &line_at("user", NOW + 60_000), NOW + 60_000);
     let out = f.run(NOW + 61_000, true);
     assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("cancelled")], "{out:?}");
     assert!(f.sends().is_empty() && f.marker().is_none());
@@ -436,18 +547,25 @@ fn a_transcript_touched_within_the_slack_does_not_abandon_the_request() {
 }
 
 #[test]
-fn a_turn_after_the_request_abandons_it_by_the_chat_rows_updated_at() {
+fn a_moved_row_alone_does_not_abandon_a_claude_request() {
     let f = Fixture::new("turn-updated", "moved");
     std::fs::write(f.dir.join("updated"), (NOW + 60_000).to_string()).unwrap();
     f.request(NOW - 1000);
+    assert_eq!(f.run(NOW, true)[0].outcome, outcome("sent"));
+}
+
+#[test]
+fn a_moved_row_still_abandons_a_codex_request() {
+    let f = Fixture::new("turn-updated-codex", "moved");
+    std::fs::write(f.dir.join("updated"), (NOW + 60_000).to_string()).unwrap();
+    f.request(NOW - 1000);
+    let path = dir_of(&f.home).join(file_name("auto_rotate.request_prefix", ID));
+    let mut req: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    (req["codex"], req["rolloutBytes"], req["helperFiles"]) = (json!(true), json!(0), json!([]));
+    std::fs::write(path, req.to_string()).unwrap();
     let out = f.run(NOW, true);
-    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("cancelled")], "{out:?}");
+    assert_eq!((&out[0].outcome, out[0].detail.as_str()), (&outcome("cancelled"), defaults::text("auto_rotate.msg_cancelled_row")));
     assert!(f.sends().is_empty() && f.marker().is_none());
-    // an update inside the slack (the chat row flipping to done after the Stop) is not a turn
-    let g = Fixture::new("turn-updated-slack", "moved");
-    std::fs::write(g.dir.join("updated"), (NOW - 1000 + 3_000).to_string()).unwrap();
-    g.request(NOW - 1000);
-    assert_eq!(g.run(NOW, true)[0].outcome, outcome("sent"));
 }
 
 #[test]
@@ -458,7 +576,8 @@ fn a_request_a_later_stop_cancelled_is_never_sent() {
     let mut req: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     req["cancelledAt"] = json!(NOW - 500);
     std::fs::write(path, req.to_string()).unwrap();
-    assert_eq!(f.run(NOW, true)[0].outcome, outcome("cancelled"));
+    let out = f.run(NOW, true);
+    assert_eq!((&out[0].outcome, out[0].detail.as_str()), (&outcome("cancelled"), defaults::text("auto_rotate.msg_cancelled_stop")));
     assert!(f.sends().is_empty() && f.marker().is_none());
 }
 
@@ -751,7 +870,7 @@ fn many_live_ended_records_stay_ended() {
     let dir = dir_of(&f.home);
     std::fs::create_dir_all(&dir).unwrap();
     let tr = f.dir.join("changed.jsonl");
-    std::fs::write(&tr, "{}").unwrap();
+    append(&tr, &line_at("user", NOW + 60_000), NOW + 60_000);
     let rec = json!({"writtenAt": NOW, "orderedAt": NOW - 1000, "transcript": tr}).to_string();
     for i in 0..1000 {
         std::fs::write(dir.join(file_name("auto_rotate.recheck_prefix", &format!("chat-ended-{i}"))), &rec).unwrap();

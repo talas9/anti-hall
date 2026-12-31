@@ -196,13 +196,25 @@ function fpIsReport(p) {
 }
 
 // Whether a report may still go out: ctxbudget.fresh_block_report_max per crossing (`at`: when the order fired), so a failed send can be
-// repeated but a session past its stop does not go on working by message. The count is one small file beside the latch.
+// repeated but a session past its stop does not go on working by message. The count is one small file beside the latch. A message to one
+// of the session's own running agents, sent by the session itself, is no report to the parent: it has its own count of the same size.
 function fpReport(p, tag, at) {
   if (!fpIsReport(p)) return false;
-  var rel = cb.rel(cb.c('ctxbudget.latch_dir'), tag + cb.c('ctxbudget.fresh_block_report_ext')), st = cb.readObj(rel), n = st !== null && st.at === at ? st.n : 0;
+  var rel = cb.rel(cb.c('ctxbudget.latch_dir'), tag + cb.c('ctxbudget.fresh_block_report_ext')), st = cb.readObj(rel);
+  var now = st !== null && st.at === at ? st : {}, key = !p.agent_id && fpOwnAgent(p) ? 'agents' : 'n', n = now[key] || 0;
   if (!(n < cb.n('ctxbudget.fresh_block_report_max'))) return false;
-  cb.atomic(rel, { at: at, n: n + 1 });
+  var next = { at: at, n: now.n || 0, agents: now.agents || 0 };
+  next[key] = n + 1;
+  cb.atomic(rel, next);
   return true;
+}
+
+// Whether the message goes to an agent the session's transcript shows running, by its id or the name it was started under.
+function fpOwnAgent(p) {
+  var to = p.tool_input && typeof p.tool_input.to === 'string' ? p.tool_input.to : '';
+  if (to === '' || typeof p.transcript_path !== 'string' || p.transcript_path === '') return false;
+  var scan = ah.transcript.agents(hookProc.open(p, p.transcript_path));
+  return !!scan && !!scan.rows && scan.rows.some(function (r) { return r.id === to || !!(r.spawnInput && r.spawnInput.name === to); });
 }
 
 // Decode literal Markdown only. Refuse interpolation and escapes we cannot reproduce exactly.
@@ -345,12 +357,12 @@ function fpBlock(p, cfg, tag, latch, role, pending) {
   var child = cb.finishes(p, cfg.child === true), chat = cb.canClear(p), wt = cb.c('ctxbudget.fresh_block_write_tools');
   if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now(), role === undefined ? cfg.child === true : role); cb.writeLatch(tag, latch); }
   if (fpReport(p, tag, latch.firedAt)) return 'allow';
-  latch = cb.lock(tag, latch); // from its first refused call on the session can do nothing: its agents hold the clear a short time only
+  latch = cb.lock(tag, latch); // from its first refused call on the session can do nothing: its agents hold the clear the locked wait only
   var hp = cb.orderPath(p), saved = cb.savedHandover(p, latch), line = cb.clearLine(p, saved !== null ? saved.filePath : hp);
   var path = saved !== null ? saved.filePath : hp, file = path || cb.c('ctxbudget.ah_suffix_no_path'), shell = cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').join(', ');
   var done = chat && !child ? cb.handoverDoneCmd(path, p) : '';
   var words = cb.c('ctxbudget.ah_block_late_words')[cb.codexPayload(p) ? 'codex' : 'claude'];
-  var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(p, true), done: done }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
+  var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(p, true, late), done: done }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
   var full = cb.r(late ? 'ctxbudget.ah_block_instead_late' : 'ctxbudget.ah_block_instead', {
     reads: cb.c('ctxbudget.fresh_block_read_tools').join(', '), free: cb.c('ctxbudget.fresh_block_free_tools').join(', '),
     report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), notes: words.notes, file: file, shell: shell, next: next,

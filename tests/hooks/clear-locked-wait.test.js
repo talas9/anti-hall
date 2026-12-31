@@ -37,9 +37,8 @@ test('a chat held for 45 minutes that reaches its hard stop is held only the loc
   s.advance(10 * MIN);
   grow(s, HARD);
   const locked = s.now(), order = stop(s, agent);
-  // an idle chat gets no Stop at the end of the wait, so the agents are named at once
-  assert.match(order, /ag1 build it/);
-  assert.match(order, /within 5 min/);
+  // the agents still have time, so nothing tells the chat to stop them
+  assert.equal(order, '');
   s.advance(1000);
   assert.equal(stop(s, agent), '');
   assert.equal(s.request().notBefore, locked + LOCKED);
@@ -79,10 +78,43 @@ test('once the locked time is over the next Stop asks for the clear with no hold
   assert.equal(s.request().notBefore - s.request().requestedAt, DELAY);
 }));
 
-test('one wait ordered before the hard stop leaves the order that names the agent', () => at({}, (s) => {
+test('past the hard stop the order names the waits only, with the minutes the agents really have', () => at({}, (s) => {
+  grow(s, HARD);
+  const order = stop(s, agent, { id: 'bg1', type: 'shell', description: 'wait' });
+  assert.match(order, /bg1/);
+  assert.doesNotMatch(order, /ag1/);
+  assert.match(order, new RegExp(`agents get ${LOCKED / MIN} min`));
+}));
+
+test('one wait ordered before the hard stop leaves the order that names the agent for when the time is over', () => at({}, (s) => {
   assert.match(stop(s, agent, { id: 'bg1', type: 'shell', description: 'wait' }), /bg1/);
   grow(s, HARD);
+  assert.equal(stop(s, agent), '');
+  s.advance(LOCKED);
   assert.match(stop(s, agent), /ag1 build it/);
+}));
+
+test('a locked chat whose agent ends early gets its clear at once', () => at({ used: HARD }, (s) => {
+  stop(s, agent);
+  s.advance(3 * MIN);
+  stop(s); // the agent's result started this turn
+  assert.equal(s.request().notBefore - s.request().requestedAt, DELAY);
+  assert.deepEqual(s.request().runningIds, []);
+}));
+
+test('an idle locked chat has a request that falls due with its agents still named', () => at({ used: HARD }, (s) => {
+  const locked = s.now();
+  assert.equal(stop(s, agent), '');
+  // no further Stop: the job sends this request when it is due, and the new context is told the agent
+  assert.equal(s.request().notBefore, locked + LOCKED);
+  assert.equal(s.request().running.length, 1);
+  assert.match(s.request().running[0], /ag1/);
+}));
+
+test('a refused hard stop says to let the agents finish', () => at({ used: HARD }, (s) => {
+  const out = refusal(s);
+  assert.doesNotMatch(out, /an agent may run on only if/);
+  assert.match(out, /not agents|let your agents finish/);
 }));
 
 test('a new order does not take over the lock time of the last one', () => at({ used: HARD }, (s) => {
@@ -118,8 +150,8 @@ test('a clear asked for by hand keeps its own shorter wait past the hard stop', 
 
 test('a prompt to a locked chat names the locked time, not the 45 minutes', () => at({ used: HARD }, (s) => {
   const out = s.prompt('one more thing');
-  assert.match(out, /within 5 min/);
   assert.doesNotMatch(out, /45 min/);
+  assert.doesNotMatch(out, /an agent may run on only if/);
 }));
 
 // ---- a locked chat whose agent never ends ----
@@ -165,9 +197,10 @@ test('given up below the hard stop: no order is added', () => at({}, (s) => {
 }));
 
 test('the locked order says first which agents may finish, and is shown whole', () => at({ used: HARD }, (s) => {
-  const order = stop(s, agent), action = 'Let an agent finish only if it ends within 5 min; TaskStop the rest';
+  const order = stop(s, agent, { id: 'bg1', type: 'shell', description: 'wait' });
+  const action = base['auto_rotate.stop_order_instead'].replace('{min}', String(LOCKED / MIN));
+  assert.ok(action.length <= 115, action);
   assert.ok(order.includes(action), order);
-  assert.ok(base['auto_rotate.stop_order_instead_now'].replace('{min}', '5').length <= 115);
 }));
 
 // ---- asking for the clear during the locked wait ----
@@ -179,15 +212,18 @@ test('asking for the clear while locked never moves the end later, however often
   stop(s, agent);
   assert.equal(s.request().notBefore, end);
   s.advance(4 * MIN);
+  let last = end;
   for (let i = 0; i < 3; i++) {
     ask(s);
     stop(s, agent);
     stop(s, agent);
-    assert.equal(s.request().notBefore, end, 'request ' + i);
+    // a clear asked for by hand has its own shorter wait: it may bring the end closer, never move it away
+    assert.ok(s.request().notBefore <= last, 'request ' + i);
+    last = s.request().notBefore;
     s.advance(10000);
   }
   // past the end a repeat gives no new time either
-  s.advance(MIN);
+  s.advance(LOCKED);
   for (let i = 0; i < 2; i++) {
     ask(s);
     stop(s, agent);
@@ -227,7 +263,7 @@ test('cancel drops the wait end a request carried over to the automatic order', 
 test('a locked chat is never promised more than is left of its wait', () => {
   // `left`: what remains of the locked time when the chat is first told
   const told = (left, fn) => at({ used: HARD }, (s) => { stop(s, agent); stop(s, agent); s.advance(LOCKED - left); fn(s.prompt('one more'), s); });
-  told(2 * MIN - 1000, (out) => assert.match(out, /within 1 min/));
+  told(2 * MIN - 1000, (out) => assert.match(out, /before 1 min/));
   told(MIN - 1000, (out, s) => {
     assert.match(out, /agents too/);
     assert.doesNotMatch(out, /within \d+ min/);
@@ -244,3 +280,62 @@ test('with less than a minute of the wait left the visible order no longer spare
   assert.ok(out.includes(base['ctxbudget.ah_brief_chat_now']), out);
   assert.ok(!out.includes(base['ctxbudget.ah_brief_chat']), out);
 }));
+
+test('a message to an own running agent, by id or name, does not use up the reports to the parent', () => {
+  const agents = [{ id: 'ag1', spawnInput: { name: 'builder' } }];
+  at({ used: HARD, agents }, (s) => {
+    const send = (to) => { reading(s, HARD); return s.pretool('SendMessage', { to, message: 'finish and report' }); };
+    for (const to of ['ag1', 'builder', 'ag1']) assert.equal(send(to), 'allow', to);
+    for (let i = 0; i < 3; i++) assert.equal(send('main'), 'allow', 'report ' + i);
+    assert.notEqual(send('main'), 'allow', 'the reports are used up');
+    assert.notEqual(send('ag1'), 'allow', 'messages to agents have their own limit');
+  });
+});
+
+test('a refused hard stop says to save with Edit/Write and to run the done command alone', () => at({ used: HARD }, (s) => {
+  const out = refusal(s);
+  assert.match(out, /Edit\/Write/);
+  assert.match(out, /alone/);
+}));
+
+// ---- the agent ends after the locked time: the Stop of its result's turn asks, with no hold and no order ----
+test('an agent that ends after the locked time gets the clear after the delay, with no order', () => {
+  // while the job still retries, and after it gave up in case the prompt of the give-up started no turn (no Stop in between)
+  for (const gaveUp of [false, true]) {
+    at({ used: HARD }, (s) => {
+      stop(s, agent);
+      if (gaveUp) giveUp(s);
+      else s.advance(LOCKED + 3 * MIN);
+      const before = s.request().requestedAt;
+      assert.equal(stop(s), '', 'gaveUp ' + gaveUp);
+      const req = s.request();
+      assert.ok(req.requestedAt > before && !req.cancelledAt, 'gaveUp ' + gaveUp);
+      assert.equal(req.notBefore - req.requestedAt, DELAY, 'gaveUp ' + gaveUp);
+      assert.deepEqual(req.runningIds, []);
+    });
+  }
+});
+
+test('at the latest rotation point no text promises the agents the locked time', () => at({ used: 990000 }, (s) => {
+  stop(s, agent);
+  reading(s, 990000);
+  const out = JSON.parse(s.pretool('WebSearch', { query: 'x' })).exact.err;
+  const texts = [out, s.prompt('one more thing')];
+  for (const t of texts) {
+    assert.doesNotMatch(t, /never TaskStop one|not agents/, t);
+    assert.doesNotMatch(t, new RegExp(`${LOCKED / MIN} min`), t);
+  }
+  assert.match(texts.join(' '), /TaskStop/);
+}));
+
+test('a subagent past its point gets no second count for a message to a running agent', () => {
+  const agents = [{ id: 'ag1', spawnInput: { name: 'builder' } }];
+  at({ used: HARD, agents }, (s) => {
+    const dir = path.join(s.home, base['ctxbudget.state_root'], base['ctxbudget.latch_dir']);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'sub1' + base['ctxbudget.agent_state_ext']), JSON.stringify({ at: s.now(), used: 10, point: 5, order: true, good: s.now() }));
+    const send = (to) => s.pretool('SendMessage', { to, message: 'x' }, { agent_id: 'sub1' });
+    for (let i = 0; i < base['ctxbudget.fresh_block_report_max']; i++) assert.equal(send('main'), 'allow', 'report ' + i);
+    assert.notEqual(send('ag1'), 'allow');
+  });
+});

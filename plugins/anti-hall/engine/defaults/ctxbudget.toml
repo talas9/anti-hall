@@ -330,8 +330,8 @@ doc = "The autoHandover.preToolBlock setting (GH #1356 slice 2): after its finis
 value = { section = "autoHandover", key = "preToolBlock", kind = "bool", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK", aliases = [], option = "", manifest_default = "true", default = true }
 
 [ctxbudget.set_ah_pretool_block_pct]
-doc = "The autoHandover.preToolBlockPct setting (GH #1442): the hard stop of every session, in percent of its context point (a value under 100 counts as 100). From it on autoHandover.preToolBlock refuses every tool but what the handover needs. The room above 100 lets the step in hand land."
-value = { section = "autoHandover", key = "preToolBlockPct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK_PCT", aliases = [], option = "", manifest_default = "105", default = 105, min = 50, max = 130 }
+doc = "The autoHandover.preToolBlockPct setting (GH #1442): the hard stop of every session, in percent of its context point (a value under 100 counts as 100). From it on autoHandover.preToolBlock refuses every tool but what the handover needs. The room above 100 lets the step in hand land and the handover be written: at a 326500-token point, 112 is about 39000 tokens, and writing one took 30000 to 40000 (real usage peaked 36000 to 55000 past the point, measured 31 Dec)."
+value = { section = "autoHandover", key = "preToolBlockPct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK_PCT", aliases = [], option = "", manifest_default = "112", default = 112, min = 50, max = 130 }
 
 [ctxbudget.set_agent_pct]
 doc = "The autoHandover.agentPct setting (GH #1442): where a subagent is told to hand back to its parent, in percent of the context point (measured on its own transcript). At the point itself its tools are refused, except its commit and its report."
@@ -547,11 +547,11 @@ doc = "The end of the order where only the owner can clear. Placeholder: {line} 
 value = "(2) end your reply with exactly this line, once: {line}"
 
 [ctxbudget.ah_stop_own]
-doc = "GH #1442: what a Claude session does with its own background work before its automatic clear (Orca refuses to clear a chat that still has any), shared by the order, the hard stop, the prompt note and the clear verb: agents finish, waits and commands stop. Placeholder: {min} (auto_rotate.agent_wait_ms in minutes)."
+doc = "GH #1442: what a Claude session does with its own background work before its automatic clear (Orca refuses to clear a chat that still has any), shared by the order, the hard stop, the prompt note and the clear verb: agents finish, waits and commands stop. Past the hard stop the same, with the minutes left of auto_rotate.agent_wait_locked_ms. Placeholder: {min} (those minutes)."
 value = "let your agents finish (never TaskStop one before {min} min have passed; each result starts a turn: add it to the handover, run the done command again and end your turn) and stop every background wait, monitor and background command of yours with TaskStop, listing each in the handover (what it waited for, how to start it again)"
 
 [ctxbudget.ah_stop_own_now]
-doc = "The same for a session whose agents are stopped with the rest: a worker terminal, a clear asked for by hand, a session past its hard stop. Placeholder: {min} (auto_rotate.agent_wait_short_ms, agent_wait_asked_ms or agent_wait_locked_ms in minutes)."
+doc = "The same for a session whose agents are stopped with the rest: a worker terminal, a clear asked for by hand. Placeholder: {min} (auto_rotate.agent_wait_short_ms or agent_wait_asked_ms in minutes)."
 value = "stop every background wait, monitor and background command of yours with TaskStop and list each in the handover (what it waited for, how to start it again); an agent may run on only if it ends within {min} min, else list and stop it too"
 
 [ctxbudget.ah_stop_own_all]
@@ -560,11 +560,11 @@ value = "stop all your background work with TaskStop, agents too, and list each 
 
 [ctxbudget.ah_brief_chat]
 doc = "The visible action of the order and of the hard stop on a session the engine clears, kept short: the full text, the done command included, is in its details file."
-value = "save the handover, TaskStop waits, not agents (list each), run the done command in the details, end your turn."
+value = "save the handover with Edit/Write, TaskStop waits, not agents (list each), run the done command (details) alone, end your turn."
 
 [ctxbudget.ah_brief_chat_now]
 doc = "ctxbudget.ah_brief_chat for a session whose agents are stopped with the rest (ctxbudget.ah_stop_own_now)."
-value = "save the handover, TaskStop your waits (list each), run the done command from the details file last, end your turn."
+value = "save the handover with Edit/Write, TaskStop your waits (list each), run the done command (details) alone, end your turn."
 
 [ctxbudget.ah_clear_line]
 doc = "The one line the owner gets where nothing can send the clear. Placeholders: {path} (the handover), {clear} (the command)."
@@ -1140,7 +1140,7 @@ doc = "GH #1442: the shell commands that report to the parent past the hard stop
 value = ["{bin} mesh send", "~/.anti-hall/ah-engine/bin/ah-engine mesh send", "$HOME/.anti-hall/ah-engine/bin/ah-engine mesh send", "ah-engine mesh send", "orca orchestration send", "orca orchestration reply"]
 
 [ctxbudget.fresh_block_report_max]
-doc = "GH #1442: how many reports one crossing allows: one is meant, the others are for a send that failed."
+doc = "GH #1442: how many reports one crossing allows: one is meant, the others are for a send that failed. Messages to the session's own running agents are counted apart, up to the same number."
 value = 3
 
 [ctxbudget.fresh_block_report_ext]
@@ -1149,7 +1149,7 @@ value = ".reports"
 
 [ctxbudget.fresh_block_report_text]
 doc = "GH #1442: how the hard stop names the report it allows."
-value = "one report to your parent (SendMessage, `orca orchestration send` or `reply`, or `ah-engine mesh send`)"
+value = "one report to your parent (SendMessage, `orca orchestration send` or `reply`, or `ah-engine mesh send`) and messages to your running agents"
 
 [ctxbudget.fresh_block_shell_deny]
 doc = "GH #1356 slice 2: the arguments an allowed single shell command may not take past the hard ceiling, because they write a file, run another program or rewrite history: `*` for every command, else per command start (the words of ctxbudget.fresh_block_shell_allow). An argument matches the same word, the word with `=value`, (a one-letter option) a cluster of short options holding its letter, or (a long option) its abbreviation (ctxbudget.fresh_block_abbrev)."
@@ -1209,7 +1209,7 @@ value = "pause all actions. Allowed now: {free}; writing the handover {file}, {n
 
 [ctxbudget.ah_block_brief_late]
 doc = "The visible action of the hard stop past the latest rotation point on a session the engine clears. Read is refused there, so it carries all it needs and no details link: shown whole, within guardkit.limits.order with a long handover path. Placeholders: {writes} (ctxbudget.fresh_block_write_tools), {file} (the handover: ctxbudget.ah_block_late_named where the done command already shows its path), {notes}, {stop} (ctxbudget.ah_block_late_words), {shell} (ctxbudget.fresh_block_late_shell), {clear} (auto_rotate.clear_note_follows, or nothing), {done} (ctxbudget.ah_handover_done_cmd)."
-value = "pause all actions. {writes} the handover {file}, {notes}. One plain command per call, no chain, pipe or redirection: {shell}. {stop}. {clear}Then run `{done}` last and end your turn."
+value = "pause all actions. {writes} the handover {file}, {notes}. One plain command per call, no chain, pipe or redirection: {shell}. {stop}. {clear}Then run `{done}` alone last and end your turn."
 
 [ctxbudget.ah_block_late_named]
 doc = "How ctxbudget.ah_block_brief_late names the handover when its path stands in the done command, so a long path is written once."
@@ -1233,7 +1233,7 @@ value = "; what else is allowed: {path}"
 
 [ctxbudget.ah_block_next_chat]
 doc = "The last step where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd)."
-value = "{stop}, then run `{done}` as your last step and end your turn: the session is cleared and goes on from the handover by itself."
+value = "{stop}, then run `{done}` alone, as your last step, and end your turn: the session is cleared and goes on from the handover by itself."
 
 [ctxbudget.ah_block_next_child]
 doc = "The last step of a child workspace nothing can clear. Placeholder: {done}."
