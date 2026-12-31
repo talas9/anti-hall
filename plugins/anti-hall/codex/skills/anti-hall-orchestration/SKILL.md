@@ -31,8 +31,8 @@ Leave external workers running across handover and clear.
 
 `guards.externalWork` defaults to `enforce`. `warn` shows the command and lets
 the call proceed. `off` skips redirection. For warnings only in this checkout,
-run `ah-hook settings set guards.externalWorkWarnProject "$(git rev-parse --show-toplevel)"`
-from it. Reset that key to restore the global mode. `context.externalJobs`
+the owner has `ah-engine settings set guards.externalWorkWarnProject <checkout root>`
+run. Reset that key to restore the global mode. `context.externalJobs`
 defaults to `enforce` for silent recording and continuity. `warn` also announces
 each receipt. `off` skips both recording and listing.
 
