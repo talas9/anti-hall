@@ -1338,7 +1338,7 @@ The point also stays below the host's compaction. Claude Code compacts at its wi
 | 1M model, no window variable | about 966.5k | 400k (`autoHandover.maxTokens`) |
 | 1M model, `CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000` | about 266.5k | 221.5k (the compaction point minus 45000) |
 
-After the point comes the hard stop, `autoHandover.preToolBlockPct` (105) percent of the point and at most half way to the latest rotation point (`ctxbudget.clear_margin_tokens`, 10000 below the compaction). Worked example from the shipped defaults, window 450000: compaction 416500, handover order 371500, hard stop 389000, latest rotation 406500. To change the point:
+After the point comes the hard stop, `autoHandover.preToolBlockPct` (105) percent of the point and at most half way to the latest rotation point (`ctxbudget.clear_margin_tokens`, 10000 below the compaction). Worked example from the shipped defaults, window 450000: compaction 416500, handover order 371500, hard stop 389000, latest rotation 406500. Running agents hold the automatic clear up to 45 minutes (`auto_rotate.agent_wait_ms`), past the hard stop only 5 (`auto_rotate.agent_wait_locked_ms`), because the session can do nothing else there. To change the point:
 
 ```
 ah-engine auto-handover-config set 70

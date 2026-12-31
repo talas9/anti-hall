@@ -551,8 +551,12 @@ doc = "GH #1442: what a Claude session does with its own background work before 
 value = "let your agents finish (never TaskStop one before {min} min have passed; each result starts a turn: add it to the handover, run the done command again and end your turn) and stop every background wait, monitor and background command of yours with TaskStop, listing each in the handover (what it waited for, how to start it again)"
 
 [ctxbudget.ah_stop_own_now]
-doc = "The same for a session whose agents are stopped with the rest: a worker terminal, a clear asked for by hand. Placeholder: {min} (auto_rotate.agent_wait_short_ms or agent_wait_asked_ms in minutes)."
+doc = "The same for a session whose agents are stopped with the rest: a worker terminal, a clear asked for by hand, a session past its hard stop. Placeholder: {min} (auto_rotate.agent_wait_short_ms, agent_wait_asked_ms or agent_wait_locked_ms in minutes)."
 value = "stop every background wait, monitor and background command of yours with TaskStop and list each in the handover (what it waited for, how to start it again); an agent may run on only if it ends within {min} min, else list and stop it too"
+
+[ctxbudget.ah_stop_own_all]
+doc = "ctxbudget.ah_stop_own and ah_stop_own_now once less than a minute of the agents' wait is left: nothing may run on."
+value = "stop all your background work with TaskStop, agents too, and list each in the handover (what it did or waited for, how to start it again)"
 
 [ctxbudget.ah_brief_chat]
 doc = "The visible action of the order and of the hard stop on a session the engine clears, kept short: the full text, the done command included, is in its details file."
@@ -1204,8 +1208,8 @@ doc = "The same past the latest rotation point (clearTokens of cb.fit), where re
 value = "pause all actions. Allowed now: {free}; writing the handover {file}, {notes} ({writes}); one shell command at a time: {shell}; {mesh}; {report}; {dogfood}. {codemode} Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
 
 [ctxbudget.ah_block_brief_late]
-doc = "The visible action of the hard stop past the latest rotation point on a session the engine clears. Read is refused there, so it carries all it needs and no details link: shown whole, within guardkit.limits.order with a long handover path. Placeholders: {writes} (ctxbudget.fresh_block_write_tools), {file} (the handover: ctxbudget.ah_block_late_named where the done command already shows its path), {notes}, {stop} (ctxbudget.ah_block_late_words), {shell} (ctxbudget.fresh_block_late_shell), {done} (ctxbudget.ah_handover_done_cmd)."
-value = "pause all actions. {writes} the handover {file}, {notes}. One plain command per call, no chain, pipe or redirection: {shell}. {stop}. Then run `{done}` last and end your turn."
+doc = "The visible action of the hard stop past the latest rotation point on a session the engine clears. Read is refused there, so it carries all it needs and no details link: shown whole, within guardkit.limits.order with a long handover path. Placeholders: {writes} (ctxbudget.fresh_block_write_tools), {file} (the handover: ctxbudget.ah_block_late_named where the done command already shows its path), {notes}, {stop} (ctxbudget.ah_block_late_words), {shell} (ctxbudget.fresh_block_late_shell), {clear} (auto_rotate.clear_note_follows, or nothing), {done} (ctxbudget.ah_handover_done_cmd)."
+value = "pause all actions. {writes} the handover {file}, {notes}. One plain command per call, no chain, pipe or redirection: {shell}. {stop}. {clear}Then run `{done}` last and end your turn."
 
 [ctxbudget.ah_block_late_named]
 doc = "How ctxbudget.ah_block_brief_late names the handover when its path stands in the done command, so a long path is written once."
@@ -1367,6 +1371,10 @@ value = "{bin} handovers done"
 doc = "The done signal in every spelling of the engine binary ({bin}: its shell-quoted path) that a session past its hard stop, and a subagent at its point, may run while autoRotate.doneSignal is on, one at a time and unchained (ctxbudget.fresh_block_chain_re): the command's first words must be one of bins followed by one of verbs, and no later word an argument of deny. Codex also needs the session's own handover (ctxbudget.ah_handover_done_cmd)."
 value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["handovers done"], deny = [] }
 
+[ctxbudget.fresh_block_clear_shell]
+doc = "T-1217: the request of a session past its hard stop (and past the latest rotation point) for its own clear, one at a time and unchained (ctxbudget.fresh_block_chain_re): the command's first words must be one of bins ({bin}: the engine binary) followed by one of verbs, and no later word an argument of deny (taking the clear back would leave the session stopped). Never for a subagent, which shares its parent's session."
+value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["handovers clear"], deny = ["--cancel"] }
+
 [ctxbudget.fresh_block_child_done_shell]
 doc = "The child's done command (ctxbudget.ah_child_done_prefix) in every spelling of the engine binary ({bin}: its shell-quoted path), allowed where the full path form is, one at a time and unchained (ctxbudget.fresh_block_chain_re): the command's first words must be one of bins followed by one of verbs, and no later word an argument of deny."
 value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["mesh done"], deny = [] }
@@ -1400,7 +1408,7 @@ doc = "The optional code-mode text result around a single awaited call."
 value = '^text\(\s*([\s\S]+)\s*\)$'
 
 [ctxbudget.codex_done_wrapper]
-doc = "Only a literal command argument. The hard stop also checks it against the exact handover done command."
+doc = "Only a literal command argument. The hard stop also checks it against the exact handover done command and ctxbudget.fresh_block_clear_shell."
 value = '^await\s+tools\.exec_command\(\s*\{\s*(?:"cmd"|cmd)\s*:\s*("(?:[^"\\]|\\.)*"|\x60[^\x60\\]*\x60)\s*\}\s*\)$'
 
 [ctxbudget.codex_interrupt_tools]

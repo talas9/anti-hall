@@ -1,6 +1,105 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+stop_channel.toml	9618	eebf2a4ca08214528d3b323da498dad1896b66d5f96e965e1545db833a11a834
+# ah-engine shipped defaults for the Stop channel (src/dispatch/stopchan.rs, GH #540, plan v2 C1). A Stop note sent as
+# `systemMessage` is a warning for the user; the model does not act on it (lab: 0/10 followed, the same as silence). The same note
+# as Stop `additionalContext` continues the turn and is followed 10/10 (a soft block). Switching the channel on moves a check's
+# model-facing Stop note there, under stateless bounds (no state file: every bound is read from the Stop payload and the
+# transcript). OFF by default: with the switch off the Stop answer is byte for byte what the checks printed.
+# Format: see the header of engine.toml.
+
+# ---- settings (the `context` section of settings.json) ----
+
+[stop_channel.sw_main]
+doc = "Switch (context.stopAdditionalContext, default off): a check's model-facing Stop note is sent as Stop additionalContext (a soft block that continues the turn) instead of systemMessage. Per-check rows: stop_channel.check_on and stop_channel.check_off beat this switch."
+value = { section = "context", key = "stopAdditionalContext", env = "ANTIHALL_STOP_ADDITIONAL_CONTEXT", option = "", default = false }
+
+[stop_channel.num_k]
+doc = "Most continuations THIS channel may cause in one chain (context.stopContinuationLimit, default 3): the Stop additionalContext attachments in the transcript AFTER the last human-typed prompt, or since the start of the transcript when it holds no human prompt (an unattended run of notification turns is bounded the same way). At or past it a note stays on its old channel (counter over_k). A hard block's `Stop hook feedback:` entry is a different, older mechanism and does not count toward it (it counts toward stop_channel.num_total). It counts the transcript, never stores a count, and does not depend on the host's stop_hook_active flag. A whole number from 0 to 8 (the host's own cap on consecutive Stop continuations); a string, a float, a negative or a non-number is ignored and the default stands; a larger whole number is lowered to 8 and counted (limit_clamped). 0 = no soft block is ever sent. Under the host's write lag (a continuation not yet in the transcript) a chain can run one past this limit, because the count is stateless and cannot see an unwritten line; the host's own cap of 8 consecutive Stop continuations is the last stop. A stored string is ignored (only a JSON whole number counts); `settings set` rejects a fraction."
+value = { section = "context", key = "stopContinuationLimit", env = "ANTIHALL_STOP_CONTINUATION_LIMIT", option = "", default = 3, min = 0, max = 8, integer = true, reject_below_min = true }
+
+[stop_channel.num_total]
+doc = "Most continuations of BOTH shapes together (this channel's attachments and hard-block `Stop hook feedback:` entries) in one chain since the last human-typed prompt (context.stopTotalContinuationLimit, default 8, the host's own cap on consecutive Stop continuations). At or past it a note stays on its old channel (counter over_total): a safety guard on the whole chain, whatever caused it. Same rules as stop_channel.num_k: a whole number from 0 to 8; a string, a float, a negative or a non-number is ignored and the default stands; a larger whole number is lowered to 8 and counted (limit_clamped). 0 = no soft block is ever sent. The same write-lag overshoot of one applies; the host cap of 8 is the last stop."
+value = { section = "context", key = "stopTotalContinuationLimit", env = "ANTIHALL_STOP_TOTAL_CONTINUATION_LIMIT", option = "", default = 8, min = 0, max = 8, integer = true, reject_below_min = true }
+
+# ---- what moves ----
+
+[stop_channel.events]
+doc = "Hook events whose notes the Stop channel moves (SubagentStop is not listed: its additionalContext behaviour is not verified)."
+value = ["Stop"]
+
+[stop_channel.hosts]
+doc = "Hosts whose Stop hook honours additionalContext as a soft block (verified on Claude by the plan v2 lab). Codex is never listed: its Stop output schema (openai/codex rust-v0.163.0, stop.command.output.schema.json) allows only continue, decision (block), reason, stopReason, suppressOutput and systemMessage, with additionalProperties false and no hookSpecificOutput, so it has no additionalContext; it stays on systemMessage (parity issue #559)."
+value = ["claude"]
+
+[stop_channel.check_on]
+doc = "Check ids whose Stop note moves even while stop_channel.sw_main is off (a per-check switch-on). Variant ids (afk-mode:stop, swarm-guard#2) match their base check."
+value = []
+
+[stop_channel.check_off]
+doc = "Check ids whose Stop note never moves, whatever stop_channel.sw_main says (a per-check switch-off; it beats check_on)."
+value = []
+
+[stop_channel.user_only]
+doc = "Check ids whose Stop systemMessage is meant for the user only (a banner), so it stays there. A check whose text has no model/user split is model-facing and is not listed."
+value = []
+
+[stop_channel.stderr_checks]
+doc = "Check ids whose exit-0 stderr at Stop is an instruction the model can act on (the invisible-channel ratchet's Stop stderr offenders, channel_ratchet.offenders). With the Stop channel on, that text is also sent as additionalContext; stderr itself is left as it is, so the user still sees it. Only tasklist-guard is listed: its plan-mode note asks for the work to be tracked as tasks, which the model can do. task-guard's stderr says it deferred its own Stop block because live agents are active, and devswarm-child-gate's says its gate stopped blocking; a soft block on either would undo what the check decided, so they stay on stderr. Other checks' stderr is diagnostics and never moves."
+value = ["tasklist-guard"]
+
+[stop_channel.health_check]
+doc = "The check id the engine-health advisory counts and is switched under (stop_channel.check_on / check_off) when it is merged into a Stop answer."
+value = "health-advisory"
+
+# ---- the pending-work guard (the Stop payload's own field) ----
+
+[stop_channel.pending_field]
+doc = "The Stop payload field holding the session's running background tasks (an array). Absent or not an array = unknown = the note stays on its old channel (counter no_background_field); a non-empty array = work pending (counter background_pending): a continuation would only make the turn poll. No tracker is read."
+value = "background_tasks"
+
+# ---- the length bound ----
+
+[stop_channel.context_max_chars]
+doc = "Most characters the COMBINED Stop additionalContext of one answer may take (every context already in the answer, the moved notes and the joiners). The host keeps only about 2000 characters of a context inline. Over it nothing is moved: the notes stay on their old channel (counter over_length). A note is never cut."
+value = 1900
+min = 200
+max = 20000
+unit = "chars"
+
+# ---- the stateless chain bound (the transcript) ----
+
+[stop_channel.feedback_prefix]
+doc = "What the text of a Stop-hook continuation entry (a transcript line of type user) begins with: the host writes a hard block's reason (and any other Stop feedback) this way."
+value = "Stop hook feedback:"
+
+[stop_channel.attachment_type]
+doc = "The transcript attachment type the host writes for a hook's additionalContext (a line of type attachment whose attachment.hookEvent is the event): this is how a Stop additionalContext continuation is recorded. An attachment of this type without a hookEvent is not counted. Also the marker for the host's write lag: a newest transcript line that cannot be parsed (half written) but contains this text counts as one continuation of this channel."
+value = "hook_additional_context"
+
+[stop_channel.human_origin_kinds]
+doc = "Values of a user transcript line's origin.kind that mark a prompt the human typed (a notification turn is task-notification, a peer message peer). The chain count restarts at the last such line."
+value = ["human"]
+
+[stop_channel.human_prompt_sources]
+doc = "Values of a user transcript line's promptSource that mark a prompt the human typed (notification turns are system). Either this or stop_channel.human_origin_kinds marks a human prompt."
+value = ["typed"]
+
+[stop_channel.tail_max_bytes]
+doc = "Most bytes of the end of the transcript read for the chain count. A chain whose last human prompt is further back than this is unknown (counter transcript_unreadable): the note stays on its old channel."
+value = 33554432
+min = 4096
+max = 536870912
+unit = "bytes"
+
+# ---- counters ----
+
+[stop_channel.counters]
+doc = "The outcomes of the metric stop_channel, in the order the telemetry summary lists them (detail.stop_channel); one count per moved note. emitted: the note was sent as Stop additionalContext. over_k: the chain already took stop_channel.num_k of this channel's own continuations since the last human prompt. over_total: the chain's continuations of both shapes together reached stop_channel.num_total. limit_clamped: a configured limit was above its maximum and was lowered to it (counted besides the note's own outcome). no_background_field: the payload has no background-tasks array, so pending work is unknown. background_pending: background tasks are running. transcript_unreadable: the transcript is absent, unreadable, not UTF-8 JSON lines of a known shape, or the last human prompt is further back than stop_channel.tail_max_bytes. over_length: the combined context would pass stop_channel.context_max_chars. blocked_kept: the answer is a hard block; the notes stay where they are and the block is untouched. Every outcome but emitted leaves the answer exactly as it is without the Stop channel."
+value = ["emitted", "over_k", "over_total", "limit_clamped", "no_background_field", "background_pending", "transcript_unreadable", "over_length", "blocked_kept"]
+|AH-END
+|AH-ENTRY-0
 stopmemo.toml	3358	aaaa349e247c9e6bd8882cc15da954f73d4b4132e6260cd9114c0e202dc287e5
 # #857 R5/R6: the Stop memo (src/dispatch/stopmemo.rs). A Stop dispatch whose every check answered quiet (allow, no output) is
 # remembered per session by a key of the request and the state it read; a repeated Stop with an unchanged key returns that answer
@@ -576,7 +675,7 @@ doc = "The override of the tab-close block."
 value = "skip the host-command guard only on the owner's explicit instruction"
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	166626	fe05602594914c48ddc81c1aeec8fe778a48bfcdbd393e378869c49193e24292
+task_guards.toml	167254	14b014ea7ef128e1c1d283a2063e3239c1924c5d9bd47d8536134a0f1685976e
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2253,6 +2352,11 @@ doc = "With handover.taskListEnforce = block: a task subject over handover.taskS
 value = 20
 min = 0
 
+[tasklist_hygiene.batch_quiet_ms]
+doc = "How long a notice speaks for the calls after it, as the calls of one message come one by one: a subject over handover.taskSubjectMax is told once in this time, and after the note that names the saved tasks of a resumed list no create in this time is told to load one of them again. 0: every call is told."
+value = 60000
+min = 0
+
 [tasklist_hygiene.msg_subject]
 doc = "The subject breach; {n} is the subject length and {max} handover.taskSubjectMax."
 value = "task subject is {n} chars (max {max})."
@@ -2756,7 +2860,7 @@ doc = "guards.taskWindowBlockedKeep: visible blocked-task advisory threshold. Bl
 value = { section = "guards", key = "taskWindowBlockedKeep", env = "ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", aliases = [], min = 0, default = 2 }
 
 [task_window.resume_setting]
-doc = "Switch guards.taskWindowResume (default on): in a session resumed from a handover, task creates are checked against the predecessor's task store (adopted into this session's store) or, when it has none, its markdown task snapshot, so the list is rebuilt from the saved one and not from memory."
+doc = "Switch guards.taskWindowResume (default on): in a session resumed from a handover, task creates are checked against the predecessor's task store (adopted into this session's store): a new task goes through and the saved ones not loaded yet wait in the backlog, a create that would double a saved task is refused. Without such a store, its markdown task snapshot is imported first."
 value = { section = "guards", key = "taskWindowResume", env = "ANTIHALL_TASK_WINDOW_RESUME", aliases = [], default = true }
 
 [task_window.subject_re]
@@ -3006,6 +3110,14 @@ value = "TaskUpdate taskId={holder} to rename the holder, or TaskCreate with the
 doc = "Saved detail of the live-holder duplicate block; `{next}` the new task's subject under the next free number."
 value = "TaskCreate subject=\"{next}\" takes the next free number."
 
+[task_window.what_used]
+doc = "Block: a new task has a number at or below the highest one the sessions before used, and no saved task holds it, so a finished task may have had it; `{n}` the number, `{top}` that highest number. Followed by task_window.instead_create with the next free number."
+value = "T-{n} may be a finished task's number: earlier sessions used numbers up to T-{top}."
+
+[task_window.what_saved_twin]
+doc = "Block (T-1206): the create has the title of a saved task that is not in the list, under another number, so it would be a second task; `{n}` the saved task's number. Followed by task_window.instead_dup_saved."
+value = "this task is saved already as T-{n}."
+
 [task_window.instead_dup_saved]
 doc = "Do instead (T-1184) when only a saved row without a native id holds the number the create asks for; `{subject}` that row's exact subject. Followed by task_window.instead_dup_next."
 value = "to load it, create it with exactly this subject: TaskCreate subject=\"{subject}\"."
@@ -3027,8 +3139,8 @@ doc = "The step that clears the number-taken block, as the generated rules refer
 value = "use a free T-<n> number, or update the task that already has this one."
 
 [task_window.what_full]
-doc = "Advisory after a create is written to the backlog store and read back; `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost. It says whether the task is in the list (T-1184): the create goes through, so it may stay visible."
-value = "saved to backlog as T-{n} ({k} in backlog); active window {open}/{max}. This create still goes through: the task may stay visible in the list, and needs no second create."
+doc = "Advisory after a create is written to the backlog store and read back; `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost, and the create goes through. Followed by what happens to it then: task_window.full_waits, task_window.full_displaces, task_window.full_owned or task_window.full_blocked."
+value = "saved to backlog as T-{n} ({k} in backlog); active window {open}/{max}. This create goes through."
 
 [task_window.instead_full]
 doc = "Do instead when the window is full: nothing, the task is saved (kept under 115 characters so the visible line shows it whole). `{n}` the task."
@@ -3154,6 +3266,18 @@ value = "Load it next: TaskCreate subject=\"{subject}\""
 doc = "Added to task_window.what_full when the new task ranks above a pending one of this session: after the create it takes that place."
 value = "It ranks higher than a listed task and takes its place once created."
 
+[task_window.full_waits]
+doc = "Added to task_window.what_full when the new task ranks below the listed ones: after the create it is moved out of the list, as task_window.what_moved then says."
+value = "The task then leaves the list and comes back by itself when a slot is free."
+
+[task_window.full_owned]
+doc = "Added to task_window.what_full when the create loads a saved task that names an owner other than the session itself: that owner keeps it in the list."
+value = "Its saved owner keeps it in the list."
+
+[task_window.full_blocked]
+doc = "Added to task_window.what_full when the create loads a saved blocked task: such a task stays in the list and takes no slot."
+value = "It is saved as blocked: it stays in the list and takes no slot."
+
 [task_window.what_owner]
 doc = "Advice for an in-progress task with no owner; `{id}` the task id."
 value = "task {id} goes in progress with no owner."
@@ -3163,47 +3287,27 @@ doc = "Do instead; `{id}` the task id, `{owner}` task_window.owner_hint."
 value = "TaskUpdate taskId={id} status=in_progress owner=\"{owner}\""
 
 [task_window.what_blocked]
-doc = "Advisory when a blocked task exceeds the visibility threshold; `{n}` its number, `{keep}` the threshold. Its blocked state is saved while the native record remains intact."
-value = "{keep} blocked tasks are already visible: T-{n} is saved as blocked and remains visible to preserve its full record."
+doc = "Advisory when a blocked update leaves more blocked tasks in the list than guards.taskWindowBlockedKeep; `{k}` how many, `{list}` each as task_window.moved_item, joined by task_window.backlog_count_sep."
+value = "{k} blocked tasks are in the list: {list}."
 
 [task_window.instead_blocked]
-doc = "Added to task_window.what_blocked: the blocked update is already allowed and saved, so nothing is ordered; `{id}` the task id."
-value = "Saved as blocked; nothing more to do."
+doc = "Added to task_window.what_blocked: the step that makes one of them active again; `{n}` the number of the task this update saved as blocked."
+value = "T-{n} is saved as blocked. When one of them can go on: TaskUpdate taskId=<id> status=in_progress"
 
 [task_window.what_drift]
-doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet, `{list}` their numbers. Only a row with no saved native id is counted (T-331): a row with one is loaded while its id is live under any number, and otherwise task_window.what_existing takes its create, so the drift check never demands a create that is refused."
-value = "resumed list: {missing} saved window task(s) not loaded yet ({list})."
-
-[task_window.drift_number]
-doc = "One saved task in `{list}` of task_window.what_drift; `{n}` its number. Joined by task_window.backlog_count_sep."
-value = "T-{n}"
+doc = "Note, told once (T-1206): a resumed session made a new task before it loaded the saved window; `{missing}` how many saved tasks wait. The create goes through and the saved rows go to the backlog. Only a row with no saved native id counts (T-331): one with an id is live, or restored from its archive."
+value = "resumed list: {missing} saved task(s) not loaded yet now wait in the backlog."
 
 [task_window.instead_drift]
-doc = "Do instead: load the saved window; `{subject}` the first saved window subject, `{more}` task_window.drift_more for the others (empty with one)."
-value = "TaskCreate subject=\"{subject}\"{more} (load the saved window first; length is fine for a saved title)."
-
-[task_window.drift_more]
-doc = "The other saved subjects in task_window.instead_drift; `{list}` each as task_window.drift_quoted, joined by task_window.drift_sep."
-value = ", then: {list}"
-
-[task_window.drift_held]
-doc = "Added to task_window.instead_drift when the number the refused create asked for belongs to a saved task that waits in the backlog; `{n}` the number, `{subject}` its exact subject."
-value = "T-{n} is saved too: TaskCreate subject=\"{subject}\" loads it."
-
-[task_window.drift_next]
-doc = "The end of task_window.instead_drift: how the refused create goes through once the saved tasks are loaded, when it is none of them; `{next}` its subject under a free number."
-value = "Then, for a different task, use a free number: TaskCreate subject=\"{next}\""
+doc = "Added to task_window.what_drift: how to load a saved task; `{list}` every exact subject as task_window.drift_quoted, joined by task_window.drift_sep."
+value = "To load one, TaskCreate with exactly its subject: {list}"
 
 [task_window.drift_quoted]
-doc = "One saved subject in task_window.drift_more."
+doc = "One saved subject in task_window.instead_drift."
 value = "\"{subject}\""
 
-[task_window.drift_detail]
-doc = "Details line: the saved window subjects to create, in order; `{list}` joined by task_window.drift_sep."
-value = "Load these saved window tasks first: {list}\nCreate no backlog line: the guard writes it after the first task call, unless a notice tells you to keep it."
-
 [task_window.drift_sep]
-doc = "Separator of the saved window subjects in the drift details."
+doc = "Separator of the saved subjects in task_window.instead_drift and of the rows in task_window.closed_unsure."
 value = " | "
 
 [task_window.what_import]
@@ -3271,7 +3375,7 @@ doc = "Names the created task that took the place in task_window.what_moved; `{n
 value = " (T-{n} took the place)"
 
 [task_window.moved_item]
-doc = "One task in `{list}` of task_window.what_moved; `{n}` its number, `{id}` its task id."
+doc = "One task in `{list}` of task_window.what_moved and task_window.what_blocked: `{n}` its number, `{id}` its task id."
 value = "T-{n} (id {id})"
 
 [task_window.instead_moved]
@@ -3882,442 +3986,4 @@ value = { section = "guards", key = "usageAdvisoryBucketPct", env = "ANTIHALL_US
 [tool_advisory.pair_authoritative_store]
 doc = "Use authoritative tasks for post-tool pairing. Switch guards.pairPostAuthoritativeTasks: PostToolUse owner checks read the named task list first, as spawn-by-task-id does; avoids warning from a stale transcript after its owner was set."
 value = { section = "guards", key = "pairPostAuthoritativeTasks", env = "ANTIHALL_PAIR_POST_AUTHORITATIVE_TASKS", default = true }
-|AH-END
-|AH-ENTRY-0
-transcript.toml	19391	3c8e64a4ad8e14a8aae8da6ab4796e74c8f24d7a908f75456ec8b09a55b5609d
-# ah-engine transcript index defaults (X1, D22). Format: see the header of engine.toml.
-#
-# The index reads a session transcript (JSONL) incrementally and keeps a bounded set of facts the hooks ask for.
-# Every cap here bounds memory per indexed transcript; a hook never sees a line, only facts.
-
-[transcript.initial_window_bytes]
-doc = "Bytes read from the end of a transcript the first time it is indexed (a long transcript is never read from the start)."
-value = 1572864
-min = 4096
-unit = "bytes"
-
-[transcript.max_update_bytes]
-doc = "Most appended bytes one refresh reads; when more than this was appended since the last refresh the index skips ahead to the newest bytes and counts a gap instead of stalling the hook."
-value = 8388608
-min = 4096
-unit = "bytes"
-
-[transcript.fingerprint_bytes]
-doc = "Leading bytes of the file hashed to notice a rewritten or rotated transcript."
-value = 256
-min = 16
-max = 4096
-unit = "bytes"
-
-[transcript.recent_tool_uses]
-doc = "How many of the newest tool uses of any tool the index keeps."
-value = 64
-min = 1
-
-[transcript.tool_input_max_bytes]
-doc = "Largest serialized tool input kept as is for a recent tool use; a larger input is replaced by null and flagged."
-value = 4096
-unit = "bytes"
-
-[transcript.task_tools]
-doc = "Names of the task tools whose uses and string results are kept in order, so a task list can be rebuilt from the index."
-value = ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
-
-[transcript.task_events]
-doc = "How many of the newest task-tool uses and results the index keeps."
-value = 4096
-min = 1
-
-[transcript.task_input_max_bytes]
-doc = "Largest serialized task-tool input kept as is; a larger input is replaced by null and flagged."
-value = 65536
-unit = "bytes"
-
-[transcript.task_result_max_bytes]
-doc = "Longest task-tool result text kept; the rest is cut at a character boundary and flagged."
-value = 1024
-unit = "bytes"
-
-[transcript.notifications_kept]
-doc = "How many of the newest task-notification blocks the index keeps."
-value = 2048
-min = 1
-
-[transcript.task_statuses_kept]
-doc = "How many of the newest task_status attachments (agents re-injected by a compaction) the index keeps."
-value = 256
-min = 1
-
-[transcript.assistant_text_max_bytes]
-doc = "Longest last-assistant text kept; the rest is cut at a character boundary and flagged."
-value = 1048576
-unit = "bytes"
-
-[transcript.prompt_max_bytes]
-doc = "Longest last typed prompt kept; the rest is cut at a character boundary and flagged."
-value = 65536
-unit = "bytes"
-
-[transcript.max_kinds]
-doc = "Most distinct record kinds counted separately; further kinds are counted under the overflow kind."
-value = 64
-min = 4
-
-[transcript.overflow_kind]
-doc = "Kind name that collects records whose type is missing or not a string, and kinds beyond the limit."
-value = "other"
-
-[transcript.malformed_kind]
-doc = "Kind name that counts non-empty lines that are not a JSON object."
-value = "malformed"
-
-[transcript.max_indexes]
-doc = "Most transcripts the registry indexes at once; the least recently used one is dropped beyond this."
-value = 32
-min = 1
-
-[transcript.idle_ttl_ms]
-doc = "How long the registry keeps an index nobody asked for; a dropped index is rebuilt from the file on the next request."
-value = 21600000
-unit = "ms"
-
-[transcript.terminal_statuses]
-doc = "Task-notification statuses that mean an agent has ended, case-insensitive."
-value = "completed failed stopped killed cancelled canceled"
-
-[transcript.final_statuses]
-doc = "Task-notification statuses the DevSwarm idle gate treats as final, case-insensitive."
-value = "completed failed stopped"
-
-[transcript.non_prompt_prefixes]
-doc = "Text starts that mark a user entry as injected, not typed."
-value = ["<task-notification", "<command-", "<local-command", "<system-reminder"]
-
-[transcript.msg_io]
-doc = "Printed when a transcript cannot be read; {path} and {err} are filled in."
-value = "Cannot read the transcript {path}: {err}."
-
-# ---- the text evidence of a transcript (`ah.transcript.evidence`, D88 batch 7) --------------------------------------------
-
-[transcript.evidence_max_bytes]
-doc = "Largest window `ah.transcript.evidence` reads from the end of a transcript, whatever the script asks for."
-value = 8388608
-min = 65536
-unit = "bytes"
-
-[transcript.evidence_max_chars]
-doc = "Most characters of text `ah.transcript.evidence` returns in all; a transcript whose evidence is larger is reported as unsure."
-value = 16777216
-min = 65536
-
-[transcript.evidence_cache_max_paths]
-doc = "How many transcripts' evidence `ah.transcript.evidence` keeps between calls, so a Stop reads only the bytes appended since the last one (0 turns the cache off and every call reads its whole window). The least recently used is dropped first, so more concurrently stopping sessions than this each read their whole window every time."
-value = 8
-min = 0
-unit = "count"
-
-[transcript.evidence_cache_idle_ms]
-doc = "How long a kept transcript evidence may sit unused before it is dropped."
-value = 600000
-min = 0
-unit = "ms"
-
-[transcript.evidence_cache_entry_max_bytes]
-doc = "Largest estimated size of one kept transcript evidence; a larger one is not kept (the next call reads its window afresh)."
-value = 6291456
-min = 65536
-unit = "bytes"
-
-[transcript.evidence_walk_max_entries]
-doc = "How many evidence walks (`ah.transcript.evidenceWalk`, the claim ledger's) are kept at once: one per script run in flight, released when that run ends. The least recently used is dropped first, and a question about a dropped walk makes the check fail open."
-value = 16
-min = 1
-unit = "count"
-
-[transcript.evidence_walk_idle_ms]
-doc = "How long a kept evidence walk may sit unused before it is dropped (it is only asked about within the script run that made it)."
-value = 30000
-min = 0
-unit = "ms"
-
-[transcript.msg_walk_lost]
-doc = "Thrown by `ah.transcript.walkHas` / `walkNumbers` when the thread has no kept evidence walk (it was never made, or the memory registry dropped it)."
-value = "No evidence walk is kept for this check run."
-
-[transcript.msg_walk_which]
-doc = "Thrown by `ah.transcript.walkHas` / `walkNumbers` for a text other than `evidence` or `withLast`; {which} is the name given."
-value = "Unknown evidence walk text {which}; expected evidence or withLast."
-
-[transcript.view_max_paths]
-doc = "How many (transcript, window, predicate) views the shared incremental transcript view keeps between calls, so a reader of a window's matching lines (`ah.fs.tailLines` with needles, `ah.transcript.grep`, the idle-teammate scan) reads only the bytes appended since the last call (0 turns the keeping off: every call reads its whole window afresh through the same code). The least recently used is dropped first."
-value = 32
-min = 0
-unit = "count"
-
-[transcript.view_idle_ms]
-doc = "How long a kept transcript view may sit unused before it is dropped."
-value = 600000
-min = 0
-unit = "ms"
-
-[transcript.view_entry_max_bytes]
-doc = "Largest estimated size of the kept matching lines of one view; a larger one is not kept (the next call reads its window afresh)."
-value = 4194304
-min = 65536
-unit = "bytes"
-
-[transcript.tasks_cache_max_paths]
-doc = "How many transcript windows' task lines `ah.transcript.tasks` keeps between calls, so a Stop reads only the bytes appended since the last one (0 turns the cache off and every call reads and parses its whole window). Each window size of a transcript is one entry. The least recently used is dropped first."
-value = 24
-min = 0
-unit = "count"
-
-[transcript.tasks_cache_idle_ms]
-doc = "How long kept task lines may sit unused before they are dropped."
-value = 600000
-min = 0
-unit = "ms"
-
-[transcript.tasks_cache_probe_bytes]
-doc = "Bytes the first look for the newline that ends the cut first line of a window reads (a line is usually shorter); each further look reads twice as much, up to transcript.evidence_read_chunk_bytes."
-value = 4096
-min = 1
-unit = "bytes"
-
-[transcript.tasks_cache_entry_max_bytes]
-doc = "Largest estimated size of the kept task lines of one window; a larger one is not kept (the next call reads its window afresh)."
-value = 4194304
-min = 65536
-unit = "bytes"
-
-[transcript.evidence_fingerprint_bytes]
-doc = "Bytes hashed at each end of the kept lines to notice that a transcript was rewritten in place."
-value = 4096
-min = 1
-unit = "bytes"
-
-[transcript.view_verify_bytes]
-doc = "The most consumed transcript bytes the shared incremental view re-hashes on one call to prove they were not rewritten. Each call hashes the sealed record nearest the read position (it counts within this budget; its size is at most transcript.read_block_bytes), then the other records in rotation until the budget is spent, and always at least one of them, so the rotation advances on every call whatever this value is (a value below two blocks therefore reads about two blocks). Cost: every warm call reads about this many bytes besides the appended ones. Staleness: the session transcript is append-only and a replacement (new inode), a shrink, a changed first or last fingerprint (transcript.evidence_fingerprint_bytes at each end of the consumed part) and a change in the record nearest the read position are all met on the first call; only a same-length rewrite deep inside the consumed part, that leaves those untouched, can be served stale, for at most ceil(consumed bytes / max(one block, this value minus one block)) calls, then it is met and the view is rebuilt. With the default (1 MiB, 256 KiB blocks) and a 16 MiB window that is at most 22 calls; at 4 MiB it would be 5, at the minimum 64. A consumed part within this size is proved whole on every call."
-value = 1048576
-min = 262144
-unit = "bytes"
-
-[transcript.evidence_read_chunk_bytes]
-doc = "Bytes read at a time while looking for the newline that ends the cut first line of a window."
-value = 65536
-min = 1
-unit = "bytes"
-
-[transcript.ev_type_text]
-doc = "The content block type of a text block."
-value = "text"
-
-[transcript.ev_type_tool_use]
-doc = "The content block type of a tool call."
-value = "tool_use"
-
-[transcript.ev_type_tool_result]
-doc = "The content block type of a tool result."
-value = "tool_result"
-
-[transcript.ev_role_user]
-doc = "The role of a user transcript entry."
-value = "user"
-
-[transcript.ev_role_assistant]
-doc = "The role of an assistant transcript entry."
-value = "assistant"
-
-[transcript.ev_role_attachment]
-doc = "The role of a hook attachment transcript entry."
-value = "attachment"
-
-# ---- the per-session transcript store (D) ---------------------------------------------------------------------------------
-
-[transcript.read_buf_bytes]
-doc = "Size of the one fixed buffer the transcript store reads a file with. A reader never holds a window: it reads this much at a time and parses each byte once."
-value = 65536
-min = 4096
-unit = "bytes"
-
-[transcript.max_line_bytes]
-doc = "Longest transcript line the store parses; a longer line is skipped (counted in transcript_store_oversize_lines) and a query whose window covers it answers unsure."
-value = 4194304
-min = 4096
-unit = "bytes"
-
-[transcript.oversize_head_bytes]
-doc = "Leading bytes of a skipped oversize line that are kept (enough to classify its kind); the rest is read past and dropped."
-value = 256
-min = 16
-unit = "bytes"
-
-[transcript.global_budget_bytes]
-doc = "Bytes all session stores may hold together; over it the least recently used sessions are evicted (their snapshot is written first)."
-value = 25165824
-min = 65536
-unit = "bytes"
-
-[transcript.wait_ms]
-doc = "How long a request waits for another request's refresh of the same session, or for a cold-build permit, before it answers unsure instead of reading the file itself."
-value = 2000
-min = 1
-unit = "ms"
-
-[transcript.cold_build_permits]
-doc = "Cold builds (a first touch with no usable snapshot, or a rebuild after a rewrite) that may run at once in the whole process, so sessions that start together share one read buffer and never hold N windows."
-value = 1
-min = 1
-unit = "count"
-
-[transcript.fact_fixed_bytes]
-doc = "Minimum bytes charged per agent digest, plus owned strings and parts. The store always counts at least the digest record size."
-value = 96
-min = 0
-unit = "bytes"
-
-[transcript.oversize_kept]
-doc = "Most skipped-line offsets remembered per session; past it the oldest is forgotten and `covered_from` rises past it."
-value = 64
-min = 1
-unit = "count"
-
-[transcript.tail_probe_bytes]
-doc = "Bytes hashed just before a session's offset to notice an in-place rewrite that keeps the start of the file."
-value = 64
-min = 8
-max = 4096
-unit = "bytes"
-
-[transcript.snapshot_dir]
-doc = "Directory under the state directory that holds the restart snapshots of the session stores."
-value = "tstore"
-
-[transcript.snapshot_ext]
-doc = "File extension of a session store snapshot."
-value = ".json"
-
-[transcript.snapshot_max_bytes]
-doc = "Largest snapshot written or loaded; a session over it is not saved and costs one cold build after a restart."
-value = 4194304
-min = 4096
-unit = "bytes"
-
-[transcript.snapshot_ttl_ms]
-doc = "Age after which a restart snapshot is removed by the sweep that writes the snapshots; a transcript untouched that long costs one cold build if it comes back."
-value = 604800000
-min = 60000
-unit = "ms"
-
-[transcript.snapshot_max_files]
-doc = "Most snapshot files kept in the snapshot directory; the sweep removes the oldest beyond it."
-value = 200
-min = 1
-
-[transcript.snapshot_sync]
-doc = "1: a transcript snapshot is fsynced before its atomic rename (survives a power cut, costs several milliseconds per eviction on macOS); 0: it is not (a reader never sees a half-written file, and a torn snapshot is rejected and the index is rebuilt from the transcript)."
-value = 0
-min = 0
-max = 1
-
-[transcript.snapshot_version]
-doc = "Version of the snapshot format; a snapshot of another version is ignored."
-value = 2
-min = 1
-
-[transcript.unsure_busy]
-doc = "Short word for a question left unsure because another request held the session or a cold build was running."
-value = "busy"
-
-[transcript.unsure_missing]
-doc = "Short word for a question left unsure because the transcript is missing or empty."
-value = "missing"
-
-[transcript.unsure_io]
-doc = "Short word for a question left unsure because the transcript could not be read."
-value = "io"
-
-[transcript.unsure_partial]
-doc = "Short word for a question left unsure because the window starts before what the store still holds or covers a skipped line."
-value = "partial"
-
-[transcript.msg_unsure]
-doc = "Printed when a transcript question is left unsure; {why} is one of the transcript.unsure_* words."
-value = "The transcript store cannot answer ({why}); the caller defers."
-
-[transcript.stamp_prefix]
-doc = "Prefix of the settings whose values stamp a restart snapshot: a snapshot is used only when none of them changed since it was written."
-value = "transcript."
-# ---- bounded transcript reads (transcript::scan, T-3 spike fix) ----
-
-[transcript.scan_peak_budget_bytes]
-doc = "The most the daemon's heap may rise above where it stood when four requests (two Stop, two UserPromptSubmit) read one 100 MB and one 300 MB transcript at once, the per-session state that stays (the walk of the agent scan, the evidence and task lines) included. An end-to-end guard (tests/it/transcript_scan_peak.rs), not a runtime limit; measured 2026-11 at 15-18 MB (release, macOS and CI ubuntu alike): about 19 MB of that is per-session state that stays (the walk of the agent scan 10 MB, the evidence lines and walk 8 MB), the same at 100 MB and 300 MB, so it does not grow with the transcript. The kept state is removed by the L4 store lane (#637); until it lands this guard fails at 16 MiB by design. The per-reader gate that fails on the old whole-window reads is transcript.reader_peak_budget_bytes."
-value = 16777216
-min = 1048576
-unit = "bytes"
-
-[transcript.reader_peak_budget_bytes]
-doc = "The most one transcript reader may hold at once while it reads a window of 16 MiB or more: a block (transcript.read_block_bytes) plus the line being assembled, not the window. A test gate (tests/transcript_scan_blocks.rs), not a runtime limit."
-value = 2097152
-min = 262144
-unit = "bytes"
-
-[transcript.read_block_bytes]
-doc = "Bytes a transcript reader holds at once (transcript::scan). A window of the transcript, of any size, is read in blocks of this size and folded into a small state line by line, so the heap a read raises is one block plus the one line being assembled, never the window. Measured 2026-11: readers that held a whole 12-64 MiB window raised the heap 40-90 MB for half a second when a few requests read one 300 MB transcript, enough to pass the RSS cap."
-value = 262144
-min = 4096
-unit = "bytes"
-
-[transcript.max_concurrent_scans]
-doc = "Most transcript windows being read in the daemon at once. The turn bounds concurrency only and never changes an answer: a request that gets no turn before its own deadline or transcript.scan_wait_max_ms reads anyway, without one, and is counted in transcript_scan_turn_bypassed; one that waited is counted in transcript_scan_waits. 0 turns the bound off."
-value = 1
-min = 0
-unit = "scans"
-
-[transcript.scan_wait_max_ms]
-doc = "Longest a request waits for its turn at reading a transcript window (also cut at the request's own deadline)."
-value = 1500
-min = 0
-unit = "ms"
-
-[transcript.result_parse_max_bytes]
-doc = "Longest tool-result text a parsed transcript line keeps for the fact readers (the head: a task id or a notice sits at its start). A result can be megabytes; the rest is cut at a character boundary before it is copied."
-value = 65536
-min = 1024
-unit = "bytes"
-
-# ---- the agent scan on the store (checks/agent_scan/lines.rs) -----------------------------------------------------------
-[transcript.agent_horizon_bytes]
-doc = "How far behind the end of a transcript the store keeps the agent-scan digests (what each line contributes to the agent walk). It covers the widest agent-scan window the checks ask for (silent_nudge.scan_bytes and stale_note.scan_bytes, 64 MiB, plus the agent_scan.window_quantum_pct rounding of 10%). A cold build reads at most this far back. A scan of a window that starts earlier is read afresh."
-value = 75497472
-min = 0
-unit = "bytes"
-
-[transcript.agent_budget_bytes]
-doc = "Bytes of agent-scan digests one session may hold. Over it the oldest digests are dropped and the agent coverage mark rises (a window starting before it is read afresh). Counted in the session's bytes and in transcript.global_budget_bytes."
-value = 3145728
-min = 0
-unit = "bytes"
-
-[transcript.agent_open_calls_max]
-doc = "Most unanswered tool calls a session remembers for matching their results. Over it the oldest is forgotten and the agent coverage mark rises past it, so no window is answered as if that call were unseen."
-value = 4096
-min = 1
-unit = "count"
-
-[transcript.agent_answered_calls_max]
-doc = "Most answered tool calls a session remembers, for a further result of the same call (the oldest is forgotten first)."
-value = 1024
-min = 1
-unit = "count"
-
-[transcript.agent_call_bytes]
-doc = "Bytes charged for one remembered call besides its id, name and kept input (the record and its slot in the order queue)."
-value = 160
-min = 0
-unit = "bytes"
-
-[transcript.agent_stamp_prefix]
-doc = "Settings prefix whose values the agent-scan digests depend on: a change of any of them rebuilds the digests (and a snapshot made under other values starts them again at its offset)."
-value = "agent_scan."
 |AH-END

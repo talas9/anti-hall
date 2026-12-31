@@ -960,6 +960,18 @@ fn gap_items(reply: &str) -> Vec<String> {
     out
 }
 
+/// Whether the task number a reply item opens with (`nudges.parallel_task_refs.item`) is the number of a listed task's subject
+/// (`.subject`): the item is about that task, so the task's own state (held, owned, done, open) speaks for it, not the reply (T-1189).
+fn names_listed_task(tasks: &[Task]) -> impl Fn(&str) -> bool {
+    let c = defaults::raw("nudges.parallel_task_refs");
+    let re = |k: &str| regex::Regex::new(c.str_field(k)).ok();
+    let number = |r: &Option<regex::Regex>, t: &str| r.as_ref().and_then(|r| r.captures(t)).and_then(|m| m.get(1)).map(|m| m.as_str().to_string());
+    let subject = re("subject");
+    let listed: std::collections::HashSet<String> = tasks.iter().filter_map(|t| number(&subject, &t.subject)).collect();
+    let item = re("item");
+    move |g: &str| number(&item, g).is_some_and(|n| listed.contains(&n))
+}
+
 /// GH #517: an idle main session with fewer running agents than the cap and open items: unassigned tasks while an agent runs
 /// (none running is idle_no_agents), or gap lines of its last reply no task subject covers. Text: running, cap and items, tab-joined.
 fn underparallel(env: &Env, a: &Agent, st: &State, tasks: &[Task], now: u64) -> Option<Raised> {
@@ -973,7 +985,11 @@ fn underparallel(env: &Env, a: &Agent, st: &State, tasks: &[Task], now: u64) -> 
         return None;
     }
     let mut items: Vec<String> = if run > 0 { compliance::dispatchable(tasks, st, a, now).iter().map(|t| t.subject.clone()).collect() } else { Vec::new() };
+    let numbered = names_listed_task(tasks);
     let covered = |g: &str| {
+        if numbered(g) {
+            return true;
+        }
         let g = g.to_lowercase();
         tasks.iter().any(|t| {
             let s = t.subject.to_lowercase();

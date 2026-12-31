@@ -75,3 +75,77 @@ test('"your checkout, work only there: <path>" states the working place', () => 
       assert.equal(at(none), tree.dirs[0], none);
   } finally { ctx.ah.fs.realpath = real; ctx.ah.repo = repo; }
 });
+
+// T-1189: the briefs of the 30 Dec 2026 reports, shortened. `apart` runs with every named folder present and each one its own checkout.
+const apart = (fn) => {
+  const real = ctx.ah.fs.realpath, repo = ctx.ah.repo;
+  ctx.ah.fs.realpath = (p) => p;
+  ctx.ah.repo = { context: (d) => ({ unsure: false, toplevel: d, root: d }) };
+  try { fn((prompt) => ctx.swgCheckout({ prompt, subagent_type: 'general-purpose' }, tree)); } finally { ctx.ah.fs.realpath = real; ctx.ah.repo = repo; }
+};
+const writes = (prompt, type = 'codex:codex-rescue') => ctx.swgWriteCapable({ prompt, description: 'lane', subagent_type: type });
+
+test('an agent whose brief says it changes nothing is no writer, whatever its type', () => {
+  for (const t of [
+    'Read-only review, no edits, copies or downloads. Checkout /home/u/Projects/repo, range a..b.',
+    'Read-only, edit and rename nothing. Repo /home/u/Projects/repo.',
+    'Work alone and list what you see. Read-only: change, stage and push nothing in the checkout.',
+    'Narrow re-review, read only. Checkout /home/u/Projects/repo; check the fix commits.',
+    'Code review only (read-only: no edits, commits, deploys). Fix C moved the timer.',
+    'Review PR 1000 (worktree /home/u/Projects/repo/.wt/x, read only; diff a..b).',
+    'READ-ONLY: no edits, commits, uploads, pushes. Judge the menu commit.',
+    'Use Codex at high effort, read-only. Attack the plan.',
+    'Read-only query on production: count the users of plan X. Change nothing.',
+    'Find the newest versions. Do not edit any files. Report the numbers.',
+    'Read-only review. Port 8080 is the server. Merge commit abc is the base.',
+    'Read-only review of the build. Build output is in /tmp/x. Report.',
+    'Repo /home/u/repo. Change nothing. Report the callers.',
+    'Repo /home/u/r, change nothing. Count the callers.',
+  ]) assert.equal(writes(t), false, t);
+});
+
+test('a writer stays a writer: a scoped or conditional prohibition, or a fix order beside a read-only part', () => {
+  for (const t of [
+    'Fix the bug and commit.',
+    'Read-only on production. Fix the two findings in the script and commit.',
+    'Read-only first: list the callers. Then fix them and push.',
+    'Do not edit anything outside lib/chat. Move the list screen.',
+    'Write nothing to production. Build the admin page with tests.',
+    'If the page already shows it, change nothing and report where. Else add the row.',
+    'Read only parts of files (grep, then line ranges). Finish the view.',
+    'The other checkout /home/u/b is read only. Build the parser here.',
+    'Do not change files before the other run is over. Continue the repair.',
+    'Port the three hooks to Rust. When done, ask for a read-only review.',
+    'Finish the parser. When done, ask for a read-only review.',
+    'Do not edit any files. Merge main into the branch, resolve the conflicts.',
+    'Read-only query on production first. Then build the admin page, add tests and deploy it.',
+    'Add four settings to the app. Then, in ../other-modules (the admin web, change nothing): does the page show them?',
+    'Finish the page. Then, in ../other-modules (the admin web, change nothing): does it show?',
+    'Compare with /home/u/old, change nothing there. The settings page needs four rows here.',
+  ]) assert.equal(writes(t, 'general-purpose'), true, t);
+});
+
+test('two writers whose briefs name different checkouts share none', () => {
+  apart((at) => {
+    const root = '/home/u/Projects/repo';
+    for (const [said, place] of [
+      ['Checkout /home/u/Projects/repo/wt/a, branch fb/x. Two jobs, commit each.', root + '/wt/a'],
+      ['W=/home/u/Projects/repo. Worktree (no new one): W/qa/b (clean). Repair the script.', root + '/qa/b'],
+      ['W=/home/u/Projects/repo\nCheckout, yours alone: W/wt/c\nBuild it.', root + '/wt/c'],
+      ['Work ONLY in the checkout E = /home/u/Projects/repo/sub/wt-d (clean). Go on.', root + '/sub/wt-d'],
+      ['Implementation. In /home/u/Projects/repo/wt/e, branch fb/y: merge main into it.', root + '/wt/e'],
+      ['Continue the task in the worktree /home/u/Projects/repo/qa/f, branch z.', root + '/qa/f'],
+      ['Fix the PR (branch x, worktree /home/u/Projects/repo/wt/g). No force push.', root + '/wt/g'],
+    ]) assert.equal(at(said), place, said);
+  });
+});
+
+test('two writers in one checkout still collide, and a tree of somebody else gives no place', () => {
+  apart((at) => {
+    assert.equal(at('Checkout /home/u/Projects/repo/wt/a, fix the test.'), at('W=/home/u/Projects/repo. Worktree: W/wt/a. Fix the parser.'));
+    for (const none of ['Fix the bug and commit.', 'Another agent edits in the web checkout /home/u/Projects/repo/web. Fix the parser.',
+      'The other worktree /home/u/Projects/repo/wt/a is busy. Fix this repo.', 'Do not work in /home/u/Projects/repo/wt/a. Fix this repo.'])
+      assert.equal(at(none), tree.dirs[0], none);
+  });
+  assert.equal(shares('Checkout /home/u/Projects/repo, fix the test and commit.'), true);
+});

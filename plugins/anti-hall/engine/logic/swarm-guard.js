@@ -33,7 +33,25 @@ function swgWriteCapable(inp) {
   if (allow && !allow.some(function (x) { return writeTools.indexOf(x) >= 0; })) return false;
   var deny = swgToolList(swgFirst(i, ah.cfg('swarm_guard.deny_fields')));
   if (deny && ah.cfg('swarm_guard.write_tools_every').every(function (x) { return deny.indexOf(x) >= 0; })) return false;
-  return true;
+  return !swgReadOnlyBrief(swgBrief(i));
+}
+
+// The brief of a spawn (prompt, then description) with its path shorthands written out: after "W=/a/b", "W/c" reads "/a/b/c".
+function swgBrief(inp) {
+  var i = swgIsObj(inp) ? inp : {}, t = String(i.prompt || '') + '\n' + String(i.description || '');
+  var re = new RegExp(ah.cfg('swarm_guard.re_path_alias'), 'g'), names = Object.create(null), m;
+  while ((m = re.exec(t)) !== null) if (names[m[1]] === undefined) names[m[1]] = m[2];
+  return t.replace(new RegExp(ah.cfg('swarm_guard.re_path_alias_use'), 'g'), function (all, lead, name) { return names[name] === undefined ? all : lead + names[name]; });
+}
+
+// True when the brief itself says its agent changes nothing (swarm_guard.re_read_only_brief) and nowhere orders a change
+// (swarm_guard.re_write_order, read without the read-only statements and the prohibitions).
+function swgReadOnlyBrief(t) {
+  var said = new RegExp(ah.cfg('swarm_guard.re_read_only_brief'), 'gi');
+  if (!said.test(t)) return false;
+  said.lastIndex = 0;
+  var rest = t.replace(said, ', ').replace(new RegExp(ah.cfg('swarm_guard.re_prohibition'), 'gi'), ' ');
+  return !new RegExp(ah.cfg('swarm_guard.re_write_order'), 'i').test(rest);
 }
 
 function swgIsolated(inp) {
@@ -108,7 +126,8 @@ function swgBareMask(t) {
 
 function swgBareBreaks(t) { return ah.re.findAll(ah.cfg('swarm_guard.re_named_tree_bare_clause_break'), 'r', swgBareMask(t)); }
 
-function swgBareClauseNegated(t, from, to, brk) {
+// `upto`: only the sentence up to the end of the match is read (a label such as "Worktree: <path>" is not taken back by what follows it).
+function swgBareClauseNegated(t, from, to, brk, upto) {
   var lead = ah.re.find(ah.cfg('swarm_guard.re_named_tree_bare_lead'), '', t.slice(from, to));
   var at = from + (lead ? lead[1] : 0), start = 0, end = t.length;
   // a break's own match opens with its stop and ends on the next sentence's first letter: both bounds use its start
@@ -116,6 +135,7 @@ function swgBareClauseNegated(t, from, to, brk) {
     if (brk[i][0] < at) start = brk[i][0];
     else { end = brk[i][0]; break; }
   }
+  if (upto) end = to;
   var clause = t.slice(start, end).replace(new RegExp(ah.cfg('swarm_guard.re_named_tree_bare_invisible'), 'g'), '')
     .replace(new RegExp(ah.cfg('swarm_guard.re_named_tree_bare_pathtok'), 'g'), '$1 ');
   return ah.re.test(ah.cfg('swarm_guard.re_named_tree_bare_negation'), 'r', clause);
@@ -213,8 +233,7 @@ function swgMemoryNoWorktrees(cwd) {
 }
 
 function swgInScratch(inp, tree) {
-  var i = swgIsObj(inp) ? inp : {};
-  var t = String(i.prompt || '') + '\n' + String(i.description || '');
+  var t = swgBrief(inp);
   var path = ah.cfg('swarm_guard.scratch_path');
   var scratch = ah.cfg('swarm_guard.scratch_alternatives').map(function (a) { return a.split('{path}').join(path); }).join('|');
   // A prohibition names the same objects as an affirmative write. Remove only those negated
@@ -239,11 +258,12 @@ function swgSharesTree(inp, tree) { return swgWriteCapable(inp) && !swgIsolated(
 // {at, path}, or null. `exists`: only a path that is there counts.
 function swgStated(t, said, brk, key, home, base, exists) {
   var res = ah.cfg(key), best = null;
+  var plain = said.replace(new RegExp(ah.cfg('swarm_guard.re_checkout_aside'), 'gi'), function (a) { return ' '.repeat(a.length); });
   for (var r = 0; r < res.length; r++) {
     var hits = ah.re.findAll(res[r], 'i', t);
     for (var i = 0; i < hits.length && (!best || hits[i][0] < best.at); i++) {
       var m = t.slice(hits[i][0], hits[i][1]), at = ah.re.find(ah.cfg('swarm_guard.re_nested_tree_path'), '', m);
-      if (!at || ah.re.test(ah.cfg('swarm_guard.re_checkout_foreign'), 'i', m) || swgBareClauseNegated(said, hits[i][0], hits[i][1], brk)) continue;
+      if (!at || ah.re.test(ah.cfg('swarm_guard.re_checkout_foreign'), 'i', m) || swgBareClauseNegated(plain, hits[i][0], hits[i][1], brk, true)) continue;
       var raw = m.slice(at[0], at[1]), trim = ah.re.find(ah.cfg('swarm_guard.re_named_tree_trim'), '', raw);
       if (trim) raw = raw.slice(0, trim[0]);
       if (raw.indexOf('~/') === 0) { if (!home) continue; raw = home + raw.slice(1); }
@@ -261,8 +281,7 @@ function swgStated(t, said, brk, key, home, base, exists) {
 // else the session's. Two writers collide only in one checkout.
 function swgCheckout(inp, tree) {
   if (!tree) return '';
-  var i = swgIsObj(inp) ? inp : {};
-  var t = String(i.prompt || '') + '\n' + String(i.description || '');
+  var t = swgBrief(inp);
   var home = ah.home(), said = swgBlankFlags(t), brk = swgBareBreaks(said);
   var top = function (d) {
     var ctx = ah.repo.context(d);

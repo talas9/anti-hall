@@ -40,7 +40,7 @@ test('past the hard stop the done command passes in every spelling of the binary
 test('chained, redirected, substituted or another verb is still refused', () => stopped({}, (s) => {
   const done = 'ah-engine handovers done ' + s.handover();
   for (const command of [done + ' && make', done + '; make', done + ' | cat', done + ' > x', done + ' $(make)', 'make && ' + done,
-    'ah-engine handovers clear', 'ah-engine handovers', 'ah-engine handovers donex', '/tmp/other/ah-engine handovers done x']) {
+    'ah-engine handovers','ah-engine handovers donex', '/tmp/other/ah-engine handovers done x']) {
     assert.notEqual(ask(s, command), 'allow', command);
   }
 }));
@@ -66,4 +66,59 @@ test('a Codex session still needs its own handover, in every spelling', () => st
     assert.notEqual(codex(bin + ' handovers done /tmp/not-mine.md --role primary'), 'allow', bin);
     assert.equal(codex(bin + ' handovers done ' + own + ' --role primary'), 'allow', bin);
   }
+}));
+
+// ---- T-1217: asking for the clear itself ----
+const VERB = 'handovers ' + base['auto_rotate.clear_verb'];
+
+test('a session past its hard stop may ask for its own clear, in every spelling, alone', () => {
+  // 450K: past the hard stop; 960K: past the latest rotation point too
+  for (const used of [450000, 960000]) {
+    for (const off of [[], ['auto_rotate.set_done']]) {
+      stopped({ used, off }, (s) => {
+        for (const bin of bins(s)) assert.equal(ask(s, bin + ' ' + VERB), 'allow', used + ' ' + bin);
+        const clear = 'ah-engine ' + VERB;
+        for (const command of [clear + ' && make', clear + '; make', clear + ' | cat', clear + ' > x', clear + ' $(make)', 'make && ' + clear,
+          clear + ' --cancel', clear + 'x', '/tmp/other/' + clear]) {
+          assert.notEqual(ask(s, command), 'allow', command);
+        }
+      });
+    }
+  }
+});
+
+test('a Codex session past its hard stop may ask for its clear too', () => stopped({ surface: 'terminal' }, (s) => {
+  const codex = (command) => s.pretool('Bash', { command }, { turn_id: 't1', model: 'gpt-5-codex' });
+  for (const bin of bins(s)) assert.equal(codex(bin + ' ' + VERB), 'allow', bin);
+  assert.notEqual(codex('ah-engine ' + VERB + ' --cancel'), 'allow');
+}));
+
+test('a subagent at its point may not ask for the clear of its parent', () => stopped({}, (s) => {
+  const file = path.join(s.home, '.anti-hall', 'auto-handover', 'a1b2c3' + base['ctxbudget.agent_state_ext']);
+  fs.writeFileSync(file, JSON.stringify({ at: s.now(), used: 500000, point: 400000, order: true, good: s.now() }));
+  const sub = (command) => s.pretool('Bash', { command }, { agent_id: 'a1b2c3', agent_type: 'general-purpose' });
+  assert.equal(sub('git status'), 'allow');
+  assert.notEqual(sub('ah-engine ' + VERB), 'allow');
+}));
+
+test('a clear asked for past the hard stop holds for the asked wait of 2 minutes', () => stopped({ used: 450000 }, (s) => {
+  const agent = { id: 'ag1', type: 'subagent', description: 'build it' };
+  s.advance(5000);
+  s.cli(['done', s.handover(), '--role', 'primary']);
+  assert.equal(s.cli([base['auto_rotate.clear_verb']]).code, 0);
+  s.stop({ background_tasks: [agent] });
+  s.stop({ background_tasks: [agent] });
+  assert.equal(s.request().notBefore, s.request().askedAt + base['auto_rotate.agent_wait_asked_ms']);
+}));
+
+test('the outer exec form of Codex takes the same request, alone', () => stopped({ surface: 'terminal' }, (s) => {
+  const outer = (command, extra = '') => s.pretool('exec', { input: 'text(await tools.exec_command({cmd:' + JSON.stringify(command) + extra + '}))' }, { turn_id: 't1', model: 'gpt-5-codex' });
+  for (const bin of bins(s)) assert.equal(outer(bin + ' ' + VERB), 'allow', bin);
+  assert.equal(outer('ah-engine handovers done ' + s.handover() + ' --role primary'), 'allow');
+  const clear = 'ah-engine ' + VERB;
+  for (const command of [clear + ' --cancel', clear + ' && make', clear + '; make', clear + ' | cat', clear + ' $(make)', clear + 'x', 'make']) {
+    assert.notEqual(outer(command), 'allow', command);
+  }
+  const two = 'await tools.exec_command({cmd:' + JSON.stringify(clear) + '}); await tools.exec_command({cmd:"make"})';
+  assert.notEqual(s.pretool('exec', { input: two }, { turn_id: 't1', model: 'gpt-5-codex' }), 'allow');
 }));

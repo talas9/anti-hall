@@ -153,6 +153,14 @@ value = 900000
 min = 0
 max = 86400000
 
+[devswarm_gates.cg_report_excuses]
+doc = "Known reasons why a child owes no report yet although it sent none (T-1188), in the order they are read: start (its context began less than devswarm_gates.cg_report_fresh_ms ago), work (an agent of the session runs; a background shell or Monitor does not count, a mail watch runs all the time), tasks (every open task states what it waits on, each for nudges.hold.hold_max_ms at most). Unread mail and the DONE report after a saved handover are still asked for. An empty list asks for the report whatever the session waits on."
+value = ["start", "work", "tasks"]
+
+[devswarm_gates.cg_hold_prefix]
+doc = "Prefix of the per-session file (under the anti-hall state directory) with the clocks of the stated waits the report duty honours, apart from those of the other checks (afk.nostop_hold_prefix)."
+value = "child-gate-holds-"
+
 [devswarm_gates.cg_report_skew_ms]
 doc = "How far in the future a heartbeat time may lie (clock skew) and still count for devswarm_gates.cg_report_fresh_ms; a later one is ignored."
 value = 60000

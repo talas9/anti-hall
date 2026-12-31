@@ -313,6 +313,52 @@ function cgReportedFresh(ctx) {
   return cgBeatSince(ctx, ctx.now - fresh) || cgReported(ctx, ctx.now - fresh);
 }
 
+// Why no report is owed yet although none was sent (T-1188), one of the reasons devswarm_gates.cg_report_excuses lists, or '':
+// `start` this context began less than cg_report_fresh_ms ago (the SessionStart marker of the emit-dedupe store), so nobody can have been
+// silent that long; `work` an agent of this session runs, whose end wakes it; `tasks` every open task states what it
+// waits on (the owner, an agent, another task), each for nudges.hold.hold_max_ms at most, so a lead that forgets its wait is asked again.
+// A reason that cannot be read excuses nothing.
+function cgExcused(ctx) {
+  var on = ah.cfg('devswarm_gates.cg_report_excuses'), p = ctx.p, reads = {
+    start: function () {
+      var fresh = ah.cfgNum('devswarm_gates.cg_report_fresh_ms'), mark = p.session_id ? dedupe.readState(dedupe.stateRel(String(p.session_id)))[ah.cfg('emit_dedupe.reset_key')] : null;
+      return !!mark && cgFinite(mark.resetAt) && mark.resetAt <= ctx.now && ctx.now - mark.resetAt < fresh;
+    },
+    work: function () {
+      // a named teammate counts while the tracker sees it working, not idle between turns; a shell or Monitor never does: a mail watch
+      // runs as long as the session and would silence this duty for good
+      return tk.agentRuns(cgRows(ctx)) || cgRows(ctx).some(function (r) { return r.teammate === true && r.live === true && !ah.transcript.trackedIdle(r.id, ctx.tracked); });
+    },
+    tasks: function () {
+      var r = tk.tasksOf(ctx.home, p.session_id ? String(p.session_id) : undefined, typeof p.transcript_path === 'string' ? p.transcript_path : undefined, 'guard', true);
+      if (r.unsure || r.unreadable) return false;
+      var open = (r.tasks || []).filter(tk.isOpen), rows = open.length ? cgRows(ctx) : [];
+      if (!open.length) return false;
+      holdClock.open(ctx.home, ah.cfg('paths.base_dir') + '/' + ah.cfg('devswarm_gates.cg_hold_prefix') + ctx.sid.replace(/[^A-Za-z0-9_.-]/g, '_'), ctx.now, p.transcript_path);
+      try {
+        // every task is read, so each hold keeps its clock; a task behind an open one waits through that one
+        var free = open.filter(function (t) { return holdClock.waitReason(t) === '' && !tk.blockedOnLive(t, rows) && !tk.openBlocked(t, open); });
+        holdClock.close();
+        return free.length === 0;
+      } finally { holdClock.state = null; }
+    },
+  };
+  for (var i = 0; i < on.length; i++) {
+    try { if (reads[on[i]] && reads[on[i]]()) return on[i]; } catch (e) { ah.unable('devswarm-child-gate:excuse_' + on[i]); }
+  }
+  return '';
+}
+
+// The agents and background jobs of this session (tk.coverRows, the rows every Stop gate reads), read once per Stop.
+function cgRows(ctx) {
+  if (ctx.rows === undefined) {
+    var tp = typeof ctx.p.transcript_path === 'string' ? ctx.p.transcript_path : '';
+    ctx.tracked = tp === '' ? [] : ah.transcript.trackedAgents(ctx.p);
+    ctx.rows = tp === '' ? [] : tk.coverRows(ah.transcript.agents(tp), ctx.tracked);
+  }
+  return ctx.rows;
+}
+
 // Whether this child sent Orca mail to its parent since `since`: true, false, or null when a lookup failed or ran out of time (unknown).
 // Counted: a message from the child's own address to an address of its parent workspace, and its reply in a thread a parent address opened
 // (to that sender or to a run). Off, another harness, or a child or parent that cannot be named: false.
@@ -752,10 +798,14 @@ function cgGate(p, root, l) {
   var episodeSince = Math.max(state.lastBlockAt, prevCheckAt || (ctx.now - ah.cfgNum('devswarm_gates.cg_reset_ms')));
   var reported = cgReported(ctx, episodeSince) || cgReportedFresh(ctx);
   var diag = {};
+  // past a saved handover only the DONE report is still owed: the unread mail is for the workspace that goes on (GH #1442)
+  var noMail = cb.handoverTurn(p) === 'saved';
+  // a known wait owes no report yet; the final DONE of a saved handover is always owed
+  var excused = !reported && !noMail && !cgTickFresh(ctx) ? cgExcused(ctx) : '';
   var drop = reported ? null : cgDrop(ctx, episodeSince, diag);
   // Orca mail to the parent is a report too; asked only when nothing else satisfies the duty. An unknown answer never holds it.
   var mailUnknown = false;
-  if (!reported && !drop && !cgTickFresh(ctx)) {
+  if (!reported && excused === '' && !drop && !cgTickFresh(ctx)) {
     var mail = cgOrcaMail(ctx, Math.min(episodeSince, ctx.now - ah.cfgNum('devswarm_gates.cg_report_fresh_ms')));
     if (mail === true) reported = true;
     else if (mail === null) {
@@ -768,8 +818,6 @@ function cgGate(p, root, l) {
     ctx.err += text.render(ah.cfg('devswarm_gates.cg_err_mismatch'), { sid: JSON.stringify(ctx.sid), row: JSON.stringify(diag.mismatch.row), own: JSON.stringify(diag.mismatch.own) });
     cgWriteState(ctx, state);
   }
-  // past a saved handover only the DONE report is still owed: the unread mail is for the workspace that goes on (GH #1442)
-  var noMail = cb.handoverTurn(p) === 'saved';
   if (reported || drop) {
     if (noMail || !cgDurable(ctx).unknown && cgHasUnread(ctx) === false) {
       cgClear(ctx, null);
@@ -788,8 +836,8 @@ function cgGate(p, root, l) {
   var pending = noMail ? false : cgHasUnread(ctx);
   var durableUnknown = !noMail && cgDurable(ctx).unknown === true;
   var tickFresh = cgTickFresh(ctx);
-  var heartbeatSatisfied = !!(reported || tickFresh);
-  var outboundSatisfied = !!(reported || drop || tickFresh);
+  var heartbeatSatisfied = !!(reported || excused || tickFresh);
+  var outboundSatisfied = !!(reported || excused || drop || tickFresh);
   var nativeOnlyUnknown = outboundSatisfied && pending === 'unknown' && !durableUnknown;
   var kReport = ah.cfg('devswarm_gates.cg_kind_report'), kInbox = ah.cfg('devswarm_gates.cg_kind_inbox'), kUnknown = ah.cfg('devswarm_gates.cg_kind_unknown');
   var kinds = (nativeOnlyUnknown || heartbeatSatisfied || mailUnknown) ? [] : [kReport];

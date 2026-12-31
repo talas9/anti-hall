@@ -3,10 +3,10 @@
 // the engine's host calls. A "create" or "update" goes through PreToolUse, then the native task file is written as the harness would,
 // then PostToolUse.
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const host = require('./engine-host.js');
+const { tempDir } = require('./temp-dir.js');
 
 const base = host.defaults();
 const FIRST = '11111111-2222-3333-4444-555555555555';
@@ -29,7 +29,7 @@ function repoRoot(cwd) {
 function scratch(t, opts = {}) {
   // opts.top joins the scratch HOME another process made; only its maker removes it
   const SID = opts.sid || FIRST;
-  const top = opts.top || fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ah-tasks-')));
+  const top = opts.top || fs.realpathSync(tempDir('ah-tasks-'));
   if (!opts.top) t.after(() => fs.rmSync(top, { recursive: true, force: true }));
   const home = path.join(top, 'home'), native = path.join(home, '.claude/tasks/session-' + SID.slice(0, 8));
   fs.mkdirSync(native, { recursive: true });

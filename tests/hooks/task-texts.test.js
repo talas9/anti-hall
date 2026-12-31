@@ -24,12 +24,11 @@ test('a task moved out of the full window names the one that took its place', (t
   assert.match(s.create(root, 'T-6 [P0] urgent').out, /T-5 \(id 5\) left the list and waits in the saved backlog \(T-6 took the place\)/);
 });
 
-test('a blocked update over the threshold orders nothing', (t) => {
+test('a blocked update over the threshold says it is saved and orders no second call', (t) => {
   const s = scratch(t), root = s.repo('repo');
   five(s, root);
   const out = [1, 2, 3].map((n) => s.update(root, { taskId: String(n), metadata: { blockedOn: 'waiting for review ' + n } }))[2];
   assert.match(out, /saved as blocked/i);
-  assert.match(out, /nothing more to do/);
   assert.doesNotMatch(out, /apply the requested|Keep task/);
 });
 

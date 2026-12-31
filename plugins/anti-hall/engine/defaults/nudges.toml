@@ -169,6 +169,10 @@ value = { idle_ms = 120000, reply_chars = 4000, gap_lines_max = 8, items_shown =
 doc = "Phrases (case-insensitive) of a reply line that opens a list of open gaps or next items."
 value = ["known gaps", "still open", "next items", "next steps", "remaining work", "not done", "left over"]
 
+[nudges.parallel_task_refs]
+doc = "Regex sources that read a task number, group 1 the digits: subject, the number a task subject carries (before or behind its bracketed tags and priority); item, the number a reply item opens with (behind list marks or emphasis). A gap line of the last reply that opens with the number of a listed task is about that task and is not offered for dispatch, whatever its words (nudges.parallel_limits)."
+value = { subject = '(?i)^\s*(?:(?:\[[^\]]*\]|P[0-3]\b)\s*)*T-(\d+)\b', item = '(?i)^[\s*_`\[(#]*(?:P[0-3]\b[\]\s:]*)?T-(\d+)\b' }
+
 [nudges.state_error_ops]
 doc = "The `op` label values of nudge_ladder_state_error: read (the state file exists but cannot be read), parse (it is not valid state), write (the state or its directory cannot be written), facts (a due entry's fact, the tracker state or the task list, or its guard's own record cannot be read at a Stop, so it blocks nothing), subject (a fire of a per-agent kind that no reminder row names an agent for, or past per_kind_max agents, so it is not counted)."
 value = { read = "read", parse = "parse", write = "write", facts = "facts", subject = "subject" }

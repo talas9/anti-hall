@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { ENGINE, parseToml, defaults, load } = require('./support/engine-host');
+const { ENGINE, parseToml, defaults, load, libObject } = require('./support/engine-host');
 
 const cfg = defaults();
 const inboxOp = parseToml(fs.readFileSync(path.join(ENGINE, 'defaults/harness/orca.toml'), 'utf8'))['ops.msg.inbox'];
@@ -32,7 +32,12 @@ function session(identity, s) {
     settings: { bool: (k) => !(s.off || []).includes(k), num: (k) => C(k).default, enum: () => 'auto', skipped: () => false },
     fs: { isFile: (p) => p in files, lstat: (p) => (p in files ? {} : null), realpath: (p) => p, readdir: () => [], isDir: () => false },
     path: { resolveAbs: (x) => x }, repo: { context: () => ({ root: null }) },
-    state: { writeAtomic: (r, b) => { files['/h/' + r] = b; return true; } },
+    state: {
+      writeAtomic: (r, b) => { files['/h/' + r] = b; return true; }, readText: (r) => files['/h/' + r] ?? null,
+      remove: (r) => { delete files['/h/' + r]; }, op: (h, w, r, b) => { files[h + '/' + r] = b; },
+    },
+    ownerNamed: (t) => typeof t === 'string' && /\bowner\b/i.test(t),
+    transcript: { agents: () => ({ rows: s.agents || [] }), trackedAgents: () => s.tracked || [], trackedLiveness: () => s.live ?? null, trackedCovers: () => false, trackedIdle: () => !!s.idle, tasks: () => null },
     mesh: { countFor: () => ({ known: !s.durableUnknown, unknown: !!s.durableUnknown, unread: 0 }), readerNonce: () => null, repoKeyDetail: () => ({ key: null }) },
     harness: {
       name: () => 'orca', inWorkspace: () => true, envIdentity: (f) => identity[f] ?? null, opIs: () => false,
@@ -54,17 +59,23 @@ function session(identity, s) {
       message: (k, g, p) => { out.what = p.what; out.body = p.extra[0]; return p.what; }, saveDetails: () => null,
       blockJson: (reason) => JSON.stringify({ decision: 'block', reason }) + '\n',
     },
-    stopReblock: { finish: (g, p, r) => r }, cb: { handoverTurn: () => null },
+    stopReblock: { finish: (g, p, r) => r }, cb: { handoverTurn: () => s.turn || null, finishes: () => true },
     spawn: { childServed: () => true, selfIdServed: () => 'child', harnessServed: () => ({ workspaceId: 'child' }) },
     dwEngineCmd: () => 'ah-engine', dwShWord: (x) => x, dwNodeRoot: () => '/r', dwJudgeChild: () => false, dwWakeCron: () => '',
     dwLaunchersNative: () => ({ home: '/h', cli: 'ah-engine mesh', bin: 'ah-engine', verb: 'mesh' }),
   });
+  // the task reading and the hold clock are the shipped ones; only the store they read is the test's
+  const vm = require('node:vm');
+  Object.assign(gate.jx, { re: (k, f) => new RegExp(C(k), f || '') });
+  for (const name of ['holdClock', 'tk']) vm.runInContext(libObject('lib/60-guards.js', name), gate);
+  gate.tk.tasksOf = () => ({ tasks: s.tasks || [], unsure: !!s.tasksUnsure });
+  gate.dedupe = { stateRel: () => 'd', readState: () => (s.startedAgo === undefined ? {} : { [cfg['emit_dedupe.reset_key']]: { resetAt: now - s.startedAgo } }) };
   return () => {
     const beat = '/h/.anti-hall/devswarm/heartbeats/child.json';
     if (s.beat) files[beat] = JSON.stringify({ id: 'child', ts: now }); else delete files[beat];
-    now = start;
+    now = start + (s.later || 0);
     out = { calls: [], lookups: [], waited: 0, what: '', body: '' };
-    const r = gate.decide({ session_id: 's', cwd: '/w' }, { plugin_root: '/r' }, 'Stop');
+    const r = gate.decide({ session_id: 's', cwd: '/w', transcript_path: '/t' }, { plugin_root: '/r' }, 'Stop');
     out.block = !!r.exact && r.exact.out !== '';
     return out;
   };
@@ -210,4 +221,53 @@ test('a hanging host CLI: the lookups end at their own budget and leave the unre
 
 test('the missing-report headline names the window a report must fall in', () => {
   assert.match(session(CHAT, { inbox: answer([]) })().what, /^workspace duty unfinished: for 15 min no heartbeat or report sent\.$/);
+});
+
+// T-1188: the report duty while the wait of the lead is known.
+const REPORT = /^workspace duty unfinished: for 15 min no heartbeat or report sent/;
+const MIN = 60000, HOLD = cfg['nudges.hold'].hold_max_ms;
+const task = (id, more) => ({ id, content: 'P1: task ' + id, status: 'pending', blockedBy: [], ...more });
+const quiet = (s) => session(CHAT, { inbox: answer([]), ...s })();
+const agent = { id: 'a1', description: 'review', spawnInput: { name: 'rev-1' } };
+
+test('a session that started less than 15 minutes ago owes no report yet; an older one does', () => {
+  assert.equal(quiet({ startedAgo: 93000 }).block, false);
+  assert.match(quiet({ startedAgo: 16 * MIN }).what, REPORT);
+  assert.match(quiet({}).what, REPORT, 'no start recorded');
+  assert.match(quiet({ startedAgo: -5 * MIN }).what, REPORT, 'a start in the future proves nothing');
+});
+
+test('a running agent is a known wait; a finished or idle one, a shell or a mail watch is not', () => {
+  assert.equal(quiet({ agents: [agent] }).block, false);
+  const mate = { ...agent, teammate: true };
+  assert.equal(quiet({ agents: [mate], live: true }).block, false);
+  assert.match(quiet({ agents: [mate], live: true, idle: true }).what, REPORT);
+  for (const shellKind of ['shell', 'monitor']) assert.match(quiet({ agents: [{ id: 'b1', description: 'mail watch', shellKind }], live: true }).what, REPORT);
+  assert.match(quiet({ agents: [] }).what, REPORT);
+});
+
+test('a recorded wait of every open task is known: the owner, an agent, another task', () => {
+  const owner = task('1', { blockedOn: 'owner: yes or no to the merge' });
+  assert.equal(quiet({ tasks: [owner] }).block, false);
+  assert.equal(quiet({ tasks: [owner, task('2', { blockedBy: ['1'] }), task('3', { status: 'completed' })] }).block, false);
+  assert.match(quiet({ tasks: [owner, task('2')] }).what, REPORT, 'one task is free to work');
+  assert.match(quiet({ tasks: [task('1', { status: 'in_progress' })] }).what, REPORT);
+  assert.match(quiet({ tasks: [task('3', { status: 'completed' })] }).what, REPORT, 'nothing open: the lead is done and must say so');
+  assert.match(quiet({ tasks: [owner], tasksUnsure: true }).what, REPORT);
+});
+
+test('a recorded wait lapses with its hold: a silent lead is caught', () => {
+  const s = { inbox: answer([]), tasks: [task('1', { blockedOn: 'owner: yes or no' })] }, stop = session(CHAT, s);
+  assert.equal(stop().block, false);
+  s.later = HOLD - MIN;
+  assert.equal(stop().block, false);
+  s.later = HOLD + MIN;
+  assert.match(stop().what, REPORT);
+});
+
+test('a known wait never hides unread mail, and the report after a saved handover stays owed', () => {
+  const o = quiet({ agents: [agent], inbox: answer([{ read: false }]) });
+  assert.equal(o.what, 'workspace duty unfinished: unread parent messages.');
+  assert.doesNotMatch(o.body, /Heartbeat: before you stop/);
+  assert.match(quiet({ agents: [agent], turn: 'saved' }).what, REPORT);
 });

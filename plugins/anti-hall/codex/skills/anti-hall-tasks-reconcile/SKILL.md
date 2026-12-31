@@ -22,6 +22,8 @@ and tasks created by another session when reconciling a shared plan.
 worktree's store is in the main checkout; `~/.anti-hall/task-window/<session>.root`, when present, names the root):
 `{"format": 1, "session", "from", "resumed", "tasks": [{"n", "p", "title", "state", "id", "owner", "blockedOn", "at"}]}`.
 States: `window` (in the plan), `backlog`, `blocked` (backlog, waiting on something or the owner), `done`, `dropped`.
+After a resume add a new task at once, under a number above every one in the store and the predecessor's; saved rows not
+loaded by then wait in the `backlog`. Never add a saved task under a new number.
 A saved row is loaded by its number and exact title (letter case, spaces and closing punctuation aside); a row merged
 from an older store of the session may carry
 `otherTitle` (its title there), `wasId` (the task id it had) and `keptAt` (the file with its

@@ -5391,6 +5391,30 @@ fn set_aside_items_are_not_offered_for_parallel_dispatch() {
     assert_eq!(run("live-task", "done", "Port the deferred hook events").len(), 1, "a task about deferred things still counts");
 }
 
+/// T-1189: a gap line that opens with the number of a listed task is about that task, whatever its words; another number, or one that
+/// only starts alike, is still offered.
+#[test]
+fn a_gap_line_opening_with_a_listed_task_number_is_not_offered_for_dispatch() {
+    let n = now0();
+    let run = |tag: &str, reply: &str| {
+        let h = home(tag);
+        main_session(&h, "s1", n, 5, reply);
+        task_file(
+            &h,
+            "s1",
+            json!({"id": "1", "subject": "T-409 [P1] port the hook", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "owner approval of the release"}}),
+        );
+        running_sub(&h, "s1", n, 1);
+        let mut st = State::default();
+        ticks(&h, &mut st, &[n, n + MIN]);
+        queue(&h, "s1").into_iter().filter(|r| r["signal"] == "underparallel").filter_map(|r| r["text"].as_str().map(str::to_string)).collect::<Vec<_>>()
+    };
+    assert!(run("numbered", "Still open:\n- **T-409** waits for the review lane").is_empty());
+    let q = run("other-number", "Still open:\n- T-409 waits for the review lane\n- T-40 write the notes");
+    assert_eq!(q.len(), 1, "{q:?}");
+    assert!(q[0].contains("T-40 write the notes") && !q[0].contains("review lane"), "{q:?}");
+}
+
 /// T-385: an armed Monitor is no work in progress for the underparallel reminder (a lead told to keep a wake cron or Monitor would never
 /// hear it otherwise); a running background job still is, and leaves the lead alone.
 #[test]
@@ -6873,6 +6897,38 @@ fn rt_step_1_advise_fires_at_45_minutes_for_an_agent_with_outcomes() {
     );
     assert!(!t[0].contains('?') && !t[0].to_lowercase().contains("advisory only"), "no question: {}", t[0]);
     assert!(st.nudges.get("abc").is_some_and(|x| x.trigger == "runtime"), "the nudge is a runtime nudge");
+}
+
+/// T-1189: a resumed child's running time and silence are counted from the resume, not from its first launch. Only a message to a
+/// child whose turn had ended is a resume: a message into a running turn and the host's own stop-hook line are not.
+#[test]
+fn rt_a_resumed_child_is_timed_from_its_last_resume() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let line = |ts: u64, meta: bool, origin: &str| {
+        let mut v = json!({"type": "user", "timestamp": iso(ts), "isMeta": meta, "message": {"role": "user", "content": "carry on"}});
+        if !origin.is_empty() {
+            v["origin"] = json!({"kind": origin});
+        }
+        v.to_string()
+    };
+    let (h, n, child) = nudge_home("rt-resume");
+    drained();
+    let mut st = State::default();
+    let done = |ts: u64, id: &str| asst(ts, id, 100, 10, json!([{"type": "text", "text": "done"}]), Some("end_turn"));
+    append(&child, &[done(n, "e0"), line(n + 1000, true, ""), done(n + 2000, "e1")]);
+    rt_tick(&h, &child, &mut st, n + 2 * MIN, 1);
+    assert_eq!(agent(&st, "abc").resumed_at, 0, "stop-hook feedback resumes nobody");
+    append(&child, &[done(n + 3 * MIN, "e2"), line(n + 100 * MIN, true, "coordinator")]);
+    rt_tick(&h, &child, &mut st, n + 102 * MIN, 2);
+    assert_eq!(agent(&st, "abc").resumed_at / 1000, (n + 100 * MIN) / 1000);
+    assert!(rt_texts(&h).is_empty(), "nothing right after the resume: {:?}", rt_texts(&h));
+    append(&child, &[line(n + 120 * MIN, true, "coordinator")]);
+    rt_tick(&h, &child, &mut st, n + 121 * MIN, 3);
+    assert_eq!(agent(&st, "abc").resumed_at / 1000, (n + 100 * MIN) / 1000, "a message into a running turn is no resume");
+    rt_tick(&h, &child, &mut st, n + 146 * MIN, 4);
+    let t = rt_texts(&h);
+    assert_eq!(t.len(), 1, "the first step, 46 minutes after the resume: {t:?}");
+    assert!(t[0].starts_with("⚠️ agent runtime:") && t[0].contains("running 46m"), "{t:?}");
 }
 
 /// The token side of a step: 1.0 x the budget (1M) spent SINCE THE LAST OUTCOME fires step 1 long before 45 minutes.

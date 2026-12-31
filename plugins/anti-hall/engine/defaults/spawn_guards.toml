@@ -258,6 +258,26 @@ value = ["edit", "write", "multiedit", "notebookedit"]
 doc = "The write tools a disallowed list must all contain for the agent to count as read-only."
 value = ["edit", "write", "multiedit"]
 
+[swarm_guard.re_path_alias]
+doc = "JavaScript regex source: a path shorthand a brief defines (W=/a/b): the first group is its name, the second the path. swarm_guard.re_path_alias_use finds where it is used."
+value = '''(?:^|[\s(,;\x60])([A-Z][A-Z0-9_]{0,11})\s*=\s*[\x60'"]?((?:~|\$HOME)?/[^\s\x60'",;)]*[^\s\x60'",;).:/])'''
+
+[swarm_guard.re_path_alias_use]
+doc = "JavaScript regex source: a shorthand of swarm_guard.re_path_alias before a slash (W/c, $W/c); the first group is kept, the second is the name."
+value = '''(^|[\s(\x60'":=,])\$?\{?([A-Z][A-Z0-9_]{0,11})\}?(?=/)'''
+
+[swarm_guard.re_read_only_brief]
+doc = "JavaScript regex source (case-insensitive): a brief that says its agent changes nothing (a sentence opening with Read-only, a review that is read-only, a read-only Codex run, edit nothing, change no files, make no edits, do not edit anything). Such an agent shares no tree, whatever its type, unless swarm_guard.re_write_order also matches. A statement about one place only (anything outside X, a path marked read-only, change nothing after a path in its sentence, unless that path is the brief's own Repo, Checkout or Worktree) is none, nor is a read-only review that is a later step (ask for a read-only review)."
+value = '''(?:^|[\n.;!]\s*)[*_#>\s-]*(?:this\s+is\s+(?:a\s+)?|you\s+are\s+)?read[- ]only(?:[*_]*\s*(?:$|[\n.,;:!\u2013\u2014])|\s+(?:[\w-]+\s+){0,2}(?:re-?review|review|reviewer|critic|auditor|task|research|audit|check|query|quer(?:y|ies)|investigation|inspection|analysis|preparation|lookup|diagnosis|job|seat)\b)|\bcodex\b[^\n.;]{0,40}\bread[- ]only\s*(?:$|[\n.,;])|(?<!\b(?:for|request|get|order|start|await|needs?|to|through|before|after|until|then|by|with)\s+(?:(?:a|an|the|one|its|another|your|their)\s+)?)\bread[- ]only\s+(?:[\w-]+\s+){0,2}(?:re-?)?review\b|\b(?:re-?)?review(?:\s+only)?\s*[,(:]\s*read[- ]only\b|^\s*(?:[\w-]+\s+){0,2}(?:re-?)?review\b[^\n]{0,400}?[,(]\s*read[- ]only\b|(?:^|[\n.;:!,(]|\band)\s*(?<!(?<![\w.~/-])(?<!\b(?:repo(?:sitory)?|checkout|worktree)\s*:?\s*)(?:~|\.{1,2})?/\S*[^\s.](?:(?!\.\s)[^\n]){0,160})(?:edit|change|modify|write)\s+(?:nothing|no\s+(?:code|files?))\b(?!\s+(?:outside|except|else|other|in|to|under|but|beyond|and|there|at))|\bmake\s+no\s+(?:file\s+|code\s+)?(?:edits|changes)\b(?!\s+(?:outside|except|in|to|under|but|beyond))|\b(?:do\s+not|don'?t|never|must\s+not)\s+(?:edit|change|modify|write)(?:\s+or\s+[a-z]+(?:\s+out)?)?\s+(?:anything|any\s+files?|files)(?=\s*(?:$|[\n.,;!)]))'''
+
+[swarm_guard.re_prohibition]
+doc = "JavaScript regex source (case-insensitive): a prohibition, from its negation word to the end of the sentence, removed before swarm_guard.re_write_order is read (\"no edits, commits or pushes\" orders none)."
+value = '''\b(?:do\s+not|don'?t|does\s+not|never|no|not|without|must\s+not|cannot|nothing)\b[^\n.;]*'''
+
+[swarm_guard.re_write_order]
+doc = "JavaScript regex source (case-insensitive): an order to change the checkout, at the start of a sentence or list item or after then / and / you. It cancels swarm_guard.re_read_only_brief: a brief that reads one place and fixes another has a writer."
+value = '''(?:^\s*|\n\s*(?:[-*]\s+|\d+[.)]\s+)?|[.;:!?]\s+(?:\d+[.)]\s+)?|\b(?:then|and|please|you|must)\s+)(?:(?:(?:fix|edit|implement|commit|push|patch|refactor|modify|rebase|repair|apply)\b(?!\s*(?:[-:.,)/]|$)|\s+(?:commits?|messages?|(?!a\b)[a-z0-9])\b)|(?:add|build|create|port|merge|update|move|deploy)\b(?!\s*(?:[-:.,)/]|$)|\s+(?:commits?|messages?|on|up|logs?|output|number|artifacts?|scripts?|tree|writes|precedence|now|(?!a\b)[a-z]|\d+)\b))|write\s+(?:the\s+|a\s+)?(?:code|tests?|fix|source|failing)\b)'''
+
 [swarm_guard.isolation_values]
 doc = "Values of the spawn's isolation field that give the agent its own working tree, lower-case."
 value = ["worktree", "remote"]
@@ -532,13 +552,22 @@ value = [
   '''(?:^|[\n.;]\s*)worktree\s*:\s*[\x60'"]?(?:~|\$\w+|\.{1,2})?/[^\s\x60'",;)]+''',
   '''\b(?:your|its|their)\s+(?:own\s+)?(?:git\s+)?worktree(?:\s*,\s*yours\s+alone)?\s*(?:(?:is|at|in|under)\s+)?[:=]?\s*[\x60'"]?(?:~|\$\w+|\.{1,2})?/[^\s\x60'",;)]+''',
   '''\bthe\s+[\w-]+\s+worktree\s+(?:at\s+)?[:=]?\s*[\x60'"]?(?:~|\$\w+|\.{1,2})?/[^\s\x60'",;)]+''',
+  '''(?:^|[\n.;,(]\s*)[*_]*(?:(?:repo|your|new|own)\s*/?\s*)*worktree\b(?:\s*\([^()\n]{0,80}\)|[^\n.;:/~$]{0,60})?(?:\s*[:=]|\s)\s*[*_]*(?:[A-Z]\w{0,11}\s*=\s*)?[\x60'"]?(?:~|\$\w+|\.{1,2})?/[^\s\x60'",;)]+''',
+  '''\bwork\s+(?:only\s+)?in\s+(?:this|the|your)\b[^\n.;:=/~$]{0,60}[:=\s]\s*[\x60'"]?(?:~|\$\w+)?/[^\s\x60'",;)]+''',
+  '''\bin\s+the\s+worktree\s+[\x60'"]?(?:~|\$\w+)?/[^\s\x60'",;)]+''',
+  '''\b(?:new|own|separate)\s+(?:git\s+)?(?:[\w-]+\s+)?worktree\b[^\n.;]{0,80}?(?::|\bat|\bin)\s*[\x60'"]?(?:~|\$\w+|\.{1,2})?/[^\s\x60'",;)]+''',
 ]
 
 [swarm_guard.re_checkout_place]
 doc = "JavaScript regex sources (case-insensitive): statements of a spawn's working place (Repo:, cwd, cd, work in), each ending in the path. The git toplevel of an existing path (a submodule, a nested worktree) is the checkout the spawn writes in."
 value = [
   '''(?:\b(?:repo(?:sitory)?|checkout)\s*:|(?:^|[.;!\n]\s*)your\s+(?:own\s+)?(?:repo(?:sitory)?|checkout)\s*[,(]\s*(?:work|stay|edit|commit)\s+(?:only\s+)?(?:there|here)\)?\s*:|\b(?:cwd(?:\s+is)?|cd(?:\s+into)?|work(?:ing)?\s+(?:only\s+)?(?:in|inside|from)|working\s+dir(?:ectory)?)\s*[:=]?)\s*[\x60'"]?(?:~|\.{1,2})?/?[\w.][^\s\x60'",;)]*''',
+  '''(?:^|[\n.;,(]\s*|\buse\s+(?:only\s+)?the\s+(?:clean\s+)?)[*_]*(?:in|you\s+own|repo(?:sitory)?|(?:[\w-]+\s+)?checkout|folder|work(?:ing)?\s+(?:only\s+)?in)\b(?:\s*\([^()\n]{0,80}\)|\s*,\s*yours(?:\s+alone)?)?\s*[:=]?\s*[*_]*(?:[A-Z]\w{0,11}\s*=\s*)?[\x60'"]?~?/[^\s\x60'",;)]+''',
 ]
+
+[swarm_guard.re_checkout_aside]
+doc = "JavaScript regex source (case-insensitive): an aside in brackets that forbids another tree, not the one named (\"Worktree (no new one): <path>\"); blanked before the negation test of re_checkout_tree and re_checkout_place."
+value = '''\(\s*no\s+(?:new|second|other|extra)\b[^()\n]{0,40}\)'''
 
 [swarm_guard.re_checkout_foreign]
 doc = "JavaScript regex source (case-insensitive): a worktree statement about somebody else's tree, which gives this spawn none."

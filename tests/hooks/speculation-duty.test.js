@@ -76,3 +76,16 @@ test('a ranking an agent made is relayed, not guessed', () => {
   for (const t of ['The lines most likely to fail are in the parser.', 'The worker named the cause, most likely the cache.', 'The worker named the line, which is likely to fail.', 'I named the lines most likely to fail.', 'The worker named the lines most likely broken.',
     'The worker is most likely to fail.']) assert.notEqual(hit(t), null, t);
 });
+
+test('a label the reply puts on its own hedge in other words is a label (T-1209)', () => {
+  for (const t of [
+    '**Likely cause, not proven:** the loader never times out.', '**Likely cause, not tested on its own yet:** one line clears the badge.',
+    'That is probably why it stopped, but it isn\'t proven, so it runs again.', 'That\'s probably your machine; the trace holds no label, so it isn\'t proven.',
+    'The oven is probably still warm, but I haven\'t confirmed that. More after lunch.', 'Probably our own loader dropping the link (inferred) |',
+    'That the queue will stall tonight is my guess, not something I have seen.',
+  ]) assert.equal(hit(t), null, t);
+  for (const t of [
+    'It is probably the cache. So it isn\'t proven.', 'It is probably the cache, so it isn\'t new.', 'It is probably the cache, so the ticket isn\'t confirmed.', 'It is probably the cache, so it isn\'t proven wrong yet.',
+    'The port is fixed (inferred). It is probably the cache.', 'It is probably the cache, but I haven\'t confirmed the ticket.', 'It is my guess, not something new: the cache.', 'Likely cause: the cache, not proven otherwise.',
+  ]) assert.notEqual(hit(t), null, t);
+});

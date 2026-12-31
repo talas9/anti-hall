@@ -178,6 +178,7 @@ fn line(a: &mut Agent, v: &Value, now: u64) -> bool {
                 a.running = false;
                 ended = true;
             }
+            a.turn_over = ended;
         }
         // Rescue wrappers can return a background Codex task id without making local tool calls.
         let returned = msg.and_then(|m| m.get(tr("content"))).map(result_text).unwrap_or_default();
@@ -208,6 +209,13 @@ fn line(a: &mut Agent, v: &Value, now: u64) -> bool {
         // a message to the agent (not a tool result) opens a new turn: for a stopped child, the resume (#972 round 3)
         if !blocks.iter().any(|b| str_of(b, tr("type_key")) == tr("tool_result")) {
             a.inbound_ms = a.inbound_ms.max(ts);
+            if opens_turn(v) {
+                // a message into a turn still running is no resume: only one after the turn ended or the child was stopped
+                if super::is_child(a) && (a.turn_over || (a.stopped_at > 0 && ts > a.stopped_at)) {
+                    a.resumed_at = a.resumed_at.max(ts);
+                }
+                a.turn_over = false;
+            }
         }
         if !super::is_child(a) && a.kind != super::kind_name("codex") && owner_turn(v, content) {
             a.owner_ms = a.owner_ms.max(ts);
@@ -349,6 +357,13 @@ pub fn replay_turns(a: &mut Agent, since: u64) {
 /// A cap of the nudge loop (`agent_nudge.limits`).
 pub fn lim_n(k: &str) -> u64 {
     defaults::raw("agent_nudge.limits").get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64
+}
+
+/// Whether a user line that is no tool result was sent by someone: a plain line, or a host (`isMeta`) line of an origin in
+/// `agent_tracker.resume_origins`. Other host lines (stop-hook feedback, task notices) are the host's own and resume nobody.
+fn opens_turn(v: &Value) -> bool {
+    let kind = v.get(tr("origin")).and_then(|o| o.get(tr("origin_kind"))).and_then(Value::as_str).unwrap_or_default();
+    v.get(tr("meta")).and_then(Value::as_bool) != Some(true) || defaults::list("agent_tracker.resume_origins").contains(&kind)
 }
 
 /// Whether a user line is the owner talking to this session: not a meta line, not a tool result, not a turn the session started on its own

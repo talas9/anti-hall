@@ -353,9 +353,10 @@ fn five_live(s: &Scratch) {
 }
 
 /// The incident: a fresh session resumed from a handover rebuilt its list from memory (unformatted, unsorted, the saved window
-/// missing). Both the unformatted create and a formatted one that skips the saved window are refused.
+/// missing). The unformatted create is refused; a well-formed new task is accepted at once (T-1206) and the saved rows wait in the backlog,
+/// named once.
 #[test]
-fn a_fresh_rebuild_that_ignores_the_saved_store_is_blocked() {
+fn a_new_task_after_a_resume_is_accepted_and_keeps_the_saved_rows() {
     let s = Scratch::new("incident");
     s.resumed_from(OLD);
     s.seed_store(OLD, &[(3, 0, "Owner ask: release notes", "window"), (7, 1, "Wire the reaper", "window"), (9, 2, "Old idea", "backlog")]);
@@ -367,12 +368,15 @@ fn a_fresh_rebuild_that_ignores_the_saved_store_is_blocked() {
     std::fs::write(s.store_path(OLD), prev.to_string()).unwrap();
     let out = s.create("Fix the login bug");
     assert!(blocked(&out), "unformatted create refused: {out}");
-    assert!(out.contains("not loaded yet") && out.contains("T-3 [P0] Owner ask: release notes"), "names the saved subject: {out}");
+    assert!(out.contains("T-10 [P1] Fix the login bug") && !out.contains("not loaded yet"), "told the form with a free number: {out}");
+    assert!(!s.store_path(SID).exists(), "a refused create saves nothing");
     let out = s.create("T-10 [P1] Fix the login bug");
-    assert!(blocked(&out) && out.contains("T-3 [P0] Owner ask: release notes"), "drift: load the saved window first: {out}");
+    assert!(!blocked(&out) && out.contains("not loaded yet") && out.contains("T-3 [P0] Owner ask: release notes"), "accepted, the saved rows named: {out}");
     let st = s.store();
     assert_eq!(st["from"], OLD, "the predecessor's store was adopted");
-    assert!(item(&st, 10).is_null(), "a refused create is not saved: {st}");
+    assert_eq!((item(&st, 10)["state"].clone(), item(&st, 3)["state"].clone()), (json!("window"), json!("backlog")), "{st}");
+    let twin = s.create("T-11 [P1] Wire the reaper");
+    assert!(blocked(&twin) && twin.contains("T-7 [P1] Wire the reaper"), "a saved task is never doubled: {twin}");
     assert!(!blocked(&s.create("T-3 [P0] Owner ask: release notes")), "loading a saved window task passes");
 }
 
@@ -1962,8 +1966,8 @@ fn the_suggested_subject_fits_the_limit_and_keeps_a_task_id_that_stands_behind_t
     assert!(blocked(&out) && out.contains("T-54 [P0] Confidential duties"), "{out}");
 }
 
-/// T-1184: after a resume the agent reworded a saved title. The next free number would be refused by the load order, so the refusal
-/// is that order itself: this number's row first, its subject whole in the line. A live holder keeps the old answer.
+/// T-1184: after a resume the agent reworded a saved title: the refusal names this number's row, its subject whole in the line, then a free
+/// number. A live holder keeps the old answer.
 #[test]
 fn a_reworded_saved_task_is_told_to_load_the_saved_subject_whole() {
     let s = Scratch::new("reworded");
@@ -1979,14 +1983,13 @@ fn a_reworded_saved_task_is_told_to_load_the_saved_subject_whole() {
     let order = |subject: &str| format!("TaskCreate subject=\\\"{subject}\\\"");
 
     let out = s.create("T-6 [P2] Repair the release pipeline");
-    assert!(blocked(&out) && out.contains("not loaded yet") && out.contains(&order(&want)), "{out}");
-    assert!(out.contains("T-8 [P1] Wire the reaper"), "the first refusal names every missing saved title: {out}");
+    assert!(blocked(&out) && out.contains("is already") && out.contains(&order(&want)), "{out}");
     assert!(out.contains(&order("T-9 [P2] Repair the release pipeline")), "and the free number for a different task: {out}");
     assert_eq!(item(&s.store(), 6)["title"], title, "a refused create never retitles the saved row");
     let out = s.create("T-8 [P1] Reaper wiring");
     assert!(blocked(&out) && out.contains(&order("T-8 [P1] Wire the reaper")), "the number's own row comes first: {out}");
-    let out = s.create("T-9 [P1] A new task");
-    assert!(blocked(&out) && out.contains(&order(&want)), "a new number loads T-6 first: {out}");
+    let out = s.create("T-10 [P1] A new task");
+    assert!(!blocked(&out) && out.contains(title), "a new task goes through and T-6 is named: {out}");
     assert!(!blocked(&s.create(&want)), "the saved subject passes");
 
     s.live(&[("1", &want, "pending", "")]);

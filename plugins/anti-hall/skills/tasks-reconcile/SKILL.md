@@ -16,6 +16,8 @@ Changing these limits: `ah-engine settings set guards.taskWindowSize <n>` and `a
 worktree's store is in the main checkout; `~/.anti-hall/task-window/<session>.root`, when present, names the root):
 `{"format": 1, "session", "from", "resumed", "tasks": [{"n", "p", "title", "state", "id", "owner", "blockedOn", "at"}]}`.
 States: `window` (live), `backlog`, `blocked` (backlog, waiting on something or the owner), `done`, `dropped`.
+After a resume a new task is accepted at once; saved rows not loaded by then wait in the `backlog`, and one note names them.
+Never create a saved task under a new number.
 A saved row is loaded by its number and exact title (letter case, spaces and closing punctuation aside); a row merged
 from an older store of the session may carry
 `otherTitle` (its title there), `wasId` (the task id it had) and `keptAt` (the file with its

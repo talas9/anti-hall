@@ -243,6 +243,22 @@ value = ".jsonl"
 doc = "What the done signal prints when it recorded the handover. Placeholders: {path}, {role}."
 value = "recorded: {path} (role {role}). Your handover is saved. Do nothing else now: no tool call, no new work. End your turn; the chat is cleared after it and goes on from the handover."
 
+[auto_rotate.msg_done_gave_up]
+doc = "What the done signal prints when it recorded the handover of a session whose automatic clear was given up: a new request starts it again. Placeholders: {path}, {role}, {cmd} (auto_rotate.msg_clear_cmd)."
+value = "recorded: {path} (role {role}). Your handover is saved, but the last automatic clear failed. To ask for it again run `{cmd}` now, do what its answer says and end your turn."
+
+[auto_rotate.clear_note_follows]
+doc = "T-1217: added to the answer of the done signal, to the hard stop and to a prompt after the saved handover, where the engine clears the session and no agent is known to hold that clear, so that the session never sends its owner to do it."
+value = "The clear happens by itself: do not ask the owner to type /clear."
+
+[auto_rotate.clear_note_waits]
+doc = "The same while running agents hold the clear. Placeholders: {n} (how many), {time} (when they stop holding it, auto_rotate.clear_note_time)."
+value = "The clear is pending: it waits for {n} running agent(s), until {time} at the latest, then happens by itself. Do not ask the owner to type /clear."
+
+[auto_rotate.clear_note_time]
+doc = "The time of auto_rotate.clear_note_waits, in the machine's local time. Placeholders: {h}, {m} (two digits each)."
+value = "{h}:{m}"
+
 [auto_rotate.msg_done_off]
 doc = "What the done signal prints when autoRotate.doneSignal is off."
 value = "the done signal is switched off (autoRotate.doneSignal): nothing was recorded. End your turn; the engine looks for your handover itself."
@@ -513,6 +529,12 @@ value = 2700000
 unit = "ms"
 min = 1000
 
+[auto_rotate.agent_wait_locked_ms]
+doc = "The same for a Claude session past its hard stop (hardTokens of cb.fit): its tools are refused, so it and its owner can only wait. Counted from the time it was first seen there (its first refused tool call, or the first Stop past it), and never past the end of auto_rotate.agent_wait_ms. The first Stop there orders the agents stopped with the waits, because an idle chat gets no Stop when this time is over."
+value = 300000
+unit = "ms"
+min = 1000
+
 [auto_rotate.agent_wait_asked_ms]
 doc = "The same for a clear asked for by hand (the verb or the typed words): the first Stop orders the waits and the agents stopped, and agents hold the clear this long only, because a person asked for it."
 value = 120000
@@ -534,7 +556,7 @@ doc = "The same for the types of the host's own list of running background work 
 value = ["shell", "monitor"]
 
 [auto_rotate.stop_orders_max]
-doc = "How many times in all, per handover order, a Stop tells a session to stop its own background work before its clear: once for each piece of work it was not told of, once more for agents that outlast their wait (auto_rotate.agent_wait_ms). While the agents of a Claude session still have time, one of these is kept for that last order. After that the clear is requested as it is (a refused one is retried, auto_rotate.retry_outcomes)."
+doc = "How many times in all, per handover order, a Stop tells a session to stop its own background work before its clear: once for each piece of work it was not told of, once more for agents that outlast their wait (auto_rotate.agent_wait_ms). While the agents of a Claude session still have time, one of these is kept for the order that names them (that last order, or the first one past the hard stop). A session past its hard stop whose clear was given up gets that last order once even so, if it was never sent. After that the clear is requested as it is (a refused one is retried, auto_rotate.retry_outcomes)."
 value = 2
 min = 0
 
@@ -569,8 +591,8 @@ doc = "What a Claude session does at the automatic clear while its agents still 
 value = "TaskStop only these (agents get {min} min). List them in the handover, add agent results, rerun done, end turn."
 
 [auto_rotate.stop_order_instead_now]
-doc = "The same for a session whose agents are stopped with the rest (a worker terminal, a clear asked for by hand). Placeholder: {min} (auto_rotate.agent_wait_short_ms or agent_wait_asked_ms in minutes)."
-value = "TaskStop them, list each in the handover (how to restart), end your turn; an agent may finish within {min} min."
+doc = "The same for a session whose agents are stopped with the rest (a worker terminal, a clear asked for by hand, a session past its hard stop). Placeholder: {min} (auto_rotate.agent_wait_short_ms, agent_wait_asked_ms or agent_wait_locked_ms in minutes)."
+value = "Let an agent finish only if it ends within {min} min; TaskStop the rest, list each in the handover, end your turn."
 
 [auto_rotate.stop_order_late]
 doc = "The same once the agents have had their time (auto_rotate.agent_wait_ms)."

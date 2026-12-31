@@ -153,11 +153,14 @@ labelled with how it was measured in the README of `ah-engine/`.
 - **Task-list hygiene.** `tasklist-hygiene` (PostToolUse and PreToolUse on `TaskCreate`/`TaskUpdate`, Claude only: Codex has no task
   tools or task hook events) is an engine-only script. After a task is marked completed it tells the agent, in one line, to log the
   outcome to the history ledger and delete the task; a subject over `handover.taskSubjectMax` or open tasks over
-  `handover.taskListBudget` get one advisory line with the numbers. `handover.taskListEnforce` (`off`, `advisory` default, `block`)
+  `handover.taskListBudget` get one advisory line with the numbers (a long subject is told once in `tasklist_hygiene.batch_quiet_ms`). `handover.taskListEnforce` (`off`, `advisory` default, `block`)
   escalates the same breaches to refusing the call; `handover.taskDoneNote` switches the done line. Texts: `task_guards.toml`.
   Native task-window projection runs after successful task calls and only displaces pending, unowned tasks with
   confirmed creation provenance for the current session. Owned, in-progress and other sessions' tasks stay visible.
   Blocked updates save their blocked state and keep the full native record visible.
+  After a resume a new, well-formed task is accepted at once: the saved tasks not loaded yet move to the backlog and one note names
+  them. A create that would double a saved task (its number, or the title of one
+  not loaded yet) is refused, and so is a new task with a number at or below the highest one the sessions before used, with the next free number.
   `guards.taskWindowBlockedKeep` is an advisory threshold, and updates above it still proceed.
   Full displaced records are archived with their project task store before leaving the native list and are recoverable
   by their creator. Restore requires a confirmed native ID and an active archived record, so refused creates and tasks
@@ -2196,6 +2199,17 @@ Registered metric identifiers: `claim_evidence_source_ok`, `lane_test_block`, `i
 
 
 **Rules after compaction (GH #519).** A SessionStart from a compaction or resume sends the whole verify-first protocol again, once per such start (`context.protocolFullAfterCompact`, default on; off = the short digest); counter `protocol_delivery` by hook and kind (full, digest, repeat). The orchestration rules keep their short form there. The per-hook inline caps (`context_size.*`) never shrink a pinned context (priority at or above `dispatch.context_pin_priority`, such as the rule digest) unless it has its own `context_size.hook_caps` row, and the event total shrinks the lowest-priority contexts first (`context.inlinePinned`, default on; off = largest first); counter `context_shrunk` by class (pinned, low). `silent-agent-nudge` counts every Stop nudge it says (`silent_agent_nudge_fired`) and every one an ack withheld (`silent_agent_nudge_acked`).
+
+**When a child owes a report (T-1188).** The report duty of `devswarm-child-gate` (none within `devswarm_gates.cg_report_fresh_ms`) is
+not asked for while the wait is known. `devswarm_gates.cg_report_excuses` lists the reasons: `start` (the context began less than that
+window ago, by the SessionStart marker), `work` (an agent of the session runs; a shell or Monitor does not count) and `tasks` (every open
+task states what it waits on, each for `nudges.hold.hold_max_ms`). Unread mail and the DONE after a saved handover are always asked for.
+
+**Who shares a tree (T-1189).** The note needs two agents that can write in one checkout. A brief that says its agent changes nothing
+(`swarm_guard.re_read_only_brief`) makes it no writer, whatever its type, unless the brief also orders a change
+(`swarm_guard.re_write_order`, read without the prohibitions of `swarm_guard.re_prohibition`). The checkout is the one the brief names
+(`swarm_guard.re_checkout_tree`, `swarm_guard.re_checkout_place`), after shorthands such as `W=/a/b` are written out
+(`swarm_guard.re_path_alias`); a brief that names none is compared in the session's own checkout.
 
 **Bare fresh-clone statements (GH #487).** `guards.sharedTreeBareClone` (env `ANTIHALL_SHARED_TREE_BARE_CLONE`, default off) makes the shared-tree note treat a brief such as "clone ~/x and build" or "use ~/x as the working copy" as naming its own tree, through `swarm_guard.re_named_tree_bare` (read after `swarm_guard.re_named_tree`; a source path in "git clone ~/src ~/dst" does not match). Each spawn exempted only by it is counted (`named_tree_bare`, plus the `swarm_guard_fp` advisory event); a brief that also says "in place" still notes. The exemption fails safe: any negation token (`not`, `no`, `never`, `without`, `avoid`, `except`, `rather than`, `instead of`, any n't contraction whatever its apostrophe) anywhere in the same clause, with any words between, keeps the note (`swarm_guard.re_named_tree_bare_negation`), so only an unambiguous affirmative clause exempts and `named_tree_bare` counts only the warnings actually avoided (an allowed, recorded spawn; a rate block counts none). Whatever is ambiguous widens the clause: it ends only at a stop, `!` or `?` before white space and a capital letter (`swarm_guard.re_named_tree_bare_clause_break`; a semicolon is never a sentence end), never inside brackets, quotes (single quotes and markdown emphasis open a span only by their place in the text, so an apostrophe in a word opens none: `swarm_guard.bare_mark_groups`, `swarm_guard.bare_mark_before`), code ticks, strikethrough or dashes (also hyphens between spaces: `swarm_guard.re_named_tree_bare_dash`; an unclosed one runs to the end), after an abbreviation or a lone letter or digit, or in an ellipsis, spaced or not (`swarm_guard.re_named_tree_bare_mask`, `swarm_guard.bare_nest_open`, `swarm_guard.bare_nest_toggle`); blank lines, lists and newlines are no break, so a negation in a neighbouring bullet or after a semicolon keeps the note. Invisible format characters are removed first (`swarm_guard.re_named_tree_bare_invisible`). Only words that start with `~/`, `$HOME/`, `/`, `./` or `../` are read as paths and blanked, over path characters only (`swarm_guard.re_named_tree_bare_pathtok`), so `not/never` and `~/x(not` stay negations. Every affirmative statement is blanked from the in-place check, whatever its case.
 
