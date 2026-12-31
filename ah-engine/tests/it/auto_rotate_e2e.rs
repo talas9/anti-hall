@@ -3340,3 +3340,73 @@ fn the_resume_texts_order_the_brief_and_nothing_else_up_front() {
         assert!(if prompt { t.starts_with("anti-hall: this session was cleared") } else { t.contains("rebuild the task list from it") }, "{t}");
     }
 }
+
+#[test]
+fn brief_advice_names_only_known_detail_without_protected_descendants() {
+    let e = Env::on("brief-nested", Surface::ChatPrimary);
+    let h = e.own_handover();
+    let rows = "details\n".repeat(800);
+    let body = format!(
+        "# Handover\n## Next action\ncontinue\n## Background\n{rows}### Verified\n#### Hard limits\nwait\n## Owner directives\n{rows}## Evidence\n{rows}### Waiting for the owner\napproval\n## Commands\n{rows}"
+    );
+    std::fs::write(&h, body).unwrap();
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(out.contains("move \"Commands\"") && out.matches("move \"").count() == 1, "{out}");
+}
+
+#[test]
+fn brief_advice_never_shortens_pending_owner_approvals() {
+    let e = Env::on("brief-approval", Surface::ChatPrimary);
+    let h = e.own_handover();
+    std::fs::write(&h, format!("# Handover\n## Next action\nwait\n## Waiting for the owner\n{}", "approval\n".repeat(800))).unwrap();
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!out.contains("\"Waiting for the owner\""), "{out}");
+}
+
+#[test]
+fn brief_resume_uses_highest_sequence_even_when_an_older_file_was_touched() {
+    let e = Env::new("brief-seq", Break::None);
+    let first = e.own_handover();
+    for n in [2, 10] {
+        let later = first.with_file_name(format!("HANDOVER-{n}.md"));
+        std::fs::copy(&first, &later).unwrap();
+        age_file(&later, n);
+    }
+    let out = clear_start(&e, e.cmd(&["hook", "--event", "SessionStart"], Break::None));
+    assert!(out.contains("HANDOVER-10.md"), "{out}");
+}
+
+#[test]
+fn brief_skills_link_the_written_file_and_keep_owner_decisions_visible() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
+    for port in ["skills/handover", "codex/skills/anti-hall-handover"] {
+        let skill = std::fs::read_to_string(root.join(port).join("SKILL.md")).unwrap();
+        assert!(skill.contains("[main](<date>/<session-id>/<filename>)") && skill.contains("HANDOVER-2.md"), "{port}");
+        assert!(skill.contains("highest numeric sequence"), "{port}");
+        assert!(skill.contains("## Waiting for the owner\n") && skill.contains("decision or approval"), "{port}");
+    }
+}
+
+#[test]
+fn brief_advice_preserves_the_retry_command_after_a_failed_clear() {
+    let e = Env::on("brief-retry", Surface::ChatPrimary);
+    let marker = e.rot_dir().join(format!("marker-{ID}.json"));
+    std::fs::write(marker, serde_json::json!({"sessionId": SID, "gaveUpAt": now_ms()}).to_string()).unwrap();
+    let h = e.own_handover();
+    std::fs::write(&h, long_handover(12_000, 0)).unwrap();
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(out.contains("automatic clear failed") && out.contains("handovers clear") && !out.contains("not a brief yet"), "{out}");
+}
+
+#[test]
+fn brief_advice_preserves_the_manual_clear_instruction() {
+    let e = Env::on("brief-manual", Surface::TerminalPrimary);
+    let h = e.own_handover();
+    std::fs::write(&h, long_handover(12_000, 0)).unwrap();
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(out.contains("tell the owner") && out.contains("Type /clear now") && !out.contains("not a brief yet"), "{out}");
+}

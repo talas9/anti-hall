@@ -58,6 +58,9 @@ Trigger: <auto-threshold|user-request|restart-pending|task-boundary> · context:
 ## Open items
 - <task, one line each, by priority>
 
+## Waiting for the owner
+- <decision or approval needed, what it blocks, or "none">
+
 ## Decisions summary
 - <one line each> → decisions.md
 
@@ -94,7 +97,8 @@ Trigger: <auto-threshold|user-request|restart-pending|task-boundary> · context:
    "done" or "obsolete" against real state first; never delete data. Keep `MEMORY.md` within its budget (see the reference).
    - Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene on Claude, maintained manually on Codex): rank eligible tasks by priority then stable task number when `guards.taskWindowPriority` is on, targeting `guards.taskWindowSize` (default 5) active tasks plus one `T-∞ Backlog: …` index. Subjects use `T-<n> [P<0-3>] title` and in-progress tasks name an owner. Ranking may displace only pending, unowned native tasks whose creation is confirmed for this session. Preserve every other session's tasks and every owned or in-progress task in place. Save displaced tasks in the project task store before archiving their full native records, and keep them recoverable by their creator. Restore only confirmed native IDs with archived records. Empty-ID reservations expire under `task_window.reserve_ttl_ms`. Blocked updates save the blocked state and keep the complete native task visible. `guards.taskWindowBlockedKeep` (default 2) is an advisory threshold. Exceeding it allows the requested update and preserves the native record. Shared native lists use one project-scoped store and lock, merge joining sessions' legacy rows without deleting their files, and disable session-local live-agent slot exemptions. Refuse cross-project native projection. A projection failure preserves native records, reports a reconciliation notice, and may leave the live list over the configured window target. Codex and OMX apply the same ownership and preservation rules through the task plan and store.
 3. Write the detail files first, then the brief. Compare the session rules with the original orders before recording it.
-4. Append the `INDEX.md` row: `- YYYY-MM-DD · <session-id> · seq N · <outcome> · [subsystems] · [main](<date>/<session-id>/HANDOVER.md)`
+4. Append the `INDEX.md` row: `- YYYY-MM-DD · <session-id> · seq N · <outcome> · [subsystems] · [main](<date>/<session-id>/<filename>)`
+   Use the filename you wrote, `HANDOVER.md` for seq 1, `HANDOVER-2.md` for seq 2, and so on.
 5. Report every path you wrote.
 6. When an order named a done command, run it last, with the exact path: `ah-engine handovers done <absolute path> --role <primary|sub-orchestrator|teammate>`.
    A refusal says what to fix. Size and index advice comes after recording. At the hard stop, end the turn.
@@ -116,7 +120,8 @@ The closing line is the last act of the turn. Work after it makes the handover s
 
 ## Resume
 
-1. Read the entire handover named by the resume prompt, or the newest one in `INDEX.md`. Older long handovers work too.
+1. Read the entire handover at the explicit resume path. Without one, use the newest `INDEX.md` row to locate the session
+   folder and read the file with the highest numeric sequence there (`HANDOVER.md` is 1), even if the row links an older file.
    Check the exact orders and limits even if the injected excerpt ends early. Leave the previous transcript closed.
 2. Re-read `AGENTS.md`. Check what the handover lists as running or done before touching it. Run its resume-verification, append
    `resume-verified: <ISO time> -- <result>` to it, and give the read-back.

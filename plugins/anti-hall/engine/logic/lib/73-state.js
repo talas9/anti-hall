@@ -95,7 +95,11 @@ var ho = {
     var pool = c;
     if (want) { var same = c.filter(function (x) { return x.sessionId === want; }); if (same.length > 0) pool = same; }
     pool.sort(function (a, b) { return b.mtimeMs - a.mtimeMs; });
-    return pool[0];
+    // Keep the selected date and session. Editing an earlier brief must not rewind its sequence.
+    var newest = pool[0];
+    return pool.reduce(function (best, x) {
+      return x.date === newest.date && x.sessionId === newest.sessionId && x.seq > best.seq ? x : best;
+    }, newest);
   },
 };
 

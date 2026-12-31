@@ -1030,14 +1030,25 @@ function hhBriefProblems(file) {
   if (body === null) return [];
   var out = [], lines = body.split('\n'), max = ah.cfgNum('handovers.brief_max_bytes');
   var rulesRe = hhRe('handovers.brief_rules_heading_re', 'i'), keepRe = hhRe('handovers.brief_keep_heading_re', 'i');
-  var size = hhBytes(body), moves = [], kept = [], indexed = new Set();
+  var size = hhBytes(body), moves = [], indexed = new Set();
   var indexRe = hhRe('handovers.brief_index_heading_re', 'i');
   // the patterns the index reads a handover with count too, so a heading it takes as rules or next action is never named as movable
   var prefRe = hhRe('handovers.preferences_heading_re', 'i');
   var readRes = ['handovers.next_heading_re', 'handovers.situation_heading_re', 'handovers.open_decisions_heading_re'].map(function (k) { return hhRe(k, 'i'); });
-  hhSections(lines, hhFrontMatter(lines).next).forEach(function (s) {
+  var map = ah.cfg('handovers.brief_moves').map(function (pair) { return [new RegExp(pair[0], 'i'), pair[1]]; });
+  function detailFile(title) {
+    if (rulesRe.test(title) || prefRe.test(title) || keepRe.test(title) || indexRe.test(title) || readRes.some(function (re) { return re.test(title); })) return null;
+    for (var i = 0; i < map.length; i++) if (map[i][0].test(title)) return map[i][1];
+    return null;
+  }
+  // Markdown permits up to three spaces before a heading. Keep the original lines for byte counts.
+  var sections = hhSections(lines.map(function (line) { return line.replace(/^ {1,3}(?=#)/, ''); }), hhFrontMatter(lines).next);
+  sections.forEach(function (s) {
+    s.title = hhClean(s.title).replace(/^[\d.)a-z]{1,3}[.)]\s+/, '').replace(/[*_`]/g, '');
+  });
+  sections.forEach(function (s, at) {
     if (s.level !== 2) return;
-    var title = hhClean(s.title).replace(/^[\d.)a-z]{1,3}[.)]\s+/, '').replace(/[*_`]/g, '');
+    var title = s.title;
     // Retain CRLF and count a newline only when it is present.
     var bytes = hhBytes(lines.slice(s.at, s.end).join('\n') + (s.end < lines.length ? '\n' : ''));
     if (indexRe.test(title)) {
@@ -1047,18 +1058,17 @@ function hhBriefProblems(file) {
       });
     }
     if (rulesRe.test(title) || prefRe.test(title)) { size -= bytes; return; }
-    var row = { heading: title, size: bytes, file: ah.cfg('handovers.brief_move_default') };
-    var map = ah.cfg('handovers.brief_moves');
-    for (var i = 0; i < map.length; i++) if (new RegExp(map[i][0], 'i').test(title)) { row.file = map[i][1]; break; }
-    (keepRe.test(title) || readRes.some(function (re) { return re.test(title); }) ? kept : moves).push(row);
+    var dest = detailFile(title);
+    if (!dest) return;
+    // Moving the parent would move every descendant, including protected or unknown headings.
+    for (var j = at + 1; j < sections.length && sections[j].at < s.end; j++) {
+      if (!detailFile(sections[j].title)) return;
+    }
+    moves.push({ heading: title, size: bytes, file: dest });
   });
   if (max > 0 && size > max) {
     var bySize = function (a, b) { return b.size - a.size; };
     var say = moves.sort(bySize).slice(0, ah.cfgNum('handovers.brief_moves_max')).map(function (m) { return hhTpl('handovers.msg_brief_move', m); });
-    if (say.length === 0) {
-      var nextRe = hhRe('handovers.next_heading_re', 'i'), big = kept.filter(function (k) { return !nextRe.test(k.heading); }).sort(bySize)[0];
-      if (big) say.push(hhTpl('handovers.msg_brief_shorten', big));
-    }
     if (say.length === 0) say.push(ah.cfg('handovers.msg_brief_flat'));
     out.push(hhTpl('handovers.msg_brief_over', { size: size, max: max, moves: say.join('; ') }));
   }
@@ -1106,7 +1116,7 @@ function opDone(payload) {
   try {
     // a Code Mode worker is left alone: its clear wants the file exactly as recorded, so an edit that is not recorded again would miss it
     // Reuse the clear decision's transcript or stored reading. A locked latch also suffices on its own.
-    var skip = clear.hard || cb.isLocked(cb.readLatch(cb.sessionTag(self))) || rec.advised === real || cb.ownWorker(self) !== null;
+    var skip = gave || ownerClears || clear.hard || cb.isLocked(cb.readLatch(cb.sessionTag(self))) || rec.advised === real || cb.ownWorker(self) !== null;
     var problems = skip ? [] : hhBriefProblems(real);
     if (problems.length > 0) {
       rec.advised = real;

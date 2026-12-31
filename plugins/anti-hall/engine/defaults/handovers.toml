@@ -435,15 +435,11 @@ value = '\b(?:session rules|hard (?:constraints|limits)|open orders|(?:owner|use
 
 [handovers.brief_keep_heading_re]
 doc = "A section heading (any case) that belongs in the brief and is not named as movable; next_heading_re, situation_heading_re and open_decisions_heading_re count too, and preferences_heading_re counts as rules."
-value = '^(?:situation|trigger|next action|next step|goal|running now|open items|open tasks|decisions summary|do-not-repeat|detail files|references|index|predecessor|resume-verification)\b'
+value = '^(?:situation|trigger|next action|next step|goal|running now|open items|open tasks|waiting for the owner|decisions summary|do-not-repeat|detail files|references|index|predecessor|resume-verification)\b'
 
 [handovers.brief_moves]
-doc = "Where each detail section belongs, as [heading regex (any case), file beside the handover] pairs; the first match wins, and a section that matches none goes to brief_move_default."
-value = [['^open (?:items|tasks)\b', "state.md"], ['^(?:done|verified|not verified|state|repo|git|task list|commands|running processes)\b', "state.md"], ['^decisions?\b', "decisions.md"], ['^(?:trials|tried|abandoned|dead ends|attempts)\b', "trials.md"]]
-
-[handovers.brief_move_default]
-doc = "The file beside the handover for a detail section no brief_moves pair matches."
-value = "knowledge.md"
+doc = "Allowed detail headings and destinations as [case-insensitive regex, file] pairs. Keep a section if it or any subheading is protected or unrecognized."
+value = [['^(?:done(?:\s*\+\s*verified)?|verified|not verified|state|repo state|git state|task list snapshot|commands(?: run)?|running processes)$', "state.md"], ['^(?:decisions made|decision log)$', "decisions.md"], ['^(?:trials|tried|abandoned|dead ends|attempts)$', "trials.md"], ['^(?:background|evidence|details|knowledge)$', "knowledge.md"]]
 
 [handovers.brief_moves_max]
 doc = "Most sections one advice names (the largest first)."
@@ -470,13 +466,9 @@ value = "it is {size} bytes without the session rules (limit {max}): {moves}"
 doc = "One section to move. Placeholders: {heading}, {size}, {file}."
 value = "move \"{heading}\" ({size} bytes) to {file}"
 
-[handovers.msg_brief_shorten]
-doc = "Said when the brief is over the limit and holds only brief sections. Placeholders: {heading}, {size}, {file}."
-value = "shorten \"{heading}\" ({size} bytes) to one line per item and put the detail in {file}"
-
 [handovers.msg_brief_flat]
-doc = "Said when the brief is over the limit and has no section to name."
-value = "move supporting evidence to knowledge.md and add a row saying when to read it"
+doc = "Size advice when no whole section is safe to move."
+value = "keep the sections in place and move only supporting evidence to a detail file if needed"
 
 [handovers.msg_brief_unindexed]
 doc = "The index problem of msg_done_brief. Placeholder: {files}."

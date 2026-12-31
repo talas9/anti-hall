@@ -12005,8 +12005,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `handovers.brief_index_heading_re` | `^(?:detail files\|index\|references)\b` |  |  | Headings for an index of detail files. The first column names each indexed file. |
 | `handovers.brief_keep_heading_re` | `^(?:situation\|trigger\|next action\|next step\|goal\|running now\|open items\|open ...` |  |  | A section heading (any case) that belongs in the brief and is not named as movable; next_heading_re, situation_heading_re and open_decisions_heading_re count too, and preferences_heading_re counts as rules. |
 | `handovers.brief_max_bytes` | `5120` |  | bytes | Most bytes of a HANDOVER.md, not counting its verbatim rules section, before `handovers done` advises moving detail into the files beside it. Advice only. 0 = no size advice. |
-| `handovers.brief_move_default` | `knowledge.md` |  |  | The file beside the handover for a detail section no brief_moves pair matches. |
-| `handovers.brief_moves` | `^open (?:items\\\|tasks)\b, state.md, ^(?:done\\\|verified\\\|not verified\\\|sta...` |  |  | Where each detail section belongs, as [heading regex (any case), file beside the handover] pairs; the first match wins, and a section that matches none goes to brief_move_default. |
+| `handovers.brief_moves` | `^(?:done(?:\s*\+\s*verified)?\\\|verified\\\|not verified\\\|state\\\|repo state\...` |  |  | Allowed detail headings and destinations as [case-insensitive regex, file] pairs. Keep a section if it or any subheading is protected or unrecognized. |
 | `handovers.brief_moves_max` | `4` |  |  | Most sections one advice names (the largest first). |
 | `handovers.brief_rules_heading_re` | `\b(?:session rules\|hard (?:constraints\|limits)\|open orders\|(?:owner\|user)\b.*...` |  |  | A section heading (any case) whose text does not count towards brief_max_bytes and is never named as movable: the owner's orders stay in the brief however long they are. |
 | `handovers.bullet_re` | `^\s*(?:[-*+]\|\d+[.)])\s+(.*\S)\s*$` |  |  | A bullet or numbered list line; group 1 = its text. |
@@ -12070,10 +12069,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `handovers.msg_advisory_what` | `{count} handover problem(s) and {days} day brief(s) out of date in {project}` |  |  | The advisory's first line. Placeholders: {count} (problems), {days} (days needing a rebuild), {project}. |
 | `handovers.msg_advisory_why` | `Searches for earlier work read these briefs; a malformed or unindexed handove...` |  |  | Why it matters. |
 | `handovers.msg_blocked` | `the handover files cannot be read: macOS is keeping ah-engine out of that fol...` |  |  | Printed, with the exit status of a busy run, when an index run stops because a folder or file of the handover tree cannot be read where macOS guards it; nothing further is written. |
-| `handovers.msg_brief_flat` | `move supporting evidence to knowledge.md and add a row saying when to read it` |  |  | Said when the brief is over the limit and has no section to name. |
+| `handovers.msg_brief_flat` | `keep the sections in place and move only supporting evidence to a detail file...` |  |  | Size advice when no whole section is safe to move. |
 | `handovers.msg_brief_move` | `move "{heading}" ({size} bytes) to {file}` |  |  | One section to move. Placeholders: {heading}, {size}, {file}. |
 | `handovers.msg_brief_over` | `it is {size} bytes without the session rules (limit {max}): {moves}` |  |  | The size problem of msg_done_brief. Placeholders: {size}, {max}, {moves}. |
-| `handovers.msg_brief_shorten` | `shorten "{heading}" ({size} bytes) to one line per item and put the detail in...` |  |  | Said when the brief is over the limit and holds only brief sections. Placeholders: {heading}, {size}, {file}. |
 | `handovers.msg_brief_unindexed` | `the index does not name {files}` |  |  | The index problem of msg_done_brief. Placeholder: {files}. |
 | `handovers.msg_busy` | `another handover index run is in progress for this project; try again shortly` |  |  | Printed when another index run holds the project's lock. |
 | `handovers.msg_check_clean` | `{project}: {handovers} handover(s) in {days} day(s): indexed, no problems` |  |  | Printed by `check` when everything is indexed and valid. Placeholders: {project}, {handovers}, {days}. |
