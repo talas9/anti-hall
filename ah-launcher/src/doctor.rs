@@ -23,7 +23,6 @@ use crate::util::{env_nonempty, fill};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 struct Doc<'a> {
@@ -1858,11 +1857,10 @@ pub fn run(
                 }
                 d.out.clear();
             }
-            let mut cmd = Command::new(&bin);
+            let mut cmd = crate::launcher::child_command(&bin);
             if let Some(r) = &d.root {
                 cmd.env(s.text("env.plugin_root"), r);
             }
-            crate::launcher::unblock_signals();
             if code_floor == 0 {
                 let err = std::os::unix::process::CommandExt::exec(
                     cmd.arg(s.text("doctor_l.cmd_word")).args(args),

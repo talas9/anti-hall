@@ -139,6 +139,18 @@ fn hung_engine_is_killed_at_the_deadline() {
     );
 }
 
+/// T-1230: the launcher blocks HUP, INT and TERM for its own signal thread. The engine must start with none of them blocked, or it
+/// ignores the first signal of every timeout and always waits for the kill.
+#[test]
+fn the_engine_starts_with_no_signal_blocked() {
+    let env = Env::new("mask");
+    let e = engine(&env, &format!("echo \"blocked=[$({BLOCKED_SIGNALS})]\""));
+    let o = env.run("UserPromptSubmit", PAYLOAD, Some(&e), &[]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let out = String::from_utf8_lossy(&o.out);
+    assert!(out.contains("blocked=[]"), "{out}");
+}
+
 #[test]
 fn stopped_engine_is_killed_not_waited_for() {
     let env = Env::new("stopped");
@@ -978,6 +990,29 @@ fn an_answered_engine_cut_at_the_hard_deadline_still_delivers_its_output() {
         env.log()
     );
     assert!(!env.log().contains("engine_timed"), "{}", env.log());
+}
+
+/// An engine that has written its block and its done mark but leaves only within the grace after the hard deadline: the block counts.
+/// A TERM at the deadline would end it before its exit code, and the refused call would go through.
+#[test]
+fn a_block_answered_before_the_hard_deadline_still_blocks() {
+    let env = Env::new("race-block");
+    let e = engine(
+        &env,
+        "printf REFUSED >&2\n: >\"$AH_ENGINE_DONE_FILE\"\nsleep 3\nexit 2",
+    );
+    let o = env.run(
+        "PreToolUse",
+        PAYLOAD,
+        Some(&e),
+        &[
+            ("AH_HOOK_TIMEOUT_MS", "1000"),
+            ("AH_ENGINE_SLOW_FALLBACK_MAX_MS", "1500"),
+            ("AH_KILL_GRACE_S", "5"),
+        ],
+    );
+    assert!(o.ms >= 1500, "past the hard deadline: {}", o.ms);
+    assert_eq!((o.code, o.err.as_str()), (2, "REFUSED"), "{}", env.log());
 }
 
 /// No marker at all: the call is cut at the budget, and the log line now says how long the launcher had run.

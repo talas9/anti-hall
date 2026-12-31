@@ -169,7 +169,7 @@ impl L {
         let Ok(me) = std::env::current_exe() else {
             return;
         };
-        let mut cmd = Command::new(me);
+        let mut cmd = child_command(me);
         if let Some(r) = &self.plugin_root {
             cmd.arg("--plugin-root").arg(r);
         }
@@ -2653,18 +2653,25 @@ fn hook_signals() -> libc::sigset_t {
     }
 }
 
-/// Before an exec: the new program gets HUP/INT/TERM delivered again (a blocked mask survives exec).
-pub fn unblock_signals() {
+/// The one way this program starts or becomes another one: a [`Command`] whose program gets HUP/INT/TERM delivered again. A blocked
+/// mask survives fork and exec, and std passes it on as it is. Unblocked in the child only (`exec` runs the same step, in place), so
+/// a signal that reaches the launcher itself always goes to its signal thread.
+pub fn child_command(prog: impl AsRef<std::ffi::OsStr>) -> Command {
     let set = hook_signals();
-    // SAFETY: pthread_sigmask on the calling thread with a valid set.
+    let mut cmd = Command::new(prog);
+    // SAFETY: the closure only calls pthread_sigmask (async-signal-safe) with a valid set made before the fork.
     unsafe {
-        libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
+        cmd.pre_exec(move || {
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
+            Ok(())
+        });
     }
+    cmd
 }
 
 /// HUP/INT/TERM to the launcher (the host gave up on the hook): take the child's whole group down, remove the run dir, and
 /// exit 128+signal as the shell wrapper's traps do. The signals are blocked in every thread and taken by one `sigwait` thread;
-/// std's spawn resets the mask in the child, so the engine still gets them.
+/// a started program would inherit the block, so every start goes through [`child_command`].
 pub fn install_signal_thread() {
     let set = hook_signals();
     // SAFETY: pthread_sigmask on the calling (main) thread before the thread below exists.

@@ -92,6 +92,67 @@ pub(crate) fn alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
 }
 
+/// Rename `from` to `to` only when nothing has that name. Plain rename(2) also replaces an EMPTY directory, which a lock is for a
+/// moment while its breaker or giver may still put a live owner back.
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+    let (from, to) = (c(from)?, c(to)?);
+    // SAFETY: two valid NUL-terminated paths that outlive the call.
+    #[cfg(target_os = "macos")]
+    let rc = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    // SAFETY: as above; the raw call, since older C libraries have no wrapper for it.
+    #[cfg(target_os = "linux")]
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Create the lock directory `dir` with its `file` already in it, so a process killed on the way leaves no lock without an owner
+/// (T-1231). `AlreadyExists`: `dir` is there, someone has the lock. Any other error: it cannot be done here (no exclusive rename on this
+/// filesystem, no room) and nothing was created. `ready` runs right before the lock appears.
+pub fn create_owned_dir(
+    dir: &Path,
+    file: &std::ffi::OsStr,
+    text: &str,
+    ready: impl FnOnce(),
+) -> std::io::Result<()> {
+    if fs::symlink_metadata(dir).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    let stage = with_suffix(dir, &format!(".new.{}", std::process::id()));
+    let own = stage.join(file);
+    let clear = || {
+        let _ = fs::remove_file(&own); // keep: this process's own unpublished stage
+        let _ = fs::remove_dir(&stage);
+    };
+    clear();
+    let done = fs::create_dir(&stage)
+        // a leftover that could not be cleared says nothing about the lock
+        .map_err(|e| std::io::Error::other(e.to_string()))
+        .and_then(|()| fs::write(&own, text))
+        .and_then(|()| {
+            ready();
+            rename_new(&stage, dir)
+        });
+    if done.is_err() {
+        clear();
+    }
+    done
+}
+
 fn with_suffix(p: &Path, sfx: &str) -> PathBuf {
     let mut o = p.as_os_str().to_os_string();
     o.push(sfx);
@@ -231,8 +292,9 @@ impl Integ {
     }
 
     // ---- the install lock --------------------------------------------------------------------------------------------------
-    // The lock is the directory `lockdir`; its holder is the token in `lockdir/owner`. The owner file is only ever created with a
-    // hard link (atomic, fails when it exists) and only ever taken away with a rename (atomic, one taker wins), so whoever moved
+    // The lock is the directory `lockdir`; its holder is the token in `lockdir/owner`. The directory appears with its owner file in it
+    // (`create_owned_dir`; older clients and filesystems without an exclusive rename create it empty). In an existing directory the
+    // owner file is only ever created with a hard link (atomic, fails when it exists) and only ever taken away with a rename (atomic, one taker wins), so whoever moved
     // it away holds the only copy and can compare it: a breaker or a giver that finds another token in it links it straight back.
 
     fn own(&self, token: &str) -> bool {
@@ -309,7 +371,15 @@ impl Integ {
         let t0 = Instant::now();
         let mut first = true;
         loop {
-            if fs::create_dir(&self.lockdir).is_ok() {
+            let name = self.owner_f.file_name().unwrap_or_default();
+            let taken = create_owned_dir(&self.lockdir, name, &format!("{token}\n"), || {
+                self.park("taking");
+            });
+            if taken.is_ok() {
+                return true;
+            }
+            let held = taken.is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists);
+            if !held && fs::create_dir(&self.lockdir).is_ok() {
                 if self.own(token) {
                     return true;
                 }

@@ -26,6 +26,7 @@ use crate::install::{
     sha256_file, subst, verify_install,
 };
 use crate::integrity::Integ;
+use crate::launcher::child_command;
 use crate::rec::{self, epoch_s};
 use crate::util::{env_nonempty, fill};
 use std::fs;
@@ -1121,7 +1122,7 @@ impl U<'_> {
     }
 
     fn engine_cmd(&self, verb: &str) -> Command {
-        let mut cmd = Command::new(&self.bin);
+        let mut cmd = child_command(&self.bin);
         cmd.arg(verb)
             .env(self.s.text("env.plugin_root"), self.kit_plugin_root())
             .env(
@@ -1144,7 +1145,7 @@ impl U<'_> {
         if self.o.auto {
             // the job runs under the daemon being replaced: finish the restart detached
             if let Ok(me) = std::env::current_exe() {
-                let _ = Command::new(me)
+                let _ = child_command(me)
                     .arg("--plugin-root")
                     .arg(self.kit_plugin_root())
                     .arg(self.s.text("launcher.cli_update_verb"))
@@ -1672,15 +1673,28 @@ impl U<'_> {
         (!name.is_empty()).then(|| self.lockdir.join(name))
     }
 
-    /// Mark the freshly taken update lock as this run's: `<pid> <nonce>`, which a routine handed the lock checks before it releases it.
-    fn stamp_lock(&self) {
+    /// Create the update lock, marked as this run's: `<pid> <nonce>`, which a routine handed the lock checks before it releases it.
+    /// False: someone has it. The mark is in the lock from the start where the filesystem can do that (T-1231).
+    fn make_lock(&self) -> bool {
         if let Some(t) = self.lock_token() {
             let nonce = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos();
-            let _ = fs::write(t, format!("{} {nonce}\n", std::process::id()));
+            let text = format!("{} {nonce}\n", std::process::id());
+            let name = t.file_name().unwrap_or_default();
+            match crate::integrity::create_owned_dir(&self.lockdir, name, &text, || ()) {
+                Ok(()) => return true,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return false,
+                Err(_) => {}
+            }
+            let made = fs::create_dir(&self.lockdir).is_ok();
+            if made {
+                let _ = fs::write(t, text);
+            }
+            return made;
         }
+        fs::create_dir(&self.lockdir).is_ok()
     }
 
     /// May a lock someone else holds be taken over? The routine's rule (routine.toml): a holder token (`<pid> <nonce>`) whose pid is
@@ -2111,15 +2125,14 @@ impl U<'_> {
             return self.usage_err("msg.updater_usage_nofile", &[("path", &f)]);
         }
         // ---- one update at a time; a lock is stale by the routine's holder rule (lock_is_stale)
-        if fs::create_dir(&self.lockdir).is_err() {
+        if !self.make_lock() {
             let (old, seen) = self.lock_is_stale();
-            if !(old && self.drop_stale_lock(&seen) && fs::create_dir(&self.lockdir).is_ok()) {
+            if !(old && self.drop_stale_lock(&seen) && self.make_lock()) {
                 let l = self.lockdir.display().to_string();
                 return self.fail("msg.updater_another_running", &[("lock", &l)]);
             }
         }
         self.have_lock = true;
-        self.stamp_lock();
         self.sweep_scratch();
         self.tmp = self
             .dir
@@ -3836,7 +3849,7 @@ impl U<'_> {
             // no hand-off: the detached routine still reads the stage inside the scratch directory, which therefore stays
             self.keep_scratch = true;
         }
-        let mut cmd = Command::new(&runner);
+        let mut cmd = child_command(&runner);
         cmd.arg(&self.c.engine_verb_update)
             .arg(&self.c.flag_from_local)
             .arg(&stage)
@@ -3875,15 +3888,16 @@ impl U<'_> {
                 .append(true)
                 .open(&self.log)
                 .ok();
-            cmd.stdin(Stdio::null());
             match log.and_then(|f| f.try_clone().ok().map(|g| (f, g))) {
                 Some((out, err)) => cmd.stdout(out).stderr(err),
                 None => cmd.stdout(Stdio::null()).stderr(Stdio::null()),
             };
         }
+        // its own process group, attached too: a Ctrl-C at the terminal ends this client, never the routine between two of the files it
+        // replaces. It still writes to the terminal; it must not read from it (a read from the background would stop it)
+        cmd.process_group(0).stdin(Stdio::null());
         if detach {
             // the job runs under the daemon being replaced: the routine finishes detached
-            cmd.process_group(0);
             if cmd.spawn().is_err() {
                 let _ = fs::remove_dir_all(&stage); // keep: the stage this run moved out, which no routine was started on
                 return None;

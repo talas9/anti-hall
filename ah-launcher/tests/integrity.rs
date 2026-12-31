@@ -278,6 +278,31 @@ fn a_settings_file_without_a_key_does_nothing_and_does_not_fail() {
     );
 }
 
+/// The hash library against the system's `shasum`, on both sides of the block and padding limits and on a real program file.
+#[test]
+fn sha256_agrees_with_shasum() {
+    let e = Env::new("shasum");
+    let mut files = vec![std::env::current_exe().unwrap()];
+    for n in [
+        0, 1, 55, 56, 63, 64, 65, 119, 120, 128, 65535, 65536, 65537, 5_000_003,
+    ] {
+        let f = e.path(&format!("n{n}"));
+        std::fs::write(&f, common::pattern(n)).unwrap();
+        files.push(f);
+    }
+    for f in files {
+        let o = Command::new("shasum").args(["-a", "256"]).arg(&f).output();
+        let theirs = String::from_utf8(o.unwrap().stdout).unwrap();
+        // in uneven pieces, as the client reads a file
+        let mut h = Sha256::new();
+        for piece in std::fs::read(&f).unwrap().chunks(65_521) {
+            h.update(piece);
+        }
+        let ours: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(theirs.split_whitespace().next(), Some(&*ours), "{f:?}");
+    }
+}
+
 #[test]
 fn the_install_lock_is_one_lock_with_one_owner() {
     let k = Kit::new("lock1");
@@ -303,6 +328,100 @@ fn the_install_lock_is_one_lock_with_one_owner() {
         "another holder keeps it for the whole wait (a live pid within lock_stale_s is not broken)"
     );
     assert!(k.log().contains("event=lock_refused"), "{}", k.log());
+}
+
+/// T-1231: a taker killed while it takes the lock leaves no lock without an owner, which nobody could take for `lock_stale_s`.
+#[test]
+fn a_taker_killed_while_taking_the_lock_does_not_block_the_next_one() {
+    let k = Kit::new("lock-kill");
+    let base = k.e.path("race").display().to_string();
+    let gate = format!("{base}.taking");
+    std::fs::write(&gate, "").unwrap();
+    let park = [
+        ("AH_WRAPPER_TEST", "1"),
+        ("AH_INTEGRITY_PARK", base.as_str()),
+    ];
+    let mut taker = k.cmd(&["lock", "100 1"], &park).spawn().unwrap();
+    let parked = PathBuf::from(format!("{gate}.parked"));
+    assert!(
+        common::wait_until(std::time::Duration::from_secs(20), || parked.is_file()),
+        "the taker reached the race point"
+    );
+    taker.kill().unwrap();
+    taker.wait().unwrap();
+    std::fs::remove_file(&gate).unwrap();
+    let w = [("AH_ENGINE_INSTALL_LOCK_WAIT_S", "0")];
+    assert_eq!(k.run_env(&["lock", "200 2"], &w).0, 0, "{}", k.log());
+    assert_eq!(k.text("install.lock/owner").trim(), "200 2");
+}
+
+/// A filesystem without the exclusive rename: here the prepared folder is taken away before it, so the rename fails. The lock is
+/// then taken the older way, with its owner.
+#[test]
+fn a_failed_exclusive_rename_falls_back_to_the_older_way() {
+    let k = Kit::new("lock-norename");
+    let base = k.e.path("race").display().to_string();
+    let gate = format!("{base}.taking");
+    std::fs::write(&gate, "").unwrap();
+    let envs = [
+        ("AH_WRAPPER_TEST", "1"),
+        ("AH_INTEGRITY_PARK", base.as_str()),
+    ];
+    let mut taker = k.cmd(&["lock", "100 1"], &envs).spawn().unwrap();
+    let parked = PathBuf::from(format!("{gate}.parked"));
+    assert!(
+        common::wait_until(std::time::Duration::from_secs(20), || parked.is_file()),
+        "the taker reached the race point"
+    );
+    let stage = k.e.state.join(format!("install.lock.new.{}", taker.id()));
+    assert_eq!(
+        std::fs::read_to_string(stage.join("owner")).unwrap(),
+        "100 1\n"
+    );
+    std::fs::remove_dir_all(&stage).unwrap();
+    std::fs::remove_file(&gate).unwrap();
+    assert!(taker.wait().unwrap().success());
+    assert_eq!(k.text("install.lock/owner").trim(), "100 1");
+}
+
+/// A leftover prepared folder that cannot be cleared is not a held lock: the lock is taken the older way.
+#[test]
+fn a_leftover_stage_is_not_read_as_a_held_lock() {
+    let k = Kit::new("lock-leftover");
+    let real = k.cmd(&["lock", "100 1"], &[]);
+    // the shell's pid is the client's after the exec
+    let mut c = Command::new("/bin/sh");
+    c.env_clear()
+        .envs(
+            real.get_envs()
+                .filter_map(|(n, v)| Some((n.to_owned(), v?.to_owned()))),
+        )
+        .env("AH_ENGINE_INSTALL_LOCK_WAIT_S", "0")
+        .args([
+            "-c",
+            "mkdir -p \"$0/install.lock.new.$$/stray\" && exec \"$@\"",
+        ])
+        .arg(&k.e.state)
+        .arg(real.get_program())
+        .args(real.get_args());
+    assert!(c.status().unwrap().success(), "{}", k.log());
+    assert_eq!(k.text("install.lock/owner").trim(), "100 1");
+}
+
+/// The lock directory of an older client that is between creating it and writing its owner is still that client's.
+#[test]
+fn a_fresh_lock_without_an_owner_is_left_to_its_taker() {
+    let k = Kit::new("lock-fresh");
+    std::fs::create_dir(k.e.state.join("install.lock")).unwrap();
+    let w = [("AH_ENGINE_INSTALL_LOCK_WAIT_S", "0")];
+    assert_eq!(k.run_env(&["lock", "200 2"], &w).0, 1);
+    assert!(!k.e.state.join("install.lock/owner").exists());
+    let left: Vec<_> = std::fs::read_dir(&k.e.state)
+        .unwrap()
+        .filter_map(|e| Some(e.ok()?.file_name().to_string_lossy().into_owned()))
+        .filter(|n| n.starts_with("install.lock."))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]

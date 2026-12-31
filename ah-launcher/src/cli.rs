@@ -12,7 +12,6 @@ use crate::limits;
 use crate::util::{env_nonempty, say};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub fn is_verb(s: &Settings, first: &str) -> bool {
     s.num("launcher.cli_lowercase_verbs") == 1
@@ -54,7 +53,7 @@ pub fn exec_engine(
     let Some(engine) = launcher::find_engine(home, s, knob) else {
         return no_engine("missing");
     };
-    let mut cmd = Command::new(&engine);
+    let mut cmd = launcher::child_command(&engine);
     cmd.args(&fwd);
     let root_env = s.text("env.plugin_root");
     if let Some(r) = plugin_root
@@ -63,9 +62,8 @@ pub fn exec_engine(
     {
         cmd.env(&root_env, r);
     }
-    // the engine gets the process as the host started it: no launcher CPU limit, no blocked signals
+    // the engine gets the process as the host started it: no launcher CPU limit (nor blocked signals: `child_command`)
     limits::restore_cpu_limit();
-    launcher::unblock_signals();
     let err = cmd.exec();
     no_engine(&err.to_string())
 }
