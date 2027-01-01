@@ -1648,6 +1648,7 @@ var cb = {
       if (rollout) {
         codex = true;
         if (ts <= mtime) return true;
+        if (p.work_not_judged === true) return stop(false);
         if ((kind === proto.custom || kind === c.call) && p[c.name] === proto.wrapper) {
           if (!cb.rolloutId(p[proto.call_id])) return stop(null);
           wrappers[p[proto.call_id]] = true;

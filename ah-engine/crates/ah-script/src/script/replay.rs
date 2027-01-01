@@ -296,8 +296,15 @@ impl<'de> Visitor<'de> for Project<'_> {
                 (Payload, "output" | "internal_chat_message_metadata_passthrough") => {
                     fields.next_value_seed(Capture(p))?.unwrap_or(Value::Null)
                 }
+                (Payload, "arguments" | "action" | "input") => match fields.next_value_seed(Capture(p))? {
+                    Some(value) => value,
+                    None => {
+                        out.insert("work_not_judged".into(), Value::Bool(true));
+                        Value::Null
+                    }
+                },
                 (Row, "type" | "timestamp")
-                | (Payload, "type" | "turn_id" | "role" | "call_id" | "name" | "arguments" | "action" | "input")
+                | (Payload, "type" | "turn_id" | "role" | "call_id" | "name")
                 | (Item, "type" | "agent_thread_id" | "kind" | "agent_path" | "readOnlyHint" | "command" | "cwd" | "tool")
                 | (Change, "move_path") => fields.next_value_seed(Capture(p))?.ok_or_else(|| M::Error::custom("rollout field exceeds projection budget"))?,
                 _ => {
@@ -311,6 +318,11 @@ impl<'de> Visitor<'de> for Project<'_> {
         }
         if matches!(scope, Payload) && out.get("type").and_then(Value::as_str) != Some("function_call_output") {
             out.remove("output");
+        }
+        if matches!(scope, Payload) && out.contains_key("work_not_judged") {
+            for field in ["arguments", "action", "input"] {
+                out.remove(field);
+            }
         }
         Ok(Value::Object(out))
     }

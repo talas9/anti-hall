@@ -1971,6 +1971,25 @@ mod full_line_tests {
     use serde_json::{Value, json};
 
     #[test]
+    fn oversized_codex_tool_inputs_keep_time_and_unjudged_work() {
+        let path = crate::testtmp::path("codex-oversized-input.jsonl");
+        let limit = defaults::num("script.read_max_bytes") as usize;
+        let big = "x".repeat(limit + 16);
+        let times = ["2027-01-02T00:00:01Z", "2027-01-02T00:00:03Z"];
+        let lines = times.map(|time| format!(r#"{{"timestamp":"{time}","type":"response_item","payload":{{"type":"custom_tool_call","name":"apply_patch","input":"{big}"}}}}"#));
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let mut rows = Vec::new();
+        let info = range_scan(path.to_str().unwrap(), None, 0.0, limit as f64, ReadMode::FullLines, usize::MAX, |_, line| {
+            rows.push(line.map(|line| serde_json::from_str::<Value>(&line).unwrap()));
+            true
+        }).unwrap();
+        assert_eq!(info.next, info.size);
+        assert_eq!(rows, times.map(|time| Some(json!({ "timestamp": time, "type": "response_item",
+            "payload": { "type": "custom_tool_call", "name": "apply_patch", "work_not_judged": true }
+        }))));
+    }
+
+    #[test]
     fn oversized_codex_rows_keep_proof_fields_and_hold_on_bad_input() {
         let path = crate::testtmp::path("codex-oversized-rollout.jsonl");
         let limit = defaults::num("script.read_max_bytes") as usize;

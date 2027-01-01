@@ -147,6 +147,34 @@ test('an unreadable spawn result holds even after the handover overtakes the cal
   assert.equal(proof([spawn, output('{}')])?.fresh, true);
 });
 
+test('projected tool input keeps older helper and turn evidence and holds recent or undated work', () => {
+  const { ctx } = fixture();
+  const proto = defaults['agent_nudge.rollout'];
+  const old = '1970-01-01T00:00:00.500Z';
+  const id = '68ce1d80-9f2d-4aa5-bcaf-3563d5dcb239';
+  const start = { type: 'event_msg', payload: { type: 'task_started', turn_id: 'open-turn' } };
+  const helper = { type: 'event_msg', timestamp: old, payload: { type: 'item_completed', item: {
+    type: proto.activity, [proto.thread]: id, [proto.kind]: proto.start,
+  } } };
+  const row = { type: 'response_item', payload: {
+    type: 'custom_tool_call', name: proto.wrapper, call_id: 'wrapper', work_not_judged: true,
+  } };
+  const complete = { type: 'event_msg', payload: { type: 'task_complete', turn_id: 'open-turn' } };
+  const proof = (input, last = []) => {
+    ctx.ah.transcript.scanLines = (_file, each) => [start, helper, input, ...last].every((item) => each(JSON.stringify(item)));
+    return ctx.cb.rolloutProof({ transcript_path: '/session/rollout.jsonl', cwd }, 1000);
+  };
+  ctx.ah.fs.size = () => 100;
+  ctx.wd.tmpdir = () => '/tmp';
+  ctx.cb.helperTurn = () => ({ running: true });
+  const older = proof({ ...row, timestamp: old });
+  assert.equal(older.fresh, true);
+  assert.equal(older.turn, 'open-turn');
+  assert.deepEqual(Array.from(older.tasks, (task) => task.id), [id]);
+  assert.equal(proof({ ...row, timestamp: afterHandover }, [complete])?.fresh, false);
+  assert.equal(proof(row), null);
+});
+
 test('done in a different shell directory uses the chat project for ownership and the refusal path', () => {
   const { ctx, state } = fixture();
   ctx.ah.env.get = (key) => key === 'CLAUDE_CODE_SESSION_ID' ? sid : null;
