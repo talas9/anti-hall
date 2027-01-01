@@ -1,0 +1,173 @@
+name: Release 0.3.71 candidate
+on:
+  push:
+    branches: [tmp/rel-0371]
+permissions:
+  contents: read
+env:
+  TRIPLE: aarch64-apple-darwin
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: git switch --detach HEAD^
+      - working-directory: ah-engine
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: ah-engine
+          shared-key: engine-${{ runner.os }}
+          save-if: false
+      - name: Generate release files
+        working-directory: ah-engine
+        run: |
+          cargo run -q --locked --bin ah-regen
+          cargo run -q --locked --bin ah-regen
+      - name: Record the candidate without the temporary workflow
+        run: |
+          git add -A
+          git diff --cached --name-status
+          git -c user.name="$(git log -1 --format=%an)" -c user.email="$(git log -1 --format=%ae)" commit -m 'chore: regenerate release files for 0.3.71'
+          git rev-parse HEAD
+          git bundle create "$RUNNER_TEMP/release.bundle" HEAD ^HEAD^
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: generated
+          path: ${{ runner.temp }}/release.bundle
+          retention-days: 3
+          if-no-files-found: error
+      - name: Check generated files
+        working-directory: ah-engine
+        run: cargo run -q --locked --bin ah-regen -- --check
+  affected:
+    needs: generate
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      AH_ENGINE_SCRIPT_TIME_MS: "2000"
+      AH_TEST_TIME_SCALE: "3"
+      AH_TEST_CARGO_PROFILE: ci-test
+      AH_GOLDEN_ALL: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: generated
+          path: ${{ runner.temp }}/candidate
+      - name: Check out the generated commit
+        run: |
+          git fetch --no-tags "$RUNNER_TEMP/candidate/release.bundle" HEAD
+          test "$(git rev-parse FETCH_HEAD^)" = "$(git rev-parse HEAD^)"
+          git switch --detach FETCH_HEAD
+          git rev-parse HEAD
+          git diff --exit-code
+      - run: git fetch --no-tags --depth=1 origin tag v0.308.0
+      - working-directory: ah-engine
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: ah-engine
+          shared-key: engine-${{ runner.os }}
+          save-if: false
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
+        with:
+          tool: cargo-nextest@0.9.146
+      - name: Affected engine checks
+        working-directory: ah-engine
+        run: |
+          cargo nextest run --locked --cargo-profile ci-test --profile ci --lib --test it --no-fail-fast -E 'test(/^(defaults_keys|relayed_text_guards|slim_defaults|hedge_word_boundary|guard_conflicts|w2_behaviour_matrix)::/) | test(/::(claim_evidence_guard|speculation_stop_gate)::/) | test(/::(speculation_guard|task_guard|tasklist_guard)_script_matches_the_compiled_port$/) | test(/^idle_waste_a2::(a_table_header|only_a_genuine_table)/)'
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: git switch --detach HEAD^
+      - name: Affected hook checks
+        run: node --test tests/hooks/{claim-evidence,claim-evidence-t1209,claim-evidence-dogfood30,lane-reports,speculation-duty}.test.js ah-engine/tests/{lead_work,worker_attendance}.test.cjs
+  build:
+    needs: generate
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: generated
+          path: ${{ runner.temp }}/candidate
+      - name: Check out the generated commit
+        run: |
+          git fetch --no-tags "$RUNNER_TEMP/candidate/release.bundle" HEAD
+          test "$(git rev-parse FETCH_HEAD^)" = "$(git rev-parse HEAD^)"
+          git switch --detach FETCH_HEAD
+          git rev-parse HEAD
+          git diff --exit-code
+      - name: Toolchain
+        working-directory: ah-engine
+        run: |
+          rustup show active-toolchain || rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          rustup target add "$TRIPLE"
+      - name: Build
+        working-directory: ah-engine
+        run: scripts/build.sh --target "$TRIPLE"
+      - name: Toolchain (ah-hook)
+        working-directory: ah-launcher
+        run: |
+          rustup show active-toolchain || rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          rustup target add "$TRIPLE"
+      - name: Build ah-hook
+        working-directory: ah-launcher
+        run: RUSTFLAGS="--remap-path-prefix=$PWD=. --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" cargo build --release --locked --target "$TRIPLE"
+      - name: Collect
+        run: |
+          mkdir dist
+          cp "ah-engine/target/$TRIPLE/release/ah-engine" "ah-launcher/target/$TRIPLE/release/ah-hook" dist/
+          cd dist
+          shasum -a 256 ah-engine ah-hook | tee SHA256SUMS
+          file ah-engine ah-hook | tee FILE
+          { ./ah-engine version; strings ah-hook | grep -oE '0\.3\.9\+[0-9a-zA-Z.-]+' | sort -u; git -C .. status --porcelain --untracked-files=no | head; git -C .. rev-parse HEAD; } | tee VERSIONS
+          if grep -q dirty VERSIONS; then echo "::error::a -dirty build"; exit 1; fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-binaries
+          path: dist
+          retention-days: 3
+          if-no-files-found: error
+      - name: Check the hook client in a fresh home
+        run: |
+          h="$(mktemp -d)"
+          d="$h/.anti-hall/ah-engine"
+          mkdir -p "$d/bin" "$h/proj"
+          git -C "$h/proj" init -q
+          cp dist/ah-engine dist/ah-hook "$d/bin/"
+          stop_scratch() {
+            while read -r pid; do kill -TERM "$pid" || true; done < <(pgrep -f "^$d/bin/ah-engine " || true)
+          }
+          trap stop_scratch EXIT
+          check_hook() {
+            code=0
+            printf '{"hook_event_name":"PreToolUse","session_id":"scratch","cwd":"%s","tool_name":"Bash","tool_input":{"command":"%s"}}' "$h/proj" "$1" |
+              env -i HOME="$h" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" CLAUDE_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins/anti-hall" CLAUDE_CODE_ENTRYPOINT=cli "$d/bin/ah-hook" PreToolUse >"$h/out" 2>"$h/err" || code=$?
+            echo "exit $code for: $1"
+            head -c 400 "$h/out"; head -c 400 "$h/err"; echo
+            test "$code" = "$2"
+          }
+          for _ in 1 2 3; do check_hook "ls" 0; sleep 3; done
+          check_hook "git push --force origin main" 2
+          check_hook "ls -la" 0
+          check_hook "git push --force origin main" 2
+          env -i HOME="$h" PATH="$PATH" "$d/bin/ah-engine" status
+          grep '"kind":"hook_client"' "$d/hook-attempts.ndjson" | tail -8 | cut -c1-400
