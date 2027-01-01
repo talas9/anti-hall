@@ -7,7 +7,14 @@ permissions:
 jobs:
   run:
     runs-on: macos-latest
-    timeout-minutes: 180
+    timeout-minutes: 330
+    env:
+      AH_HOOK_BIN: ${{ github.workspace }}/ah-launcher/target/release/ah-hook
+      AH_LAUNCHER_BIN: ${{ github.workspace }}/ah-launcher/target/release/ah-hook
+      AH_ENGINE_SCRIPT_TIME_MS: "2000"
+      AH_TEST_TIME_SCALE: "3"
+      AH_GOLDEN_ALL: "1"
+      AH_TEST_CARGO_PROFILE: ci-test
     defaults:
       run:
         working-directory: ah-engine
@@ -15,60 +22,74 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup show active-toolchain || rustup toolchain install
+      - run: git fetch --no-tags --depth=1 origin tag v0.308.0
+      - run: rustup show active-toolchain || rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: ah-engine
+          workspaces: |
+            ah-engine
+            ah-launcher
+          shared-key: engine-${{ runner.os }}
           save-if: false
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest@0.9.146
+      - working-directory: ah-launcher
+        run: cargo build --release --locked
       - name: Regenerate
         run: |
-          cargo run -q --bin ah-regen
+          for i in 1 2 3; do cargo run -q --locked --profile ci-test --bin ah-regen; done
       - name: Collect changed files
+        if: always()
         working-directory: .
         run: |
           mkdir -p "$RUNNER_TEMP/out/tree"
-          git status --porcelain --untracked-files=all | tee "$RUNNER_TEMP/out/changed.txt"
-          git status --porcelain --untracked-files=all | cut -c4- | while read -r f; do
-            mkdir -p "$RUNNER_TEMP/out/tree/$(dirname "$f")"
-            cp "$f" "$RUNNER_TEMP/out/tree/$f"
-          done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          git add -A
+          git diff --cached --name-status | tee "$RUNNER_TEMP/out/changed.txt"
+          git diff --cached --name-only --diff-filter=d -z | xargs -0 -I{} rsync -R {} "$RUNNER_TEMP/out/tree/"
+          git reset -q
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
         with:
           name: regen
           path: ${{ runner.temp }}/out
+          include-hidden-files: true
           retention-days: 3
       - name: Generated files and format are current
         if: always()
         run: |
-          cargo run -q --bin ah-regen -- --check
+          cargo run -q --locked --profile ci-test --bin ah-regen -- --check
           cargo fmt --all --check
-      - name: Clippy
-        if: always()
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Unit tests
+      - name: Whole pack (test.sh)
         if: always()
         run: |
-          cargo test -p ah-core procwatch::table
-          cargo test -p ah-daemon schedule::
-      - name: Targeted integration tests
-        if: always()
-        run: >-
-          cargo test --test it -- procwatch_sweep:: schedule:: no_hardcoded_tunables:: defaults_keys::
-          defaults_schema_keys:: docs_coverage:: reference:: settings_descriptors:: settings_overflow:: mem_reload::
-      - name: New and touched tests, twice more
+          set -o pipefail
+          ./test.sh --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: Pack without clippy (only when clippy stopped test.sh)
         if: always()
         run: |
-          for i in 2 3; do cargo test --test it -- procwatch_sweep:: schedule:: mem_reload::; done
+          set -o pipefail
+          if grep -q 'Summary \[' "$RUNNER_TEMP/test.log"; then echo "not needed"; exit 0; fi
+          cargo nextest run --cargo-profile ci-test --profile ci --workspace --no-fail-fast 2>&1 | tee -a "$RUNNER_TEMP/test.log"
+      - name: New and touched tests, three rounds
+        if: always()
+        run: |
+          rc=0
+          for i in 1 2 3; do
+            echo "== round $i"
+            cargo nextest run --cargo-profile ci-test --profile ci --test it --no-fail-fast -E 'test(/^(procwatch_sweep|schedule|mem_reload)::/)' || rc=1
+          done
+          exit $rc
       - name: CPU of one thread_watch run
         if: always()
         run: |
-          cargo build -q --release --bin ah-engine
+          cargo build -q --locked --profile ci-test --bin ah-engine
           d=$(mktemp -d /tmp/tw.XXXXXX)
           mkdir -p "$d/home" "$d/eng"
           echo '{"version":1,"rules":[]}' > "$d/rules.json"
           export HOME="$d/home" AH_ENGINE_DIR="$d/eng" AH_ENGINE_RULES="$d/rules.json" AH_ENGINE_NOSPAWN=1
           export AH_ENGINE_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins/anti-hall"
-          bin="$PWD/target/release/ah-engine"
+          bin="$PWD/target/ci-test/ah-engine"
           measure() { for i in $(seq 1 20); do "$bin" schedule run thread_watch --json; echo; done; }
           run_daemon() { "$bin" serve >"$d/serve.log" 2>&1 & daemon=$!; sleep 5; }
           echo "processes: $(ps -ax | wc -l)"
@@ -107,11 +128,24 @@ jobs:
               src = src.replace(old, new)
           open(sys.argv[1], "w").write(src)
           PY
-          if ! cargo test -q --test it -- procwatch_sweep:: > "$RUNNER_TEMP/c.log" 2>&1; then echo "baseline is red: no counter-runs"; tail -40 "$RUNNER_TEMP/c.log"; exit 1; fi
+          t() { cargo nextest run --cargo-profile ci-test --profile ci --test it --no-fail-fast -E 'test(/^procwatch_sweep::/)' > "$RUNNER_TEMP/c.log" 2>&1; }
+          if ! t; then echo "baseline is red: no counter-runs"; tail -40 "$RUNNER_TEMP/c.log"; exit 1; fi
           for c in own protected agent-itself unreadable unmarked report-mode changed-command start-time still-over cap; do
             if ! python3 -I "$RUNNER_TEMP/counter.py" "$f" "$c"; then echo "COUNTER $c: NOT APPLIED"; continue; fi
-            if cargo test -q --test it -- procwatch_sweep:: > "$RUNNER_TEMP/c.log" 2>&1; then r="STILL PASSES"; elif grep -q 'test result: FAILED' "$RUNNER_TEMP/c.log"; then r="fails"; else r="DID NOT BUILD"; tail -20 "$RUNNER_TEMP/c.log"; fi
+            if t; then r="STILL PASSES"; elif grep -q 'Summary \[' "$RUNNER_TEMP/c.log"; then r="fails"; else r="DID NOT BUILD"; tail -20 "$RUNNER_TEMP/c.log"; fi
             echo "COUNTER $c: $r"
-            grep -E '^    procwatch_sweep::' "$RUNNER_TEMP/c.log" || true
+            grep -E '^ *(FAIL|TIMEOUT) ' "$RUNNER_TEMP/c.log" | sort -u || true
             git checkout -q -- "$f"
           done
+      - name: The failed tests on dev
+        if: always()
+        run: |
+          grep -E '^ *(FAIL|TIMEOUT) ' "$RUNNER_TEMP/test.log" | awk '{print $NF}' | sort -u > "$RUNNER_TEMP/red.txt" || true
+          echo "== red on this branch"; cat "$RUNNER_TEMP/red.txt"
+          [ -s "$RUNNER_TEMP/red.txt" ] || exit 0
+          expr=$(sed 's/.*/test(=&)/' "$RUNNER_TEMP/red.txt" | paste -sd'|' -)
+          git fetch --no-tags --depth=1 origin 9c29a1d61ba54b9faad05e220332c062b83d4f6f
+          git worktree add -q "$RUNNER_TEMP/dev" FETCH_HEAD
+          cd "$RUNNER_TEMP/dev/ah-engine"
+          echo "== the same tests on dev"
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/ah-engine/target" cargo nextest run --locked --workspace --cargo-profile ci-test --profile ci --no-fail-fast -E "$expr"
