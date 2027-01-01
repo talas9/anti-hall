@@ -413,6 +413,8 @@ fn record(r: &Rig) -> Vec<u8> {
 /// `update --from-local <empty> --tree <tree> --engine-bin <this build> --check --json` under `env`, with no plugin root named.
 fn update(r: &Rig, tree: &Path, extra: &[&str], env: &[(&str, &str)]) -> (i32, String, String) {
     let l = &r.installed;
+    // a shipped engine ignores this HOME for the install record and would write the live one (T-1243)
+    assert_eq!(BIN, env!("CARGO_BIN_EXE_ah-engine"), "only this test build may run here");
     let out = crate::common::engine_command(BIN)
         // the point of this file: no plugin root is named, so the engine must fall back to the installed plugin
         .env_remove("AH_ENGINE_PLUGIN_ROOT")

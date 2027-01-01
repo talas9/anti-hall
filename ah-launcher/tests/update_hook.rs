@@ -584,6 +584,21 @@ fn real_previous_release_engine(e: &Env) -> PathBuf {
             "historical engine fixture missing: {}",
             path.display()
         );
+        // a later release takes its record directory from the user database, whatever HOME says: it would write the live one (T-1243)
+        let out = Command::new(&path)
+            .arg("version")
+            .env_clear()
+            .env("HOME", &e.home)
+            .env("AH_ENGINE_PLUGIN_ROOT", &e.root)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let version = text.split_whitespace().last().unwrap_or_default();
+        assert_eq!(
+            version.split('+').next(),
+            Some("0.3.41"),
+            "AH_TEST_RELEASE_ENGINE must be the engine of v0.308.0, not {version:?}"
+        );
         return path;
     }
     let build = e.path("release-engine-build");

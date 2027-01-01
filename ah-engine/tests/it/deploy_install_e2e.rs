@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
+/// The engine version of the v0.308.0 release tag.
+const RELEASE_ENGINE_VERSION: &str = "0.3.41";
 const OLD_BINARY: &str = "#!/bin/sh\necho 0.0.1\n";
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -50,6 +52,11 @@ fn release_engine() -> &'static Path {
             if let Some(path) = std::env::var_os("AH_TEST_RELEASE_ENGINE") {
                 let path = PathBuf::from(path);
                 assert!(path.is_file(), "release engine fixture missing: {}", path.display());
+                // a later release takes its record directory from the user database, whatever HOME says: it would write the live one
+                let out = common::engine_command(&path).arg("version").output().unwrap();
+                let text = String::from_utf8_lossy(&out.stdout);
+                let version = text.split_whitespace().last().unwrap_or_default();
+                assert_eq!(version.split('+').next(), Some(RELEASE_ENGINE_VERSION), "AH_TEST_RELEASE_ENGINE must be the engine of v0.308.0, not {version:?}");
                 return path;
             }
             // Local validation supplies the queue-built binary. Other callers build the exact archived release once.
@@ -137,6 +144,9 @@ impl Lab {
 
     /// [`Lab::command`] for another program (the deploy script).
     fn command_for(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        // a shipped engine ignores the lab's HOME for the install record and would write the live one (T-1243)
+        let program = program.as_ref();
+        assert!(program == "sh" || program == env!("CARGO_BIN_EXE_ah-engine"), "only this test build may run here: {}", program.display());
         let mut cmd = crate::common::engine_command(program);
         cmd.current_dir(&self.top)
             .env("HOME", &self.home)

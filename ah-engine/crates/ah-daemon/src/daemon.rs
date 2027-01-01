@@ -1400,11 +1400,28 @@ fn owner_force_notice_failed(why: &str, cwd: &str) {
     crate::health::log_event(defaults::text("owner_force.log_kind"), defaults::text("owner_force.code_notice_failed"), &detail);
 }
 
+/// Whose mailbox gets the notice of a grant: the account's home, or why nobody's (T-1245). A daemon beside the account's own engine
+/// ([`paths::other_engine`]) posts nothing there; one whose state directory was moved for good is the account's only engine and does.
+/// `forbidden` is the real home in a test build, which never posts into it.
+fn notice_home(home: Option<std::path::PathBuf>, forbidden: Option<&Path>, owner: &Path, state: &Path) -> Result<std::path::PathBuf, String> {
+    let home = home.ok_or_else(|| defaults::text("owner_force.notice_no_home").to_string())?;
+    if forbidden.is_some_and(|f| same_path(f, &home)) {
+        return Err(defaults::text("owner_force.notice_test_build").to_string());
+    }
+    match paths::other_engine(owner, state) {
+        Some(engine) => Err(defaults::render("owner_force.notice_other_engine", &[("state", &state.display()), ("engine", &engine.display())])),
+        None => Ok(home),
+    }
+}
+
 /// Owner force: post an audit line to the owner's mailbox (`owner_force.notice_to`) in the mesh store of `cwd`'s project, as the
 /// engine. Best effort: the engine log line is already written; every way it can fail is logged (`owner_force.code_notice_failed`).
 fn owner_force_notice(cwd: &str, body: &str) {
-    let Some(home) = crate::limits::passwd_home().map(std::path::PathBuf::from) else {
-        return owner_force_notice_failed(defaults::text("owner_force.notice_no_home"), cwd);
+    let owner = crate::bootstrap::owner_state_dir().unwrap_or_else(paths::dir);
+    let real = crate::bootstrap::TEST_BUILD.then(real_home).flatten();
+    let home = match notice_home(crate::bootstrap::owner_home(), real.as_deref(), &owner, &paths::dir()) {
+        Ok(home) => home,
+        Err(why) => return owner_force_notice_failed(&why, cwd),
     };
     let env: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let inv = crate::meshw::common::Inv {
@@ -3465,6 +3482,24 @@ mod overload_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T-1245: the notice of a grant goes to the account's mailbox from the account's own daemon and from one moved for good, never from
+    /// a daemon beside the account's engine, and never from a test build into the real home.
+    #[test]
+    fn a_scratch_daemon_never_posts_a_grant_notice_into_the_accounts_mailbox() {
+        let lab = crate::testtmp::path(format!("ah-notice-home-{}", std::process::id()));
+        let (home, owner, other) = (lab.join("home"), lab.join("home/state"), lab.join("other"));
+        let bin = owner.join(defaults::text("rollback.bin_dir"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let ask = |forbidden: Option<&Path>, state: &Path| notice_home(Some(home.clone()), forbidden, &owner, state);
+        assert_eq!(ask(None, &other), Ok(home.clone()), "moved for good");
+        std::fs::write(bin.join(defaults::text("rollback.bin_name")), "").unwrap();
+        assert_eq!(ask(None, &owner), Ok(home.clone()), "the account's own daemon");
+        assert!(ask(None, &other).is_err_and(|why| why.contains(&bin.display().to_string())), "a scratch daemon names the other engine");
+        assert!(ask(Some(&home), &owner).is_err(), "a test build and the real home");
+        assert!(notice_home(None, None, &owner, &owner).is_err(), "no home");
+    }
 
     #[test]
     fn answer_backpressure_waits_for_the_client_to_drain_the_socket() {
