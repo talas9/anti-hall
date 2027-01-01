@@ -181,8 +181,14 @@ impl<'de> Visitor<'de> for RolloutFields {
                 }
                 (Self::Payload, "output") => {
                     let output: Value = fields.next_value()?;
-                    let task = output.as_str().and_then(|s| serde_json::from_str::<TaskReply>(s).ok()).and_then(|reply| reply.task_name);
-                    Value::String(if task.is_some_and(truthy) { r#"{"task_name":true}"# } else { "{}" }.into())
+                    // Match JSON.parse's last-key behavior. An undecodable reply
+                    // cannot prove that a pending spawn failed.
+                    let task = match output.as_str() {
+                        Some(s) => serde_json::from_str::<Value>(s)
+                            .map_or(true, |reply| reply.get("task_name").is_some_and(truthy)),
+                        None => output.is_array(),
+                    };
+                    Value::String(if task { r#"{"task_name":true}"# } else { "{}" }.into())
                 }
                 (Self::Payload, "message") => {
                     let message: String = fields.next_value()?;
@@ -209,15 +215,10 @@ impl<'de> Visitor<'de> for RolloutFields {
     }
 }
 
-#[derive(serde::Deserialize)]
-struct TaskReply {
-    task_name: Option<Value>,
-}
-
-fn truthy(value: Value) -> bool {
+fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
-        Value::Bool(b) => b,
+        Value::Bool(b) => *b,
         Value::String(s) => !s.is_empty(),
         Value::Number(n) => n.as_f64() != Some(0.0),
         _ => true,

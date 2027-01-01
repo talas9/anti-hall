@@ -1998,6 +1998,12 @@ mod full_line_tests {
                 "type": "item_completed", "item": { "type": "FileChange", "changes": { "src.rs": { "move_path": "new.rs" } } }
             }})),
         );
+        assert_eq!(
+            scan(&format!(r#"{{"type":"response_item","payload":{{"type":"function_call_output","call_id":"spawn","discard":"{big}","output":"{{\"task_name\":null,\"task_name\":\"worker\"}}"}}}}"#)),
+            Some(json!({ "type": "response_item", "payload": {
+                "type": "function_call_output", "call_id": "spawn", "output": r#"{"task_name":true}"#
+            }})),
+        );
         assert_eq!(scan(&format!(r#"{{"type":"unknown","payload":{{"output":"{big}"}}}}"#)), None);
         assert_eq!(scan(&format!(r#"{{"type":"event_msg","payload":{{"type":"token_count","output":"{big}"}}"#)), None);
         let invalid = format!(r#"{{"type":"event_msg","payload":{{"type":"token_count","discard":"{big}!"}}}}"#);
