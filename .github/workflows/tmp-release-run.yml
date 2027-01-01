@@ -1,0 +1,173 @@
+name: tmp release run
+on:
+  push:
+    branches: [tmp/rel-run]
+permissions:
+  contents: read
+env:
+  FINAL: 2a1cfb3443cab4adb08445887a7c81571bfcda50
+  TRIPLE: aarch64-apple-darwin
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.FINAL }}
+      - name: Toolchain
+        working-directory: ah-engine
+        run: |
+          rustup show active-toolchain || rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          rustup target add "$TRIPLE"
+      - name: Build
+        working-directory: ah-engine
+        run: scripts/build.sh --target "$TRIPLE"
+      - name: Toolchain (ah-hook)
+        working-directory: ah-launcher
+        run: |
+          rustup show active-toolchain || rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          rustup target add "$TRIPLE"
+      - name: Build ah-hook
+        working-directory: ah-launcher
+        run: RUSTFLAGS="--remap-path-prefix=$PWD=. --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" cargo build --release --locked --target "$TRIPLE"
+      - name: Collect
+        run: |
+          mkdir dist
+          cp "ah-engine/target/$TRIPLE/release/ah-engine" "ah-launcher/target/$TRIPLE/release/ah-hook" dist/
+          cd dist
+          shasum -a 256 ah-engine ah-hook | tee SHA256SUMS
+          file ah-engine ah-hook | tee FILE
+          { ./ah-engine version; strings ah-hook | grep -oE '0\.3\.9\+[0-9a-zA-Z.-]+' | sort -u; git -C .. status --porcelain --untracked-files=no | head; git -C .. rev-parse HEAD; } | tee VERSIONS
+          if grep -q dirty VERSIONS; then echo "::error::a -dirty build"; exit 1; fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-binaries
+          path: dist
+          retention-days: 3
+          if-no-files-found: error
+      - name: Scratch check of the release engine with the release client
+        if: always()
+        run: |
+          set +e
+          h="$(mktemp -d)"; d="$h/.anti-hall/ah-engine"; mkdir -p "$d/bin" "$h/proj"; git -C "$h/proj" init -q
+          cp dist/ah-engine dist/ah-hook "$d/bin/"
+          call() {
+            printf '{"hook_event_name":"PreToolUse","session_id":"scratch","cwd":"%s","tool_name":"Bash","tool_input":{"command":"%s"}}' "$h/proj" "$1" |
+              env -i HOME="$h" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" CLAUDE_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins/anti-hall" CLAUDE_CODE_ENTRYPOINT=cli "$d/bin/ah-hook" PreToolUse >"$h/out" 2>"$h/err"
+            echo "exit $? for: $1"; head -c 500 "$h/out"; echo; head -c 500 "$h/err"; echo
+          }
+          for i in 1 2 3; do call "ls"; sleep 3; done
+          call "git push --force origin main"
+          call "ls -la"
+          call "git push --force origin main"
+          echo "--- engine"; env -i HOME="$h" PATH="$PATH" "$d/bin/ah-engine" status | head -20
+          echo "--- attempts"; grep '"kind":"hook_client"' "$d/hook-attempts.ndjson" | tail -8 | cut -c1-400
+          echo "--- log"; tail -15 "$d/ah-engine.log" | cut -c1-300
+          pkill -f "$d/bin/ah-engine" || true
+
+  lint:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.FINAL }}
+      - working-directory: ah-engine
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ah-engine
+          save-if: false
+      - name: Formatting
+        working-directory: ah-engine
+        run: cargo fmt --all --check
+      - name: Generated files
+        working-directory: ah-engine
+        run: cargo run -q --locked --bin ah-regen -- --check
+      - name: Clippy
+        if: always()
+        working-directory: ah-engine
+        run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - name: Clippy and tests of the client
+        if: always()
+        working-directory: ah-launcher
+        run: |
+          git fetch --no-tags --depth=1 origin tag v0.308.0
+          cargo clippy --locked --all-targets -- -D warnings
+          ./test.sh
+
+  pack:
+    runs-on: macos-latest
+    timeout-minutes: 180
+    env:
+      AH_HOOK_BIN: ${{ github.workspace }}/ah-launcher/target/release/ah-hook
+      AH_LAUNCHER_BIN: ${{ github.workspace }}/ah-launcher/target/release/ah-hook
+      AH_ENGINE_SCRIPT_TIME_MS: "2000"
+      AH_TEST_TIME_SCALE: "3"
+      AH_TEST_CARGO_PROFILE: ci-test
+      AH_GOLDEN_ALL: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.FINAL }}
+      - run: git fetch --no-tags --depth=1 origin tag v0.308.0
+      - working-directory: ah-engine
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            ah-engine
+            ah-launcher
+          shared-key: engine-${{ runner.os }}
+          save-if: false
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest@0.9.146
+      - working-directory: ah-launcher
+        run: cargo build --release --locked
+      - working-directory: ah-engine
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Whole pack (the suites of test.sh)
+        working-directory: ah-engine
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          set -o pipefail
+          cargo nextest run --locked --workspace --cargo-profile ci-test --profile ci --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/out/tests.txt" | grep -E '^ *(FAIL|TIMEOUT|Summary|error)'
+      - name: Doctest and shell checks
+        if: always()
+        working-directory: ah-engine
+        run: |
+          rc=0
+          cargo test --locked --profile ci-test --workspace --doc || rc=1
+          for t in plugin-dir-limits wrapper bootstrap; do echo "== $t"; sh "tests/$t.sh" || rc=1; done
+          exit $rc
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: tests
+          path: ${{ runner.temp }}/out
+          retention-days: 3
+
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The Node suite, this commit and dev
+        run: |
+          node --version
+          for ref in "$FINAL" 9c29a1d61ba54b9faad05e220332c062b83d4f6f; do
+            git checkout -q "$ref"
+            node --test --test-reporter=tap > "$RUNNER_TEMP/t.txt" 2>&1 || true
+            echo "== $ref"; grep -E '^# (tests|pass|fail) ' "$RUNNER_TEMP/t.txt"; grep -E '^ *not ok' "$RUNNER_TEMP/t.txt" | sort -u | cut -c1-200 | tee "$RUNNER_TEMP/$ref.txt"
+          done
+          echo "== only on this commit"
+          comm -23 <(sed 's/not ok [0-9]*/not ok/' "$RUNNER_TEMP/$FINAL.txt" | sort -u) <(sed 's/not ok [0-9]*/not ok/' "$RUNNER_TEMP/9c29a1d61ba54b9faad05e220332c062b83d4f6f.txt" | sort -u) | tee "$RUNNER_TEMP/new.txt"
+          test ! -s "$RUNNER_TEMP/new.txt"
