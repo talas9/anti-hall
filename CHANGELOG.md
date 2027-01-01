@@ -6,6 +6,12 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.318.1
+
+Engine 0.3.73 ships with hook client 0.3.9.
+
+Codex chats clear after a completed handover, including when the handover turn’s closing event arrives after the clear was queued. The rollout check uses bounded memory and keeps the chat if newer activity appears. (T-1269, #1601)
+
 ## 0.318.0
 
 Engine 0.3.72 ships with hook client 0.3.9.
