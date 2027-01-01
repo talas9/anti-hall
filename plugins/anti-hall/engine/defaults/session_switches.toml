@@ -151,11 +151,11 @@ doc = "One-line description of the switch-notice check in the generated referenc
 value = "Report guard switch changes. Run by the dispatcher on UserPromptSubmit and PreToolUse (an engine-only dispatch row): tells the agent one short line when the session-wide switches change (spawn-usage stop, limit conserve, a guard skip set or expired in skip.json), once per state. Switch guards.upfrontNotice."
 
 [standdown.spawn_setting]
-doc = "Detect or override host spawn capability. Host spawn capability: auto uses the request's tools or standdown.hosts; on/off is an explicit capability override. Codex hooks do not advertise native agent tools, so auto stands down unless the host supplies its tools. Claude defaults to Agent/Task availability. Applies to Claude and Codex."
+doc = "Detect or override host spawn capability. Host spawn capability: auto recognizes Orca worker-start, the request's tools or standdown.hosts; on/off is an explicit capability override. Outside Orca, Codex stands down unless the host advertises agent tools. Claude defaults to Agent/Task availability. Applies to Claude and Codex."
 value = { section = "guards", key = "agentSpawnAvailable", type = "enum", values = ["auto", "on", "off"], env = "ANTIHALL_AGENT_SPAWN_AVAILABLE", option = "", default = "auto" }
 
 [standdown.hosts]
-doc = "Host spawn tools and capability fallback when no tool inventory is advertised. Codex must advertise its native tool or explicitly enable guards.agentSpawnAvailable; its hook payload alone does not establish tool availability."
+doc = "Host spawn tools and capability fallback when no tool inventory is advertised. Outside Orca, Codex must advertise its native tool or explicitly enable guards.agentSpawnAvailable; its hook payload alone does not establish tool availability."
 value = { claude = { tools = ["Agent", "Task"], default_available = true }, codex = { tools = ["spawn_agent", "collaborationspawn_agent", "collaboration.spawn_agent"], default_available = false } }
 
 [standdown.codex_host]
