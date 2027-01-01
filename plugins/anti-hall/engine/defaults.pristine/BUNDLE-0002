@@ -2348,7 +2348,7 @@ doc = "Canonical Claude session UUID, also used after terminal clear."
 value = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 |AH-END
 |AH-ENTRY-0
-cm_workers.toml	20189	e461d622e748cad4185c39fe13e7f372270125ece2138a2cc018f6306e92252a
+cm_workers.toml	20428	b2863077f436968d8caf46c74c03e8faa27adced53641365e6c9cb69f51264b5
 # Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own git worktree. One JSON record per
 # worker lives under `<home>/<mesh_write.dir_anti_hall>/<cm.state_dir>/<id>.json`; the record's clone path is what keys the
 # worker onto the mesh as a child, so a standalone clone that is really a Code Mode worker is never taken for the Primary of
@@ -2466,6 +2466,14 @@ value = "--name"
 doc = "Flag choosing the worker's model."
 value = "--model"
 
+[cm.flag_effort]
+doc = "Flag choosing the worker's reasoning effort."
+value = "--effort"
+
+[cm.default_effort]
+doc = "Effort used when a caller is explicitly allowed to omit it."
+value = "medium"
+
 [cm.flag_base]
 doc = "Flag naming the git ref the worker's checkout starts from."
 value = "--base"
@@ -2503,8 +2511,8 @@ doc = "Fields of the host's workspace record that identify one checkout instance
 value = ["identity.key", "instanceId", "id"]
 
 [cm.command]
-doc = "The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}."
-value = "/bin/bash -p -c 'for key in \"${!CLAUDE@}\"; do [[ $key == CLAUDE_CONFIG_DIR ]] || unset \"$key\" || exit 1; done; unset ORCA_AGENT_SESSION_ID ORCA_STRUCTURED_SESSION && exec \"$@\"' worker /usr/bin/env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --session-id {uuid} -n {name} --permission-mode {mode} 'Follow your Code Mode worker instructions. Report ready by heartbeat and check your mesh inbox.'"
+doc = "The command typed into the worker's terminal. {env_worker}, {id}, {model}, {effort}, {uuid}, {name}, {mode}."
+value = "/bin/bash -p -c 'for key in \"${!CLAUDE@}\"; do [[ $key == CLAUDE_CONFIG_DIR ]] || unset \"$key\" || exit 1; done; unset ORCA_AGENT_SESSION_ID ORCA_STRUCTURED_SESSION && exec \"$@\"' worker /usr/bin/env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --effort {effort} --session-id {uuid} -n {name} --permission-mode {mode} 'Follow your Code Mode worker instructions. Report ready by heartbeat and check your mesh inbox.'"
 
 [cm.status_true_fields]
 doc = "Fields of the host status that must be true before a spawn."
@@ -2592,7 +2600,7 @@ value = "Stop request: finish your current step, commit your work, answer with w
 
 [cm.msg_spawn_usage]
 doc = "Usage of `agents spawn`."
-value = "usage: ah-engine agents spawn --code-mode [--name N] [--model M] [--base REF] [--text TASK | --task-file F]"
+value = "usage: ah-engine agents spawn --code-mode [--name N] [--model M --effort LEVEL] [--base REF] [--text TASK | --task-file F]"
 
 [cm.msg_stop_usage]
 doc = "Usage of `agents stop`."

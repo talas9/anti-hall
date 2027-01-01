@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	112610	82572608b731548a59985f85eb7f27fa63e7d09420c044d013dab4680a8374fb
+dispatch.toml	112894	3896d05129f30bc618f36b2fd32f57228631a5cf4cd72f9d429d37b93d70a37f
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -686,6 +686,7 @@ value = [
   { id = "swarm-guard#2", matcher = "Task", timeout = 10, check = "swarm-guard" },
   { id = "swarm-guard-workflow", matcher = "Workflow", timeout = 10, check = "swarm-guard" },
   { id = "swarm-guard-create", matcher = "Bash", timeout = 10, check = "swarm-guard" },
+  { id = "model-routing-worker-start", matcher = "Bash", timeout = 10, check = "model-routing" },
   { id = "phase-tracker#2", matcher = "Task", timeout = 10, check = "phase-tracker" },
   { id = "task-pair-guard", matcher = "Agent|Task", timeout = 10, check = "task-pair-guard" },
   { id = "orch-on-spawn", matcher = "Agent|Task|Workflow", timeout = 10, check = "orch-on-spawn" },
@@ -827,6 +828,8 @@ value = [
   { id = "compact-declaration-guard", matcher = "Bash", timeout = 10, check = "compact-declaration-guard" },
   { id = "orch-on-spawn", matcher = "^(?:collaboration[.]?)?spawn_agent$", timeout = 10, check = "orch-on-spawn" },
   { id = "swarm-guard", matcher = "^(?:collaboration[.]?)?spawn_agent$", timeout = 10, check = "swarm-guard" },
+  { id = "swarm-guard-create", matcher = "Bash", timeout = 10, check = "swarm-guard" },
+  { id = "model-routing-worker-start", matcher = "Bash", timeout = 10, check = "model-routing" },
   { id = "api-guard", matcher = "apply_patch|Bash", timeout = 45, check = "api-guard" },
   { id = "ship-it-guard", matcher = "apply_patch|Bash", timeout = 10, check = "ship-it-guard" },
   { id = "edit-guard", matcher = "apply_patch", timeout = 10, check = "edit-guard" },
