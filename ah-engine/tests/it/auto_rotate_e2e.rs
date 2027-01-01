@@ -626,7 +626,7 @@ fn a_disabled_install_reads_no_transcript() {
     let helper_fs: Vec<&str> = helper.match_indices("ah.fs.").map(|(i, _)| &helper[i..]).collect();
     assert!(!helper_fs.is_empty() && helper_fs.iter().all(|c| c.starts_with("ah.fs.mtimeMs(")), "readingPredates reads more than the transcript's mtime");
     let request = body("function arRequest(", "\n}\n");
-    assert!(request.starts_with("function arRequest(p, tp, lines)") && !request.contains("tailLines"), "arRequest reads its own tail");
+    assert!(request.starts_with("function arRequest(p, tp, lines, attempt)") && !request.contains("tailLines"), "arRequest reads its own tail");
     let headless = decide.find("arHeadless(").unwrap();
     assert!(headless < decide.find("arRequest(").unwrap() && headless < decide.find("arCancel(").unwrap(), "the headless test must precede every acting call");
 }
@@ -2946,17 +2946,22 @@ fn orca_codex_failed_spawn_and_aborted_helper_do_not_hold_the_chat() {
     let id = "11111111-2222-7333-8444-555555555555";
     let child = e.rollout(id, "orca_desktop", json!({"subagent":{"thread_spawn":{"parent_thread_id":SID}}}), 0);
     append_codex(&child, &[json!({"type":"task_started","turn_id":"c"}), json!({"type":"turn_aborted","reason":"interrupted","turn_id":"c"})]);
-    append_codex(
-        &path,
-        &[
+    let lead_rows = |output: &str| {
+        [
             json!({"type":"function_call","name":"spawn_agent","call_id":"a","arguments":"{}"}),
-            json!({"type":"function_call_output","call_id":"a","output":"collab spawn failed: agent thread limit reached"}),
+            json!({"type":"function_call_output","call_id":"a","output":output}),
             json!({"type":"item_completed","thread_id":SID,"item":{"type":"SubAgentActivity","kind":"started","agent_thread_id":id,"agent_path":"/root/x"}}),
             json!({"type":"turn_aborted","turn_id":"t","reason":"interrupted"}),
-        ],
-    );
-    e.codex_hook("Stop", SID, &path, json!({}));
-    assert!(e.request_path().exists());
+        ]
+    };
+    let initial_rollout = std::fs::read(&path).unwrap();
+    append_codex(&path, &lead_rows("collab spawn failed: agent thread limit reached"));
+    let out = e.codex_hook("Stop", SID, &path, json!({}));
+    assert!(!e.request_path().exists(), "unreadable spawn reply allowed a clear: {out}");
+    std::fs::write(&path, initial_rollout).unwrap();
+    append_codex(&path, &lead_rows(r#"{"task_name":null,"error":"agent thread limit reached"}"#));
+    let out = e.codex_hook("Stop", SID, &path, json!({}));
+    assert!(e.request_path().exists(), "structured spawn failure and aborted helper held the clear: {out}");
 }
 
 #[test]
