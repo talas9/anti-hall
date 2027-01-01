@@ -1015,6 +1015,247 @@ fn a_block_answered_before_the_hard_deadline_still_blocks() {
     assert_eq!((o.code, o.err.as_str()), (2, "REFUSED"), "{}", env.log());
 }
 
+/// Settings of the late-answer tests: the engine is past its hard deadline at 1.2 s and gets the usual short grace. No cold
+/// start: its kick would run the fake engine once more, without a done mark.
+const LATE: &[(&str, &str)] = &[
+    ("AH_ENGINE_NOSPAWN", "1"),
+    ("AH_HOOK_TIMEOUT_MS", "800"),
+    ("AH_ENGINE_SLOW_FALLBACK_MAX_MS", "1200"),
+];
+const PUSH: &[u8] = b"{\"session_id\":\"s-1\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push --force origin main\"}}";
+
+/// T-1236: the engine writes its exit code into the done mark, so the answer counts although the engine never leaves: a block stays a
+/// block, and an allow is never turned into a hold, not even for a risky command with advice on stderr.
+#[test]
+fn the_exit_code_in_the_done_mark_is_the_answer_of_an_engine_that_never_leaves() {
+    for (name, code, input) in [
+        ("mark-block", 2, PAYLOAD),
+        ("mark-allow", 0, PUSH),
+        ("mark-own-code", 1, PAYLOAD),
+    ] {
+        let env = Env::new(name);
+        let e = engine(
+            &env,
+            &format!("printf TEXT >&2\nprintf {code} >\"$AH_ENGINE_DONE_FILE\"\nexec sleep 60"),
+        );
+        let o = env.run("PreToolUse", input, Some(&e), LATE);
+        assert!(o.ms < 20_000, "{name}: the engine was cut: {}", o.ms);
+        assert_eq!(
+            (o.code, o.err.as_str()),
+            (code, "TEXT"),
+            "{name}: {}",
+            env.log()
+        );
+    }
+}
+
+/// T-1236: an engine that fails after its answer (a panic in the bookkeeping, a signal) does not take the answer back.
+#[test]
+fn a_failure_after_the_done_mark_does_not_take_a_block_back() {
+    for (name, end) in [
+        ("mark-then-defer", "exit 75"),
+        ("mark-then-kill", "kill -9 $$"),
+    ] {
+        let env = Env::new(name);
+        let e = engine(
+            &env,
+            &format!("printf REFUSED >&2\nprintf 2 >\"$AH_ENGINE_DONE_FILE\"\n{end}"),
+        );
+        let o = env.run("PreToolUse", PAYLOAD, Some(&e), &[]);
+        assert_eq!(
+            (o.code, o.err.as_str()),
+            (2, "REFUSED"),
+            "{name}: {}",
+            env.log()
+        );
+    }
+}
+
+/// T-1236: the answer may land between the look at the mark and the TERM of the hard deadline: it is found after the kill.
+#[test]
+fn an_answer_given_while_the_engine_is_being_stopped_still_counts() {
+    let env = Env::new("mark-at-term");
+    let e = engine(
+        &env,
+        ": >\"$AH_ENGINE_WAIT_FILE\"\ntrap 'printf REFUSED >&2; printf 2 >\"$AH_ENGINE_DONE_FILE\"; exec sleep 60' TERM\nwhile :; do sleep 0.05 & wait $!; done",
+    );
+    let mut envs = LATE.to_vec();
+    envs.push(("AH_KILL_GRACE_S", "2"));
+    let o = env.run("PreToolUse", PAYLOAD, Some(&e), &envs);
+    assert_eq!((o.code, o.err.as_str()), (2, "REFUSED"), "{}", env.log());
+}
+
+/// T-1236: a mark without a readable code (an older engine) does not say whether the text on stderr was a block. A risky command is
+/// then held like any call without an answer; a read goes through with the output, and so does a call the engine said nothing about on
+/// stderr: a block by exit code always gives its reason there, and a block in the JSON answer is delivered as it is.
+#[test]
+fn a_done_mark_without_a_code_holds_only_a_risky_call_that_may_have_been_refused() {
+    const DENY: &str = r#"{"hookSpecificOutput":{"permissionDecision":"deny"}}"#;
+    for (name, mark, input, out, err, held) in [
+        ("empty-risky", "", PUSH, "", "TEXT", true),
+        ("odd-risky", "2x", PUSH, "", "TEXT", true),
+        ("big-risky", "900", PUSH, "", "TEXT", true),
+        ("empty-read", "", PAYLOAD, "", "TEXT", false),
+        ("empty-silent", "", PUSH, "", "", false),
+        ("empty-json", "", PUSH, DENY, "", false),
+    ] {
+        let env = Env::new(name);
+        let e = engine(
+            &env,
+            &format!(
+                "printf '{out}'\nprintf '{err}' >&2\nprintf '{mark}' >\"$AH_ENGINE_DONE_FILE\"\nexec sleep 60"
+            ),
+        );
+        let o = env.run("PreToolUse", input, Some(&e), LATE);
+        if held {
+            assert_eq!(o.code, 2, "{name}: {} {}", o.err, env.log());
+            assert!(
+                o.err.starts_with(err) && o.err.contains("too risky"),
+                "{name}: {}",
+                o.err
+            );
+            // the hold says why and what to do about it
+            assert!(
+                o.err.contains("did not finish in time") && o.err.contains("repeat the call"),
+                "{name}: {}",
+                o.err
+            );
+        } else {
+            assert_eq!(
+                (o.code, o.out.as_slice(), o.err.as_str()),
+                (0, out.as_bytes(), err),
+                "{name}: {}",
+                env.log()
+            );
+        }
+    }
+}
+
+/// T-1236: an engine that refused and left something open behind it (a process in its group, or a pipe held by one outside it) is
+/// still a block, with its reason; the log says which of the two it was. Anything but a block is dropped as before.
+#[test]
+fn a_block_of_an_engine_that_leaves_something_open_still_blocks() {
+    const IN_GROUP: &str = "sleep 30 >/dev/null 2>&1 &";
+    // in its own session before the engine leaves, and holding only the engine's stdout
+    const OUTSIDE: &str = "perl -MPOSIX -e 'pipe R, W; if (fork) { close W; <R>; exit 0 } setsid; close STDERR; close R; close W; sleep 3'";
+    for (name, mark, helper, exit, at, code) in [
+        ("group-exit", "", IN_GROUP, 2, "group", 2),
+        ("group-mark", "2", IN_GROUP, 0, "group", 2),
+        ("pipes-exit", "", OUTSIDE, 2, "pipes", 2),
+        ("pipes-mark", "2", OUTSIDE, 0, "pipes", 2),
+        ("group-allow", "0", IN_GROUP, 0, "group", 0),
+        ("pipes-allow", "0", OUTSIDE, 0, "pipes", 0),
+    ] {
+        let env = Env::new(name);
+        let e = engine(
+            &env,
+            &format!(
+                "printf REFUSED >&2\nprintf '{mark}' >\"$AH_ENGINE_DONE_FILE\"\n{helper}\nexit {exit}"
+            ),
+        );
+        let o = env.run(
+            "PreToolUse",
+            PAYLOAD,
+            Some(&e),
+            &[("AH_ENGINE_NOSPAWN", "1"), ("AH_KILL_GRACE_S", "1")],
+        );
+        let log = env.log();
+        assert_eq!(o.code, code, "{name}: {} {log}", o.err);
+        assert!(
+            log.contains(&format!("engine_group_alive event=PreToolUse at={at}")),
+            "{name}: {log}"
+        );
+        if code == 2 {
+            assert_eq!(o.err, "REFUSED", "{name}: {log}");
+        }
+    }
+}
+
+/// A helper in its own session before the engine leaves, which holds the engine's stdout (`STDERR` closed) or its stderr for `secs`.
+fn outside(closed: &str, secs: u32) -> String {
+    format!(
+        "perl -MPOSIX -e 'pipe R, W; if (fork) {{ close W; <R>; exit 0 }} setsid; close {closed}; close R; close W; sleep {secs}'"
+    )
+}
+
+/// T-1236 review: a block whose reason does not arrive (a helper holds the engine's stderr) still says why: a host may take an exit
+/// 2 with nothing on stderr for a broken hook.
+#[test]
+fn a_block_whose_reason_does_not_arrive_still_gives_one() {
+    let held = outside("STDOUT", 3);
+    let both = format!("sleep 30 >/dev/null 2>&1 &\n{held}");
+    for (name, helper, at, input, says) in [
+        ("blank-pipes-risky", &held, "pipes", PUSH, "git-push"),
+        ("blank-group-risky", &both, "group", PUSH, "git-push"),
+        ("blank-pipes", &held, "pipes", PAYLOAD, "fail closed"),
+        ("blank-group", &both, "group", PAYLOAD, "fail closed"),
+    ] {
+        let env = Env::new(name);
+        let e = engine(
+            &env,
+            &format!("printf REFUSED >&2\nprintf 2 >\"$AH_ENGINE_DONE_FILE\"\n{helper}\nexit 2"),
+        );
+        let o = env.run(
+            "PreToolUse",
+            input,
+            Some(&e),
+            &[("AH_ENGINE_NOSPAWN", "1"), ("AH_KILL_GRACE_S", "1")],
+        );
+        let log = env.log();
+        assert!(
+            log.contains(&format!("engine_group_alive event=PreToolUse at={at}")),
+            "{name}: {log}"
+        );
+        assert_eq!(o.code, 2, "{name}: {} {log}", o.err);
+        assert!(o.err.contains(says), "{name}: {:?}", o.err);
+    }
+}
+
+/// T-1236 review: stdout gets the same two drain times as stderr, so a JSON block, a context and the allow of a risky call that end
+/// late are delivered. An allow whose stdout never ends stays held when the call is risky: a JSON block may be in it.
+#[test]
+fn a_late_stdout_is_delivered_within_twice_the_drain_time() {
+    const BLOCK: &str = r#"{"decision":"block","reason":"no"}"#;
+    const CONTEXT: &str =
+        r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"A"}}"#;
+    for (name, event, input, out, drain, code) in [
+        ("late-json-block", "Stop", PAYLOAD, BLOCK, "2000", 0),
+        (
+            "late-context",
+            "UserPromptSubmit",
+            PAYLOAD,
+            CONTEXT,
+            "2000",
+            0,
+        ),
+        ("late-allow-risky", "PreToolUse", PUSH, "", "2000", 0),
+        ("no-end-risky", "PreToolUse", PUSH, "", "100", 2),
+    ] {
+        let env = Env::new(name);
+        env.set("launcher.io_drain_ms", drain);
+        let e = engine(
+            &env,
+            &format!(
+                "printf '{out}'\nprintf 0 >\"$AH_ENGINE_DONE_FILE\"\n{}\nexit 0",
+                outside("STDERR", 3)
+            ),
+        );
+        let o = env.run(event, input, Some(&e), &[("AH_ENGINE_NOSPAWN", "1")]);
+        let log = env.log();
+        assert_eq!(
+            (o.code, String::from_utf8_lossy(&o.out).as_ref()),
+            (code, out),
+            "{name}: {} {log}",
+            o.err
+        );
+        assert_eq!(
+            log.contains("engine_group_alive"),
+            code == 2,
+            "{name}: {log}"
+        );
+    }
+}
+
 /// No marker at all: the call is cut at the budget, and the log line now says how long the launcher had run.
 #[test]
 fn engine_timed_logs_the_wall_time() {

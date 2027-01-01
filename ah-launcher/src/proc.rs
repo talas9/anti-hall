@@ -404,7 +404,8 @@ pub struct Opts<'a> {
     pub wait_file: Option<&'a Path>,
     /// the engine's done mark: it exists from the moment the answer is written until the engine exits, so it also moves the
     /// deadline (the engine drops the wait file only after the done mark is made, so one of the two exists at every instant); a
-    /// child killed with it present has already answered, and its captured output is delivered
+    /// child killed with it present has already answered, and its captured output is delivered. The engine writes its exit code
+    /// into it, which then is the answer however the child ended; the mark of an older engine is empty
     pub done_file: Option<&'a Path>,
     pub slow_max: Duration,
     pub grace: Duration,
@@ -426,9 +427,16 @@ pub enum Run {
         out: Vec<u8>,
         err: Vec<u8>,
         overflow: bool,
+        /// the child was cut after its answer and neither its done mark nor its exit gave a code (`code` is 0 then)
+        no_code: bool,
     },
     TimedOut,
-    GroupAlive,
+    /// `at` says what was still open: `group` (a process of the child's group) or `pipes` (no end of file within twice `drain`).
+    /// `block` is the child's stderr (empty when it did not arrive) when the child had answered with exit 2: still a block.
+    GroupAlive {
+        at: &'static str,
+        block: Option<Vec<u8>>,
+    },
     SpawnFailed {
         errno: Option<i32>,
     },
@@ -444,6 +452,23 @@ fn kill_group(pgid: i32, sig: i32) {
 fn group_alive(pgid: i32) -> bool {
     // SAFETY: signal 0 only probes for existence.
     unsafe { libc::kill(-pgid, 0) == 0 }
+}
+
+/// The exit code the engine wrote into its done mark: digits only, 0 to 255. Anything else, the empty mark of an older engine
+/// and an unreadable file are no code.
+fn mark_code(done: Option<&Path>) -> Option<i32> {
+    let mut head = Vec::new();
+    // one byte more than the longest code, so a longer text is seen as such
+    let file = std::fs::File::open(done?).ok()?;
+    file.take(4).read_to_end(&mut head).ok()?;
+    if head.len() > 3 || !head.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(&head)
+        .ok()?
+        .parse::<u8>()
+        .ok()
+        .map(i32::from)
 }
 
 /// A thread that cannot be started is a failure to report, not a panic.
@@ -720,7 +745,8 @@ pub fn run_child(o: &Opts) -> Run {
     }
     // The answer is already written when the done mark exists: a child that is still not gone at the hard deadline is cut, but
     // what it printed is delivered (with its exit code when it leaves within the grace, else 0) instead of being dropped. It gets no
-    // TERM: that would end it before the exit code, and a block (exit 2) would go through as an allow.
+    // TERM: that would end it before the exit code, and a block (exit 2) would go through as an allow. A child without the mark
+    // gets one, and counts as answered only if a code is in the mark once it is gone: it answered while it was being stopped.
     let mut answered_cut = false;
     let status = match status {
         Some(st) => Some(st),
@@ -733,7 +759,7 @@ pub fn run_child(o: &Opts) -> Run {
             if late.is_err() || group_alive(pgid) {
                 kill_group(pgid, libc::SIGKILL);
             }
-            if !answered {
+            if !answered && mark_code(o.done_file).is_none() {
                 finish(reaper);
                 return Run::TimedOut;
             }
@@ -741,32 +767,53 @@ pub fn run_child(o: &Opts) -> Run {
             late.ok()
         }
     };
+    let mark = mark_code(o.done_file);
     if group_alive(pgid) && (!o.strict_group || answered_cut) {
         kill_group(pgid, libc::SIGKILL);
     } else if group_alive(pgid) {
         // a helper of the engine outlived it in its group: it may still hold the pipes, and its answer is not the engine's
+        let said = mark.or_else(|| match &status {
+            Some(Ok(st)) => st.code(),
+            _ => None,
+        });
         kill_group(pgid, libc::SIGTERM);
         std::thread::sleep(o.grace);
         kill_group(pgid, libc::SIGKILL);
         finish(reaper);
-        return Run::GroupAlive;
+        // the group is dead, so its pipes are at their end; only a block still needs the text
+        let block = (said == Some(2)).then(|| {
+            erx.recv_timeout(o.drain)
+                .map(|(e, _)| e)
+                .unwrap_or_default()
+        });
+        return Run::GroupAlive { at: "group", block };
     }
     finish(reaper);
-    let code = match status {
-        Some(Ok(st)) if answered_cut => st.code().unwrap_or(0),
-        Some(Ok(st)) => st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0)),
-        None if answered_cut => 0,
+    let (code, no_code) = match (mark, status) {
+        (Some(c), _) => (c, false),
+        (None, Some(Ok(st))) if answered_cut => (st.code().unwrap_or(0), st.code().is_none()),
+        (None, Some(Ok(st))) => (
+            st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0)),
+            false,
+        ),
+        (None, None) if answered_cut => (0, true),
         _ => return Run::SpawnFailed { errno: None },
     };
-    let wait = o.drain;
-    let (Ok((out, o1)), Ok((err, o2))) = (orx.recv_timeout(wait), erx.recv_timeout(wait)) else {
-        return Run::GroupAlive;
-    };
-    Run::Exited {
-        code,
-        out,
-        err,
-        overflow: o1 || o2,
+    // one bound for both pipes, twice `drain` in all: late output (a JSON block, a context) is used as long as it lasts
+    let end = Instant::now() + o.drain * 2;
+    let left = || end.saturating_duration_since(Instant::now());
+    match (orx.recv_timeout(left()), erx.recv_timeout(left())) {
+        (Ok((out, o1)), Ok((err, o2))) => Run::Exited {
+            code,
+            out,
+            err,
+            overflow: o1 || o2,
+            no_code,
+        },
+        (_, err) => Run::GroupAlive {
+            at: "pipes",
+            block: (code == 2).then(|| err.map(|(e, _)| e).unwrap_or_default()),
+        },
     }
 }
 

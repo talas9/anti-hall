@@ -347,7 +347,7 @@ fn around(
     if let Err(e) = &done {
         report["database_error"] = json!(e);
     }
-    if let Err(e) = std::fs::write(dir.join(defaults::text("retention.report_file")), report.to_string()) {
+    if let Err(e) = crate::atomic::write(dir.join(defaults::text("retention.report_file")), report.to_string()) {
         crate::health::log_event("retention", "report_failed", &e.to_string());
     }
     done.map(|mut all| {

@@ -345,6 +345,10 @@ pub const STRS: &[(&str, &str)] = &[
         "anti-hall: the engine did not start in time to check this {tool} call, which may write settings or stop agents (hold rule {rule}). Nothing ran. Retry in a few seconds. The engine's read-only and local verbs (status, version, mesh send/read, inbox, heartbeat, config set --check) still go through.",
     ),
     (
+        "msg.launcher_capacity_hold_unanswered",
+        "anti-hall: the engine did not finish in time to check this {tool} call, and it is too risky to let through unchecked (hold rule {rule}). Nothing ran. You can repeat the call.",
+    ),
+    (
         "msg.launcher_capacity_hold_cold",
         "anti-hall: the engine did not start in time to check this {tool} call. It is too risky to let through unchecked (hold rule {rule}). Nothing ran. Retry in a few seconds.",
     ),

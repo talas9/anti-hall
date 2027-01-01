@@ -55,6 +55,8 @@ fn write_out(out: &[u8], err: &[u8]) {
 enum Capacity {
     Peek,
     Cold,
+    /// cut after its answer, which did not say whether it was a block (its own message)
+    Unanswered,
     Loaded,
 }
 
@@ -924,8 +926,11 @@ impl L {
         } else {
             "msg.launcher_capacity_hold_cold"
         };
+        let unanswered_key = "msg.launcher_capacity_hold_unanswered";
         let key = if mode == Capacity::Cold && !self.s.text(cold_key).is_empty() {
             cold_key
+        } else if mode == Capacity::Unanswered && !self.s.text(unanswered_key).is_empty() {
+            unanswered_key
         } else if engine_call {
             "dispatch.msg_capacity_hold_engine"
         } else {
@@ -1865,6 +1870,20 @@ impl L {
         }
         let done_marked = done.as_deref().is_some_and(Path::exists);
         let defer = self.s.num("dispatch.defer_exit") as i32;
+        // Cut after its answer with no code anywhere (the done mark of an older engine is empty): the text on stderr may be the
+        // reason of a block, so a risky guard call counts as unanswered. A block by exit code always gives its reason there, and
+        // a block in the JSON answer is delivered as it is; a call with nothing on stderr stays what it was.
+        if let Run::Exited {
+            no_code: true, err, ..
+        } = &r
+            && !err.trim_ascii().is_empty()
+            && self.capacity_risky()
+        {
+            write_out(b"", err);
+            self.log_line(&format!("engine_no_code_held event={}", self.event));
+            self.capacity_decide(Capacity::Unanswered); // holds: writes its own reason after the engine's text
+            return 2;
+        }
         match r {
             Run::Exited {
                 code: c @ (0 | 2),
@@ -1931,13 +1950,27 @@ impl L {
                 self.unreachable_notice_for("msg.launcher_unreachable_why_timed_out");
                 0
             }
-            Run::GroupAlive => {
+            Run::GroupAlive { at, block } => {
                 self.diag(&format!(
-                    "engine_group_alive event={} timeout_ms={eng_ms}",
+                    "engine_group_alive event={} at={at} timeout_ms={eng_ms}",
                     self.event
                 ));
-                self.log_line(&format!("engine_group_alive event={}", self.event));
+                self.log_line(&format!("engine_group_alive event={} at={at}", self.event));
                 self.integrity("fail");
+                // the engine had refused the call: what it left open does not take that back
+                if let Some(err) = block {
+                    if !err.trim_ascii().is_empty() {
+                        write_out(b"", &err);
+                    } else if !self.capacity_held() {
+                        // its reason did not arrive, and a host may not count an exit 2 without one as a block
+                        let why = self.s.text("msg.launcher_unreachable_why_unfinished");
+                        say(&self.s.msg(
+                            "msg.launcher_fail_closed",
+                            &[("event", self.event.as_str()), ("why", &why)],
+                        ));
+                    }
+                    return 2;
+                }
                 // the engine did not finish in time either: no answer for lack of capacity, so a risky guard call is held (#901)
                 if self.capacity_held() {
                     return 2;

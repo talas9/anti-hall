@@ -1360,7 +1360,7 @@ fn a_missing_table_row_is_closed_instead_of_allowing() {
     std::fs::write(&dispatch, &text).unwrap();
     let (code, out, err) = e.run_with(&["hook", "--event", "Notification", "--host", "claude"], true, "{}", false, &env);
     assert_eq!((code, out.as_str()), (0, ""), "a thin trigger stays the neutral no-op: err={err}");
-    assert!(done.exists(), "the neutral no-op is the answer, so the dispatch is marked done");
+    assert_eq!(std::fs::read_to_string(&done).unwrap(), "0", "the neutral no-op is the answer, so the dispatch is marked done with its code");
 }
 
 // ---- several blocks in one dispatch: every block reason reaches the host, in table order --------------------------------------
@@ -1371,8 +1371,12 @@ fn two_built_in_blocks_both_reach_the_host_in_table_order() {
     // git-guard's check and command-guard's check block a force push followed by heavy work in the main thread: the host, running both hooks,
     // would show both reasons, git-guard's first (table order)
     let p = bash(&["git push", "--force origin main && npm test"].join(" "), &e.dir);
-    let (code, out, err) = e.run_with(&["hook", "--event", "PreToolUse"], true, &p, true, &[("CLAUDE_CODE_ENTRYPOINT", "cli")]);
+    let done = e.dir.join("done");
+    let env = [("CLAUDE_CODE_ENTRYPOINT", "cli"), ("AH_ENGINE_DONE_FILE", done.to_str().unwrap())];
+    let (code, out, err) = e.run_with(&["hook", "--event", "PreToolUse"], true, &p, true, &env);
     assert_eq!(code, 2, "{out:?} {err:?}");
+    // T-1236: the client takes the code from the mark when it has to cut the engine before it leaves
+    assert_eq!(std::fs::read_to_string(&done).unwrap(), "2", "the done mark holds the exit code of a block");
     let (git_at, command_at) = (
         err.find(ah_engine::defaults::raw("git.msg_force_push").str_field("what")),
         // the command guard's reason opens with its plain name (guardkit.plain_names): since #857 its rule note outranks the generic

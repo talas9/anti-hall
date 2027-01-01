@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	187120	8c3670f92f7e136b95aff22e165fb32b45d0c9080cd71b72c207486de6aff388
+engine.toml	187466	8ea658ba424ed64690776f6d61ec05ff3856a23e34c722d158037e630ca7bcdb
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -23,7 +23,7 @@ doc = "Overrides the state directory (default: base_dir/state_dir under the home
 value = "AH_ENGINE_DIR"
 
 [env.done_file]
-doc = "A file the dispatcher creates once it has dispatched an event and decided its exit code (D87). The thin client sets it, so that an engine exit code of a hook's own (1, say) is told from an engine failure and is not answered by running every hook a second time."
+doc = "A file the dispatcher creates once it has dispatched an event and decided its exit code (D87). The thin client sets it, so that an engine exit code of a hook's own (1, say) is told from an engine failure and is not answered by running every hook a second time. The dispatcher writes that exit code into the file, whole or not at all (it is empty only when that write failed, and in an older engine), so a client that has to cut an engine which has not left in time still answers with it; without a code there, a risky call of a guard event with text on stderr is held."
 value = "AH_ENGINE_DONE_FILE"
 
 [env.wait_file]
@@ -2803,7 +2803,7 @@ min = 1
 unit = "sessions"
 
 [launcher.run_done_file]
-doc = "Name, inside a per-call run directory, of the file the engine creates when it has dispatched the event."
+doc = "Name, inside a per-call run directory, of the file the engine creates when it has dispatched the event; it holds the exit code of the answer."
 value = "done"
 
 [launcher.run_wait_file]
