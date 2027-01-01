@@ -129,37 +129,55 @@ pub fn watched_paths(cwd: Option<&str>, home: &str, tmp_env: Option<&str>) -> Ve
     v
 }
 
-struct Budget {
+/// What a scan may spend: time, and directory entries.
+pub struct Budget {
     until: Instant,
     entries: usize,
 }
 
 impl Budget {
+    /// A budget of time alone.
+    pub fn time(d: Duration) -> Budget {
+        Budget { until: Instant::now() + d, entries: usize::MAX }
+    }
+
     fn spent(&mut self) -> bool {
         self.entries = self.entries.saturating_sub(1);
         self.entries == 0 || Instant::now() >= self.until
     }
 }
 
-/// Size of a directory tree, stopping when the budget is spent (the size is then a floor). Symlinks are not followed.
+/// The bytes a file takes on disk (`st_blocks` counts units of 512).
+pub fn on_disk(m: &std::fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::blocks(m) * 512
+}
+
+/// Size of a directory tree, stopping when the budget is spent (the size is then a floor).
 fn tree_size(dir: &Path, b: &mut Budget) -> u64 {
     let mut total = 0u64;
+    walk(dir, b, &mut |_, m| total += on_disk(m));
+    total
+}
+
+/// Call `file` for every regular file below `dir`. Symlinks are not followed. False when the budget ran out first.
+pub fn walk(dir: &Path, b: &mut Budget, file: &mut dyn FnMut(&Path, &std::fs::Metadata)) -> bool {
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         let Ok(rd) = crate::fsgate::read_dir(&d) else { continue };
         for e in rd.flatten() {
             if b.spent() {
-                return total;
+                return false;
             }
-            let Ok(m) = e.path().symlink_metadata() else { continue };
+            let path = e.path();
+            let Ok(m) = path.symlink_metadata() else { continue };
             if m.is_dir() {
-                stack.push(e.path());
+                stack.push(path);
             } else if m.is_file() {
-                total += std::os::unix::fs::MetadataExt::blocks(&m) * 512;
+                file(&path, &m);
             }
         }
     }
-    total
+    true
 }
 
 /// The biggest growth directories (build output, dependency and cache directories by name) under `roots`, biggest first,

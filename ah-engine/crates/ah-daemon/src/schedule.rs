@@ -857,6 +857,9 @@ fn has_work(action: &str) -> bool {
         "workspace_orders" => crate::agents::closing::has_work(),
         "refresh" => defaults::env_var("home").is_some_and(|h| crate::refresh::has_pending(std::path::Path::new(&h))),
         "jev_arrival" => defaults::env_var("home").is_some_and(|h| crate::jev::arrival::has_pending(std::path::Path::new(&h))),
+        "folder_size" => {
+            defaults::env_var("home").is_some_and(|h| crate::procwatch::folder::due(&crate::paths::dir(), std::path::Path::new(&h), now_ms() / 1000))
+        }
         // the spool file: absent or empty means no client spooled a write (clients append under the lock and fsync)
         "spool_drain" => std::fs::metadata(crate::spool::path()).map(|m| m.len() > 0).unwrap_or(false),
         _ => true,

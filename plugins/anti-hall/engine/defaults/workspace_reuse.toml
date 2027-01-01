@@ -228,4 +228,4 @@ value = "archived"
 
 [workspace_reuse.msg_block_instead]
 doc = "The action line of a hold ({prefix}: the answer prefix): the order to close the finished workspace and start a fresh one. Related tasks are consolidated into one workspace before it is done, never after."
-value = "close it (archive it; it is clean and pushed), then start a fresh workspace for the new task. To add related work, do it before the workspace reports done. A reply to a question it asked is still allowed: start the message with {prefix} (or ask a short question ending in ?)."
+value = "close it (archive it; it is clean and pushed; keep only notes and patches in .anti-hall, never a copy of the workspace), then start a fresh workspace for the new task. To add related work, do it before the workspace reports done. A reply to a question it asked is still allowed: start the message with {prefix} (or ask a short question ending in ?)."

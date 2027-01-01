@@ -11,6 +11,8 @@ task_guard.setting	- Never stop with tasks idle: assign each to an agent or say 
 	- 2+ independent pieces: write the split (files, order), launch them together in one message, never as one worker's job; shared files or a build lock: in sequence; small job: whole.
 	- Review once before the push, then only the fixes. Give workers the file map, changes, test results. New lane only with room to check and merge. Prefer Codex workers for reviews, investigations, defined fixes while its limit has room.
 	- Write files with the edit tools, never a Bash heredoc.
+	- Keep only notes and patches in .anti-hall: no apps, builds, dependencies, recordings, device backups or whole workspaces.
+	- When the work ends, remove the build output, simulators, worktrees, clones and temporary files you created, and only those.
 tasklist_guard.setting	- A stop needs the tasks listed as T-n [P0-3] title and a fresh progress file.
 --
 	- waste.msg: idle waste: ~... tokens saved in ... min by ... rules (level .../...).
@@ -62,6 +64,8 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- ctxbudget.hb: your reply declares ready to compact/restart ("...") but the handover is not consolidated: ....
 devswarm_role.sw_child_role	- devswarm_role.pg_warning: workspace status needs attention.
 disk_watch.sw_enabled	- disk_watch.msg: Low disk space: ....
+disk_watch.sw_folder	- disk_watch.folder: ... is too big: .... Largest: ....
+disk_watch.sw_folder_block	- disk_watch.folder_block: this copy into ... is refused: it holds ..., over the ... GB limit. Largest: ....
 	- git.launcher: a write to the managed launcher folder was stopped.
 	- git.repo_blocked: git ... held: its repository could not be read.
 	- git.script_blocked: the script ... could not be read.

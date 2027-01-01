@@ -40,8 +40,10 @@ Branch: <name> | Clean/dirty: <status> | Last commit: <sha + subject> | Unpushed
 
 - At most `guards.taskWindowSize` active tasks (default 5) plus the backlog line; `handover.taskListBudget` (12) applies only with
   `guards.taskWindow` off. Subjects at most `handover.taskSubjectMax` (60) characters; `n` is never renumbered.
-- The full list lives in `.anti-hall/tasks/store/<session>.json`; local material in `.anti-hall/tasks/T-<n>/`. Never copy a GitHub
+- The full list lives in `.anti-hall/tasks/store/<session>.json`; notes and patches of a task in `.anti-hall/tasks/T-<n>/`. Never copy a GitHub
   issue's content. Open items and the `state.md` snapshot come from the store, not from a dump of the session list.
+- Records are notes and patches: no apps, builds, dependencies, recordings, device backups or whole workspaces in `.anti-hall`.
+- Whoever creates build output, simulators, worktrees, clones or temporary files removes them when the work ends, and only those.
 - `MEMORY.md`: one line per entry, grouped by topic, within `handover.memoryIndexMaxLines` (100) and
   `handover.memoryIndexMaxChars` (12000). Never delete memory files; flag stale ones for the owner.
 - Change limits with `ah-engine settings set <key> <value>`.

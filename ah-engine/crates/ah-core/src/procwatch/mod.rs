@@ -8,6 +8,7 @@
 
 pub mod broker;
 pub mod disk;
+pub mod folder;
 pub mod host;
 pub mod orphan;
 pub mod resource;

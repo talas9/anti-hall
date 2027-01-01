@@ -19,6 +19,7 @@ pub use ah_scan::checks::guardkit;
 pub mod idle_agent_sweep;
 pub use ah_scan::checks::jsport;
 pub mod account_usage;
+pub mod folder_size;
 pub mod mcp_reaper;
 pub use ah_scan::checks::replykit;
 pub mod scripted;

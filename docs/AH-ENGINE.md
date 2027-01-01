@@ -1203,6 +1203,16 @@ A kill is polite signal, `procwatch.grace_ms`, a fresh re-read of that one pid (
 signal; one pid at a time, never by pattern, at most `procwatch.max_kills_per_run` a sweep. The MCP class reports what the
 SessionEnd MCP reaper (a separate switch) would select, plus more; a test keeps it a superset.
 
+**The size of a project's `.anti-hall` folder** (`procwatch::folder`, settings `diskWatch.folder*`). A session start or prompt
+registers its project (`folder-projects.json`); the job `folder_size` measures each registered project once a day, or hourly while the
+folder is above its warn size, in a low-priority `ah-engine folder-size run` process with a time limit per project (past it a size is
+"at least"). The result (`folder-sizes.json`) gives one warning per session and day above 5 GB in total or 1 GB in one folder, and above
+10 GB `procwatch-advisory` refuses `cp`, `mv`, `rsync`, `ditto` and `tar` that write into that folder. Copying or moving out, deleting,
+`.md`, `.patch` and `.diff` files, the edit tools, a target the shell reader cannot name and a missing or old measurement never
+refuse. A scan that ran out of time or was stopped is due again after an hour, and its floor never replaces a larger known size
+that is still in use. The home folder's own `.anti-hall` is the engine's and is never measured. Nothing is deleted. After a
+clean-up, `ah-engine folder-size run --project DIR` measures again at once.
+
 **Telemetry.** Impact kinds `orphan_candidate`, `orphan_kill`, `resource_warning`, `stuck_agent_warning`, `disk_warning` and the
 counter `procwatch_events` (labels kind and class). The sweep writes `procwatch-report.json` in the state directory (`cost_ms`, process
 count, candidates, kills, recent warnings) which the advisory reads; the sweep's own cost on this Mac is about 50 ms for 990
@@ -1243,6 +1253,7 @@ so setting it in `config.toml`, `settings.json` or the environment takes effect 
 | `metrics_snapshot` | metrics snapshot and rollups (D51) | a minute (`telemetry.snapshot_ms`) | in the daemon |
 | `spool_drain` | applies spooled writes (D24) | a second (`spool.drain_ms`), started only when the spool file is non-empty (`schedule.idle_gate_actions`: an empty spool starts no thread and leaves no record) | in the daemon |
 | `procwatch` | process watch: orphans, resource use, report (see Process watch) | 30 s (`schedule.procwatch_ms`) | in the daemon |
+| `folder_size` | measures the `.anti-hall` folder of the projects that are due (see Process watch) | looks every 10 minutes (`disk_watch.folder_job_ms`), started only when a project is due | a subprocess |
 | `agent_tick` | one agent-tracker tick (see The agent tracker) | a minute (`schedule.agent_tick_ms`) | a subprocess |
 
 Every finished run records the CPU time of the threads that ran it (`cpu_us`, `cpu_ms` in `schedule list`, and the `schedule_cpu_us` counter (label `job`); a subprocess job's own CPU is not in it), so each job's cost is measurable without a profiler.
