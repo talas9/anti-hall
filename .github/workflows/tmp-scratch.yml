@@ -1,0 +1,64 @@
+name: tmp scratch check
+on:
+  push:
+    branches: [tmp/rel-regen]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scratch:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lead, worker and subagent with the release binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 53178187862 -R "$GITHUB_REPOSITORY" -n release-binaries -D dist
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          h="$(mktemp -d)"; d="$h/.anti-hall/ah-engine"; mkdir -p "$d/bin" "$h/proj/src"; git -C "$h/proj" init -q; seq 1 3000 > "$h/proj/src/a.js"
+          cp dist/ah-engine dist/ah-hook "$d/bin/"; chmod 755 "$d/bin/"*
+          cat > "$h/check.py" <<'PY'
+          import json, os, subprocess, sys
+          h, plugin = sys.argv[1], sys.argv[2]
+          d = h + '/.anti-hall/ah-engine/bin/'
+          LEAD, WORKER, OTHER = ('aaaaaaaa-0000-4000-800-00000000000%sa' % '0', 'bbbbbbbb-0000-4000-800-00000000000%sb' % '0', 'cccccccc-0000-4000-800-00000000000%sc' % '0')
+          def call(event, chat, extra_env=None, **p):
+              env = {'HOME': h, 'PATH': os.environ['PATH'], 'TMPDIR': os.environ.get('TMPDIR', '/tmp'), 'CLAUDE_PLUGIN_ROOT': plugin, 'CLAUDE_CODE_ENTRYPOINT': 'orca', 'ORCA_STRUCTURED_SESSION': '1', 'ORCA_AGENT_SESSION_ID': chat}
+              env.update(extra_env or {})
+              r = subprocess.run([d + 'ah-hook', event], input=json.dumps(dict(hook_event_name=event, session_id='s-' + chat[:4], cwd=h + '/proj', **p)), env=env, capture_output=True, text=True, timeout=60)
+              return r.returncode, (r.stderr or r.stdout).strip()[:330]
+          sh = lambda c: dict(tool_name='Bash', tool_input={'command': c})
+          for _ in range(3): call('PreToolUse', OTHER, **sh('ls'))
+          brief = "You are working inside Orca, a multi-agent IDE. You are a dispatched worker.\nYour coordinator's Orca session ID is: orca_session_id:%s\nYour task ID is: task_1\nYour Orca session ID is: orca_session_id:%s\n" % (LEAD, WORKER)
+          print('brief', call('UserPromptSubmit', WORKER, {'ORCA_TERMINAL_HANDLE': 'structworker_x'}, prompt=brief))
+          bad = 0
+          rows = [
+              ('lead production', 2, LEAD, None, sh('gcloud run services list'), {}),
+              ('lead project read', 2, LEAD, None, sh('sed -n 1,200p src/a.js'), {}),
+              ('lead Read tool', 2, LEAD, None, dict(tool_name='Read', tool_input={'file_path': h + '/proj/src/a.js'}), {}),
+              ('lead status', 0, LEAD, None, sh('git status --short'), {}),
+              ('lead with a reason', 0, LEAD, None, sh(': "lead-work: two agents failed at this"; sed -n 1,200p src/a.js'), {}),
+              ('worker', 0, WORKER, {'ORCA_TERMINAL_HANDLE': 'structworker_x'}, sh('sed -n 1,200p src/a.js'), {}),
+              ('worker production', 0, WORKER, {'ORCA_TERMINAL_HANDLE': 'structworker_x'}, sh('gcloud run services list'), {}),
+              ('subagent of the lead', 0, LEAD, None, sh('sed -n 1,200p src/a.js'), dict(agent_id='a1', agent_type='general-purpose')),
+              ('chat without proof', 0, OTHER, None, sh('sed -n 1,200p src/a.js'), {}),
+          ]
+          for name, want, chat, env, tool, extra in rows:
+              code, text = call('PreToolUse', chat, env, **tool, **extra)
+              ok = code == want
+              bad += not ok
+              print('OK  ' if ok else 'BAD ', name, 'exit', code, '|', text.replace('\n', ' / ') if want or not ok else '')
+          sys.exit(1 if bad else 0)
+          PY
+          sed -i '' 's/^          //' "$h/check.py"
+          rc=0; python3 "$h/check.py" "$h" "$GITHUB_WORKSPACE/plugins/anti-hall" || rc=1
+          echo "--- doctor"; HOME="$h" "$d/bin/ah-engine" doctor --plugin-root "$GITHUB_WORKSPACE/plugins/anti-hall" 2>&1 | grep -iE 'lead rule|failure' || true
+          echo "--- engine processes"; pgrep -fl "$d/bin/ah-engine" || echo none
+          pkill -TERM -f "$d/bin/ah-engine"; sleep 4
+          echo "--- after the stop"; pgrep -fl "$d/bin/ah-engine" && rc=1 || echo "stopped"
+          tail -5 "$d/ah-engine.log" | cut -c1-200
+          exit $rc
