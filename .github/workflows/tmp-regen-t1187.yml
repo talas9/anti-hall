@@ -1,0 +1,39 @@
+name: tmp-regen-t1187
+on:
+  push:
+    branches: [tmp/regen-t1187]
+permissions:
+  contents: read
+jobs:
+  regen:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        working-directory: ah-engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ah-engine
+          shared-key: engine-${{ runner.os }}
+          save-if: false
+      - run: cargo run --locked --profile test-fast --bin ah-regen
+      - run: cargo run --locked --profile test-fast --bin ah-regen -- --check
+      - name: Collect the changed files
+        working-directory: .
+        run: |
+          git status --porcelain --untracked-files=all
+          mkdir -p "$RUNNER_TEMP/regen"
+          git ls-files -m -o --exclude-standard > "$RUNNER_TEMP/regen/files.txt"
+          tar -czf "$RUNNER_TEMP/regen/files.tgz" -T "$RUNNER_TEMP/regen/files.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: regen
+          path: ${{ runner.temp }}/regen
+          retention-days: 1
