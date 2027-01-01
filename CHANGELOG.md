@@ -6,7 +6,7 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
-## Unreleased
+## Unreleased (engine 0.3.69 and 0.3.70, hook client 0.3.8 and 0.3.9)
 
 - No shipped rule asks for an advisor call any more (T-1256): `guards.advisorReview`, `advisorPlan`, `advisorRetry`, `advisorThinking` and `advisorSayDo` default to off, and the AFK rules say to take the safer choice that can be undone instead of asking the advisor.
 - Reading goes to a cheap model (T-1256): AH-reader, AH-verifier and Explore run on the cheapest Claude model whatever the start names, and an Explore start must name it (`guards.cheapReaders`). Model floors hold without an advisor and by agent type (`guards.seatFloor`): AH-reviewer, AH-critic and AH-auditor on a flagship, AH-investigator on Sonnet or better. The line `lead-work: <reason>` at the top of the prompt lets one start pass and is logged. A dispatched worker that opens a file of 20,000 bytes or more whole is told once that a reader is cheaper (`lead_work.worker_read_bytes`).
