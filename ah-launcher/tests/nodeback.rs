@@ -229,3 +229,31 @@ echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"
     );
     assert_eq!(fb.ledger()[0]["v"], "block");
 }
+
+/// T-1236 review: a Node hook that blocked and left a helper holding one of its pipes is a block on every event, always with a reason.
+#[test]
+fn a_node_block_with_a_pipe_still_open_stays_a_block() {
+    for (name, event, closed, says) in [
+        ("nb-open-post", "PostToolUse", "STDERR", "REFUSED"),
+        ("nb-open-stop", "Stop", "STDERR", "REFUSED"),
+        ("nb-open-blank", "PostToolUse", "STDOUT", "fail closed"),
+    ] {
+        let fb = Fb::new(
+            name,
+            &format!("@{event}\t10\n*\t10\tnode \"{CP}/open.js\"\n"),
+        );
+        fb.hook(
+            "open.js",
+            &format!(
+                "cat >/dev/null\nprintf REFUSED >&2\nperl -MPOSIX -e 'pipe R, W; if (fork) {{ close W; <R>; exit 0 }} setsid; close {closed}; close R; close W; sleep 3'\nexit 2"
+            ),
+        );
+        let o = fb.run(
+            event,
+            r#"{"session_id":"s","tool_name":"Bash","tool_input":{"command":"git status"},"stop_hook_active":true}"#,
+        );
+        assert_eq!(o.code, 2, "{name}: {}", o.err);
+        assert!(o.err.contains(says), "{name}: {:?}", o.err);
+        assert_eq!(fb.ledger()[0]["v"], "block", "{name}");
+    }
+}

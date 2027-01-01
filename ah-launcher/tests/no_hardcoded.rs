@@ -49,6 +49,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ),
     (
         "src/proc.rs",
+        "file.take(4).read_to_end",
+        "one byte more than the longest exit code (three digits, 255), so a longer done mark is told apart: the format of the mark, not a tunable",
+    ),
+    (
+        "src/proc.rs",
         "const DONE",
         "the one byte the launcher sends its watcher when the child is finished: an internal protocol byte between two halves of the launcher",
     ),

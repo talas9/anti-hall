@@ -543,7 +543,24 @@ impl Call<'_> {
                 }
             }
             Run::TimedOut => Ran::none(End::TimedOut),
-            Run::GroupAlive | Run::SpawnFailed { .. } => Ran::none(End::Unrunnable),
+            Run::GroupAlive {
+                block: Some(mut err),
+                ..
+            } => {
+                if err.trim_ascii().is_empty() {
+                    // the reason did not arrive, and a host may not count an exit 2 without one as a block
+                    let why = self.s.text("msg.launcher_nodeback_why_hard");
+                    let subs = [("event", self.event), ("why", why.as_str())];
+                    err =
+                        format!("{}\n", self.s.msg("msg.launcher_fail_closed", &subs)).into_bytes();
+                }
+                Ran {
+                    end: End::Code(2),
+                    out: Vec::new(),
+                    err,
+                }
+            }
+            Run::GroupAlive { .. } | Run::SpawnFailed { .. } => Ran::none(End::Unrunnable),
         }
     }
 

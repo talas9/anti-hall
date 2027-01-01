@@ -126,6 +126,14 @@ split-debuginfo = "off"
 [profile.ci-test.package.rquickjs-sys]
 opt-level = 3
 
+# The same two as for `test-fast` below: the local host CLI guard and its Unix tests (ah-harness), and the fixture identity that
+# goes with it (ah-scan), stay active in optimized test runs.
+[profile.ci-test.package.ah-harness]
+debug-assertions = true
+
+[profile.ci-test.package.ah-scan]
+debug-assertions = true
+
 # Lane and local test builds: release-speed code (the script time limits are sized for release, .cargo/config.toml) without the
 # shipped binary's fat LTO, single codegen unit and debug info, incremental where the machine allows it. Based on `ci-test`,
 # named for local use so a lane passes `--cargo-profile test-fast` instead of overriding the release profile through environment

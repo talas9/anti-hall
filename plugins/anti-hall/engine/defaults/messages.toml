@@ -413,6 +413,10 @@ value = "anti-hall: the engine did not start in time to check this {tool} call, 
 doc = "A risky guard call held when the launcher reached its cold start limit before the daemon was ready. Emptying this message no longer silences engine commands, which use msg.launcher_capacity_hold_cold_engine independently. Placeholders include {tool} and {rule}."
 value = "anti-hall: the engine did not start in time to check this {tool} call. It is too risky to let through unchecked (hold rule {rule}). Nothing ran. Retry in a few seconds."
 
+[msg.launcher_capacity_hold_unanswered]
+doc = "A risky guard call held because the engine was cut before it left and neither its done mark nor its exit gave a code (an older engine, around an update), with text on stderr that may have been a block. Placeholders include {tool} and {rule}."
+value = "anti-hall: the engine did not finish in time to check this {tool} call, and it is too risky to let through unchecked (hold rule {rule}). Nothing ran. You can repeat the call."
+
 [msg.launcher_unreachable_why_missing]
 doc = "The {why} of the engine-unreachable notice when no engine is installed."
 value = "the engine is not installed"

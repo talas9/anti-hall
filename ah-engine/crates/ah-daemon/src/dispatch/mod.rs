@@ -1096,11 +1096,18 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
     }
 }
 
-/// Tell the wrapper (`AH_ENGINE_DONE_FILE`) that the event was dispatched and the exit code that follows is the answer, not an
-/// engine failure: a hook's own non-zero exit (1, 3, ...) passes through, and must not be answered by running the hooks again.
-fn mark_done() {
+/// Tell the wrapper (`AH_ENGINE_DONE_FILE`) that the event was dispatched and `code` is the answer, not an engine failure: a hook's
+/// own non-zero exit (1, 3, ...) passes through, and must not be answered by running the hooks again. The code is in the file, whole
+/// or not at all, for a client that has to cut this process before it leaves (the bookkeeping after the answer can take long). When
+/// it can not be written there the file is made empty, which still says that the answer is out.
+fn mark_done(code: i32) {
     if let Some(p) = defaults::env_var("done_file").filter(|p| !p.is_empty()) {
-        crate::discard::logged("done_file_write", std::fs::write(p, b""));
+        // not synced: the mark is gone with its call, and the client is waiting
+        let style = crate::atomic::Style { skip_sync: true, ..Default::default() };
+        if let Err(e) = crate::atomic::write_styled(&p, code.to_string(), style) {
+            crate::discard::logged("done_file_write", Err::<(), _>(e));
+            crate::discard::logged("done_file_write", std::fs::File::create(&p).map(drop));
+        }
     }
 }
 
@@ -1132,14 +1139,14 @@ pub fn hook_main(args: &[String]) -> i32 {
         // (a lost row must never turn into an allow where the wrapper would run hooks).
         if let Some(o) = cold_start_kick(&a) {
             crate::discard::harmless(std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink())); // keep: a closed pipe leaves nobody to tell
-            mark_done();
+            mark_done(o.code);
             return o.code;
         }
         if let Some(o) = unlisted(&a.host, &a.event) {
             crate::discard::harmless(std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink())); // keep: a closed pipe leaves nobody to tell
             crate::discard::harmless(std::io::stderr().write_all(o.err.as_bytes())); // keep: a closed pipe leaves nobody to tell
             if o.code == 0 {
-                mark_done();
+                mark_done(o.code);
             }
             return o.code;
         }
@@ -1186,7 +1193,7 @@ pub fn hook_main(args: &[String]) -> i32 {
         let mut so = std::io::stdout();
         crate::discard::harmless(so.write_all(o.out.as_bytes())); // keep: a closed pipe leaves nobody to tell
         crate::discard::harmless(so.flush()); // keep: a closed pipe leaves nobody to tell
-        mark_done();
+        mark_done(o.code);
         // Last step: until here the wrapper finds the wait marker (the answer is still being delivered) and from here the done mark
         // (launcher RCA: releasing it when `run_core` returned left a window with neither, in which a finished answer was killed).
         crate::client::release_wait_marker();
