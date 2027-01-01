@@ -81,7 +81,7 @@ test('a role with no send or write tool is told to end, never to send or write',
     assert.ok([...out.exact.err].length < 800, String([...out.exact.err].length));
   }
   assert.ok([...cfg['burn.msg_instead_final']].length <= 115);
-  assert.deepEqual(cfg['burn.final_reply_types'], ['AH-reviewer', 'AH-critic', 'AH-auditor', 'AH-investigator', 'AH-verifier']);
+  assert.deepEqual(cfg['burn.final_reply_types'], ['AH-reviewer', 'AH-critic', 'AH-auditor', 'AH-investigator', 'AH-verifier', 'AH-reader']);
   const other = decide({ ...only, final_reply: false }, 'Bash', { command: 'python3 x.py' }).out.exact.err;
   assert.match(other, /SendMessage/);
   assert.ok([...other].length < 800, String([...other].length));

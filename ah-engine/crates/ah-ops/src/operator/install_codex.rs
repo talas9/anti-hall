@@ -208,7 +208,9 @@ fn go(p: &Parsed) -> Result<(), String> {
         Err(e) => return Err(write_err(&config_path, &e)),
     };
     let with_hooks = ensure_hooks_feature(&old_toml)?;
-    let (agent_count, agent_files_changed, with_agents) = install_agents(&root, &target, &config_path, &with_hooks, dry_run)?;
+    // the catalogue is Codex's own, in its home; a project install reads it there too
+    let codex_home = crate::setup::home_dir(&env).map_or_else(|| target.clone(), |h| h.join(t("codex_install.dir")));
+    let (agent_count, agent_files_changed, with_agents) = install_agents(&root, &target, &codex_home, &config_path, &with_hooks, dry_run)?;
     // Everything that can fail on its content (hooks JSON, config markers, duplicate tables) has been checked by now: write last.
     let hooks_changed = write_changed(&hooks_path, &format!("{}\n", pretty(&merged)), dry_run)?;
     let config_changed = write_changed(&config_path, &with_agents, dry_run)?;
@@ -245,8 +247,40 @@ fn go(p: &Parsed) -> Result<(), String> {
     Ok(())
 }
 
+/// The model of `category` (`codex_install.model_categories`) in the catalogue Codex keeps in `codex_dir`: the visible model whose
+/// description matches one of the category's patterns, the lowest priority number first. None when there is no catalogue or no match:
+/// the agent then runs on the CLI's own default, and no slug is ever guessed.
+fn catalogue_model(codex_dir: &Path, category: &str) -> Option<String> {
+    let text = std::fs::read_to_string(codex_dir.join(t("codex_install.model_catalogue"))).ok()?;
+    let doc: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let patterns: Vec<Regex> =
+        defaults::raw("codex_install.model_categories").get(category)?.strings().iter().filter_map(|p| Regex::new(&format!("(?i){p}")).ok()).collect();
+    let field = |m: &serde_json::Value, k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let mut found: Vec<(i64, String)> = doc
+        .get("models")?
+        .as_array()?
+        .iter()
+        .filter(|m| field(m, "visibility") == t("codex_install.model_visible") && !field(m, "slug").is_empty())
+        .filter(|m| patterns.iter().any(|p| p.is_match(&field(m, "description"))))
+        .map(|m| (m.get("priority").and_then(|v| v.as_i64()).unwrap_or(i64::MAX), field(m, "slug")))
+        .collect();
+    found.sort();
+    found.into_iter().next().map(|(_, slug)| slug)
+}
+
+/// The text of an agent file with the model of its category set (`codex_install.agent_models`, by agent name), right after its reasoning
+/// effort line. An agent without a category, or a category this machine cannot resolve, keeps the shipped text.
+fn with_model(a: &Agent, codex_dir: &Path) -> String {
+    let Some(category) = defaults::raw("codex_install.agent_models").get(&a.key).and_then(|v| v.as_str()) else { return a.text.clone() };
+    let Some(slug) = catalogue_model(codex_dir, category) else { return a.text.clone() };
+    let anchor = t("codex_install.model_anchor");
+    let Some(at) = a.text.find(anchor) else { return a.text.clone() };
+    let (head, tail) = a.text.split_at(at);
+    format!("{head}model = {}\n{tail}", quoted(&slug))
+}
+
 /// One shipped agent, ready to install: the key Codex registers it under (its own `name`, e.g. `AH-critic`: Codex 0.171
-/// lists a capitalised role as is), the file text (copied unchanged) and its description.
+/// lists a capitalised role as is), the file text (copied, with the model of its category added: `with_model`) and its description.
 struct Agent {
     key: String,
     file_name: String,
@@ -364,7 +398,7 @@ fn registers_cleanly(before: &str, after: &str) -> bool {
 }
 
 /// Register the agents (checked first, nothing written), then copy the files; the new config text is returned for the caller to write.
-fn install_agents(root: &Path, target: &Path, config_path: &Path, toml: &str, dry_run: bool) -> Result<(usize, bool, String), String> {
+fn install_agents(root: &Path, target: &Path, catalogue: &Path, config_path: &Path, toml: &str, dry_run: bool) -> Result<(usize, bool, String), String> {
     let agents = load_agents(root)?;
     if agents.is_empty() {
         return Ok((0, false, toml.to_string()));
@@ -376,7 +410,7 @@ fn install_agents(root: &Path, target: &Path, config_path: &Path, toml: &str, dr
     let dir = target.join(t("codex_install.agents_dir"));
     let mut changed = false;
     for a in &agents {
-        changed |= write_changed(&dir.join(&a.file_name), &a.text, dry_run)?;
+        changed |= write_changed(&dir.join(&a.file_name), &with_model(a, catalogue), dry_run)?;
     }
     Ok((agents.len(), changed, next))
 }

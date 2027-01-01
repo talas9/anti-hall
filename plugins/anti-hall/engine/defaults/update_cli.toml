@@ -582,6 +582,26 @@ value = [
 doc = "The shipped Codex agent files, relative to the plugin directory."
 value = "codex/agents"
 
+[codex_install.model_catalogue]
+doc = "The model catalogue Codex keeps in its home directory."
+value = "models_cache.json"
+
+[codex_install.model_visible]
+doc = "The visibility of a catalogue model that may be chosen."
+value = "list"
+
+[codex_install.model_categories]
+doc = "Model categories, each with the patterns (case-insensitive) of the catalogue descriptions that mean it. No slug is ever written down here."
+value = { fast = ['\bfast and (?:affordable|efficient)\b'] }
+
+[codex_install.agent_models]
+doc = "Agents that get the model of a category at installation, by agent name. When the catalogue names none, the agent runs on Codex's own default."
+value = { AH-reader = "fast", AH-verifier = "fast" }
+
+[codex_install.model_anchor]
+doc = "The line of an agent file in front of which the model is written."
+value = "sandbox_mode = "
+
 [codex_install.agents_dir]
 doc = "Where Codex reads custom agent files, inside the Codex configuration directory."
 value = "agents"

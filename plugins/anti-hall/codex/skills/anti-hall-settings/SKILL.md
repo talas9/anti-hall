@@ -9,11 +9,13 @@ description: Show or change anti-hall settings. Use for "anti-hall settings", "t
 
 Show or change any anti-hall setting for Codex. Use when the user says "anti-hall settings", "show/change anti-hall settings", "turn off X", "turn on X", "set auto-handover to 80%", "turn off auto-handover", "stop nagging me to compact", "what's the auto-handover threshold", or similar for any guard, Jev, statusline, limit-conservation, or DevSwarm knob.
 
-## Advisor mode (Sonnet main + Opus advisor)
+## Advisor mode (off by default)
+
+These rules are off by default: no shipped rule asks for an advisor call. They are for a setup that runs the advisor on purpose; turn each on by its setting.
 
 Claude only. Codex has no advisor tool, so none of these rules is wired on Codex; the consult maps to the deadly-loop frontier review protocol (`anti-hall-deadly-loop`) and is not enforceable without a machine-verifiable receipt. Recommended Claude setup: run Sonnet as the main model and Opus as the advisor (the `advisor` tool). Hard decisions go to the advisor; the rest stays on Sonnet.
 
-| Rule | Switch (default on) | Enforced |
+| Rule | Switch (default off) | Enforced |
 |---|---|---|
 | Retry | `guards.advisorRetry` | a second edit of the same file after a failed test or build, with no advisor call in between, is blocked once; also a second fix dispatch for one issue with no advisor call since the first (non-flagship main) |
 | Thinking | `guards.advisorThinking` | non-flagship main: a fix/design/investigate/plan/review dispatch with no advisor call since your last message is nudged, the second is blocked once per task |
@@ -23,7 +25,7 @@ Claude only. Codex has no advisor tool, so none of these rules is wired on Codex
 
 All of these stay silent unless the session has the advisor tool, block once per trigger, are capped per session, never fire on a Stop continuation and fail open. Their lists, patterns, caps and texts live in the plugin's `advisor.toml` and `advisory.toml`. Adherence is counted under `advisory` in the engine report (`ah-engine status --json`): `advisor_consult.consult`, `advisor_retry.armed`, `.consulted` (consult after a failure), `.injected` (blocks fired), `.acted_on` (block followed by a consult), `advisor_review` and `advisor_plan` `.injected` and `.suppressed`; each session also keeps its own tally in its `advisor-retry-<session>.json` state file.
 
-Turn it off with `set guards.advisorRetry false` (likewise `guards.advisorPlan`, `guards.advisorReview`, `guards.advisorThinking`, `guards.advisorSayDo`) or the env `ANTIHALL_ADVISOR_RETRY`, `ANTIHALL_ADVISOR_PLAN`, `ANTIHALL_ADVISOR_REVIEW`, `ANTIHALL_ADVISOR_THINKING`, `ANTIHALL_ADVISOR_SAY_DO` set to `0`.
+Turn a rule on with `set guards.advisorRetry true` (likewise `guards.advisorPlan`, `guards.advisorReview`, `guards.advisorThinking`, `guards.advisorSayDo`) or the env `ANTIHALL_ADVISOR_RETRY`, `ANTIHALL_ADVISOR_PLAN`, `ANTIHALL_ADVISOR_REVIEW`, `ANTIHALL_ADVISOR_THINKING`, `ANTIHALL_ADVISOR_SAY_DO` set to `0`.
 
 ## Resolve the plugin root
 
@@ -256,7 +258,7 @@ over the same keys:
 
 ### How the context point is set
 
-The shipped defaults are `autoHandover.pct` = 70 and `autoHandover.maxTokens` = 400000 (`autoHandover.workspaceMaxTokens` = 0).
+The shipped defaults are `autoHandover.pct` = 70 and `autoHandover.maxTokens` = 400000 (`autoHandover.workspaceMaxTokens` = 0). `autoHandover.workerMaxTokens` = 400000 is the point of a dispatched single-task worker in Orca and replaces both for it.
 
 The point also stays below the host's compaction. Claude Code compacts at its window (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, clamped to the model window, else the model window) minus about 33.5k tokens (`ctxbudget.compact_reserve_tokens`; measured from session transcripts: a 300000 window compacts at a median 267,630 tokens, a 550000 window at 517,273), and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` only counts when it gives a lower point. The context point stays `ctxbudget.handover_gap_tokens` (45000, the measured p95 growth of one turn) below a compaction point such a variable states, `ctxbudget.handover_gap_default_tokens` (20000) below one that follows from the model window alone, and never below `ctxbudget.handover_min_point_pct` (50%) of it. The point is the lowest of all of these; your saved settings are never edited.
 

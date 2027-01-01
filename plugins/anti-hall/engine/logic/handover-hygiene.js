@@ -1148,7 +1148,7 @@ function opRecheck(payload) {
     if (!cb.codexLead(p)) return out('end', 'invalid');
     var current = cb.estimate(rec.transcript, tag, {});
     if (!current || current.source !== 'codex-transcript') return out('wait', 'overtaken');
-    var cfg = cb.resolveEffective(rec.workspace === true);
+    var cfg = cb.resolveEffective(rec.workspace === true, rec.worker === true);
     var fit = cb.fit(cfg, current, p);
     if (!cb.overThreshold(current, fit) && !cb.demanded(p)) return out('end', 'invalid');
     rec.pastHard = cb.past(current, fit, 'hardTokens');

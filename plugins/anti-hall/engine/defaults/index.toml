@@ -64,6 +64,7 @@ files = [
     "owner_force.toml",
     "primary_proof.toml",
     "lane_waste.toml",
+    "lead_work.toml",
     "channel_ratchet.toml",
     "advisor.toml",
     "broad_kill.toml",

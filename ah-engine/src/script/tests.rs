@@ -6279,7 +6279,10 @@ mod afk_mode {
         assert!(flag(&h).is_null(), "the machine-wide AFK flag is not set by a no-stop order");
         let o = stop();
         assert!(o.contains("\"decision\":\"block\""), "{o}");
-        assert!(o.contains("Do now: continue the work plan: [P2] write the docs; consult the advisor if unsure."), "the in-progress task is named first: {o}");
+        assert!(
+            o.contains("Do now: continue the work plan: [P2] write the docs; if unsure, take the safer choice that can be undone."),
+            "the in-progress task is named first: {o}"
+        );
         let o = out(&run(&h, "Stop", json!({"stop_hook_active": true}), &[]));
         assert!(o.contains("continue the work plan"), "the host flag does not end the hold, the count does: {o}");
         // an owner prompt that is not a stop phrase keeps it; a stop phrase ends it
@@ -6793,7 +6796,7 @@ mod afk_mode {
             assert_eq!(v["hookSpecificOutput"]["hookEventName"], json!("PreToolUse"));
             assert_eq!(v["hookSpecificOutput"]["permissionDecision"], json!("deny"), "denied every time, no cap: {o}");
             let why = v["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap_or_default();
-            assert!(why.contains("advisor") && why.contains("NEEDS OWNER"), "{why}");
+            assert!(why.contains("the safer choice that can be undone") && why.contains("NEEDS OWNER"), "{why}");
         }
         assert_eq!(drained().counter("afk_question_denied", &[("tool", "AskUserQuestion")]), 5);
         // the rule injected at AFK start states the ladder

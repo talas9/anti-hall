@@ -60,6 +60,7 @@ Codex model distribution:
 | Planning, ambiguous requirements, validation, debate | **frontier** |
 | Implementation from an accepted plan | **workhorse** |
 | Mechanical command runner / cheap lookup | **fast** |
+| Reading files, searches, long output (`AH-reader`, all questions in one brief, never a review or a root cause) | **fast** |
 
 Where the anti-hall Codex agents are installed (`ah-engine install-codex`), pick one by role: `AH-worker` (code edits), `AH-mechanic` (mechanical or docs edits), `AH-reviewer`, `AH-critic` or `AH-auditor` (read-only review seats), `AH-pr-babysitter` (shepherd one PR to merge), `AH-investigator` (read-only root cause), `AH-verifier` (run one check, report raw output), `AH-shipper` (push, open PR, never merge), `AH-deployer` (a named deploy or release via the project runbook). If they are not installed, use the categories above.
 

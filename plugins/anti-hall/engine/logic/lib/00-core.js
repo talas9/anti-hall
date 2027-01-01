@@ -803,6 +803,9 @@ var coordinator = {
     // a Code Mode worker the engine verifies (its bound agent process, never the caller's environment marker alone) is a worker on
     // its own clone: its edits, commits and builds are its job, as a DevSwarm child's are
     if (coordinator.cmWorker(p)) return false;
+    // an Orca chat is judged by the lead rule alone (leadRole, lwMain in coordinator-work-guard.js), on Claude and on Codex: one decision
+    // for the edit, command and work checks. A worker, or a chat without proof, is never held by any of them (T-1256)
+    if (typeof leadRole !== 'undefined' && leadRole.orcaChat()) return false;
     var entry = ah.env.get(ah.cfg('coordinator_work.entrypoint_env'));
     if (entry === null) entry = '';
     if (coordinator.isCodexPayload(p)) {

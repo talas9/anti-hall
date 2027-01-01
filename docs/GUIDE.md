@@ -1212,7 +1212,9 @@ uninstaller directly: `~/.anti-hall/ah-engine/bin/ah-engine uninstall-statusline
 
 See [`docs/STATUSLINE.md`](STATUSLINE.md) for details and how to revert.
 
-### Recommended setup: Sonnet main + Opus advisor
+### Advisor mode (Sonnet main + Opus advisor, off by default)
+
+These rules are off by default: no shipped rule asks for an advisor call. They are for a setup that runs the advisor on purpose; turn each on by its setting.
 
 Run a cheaper main model (Sonnet) and give the session an `advisor` tool backed by a stronger model (Opus). The main model rarely consults the advisor unprompted, so advisor mode routes three hard decisions through it. Each rule has its own switch, blocks once per trigger, is capped per session (`advisory.cap_hard_by_kind`), skips a Stop continuation (`stop_hook_active`), fails open, and stays silent unless an `advisor` tool call appears in the session transcript or the hook payload lists the tool.
 
@@ -1322,7 +1324,7 @@ from it (never `os.homedir()`), so a test's isolated HOME is always honored.
 
 ### Recommended handover setup: the context point
 
-The shipped defaults are `autoHandover.pct` = 70 and `autoHandover.maxTokens` = 400000 (`autoHandover.workspaceMaxTokens` = 0).
+The shipped defaults are `autoHandover.pct` = 70 and `autoHandover.maxTokens` = 400000 (`autoHandover.workspaceMaxTokens` = 0). A dispatched single-task worker in Orca has its own point, `autoHandover.workerMaxTokens` = 400000, also when it runs in the main folder; it replaces the other two token limits there (0: the same point as every session).
 
 Claude and Codex child workspaces use the same 140K point on a 200K window and 400K point on a 1M window unless a lower limit applies. A positive `autoHandover.workspaceMaxTokens` can lower the point for children. The order names the setting and shows whether it was overridden.
 
@@ -1415,12 +1417,12 @@ Derived from the settings schema; if a row disagrees with `settings show --all`,
 | `guards.progressFreshMs` adv | `1800000` [0..] | `ANTIHALL_PROGRESS_FRESH_MS` | Freshness window (ms) for the progress file in tasklist-guard. |
 | `guards.apiGuardThirdparty` adv | `false` | `ANTIHALL_API_GUARD_THIRDPARTY` | Also verify installed 3rd-party package APIs, not just stdlib/builtins. |
 | `guards.modelRouting` | `strict` (strict/advisory/off) | `ANTIHALL_MODEL_ROUTING` | model-routing-guard (PreToolUse Agent/Task): strict blocks a mis-tiered spawn, advisory only warns, off disables the hook. |
-| `guards.advisorReview` | `true` | `ANTIHALL_ADVISOR_REVIEW` | advisor mode, review rule: blocks once a review-shaped agent spawn on a non-flagship model. Active only when the session has an `advisor` tool |
-| `guards.advisorPlan` | `true` | `ANTIHALL_ADVISOR_PLAN` | advisor mode, plan rule: blocks once a plan (ExitPlanMode, a plan file) written with no advisor call since the last user message. Active only with an `advisor` tool |
-| `guards.advisorRetry` | `true` | `ANTIHALL_ADVISOR_RETRY` | advisor mode, retry rule: blocks once a second edit of the same file after a failed test or build with no advisor call in between. Active only with an `advisor` tool |
+| `guards.advisorReview` | `false` | `ANTIHALL_ADVISOR_REVIEW` | advisor mode, review rule: blocks once a review-shaped agent spawn on a non-flagship model. Active only when the session has an `advisor` tool |
+| `guards.advisorPlan` | `false` | `ANTIHALL_ADVISOR_PLAN` | advisor mode, plan rule: blocks once a plan (ExitPlanMode, a plan file) written with no advisor call since the last user message. Active only with an `advisor` tool |
+| `guards.advisorRetry` | `false` | `ANTIHALL_ADVISOR_RETRY` | advisor mode, retry rule: blocks once a second edit of the same file after a failed test or build with no advisor call in between. Active only with an `advisor` tool |
 | `guards.advisorRank` | `false` | `ANTIHALL_ADVISOR_RANK` | advisor mode, rank rule: the plan rule and the retry re-edit rule, main session only, are skipped while the main model ranks equal or higher than the advisor model (haiku < sonnet < opus < fable by family name); a subagent is never exempted and an unknown model keeps the guard on. Counters `advisor_guard.skipped_equal_or_higher`, `applied_lower_model`, `applied_unknown_model`, `applied_subagent_unranked`; metric `advisor_rank{result}` |
-| `guards.advisorThinking` | `true` | `ANTIHALL_ADVISOR_THINKING` | advisor mode, thinking rule (non-flagship main): nudges, then blocks once per task, a thinking dispatch with no advisor call since the owner's last message. Active only with an `advisor` tool |
-| `guards.advisorSayDo` | `true` | `ANTIHALL_ADVISOR_SAY_DO` | advisor mode, say-do rule (non-flagship main): blocks one Stop per turn that announced an advisor call that did not follow. Active only with an `advisor` tool |
+| `guards.advisorThinking` | `false` | `ANTIHALL_ADVISOR_THINKING` | advisor mode, thinking rule (non-flagship main): nudges, then blocks once per task, a thinking dispatch with no advisor call since the owner's last message. Active only with an `advisor` tool |
+| `guards.advisorSayDo` | `false` | `ANTIHALL_ADVISOR_SAY_DO` | advisor mode, say-do rule (non-flagship main): blocks one Stop per turn that announced an advisor call that did not follow. Active only with an `advisor` tool |
 | `guards.updateInSession` | `true` | `ANTIHALL_UPDATE_IN_SESSION` | model-routing-guard blocks a subagent spawn that runs anti-hall's own update (`ah-engine update` or `run /anti-hall:update`): `update.js` runs migrations, so `/anti-hall:update` runs it in the main session and command-guard allows that exact invocation. off allows delegating it. |
 | `guards.noBlockingQuestions` adv | `off` (off/advise/block) | `ANTIHALL_NO_BLOCKING_QUESTIONS` | ask-guard (PreToolUse AskUserQuestion, Claude only): `advise` allows the question and adds the standing rule "take the recommended option, say which, continue; list destructive items as a non-blocking 'needs your OK' line"; `block` refuses the call unless the FIRST question's `header` or `question` text starts with `DESTRUCTIVE:` or `CREDENTIAL:` (case-sensitive; each marked call is logged to `~/.anti-hall/logs/ask-guard.ndjson`). In a DevSwarm child workspace it also says to send the question to the parent. Skip name `ask-guard`. Skills that deliberately ask the user (`settings`, `deadly-loop`, `deadly-loop-multi`, `ship-it`, `devswarm`) are not rewritten: in block mode those flows must use the `DESTRUCTIVE:`/`CREDENTIAL:` marker, or turn the setting off for them. |
 | `guards.denyChildQuestions` adv | `true` | `ANTIHALL_DENY_CHILD_QUESTIONS` | ask-guard (Claude only; GH #694): a DevSwarm child workspace (`DEVSWARM_SOURCE_BRANCH` set) never opens AskUserQuestion; the call is refused with `mesh send --to-primary --question` as the way to ask while it keeps working. The `DESTRUCTIVE:`/`CREDENTIAL:` marker does not exempt a child. Counter `ask_guard_denied` (kind=child). Independent of `guards.noBlockingQuestions`. |
