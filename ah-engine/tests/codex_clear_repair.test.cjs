@@ -193,27 +193,61 @@ test('request and done writes require true from the host', () => {
   assert.equal(record(), 0);
 });
 
-test('accepted done logs one line per failure reason and Stop retries', () => {
+test('Stop cancels a pending request and rechecks changed rollout evidence before recovery', () => {
   const { ctx, state } = fixture();
-  const p = { session_id: sid, cwd };
-  state.set(ctx.cb.doneRel(sid), JSON.stringify({ sessionId: sid, chatId: chat, cwd, handover: cwd + '/' + rel }));
+  const file = cwd + '/' + rel;
+  const p = { session_id: sid, cwd, transcript_path: '/session/rollout-test.jsonl' };
+  const request = ctx.cb.rotFile('auto_rotate.request_prefix', chat);
+  state.set(ctx.cb.doneRel(sid), JSON.stringify({ sessionId: sid, chatId: chat, cwd, handover: file }));
+  const old = { chatId: chat, sessionId: sid, requestedAt: 900 };
+  state.set(request, JSON.stringify(old));
   ctx.arAdopt = () => true;
-  ctx.arUnderThreshold = () => false;
-  ctx.ah.env.get = () => null;
+  const cfg = { enabled: true };
+  ctx.cb.resolveEffective = () => cfg;
+  ctx.cb.getContextPct = () => ({ pct: 90, source: 'codex-transcript' });
+  ctx.cb.freshness = () => ({ action: defaults['ctxbudget.fresh_actions'].rotate, cfg });
+  ctx.cb.codexLead = () => true;
+  ctx.cb.agentsFinish = () => false;
   ctx.cb.ownChat = () => chat;
   ctx.cb.ownWorker = () => null;
-  ctx.arCancel = () => {};
-  let attempts = 0;
-  ctx.arRequest = () => {
-    attempts++;
-    if (attempts <= 2) return false;
-    if (attempts <= 4) throw new Error('test proof failure');
-    return true;
+  ctx.cb.complete = () => true;
+  ctx.cb.doneRole = () => 'primary';
+  ctx.ah.settings.num = () => 0;
+  ctx.wd.tmpdir = () => '/tmp';
+  let mtime = 1000;
+  ctx.cb.sessionHandovers = () => [{ filePath: file, real: file, mtimeMs: mtime }];
+  ctx.cb.writeLatch(ctx.cb.sessionTag(p), { fired: true, firedAt: 800 });
+  const rows = [JSON.stringify({ type: 'event_msg', payload: { type: 'token_count' } })];
+  ctx.ah.fs.tailLines = () => rows;
+  ctx.ah.fs.size = () => Buffer.byteLength(rows.join('\n'));
+  let scanAvailable = false, scanThrows = false;
+  ctx.ah.transcript.scanLines = (_file, each) => {
+    if (scanThrows) throw new Error('test proof failure');
+    return scanAvailable && rows.every(each);
   };
-  for (let i = 0; i < 5; i++) assert.equal(ctx.decide(p), 'allow');
-  assert.equal(attempts, 5);
+  assert.ok(ctx.decide(p).exact);
+  assert.deepEqual(JSON.parse(state.get(request)), { ...old, cancelledAt: 1000 });
+  assert.equal(ctx.decide(p), 'allow');
+  scanThrows = true;
+  for (let i = 0; i < 2; i++) assert.equal(ctx.decide(p), 'allow');
+  scanThrows = false;
+  scanAvailable = true;
+  rows.push(JSON.stringify({ timestamp: '1970-01-01T00:00:02.000Z', type: 'event_msg', payload: {
+    type: 'user_message', message: 'Please stop and wait',
+  } }));
+  assert.ok(ctx.decide(p).exact);
+  assert.deepEqual(JSON.parse(state.get(request)), { ...old, cancelledAt: 1000 });
+  assert.equal(ctx.decide(p), 'allow');
+  mtime = 2500;
+  ctx.ah.clock.now = () => 3000;
+  assert.equal(ctx.decide(p), 'allow');
+  const recovered = JSON.parse(state.get(request));
+  assert.equal(recovered.requestedAt, 3000);
+  assert.equal(recovered.handover, file);
+  assert.equal(recovered.rolloutBytes, ctx.ah.fs.size());
+  assert.equal(recovered.cancelledAt, undefined);
   const lines = state.get(defaults['auto_rotate.dir'] + '/ledger.ndjson').trim().split('\n').map(JSON.parse);
-  assert.equal(lines.length, 2);
+  assert.equal(lines.length, 3);
   assert.ok(lines.every((row) => row.sessionId === sid && row.chatId === chat));
-  assert.deepEqual(lines.map((row) => row.detail), ['declined', 'check_error']);
+  assert.deepEqual(lines.map((row) => row.detail), ['unknown_rollout', 'check_error', 'stale_rollout']);
 });
