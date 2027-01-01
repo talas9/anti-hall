@@ -1210,7 +1210,7 @@ doc = "A plain three-part version (JavaScript regex)."
 value = '^\d+\.\d+\.\d+$'
 |AH-END
 |AH-ENTRY-0
-session_switches.toml	10190	77f711241e6ba06f321eb398053cae032e02bd7d07bd5b3ec0dd4cc2d062a47d
+session_switches.toml	10196	3f95533d69c2ed4a0d0faa901891209a1a23d3506cbbfcef8aa97fef4e5936d1
 # Session-wide switches and the guard learner (owner 2026-10-24). Three parts:
 #   standdown.*  the delegate-only guards stand down while spawning is unavailable, so the work has a path;
 #   upfront.*    ONE short line when the set of session-wide switches changes (spawn stop, limit conserve, guard skips);
@@ -1364,11 +1364,11 @@ doc = "One-line description of the switch-notice check in the generated referenc
 value = "Report guard switch changes. Run by the dispatcher on UserPromptSubmit and PreToolUse (an engine-only dispatch row): tells the agent one short line when the session-wide switches change (spawn-usage stop, limit conserve, a guard skip set or expired in skip.json), once per state. Switch guards.upfrontNotice."
 
 [standdown.spawn_setting]
-doc = "Detect or override host spawn capability. Host spawn capability: auto uses the request's tools or standdown.hosts; on/off is an explicit capability override. Codex hooks do not advertise native agent tools, so auto stands down unless the host supplies its tools. Claude defaults to Agent/Task availability. Applies to Claude and Codex."
+doc = "Detect or override host spawn capability. Host spawn capability: auto recognizes Orca worker-start, the request's tools or standdown.hosts; on/off is an explicit capability override. Outside Orca, Codex stands down unless the host advertises agent tools. Claude defaults to Agent/Task availability. Applies to Claude and Codex."
 value = { section = "guards", key = "agentSpawnAvailable", type = "enum", values = ["auto", "on", "off"], env = "ANTIHALL_AGENT_SPAWN_AVAILABLE", option = "", default = "auto" }
 
 [standdown.hosts]
-doc = "Host spawn tools and capability fallback when no tool inventory is advertised. Codex must advertise its native tool or explicitly enable guards.agentSpawnAvailable; its hook payload alone does not establish tool availability."
+doc = "Host spawn tools and capability fallback when no tool inventory is advertised. Outside Orca, Codex must advertise its native tool or explicitly enable guards.agentSpawnAvailable; its hook payload alone does not establish tool availability."
 value = { claude = { tools = ["Agent", "Task"], default_available = true }, codex = { tools = ["spawn_agent", "collaborationspawn_agent", "collaboration.spawn_agent"], default_available = false } }
 
 [standdown.codex_host]

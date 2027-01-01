@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-task_guards.toml	167254	14b014ea7ef128e1c1d283a2063e3239c1924c5d9bd47d8536134a0f1685976e
+task_guards.toml	170813	74c818bfa03facb09241d60464034817643ba1c5988ac0aebed90d7976e0b762
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -530,6 +530,75 @@ value = ["sessionId"]
 doc = "How many leading characters of a session id an owner must hold to name that session by id (also the length of the id start taken)."
 value = 8
 min = 4
+
+[task_guard.worker_id_re]
+doc = "How a task owner names an Orca worker: the dispatch id of its start. Such an owner is attended while that dispatch, started by this chat, has not finished (tk.workerAttended). Rust regular expression; every worker_* pattern here is."
+value = '\bctx_[A-Za-z0-9]{6,}\b'
+
+[task_guard.worker_recent_ms]
+doc = "How long after its start a worker that has sent no final report still counts as working on its task. Older, its task is unattended again."
+value = 172800000
+min = 60000
+unit = "ms"
+
+[task_guard.worker_window_bytes]
+doc = "How much of the end of a transcript is searched for a worker's start and end. A start before it is unknown, so its task counts as unattended."
+value = 8388608
+min = 65536
+unit = "bytes"
+
+[task_guard.worker_sessions_max]
+doc = "How many transcripts of a chat are searched for a worker's start: this session's, then the ones the resumed handovers name (a clear goes on in a new one)."
+value = 3
+min = 1
+
+[task_guard.worker_needles]
+doc = "Text a transcript line must hold to be read for a worker's start and end."
+value = ["dispatchId", "orca orchestration"]
+
+[task_guard.worker_start_re]
+doc = "A command that starts a worker or sends one more work, at the place of a command, also after a variable (`X=1`) or a wrapper (`timeout 60`, `nice -n 5`, `env`) and by its full path: its answer names the new dispatch."
+value = '''(?:^|[\n;&|({"'`]|\b(?:do|then|else))\s*(?:(?:[A-Za-z_]\w*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"';&|]*)|(?:env|command|nohup|time|(?:g?timeout|nice)(?:[ \t]+-{1,2}[\w-]+(?:=\S+)?(?:[ \t]+\d+)?)*(?:[ \t]+\d+(?:\.\d+)?[smhd]?)?))[ \t]+)*(?:/(?:[^\s"';&|]*/)?)?orca\s+orchestration\s+(?:worker-start|send|dispatch)\b'''
+
+[task_guard.worker_stop_re]
+doc = "A command of the lead that ends a worker; the dispatch it names counts as finished, whatever the command answered."
+value = '\borca\s+orchestration\s+worker-(?:stop|abandon|release)\b'
+
+[task_guard.worker_look_re]
+doc = "A command whose answer can show that a worker has finished."
+value = '\borca\s+orchestration\s+(?:worker-show|dispatch-show|check|inbox)\b'
+
+[task_guard.worker_list_re]
+doc = "A command that lists workers; each row of its answer (task_guard.worker_row_re) is read for its own worker only."
+value = '\borca\s+orchestration\s+worker-list\b'
+
+[task_guard.worker_row_re]
+doc = "One worker in such a list."
+value = '\{\s*"dispatchId"\s*:\s*"[^{}]*\}'
+
+[task_guard.worker_answer_re]
+doc = "Where one answer, or one message of a list, starts in such a command's output (also one a filter cut down to its ok and dispatchId fields)."
+value = '\{?\s*"ok"\s*:|"id"\s*:\s*"msg_'
+
+[task_guard.worker_answer_id_re]
+doc = "The dispatch an answer is about, and the one it follows up."
+value = '"(?:dispatchId|followUpOf)"\s*:\s*"[^"]*"'
+
+[task_guard.worker_started_re]
+doc = "What the answer of a start that worked opens with."
+value = '^\{?\s*"ok"\s*:\s*true\b'
+
+[task_guard.worker_settled_re]
+doc = "What an answer shows of a worker that did not start, has finished or was replaced by a follow-up."
+value = '"stage"\s*:\s*"settled"|"followedBy"\s*:\s*"|"type"\s*:\s*"worker_done"|"(?:stage|status|state)"\s*:\s*"(?:failed|outcome_unknown|error|succeeded|cancelled|stopped|abandoned|exited)"|"liveness"\s*:\s*"exited"|"terminalState"\s*:\s*"released"'
+
+[task_guard.worker_banner_re]
+doc = "The line Orca opens each delivered message with."
+value = '(?:\A|\n)[ \t]*\x{2500}{2,}[ \t]*From:[^\n]*'
+
+[task_guard.worker_done_kind]
+doc = "What that line holds when the message is a worker's final report."
+value = "(worker_done)"
 
 [task_guard.lane_file_max]
 doc = "The most bytes read from one session registry file when looking for a live lane."
