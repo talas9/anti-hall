@@ -1029,7 +1029,7 @@ value = "routine execution was assigned to a flagship model."
 
 [model_routing.msg_row1_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). A table by host: each host names only its own models."
-value = { claude = "Route to anti-hall:AH-worker (code), -mechanic (docs), -reviewer/-critic/-auditor, -investigator, -verifier, -shipper, -deployer; -reader (haiku) for reading and long output.", codex = "Route routine work to a cheaper model tier; where installed use AH-worker, AH-mechanic, AH-reviewer; keep the flagship tier for design." }
+value = { claude = "Route to anti-hall:AH-worker (code), -mechanic (docs), -reviewer/-critic/-auditor, -investigator, -verifier, -shipper, -deployer; -reader reads.", codex = "Route routine work to a cheaper model tier; where installed use AH-worker, AH-mechanic, AH-reviewer; keep the flagship tier for design." }
 
 [model_routing.msg_codex_roles_what]
 doc = "Codex-only role-agent note (shown to a Codex session, which has no model-routing check): the codex/agents mirrors exist and the engine role-steer rows are Claude-only."

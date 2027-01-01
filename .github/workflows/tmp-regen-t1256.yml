@@ -8,56 +8,7 @@ defaults:
   run:
     working-directory: ah-engine
 jobs:
-  regen:
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup show active-toolchain || rustup toolchain install --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: ah-engine
-          shared-key: engine-${{ runner.os }}
-          save-if: false
-      - name: Regenerate
-        run: |
-          set -o pipefail
-          for i in 1 2 3; do cargo run -q --locked --bin ah-regen | tee -a "$RUNNER_TEMP/regen.log"; done
-          cargo run -q --locked --bin ah-regen -- --check 2>&1 | tee -a "$RUNNER_TEMP/regen.log"
-      - name: Pack the changed files
-        if: always()
-        working-directory: .
-        run: |
-          mkdir -p "$RUNNER_TEMP/out/files"
-          git add -A
-          git diff --cached --name-status | tee "$RUNNER_TEMP/out/list.txt"
-          git diff --cached --name-only --diff-filter=d -z | xargs -0 -I{} rsync -R {} "$RUNNER_TEMP/out/files/"
-          cp "$RUNNER_TEMP/regen.log" "$RUNNER_TEMP/out/" || true
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: always()
-        with:
-          name: regen
-          path: ${{ runner.temp }}/out
-          include-hidden-files: true
-          retention-days: 1
-
-  clippy:
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup show active-toolchain || rustup toolchain install --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: ah-engine
-          save-if: false
-      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
-
-  tests:
+  mine:
     runs-on: macos-latest
     timeout-minutes: 120
     env:
@@ -85,14 +36,38 @@ jobs:
       - working-directory: ah-launcher
         run: cargo build --release --locked
       - name: Regenerate
-        run: for i in 1 2 3; do cargo run -q --locked --profile ci-test --bin ah-regen; done
+        run: |
+          set -o pipefail
+          for i in 1 2 3; do cargo run -q --locked --profile ci-test --bin ah-regen | tee -a "$RUNNER_TEMP/regen.log"; done
+          cargo run -q --locked --profile ci-test --bin ah-regen -- --check 2>&1 | tee -a "$RUNNER_TEMP/regen.log"
+      - name: Pack the changed files
+        if: always()
+        working-directory: .
+        run: |
+          mkdir -p "$RUNNER_TEMP/regen/files"
+          git add -A
+          git diff --cached --name-status | tee "$RUNNER_TEMP/regen/list.txt"
+          git diff --cached --name-only --diff-filter=d -z | xargs -0 -I{} rsync -R {} "$RUNNER_TEMP/regen/files/"
+          cp "$RUNNER_TEMP/regen.log" "$RUNNER_TEMP/regen/" || true
+          git reset -q
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: regen
+          path: ${{ runner.temp }}/regen
+          include-hidden-files: true
+          retention-days: 1
       - name: Doctor in an empty home
         run: |
           mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/home"
           cargo build --locked --profile ci-test --bin ah-engine
           HOME="$RUNNER_TEMP/home" target/ci-test/ah-engine doctor --plugin-root "$GITHUB_WORKSPACE/plugins/anti-hall" > "$RUNNER_TEMP/out/doctor.txt" 2>&1 || true
           grep -iE 'lead|worker|orca|coordinator' "$RUNNER_TEMP/out/doctor.txt" || true
+      - name: Clippy
+        if: always()
+        run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - name: Quick pack without stopping at a failure
+        if: always()
         run: |
           set -o pipefail
           cargo nextest run --locked --workspace --cargo-profile ci-test --profile quick --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/out/tests.txt" | grep -E '^ *(FAIL|TIMEOUT|Summary|error)'
@@ -100,5 +75,45 @@ jobs:
         if: always()
         with:
           name: tests
+          path: ${{ runner.temp }}/out
+          retention-days: 1
+
+  dev:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      AH_HOOK_BIN: ${{ github.workspace }}/ah-launcher/target/release/ah-hook
+      AH_LAUNCHER_BIN: ${{ github.workspace }}/ah-launcher/target/release/ah-hook
+      AH_ENGINE_SCRIPT_TIME_MS: "2000"
+      AH_TEST_TIME_SCALE: "3"
+      AH_GOLDEN_ALL: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 9c29a1d61ba54b9faad05e220332c062b83d4f6f
+      - run: git fetch --no-tags --depth=1 origin tag v0.308.0
+      - run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            ah-engine
+            ah-launcher
+          shared-key: engine-${{ runner.os }}
+          save-if: false
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest@0.9.146
+      - working-directory: ah-launcher
+        run: cargo build --release --locked
+      - name: The same tests on dev
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          set -o pipefail
+          cargo nextest run --locked --workspace --cargo-profile ci-test --profile quick --no-fail-fast -E 'test(error_audit_ratchet::indexing_slicing_count_only_goes_down) | test(every_env_override_is_a_process_tunable) | test(every_implemented_command_check_metric_impact_kind_and_defaults_file_is_documented) | test(the_digest_fits_its_budget_and_the_committed_digest_is_the_generated_one) | test(every_block_text_has_a_rule_row_and_every_listed_rule_is_in_the_generated_output) | test(every_skill_is_within_its_size_budget_and_the_main_one_is_tiny) | test(every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read) | test(payload_path_modules_open_list_and_write_through_fsgate) | test(long_lived_collections_outside_the_memory_module_are_listed_with_their_bound) | test(compact_advice_guard_script_matches_the_compiled_port) | test(rows_are_per_folder_and_a_switched_checkout_is_cold)' 2>&1 | tee "$RUNNER_TEMP/out/dev.txt" | grep -E '^ *(PASS|FAIL|TIMEOUT|Summary|error)'
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: dev
           path: ${{ runner.temp }}/out
           retention-days: 1

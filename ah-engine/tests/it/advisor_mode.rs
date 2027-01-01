@@ -1739,7 +1739,9 @@ fn shipper_commands_meet_the_git_guard() {
 /// (an advisory, never a block); overlapping briefs resolve by the row order of model_routing.steer_rows.
 fn steer_target(desc: &str, subagent: Option<&str>) -> Option<String> {
     let tp = transcript("steer", &[USER, WORK]);
-    let mut p = spawn("steer", &tp, desc, Some("sonnet"), json!({}));
+    // a reviewer does not start on sonnet (model_routing.seat_floors), so it starts on its own model
+    let model = if subagent == Some("anti-hall:AH-reviewer") { None } else { Some("sonnet") };
+    let mut p = spawn("steer", &tp, desc, model, json!({}));
     if let Some(t) = subagent {
         typed(&mut p, t);
     }

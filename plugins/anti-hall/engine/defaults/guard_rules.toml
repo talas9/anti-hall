@@ -135,6 +135,8 @@ value = [
   { id = "coordinator_work.inline_window", setting = "guards.inlineRule", hosts = ["claude"], tier = "off", source = "inline_rule.window_what" },
   { id = "model_routing.update", setting = "", hosts = ["claude"], tier = "skill", source = "model_routing.msg_update_what" },
   { id = "model_routing.handover", setting = "", hosts = ["claude"], tier = "skill", source = "model_routing.msg_handover_what" },
+  { id = "model_routing.seat_floor", setting = "guards.seatFloor", hosts = ["claude"], tier = "skill", source = "model_routing.msg_floor_what" },
+  { id = "model_routing.cheap_seat", setting = "guards.cheapReaders", hosts = ["claude"], tier = "skill", source = "model_routing.msg_seat_what" },
   { id = "model_routing.deploy_omitted", setting = "", hosts = ["claude"], tier = "skill", source = "model_routing.msg_deploy_omitted_what" },
   { id = "model_routing.deploy_low", setting = "", hosts = ["claude"], tier = "skill", source = "model_routing.msg_deploy_low_what" },
   { id = "model_routing.row1", setting = "guards.modelRouting", hosts = ["claude"], tier = "essential", source = "model_routing.msg_row1_what" },
