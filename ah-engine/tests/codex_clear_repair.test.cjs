@@ -162,6 +162,7 @@ test('Codex done requires a verified chat order and Claude can use its shell dir
     const result = record();
     assert.equal(result.code, 1, result.err);
     assert.match(result.err, /verified Codex chat order/);
+    assert.match(result.err, /Keep the saved handover.*tell the lead.*run this command again in the owning chat/);
     assert.equal(state.has(ctx.cb.doneRel(sid)), false);
   }
   state.set(order, JSON.stringify({ session_id: sid, cwd: other, transcript_path: '/session/rollout.jsonl' }));

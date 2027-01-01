@@ -1088,7 +1088,7 @@ function opDone(payload) {
   if (!ah.settings.bool('auto_rotate.set_done')) { hhDoneMetric('off'); return hhOut(0, ah.cfg('auto_rotate.msg_done_off') + '\n'); }
   var own = hhSession(payload, true), sid = own.sid, vars = own.vars, chat = own.chat, order = own.order;
   var codexThread = ah.env.get(ah.cfg('auto_rotate.clear_codex_env'));
-  if (codexThread && (!order || order.session_id !== codexThread)) return hhDoneRefuse(payload, 'Cannot determine the session directory without a verified Codex chat order.');
+  if (codexThread && (!order || order.session_id !== codexThread)) return hhDoneRefuse(payload, 'This thread is missing a verified Codex chat order. Keep the saved handover and tell the lead the order is missing. Once the order is available, run this command again in the owning chat.');
   if (sid === null) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_no_session', { vars: vars.join(' / ') }));
   var flag = ah.cfg('auto_rotate.done_role_flag'), roles = ah.cfg('auto_rotate.done_roles'), claimed = hhFlag(args, flag), given = null;
   for (var j = 1; j < args.length; j++) { if (args[j] === flag) { j++; continue; } if (given === null) given = args[j]; }
