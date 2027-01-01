@@ -620,7 +620,7 @@ value = [
 ]
 |AH-END
 |AH-ENTRY-0
-claim_evidence.toml	127461	9621d5d3187f25b9c3b0cfb1f5ad0b60c1ef018b1ef2fc020d13544211fb78a4
+claim_evidence.toml	133151	7db653d3c047ad82128680ce16d67fc0aa56221d8cf9024f7ae2dd579a3ccb66
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
 #      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
@@ -1603,11 +1603,11 @@ value = { notice = "task-notification", mail = "peer" }
 
 [claim_evidence.note_needles]
 doc = "Text a transcript line of such a row holds (the line filter of the read; claim_evidence.note_origins)."
-value = ['"kind":"task-notification"', '"kind":"peer"', 'From: ORCA_SESSION_ID:']
+value = ['"kind":"task-notification"', '"kind":"peer"', 'From: ORCA_SESSION_ID:', 'From: DISPATCH:CTX_', '(worker_done)', 'Worker stopped without reporting']
 
 [claim_evidence.orca_mail_re]
-doc = "The banner line Orca puts at the very start of a message it delivers as a user row or a queued prompt. Such a row is peer mail (claim_evidence.sw_orca_mail) of a sender whose name cannot be read: it backs a count only when the reply attributes it to a role ('the server lane'), never to a name. The same text in a command's output, inside a prompt or in the reply is no mail. Rust syntax."
-value = '\A\s*\x{2500}{2,}\s*From:\s*ORCA_SESSION_ID:\S[^\n]*\n'
+doc = "The banner line Orca puts at the very start of a message it delivers as a user row or a queued prompt. Such a row is peer mail (claim_evidence.sw_orca_mail) of a sender whose name cannot be read: it backs a count only when the reply attributes it to a role ('the server lane'), never to a name. A session's mail of any kind counts; a dispatched worker's mail counts as its final report (worker_done) or when the worker sent it itself (dispatch:ctx_...); Orca's notice that a worker stopped counts only from its 'Last output:' line on, which quotes the worker. The same text in a command's output, inside a prompt or in the reply is no mail. Rust syntax."
+value = '\A\s*\x{2500}{2,}\s*From:\s*(?:ORCA_SESSION_ID:\S[^\n]*|DISPATCH:CTX_\S[^\n]*|\S[^\n]*[ \t]\(worker_done\)[ \t]*\x{2500}{2,}[ \t]*|\S[^\n]*[ \t]\(escalation\)[ \t]*\x{2500}{2,}[ \t]*\nSubject: Worker stopped without reporting\n(?:[^\n]*\n){1,6}?Last output:)\n'
 
 [claim_evidence.notice_id_re]
 doc = "The task id of a notice (the agent id of a helper). The first match counts: the host writes it before the agent's own words. Rust syntax."
@@ -1752,13 +1752,41 @@ value = [
   '\b\d[\d,]*/\d[\d,]*[ \t]+tests[ \t]*(?:[|.,;)<]|$)',
 ]
 
+[claim_evidence.note_suite_res]
+doc = "A suite's ratio in a worker's report, without a pass word ('Client suite 265 of 265, clippy clean'): a test word right before it, closed by a stop, a bracket or the end. Equal, the message states that many passed; unequal, this form backs nothing. Read sentence by sentence (claim_evidence.note_sentence_re), so 'Engine tests were not run.' beside it is about other tests; the sentence itself must not match claim_evidence.note_not_run_re and the message must show no failure that still stands. Rust syntax, case-insensitive."
+value = ['\b(?:suite|tests?)[ \t]*:?[ \t]+\d[\d,]*[ \t]*(?:/|of)[ \t]*\d[\d,]*[ \t]*(?:[|.,;)<]|$)']
+
+[claim_evidence.note_sentence_re]
+doc = "Where a sentence of another agent's message ends, for claim_evidence.note_suite_res. Rust syntax."
+value = '[.!?][ \t]+|\n+'
+
+[claim_evidence.note_not_run_lead_re]
+doc = "Opening of a sentence that goes on about the one before it ('Not run yet.', 'They were not run.', a wrapped 'was not run', 'I did not run it.', 'Could not build.'; 'I did not run the engine tests.' is about others): with claim_evidence.note_not_run_re in it, the ratio before it is no result. Rust syntax, case-insensitive."
+value = '^\s*(?:but|and|not|never|none|it|they|this|that|these|those|was|were|is|are|has|have|skipped|still|yet|unrun)\b|^\s*(?:(?:so|i|we)[ \t]+)*(?:(?:did|could|can|have|has|had)(?:n[\x27\x{2019}]t|[ \t]*not)|never)[ \t]+(?:yet[ \t]+)?(?:be[ \t]+)?(?:run|ran|start(?:ed)?|execute[d]?|build|built|compile[d]?)(?:[ \t]+(?:it|them|this|that|these|those|anything|yet|here|any[ \t]+tests?|the[ \t]+(?:suite|tests?))\b|[ \t]*(?:[.,;:!]|$))|^\s*(?:but[ \t]+)?(?:timed[ \t]+out\b|no[ \t]+run(?:[ \t]+(?:was|is|has|here|yet)\b|[ \t]*(?:[.,;:!]|$)))'
+
+[claim_evidence.note_outcome_re]
+doc = "The outcome in the payload line Orca closes a delivered message with. One that claim_evidence.note_outcome_ok_re does not match ('failed') and the message backs no count and no role's tests. Rust syntax."
+value = '\[Payload:[^\n]*?"outcome"[ \t]*:[ \t]*"[^"\n]*"'
+
+[claim_evidence.note_outcome_ok_re]
+doc = "How a match of claim_evidence.note_outcome_re ends for work that succeeded. Rust syntax."
+value = '"succeeded"$'
+
+[claim_evidence.note_suite_name_re]
+doc = "The word that names a suite, at the end of the text before a match of claim_evidence.note_suite_res ('Client ' of 'Client suite 265 of 265'). Rust syntax."
+value = '[\w-]+[ \t]+$'
+
+[claim_evidence.note_suite_not_run_re]
+doc = "A sentence anywhere in the message that says the suite of a ratio was not run ('Could not run the client suite.', 'The client tests timed out.'): that ratio is no result. `{suite}` is `|` and the suite's name (claim_evidence.note_suite_name_re), or nothing when it has none; the same about another suite leaves the ratio alone. Rust syntax, case-insensitive."
+value = '(?:not|n[\x27\x{2019}]t|never)[ \t]+(?:(?:yet|be|been)[ \t]+)*(?:run|ran|start(?:ed)?|execute[d]?|build|built|compile[d]?)[ \t]+(?:the[ \t]+)?\b(?:the{suite})[ \t]+(?:suite|tests?)\b|\b(?:the{suite})[ \t]+(?:suite|tests?)[ \t]+(?:timed[ \t]+out\b|(?:(?:was|were|is|are|has|have|did|could)(?:n[\x27\x{2019}]t|[ \t]*not)|never)[ \t]+(?:(?:yet|be|been)[ \t]+)*(?:run|ran|start(?:ed)?|execute[d]?|build|built|compile[d]?)[ \t]*(?:[.,;:!]|$))'
+
 [claim_evidence.note_ratio_ok_re]
 doc = "A pass word or a test runner's name that a line with a bare ratio (claim_evidence.note_ratio_res) must hold. Rust syntax, case-insensitive."
 value = '\b(?:pass(?:ed|es|ing)?|green|OK|npm[ \t]+(?:run[ \t]+)?test|node[ \t]+--test|cargo[ \t]+(?:test|nextest)|pytest|unittest|jest|vitest)\b'
 
 [claim_evidence.note_not_run_re]
-doc = "Words that make the counts of a line no result of a run: tests written, copied, collected, skipped or still to run, or the lines of a diff. Rust syntax, case-insensitive."
-value = '\b(?:skip(?:ped|s)?|not[ \t]+(?:yet[ \t]+)?(?:been[ \t]+)?(?:run|ran|started|executed)|never[ \t]+ran|un(?:run|tested)|wrote|written|writing|added|ported|copied|collected|discovered|listed|planned|pending|to[ \t]+(?:do|run|pass|be)|todo|should|must|will|crash(?:ed|es)?|abort(?:ed|s)?|diff|lines|exit(?:ed)?(?:[ \t]+(?:with[ \t]+)?(?:code[ \t]+)?|[ \t]*[:=][ \t]*)[1-9]\d*|not[ \t]+OK)\b'
+doc = "Words that make the counts of a line no result of a run: tests written, copied, collected, skipped, expected or still to run, a run or build that could not be made, or the lines of a diff. Rust syntax, case-insensitive."
+value = '\b(?:skip(?:ped|s)?|not[ \t]+(?:yet[ \t]+)?(?:been[ \t]+)?(?:run|ran|started|executed)|\w+n[\x27\x{2019}]t[ \t]+(?:yet[ \t]+)?(?:been[ \t]+)?(?:run|ran|started|executed)|(?:could|can)(?:n[\x27\x{2019}]t|[ \t]*not)[ \t]+(?:be[ \t]+)?(?:run|start(?:ed)?|execute[d]?|build|built|compile[d]?)|never[ \t]+r[au]n|no[ \t]+run|timed[ \t]+out|un(?:run|tested)|wrote|written|writing|added|ported|copied|collected|discovered|listed|planned|pending|to[ \t]+(?:do|run|pass|be)|todo|should|must|will|crash(?:ed|es)?|abort(?:ed|s)?|diff|lines|exit(?:ed)?(?:[ \t]+(?:with[ \t]+)?(?:code[ \t]+)?|[ \t]*[:=][ \t]*)[1-9]\d*|not[ \t]+OK)\b|[(:][ \t]*expected?[ \t]*:|^[ \t]*(?:[-*][ \t]+)?(?:i[ \t]+)?expect(?:ed|ing)?\b|,[ \t]*expected[ \t]*(?:[.,;)]|$)'
 
 [claim_evidence.note_fail_res]
 doc = "Words of another agent's message that report a failure, beside the failed-run lines and counts (claim_evidence.log_fail_res, output_fail_res). One such word and the message backs no role's tests. Rust syntax, case-insensitive."
@@ -1768,16 +1796,24 @@ value = ['\bfail(?:s|ed|ing|ures?)?\b', '\bnot\s+(?:all\s+)?(?:pass(?:ing|ed)?|g
 doc = "Uses of 'fail' in another agent's message that report no failure: a zero count, 'no failures', or a design term ('fail-open'). Taken out before claim_evidence.note_fail_res and note_still_fail_res are read. Rust syntax, case-insensitive."
 value = '\b(?:0|no|zero|none|nothing)\s+(?:(?:tests?|of\s+them|has|have)\s+)?fail(?:s|ed|ing|ures?)?\b|\bfail(?:s|ed|ing|ures?)?\s*[:=]?\s*0\b|\bfail[- ](?:open|closed|safe|fast)\b'
 
+[claim_evidence.note_other_fail_res]
+doc = "Failures in another agent's words that say nothing against its result, their counts included: a counter-run that fails as it must (the fix taken out on purpose), and a bracket about the run before the last changes ('(391 of 400 before them, the 9 failures pass now)'). Taken out before the message is judged, unless the piece says that tests still fail (claim_evidence.note_still_fail_res). Rust syntax, case-insensitive."
+value = [
+  '\bcounter[- ]?runs?\b[^.;,\n]*\bfail(?:s|ed)?\b[^.;,\n]*\bas[ \t]+(?:(?:it|they)[ \t]+(?:must|should)|expected|intended|planned)\b',
+  '\(\d[\d,]*[ \t]*(?:/|of)[ \t]*\d[\d,]*[ \t]+before[ \t]+(?:them|that|this|it|the[ \t]+(?:last[ \t]+)?(?:fix(?:es)?|changes?|corrections?))\b[^()\n]*\)',
+]
+
 [claim_evidence.note_earlier_fail_res]
-doc = "A failure of an earlier run in another agent's words, taken out before its 'all' or N of N count is judged: a piece that opens a sentence, line or bullet with RED first / RED before (it ends at '.', ',', ';' or the line end), or 'the test failed before the fix'. A piece that holds a fail count is taken out only when a pass count follows it. Rust syntax, case-insensitive."
+doc = "A failure of an earlier run in another agent's words, taken out before its 'all' or N of N count is judged: a piece that opens a sentence, line or bullet with RED first / RED before (it ends at '.', ',', ';' or the line end), 'the test failed before the fix' or 'the new tests fail on the old sources' (one that goes on 'and on the new ones' stays). A piece that holds a fail count is taken out only when a pass count follows it. Rust syntax, case-insensitive."
 value = [
   '(?:^|[.!?;>\n])[ \t]*(?:[-*][ \t]+)?RED[ \t]+(?:first|before)\b[^.;,\n]*',
   '\btests?[ \t]+fail(?:s|ed)?[ \t]+(?:before|without)[ \t]+(?:the|this|its|my)[ \t]+(?:fix|change|patch)\b',
+  '\btests?[ \t]+fail(?:s|ed)?[ \t]+(?:on|with|against)[ \t]+(?:the[ \t]+)?(?:old|previous|unfixed)[ \t]+(?:sources?|code|files?|version|rules?)\b(?:[ \t]*[,(]?[ \t]*(?:(?:and|or|plus|as[ \t]+well[ \t]+as|also|even|both)[ \t]+)*(?:fail(?:s|ed)?[ \t]+)?(?:(?:on|with|against)[ \t]+)?(?:the[ \t]+)?(?:new|current|fixed|changed)[ \t]+(?:ones?|sources?|code|files?|version|rules?)\b)?',
 ]
 
 [claim_evidence.note_earlier_not_re]
 doc = "A piece matched by claim_evidence.note_earlier_fail_res that holds one of these words says more than the earlier run and stays. Rust syntax, case-insensitive."
-value = '\b(?:pass\w*|green|still|now|but|after|again|and|is|are|others?|more)\b|\+\d'
+value = '\b(?:pass\w*|green|still|now|but|after|again|and|is|are|others?|more)\b|\+\d|\b(?:old|previous|unfixed)[ \t].*\b(?:new|current|fixed|changed)\b'
 
 [claim_evidence.note_still_fail_res]
 doc = "A statement of another agent that tests fail now, or a runner's line of a failed test, which no 'all' or N of N count survives (beside a fail count, claim_evidence.output_fail_res, and an unequal ratio). Rust syntax, case-insensitive."
@@ -1789,6 +1825,7 @@ value = [
   '\b(?:is|are|remains?|stays?)[ \t]+(?:now[ \t]+)?(?:failing|red|broken)\b',
   '\b(?:tests|specs|checks|cases|they|some|\d+|one|two|three|four|five)[ \t]+fail\b',
   '\b(?:test|spec|check|case|suite|one|1)[ \t]+fails\b',
+  '\bfail(?:s|ed)?[ \t]+(?:on|with|against)[ \t]+(?:the[ \t]+)?(?:new|current|fixed|changed)[ \t]+(?:ones?|sources?|code|files?|version|rules?)\b',
   '\b(?:one|two|three|four|five|six|seven|eight|nine|ten|some|several)[ \t]+(?:of[ \t]+(?:the[ \t]+|them[ \t]+)?)?(?:tests?[ \t]+)?(?:failed|failures?)\b',
   '\bnot[ \t]+(?:all[ \t]+)?(?:pass(?:ing|ed)?|green)\b|\b(?:do|does)(?:[ \t]+not|n.t)[ \t]+(?:all[ \t]+)?pass\b',
 ]

@@ -14,7 +14,7 @@ function tgRe(key, flags) { return jx.re(key, flags); }
 
 function tgCoordinator(owner) { return tgRe('task_guard.coordinator_owner_re', 'i').test(owner); }
 
-var tgAtSid = null; // the session id of this Stop (tgChildAttended)
+var tgAtSid = null, tgAtTp = null; // the session id and transcript of this Stop (tgChildAttended)
 
 // ---- bounded holds: the clock of every marker exemption is `holdClock` (lib/60-guards.js), shared with the no-stop hold. ----
 function tgHeld(t, kind, marker) { return holdClock.held(t, kind, marker); }
@@ -140,8 +140,9 @@ function tgIdleRuleText(kind, tasks, upd, agents) {
   return { what: parts.join(' '), instead: instead, extra: extra };
 }
 
-// `devswarmChildAttended(owner)`: the app database shows the owner's workspace live, or the owner names another live session of the host's registry (tk.childAttended, tk.laneAttended).
-function tgChildAttended(owner) { return tk.childAttended(owner, tgAtSid); }
+// `devswarmChildAttended(owner)`: the app database shows the owner's workspace live, the owner names another live session of the host's registry (tk.childAttended, tk.laneAttended),
+// or an Orca worker of this chat that has not finished (tk.workerAttended).
+function tgChildAttended(owner) { return tk.childAttended(owner, tgAtSid) || tk.workerAttended(owner, tgAtTp, tgAtSid); }
 
 // A task whose owner names an agent this session has running (its id, the name it was launched with, or its description) is attended: the agent is working
 // it. `rows` is the running-agent list of the transcript scan (null when unreadable: nothing is attended through it).
@@ -470,6 +471,7 @@ function tgDecideCore(p, mode, pending) {
   var safeSession = tk.safeKey(sessionId);
   var stateRel = ah.cfg('paths.base_dir') + '/' + ah.cfg('task_guard.state_prefix') + safeSession;
   tgAtSid = given === '' ? undefined : given;
+  tgAtTp = transcript;
   var tasks = tk.tasks(transcript, home, given === '' ? undefined : given);
   pending.tasks = tasks; // read once per Stop: `tgEnforce` takes this list
   // the prune-the-list advisory is NOT here: a Stop hook's stderr at exit 0 never reaches the model (KB-claude-code-hooks.md, Stop row), so
@@ -592,6 +594,7 @@ function tgEnforce(p, out, seen) {
   var given = p.session_id ? String(p.session_id) : '';
   var sessionId = given === '' ? ah.sha1(transcript).slice(0, ah.cfgNum('task_guard.session_hash_len')) : given;
   tgAtSid = given === '' ? undefined : given;
+  tgAtTp = transcript;
   var tasks = seen !== undefined ? seen : tk.tasks(transcript, home, given === '' ? undefined : given);
   if (tasks.unsure) return null;
   var stateRel = ah.cfg('paths.base_dir') + '/' + ah.cfg('task_guard.enforce_state_prefix') + tk.safeKey(sessionId);
