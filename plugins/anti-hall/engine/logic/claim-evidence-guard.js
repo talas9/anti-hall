@@ -664,7 +664,8 @@ function ceSourceIn(sent, hit, list) {
 // (ceNoteFails) and on a line that speaks of a run (not note_not_run_re); a bare ratio also needs a pass or runner word there (note_ratio_ok_re).
 function ceNoteCounts(text0, row, n) {
   var full = {}, part = {}, k, fig = ah.cfg('claim_evidence.figure_re'), pass = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.note_count_res'), [row.re]), clean = !ceNoteFails(text0);
-  cePlain(text0).split('\n').forEach(function (line) {
+  if (ceUnfinished(text0)) return { full: full, part: part };
+  ceOwnWords(text0).split('\n').forEach(function (line) {
     if (line.replace(/,/g, '').indexOf(String(n)) < 0) return;
     var r = ceRatios(line), p = ceNums(pass, fig, r.rest, undefined, true).map;
     for (k in r.part) part[k] = true;
@@ -682,7 +683,27 @@ function ceNoteCounts(text0, row, n) {
     }
     for (k in p) full[k] = true;
   });
+  ceSuiteCounts(text0).forEach(function (x) { full[x] = true; });
   return { full: full, part: part };
+}
+
+// The equal ratios of a suite ('Client suite 265 of 265, clippy clean') in another agent's words (claim_evidence.note_suite_res): judged by the
+// sentence, with a next one that goes on about it (note_not_run_lead_re) and any that says this suite was not run (note_suite_not_run_re), not by
+// the line, and none when a failure of the message still stands.
+function ceSuiteCounts(text0) {
+  var t = ceOwnWords(text0), not = ah.cfg('claim_evidence.note_not_run_re'), out = [];
+  if (ceAny(ah.cfg('claim_evidence.note_suite_res'), t) === null || ceNoteStillFails(text0)) return out;
+  var list = ceCut(t, ah.re.findAll(ah.cfg('claim_evidence.note_sentence_re'), '', t), '\n').split('\n');
+  list.forEach(function (s, i) {
+    var next = list[i + 1] || '';
+    if (ah.re.test(not, 'i', s) || (ah.re.test(ah.cfg('claim_evidence.note_not_run_lead_re'), 'i', next) && ah.re.test(not, 'i', next))) return;
+    ceSpans(ah.cfg('claim_evidence.note_suite_res'), s).forEach(function (r) {
+      var f = ceFigures(s.slice(r[0], r[1])), m = ah.re.find(ah.cfg('claim_evidence.note_suite_name_re'), '', s.slice(0, r[0]));
+      var skipped = ah.cfg('claim_evidence.note_suite_not_run_re').split('{suite}').join(m === null ? '' : '|' + s.slice(m[0], m[1]).trim());
+      if (f.length === 2 && f[0] === f[1] && !list.some(function (x) { return ah.re.test(skipped, 'i', x); })) out.push(f[0]);
+    });
+  });
+  return out;
 }
 
 // `t` without the spans [start, end], the rest joined by `sep`.
@@ -696,13 +717,26 @@ function ceCut(t, spans, sep) {
 // Another agent's words without markup (claim_evidence.note_markup_re).
 function cePlain(t) { return ceCut(t, ah.re.findAll(ah.cfg('claim_evidence.note_markup_re'), '', t), ''); }
 
+// As cePlain, without the failures that say nothing against the result (claim_evidence.note_other_fail_res: a counter-run that fails as it
+// must, an earlier run), unless the piece says that tests still fail.
+function ceOwnWords(text0) {
+  return ah.cfg('claim_evidence.note_other_fail_res').reduce(function (t, re) {
+    return ceCut(t, ah.re.findAll(re, 'i', t).filter(function (r) { return ceAny(ah.cfg('claim_evidence.note_still_fail_res'), t.slice(r[0], r[1])) === null; }), ' ');
+  }, cePlain(text0));
+}
+
 // `t` without its zero counts and design terms of 'fail' (claim_evidence.note_zero_fail_re: '0 failed', 'fail-open').
 function ceNoZeroFails(t) { return ceCut(t, ah.re.findAll(ah.cfg('claim_evidence.note_zero_fail_re'), 'i', t), ' '); }
 
-// True when another agent's words show a failure: a count or line of a failed run (ceShowsFailure), or a failure word (claim_evidence.note_fail_res).
+// True when a payload of the message names an outcome other than success (claim_evidence.note_outcome_re, note_outcome_ok_re).
+function ceUnfinished(text0) {
+  return ceSpans([ah.cfg('claim_evidence.note_outcome_re')], text0).some(function (r) { return !ah.re.test(ah.cfg('claim_evidence.note_outcome_ok_re'), '', text0.slice(r[0], r[1])); });
+}
+
+// True when another agent's words show a failure: a payload whose outcome is no success (ceUnfinished), a count or line of a failed run (ceShowsFailure), or a failure word (claim_evidence.note_fail_res).
 function ceNoteFails(text0) {
-  var t = cePlain(text0);
-  return ceShowsFailure(t) || ceAny(ah.cfg('claim_evidence.note_fail_res'), ceNoZeroFails(t)) !== null;
+  var t = ceOwnWords(text0);
+  return ceUnfinished(text0) || ceShowsFailure(t) || ceAny(ah.cfg('claim_evidence.note_fail_res'), ceNoZeroFails(t)) !== null;
 }
 
 // True when a figure of `t` is a fail count above 0 (claim_evidence.output_fail_res) or an unequal ratio.
@@ -715,7 +749,7 @@ function ceFailCount(t) {
 // (claim_evidence.note_earlier_fail_res, unless note_earlier_not_re; with a count only when a pass follows it) is left out; then a fail
 // count, an unequal ratio, or a statement that tests fail (claim_evidence.note_still_fail_res).
 function ceNoteStillFails(text0) {
-  var t = cePlain(text0), list = ah.cfg('claim_evidence.note_earlier_fail_res'), not = ah.cfg('claim_evidence.note_earlier_not_re');
+  var t = ceOwnWords(text0), list = ah.cfg('claim_evidence.note_earlier_fail_res'), not = ah.cfg('claim_evidence.note_earlier_not_re');
   var pass = ah.cfg('claim_evidence.output_pass_res').concat(ah.cfg('claim_evidence.note_count_res'));
   for (var i = 0; i < list.length; i++) {
     t = ceCut(t, ah.re.findAll(list[i], 'i', t).filter(function (r) {
@@ -723,7 +757,7 @@ function ceNoteStillFails(text0) {
       return !ah.re.test(not, 'i', piece) && (!ceFailCount(piece) || ceAny(pass, t.slice(r[1])) !== null);
     }), ' ');
   }
-  return ceFailCount(t) || ceAny(ah.cfg('claim_evidence.note_still_fail_res'), ceNoZeroFails(t)) !== null;
+  return ceUnfinished(text0) || ceFailCount(t) || ceAny(ah.cfg('claim_evidence.note_still_fail_res'), ceNoZeroFails(t)) !== null;
 }
 
 // What other agents sent: their notices and mail, and the returned reports of helper agents, each with its place in the transcript and the

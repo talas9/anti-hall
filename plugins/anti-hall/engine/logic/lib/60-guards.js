@@ -1403,6 +1403,87 @@ var tk = {
   },
   // True when the DevSwarm app database file exists (without it the answers below are fixed: no record, nothing live).
   appDbPresent: function (home) { var p = tk.appDbPath(home); return p !== null && ah.fs.isFile(p); },
+  // An owner that names an Orca worker's dispatch (task_guard.worker_id_re) which this chat started and which has not finished: attended. Read
+  // from the chat's own transcript, no Orca call: the answer of the start (a new worker, or a follow-up sent to one) and what ends it (the
+  // worker's final report, a stop by the lead, a follow-up that replaced it, a look that shows it settled). An end is final: more work for the
+  // worker gets a new dispatch. After a clear the chat goes on in a new transcript, so a start that is not in this one is looked for in the one
+  // the resumed handover names (task_guard.worker_sessions_max back). Unknown, unreadable or older than task_guard.worker_recent_ms: not attended.
+  workerAttended: function (owner, transcript, sid) {
+    var o = owner || '', m = ah.re.find(ah.cfg('task_guard.worker_id_re'), '', o);
+    if (m === null || !transcript) return false;
+    var id = o.slice(m[0], m[1]), path = transcript, now = ah.clock.now();
+    for (var hop = 0; hop < ah.cfgNum('task_guard.worker_sessions_max'); hop++) {
+      var got = tk.workerEvents(id, path);
+      if (got === null || got.ended) return false;
+      if (got.started !== null) return now - got.started <= ah.cfgNum('task_guard.worker_recent_ms');
+      var f = sid ? jx.read(ah.home() + '/' + ah.cfg('paths.base_dir') + '/' + ah.cfg('tasklist_guard.resume_marker_prefix') + sid + '.json') : {}, mark = f.text === undefined ? null : jx.parse(f.text);
+      var from = mark !== null && !mark.unsure && !mark.invalid && jx.isObj(mark.v) && typeof mark.v.handoverFile === 'string' ? mark.v.handoverFile.split('/') : [];
+      var prev = from.length > 1 ? from[from.length - 2] : '';
+      if (!new RegExp('^[A-Za-z0-9-]+$').test(prev) || prev === sid || path.indexOf(sid) < 0) return false;
+      path = path.slice(0, path.lastIndexOf('/') + 1) + prev + path.slice(path.lastIndexOf('.'));
+      sid = prev;
+    }
+    return false;
+  },
+  // {started: ms of the start's answer or null, ended} of dispatch `id` in one transcript (Claude rows or a Codex rollout), null when unreadable.
+  workerEvents: function (id, path) {
+    var lines = ah.fs.tailLines(path, ah.cfgNum('task_guard.worker_window_bytes'), true, ah.cfg('task_guard.worker_needles'));
+    if (lines === null) return null;
+    var cmds = {}, got = { started: null, ended: false };
+    var has = function (key, t) { return ah.re.test(ah.cfg(key), '', t); };
+    var command = function (call, cmd) {
+      cmds[call] = cmd;
+      if (cmd.indexOf(id) >= 0 && has('task_guard.worker_stop_re', cmd)) got.ended = true;
+    };
+    var result = function (call, out, at) {
+      var cmd = cmds[call] || '', t = (typeof out === 'string' ? out : JSON.stringify(out) || '').replace(/\\+"/g, '"');
+      if (t.indexOf(id) < 0) return;
+      var start = has('task_guard.worker_start_re', cmd), look = has('task_guard.worker_look_re', cmd);
+      if (has('task_guard.worker_list_re', cmd)) ah.re.findAll(ah.cfg('task_guard.worker_row_re'), '', t).forEach(function (r) {
+        var row = t.slice(r[0], r[1]), first = ah.re.find(ah.cfg('task_guard.worker_answer_id_re'), '', row);
+        if (first !== null && row.slice(first[0], first[1]).indexOf('"' + id + '"') >= 0 && has('task_guard.worker_settled_re', row)) got.ended = true;
+      });
+      if (!start && !look) return;
+      var cuts = ah.re.findAll(ah.cfg('task_guard.worker_answer_re'), '', t);
+      cuts.forEach(function (c, i) {
+        var piece = t.slice(c[0], i + 1 < cuts.length ? cuts[i + 1][0] : t.length), own = ah.re.findAll(ah.cfg('task_guard.worker_answer_id_re'), '', piece).map(function (r) { return piece.slice(r[0], r[1]); });
+        // a list of workers is no answer to a start
+        if (own.some(function (x) { return x.indexOf('dispatchId') >= 0 && x !== own.filter(function (y) { return y.indexOf('dispatchId') >= 0; })[0]; })) return;
+        if (start && own.some(function (x) { return x.indexOf('followUpOf') >= 0 && x.indexOf('"' + id + '"') >= 0; })) got.ended = true;
+        if (!own.some(function (x) { return x.indexOf('dispatchId') >= 0 && x.indexOf('"' + id + '"') >= 0; })) return;
+        if (has('task_guard.worker_settled_re', piece)) got.ended = true;
+        else if (start && isFinite(at) && has('task_guard.worker_started_re', piece)) got.started = at;
+      });
+    };
+    // a message Orca delivered: the whole prompt opens with its banner; each banner starts one message
+    var mail = function (t) {
+      var cuts = ah.re.findAll(ah.cfg('task_guard.worker_banner_re'), '', t);
+      if (!cuts.length || t.slice(0, cuts[0][0]).trim() !== '') return;
+      cuts.forEach(function (c, i) {
+        if (t.slice(c[0], c[1]).indexOf(ah.cfg('task_guard.worker_done_kind')) >= 0 && t.slice(c[1], i + 1 < cuts.length ? cuts[i + 1][0] : t.length).indexOf('"dispatchId":"' + id + '"') >= 0) got.ended = true;
+      });
+    };
+    var said = function (c) { return typeof c === 'string' ? c : Array.isArray(c) ? c.map(function (b) { return b && typeof b.text === 'string' ? b.text : ''; }).join('\n') : ''; };
+    for (var i = 0; i < lines.length && !got.ended; i++) {
+      var e;
+      try { e = JSON.parse(lines[i]); } catch (x) { continue; }
+      if (!jx.isObj(e)) continue;
+      var at = Date.parse(e.timestamp), c = jx.isObj(e.message) ? e.message.content : null, p = jx.isObj(e.payload) ? e.payload : null;
+      if ((e.type === 'assistant' || e.type === 'user') && Array.isArray(c)) {
+        c.forEach(function (b) {
+          if (!jx.isObj(b)) return;
+          if (b.type === 'tool_use' && jx.isObj(b.input) && typeof b.input.command === 'string') command(b.id, b.input.command);
+          else if (b.type === 'tool_result' && b.is_error !== true) result(b.tool_use_id, typeof b.content === 'string' ? b.content : said(b.content), at);
+        });
+      }
+      if (e.type === 'user') mail(said(c));
+      else if (e.type === 'attachment' && jx.isObj(e.attachment)) mail(said(e.attachment.prompt));
+      else if (p !== null && p.call_id !== undefined && p.output === undefined) command(p.call_id, String(p.arguments || p.input || '').replace(/\\n/g, '\n'));
+      else if (p !== null && p.call_id !== undefined) result(p.call_id, p.output, at);
+      else if (p !== null && p.role === 'user') mail(said(p.content));
+    }
+    return got;
+  },
   // `devswarmChildAttended(owner)`: true only when `owner` (a workspace id, branch or title) names a workspace the app database shows
   // live. A blank, coordinator-like or unknown owner, an archived workspace and an unreadable database all answer false.
   childAttended: function (owner, self) {
