@@ -1518,7 +1518,7 @@ var cb = {
     return { add: add, finish: finish };
   },
   // Bound the keys kept past the current JSON line. An unprovable identity must hold rotation.
-  rolloutId: function (id) { return typeof id === 'string' && id.length > 0 && id.length <= 1024; },
+  rolloutId: function (id) { return typeof id === 'string' && id.length > 0 && id.length <= cb.n('auto_rotate.rollout_id_max'); },
   // Completed activities, not the number of outer JavaScript calls, identify writes.
   rolloutUses: function (p, cx, c, r) {
     var kind = p[c.ptype], item = p[r.item], cmd, cwd = cx.cwd;

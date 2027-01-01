@@ -251,3 +251,23 @@ test('Stop cancels a pending request and rechecks changed rollout evidence befor
   assert.ok(lines.every((row) => row.sessionId === sid && row.chatId === chat));
   assert.deepEqual(lines.map((row) => row.detail), ['unknown_rollout', 'check_error', 'stale_rollout']);
 });
+
+test('rollout ID and diagnostics limits use the engine defaults', () => {
+  const { ctx, state } = fixture();
+  const rolloutKey = 'auto_rotate.rollout_id_max', errorKey = 'auto_rotate.failure_error_max';
+  assert.equal(defaults[rolloutKey], 1024);
+  assert.equal(defaults[errorKey], 240);
+  assert.equal(ctx.cb.rolloutId('x'.repeat(1024)), true);
+  assert.equal(ctx.cb.rolloutId('x'.repeat(1025)), false);
+  const p = { session_id: sid, cwd };
+  state.set(ctx.cb.doneRel(sid), JSON.stringify({ sessionId: sid, chatId: chat, handover: cwd + '/' + rel }));
+  const error = new Error('x'.repeat(241));
+  assert.equal(ctx.arDoneFailure(p, 'default-check', error), true);
+  const cfgNum = ctx.ah.cfgNum;
+  ctx.ah.cfgNum = (key) => key === rolloutKey ? 8 : key === errorKey ? 6 : cfgNum(key);
+  assert.equal(ctx.cb.rolloutId('x'.repeat(8)), true);
+  assert.equal(ctx.cb.rolloutId('x'.repeat(9)), false);
+  assert.equal(ctx.arDoneFailure(p, 'overridden-check', error), true);
+  const lines = state.get(defaults['auto_rotate.dir'] + '/ledger.ndjson').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(lines.map((row) => row.error.length), [240, 6]);
+});

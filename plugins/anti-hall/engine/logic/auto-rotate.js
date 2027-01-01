@@ -126,7 +126,7 @@ function arDoneFailure(p, reason, error) {
     try {
       if (ah.state.readText(key) === '1') return true;
       var row = { ts: ah.clock.now(), outcome: 'stop_declined', sessionId: rec.sessionId, chatId: rec.chatId || '', detail: reason };
-      if (error && typeof error.message === 'string') row.error = error.message.slice(0, 240);
+      if (error && typeof error.message === 'string') row.error = error.message.slice(0, ah.cfgNum('auto_rotate.failure_error_max'));
       if (!ah.state.writeAtomic(key, '1')) { ah.unable('auto-rotate:failure_marker'); return true; }
       var appended = false;
       try { appended = ah.state.appendFile(arDir() + '/' + arC('auto_rotate.ledger_file'), JSON.stringify(row) + '\n'); } catch (e) { /* retry next Stop */ }
