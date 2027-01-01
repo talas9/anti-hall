@@ -406,7 +406,11 @@ pub fn daemon_section(doc: &mut Doc, home: &str, root: Option<&Path>) {
         let reason = health::read_json("failure").and_then(|f| f["reason"].as_str().map(str::to_string)).unwrap_or_default();
         doc.warnl(defaults::render("doctor_msg.breaker", &[("secs", &(left.as_secs() + 1)), ("reason", &reason)]));
     }
-    if let Some(f) = health::read_json("failure") {
+    if let Some(f) = health::read_json("failure")
+        && let Some(ts) = f["ts"].as_u64()
+        && health::now_ms().saturating_sub(ts) <= defaults::num("health.advisory_ttl_ms")
+        && let Ok(ms) = i64::try_from(ts)
+    {
         let (class, hint) = (f["class"].as_str().unwrap_or(""), f["hint"].as_str().unwrap_or(""));
         let full = f["reason"].as_str().unwrap_or("");
         let max = defaults::num("doctor.reason_max") as usize;
@@ -418,7 +422,8 @@ pub fn daemon_section(doc: &mut Doc, home: &str, root: Option<&Path>) {
         } else {
             full.to_string()
         };
-        doc.warnl(defaults::render("doctor_msg.failure_recorded", &[("class", &class), ("reason", &reason), ("hint", &hint)]));
+        let message = defaults::render("doctor_msg.failure_recorded", &[("class", &class), ("reason", &reason), ("hint", &hint)]);
+        doc.warnl(format!("{} {message}", crate::isotime::iso(ms)));
     }
     if let Some(c) = health::last_crash() {
         doc.warnl(defaults::render("doctor_msg.last_crash", &[("crash", &health::crash_summary(&c))]));
