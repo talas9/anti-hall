@@ -1,0 +1,122 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const host = require('../../tests/hooks/support/engine-host.js');
+
+const defaults = host.defaults();
+const sid = 'session-1';
+const cwd = '/workspace/project';
+const other = '/workspace/elsewhere';
+const rel = '.anti-hall/handovers/2027-01-02/session-1/HANDOVER.md';
+const chat = 'chat-aaaa1111';
+
+function fixture() {
+  const ctx = host.load(['lib/00-core.js', 'lib/60-guards.js', 'lib/73-state.js', 'handover-hygiene.js', 'auto-rotate.js'], {
+    ahHost: new Proxy({}, { get: () => () => null }),
+  });
+  const state = new Map();
+  Object.assign(ctx.ah, {
+    cfg: (key) => defaults[key], cfgNum: (key) => Number(defaults[key]), cfgGen: () => 1, metric() {}, unable() {},
+    clock: { now: () => 1000 }, env: { get: () => null }, re: host.re,
+    home: () => '/home/test', path: { isAbsolute: path.isAbsolute, join: path.join },
+    harness: { envIdentity: () => chat },
+    fs: { isFile: () => true, mtimeMs: () => 1000, realpath: (p) => p, readdir: () => null },
+    settings: { bool: () => true, skipped: () => false },
+    state: {
+      readText: (key) => state.get(key) ?? null,
+      writeAtomic: (key, value) => (state.set(key, value), true),
+      appendFile: (key, value) => (state.set(key, (state.get(key) ?? '') + value), true),
+      lock: () => 1, unlock() {},
+    },
+  });
+  ctx.ho.sessionProjectRoot = (dir) => dir;
+  ctx.cb.localDate = () => '2027-01-02';
+  return { ctx, state };
+}
+
+test('proof covers a 50 MiB rollout from its first row without retaining the transcript', (t) => {
+  const { ctx } = fixture();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-rollout-proof-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const rollout = path.join(dir, 'rollout.jsonl');
+  const open = { type: 'event_msg', payload: { type: 'task_started', turn_id: 'first-turn' } };
+  const filler = JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', output: 'x'.repeat(20_000) } }) + '\n';
+  fs.writeFileSync(rollout, JSON.stringify(open) + '\n');
+  const count = Math.ceil(50 * 1024 * 1024 / filler.length);
+  const block = filler.repeat(32);
+  for (let i = 0; i < count; i += 32) fs.appendFileSync(rollout, block);
+  const size = fs.statSync(rollout).size;
+  Object.assign(ctx.ah.fs, {
+    size: () => size, tailLines: () => assert.fail('proof read the tail'),
+  });
+  ctx.ah.transcript.scanLines = (file, each) => {
+    const fd = fs.openSync(file, 'r');
+    const chunk = Buffer.alloc(64 * 1024);
+    let partial = '';
+    try {
+      for (let n; (n = fs.readSync(fd, chunk)) > 0;) {
+        const lines = (partial + chunk.toString('utf8', 0, n)).split('\n');
+        partial = lines.pop();
+        if (!lines.every(each)) return false;
+      }
+      return partial === '' || each(partial);
+    } finally { fs.closeSync(fd); }
+  };
+  ctx.wd.tmpdir = () => dir;
+  const proof = ctx.cb.rolloutProof({ transcript_path: rollout, cwd }, 1000);
+  assert.equal(proof?.fresh, true);
+  assert.equal(proof.turn, 'first-turn');
+  assert.equal(proof.size, size);
+});
+
+test('done in a different shell directory uses the chat project for ownership and the refusal path', () => {
+  const { ctx, state } = fixture();
+  ctx.ah.env.get = (key) => key === 'CLAUDE_CODE_SESSION_ID' ? sid : null;
+  ctx.cb.codexLead = () => true;
+  ctx.cb.ownChat = () => chat;
+  ctx.cb.complete = () => true;
+  ctx.cb.doneRole = () => 'primary';
+  ctx.hhClearFollows = () => ({ follows: false });
+  state.set(ctx.cb.codexOrderRel(chat), JSON.stringify({ session_id: sid, cwd, transcript_path: '/session/rollout.jsonl' }));
+  const wrong = ctx.opDone({ cwd: other, args: ['done', other + '/' + rel, '--role', 'primary'] }).exact;
+  assert.equal(wrong.code, 1);
+  assert.ok(wrong.err.includes(cwd + '/.anti-hall/handovers/'), wrong.err);
+  assert.equal(state.has(ctx.cb.doneRel(sid)), false);
+  const get = ctx.ah.env.get;
+  ctx.ah.env.get = () => null;
+  const unbound = ctx.opDone({ cwd: other, args: ['done', cwd + '/' + rel, '--role', 'primary'] }).exact;
+  assert.equal(unbound.code, 1);
+  assert.ok(unbound.err.includes(cwd), unbound.err);
+  ctx.ah.env.get = get;
+  const right = ctx.opDone({ cwd: other, args: ['done', cwd + '/' + rel, '--role', 'primary'] }).exact;
+  assert.equal(right.code, 0, right.err);
+  assert.equal(ctx.cb.doneHandover({ session_id: sid, cwd }).filePath, cwd + '/' + rel);
+});
+
+test('accepted done logs one line per failure reason and Stop retries', () => {
+  const { ctx, state } = fixture();
+  const p = { session_id: sid, cwd };
+  state.set(ctx.cb.doneRel(sid), JSON.stringify({ sessionId: sid, chatId: chat, cwd, handover: cwd + '/' + rel }));
+  ctx.arAdopt = () => true;
+  ctx.arUnderThreshold = () => false;
+  ctx.ah.env.get = () => null;
+  ctx.cb.ownChat = () => chat;
+  ctx.cb.ownWorker = () => null;
+  ctx.arCancel = () => {};
+  let attempts = 0;
+  ctx.arRequest = () => {
+    attempts++;
+    if (attempts <= 2) return false;
+    if (attempts <= 4) throw new Error('test proof failure');
+    return true;
+  };
+  for (let i = 0; i < 5; i++) assert.equal(ctx.decide(p), 'allow');
+  assert.equal(attempts, 5);
+  const lines = state.get(defaults['auto_rotate.dir'] + '/ledger.ndjson').trim().split('\n').map(JSON.parse);
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every((row) => row.sessionId === sid && row.chatId === chat));
+  assert.deepEqual(lines.map((row) => row.detail), ['declined', 'check_error']);
+});
