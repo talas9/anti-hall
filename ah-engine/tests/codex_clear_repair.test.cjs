@@ -134,6 +134,40 @@ test('done in a different shell directory uses the chat project for ownership an
   assert.equal(ctx.cb.doneHandover({ session_id: sid, cwd }).filePath, cwd + '/' + rel);
 });
 
+test('request and done writes require true from the host', () => {
+  const { ctx, state } = fixture();
+  const p = { session_id: sid, cwd };
+  const request = ctx.cb.rotFile('auto_rotate.request_prefix', chat);
+  const done = ctx.cb.doneRel(sid);
+  const write = ctx.ah.state.writeAtomic;
+  const failures = [];
+  ctx.ah.unable = (reason) => failures.push(reason);
+  ctx.ah.env.get = (key) => key === 'CLAUDE_CODE_SESSION_ID' ? sid : null;
+  ctx.cb.codexLead = () => true;
+  ctx.cb.ownChat = () => chat;
+  ctx.cb.ownWorker = () => null;
+  ctx.cb.complete = () => true;
+  ctx.cb.doneRole = () => 'primary';
+  ctx.hhClearFollows = () => ({ follows: false });
+  state.set(ctx.cb.codexOrderRel(chat), JSON.stringify({ session_id: sid, cwd, transcript_path: '/session/rollout.jsonl' }));
+  const ask = () => ctx.cb.askClear(p, chat, cwd + '/' + rel, null, 0, []);
+  const record = () => ctx.opDone({ cwd, args: ['done', cwd + '/' + rel, '--role', 'primary'] }).exact.code;
+  for (const fail of [() => false, () => { throw new Error('write failed'); }]) {
+    ctx.ah.state.writeAtomic = (key, value) => key === request || key === done ? fail() : write(key, value);
+    assert.equal(ask(), false);
+    assert.equal(record(), 1);
+    assert.equal(state.has(request), false);
+    assert.equal(state.has(done), false);
+  }
+  assert.deepEqual(failures, [
+    'auto-rotate:request_write', 'handovers:done_record',
+    'auto-rotate:request_write', 'handovers:done_record',
+  ]);
+  ctx.ah.state.writeAtomic = write;
+  assert.equal(ask(), true);
+  assert.equal(record(), 0);
+});
+
 test('accepted done logs one line per failure reason and Stop retries', () => {
   const { ctx, state } = fixture();
   const p = { session_id: sid, cwd };

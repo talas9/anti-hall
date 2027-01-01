@@ -925,7 +925,9 @@ var cb = {
       req.workStopped = true;
       req.chatId = null;
     }
-    try { ah.state.writeAtomic(cb.rotFile('auto_rotate.request_prefix', id), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return false; }
+    var written = false;
+    try { written = ah.state.writeAtomic(cb.rotFile('auto_rotate.request_prefix', id), JSON.stringify(req)); } catch (e) { /* handled below */ }
+    if (written !== true) { ah.unable('auto-rotate:request_write'); return false; }
     ah.metric(cb.c('auto_rotate.metric'), ['outcome', cb.c('auto_rotate.outcomes').requested]);
     return true;
   },

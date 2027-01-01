@@ -1110,7 +1110,9 @@ function opDone(payload) {
   // which handover was already advised on: one advice per file, so the answer can never repeat itself into a loop
   var before = cb.readObj(cb.doneRel(sid));
   if (before !== null && typeof before.advised === 'string') rec.advised = before.advised;
-  try { ah.state.writeAtomic(cb.doneRel(sid), JSON.stringify(rec)); } catch (e) { ah.unable('handovers:done_record'); return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: real })); }
+  var written = false;
+  try { written = ah.state.writeAtomic(cb.doneRel(sid), JSON.stringify(rec)); } catch (e) { /* handled below */ }
+  if (written !== true) { ah.unable('handovers:done_record'); return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: real })); }
   hhDoneMetric(outcome);
   // a main session the engine cannot clear is never promised a clear (a Codex shell cannot tell its surface; a child reports and stops)
   var self = { session_id: String(sid), cwd: cwd, transcript_path: rec.transcript || undefined }, codexShell = order !== null || !!ah.env.get(ah.cfg('auto_rotate.clear_codex_env'));
