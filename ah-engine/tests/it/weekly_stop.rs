@@ -84,6 +84,80 @@ fn bash(cmd: &str) -> Value {
     json!({"tool_name": "Bash", "tool_input": {"command": cmd}})
 }
 
+const CODEX_START: &str = r#"orca orchestration worker-start --agent codex --model gpt-6-luna --effort low --spec "Read README""#;
+const CODEX_UNAVAILABLE: &str = "Active Codex account weekly usage is unavailable";
+
+fn codex_rollout(home: &Path, weekly: Option<u32>) {
+    put(home, ".codex/auth.json", r#"{"tokens":{"account_id":"fixture"}}"#);
+    let now = now_ms();
+    let header = json!({"type":"session_meta","payload":{"creator_account_id":"fixture"}});
+    let row = weekly.map_or_else(
+        || "{unreadable".to_owned(),
+        |pct| {
+            json!({
+                "timestamp": ah_engine::checks::agent_scan::iso_utc((now - 1000) as f64),
+                "type":"event_msg",
+                "payload":{"type":"token_count","rate_limits":{"limit_id":"codex","secondary":{
+                    "used_percent":pct,"window_minutes":10080,"resets_at":now / 1000 + 3600
+                }}}
+            })
+            .to_string()
+        },
+    );
+    put(home, ".codex/sessions/2027/01/02/rollout-fixture.jsonl", &format!("{header}\n{row}\n"));
+}
+
+#[test]
+fn codex_rollout_weekly_stop_refuses_at_ninety() {
+    let h = scratch("codex-at-stop");
+    codex_rollout(&h, Some(90));
+    for p in [bash(CODEX_START), json!({"tool_name":"spawn_agent","turn_id":"turn","tool_input":{}})] {
+        let (code, out) = guard(&h, p);
+        assert_eq!(code, 2, "{out}");
+        assert!(out.contains("Codex weekly usage is at 90%"), "{out}");
+    }
+}
+
+#[test]
+fn codex_rollout_weekly_stop_allows_eighty_nine_without_warning() {
+    let h = scratch("codex-under-stop");
+    codex_rollout(&h, Some(89));
+    let (code, out) = guard(&h, bash(CODEX_START));
+    assert_eq!(code, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
+#[test]
+fn codex_rollout_weekly_stop_warns_and_preserves_model_refusal() {
+    let h = scratch("codex-unreadable");
+    codex_rollout(&h, None);
+    let (code, out) = guard(&h, bash(CODEX_START));
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(CODEX_UNAVAILABLE), "{out}");
+
+    let agent = json!({"hook_event_name":"PreToolUse","parent_model":"sonnet","tool_name":"Agent","tool_input":{
+        "subagent_type":"anti-hall:ah-worker","model":"opus","prompt":"Implement the fix"
+    }});
+    let (code, out) = run_check(&h, "model-routing", agent);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("cannot start on opus"), "{out}");
+}
+
+#[test]
+fn codex_rollout_weekly_stop_contains_a_reader_exception() {
+    let h = scratch("codex-reader-throws");
+    let rule = include_str!("../../../plugins/anti-hall/engine/logic/swarm-guard.js");
+    put(&h, ".anti-hall/logic/swarm-guard.js", &format!("{rule}\nfunction csCodex() {{ throw new Error('fixture'); }}\n"));
+    let (code, out) = guard(&h, bash(CODEX_START));
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(CODEX_UNAVAILABLE), "{out}");
+
+    snap(&h, STATUSLINE, Some(10.0), 90.0, FAR, 1000);
+    let (code, out) = guard(&h, bash(&format!("{CODEX_START} && orca worktree create --repo r --name fixture")));
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("weekly usage is at 90%"), "{out}");
+}
+
 #[test]
 fn eighty_nine_passes_and_ninety_refuses_with_the_figure_the_reset_and_what_to_do() {
     let h = scratch("edge");

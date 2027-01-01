@@ -2944,21 +2944,27 @@ function csDayDirs(root, n) {
 
 // The newest rate_limits record of Codex's own limit in the tail of one rollout file, or null.
 function csRolloutRecord(path) {
-  var tail = ah.transcript.tailLines(path, ah.cfgNum('codex_scripts.rollout_tail_bytes'), ah.cfgNum('codex_scripts.rollout_line_max_bytes'));
-  var lines = tail && tail.lines || [], c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
+  var c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
+  var names = ah.cfg('codex_handover.recovery_windows');
+  var keep = [[c.ts], [c.type_key], [c.payload, c.ptype], [c.payload, r.limits, r.bucket]];
+  names.forEach(function (name) {
+    [r.percent, r.resets, 'window_minutes'].forEach(function (key) { keep.push([c.payload, r.limits, name, key]); });
+  });
+  var tail = ah.transcript.tailEntries(path, ah.cfgNum('codex_scripts.rollout_tail_bytes'), ah.cfgNum('codex_scripts.rollout_line_max_bytes'), keep);
+  var lines = tail && tail.lines || [];
   var now = ah.clock.now(), id = ah.cfg('codex_scripts.rollout_limit_id');
   for (var i = lines.length - 1; i >= 0; i--) {
-    var text = lines[i][1];
-    if (typeof text !== 'string' || text.indexOf(r.limits) < 0) continue;
-    var o;
-    try { o = JSON.parse(text); } catch (e) { continue; }
+    var o = lines[i][1];
+    if (typeof o === 'string') {
+      try { o = JSON.parse(o); } catch (e) { continue; }
+    }
     if (!o || o[c.type_key] !== r.event || !o[c.payload] || o[c.payload][c.ptype] !== r.count) continue;
     var limits = o[c.payload][r.limits];
     if (!jx.isObj(limits) || limits[r.bucket] !== id) continue;
     if (typeof o[c.ts] !== 'string') return null;
     var ts = ah.date.parse(o[c.ts]);
     if (ts.unsure || !isFinite(ts.ms) || ts.ms > now) return null;
-    var windows = ah.cfg('codex_handover.recovery_windows').filter(function (k) {
+    var windows = names.filter(function (k) {
       var w = limits[k], pct = w && w[r.percent];
       return jx.isObj(w) && typeof pct === 'number' && pct >= 0 && pct <= ah.cfgNum('codex_handover.recovery_limit_percent') &&
         (typeof w[r.resets] !== 'number' || isFinite(new Date(w[r.resets] * 1000).getTime()));

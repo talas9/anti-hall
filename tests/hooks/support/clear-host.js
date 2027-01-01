@@ -80,7 +80,7 @@ function session(opts = {}) {
       readEnd: (p, n) => { const t = read(p); return t === null ? null : t.slice(-n); },
     },
     transcript: { agents: () => ({ rows: opts.agents || [], unsure: false, truncated: false }), tasks: () => ({ tasks: [] }), toolUseScan: () => null, evidenceWalk: () => null,
-      tailLines: (p, bytes) => { const t = read(p); return t === null ? null : { lines: t.slice(-bytes).split('\n').map((l) => [0, l]) }; },
+      tailEntries: (p, bytes) => { const t = read(p); return t === null ? null : { lines: t.slice(-bytes).split('\n').map((l) => [0, l]) }; },
     },
     repo: { context: () => ({ unsure: false, toplevel: proj, root: proj }) },
     jev: { ask() {}, keyNotice: () => ({}), reviewDue: () => [] },
