@@ -48,6 +48,11 @@ value = { cpu_periods = 0, kind = "engine", action = "handovers", every_key = "s
 [job.procwatch]
 doc = "Process watch: sample the processes of live Claude sessions (CPU, memory), look for processes left by ended sessions every procwatch.scan_every_s, stop the ones whose class is in kill mode, and write the report the advisory reads. Reporting is the default; it never stops an agent."
 value = { cpu_periods = 1, kind = "engine", action = "procwatch", every_key = "schedule.procwatch_ms", jitter_ms = 2000, timeout_ms = 120000, retries = 1, backoff_ms = 10000, backoff_max_ms = 120000, cooldown_ms = 300000, catch_up = "skip", persist = false }
+
+[job.thread_watch]
+doc = "Thread guard: count the threads of every process and warn about a runaway one; in the owner's kill mode stop an agent-started one (resource_watch.toml). Its own job, so a slow process-watch run never delays it; a missed window runs once, never skipped."
+value = { cpu_periods = 1, kind = "engine", action = "thread_watch", every_key = "schedule.thread_watch_ms", jitter_ms = 0, timeout_ms = 10000, retries = 1, backoff_ms = 1000, backoff_max_ms = 1000, cooldown_ms = 1000, catch_up = "once", persist = false }
+
 [job.devswarm_reconcile]
 doc = "The safety net under the DevSwarm file-event layer: re-read every DevSwarm source, diff against the live state and run the action sweeps. Does nothing (and starts nothing) where DevSwarm is absent."
 value = { cpu_periods = 1, kind = "engine", action = "devswarm_reconcile", every_key = "devswarm_rt.reconcile_ms", jitter_ms = 0, timeout_ms = 120000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
@@ -113,9 +118,22 @@ value = 30000
 env = "AH_ENGINE_PROCWATCH_MS"
 unit = "ms"
 
+[schedule.thread_watch_ms]
+doc = "Interval of the thread guard job (thread count of every process); 0 turns it off. A runaway process can gain thousands of threads a second, so a long interval is too slow to stop one."
+value = 1000
+unit = "ms"
+
+[schedule.unnoted_actions]
+doc = "Actions whose runs do not write the crash note: it is one slot (what the daemon was doing last), and a job that runs every second would overwrite the note of the request that crashed it."
+value = ["thread_watch"]
+
+[schedule.fixed_jobs]
+doc = "Jobs the jobs override file cannot change: the thread guard is switched by resourceWatch.threadsMode alone."
+value = ["thread_watch"]
+
 [schedule.actions]
 doc = "Actions a job may name; anything else in a user override is refused and logged."
-value = ["maintain", "backup", "metrics_snapshot", "spool_drain", "telemetry_rollup", "jev_sweep", "jev_arrival", "handovers", "procwatch", "agent_tick", "gh_poll", "devswarm_reconcile", "devswarm_supervisor", "refresh", "auto_rotate", "workspace_orders", "mcp_reaper", "account_usage", "engine_update", "engine_currency", "shadow_report", "folder_size", "noop"]
+value = ["maintain", "backup", "metrics_snapshot", "spool_drain", "telemetry_rollup", "jev_sweep", "jev_arrival", "handovers", "procwatch", "thread_watch", "agent_tick", "gh_poll", "devswarm_reconcile", "devswarm_supervisor", "refresh", "auto_rotate", "workspace_orders", "mcp_reaper", "account_usage", "engine_update", "engine_currency", "shadow_report", "folder_size", "noop"]
 [schedule.subprocess_actions]
 doc = "Actions that run as an `ah-engine <action> --json` subprocess in its own process group, so a timeout kills it and everything it started."
 value = ["maintain", "backup", "jev_sweep", "jev_arrival", "handovers", "agent_tick", "gh_poll", "refresh", "auto_rotate", "workspace_orders", "mcp_reaper", "account_usage", "engine_update", "folder_size"]

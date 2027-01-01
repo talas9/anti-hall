@@ -129,7 +129,7 @@ the guards fire?", use `doctor`.
 - **Statusline**: `statusline.base`=—, `statusline.noEmail`=false, `statusline.usage`=true, `statusline.version`=true
 - **Codex Nudge**: `codexNudge.enabled`=true, `codexNudge.min`=3*
 - **Process watch**: `procwatch.enabled`=true, `procwatch.devServerMode`=report, `procwatch.testRunnerMode`=report, `procwatch.buildDaemonMode`=report*, `procwatch.mcpServerMode`=report*, `procwatch.shellTaskMode`=report*, `procwatch.otherMode`=report*, `procwatch.stuckMinutes`=20
-- **Resource watch**: `resourceWatch.enabled`=true, `resourceWatch.cpuPercent`=90, `resourceWatch.cpuWindowSeconds`=120*, `resourceWatch.memoryMb`=4096, `resourceWatch.swapMb`=8192*, `resourceWatch.freeRamOkPercent`=20*, `resourceWatch.pressurePercent`=25*, `resourceWatch.macPressureLevel`=2*, `resourceWatch.cooldownSeconds`=900*, `resourceWatch.renice`=false
+- **Resource watch**: `resourceWatch.enabled`=true, `resourceWatch.cpuPercent`=90, `resourceWatch.cpuWindowSeconds`=120*, `resourceWatch.memoryMb`=4096, `resourceWatch.threadsMode`=report, `resourceWatch.threadsWarn`=500*, `resourceWatch.threadsStop`=1500*, `resourceWatch.swapMb`=8192*, `resourceWatch.freeRamOkPercent`=20*, `resourceWatch.pressurePercent`=25*, `resourceWatch.macPressureLevel`=2*, `resourceWatch.cooldownSeconds`=900*, `resourceWatch.renice`=false
 - **Disk watch**: `diskWatch.enabled`=true, `diskWatch.warnGb`=20, `diskWatch.warnPercent`=10*, `diskWatch.criticalGb`=5, `diskWatch.criticalPercent`=3*, `diskWatch.cooldownSeconds`=1800*, `diskWatch.blockAtCritical`=false
 - **Defects**: `defects.defaultProj`=—
 

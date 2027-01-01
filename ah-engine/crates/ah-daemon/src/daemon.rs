@@ -3152,6 +3152,14 @@ fn start_scheduler(sh: &Arc<Shared>) {
                 };
                 crate::procwatch::run_job(&crate::paths::dir(), &home, &rec)
             }
+            "thread_watch" => {
+                let home = defaults::env_var("home").unwrap_or_default();
+                let rec = |kind: &str, class: &str, reason: &str| {
+                    sh.telemetry.impact(kind, class, reason, "");
+                    sh.telemetry.with_metrics(|m| m.inc("procwatch_events", &[("kind", kind), ("class", class)]));
+                };
+                crate::procwatch::threads::run_job(&home, &rec)
+            }
             "test_panic" if sh.cfg().test_hooks => std::panic::resume_unwind(Box::new(defaults::text("msg.reply_test_panic").to_string())),
             "engine_currency" => {
                 let home = defaults::env_var("home").unwrap_or_default();

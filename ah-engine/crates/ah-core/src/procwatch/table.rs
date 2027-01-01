@@ -22,6 +22,21 @@ struct Raw {
     rss: u64,
     /// The short program name.
     name: String,
+    /// Threads in the process, `None` when the system will not say.
+    threads: Option<u32>,
+}
+
+/// The little the thread guard reads of every process: no command line, no environment, no CPU history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThreadRow {
+    /// Process id.
+    pub pid: u32,
+    /// Parent process id.
+    pub ppid: u32,
+    /// Start time, seconds since the epoch (0 when the system will not say).
+    pub start_s: u64,
+    /// Threads, `None` when the system will not say (never read as 0).
+    pub threads: Option<u32>,
 }
 
 /// One row of the table, before the physical-footprint upgrade [`super::host`] applies.
@@ -77,6 +92,22 @@ impl Table {
         self.cpu = cpu;
         self.cmds = cmds;
         rows
+    }
+
+    /// Every process with its thread count.
+    pub fn thread_rows(&mut self) -> Vec<ThreadRow> {
+        self.sys.pids().into_iter().filter_map(|pid| self.thread_row(pid)).collect()
+    }
+
+    /// One process with its thread count, `None` when it is gone.
+    pub fn thread_row(&mut self, pid: u32) -> Option<ThreadRow> {
+        let raw = self.sys.sample(pid)?;
+        Some(ThreadRow { pid, ppid: raw.ppid, start_s: raw.start_s, threads: raw.threads })
+    }
+
+    /// Drop the remembered command line of a process: a process that ran `exec` keeps its start time, not its command.
+    pub fn forget(&mut self, pid: u32) {
+        self.cmds.remove(&pid);
     }
 
     /// One process, `None` when it is gone.
@@ -173,6 +204,16 @@ pub fn parse_proc_stat(text: &str) -> Option<(String, u32, u64, u64, u64, u64)> 
     Some((text[open + 1..close].to_string(), n(1)? as u32, n(11)?, n(12)?, n(19)?, n(21)?))
 }
 
+/// `/proc/<pid>/stat`: the thread count (`num_threads`, the 18th field after the name); `None` for a process that has ended and
+/// waits for its parent (state `Z` or `X`).
+pub fn parse_proc_threads(text: &str) -> Option<u32> {
+    let mut f = text[text.rfind(')')? + 1..].split_whitespace();
+    if matches!(f.next()?, "Z" | "X") {
+        return None;
+    }
+    f.nth(16)?.parse().ok()
+}
+
 /// `/proc/meminfo`: swap in use in bytes (`SwapTotal` minus `SwapFree`, both in kB).
 pub fn parse_swap_used(text: &str) -> u64 {
     let kb = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.trim_start_matches(':').split_whitespace().next()?.parse::<u64>().ok());
@@ -257,14 +298,14 @@ mod sys {
             let tsize = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
             // SAFETY: `task` is a live, writable struct of the flavour and size passed.
             let rc = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTASKINFO, 0, (&mut task as *mut libc::proc_taskinfo).cast(), tsize) };
-            let (cpu_ns, rss) = if rc == tsize {
+            let (cpu_ns, rss, threads) = if rc == tsize {
                 let ticks = task.pti_total_user.saturating_add(task.pti_total_system);
-                (ticks.saturating_mul(self.timebase.0) / self.timebase.1, task.pti_resident_size)
+                (ticks.saturating_mul(self.timebase.0) / self.timebase.1, task.pti_resident_size, u32::try_from(task.pti_threadnum).ok())
             } else {
-                (0, 0)
+                (0, 0, None)
             };
             let name = if bsd.pbi_name[0] != 0 { cstr(&bsd.pbi_name) } else { cstr(&bsd.pbi_comm) };
-            Some(Raw { ppid: bsd.pbi_ppid, start_s: bsd.pbi_start_tvsec, cpu_ns, rss, name })
+            Some(Raw { ppid: bsd.pbi_ppid, start_s: bsd.pbi_start_tvsec, cpu_ns, rss, name, threads })
         }
 
         /// A process the full record is refused for (another user, a system daemon) still has a parent and a name; no start time,
@@ -275,7 +316,7 @@ mod sys {
             let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
             // SAFETY: `b` is a live, writable struct of the flavour and size passed.
             let rc = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDT_SHORTBSDINFO, 0, (&mut b as *mut libc::proc_bsdshortinfo).cast(), size) };
-            (rc == size).then(|| Raw { ppid: b.pbsi_ppid, start_s: 0, cpu_ns: 0, rss: 0, name: cstr(&b.pbsi_comm) })
+            (rc == size).then(|| Raw { ppid: b.pbsi_ppid, start_s: 0, cpu_ns: 0, rss: 0, name: cstr(&b.pbsi_comm), threads: None })
         }
 
         /// The raw `KERN_PROCARGS2` buffer of a process (the first `n` bytes of `self.buf`).
@@ -369,7 +410,7 @@ mod sys {
 
 #[cfg(not(target_os = "macos"))]
 mod sys {
-    use super::{Raw, parse_proc_stat, parse_swap_used, split_env};
+    use super::{Raw, parse_proc_stat, parse_proc_threads, parse_swap_used, split_env};
     use crate::defaults;
     use std::path::PathBuf;
 
@@ -406,6 +447,7 @@ mod sys {
                 cpu_ns: (ut + st).saturating_mul(1_000_000_000) / self.clk_tck,
                 rss: rss.saturating_mul(self.page),
                 name,
+                threads: parse_proc_threads(&text),
             })
         }
 
@@ -477,6 +519,15 @@ mod tests {
     }
 
     #[test]
+    fn proc_stat_gives_the_thread_count() {
+        let line = "4242 (a) b) S 17 4242 4242 0 -1 4194560 100 0 0 0 33 44 0 0 20 0 1501 0 98765 1000000 321 0";
+        assert_eq!(parse_proc_threads(line), Some(1501));
+        assert_eq!(parse_proc_threads("1 (x) S 1 2"), None);
+        assert_eq!(parse_proc_threads("garbage"), None);
+        assert_eq!(parse_proc_threads(&line.replace(") S ", ") Z ")), None, "ended, not yet reaped");
+    }
+
+    #[test]
     fn ram_is_total_and_available_in_bytes() {
         let t = "MemTotal: 65536 kB\nMemFree: 100 kB\nMemAvailable: 49152 kB\n";
         assert_eq!(parse_ram(t), (65536 * 1024, 49152 * 1024));
@@ -517,6 +568,7 @@ mod tests {
         let mine = rows.iter().find(|r| r.pid == me).expect("own process listed");
         assert_eq!(mine.ppid, std::os::unix::process::parent_id());
         assert!(mine.rss > 0 && !mine.cmd.is_empty());
+        assert!(t.thread_row(me).and_then(|r| r.threads).is_some_and(|n| n >= 1), "own thread count is read on this system");
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         assert!(mine.start_s <= now && now - mine.start_s < 86_400 * 7, "start {} now {now}", mine.start_s);
         let kid = t.one(pid).expect("child listed");
