@@ -176,8 +176,8 @@ impl<'de> Visitor<'de> for RolloutFields {
                 (Self::Item, "changes") => fields.next_value_seed(Self::Changes)?,
                 (Self::Changes, _) => fields.next_value_seed(Self::Change)?,
                 (Self::Payload, "content") => {
-                    let items: Vec<RolloutContent> = fields.next_value()?;
-                    Value::Array(items.into_iter().map(|item| Value::Object(item.0)).collect())
+                    let items: Vec<IgnoredAny> = fields.next_value()?;
+                    Value::Array(vec![Value::Null; items.len()])
                 }
                 (Self::Payload, "output") => {
                     let output: Value = fields.next_value()?;
@@ -189,10 +189,6 @@ impl<'de> Visitor<'de> for RolloutFields {
                         None => output.is_array(),
                     };
                     Value::String(if task { r#"{"task_name":true}"# } else { "{}" }.into())
-                }
-                (Self::Payload, "message") => {
-                    let message: String = fields.next_value()?;
-                    Value::String(first_line(&message))
                 }
                 (Self::Row, "type" | "timestamp")
                 | (Self::Payload, "type" | "turn_id" | "role" | "call_id" | "name" | "arguments" | "action" | "input"
@@ -222,29 +218,6 @@ fn truthy(value: &Value) -> bool {
         Value::String(s) => !s.is_empty(),
         Value::Number(n) => n.as_f64() != Some(0.0),
         _ => true,
-    }
-}
-
-// Freshness needs only the legacy mail banner, which is a single line.
-fn first_line(text: &str) -> String {
-    let header = text.trim_start().lines().next().unwrap_or_default();
-    if header.starts_with("[Orca: mail from your workers, whole in orca_mail.") { header.to_owned() } else { String::new() }
-}
-
-struct RolloutContent(Map<String, Value>);
-
-impl<'de> serde::Deserialize<'de> for RolloutContent {
-    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
-        #[derive(serde::Deserialize)]
-        struct TextPart {
-            text: Option<String>,
-        }
-        let part = TextPart::deserialize(de)?;
-        let mut out = Map::new();
-        if let Some(text) = part.text {
-            out.insert("text".into(), Value::String(first_line(&text)));
-        }
-        Ok(Self(out))
     }
 }
 

@@ -1602,21 +1602,14 @@ var cb = {
     }
     return scan.finish();
   },
-  rolloutOrcaMail: function (text) {
-    if (typeof text !== 'string') return false;
-    var prefix = '[Orca: mail from your workers, whole in orca_mail. If you have not handled one and its text is not there, you have not read it yet; read it with: ';
-    var header = text.trimStart().split('\n', 1)[0];
-    return header.indexOf(prefix) === 0 && header.endsWith('orca orchestration inbox --id <id> --full]');
-  },
   rolloutInjected: function (p, c) {
     var content = p[c.content], meta = p.internal_chat_message_metadata_passthrough;
     if (!Array.isArray(content) || !content.length) return false;
     var items = meta && meta.content_item_metadata;
-    if (Array.isArray(items) && items.length === content.length && items.every(function (item) {
+    return Array.isArray(items) && items.length === content.length && items.every(function (item) {
       var source = item && item.provenance;
       return source && (source.type === 'agents_md' || source.type === 'harness');
-    })) return true;
-    return content.length === 1 && content[0] && cb.rolloutOrcaMail(content[0][c.text]);
+    });
   },
   freshRows: function (mtime, cx) {
     var c = cb.c('agent_nudge.codex_turn'), proto = cb.c('agent_nudge.rollout'), wrappers = Object.create(null), codex = false;
@@ -1629,9 +1622,10 @@ var cb = {
       if (!e || typeof e !== 'object') return true;
       var p = e[c.payload], event = e[c.type_key] === proto.event, kind = p && p[c.ptype];
       var message = e[c.type_key] === c.item && kind === c.message;
-      var owner = (event && kind === 'user_message') || (message && p[c.role] === 'user');
-      if ((event && kind === 'user_message' && cb.rolloutOrcaMail(p.message)) ||
-          (message && (p[c.role] === 'developer' || (owner && cb.rolloutInjected(p, c))))) return true;
+      var input = message && (p[c.role] === 'user' || p[c.role] === 'developer');
+      if (input && cb.rolloutInjected(p, c)) return true;
+      var owner = input || (event && (kind === 'user_message' ||
+        (kind === proto.completed && p[proto.item] && p[proto.item][c.type_key] === 'UserMessage')));
       // A code cell may finish with no command or patch at all. Its unresolved wrapper only holds an open turn.
       if (event && terminals.indexOf(kind) >= 0) wrappers = Object.create(null);
       var rollout = !!p && (e[c.type_key] === c.item || (event && kind === proto.completed));

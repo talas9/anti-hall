@@ -12,6 +12,17 @@ const cwd = '/workspace/project';
 const other = '/workspace/elsewhere';
 const rel = '.anti-hall/handovers/2027-01-02/session-1/HANDOVER.md';
 const chat = 'chat-aaaa1111';
+const stopOrder = '[Orca: mail from your workers, whole in orca_mail. If you have not handled one and its text is not there, you have not read it yet; read it with: orca orchestration inbox --id <id> --full]\nPlease stop and wait';
+const afterHandover = '1970-01-01T00:00:02.000Z';
+const mailRows = [
+  { type: 'event_msg', payload: { type: 'user_message', message: stopOrder } },
+  ...['user', 'developer'].map((role) => ({ type: 'response_item', payload: {
+    type: 'message', role, content: [{ type: 'input_text', text: stopOrder }],
+    internal_chat_message_metadata_passthrough: { content_item_metadata: [{
+      provenance: role === 'user' ? { type: 'user', kind: 'text' } : { type: 'orca_mail' },
+    }] },
+  } })),
+].map((row) => ({ ...row, timestamp: afterHandover }));
 
 function fixture() {
   const ctx = host.load(['lib/00-core.js', 'lib/60-guards.js', 'lib/73-state.js', 'handover-hygiene.js', 'auto-rotate.js'], {
@@ -79,16 +90,14 @@ test('owner input after the handover or without a timestamp holds clear', () => 
   const message = { type: 'response_item', payload: {
     type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Please stop and wait' }],
   } };
-  const later = '1970-01-01T00:00:02.000Z';
+  const later = afterHandover;
   const earlier = '1970-01-01T00:00:00.500Z';
   const injected = { ...message, payload: { ...message.payload,
     internal_chat_message_metadata_passthrough: {
       content_item_metadata: [{ provenance: { type: 'harness', hook: true } }],
     },
   } };
-  const mail = { ...message, payload: { ...message.payload, content: [{ type: 'input_text',
-    text: '[Orca: mail from your workers, whole in orca_mail. If you have not handled one and its text is not there, you have not read it yet; read it with: orca orchestration inbox --id <id> --full]\nWorker update',
-  }] } };
+  const completed = { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage' } } };
   let rows;
   ctx.ah.fs.size = () => 100;
   ctx.wd.tmpdir = () => '/tmp';
@@ -97,14 +106,17 @@ test('owner input after the handover or without a timestamp holds clear', () => 
     rows = [count, row];
     return ctx.cb.rolloutProof({ transcript_path: '/session/rollout.jsonl', cwd }, 1000)?.fresh;
   };
-  for (const row of [event, message]) {
+  for (const row of [event, message, completed]) {
     assert.equal(proof({ ...row, timestamp: later }), false, row.type);
     assert.equal(proof({ ...row, timestamp: earlier }), true, row.type);
     assert.ok(proof(row) == null, row.type);
     assert.ok(proof({ ...row, timestamp: 'unreadable' }) == null, row.type);
   }
   assert.equal(proof(injected), true);
-  assert.equal(proof({ ...mail, timestamp: later }), true);
+  assert.equal(proof({ ...injected, payload: { ...injected.payload, role: 'developer' } }), true);
+  const verdicts = mailRows.map(proof);
+  assert.deepEqual(verdicts, [false, false, false]);
+  assert.deepEqual(mailRows.map((row) => proof({ ...row, timestamp: earlier })), [true, true, true]);
   assert.equal(proof({ ...message, timestamp: later, payload: { ...message.payload,
     content: [{ type: 'input_text', text: '[Orca: mail from your workers,] Please stop' }],
   } }), false);
@@ -193,7 +205,7 @@ test('request and done writes require true from the host', () => {
   assert.equal(record(), 0);
 });
 
-test('Stop cancels a pending request and rechecks changed rollout evidence before recovery', () => {
+for (const row of mailRows) test(`Stop rechecks ${row.payload.role || row.type} input before recovery`, () => {
   const { ctx, state } = fixture();
   const file = cwd + '/' + rel;
   const p = { session_id: sid, cwd, transcript_path: '/session/rollout-test.jsonl' };
@@ -232,9 +244,7 @@ test('Stop cancels a pending request and rechecks changed rollout evidence befor
   for (let i = 0; i < 2; i++) assert.equal(ctx.decide(p), 'allow');
   scanThrows = false;
   scanAvailable = true;
-  rows.push(JSON.stringify({ timestamp: '1970-01-01T00:00:02.000Z', type: 'event_msg', payload: {
-    type: 'user_message', message: 'Please stop and wait',
-  } }));
+  rows.push(JSON.stringify(row));
   assert.ok(ctx.decide(p).exact);
   assert.deepEqual(JSON.parse(state.get(request)), { ...old, cancelledAt: 1000 });
   assert.equal(ctx.decide(p), 'allow');
