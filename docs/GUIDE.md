@@ -1743,6 +1743,9 @@ Derived from the settings schema; if a row disagrees with `settings show --all`,
 | `procwatch.otherMode` adv | `report` | `ANTIHALL_PROCWATCH_OTHER` | other (catch-all) class of the process watch: any other process a Claude session started and left behind, oldest first. off \| report (list only, the default) \| kill (stop them one pid at a time after a grace period). |
 | `procwatch.stuckMinutes` | `20` | `ANTIHALL_PROCWATCH_STUCK_MINUTES` | Minutes without output after which a background agent of this session is named in a stuck-agent advisory (UserPromptSubmit; warn only, once per cooldown). Reuses the silent-agent-nudge detection. |
 | `resourceWatch.enabled` | `true` | `ANTIHALL_RESOURCE_WATCH` | resource-watch: sample the processes under live Claude sessions each sweep and warn the session (advisory only). |
+| `resourceWatch.threadsMode` | `report` | — | SAFETY (locked). Thread guard: off \| report (warn only) \| kill (stop an agent-started process over `threadsStop`). It alone decides whether the guard runs (`procwatch.enabled` and `resourceWatch.enabled` do not); warnings reach chats only while the process watch runs. |
+| `resourceWatch.threadsWarn` adv | `500` | — | Threads above which a process is reported; 0 = off. |
+| `resourceWatch.threadsStop` adv | `1500` | — | SAFETY (locked), minimum 256. Threads above which a process is a runaway: reported, and stopped in kill mode when an agent started it. |
 | `resourceWatch.cpuPercent` | `90` | `ANTIHALL_RESOURCE_WATCH_CPU` | Per-core CPU percent (100 = one core busy; a multi-threaded process can exceed it) every sample of the window must reach. |
 | `resourceWatch.cpuWindowSeconds` adv | `120` | `ANTIHALL_RESOURCE_WATCH_CPU_WINDOW` | Seconds the CPU reading must hold. |
 | `resourceWatch.memoryMb` | `4096` | `ANTIHALL_RESOURCE_WATCH_MEM` | Memory in MB (resident set on Linux, physical footprint on macOS) at which a process of a live session is named. |

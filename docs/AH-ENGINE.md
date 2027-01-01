@@ -1178,17 +1178,18 @@ after commits, amends, resets, branch switches, detached HEAD, `pack-refs`, conf
 
 ## Process watch (orphans, stuck agents, resource and disk warnings)
 
-One scheduled job (`procwatch`, `schedule.procwatch_ms`, default 30 s) and one engine-only advisory check
+Two scheduled jobs (`procwatch`, `schedule.procwatch_ms`, default 30 s; the thread guard `thread_watch`, every second) and one engine-only advisory check
 (`procwatch-advisory`: SessionStart, UserPromptSubmit, PreToolUse) that look after the machine a Claude session runs on. All of
 it is configuration (`procwatch.toml`, `resource_watch.toml`, `disk_watch.toml`, with settings keys in `/anti-hall:settings`
 under Process watch, Resource watch and Disk watch). It is for every user: nothing in it names a project or a path outside the
-plugin's own directories. It warns; the only thing that can stop a process is a per-class opt-in, and nothing is ever deleted.
+plugin's own directories. It warns; the only things that can stop a process are a per-class opt-in and the thread guard's `kill` mode, and nothing is ever deleted.
 
 | Part | Does | Default |
 |---|---|---|
 | Orphan sweep | lists (and, per class, stops) processes an ended Claude session left behind | every class `report` |
 | Stuck agents | names background agents of this session with no output for `procwatch.stuckMinutes` (reuses the silent-agent-nudge detection); warn only | 20 min, cooldown 15 min |
 | Resource watch | names a process under a live session using >= `resourceWatch.cpuPercent` for `cpuWindowSeconds`, or `memoryMb`; system swap and memory pressure | 90 % for 120 s, 4096 MB, 8192 MB swap |
+| Thread guard | its own job (`thread_watch`, every `schedule.thread_watch_ms`) counts the threads of every process; over `resourceWatch.threadsWarn` it warns, over `threadsStop` it warns, and in `kill` mode stops the process if an agent started it (agent marker or agent ancestor), it is no agent, not the engine or its parents, not protected, its environment is readable and it is still the same process | `report` (500 / 1500 threads, 1 s; only `resourceWatch.threadsMode` switches it, the interval is fixed) |
 | Disk watch | free space of the project, HOME and temp volumes against a warn and a critical floor (GB and percent); names the biggest build/cache directories as a suggestion; before heavy commands at critical | warn 20 GB / 10 %, critical 5 GB / 3 %, block off |
 
 **What is an orphan.** Claude Code puts `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID` (the session process) into the
@@ -1253,6 +1254,7 @@ so setting it in `config.toml`, `settings.json` or the environment takes effect 
 | `metrics_snapshot` | metrics snapshot and rollups (D51) | a minute (`telemetry.snapshot_ms`) | in the daemon |
 | `spool_drain` | applies spooled writes (D24) | a second (`spool.drain_ms`), started only when the spool file is non-empty (`schedule.idle_gate_actions`: an empty spool starts no thread and leaves no record) | in the daemon |
 | `procwatch` | process watch: orphans, resource use, report (see Process watch) | 30 s (`schedule.procwatch_ms`) | in the daemon |
+| `thread_watch` | thread guard: runaway thread counts (see Process watch) | 1 s (`schedule.thread_watch_ms`) | in the daemon |
 | `folder_size` | measures the `.anti-hall` folder of the projects that are due (see Process watch) | looks every 10 minutes (`disk_watch.folder_job_ms`), started only when a project is due | a subprocess |
 | `agent_tick` | one agent-tracker tick (see The agent tracker) | a minute (`schedule.agent_tick_ms`) | a subprocess |
 

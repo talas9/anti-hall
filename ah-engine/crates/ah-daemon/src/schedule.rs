@@ -139,7 +139,8 @@ impl ScheduleSource for FileSource {
         let mut all: Vec<(String, Value)> = FileSource::shipped();
         let user: Value = std::fs::read_to_string(&self.override_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         if let Some(jobs) = user.get("jobs").and_then(Value::as_object) {
-            for (name, o) in jobs {
+            let fixed = defaults::list("schedule.fixed_jobs");
+            for (name, o) in jobs.iter().filter(|(n, _)| !fixed.contains(&n.as_str())) {
                 match all.iter_mut().find(|(n, _)| n == name) {
                     Some((_, base)) => {
                         if let (Some(b), Some(o)) = (base.as_object_mut(), o.as_object()) {
@@ -591,7 +592,9 @@ impl Scheduler {
     fn execute(&self, spec: &JobSpec, due_ms: u64, attempt: u32, catch_up: bool) {
         let started = now_ms();
         let _boundary = crate::crash::enter("job", "", "", "", &spec.name);
-        crate::health::write_crash_breadcrumb(&crate::crashnote::Note { request: "job", check: &spec.name, ..Default::default() });
+        if !defaults::list("schedule.unnoted_actions").contains(&spec.action.as_str()) {
+            crate::health::write_crash_breadcrumb(&crate::crashnote::Note { request: "job", check: &spec.name, ..Default::default() });
+        }
         let id = match (&self.db, spec.persist) {
             (Some(db), true) => db
                 .write(Op::Sched(SchedOp::Start { job: spec.name.clone(), due_ms, started_ms: started, attempt }))

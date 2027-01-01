@@ -4,11 +4,12 @@
 
 use ah_engine::checks::Verdict;
 use ah_engine::checks::git::util::Settings;
+use ah_engine::procid::Probe;
 use ah_engine::procwatch::disk::{self, Floors, Level};
-use ah_engine::procwatch::host::{self, Host, MemInfo, Pressure, ProcRow, RealHost, Space};
+use ah_engine::procwatch::host::{self, Host, MemInfo, Pressure, ProcRow, RealHost, Space, ThreadRow};
 use ah_engine::procwatch::orphan::{self, Cfg};
 use ah_engine::procwatch::resource::{self, Limits};
-use ah_engine::procwatch::{Sweep, run_with};
+use ah_engine::procwatch::{Sweep, run_with, threads};
 use ah_engine::reqenv::RequestEnv;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -33,6 +34,16 @@ struct Fake {
     spaces: HashMap<PathBuf, Space>,
     any_space: Option<Space>,
     sleeps: Vec<u64>,
+    /// Thread count per pid (4 when not given).
+    threads: HashMap<u32, u32>,
+    /// A pid taken by another process after it was judged: a new start time.
+    recycled: HashSet<u32>,
+    /// A pid that runs another program after it was judged: same start time, new command.
+    execs: HashSet<u32>,
+    fresh_reads: HashMap<u32, u32>,
+    /// As `recycled` and `execs`, but from the first signal on.
+    recycled_on_signal: HashSet<u32>,
+    execs_on_signal: HashSet<u32>,
 }
 
 impl Host for Fake {
@@ -53,6 +64,23 @@ impl Host for Fake {
     }
     fn cwd(&mut self, pid: u32) -> Option<PathBuf> {
         self.cwds.get(&pid).cloned()
+    }
+    fn thread_rows(&mut self) -> Vec<ThreadRow> {
+        self.rows.iter().map(|r| ThreadRow { pid: r.pid, ppid: r.ppid, start_s: r.start_s, threads: Some(*self.threads.get(&r.pid).unwrap_or(&4)) }).collect()
+    }
+    fn thread_row(&mut self, pid: u32) -> Option<ThreadRow> {
+        let recycled = self.recycled.contains(&pid) || (self.recycled_on_signal.contains(&pid) && self.signals.contains(&(pid, false)));
+        self.thread_rows().into_iter().find(|r| r.pid == pid).map(|r| ThreadRow { start_s: r.start_s + u64::from(recycled), ..r })
+    }
+    fn fresh_row(&mut self, pid: u32) -> Option<ProcRow> {
+        let n = self.fresh_reads.entry(pid).or_default();
+        *n += 1;
+        let changed = (*n > 1 && self.execs.contains(&pid)) || (self.execs_on_signal.contains(&pid) && self.signals.contains(&(pid, false)));
+        self.proc_row(pid).map(|r| if changed { ProcRow { cmd: "/bin/other".to_string(), ..r } } else { r })
+    }
+    fn probe(&mut self, pid: u32) -> Option<Probe> {
+        let argv = self.proc_row(pid)?.cmd.split_whitespace().map(str::to_string).collect();
+        Some(Probe { argv, ..Probe::default() })
     }
     fn mem(&mut self) -> MemInfo {
         self.mem.unwrap_or(MemInfo { swap_used: 0, pressure: Pressure::Unknown, ram_total: 0, ram_free: 0 })
@@ -1295,4 +1323,262 @@ fn a_symlinked_workspace_matches_the_job_recorded_under_its_realpath() {
     let (report, _) = sweep_once(&mut f, &h);
     assert_eq!(report["broker_leaks"]["count"], 0);
     assert!(f.signals.is_empty());
+}
+
+// ---- the thread guard -------------------------------------------------------------------------------------
+
+fn env_of(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+/// Add a process with `threads` threads and the environment `env` (empty = the system will not show it).
+fn with_threads(f: &mut Fake, pid: u32, ppid: u32, threads: u32, cmd: &str, env: &[(&str, &str)]) {
+    f.rows.push(row(pid, ppid, DAY, cmd));
+    f.threads.insert(pid, threads);
+    if !env.is_empty() {
+        f.envs.insert(pid, env_of(env));
+    }
+}
+
+const CLAUDE_ENV: &[(&str, &str)] = &[("PATH", "/usr/bin"), ("CLAUDECODE", "1")];
+const CODEX_ENV: &[(&str, &str)] = &[("PATH", "/usr/bin"), ("CODEX_THREAD_ID", "t-1")];
+const PLAIN_ENV: &[(&str, &str)] = &[("PATH", "/usr/bin")];
+
+fn machine() -> Fake {
+    Fake { rows: vec![row(1, 0, 10 * DAY, "/sbin/launchd"), row(500, 1, 5 * DAY, "/Users/u/.local/bin/claude --resume")], ..Fake::default() }
+}
+
+fn kill_home(tag: &str) -> PathBuf {
+    let h = scratch(tag);
+    write_settings(&h, json!({"resourceWatch": {"threadsMode": "kill"}}));
+    h
+}
+
+fn guard(f: &mut Fake, home: &Path) -> Vec<resource::Warn> {
+    let mut st = threads::State::default();
+    threads::run_with(f, &mut st, &home.to_string_lossy(), &|_, _, _| {}).expect("guard run");
+    st.warns.into_iter().map(|(w, _)| w).collect()
+}
+
+#[test]
+fn claude_and_codex_runaways_are_stopped_with_one_shared_grace() {
+    let h = kill_home("threads-kill");
+    let mut f = machine();
+    with_threads(&mut f, 900, 1, 1600, "node /work/a.js", CLAUDE_ENV);
+    with_threads(&mut f, 901, 1, 2000, "python3 /work/b.py", CODEX_ENV);
+    with_threads(&mut f, 902, 500, 1700, "/work/target/debug/deps/it-1", PLAIN_ENV); // no marker: an agent ancestor
+    let warns = guard(&mut f, &h);
+    assert_eq!(f.signals, vec![(901, false), (902, false), (900, false), (901, true), (902, true), (900, true)], "most threads first");
+    assert_eq!(f.sleeps, vec![500], "one grace for all");
+    assert!(warns.iter().all(|w| w.kind == "threads_stopped") && warns.len() == 3, "{warns:?}");
+}
+
+#[test]
+fn report_mode_is_the_default_and_sends_no_signal() {
+    let h = scratch("threads-report");
+    let mut f = machine();
+    with_threads(&mut f, 900, 500, 5000, "node /work/a.js", CLAUDE_ENV);
+    with_threads(&mut f, 901, 500, 600, "node /work/b.js", CLAUDE_ENV);
+    let warns = guard(&mut f, &h);
+    assert!(f.signals.is_empty() && f.sleeps.is_empty());
+    let got: Vec<(u32, &str, u32)> = warns.iter().map(|w| (w.pid, w.kind, w.session_pid)).collect();
+    assert_eq!(got, vec![(900, "threads_over", 500), (901, "threads", 500)]);
+    assert!(warns[0].usage.contains("5000") && warns[0].limit.contains("1500"), "{:?}", warns[0]);
+
+    write_settings(&h, json!({"resourceWatch": {"threadsMode": "off"}}));
+    assert!(guard(&mut f, &h).is_empty(), "off looks at nothing");
+}
+
+#[test]
+fn an_unmarked_unreadable_protected_agent_own_or_changed_process_is_never_stopped() {
+    let h = kill_home("threads-never");
+    let mut f = machine();
+    with_threads(&mut f, 900, 1, 9000, "node /work/by-hand.js", PLAIN_ENV);
+    with_threads(&mut f, 901, 500, 9000, "node /work/hidden.js", &[]);
+    with_threads(&mut f, 902, 500, 9000, "/Users/u/.anti-hall/ah-engine-live/bin/ah-engine daemon", CLAUDE_ENV);
+    with_threads(&mut f, 903, 500, 9000, "/usr/local/bin/codex exec", CODEX_ENV);
+    with_threads(&mut f, 904, 500, 9000, "node /n/lib/node_modules/@openai/codex/bin/codex.js", CODEX_ENV);
+    with_threads(&mut f, 905, 1, 9000, "/Users/u/.local/bin/claude -p", CLAUDE_ENV);
+    with_threads(&mut f, std::process::id(), 500, 9000, "node /work/me.js", CLAUDE_ENV);
+    with_threads(&mut f, 906, 500, 9000, "node /work/recycled.js", CLAUDE_ENV);
+    with_threads(&mut f, 907, 500, 9000, "sh /work/exec.sh", CLAUDE_ENV);
+    f.recycled.insert(906);
+    f.execs.insert(907);
+    let warns = guard(&mut f, &h);
+    assert!(f.signals.is_empty(), "{:?}", f.signals);
+    assert!(warns.iter().any(|w| w.pid == 900 && w.kind == "threads_over"), "it is still reported: {warns:?}");
+    for pid in [906, 907] {
+        assert!(warns.iter().any(|w| w.pid == pid && w.usage.contains("changed")), "the true reason: {warns:?}");
+    }
+}
+
+#[test]
+fn an_offender_behind_more_than_256_processes_is_found_and_the_stops_are_capped() {
+    let h = kill_home("threads-many");
+    let mut f = machine();
+    for pid in 1000..1400 {
+        with_threads(&mut f, pid, 500, 4, "node /work/idle.js", CLAUDE_ENV);
+    }
+    with_threads(&mut f, 2000, 500, 1501, "node /work/a.js", CLAUDE_ENV);
+    guard(&mut f, &h);
+    assert_eq!(f.signals, vec![(2000, false), (2000, true)]);
+
+    let mut f = machine();
+    for pid in 1000..1010 {
+        with_threads(&mut f, pid, 500, 1600 + pid, "node /work/a.js", CLAUDE_ENV);
+    }
+    let warns = guard(&mut f, &h);
+    assert_eq!(f.signals.iter().filter(|s| !s.1).count(), 8, "resource_watch.threads_max_stops");
+    assert_eq!(warns.iter().filter(|w| w.kind == "threads_over").count(), 2);
+}
+
+#[test]
+fn the_guard_is_its_own_one_second_job_and_its_warnings_reach_the_report() {
+    let h = scratch("threads-board");
+    let job = ah_engine::defaults::raw("job.thread_watch");
+    assert_eq!(job.str_field("action"), "thread_watch", "not the process watch: a slow sweep cannot delay it");
+    assert_eq!(ah_engine::defaults::num("schedule.thread_watch_ms"), 1000);
+    assert_eq!(job.get("jitter_ms").and_then(|v| v.as_integer()), Some(0));
+
+    let mut f = machine();
+    with_threads(&mut f, 900, 500, 2000, "node /work/a.js", CLAUDE_ENV);
+    let mut st = threads::State::default();
+    threads::run_with(&mut f, &mut st, &h.to_string_lossy(), &|_, _, _| {}).expect("guard run");
+    let mut sw = Sweep::default();
+    sw.thread_warns = st.warns.clone();
+    let state = h.join("state");
+    run_with(&mut f, &mut sw, &state, &h.to_string_lossy(), &|_, _, _| {}).expect("sweep");
+    let report: Value = serde_json::from_str(&std::fs::read_to_string(state.join("procwatch-report.json")).expect("report")).expect("json");
+    assert!(report["resource"].as_array().expect("warnings").iter().any(|w| w["pid"] == 900 && w["kind"] == "threads_over"));
+}
+
+#[test]
+fn a_process_that_exits_or_changes_between_the_signals_is_not_forced() {
+    let h = kill_home("threads-between");
+    let mut f = machine();
+    for pid in [920, 921, 922] {
+        with_threads(&mut f, pid, 500, 2000, "node /work/a.js", CLAUDE_ENV);
+    }
+    f.exits_on_signal.insert(920);
+    f.recycled_on_signal.insert(921);
+    f.execs_on_signal.insert(922);
+    let warns = guard(&mut f, &h);
+    assert!(f.signals.iter().all(|s| !s.1), "{:?}", f.signals);
+    let kind = |pid| warns.iter().find(|w| w.pid == pid).map(|w| w.kind);
+    assert_eq!((kind(920), kind(921), kind(922)), (Some("threads_stopped"), Some("threads_stopped"), Some("threads_over")), "{warns:?}");
+}
+
+#[test]
+fn codex_is_an_ancestor_and_is_known_through_a_link() {
+    let h = kill_home("threads-codex");
+    let script = h.join("node_modules/@openai/codex/bin/codex.js");
+    std::fs::create_dir_all(script.parent().expect("parent")).expect("package dir");
+    std::fs::write(&script, "").expect("script");
+    let link = h.join("codex");
+    std::os::unix::fs::symlink(&script, &link).expect("link");
+    let mut f = machine();
+    f.rows.push(row(600, 1, DAY, "/usr/local/bin/codex exec"));
+    with_threads(&mut f, 930, 600, 2000, "python3 /work/b.py", PLAIN_ENV);
+    with_threads(&mut f, 931, 1, 2000, &format!("node {} exec", link.display()), CODEX_ENV);
+    guard(&mut f, &h);
+    assert_eq!(f.signals, vec![(930, false), (930, true)], "the linked codex itself is left alone");
+}
+
+/// The real machine, narrowed to one child of this test: no other process can be counted as a runaway or be signalled.
+struct OnlyChild {
+    real: RealHost,
+    child: u32,
+}
+
+impl Host for OnlyChild {
+    fn now_s(&self) -> u64 {
+        self.real.now_s()
+    }
+    fn procs(&mut self) -> Vec<ProcRow> {
+        self.real.procs()
+    }
+    fn proc_row(&mut self, pid: u32) -> Option<ProcRow> {
+        self.real.proc_row(pid)
+    }
+    fn fresh_row(&mut self, pid: u32) -> Option<ProcRow> {
+        self.real.fresh_row(pid)
+    }
+    fn environ(&mut self, pid: u32) -> Option<Vec<(String, String)>> {
+        self.real.environ(pid)
+    }
+    fn cwd(&mut self, pid: u32) -> Option<PathBuf> {
+        self.real.cwd(pid)
+    }
+    fn thread_rows(&mut self) -> Vec<ThreadRow> {
+        let child = self.child;
+        self.real.thread_rows().into_iter().map(|r| ThreadRow { threads: r.threads.filter(|_| r.pid == child).map(|n| n * SCALE), ..r }).collect()
+    }
+    fn thread_row(&mut self, pid: u32) -> Option<ThreadRow> {
+        self.real.thread_row(pid).map(|r| ThreadRow { threads: r.threads.map(|n| n * SCALE), ..r })
+    }
+    fn probe(&mut self, pid: u32) -> Option<Probe> {
+        self.real.probe(pid)
+    }
+    fn mem(&mut self) -> MemInfo {
+        self.real.mem()
+    }
+    fn space(&self, path: &Path) -> Option<Space> {
+        self.real.space(path)
+    }
+    fn signal(&mut self, pid: u32, forced: bool) -> bool {
+        assert_eq!(pid, self.child, "the test signals its own child only");
+        self.real.signal(pid, forced)
+    }
+    fn renice(&mut self, _pid: u32, _nice: i32) -> bool {
+        false
+    }
+    fn sleep_ms(&mut self, ms: u64) {
+        self.real.sleep_ms(ms);
+    }
+}
+
+/// The child's real count (about 40) times this is what the guard sees: far over the shipped stop limit, without a low limit.
+const SCALE: u32 = 100;
+
+const PARKED_ENV: &str = "AH_TEST_PARKED_THREADS";
+
+/// Only ever runs as the child of the test below: parks about 40 threads.
+#[test]
+#[ignore]
+fn parked_threads_child() {
+    if std::env::var_os(PARKED_ENV).is_none() {
+        return;
+    }
+    let kids: Vec<_> = (0..40).map(|_| std::thread::spawn(|| std::thread::sleep(std::time::Duration::from_secs(60)))).collect();
+    for k in kids {
+        k.join().ok();
+    }
+}
+
+#[test]
+fn a_real_child_over_the_stop_limit_is_stopped() {
+    let h = scratch("threads-real");
+    write_settings(&h, json!({"resourceWatch": {"threadsMode": "kill"}}));
+    let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--ignored", "--exact", "procwatch_sweep::parked_threads_child"])
+        .env(PARKED_ENV, "1")
+        .env("CLAUDECODE", "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("child");
+    let mut host = OnlyChild { real: RealHost::new(), child: child.id() };
+    let started = std::time::Instant::now();
+    while host.thread_row(child.id()).and_then(|r| r.threads).is_none_or(|n| n <= 32 * SCALE) && started.elapsed().as_secs() < 30 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let mut st = threads::State::default();
+    let out = threads::run_with(&mut host, &mut st, &h.to_string_lossy(), &|_, _, _| {});
+    let stopped = st.warns.iter().any(|(w, _)| w.kind == "threads_stopped");
+    if !stopped {
+        child.kill().ok();
+    }
+    let status = child.wait().expect("wait");
+    assert!(stopped, "{out:?} {:?}", st.warns);
+    assert!(!status.success());
 }

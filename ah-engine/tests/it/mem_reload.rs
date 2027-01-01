@@ -127,6 +127,12 @@ fn fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each() {
     let tail = tail.replacen("value = 1500", "value = 60000", 1);
     std::fs::write(&engine_toml, format!("{head}[client.ctl_timeout_ms]{tail}")).unwrap();
 
+    // the thread guard's interval is locked against owner files, so this copy of the plugin ships it off
+    let schedules = plugin.join("engine/defaults/schedules.toml");
+    let text = std::fs::read_to_string(&schedules).unwrap();
+    let (head, tail) = text.split_once("[schedule.thread_watch_ms]").unwrap();
+    std::fs::write(&schedules, format!("{head}[schedule.thread_watch_ms]{}", tail.replacen("value = 1000", "value = 0", 1))).unwrap();
+
     // the allocator tuning the client hands a daemon it spawns (`daemon.malloc_conf`), read from the plugin copy like the client does
     let shipped: toml::Table = std::fs::read_to_string(plugin.join("engine/defaults/engine.toml")).unwrap().parse().unwrap();
     let conf = shipped["daemon"]["malloc_conf"]["value"].as_str().unwrap().to_string();

@@ -150,6 +150,17 @@ fn now_ms() -> i64 {
 const PROBE: &str = r#"{"jobs": {"probe": {"kind": "engine", "action": "noop", "every_ms": 300, "timeout_ms": 2000, "persist": true, "catch_up": "once"}}}"#;
 
 #[test]
+fn the_thread_guard_runs_in_the_daemon_whatever_the_jobs_file_says_and_leaves_no_crash_note() {
+    let mut e = Env::new("thread-guard", r#"{"jobs": {"thread_watch": {"every_ms": 0}}}"#);
+    e.start();
+    let r = e.json(&["schedule", "run", "thread_watch", "--json"]);
+    e.stop();
+    assert_eq!(r["status"], "ok", "{r}");
+    let note = std::fs::read_to_string(e.dir.join("eng").join(ah_engine::defaults::text("files.crash_breadcrumb"))).unwrap_or_default();
+    assert!(!note.contains("thread_watch"), "{note}");
+}
+
+#[test]
 fn failed_refresh_subprocess_records_failure_and_scheduler_backoff() {
     let jobs = r#"{"jobs": {"refresh": {"kind": "engine", "action": "refresh", "every_ms": 60000, "timeout_ms": 5000, "retries": 2, "backoff_ms": 500, "backoff_max_ms": 500, "persist": true, "catch_up": "once"}}}"#;
     let mut e = Env::new("refresh-fail", jobs);

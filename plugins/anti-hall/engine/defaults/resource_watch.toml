@@ -1,6 +1,6 @@
 # ah-engine shipped defaults for the resource watch: a soft warning when processes of a LIVE Claude session use too much CPU or
 # memory (docs/AH-ENGINE.md, "Process watch"). Format: see the header of engine.toml. It shares the process scan with the orphan
-# sweep (procwatch.toml) and nothing else. It never kills or throttles; renicing an offender is an opt-in setting.
+# sweep (procwatch.toml) and nothing else. Apart from the thread guard (resourceWatch.threadsMode = kill, off by default) it never kills or throttles; renicing an offender is an opt-in setting.
 #
 # Platform notes. CPU is the per-core percent: 100 is one core fully busy, a multi-threaded process can read several
 # hundred. The first reading of a process is always 0 (a rate needs two samples) and is ignored. On Apple Silicon the percent is of
@@ -167,6 +167,75 @@ value = "Start no new heavy build or extra agent until it clears."
 [resource_watch.level_re]
 doc = "A pressure reading that starts with a level (macOS); a new level is a new state and warns again."
 value = '^level \d+'
+
+[resource_watch.threads_mode]
+doc = "The thread guard (resourceWatch.threadsMode): off | report (warn only) | kill (also stop an agent-started process over resourceWatch.threadsStop). Only the owner changes it."
+value = { section = "resourceWatch", key = "threadsMode", env = "", aliases = [], option = "", default = "report", values = ["off", "report", "kill"] }
+
+[resource_watch.threads_warn]
+doc = "Warn when a process has more than this many threads (resourceWatch.threadsWarn; 0 = off)."
+value = { section = "resourceWatch", key = "threadsWarn", env = "", aliases = [], option = "", default = 500, min = 0 }
+
+[resource_watch.threads_stop]
+doc = "A process with more than this many threads is a runaway (resourceWatch.threadsStop): reported, and stopped in kill mode when an agent started it. macOS allows 16384 threads in one process."
+value = { section = "resourceWatch", key = "threadsStop", env = "", aliases = [], option = "", default = 1500, min = 256 }
+
+[resource_watch.threads_grace_ms]
+doc = "How long the thread guard waits between the polite and the forced signal: one wait for all processes of a run."
+value = 500
+unit = "ms"
+
+[resource_watch.threads_max_stops]
+doc = "The most processes one run of the thread guard stops, the ones with the most threads first."
+value = 8
+
+[resource_watch.msg_threads_usage]
+doc = "Thread usage text; {count} threads."
+value = "{count} threads"
+
+[resource_watch.msg_threads_limit]
+doc = "Thread threshold text; {count} threads."
+value = "{count} threads"
+
+[resource_watch.msg_threads_stopped]
+doc = "Usage text of a process the thread guard stopped; {count} the threads it had."
+value = "{count} threads (the engine stopped it)"
+
+[resource_watch.msg_threads_over]
+doc = "Usage text of a process over the stop limit that was not stopped; {count} threads, {why} the reason (resource_watch.msg_threads_why_*)."
+value = "{count} threads (not stopped: {why})"
+
+[resource_watch.msg_threads_why_mode]
+doc = "Reason: the thread guard only reports."
+value = "resourceWatch.threadsMode is report"
+
+[resource_watch.msg_threads_why_protected]
+doc = "Reason: the engine, a parent of it or a protected command."
+value = "it is protected"
+
+[resource_watch.msg_threads_why_agent]
+doc = "Reason: an agent harness, or a process that cannot be identified."
+value = "it may be an agent itself"
+
+[resource_watch.msg_threads_why_unreadable]
+doc = "Reason: the system does not show its environment or start time."
+value = "its environment cannot be read"
+
+[resource_watch.msg_threads_why_unmarked]
+doc = "Reason: nothing shows an agent started it."
+value = "no sign an agent started it"
+
+[resource_watch.msg_threads_why_changed]
+doc = "Reason: it was to be stopped, but on the second look it was another process, or the signal was refused."
+value = "it changed or refused the signal"
+
+[resource_watch.msg_threads_why_pattern]
+doc = "Reason: a procwatch.protect_res pattern does not compile, so what is protected is unknown."
+value = "a protect pattern is broken"
+
+[resource_watch.msg_threads_why_capped]
+doc = "Reason: this run already stopped resource_watch.threads_max_stops processes."
+value = "too many at once"
 
 [resource_watch.impact_kind]
 doc = "Impact kind recorded for every resource warning."

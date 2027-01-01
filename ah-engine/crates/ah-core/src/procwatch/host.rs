@@ -9,8 +9,10 @@
 // - a process that vanished, or whose data the system will not give, is the absent value (fail-safe: nothing is done to it)
 // A failure that must be seen goes through `crate::discard` instead.
 
+pub use super::table::ThreadRow;
 use super::table::{Row, Table};
 use crate::defaults;
+use crate::procid::Probe;
 use std::path::Path;
 
 /// One process, as the watch sees it.
@@ -96,6 +98,22 @@ pub trait Host {
     fn environ(&mut self, pid: u32) -> Option<Vec<(String, String)>>;
     /// The working directory of a process, `None` when the system will not show it.
     fn cwd(&mut self, pid: u32) -> Option<std::path::PathBuf>;
+    /// Every process with its thread count (no command line or environment).
+    fn thread_rows(&mut self) -> Vec<ThreadRow> {
+        Vec::new()
+    }
+    /// One process with its thread count, `None` when it is gone.
+    fn thread_row(&mut self, _pid: u32) -> Option<ThreadRow> {
+        None
+    }
+    /// [`Host::proc_row`] with the command line read again, not remembered.
+    fn fresh_row(&mut self, pid: u32) -> Option<ProcRow> {
+        self.proc_row(pid)
+    }
+    /// What identifies a process as an agent harness ([`crate::procid::classify_process`]), `None` when nothing can be read.
+    fn probe(&mut self, _pid: u32) -> Option<Probe> {
+        None
+    }
     /// System memory facts.
     fn mem(&mut self) -> MemInfo;
     /// Free space of the volume `path` is on.
@@ -209,6 +227,23 @@ impl Host for RealHost {
 
     fn cwd(&mut self, pid: u32) -> Option<std::path::PathBuf> {
         self.table.cwd(pid)
+    }
+
+    fn thread_rows(&mut self) -> Vec<ThreadRow> {
+        self.table.thread_rows()
+    }
+
+    fn thread_row(&mut self, pid: u32) -> Option<ThreadRow> {
+        self.table.thread_row(pid)
+    }
+
+    fn fresh_row(&mut self, pid: u32) -> Option<ProcRow> {
+        self.table.forget(pid);
+        self.proc_row(pid)
+    }
+
+    fn probe(&mut self, pid: u32) -> Option<Probe> {
+        crate::procid::probe(pid)
     }
 
     fn mem(&mut self) -> MemInfo {

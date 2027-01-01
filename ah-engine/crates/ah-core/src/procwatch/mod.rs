@@ -14,6 +14,7 @@ pub mod orphan;
 pub mod resource;
 pub mod shared;
 pub mod table;
+pub mod threads;
 
 use crate::defaults;
 use crate::reqenv::RequestEnv;
@@ -34,6 +35,8 @@ pub struct Sweep {
     known: HashSet<(u32, u64)>,
     kills: Vec<Value>,
     warns: Vec<(resource::Warn, String)>,
+    /// The thread guard's warnings ([`threads`]), copied in before a run so the report carries them.
+    pub thread_warns: Vec<(resource::Warn, String)>,
     sessions: HashMap<u32, String>,
     growth: Vec<(std::path::PathBuf, u64)>,
     growth_s: u64,
@@ -48,8 +51,7 @@ pub struct Sweep {
 pub type Rec<'a> = &'a dyn Fn(&str, &str, &str);
 
 /// The engine's own pid and the pids above it, which are never signalled.
-fn own_pids(rows: &[host::ProcRow]) -> HashSet<u32> {
-    let table: HashMap<u32, u32> = rows.iter().map(|r| (r.pid, r.ppid)).collect();
+fn own_pids(table: &HashMap<u32, u32>) -> HashSet<u32> {
     let mut out = HashSet::new();
     let mut cur = std::process::id();
     while cur > 1 && out.insert(cur) {
@@ -109,7 +111,7 @@ pub fn run_with(host: &mut dyn Host, sw: &mut Sweep, state_dir: &Path, home: &st
     if now.saturating_sub(sw.last_orphan_s) >= defaults::num("procwatch.scan_every_s") {
         scanned = true;
         sw.last_orphan_s = now;
-        let own = own_pids(&rows);
+        let own = own_pids(&rows.iter().map(|r| (r.pid, r.ppid)).collect());
         sw.orphans = orphan::classify(host, &rows, &cfg, &own);
         let live: HashSet<(u32, u64)> = sw.orphans.iter().map(|f| (f.pid, f.start_s)).collect();
         sw.known.retain(|k| live.contains(k));
@@ -222,6 +224,7 @@ pub fn run_with(host: &mut dyn Host, sw: &mut Sweep, state_dir: &Path, home: &st
     let warns: Vec<Value> = sw
         .warns
         .iter()
+        .chain(&sw.thread_warns)
         .map(|(w, sid)| json!({"kind": w.kind, "pid": w.pid, "session_pid": w.session_pid, "session": sid, "name": w.name, "usage": w.usage, "limit": w.limit, "ts_s": w.ts_s}))
         .collect();
     let cost_ms = started.elapsed().as_millis() as u64;
@@ -237,7 +240,7 @@ pub fn run_with(host: &mut dyn Host, sw: &mut Sweep, state_dir: &Path, home: &st
     let path = state_dir.join(defaults::text("procwatch.report_file"));
     crate::discard::logged("procwatch_report", std::fs::create_dir_all(state_dir));
     crate::discard::logged("procwatch_report", crate::atomic::write(&path, report.to_string()));
-    Ok(json!({"procs": rows.len(), "orphans": sw.orphans.len(), "warnings": sw.warns.len(), "cost_ms": cost_ms}).to_string())
+    Ok(json!({"procs": rows.len(), "orphans": sw.orphans.len(), "warnings": sw.warns.len() + sw.thread_warns.len(), "cost_ms": cost_ms}).to_string())
 }
 
 static WORKER: Mutex<Option<(RealHost, Sweep)>> = Mutex::new(None);
@@ -247,5 +250,6 @@ static WORKER: Mutex<Option<(RealHost, Sweep)>> = Mutex::new(None);
 pub fn run_job(state_dir: &Path, home: &str, rec: Rec<'_>) -> Result<String, String> {
     let mut g = WORKER.lock().unwrap_or_else(|e| e.into_inner());
     let (host, sw) = g.get_or_insert_with(|| (RealHost::new(), Sweep::default()));
+    sw.thread_warns = threads::recent(host.now_s());
     run_with(host, sw, state_dir, home, rec)
 }
