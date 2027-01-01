@@ -1,5 +1,7 @@
 //! Shared entry readers still need the outer type of a row larger than
 //! lineMax. Keep the line buffer bounded and leave malformed rows unread.
+use serde::de::{DeserializeSeed, Error, IgnoredAny, MapAccess, Visitor};
+use serde_json::{Map, Value};
 use std::io::Read;
 
 /// A streaming view of the rest of one oversized row. Never let the JSON
@@ -137,6 +139,176 @@ pub(super) fn oversized(types: &[&str], prefix: &[u8], tail: &mut impl Read, lin
     };
     std::io::copy(tail, &mut std::io::sink()).ok()?;
     Some(skip)
+}
+
+/// The fields the clear proof consumes. In particular file diffs, command
+/// output, and image data are skipped by the streaming JSON parser.
+#[derive(Clone, Copy)]
+enum RolloutFields {
+    Row,
+    Payload,
+    Item,
+    Changes,
+    Change,
+}
+
+impl<'de> DeserializeSeed<'de> for RolloutFields {
+    type Value = Value;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, de: D) -> Result<Value, D::Error> {
+        de.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for RolloutFields {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a Codex rollout object")
+    }
+
+    fn visit_map<M: MapAccess<'de>>(self, mut fields: M) -> Result<Value, M::Error> {
+        let mut out = Map::new();
+        while let Some(key) = fields.next_key::<String>()? {
+            let value = match (self, key.as_str()) {
+                (Self::Row, "payload") => fields.next_value_seed(Self::Payload)?,
+                (Self::Payload, "item") => fields.next_value_seed(Self::Item)?,
+                (Self::Item, "changes") => fields.next_value_seed(Self::Changes)?,
+                (Self::Changes, _) => fields.next_value_seed(Self::Change)?,
+                (Self::Payload, "content") => {
+                    let items: Vec<RolloutContent> = fields.next_value()?;
+                    Value::Array(items.into_iter().map(|item| Value::Object(item.0)).collect())
+                }
+                (Self::Payload, "output") => {
+                    let output: Value = fields.next_value()?;
+                    let task = output.as_str().and_then(|s| serde_json::from_str::<TaskReply>(s).ok()).and_then(|reply| reply.task_name);
+                    Value::String(if task.is_some_and(truthy) { r#"{"task_name":true}"# } else { "{}" }.into())
+                }
+                (Self::Payload, "message") => {
+                    let message: String = fields.next_value()?;
+                    Value::String(first_line(&message))
+                }
+                (Self::Row, "type" | "timestamp")
+                | (Self::Payload, "type" | "turn_id" | "role" | "call_id" | "name" | "arguments" | "action" | "input"
+                    | "internal_chat_message_metadata_passthrough")
+                | (Self::Item, "type" | "agent_thread_id" | "kind" | "agent_path" | "readOnlyHint" | "command" | "cwd" | "tool")
+                | (Self::Change, "move_path") => fields.next_value()?,
+                _ => {
+                    fields.next_value::<IgnoredAny>()?;
+                    continue;
+                }
+            };
+            if out.insert(key, value).is_some() {
+                return Err(M::Error::custom("duplicate field in Codex rollout projection"));
+            }
+        }
+        if matches!(self, Self::Payload) && out.get("type").and_then(Value::as_str) != Some("function_call_output") {
+            out.remove("output");
+        }
+        Ok(Value::Object(out))
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct TaskReply {
+    task_name: Option<Value>,
+}
+
+fn truthy(value: Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(b) => b,
+        Value::String(s) => !s.is_empty(),
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        _ => true,
+    }
+}
+
+// Freshness needs only the legacy mail banner, which is a single line.
+fn first_line(text: &str) -> String {
+    let header = text.trim_start().lines().next().unwrap_or_default();
+    if header.starts_with("[Orca: mail from your workers, whole in orca_mail.") { header.to_owned() } else { String::new() }
+}
+
+struct RolloutContent(Map<String, Value>);
+
+impl<'de> serde::Deserialize<'de> for RolloutContent {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct TextPart {
+            text: Option<String>,
+        }
+        let part = TextPart::deserialize(de)?;
+        let mut out = Map::new();
+        if let Some(text) = part.text {
+            out.insert("text".into(), Value::String(first_line(&text)));
+        }
+        Ok(Self(out))
+    }
+}
+
+fn known_rollout_row(row: &Value) -> bool {
+    let payload = &row["payload"];
+    match (row["type"].as_str(), payload["type"].as_str()) {
+        (Some("event_msg"), Some("item_completed")) => matches!(payload["item"]["type"].as_str(),
+            Some("FileChange" | "CommandExecution" | "SubAgentActivity" | "Reasoning" | "CollabAgentToolCall" |
+                "AgentMessage" | "UserMessage" | "ContextCompaction" | "ImageView" | "Extension" | "HookPrompt" |
+                "WebSearch" | "Plan" | "McpToolCall" | "DynamicToolCall" | "ImageGeneration")),
+        (Some("event_msg"), Some("token_count" | "task_started" | "task_complete" | "turn_aborted" | "user_message" |
+            "thread_settings_applied")) => true,
+        (Some("response_item"), Some("message")) => matches!(payload["role"].as_str(), Some("user" | "developer" | "assistant")),
+        (Some("response_item"), Some("function_call" | "custom_tool_call" | "local_shell_call" | "function_call_output" |
+            "custom_tool_call_output" | "reasoning" | "additional_tools" | "configuration_update")) => true,
+        (Some("session_meta" | "turn_context" | "world_state" | "token_usage_record"), _) => payload.is_object(),
+        _ => false,
+    }
+}
+
+pub(super) fn oversized_rollout(prefix: &[u8], tail: &mut impl Read, line_max: usize) -> Option<Option<String>> {
+    // Serde's IgnoredAny validates JSON syntax but can skip invalid UTF-8 in a discarded string.
+    let input = RolloutUtf8 { input: prefix.chain(&mut *tail), pending: [0; 4], len: 0 };
+    let input = std::io::BufReader::new(input);
+    let mut de = serde_json::Deserializer::from_reader(input);
+    let row = RolloutFields::Row.deserialize(&mut de).and_then(|row| de.end().map(|()| row));
+    let row = match row {
+        Ok(row) if known_rollout_row(&row) => serde_json::to_string(&row).ok().filter(|line| line.len() <= line_max),
+        Err(e) if e.io_error_kind().is_some_and(|kind| kind != std::io::ErrorKind::InvalidData) => return None,
+        _ => None,
+    };
+    std::io::copy(tail, &mut std::io::sink()).ok()?;
+    Some(row)
+}
+
+struct RolloutUtf8<R> {
+    input: R,
+    pending: [u8; 4],
+    len: usize,
+}
+
+impl<R: Read> Read for RolloutUtf8<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid rollout UTF-8");
+        let n = self.input.read(out)?;
+        if n == 0 && self.len != 0 {
+            return Err(invalid());
+        }
+        for &b in &out[..n] {
+            if self.len == 0 && b.is_ascii() {
+                continue;
+            }
+            self.pending[self.len] = b;
+            self.len += 1;
+            let width = self.pending[0].leading_ones() as usize;
+            if !(2..=4).contains(&width) {
+                return Err(invalid());
+            }
+            if self.len == width {
+                std::str::from_utf8(&self.pending[..width]).map_err(|_| invalid())?;
+                self.len = 0;
+            }
+        }
+        Ok(n)
+    }
 }
 
 #[cfg(test)]

@@ -1410,6 +1410,7 @@ fn range_scan(
         buf.clear();
         let mut total = 0usize;
         let (mut over, mut replay, mut ended) = (false, false, false);
+        let mut projected = None;
         loop {
             let chunk = std::io::BufRead::fill_buf(&mut r).ok()?;
             if chunk.is_empty() {
@@ -1424,6 +1425,13 @@ fn range_scan(
                 if !first && let Some(filter) = &replays {
                     let mut tail = super::replay::RowTail { reader: &mut r, bytes: 0, ended: false };
                     replay = super::replay::oversized(&filter.types, &buf, &mut tail, line_max)?;
+                    total += tail.bytes;
+                    ended = tail.ended;
+                    break;
+                }
+                if matches!(mode, ReadMode::FullLines) {
+                    let mut tail = super::replay::RowTail { reader: &mut r, bytes: 0, ended: false };
+                    projected = super::replay::oversized_rollout(&buf, &mut tail, line_max)?;
                     total += tail.bytes;
                     ended = tail.ended;
                     break;
@@ -1460,7 +1468,7 @@ fn range_scan(
         if !over && buf.last() == Some(&b'\n') {
             buf.pop();
         }
-        let text = if over { None } else { String::from_utf8(std::mem::take(&mut buf)).ok() };
+        let text = if over { projected } else { String::from_utf8(std::mem::take(&mut buf)).ok() };
         // Advance the physical cursor even for a replay, but spend no output
         // slot and never evict a real entry from the tail ring.
         if let (Some(filter), Some(line)) = (&replays, &text)
@@ -1954,6 +1962,49 @@ mod session_blocks_tests {
         assert_eq!(touch_session(&st, "a", 5), marks(&[("a", 5)]));
         assert_eq!(touch_session(&st, "b", 9), marks(&[("a", 5), ("b", 9)]));
         assert_eq!(touch_session(&st, "a", 99), marks(&[("a", 5), ("b", 9)]));
+    }
+}
+
+#[cfg(test)]
+mod full_line_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn oversized_codex_rows_keep_proof_fields_and_hold_on_bad_input() {
+        let path = crate::testtmp::path("codex-oversized-rollout.jsonl");
+        let limit = defaults::num("script.read_max_bytes") as usize;
+        let big = "x".repeat(limit + 16);
+        let scan_bytes = |line: &[u8]| {
+            std::fs::write(&path, [line, b"\n{}\n"].concat()).unwrap();
+            let mut rows = Vec::new();
+            let info = range_scan(path.to_str().unwrap(), None, 0.0, limit as f64, ReadMode::FullLines, usize::MAX, |_, line| {
+                rows.push(line.map(|line| serde_json::from_str::<Value>(&line).unwrap()));
+                true
+            }).unwrap();
+            assert_eq!(info.next, info.size);
+            assert_eq!(rows.pop(), Some(Some(json!({}))));
+            assert_eq!(rows.len(), 1);
+            rows.pop().unwrap()
+        };
+        let scan = |line: &str| scan_bytes(line.as_bytes());
+        assert_eq!(
+            scan(&format!(r#"{{"type":"event_msg","payload":{{"output":"{big}","type":"token_count"}}}}"#)),
+            Some(json!({ "type": "event_msg", "payload": { "type": "token_count" } })),
+        );
+        assert_eq!(
+            scan(&format!(r#"{{"timestamp":"2027-01-02T00:00:00Z","type":"event_msg","payload":{{"type":"item_completed","item":{{"type":"FileChange","changes":{{"src.rs":{{"diff":"{big}","move_path":"new.rs"}}}}}}}}}}"#)),
+            Some(json!({ "timestamp": "2027-01-02T00:00:00Z", "type": "event_msg", "payload": {
+                "type": "item_completed", "item": { "type": "FileChange", "changes": { "src.rs": { "move_path": "new.rs" } } }
+            }})),
+        );
+        assert_eq!(scan(&format!(r#"{{"type":"unknown","payload":{{"output":"{big}"}}}}"#)), None);
+        assert_eq!(scan(&format!(r#"{{"type":"event_msg","payload":{{"type":"token_count","output":"{big}"}}"#)), None);
+        let invalid = format!(r#"{{"type":"event_msg","payload":{{"type":"token_count","discard":"{big}!"}}}}"#);
+        let mut invalid = invalid.into_bytes();
+        let last = invalid.iter().position(|b| *b == b'!').unwrap();
+        invalid[last] = 255;
+        assert_eq!(scan_bytes(&invalid), None);
     }
 }
 
