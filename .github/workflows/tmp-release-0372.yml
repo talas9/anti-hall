@@ -1,0 +1,41 @@
+name: Release 0.3.72 candidate
+on:
+  push:
+    branches: [tmp/rel-0372-3]
+permissions:
+  contents: read
+env:
+  TRIPLE: aarch64-apple-darwin
+jobs:
+  affected:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      AH_ENGINE_SCRIPT_TIME_MS: "2000"
+      AH_TEST_TIME_SCALE: "3"
+      AH_TEST_CARGO_PROFILE: ci-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: git switch --detach HEAD^
+      - working-directory: ah-engine
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: ah-engine
+          shared-key: engine-${{ runner.os }}
+          save-if: false
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
+        with:
+          tool: cargo-nextest@0.9.146
+      - name: Affected engine checks
+        working-directory: ah-engine
+        run: |
+          cargo nextest run --locked --cargo-profile ci-test --profile ci --test it --no-fail-fast -E 'test(/^auto_rotate_e2e::orca_codex_(clear_accepts|usage_is)/) | test(/^orca_cm_worker::spawn_requires_a_separate_child_heartbeat$/) | test(/^doctor_scenarios::dmn_11_long_failure_reason_is_cut_and_names_the_file$/)'
+      - name: Clippy for touched crates
+        working-directory: ah-engine
+        run: |
+          rustup component add clippy
+          cargo clippy --locked -p ah-ops -p ah-agents -- -D warnings
