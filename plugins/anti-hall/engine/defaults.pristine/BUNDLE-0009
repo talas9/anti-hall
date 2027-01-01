@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-git.toml	97661	63f07a60f2054c4e1df165c57768528521d58b2a336115ab9430a9eaa9b34c59
+git.toml	98168	f224c3c6141a3d688fb3d1d265ed13fe857c9073fe95a60eba59e67f876e72c6
 # ah-engine shipped defaults for the built-in `git` check (a port of the git-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, limit, timeout, setting name and block-message text of the check lives
@@ -456,6 +456,10 @@ value = 50
 doc = "Timeout for the git query that resolves aliases."
 value = 1500
 unit = "ms"
+
+[git.lookup_cut_error]
+doc = "Why the git check gave no verdict when a git lookup it needs (an alias, the message a commit reuses) gave no answer (out of time, git did not start, or its output was not complete) and nothing else refused the call (T-1213). A repository in a place macOS keeps the engine from is not one of these: push_blocked_action decides there. Shown in the hold of a risky call (script.msg_unsure_held), in the notice of any other, and in the log."
+value = "a git lookup gave no answer"
 
 [git.handover_git_timeout_ms]
 doc = "Timeout for each git query of the handover check."

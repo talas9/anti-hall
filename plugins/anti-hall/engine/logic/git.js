@@ -124,7 +124,7 @@ function gitFreshState(raw, cwd, session) {
     handoverQueryCache: new Map(), handoverAdds: [], handoverOn: null,
     keyOf: new Map(), pushChecks: new Map(), pushUnchecked: false, scriptUnchecked: null, scriptBlocked: null, textScan: 0, repoBlocked: null, creditCache: new Map(), jevMemo: new Map(), jevSpentMs: 0,
     quotedLiteralsCache: null, stdinCandidateCache: null, hdOn: null, aliasOn: null, reuseOn: null,
-    gitCache: new Map(), aliasCache: new Map(), shellDefsCache: new Map(), depthGuard: 0,
+    gitCache: new Map(), lookupCut: false, aliasCache: new Map(), shellDefsCache: new Map(), depthGuard: 0,
   };
 }
 
@@ -2802,6 +2802,7 @@ function gitq(argv, dir, env) {
   const key = JSON.stringify([argv, spawnDir(dir) || '', env || null]);
   if (!S.gitCache.has(key)) {
     const r = ah.exec(ah.cfg('git.git_binary'), argv, { cwd: spawnDir(dir) || S.procCwd, env: env && Object.keys(env).length ? env : undefined, timeoutMs: ah.cfg('git.git_timeout_ms') });
+    if (r === null && ah.execUnanswered()) S.lookupCut = true; // no answer, not "nothing found" (decideScan)
     S.gitCache.set(key, r !== null && r.status === 0 ? r.stdout : null);
   }
   return S.gitCache.get(key);
@@ -3670,6 +3671,9 @@ function decideScan(p, opts, event) {
   const hit = S.wrapperUnsure ? gmKey('msg_wrapper_ambiguous') : scannedHit;
   if (hit) countBlock(hit);
   if (hit) return { block: looksLikeFileWriteShape(cmd) ? hit + ah.cfg('git.file_write_tip') : hit };
+  // a lookup without an answer (an alias, a reused message) leaves the command half read: no verdict, so the engine's policy for a guard
+  // that cannot answer decides (a risky call is held and told to try again, any other passes and the user is told)
+  if (S.lookupCut) return { unsure: ah.cfg('git.lookup_cut_error') };
   const notes = [];
   if (S.pushUnchecked) notes.push(ah.cfg('git.push_unchecked_advisory'));
   if (S.scriptUnchecked !== null) notes.push(text.render(ah.cfg('git.script_unchecked_advisory'), { file: S.scriptUnchecked }));

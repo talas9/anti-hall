@@ -215,3 +215,7 @@ value = "anti-hall {check}: BLOCKED. The guard did not load and this action requ
 [script.msg_load_doctor]
 doc = "The doctor's single diagnostic for a current library or check load failure, checked in a fresh bounded interpreter. Placeholder: why."
 value = "guard scripts failed to load ({why}). Permitted read-only tools and engine repair commands remain available; risky calls remain held. Run `ah-engine doctor --repair` (or `ah-hook doctor --repair`)."
+
+[script.msg_unsure_held]
+doc = "Block reason of a risky call whose check ran but could not read what its verdict needs (T-1213, a git lookup without an answer). Placeholders: {check}, {why}."
+value = "anti-hall {check}: BLOCKED, not checked: {why}. The call is too risky to let through unchecked. Nothing ran. Try it again in a few seconds; if it is held every time, run /anti-hall:doctor (or `ah-engine doctor`)."

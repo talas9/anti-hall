@@ -400,6 +400,12 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "static CUT_GRACE",
         "a thread-local slot initialised to not armed (None): state, the grace itself comes from diagnostics.deadline_grace_ms",
     ),
+    (
+        "src/deadline.rs",
+        "static LOOKUP_GRACE",
+        "a thread-local slot initialised to no grace (zero): state, the grace itself comes from diagnostics.deadline_grace_ms",
+    ),
+    ("src/script/host.rs", "static EXEC_UNANSWERED", "a thread-local flag initialised false (whether the last exec gave no answer): state, not a tunable"),
     ("src/client.rs", "static RISKY_CALL", "a thread-local boolean marker initialised false: state, not a tunable"),
     ("src/client.rs", "static GUARD_CALL", "a thread-local boolean marker initialised false: state, not a tunable"),
     ("src/client.rs", "static GATE_OFF", "a unit-test-only thread-local boolean initialised false: state, not a tunable"),

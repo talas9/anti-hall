@@ -252,7 +252,7 @@ impl Run {
                 "found": true, "path": bin, "status": o.status.code(), "signal": o.status.signal(), "timedOut": false,
                 "overflow": o.stdout.len() > cap || o.stderr.len() > cap, "stdout": cut(&o.stdout), "stderr": cut(&o.stderr),
             }),
-            Err(crate::proc::Error::Timeout) => {
+            Err(crate::proc::Error::Timeout | crate::proc::Error::Blocked) => {
                 json!({"found": true, "path": bin, "status": null, "signal": null, "timedOut": true, "overflow": false, "stdout": "", "stderr": ""})
             }
             // could not start (a race with an uninstall), or its output never completed: the same as not installed

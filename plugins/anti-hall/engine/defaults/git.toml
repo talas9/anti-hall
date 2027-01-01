@@ -453,6 +453,10 @@ doc = "Timeout for the git query that resolves aliases."
 value = 1500
 unit = "ms"
 
+[git.lookup_cut_error]
+doc = "Why the git check gave no verdict when a git lookup it needs (an alias, the message a commit reuses) gave no answer (out of time, git did not start, or its output was not complete) and nothing else refused the call (T-1213). A repository in a place macOS keeps the engine from is not one of these: push_blocked_action decides there. Shown in the hold of a risky call (script.msg_unsure_held), in the notice of any other, and in the log."
+value = "a git lookup gave no answer"
+
 [git.handover_git_timeout_ms]
 doc = "Timeout for each git query of the handover check."
 value = 3000

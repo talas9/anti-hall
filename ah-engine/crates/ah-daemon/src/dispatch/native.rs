@@ -201,7 +201,10 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
             crate::health::log_event(
                 "deadline_soft",
                 check,
-                &crate::defaults::render("msg.log_deadline_soft_queued", &[("check", &check), ("event", &meta.event), ("elapsed_ms", &elapsed)]),
+                &crate::defaults::render(
+                    "msg.log_deadline_soft_queued",
+                    &[("check", &check), ("event", &meta.event), ("elapsed_ms", &elapsed), ("request_id", &crate::deadline::request_id())],
+                ),
             );
         }
         // a check that gets no answer takes its failure policy in the dispatcher (the entries answered in time still count), so a slow
@@ -244,7 +247,13 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
                     check,
                     &crate::defaults::render(
                         "msg.log_deadline_hard",
-                        &[("event", &meta.event), ("running", &running), ("ran_ms", &ran), ("skipped", &skipped)],
+                        &[
+                            ("event", &meta.event),
+                            ("running", &running),
+                            ("ran_ms", &ran),
+                            ("skipped", &skipped),
+                            ("request_id", &crate::deadline::request_id()),
+                        ],
                     ),
                 );
             }
@@ -325,7 +334,10 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
             crate::health::log_event(
                 "deadline_soft",
                 check,
-                &crate::defaults::render("msg.log_deadline_soft", &[("check", &check), ("event", &meta.event), ("elapsed_ms", &elapsed), ("ran_ms", &ran)]),
+                &crate::defaults::render(
+                    "msg.log_deadline_soft",
+                    &[("check", &check), ("event", &meta.event), ("elapsed_ms", &elapsed), ("ran_ms", &ran), ("request_id", &crate::deadline::request_id())],
+                ),
             );
         }
         if check == upfront {
@@ -748,6 +760,7 @@ mod tests {
                 "compact-declaration-guard",
                 "git-guard",
                 "command-guard",
+                "engine-role-guard",
                 "coordinator-work-guard",
                 "merge-side-pick",
                 "push-cadence",
@@ -759,7 +772,6 @@ mod tests {
                 "ship-it-guard",
                 "swarm-guard-create",
                 "procwatch-advisory",
-                "engine-role-guard",
                 "broad-kill-guard",
                 "burn-breaker",
                 "uncommitted-guard",
@@ -1272,6 +1284,141 @@ mod tests {
         }
     }
 
+    /// The ids T-1213 gives a grace, in table order, and how late (ms past the hard deadline) a request of the test is.
+    const GRACED: [&str; 3] = ["git-guard", "command-guard", "engine-role-guard"];
+
+    /// T-1213: run the graced checks on `command` as `host` sends it, in a request `past` ms after its hard deadline: the answers, the
+    /// drop reasons, and how long after that deadline the answer came.
+    fn run_late(host: &str, env: &crate::reqenv::RequestEnv, cwd: &std::path::Path, command: &str, past: u64) -> (Vec<(String, Answer)>, Vec<String>, u64) {
+        let event = "PreToolUse";
+        let m = Meta { host: host.into(), env: env.clone(), only: Some(GRACED.map(String::from).to_vec()), ..meta() };
+        let mut p =
+            json!({"session_id": format!("s-1213-{host}"), "cwd": cwd, "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": command}});
+        if host == "codex" {
+            p["turn_id"] = "turn".into();
+            p["model"] = "gpt".into();
+        }
+        let hard = crate::deadline::ceiling_ms(event) - crate::defaults::num("daemon.reply_slack_ms");
+        crate::deadline::begin(std::time::Instant::now() - std::time::Duration::from_millis(hard + past));
+        crate::deadline::set_event(event);
+        let reasons = std::cell::RefCell::new(Vec::new());
+        let got = evaluate(&m, &p, &|_| false, &|e, _, _| {
+            if let Some(r) = crate::budget::take_drop_reason() {
+                reasons.borrow_mut().push(format!("{}:{r}", e.id));
+            }
+        });
+        let after = crate::deadline::past_hard_ms();
+        crate::deadline::end();
+        (got, reasons.into_inner(), after)
+    }
+
+    /// T-1213: a request that waited in the queue until after its hard deadline still gets its git, command and role checks inside
+    /// their grace, as Claude and as Codex; past the grace a call outside the hold classes passes without them. The answers are the
+    /// test's own (held calls), so this shows that the checks run.
+    #[test]
+    fn inside_the_grace_a_late_bash_call_still_gets_its_git_command_and_role_checks() {
+        let dir = crate::testkit::TempDir::new("late-grace");
+        let env = crate::reqenv::RequestEnv::from_pairs([("HOME", dir.0.to_str().unwrap()), ("PATH", "/usr/bin:/bin")]);
+        let command = "ah-engine status; git status; pkill -f node"; // names what each of the three checks reads
+        let scan = std::time::Duration::from_millis(1);
+        let held = ["git", "command", "engine-role-guard"].map(|c| (c, scan, Some(r#"{"block":"late verdict"}"#)));
+        for host in ["claude", "codex"] {
+            crate::script::hold::set(&held);
+            let _ = run_late(host, &env, &dir.0, command, 0); // loads the scripts before a timed run
+            for past in [50, 250] {
+                // real time: a busy machine can use up the rest of the grace, so one full answer out of a few runs is enough
+                let mut last = None;
+                let all_ran = (0..5).any(|_| {
+                    let (got, reasons, after) = run_late(host, &env, &dir.0, command, past);
+                    let all = GRACED.iter().all(|id| blocks(&got, id));
+                    last = Some((got, reasons, after));
+                    all
+                });
+                assert!(all_ran, "{host}, {past} ms late: {last:?}");
+            }
+            let (got, reasons, _) = run_late(host, &env, &dir.0, command, 600);
+            crate::script::hold::set(&[]);
+            assert!(!GRACED.iter().any(|id| blocks(&got, id)), "{host}: {got:?}");
+            assert_eq!(reasons, GRACED.map(|id| format!("{id}:hard_deadline")), "{host}");
+        }
+    }
+
+    /// T-1213: the shipped git check on an alias of the repository that force pushes. Late but inside the grace the alias is looked up
+    /// and the push refused; when the lookup gives no answer (git too slow, no grace left, git that does not start or leaves its
+    /// output open) that is not "no alias": the call is held and told to try again. A harmless alias passes.
+    #[test]
+    fn a_late_alias_is_looked_up_inside_the_grace_and_held_when_the_lookup_is_cut_off() {
+        let dir = crate::testkit::TempDir::new("late-alias");
+        let repo = dir.0.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let home = dir.0.to_str().unwrap();
+        for args in [&["init", "-q"][..], &["config", "alias.ship", "push --force origin main"], &["config", "alias.look", "status --short"]] {
+            let ok = std::process::Command::new("git").args(args).current_dir(&repo).env("HOME", home).env("GIT_CONFIG_NOSYSTEM", "1").status().unwrap();
+            assert!(ok.success(), "{args:?}");
+        }
+        let fake = |name: &str, script: &str| {
+            let bin = dir.0.join(name);
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("git"), script).unwrap();
+            std::fs::set_permissions(bin.join("git"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            bin.display().to_string()
+        };
+        // each is the only git on its path: one that does not start would be passed over for the next
+        let slow = fake("slow", "#!/bin/sh\nexec /bin/sleep 20\n");
+        let no_start = fake("no-start", "#!/nonexistent-ah/sh\n");
+        let unread = fake("unread", "#!/bin/sh\n/bin/sleep 20 &\n");
+        let env = |path: &str| crate::reqenv::RequestEnv::from_pairs([("HOME", home), ("PATH", path), ("GIT_CONFIG_NOSYSTEM", "1")]);
+        let (fast, slow) = (env("/usr/bin:/bin"), env(&slow));
+        let text = |got: &[(String, Answer)]| match &got.iter().find(|(id, _)| id == "git-guard").unwrap().1 {
+            Answer::Decided(r, _) => format!("{}{}", r.out, r.err),
+            Answer::Defer => panic!("the git check always answers"),
+        };
+        let why = crate::defaults::text("git.lookup_cut_error");
+        let cut = crate::defaults::render("script.msg_unsure_held", &[("check", &"git"), ("why", &why)]);
+        let cut = cut.as_str();
+        for host in ["claude", "codex"] {
+            let _ = run_late(host, &fast, &repo, "git ship", 0); // loads the scripts before a timed run
+            let (got, reasons, _) = run_late(host, &fast, &repo, "git ship", 50);
+            assert!(blocks(&got, "git-guard") && !text(&got).contains(cut), "{host}: the alias is read: {got:?}, {reasons:?}");
+            let (got, reasons, _) = run_late(host, &fast, &repo, "git look", 50);
+            assert!(!blocks(&got, "git-guard"), "{host}: a harmless alias: {got:?}, {reasons:?}");
+            let (got, reasons, after) = run_late(host, &slow, &repo, "git ship", 50);
+            assert!(blocks(&got, "git-guard") && text(&got).contains(cut), "{host}: a cut lookup holds: {got:?}, {reasons:?}");
+            // well under git's own limit in a test build (git.git_timeout_ms times the test scale); deadline.rs tests the exact end
+            assert!(after < 5000, "{host}: the lookup ends with the grace, not with git: {after} ms");
+            let (got, reasons, _) = run_late(host, &fast, &repo, "git ship", 2000);
+            assert!(blocks(&got, "git-guard") && text(&got).contains(cut), "{host}: no time left for the lookup: {got:?}, {reasons:?}");
+            for (what, path) in [("does not start", &no_start), ("leaves its output open", &unread)] {
+                let (got, reasons, _) = run_late(host, &env(path), &repo, "git ship", 0);
+                assert!(blocks(&got, "git-guard") && text(&got).contains(cut), "{host}: a git that {what}: {got:?}, {reasons:?}");
+            }
+        }
+    }
+
+    /// T-1213: the shipped git check reads a late `git commit` and refuses its AI credit line. The call is in no hold class, so only
+    /// the check's own verdict can refuse it, inside its share of the grace (at most `daemon.check_reserve_ms`).
+    #[test]
+    fn a_late_commit_with_an_ai_credit_line_is_refused_by_the_shipped_check() {
+        let dir = crate::testkit::TempDir::new("late-credit");
+        let env = crate::reqenv::RequestEnv::from_pairs([("HOME", dir.0.to_str().unwrap()), ("PATH", "/usr/bin:/bin")]);
+        let clean = "git commit -m 'tidy up'";
+        let credit = concat!("git commit -m 'tidy up\n\nCo-Authored", "-By: Claude <noreply@anthropic.com>'");
+        for host in ["claude", "codex"] {
+            let _ = run_late(host, &env, &dir.0, credit, 0); // loads the scripts before a timed run
+            let mut last = None;
+            // real time: a busy machine can cut the check, so one answer out of a few runs is enough
+            let refused = (0..5).any(|_| {
+                let (got, reasons, after) = run_late(host, &env, &dir.0, credit, 50);
+                let hit = blocks(&got, "git-guard");
+                last = Some((got, reasons, after));
+                hit
+            });
+            assert!(refused, "{host}: {last:?}");
+            let (got, reasons, _) = run_late(host, &env, &dir.0, clean, 50);
+            assert!(!blocks(&got, "git-guard"), "{host}: a clean commit passes: {got:?}, {reasons:?}");
+        }
+    }
+
     fn blocks(got: &[(String, Answer)], id: &str) -> bool {
         got.iter().any(|(i, a)| i == id && matches!(a, Answer::Decided(r, _) if r.code == Some(2)))
     }
@@ -1621,6 +1768,7 @@ mod tests {
         crate::deadline::begin(std::time::Instant::now() - std::time::Duration::from_millis(ceiling - 1));
         crate::deadline::client_window(crate::defaults::num("client.deadline_ms"));
         crate::deadline::set_event("PreToolUse");
+        let id = crate::deadline::request_id();
         let got = evaluate(&meta(), &bash_pkill(), &|_| false, &|_, _, _| {});
         crate::deadline::end();
         crate::script::hold::set(&[]);
@@ -1630,5 +1778,6 @@ mod tests {
         assert_eq!(hard.len(), 1, "one hard-cut line per request: {lines:?}");
         assert!(hard[0].contains("while compact-declaration-guard was running"), "it names the running check: {}", hard[0]);
         assert!(hard[0].contains("broad-kill-guard"), "it lists the skipped checks: {}", hard[0]);
+        assert!(!id.is_empty() && hard[0].ends_with(&format!(" request_id={id}")), "it names the request {id}: {}", hard[0]);
     }
 }

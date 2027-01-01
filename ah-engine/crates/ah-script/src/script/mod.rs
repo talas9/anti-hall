@@ -293,6 +293,7 @@ impl Pool {
         self.deadline.wall.store(0, Ordering::Relaxed);
         self.deadline.req.store(0, Ordering::Relaxed);
         crate::deadline::set_cut_armed(false);
+        crate::deadline::set_lookup_grace(0);
     }
 
     fn new() -> Option<Pool> {
@@ -971,6 +972,16 @@ pub fn failed(name: &str, event: &str, why: &str) -> Verdict {
     role_hold(name, event).unwrap_or_else(|| with_notice(name, event, why, failure_verdict(name, event, why, failure_mode(name))))
 }
 
+/// The decision for a check that ran but could not read what its verdict needs (`{unsure: why}`, T-1213): the failure policy of
+/// [`failed`], but it is no failure of the script, so it is not logged or counted as one, and a held call is told to try again.
+fn unsure(name: &str, event: &str, why: &str) -> Verdict {
+    crate::discard::note("script_unsure", &format!("{name}: {why}"));
+    match failure_verdict(name, event, why, failure_mode(name)) {
+        Verdict::Block(_) => Verdict::Block(defaults::render("script.msg_unsure_held", &[("check", &name), ("why", &why)])),
+        v => with_notice(name, event, why, v),
+    }
+}
+
 /// The role guard (`roles.guard_check`) could not answer: its failure mode allows, but never a subagent's owner-level engine call
 /// (the command line cannot see that the caller is a subagent). Every other check, call and caller: `None`.
 fn role_hold(name: &str, event: &str) -> Option<Verdict> {
@@ -1612,6 +1623,7 @@ fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts
     let mut was_cut = false;
     let mut timed_out = false;
     let mut starved = false;
+    let mut unread = None;
     let r = POOL.with(|cell| -> Result<Option<Verdict>, String> {
         let mut slot = cell.borrow_mut();
         if slot.is_none() {
@@ -1627,7 +1639,9 @@ fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts
         let limit = limit_ms(name, event);
         host::with_call(st, || {
             host::set_deadline(Some(pool.deadline.clone()));
-            pool.arm(limit, cut_at_deadline(name, event).then(|| deadline_grace_ms(name)));
+            let grace = deadline_grace_ms(name);
+            pool.arm(limit, cut_at_deadline(name, event).then_some(grace));
+            crate::deadline::set_lookup_grace(grace); // also for a call that is never cut: a git lookup it makes ends there
             let js = || {
                 ctx.with(|c| -> Result<String, String> {
                     let reg: rquickjs::Object = c.globals().get(defaults::text("script.registry_global")).catch(&c).map_err(|e| e.to_string())?;
@@ -1658,9 +1672,13 @@ fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts
             host::set_deadline(None);
             let text = out?;
             let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-            verdict_of(&v)
+            unread = v.get("unsure").and_then(Value::as_str).map(str::to_string);
+            if unread.is_some() { Ok(None) } else { verdict_of(&v) }
         })
     });
+    if let Some(why) = unread {
+        return Some(unsure(name, event, &why));
+    }
     match r {
         Ok(v) => v,
         Err(e) if load_error => Some(load_failed(name, event, payload, env, &e)),

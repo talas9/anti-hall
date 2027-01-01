@@ -63,7 +63,7 @@ fn probe(program: &Path, args: &[&str]) -> Result<String, String> {
                 ),
             ],
         )),
-        Err(crate::proc::Error::Timeout) => Err(defaults::text("doctor_msg.why_timeout").to_string()),
+        Err(crate::proc::Error::Timeout | crate::proc::Error::Blocked) => Err(defaults::text("doctor_msg.why_timeout").to_string()),
         Err(e) => Err(e.into_io().to_string()),
     }
 }
@@ -177,7 +177,7 @@ pub fn claude_section(doc: &mut Doc, ctx: &Ctx) {
             (t, ok)
         }
         Ok(_) => (String::new(), false),
-        Err(crate::proc::Error::Timeout) => {
+        Err(crate::proc::Error::Timeout | crate::proc::Error::Blocked) => {
             doc.infol(defaults::render("doctor_msg.claude_timeout", &[("v", &ver)]));
             return;
         }

@@ -380,6 +380,7 @@ mod tests {
                 "compact-declaration-guard",
                 "git-guard",
                 "command-guard",
+                "engine-role-guard",
                 "coordinator-work-guard",
                 "merge-side-pick",
                 "push-cadence",
@@ -391,7 +392,6 @@ mod tests {
                 "ship-it-guard",
                 "swarm-guard-create",
                 "procwatch-advisory",
-                "engine-role-guard",
                 "broad-kill-guard",
                 "burn-breaker",
                 "uncommitted-guard",
@@ -403,6 +403,12 @@ mod tests {
                 "fresh-pretool"
             ]
         );
+        // T-1213: both hosts run the three checks that may use the grace after the deadline one after the other
+        for host in ["claude", "codex"] {
+            let ids: Vec<String> = select(host, "PreToolUse", &p, None).into_iter().map(|e| e.id).collect();
+            let command = ids.iter().position(|id| id == "command-guard").unwrap();
+            assert_eq!((ids[command - 1].as_str(), ids[command + 1].as_str()), ("git-guard", "engine-role-guard"), "{host}: {ids:?}");
+        }
         let glob: Vec<String> = select("claude", "PreToolUse", &json!({"tool_name": "Glob"}), None).into_iter().map(|e| e.id).collect();
         assert_eq!(glob, ["burn-breaker", "switch-notice", "fresh-pretool"], "only the every-tool entries match Glob");
     }

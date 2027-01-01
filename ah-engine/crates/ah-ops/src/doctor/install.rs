@@ -234,7 +234,7 @@ fn run_version(bin: &Path, root: Option<&Path>) -> Result<String, String> {
                 None => defaults::render("doctor_msg.why_exit", &[("code", &o.status.code().unwrap_or(-1)), ("err", &err)]),
             })
         }
-        Err(crate::proc::Error::Timeout) => Err(defaults::text("doctor_msg.why_timeout").to_string()),
+        Err(crate::proc::Error::Timeout | crate::proc::Error::Blocked) => Err(defaults::text("doctor_msg.why_timeout").to_string()),
         Err(e) => Err(e.into_io().to_string()),
     }
 }

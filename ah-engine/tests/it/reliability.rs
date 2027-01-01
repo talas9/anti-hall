@@ -1211,6 +1211,23 @@ fn a_push_in_a_blocked_repository_is_refused_and_another_project_is_still_checke
     assert!(!format!("{out}{err}").contains("could not be read"), "{out} {err}");
 }
 
+/// T-1213: a folder macOS refuses is no lookup that ran out of time. A call that can reach a remote stays refused with the text that
+/// names the folder (T-1181); any other lookup there says nothing, as before, and "try again" is never said.
+#[test]
+fn a_git_lookup_in_a_blocked_folder_is_not_taken_for_one_without_an_answer() {
+    let (e, project) = blocked_documents("fsu");
+    e.warm();
+    let unsure = ah_engine::defaults::text("git.lookup_cut_error");
+    for command in ["git lfs push origin main", "git flow init"] {
+        let (out, err, code) = e.dispatch("PreToolUse", &bash_in(command, &project));
+        let said = format!("{out}{err}");
+        assert_eq!(code, 2, "{command}: {said}{}", e.diag());
+        assert!(said.contains("could not be read") && said.contains("~/Documents") && !said.contains(unsure), "{command}: {said}");
+    }
+    let (out, err, _) = e.dispatch("PreToolUse", &bash_in("git commit --amend --no-edit && rm -rf build", &project));
+    assert!(!format!("{out}{err}").contains(unsure), "{out} {err}{}", e.diag());
+}
+
 /// Runs git in `dir` with the engine's isolated home.
 fn git_in(e: &Env, dir: &Path, args: &[&str]) {
     let ok = Command::new("git").args(args).current_dir(dir).env("HOME", e.dir.join("home")).status().unwrap().success();

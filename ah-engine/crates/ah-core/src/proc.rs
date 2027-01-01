@@ -31,6 +31,8 @@ pub enum Error {
     Spawn(std::io::Error),
     /// It was still running at its timeout; its group was killed.
     Timeout,
+    /// It was not started: its directory or a path among its arguments is in a place macOS keeps the engine from (T-1181).
+    Blocked,
     /// Its state could not be read (`waitpid` failed); its group was killed.
     Wait(std::io::Error),
     /// It exited, but its output was not complete within `proc.read_grace_ms` (a leftover process held a pipe, or a read
@@ -43,7 +45,7 @@ impl Error {
     pub fn into_io(self) -> std::io::Error {
         match self {
             Error::Spawn(e) | Error::Wait(e) => e,
-            Error::Timeout => std::io::Error::from(std::io::ErrorKind::TimedOut),
+            Error::Timeout | Error::Blocked => std::io::Error::from(std::io::ErrorKind::TimedOut),
             Error::Unread => std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
         }
     }
@@ -364,7 +366,12 @@ fn run_inner(mut cmd: Command, stdin: Stdio, what: &str, limit: Limit, poll: Dur
     reap_left();
     // T-1181: a child sent into a blocked place would only hang to its timeout: that answer comes at once. The working directory is
     // asked (off this thread, in a guarded place); a path among the arguments only counts once its place is marked
-    if cmd.get_current_dir().is_some_and(|d| crate::fsgate::blocked(d).is_some()) || blocked_place(&cmd) {
+    let found = cmd.get_current_dir().and_then(crate::fsgate::blocked);
+    if matches!(found, Some(crate::fsgate::Blocked::Denied(_))) || blocked_place(&cmd) {
+        return Err(Error::Blocked);
+    }
+    // no answer about the directory, and its place is not marked: the time ran out, not the permission
+    if found.is_some() {
         return Err(Error::Timeout);
     }
     // the question above may have used up an absolute deadline: nothing is started past it

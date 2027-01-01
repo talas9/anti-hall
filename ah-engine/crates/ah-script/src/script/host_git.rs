@@ -118,7 +118,7 @@ pub fn run_git(bin: &str, dir: &Path, args: &[&str], ok_exits: &[i32], until: In
     for k in list(rs, "env_remove") {
         cmd.env_remove(k);
     }
-    let until = until.min(Instant::now() + crate::deadline::share(left));
+    let until = until.min(Instant::now() + crate::deadline::lookup_share(left));
     let poll = Duration::from_millis(rs.get("poll_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64);
     let o = crate::proc::run_by(cmd, bin, until, poll).ok()?;
     let code = o.status.code()?;

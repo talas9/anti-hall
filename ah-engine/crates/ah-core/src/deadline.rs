@@ -58,6 +58,8 @@ thread_local! {
     /// The grace (ms past the request's hard deadline) after which the script call in progress on this thread may be cut; `None`
     /// when it is not armed (or was lifted by `commit()`).
     static CUT_GRACE: Cell<Option<u64>> = const { Cell::new(None) };
+    /// The grace (ms) a program the running check starts may use past the request's hard deadline ([`set_lookup_grace`]); 0 = none.
+    static LOOKUP_GRACE: Cell<u64> = const { Cell::new(0) };
     /// The daemon worker's progress beat (its watchdog slot and the daemon's start), set once per worker thread.
     static BEAT: RefCell<Option<(Arc<AtomicU64>, Instant)>> = const { RefCell::new(None) };
     /// The connection of the request being served when its client keeps it open until it has the verdict (an ack-mode client).
@@ -324,6 +326,12 @@ pub fn set_cut_grace(grace: Option<u64>) {
     CUT_GRACE.with(|c| c.set(grace));
 }
 
+/// The running check's `diagnostics.deadline_grace_ms`, for the programs it starts ([`lookup_share`]); 0 when no call runs. Set for a
+/// call that is never cut too: its lookups must not outlast what the client waits either.
+pub fn set_lookup_grace(grace: u64) {
+    LOOKUP_GRACE.with(|c| c.set(grace));
+}
+
 /// Arm (or disarm) the cut of the script call in progress at the request's client deadline.
 pub fn set_cut_armed(on: bool) {
     set_cut_grace(on.then_some(0));
@@ -568,6 +576,7 @@ pub fn end() {
     REQ.with(|r| r.set(None));
     CHECK_CAP.with(|c| c.set(None));
     CAP_CUT.with(|c| c.set(false));
+    set_lookup_grace(0);
     PEER.with(|p| p.set(None));
 }
 
@@ -652,7 +661,21 @@ pub fn clamp(budget: Duration) -> Duration {
 /// the request's ceiling (`daemon.host_call_share_pct` of [`ceiling_ms`] for the event), so a slow call cannot drain the clock the
 /// checks after it need. Outside a request, or with the share off (0), only the request clock cuts.
 pub fn share(budget: Duration) -> Duration {
-    let budget = clamp(budget);
+    share_of(clamp(budget))
+}
+
+/// [`share`] for a program a script runs to look something up (git): it may also use what is left of its check's grace
+/// ([`set_lookup_grace`], T-1213), so a check that starts late can still read the repository. The end is absolute, the hard deadline
+/// plus the grace (or the check's cap when that comes first): several lookups share the one grace, and the reply stays inside the
+/// client's wait.
+pub fn lookup_share(budget: Duration) -> Duration {
+    let end = at().map(|hard| hard + Duration::from_millis(LOOKUP_GRACE.with(Cell::get)));
+    let end = end.map(|end| CHECK_CAP.with(Cell::get).map_or(end, |cap| cap.min(end)));
+    share_of(end.map_or(budget, |end| budget.min(end.saturating_duration_since(Instant::now()))))
+}
+
+/// `budget`, at most one host call's share of the request's ceiling.
+fn share_of(budget: Duration) -> Duration {
     let pct = crate::defaults::num("daemon.host_call_share_pct");
     if !in_request() || pct == 0 {
         return budget;
@@ -835,16 +858,53 @@ mod tests {
         assert_eq!(load_factor("PreToolUse"), 1000, "the factor ends with the request");
     }
 
+    /// T-1213: past the hard deadline a program a check starts may run for what is left of the check's grace, never longer: the end is
+    /// absolute, so a second lookup gets only what the first one left, and the check's own cap still comes first. Any other host call
+    /// has no time there.
+    #[test]
+    fn a_lookup_gets_only_the_rest_of_its_checks_grace() {
+        let ms = Duration::from_millis;
+        let (event, long) = ("PreToolUse", ms(60_000));
+        let hard = ceiling_ms(event) - crate::defaults::num("daemon.reply_slack_ms");
+        crate::defaults::num("daemon.host_call_share_pct");
+        let late = |past: u64| {
+            begin(Instant::now() - ms(hard + past));
+            set_event(event);
+        };
+        late(100);
+        assert_eq!(lookup_share(long), Duration::ZERO, "a check without a grace");
+        set_lookup_grace(500);
+        let first = lookup_share(long);
+        assert!(first <= ms(400) && first > ms(200), "{first:?}");
+        std::thread::sleep(ms(20));
+        assert!(lookup_share(long) <= first - ms(20), "the next lookup gets what the first one left");
+        assert_eq!(lookup_share(ms(5)), ms(5), "never more than it asks for");
+        assert_eq!(share(long), Duration::ZERO, "any other host call");
+        {
+            let _cap = cap_check(ms(50));
+            assert!(lookup_share(long) <= ms(50), "the check's cap comes first");
+        }
+        late(500);
+        assert_eq!(lookup_share(long), Duration::ZERO, "the grace is over");
+        set_lookup_grace(0);
+        end();
+    }
+
     /// live20.1: `deadline_soft` named the next check to start (ship-it-guard, 0.7 ms mean) for time earlier checks spent. The line now
     /// names the check that was running when the wait ended, with how long it ran and how old the request was.
     #[test]
     fn the_soft_deadline_lines_say_who_ran_and_for_how_long() {
         let ran = crate::defaults::render(
             "msg.log_deadline_soft",
-            &[("check", &"git-guard"), ("event", &"PreToolUse"), ("elapsed_ms", &312u64), ("ran_ms", &290u128)],
+            &[("check", &"git-guard"), ("event", &"PreToolUse"), ("elapsed_ms", &312u64), ("ran_ms", &290u128), ("request_id", &"r-1213")],
         );
+        assert!(ran.ends_with(" request_id=r-1213"), "{ran}");
         assert!(ran.contains("git-guard") && ran.contains("ran 290 ms") && ran.contains("312 ms"), "{ran}");
-        let queued = crate::defaults::render("msg.log_deadline_soft_queued", &[("check", &"git-guard"), ("event", &"PreToolUse"), ("elapsed_ms", &312u64)]);
+        let queued = crate::defaults::render(
+            "msg.log_deadline_soft_queued",
+            &[("check", &"git-guard"), ("event", &"PreToolUse"), ("elapsed_ms", &312u64), ("request_id", &"r-1213")],
+        );
+        assert!(queued.ends_with(" request_id=r-1213"), "{queued}");
         assert!(queued.contains("before the first check started") && queued.contains("312 ms"), "{queued}");
         assert!(!ran.contains('{') && !queued.contains('{'), "unfilled placeholder: {ran} / {queued}");
         assert_eq!(elapsed_ms(), None, "no request on this thread");

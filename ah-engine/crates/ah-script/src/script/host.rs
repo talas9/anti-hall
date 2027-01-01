@@ -55,6 +55,7 @@
 //! | `now()` | milliseconds since the epoch from the engine's one clock (injectable for tests): see [`now_ms`] |
 //! | `stateRead(rel)`, `stateRemove(rel)`, `stateSweep(dir, prefix, maxAgeMs, maxRemove)` | scoped read, single-file delete and bounded prefix/age sweep under the state root: see [`state_read`], [`state_remove`], [`state_sweep`] |
 //! | `deadlineLeftMs()` | milliseconds left of the request being answered, or `null` |
+//! | `execUnanswered()` | whether the last `exec` was tried and gave no answer: see [`exec_unanswered`] |
 //! | `exec(prog, args, cwd, envPairs, timeoutMs)` | one allow-listed program, bounded: see [`exec`] |
 //! | `turnText(path, maxBytes, hint)` | the current turn's assistant text of a transcript, as JSON text (see [`turn_text`]) |
 //!
@@ -1480,6 +1481,18 @@ pub fn deadline_left_ms() -> Option<f64> {
     crate::deadline::remaining().map(|d| d.as_millis() as f64)
 }
 
+thread_local! {
+    /// The last program `exec` tried on this thread gave no answer.
+    static EXEC_UNANSWERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `execUnanswered()`: whether the last `exec` was tried and gave no answer (out of time, not started, or its output not
+/// complete), which says nothing about what it would have found. A place macOS keeps the engine from is not one: a retry changes
+/// nothing there, and the git check names that place itself (`git.msg_repo_blocked`).
+pub fn exec_unanswered() -> bool {
+    EXEC_UNANSWERED.with(std::cell::Cell::get)
+}
+
 /// Take one of the `script.exec_max_calls` host runs this script call may start (`ah.exec` and `ah.harness.run` share it): false when spent.
 pub fn take_exec_budget() -> bool {
     EXECS.with(|c| {
@@ -1501,6 +1514,7 @@ pub fn take_exec_budget() -> bool {
 pub fn exec(prog: &str, args: &[String], cwd: Option<&str>, env_pairs: &[String], timeout_ms: f64) -> rquickjs::Result<String> {
     // an ABSOLUTE program is the native probe the child gate's own PATH search found: admitted only when it is named like
     // `devswarm_gates.cg_probe_program` (itself allow-listed) and is an executable regular file; it runs as is, never searched again
+    EXEC_UNANSWERED.with(|c| c.set(false)); // a run refused below was not tried
     let absolute = prog.starts_with('/');
     let allowed = if absolute {
         let probe = defaults::text("devswarm_gates.cg_probe_program");
@@ -1543,9 +1557,10 @@ pub fn exec(prog: &str, args: &[String], cwd: Option<&str>, env_pairs: &[String]
     let scale = defaults::num("script.exec_timeout_scale").max(1);
     let asked = if timeout_ms.is_finite() && timeout_ms > 0.0 { (timeout_ms as u64).min(cap_ms) } else { cap_ms };
     let ms = asked.saturating_mul(scale);
-    let until = started + crate::deadline::share(std::time::Duration::from_millis(ms));
+    let until = started + crate::deadline::lookup_share(std::time::Duration::from_millis(ms));
     let ran = crate::proc::run_by(cmd, prog, until, defaults::millis("script.exec_poll_ms"));
     credit_blocking(started);
+    EXEC_UNANSWERED.with(|c| c.set(ran.as_ref().is_err_and(|e| !matches!(e, crate::proc::Error::Blocked))));
     let Ok(o) = ran else { return Ok("null".into()) };
     let cap = defaults::num("script.exec_output_max_bytes") as usize;
     let truncated = o.stdout.len() > cap || o.stderr.len() > cap;
@@ -1769,6 +1784,7 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     bind(c, &h, "sessionBlocks", |session: String| session_blocks(&session))?;
     bind(c, &h, "log", |kind: String, text: String| crate::discard::note("script_log", &format!("{kind}: {text}")))?;
     bind(c, &h, "deadlineLeftMs", deadline_left_ms)?;
+    bind(c, &h, "execUnanswered", exec_unanswered)?;
     bind(c, &h, "realpathEx", |p: String| realpath_ex(&p))?;
     bind(c, &h, "isDir", |p: String| std::fs::metadata(p).is_ok_and(|m| m.is_dir()))?;
     bind(c, &h, "lstat", |p: String| lstat(&p))?;

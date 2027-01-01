@@ -417,7 +417,9 @@ pub(super) fn run_child(prog: &str, args: &[String], cwd: Option<&Path>, envs: &
             let code = if nf { t("update.enoent").to_string() } else { e.to_string() };
             failed(defaults::render("update.git_spawn_error", &[("prog", &prog), ("code", &code)]), nf, None, String::new())
         }
-        Err(proc::Error::Timeout) => failed(defaults::render("update.git_timeout_error", &[("prog", &prog)]), false, None, String::new()),
+        Err(proc::Error::Timeout | proc::Error::Blocked) => {
+            failed(defaults::render("update.git_timeout_error", &[("prog", &prog)]), false, None, String::new())
+        }
         Err(_) => failed(defaults::render("update.git_failed_error", &[("cmd", &cmdline)]), false, None, String::new()),
     }
 }
