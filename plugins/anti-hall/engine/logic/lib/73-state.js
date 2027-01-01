@@ -3377,7 +3377,7 @@ var nostop = {
     var left = open.filter(function (t) {
       var o = typeof t.owner === 'string' ? t.owner.trim() : '';
       if (tk.openBlocked(t, open)) return false; // waits on an open blocker: nothing to continue yet (as task-guard and the idle gate read it)
-      if (o !== '' && !coord.test(o) && (tk.attendedOwner(o, rows) || tk.childAttended(o))) return false;
+      if (o !== '' && !coord.test(o) && (tk.attendedOwner(o, rows) || tk.childAttended(o) || tk.workerAttended(o, tp, nostop.sid(p)))) return false;
       if (tk.ownerHeld(t) || tk.blockedOnLive(t, rows)) return false;
       if (bgLive && inProg.indexOf(tk.statusLc(t)) >= 0) return false;
       return holdClock.waitReason(t) === '';

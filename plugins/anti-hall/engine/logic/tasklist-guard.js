@@ -534,18 +534,17 @@ function tlJev(f, jevState) {
 // the session's launched agents by parent, never another session's rows of the same cwd) in a state that is not finished or gone: each owner
 // may be working. A task with no owner is never excused, and one task's live owner never excuses another's. A row whose liveness is unknown
 // counts as alive (a stall is never blocked on missing evidence); `waiting` is alive (the tracker's own live_states list it: an idle agent
-// still holding the task). GH #794.
+// still holding the task). GH #794. An owner that names an Orca worker of this chat which has not finished counts too (tk.workerAttended).
 function tlOwnerAlive(f) {
   var tasks = f.scan.inProgress;
   if (!Array.isArray(tasks) || tasks.length === 0) return false;
-  var rows = dord.ownRows(f.p);
-  if (!Array.isArray(rows)) return false;
-  var dead = ah.cfg('agent_tracker.guard_inactive_states');
+  var rows = dord.ownRows(f.p), dead = ah.cfg('agent_tracker.guard_inactive_states');
+  if (!Array.isArray(rows)) rows = [];
   var live = rows.filter(function (r) { return dead.indexOf(r.state) < 0; });
   return tasks.every(function (t) {
     var o = String(t.owner || '').trim().toLowerCase();
     if (o === '') return false;
-    return live.some(function (r) { return String(r.id || '').toLowerCase() === o || String(r.name || '').toLowerCase() === o; });
+    return live.some(function (r) { return String(r.id || '').toLowerCase() === o || String(r.name || '').toLowerCase() === o; }) || tk.workerAttended(t.owner, f.transcript, f.rawSid);
   });
 }
 
