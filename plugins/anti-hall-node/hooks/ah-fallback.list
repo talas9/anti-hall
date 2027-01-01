@@ -17,7 +17,7 @@ Bash	10	node "${CLAUDE_PLUGIN_ROOT}/../anti-hall-node/hooks/failure-root-cause-n
 Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash	10	node --no-concurrent-recompilation --no-concurrent-sparkplug "${CLAUDE_PLUGIN_ROOT}/../anti-hall-node/hooks/compact-declaration-guard.js"
 Bash	10	node "${CLAUDE_PLUGIN_ROOT}/../anti-hall-node/hooks/git-guard.js"
 Bash	10	node "${CLAUDE_PLUGIN_ROOT}/../anti-hall-node/hooks/command-guard.js"
-Bash	10	node "${CLAUDE_PLUGIN_ROOT}/../anti-hall-node/hooks/coordinator-work-guard.js"
+Read|Grep|Write|Edit|MultiEdit|NotebookEdit|Bash	10	node "${CLAUDE_PLUGIN_ROOT}/../anti-hall-node/hooks/coordinator-work-guard.js"
 Bash	10	node "${CLAUDE_PLUGIN_ROOT}/../anti-hall-node/hooks/merge-side-pick.js"
 Bash	10	node "${CLAUDE_PLUGIN_ROOT}/../anti-hall-node/hooks/merge-gate.js"
 Bash	10	node "${CLAUDE_PLUGIN_ROOT}/../anti-hall-node/hooks/scan-throttle.js"
