@@ -1,0 +1,34 @@
+name: Doctor failure age
+on:
+  push:
+    branches: [tmp/doctor-age-0371]
+permissions:
+  contents: read
+jobs:
+  doctor:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      AH_ENGINE_SCRIPT_TIME_MS: "2000"
+      AH_TEST_TIME_SCALE: "3"
+      AH_TEST_CARGO_PROFILE: ci-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: git switch --detach HEAD^
+      - run: git fetch --no-tags --depth=1 origin tag v0.308.0
+      - working-directory: ah-engine
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: ah-engine
+          shared-key: engine-${{ runner.os }}
+          save-if: false
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
+        with:
+          tool: cargo-nextest@0.9.146
+      - name: Check fresh and expired failure records
+        working-directory: ah-engine
+        run: cargo nextest run --locked --cargo-profile ci-test --profile ci --test it -E 'test(=doctor_scenarios::dmn_11_long_failure_reason_is_cut_and_names_the_file)'
