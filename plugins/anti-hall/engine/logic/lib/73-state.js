@@ -925,7 +925,9 @@ var cb = {
       req.workStopped = true;
       req.chatId = null;
     }
-    try { ah.state.writeAtomic(cb.rotFile('auto_rotate.request_prefix', id), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return false; }
+    var written = false;
+    try { written = ah.state.writeAtomic(cb.rotFile('auto_rotate.request_prefix', id), JSON.stringify(req)); } catch (e) { /* handled below */ }
+    if (written !== true) { ah.unable('auto-rotate:request_write'); return false; }
     ah.metric(cb.c('auto_rotate.metric'), ['outcome', cb.c('auto_rotate.outcomes').requested]);
     return true;
   },
@@ -1151,6 +1153,10 @@ var cb = {
     var role = d !== null && names.indexOf(d) >= 0 && names.indexOf(d) <= names.indexOf(floor) ? d : floor;
     return ah.cfg('auto_rotate.done_role_map')[role] || ah.cfg('auto_rotate.done_role_map')[floor];
   },
+  handoverProjectRoot: function (cwd) {
+    var root = ho.sessionProjectRoot(cwd) || cwd;
+    return ah.fs.realpath(root) || root;
+  },
   // Whether `file` (a real path) is one of this session's own handovers in a handovers folder of its workspace; the folder's top, or null.
   // The file is <top>/<ah_handover_dir_rel>/<date>/<session>/HANDOVER[-n].md and <top> lies at or below the workspace's top.
   ownedHandover: function (sid, cwd, file) {
@@ -1158,18 +1164,22 @@ var cb = {
     if (parts.length < 4 || !ho.handoverRe.test(parts[parts.length - 1]) || parts[parts.length - 2] !== ho.sanitize(sid)) return null;
     var at = file.lastIndexOf('/' + rel + '/');
     if (at < 0 || file.slice(at + rel.length + 2).split('/').length !== 3) return null;
-    var top = file.slice(0, at), root = ho.sessionProjectRoot(cwd) || cwd, base = ah.fs.realpath(root) || root;
+    var top = file.slice(0, at), base = cb.handoverProjectRoot(cwd);
     return top === base || top.indexOf(base + '/') === 0 ? top : null;
   },
   // The handover this session recorded with its done signal, still there and still its own: {filePath, mtimeMs}, else null.
   doneHandover: function (p) {
     var cwd = cb.cwdOf(p);
-    if (cwd === null || !ah.settings.bool('auto_rotate.set_done')) return null;
-    var rec = cb.readObj(cb.doneRel(p.session_id));
-    if (rec === null || rec.sessionId !== String(p.session_id || '') || typeof rec.handover !== 'string') return null;
+    var rec = cb.doneRecord(p);
+    if (cwd === null || rec === null) return null;
     var real = ah.fs.realpath(rec.handover);
     if (real === null || !ah.fs.isFile(real) || cb.ownedHandover(p.session_id, cwd, real) === null) return null;
     return { filePath: real, mtimeMs: ah.fs.mtimeMs(real), role: rec.role };
+  },
+  doneRecord: function (p) {
+    if (!p.session_id || !ah.settings.bool('auto_rotate.set_done')) return null;
+    var rec = cb.readObj(cb.doneRel(p.session_id));
+    return rec !== null && rec.sessionId === String(p.session_id) && typeof rec.handover === 'string' ? rec : null;
   },
   // ---- the gate ----
   isHousekeeping: function (prompt, extra) {
@@ -1416,6 +1426,9 @@ var cb = {
   // against the stand-in directory (counted). A line or a timestamp only V8 reads leaves the freshness unknown (null, counted).
   isFresh: function (lines, mtime, cwd) {
     if (typeof mtime !== 'number' || !isFinite(mtime)) return null;
+    return cb.withFreshPaths(cwd, function (cx) { return cb.freshScan(lines, mtime, cx); });
+  },
+  withFreshPaths: function (cwd, scan) {
     var under = wd.underTmp;
     wd.underTmp = function (q, c) {
       if (!q) return false;
@@ -1423,7 +1436,7 @@ var cb = {
       if (q.charAt(0) !== '/' && !base) { cb.unsure('fresh_path'); base = hookProc.base(); }
       return wd.isUnder(ah.path.resolveAbs(q.charAt(0) === '/' ? q : base + '/' + q), c.tmp);
     };
-    try { return cb.freshScan(lines, mtime, { tmp: wd.tmpdir(), cwd: cwd }); } finally { wd.underTmp = under; }
+    try { return scan({ tmp: wd.tmpdir(), cwd: cwd }); } finally { wd.underTmp = under; }
   },
   // The UUID timestamp gives the rollout date, not the lead's date. Use the same sessions tree even with a custom CODEX_HOME.
   helperTurn: function (path, id, dirs, c, r) {
@@ -1461,41 +1474,53 @@ var cb = {
     // A long open turn can push its start outside the bounded tail.
     return ah.clock.now() - time >= limits.codex_stale_after_ms ? { inactive: true, file: file, size: size } : { running: true };
   },
-  rolloutHelpers: function (rows, c, r, path) {
-    var ids = Object.create(null), pending = Object.create(null), dirs = Object.create(null), cfg = cb.c('agent_nudge.helper_turn');
-    var result = { tasks: [], inactive: [], files: [], known: true, spawns: 0, starts: 0 };
-    rows.forEach(function (row) {
-      var p = row[c.payload], kind = p[c.ptype];
+  rolloutHelpers: function (c, r, path) {
+    var ids = Object.create(null), pending = Object.create(null), cfg = cb.c('agent_nudge.helper_turn');
+    var spawns = 0, starts = 0;
+    function add(row, p, kind) {
+      var callId = p[r.call_id];
       if (row[c.type_key] === c.item && kind === c.call && p[c.name] === r.spawn) {
-        result.spawns++;
-        pending[p[r.call_id]] = true;
+        if (!cb.rolloutId(callId)) return false;
+        spawns++;
+        pending[callId] = true;
+        if (Object.keys(pending).length > cfg.max_helpers) return false;
       }
-      if (kind === r.output && pending[p[r.call_id]]) {
-        delete pending[p[r.call_id]];
-        // Successful replies name a task. A failure without a started activity creates no helper.
+      if (kind === r.output && cb.rolloutId(callId) && pending[callId]) {
+        // A missing or unreadable reply cannot prove that a helper failed to start.
+        if (typeof p[r.result] !== 'string') return false;
         var reply;
-        try { reply = JSON.parse(p[r.result]); } catch (e) { reply = null; }
-        if (!reply || !reply[r.task]) result.spawns--;
+        try { reply = JSON.parse(p[r.result]); } catch (e) { return false; }
+        if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return false;
+        delete pending[callId];
+        if (!reply[r.task]) spawns--;
       }
-      if (kind !== r.completed || !p[r.item] || p[r.item][c.type_key] !== r.activity) return;
+      if (kind !== r.completed || !p[r.item] || p[r.item][c.type_key] !== r.activity) return true;
       var item = p[r.item], id = item[r.thread], action = item[r.kind];
-      if (typeof id !== 'string' || !ah.re.test(cfg.uuid, '', id)) { result.known = false; return; }
+      if (typeof id !== 'string' || !ah.re.test(cfg.uuid, '', id)) return false;
       if (action === r.start) {
-        result.starts++;
-        ids[id] = item[r.path];
-      } else if (action !== r.end && action !== cfg.interrupted && action !== r.interaction) result.known = false;
-    });
-    var keys = Object.keys(ids);
-    if (result.spawns > result.starts || Object.keys(pending).length || keys.length > cfg.max_helpers) result.known = false;
-    if (result.known) keys.forEach(function (id) {
-      var turn = cb.helperTurn(path, id, dirs, c, r);
-      if (!turn) { result.known = false; return; }
-      if (turn.file) result.files.push({ path: turn.file, size: turn.size });
-      if (turn.inactive) result.inactive.push(id);
-      if (turn.running) result.tasks.push({ id: id, description: ids[id] });
-    });
-    return result;
+        starts++;
+        var description = item[r.path];
+        ids[id] = typeof description === 'string' ? description.slice(0, cb.n('auto_rotate.agent_text_max')) : undefined;
+        return Object.keys(ids).length <= cfg.max_helpers;
+      }
+      return action === r.end || action === cfg.interrupted || action === r.interaction;
+    }
+    function finish() {
+      if (spawns > starts || Object.keys(pending).length) return null;
+      var result = { tasks: [], inactive: [], files: [] }, dirs = Object.create(null), keys = Object.keys(ids);
+      for (var i = 0; i < keys.length; i++) {
+        var id = keys[i], turn = cb.helperTurn(path, id, dirs, c, r);
+        if (!turn) return null;
+        if (turn.file) result.files.push({ path: turn.file, size: turn.size });
+        if (turn.inactive) result.inactive.push(id);
+        if (turn.running) result.tasks.push({ id: id, description: ids[id] });
+      }
+      return result;
+    }
+    return { add: add, finish: finish };
   },
+  // Bound the keys kept past the current JSON line. An unprovable identity must hold rotation.
+  rolloutId: function (id) { return typeof id === 'string' && id.length > 0 && id.length <= cb.n('auto_rotate.rollout_id_max'); },
   // Completed activities, not the number of outer JavaScript calls, identify writes.
   rolloutUses: function (p, cx, c, r) {
     var kind = p[c.ptype], item = p[r.item], cmd, cwd = cx.cwd;
@@ -1543,59 +1568,91 @@ var cb = {
   // Read from the beginning. A tail without its start cannot rule out a still running helper.
   rolloutProof: function (p, mtime) {
     var path = p.transcript_path, size = ah.fs.size(path), c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
-    var lines = size && size <= cb.n('script.tail_max_bytes') ? ah.fs.tailLines(path, size, false) : null;
-    if (!lines || !lines.length || size !== ah.fs.size(path)) return null;
-    var rows = [], turn = null, close = cb.c('auto_rotate.codex_turn_close');
-    try {
-      for (var i = 0; i < lines.length; i++) {
-        if (!lines[i]) continue;
-        var row = JSON.parse(lines[i]);
-        if (!row || !row[c.payload] || !row[c.type_key]) return null;
-        if (row[c.type_key] === r.event || row[c.type_key] === c.item) rows.push(row);
-        if (row[c.type_key] === r.event) {
-          var event = row[c.payload], kind = event[c.ptype], id = event[close.id];
-          if (kind === close.start) turn = typeof id === 'string' ? id : null;
+    if (!size || !isFinite(mtime)) return null;
+    var helpers = cb.rolloutHelpers(c, r, path), turn = null, close = cb.c('auto_rotate.codex_turn_close'), cwd = cb.cwdOf(p);
+    var fresh = cb.withFreshPaths(cwd && (ah.fs.realpath(cwd) || cwd), function (cx) {
+      var scan = cb.freshRows(mtime, cx);
+      var complete = ah.transcript.scanLines(path, function (line) {
+        if (!line) return true;
+        var parsed = jx.parse(line), row = parsed.v;
+        if (parsed.invalid || parsed.unsure || !row || !row[c.payload] || !row[c.type_key]) return false;
+        var payload = row[c.payload], event = row[c.type_key] === r.event, kind = payload[c.ptype];
+        if ((event || row[c.type_key] === c.item) && !helpers.add(row, payload, kind)) return false;
+        if (event) {
+          var id = payload[close.id];
+          if (kind === close.start) {
+            if (!cb.rolloutId(id)) return false;
+            turn = id;
+          }
           if ((kind === close.complete || kind === close.abort) && id === turn) turn = null;
         }
-      }
-    } catch (e) { return null; }
-    var helpers = cb.rolloutHelpers(rows, c, r, path);
-    if (!helpers.known) return null;
-    var cwd = cb.cwdOf(p), fresh = cb.isFresh(lines, mtime, cwd && (ah.fs.realpath(cwd) || cwd));
-    return fresh === null ? null : { fresh: fresh, tasks: helpers.tasks, inactive: helpers.inactive, files: helpers.files, size: size, turn: turn };
+        scan.add(row);
+        return true;
+      });
+      return complete && size === ah.fs.size(path) ? scan.finish() : null;
+    });
+    var result = fresh === null ? null : helpers.finish();
+    return result === null ? null : { fresh: fresh, tasks: result.tasks, inactive: result.inactive, files: result.files, size: size, turn: turn };
   },
   freshScan: function (lines, mtime, cx) {
+    var scan = cb.freshRows(mtime, cx);
+    for (var i = 0; i < (lines || []).length; i++) {
+      if (!lines[i]) continue;
+      var r = jx.parse(lines[i]);
+      if (r.unsure) { cb.unsure('fresh_line'); return null; }
+      if (!r.invalid && !scan.add(r.v)) break;
+    }
+    return scan.finish();
+  },
+  rolloutInjected: function (p, c) {
+    var content = p[c.content], meta = p.internal_chat_message_metadata_passthrough;
+    if (!Array.isArray(content) || !content.length) return false;
+    var items = meta && meta.content_item_metadata;
+    return Array.isArray(items) && items.length === content.length && items.every(function (item) {
+      var source = item && item.provenance;
+      return source && (source.type === 'agents_md' || source.type === 'harness');
+    });
+  },
+  freshRows: function (mtime, cx) {
     var c = cb.c('agent_nudge.codex_turn'), proto = cb.c('agent_nudge.rollout'), wrappers = Object.create(null), codex = false;
     var terminals = cb.c('agent_tracker.codex').terminal_types;
-    var recognized = false, last = 0, byFiles = ah.settings.bool('tasklist_guard.file_count_setting'); // GH #794: real project files, not command text
-    for (var i = 0; i < (lines || []).length; i++) {
-      var line = lines[i];
-      if (!line) continue;
-      var r = jx.parse(line);
-      if (r.unsure) { cb.unsure('fresh_line'); return null; }
-      if (r.invalid) continue;
-      var e = r.v;
-      if (!e || typeof e !== 'object') continue;
+    var recognized = false, last = 0, answer, byFiles = ah.settings.bool('tasklist_guard.file_count_setting'); // GH #794: real project files, not command text
+    var maxWrappers = cb.c('agent_nudge.helper_turn').max_helpers;
+    function stop(value) { answer = value; return false; }
+    function add(e) {
+      if (answer !== undefined) return false;
+      if (!e || typeof e !== 'object') return true;
       var p = e[c.payload], event = e[c.type_key] === proto.event, kind = p && p[c.ptype];
+      var message = e[c.type_key] === c.item && kind === c.message;
+      var input = message && (p[c.role] === 'user' || p[c.role] === 'developer');
+      if (input && cb.rolloutInjected(p, c)) return true;
+      var owner = input || (event && (kind === 'user_message' ||
+        (kind === proto.completed && p[proto.item] && p[proto.item][c.type_key] === 'UserMessage')));
       // A code cell may finish with no command or patch at all. Its unresolved wrapper only holds an open turn.
       if (event && terminals.indexOf(kind) >= 0) wrappers = Object.create(null);
       var rollout = !!p && (e[c.type_key] === c.item || (event && kind === proto.completed));
-      if (!rollout && (!e.message || typeof e.message !== 'object')) {
+      if (!owner && !rollout && (!e.message || typeof e.message !== 'object')) {
         if (event && kind === proto.count) recognized = true;
-        continue;
+        return true;
       }
       recognized = true;
       var ts = typeof e[c.ts] === 'string' ? jx.isoMs(e[c.ts]) : NaN;
       if (ts === undefined) ts = jx.dateParse(e[c.ts]);
-      if (ts === undefined) { cb.unsure('fresh_timestamp'); return null; }
-      if (rollout && !isFinite(ts)) return null;
-      if (!isFinite(ts)) continue;
+      if (ts === undefined) { cb.unsure('fresh_timestamp'); return stop(null); }
+      if (owner) {
+        codex = true;
+        return !isFinite(ts) ? stop(null) : (ts > mtime ? stop(false) : true);
+      }
+      if (rollout && !isFinite(ts)) return stop(null);
+      if (!isFinite(ts)) return true;
       if (rollout) {
         codex = true;
-        if (ts <= mtime) continue;
+        if (ts <= mtime) return true;
+        if (p.work_not_judged === true) return stop(false);
         if ((kind === proto.custom || kind === c.call) && p[c.name] === proto.wrapper) {
-          if (!p[proto.call_id]) return null;
+          if (!cb.rolloutId(p[proto.call_id])) return stop(null);
           wrappers[p[proto.call_id]] = true;
+          if (Object.keys(wrappers).length > maxWrappers) return stop(null);
         }
       }
       var uses = rollout ? cb.rolloutUses(p, cx, c, proto) : [];
@@ -1603,16 +1660,21 @@ var cb = {
         var pending = Object.keys(wrappers);
         if (pending.length === 1) delete wrappers[pending[0]];
       }
-      if (uses === null) { if (ts > mtime) return null; continue; }
+      if (uses === null) return ts > mtime ? stop(null) : true;
       if (!rollout) cb.toolUses(e, uses);
       for (var u = 0; u < uses.length; u++) {
-        if (rollout && uses[u].work) return false;
+        if (rollout && uses[u].work) return stop(false);
         var context = uses[u].cwd ? Object.assign({}, cx, { cwd: uses[u].cwd }) : cx;
         if ((byFiles ? wd.countedFiles(uses[u], context) : wd.counted(uses[u], context)) && ts > last) last = ts;
       }
+      return true;
     }
-    if (Object.keys(wrappers).length) return null;
-    return recognized ? last <= mtime + (codex ? 0 : cb.n('ctxbudget.ah_freshness_grace_ms')) : null;
+    function finish() {
+      if (answer !== undefined) return answer;
+      if (Object.keys(wrappers).length) return null;
+      return recognized ? last <= mtime + (codex ? 0 : cb.n('ctxbudget.ah_freshness_grace_ms')) : null;
+    }
+    return { add: add, finish: finish };
   },
   extractSection: function (t, heading) {
     var escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

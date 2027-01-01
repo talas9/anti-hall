@@ -946,16 +946,18 @@ function hhDoneTranscript(sid) {
   return null;
 }
 
-// The caller's own session, from its environment only (never a flag): {sid (null: none), vars, chat, order (the Codex order record)}.
-function hhSession(payload) {
+// The caller's own session, from its environment only (never a flag). A chat id alone may be inherited by a helper: a done call
+// without a thread id can use an order to explain the required location, but must still run from the order's cwd.
+function hhSession(payload, done) {
   var sid = null, vars = ah.cfg('auto_rotate.done_session_env');
   for (var i = 0; i < vars.length && sid === null; i++) { var v = ah.env.get(vars[i]); if (v !== null && v !== '') sid = v; }
   // Orca's Codex shell may have only a chat id. Resolve the order from that chat, never from the caller's file name.
   var chat = ah.harness.envIdentity(ah.cfg('auto_rotate.identity_field'));
   var order = chat && ah.re.test(ah.cfg('auto_rotate.id_re'), '', chat) ? cb.readObj(cb.codexOrderRel(chat)) : null;
-  if (order && (order.cwd !== payload.cwd || !cb.codexLead(order) || cb.ownChat(order) !== chat || (sid && sid !== order.session_id))) order = null;
+  if (order && (typeof order.cwd !== 'string' || !ah.path.isAbsolute(order.cwd) || (!done && order.cwd !== payload.cwd) || !cb.codexLead(order) || cb.ownChat(order) !== chat || (sid && sid !== order.session_id))) order = null;
+  var unbound = !!order && !sid && order.cwd !== payload.cwd;
   if (order) sid = order.session_id;
-  return { sid: sid, vars: vars, chat: chat, order: order };
+  return { sid: sid, vars: vars, chat: chat, order: order, unbound: unbound };
 }
 
 function hhBin() { return text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' }); }
@@ -1084,16 +1086,23 @@ function hhBriefProblems(file) {
 function opDone(payload) {
   var args = payload.args || [], note = [];
   if (!ah.settings.bool('auto_rotate.set_done')) { hhDoneMetric('off'); return hhOut(0, ah.cfg('auto_rotate.msg_done_off') + '\n'); }
-  var own = hhSession(payload), sid = own.sid, vars = own.vars, chat = own.chat, order = own.order;
+  var own = hhSession(payload, true), sid = own.sid, vars = own.vars, chat = own.chat, order = own.order;
+  var codexThread = ah.env.get(ah.cfg('auto_rotate.clear_codex_env'));
+  if (codexThread && (!order || order.session_id !== codexThread)) return hhDoneRefuse(payload, 'This thread is missing a verified Codex chat order. Keep the saved handover and tell the lead the order is missing. Once the order is available, run this command again in the owning chat.');
   if (sid === null) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_no_session', { vars: vars.join(' / ') }));
   var flag = ah.cfg('auto_rotate.done_role_flag'), roles = ah.cfg('auto_rotate.done_roles'), claimed = hhFlag(args, flag), given = null;
   for (var j = 1; j < args.length; j++) { if (args[j] === flag) { j++; continue; } if (given === null) given = args[j]; }
   var usage = hhTpl('auto_rotate.msg_done_usage', { bin: text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' }), verb: ah.cfg('auto_rotate.done_verb'), flag: flag, roles: roles.join('|') });
   if (given === null || given === '') return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_no_path', { usage: usage }));
-  var cwd = payload.cwd, abs = ah.path.isAbsolute(given) ? given : ah.path.resolveAbs(cwd + '/' + given), real = ah.fs.realpath(abs);
+  // The shell can run the command from another directory. Resolve its argument there, but use the chat's cwd to prove ownership.
+  var cwd = order ? cb.cwdOf(order) : payload.cwd;
+  var abs = ah.path.isAbsolute(given) ? given : ah.path.resolveAbs(payload.cwd + '/' + given), real = ah.fs.realpath(abs);
   if (real === null || !ah.fs.isFile(real)) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: abs }));
-  var want = hhTpl('auto_rotate.msg_done_want', { dir: ah.cfg('ctxbudget.ah_handover_dir_rel'), sid: ho.sanitize(sid), file: ah.cfg('auto_rotate.done_file_pattern') });
-  if (cb.ownedHandover(sid, cwd, real) === null) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_place', { path: real, want: want }));
+  if (cb.ownedHandover(sid, cwd, real) === null) {
+    var want = ah.path.join(cb.handoverProjectRoot(cwd), [ah.cfg('ctxbudget.ah_handover_dir_rel'), cb.localDate(), ho.sanitize(sid)].join('/'));
+    return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_place', { path: real, want: want + '/' + ah.cfg('auto_rotate.done_file_pattern') }));
+  }
+  if (own.unbound) return hhDoneRefuse(payload, 'Run this command from the session directory: ' + cwd);
   var ready = ah.cfg('ctxbudget.ah_handover_ready');
   if (!cb.complete(real)) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_incomplete', { path: real, min: ready.min_chars, need: ready.next_re }));
   var role = cb.doneRole(), outcome = 'recorded';
@@ -1103,10 +1112,12 @@ function opDone(payload) {
   // which handover was already advised on: one advice per file, so the answer can never repeat itself into a loop
   var before = cb.readObj(cb.doneRel(sid));
   if (before !== null && typeof before.advised === 'string') rec.advised = before.advised;
-  try { ah.state.writeAtomic(cb.doneRel(sid), JSON.stringify(rec)); } catch (e) { ah.unable('handovers:done_record'); return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: real })); }
+  var written = false;
+  try { written = ah.state.writeAtomic(cb.doneRel(sid), JSON.stringify(rec)); } catch (e) { /* handled below */ }
+  if (written !== true) { ah.unable('handovers:done_record'); return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: real })); }
   hhDoneMetric(outcome);
   // a main session the engine cannot clear is never promised a clear (a Codex shell cannot tell its surface; a child reports and stops)
-  var self = { session_id: String(sid), cwd: cwd, transcript_path: rec.transcript || undefined }, codexShell = order !== null || !!ah.env.get(ah.cfg('auto_rotate.clear_codex_env'));
+  var self = { session_id: String(sid), cwd: cwd, transcript_path: rec.transcript || undefined }, codexShell = order !== null || !!codexThread;
   var clear = hhClearFollows(self), follows = clear.follows, sends = follows && cb.canClear(self);
   // the job gave this order's clear up: the next Stop asks for nothing, only a new request does
   var gave = sends && hhGiveUpStands(self);

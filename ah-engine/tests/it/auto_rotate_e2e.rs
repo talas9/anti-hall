@@ -2398,6 +2398,23 @@ impl Env {
 }
 
 #[test]
+fn orca_codex_large_rollout_proof_requests_rotation() {
+    let e = Env::on("cx-large-rollout", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 180_000);
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    let block = format!("{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"noise\",\"output\":\"{}\"}}}}\n", "x".repeat(32 * 1024)).repeat(32);
+    for _ in 0..50 {
+        file.write_all(block.as_bytes()).unwrap();
+    }
+    let usage = serde_json::json!({"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":180_000},"model_context_window":237_500}}});
+    writeln!(file, "{usage}").unwrap();
+    drop(file);
+    assert!(std::fs::metadata(&path).unwrap().len() > 50 * 1024 * 1024);
+    let out = e.codex_hook("Stop", SID, &path, serde_json::json!({}));
+    assert!(e.request_path().exists(), "the large rollout did not request rotation: {out}");
+}
+
+#[test]
 fn orca_codex_uses_its_window_and_records_the_ordered_thread_without_shell_thread_env() {
     let e = Env::on("cx-order", Surface::ChatPrimary);
     e.unfire();

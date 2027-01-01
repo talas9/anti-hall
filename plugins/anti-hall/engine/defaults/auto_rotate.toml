@@ -629,6 +629,22 @@ doc = "The most characters of one such field."
 value = 120
 min = 20
 
+[auto_rotate.rollout_id_max]
+doc = "Maximum UTF-16 units in a Codex rollout call or turn identity kept while verifying a clear."
+value = 1024
+min = 1
+
+[auto_rotate.rollout_projection_bytes]
+doc = "Byte budget for fields retained from an oversized Codex rollout row while verifying a clear. Also bounds map-key reads and skipped nesting."
+value = 16384
+min = 1024
+unit = "bytes"
+
+[auto_rotate.failure_error_max]
+doc = "Maximum UTF-16 units of a Stop check exception recorded in the clear ledger."
+value = 240
+min = 1
+
 [auto_rotate.retry_outcomes]
 doc = "The outcome keys after which the clear is asked again (an unconfirmed send always is), unless a turn ran since."
 value = ["send_failed", "list_failed", "marker_failed", "busy"]

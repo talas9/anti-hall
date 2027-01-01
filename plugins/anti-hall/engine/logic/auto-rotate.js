@@ -99,10 +99,44 @@ function decide(p) {
   var tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
   var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
   if (!cb.codexPayload(p) && cb.ownWorker(p) === null && arHeadless(lines)) return 'allow';
-  var wrote = arRequest(p, tp, lines);
+  var wrote, attempt = { reason: null };
+  try {
+    wrote = arRequest(p, tp, lines, attempt);
+  } catch (e) {
+    if (!arDoneFailure(p, 'check_error', e)) throw e;
+    ah.unable('auto-rotate:check_error');
+    attempt.reason = 'check_error';
+    wrote = false;
+  }
+  if (attempt.reason !== 'check_error' && (wrote === false || attempt.reason !== null)) arDoneFailure(p, attempt.reason || 'declined');
   var order = wrote !== null && typeof wrote === 'object';
   if (wrote === false || order) { var own = cb.ownChat(p) || cb.ownWorker(p); if (own !== null) arCancel(own, ah.clock.now()); }
   return order ? wrote : 'allow';
+}
+
+// Leave one breadcrumb per accepted session and reason. This record is only diagnostic: the next Stop evaluates the request again.
+function arDoneFailure(p, reason, error) {
+  try {
+    var rec = cb.doneRecord(p);
+    if (rec === null) return false;
+    var key = arDir() + '/done-failure-' + ho.sanitize(rec.sessionId) + '-' + reason;
+    if (ah.state.readText(key) === '1') return true;
+    var lock = ah.state.lock(key + '.lock', 'auto_rotate', 0);
+    if (lock === null) return true;
+    try {
+      if (ah.state.readText(key) === '1') return true;
+      var row = { ts: ah.clock.now(), outcome: 'stop_declined', sessionId: rec.sessionId, chatId: rec.chatId || '', detail: reason };
+      if (error && typeof error.message === 'string') row.error = error.message.slice(0, ah.cfgNum('auto_rotate.failure_error_max'));
+      if (!ah.state.writeAtomic(key, '1')) { ah.unable('auto-rotate:failure_marker'); return true; }
+      var appended = false;
+      try { appended = ah.state.appendFile(arDir() + '/' + arC('auto_rotate.ledger_file'), JSON.stringify(row) + '\n'); } catch (e) { /* retry next Stop */ }
+      if (!appended) {
+        ah.state.writeAtomic(key, '0');
+        ah.unable('auto-rotate:failure_ledger');
+      }
+    } finally { ah.state.unlock(lock); }
+  } catch (e) { ah.unable('auto-rotate:failure_ledger'); }
+  return true;
 }
 
 // Whether a transcript tail names an entrypoint other than the chat surface's own (auto_rotate.chat_entrypoint): a headless child, the SDK
@@ -207,19 +241,20 @@ function arRecheck(p, id, latch, tp, why, result, cfg, tasks) {
 
 // True when a request was written, false when this Stop declined (every `return false`), null when it is not this session's Stop, a verdict
 // when the session must first stop its own background work.
-function arRequest(p, tp, lines) {
+function arRequest(p, tp, lines, attempt) {
+  function decline(reason) { attempt.reason = reason; return false; }
   var cfg = cb.resolveEffective();
-  if (!cfg.enabled) return false; // the handover must be written first: no auto-handover, no clear
+  if (!cfg.enabled) return decline('handover_disabled'); // the handover must be written first: no auto-handover, no clear
   var tag = cb.sessionTag(p);
-  if (!tag) return false;
+  if (!tag) return decline('missing_session');
   var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w);
   // a clear asked for needs no usable reading (early in a session there is none)
   var asked = cb.demanded(p);
-  if (!asked && (!result || !isFinite(result.pct) || (cb.codexPayload(p) && cb.orcaChat(p) && result.source !== 'codex-transcript'))) return false;
+  if (!asked && (!result || !isFinite(result.pct) || (cb.codexPayload(p) && cb.orcaChat(p) && result.source !== 'codex-transcript'))) return decline('missing_context_reading');
   if (!result || !isFinite(result.pct)) result = { pct: NaN };
   var f = cb.freshness(p, result, cfg), acts = cb.c('ctxbudget.fresh_actions'); // the one point (GH #1442), the action by what the surface can do
-  if (f.action === acts.none) return false;
-  if (f.action === acts.finish) { arChildFinish(tag); return false; } // nothing can clear this child: its fire ordered handover + DONE
+  if (f.action === acts.none) return decline('no_clear_due');
+  if (f.action === acts.finish) { arChildFinish(tag); return decline('child_finish'); } // nothing can clear this child: its fire ordered handover + DONE
   var latch = cb.readLatch(tag), now = ah.clock.now(), dir = cb.cwdOf(p), file = null, h = cb.savedHandover(p, latch);
   var codex = cb.codexPayload(p) && f.action === acts.rotate, tasks = arTasks(p), proof;
   var locked = cb.agentsFinish(p) && cb.past(result, f.cfg, 'hardTokens');
@@ -231,6 +266,7 @@ function arRequest(p, tp, lines) {
     if (!proof || !proof.fresh || proof.tasks.length || inactive) arRecheck(p, cb.ownChat(p) || cb.ownWorker(p), latch, tp, 'stale', result, f.cfg, tasks || []);
     if (!proof || !proof.fresh) {
       var notice = proof ? 'ctxbudget.codex_stale' : 'ctxbudget.codex_uncertain';
+      attempt.reason = proof ? 'stale_rollout' : 'unknown_rollout';
       if (latch.rolloutNotice === notice) return false;
       cb.writeLatch(tag, Object.assign({}, latch, { rolloutNotice: notice }));
       return { exact: { code: 0, out: text.render(cb.c('ctxbudget.stop_block_line'), { reason: JSON.stringify(cb.c(notice)) }), err: '' } };
@@ -247,10 +283,10 @@ function arRequest(p, tp, lines) {
   // past the hard stop there is no room to refresh it: a saved one that KNOWN work followed is better than a compaction; one whose
   // freshness cannot be told (no readable transcript) waits
   else if (h !== null && fresh === false && cb.past(result, f.cfg, 'hardTokens')) file = h.filePath;
-  if (file === null) { cb.declined('skipped_stale'); if (f.action === acts.rotate) arRecheck(p, cb.ownChat(p) || cb.ownWorker(p), latch, tp, 'stale', result, f.cfg, tasks); return false; }
+  if (file === null) { cb.declined('skipped_stale'); if (f.action === acts.rotate) arRecheck(p, cb.ownChat(p) || cb.ownWorker(p), latch, tp, 'stale', result, f.cfg, tasks); return decline(h === null ? 'no_eligible_handover' : 'stale_handover'); }
   cb.noteOwnerClear(p, file);
   var id = f.action === acts.rotate ? cb.ownChat(p) || cb.ownWorker(p) : null;
-  if (id === null) { cb.declined('skipped_surface'); return false; }
+  if (id === null) { cb.declined('skipped_surface'); return decline('unsupported_surface'); }
   if (arInFlight(id, String(p.session_id || ''), now)) { arRecheck(p, id, latch, tp, 'in_flight', result, f.cfg, tasks); return null; }
   var mark = arObject(cb.rotFile('auto_rotate.marker_prefix', id));
   // the host's own list of background work decides where it is given; else the transcript is scanned for running agents
@@ -268,7 +304,7 @@ function arRequest(p, tp, lines) {
     var last = stuck && rows.length > 0 ? arStopOrder(p, tag, latch, tasks, true, false, true, true) : null;
     if (last !== null) return last;
     cb.declined('gave_up');
-    return false;
+    return decline('executor_gave_up');
   }
   var kept = cb.askedSince(p, id, latch), since = kept === null ? now : kept, until = cb.holdEnd(p, latch, since, locked);
   // at the latest rotation point nothing holds the clear, so there the agents' time is over as well
@@ -279,12 +315,12 @@ function arRequest(p, tp, lines) {
   var named = worker ? rows : tasks === null || !finish || spent ? tasks : tasks.filter(function (r) { return rows.indexOf(r) < 0; });
   var order = arStopOrder(p, tag, latch, named, spent, finish && rows.length > 0 && !spent, locked);
   if (order !== null) return order;
-  if (codex && rows.length) return false;
+  if (codex && rows.length) return decline('running_helpers');
   if (worker) {
-    if (rows.length || (tasks === null && (!running || !running.rows || running.unsure || running.truncated || cb.recentSpawn(tag, now)))) return false;
+    if (rows.length || (tasks === null && (!running || !running.rows || running.unsure || running.truncated || cb.recentSpawn(tag, now)))) return decline('worker_background');
     var completed = cb.doneHandover(p);
-    if (!completed || completed.filePath !== ah.fs.realpath(file)) return false;
-    return cb.askClear(Object.assign({}, p, { cm_work_stopped: true }), id, completed.filePath, result, delay, [], since);
+    if (!completed || completed.filePath !== ah.fs.realpath(file)) return decline('worker_handover_mismatch');
+    return cb.askClear(Object.assign({}, p, { cm_work_stopped: true }), id, completed.filePath, result, delay, [], since) || decline('request_write');
   }
   // they hold it for a short time counted from the first time it was asked for, as does (only where the host gives no list) a count that
   // proves no absence or a spawn of the last minutes; at the latest rotation point nothing holds it
@@ -294,7 +330,7 @@ function arRequest(p, tp, lines) {
   }
   var asked = cb.askClear(p, id, file, result, Math.max(delay, since + hold - now), rows.map(arAgent), since, null, proof, ids);
   if (asked) arRecheck(p, id, latch, tp, 'asked', result, f.cfg, tasks);
-  return asked;
+  return asked || decline('request_write');
 }
 
 // One running agent as the new context is told it: its id and what it was started for.

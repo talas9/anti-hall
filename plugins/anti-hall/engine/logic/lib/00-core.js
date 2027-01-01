@@ -355,6 +355,8 @@ var ah = {
     agentsWindow: function (p) { return JSON.parse(ahHost.agentsWindow(p)); },
     // The last lines of a file with their byte offsets: {lines: [[offset, text|null]]} (text null: over lineMax, or not UTF-8), or null.
     tailLines: function (p, windowBytes, lineMax) { var r = ahHost.tailLines(p, windowBytes || 0, lineMax || 0); return r === null || r === undefined ? null : JSON.parse(r); },
+    // False if a line is too long or unreadable, the file could not be read in full, or the visitor rejected a line.
+    scanLines: function (p, each) { return ahHost.scanLines(p, each); },
     // The newest maxLines lines parsed by the engine and cut down to the `keep` paths (lists of keys, '*' = every array element):
     // {lines: [[offset, value]], dropped, droppedUnread} (older lines left out; of them over lineMax or not UTF-8), value null (over lineMax or not UTF-8), 0 (blank, or not a JSON object), the cut-down object,
     // or the line's text when the engine's parser refused it (parse it yourself); null when unreadable.

@@ -47,6 +47,7 @@
 //! | `sha1(text)` / `sha256(text)` | lowercase hex SHA-1 / SHA-256 of the UTF-8 text |
 //! | `ownerNamed(text)` | whether a `blockedOn` reason names the owner or a human (a word of `dispatch_tier.owner_values`): the one matcher the tracker uses too (the agents tracker's matcher, reached through [`install_up`]) |
 //! | `tailLines(path, windowBytes, lineMax)` | the last lines of a file with their byte offsets, bounded: see [`tail_lines`] |
+//! | `scanLines(path, each)` | visit lines from byte zero, one bounded UTF-8 line at a time |
 //! | `tailEntries(path, windowBytes, lineMax, keep, maxLines)` | the newest lines parsed by the engine, cut down to the paths `keep` names: see [`tail_entries`] |
 //! | `rangeEntries(path, from, windowBytes, lineMax, keep, maxLines)` | an incremental forward read from a saved offset, bounded per call and per line: see [`range_entries`] |
 //! | `pruneState(prefix, keep)` | the state-file retention sweep of one writer prefix in the state directory (stale files older than the TTL, throttled; `keep` is never removed) |
@@ -1056,6 +1057,7 @@ pub fn tail_lines(path: &str, window: f64, line_max: f64) -> Option<String> {
             out.push(b',');
         }
         crate::discard::harmless(serde_json::to_writer(&mut out, &(at, text))); // keep: a write into a Vec cannot fail
+        true
     })?;
     out.extend_from_slice(b"]}");
     String::from_utf8(out).ok()
@@ -1089,6 +1091,7 @@ pub fn tail_entries(path: &str, window: f64, line_max: f64, keep: &str, max_line
             dropped_unread += u64::from(old_unread);
         }
         ring.push_back((at, v, unread));
+        true
     })?;
     let lines: Vec<serde_json::Value> = ring.into_iter().map(|(at, v, _)| serde_json::json!([at, v])).collect();
     Some(serde_json::json!({ "lines": lines, "dropped": dropped, "droppedUnread": dropped_unread }).to_string())
@@ -1323,6 +1326,7 @@ pub fn range_entries(path: &str, from: f64, window: f64, line_max: f64, keep: &s
     let info = range_scan(path, from, window, line_max, ReadMode::RangeEntries, max_lines, |at, text| {
         let v = project_line(&trie, text);
         lines.push(serde_json::json!([at, v]));
+        true
     })?;
     Some(
         serde_json::json!({ "lines": lines, "start": info.start, "next": info.next, "size": info.size, "jumped": info.jumped,
@@ -1347,6 +1351,7 @@ enum ReadMode {
     RawTail,
     TailEntries,
     RangeEntries,
+    FullLines,
 }
 
 /// The bounded line reader: from `from` (else the last window), at most `window` bytes and `max_lines` lines; a line over
@@ -1359,7 +1364,7 @@ fn range_scan(
     line_max: f64,
     mode: ReadMode,
     max_lines: usize,
-    mut each: impl FnMut(u64, Option<String>),
+    mut each: impl FnMut(u64, Option<String>) -> bool,
 ) -> Option<ScanInfo> {
     use std::io::{Read, Seek, SeekFrom};
     let cap = defaults::num("script.tail_max_bytes");
@@ -1374,6 +1379,7 @@ fn range_scan(
         return Some(ScanInfo { replay_bytes: 0, start: at, next: at, size, jumped: false, shrunk: true, peak: 0 });
     }
     let (start, jumped) = match from {
+        _ if matches!(mode, ReadMode::FullLines) => (0, false),
         Some(at) if size - at > window => (size - window, true),
         Some(at) => (at, false),
         None => (size.saturating_sub(window), false),
@@ -1395,7 +1401,7 @@ fn range_scan(
     let mut offset = start;
     let mut buf: Vec<u8> = Vec::new();
     let partial_last = !matches!(mode, ReadMode::RangeEntries);
-    let replays = (!matches!(mode, ReadMode::RawTail)).then(ReplayRows::new);
+    let replays = matches!(mode, ReadMode::TailEntries | ReadMode::RangeEntries).then(ReplayRows::new);
     let (mut peak, mut emitted) = (0usize, 0usize);
     loop {
         if emitted >= max_lines {
@@ -1404,6 +1410,7 @@ fn range_scan(
         buf.clear();
         let mut total = 0usize;
         let (mut over, mut replay, mut ended) = (false, false, false);
+        let mut projected = None;
         loop {
             let chunk = std::io::BufRead::fill_buf(&mut r).ok()?;
             if chunk.is_empty() {
@@ -1418,6 +1425,13 @@ fn range_scan(
                 if !first && let Some(filter) = &replays {
                     let mut tail = super::replay::RowTail { reader: &mut r, bytes: 0, ended: false };
                     replay = super::replay::oversized(&filter.types, &buf, &mut tail, line_max)?;
+                    total += tail.bytes;
+                    ended = tail.ended;
+                    break;
+                }
+                if matches!(mode, ReadMode::FullLines) {
+                    let mut tail = super::replay::RowTail { reader: &mut r, bytes: 0, ended: false };
+                    projected = super::replay::oversized_rollout(&buf, &mut tail, line_max)?;
                     total += tail.bytes;
                     ended = tail.ended;
                     break;
@@ -1454,7 +1468,7 @@ fn range_scan(
         if !over && buf.last() == Some(&b'\n') {
             buf.pop();
         }
-        let text = if over { None } else { String::from_utf8(std::mem::take(&mut buf)).ok() };
+        let text = if over { projected } else { String::from_utf8(std::mem::take(&mut buf)).ok() };
         // Advance the physical cursor even for a replay, but spend no output
         // slot and never evict a real entry from the tail ring.
         if let (Some(filter), Some(line)) = (&replays, &text)
@@ -1464,7 +1478,9 @@ fn range_scan(
             continue;
         }
         emitted += 1;
-        each(at, text);
+        if !each(at, text) {
+            break;
+        }
     }
     // Count bytes actually fetched, including buffered read-ahead and the boundary probe.
     // The logical cursor still advances over replays without charging them to the caller.
@@ -1759,6 +1775,18 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     })?;
     bind(c, &h, "ownerNamed", |t: String| owner_named(&t))?;
     bind(c, &h, "tailLines", |p: String, w: f64, l: f64| unless_cut(tail_lines(&p, w, l)))?;
+    bind(c, &h, "scanLines", |p: String, each: Function<'_>| -> rquickjs::Result<bool> {
+        let mut accepted = Ok(true);
+        let limit = defaults::num("script.read_max_bytes") as f64;
+        let info = range_scan(&p, None, 0.0, limit, ReadMode::FullLines, usize::MAX, |_, text| {
+            accepted = match text {
+                Some(line) => each.call::<_, bool>((line,)),
+                None => Ok(false),
+            };
+            matches!(accepted, Ok(true))
+        });
+        Ok(accepted? && info.is_some_and(|scan| scan.next == scan.size))
+    })?;
     bind(c, &h, "tailEntries", |p: String, w: f64, l: f64, k: String, m: f64| tail_entries(&p, w, l, &k, m))?;
     bind(c, &h, "rangeEntries", |p: String, from: f64, w: f64, l: f64, k: String, m: f64| range_entries(&p, from, w, l, &k, m))?;
     bind(c, &h, "pruneState", |prefix: String, keep: Option<String>| -> rquickjs::Result<()> {
@@ -1934,6 +1962,74 @@ mod session_blocks_tests {
         assert_eq!(touch_session(&st, "a", 5), marks(&[("a", 5)]));
         assert_eq!(touch_session(&st, "b", 9), marks(&[("a", 5), ("b", 9)]));
         assert_eq!(touch_session(&st, "a", 99), marks(&[("a", 5), ("b", 9)]));
+    }
+}
+
+#[cfg(test)]
+mod full_line_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn oversized_codex_tool_inputs_keep_time_and_unjudged_work() {
+        let path = crate::testtmp::path("codex-oversized-input.jsonl");
+        let limit = defaults::num("script.read_max_bytes") as usize;
+        let big = "x".repeat(limit + 16);
+        let times = ["2027-01-02T00:00:01Z", "2027-01-02T00:00:03Z"];
+        let lines = times.map(|time| format!(r#"{{"timestamp":"{time}","type":"response_item","payload":{{"type":"custom_tool_call","name":"apply_patch","input":"{big}"}}}}"#));
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let mut rows = Vec::new();
+        let info = range_scan(path.to_str().unwrap(), None, 0.0, limit as f64, ReadMode::FullLines, usize::MAX, |_, line| {
+            rows.push(line.map(|line| serde_json::from_str::<Value>(&line).unwrap()));
+            true
+        }).unwrap();
+        assert_eq!(info.next, info.size);
+        assert_eq!(rows, times.map(|time| Some(json!({ "timestamp": time, "type": "response_item",
+            "payload": { "type": "custom_tool_call", "name": "apply_patch", "work_not_judged": true }
+        }))));
+    }
+
+    #[test]
+    fn oversized_codex_rows_keep_proof_fields_and_hold_on_bad_input() {
+        let path = crate::testtmp::path("codex-oversized-rollout.jsonl");
+        let limit = defaults::num("script.read_max_bytes") as usize;
+        let big = "x".repeat(limit + 16);
+        let scan_bytes = |line: &[u8]| {
+            std::fs::write(&path, [line, b"\n{}\n"].concat()).unwrap();
+            let mut rows = Vec::new();
+            let info = range_scan(path.to_str().unwrap(), None, 0.0, limit as f64, ReadMode::FullLines, usize::MAX, |_, line| {
+                rows.push(line.map(|line| serde_json::from_str::<Value>(&line).unwrap()));
+                true
+            }).unwrap();
+            assert_eq!(info.next, info.size);
+            assert_eq!(rows.pop(), Some(Some(json!({}))));
+            assert_eq!(rows.len(), 1);
+            rows.pop().unwrap()
+        };
+        let scan = |line: &str| scan_bytes(line.as_bytes());
+        assert_eq!(
+            scan(&format!(r#"{{"type":"event_msg","payload":{{"output":"{big}","type":"token_count"}}}}"#)),
+            Some(json!({ "type": "event_msg", "payload": { "type": "token_count" } })),
+        );
+        assert_eq!(
+            scan(&format!(r#"{{"timestamp":"2027-01-02T00:00:00Z","type":"event_msg","payload":{{"type":"item_completed","item":{{"type":"FileChange","changes":{{"src.rs":{{"diff":"{big}","move_path":"new.rs"}}}}}}}}}}"#)),
+            Some(json!({ "timestamp": "2027-01-02T00:00:00Z", "type": "event_msg", "payload": {
+                "type": "item_completed", "item": { "type": "FileChange", "changes": { "src.rs": { "move_path": "new.rs" } } }
+            }})),
+        );
+        assert_eq!(
+            scan(&format!(r#"{{"type":"response_item","payload":{{"type":"function_call_output","call_id":"spawn","discard":"{big}","output":"{{\"task_name\":null,\"task_name\":\"worker\"}}"}}}}"#)),
+            Some(json!({ "type": "response_item", "payload": {
+                "type": "function_call_output", "call_id": "spawn", "output": r#"{"task_name":null,"task_name":"worker"}"#
+            }})),
+        );
+        assert_eq!(scan(&format!(r#"{{"type":"unknown","payload":{{"output":"{big}"}}}}"#)), None);
+        assert_eq!(scan(&format!(r#"{{"type":"event_msg","payload":{{"type":"token_count","output":"{big}"}}"#)), None);
+        let invalid = format!(r#"{{"type":"event_msg","payload":{{"type":"token_count","discard":"{big}!"}}}}"#);
+        let mut invalid = invalid.into_bytes();
+        let last = invalid.iter().position(|b| *b == b'!').unwrap();
+        invalid[last] = 255;
+        assert_eq!(scan_bytes(&invalid), None);
     }
 }
 
