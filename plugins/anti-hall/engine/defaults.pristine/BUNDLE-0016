@@ -2334,7 +2334,7 @@ doc = "The whole in a percentage."
 value = 100
 |AH-END
 |AH-ENTRY-0
-response_guards.toml	42793	e613dfe42d8038d429da1c3faeef6f395a7ff3edef772e80680d362e348a162a
+response_guards.toml	43614	a14adb215289ebcc93d29be5d533bedbf0b9d5156a9c1b90e78890bffd67275c
 # ah-engine shipped defaults for the response-correctness checks ported from Node: speculation-guard, speculation-judge,
 # claim-ledger and output-verify-guard, and the helpers they share (checks::replykit). Format: see the header of
 # engine.toml. Regex sources use JavaScript syntax (the Node hooks are the authority) and are translated by
@@ -2394,7 +2394,7 @@ value = '^[\w&&[^_]]'
 
 [speculation_guard.summary]
 doc = "One-line description of the speculation-guard check in the generated reference."
-value = "Stop gate: blocks once per reply that states something with a hedge word and no evidence or uncertainty flag, asks Jev (speculation, add-block; speculationFramed, relax-block) and records the outcome of the previous block; defers the causal-claim scan, a payload without the reply text and a reply window that would cut a surrogate pair."
+value = "Stop gate: logs unsupported hedge words and optional Jev hits by default. Each path can hold once per reply. The optional causal-claim scan keeps its own hold."
 
 [speculation_guard.guard_name]
 doc = "The guard id this check answers to in skip.json and in messages."
@@ -2425,6 +2425,22 @@ doc = "How much of the end of the transcript is read to find the last assistant 
 value = 524288
 unit = "bytes"
 min = 4096
+
+[speculation_guard.mode]
+doc = "What a hedge word without evidence or label does: log (default: counted in speculation_hit and written to the engine log with the word, the reply goes through) or block (the Stop is held once per reply). Log since T-1266: of 99 such holds read, 16 were a guess about something that could be checked. The opt-in causal scan (guards.inferenceCheck) still holds."
+value = "log"
+
+[speculation_guard.mode_jev]
+doc = "What a confident Jev speculation hit does: log (default) or block, as speculation_guard.mode. Log since T-1266: of 31 such holds read, about 4 led to a correction of substance."
+value = "log"
+
+[speculation_guard.log_kind]
+doc = "Engine log kind written for a hit that is not held (speculation_guard.mode, mode_jev)."
+value = "speculation"
+
+[metric.speculation_hit]
+doc = "Speculation hits in log mode, by path (words, jev) and phrase (the hedge word; the path's name for jev)."
+value = { kind = "counter", unit = "replies", labels = ["path", "phrase"] }
 
 [speculation_guard.max_blocks]
 doc = "Most blocks per cap_scope window; retries with changing text share this budget. A new real owner turn resets it in owner_turn scope; same-text dedupe remains independent."

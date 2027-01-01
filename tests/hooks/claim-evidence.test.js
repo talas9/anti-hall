@@ -11,6 +11,39 @@ const held = (rows, reply, opts) => run([...rows, say(reply)], reply, opts).held
 const allows = (rows, reply, why, opts) => assert.equal(held(rows, reply, opts), false, 'allow: ' + (why || reply));
 const holds = (rows, reply, why, opts) => assert.equal(held(rows, reply, opts), true, 'hold: ' + (why || reply));
 
+test('the shipped modes count each claim path and hold only a failed push', () => {
+  const check = (rows, reply, overlay) => run([go, ...rows, say(reply)], reply, { shipped: true, overlay });
+  const pushed = bash('git push', 'ok');
+  const failed = bash('git push', 'failed to push some refs', { error: true });
+  for (const [rows, reply, rule, held] of [[[], '57 tests passed.', 'claim', false], [pushed, 'Done.', 'pushed', false], [failed, 'Done.', 'push_failed', true]]) {
+    const result = check(rows, reply);
+    assert.equal(result.held, held, rule);
+    assert.deepEqual(result.metrics.filter((m) => m.startsWith('claim_evidence_fired ')), ['claim_evidence_fired rule ' + rule]);
+    for (const path of ['claim', 'pushed', 'push_failed']) {
+      const key = path === 'claim' ? 'claim_evidence.mode' : 'claim_evidence.mode_' + path;
+      assert.equal(check(rows, reply, { [key]: path === 'push_failed' ? 'log' : 'block' }).held, path === rule ? !held : held, key + ' / ' + rule);
+    }
+  }
+});
+
+test('the word and Jev paths count hits by phrase and can hold independently', () => {
+  const check = (reply, jev, overlay) => run([go, say(reply)], reply, { guard: 'speculation-guard.js', shipped: true, jev, overlay });
+  const flagged = () => ({ jev: true, outcome: true, hash: 'test', confidence: 1 });
+  const words = 'This probably works.', claim = 'All done.';
+  const wordMode = { 'speculation_guard.mode': 'block' }, jevMode = { 'speculation_guard.mode_jev': 'block' };
+  for (const [reply, judge, metric, own, other] of [[words, null, 'words phrase probably', wordMode, jevMode], [claim, flagged, 'jev phrase jev', jevMode, wordMode]]) {
+    const result = check(reply, judge);
+    assert.equal(result.held, false);
+    assert.deepEqual(result.metrics, ['speculation_hit path ' + metric]);
+    assert.equal(check(reply, judge, own).held, true);
+    assert.equal(check(reply, judge, other).held, false);
+  }
+  assert.deepEqual(check(words, flagged).metrics, ['speculation_hit path jev phrase jev', 'speculation_hit path words phrase probably']);
+  assert.equal(check(words, flagged, wordMode).held, true);
+  assert.equal(check(words, flagged, jevMode).held, true);
+  assert.deepEqual(check('Here is the list.', null).metrics, []);
+});
+
 test('every row of the claim corpus gets its expected verdict', (t) => {
   const rows = fs.readFileSync(path.join(__dirname, '../../ah-engine/tests/fixtures/claim_evidence_corpus.ndjson'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const bad = rows.filter((r) => held([go], r.text) !== (r.expect === 'block'));
@@ -510,4 +543,70 @@ test('the number of a reference or of another statement is no test count of a re
     'Lane A reports 3 branches merged and tests pass.']) allows([go], r);
   for (const r of ['The lane reports 152 of 152 tests pass.', 'The lane reports 152 of 152 script tests pass.', 'The lane reports all 317 crew tests passed.',
     'Lane A reports PR 12 is merged and all 317 crew tests passed.', 'The lane reports 152 of 152 unit and script tests pass.']) holds([go], r, 'no message: ' + r);
+});
+
+// ---- the worker_done mail of an Orca worker (made-up text in the usual form) ----
+const orca = (body, kind = '(worker_done)', from = 'structworker_0a1b2c3d', outcome = 'succeeded') => user([{ type: 'text', text: `──── From: ${from} ${kind} ────\n${body}\n[Payload: {"taskId":"task_0a1b2c3d4e5f","dispatchId":"ctx_0a1b2c3d4e5f","outcome":"${outcome}","reportPath":"/w/job-result.md"}]\n────────────────────────────────────────────────────────────\n\n[Agent mail. Status never wakes: put where your work stands on your item (bot) or task (worker), and read theirs there.]` }]);
+const suite = (line) => `Subject: T-1: parser change done, tests pass\nAll review points are answered in commit 0a1b2c3d4; the branch is local.\nThe 3 new tests fail on the old sources and pass on the new ones. ${line}\nOne addition: an empty file now gives an empty list.\nNot covered: a file that changes while it is read.\nTemporary files are removed.`;
+const real265 = suite('Client suite 265 of 265, clippy clean, ah-regen 0 of 71 stale. Engine tests and CI were not run; no engine source changed.');
+const relay265 = 'T-1: the review fixes are done. The worker reports 265 of 265 client tests passing and no lint warnings; the engine tests were not run.';
+test('a count relayed from an Orca worker\'s worker_done mail is backed by that mail', () => {
+  const read = bash('git diff --stat', ' a.rs | 3 +');
+  allows([orca(real265), ...read], relay265);
+  allows([orca(real265), ...read], 'PR 9 for T-1 is open. The worker reports 265 of 265 client tests passing on current `dev`; the engine test suite was not run.');
+  allows([orca(suite('Client tests: 265 of 265. Engine tests were not run.'))], relay265);
+});
+
+test('a worker_done mail backs no other count, no failed or missing run, and a file that was read backs none', () => {
+  for (const line of ['Client suite 264 of 264, clippy clean.', 'Client suite 264 of 265, clippy clean.', 'Client suite 265 of 265 was not run.', 'Client suite 265 of 265. Not run yet.', 'Client suite 265 of 265; they were not run.', 'Client suite 265 of 265\nwas not run.', 'Client suite: 265 of 265 not run.', 'The client suite was not run, 265 of 265 are listed.',
+    'Client suite 265 of 265, then 2 tests failed.', 'Client suite 265 of 265, the parser tests still fail.', 'Client suite 265 of 265, clippy clean. The client tests fail on CI.', 'Client suite 260 of 265.', 'Points 265 of 265 are fixed.',
+    'I wrote client suite 265 of 265, clippy clean.', 'The run failed. Client suite 265 of 265 is what it should show.']) holds([orca(suite(line))], relay265, line);
+  holds([go, ...bash('cat /w/job-result.md', 'Client suite 265 of 265, clippy clean.')], relay265, 'only in a file');
+  holds([go, ...bash('cat /w/mail.txt', orca(real265).message.content[0].text)], relay265, 'the mail quoted in a file');
+  holds([orca(real265, '[HIGH] (escalation)')], relay265, 'an escalation is no report');
+  holds([user('see ' + orca(real265).message.content[0].text)], relay265, 'a banner further inside a prompt');
+  holds([orca(real265)], '265 of 265 client tests passing.', 'nobody named');
+});
+
+test('a count the mail calls expected, not run, not built or still failing backs nothing; a plain result with other tests left out does', () => {
+  const S = 'Client suite 265 of 265', claim = 'The worker reports 265 of 265 client tests passing.', session = (b) => orca(b, '(status)', 'ORCA_SESSION_ID:0a1b2c3d');
+  for (const b of [S + '. I did not run it.', S + ", but I didn't run it.", 'Expected: client suite 265 of 265. Could not build.', 'The client tests fail on the old sources and on the new ones. ' + S + ', clippy clean.',
+    'Expected: client suite 265 of 265.', S + ', expected.', S + '. Could not build.', S + ". It wasn't run.", S + ". We couldn't build it.", S + '. I never ran it.', S + '. I have not run it here.', S + ". I haven't run it.", S + ', but no run was possible.', S + '. No run was possible.', S + ', timed out.', S + '. Timed out.',
+    'Could not run the client suite. Client tests: 265 of 265.', 'Could not run the tests. ' + S + '.', S + '. I did not run the client tests.', 'The client tests timed out. ' + S + '.', S + '. Did not run.',
+    'The client tests fail on the old sources, and also on the new ones. ' + S + '.', 'The client tests fail on the old sources as well as the new ones. ' + S + '.', 'The client tests fail on the old sources. They also fail on the new ones. ' + S + '.'])
+    for (const m of [orca(b), session(b)]) holds([m], claim, b);
+  for (const b of [S + ', clippy clean. Engine tests were not run.', S + '. I did not run the engine tests.', S + ". I didn't run the engine suite.", S + '. Could not run the engine tests, no slot.', 'The output is as expected. ' + S + '.', 'As expected: client suite 265 of 265.', S + ', as expected.', S + '. I could not reproduce the old fault.', 'Could not run the engine tests. ' + S + '.', S + '. I have not run the engine tests.', 'The engine tests timed out. ' + S + '.', S + '. 3 client tests were added.',
+    'The 3 new tests fail on the old sources and pass on the new ones. ' + S + '.', 'The new tests fail on the old sources. ' + S + '.'])
+    for (const m of [orca(b), session(b)]) allows([m], claim, b);
+});
+
+test('a counter-run that fails as it must and a bracket about an earlier run are no failure of the mail; any other failure is', () => {
+  const claim = 'The worker reports 31 of 31 affected tests passing; the long suite was not run.';
+  const mail = (c) => 'Affected tests 31 of 31, parser tests 7 of 7 twice, ' + c + ', clippy and fmt are clean.\nNot checked: the long suite.';
+  for (const c of ['the counter-run fails 5 of 5 as it must', 'the counter-runs fail as expected', 'the counter-run failed as it should']) allows([orca(mail(c))], claim, c);
+  for (const c of ['the run fails 5 of 5 as it must not', 'the counter-run fails 5 of 5 as it must and 2 tests still fail', 'the parser tests fail', '2 tests failed']) holds([orca(mail(c))], claim, c);
+  const before = (b) => mail('no lint warnings') + '\nThe whole folder was last run earlier (' + b + ').';
+  for (const b of ['391 of 400 before them, 3 of the 9 failures are known, the other 6 pass now', '391/400 before the fixes']) allows([orca(before(b))], claim, b);
+  for (const b of ['391 of 400 before them, 2 tests still fail', '391 of 400 now, 9 failures', '391 of 400 before them), 9 failures now (all known']) holds([orca(before(b))], claim, b);
+  holds([orca(mail('the counter-run fails 5 of 5 as it must'))], claim.replace('31 of 31', '30 of 30'), 'another count');
+});
+
+test('a worker\'s own question and the last output in the notice that it stopped back the count they state', () => {
+  const claim = 'The parser change is in, and the worker reports all 118 of its Node tests passing.', ok = 'The change is in, not pushed. All 118 Node tests pass; no build was run.';
+  const asked = (b) => orca('Subject: Question\n' + b, '(dispatch:ctx_0a1b2c3d4e5f) (question)', 'DISPATCH:CTX_0A1B2C3D4E5F');
+  const stopped = (b, lead = 'Last output:\n') => orca('Subject: Worker stopped without reporting\nWorker structworker_0a1b ended its turn without sending worker_done for task "T-1: all 118 Node tests pass" (task_0a1b).\nThe Dispatch is still open.\nTell whoever asked where the work stands.\n' + lead + b, '[HIGH] (escalation)');
+  for (const m of [asked, stopped]) {
+    allows([m(ok)], claim);
+    for (const b of ['All 117 Node tests pass.', 'All 118 Node tests pass, then 2 tests failed.', '118 Node tests were not run.']) holds([m(b)], claim, b);
+    holds([m(ok)], 'The parser change is in and all 118 Node tests pass.', 'nobody named');
+  }
+  holds([stopped('Still building.')], claim, 'only the task title has the figure');
+  holds([stopped(ok, '')], claim, 'no quoted output');
+});
+
+test('a worker_done mail whose outcome is not succeeded backs no count', () => {
+  for (const [b, r] of [['Client suite 265 of 265, clippy clean.', 'The worker reports 265 of 265 client tests passing.'], ['265 client tests passed.', 'The worker reports 265 client tests passing.'], ['All tests pass.', "The worker's tests pass."]]) {
+    allows([orca(b)], r, b);
+    holds([orca(b, undefined, undefined, 'failed')], r, 'failed: ' + b);
+  }
 });

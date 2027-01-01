@@ -76,7 +76,7 @@ value = "worker-long-read"
 [lead_work.msg_worker_read]
 doc = "The note for a worker. It never stops the read."
 value = '''{icon} long read: this file is long and stays in your context for the rest of the job.
-Do instead: unless you are about to edit it, start one agent (anti-hall:AH-reader, Codex: AH-reader on the fast model) with all your questions, or read only the lines you need.'''
+Do instead: unless you are about to edit it, read only the lines you need or group your questions for one helper. On Claude use Explore with model haiku. On Codex use orca orchestration worker-start --environment local --worktree current --agent codex --spec-file /absolute/path/job.md --json.'''
 
 [lead_work.pass_ms]
 doc = "How long a reason given on its own waits for the Read or edit it covers."
@@ -260,7 +260,7 @@ value = { read = "read project files or long output", diff = "read a diff or a l
 
 [lead_work.hand_to]
 doc = "Who gets the work: `read` for reading and queries, `work` for changes and runs."
-value = { claude = { read = "start one agent (subagent_type anti-hall:AH-reader) with all your questions at once", work = "start a worker: orca orchestration worker-start --environment local --worktree current --agent {agent} --spec-file /absolute/path/job.md --json" }, codex = { read = "start one AH-reader sub-agent on your fast model with all your questions at once", work = "start a worker: orca orchestration worker-start --environment local --worktree current --agent {agent} --spec-file /absolute/path/job.md --json" } }
+value = { claude = { read = "start one agent (subagent_type Explore, model haiku) with all your questions at once", work = "start a worker: orca orchestration worker-start --environment local --worktree current --agent {agent} --spec-file /absolute/path/job.md --json" }, codex = { read = "start a worker: orca orchestration worker-start --environment local --worktree current --agent {agent} --spec-file /absolute/path/job.md --json", work = "start a worker: orca orchestration worker-start --environment local --worktree current --agent {agent} --spec-file /absolute/path/job.md --json" } }
 
 [lead_work.msg]
 doc = "The whole message. Placeholders: {icon}, {doing}, {hand} (lead_work.hand_to), {shown} (the command or file, secrets masked) and {more} (lead_work.msg_more)."

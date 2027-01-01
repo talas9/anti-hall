@@ -24,9 +24,10 @@ impl Home {
 
     fn run(&self, check: &str, payload: &serde_json::Value, extra: &[(&str, &str)]) -> std::process::Output {
         let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
+        let root = if check == "claim-evidence-guard" { crate::common::plugin_root_block() } else { crate::common::plugin_root() };
         c.args(["check", check])
             .env_clear()
-            .env("AH_ENGINE_PLUGIN_ROOT", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+            .env("AH_ENGINE_PLUGIN_ROOT", root)
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", self.home())
             .env("AH_ENGINE_DIR", self.dir.join("state"))

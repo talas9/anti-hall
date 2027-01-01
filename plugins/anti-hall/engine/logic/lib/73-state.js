@@ -2606,12 +2606,14 @@ var sd = {
       var name = typeof t === 'string' ? t : (t && t.name);
       return policy.tools.indexOf(name) >= 0;
     }))));
-    var stop = available ? null : { kind: 'host', host: host };
+    // A verified Orca chat can dispatch a worker even without a native agent tool.
+    var codex = host === ah.cfg('standdown.codex_host');
+    var orca = mode !== 'off' && (!available || codex) && (!codex || cb.codexPayload(p)) && cb.orcaChat(p);
+    var stop = available || orca ? null : { kind: 'host', host: host };
     if (stop === null && !ah.settings.bool('nested_spawn.setting') && !ah.settings.skipped(ah.cfg('nested_spawn.guard_name')) && coordinator.subagentByPayload(p)) stop = { kind: 'nested' };
     if (stop === null && bbMarker(p) !== null) stop = { kind: 'burn' };
     // Both leads stop delegating at their own usage cap. The fan-out count is Claude-specific.
-    var codex = host === ah.cfg('standdown.codex_host');
-    if (stop === null && (!codex || (cb.codexPayload(p) && cb.orcaChat(p))) && ah.settings.bool('swarm_guard.setting') && !ah.settings.skipped(ah.cfg('swarm_guard.guard_name'))) {
+    if (stop === null && (!codex || orca) && ah.settings.bool('swarm_guard.setting') && !ah.settings.skipped(ah.cfg('swarm_guard.guard_name'))) {
       stop = sd.spawnStop(p);
       if (!codex && stop === null && !(o && o.sessionOnly) && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'))) {
         var home = hookProc.home(p), run = swgRunning(p);
@@ -3377,7 +3379,7 @@ var nostop = {
     var left = open.filter(function (t) {
       var o = typeof t.owner === 'string' ? t.owner.trim() : '';
       if (tk.openBlocked(t, open)) return false; // waits on an open blocker: nothing to continue yet (as task-guard and the idle gate read it)
-      if (o !== '' && !coord.test(o) && (tk.attendedOwner(o, rows) || tk.childAttended(o))) return false;
+      if (o !== '' && !coord.test(o) && (tk.attendedOwner(o, rows) || tk.childAttended(o) || tk.workerAttended(o, tp, nostop.sid(p)))) return false;
       if (tk.ownerHeld(t) || tk.blockedOnLive(t, rows)) return false;
       if (bgLive && inProg.indexOf(tk.statusLc(t)) >= 0) return false;
       return holdClock.waitReason(t) === '';

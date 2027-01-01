@@ -389,24 +389,24 @@ doc = "One folder in a list; {name} its path inside `.anti-hall`, {size}."
 value = "{name} ({size})"
 
 [disk_watch.folder_msg_what]
-doc = "Warning; {dir} the folder, {size} its size, {list} the largest folders in it."
-value = "{dir} is too big: {size}. Largest: {list}."
+doc = "Warning, the facts first because a long one is cut at the end; {dir} the folder, {size} its size, {list} the largest folders in it."
+value = ".anti-hall is too big: {size}. Largest: {list}. Folder: {dir}."
 
 [disk_watch.folder_msg_why]
-doc = "Why it matters."
-value = "It is for notes and patches, not copies of work."
+doc = "Why it matters, and who cleans up; shown in the saved details."
+value = "It is for notes and patches, not copies of work. The task, day or session in a folder's name says who put it there; if that chat is gone, the project's lead checks what it holds and asks the owner before deleting."
 
 [disk_watch.folder_msg_instead]
 doc = "What to do and who does it."
-value = "Whoever put a folder there removes it (the task, day or session in its name says who); if that chat is gone, the project's lead checks what it holds and asks the owner before deleting. Nothing was deleted."
+value = "Whoever put a folder there removes it; if that chat is gone, the lead asks the owner first. Nothing was deleted."
 
 [disk_watch.folder_block_what]
-doc = "Refusal; {dir}, {size}, {limit} (GB), {list}."
-value = "this copy into {dir} is refused: it holds {size}, over the {limit} GB limit. Largest: {list}."
+doc = "Refusal, the facts first because a long one is cut at the end; {dir}, {size}, {limit} (GB), {list}."
+value = "copy refused: .anti-hall holds {size}, limit {limit} GB. Largest: {list}. Folder: {dir}."
 
 [disk_watch.folder_block_why]
-doc = "Why the copy is refused."
-value = "The folder is for notes and patches. Whole copies kept there fill the disk, and nothing removes them."
+doc = "Why the copy is refused and what still works; shown in the saved details."
+value = "The folder is for notes and patches. Whole copies kept there fill the disk, and nothing removes them. Copying only .md, .patch and .diff files, moving things out (a clone too) and deleting your own still work. The size is measured again within the hour."
 
 [disk_watch.folder_msg_inside]
 doc = "Added before the reason when the session works in a checkout that lies inside the folder; {clone} that checkout."
@@ -414,4 +414,4 @@ value = "{clone} lies in that folder, so every copy into it counts."
 
 [disk_watch.folder_block_instead]
 doc = "What to do instead of the refused copy; {root} the project, shell-quoted."
-value = "Keep the copy outside .anti-hall, or keep only the .md, .patch and .diff files. Moving things out (a clone too) and deleting your own still work. The size is measured again within the hour; after a clean-up the main chat can do it at once: ah-engine folder-size run --project {root}"
+value = "Keep the copy outside .anti-hall. After a clean-up the main chat runs: ah-engine folder-size run --project {root}"

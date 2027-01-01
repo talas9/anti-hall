@@ -34,7 +34,7 @@ Do instead: remove the Co-Authored-By line and commit again.
 | `edit-guard` | The main session editing project files itself instead of handing the edit to a helper agent. | `safety.editGuard` |
 | `swarm-guard` | Spawning agents faster than the spawn-rate cap, or while memory is critically low. | `safety.swarmGuard` |
 | `api-guard` | Written code that calls a standard-library or built-in function that does not exist. | `guards.apiGuard` |
-| `speculation-guard` | A reply that ends on hedged, unchecked claims ("probably", "should be", "I suspect"). | `guards.speculationGuard` |
+| `speculation-guard` | Logs hedged, unchecked claims ("probably", "should be", "I suspect"). | `guards.speculationGuard` |
 | `output-verify-guard` | "Done" or "it passes" claims with no check that was actually run. | `guards.outputVerifyGuard` |
 | `chain-of-command-guard` | A new workspace for work a live lane is already doing, and the Primary's own edits inside that lane's checkout. | `guards.chainOfCommand` |
 | `task-guard` | Notes tracked tasks still open at the end of a turn (silent in Orca chat; blocks on them only when configured to). Its prune and priority-tag holds still block. | `guards.taskGuard` |
@@ -69,27 +69,32 @@ to `tail`, or a `--check` / `--dry-run` run. Long instructions and skip hints ar
 
 ## Checking claims
 
-`speculation-guard` reads the assistant's last reply when the turn ends. If it states
-something with a hedge word and does not say it is unverified, the reply is sent back
-once:
+At the end of a turn, `speculation-guard` logs unsupported hedge words on Claude and Codex.
+If Jev is enabled, its positive verdicts are logged separately. A citation or an explicit
+"I haven't checked" can clear a word match. The verify-first rule still applies.
 
-<div class="ah-term" markdown>
+On Claude, `claim-evidence-guard` also logs a result without supporting evidence or a
+completion claim after a push or PR without a subsequent CI or merge check. **If the last
+push failed and the reply still calls the work done, the guard holds the reply.**
+Checks before a push, merge or other action are unchanged.
 
-```text
-⛔ claim check: your reply makes an unverified claim ("probably").
-Do instead: verify the claim or label it unverified.
+Each path accepts `log` or `block` in `engine.toml`. The shipped values are
+
+```toml
+[claim_evidence]
+mode = "log"
+mode_pushed = "log"
+mode_push_failed = "block"
+
+[speculation_guard]
+mode = "log"
+mode_jev = "log"
 ```
 
-</div>
-
-Honest hedging passes: a reply that says "I haven't checked" or "not verified", cites a
-`file:line`, or says it will verify, is not blocked. The same reply is never blocked twice,
-so a session cannot get stuck in a loop.
-
-This check only sees hedge words. Two optional checks also look at confident claims with
-no hedge word; both are **off by default** because, when measured, they were wrong too
-often or added a delay to every turn. See
-[Opt-in checks for confident claims](../GUIDE.md#opt-in-checks-for-confident-claims).
+`claim_evidence_fired` counts hits by rule (`claim`, `pushed`, `push_failed`).
+`speculation_hit` counts logged hits by path and phrase. A reply can hit both paths.
+The optional [checks for confident claims](../GUIDE.md#opt-in-checks-for-confident-claims)
+keep their own switches.
 
 ## The verify-first protocol
 

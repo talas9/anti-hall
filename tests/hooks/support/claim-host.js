@@ -69,7 +69,8 @@ const LIBS = [['lib/00-core.js', ['text', 'coordinator']], ['lib/60-guards.js', 
 function run(lines, reply, opts = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-claim-'));
   try {
-    const cfg = { ...base, ...opts.overlay }, metrics = [], reads = [], tp = path.join(home, 's1.jsonl');
+    const modes = opts.shipped ? {} : { 'claim_evidence.mode': 'block', 'claim_evidence.mode_pushed': 'block', 'claim_evidence.mode_push_failed': 'block' };
+    const cfg = { ...base, ...modes, ...opts.overlay }, metrics = [], reads = [], tp = path.join(home, 's1.jsonl');
     const jsonl = (rows) => rows.map((r) => JSON.stringify(r) + '\n').join('');
     fs.writeFileSync(tp, jsonl(lines));
     for (const [id, rows] of Object.entries(opts.helpers || {})) {
@@ -88,7 +89,8 @@ function run(lines, reply, opts = {}) {
       settings: { bool: (k) => ((opts.off || []).includes(k) ? false : get(k).default), skipped: () => false },
       text: { maskQuoted: (t) => maskQuoted(cfg, t) },
       clock: { now: () => Date.now() },
-      state: { writeAtomic: write, prune() {}, op: (h, _, rel, t) => write(rel, t) },
+      jev: { enabled: () => !!opts.jev, ask: opts.jev },
+      state: { appendFile: write, writeAtomic: write, prune() {}, op: (h, _, rel, t) => write(rel, t) },
       fs: {
         size: (p) => { const s = stat(p); return s ? s.size : null; }, readText: read, lstat: (p) => { const s = stat(p); return s ? { kind: s.isFile() ? 'file' : 'dir' } : null; },
         sha256File: (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex'),
@@ -100,7 +102,8 @@ function run(lines, reply, opts = {}) {
     const ctx = vm.createContext({ ah, console });
     vm.runInContext('var jxReMemo = { gen: -1, map: {} };', ctx);
     for (const [f, names] of LIBS) for (const n of names) vm.runInContext(host.libObject(f, n), ctx, { filename: f });
-    vm.runInContext(opts.source || host.read('claim-evidence-guard.js'), ctx, { filename: 'claim-evidence-guard.js' });
+    const file = opts.guard || 'claim-evidence-guard.js';
+    vm.runInContext(opts.source || host.read(file), ctx, { filename: file });
     const p = { transcript_path: tp, session_id: 's1', cwd: home, last_assistant_message: reply };
     const v = ctx.decide(p), out = v && v.exact ? JSON.parse(v.exact.out) : null;
     return { held: !!out && out.decision === 'block', reason: out ? out.reason : '', metrics, reads };

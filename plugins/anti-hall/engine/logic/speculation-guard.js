@@ -1,9 +1,9 @@
 // check = "speculation-guard" (Stop; mirrors hooks/speculation-guard.js). Takes the reply being stopped (the payload's
 // last_assistant_message, else the transcript's last assistant text), looks for hedge words that assert without evidence ("probably",
-// "should be", "I suspect"), and blocks once when it finds one and the reply holds no acknowledgment that would make the hedge
+// "should be", "I suspect"), and logs by default when it finds one and the reply holds no acknowledgment that would make the hedge
 // honest. A reply is blocked once per distinct text and at most a few times per configured window, so retries cannot wedge a turn.
-// While the Jev master switch is on the reply is also asked about on the Jev lane (add-block trust: a confident "speculative" adds a
-// block; a hedge under a plan or expectation heading is asked once more with relax-block trust), every decision is written to the
+// While the Jev master switch is on the reply is also asked about on the Jev lane (add-block trust: a confident "speculative" is logged or
+// held independently of the word check; a hedge under a plan or expectation heading is asked once more with relax-block trust), every decision is written to the
 // guard's own jev-judge.ndjson, and the Stop after a block reports that block's outcome to the Jev decision log. Anything this
 // script cannot model exactly is counted (native_unable at `speculation-guard.*`) and decided natively before any side effect: a state
 // file or transcript line only V8 reads is read as absent, a lone surrogate becomes U+FFFD, a relative transcript path reads nothing.
@@ -374,6 +374,13 @@ function decide(p) {
     return v;
   }
 
+  // Count each log-mode hit separately. Another path may still hold the reply.
+  function counted(path, phrase) {
+    ah.metric('speculation_hit', ['path', path, 'phrase', phrase.toLowerCase()]);
+    ah.log(ah.cfg('speculation_guard.log_kind'), path + ': ' + text.clean(phrase));
+  }
+  if (jevBlock && ah.cfg('speculation_guard.mode_jev') !== 'block') { counted('jev', 'jev'); jevBlock = false; }
+
   var marker = null, hitAt = 0, inference = null;
   if (!jevBlock) {
     if (hit !== null && !acknowledged && !cited) { marker = hit.text; hitAt = hit.at; }
@@ -398,6 +405,8 @@ function decide(p) {
     }, p);
     if (fd !== null && fd.outcome === false) return finish('allow', 'allow');
   }
+
+  if (marker !== null && ah.cfg('speculation_guard.mode') !== 'block') { counted('words', marker); return finish('allow', 'allow'); }
 
   var pendingH = jevBlock ? (jevHash || msgHash) : msgHash;
   var source = jevBlock ? ah.cfg('speculation_guard.source_jev') : (inference !== null ? ah.cfg('inference.source') : ah.cfg('speculation_guard.source_regex'));

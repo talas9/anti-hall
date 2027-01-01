@@ -22,7 +22,7 @@ const meta = config('auto_rotate.codex_chat'), rollout = path.join(base, 'rollou
 fs.writeFileSync(rollout, `${JSON.stringify({ type: 'session_meta', payload: { id: 'codex-thread', source: meta.source, originator: meta.originator } })}\n`);
 
 // One Orca chat. `proof`: how it is known to lead ('' = not at all); `handle`: its terminal handle.
-function chat({ id = LEAD, proof = 'start', handle = '', state = {}, settings = {}, entry = 'orca', codex = false, check = 'coordinator-work-guard.js' } = {}) {
+function chat({ id = LEAD, proof = 'start', handle = '', state = {}, settings = {}, entry = 'orca', codex = false, realSpawn = false, check = 'coordinator-work-guard.js' } = {}) {
   const env = { HOME: home, ...(!codex && { CLAUDE_CODE_ENTRYPOINT: entry }), ORCA_STRUCTURED_SESSION: '1', ORCA_AGENT_SESSION_ID: id, ...(handle && { ORCA_TERMINAL_HANDLE: handle }) };
   const c = load(guards({ state, env }), 'lib/73-state.js'), { ah } = c;
   const set = k => settings[k] ?? config(k).default;
@@ -42,7 +42,7 @@ function chat({ id = LEAD, proof = 'start', handle = '', state = {}, settings = 
   c.ahHost.shellSubstitutions = s => c.extractSubstitutionsJs(s);
   ah.fnv = () => '11111111';
   c.ho.repoRoot = () => repo;
-  c.sd.applies = () => null;
+  if (!realSpawn) c.sd.applies = () => null;
   c.ahHost.shellSplit = s => { const r = c.splitSegmentsDetailedJs(s); return [r.segments, r.delims]; };
   c.ahHost.log = () => {};
   ah.fs.blocked = () => false;
@@ -83,10 +83,36 @@ const FREE = [
   "python3 - <<'E'\np='.anti-hall/progress/job.md'\nopen(p).read()\nE",
 ];
 
+test('Orca worker-start keeps the lead check active without native agent tools on both hosts', () => {
+  for (const codex of [true, false]) {
+    const c = chat({ codex, realSpawn: true, settings: { 'spawn_ceiling.setting': false } });
+    c.ah.request = { host: codex ? 'codex' : 'claude' };
+    c.sd.spawnStop = () => null;
+    const p = c.payload('Bash', { command: 'cat src/a.js' });
+    assert.equal(c.sd.can_spawn(p, { sessionOnly: true }).allowed, true);
+    p.available_tools = [];
+    assert.equal(c.sd.can_spawn(p, { sessionOnly: true }).allowed, true);
+    const msg = reason(c.sh('cat src/a.js', { available_tools: [] }));
+    assert.match(msg, codex ? /orca orchestration worker-start .*--agent codex/ : /Explore.*haiku/);
+    assert.doesNotMatch(msg, /AH-reader/);
+    c.sd.spawnStop = () => ({ kind: 'usage' });
+    assert.equal(c.sd.can_spawn(p).stop.kind, 'usage');
+    assert.equal(c.sh('cat src/a.js'), 'allow');
+    c.ah.harness.name = () => 'plain';
+    assert.equal(c.sd.can_spawn(p).stop.kind, 'host');
+    if (codex) {
+      delete p.available_tools;
+      assert.equal(c.sd.can_spawn(p).stop.kind, 'host');
+    }
+  }
+  const off = chat({ codex: true, realSpawn: true, settings: { 'standdown.spawn_setting': 'off' } });
+  assert.equal(off.sd.can_spawn(off.payload('Bash', {})).stop.kind, 'host');
+});
+
 test('a proven lead is stopped at hands-on work, with the way out in the message', () => {
   const c = chat();
   for (const [cmd, doing] of WORK) { const v = c.sh(cmd); try { stopped(v, doing); } catch (e) { e.message = `${cmd}: ${e.message}`; throw e; } }
-  assert.match(reason(c.sh('cat src/a.js')), /AH-reader[\s\S]*lead-work: <reason>/);
+  assert.match(reason(c.sh('cat src/a.js')), /Explore.*haiku[\s\S]*lead-work: <reason>/);
   assert.match(reason(c.sh('npm test')), /worker-start/);
 });
 test('a proven lead keeps status reads, mail, agent starts and its own notes', () => {
@@ -189,7 +215,7 @@ test('a worker is told once about a long read, and never stopped', () => {
   c.adv.gate = (kind, sid, t) => !said.has(kind + sid + t) && !!said.add(kind + sid + t);
   const read = input => c.call('Read', { file_path: `${repo}/src/a.js`, ...input });
   assert.equal(read({ offset: 10, limit: 40 }), 'allow');
-  assert.match(JSON.parse(read().advisory).hookSpecificOutput.additionalContext, /AH-reader/);
+  assert.match(JSON.parse(read().advisory).hookSpecificOutput.additionalContext, /Explore.*haiku.*orca orchestration worker-start/);
   assert.equal(read(), 'allow');
   assert.equal(chat({ proof: '' }).call('Read', { file_path: `${repo}/src/a.js` }), 'allow');
 });

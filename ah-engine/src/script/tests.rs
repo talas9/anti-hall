@@ -2522,6 +2522,7 @@ mod speculation_stop_gate {
         pairs.extend(ON.iter().chain(extra.iter()).map(|(k, v)| (k.to_string(), v.to_string())));
         let (jev, fake) = install_scripted(std::path::Path::new(&h), &ON, script);
         let payload = json!({"transcript_path": t, "session_id": tag, "last_assistant_message": text});
+        let _modes = Overlay::set(&[("speculation_guard.mode", json!("block")), ("speculation_guard.mode_jev", json!("block"))]);
         let v = crate::script::run_forced("speculation-guard", &payload, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
         (v, jev, fake, h)
     }
@@ -2530,6 +2531,19 @@ mod speculation_stop_gate {
         let mut m = crate::metrics::Metrics::default();
         jev.stats.drain_into(&mut m);
         m
+    }
+
+    #[test]
+    fn the_shipped_word_check_logs_a_count_without_leaving_a_pending_hold() {
+        let h = home("sg-log");
+        let t = format!("{h}/t.jsonl");
+        std::fs::write(&t, "").unwrap();
+        let payload = json!({"transcript_path": t, "session_id": "sg-log", "last_assistant_message": "This probably works."});
+        crate::metrics::reset_this_thread();
+        let v = crate::script::run_forced("speculation-guard", &payload, &Value::Null, "Stop", &env(&h));
+        assert_eq!(v, Some(Some(Verdict::Allow)));
+        assert_eq!(crate::metrics::bumped_on_this_thread("speculation_hit", &[("path", "words"), ("phrase", "probably")]), 1);
+        assert!(!Path::new(&h).join(".anti-hall/speculation-guard-state-sg-log.json").exists());
     }
 
     #[test]
@@ -4981,6 +4995,21 @@ pub(in crate::script) mod claim_evidence_guard {
     pub(in crate::script) static COUNTS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
     fn stop_unlocked(tag: &str, lines: &[Value], reply: &str, extra: &[(&str, &str)], payload_extra: Value) -> (Option<Option<Verdict>>, String) {
+        stop_with_modes(tag, lines, reply, extra, payload_extra, &[])
+    }
+
+    fn stop_with_modes(
+        tag: &str,
+        lines: &[Value],
+        reply: &str,
+        extra: &[(&str, &str)],
+        payload_extra: Value,
+        overrides: &[(&str, Value)],
+    ) -> (Option<Option<Verdict>>, String) {
+        let mut modes =
+            vec![("claim_evidence.mode", json!("block")), ("claim_evidence.mode_pushed", json!("block")), ("claim_evidence.mode_push_failed", json!("block"))];
+        modes.extend_from_slice(overrides);
+        defaults::set_overlay(&modes);
         let h = home(tag);
         let t = format!("{h}/t.jsonl");
         let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
@@ -5283,8 +5312,8 @@ pub(in crate::script) mod claim_evidence_guard {
         notified.push(assistant("z", reply, &[]));
         assert_eq!(stop_unlocked("ce-prev-notif", &notified, reply, &[], json!({})).0, ALLOW);
         // the window is config: 0 restores this-turn-only
-        crate::defaults::set_overlay(&[("claim_evidence.prev_turn_window", json!(0))]);
-        let held = blocked(&stop_unlocked("ce-prev-w0", &chain(merged), reply, &[], json!({})).0).is_some();
+        let v = stop_with_modes("ce-prev-w0", &chain(merged), reply, &[], json!({}), &[("claim_evidence.prev_turn_window", json!(0))]);
+        let held = blocked(&v.0).is_some();
         crate::defaults::set_overlay(&[]);
         assert!(held, "prev_turn_window = 0: this turn only");
     }

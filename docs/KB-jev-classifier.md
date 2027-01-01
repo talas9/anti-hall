@@ -33,10 +33,10 @@ single-turn classification call that a chat model would otherwise make.
 
 ## 2. Where anti-hall uses it
 
-**Today:** `plugins/anti-hall-node/hooks/speculation-guard.js` (Stop hook, Tier 2, always
-registered). When Jev is enabled it is asked FIRST with a Noul question (`JEV_QUESTION` in
-the hook source; `true` = speculative). Only a confident `true` blocks on Jev's word; every
-other outcome runs the regex hedge-word check exactly as before. `speculation-judge.js`
+**Today** the shared `plugins/anti-hall/engine/logic/speculation-guard.js` runs on Claude and Codex.
+A confident Jev hit is logged by default (`speculation_guard.mode_jev`), then the word
+check applies its own mode (`speculation_guard.mode`, also `log`). Either can be set to
+`block`. The add-block trust rule below describes what Jev may flag before that mode is applied. `speculation-judge.js`
 (Tier 3, Haiku via `ANTHROPIC_API_KEY`) no longer consults Jev.
 
 **Also:** `plugins/anti-hall-node/hooks/lib/jev-triage.js` + `jev-triage-worker.js` — DevSwarm
@@ -144,11 +144,11 @@ Order inside `speculation-guard.js`:
    its block cap (3), allow without calling Jev.
 2. **Jev disabled** (the default) → regex check only.
 3. **Jev enabled** → one call with `timeoutMs`.
-   - Answer `true` (speculative) **and** `confidence >= confidenceThreshold` → **block**.
+   - Answer `true` (speculative) **and** `confidence >= confidenceThreshold` → log a Jev hit and continue the word check, or hold in Jev block mode.
    - Anything else — a confident `false`, low confidence, or any failure (`no-key`,
      `timeout`, `http-<status>`, `parse-error`, `bad-response`) → the regex check decides.
 
-Jev can add blocks the regex misses (unhedged, unsupported "Fixed." / "All done"); it
+In block mode Jev can add blocks the regex misses (unhedged, unsupported "Fixed." / "All done"); it
 can never remove a regex block. It is not trusted to allow on its own because a labelled
 probe (below) did not reach 7/8 confident-correct across both classes.
 
@@ -488,9 +488,8 @@ the stdin JSON boundary) — a caller needing custom answer normalization uses
 
 **Wired integrations (2026-09):**
 
-- **`speculation`** (speculation-guard.js, `add-block`): unchanged decision contract —
-  Jev can only ADD a block the regex would have missed; the regex/acknowledgment check
-  still runs independently and is what blocks when Jev doesn't. `jev-judge.ndjson`
+- **`speculation`** (speculation-guard.js, `add-block`): a confident hit can add a hold only
+  in Jev block mode. In log mode the word check still runs independently. `jev-judge.ndjson`
   (§6) is kept for one release for compatibility and now also carries the regex's own
   verdict (`regexVerdict`) alongside Jev's, so a `jev-judge.ndjson` line shows both
   signals even when they disagree.
