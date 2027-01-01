@@ -373,6 +373,10 @@ value = "- `{id}` ({tier}{setting}): {what} {why} {instead}"
 doc = "Appended to the tier of a rule that has a setting. Placeholder: {setting}."
 value = ", `{setting}`"
 
+[guard_rules.skill_opt_in]
+doc = "Appended after the setting of a rule that ships switched off."
+value = ", off by default"
+
 [guard_rules.skill_why]
 doc = "Label in front of a rule's why. Placeholder: {why}."
 value = "Why: {why}"

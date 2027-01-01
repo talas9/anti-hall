@@ -597,14 +597,17 @@ var cb = {
     return ah.settings.bool('ctxbudget.set_ah_enabled');
   },
   // The effective settings. `child` (a boolean) is the caller's role when it already knows it; omitted, the role is resolved here.
-  resolveEffective: function (child) {
+  // `worker` (a boolean) says the same for a dispatched single-task worker.
+  resolveEffective: function (child, worker) {
     var off = { enabled: false, pct: 0, maxTokens: 0, workspaceMaxTokens: 0, nag: false, nagStepPct: 0, nagQuietMin: 0, gateNewWork: false, gateBudgetPct: 0, decisivePrompt: false, gateHousekeepingMarkers: [] };
     if (!cb.enabled()) return off;
     var ws = typeof child === 'boolean' ? child : cb.childWorkspace();
+    // a single-task worker has its own point (autoHandover.workerMaxTokens), apart from Primaries and lane leads; 0: the same as every session
+    var own = (typeof worker === 'boolean' ? worker : leadRole.worker()) ? Math.floor(ah.settings.num('ctxbudget.set_ah_worker_max_tokens')) : 0;
     return {
-      enabled: true, pct: ah.settings.num('ctxbudget.set_ah_pct'), maxTokens: Math.floor(ah.settings.num('ctxbudget.set_ah_max_tokens')),
+      enabled: true, pct: ah.settings.num('ctxbudget.set_ah_pct'), maxTokens: own > 0 ? own : Math.floor(ah.settings.num('ctxbudget.set_ah_max_tokens')), worker: own > 0,
       // GH #884: only an explicit owner preference adds a lower child ceiling
-      workspaceMaxTokens: ws ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0, child: ws,
+      workspaceMaxTokens: ws && own <= 0 ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0, child: ws,
       nag: ah.settings.bool('ctxbudget.set_ah_nag'), nagStepPct: ah.settings.num('ctxbudget.set_ah_nag_step'), nagQuietMin: ah.settings.num('ctxbudget.set_ah_nag_quiet'),
       gateNewWork: ah.settings.bool('ctxbudget.set_ah_gate'), gateBudgetPct: ah.settings.num('ctxbudget.set_ah_gate_budget'),
       decisivePrompt: ah.settings.bool('ctxbudget.set_ah_decisive'), gateHousekeepingMarkers: cb.markers(),
@@ -1143,6 +1146,7 @@ var cb = {
   // only narrows what the environment proves, as the command line's role detection does.
   doneRole: function () {
     var names = ah.cfg('roles.names'), floor = cb.childWorkspace() ? 'workspace' : 'main', d = ah.env.get(ah.cfg('roles.declared_env'));
+    if (leadRole.worker() || leadRole.supervised()) floor = 'subagent'; // one assigned job, whatever folder it runs in
     var role = d !== null && names.indexOf(d) >= 0 && names.indexOf(d) <= names.indexOf(floor) ? d : floor;
     return ah.cfg('auto_rotate.done_role_map')[role] || ah.cfg('auto_rotate.done_role_map')[floor];
   },
@@ -1226,7 +1230,8 @@ var cb = {
   },
   // ---- texts ----
   pointKey: function (cfg, via) {
-    var key = cfg.pointHost ? cb.c('ctxbudget.ah_point_host') : cb.c('ctxbudget.ah_point_keys')[via] || '';
+    var ownPoint = cfg.worker === true && via === cb.c('ctxbudget.ah_via_tokens');
+    var key = cfg.pointHost ? cb.c('ctxbudget.ah_point_host') : cb.c('ctxbudget.ah_point_keys')[ownPoint ? 'worker' : via] || '';
     if (!cfg.child) return key;
     var labels = cb.c('ctxbudget.ah_lane_origin'), overridden;
     if (cfg.pointHost) {
@@ -1235,7 +1240,7 @@ var cb = {
       overridden = cfg.codexLimitSource === 'codex';
     } else {
       var entry = via === cb.c('ctxbudget.ah_via_workspace') ? 'ctxbudget.set_ah_ws_max_tokens'
-        : via === cb.c('ctxbudget.ah_via_pct') ? 'ctxbudget.set_ah_pct' : 'ctxbudget.set_ah_max_tokens';
+        : via === cb.c('ctxbudget.ah_via_pct') ? 'ctxbudget.set_ah_pct' : ownPoint ? 'ctxbudget.set_ah_worker_max_tokens' : 'ctxbudget.set_ah_max_tokens';
       overridden = ah.settings.numOverridden(entry);
       if (overridden === null) return key;
     }
@@ -3809,5 +3814,77 @@ var externalJobs = {
     }
     lines.push(ah.cfg('external_work.manual'));
     return { advisory: text.advisoryJson(p.hook_event_name, lines.join('\n')) };
+  },
+};
+
+// Who leads and who works, in an Orca chat (T-1256). Both answers need proof; anything else is null, and no rule stops a null.
+//   worker: the dispatch brief addressed to this very chat, until a lead's assignment replaces it or its time is over; for the question
+//           whether a call may be stopped, the terminal handle Orca gives every supervised worker counts as well;
+//   lead:   this chat started a worker, a dispatch brief names it as the coordinator, or it was given the whole sub-orchestrator template.
+// The proofs are kept per chat id, which a clear does not change. When both proofs stand the answer is a doubt: no stop, common limits.
+var leadRole = {
+  c: function (k) { return ah.cfg('lead_role.' + k); },
+  valid: function (id) { return typeof id === 'string' && ah.re.test(ah.cfg('auto_rotate.id_re'), '', id); },
+  rel: function (chat) { return leadRole.c('dir') + '/' + chat + '.json'; },
+  read: function (chat) { return leadRole.valid(chat) ? cb.readObj(leadRole.rel(chat)) : null; },
+  save: function (chat, rec) { if (!ah.state.writeAtomic(leadRole.rel(chat), JSON.stringify(rec))) ah.unable('lead-role:write', 'abandoned'); },
+  mark: function (chat, kind, via) {
+    if (!leadRole.valid(chat)) return;
+    var rec = leadRole.read(chat) || {};
+    rec[kind] = { via: via, at: ah.clock.now() };
+    leadRole.save(chat, rec);
+  },
+  live: function (proof) { return !!proof && typeof proof.at === 'number' && proof.at > ah.clock.now() - ah.cfgNum('lead_role.ttl_ms'); },
+  // Whether this process runs for a chat of the Orca app, or for one of its supervised workers.
+  orcaChat: function () {
+    if (!ah.harness || typeof ah.harness.name !== 'function' || ah.harness.name() !== ah.cfg('auto_rotate.harness')) return false;
+    return leadRole.supervised() || leadRole.valid(ah.env.get(leadRole.c('chat_env')));
+  },
+  supervised: function () {
+    var handle = ah.env.get(leadRole.c('handle_env'));
+    return typeof handle === 'string' && ah.re.test(leadRole.c('worker_handle_re'), '', handle);
+  },
+  subagent: function (p) { return spawn.subagentByPayload(p) || ah.env.get(ah.cfg('coordinator_work.entrypoint_env')) === ah.cfg('coordinator_work.subagent_entrypoint'); },
+  // Whether this chat has a dispatch in hand, and no newer proof that it leads. It reads the environment and one small file, never a lookup.
+  worker: function () {
+    var rec = leadRole.read(ah.env.get(leadRole.c('chat_env')));
+    return !!rec && leadRole.live(rec.worker) && !(leadRole.live(rec.lead) && rec.lead.at > rec.worker.at);
+  },
+  // The chat id of a chat that may lead: a chat of its own, with no terminal handle and no Code Mode worker behind it; else null.
+  canLead: function (p) {
+    if (!p || !p.session_id || leadRole.subagent(p) || ah.env.get(leadRole.c('handle_env'))) return null;
+    var chat = cb.ownChat(p);
+    return chat === null || coordinator.cmWorker(p) ? null : chat;
+  },
+  // 'lead', 'worker' or null (not certain). A dispatch holds until the chat itself is made a lead (note) or its time is over; no command of the
+  // chat ends it, and a helper it starts only makes the answer uncertain. It runs on every call of a file or shell tool: the cheap answers come first, and a receipt
+  // found once is kept as the chat's own proof.
+  of: function (p) {
+    if (!p || !p.session_id || leadRole.subagent(p) || ah.env.get(ah.cfg('cm.env_worker')) || leadRole.supervised()) return 'worker';
+    var chat = leadRole.canLead(p);
+    if (chat === null) return null;
+    var rec = leadRole.read(chat) || {};
+    if (leadRole.live(rec.worker)) return leadRole.live(rec.lead) ? null : 'worker';
+    if (leadRole.live(rec.lead)) return 'lead';
+    if (!leadRole.started(p, chat, ah.clock.now() - ah.cfgNum('lead_role.ttl_ms'))) return null;
+    leadRole.mark(chat, 'lead', 'receipt');
+    return 'lead';
+  },
+  // A start receipt of this chat newer than `since` (externalJobs; written before this record existed).
+  started: function (p, chat, since) {
+    var scope = externalJobs.scope(p, chat), files = scope && ah.fs.readdir(ah.home() + '/' + scope.dir);
+    return !!files && files.some(function (f) { var job = externalJobs.read(scope, f); return job !== null && job.startedAt > since; });
+  },
+  // A prompt that proves a role: Orca's dispatch brief (its own "Your Orca session ID" must be this chat), or the whole sub-orchestrator
+  // template. A sentence that only mentions a role proves nothing.
+  note: function (p) {
+    var chat = p && typeof p.prompt === 'string' && !leadRole.subagent(p) ? cb.ownChat(p) : null;
+    if (chat === null) return;
+    var head = p.prompt.slice(0, ah.cfgNum('lead_role.brief_head_max')), m = new RegExp(leadRole.c('dispatch_re')).exec(head);
+    if (m !== null) {
+      if (m[3] !== chat) return;
+      leadRole.mark(chat, 'worker', 'dispatch');
+      if (m[1] !== chat) leadRole.mark(m[1], 'lead', 'coordinator');
+    } else if (new RegExp(leadRole.c('brief_re')).test(head)) leadRole.save(chat, { lead: { via: 'brief', at: ah.clock.now() } }); // a new assignment: it ends an older dispatch
   },
 };

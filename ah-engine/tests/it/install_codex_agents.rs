@@ -59,6 +59,7 @@ fn install_adds_the_agents_keeps_the_rest_and_is_idempotent_then_uninstall_remov
         "AH-pr-babysitter",
         "AH-investigator",
         "AH-deployer",
+        "AH-reader",
         "AH-verifier",
         "AH-shipper",
     ] {
@@ -76,6 +77,7 @@ fn install_adds_the_agents_keeps_the_rest_and_is_idempotent_then_uninstall_remov
         "ah-pr-babysitter",
         "ah-investigator",
         "ah-deployer",
+        "ah-reader",
         "ah-verifier",
         "ah-shipper",
     ] {
@@ -224,4 +226,46 @@ fn a_project_scope_install_writes_no_record() {
     std::fs::write(rec(tmp.path()), planted).unwrap();
     run(tmp.path(), &[]);
     assert_eq!(std::fs::read_to_string(rec(tmp.path())).unwrap(), planted, "and leaves an existing record as it is");
+}
+
+/// T-1256: the reading seats run on the fast model of this machine's own catalogue; every other agent stays a byte copy, and without a
+/// usable catalogue nothing is guessed.
+#[test]
+fn the_cheap_seats_get_the_fast_model_of_the_catalogue() {
+    let tmp = common::TempDir::at(
+        std::env::var_os("AH_ENGINE_IT_ROOT").map(std::path::PathBuf::from).unwrap_or_else(|| "/tmp".into()).join(format!("ah-icmodel-{}", std::process::id())),
+    );
+    let home = tmp.path().to_path_buf();
+    let codex = home.join(".codex");
+    std::fs::create_dir_all(&codex).unwrap();
+    let agent = |n: &str| std::fs::read_to_string(codex.join(format!("agents/{n}.toml"))).unwrap();
+    let model = |n: &str| toml::from_str::<toml::Table>(&agent(n)).unwrap().get("model").and_then(|m| m.as_str()).map(String::from);
+    let catalogue = |models: &str| std::fs::write(codex.join("models_cache.json"), format!("{{\"models\":[{models}]}}")).unwrap();
+    let row = |slug: &str, priority: u32, visibility: &str, text: &str| {
+        format!("{{\"slug\":\"{slug}\",\"priority\":{priority},\"visibility\":\"{visibility}\",\"description\":\"{text}\"}}")
+    };
+
+    run(&home, &["--global"]);
+    assert_eq!(model("ah-reader"), None, "no catalogue: no model is guessed");
+    catalogue(
+        &[
+            row("big", 1, "list", "Our most capable model."),
+            row("old-small", 9, "list", "Fast and affordable model."),
+            row("hidden", 2, "hide", "Fast and affordable model."),
+            row("new-small", 4, "list", "Fast and affordable model for everyday tasks."),
+        ]
+        .join(","),
+    );
+    run(&home, &["--global"]);
+    for n in ["ah-reader", "ah-verifier"] {
+        assert_eq!(model(n).as_deref(), Some("new-small"), "{n}");
+    }
+    for n in ["ah-reviewer", "ah-investigator", "ah-worker"] {
+        assert_eq!(agent(n), std::fs::read_to_string(common::plugin_root().join(format!("codex/agents/{n}.toml"))).unwrap(), "{n} is a byte copy");
+    }
+    let once = agent("ah-reader");
+    run(&home, &["--global"]);
+    assert_eq!(agent("ah-reader"), once, "a second run changes nothing");
+    run(&home, &["--global", "--uninstall"]);
+    assert!(!codex.join("agents/ah-reader.toml").exists());
 }

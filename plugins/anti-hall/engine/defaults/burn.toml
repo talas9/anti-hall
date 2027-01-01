@@ -227,7 +227,7 @@ value = "SendMessage (a report to your lead of at least 80 characters lifts the 
 
 [burn.final_reply_types]
 doc = "Launch types (the part after any plugin prefix, case-insensitive) of the role agents whose tool list holds no message or write tool (Read, Grep, Glob, Bash): their final reply is the report. A paused one is told to end now (burn.msg_instead_final, burn.msg_allowed_final, burn.msg_hard_final), never to send or write. The tracker marks the pause marker with final_reply."
-value = ["AH-reviewer", "AH-critic", "AH-auditor", "AH-investigator", "AH-verifier"]
+value = ["AH-reviewer", "AH-critic", "AH-auditor", "AH-investigator", "AH-verifier", "AH-reader"]
 
 [burn.msg_instead_final]
 doc = "What to do instead for a report-only agent of a type in burn.final_reply_types (marker field final_reply): end the run, the final reply is the report. Shown whole in the block, so at most 115 characters."

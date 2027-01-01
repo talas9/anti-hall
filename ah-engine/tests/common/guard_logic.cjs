@@ -63,8 +63,9 @@ function guards({ env = {}, state = {}, mount = {} } = {}) {
     fs: { lstat: p => stat(real(p), 'lstatSync'), isDir: p => stat(real(p), 'statSync')?.kind === 'dir', kind: p => stat(real(p), 'statSync')?.kind ?? null, realpath: p => { try { return seenAs(fs.realpathSync(real(p))); } catch { return null; } } },
     re: {
       // the engine's patterns are Rust's: a leading `(?i)`, `(?m)` or `(?s)` is a flag of the whole pattern
-      make: (r, f = '') => { const m = /^\(\?([ims]+)\)/.exec(r); return new RegExp(m ? r.slice(m[0].length) : r, f + (m ? m[1] : '')); },
-      test(r, _, s) { return this.make(r).test(s); },
+      make: (r, f = '') => { const m = /^\(\?([ims]+)\)/.exec(r); return new RegExp(m ? r.slice(m[0].length) : r, [...new Set(f + (m ? m[1] : ''))].join('')); },
+      // of the flags only `i` changes an answer here
+      test(r, f, s) { return this.make(r, /i/.test(f) ? 'i' : '').test(s); },
       find(r, _, s) { const m = this.make(r).exec(s); return m && [m.index, m.index + m[0].length]; },
       findAll(r, _, s) { return [...s.matchAll(this.make(r, 'g'))].filter(m => m[0] !== '').map(m => [m.index, m.index + m[0].length]); },
     },

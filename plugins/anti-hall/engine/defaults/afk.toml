@@ -310,11 +310,11 @@ value = "AFK (idle) ended: the owner is back. Type `progress` to see the digest.
 
 [afk.rule_text]
 doc = "The AFK rule, injected once per session per AFK period. Placeholders: {progress} (the session's progress file), {max_lines}, {max_chars} (afk.max_reply_lines, afk.max_reply_chars: the limit the end-of-turn reply is held to)."
-value = "AFK MODE: the owner is away. Until told otherwise: (1) no narration between tool calls and no status prose; (2) NEVER ask the owner a question (the question tool is denied): decide from the plan and context; if unsure, ask the advisor; only if still unclear AND not implied by the plan AND the choice is destructive/irreversible or would wreck the work if made the other way: park that ONE item, append `- [ ] NEEDS OWNER: <question, options, your default>` to {progress}, and CONTINUE the other parts of the plan (very rare); never do anything destructive or irreversible without the owner; (3) end each turn with a short reply within {max_lines} lines / {max_chars} chars (details go in the progress file; a report the owner asked for is exempt); (4) after each milestone append ONE checklist bullet to {progress}: `- [x] <what is done, evidence>` or `- [ ] <what is open/blocked>` (it is the owner's digest). Guards are unchanged."
+value = "AFK MODE: the owner is away. Until told otherwise: (1) no narration between tool calls and no status prose; (2) NEVER ask the owner a question (the question tool is denied): decide from the plan and context; if unsure, take the safer choice that can be undone and note it; only if that is not possible AND not implied by the plan AND the choice is destructive/irreversible or would wreck the work if made the other way: park that ONE item, append `- [ ] NEEDS OWNER: <question, options, your default>` to {progress}, and CONTINUE the other parts of the plan (very rare); never do anything destructive or irreversible without the owner; (3) end each turn with a short reply within {max_lines} lines / {max_chars} chars (details go in the progress file; a report the owner asked for is exempt); (4) after each milestone append ONE checklist bullet to {progress}: `- [x] <what is done, evidence>` or `- [ ] <what is open/blocked>` (it is the owner's digest). Guards are unchanged."
 
 [afk.reminder_text]
 doc = "The short reminder injected during long AFK turns. Placeholders: {max_lines}, {max_chars} (afk.max_reply_lines, afk.max_reply_chars)."
-value = "AFK: no narration, no status prose, never ask (plan -> advisor -> park as a NEEDS OWNER bullet and continue), a short end-of-turn reply (within {max_lines} lines / {max_chars} chars), one checklist bullet per milestone in the progress file."
+value = "AFK: no narration, no status prose, never ask (plan -> the safer choice that can be undone -> park as a NEEDS OWNER bullet and continue), a short end-of-turn reply (within {max_lines} lines / {max_chars} chars), one checklist bullet per milestone in the progress file."
 
 [afk.reminder_interval_s]
 doc = "Seconds between two AFK reminders in one session (PostToolUse)."
@@ -364,11 +364,11 @@ value = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionD
 
 [afk.msg_ladder_deny]
 doc = "Reason of the AFK question-tool deny (the question ladder)."
-value = "AFK: the owner is away; questions are not allowed. Instead: (1) decide from the plan and context; (2) still unsure: ask the advisor; (3) only if still unclear AND not implied by the plan AND the choice is destructive/irreversible or would wreck the work if made the other way: park that ONE item, append `- [ ] NEEDS OWNER: <question, options, your default>` to your progress file, and CONTINUE the other parts of the plan (very rare)."
+value = "AFK: the owner is away; questions are not allowed. Instead: (1) decide from the plan and context; (2) still unsure: take the safer choice that can be undone and note it; (3) only if that is not possible AND not implied by the plan AND the choice is destructive/irreversible or would wreck the work if made the other way: park that ONE item, append `- [ ] NEEDS OWNER: <question, options, your default>` to your progress file, and CONTINUE the other parts of the plan (very rare)."
 
 [afk.msg_ladder_stop]
 doc = "Reason of the Stop hold of an AFK turn that ends on a plain-text question."
-value = "AFK: your turn ended on a question the owner cannot answer. Do not ask: decide from the plan and context, or ask the advisor; only a destructive/irreversible or work-wrecking choice not implied by the plan is parked as `- [ ] NEEDS OWNER: <question>` in your progress file. Then continue the other parts of the plan."
+value = "AFK: your turn ended on a question the owner cannot answer. Do not ask: decide from the plan and context, if unsure the safer choice that can be undone; only a destructive/irreversible or work-wrecking choice not implied by the plan is parked as `- [ ] NEEDS OWNER: <question>` in your progress file. Then continue the other parts of the plan."
 
 [afk.question_re]
 doc = "A final reply whose last non-empty line matches this is a plain-text question (regular expression)."
@@ -573,7 +573,7 @@ max = 500
 
 [afk.msg_nostop_stop]
 doc = "The reason of a Stop held by no-stop; {subject} is the next open task's subject (the in-progress one first)."
-value = "Do now: continue the work plan: {subject}; consult the advisor if unsure. If it waits, say so: TaskUpdate owner=<the running agent> status=in_progress, or metadata.blockedOn=<who or what it waits on>."
+value = "Do now: continue the work plan: {subject}; if unsure, take the safer choice that can be undone. If it waits, say so: TaskUpdate owner=<the running agent> status=in_progress, or metadata.blockedOn=<who or what it waits on>."
 
 [afk.nostop_subject_none]
 doc = "The {subject} of the hold when the open task has no readable subject."

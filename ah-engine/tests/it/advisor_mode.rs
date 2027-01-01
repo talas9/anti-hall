@@ -31,6 +31,8 @@ fn run(check: &str, extra: &[(&str, &str)], p: &Value) -> i32 {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // the advisor rules ship switched off (T-1256): these tests turn them on, `extra` may turn one off again
+    c.envs(["REVIEW", "PLAN", "RETRY", "THINKING", "SAY_DO"].map(|k| (format!("ANTIHALL_ADVISOR_{k}"), "1")));
     c.envs(extra.iter().copied());
     let mut ch = c.spawn().unwrap();
     ch.stdin.take().unwrap().write_all(p.to_string().as_bytes()).unwrap();
@@ -508,6 +510,8 @@ fn run_out(check: &str, extra: &[(&str, &str)], p: &Value) -> (i32, String) {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // the advisor rules ship switched off (T-1256): these tests turn them on, `extra` may turn one off again
+    c.envs(["REVIEW", "PLAN", "RETRY", "THINKING", "SAY_DO"].map(|k| (format!("ANTIHALL_ADVISOR_{k}"), "1")));
     c.envs(extra.iter().copied());
     let mut ch = c.spawn().unwrap();
     ch.stdin.take().unwrap().write_all(p.to_string().as_bytes()).unwrap();

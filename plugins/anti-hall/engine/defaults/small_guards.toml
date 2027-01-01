@@ -637,6 +637,54 @@ min = 1
 doc = "The generic subagent type whose spawns are eligible for the generic-agent routing rows."
 value = "general-purpose"
 
+[model_routing.seat_floor_setting]
+doc = "Where the switch is read from that holds the model floors (guards.seatFloor, default on): an agent type in model_routing.seat_floors does not start below its model; no title and no brief is read. A reason line (lead_work.reason_re) at the top of the prompt lets one start pass and is logged. Independent of the advisor rules."
+value = { section = "guards", key = "seatFloor", env = "ANTIHALL_SEAT_FLOOR", aliases = [], option = "", default = true }
+
+[model_routing.seat_floors]
+doc = "The cheapest model (a model_rank key) of an agent type (lower case) whose work is judgement."
+value = { "ah-reviewer" = "opus", "anti-hall:ah-reviewer" = "opus", "ah-critic" = "opus", "anti-hall:ah-critic" = "opus", "ah-auditor" = "opus", "anti-hall:ah-auditor" = "opus", "ah-investigator" = "sonnet", "anti-hall:ah-investigator" = "sonnet" }
+
+[model_routing.msg_floor_what]
+doc = "Headline of a floor block. Placeholders: {agent}, {model}."
+value = "{agent} does not run on {model}."
+
+[model_routing.msg_floor_instead]
+doc = "Advice for an agent type below its floor. Placeholder: {floor}."
+value = "start it again without a model, or with model:'{floor}' or better. Owner's choice, or nothing else starts: first prompt line lead-work: <reason>."
+
+[model_routing.msg_floor_why]
+doc = "Reason of a floor block."
+value = "A wrong verdict here costs more than the model saves."
+
+[model_routing.cheap_seats_setting]
+doc = "Where the switch is read from that keeps the reading seats (model_routing.cheap_seats) on the cheapest model (guards.cheapReaders, default on). Off: the caller's model is used."
+value = { section = "guards", key = "cheapReaders", env = "ANTIHALL_CHEAP_READERS", aliases = [], option = "", default = true }
+
+[model_routing.cheap_seats]
+doc = "Agent types (lower case) that only find and quote, or run one check and report: always the cheapest model, whatever the start names, because a model named at the start wins over the agent file."
+value = ["explore", "ah-reader", "anti-hall:ah-reader", "ah-verifier", "anti-hall:ah-verifier"]
+
+[model_routing.msg_seat_what]
+doc = "Headline of the cheap-seat block. Placeholders: {agent}, {model}."
+value = "{agent} only reads, so not on {model}."
+
+[model_routing.msg_seat_inherited]
+doc = "How the block names the model of a start that named none."
+value = "your own model: name one"
+
+[model_routing.msg_seat_why]
+doc = "Reason of the cheap-seat block."
+value = "Reading on a dear model costs many times more and is no better."
+
+[model_routing.msg_seat_instead]
+doc = "Advice for a seat without a model of its own (Explore)."
+value = "start it again with model:'haiku'. It finds and quotes; AH-reviewer judges, AH-investigator looks for causes. Output that needs interpretation: first prompt line lead-work: <reason>."
+
+[model_routing.msg_seat_instead_own]
+doc = "Advice for a seat whose agent file sets the model."
+value = "start it again without a model. It reads and reports; AH-reviewer judges, AH-investigator looks for causes. Output that needs interpretation: first prompt line lead-work: <reason>."
+
 [model_routing.explore_type]
 doc = "Subagent type recommended for read-only research-shaped generic spawns."
 value = "Explore"
@@ -673,11 +721,11 @@ value = { haiku = 1, sonnet = 2, opus = 3, fable = 3 }
 
 [model_routing.agent_models]
 doc = "Named agent types (lower case) whose own definition sets the model, mapped to that model. A spawn of one without a model argument runs on this model, not on the session's, so the routing rows treat it as an explicit spawn of that model instead of an inherited one (never a blocked 'no explicit model'). The shipped anti-hall agents."
-value = { "anti-hall:ah-reviewer" = "opus", "anti-hall:ah-critic" = "opus", "anti-hall:ah-auditor" = "opus", "anti-hall:ah-worker" = "sonnet", "anti-hall:ah-mechanic" = "haiku", "anti-hall:ah-pr-babysitter" = "sonnet", "anti-hall:ah-investigator" = "opus", "anti-hall:ah-deployer" = "opus", "anti-hall:ah-verifier" = "haiku", "anti-hall:ah-shipper" = "haiku" }
+value = { "anti-hall:ah-reviewer" = "opus", "anti-hall:ah-critic" = "opus", "anti-hall:ah-auditor" = "opus", "anti-hall:ah-worker" = "sonnet", "anti-hall:ah-mechanic" = "haiku", "anti-hall:ah-pr-babysitter" = "sonnet", "anti-hall:ah-investigator" = "opus", "anti-hall:ah-deployer" = "opus", "anti-hall:ah-verifier" = "haiku", "anti-hall:ah-reader" = "haiku", "anti-hall:ah-shipper" = "haiku" }
 
 [model_routing.deploy_floor_exempt_types]
 doc = "Role agent types (lower case, as in model_routing.agent_models) that skip the deploy floor on their own model even when it ranks below it: a read-only post-deploy checker (verifier on haiku). Any other own-model role agent is held to the floor like a generic spawn."
-value = ["anti-hall:ah-verifier"]
+value = ["anti-hall:ah-verifier", "anti-hall:ah-reader"]
 
 [model_routing.mechanical]
 doc = "Mechanical execution-only signal phrases, matched as token phrases after compatibility folding."
@@ -981,7 +1029,7 @@ value = "routine execution was assigned to a flagship model."
 
 [model_routing.msg_row1_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). A table by host: each host names only its own models."
-value = { claude = "Route to anti-hall:AH-worker (code), -mechanic (docs), -reviewer/-critic/-auditor, -investigator, -verifier, -shipper, -deployer; Explore reads.", codex = "Route routine work to a cheaper model tier; where installed use AH-worker, AH-mechanic, AH-reviewer; keep the flagship tier for design." }
+value = { claude = "Route to anti-hall:AH-worker (code), -mechanic (docs), -reviewer/-critic/-auditor, -investigator, -verifier, -shipper, -deployer; -reader (haiku) for reading and long output.", codex = "Route routine work to a cheaper model tier; where installed use AH-worker, AH-mechanic, AH-reviewer; keep the flagship tier for design." }
 
 [model_routing.msg_codex_roles_what]
 doc = "Codex-only role-agent note (shown to a Codex session, which has no model-routing check): the codex/agents mirrors exist and the engine role-steer rows are Claude-only."
@@ -993,11 +1041,11 @@ value = "The model-routing check and its role-steer rows run only on Claude."
 
 [model_routing.msg_codex_roles_instead]
 doc = "What a Codex session does instead of waiting for a steer."
-value = "spawn AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR) or AH-deployer (named deploy only) from the codex/agents folder; AH-worker, AH-mechanic, AH-reviewer, AH-critic and AH-auditor are there too."
+value = "spawn AH-investigator (root cause), AH-reader (cheap reading), AH-verifier (run a check), AH-shipper (push, open PR) or AH-deployer (named deploy only) from the codex/agents folder; AH-worker, AH-mechanic, AH-reviewer, AH-critic and AH-auditor are there too."
 
 [model_routing.msg_codex_roles_digest]
 doc = "The one-line Codex digest of the role agents (#462): names the agents and says the steer rows are Claude-only. A table by host so the Claude digest stays unchanged."
-value = { codex = "Role agents in codex/agents: AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR), AH-deployer (named deploy only), plus AH-worker, AH-mechanic, AH-reviewer, AH-critic, AH-auditor; the engine steer rows are Claude-only, so pick the agent yourself." }
+value = { codex = "Role agents in codex/agents: AH-investigator (root cause), AH-reader (cheap reading), AH-verifier (run a check), AH-shipper (push, open PR), AH-deployer (named deploy only), plus AH-worker, AH-mechanic, AH-reviewer, AH-critic, AH-auditor; the engine steer rows are Claude-only, so pick the agent yourself." }
 
 [model_routing.msg_row1_why]
 doc = "Row-1 block reason."
@@ -1137,7 +1185,7 @@ value = "research/read-only-shaped spawn uses subagent_type:'general-purpose'."
 
 [model_routing.msg_row6_instead]
 doc = "Row-6 advisory advice."
-value = "use an Explore agent for read-only research."
+value = "use an Explore agent with model:'haiku' for read-only search: it finds and quotes, it does not judge or look for causes."
 
 [model_routing.msg_row6_why]
 doc = "Row-6 advisory reason."
@@ -2007,7 +2055,7 @@ value = "the rest of .anti-hall/** (handovers, progress, history, state)."
 
 [edit_guard.read_only_agent_types]
 doc = "Agent types (the part after any plugin prefix, case-insensitive) fenced read-only: an Edit, Write, MultiEdit or NotebookEdit call carrying one of these as the payload's agent_type is blocked. These role agents investigate, verify, review, critique or audit and never change files; their tool lists already omit the edit tools, this is the engine-side second line."
-value = ["AH-investigator", "AH-verifier", "AH-reviewer", "AH-critic", "AH-auditor"]
+value = ["AH-investigator", "AH-verifier", "AH-reader", "AH-reviewer", "AH-critic", "AH-auditor"]
 
 [edit_guard.scratch_git_marker]
 doc = "A read-only role may write a temp or scratch file only when neither it nor any folder above it (links resolved) holds this name, as a file or a directory: a repository, a worktree and a clone under /tmp stay fenced."

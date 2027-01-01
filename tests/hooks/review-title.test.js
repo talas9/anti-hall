@@ -38,7 +38,7 @@ test('the whole spawn check refuses a later review title on sonnet', () => {
   Object.assign(ctx, { mrSpawnBan: () => false, adv: { metric() {} }, advisorKit: { locked: (p, f) => f(), load: () => ({}), save: () => true, trim() {}, fold: () => null, present: () => true } });
   const said = (description) => {
     const v = ctx.decide({ session_id: 's1', parent_model: 'claude-opus-4', tool_input: { description, prompt: 'Fix the leak, commit and push.', subagent_type: 'general-purpose', model: 'sonnet' } }).routed.verdict;
-    return v !== 'allow' && v.exact.out.includes(get('advisor.msg_review_what').split('{model}')[0].trim().slice(0, 20));
+    return v !== 'allow' && v.exact.out.includes(get('model_routing.msg_floor_review_what').split('{model}')[0].trim().slice(0, 20));
   };
   for (const title of ['Final review of PR 12', 'Code review: PR 12']) assert.equal(said(title), true, title);
   assert.equal(said('Fix the review findings on PR 12'), false);
