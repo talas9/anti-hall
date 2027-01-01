@@ -23,6 +23,14 @@ pub fn dir() -> PathBuf {
     home.join(defaults::text("paths.base_dir")).join(defaults::text("paths.state_dir"))
 }
 
+/// The engine installed in `owner`, the account's own state directory, when a run with the state directory `state` is not that
+/// engine's (T-1243): a scratch install or daemon, which must leave what belongs to the live one alone. `None` for the account's own
+/// run, and for a state directory moved for good, where no engine is left at the account's place.
+pub fn other_engine(owner: &std::path::Path, state: &std::path::Path) -> Option<PathBuf> {
+    let engine = owner.join(defaults::text("rollback.bin_dir")).join(defaults::text("rollback.bin_name"));
+    (!ah_installrec::same_dir(owner, state) && engine.is_file()).then_some(engine)
+}
+
 /// The daemon socket path: inside the state dir when it fits, else a private per-user directory under the temp dir.
 pub fn socket() -> PathBuf {
     socket_in(&dir())

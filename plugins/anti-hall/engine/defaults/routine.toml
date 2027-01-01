@@ -508,6 +508,10 @@ value = "update: the running daemon would not stop; nothing was changed"
 doc = "The install record could not be written. {why}."
 value = "update: installed, but the install record could not be written: {why}"
 
+[routine.msg_record_skipped]
+doc = "Printed by an install, rollback, update or `install-codex --global` that runs beside the account's own engine: its state directory is another one (a scratch run, or AH_ENGINE_DIR while an engine is still installed in the account's own directory), so the account's install record stays as it is. {state} is the state directory of this run, {engine} the other engine."
+value = "update: install record not written: this run uses {state}, and the record belongs to the engine installed at {engine}"
+
 [routine.msg_root_moved]
 doc = "Printed by an owner-run install, rollback, update or `install-codex --global` when the install record's plugin root changed. {root} is the new root, {was} the root it named before (the word `none` when it named none)."
 value = "recorded root: {root} (was {was})"

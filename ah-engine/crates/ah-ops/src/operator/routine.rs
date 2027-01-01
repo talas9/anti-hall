@@ -401,9 +401,28 @@ pub(crate) fn record_names() -> ah_installrec::Names<'static> {
     ah_installrec::Names { file: t("routine.state_file"), root_field: crate::bootstrap::INSTALL_ROOT_FIELD, tmp_suffix: t("atomic.tmp_suffix") }
 }
 
-/// Write `record` (a JSON object) as the whole install record of `tg` through the one writer every install path shares (#1282).
-fn write_record(record: &Value) -> std::io::Result<()> {
-    ah_installrec::write(&record_dir(), &record_names(), record.as_object().cloned().unwrap_or_default(), ah_installrec::Mode::Replace)
+/// Settle the plugin root of `record` ([`with_recorded_root`]) and write it as the whole install record (#1282): what an install, a
+/// rollback and the owner's plain update do. A run beside the account's own engine ([`paths::other_engine`]) writes nothing and says
+/// only that (T-1243): a shipped engine takes the record's directory from the user database, so a scratch install would else describe
+/// itself in the live record. A record not written is said, never an error of the install. Returns the record as settled.
+fn record_install(record: Value, auto: bool, log: &mut Log) -> Value {
+    record_install_in(&record_dir(), &paths::dir(), record, auto, log)
+}
+
+fn record_install_in(owner: &Path, state: &Path, record: Value, auto: bool, log: &mut Log) -> Value {
+    if let Some(engine) = paths::other_engine(owner, state) {
+        log.say(skipped_line(state, &engine));
+        return record;
+    }
+    let record = with_recorded_root(record, auto, log);
+    if let Err(e) = ah_installrec::write(owner, &record_names(), record.as_object().cloned().unwrap_or_default(), ah_installrec::Mode::Replace) {
+        log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
+    }
+    record
+}
+
+fn skipped_line(state: &Path, engine: &Path) -> String {
+    defaults::render("routine.msg_record_skipped", &[("state", &state.display()), ("engine", &engine.display())])
 }
 
 /// What an install or rollback may record as the plugin root (#1282 R10).
@@ -1989,7 +2008,7 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
                     .and_then(|m| serde_json::from_str::<Value>(&m).ok())
                     .and_then(|m| m.get("from").cloned())
                     .unwrap_or(Value::Null);
-                let record = with_recorded_root(
+                record_install(
                     json!({
                         "version": from.get("version"), "sha": sha, "source": from.get("source").and_then(Value::as_str).unwrap_or(t("routine.source_manual")),
                         "time": now_s(), "built_at": mtime_s(&tg.engine), "rolled_back_from": dir.display().to_string(),
@@ -1997,9 +2016,6 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
                     o.auto,
                     log,
                 );
-                if let Err(e) = write_record(&record) {
-                    log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
-                }
                 log.say(defaults::render("routine.line_rollback_ok", &[("sha", &short(&sha))]));
             }
             (
@@ -2321,7 +2337,7 @@ fn do_install(
         log.say(clean.human.clone());
     }
     let kept = prune_deploys(tg, &jdir);
-    let record = with_recorded_root(
+    let record = record_install(
         json!({
             "version": pre.version, "sha": pre.sha, "source": o.source, "time": now_s(), "built_at": new_built,
             "previous": {"version": cur.version, "sha": cur.sha, "source": cur.source},
@@ -2330,9 +2346,6 @@ fn do_install(
         o.auto,
         log,
     );
-    if let Err(e) = write_record(&record) {
-        log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
-    }
     log.say(sweep::retained_summary(&tg.state));
     log.say(defaults::render(
         "routine.line_summary",
@@ -2486,13 +2499,16 @@ pub fn engine_facts() -> Value {
 /// The owner's `install-codex --global`: record the host's live hook root and pin its manifest, the one write besides
 /// [`with_recorded_root`] (#1272; the global form is owner-only, a project-scope install never calls this). A root only the Claude
 /// plugin registry chose never replaces a record that names another one; a record that cannot be read is left alone. Returns the
-/// `recorded root: X (was Y)` line when the root changed, `None` when nothing was written or nothing changed.
+/// `recorded root: X (was Y)` line when the root changed, the line of [`skipped_line`] beside the account's own engine, `None` when nothing changed.
 pub(crate) fn record_live_root_for_owner() -> std::io::Result<Option<String>> {
     if !crate::bootstrap::owner_call() {
         return Ok(None);
     }
     let Some((live, source)) = crate::bootstrap::recorded_root_source() else { return Ok(None) };
     let (dir, names) = (record_dir(), record_names());
+    if let Some(engine) = paths::other_engine(&dir, &paths::dir()) {
+        return Ok(Some(skipped_line(&paths::dir(), &engine)));
+    }
     let current = match ah_installrec::load(&dir, &names) {
         ah_installrec::Record::Unreadable => return Ok(None),
         ah_installrec::Record::Found(m) => m.get(names.root_field).and_then(Value::as_str).filter(|r| !r.is_empty()).map(PathBuf::from),
@@ -2534,10 +2550,7 @@ pub fn refresh_record_for_owner(json: bool) {
         log.say(w);
     }
     let fields = read_record().as_object().cloned().map_or_else(|| json!({}), Value::Object);
-    let record = with_recorded_root(fields, false, &mut log);
-    if let Err(e) = write_record(&record) {
-        log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
-    }
+    record_install(fields, false, &mut log);
 }
 
 #[cfg(test)]
@@ -2564,6 +2577,34 @@ mod tests {
         assert_eq!(record_path(), crate::bootstrap::owner_state_dir().unwrap().join(crate::bootstrap::INSTALL_FILE));
         assert_eq!(record_names().file, crate::bootstrap::INSTALL_FILE);
         assert_eq!(record_names().root_field, crate::bootstrap::INSTALL_ROOT_FIELD);
+    }
+
+    /// T-1243: a run beside the account's own engine leaves the account's record alone and says only that. A state directory moved for
+    /// good (no engine at the account's place) and the account's own run write the record.
+    #[test]
+    fn a_run_beside_the_accounts_engine_never_writes_its_record() {
+        let lab = crate::testtmp::path(format!("ah-routine-record-{}", std::process::id()));
+        let (owner, other) = (lab.join("owner"), lab.join("other"));
+        let (live, file) = (r#"{"version":"live"}"#, t("routine.state_file"));
+        let engine = owner.join(t("rollback.bin_dir")).join(t("rollback.bin_name"));
+        let run = |state: &Path, version: &str| {
+            let mut log = Log { json: true, lines: Vec::new() };
+            record_install_in(&owner, state, json!({"version": version}), false, &mut log);
+            (log.lines, std::fs::read_to_string(owner.join(file)).unwrap())
+        };
+        std::fs::create_dir_all(&other).unwrap();
+        // first run: not even the account's directory is there
+        assert!(run(&other, "moved").1.contains("moved"));
+        write(&owner.join(file), live);
+        assert!(run(&other, "moved again").1.contains("moved again"));
+        write(&engine, "");
+        write(&owner.join(file), live);
+        let (lines, text) = run(&other, "scratch");
+        assert_eq!(text, live);
+        assert!(!other.join(file).exists());
+        assert_eq!(lines, [skipped_line(&other, &engine)], "only the skip is said");
+        assert!(lines[0].contains(&engine.display().to_string()), "the other engine is named: {lines:?}");
+        assert!(run(&owner, "own").1.contains("own"));
     }
 
     /// A re-pin says what changed (shortened, `none` for a missing pin) and says nothing when the pin did not change.

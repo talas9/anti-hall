@@ -2039,6 +2039,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<label>.plist
 | An advisory says the engine stopped after repeated failures | It is already running on the Node hooks. `ah-engine reset` clears the stop; file an issue with the diagnostic block it printed. |
 | "state directory is not writable" | Fix ownership and mode 700 of `~/.anti-hall/ah-engine`, or point `AH_ENGINE_DIR` at a directory you own. |
 | "socket path is too long" | Set `AH_ENGINE_DIR` to a shorter path. |
+| "install record not written" after `AH_ENGINE_DIR` was set | An engine is still installed in `~/.anti-hall/ah-engine`, and the one install record of the account belongs to it. Until the moved engine has the record, agents are not trusted with owner commands there. To keep the moved directory: stop the old engine (`ah-engine stop` without `AH_ENGINE_DIR`), move its `bin/ah-engine` out of that `bin` directory, and run `ah-engine update` again with `AH_ENGINE_DIR` set. To keep the old one: unset `AH_ENGINE_DIR`. |
 | Stop it | `ah-engine stop`. It starts again on the next hook call while the binary is installed; to turn it off, see Rollback. |
 | Undo a bad restore | Every restore keeps the state before it in `backups/pre-restore-<ms>/`; restore that directory. |
 | `hot.db` keeps growing | Run `ah-engine maintain` (it reports what it moved and the sizes before and after); see the `retention.*` settings. |

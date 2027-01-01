@@ -186,6 +186,9 @@ fn installed_root() -> Option<PathBuf> {
     (!root.as_os_str().is_empty() && has_index(&root)).then_some(root)
 }
 
+/// A test build (this crate's unit tests, the `test-hooks` feature): `scripts/build.sh` refuses the feature in a shipped binary.
+pub const TEST_BUILD: bool = cfg!(any(test, feature = "test-hooks"));
+
 /// The account's OWN engine state directory, chosen by nothing the caller's environment says (#1282): the home directory of the
 /// process's real user from the user database (never `HOME`), then `.anti-hall/ah-engine` (never `AH_ENGINE_DIR`). The same
 /// directory [`crate::paths::owner_socket`] reaches the daemon in. A test build (the `test-hooks` feature, which `scripts/build.sh`

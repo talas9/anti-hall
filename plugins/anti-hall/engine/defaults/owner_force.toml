@@ -261,6 +261,14 @@ value = "mailbox notice not written: {why} (in {cwd})"
 doc = "Why the mailbox notice was not written: the account has no home directory."
 value = "no home directory"
 
+[owner_force.notice_other_engine]
+doc = "Why the mailbox notice was not written: this daemon runs beside the account's own engine (a scratch daemon). Placeholders: {state} (this daemon's state directory), {engine} (the other engine)."
+value = "this daemon uses {state}, and the mailbox belongs to the engine installed at {engine}"
+
+[owner_force.notice_test_build]
+doc = "Why the mailbox notice was not written: a test build never posts into the account's real home."
+value = "a test build never writes to the real home"
+
 [owner_force.notice_no_project]
 doc = "Why the mailbox notice was not written: the directory belongs to no mesh project."
 value = "no mesh project for the directory"
