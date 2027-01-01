@@ -115,7 +115,9 @@ catalog at the time you act — never a slug pinned in this doc. See
 - planning, validation, debate: **frontier** (reasoning `xhigh`)
 - implementation: **workhorse** (reasoning `medium`)
 - cheap mechanical work: **fast**; if a category can't be resolved with
-  confidence, omit `-m` and let the CLI use its configured default.
+  confidence, consult the provider catalog before picking the worker model.
+
+For `orca orchestration worker-start` and `ah-engine agents spawn`, pass both `--model` and `--effort`. New Codex starts through supervised dispatch or `spawn_agent` check the active Codex account's weekly window against `guards.weeklyStopPct` (default 90%). A missing reading warns once per session.
 
 
 Codex injected text: on a Codex session the SessionStart/UserPromptSubmit hooks send Codex wording (task/plan list instead of `TaskCreate`, `spawn_agent` instead of `run_in_background`, frontier/workhorse/fast tiers resolved from the live Codex catalog instead of Claude model names). The orchestration rules arrive in full at SessionStart by default (experimental opt-in `context.codexOrchFullOn=spawn`: compact lines at SessionStart and the full rules once per session on the first `spawn_agent` call (`guards.orchestrationOncePerSession`, default on; off restores once per context epoch); Codex >= 0.129, hook trust required, `orch-on-spawn` is registered on the `^(?:collaboration)?spawn_agent$` matcher); to roll back to the full foundation text set `context.protocolLevel` to `full` (`ANTIHALL_PROTOCOL_LEVEL=full`), which restores the long-form protocol (Codex wording is still used), or `compact` (the default) for the shorter core.

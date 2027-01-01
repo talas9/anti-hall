@@ -16,6 +16,8 @@ skills you call as `/anti-hall:<name>` (`root-cause`, `deadly-loop`, `ship-it`, 
 `handover`, `clear`, `settings`, `afk`, `tasks-reconcile`, `uninstall`, the `engine` guide, and more), legacy statusline cleanup, and optional DevSwarm and
 Jev integrations.
 
+Use explicit model and effort for supervised worker starts. Routine lookup and mechanical work use small models, implementation and investigation use middle-sized models, and review uses the largest tier. The `lead-work: <reason>` override is recorded. Primary and lane lead model selection stays outside this rule.
+
 ## Quickstart
 
 ```bash

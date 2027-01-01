@@ -1,5 +1,7 @@
 # anti-hall
 
+Supervised worker starts name the model and effort for the job. The weekly stop for new Codex agents uses the active Codex account and defaults to 90 percent.
+
 > A Claude Code marketplace plugin plus a Codex-native port that makes coding agents verify
 > before they claim. It injects a verify-first protocol at session start (re-injected after
 > compaction and into every subagent) and mechanical guards that

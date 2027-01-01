@@ -274,21 +274,6 @@ function mrRepairBrief(description, prompt, corpus) {
     mrT('model_routing.strong_write_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' '));
 }
 
-// True when the custom-agent flagship notice was not yet said to this session for this agent type and model (and records it). With
-// no session, no home or no way to record it, the notice is said.
-function mrFirstNotice(p, subagentType, model) {
-  var sid = p.session_id !== undefined && p.session_id !== null ? String(p.session_id) : '';
-  var home = ah.home();
-  if (!sid || !home) return true;
-  var prefix = ah.cfg('model_routing.notice_state_prefix');
-  var name = prefix + '-' + sid.replace(jx.re('model_routing.session_safe_re', 'g'), '_') + '-' + ah.sha1(JSON.stringify([jx.asciiLower(subagentType), model])) +
-    ah.cfg('model_routing.handover_state_suffix');
-  var rel = ah.cfg('model_routing.state_dir') + '/' + name;
-  if (ah.fs.kind(home + '/' + rel) !== null) return false;
-  if (ah.state.writeAtomic(rel, ah.cfg('model_routing.handover_state_json'))) ah.state.prune(prefix, name);
-  return true;
-}
-
 // The reason that lets one start pass the seat rules: the line `lead-work: <reason>` at the top of its own prompt, logged like a lead's. Only
 // such a line counts, never what a chat or a prompt says about models.
 function mrReason(p, prompt, subagentType, model, kind) {
@@ -351,9 +336,42 @@ function mrAdvisorReview(p, model, omitted, description, prompt, subagentType, f
   } catch (e) { return null; }
 }
 
+function mrWorkerStart(p) {
+  if (ah.settings.enum('model_routing.mode_setting') === ah.cfg('model_routing.off_mode')) return 'allow';
+  var cmd = p.tool_input && p.tool_input.command;
+  if (typeof cmd !== 'string') return 'allow';
+  var policy = ah.cfg('model_routing.worker_policy'), kinds = ah.cfg('model_routing.worker_kinds'), sizes = ah.cfg('model_routing.worker_sizes');
+  var starts = workerStarts(cmd);
+  for (var i = 0; i < starts.length; i++) {
+    var start = starts[i], provider = Object.prototype.hasOwnProperty.call(sizes, start.provider) ? sizes[start.provider] : null;
+    if (mrT('model_routing.worker_lead_title_re', start.title)) continue;
+    var kindOf = function (brief) { return kinds.find(function (row) { return new RegExp(row.pattern, 'i').test(brief.trim()); }); };
+    var spec = start.brief;
+    if (!spec && start.file && start.file !== '-' && typeof p.cwd === 'string') {
+      var path = ah.path.isAbsolute(start.file) ? start.file : ah.path.join(p.cwd, start.file);
+      spec = ah.fs.readText(path, ah.cfgNum('model_routing.scan_limit')) || '';
+    }
+    var title = kindOf(start.title), brief = kindOf(spec), kind = title || brief;
+    var size = kind ? kind.size : policy.default_size;
+    var missing = !start.model.trim() || !start.effort.trim();
+    var ambiguous = (title && brief && title.size !== brief.size) || mrReasoning(spec) || mrT('model_routing.worker_mixed_re', spec);
+    var tooLarge = provider && size === policy.small_size && !ambiguous && new RegExp(provider.largest_re, 'i').test(start.model);
+    if (!missing && !tooLarge) continue;
+    if (mrReason(p, start.reason, start.provider, start.model, policy.kind)) continue;
+    if (missing && !tooLarge && !modelRouteFirstNotice(p, policy.kind, ah.sha1(JSON.stringify(start.words)))) continue;
+    var pair = provider && provider[size];
+    var what = tooLarge ? text.render(policy.too_large, { model: start.model, kind: kind.kind }) : policy.what;
+    var instead = pair ? text.render(policy.instead, { model: pair[0], effort: pair[1] }) : text.render(policy.generic_instead, { size: size });
+    var reason = mrBlockMsg(what, policy.why, instead, policy.override);
+    return coordinator.isCodexPayload(p) || cb.codexPayload(p) ? { exact: { code: 2, out: text.blockJson(reason), err: reason + '\n' } } : mrBlock(reason);
+  }
+  return 'allow';
+}
+
 function decide(p) {
   if (ah.settings.skipped(ah.cfg('model_routing.guard_name'))) return 'allow';
   if (p === null || typeof p !== 'object') p = {};
+  if (p.tool_name === ah.cfg('spawn_usage.weekly_stop_bash_tool')) return mrWorkerStart(p);
   var inp = jx.isObj(p.tool_input) ? p.tool_input : null;
   var rawModel = inp !== null && typeof inp.model === 'string' ? inp.model : '';
   var model = jx.asciiLower(rawModel.trim());
@@ -375,6 +393,13 @@ function decide(p) {
   var description = inp !== null && typeof inp.description === 'string' ? inp.description : '';
   var prompt = inp !== null && typeof inp.prompt === 'string' ? inp.prompt : '';
   var corpus = jx.sliceUnits(description + '\n' + prompt, ah.cfgNum('model_routing.scan_limit'));
+  var workerPolicy = ah.cfg('model_routing.worker_policy');
+  var workerSizes = ah.cfg('model_routing.worker_sizes');
+  if (workerPolicy.protected_agents.indexOf(typeKey) >= 0 && new RegExp(workerSizes.claude.largest_re, 'i').test(model)) {
+    if (mrReason(p, prompt, subagentType, model, workerPolicy.kind)) return 'allow';
+    return mrRouted(mrBlock(mrBlockMsg(text.render(workerPolicy.native_large, { agent: subagentType, model: model }), workerPolicy.why,
+      workerPolicy.native_instead, '')), p, input, 'mechanical', agentModels[typeKey] || tierMain, 'down');
+  }
 
   if (mrSpawnBan(p)) {
     return mrRouted(mrBlock(mrBlockMsg(ah.cfg('model_routing.msg_update_what'), ah.cfg('model_routing.msg_update_why'), ah.cfg('model_routing.msg_update_instead'), '')),
@@ -471,7 +496,7 @@ function decide(p) {
 
   // Row 3: mechanical-only on an explicit flagship model of a named custom agent.
   if (!suppressHaiku && mechanicalOnly && !omitted && flagship && custom) {
-    if (!mrFirstNotice(p, subagentType, model)) return mrRouted('allow', p, input, 'mechanical', tierHaiku, 'down');
+    if (!modelRouteFirstNotice(p, subagentType, model)) return mrRouted('allow', p, input, 'mechanical', tierHaiku, 'down');
     return mrRouted(mrTip(mrPass('model_routing.msg_row3_what', { model: model, subagent_type: subagentType }), ah.cfg('model_routing.msg_row3_instead'), ''), p, input, 'mechanical', tierHaiku, 'down');
   }
 

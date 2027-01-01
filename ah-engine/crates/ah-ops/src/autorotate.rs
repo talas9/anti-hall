@@ -899,16 +899,52 @@ fn attempts_in_window(dir: &Path, id: &str, now_ms: u64) -> u64 {
 fn transcript_changed(req: &Map<String, Value>, at: f64, slack: f64) -> bool {
     let Some(path) = req.get("transcript").and_then(Value::as_str) else { return true };
     let changed = |path: &str, size: Option<u64>| size.is_none_or(|n| std::fs::metadata(path).map_or(true, |m| m.len() != n));
-    if req.get("codex") == Some(&Value::Bool(true))
-        && (changed(path, req.get("rolloutBytes").and_then(Value::as_u64))
-            || req
-                .get("helperFiles")
-                .and_then(Value::as_array)
-                .is_none_or(|files| files.iter().any(|f| f["path"].as_str().is_none_or(|p| changed(p, f["size"].as_u64())))))
-    {
-        return true;
+    let codex = req.get("codex") == Some(&Value::Bool(true));
+    if codex {
+        if req
+            .get("helperFiles")
+            .and_then(Value::as_array)
+            .is_none_or(|files| files.iter().any(|f| f["path"].as_str().is_none_or(|p| changed(p, f["size"].as_u64()))))
+        {
+            return true;
+        }
+        let size = req.get("rolloutBytes").and_then(Value::as_u64);
+        if changed(path, size) {
+            return !size
+                .zip(req.get("rolloutTurn").and_then(Value::as_str))
+                .is_some_and(|(size, turn)| mtime_ms(path).is_some_and(|mtime| mtime <= at + slack) && only_closing_event(path, size, turn));
+        }
     }
-    ran_since(path, req.get("codex") == Some(&Value::Bool(true)), at + slack) != Some(false)
+    ran_since(path, codex, at + slack) != Some(false)
+}
+
+fn only_closing_event(path: &str, offset: u64, turn: &str) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let close = defaults::raw("auto_rotate.codex_turn_close");
+    let limit = defaults::num("auto_rotate.turn_tail_bytes");
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    if !meta.is_file() || offset == 0 || meta.len().saturating_sub(offset) >= limit {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    if file.seek(SeekFrom::Start(offset - 1)).is_err() {
+        return false;
+    }
+    let mut suffix = Vec::new();
+    if file.take(limit + 1).read_to_end(&mut suffix).is_err() || suffix.len() as u64 > limit {
+        return false;
+    }
+    let Some(line) = suffix.strip_prefix(b"\n").and_then(|v| v.strip_suffix(b"\n")) else { return false };
+    if line.contains(&b'\n') {
+        return false;
+    }
+    let Ok(row) = serde_json::from_slice::<Value>(line) else { return false };
+    let fields = defaults::raw("agent_nudge.codex_turn");
+    let rollout = defaults::raw("agent_nudge.rollout");
+    let payload = &row[fields.str_field("payload")];
+    row[fields.str_field("type_key")].as_str() == Some(rollout.str_field("event"))
+        && payload[fields.str_field("ptype")].as_str() == Some(close.str_field("complete"))
+        && payload[close.str_field("id")].as_str() == Some(turn)
 }
 
 /// Whether the session of the transcript at `path` ran a turn after `limit` (ms since the epoch); `None` when the file cannot be dated.

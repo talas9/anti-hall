@@ -456,10 +456,8 @@ function swgCapGate(p, home) {
   return null;
 }
 
-// The weekly stop (owner 2026-12-13): the block text when the weekly usage is at or above spawn_usage.weekly_stop_pct, else null. An
-// unknown figure (no source fresh enough) is null: it never blocks. Never called for a Codex host.
-function swgWeeklyBlock(p, home) {
-  var wk = swgWeeklyStop(home);
+// Render the provider-specific weekly stop after its threshold check.
+function swgWeeklyBlock(p, wk) {
   if (wk === null) return null;
   ah.advisory('flagged', 'weekly_stop_block');
   ah.metric('weekly_stop_blocks', ['tool', swgDescribe(p)]);
@@ -467,6 +465,21 @@ function swgWeeklyBlock(p, home) {
     what: text.render(ah.cfg('spawn_usage.msg_weekly_what'), { limit: wk.name, pct: Math.round(wk.pct), cap: ah.settings.num('spawn_usage.weekly_stop_pct'), resets: swgResetText(wk) }),
     why: ah.cfg('spawn_usage.msg_weekly_why'), instead: ah.cfg('spawn_usage.msg_weekly_instead'),
   });
+}
+
+function swgCodexWeekly(p, reading) {
+  var cap = ah.settings.num('spawn_usage.weekly_stop_pct');
+  if (cap === 0) return { block: null, note: '' };
+  var cfg = ah.cfg('spawn_usage.codex_weekly');
+  var week = reading && reading.windows.find(function (w) {
+    return !w.stale && w.usedPercent >= 0 && w.usedPercent <= ah.cfgNum('codex_handover.recovery_limit_percent') &&
+      w.windowMinutes === ah.cfgNum('codex_scripts.rollout_weekly_minutes');
+  });
+  if (!week) {
+    var note = text.message('warn', ah.cfg('spawn_usage.guard_name'), { what: cfg.warning });
+    return { block: null, note: modelRouteFirstNotice(p, cfg.subject, '') ? note : '' };
+  }
+  return { block: week.usedPercent >= cap ? swgWeeklyBlock(p, { name: cfg.name, pct: week.usedPercent, resetsAt: week.resetsAt }) : null, note: '' };
 }
 
 // A command word, lower-cased, its directory and script extension dropped.
@@ -524,11 +537,13 @@ function swgCreatesWorkspace(cmd, p) {
 }
 
 // A block reason, an advisory line to ride an allowed spawn ('' for none).
-function swgBudgetGates(p, home, codex) {
+function swgBudgetGates(p, home, codex, reading) {
   var full = null, usageOn = ah.settings.bool('spawn_usage.setting') && !ah.settings.skipped(ah.cfg('spawn_usage.guard_name'));
   var ceilOn = !codex && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'));
   if (!usageOn && !ceilOn) return { block: null, note: '' };
-  full = swgFullest(codex ? codexBuckets(p) : swgUsageBuckets(home));
+  full = swgFullest(codex ? (reading ? reading.windows.filter(function (w) { return !w.stale && w.windowMinutes !== ah.cfgNum('codex_scripts.rollout_weekly_minutes'); }).map(function (w) {
+    return { name: w.name, pct: w.usedPercent, resetsAt: w.resetsAt };
+  }) : null) : swgUsageBuckets(home));
   if (codex && usageOn && !full) {
     usage.unjudged(ah.cfg('ctxbudget.usage_reader_codex_spawn'), ah.cfg('usage_state.unknown'), ah.cfg('usage_state.reason_missing_bucket'));
     try { ah.state.appendFile(ah.cfg('ctxbudget.codex_usage_misses'), '1'); } catch (e) { ah.unable('swarm-guard:usage_miss'); }
@@ -579,15 +594,26 @@ function decide(p) {
   // messages, ...) never gets past the first check. A Codex host is never judged by Claude's figure.
   var toolName = typeof p.tool_name === 'string' ? p.tool_name : '', covered = ah.cfg('spawn_usage.weekly_stop_tools');
   var isBash = toolName === ah.cfg('spawn_usage.weekly_stop_bash_tool'), isCodex = coordinator.isCodexPayload(p) || cb.codexPayload(p);
+  var codexLaunch = false;
   if (isBash) {
     var cmd0 = p.tool_input && typeof p.tool_input === 'object' && typeof p.tool_input.command === 'string' ? p.tool_input.command : '';
-    if (cmd0 === '' || isCodex || !swgCreatesWorkspace(cmd0, p)) return 'allow';
+    if (cmd0 === '') return 'allow';
+    codexLaunch = workerStarts(cmd0).some(function (start) { return start.provider === ah.cfg('spawn_usage.weekly_stop_exempt_agent'); });
+    if (!codexLaunch && (isCodex || !swgCreatesWorkspace(cmd0, p))) return 'allow';
+  } else {
+    codexLaunch = isCodex && new RegExp(ah.cfg('spawn_usage.codex_weekly').native_re).test(toolName);
   }
-  if (!isCodex && (isBash || toolName === '' || covered.indexOf(toolName) >= 0)) {
-    var wsb = swgWeeklyBlock(p, home);
+  var reading = codexLaunch ? csCodex(home) : null;
+  var codexGate = codexLaunch ? swgCodexWeekly(p, reading) : { block: null, note: '' };
+  if (codexGate.block !== null) {
+    return isCodex ? { exact: { code: 2, out: text.blockJson(codexGate.block), err: codexGate.block + '\n' } } : swgBlock(codexGate.block);
+  }
+  if (!isCodex && (isBash ? swgCreatesWorkspace(cmd0, p) : toolName === '' || covered.indexOf(toolName) >= 0)) {
+    var wsb = swgWeeklyBlock(p, swgWeeklyStop(home));
     if (wsb !== null) return swgBlock(wsb);
   }
-  if (isBash || toolName === ah.cfg('spawn_usage.weekly_stop_workflow_tool')) return 'allow'; // not an agent spawn: nothing else here applies
+  var codexNote = codexGate.note ? { advisory: text.advisoryJson(ah.cfg('standdown.pre_event'), codexGate.note) } : 'allow';
+  if (isBash || toolName === ah.cfg('spawn_usage.weekly_stop_workflow_tool')) return codexNote;
   // nested spawn: a worker (subagent or teammate) starting agents of its own; independent of the swarm-guard switch
   if (!ah.settings.bool('nested_spawn.setting') && !ah.settings.skipped(ah.cfg('nested_spawn.guard_name')) && coordinator.subagentByPayload(p)) {
     ah.advisory('flagged', 'nested_spawn_block');
@@ -598,13 +624,13 @@ function decide(p) {
     return coordinator.isCodexPayload(p) ? { exact: { code: 2, out: text.blockJson(nested), err: nested + '\n' } } : swgBlock(nested);
   }
   var codex = coordinator.isCodexPayload(p) || cb.codexPayload(p);
-  if (!ah.settings.bool('swarm_guard.setting')) return 'allow';
-  if (ah.settings.skipped(ah.cfg('swarm_guard.guard_name'))) return 'allow';
+  if (!ah.settings.bool('swarm_guard.setting')) return codexNote;
+  if (ah.settings.skipped(ah.cfg('swarm_guard.guard_name'))) return codexNote;
   if (codex) {
-    if (!cb.codexPayload(p) || !cb.orcaChat(p)) return 'allow';
-    var gate = swgBudgetGates(p, home, true);
+    if (!cb.codexPayload(p) || !cb.orcaChat(p)) return codexNote;
+    var gate = swgBudgetGates(p, home, true, reading);
     if (gate.block !== null) return { exact: { code: 2, out: text.blockJson(gate.block), err: gate.block + '\n' } };
-    return gate.note ? { advisory: text.advisoryJson(ah.cfg('standdown.pre_event'), gate.note) } : 'allow';
+    return gate.note ? { advisory: text.advisoryJson(ah.cfg('standdown.pre_event'), gate.note) } : codexNote;
   }
   var now = Date.now(), label = swgDescribe(p);
 

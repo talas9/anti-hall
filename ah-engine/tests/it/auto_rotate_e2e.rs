@@ -2515,6 +2515,23 @@ fn orca_codex_refuses_to_clear_after_orca_has_adopted_another_thread() {
 }
 
 #[test]
+fn orca_codex_clear_accepts_only_the_closing_event_of_the_snapshot_turn() {
+    for (name, completion, extra, clears) in [("closing", "turn", false, true), ("foreign", "other", false, false), ("extra", "turn", true, false)] {
+        let e = Env::on(name, Surface::ChatPrimary);
+        let path = e.rollout(SID, "orca_desktop", "vscode".into(), 180_000);
+        append_codex(&path, &[serde_json::json!({"type":"task_started","turn_id":"turn"})]);
+        e.codex_hook("Stop", SID, &path, serde_json::json!({}));
+        assert!(e.request_path().exists());
+        append_codex(&path, &[serde_json::json!({"type":"task_complete","turn_id":completion})]);
+        if extra {
+            append_codex(&path, &[serde_json::json!({"type":"task_started","turn_id":"next"})]);
+        }
+        e.job(Break::None);
+        assert_eq!(!e.sends().is_empty(), clears, "{name}");
+    }
+}
+
+#[test]
 fn orca_codex_usage_is_local_to_the_account_and_window() {
     let e = Env::on("cx-usage", Surface::ChatPrimary);
     e.unfire();
@@ -2526,13 +2543,7 @@ fn orca_codex_usage_is_local_to_the_account_and_window() {
         writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), "{row}").unwrap();
         let out = e.codex_hook("UserPromptSubmit", SID, &path, serde_json::json!({}));
         assert_eq!(out.contains("Conserve Codex usage"), expected, "{out}");
-        // A read-only helper passes the external-work guard but is still subject to the usage limit.
-        let spawn = serde_json::json!({"tool_name":"spawn_agent","turn_id":"turn","tool_input":{"agent_type":"anti-hall:ah-reviewer","message":"review only"}});
-        let decision = e.codex_result("PreToolUse", SID, &path, spawn, if expected { 2 } else { 0 });
-        assert_eq!(decision.contains("secondary usage limit"), expected, "{decision}");
     }
-    let counter = e.home().join(ah_engine::defaults::text("ctxbudget.codex_usage_misses"));
-    assert_eq!(std::fs::metadata(counter).unwrap().len(), 3);
 }
 
 #[test]
