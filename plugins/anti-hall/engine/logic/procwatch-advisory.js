@@ -2,7 +2,8 @@
 // report (the scheduled `procwatch` job writes it: orphans, stops, resource warnings, free disk space) into ONE advisory per event,
 // with cooldowns kept in a small state file. It reads facts and warns; it never signals a process and never deletes anything.
 // At critical disk space a PreToolUse command that writes a lot of data is warned about, or blocked when the owner opted into
-// diskWatch.blockAtCritical. A script failure defers to the no-op fallback hook: a broken script is silence, never a block.
+// diskWatch.blockAtCritical. It also registers the session's project for the `.anti-hall` folder measurement (the `folder_size` job),
+// warns when that folder is too big and refuses copies into it (diskWatch.folder*). A script failure defers to the no-op fallback hook: a broken script is silence, never a block.
 // Every pattern, number and text is a setting (procwatch.toml, resource_watch.toml, disk_watch.toml).
 'use strict';
 
@@ -40,8 +41,8 @@ function pwFire(st, key, nowS, cooldown) {
 
 function pwSave(st, nowS) {
   if (!st.dirty) return;
-  var keep = ah.cfgNum('procwatch.state_keep_s');
-  Object.keys(st.last).forEach(function (k) { if (nowS - st.last[k] > keep) delete st.last[k]; });
+  var keep = ah.cfgNum('procwatch.state_keep_s'), folderKeep = Math.max(keep, ah.settings.num('disk_watch.num_folder_repeat_s'));
+  Object.keys(st.last).forEach(function (k) { if (nowS - st.last[k] > (k.indexOf('folder:') === 0 ? folderKeep : keep)) delete st.last[k]; });
   Object.keys(st.disk).forEach(function (k) { var e = st.disk[k]; if (!e || typeof e.at !== 'number' || nowS - e.at > keep) delete st.disk[k]; });
   try { ah.state.writeAtomic(pwStateRel(), JSON.stringify({ last: st.last, disk: st.disk })); } catch (e) { /* a lost cooldown record repeats one warning */ }
 }
@@ -282,22 +283,181 @@ function pwDiskInstead(disk) {
   return text.render(ah.cfg('disk_watch.msg_instead'), { growth: growth, reclaim: reclaim });
 }
 
+// ---- the size of a project's .anti-hall folder: registered here, measured by the folder_size job, read here ----
+
+function pwStateFile(key) { return ah.cfg('paths.base_dir') + '/' + ah.cfg('paths.state_dir') + '/' + ah.cfg(key); }
+
+function pwProjects(key) {
+  var raw = pwRead(pwStateFile(key));
+  if (raw === null) return {};
+  try { return pwObj(pwObj(JSON.parse(raw)).projects); } catch (e) { return {}; }
+}
+
+// Record that a session is in the project `root`, so the job measures it. The home directory's own folder is the engine's, no project.
+function pwRegister(root, home, nowS) {
+  if (!root || root === '/' || root === (ah.fs.realpath(home) || home) || !ah.fs.isDir(root + '/' + ah.cfg('disk_watch.folder_name'))) return;
+  var all = pwProjects('disk_watch.folder_projects_file'), seen = all[root];
+  if (typeof seen === 'number' && seen <= nowS && nowS - seen < ah.cfgNum('disk_watch.folder_seen_every_s')) return;
+  all[root] = nowS;
+  var keep = {}, active = ah.cfgNum('disk_watch.folder_active_s');
+  Object.keys(all).filter(function (k) { return typeof all[k] === 'number' && nowS - all[k] < active; })
+    .sort(function (a, b) { return all[b] - all[a]; }).slice(0, ah.cfgNum('disk_watch.folder_max_projects')).forEach(function (k) { keep[k] = all[k]; });
+  try { ah.state.writeAtomic(pwStateFile('disk_watch.folder_projects_file'), JSON.stringify({ projects: keep })); } catch (e) { /* the next prompt records it */ }
+}
+
+function pwOver(bytes, key) {
+  var gb = ah.settings.num(key);
+  return gb > 0 && typeof bytes === 'number' && bytes > gb * ah.cfgNum('disk_watch.bytes_per_gb');
+}
+
+function pwFolderSize(e) { return (e.complete === true ? '' : ah.cfg('disk_watch.folder_msg_least')) + e.size; }
+
+function pwFolderList(rows) { return rows.map(function (f) { return text.render(ah.cfg('disk_watch.folder_msg_item'), { name: f.name, size: f.size }); }).join(', '); }
+
+// The warning for a session of the project `root`, once per diskWatch.folderRepeatSeconds and level.
+function pwFolderWarn(root, sid, nowS, st, parts) {
+  var e = pwObj(pwProjects('disk_watch.folder_sizes_file')[root]), rows = Array.isArray(e.folders) ? e.folders : [];
+  if (typeof e.ts_s !== 'number' || nowS - e.ts_s > ah.cfgNum('disk_watch.folder_use_runs') * ah.settings.num('disk_watch.num_folder_every_s')) return;
+  var full = pwOver(e.bytes, 'disk_watch.num_folder_block_gb'), total = full || pwOver(e.bytes, 'disk_watch.num_folder_warn_gb');
+  var big = rows.filter(function (f) { return pwOver(f.bytes, 'disk_watch.num_folder_part_gb'); });
+  if (!total && big.length === 0) return;
+  if (!pwFire(st, 'folder:' + sid + ':' + root + ':' + (full ? 'full' : 'warn'), nowS, ah.settings.num('disk_watch.num_folder_repeat_s'))) return;
+  parts.push(pwMsg('warn', text.render(ah.cfg('disk_watch.folder_msg_what'), { dir: e.dir, size: pwFolderSize(e), list: pwFolderList(total ? rows : big) }),
+    ah.cfg('disk_watch.folder_msg_why'), ah.cfg('disk_watch.folder_msg_instead'), true));
+}
+
+// `abs` with the part of it that exists resolved: the target of a copy is often not there yet.
+function pwReal(abs) {
+  for (var at = abs, rest = ''; at !== ''; at = at.slice(0, at.lastIndexOf('/'))) {
+    var real = ah.fs.realpath(at);
+    if (real) return real.replace(/\/$/, '') + rest;
+    rest = at.slice(at.lastIndexOf('/')) + rest;
+  }
+  return abs;
+}
+
+// Whether `cmd` names one of `names` as a whole word (a path's last part too): `start` and `target/` hold no `tar`.
+function pwNames(cmd, names) { return new RegExp('(?:^|[^\\w.-])(?:' + names.map(function (n) { return n.replace(/\W/g, '\\$&'); }).join('|') + ')(?![\\w.-])').test(cmd); }
+
+// Whether an archive command's arguments extract; a create, a list or an update writes nothing into the working directory.
+function pwExtracts(args) {
+  return args.some(function (a, i) { return (i === 0 || a.charAt(0) === '-') && ah.re.test(ah.cfg('disk_watch.folder_archive_extract_re'), '', a); });
+}
+
+// Whether the shell reader took a wrong word of `verb` for the destination: the last word is the value of an option, or an option names the
+// folder in a form it does not split. The real target is then unknown, and an unknown target never refuses.
+function pwMisread(verb, args) {
+  var values = ah.cfg('disk_watch.folder_value_opt_res')[verb], dirs = ah.cfg('disk_watch.folder_dir_opt_res')[verb], last = args.length - 1;
+  while (last > 0 && (args[last].charAt(0) === '-' || args[last].indexOf('=') >= 0)) last--;
+  if (values && last > 0 && ah.re.test(values, '', args[last - 1])) return true;
+  return !!dirs && args.some(function (a) { return ah.re.test(dirs, '', a); });
+}
+
+// The paths one written-file row of the shell reader (wd.bashWrites) copies content to, by a command of disk_watch.folder_commands; `rows`
+// are all rows of the command. Empty for another command, for a source of a move, for notes, and for a target that cannot be named.
+function pwCopyTarget(w, rows) {
+  var names = ah.cfg('disk_watch.folder_commands'), indirect = false, words = null;
+  laneWaste.commandsAll(w.seg, 0).forEach(function (c) {
+    if (words !== null) return;
+    var first = shellScan.basename(c.words[0]);
+    if (names.indexOf(first) >= 0) { words = c.words; return; }
+    if (ah.cfg('workdetect.indirect_verbs').indexOf(first) < 0) return;
+    var at = c.words.findIndex(function (x) { return names.indexOf(shellScan.basename(x)) >= 0; });
+    if (at > 0) { indirect = true; words = c.words.slice(at); }
+  });
+  if (words === null) return null;
+  var verb = shellScan.basename(words[0]), args = words.slice(1), redirect = String(w.kind).indexOf('redirect') === 0;
+  var archive = ah.cfg('disk_watch.folder_archive_commands').indexOf(verb) >= 0, free = ah.cfg('disk_watch.folder_free_re');
+  if (redirect) return archive && args.indexOf(ah.cfg('disk_watch.folder_archive_stdout')) >= 0 ? w.abs : null;
+  if (w.abs === null) return archive && pwExtracts(args) && !args.some(function (a) { return ah.re.test(ah.cfg('disk_watch.folder_archive_dir_re'), '', a); }) ? w.cwd || null : null;
+  if (ah.re.test(free, 'i', w.abs) || pwMisread(verb, args)) return null;
+  if (!archive) {
+    var sources = args.filter(function (a) { return a.charAt(0) !== '-'; }).slice(0, -1);
+    if (!indirect && sources.length > 0 && sources.every(function (a) { return ah.re.test(free, 'i', a); })) return null;
+  }
+  if (!indirect && ah.cfg('disk_watch.folder_move_commands').indexOf(verb) >= 0) {
+    if (w.kind !== 'dest') return null;
+    w.from = rows.filter(function (x) { return x.seg === w.seg && x.kind === 'verb' && x.abs !== null; }).map(function (x) { return x.abs; });
+  }
+  return w.abs;
+}
+
+// `cmd` with the shell keywords in front of a command blanked (`do cp ...`, `then mv ...`): the reader takes the first word as the program.
+function pwBare(cmd) {
+  var words = ah.cfg('lane_waste.prefix_words').filter(function (k) { return /^[a-z]+$/.test(k); }).join('|');
+  var hidden = wd.neutralize(cmd), out = cmd, re = new RegExp('(?:^|[;&|\\n(])\\s*((?:(?:' + words + ')\\s+)+)', 'g'), m;
+  if (hidden.length !== cmd.length) return cmd;
+  while ((m = re.exec(hidden)) !== null) {
+    var at = m.index + m[0].length - m[1].length;
+    out = out.slice(0, at) + m[1].replace(/\S/g, ' ') + out.slice(at + m[1].length);
+  }
+  return out;
+}
+
+// The refusal of a command that copies into a folder above diskWatch.folderBlockGb; null when it may run. Only a recent measurement
+// counts, and a size that is a floor (the time ran out) counts when the floor itself is above the limit.
+function pwFolderRefusal(p, cmd, nowS) {
+  if (typeof cmd !== 'string' || !ah.settings.bool('disk_watch.sw_folder_block')) return null;
+  if (!pwNames(cmd, ah.cfg('disk_watch.folder_commands'))) return null;
+  var all = pwProjects('disk_watch.folder_sizes_file'), maxAge = ah.settings.num('disk_watch.num_folder_max_age_s');
+  var full = Object.keys(all).filter(function (k) {
+    var e = pwObj(all[k]), age = nowS - e.ts_s;
+    return typeof e.dir === 'string' && age >= 0 && age <= maxAge && pwOver(e.bytes, 'disk_watch.num_folder_block_gb');
+  });
+  if (full.length === 0) return null;
+  var cwd = p[ah.cfg('procwatch.f_cwd')] || hookProc.cwd(p), rows = wd.bashWrites(pwBare(cmd), { cwd: cwd, vars: {} });
+  for (var i = 0; i < rows.length; i++) {
+    var to = pwCopyTarget(rows[i], rows);
+    if (!to) continue;
+    var real = pwReal(to);
+    for (var k = 0; k < full.length; k++) {
+      var e = all[full[k]], from = rows[i].from || [];
+      if (!wd.isUnder(real, e.dir)) continue;
+      if (from.length > 0 && from.every(function (f) { return wd.isUnder(pwReal(f), e.dir); })) continue;
+      var here = pwProjectRoot(cwd), inside = here.checkout && wd.isUnder(here.root, e.dir);
+      return { block: text.message('block', ah.cfg('procwatch.guard_name'), {
+        what: text.render(ah.cfg('disk_watch.folder_block_what'), { dir: e.dir, size: pwFolderSize(e), limit: ah.settings.num('disk_watch.num_folder_block_gb'), list: pwFolderList(Array.isArray(e.folders) ? e.folders : []) }),
+        why: (inside ? text.render(ah.cfg('disk_watch.folder_msg_inside'), { clone: here.root }) + ' ' : '') + ah.cfg('disk_watch.folder_block_why'),
+        instead: text.render(ah.cfg('disk_watch.folder_block_instead'), { root: "'" + full[k].replace(/'/g, "'\\''") + "'" }) }) };
+    }
+  }
+  return null;
+}
+
 function decide(p) {
   if (p === null || typeof p !== 'object') return 'allow';
   var event = p[ah.cfg('procwatch.f_event')];
   if (typeof event !== 'string' || ah.cfg('procwatch.advisory_events').indexOf(event) < 0) return 'allow';
-  if (!ah.settings.bool('procwatch.sw_enabled') || ah.settings.skipped(ah.cfg('procwatch.guard_name'))) return 'allow';
+  if (ah.settings.skipped(ah.cfg('procwatch.guard_name'))) return 'allow';
   var home = ah.env.get(ah.cfg('env.home'));
   if (home === null) home = ah.env.get(ah.cfg('env.home_alt'));
   if (!home) return 'allow';
-  var r = pwReport();
-  if (r === null || typeof r.ts_s !== 'number') return 'allow';
-  var nowS = Math.floor(Date.now() / 1000);
-  if (nowS - r.ts_s > ah.cfgNum('procwatch.report_max_age_s')) return 'allow';
+  var nowS = Math.floor(Date.now() / 1000), pre = event === ah.cfg('procwatch.pre_tool_event');
+  var input = p[ah.cfg('procwatch.f_tool_input')], cmd = input && typeof input === 'object' ? input[ah.cfg('procwatch.f_command')] : '';
   var sid = typeof p[ah.cfg('procwatch.f_session')] === 'string' ? p[ah.cfg('procwatch.f_session')] : '';
   var mine = parseInt(ah.env.get(ah.cfg('procwatch.owner_var')) || '', 10);
   var myPid = isNaN(mine) ? 0 : mine;
-  var st = pwLoad(), parts = [];
+  var st = null, parts = [];
+  function answer() {
+    if (st !== null) pwSave(st, nowS);
+    return parts.length > 0 ? { advisory: text.advisoryJson(event, parts.join('\n')) } : 'allow';
+  }
+
+  // ---- the project's .anti-hall folder: neither the process report nor its switch is needed ----
+  var folderOn = ah.settings.bool('disk_watch.sw_folder'), root = pre ? '' : pwProjectRoot(p[ah.cfg('procwatch.f_cwd')] || hookProc.cwd(p)).root;
+  if (folderOn && pre) {
+    var refusal = pwFolderRefusal(p, cmd, nowS);
+    if (refusal !== null) return refusal;
+  }
+  var r = ah.settings.bool('procwatch.sw_enabled') ? pwReport() : null;
+  if (r !== null && (typeof r.ts_s !== 'number' || nowS - r.ts_s > ah.cfgNum('procwatch.report_max_age_s'))) r = null;
+  if (pre && r === null) return 'allow';
+  st = pwLoad();
+  if (folderOn && !pre) {
+    pwRegister(root, home, nowS);
+    pwFolderWarn(root, sid, nowS, st, parts);
+  }
+  if (r === null) return answer();
 
   // ---- disk: the report's volumes; a heavy command at critical is warned about (or blocked by opt-in) ----
   var disk = r.disk && typeof r.disk === 'object' ? r.disk : null;
@@ -305,8 +465,7 @@ function decide(p) {
     var low = (Array.isArray(disk.volumes) ? disk.volumes : []).filter(function (v) { return v.level !== 'ok'; });
     var critical = low.some(function (v) { return v.level === 'critical'; });
     var cooldown = ah.settings.num('disk_watch.cooldown_s');
-    if (event === ah.cfg('procwatch.pre_tool_event')) {
-      var input = p[ah.cfg('procwatch.f_tool_input')], cmd = input && typeof input === 'object' ? input[ah.cfg('procwatch.f_command')] : '';
+    if (pre) {
       if (critical && pwHeavy(cmd, low)) {
         if (ah.settings.bool('disk_watch.block_at_critical')) {
           pwSave(st, nowS);
@@ -323,15 +482,11 @@ function decide(p) {
       parts.push(pwMsg('warn', text.render(ah.cfg('disk_watch.msg_what'), { list: pwDiskLines(low).join('; ') }), ah.cfg('disk_watch.msg_why'), pwDiskInstead(disk)));
     }
   }
-  if (event === ah.cfg('procwatch.pre_tool_event')) {
-    pwSave(st, nowS);
-    return parts.length > 0 ? { advisory: text.advisoryJson(event, parts.join('\n')) } : 'allow';
-  }
+  if (pre) return answer();
 
   // ---- orphans, stops and resource warnings from the report ----
-  pwOrphans(r, sid, nowS, st, parts, pwProjectRoot(p[ah.cfg('procwatch.f_cwd')] || hookProc.cwd(p)).root);
+  pwOrphans(r, sid, nowS, st, parts, root);
   pwBrokers(r, sid, nowS, st, parts);
   pwResource(r, sid, myPid, st, parts);
-  pwSave(st, nowS);
-  return parts.length > 0 ? { advisory: text.advisoryJson(event, parts.join('\n')) } : 'allow';
+  return answer();
 }

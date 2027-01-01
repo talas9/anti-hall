@@ -445,3 +445,26 @@ fn a_scheduled_subprocess_hands_the_counts_it_bumped_to_the_daemon_registry() {
     assert!(counted("tel_child_counts") >= 1, "the hand-over is itself counted: {m}");
     e.stop();
 }
+
+#[test]
+fn the_daemon_starts_the_folder_measurement_when_a_project_is_due() {
+    let jobs =
+        r#"{"jobs": {"folder_size": {"kind": "engine", "action": "folder_size", "every_ms": 300, "timeout_ms": 20000, "persist": false, "catch_up": "skip"}}}"#;
+    let mut e = Env::new("folder", jobs);
+    let proj = e.dir.join("proj");
+    std::fs::create_dir_all(proj.join(".anti-hall/tasks/T-7")).unwrap();
+    std::fs::write(proj.join(".anti-hall/tasks/T-7/app.bin"), vec![7u8; 8192]).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let mut seen = serde_json::Map::new();
+    seen.insert(proj.to_string_lossy().into_owned(), now.into());
+    std::fs::write(e.eng().join("folder-projects.json"), serde_json::json!({"projects": seen}).to_string()).unwrap();
+    e.start();
+    // the file is polled, not the daemon: a busy machine may answer late
+    let (sizes, until) = (e.eng().join("folder-sizes.json"), Instant::now() + Duration::from_secs(60));
+    while !sizes.is_file() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&sizes).expect("the job measured the project")).unwrap();
+    assert_eq!(v["projects"][proj.to_string_lossy().as_ref()]["folders"][0]["name"], "tasks/T-7", "{v}");
+    e.stop();
+}

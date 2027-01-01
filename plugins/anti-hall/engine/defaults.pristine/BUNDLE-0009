@@ -1867,7 +1867,7 @@ doc = "How merge readiness names itself in the action log: the feature, its two 
 value = { feature = "merge_ready", notify = "notify", merge = "merge", mistake_reverted = "merged_then_reverted", detail_reverted = "a commit on the base branch reverts the merged pull request", mistake_ci = "base_ci_red_after_merge", detail_ci = "checks of the merge commit failed on the base branch", out_of_scope = "not a DevSwarm workspace pull request (github_rt.ready_auto_merge_scope = workspaces)", live_recheck_failed = "a ready condition no longer held at the live re-check", head_moved = "the head commit changed since the ready edge" }
 |AH-END
 |AH-ENTRY-0
-guard_rules.toml	49961	f9156503034aa4e064305b5bf1c673022d4e668e26642acd3d5843eaec43b321
+guard_rules.toml	51678	f2bc0f565b4ca168b0733ecaee4019d44b84432a015bccef659f4bc30d203813
 [guard_rules.rules]
 doc = "Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test."
 value = [
@@ -1931,6 +1931,8 @@ value = [
   { id = "ctxbudget.hb", setting = "", tier = "skill", source = "ctxbudget.hb_what" },
   { id = "devswarm_role.pg_warning", setting = "devswarm.childRole", tier = "skill", source = "devswarm_role.pg_warning_what" },
   { id = "disk_watch.msg", setting = "diskWatch.enabled", tier = "skill", source = "disk_watch.msg_what" },
+  { id = "disk_watch.folder", setting = "diskWatch.folderWatch", tier = "skill", source = "disk_watch.folder_msg_what" },
+  { id = "disk_watch.folder_block", setting = "diskWatch.folderBlock", tier = "skill", source = "disk_watch.folder_block_what" },
   { id = "git.launcher", setting = "", tier = "skill", source = "git.msg_launcher" },
   { id = "git.repo_blocked", setting = "", tier = "skill", source = "git.msg_repo_blocked" },
   { id = "git.script_blocked", setting = "", tier = "skill", source = "git.msg_script_blocked" },
@@ -2094,6 +2096,8 @@ value = [
   { id = "orchestration.split_first", enforced = false, setting = "", tier = "essential", source = "guard_rules.msg_split_first" },
   { id = "orchestration.delivery", enforced = false, setting = "", tier = "essential", source = "guard_rules.msg_delivery" },
   { id = "write.no_heredoc", enforced = false, setting = "", tier = "essential", source = "guard_rules.msg_no_heredoc" },
+  { id = "records.notes_only", enforced = false, setting = "", tier = "essential", source = "guard_rules.msg_records" },
+  { id = "cleanup.own_mess", enforced = false, setting = "", tier = "essential", source = "guard_rules.msg_cleanup" },
   { id = "tasklist_guard.no_tasks", setting = "guards.tasklistGuard", tier = "essential", source = "tasklist_guard.what_no_tasks" },
   { id = "tasklist_guard.stalled", setting = "", tier = "skill", source = "tasklist_guard.what_stalled" },
   { id = "tasklist_guard.progress", setting = "", tier = "skill", source = "tasklist_guard.what_progress" },
@@ -2387,6 +2391,14 @@ value = { what = "delivery done out of order or without handing on what is known
 [guard_rules.msg_no_heredoc]
 doc = "Rule text: files are written with the edit tools, never a Bash heredoc. The git guard and the command guard read a heredoc body as shell, so a heredoc that writes a handover, ledger or progress file is blocked or misread."
 value = { what = "a file written through a Bash heredoc.", why = "The guards scan the heredoc body as shell, so file content gets blocked or misread.", instead = "write the file with the Write or Edit tool, history-ledger entries included.", digest = "Write files with the edit tools, never a Bash heredoc." }
+
+[guard_rules.msg_records]
+doc = "Rule text (owner, 2027-01-01): what belongs in a project's `.anti-hall` folder. An instruction only; the refusal disk_watch.folder_block stops a copy only once the folder is above diskWatch.folderBlockGb."
+value = { what = "a copy of work kept in `.anti-hall`.", why = "Whole workspaces, apps and recordings copied there fill the disk, and nothing removes them.", instead = "keep notes and patches only: no apps, builds, dependencies, recordings, device backups or whole workspaces.", digest = "Keep only notes and patches in .anti-hall: no apps, builds, dependencies, recordings, device backups or whole workspaces." }
+
+[guard_rules.msg_cleanup]
+doc = "Rule text (owner, 2027-01-01): whoever makes the mess cleans it up. An instruction only, no check blocks it."
+value = { what = "build output, simulators, worktrees, clones or temporary files left behind when the work ends.", why = "Nobody else knows whether they are still needed, so they pile up.", instead = "remove what you created before you report done, and only that; say what stays and why.", digest = "When the work ends, remove the build output, simulators, worktrees, clones and temporary files you created, and only those." }
 
 [guard_rules.no_step_allow]
 doc = "Ratchet for the clear-step lint (#538): the ids of registered non-off rules that have no instead text today. The list may only shrink: a new rule needs an instead (the step that clears the block), and an id that gains one must be removed here (guard_rules.problem_stale_allow)."

@@ -4412,7 +4412,7 @@ doc = "Unread-inbox advisories not repeated, by kind (child, own): the unread se
 value = { kind = "counter", unit = "advisories", labels = ["kind"] }
 |AH-END
 |AH-ENTRY-0
-workspace_reuse.toml	11949	ac9a258d78b5e01eeb67bc09f53e773b0d5a1cae46833d4a08721ff1d7ece7df
+workspace_reuse.toml	12023	a079cb2d7697473f9b955c3abc7d9e82f2e4013b4a528cd6da16ddaecb986d4e
 # ah-engine shipped defaults for the "workspace-reuse-guard" check (GH #1129): PreToolUse on Bash. A Primary never reuses a workspace
 # once its task is done: a send that carries new work to a workspace whose task is done and merged (or that is archived) is held, and
 # the order says to close it and start a fresh one. Consolidating related tasks into one workspace BEFORE it is done is allowed, a reply to
@@ -4643,5 +4643,5 @@ value = "archived"
 
 [workspace_reuse.msg_block_instead]
 doc = "The action line of a hold ({prefix}: the answer prefix): the order to close the finished workspace and start a fresh one. Related tasks are consolidated into one workspace before it is done, never after."
-value = "close it (archive it; it is clean and pushed), then start a fresh workspace for the new task. To add related work, do it before the workspace reports done. A reply to a question it asked is still allowed: start the message with {prefix} (or ask a short question ending in ?)."
+value = "close it (archive it; it is clean and pushed; keep only notes and patches in .anti-hall, never a copy of the workspace), then start a fresh workspace for the new task. To add related work, do it before the workspace reports done. A reply to a question it asked is still allowed: start the message with {prefix} (or ask a short question ending in ?)."
 |AH-END

@@ -3256,7 +3256,7 @@ doc = "Whole daemon stderr message for the harmless duplicate startup."
 value = '^ah-engine daemon already running for socket .+; exiting(?: \(holder pid [^)]+\))?$'
 |AH-END
 |AH-ENTRY-0
-disk_watch.toml	13047	52198c9206af91e3c357f7d846d3efec3440322d63c03b0abecfd290e9c62b3d
+disk_watch.toml	25057	74d83c1e31fff08d59b40d1b4cf28b0dff95c512191fa86d33fc922f0764c103
 # ah-engine shipped defaults for the disk watch: a soft warning when the volumes Claude sessions write to run low on free space
 # (docs/AH-ENGINE.md, "Process watch"). Format: see the header of engine.toml. It never deletes anything. At the critical floor a
 # PreToolUse advisory warns before heavy commands; blocking them is an opt-in setting.
@@ -3463,4 +3463,215 @@ min = 0
 [disk_watch.tmp_sweep_prefixes]
 doc = "Name prefixes of the engine's own temp-directory entries (its test scratch directories and the status verb's scratch) that the start-up sweep may remove once older than disk_watch.tmp_sweep_max_age_s. An entry that matches none is never touched."
 value = ["ah-script-", "ah-reblock-", "ah-golden-", "ah-arrival-", "ah-jev-shared-", "ahd-", "ah-ingest-status-", "antihall-judge-", "ah-hostd-"]
+
+# ---- the size of a project's .anti-hall folder (procwatch::folder, the `folder_size` job, engine/logic/procwatch-advisory.js) ----
+# A chat's session start and prompts register its project; the job measures the registered ones in a low-priority process; the
+# advisory reads the result. A hook never measures. Nothing is ever deleted.
+
+[cmd.folder-size]
+doc = "Measure the `.anti-hall` folder of the projects in use when due (the scheduled job runs it); `--project DIR` measures that one now. Deletes nothing."
+value = { args = "run [--project DIR]", read_only = false, status = "implemented" }
+
+[job.folder_size]
+doc = "Measure the `.anti-hall` folder of each project in use, once per diskWatch.folderEverySeconds: a low-priority `ah-engine folder-size run` subprocess, started only when a project is due. timeout_ms is above disk_watch.folder_max_per_run times diskWatch.folderBudgetSeconds. Off when disk_watch.folder_job_ms is 0."
+value = { cpu_periods = 2, kind = "engine", action = "folder_size", every_key = "disk_watch.folder_job_ms", jitter_ms = 30000, timeout_ms = 600000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 600000, catch_up = "skip", persist = false }
+
+[disk_watch.folder_job_ms]
+doc = "How often the folder_size job looks whether a project is due; 0 turns it off."
+value = 600000
+env = "AH_ENGINE_FOLDER_SIZE_MS"
+unit = "ms"
+
+[disk_watch.sw_folder]
+doc = "Switch diskWatch.folderWatch (default on): measure the `.anti-hall` folder of each project in use and warn, and refuse copies into it, when it is too big. Nothing is ever deleted."
+value = { section = "diskWatch", key = "folderWatch", env = "ANTIHALL_DISK_WATCH_FOLDER", aliases = [], option = "", default = true }
+
+[disk_watch.num_folder_warn_gb]
+doc = "Warn when a project's `.anti-hall` holds more than this many GB (diskWatch.folderWarnGb; 0 = not used)."
+value = { section = "diskWatch", key = "folderWarnGb", env = "ANTIHALL_DISK_WATCH_FOLDER_WARN_GB", aliases = [], option = "", default = 5, min = 0 }
+
+[disk_watch.num_folder_part_gb]
+doc = "Warn when one folder inside a project's `.anti-hall` (a day, a task, a session) holds more than this many GB (diskWatch.folderPartWarnGb; 0 = not used)."
+value = { section = "diskWatch", key = "folderPartWarnGb", env = "ANTIHALL_DISK_WATCH_FOLDER_PART_WARN_GB", aliases = [], option = "", default = 1, min = 0 }
+
+[disk_watch.sw_folder_block]
+doc = "Switch diskWatch.folderBlock (default on): above diskWatch.folderBlockGb, refuse disk_watch.folder_commands that write into that `.anti-hall`."
+value = { section = "diskWatch", key = "folderBlock", env = "ANTIHALL_DISK_WATCH_FOLDER_BLOCK", aliases = [], option = "", default = true }
+
+[disk_watch.num_folder_block_gb]
+doc = "The size in GB of a project's `.anti-hall` above which copies into it are refused (diskWatch.folderBlockGb; 0 = never)."
+value = { section = "diskWatch", key = "folderBlockGb", env = "ANTIHALL_DISK_WATCH_FOLDER_BLOCK_GB", aliases = [], option = "", default = 10, min = 0 }
+
+[disk_watch.num_folder_every_s]
+doc = "Time between two measurements of one project's `.anti-hall` (diskWatch.folderEverySeconds)."
+value = { section = "diskWatch", key = "folderEverySeconds", env = "ANTIHALL_DISK_WATCH_FOLDER_EVERY_S", aliases = [], option = "", default = 86400, min = 0 }
+
+[disk_watch.num_folder_recheck_s]
+doc = "Time between two measurements while the last total was above diskWatch.folderWarnGb or diskWatch.folderBlockGb, and after a scan that ran out of time or was stopped (diskWatch.folderRecheckSeconds): a folder that was cleaned is seen soon, and one that grows fast too."
+value = { section = "diskWatch", key = "folderRecheckSeconds", env = "ANTIHALL_DISK_WATCH_FOLDER_RECHECK_S", aliases = [], option = "", default = 3600, min = 0 }
+
+[disk_watch.num_folder_max_age_s]
+doc = "A measurement older than this refuses nothing (diskWatch.folderMaxAgeSeconds). Keep it above diskWatch.folderRecheckSeconds."
+value = { section = "diskWatch", key = "folderMaxAgeSeconds", env = "ANTIHALL_DISK_WATCH_FOLDER_MAX_AGE_S", aliases = [], option = "", default = 10800, min = 0 }
+
+[disk_watch.num_folder_repeat_s]
+doc = "Least time before one session is warned about the same folder again at the same level (diskWatch.folderRepeatSeconds)."
+value = { section = "diskWatch", key = "folderRepeatSeconds", env = "ANTIHALL_DISK_WATCH_FOLDER_REPEAT_S", aliases = [], option = "", default = 86400, min = 0 }
+
+[disk_watch.num_folder_budget_s]
+doc = "Longest one project's measurement runs (diskWatch.folderBudgetSeconds); past it the size is 'at least'."
+value = { section = "diskWatch", key = "folderBudgetSeconds", env = "ANTIHALL_DISK_WATCH_FOLDER_BUDGET_S", aliases = [], option = "", default = 150, min = 1 }
+
+[disk_watch.folder_name]
+doc = "The folder of a project that is measured."
+value = ".anti-hall"
+
+[disk_watch.folder_projects_file]
+doc = "The registry of projects in use, relative to the engine's state directory: project root to the time a session was last seen in it."
+value = "folder-projects.json"
+
+[disk_watch.folder_sizes_file]
+doc = "The measurements, relative to the engine's state directory."
+value = "folder-sizes.json"
+
+[disk_watch.folder_seen_every_s]
+doc = "A registered project is re-recorded at most this often."
+value = 3600
+unit = "s"
+
+[disk_watch.folder_active_s]
+doc = "A project with no session for this long is no longer measured."
+value = 604800
+unit = "s"
+
+[disk_watch.folder_max_projects]
+doc = "Most projects the registry keeps, the most recently seen first."
+value = 100
+min = 1
+
+[disk_watch.folder_max_per_run]
+doc = "Most projects one run measures, the longest unmeasured first."
+value = 3
+min = 1
+
+[disk_watch.folder_use_runs]
+doc = "How many times diskWatch.folderEverySeconds a measurement is used for the warning, and how long a larger known size is kept when a later scan runs out of time and found less."
+value = 2
+min = 1
+
+[disk_watch.folder_nice]
+doc = "Priority the measuring process lowers itself by (nice). The macOS background class is not used: it held the scan of a large folder back so far that it never finished."
+value = 19
+min = 0
+max = 20
+
+[disk_watch.folder_depth]
+doc = "How many levels below `.anti-hall` a folder is measured on its own (2: `tasks/T-7`, `progress/<day>`)."
+value = 2
+min = 1
+
+[disk_watch.folder_top]
+doc = "The most folders a warning or a refusal names."
+value = 5
+min = 1
+
+[disk_watch.folder_sub_run]
+doc = "The subcommand of `folder-size` that measures."
+value = "run"
+
+[disk_watch.folder_project_flag]
+doc = "The flag of `folder-size run` that names one project to measure now."
+value = "--project"
+
+[disk_watch.folder_msg_usage]
+doc = "The usage line of `folder-size`."
+value = "usage: ah-engine folder-size run [--project DIR]"
+
+[disk_watch.folder_msg_none]
+doc = "Printed when `--project` names a directory without an `.anti-hall` folder. Placeholder: {dir}."
+value = "{dir} has no .anti-hall folder to measure"
+
+[disk_watch.folder_msg_home]
+doc = "Printed when `--project` names the home folder. Placeholder: {dir}."
+value = "{dir} is the home folder: its .anti-hall belongs to the engine, not to a project, and is not measured here"
+
+[disk_watch.folder_msg_write]
+doc = "Printed when the measurements could not be saved."
+value = "the measured sizes could not be saved"
+
+[disk_watch.folder_loose_name]
+doc = "How files that lie directly in `.anti-hall` are named in the list of folders."
+value = "(loose files)"
+
+[disk_watch.folder_commands]
+doc = "The commands refused when they write into an `.anti-hall` above diskWatch.folderBlockGb (program names)."
+value = ["cp", "mv", "rsync", "ditto", "tar"]
+
+[disk_watch.folder_move_commands]
+doc = "The disk_watch.folder_commands that move: only their destination is judged, and a move inside the same `.anti-hall` passes."
+value = ["mv"]
+
+[disk_watch.folder_dir_opt_res]
+doc = "Regular expressions, by command, of an option that names the destination folder in a form the shell reader does not split (`mv -t DIR file`, `cp -Rt DIR file`, `cp -tDIR file`): it would take a source for the destination, so the command passes."
+value = { cp = '^-(?:[A-Za-su-z]+t.*|t.+)$', mv = '^(-[A-Za-z]*t.*|--target-directory(=.*)?)$' }
+
+[disk_watch.folder_value_opt_res]
+doc = "Regular expressions, by command, of an option whose next word is its value. When that value is the last word (`rsync -a src dst --exclude x`) it is not the destination, so the command passes."
+value = { cp = '^(?:-[A-Za-z]*S|--suffix)$', mv = '^(?:-[A-Za-z]*S|--suffix)$', rsync = '^(?:-[A-Za-z]*[efBTM@]|--(?:exclude|include|exclude-from|include-from|filter|files-from|rsh|rsync-path|remote-option|backup-dir|suffix|temp-dir|partial-dir|compare-dest|copy-dest|link-dest|log-file|log-file-format|out-format|max-size|min-size|max-delete|max-alloc|block-size|bwlimit|timeout|contimeout|port|address|sockopts|password-file|early-input|chmod|chown|usermap|groupmap|copy-as|info|debug|stderr|outbuf|modify-window|compress-level|compress-choice|zl|zc|checksum-choice|cc|checksum-seed|skip-compress|iconv|protocol|stop-after|stop-at|write-batch|only-write-batch|read-batch))$' }
+
+[disk_watch.folder_archive_commands]
+doc = "The disk_watch.folder_commands that write an archive: output sent to a file by a redirect, and an extraction into the working directory, count as a write too."
+value = ["tar"]
+
+[disk_watch.folder_archive_extract_re]
+doc = "Regular expression of the word that makes an archive command extract (`-xzf`, `xf` as the first word, `--extract`). Only an extraction without a named folder writes into the working directory; a create whose archive cannot be named passes."
+value = '^(?:-?[A-Zabd-qsv-z]*x[A-Zabd-qsv-z]*|--extract|--get)$'
+
+[disk_watch.folder_archive_stdout]
+doc = "The word by which an archive command names the terminal as its archive."
+value = "-"
+
+[disk_watch.folder_archive_dir_re]
+doc = "Regular expression of an archive command's word that names a folder in a form the shell reader does not split (`-CDIR`, `--directory=DIR`, `--one-top-level=DIR`): the command then passes."
+value = '^(-C|--directory|--one-top-level)'
+
+[disk_watch.folder_free_re]
+doc = "Regular expression of a file that may always be copied in (notes and patches)."
+value = '\.(?:md|patch|diff)$'
+
+[disk_watch.folder_msg_least]
+doc = "Before a size whose measurement ran out of time."
+value = "at least "
+
+[disk_watch.folder_msg_item]
+doc = "One folder in a list; {name} its path inside `.anti-hall`, {size}."
+value = "{name} ({size})"
+
+[disk_watch.folder_msg_what]
+doc = "Warning; {dir} the folder, {size} its size, {list} the largest folders in it."
+value = "{dir} is too big: {size}. Largest: {list}."
+
+[disk_watch.folder_msg_why]
+doc = "Why it matters."
+value = "It is for notes and patches, not copies of work."
+
+[disk_watch.folder_msg_instead]
+doc = "What to do and who does it."
+value = "Whoever put a folder there removes it (the task, day or session in its name says who); if that chat is gone, the project's lead checks what it holds and asks the owner before deleting. Nothing was deleted."
+
+[disk_watch.folder_block_what]
+doc = "Refusal; {dir}, {size}, {limit} (GB), {list}."
+value = "this copy into {dir} is refused: it holds {size}, over the {limit} GB limit. Largest: {list}."
+
+[disk_watch.folder_block_why]
+doc = "Why the copy is refused."
+value = "The folder is for notes and patches. Whole copies kept there fill the disk, and nothing removes them."
+
+[disk_watch.folder_msg_inside]
+doc = "Added before the reason when the session works in a checkout that lies inside the folder; {clone} that checkout."
+value = "{clone} lies in that folder, so every copy into it counts."
+
+[disk_watch.folder_block_instead]
+doc = "What to do instead of the refused copy; {root} the project, shell-quoted."
+value = "Keep the copy outside .anti-hall, or keep only the .md, .patch and .diff files. Moving things out (a clone too) and deleting your own still work. The size is measured again within the hour; after a clean-up the main chat can do it at once: ah-engine folder-size run --project {root}"
 |AH-END

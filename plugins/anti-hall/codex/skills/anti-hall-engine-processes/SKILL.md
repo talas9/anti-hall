@@ -12,6 +12,7 @@ Leftover processes, runaway CPU or memory, low disk.
 | Verb | What it does | Roles |
 |---|---|---|
 | `ah-engine proc` | `<list\|status\|stop\|restart> [<pid>] [--confirmed] [--json]` Dashboard process actions by pid, audited: `list` shows the engine family's records (the wake... | main, codex, workspace, subagent |
+| `ah-engine folder-size` | `run [--project DIR]` Measure the `.anti-hall` folder of the projects in use when due (the scheduled job runs it);... | main, codex |
 
 ## Guards
 
@@ -58,10 +59,20 @@ Leftover processes, runaway CPU or memory, low disk.
 - `diskWatch.cooldownSeconds` = 1800: Least seconds before the same level is warned about again (a worse level always is)
 - `diskWatch.criticalGb` = 5: Critical below this many GB free (0 = not used)
 - `diskWatch.criticalPercent` = 3: Critical below this percent free (0 = not used)
+- `diskWatch.folderBlockGb` = 10: Refuse copies into a project's .anti-hall folder above this many GB (0 = never)
+- `diskWatch.folderBudgetSeconds` = 150: Seconds one measurement may run; past it the size is reported as 'at least'
+- `diskWatch.folderEverySeconds` = 86400: Seconds between two measurements of one project's .anti-hall folder
+- `diskWatch.folderMaxAgeSeconds` = 10800: A measurement older than this many seconds refuses nothing; keep it above...
+- `diskWatch.folderPartWarnGb` = 1: Warn when one folder inside .anti-hall (a day, a task) holds more than this many GB (0 = not used)
+- `diskWatch.folderRecheckSeconds` = 3600: Seconds between two measurements while the folder is above its warn or block size
+- `diskWatch.folderRepeatSeconds` = 86400: Seconds before a session is warned about the same .anti-hall folder again
+- `diskWatch.folderWarnGb` = 5: Warn when a project's .anti-hall folder holds more than this many GB (0 = not used)
 - `diskWatch.quietSeconds` = 3600: Quiet window (seconds) after a low-disk-space warning was shown: no warning again inside it...
 - `diskWatch.repeatDropGb` = 5: Free space (GB) a low volume must lose since its last warning for the same level to warn again
 - `diskWatch.repeatSeconds` = 21600: Reminder floor (seconds): an unchanged low-space warning is shown again after this long; 0 =...
 - `diskWatch.enabled` = true: disk-watch: warn (SessionStart/UserPromptSubmit) when the project, HOME or temp volume is below...
+- `diskWatch.folderWatch` = true: Measure each project's .anti-hall folder once a day in the background and warn when it is too big
+- `diskWatch.folderBlock` = true: Above diskWatch.folderBlockGb, refuse cp, mv, rsync, ditto and tar that write into that...
 - `diskWatch.repeatOnChangeOnly` = true: TOKEN SAVINGS: show the low-disk-space warning again only when a volume's level changed, its...
 - `diskWatch.warnGb` = 20: Warn below this many GB free (0 = not used)
 - `diskWatch.warnPercent` = 10: Warn below this percent free (0 = not used)

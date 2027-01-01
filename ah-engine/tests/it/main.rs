@@ -85,6 +85,7 @@ mod fail_closed_matrix;
 mod fake_orca_runtime;
 mod fingerprint;
 mod flip_parity;
+mod folder_size;
 mod funnel_model;
 mod ghrt_advisory;
 mod gitcache_parity;
