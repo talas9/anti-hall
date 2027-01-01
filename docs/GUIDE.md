@@ -68,7 +68,7 @@ The main guards. Every one can be switched off with its setting (`/anti-hall:set
 | `edit-guard` | The main session editing files outside its own plan/state/handover files | Edits go through a helper that can be checked | `safety.editGuard`; skip name `edit-guard` |
 | `swarm-guard` | Agent spawns past the spawn-rate cap or under critical memory pressure | Prevents a fork-bomb of agents overloading the machine | `safety.swarmGuard`; skip name `swarm-guard` |
 | `api-guard` | Written code that calls a standard-library or built-in API that does not exist | Catches invented functions before they land | `guards.apiGuard`; skip name `api-guard` |
-| `speculation-guard` | A turn that ends on unverified, hedged claims | Claims need evidence, not "probably" | `guards.speculationGuard`; skip name `speculation-guard` |
+| `speculation-guard` | Logs unverified, hedged claims | Claims need evidence, not "probably" | `guards.speculationGuard`; skip name `speculation-guard` |
 | `output-verify-guard` | Unverified completion claims | "Done" needs a check that was actually run | `guards.outputVerifyGuard` |
 | `chain-of-command-guard` | A new workspace for work a live lane is already doing, and the Primary's own edits inside that lane's checkout | One lead owns a job until it is done | `guards.chainOfCommand`; skip name `chain-of-command-guard` |
 | `task-guard` / `tasklist-guard` | Stopping while tracked tasks are open (a note by default, silent in Orca chat); multi-step work with no task list or progress file | Stops half-finished work being reported as finished | `guards.taskGuard` / `guards.tasklistGuard`; skip names `task-guard` / `tasklist-guard` |
@@ -105,7 +105,7 @@ False positives that were fixed are listed in the [CHANGELOG](../CHANGELOG.md). 
 - **Heredocs and indirect runs in `git-guard`.** A heredoc written to a prose/data file (`.md`, `.txt`, ...) or used as a commit, tag or PR body is treated as data and not scanned as commands, provided every git/gh beside it uses only a short flag allowlist. Commands run through `xargs`, `parallel`, `find -exec`, `flock` and wrappers such as `stdbuf` or `setsid` get the same checks as a direct run. Still not covered: a subcommand that comes only from stdin (`cat f | xargs git`) cannot be seen, and `git reset --hard` has no rule. A script written by a heredoc is still scanned, even when it is never run.
 - **Commit messages.** A message taken from an existing commit (`-C`, `--amend --no-edit`, a template) is checked before the commit. A message written in an editor, or changed by a `commit-msg` hook, does not exist yet at that point; it is audited after the commit, so the commit is not blocked.
 - **Shell writes.** Writes made through the shell (`cat >`, `tee`, `sed -i` and similar) reach `edit-guard`, `api-guard` and `ship-it-guard`. Some forms still fail open: a variable or glob as the target, `dd`, `install` and `rsync`, and scripts that write when they run.
-- **`speculation-guard` is lexical.** It catches hedge words. It does not catch a confident claim with no hedge word. Two opt-in checks target that gap; see the next subsection. Both are off by default.
+- **`speculation-guard` logs hedge words by default.** Its lexical scan misses confident claims with no hedge word. Two opt-in checks target that gap; see the next subsection. Both are off by default.
 - **Prompt text alone does not reduce fabrication.** The verify-first eval found no net fabrication reduction from the prompt alone in four runs ([tools/eval/README.md](../tools/eval/README.md)). The guards' blocking is covered by unit tests, not by that eval.
 - **Advisory noise.** Replaying 5,828 real root-cause nudges from 30 days of transcripts, 3,438 still fire after the filter. `output-verify-guard` fires at most once per turn for the same signals. Both can still be wrong; use the switches above.
 - **Codex.** `edit-guard`, `api-guard` and `ship-it-guard` cover `apply_patch` edits and shell writes on Codex 0.134 or later. The fail-open shell forms above apply there too. See the [Codex port notes](../plugins/anti-hall/codex/README.md).
@@ -469,7 +469,7 @@ safety guard is never left silently disabled.
 > reason in registration order. `task-guard` is registered **first** because open-task discipline
 > is higher-stakes, so its reason comes first.
 > Each is capped (task-guard caps at `MAX_BLOCKS`;
-> speculation-guard blocks once per distinct speculative message hash; speculation-judge
+> speculation-guard in block mode holds once per distinct speculative message hash; speculation-judge
 > blocks once per distinct message hash; `tasklist-guard` has its own independent block cap
 > — `MAX_BLOCKS=3` cumulative per session — so it never compounds with `task-guard`), so the
 > others surface on subsequent Stops.
@@ -478,24 +478,23 @@ safety guard is never left silently disabled.
 
 ### speculation-guard
 
-`speculation-guard.js` (Stop) provides **lexical enforcement** of the no-speculation
-Iron Law at the output boundary — after the model has already produced a reply.
+`speculation-guard.js` checks the final reply on Claude and Codex. It logs unsupported
+hedges and optional Jev hits by default. The verify-first instruction still applies.
+See [Checking claims](features/guards.md#checking-claims) for the separate modes,
+counters and the Claude-only hold after a failed push.
 
 **How it works:**
 
-1. Reads `transcript_path` from stdin, parses the JSONL, and extracts the **last
-   assistant message** (all text content blocks concatenated).
+1. Reads `last_assistant_message` or falls back to the last assistant text in the transcript.
 2. Scans for **speculation markers** (case-insensitive, word-boundary):
    `very plausibly`, `plausibly`, `presumably`, `I suspect`, `my guess`, `I'd guess`,
    `I bet`, `likely`, `probably`, `must be`, `should be` (but not `should I`),
    `seems to be`, `appears to be`, `I think it's`, `my hunch`.
-3. Suppresses the block if the **same message** also contains an evidence/uncertainty
+3. Suppresses the word match if the **same message** also contains an evidence/uncertainty
    **acknowledgment**: `verified`, `I don't know`, `haven't checked`, `not verified`,
    `unverified`, `let me verify`, `I'll check`, `I will check`, `need to confirm`,
    `to confirm`, a `file.ext:line` citation, `running`, `per the data`, `the data shows`.
-   This allows honest hedging ("I haven't checked, but it might be X — let me verify")
-   while blocking silent inference-as-fact.
-4. **Block-once / loop-safe:** hashes the last message text; stores the blocked hash
+4. **In block mode only**, stores the blocked message hash
    in `~/.anti-hall/speculation-guard-state-<session>.json`. If the same message hash
    was already blocked (nothing changed between Stops), skips the block — the model
    was nudged once and had a chance to respond. Never wedges.
@@ -541,7 +540,7 @@ synthetic numbers as a regression floor, not a field estimate.
 | Tier | Component | On by default | Mechanism | Cost / latency |
 |---|---|---|---|---|
 | 1 | `verify-first-full.js` + `verify-first-orch.js` | Always-on | Protocol injection (SessionStart): names every rationalization bypass including confident inference-as-fact and hedge-word speculation. | Zero (no API call; text injection only). |
-| 2 | `speculation-guard.js` | On by default | Lexical Stop hook: scans for 15 hedge-word markers, suppresses when acknowledgment present. Catches hedged speculation. Cannot catch confident inference-as-fact with no hedge word. | Zero (pure Node, no API call). |
+| 2 | `speculation-guard.js` | On by default | Lexical Stop hook: logs unsupported hedge words by default, scans for 15 hedge-word markers, suppresses when acknowledgment present. Catches hedged speculation. Cannot catch confident inference-as-fact with no hedge word. | Zero (pure Node, no API call). |
 | 2b | `speculation-guard.js` with `guards.inferenceCheck` | OPT-IN (off by default) | Deterministic: a causal claim whose stated cause no tool evidence in the transcript window mentions. | Zero (pure Node, no API call). |
 | 3 | `speculation-judge.js` | OPT-IN (off by default) | Semantic Stop hook: an LLM judge, given the reply, the user's request and the session's tool evidence, decides whether the reply asserts an unverified fact with no hedge word and no acknowledgment. Catches the gap Tier 2 misses. | `api` backend: ~$0.0001-0.001 per turn + ~1-3 s (estimate), needs `anthropic_api_key`. `cli` backend: no key, your Claude login's usage, ~5-6 s (measured). |
 
@@ -628,8 +627,9 @@ typed yes/no classifier, not a reasoning model) first. **Default OFF.** Enable w
 
 Text sent to the gateway (prompt, last assistant message, commit/PR text, test output) is passed through a best-effort redactor first: text matching known token shapes (API keys, Bearer tokens, `password=` style assignments, PEM blocks, JWTs, URL credentials, emails, long token-like runs) is replaced with `[REDACTED...]` placeholders. Redaction is best-effort, not a guarantee.
 
-or `ANTIHALL_JEV=1` (env). `ANTIHALL_JEV=0` always force-disables. Only a confident
-"speculative" answer blocks on Jev's word alone; a "grounded" answer, low confidence, or
+or `ANTIHALL_JEV=1` (env). `ANTIHALL_JEV=0` always force-disables. A confident
+"speculative" answer is logged by default and can hold the reply with `speculation_guard.mode_jev = "block"`.
+A "grounded" answer, low confidence, or
 any Jev failure (no key, timeout, HTTP error, bad response) falls back to the regex check
 unchanged. Disabled (the default), the guard behaves exactly as the regex-only hook.
 Details: **[docs/KB-jev-classifier.md](./KB-jev-classifier.md)**.
@@ -1114,7 +1114,7 @@ Moved from plugins/anti-hall/README.md "Features" (v0.107.0 doc sweep).
 | `jev-weekly-scorecard.js` | SessionStart | Once-a-week, advisory nudge pointing at `/anti-hall:jev` when the 7-day `jev report` shows an integration has earned a KEEP or REMOVE verdict but its `jev.json` mode has not been promoted/demoted to match. Never changes a mode itself (read-only). Silent when Jev is off, `weeklyNotice` is false (default true), the session is a DevSwarm child, or the weekly latch (`~/.anti-hall/state/jev-weekly-notice.json`) shows a check within 7 days. |
 | `emit-dedupe-reset.js` | SessionStart | **New in 0.103.0.** Writes a per-session reset marker on every SessionStart source (startup/resume/`/clear`/compaction) so `emit-dedupe`'s UserPromptSubmit suppression re-emits blocks the fresh context lost, instead of treating them as already-seen. State-only, no context injected, fail-open. Registered on both the Claude plugin and the Codex port. |
 | `task-lifecycle-log.js` | TaskCreated + TaskCompleted | Log-only: appends one line per task-lifecycle event to `.anti-hall/history/<date>/<session-id>.md` and maintains `.anti-hall/history/INDEX.md`, reusing `session-history-index.js`'s idempotent append helper (the same one `tasklist-guard.js` calls). No matcher, no evidence gate, never blocks, no context injected, fail-open. Claude-only — Codex's hook runtime does not expose these events (see `codex/README.md`). |
-| `speculation-guard.js` | Stop | Blocks once when the reply being stopped (payload `last_assistant_message`, transcript tail as fallback) contains hedge-word speculation without an evidence/uncertainty acknowledgment. Always-on (lexical, Tier 2). |
+| `speculation-guard.js` | Stop | Logs a hit by default when the reply being stopped (payload `last_assistant_message`, transcript tail as fallback) contains hedge-word speculation without an evidence/uncertainty acknowledgment. Always-on (lexical, Tier 2). |
 | `speculation-judge.js` | Stop | OPT-IN semantic judge (judges the reply being stopped: payload `last_assistant_message`, transcript tail as fallback): calls an LLM to catch confident inference-as-fact with no hedge word. Off by default; enabled by the `jev.semanticJudge` setting or `ANTIHALL_SEMANTIC_JUDGE=1`. |
 | `claim-ledger.js` | Stop | **new in 0.100.0.** LEDGER-ONLY deterministic cross-check: records checkable tokens in the reply being stopped (payload `last_assistant_message`; when the transcript lags behind it, the transcript's last message counts as evidence; transcript tail as fallback) (counts, SHAs, `task N of`, `N days ago`, no-tool "still running") that never appeared in the session's tool output / hook context, to `~/.anti-hall/claim-ledger/<session>.jsonl`. Never blocks; measures the false-positive rate before any blocking tier is enabled. |
 | `codex-nudge.js` | Stop (advisory) | Nudges once/session for an independent Codex second-opinion review when substantial code shipped with no Codex review; off-switch ANTIHALL_CODEX_NUDGE=off. |
@@ -1435,7 +1435,7 @@ Derived from the settings schema; if a row disagrees with `settings show --all`,
 | `guards.mergeSidePickAdvisory` adv | `true` | `ANTIHALL_MERGE_SIDE_PICK_ADVISORY` | merge-side-pick (PostToolUse + PreToolUse Bash, Claude + Codex): advisory on a push when a conflict was resolved by taking one side wholesale (`--ours`/`--theirs`, `-X ours|theirs`, `-s ours`) and no test run (npm test, node --test, pytest, go/cargo test, ...) followed in this session. Never blocks. |
 | `guards.modelRoutingDeployFloor` | `sonnet` (sonnet/opus/off) | `ANTIHALL_MODEL_ROUTING_DEPLOY_FLOOR` | model-routing-guard floor for deploy/migration/rollback/production/secret/credential-shaped spawns: at or above the floor the spawn is never blocked; below it (or with no explicit model) it gets an advisory to use at least the floor. off restores the plain routing table. |
 | `guards.apiGuard` | `true` | — | api-guard (PreToolUse Write/Edit): block fabricated stdlib/builtin APIs in written code. |
-| `guards.speculationGuard` | `true` | — | speculation-guard (Stop): block a turn that ends on unverified hedged claims. |
+| `guards.speculationGuard` | `true` | — | speculation-guard (Stop) checks unverified hedged claims and logs hits by default. |
 | `guards.inferenceCheck` adv | `false` | `ANTIHALL_INFERENCE_CHECK` | speculation-guard (Stop): also block, once per reply, a confident causal claim with no hedge word ("caused by", "the root cause is", "because", "is due to", "stems from", "this means", "the culprit is", "that's why") when no tool output, observation-tool input (a command, a path, a search pattern), pasted fenced block or task notification in the last 1 MB of the transcript mentions the stated cause. Default off: 100% precision / 95% recall on the 84-case synthetic corpus (`tools/eval/inference-bench.js`), but on 3,276 real final replies it flagged 3.8%, mostly design rationale ("X because Y"), so field precision is far below 0.9. See "Unsupported confident inferences" below. |
 | `guards.claimLedger` | `true` | — | claim-ledger (Stop, never blocks): record claims in the last reply that nothing in the session backs. |
 | `guards.taskGuard` | `true` | — | task-guard (Stop): check for tracked tasks still open. It notes them by default and blocks on them only where `task_guard.host_mode` says `block`; its prune and priority-tag holds still block. |

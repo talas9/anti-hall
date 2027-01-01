@@ -1,19 +1,19 @@
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
-#      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
+#      backed by a tool call of THIS turn that could have produced it; a bare assertion is logged by default.
 #   2. pushed is not done: a reply that calls the work done after a push or PR in this turn, with no later look at CI or the merge
-#      state, is held once.
+#      state, is logged by default. A failed push still holds a completion claim.
 # Logic: engine/logic/claim-evidence-guard.js (reads the reply, the engine's evidence walk and the commands of the turn). Every
 # phrase, pattern, number and text is here (D88). Regular expressions are Rust syntax (linear time, no look-around). Codex payloads are
 # not judged: the evidence walk reads Claude transcripts only. The judgement parts (is this claim about the turn's work at all?) are
 # not asked of Jev yet: they ship after the rule has a measured catch rate and noise (#313, #316).
 
 [claim_evidence.sw_claim]
-doc = "Require evidence for factual claims. Switch guards.claimEvidence (default on): off lets a reply assert a check or outcome with no matching tool call this turn."
+doc = "Require evidence for factual claims. Switch guards.claimEvidence (default on): off disables detection of unsupported claims."
 value = { section = "guards", key = "claimEvidence", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE", option = "", default = true }
 
 [claim_evidence.sw_pushed]
-doc = "Pushed work is not done switch. Switch guards.pushedNotDone (default on): off lets a reply call pushed work done without a look at CI or the merge state."
+doc = "Pushed work is not done switch. Switch guards.pushedNotDone (default on): off disables both the unchecked and failed push checks."
 value = { section = "guards", key = "pushedNotDone", type = "boolean", env = "ANTIHALL_PUSHED_NOT_DONE", option = "", default = true }
 
 [claim_evidence.sw_telemetry]
@@ -41,7 +41,7 @@ doc = "Suppressor candidates the claim-evidence guard refused because they do no
 value = { kind = "counter", unit = "candidates", labels = ["reason"] }
 
 [metric.claim_evidence_fired]
-doc = "Replies the claim-evidence guard held or logged (a claim with no matching check, or pushed work called done), by rule (claim, pushed)."
+doc = "Replies the claim-evidence guard held or logged (a claim with no matching check, or pushed work called done), by rule (claim, pushed, push_failed)."
 value = { kind = "counter", unit = "replies", labels = ["rule"] }
 
 [metric.claim_evidence_tool_ok]
@@ -62,10 +62,18 @@ value = "claim-evidence-guard"
 
 [claim_evidence.summary]
 doc = "One-line description of the claim-evidence-guard check in the generated reference."
-value = "Stop (Claude): holds once a reply that claims a result (tests pass, verified, deployed, is fixed) with no matching tool call this turn (guards.claimEvidence), or that calls work done after a push with no look at CI or the merge state (guards.pushedNotDone)."
+value = "Stop (Claude): counts a reply that claims a result (tests pass, verified, deployed, is fixed) with no matching tool call this turn (guards.claimEvidence) or calls pushed work done with no look at CI or the merge state, and holds one that calls work done after a failed push (guards.pushedNotDone). Modes: claim_evidence.mode*."
 
 [claim_evidence.mode]
-doc = "What a hit does: block (the Stop is held once per reply, the reply is asked to run the check or label the claim) or log (the hit is only written to the engine log, for measuring noise before it acts)."
+doc = "What a claim without evidence (rule 1) does: log (default: counted in claim_evidence_fired and written to the engine log with its words, the reply goes through) or block (the Stop is held once per reply, the reply is asked to run the check or label the claim). Log since T-1266: of 400 holds read from 14 days none showed a false claim, and each cost a turn."
+value = "log"
+
+[claim_evidence.mode_pushed]
+doc = "What a reply that calls pushed work done without a look at CI or the merge state (rule 2) does: log (default) or block, as claim_evidence.mode."
+value = "log"
+
+[claim_evidence.mode_push_failed]
+doc = "What a reply that calls work done after the turn's last push failed (rule 2) does: block (default: the work is not on the remote) or log, as claim_evidence.mode."
 value = "block"
 
 [claim_evidence.max_blocks]
@@ -83,7 +91,7 @@ doc = "Prefix of the per-session state file name under the replykit state direct
 value = "claim-evidence-state-"
 
 [claim_evidence.log_kind]
-doc = "Engine log kind written for a hit (block or log mode)."
+doc = "Engine log kind written for a hit, in either mode."
 value = "claim_evidence"
 
 [claim_evidence.ack_res]

@@ -179,6 +179,7 @@ fn a_time_estimate_is_held_with_the_forecast_switch_off() {
         std::fs::write(&tp, format!("{user}\n{assistant}\n")).unwrap();
         let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap()), ("ANTIHALL_SPECULATION_FORECAST", value)]);
         let payload = json!({"session_id":"forecast","last_assistant_message":text,"transcript_path":tp});
+        crate::common::block_reply_checks();
         let got = script::run_forced("speculation-guard", &payload, &json!({}), "Stop", &env).expect("shipped script").expect("script verdict");
         // keep: scratch test directory only
         std::fs::remove_dir_all(home).unwrap();
@@ -225,6 +226,7 @@ fn claim_evidence_labels_are_whole_words() {
         let assistant = json!({"type":"assistant","message":{"role":"assistant","content":text}});
         std::fs::write(&tp, format!("{user}\n{assistant}\n")).unwrap();
         let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
+        crate::common::block_reply_checks();
         let got = script::run_forced("claim-evidence-guard", &json!({"last_assistant_message":text,"transcript_path":tp}), &json!({}), "Stop", &env)
             .expect("shipped script")
             .expect("script verdict");
@@ -310,6 +312,7 @@ fn codex_event_only_stop_reply() {
     let event = json!({"type":"event_msg","payload":{"type":"agent_message","message":"This probably works."}});
     std::fs::write(&tp, format!("{event}\n")).unwrap();
     let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
+    crate::common::block_reply_checks();
     let verdict = script::run_forced("speculation-guard", &json!({"session_id":"event-only","transcript_path":tp}), &json!({}), "Stop", &env)
         .expect("shipped script")
         .expect("script verdict");

@@ -14,6 +14,7 @@ fn blocked(guard: &str, text: &str, n: usize) -> bool {
     let assistant = json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":text}]}});
     std::fs::write(&tp, format!("{user}\n{assistant}\n")).unwrap();
     let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
+    crate::common::block_reply_checks();
     let got = script::run_forced(guard, &json!({"session_id":"relayed","last_assistant_message":text,"transcript_path":tp}), &json!({}), "Stop", &env)
         .expect("shipped script")
         .expect("script verdict");
@@ -184,6 +185,7 @@ fn claim_evidence_accepts_an_engine_version_or_status_call_for_live() {
         let assistant = json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":text}]}});
         std::fs::write(&tp, format!("{user}\n{call}\n{res}\n{assistant}\n")).unwrap();
         let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
+        crate::common::block_reply_checks();
         let got = script::run_forced(
             "claim-evidence-guard",
             &json!({"session_id":"relayed-live","last_assistant_message":text,"transcript_path":tp}),
@@ -240,6 +242,7 @@ fn replay_rows_do_not_displace_the_turns_deploy_check() {
         ];
         std::fs::write(&tp, rows.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
         let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
+        crate::common::block_reply_checks();
         let verdict = script::run_forced(
             "claim-evidence-guard",
             &json!({"session_id":"live-replay","last_assistant_message":text,"transcript_path":tp}),

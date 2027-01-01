@@ -9,7 +9,8 @@
 // payloads (the evidence walk reads Claude transcripts only) and a script failure allow. A claim is judged per sentence: one that
 // is negated, future/conditional, a rule or criterion statement, reported from someone else's words, or labelled honest is not a claim, but only
 // when the suppressor is local to the claim (claim_evidence.suppress reach, reach_label): a second predicate between them ends its reach,
-// an idiom ('once again', 'no doubt') covers nothing, and quote marks alone cover nothing. mode = log writes the hit and allows.
+// an idiom ('once again', 'no doubt') covers nothing, and quote marks alone cover nothing. Each rule has its mode (claim_evidence.mode,
+// mode_pushed, mode_push_failed): log counts the hit and allows, block holds the reply.
 // Every pattern, list, number and text: claim_evidence.toml.
 'use strict';
 
@@ -1642,8 +1643,8 @@ function decide(p) {
     instead = text.render(ah.cfg('claim_evidence.msg_satisfy'), { check: claim.row.check });
   }
   ah.log(ah.cfg('claim_evidence.log_kind'), what);
-  ceCountFired(pushKind !== null ? 'pushed' : 'claim');
-  if (ah.cfg('claim_evidence.mode') !== 'block') return 'allow';
+  ceCountFired(pushKind === 'failed' ? 'push_failed' : pushKind !== null ? 'pushed' : 'claim');
+  if (ah.cfg(pushKind === 'failed' ? 'claim_evidence.mode_push_failed' : pushKind !== null ? 'claim_evidence.mode_pushed' : 'claim_evidence.mode') !== 'block') return 'allow';
 
   // loop safety: the same reply once, a bounded number of holds per owner turn
   var home = ah.env.get(ah.cfg('env.home')) || ah.home();

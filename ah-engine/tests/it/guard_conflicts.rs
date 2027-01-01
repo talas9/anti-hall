@@ -73,6 +73,7 @@ fn a_read_only_lookup_gets_no_deploy_floor_but_a_deploy_still_does() {
 
 fn stop(guard: &str, home: &std::path::Path, tp: &std::path::Path, reply: &str) -> bool {
     let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
+    crate::common::block_reply_checks();
     let got = script::run_forced(guard, &json!({"session_id":"gc","last_assistant_message":reply,"transcript_path":tp}), &json!({}), "Stop", &env)
         .expect("shipped script")
         .expect("script verdict");
@@ -127,6 +128,7 @@ fn helper_evidence_needs_the_runner_line_in_the_helpers_own_bash_result() {
     let d = scratch("helper-off");
     let own2 = helper_transcript_with(&d, "done", Some("=== 3101 passed in 41.2s ==="), "3101 passed");
     let off = RequestEnv::from_pairs([("HOME", d.to_str().unwrap()), ("ANTIHALL_CLAIM_EVIDENCE_HELPER_EVIDENCE", "0")]);
+    crate::common::block_reply_checks();
     let got = script::run_forced(
         "claim-evidence-guard",
         &json!({"session_id":"gc","last_assistant_message":"3101 passed","transcript_path":own2}),

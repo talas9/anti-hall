@@ -13,6 +13,7 @@ fn blocked(guard: &str, text: &str, n: usize) -> bool {
     let assistant = json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":text}]}});
     std::fs::write(&tp, format!("{user}\n{assistant}\n")).unwrap();
     let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
+    crate::common::block_reply_checks();
     let got = script::run_forced(guard, &json!({"session_id":"slim","last_assistant_message":text,"transcript_path":tp}), &json!({}), "Stop", &env)
         .expect("shipped script")
         .expect("script verdict");

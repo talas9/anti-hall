@@ -11,6 +11,39 @@ const held = (rows, reply, opts) => run([...rows, say(reply)], reply, opts).held
 const allows = (rows, reply, why, opts) => assert.equal(held(rows, reply, opts), false, 'allow: ' + (why || reply));
 const holds = (rows, reply, why, opts) => assert.equal(held(rows, reply, opts), true, 'hold: ' + (why || reply));
 
+test('the shipped modes count each claim path and hold only a failed push', () => {
+  const check = (rows, reply, overlay) => run([go, ...rows, say(reply)], reply, { shipped: true, overlay });
+  const pushed = bash('git push', 'ok');
+  const failed = bash('git push', 'failed to push some refs', { error: true });
+  for (const [rows, reply, rule, held] of [[[], '57 tests passed.', 'claim', false], [pushed, 'Done.', 'pushed', false], [failed, 'Done.', 'push_failed', true]]) {
+    const result = check(rows, reply);
+    assert.equal(result.held, held, rule);
+    assert.deepEqual(result.metrics.filter((m) => m.startsWith('claim_evidence_fired ')), ['claim_evidence_fired rule ' + rule]);
+    for (const path of ['claim', 'pushed', 'push_failed']) {
+      const key = path === 'claim' ? 'claim_evidence.mode' : 'claim_evidence.mode_' + path;
+      assert.equal(check(rows, reply, { [key]: path === 'push_failed' ? 'log' : 'block' }).held, path === rule ? !held : held, key + ' / ' + rule);
+    }
+  }
+});
+
+test('the word and Jev paths count hits by phrase and can hold independently', () => {
+  const check = (reply, jev, overlay) => run([go, say(reply)], reply, { guard: 'speculation-guard.js', shipped: true, jev, overlay });
+  const flagged = () => ({ jev: true, outcome: true, hash: 'test', confidence: 1 });
+  const words = 'This probably works.', claim = 'All done.';
+  const wordMode = { 'speculation_guard.mode': 'block' }, jevMode = { 'speculation_guard.mode_jev': 'block' };
+  for (const [reply, judge, metric, own, other] of [[words, null, 'words phrase probably', wordMode, jevMode], [claim, flagged, 'jev phrase jev', jevMode, wordMode]]) {
+    const result = check(reply, judge);
+    assert.equal(result.held, false);
+    assert.deepEqual(result.metrics, ['speculation_hit path ' + metric]);
+    assert.equal(check(reply, judge, own).held, true);
+    assert.equal(check(reply, judge, other).held, false);
+  }
+  assert.deepEqual(check(words, flagged).metrics, ['speculation_hit path jev phrase jev', 'speculation_hit path words phrase probably']);
+  assert.equal(check(words, flagged, wordMode).held, true);
+  assert.equal(check(words, flagged, jevMode).held, true);
+  assert.deepEqual(check('Here is the list.', null).metrics, []);
+});
+
 test('every row of the claim corpus gets its expected verdict', (t) => {
   const rows = fs.readFileSync(path.join(__dirname, '../../ah-engine/tests/fixtures/claim_evidence_corpus.ndjson'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const bad = rows.filter((r) => held([go], r.text) !== (r.expect === 'block'));

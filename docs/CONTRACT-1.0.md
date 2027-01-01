@@ -192,7 +192,7 @@ output). "Setting" is the key that turns the hook off (section 1). "Skip" is the
 | `defect-nudge` | SessionStart | context | `context.defectNudge` | `defect-nudge` | yes |
 | `task-guard` | Stop | block | `guards.taskGuard` | `task-guard` | yes |
 | `tasklist-guard` | Stop | block | `guards.tasklistGuard` | `tasklist-guard` | yes |
-| `speculation-guard` | Stop | block | `guards.speculationGuard` | `speculation-guard` | yes |
+| `speculation-guard` | Stop | log by default, configurable block | `guards.speculationGuard` | `speculation-guard` | yes |
 | `speculation-judge` | Stop | block | `jev.semanticJudge` | `speculation-judge` | yes |
 | `claim-ledger` | Stop | record | `guards.claimLedger` | `claim-ledger` | yes |
 | `codex-nudge` | Stop | block | `codexNudge.enabled` | `codex-nudge` | no |
@@ -256,7 +256,7 @@ Hooks marked "none (not toggleable)" are listed in `NOT_TOGGLEABLE`
   characters, and an over-cap payload is split across
   hooks, never silently shortened. One deliberate exception (cost-trim Phase 3): the default `context.protocolLevel=compact` sends a shorter core that keeps every load-bearing clause inline and points at the generated `PROTOCOL.md` for the rest; `context.protocolLevel=full` restores the complete text byte for byte on every channel.
 - **Loop-safe Stop gates.** A blocking Stop hook never wedges a session: each dedupes
-  or caps its repeats (for example `speculation-guard` blocks once per message hash,
+  or caps its repeats (for example `speculation-guard` in block mode holds once per message hash,
   `codex-nudge` at most twice per session). The four on `stop-policy`
   (`devswarm-parent-gate`, `devswarm-child-gate`, `auto-handover-pause-nag`,
   `compact-advice-guard`) also honour `stop_hook_active`.

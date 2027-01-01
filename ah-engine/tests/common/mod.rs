@@ -30,7 +30,20 @@ pub fn plugin_root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("plugins/anti-hall")
 }
 
-/// A scratch copy of the plugin whose open-task and task-pair checks hold (host mode `block`): for tests of the hold mechanics, which
+/// Exercise the hold paths in the isolated test process, including both speculation paths.
+#[allow(dead_code)]
+pub fn block_reply_checks() {
+    use serde_json::json;
+    ah_engine::defaults::set_overlay(&[
+        ("claim_evidence.mode", json!("block")),
+        ("claim_evidence.mode_pushed", json!("block")),
+        ("claim_evidence.mode_push_failed", json!("block")),
+        ("speculation_guard.mode", json!("block")),
+        ("speculation_guard.mode_jev", json!("block")),
+    ]);
+}
+
+/// A scratch copy of the plugin whose reply, open-task and task-pair checks hold (host mode `block`): for tests of the hold mechanics, which
 /// the shipped default (note, off on Orca) no longer exercises. One copy per test process.
 #[allow(dead_code)] // not every test binary uses it
 pub fn plugin_root_block() -> std::path::PathBuf {
@@ -49,6 +62,13 @@ pub fn plugin_root_block() -> std::path::PathBuf {
             let t = std::fs::read_to_string(&p).unwrap();
             assert!(t.contains(from), "{f}");
             std::fs::write(&p, t.replace(from, "default = \"block\", orca = \"off\"")).unwrap();
+        }
+        for file in ["claim_evidence.toml", "response_guards.toml"] {
+            let path = dst.join("engine/defaults").join(file);
+            let config = std::fs::read_to_string(&path).unwrap();
+            let from = "value = \"log\"";
+            assert_eq!(config.matches(from).count(), 2, "{file}");
+            std::fs::write(path, config.replace(from, "value = \"block\"")).unwrap();
         }
         dst
     });

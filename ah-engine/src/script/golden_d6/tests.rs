@@ -69,7 +69,9 @@ fn speculation_judge_script_matches_the_compiled_port() {
 
 #[test]
 fn speculation_guard_script_matches_the_compiled_port() {
+    defaults::set_overlay(&[("speculation_guard.mode", serde_json::json!("block")), ("speculation_guard.mode_jev", serde_json::json!("block"))]);
     golden_report("speculation-guard", 12);
+    defaults::set_overlay(&[]);
 }
 
 #[test]
