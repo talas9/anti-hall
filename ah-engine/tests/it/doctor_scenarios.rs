@@ -841,10 +841,15 @@ fn dmn_11_long_failure_reason_is_cut_and_names_the_file() {
     let state = sc.state();
     fs::create_dir_all(&state).unwrap();
     let reason = format!("daemon pid 1 died without a clean exit; last context {{{}}}", "x".repeat(2000));
-    fs::write(state.join("failure.json"), serde_json::json!({"class": "permanent", "reason": reason, "hint": ""}).to_string()).unwrap();
+    let ts = ah_engine::health::now_ms();
+    let record =
+        |at| fs::write(state.join("failure.json"), serde_json::json!({"ts": at, "class": "permanent", "reason": reason, "hint": ""}).to_string()).unwrap();
+    record(ts);
     let d = sc.doctor(&[]);
-    d.has("warn", &["last recorded failure (permanent): daemon pid 1 died", "(cut; full text in", "failure.json"]);
+    d.has("warn", &[&ah_engine::isotime::iso(ts as i64), "last recorded failure (permanent): daemon pid 1 died", "(cut; full text in", "failure.json"]);
     d.lacks(&"x".repeat(400));
+    record(ts - ah_engine::defaults::num("health.advisory_ttl_ms") - 1);
+    sc.doctor(&[]).lacks("last recorded failure");
 }
 
 /// With no `--plugin-root` and no engine variable, the root the doctor resolves itself names the plugin version.
