@@ -72,6 +72,44 @@ test('proof covers a 50 MiB rollout from its first row without retaining the tra
   assert.equal(proof.size, size);
 });
 
+test('owner input after the handover or without a timestamp holds clear', () => {
+  const { ctx } = fixture();
+  const count = { type: 'event_msg', payload: { type: 'token_count' } };
+  const event = { type: 'event_msg', payload: { type: 'user_message', message: 'Please stop and wait' } };
+  const message = { type: 'response_item', payload: {
+    type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Please stop and wait' }],
+  } };
+  const later = '1970-01-01T00:00:02.000Z';
+  const earlier = '1970-01-01T00:00:00.500Z';
+  const injected = { ...message, payload: { ...message.payload,
+    internal_chat_message_metadata_passthrough: {
+      content_item_metadata: [{ provenance: { type: 'harness', hook: true } }],
+    },
+  } };
+  const mail = { ...message, payload: { ...message.payload, content: [{ type: 'input_text',
+    text: '[Orca: mail from your workers, whole in orca_mail. If you have not handled one and its text is not there, you have not read it yet; read it with: orca orchestration inbox --id <id> --full]\nWorker update',
+  }] } };
+  let rows;
+  ctx.ah.fs.size = () => 100;
+  ctx.wd.tmpdir = () => '/tmp';
+  ctx.ah.transcript.scanLines = (_file, each) => rows.every((row) => each(JSON.stringify(row)));
+  const proof = (row) => {
+    rows = [count, row];
+    return ctx.cb.rolloutProof({ transcript_path: '/session/rollout.jsonl', cwd }, 1000)?.fresh;
+  };
+  for (const row of [event, message]) {
+    assert.equal(proof({ ...row, timestamp: later }), false, row.type);
+    assert.equal(proof({ ...row, timestamp: earlier }), true, row.type);
+    assert.ok(proof(row) == null, row.type);
+    assert.ok(proof({ ...row, timestamp: 'unreadable' }) == null, row.type);
+  }
+  assert.equal(proof(injected), true);
+  assert.equal(proof({ ...mail, timestamp: later }), true);
+  assert.equal(proof({ ...message, timestamp: later, payload: { ...message.payload,
+    content: [{ type: 'input_text', text: '[Orca: mail from your workers,] Please stop' }],
+  } }), false);
+});
+
 test('done in a different shell directory uses the chat project for ownership and the refusal path', () => {
   const { ctx, state } = fixture();
   ctx.ah.env.get = (key) => key === 'CLAUDE_CODE_SESSION_ID' ? sid : null;
