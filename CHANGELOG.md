@@ -6,6 +6,14 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.317.0
+
+Engine 0.3.71 ships with the unchanged 0.3.9 hook client.
+
+- Orca leads on Claude and Codex can dispatch workers even when the host advertises no native agent tools. Read instructions now name Explore with model haiku on Claude and the Orca worker command on Codex. Usage and resource limits still apply.
+- Worker reports can back attributed test counts. Tasks owned by an active Orca worker count as attended until that worker finishes or stops. Folder size warnings show the size and limit before long paths (T-1187).
+- Claim checks at Stop now log unsupported results and unchecked pushes on Claude, and hedge words and optional Jev hits on Claude and Codex (T-1266). Each path can still hold replies independently. A completion claim after a failed push still holds by default. Checks before risky actions are unchanged. See [Checking claims](docs/features/guards.md#checking-claims) for settings and counters.
+
 ## Unreleased (engine 0.3.69 and 0.3.70, hook client 0.3.8 and 0.3.9)
 
 - No shipped rule asks for an advisor call any more (T-1256): `guards.advisorReview`, `advisorPlan`, `advisorRetry`, `advisorThinking` and `advisorSayDo` default to off, and the AFK rules say to take the safer choice that can be undone instead of asking the advisor.
