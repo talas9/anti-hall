@@ -1,0 +1,44 @@
+name: tmp release regen
+on:
+  push:
+    branches: [tmp/rel-all, tmp/rel-without]
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: ah-engine
+jobs:
+  regen:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ah-engine
+          shared-key: engine-${{ runner.os }}
+          save-if: false
+      - name: Regenerate
+        run: |
+          set -o pipefail
+          for i in 1 2 3; do cargo run -q --locked --bin ah-regen | tee -a "$RUNNER_TEMP/regen.log"; done
+          cargo run -q --locked --bin ah-regen -- --check 2>&1 | tee -a "$RUNNER_TEMP/regen.log"
+      - name: Pack the changed files
+        if: always()
+        working-directory: .
+        run: |
+          mkdir -p "$RUNNER_TEMP/out/files"
+          git add -A
+          git diff --cached --name-status | tee "$RUNNER_TEMP/out/list.txt"
+          git diff --cached --name-only --diff-filter=d -z | xargs -0 -I{} rsync -R {} "$RUNNER_TEMP/out/files/"
+          cp "$RUNNER_TEMP/regen.log" "$RUNNER_TEMP/out/" || true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: regen
+          path: ${{ runner.temp }}/out
+          include-hidden-files: true
+          retention-days: 1
