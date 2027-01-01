@@ -116,10 +116,35 @@ test('owner input after the handover or without a timestamp holds clear', () => 
   assert.equal(proof({ ...injected, payload: { ...injected.payload, role: 'developer' } }), true);
   const verdicts = mailRows.map(proof);
   assert.deepEqual(verdicts, [false, false, false]);
+  assert.deepEqual(mailRows.map(({ payload, ...row }) => proof({ ...row, payload: {
+    ...payload, message: undefined, content: payload.content?.map(() => null),
+  } })), [false, false, false]);
   assert.deepEqual(mailRows.map((row) => proof({ ...row, timestamp: earlier })), [true, true, true]);
   assert.equal(proof({ ...message, timestamp: later, payload: { ...message.payload,
     content: [{ type: 'input_text', text: '[Orca: mail from your workers,] Please stop' }],
   } }), false);
+});
+
+test('an unreadable spawn result holds even after the handover overtakes the call', () => {
+  const { ctx } = fixture();
+  const proto = defaults['agent_nudge.rollout'];
+  const spawn = { type: 'response_item', timestamp: afterHandover, payload: {
+    type: 'function_call', name: proto.spawn, call_id: 'spawn',
+  } };
+  const output = (value) => ({ type: 'response_item', timestamp: afterHandover, payload: {
+    type: 'function_call_output', call_id: 'spawn', output: value,
+  } });
+  const proof = (rows) => {
+    ctx.ah.transcript.scanLines = (_file, each) => rows.every((row) => each(JSON.stringify(row)));
+    return ctx.cb.rolloutProof({ transcript_path: '/session/rollout.jsonl', cwd }, 2500);
+  };
+  ctx.ah.fs.size = () => 100;
+  ctx.wd.tmpdir = () => '/tmp';
+  assert.equal(proof([output(null)])?.fresh, true);
+  assert.equal(proof([spawn, output(null)]), null);
+  assert.equal(proof([spawn, output('unreadable')]), null);
+  assert.equal(proof([spawn, output('{"task_name":"helper"}')]), null);
+  assert.equal(proof([spawn, output('{}')])?.fresh, true);
 });
 
 test('done in a different shell directory uses the chat project for ownership and the refusal path', () => {

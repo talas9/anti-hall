@@ -1,7 +1,9 @@
 //! Shared entry readers still need the outer type of a row larger than
 //! lineMax. Keep the line buffer bounded and leave malformed rows unread.
-use serde::de::{DeserializeSeed, Error, IgnoredAny, MapAccess, Visitor};
+use serde::Deserialize;
+use serde::de::{DeserializeSeed, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
+use std::cell::{Cell, RefCell};
 use std::io::Read;
 
 /// A streaming view of the rest of one oversized row. Never let the JSON
@@ -152,7 +154,110 @@ enum RolloutFields {
     Change,
 }
 
-impl<'de> DeserializeSeed<'de> for RolloutFields {
+#[derive(Clone, Copy)]
+enum ReadBudget {
+    Skip,
+    Key(usize),
+    Capture(usize),
+    Overflow,
+}
+
+struct Projection {
+    limit: usize,
+    remaining: Cell<usize>,
+    read: Cell<ReadBudget>,
+    captured: RefCell<Vec<u8>>,
+}
+
+impl Projection {
+    fn spend(&self, bytes: usize) -> bool {
+        let Some(left) = self.remaining.get().checked_sub(bytes) else { return false };
+        self.remaining.set(left);
+        true
+    }
+}
+
+struct ProjectionRead<'a, R> {
+    input: R,
+    projection: &'a Projection,
+}
+
+impl<R: Read> Read for ProjectionRead<'_, R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.input.read(out)?;
+        let p = self.projection;
+        match p.read.get() {
+            ReadBudget::Key(left) => {
+                let left = left.checked_sub(n).ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, "rollout key exceeds projection budget")
+                })?;
+                p.read.set(ReadBudget::Key(left));
+            }
+            ReadBudget::Capture(left) if n <= left => {
+                p.captured.borrow_mut().extend_from_slice(&out[..n]);
+                p.read.set(ReadBudget::Capture(left - n));
+            }
+            ReadBudget::Capture(_) => p.read.set(ReadBudget::Overflow),
+            _ => {}
+        }
+        Ok(n)
+    }
+}
+
+struct Capture<'a>(&'a Projection);
+
+impl<'de> DeserializeSeed<'de> for Capture<'_> {
+    type Value = Option<Value>;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
+        let p = self.0;
+        p.captured.borrow_mut().clear();
+        p.read.set(ReadBudget::Capture(p.remaining.get()));
+        let valid = IgnoredAny::deserialize(de);
+        let read = p.read.replace(ReadBudget::Skip);
+        valid?;
+        if matches!(read, ReadBudget::Overflow) {
+            return Ok(None);
+        }
+        let bytes = p.captured.borrow();
+        p.spend(bytes.len());
+        // The streaming validator may peek at one delimiter after a number.
+        // Deserialize one value from the bounded capture, leaving that delimiter alone.
+        serde_json::Deserializer::from_slice(&bytes).into_iter().next().transpose().map_err(D::Error::custom)
+    }
+}
+
+struct ContentCount<'a>(&'a Projection);
+
+impl<'de> DeserializeSeed<'de> for ContentCount<'_> {
+    type Value = Value;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, de: D) -> Result<Value, D::Error> {
+        de.deserialize_seq(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ContentCount<'_> {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a Codex content array")
+    }
+
+    fn visit_seq<S: SeqAccess<'de>>(self, mut items: S) -> Result<Value, S::Error> {
+        let mut count = 0;
+        let mut fits = true;
+        while items.next_element::<IgnoredAny>()?.is_some() {
+            fits = fits && self.0.spend(b"null,".len());
+            count += usize::from(fits);
+        }
+        Ok(if fits { Value::Array(vec![Value::Null; count]) } else { Value::Null })
+    }
+}
+
+struct Project<'a>(RolloutFields, &'a Projection);
+
+impl<'de> DeserializeSeed<'de> for Project<'_> {
     type Value = Value;
 
     fn deserialize<D: serde::Deserializer<'de>>(self, de: D) -> Result<Value, D::Error> {
@@ -160,7 +265,7 @@ impl<'de> DeserializeSeed<'de> for RolloutFields {
     }
 }
 
-impl<'de> Visitor<'de> for RolloutFields {
+impl<'de> Visitor<'de> for Project<'_> {
     type Value = Value;
 
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -168,33 +273,33 @@ impl<'de> Visitor<'de> for RolloutFields {
     }
 
     fn visit_map<M: MapAccess<'de>>(self, mut fields: M) -> Result<Value, M::Error> {
+        use RolloutFields::*;
+        let Self(scope, p) = self;
         let mut out = Map::new();
-        while let Some(key) = fields.next_key::<String>()? {
-            let value = match (self, key.as_str()) {
-                (Self::Row, "payload") => fields.next_value_seed(Self::Payload)?,
-                (Self::Payload, "item") => fields.next_value_seed(Self::Item)?,
-                (Self::Item, "changes") => fields.next_value_seed(Self::Changes)?,
-                (Self::Changes, _) => fields.next_value_seed(Self::Change)?,
-                (Self::Payload, "content") => {
-                    let items: Vec<IgnoredAny> = fields.next_value()?;
-                    Value::Array(vec![Value::Null; items.len()])
+        loop {
+            p.read.set(ReadBudget::Key(p.limit));
+            let key = fields.next_key::<String>();
+            p.read.set(ReadBudget::Skip);
+            let Some(key) = key? else { break };
+            let field = (scope, key.as_str());
+            let value = match field {
+                (Row, "payload") => fields.next_value_seed(Project(Payload, p))?,
+                (Payload, "item") => fields.next_value_seed(Project(Item, p))?,
+                (Item, "changes") => fields.next_value_seed(Project(Changes, p))?,
+                (Changes, _) => {
+                    if !p.spend(key.len() + b"\"\":".len()) {
+                        return Err(M::Error::custom("rollout changes exceed projection budget"));
+                    }
+                    fields.next_value_seed(Project(Change, p))?
                 }
-                (Self::Payload, "output") => {
-                    let output: Value = fields.next_value()?;
-                    // Match JSON.parse's last-key behavior. An undecodable reply
-                    // cannot prove that a pending spawn failed.
-                    let task = match output.as_str() {
-                        Some(s) => serde_json::from_str::<Value>(s)
-                            .map_or(true, |reply| reply.get("task_name").is_some_and(truthy)),
-                        None => output.is_array(),
-                    };
-                    Value::String(if task { r#"{"task_name":true}"# } else { "{}" }.into())
+                (Payload, "content") => fields.next_value_seed(ContentCount(p))?,
+                (Payload, "output" | "internal_chat_message_metadata_passthrough") => {
+                    fields.next_value_seed(Capture(p))?.unwrap_or(Value::Null)
                 }
-                (Self::Row, "type" | "timestamp")
-                | (Self::Payload, "type" | "turn_id" | "role" | "call_id" | "name" | "arguments" | "action" | "input"
-                    | "internal_chat_message_metadata_passthrough")
-                | (Self::Item, "type" | "agent_thread_id" | "kind" | "agent_path" | "readOnlyHint" | "command" | "cwd" | "tool")
-                | (Self::Change, "move_path") => fields.next_value()?,
+                (Row, "type" | "timestamp")
+                | (Payload, "type" | "turn_id" | "role" | "call_id" | "name" | "arguments" | "action" | "input")
+                | (Item, "type" | "agent_thread_id" | "kind" | "agent_path" | "readOnlyHint" | "command" | "cwd" | "tool")
+                | (Change, "move_path") => fields.next_value_seed(Capture(p))?.ok_or_else(|| M::Error::custom("rollout field exceeds projection budget"))?,
                 _ => {
                     fields.next_value::<IgnoredAny>()?;
                     continue;
@@ -204,20 +309,10 @@ impl<'de> Visitor<'de> for RolloutFields {
                 return Err(M::Error::custom("duplicate field in Codex rollout projection"));
             }
         }
-        if matches!(self, Self::Payload) && out.get("type").and_then(Value::as_str) != Some("function_call_output") {
+        if matches!(scope, Payload) && out.get("type").and_then(Value::as_str) != Some("function_call_output") {
             out.remove("output");
         }
         Ok(Value::Object(out))
-    }
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::String(s) => !s.is_empty(),
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        _ => true,
     }
 }
 
@@ -241,9 +336,11 @@ fn known_rollout_row(row: &Value) -> bool {
 pub(super) fn oversized_rollout(prefix: &[u8], tail: &mut impl Read, line_max: usize) -> Option<Option<String>> {
     // Serde's IgnoredAny validates JSON syntax but can skip invalid UTF-8 in a discarded string.
     let input = RolloutUtf8 { input: prefix.chain(&mut *tail), pending: [0; 4], len: 0 };
-    let input = std::io::BufReader::new(input);
-    let mut de = serde_json::Deserializer::from_reader(input);
-    let row = RolloutFields::Row.deserialize(&mut de).and_then(|row| de.end().map(|()| row));
+    let limit = (crate::defaults::num("auto_rotate.rollout_projection_bytes") as usize).min(line_max);
+    let projection = Projection { limit, remaining: Cell::new(limit), read: Cell::new(ReadBudget::Skip), captured: RefCell::default() };
+    let input = std::io::BufReader::new(TypeProbe::new(input, &[], limit));
+    let mut de = serde_json::Deserializer::from_reader(ProjectionRead { input, projection: &projection });
+    let row = Project(RolloutFields::Row, &projection).deserialize(&mut de).and_then(|row| de.end().map(|()| row));
     let row = match row {
         Ok(row) if known_rollout_row(&row) => serde_json::to_string(&row).ok().filter(|line| line.len() <= line_max),
         Err(e) if e.io_error_kind().is_some_and(|kind| kind != std::io::ErrorKind::InvalidData) => return None,
@@ -288,6 +385,27 @@ impl<R: Read> Read for RolloutUtf8<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[global_allocator]
+    static ALLOCATOR: crate::memstat::Counting = crate::memstat::Counting;
+
+    #[test]
+    fn oversized_rollout_skips_actual_output_and_message_with_bounded_allocations() {
+        let limit = crate::defaults::num("script.read_max_bytes") as usize;
+        let body = "x".repeat(limit * 2);
+        let output = format!(r#"{{"type":"response_item","payload":{{"output":"{{\"task_name\":null,\"data\":\"{body}\"}}","type":"function_call_output","call_id":"spawn"}}}}"#);
+        let message = format!(r#"{{"type":"response_item","payload":{{"content":[{{"type":"input_text","text":"{body}"}}],"role":"user","type":"message"}}}}"#);
+        crate::memstat::configure_measure(true, 1);
+        let verdicts = [(&output, "function_call_output"), (&message, "message")].map(|(row, kind)| {
+            let (row, delta) = crate::mem::measure(|| oversized_rollout(&[], &mut row.as_bytes(), limit));
+            let peak = delta.unwrap().peak;
+            let projected: Value = serde_json::from_str(&row.unwrap().unwrap()).unwrap();
+            assert_eq!(projected["payload"]["type"], kind);
+            eprintln!("{kind} peak allocation: {peak} bytes");
+            peak
+        });
+        assert!(verdicts.into_iter().all(|peak| peak < limit as u64), "peak allocations: {verdicts:?}, budget: {limit}");
+    }
 
     #[test]
     fn oversized_replay_rows_with_excessive_nesting_stay_unread_and_drain_only_one_line() {

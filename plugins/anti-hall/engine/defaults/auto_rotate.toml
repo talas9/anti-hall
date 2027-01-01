@@ -634,6 +634,12 @@ doc = "Maximum UTF-16 units in a Codex rollout call or turn identity kept while 
 value = 1024
 min = 1
 
+[auto_rotate.rollout_projection_bytes]
+doc = "Byte budget for fields retained from an oversized Codex rollout row while verifying a clear. Also bounds map-key reads and skipped nesting."
+value = 16384
+min = 1024
+unit = "bytes"
+
 [auto_rotate.failure_error_max]
 doc = "Maximum UTF-16 units of a Stop check exception recorded in the clear ledger."
 value = 240

@@ -2001,7 +2001,7 @@ mod full_line_tests {
         assert_eq!(
             scan(&format!(r#"{{"type":"response_item","payload":{{"type":"function_call_output","call_id":"spawn","discard":"{big}","output":"{{\"task_name\":null,\"task_name\":\"worker\"}}"}}}}"#)),
             Some(json!({ "type": "response_item", "payload": {
-                "type": "function_call_output", "call_id": "spawn", "output": r#"{"task_name":true}"#
+                "type": "function_call_output", "call_id": "spawn", "output": r#"{"task_name":null,"task_name":"worker"}"#
             }})),
         );
         assert_eq!(scan(&format!(r#"{{"type":"unknown","payload":{{"output":"{big}"}}}}"#)), None);

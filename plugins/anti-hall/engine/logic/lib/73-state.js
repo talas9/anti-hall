@@ -1486,11 +1486,13 @@ var cb = {
         if (Object.keys(pending).length > cfg.max_helpers) return false;
       }
       if (kind === r.output && cb.rolloutId(callId) && pending[callId]) {
-        delete pending[callId];
-        // Successful replies name a task. A failure without a started activity creates no helper.
+        // A missing or unreadable reply cannot prove that a helper failed to start.
+        if (typeof p[r.result] !== 'string') return false;
         var reply;
-        try { reply = JSON.parse(p[r.result]); } catch (e) { reply = null; }
-        if (!reply || !reply[r.task]) spawns--;
+        try { reply = JSON.parse(p[r.result]); } catch (e) { return false; }
+        if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return false;
+        delete pending[callId];
+        if (!reply[r.task]) spawns--;
       }
       if (kind !== r.completed || !p[r.item] || p[r.item][c.type_key] !== r.activity) return true;
       var item = p[r.item], id = item[r.thread], action = item[r.kind];
