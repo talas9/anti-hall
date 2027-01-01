@@ -954,7 +954,7 @@ function hhSession(payload, done) {
   // Orca's Codex shell may have only a chat id. Resolve the order from that chat, never from the caller's file name.
   var chat = ah.harness.envIdentity(ah.cfg('auto_rotate.identity_field'));
   var order = chat && ah.re.test(ah.cfg('auto_rotate.id_re'), '', chat) ? cb.readObj(cb.codexOrderRel(chat)) : null;
-  if (order && (!cb.cwdOf(order) || (!done && order.cwd !== payload.cwd) || !cb.codexLead(order) || cb.ownChat(order) !== chat || (sid && sid !== order.session_id))) order = null;
+  if (order && (typeof order.cwd !== 'string' || !ah.path.isAbsolute(order.cwd) || (!done && order.cwd !== payload.cwd) || !cb.codexLead(order) || cb.ownChat(order) !== chat || (sid && sid !== order.session_id))) order = null;
   var unbound = !!order && !sid && order.cwd !== payload.cwd;
   if (order) sid = order.session_id;
   return { sid: sid, vars: vars, chat: chat, order: order, unbound: unbound };
@@ -1087,6 +1087,8 @@ function opDone(payload) {
   var args = payload.args || [], note = [];
   if (!ah.settings.bool('auto_rotate.set_done')) { hhDoneMetric('off'); return hhOut(0, ah.cfg('auto_rotate.msg_done_off') + '\n'); }
   var own = hhSession(payload, true), sid = own.sid, vars = own.vars, chat = own.chat, order = own.order;
+  var codexThread = ah.env.get(ah.cfg('auto_rotate.clear_codex_env'));
+  if (codexThread && (!order || order.session_id !== codexThread)) return hhDoneRefuse(payload, 'Cannot determine the session directory without a verified Codex chat order.');
   if (sid === null) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_no_session', { vars: vars.join(' / ') }));
   var flag = ah.cfg('auto_rotate.done_role_flag'), roles = ah.cfg('auto_rotate.done_roles'), claimed = hhFlag(args, flag), given = null;
   for (var j = 1; j < args.length; j++) { if (args[j] === flag) { j++; continue; } if (given === null) given = args[j]; }
@@ -1115,7 +1117,7 @@ function opDone(payload) {
   if (written !== true) { ah.unable('handovers:done_record'); return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: real })); }
   hhDoneMetric(outcome);
   // a main session the engine cannot clear is never promised a clear (a Codex shell cannot tell its surface; a child reports and stops)
-  var self = { session_id: String(sid), cwd: cwd, transcript_path: rec.transcript || undefined }, codexShell = order !== null || !!ah.env.get(ah.cfg('auto_rotate.clear_codex_env'));
+  var self = { session_id: String(sid), cwd: cwd, transcript_path: rec.transcript || undefined }, codexShell = order !== null || !!codexThread;
   var clear = hhClearFollows(self), follows = clear.follows, sends = follows && cb.canClear(self);
   // the job gave this order's clear up: the next Stop asks for nothing, only a new request does
   var gave = sends && hhGiveUpStands(self);

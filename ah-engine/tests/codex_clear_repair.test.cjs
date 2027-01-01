@@ -134,6 +134,31 @@ test('done in a different shell directory uses the chat project for ownership an
   assert.equal(ctx.cb.doneHandover({ session_id: sid, cwd }).filePath, cwd + '/' + rel);
 });
 
+test('Codex done requires a verified chat order and Claude can use its shell directory', () => {
+  const { ctx, state } = fixture();
+  ctx.cb.codexLead = () => true;
+  ctx.cb.ownChat = () => chat;
+  ctx.cb.complete = () => true;
+  ctx.cb.doneRole = () => 'primary';
+  ctx.hhClearFollows = () => ({ follows: false });
+  ctx.ah.env.get = (key) => key === 'CODEX_THREAD_ID' ? sid : null;
+  const record = () => ctx.opDone({ cwd: other, args: ['done', other + '/' + rel, '--role', 'primary'] }).exact;
+  const order = ctx.cb.codexOrderRel(chat);
+  for (const contents of [undefined, 'not JSON', JSON.stringify({ session_id: sid, cwd: '.', transcript_path: '/session/rollout.jsonl' }),
+    JSON.stringify({ session_id: 'other-session', cwd: other, transcript_path: '/session/rollout.jsonl' })]) {
+    state.set(order, contents);
+    const result = record();
+    assert.equal(result.code, 1, result.err);
+    assert.match(result.err, /verified Codex chat order/);
+    assert.equal(state.has(ctx.cb.doneRel(sid)), false);
+  }
+  state.set(order, JSON.stringify({ session_id: sid, cwd: other, transcript_path: '/session/rollout.jsonl' }));
+  assert.equal(record().code, 0);
+  state.clear();
+  ctx.ah.env.get = (key) => key === 'CLAUDE_CODE_SESSION_ID' ? sid : null;
+  assert.equal(record().code, 0);
+});
+
 test('request and done writes require true from the host', () => {
   const { ctx, state } = fixture();
   const p = { session_id: sid, cwd };
