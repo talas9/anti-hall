@@ -820,7 +820,7 @@ fn run_job(argv: &[String], timeout: Duration, counts: Option<&std::path::Path>)
     match crate::proc::run(cmd, prog, timeout, Duration::from_millis(defaults::num("client.fallback_poll_ms"))) {
         Ok(o) if o.status.success() => Outcome::Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
         Ok(o) => Outcome::Failed(exit_detail(&o)),
-        Err(crate::proc::Error::Timeout) => Outcome::Timeout,
+        Err(crate::proc::Error::Timeout | crate::proc::Error::Blocked) => Outcome::Timeout,
         Err(e) => Outcome::Failed(defaults::render("msg.schedule_spawn_failed", &[("program", prog), ("err", &e.into_io())])),
     }
 }

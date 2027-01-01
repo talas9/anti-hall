@@ -171,15 +171,15 @@ value = "request used {used_us} us of thread cpu, over the soft budget of {soft_
 
 [msg.log_deadline_soft]
 doc = "Log detail when the client's fail-fast wait (the request's SOFT deadline) ended while a check was running: the request is {elapsed_ms} ms old and that check ran {ran_ms} ms. Nothing is cut: the checks keep running up to the hard deadline and the client uses the late reply."
-value = "{check} ({event}): ran {ran_ms} ms, the client's fail-fast wait ended {elapsed_ms} ms after the request arrived; the request keeps running to its hard deadline"
+value = "{check} ({event}): ran {ran_ms} ms, the client's fail-fast wait ended {elapsed_ms} ms after the request arrived; the request keeps running to its hard deadline request_id={request_id}"
 
 [msg.log_deadline_soft_queued]
 doc = "Log detail when the client's fail-fast wait (the request's SOFT deadline) had already ended before the first check of the request started, so the request waited {elapsed_ms} ms (queue, connection) before any check ran. {check} is the first check of the request. Nothing is cut."
-value = "{check} ({event}): the client's fail-fast wait had ended {elapsed_ms} ms after the request arrived, before the first check started; the request keeps running to its hard deadline"
+value = "{check} ({event}): the client's fail-fast wait had ended {elapsed_ms} ms after the request arrived, before the first check started; the request keeps running to its hard deadline request_id={request_id}"
 
 [msg.log_deadline_hard]
 doc = "Log detail (kind deadline_hard, once per request) when the request passed its HARD deadline and a check was cut for it (#763). {event} is the hook event, {running} the check that was running when the deadline passed ({ran_ms} ms it had run; msg.log_deadline_cut_queued when none was: the request waited before any check started) and {skipped} the checks from the first cut one on, which take their failure policy."
-value = "{event}: hard deadline passed while {running} was running ({ran_ms} ms); cut: {skipped}"
+value = "{event}: hard deadline passed while {running} was running ({ran_ms} ms); cut: {skipped} request_id={request_id}"
 
 [msg.log_deadline_cut_queued]
 doc = "Stands for the running check in msg.log_deadline_hard when the hard deadline had already passed before the request's first check started."

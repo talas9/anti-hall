@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	112168	842c218822edc66765cbe834bd2937d241c056d65afc24d3967411bded8d3fa8
+dispatch.toml	112168	10b89c8fd4034b18a69a732e0b230faaf96633cc14e75068fee05dfb32949058
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -666,6 +666,7 @@ value = [
   { id = "compact-declaration-guard", matcher = "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash", timeout = 10, check = "compact-declaration-guard" },
   { id = "git-guard", matcher = "Bash", timeout = 10, check = "git" },
   { id = "command-guard", matcher = "Bash", timeout = 10, check = "command" },
+  { id = "engine-role-guard", matcher = "Bash", timeout = 10, check = "engine-role-guard" },
   { id = "coordinator-work-guard", matcher = "Bash", timeout = 10, check = "coordinator-work-guard" },
   { id = "merge-side-pick", matcher = "Bash", timeout = 10, check = "merge-side-pick" },
   { id = "push-cadence", matcher = "Bash", timeout = 10, check = "push-cadence" },
@@ -692,7 +693,6 @@ value = [
   { id = "tasklist-hygiene", matcher = "TaskCreate|TaskUpdate", timeout = 10, check = "tasklist-hygiene" },
   { id = "stale-agent-stop-note", matcher = "TaskStop", timeout = 10, check = "stale-agent-stop-note" },
   { id = "procwatch-advisory", matcher = "Bash", timeout = 10, check = "procwatch-advisory" },
-  { id = "engine-role-guard", matcher = "Bash", timeout = 10, check = "engine-role-guard" },
   { id = "broad-kill-guard", matcher = "Bash", timeout = 10, check = "broad-kill-guard" },
   { id = "burn-breaker", matcher = "", timeout = 10, check = "burn-breaker" },
   { id = "uncommitted-guard", matcher = "Write|Edit|MultiEdit|NotebookEdit|Bash", timeout = 10, check = "uncommitted-guard" },
@@ -815,6 +815,7 @@ doc = "The codex PreToolUse hook entries, in dispatch order."
 value = [
   { id = "git-guard", matcher = "Bash", timeout = 10, check = "git" },
   { id = "command-guard", matcher = "Bash", timeout = 10, check = "command" },
+  { id = "engine-role-guard", matcher = "Bash", timeout = 10, check = "engine-role-guard" },
   { id = "merge-side-pick", matcher = "Bash", timeout = 10, check = "merge-side-pick" },
   { id = "push-cadence", matcher = "Bash", timeout = 10, check = "push-cadence" },
   { id = "workspace-reuse-guard", matcher = "Bash", timeout = 10, check = "workspace-reuse-guard" },
@@ -827,7 +828,6 @@ value = [
   { id = "ship-it-guard", matcher = "apply_patch|Bash", timeout = 10, check = "ship-it-guard" },
   { id = "edit-guard", matcher = "apply_patch", timeout = 10, check = "edit-guard" },
   { id = "procwatch-advisory", matcher = "Bash", timeout = 10, check = "procwatch-advisory" },
-  { id = "engine-role-guard", matcher = "Bash", timeout = 10, check = "engine-role-guard" },
   { id = "broad-kill-guard", matcher = "Bash", timeout = 10, check = "broad-kill-guard" },
   { id = "burn-breaker", matcher = "", timeout = 10, check = "burn-breaker" },
   { id = "uncommitted-guard", matcher = "apply_patch|Bash", timeout = 10, check = "uncommitted-guard" },

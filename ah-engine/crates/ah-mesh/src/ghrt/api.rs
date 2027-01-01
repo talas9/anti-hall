@@ -104,7 +104,7 @@ impl Runner for GhRunner {
             Ok(o) => Ok((o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))),
             Err(crate::proc::Error::Spawn(e)) if e.kind() == std::io::ErrorKind::NotFound => Err(Fail::Missing),
             Err(crate::proc::Error::Spawn(e)) => Err(Fail::NoResponse(e.to_string())),
-            Err(crate::proc::Error::Timeout) => Err(Fail::Timeout),
+            Err(crate::proc::Error::Timeout | crate::proc::Error::Blocked) => Err(Fail::Timeout),
             Err(e) => Err(Fail::NoResponse(format!("{e:?}"))),
         }
     }
@@ -128,7 +128,7 @@ impl Runner for GhRunner {
             }
             Err(crate::proc::Error::Spawn(e)) if e.kind() == std::io::ErrorKind::NotFound => Err(Fail::Missing),
             Err(crate::proc::Error::Spawn(e)) => Err(Fail::NoResponse(e.to_string())),
-            Err(crate::proc::Error::Timeout) => Err(Fail::Timeout),
+            Err(crate::proc::Error::Timeout | crate::proc::Error::Blocked) => Err(Fail::Timeout),
             Err(e) => Err(Fail::NoResponse(format!("{e:?}"))),
         }
     }

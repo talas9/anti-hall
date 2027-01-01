@@ -120,6 +120,9 @@ var ah = {
     op: function (root, op, rel, t) { return ahHost.fileOp(root, rel, t === undefined ? '' : ahWf(t), op); },
     prune: function (prefix, keep) { ahHost.pruneState(prefix, keep === undefined ? null : keep); },
   },
+  // Whether the last exec was tried and gave no answer: out of time, not started, or its output not complete (an engine without the
+  // host call: false). A place macOS keeps the engine from is not one.
+  execUnanswered: function () { return typeof ahHost.execUnanswered === 'function' && ahHost.execUnanswered() === true; },
   // One allow-listed program (script.exec_programs), bounded in time, output and number of runs per call, with the request's
   // environment plus `env` (an object) on top. Returns {status, stdout, stderr, truncated}, or null when it was not allowed, could
   // not start, timed out, or its output was incomplete.

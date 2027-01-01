@@ -163,7 +163,7 @@ value = 2000
 unit = "chars"
 |AH-END
 |AH-ENTRY-0
-script_shared.toml	13905	a286d8898db3c8ebc015774ecddf6c9b2a767a764c090e4c604356c6dc773bec
+script_shared.toml	14321	f4c805835530ac1384fd19e28528eefe8f3c03a73aab46ca2dc8a23470a49465
 # Shared-include settings, load-failure repair policy and their metrics.
 # Kept in its own file so the pinned pristine script.toml / telemetry.toml stay at their released bytes; this file is
 # mirrored byte for byte in defaults.pristine/, so the failover copy carries the same required keys.
@@ -381,6 +381,10 @@ value = "anti-hall {check}: BLOCKED. The guard did not load and this action requ
 [script.msg_load_doctor]
 doc = "The doctor's single diagnostic for a current library or check load failure, checked in a fresh bounded interpreter. Placeholder: why."
 value = "guard scripts failed to load ({why}). Permitted read-only tools and engine repair commands remain available; risky calls remain held. Run `ah-engine doctor --repair` (or `ah-hook doctor --repair`)."
+
+[script.msg_unsure_held]
+doc = "Block reason of a risky call whose check ran but could not read what its verdict needs (T-1213, a git lookup without an answer). Placeholders: {check}, {why}."
+value = "anti-hall {check}: BLOCKED, not checked: {why}. The call is too risky to let through unchecked. Nothing ran. Try it again in a few seconds; if it is held every time, run /anti-hall:doctor (or `ah-engine doctor`)."
 |AH-END
 |AH-ENTRY-0
 session.toml	19216	c064af95a9b8551cf8a0c39e3e518fc0ec0844e301109ba5a7a88c3eaf46061e

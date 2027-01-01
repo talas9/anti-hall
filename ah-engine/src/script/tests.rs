@@ -376,6 +376,10 @@ fn deadline_policy_and_grace_are_per_check() {
     for check in ["silent-agent-nudge", "compact-advice-guard", "auto-handover"] {
         assert!(super::deadline_grace_ms(check) > 0, "{check} has a deadline grace");
     }
+    // T-1213: the three checks that hold a git, shell or engine call, so a call that waited in the queue is still judged
+    for check in ["git", "command", "engine-role-guard"] {
+        assert_eq!(super::deadline_grace_ms(check), 500, "{check}");
+    }
     assert_eq!(super::deadline_grace_ms("no-such-check"), 0);
 }
 

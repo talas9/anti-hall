@@ -219,7 +219,7 @@ impl System {
                     ..RunResult::default()
                 }
             }
-            Err(crate::proc::Error::Timeout) => {
+            Err(crate::proc::Error::Timeout | crate::proc::Error::Blocked) => {
                 RunResult { timed_out: true, error: Some(defaults::render("devswarm_act.msg_timeout", &[("ms", &spec.timeout_ms)])), ..RunResult::default() }
             }
             Err(crate::proc::Error::Spawn(e)) => RunResult {
