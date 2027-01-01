@@ -601,7 +601,10 @@ function decide(p) {
   } else {
     codexLaunch = isCodex && new RegExp(ah.cfg('spawn_usage.codex_weekly').native_re).test(toolName);
   }
-  var reading = codexLaunch ? csCodex(home) : null;
+  var reading = null;
+  if (codexLaunch) {
+    try { reading = csCodex(home); } catch (_) { /* use the unavailable-usage warning and continue the other checks */ }
+  }
   var codexGate = codexLaunch ? swgCodexWeekly(p, reading) : { block: null, note: '' };
   if (codexGate.block !== null) {
     return isCodex ? { exact: { code: 2, out: text.blockJson(codexGate.block), err: codexGate.block + '\n' } } : swgBlock(codexGate.block);
