@@ -537,13 +537,11 @@ function swgCreatesWorkspace(cmd, p) {
 }
 
 // A block reason, an advisory line to ride an allowed spawn ('' for none).
-function swgBudgetGates(p, home, codex, reading) {
+function swgBudgetGates(p, home, codex) {
   var full = null, usageOn = ah.settings.bool('spawn_usage.setting') && !ah.settings.skipped(ah.cfg('spawn_usage.guard_name'));
   var ceilOn = !codex && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'));
   if (!usageOn && !ceilOn) return { block: null, note: '' };
-  full = swgFullest(codex ? (reading ? reading.windows.filter(function (w) { return !w.stale && w.windowMinutes !== ah.cfgNum('codex_scripts.rollout_weekly_minutes'); }).map(function (w) {
-    return { name: w.name, pct: w.usedPercent, resetsAt: w.resetsAt };
-  }) : null) : swgUsageBuckets(home));
+  full = swgFullest(codex ? codexBuckets(p, true) : swgUsageBuckets(home));
   if (codex && usageOn && !full) {
     usage.unjudged(ah.cfg('ctxbudget.usage_reader_codex_spawn'), ah.cfg('usage_state.unknown'), ah.cfg('usage_state.reason_missing_bucket'));
     try { ah.state.appendFile(ah.cfg('ctxbudget.codex_usage_misses'), '1'); } catch (e) { ah.unable('swarm-guard:usage_miss'); }
@@ -628,7 +626,7 @@ function decide(p) {
   if (ah.settings.skipped(ah.cfg('swarm_guard.guard_name'))) return codexNote;
   if (codex) {
     if (!cb.codexPayload(p) || !cb.orcaChat(p)) return codexNote;
-    var gate = swgBudgetGates(p, home, true, reading);
+    var gate = swgBudgetGates(p, home, true);
     if (gate.block !== null) return { exact: { code: 2, out: text.blockJson(gate.block), err: gate.block + '\n' } };
     return gate.note ? { advisory: text.advisoryJson(ah.cfg('standdown.pre_event'), gate.note) } : codexNote;
   }

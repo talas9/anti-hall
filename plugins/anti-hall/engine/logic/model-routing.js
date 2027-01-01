@@ -336,31 +336,56 @@ function mrAdvisorReview(p, model, omitted, description, prompt, subagentType, f
   } catch (e) { return null; }
 }
 
+// Keep only a hash of the refused command. A matching retry consumes the allowance under the state lock.
+function mrWorkerRetry(p, cmd, start, policy) {
+  if (!p.session_id || !ah.home()) return true;
+  var key = ah.sha1(JSON.stringify([p.session_id, p.cwd, cmd]));
+  var name = policy.retry_prefix + '-' + key + ah.cfg('model_routing.handover_state_suffix');
+  var rel = ah.cfg('model_routing.state_dir') + '/' + name;
+  var lock = ah.state.lock(rel + ah.cfg('advisor.lock_suffix'), policy.retry_lock_group);
+  if (lock === null) return true;
+  try {
+    var now = ah.clock.now(), previous = Number(ah.state.readText(rel));
+    if (previous > 0 && previous <= now && now - previous <= policy.retry_ms) {
+      if (!ah.state.writeAtomic(rel, '0')) return true;
+      ah.state.appendFile(ah.cfg('script.write_root') + '/' + ah.cfg('coordinator_work.trips_file'),
+        JSON.stringify({ ts: new Date(now).toISOString(), event: ah.cfg('lead_work.trip_pass'), kind: policy.kind,
+          tool: p.tool_name, target: start.provider, reason: policy.retry_reason, session: p.session_id }) + '\n');
+      return true;
+    }
+    if (!ah.state.writeAtomic(rel, String(now))) return true;
+    ah.state.prune(policy.retry_prefix, name);
+    return false;
+  } finally { ah.state.unlock(lock); }
+}
+
 function mrWorkerStart(p) {
   if (ah.settings.enum('model_routing.mode_setting') === ah.cfg('model_routing.off_mode')) return 'allow';
   var cmd = p.tool_input && p.tool_input.command;
   if (typeof cmd !== 'string') return 'allow';
   var policy = ah.cfg('model_routing.worker_policy'), kinds = ah.cfg('model_routing.worker_kinds'), sizes = ah.cfg('model_routing.worker_sizes');
-  var starts = workerStarts(cmd);
+  var flagProviders = ah.cfg('model_routing.worker_flag_providers'), starts = workerStarts(cmd);
   for (var i = 0; i < starts.length; i++) {
     var start = starts[i], provider = Object.prototype.hasOwnProperty.call(sizes, start.provider) ? sizes[start.provider] : null;
-    if (mrT('model_routing.worker_lead_title_re', start.title)) continue;
+    if (start.followUp || flagProviders.indexOf(start.provider) < 0) continue;
     var kindOf = function (brief) { return kinds.find(function (row) { return new RegExp(row.pattern, 'i').test(brief.trim()); }); };
     var spec = start.brief;
     if (!spec && start.file && start.file !== '-' && typeof p.cwd === 'string') {
       var path = ah.path.isAbsolute(start.file) ? start.file : ah.path.join(p.cwd, start.file);
       spec = ah.fs.readText(path, ah.cfgNum('model_routing.scan_limit')) || '';
     }
-    var title = kindOf(start.title), brief = kindOf(spec), kind = title || brief;
+    var paragraph = spec.trim().split(/\r?\n[ \t]*\r?\n/, 1)[0], first = paragraph.split(/\r?\n/, 1)[0];
+    if (mrT('model_routing.worker_lead_title_re', [start.name, start.title, first].join('\n'))) continue;
+    var cue = (start.title || first).trim(), kind = kindOf(cue) || kindOf(first);
     var size = kind ? kind.size : policy.default_size;
     var missing = !start.model.trim() || !start.effort.trim();
-    var ambiguous = (title && brief && title.size !== brief.size) || mrReasoning(spec) || mrT('model_routing.worker_mixed_re', spec);
-    var tooLarge = provider && size === policy.small_size && !ambiguous && new RegExp(provider.largest_re, 'i').test(start.model);
+    var tooLarge = provider && mrT('model_routing.worker_small_re', cue) &&
+      !mrT('model_routing.worker_mixed_re', start.title + '\n' + paragraph) && new RegExp(provider.largest_re, 'i').test(start.model);
     if (!missing && !tooLarge) continue;
     if (mrReason(p, start.reason, start.provider, start.model, policy.kind)) continue;
-    if (missing && !tooLarge && !modelRouteFirstNotice(p, policy.kind, ah.sha1(JSON.stringify(start.words)))) continue;
+    if (mrWorkerRetry(p, cmd, start, policy)) return 'allow';
     var pair = provider && provider[size];
-    var what = tooLarge ? text.render(policy.too_large, { model: start.model, kind: kind.kind }) : policy.what;
+    var what = tooLarge ? text.render(policy.too_large, { model: start.model }) : policy.what;
     var instead = pair ? text.render(policy.instead, { model: pair[0], effort: pair[1] }) : text.render(policy.generic_instead, { size: size });
     var reason = mrBlockMsg(what, policy.why, instead, policy.override);
     return coordinator.isCodexPayload(p) || cb.codexPayload(p) ? { exact: { code: 2, out: text.blockJson(reason), err: reason + '\n' } } : mrBlock(reason);

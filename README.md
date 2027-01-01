@@ -21,7 +21,7 @@
 - Keeps the main conversation responsive by pushing heavy commands and file edits to helper agents, and caps runaway agent spawning.
 - Adds skills you can call by name for debugging to a proven root cause, reviewing risky changes, and writing a session handover.
 - Works with Claude Code (plugin) and Codex (separate port). The core is a small Rust engine (`ah-engine`), downloaded once and checked against a pinned sha256; a small Rust client, `ah-hook`, hands it every hook call. Node.js is not needed.
-- New supervised workers declare their model and effort. The guard recommends a size from each provider's configured models. Codex starts check the active account against `guards.weeklyStopPct`, which defaults to 90%.
+- New supervised workers declare their model and effort when the provider accepts launch flags. Other providers use their own model configuration. Codex starts check the active account against `guards.weeklyStopPct`, which defaults to 90%.
 
 ## Install
 

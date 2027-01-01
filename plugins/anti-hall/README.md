@@ -16,7 +16,7 @@ skills you call as `/anti-hall:<name>` (`root-cause`, `deadly-loop`, `ship-it`, 
 `handover`, `clear`, `settings`, `afk`, `tasks-reconcile`, `uninstall`, the `engine` guide, and more), legacy statusline cleanup, and optional DevSwarm and
 Jev integrations.
 
-Use explicit model and effort for supervised worker starts. Routine lookup and mechanical work use small models, implementation and investigation use middle-sized models, and review uses the largest tier. The `lead-work: <reason>` override is recorded. Primary and lane lead model selection stays outside this rule.
+Use explicit model and effort for supervised worker starts when the provider accepts launch flags. Pick the model in the provider's configuration for providers such as zcode. The guard recommends small models for lookup, middle-sized models for implementation and investigation, and the largest tier for review. Primary, lead and orchestrator roles, terminal reuse, task follow-ups and dispatch retries are exempt from sizing. An identical sizing retry within ten minutes passes once and is logged.
 
 ## Quickstart
 
