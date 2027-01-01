@@ -7,8 +7,12 @@ permissions:
 jobs:
   regen:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 180
     env:
+      AH_HOOK_BIN: ${{ github.workspace }}/ah-launcher/target/release/ah-hook
+      AH_LAUNCHER_BIN: ${{ github.workspace }}/ah-launcher/target/release/ah-hook
+      AH_ENGINE_SCRIPT_TIME_MS: "2000"
+      AH_TEST_TIME_SCALE: "3"
       CARGO_INCREMENTAL: "0"
     defaults:
       run:
@@ -17,14 +21,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: git fetch --no-tags --depth=1 origin tag v0.308.0
       - run: rustup show active-toolchain || rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: ah-engine
+          workspaces: |
+            ah-engine
+            ah-launcher
           shared-key: engine-${{ runner.os }}
           save-if: false
-      - run: cargo run --locked --profile test-fast --bin ah-regen
-      - run: cargo run --locked --profile test-fast --bin ah-regen -- --check
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest@0.9.146
+      - working-directory: ah-launcher
+        run: cargo build --release --locked
+      - run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - run: cargo run --locked --profile ci-test --bin ah-regen
+      - run: cargo run --locked --profile ci-test --bin ah-regen -- --check
       - name: Collect the changed files
         working-directory: .
         run: |
@@ -37,3 +50,24 @@ jobs:
           name: regen
           path: ${{ runner.temp }}/regen
           retention-days: 1
+      - name: Node tests
+        if: always()
+        working-directory: .
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          set -o pipefail
+          node --test --test-concurrency=3 ah-engine/tests/*.test.cjs tests/hooks/*.test.js 2>&1 | tee "$RUNNER_TEMP/out/node.txt" | tail -12
+      - name: test.sh (clippy and the whole pack)
+        if: always()
+        env:
+          AH_TEST_CARGO_PROFILE: ci-test
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          set -o pipefail
+          ./test.sh --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/out/tests.txt" | grep -E '^ *(FAIL|TIMEOUT|SIG|Summary|error|warning)'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tests
+          path: ${{ runner.temp }}/out
+          retention-days: 3
