@@ -1,0 +1,117 @@
+name: tmp regen and check (throwaway)
+on:
+  push:
+    branches: ['tmp/regen-T-1251']
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: macos-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: ah-engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ah-engine
+          save-if: false
+      - name: Regenerate
+        run: |
+          cargo run -q --bin ah-regen
+      - name: Collect changed files
+        working-directory: .
+        run: |
+          mkdir -p "$RUNNER_TEMP/out/tree"
+          git status --porcelain --untracked-files=all | tee "$RUNNER_TEMP/out/changed.txt"
+          git status --porcelain --untracked-files=all | cut -c4- | while read -r f; do
+            mkdir -p "$RUNNER_TEMP/out/tree/$(dirname "$f")"
+            cp "$f" "$RUNNER_TEMP/out/tree/$f"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: regen
+          path: ${{ runner.temp }}/out
+          retention-days: 3
+      - name: Generated files and format are current
+        if: always()
+        run: |
+          cargo run -q --bin ah-regen -- --check
+          cargo fmt --all --check
+      - name: Clippy
+        if: always()
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Unit tests
+        if: always()
+        run: |
+          cargo test -p ah-core procwatch::table
+          cargo test -p ah-daemon schedule::
+      - name: Targeted integration tests
+        if: always()
+        run: >-
+          cargo test --test it -- procwatch_sweep:: schedule:: no_hardcoded_tunables:: defaults_keys::
+          defaults_schema_keys:: docs_coverage:: reference:: settings_descriptors:: settings_overflow:: mem_reload::
+      - name: New and touched tests, twice more
+        if: always()
+        run: |
+          for i in 2 3; do cargo test --test it -- procwatch_sweep:: schedule:: mem_reload::; done
+      - name: CPU of one thread_watch run
+        if: always()
+        run: |
+          cargo build -q --release --bin ah-engine
+          d=$(mktemp -d /tmp/tw.XXXXXX)
+          mkdir -p "$d/home" "$d/eng"
+          echo '{"version":1,"rules":[]}' > "$d/rules.json"
+          export HOME="$d/home" AH_ENGINE_DIR="$d/eng" AH_ENGINE_RULES="$d/rules.json" AH_ENGINE_NOSPAWN=1
+          export AH_ENGINE_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins/anti-hall"
+          bin="$PWD/target/release/ah-engine"
+          measure() { for i in $(seq 1 20); do "$bin" schedule run thread_watch --json; echo; done; }
+          run_daemon() { "$bin" serve >"$d/serve.log" 2>&1 & daemon=$!; sleep 5; }
+          echo "processes: $(ps -ax | wc -l)"
+          run_daemon
+          echo "== idle, default limits"; measure
+          kill "$daemon"; wait "$daemon" || true
+          mkdir -p "$d/home/.anti-hall"
+          echo '{"resourceWatch":{"threadsWarn":40}}' > "$d/home/.anti-hall/settings.json"
+          run_daemon
+          python3 -c 'import threading,time; [threading.Thread(target=time.sleep,args=(120,),daemon=True).start() for _ in range(60)]; time.sleep(120)' & sleeper=$!
+          sleep 2
+          echo "== one process over the warning limit (lowered to 40)"; measure | tee "$d/over.log"
+          kill "$sleeper" "$daemon"
+          grep -q 'over' "$d/over.log"
+      - name: Counter-runs (each removed stop condition must fail a test)
+        if: always()
+        run: |
+          f=crates/ah-core/src/procwatch/threads.rs
+          cat > "$RUNNER_TEMP/counter.py" <<'PY'
+          import sys
+          cases = {
+              "own": [("own.contains(&row.pid)", "false")],
+              "protected": [("pats.protected(&row.cmd)", "false")],
+              "agent-itself": [("pats.is_session(&row.cmd) || is_agent(host, row.pid) != Some(false)", "false")],
+              "unreadable": [("let Some(env) = host.environ(row.pid).filter(|e| !e.is_empty()) else { return Standing::Unreadable };", "let env = host.environ(row.pid).unwrap_or_default();")],
+              "unmarked": [("if !marked && !ancestors(", "if false && !marked && !ancestors(")],
+              "report-mode": [("if lim.mode != Mode::Kill {", "if false {")],
+              "changed-command": [("&& r.cmd == o.cmd)?;", ")?;")],
+              "start-time": [("filter(|r| r.start_s == o.row.start_s)?;", "filter(|_| true)?;"), ("r.start_s == o.row.start_s && r.cmd", "r.cmd")],
+              "still-over": [("same(host, o).is_some_and(|r| r.threads.is_some_and(|n| lim.over_stop(n)))", "same(host, o).is_some()")],
+              "cap": [("if stops >= max_stops {", "if false {")],
+          }
+          src = open(sys.argv[1]).read()
+          for old, new in cases[sys.argv[2]]:
+              assert src.count(old) == 1, sys.argv[2]
+              src = src.replace(old, new)
+          open(sys.argv[1], "w").write(src)
+          PY
+          if ! cargo test -q --test it -- procwatch_sweep:: > "$RUNNER_TEMP/c.log" 2>&1; then echo "baseline is red: no counter-runs"; tail -40 "$RUNNER_TEMP/c.log"; exit 1; fi
+          for c in own protected agent-itself unreadable unmarked report-mode changed-command start-time still-over cap; do
+            if ! python3 -I "$RUNNER_TEMP/counter.py" "$f" "$c"; then echo "COUNTER $c: NOT APPLIED"; continue; fi
+            if cargo test -q --test it -- procwatch_sweep:: > "$RUNNER_TEMP/c.log" 2>&1; then r="STILL PASSES"; elif grep -q 'test result: FAILED' "$RUNNER_TEMP/c.log"; then r="fails"; else r="DID NOT BUILD"; tail -20 "$RUNNER_TEMP/c.log"; fi
+            echo "COUNTER $c: $r"
+            grep -E '^    procwatch_sweep::' "$RUNNER_TEMP/c.log" || true
+            git checkout -q -- "$f"
+          done
