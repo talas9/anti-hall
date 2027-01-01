@@ -100,9 +100,10 @@ Pick the agent by role; its model comes from its definition, so pass no `model`:
 | Shepherd one PR to merge (checks, update, merge on green + GO) | `anti-hall:AH-pr-babysitter` | sonnet |
 | Root-cause a bug, failing test or anomaly (read-only, proven cause) | `anti-hall:AH-investigator` | opus |
 | Run a named deploy or release via the project runbook | `anti-hall:AH-deployer` | opus |
+| Read files, search, or read long output and answer with file:line (all questions in one brief; open its quoted line before you change anything; never for a review, a root cause or a decision) | `anti-hall:AH-reader` | haiku |
 | Run one check (suite, data or log query, `gh pr checks`) and report raw output | `anti-hall:AH-verifier` | haiku |
 | Push committed work, open or update one PR (never merges) | `anti-hall:AH-shipper` | haiku |
-| Read-only search or research | `Explore` | - |
+| Broad read-only search (finds and quotes, never judges or looks for causes) | `Explore` with `model: 'haiku'` | haiku |
 
 A root-cause, deploy or release, run-the-suite, or push-and-open-PR brief sent to a generic agent or `AH-worker` gets an advisory toward the matching role agent (`model_routing.steer_rows`; first match wins, so "investigate then fix" goes to `AH-investigator`).
 

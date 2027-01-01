@@ -198,7 +198,7 @@ function arRecheck(p, id, latch, tp, why, result, cfg, tasks) {
   // a record needs the time of the order too (the job only looks at records that hold both times): a Stop whose order never fired leaves none
   if (typeof latch.firedAt !== 'number' || !isFinite(latch.firedAt)) return;
   var rec = { chatId: id, sessionId: String(p.session_id || ''), cwd: cb.cwdOf(p), transcript: tp, orderedAt: latch.firedAt, writtenAt: ah.clock.now(), reason: arC('auto_rotate.recheck_reasons')[why], role: cb.doneRole(), pastHard: cb.past(result, cfg, 'hardTokens') === true, pastClear: cb.past(result, cfg, 'clearTokens') === true, pct: isFinite(result.pct) ? Math.round(result.pct) : null };
-  if (cb.codexPayload(p)) { rec.codex = true; rec.workspace = cb.childWorkspace(); }
+  if (cb.codexPayload(p)) { rec.codex = true; rec.workspace = cb.childWorkspace(); rec.worker = leadRole.worker(); }
   rec.tasks = arTaskEvidence(rec, tasks);
   // below the point only the request for a clear stands behind this record: it ends with that request
   if (latch.demanded === true && !cb.overThreshold(result, cfg)) rec.asked = true;

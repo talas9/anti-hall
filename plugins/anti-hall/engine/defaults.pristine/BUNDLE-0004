@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-ctxbudget.toml	104484	c145d251dabc4e6047899399c24e92817f0c3e0f164a369328d51efe9661138a
+ctxbudget.toml	105076	b3ebe2c1991f3e56faae5f7b4ff484624edbede6da7278fb6eff9d4dec05189d
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -309,6 +309,10 @@ value = { section = "autoHandover", key = "maxTokens", kind = "num", env = "ANTI
 doc = "The autoHandover.workspaceMaxTokens setting (GH #884, #1427): a lower context point for child workspaces, in tokens. 0 (the default): a child workspace has the same point as every session."
 value = { section = "autoHandover", key = "workspaceMaxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_WORKSPACE_MAX_TOKENS", aliases = [], option = "", manifest_default = "0", default = 0, min = 0 }
 
+[ctxbudget.set_ah_worker_max_tokens]
+doc = "The autoHandover.workerMaxTokens setting (T-1256): the context point of a dispatched single-task worker on a large window, in tokens, also when it runs in the repository's main folder. It replaces maxTokens and workspaceMaxTokens for that worker. 0: a worker has the same point as every session."
+value = { section = "autoHandover", key = "workerMaxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_WORKER_MAX_TOKENS", aliases = [], option = "", manifest_default = "400000", default = 400000, min = 0 }
+
 [ctxbudget.set_ah_nag]
 doc = "The autoHandover.nag setting: remind when a handover is due."
 value = { section = "autoHandover", key = "nag", kind = "bool", env = "", aliases = [], option = "auto_handover_nag", manifest_default = "true", default = true }
@@ -512,7 +516,7 @@ value = "context is ~{usedK}K tokens{label}, at the {k}K point of this session (
 
 [ctxbudget.ah_point_keys]
 doc = "The setting each crossing names (the keys are the values of ctxbudget.ah_via_tokens, ah_via_pct and ah_via_workspace)."
-value = { tokens = "autoHandover.maxTokens", pct = "autoHandover.pct", workspace = "autoHandover.workspaceMaxTokens" }
+value = { tokens = "autoHandover.maxTokens", pct = "autoHandover.pct", workspace = "autoHandover.workspaceMaxTokens", worker = "autoHandover.workerMaxTokens" }
 
 [ctxbudget.ah_label_inferred]
 doc = "The estimate clause when the window was inferred to be one million tokens."

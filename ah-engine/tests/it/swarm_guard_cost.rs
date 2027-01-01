@@ -64,7 +64,7 @@ pub(crate) fn tracked_spread(home: &Path, live: usize) -> Vec<String> {
 /// A spawn payload for `home`'s fixture session.
 fn payload(home: &Path) -> String {
     json!({"hook_event_name":"PreToolUse","tool_name":"Agent","session_id":"s","cwd":home,"transcript_path": home.join("t.jsonl"),
-        "tool_input":{"subagent_type":"Explore","prompt":"x"}})
+        "tool_input":{"subagent_type":"Explore","model":"haiku","prompt":"x"}})
     .to_string()
 }
 

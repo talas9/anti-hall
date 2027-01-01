@@ -5,7 +5,7 @@ edit_guard.setting	- The coordinator and orchestrator never edit files outside .
 api_guard.setting	- Verify API names against the installed runtime before calling them.
 speculation_guard.setting	- No unverified claims: verify with a tool or label it unverified.
 coordinator_work.command_guard_setting	- Main thread: delegate heavy commands; after 7 file- or repo-changing shell steps (git, gh, Bash writes), hand the rest to a subagent.
-model_routing.mode_setting	- Route to anti-hall:AH-worker (code), -mechanic (docs), -reviewer/-critic/-auditor, -investigator, -verifier, -shipper, -deployer; Explore reads.
+model_routing.mode_setting	- Route to anti-hall:AH-worker (code), -mechanic (docs), -reviewer/-critic/-auditor, -investigator, -verifier, -shipper, -deployer; -reader reads.
 spawn_usage.setting	- At the usage cap start no agents: finish running work or wait for reset.
 !nested_spawn.setting	- Subagents never spawn agents: do it yourself and report back.
 task_guard.setting	- Never stop with tasks idle: assign each to an agent or say why.
@@ -143,6 +143,8 @@ resource_watch.sw_enabled	- resource_watch.msg: Resource use is high: ....
 	- coordinator_work.nudge: ... shell steps that change files or repo state (git, gh, Bash writes) in the main thread within ... min.
 	- model_routing.update: a subagent spawn that runs the anti-hall update is blocked.
 	- model_routing.handover: this spawn looks like it writes a session handover.
+model_routing.seat_floor_setting	- model_routing.seat_floor: ... does not run on ....
+model_routing.cheap_seats_setting	- model_routing.cheap_seat: ... only reads, so not on ....
 	- model_routing.deploy_omitted: deploy/migration/secret-shaped spawn sets no explicit model.
 	- model_routing.deploy_low: deploy/migration/secret-shaped spawn runs on '...'.
 	- model_routing.row1_role: flagship spawn allowed for a debate role.

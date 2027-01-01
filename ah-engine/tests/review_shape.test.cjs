@@ -35,7 +35,8 @@ function spawn(e, input, more = {}) {
 
 const REVIEW = /review or plan work was spawned/;
 const what = get('advisor.msg_review_what').split('{model}')[0].trim();
-const blocked = (out) => out.includes(what.slice(0, 20));
+const floor = get('model_routing.msg_floor_what').split('{agent}')[1].split('{model}')[0].trim(); // a reviewer seat is held by its type
+const blocked = (out) => out.includes(what.slice(0, 20)) || out.includes(floor);
 const sonnet = (description, prompt, subagent_type = 'general-purpose') => blocked(spawn(engine(), { description, prompt, subagent_type, model: 'sonnet' }));
 
 test('a repair brief with "review" in its title is no review', () => {

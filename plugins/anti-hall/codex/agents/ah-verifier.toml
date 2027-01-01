@@ -22,6 +22,6 @@ Rules:
 - Do not interpret beyond the numbers, do not diagnose, do not fix. Never retry more than once; report the first result and the retry result.
 - To wait: `timeout 240 sh -c 'until <test>; do sleep 5; done'` in the foreground, with a longer time limit on the tool call; re-issue while pending. A re-issued wait is not a retry. Still pending after a few: end with "waiting on <X>; wake me when done". No background waits, builds or tests.
 - A check that could not run (missing tool, credential, wrong commit): say so and stop.
-- This seat runs on haiku. When the output needs interpretation, the brief should ask for the sonnet model instead.
+- This seat is installed with the fast model of the local Codex catalogue. When the output needs interpretation, say so: that is AH-investigator's job.
 - Report inline in your final message; do not write report files.
 """

@@ -2565,7 +2565,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `edit_guard.msg_read_only_why` | `Read-only roles report findings; changing files is the worker's job.` |  |  | Read-only agent fence block reason. |
 | `edit_guard.notebook_tool` | `NotebookEdit` |  |  | The tool whose target is `tool_input.notebook_path` instead of `tool_input.file_path`. |
 | `edit_guard.patch_tool` | `apply_patch` |  |  | The Codex tool whose targets are the files of a patch (parsed with the shared apply_patch parser). |
-| `edit_guard.read_only_agent_types` | `AH-investigator, AH-verifier, AH-reviewer, AH-critic, AH-auditor` |  |  | Agent types (the part after any plugin prefix, case-insensitive) fenced read-only: an Edit, Write, MultiEdit or NotebookEdit call carrying one of these as the payload's agent_type is blocked. These role agents investigate, verify, review, critique or audit and never change files; their tool lists already omit the edit tools, this is the engine-side second line. |
+| `edit_guard.read_only_agent_types` | `AH-investigator, AH-verifier, AH-reader, AH-reviewer, AH-critic, AH-auditor` |  |  | Agent types (the part after any plugin prefix, case-insensitive) fenced read-only: an Edit, Write, MultiEdit or NotebookEdit call carrying one of these as the payload's agent_type is blocked. These role agents investigate, verify, review, critique or audit and never change files; their tool lists already omit the edit tools, this is the engine-side second line. |
 | `edit_guard.scratch_git_marker` | `.git` |  |  | A read-only role may write a temp or scratch file only when neither it nor any folder above it (links resolved) holds this name, as a file or a directory: a repository, a worktree and a clone under /tmp stay fenced. |
 | `edit_guard.scratch_unsafe_res` | `8 items` |  |  | Regex sources (on the command without comments, heredoc bodies, quotes and backslashes) of a Bash command in which a read-only role gets no scratch exemption: its real targets cannot be told from the words. A substitution; a link, a clone, a worktree or an archive extraction made by the same command; a nested shell, eval or source; pushd; a variable changed by unset, read, for, += or ${x:=}; a '..' path. |
 | `edit_guard.scratch_value_re` | `(?:\$\{?(?:TMPDIR\|HOME)\}?)?[A-Za-z0-9_./:@%+,=-]*` |  |  | Regex source of the value of a shell variable a read-only role's scratch write may go through: a plain literal, which may start with $TMPDIR or $HOME. |
@@ -2762,14 +2762,16 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `model_routing.advisory_mode` | `advisory` |  |  | Routing-mode value that downgrades omitted-model strict blocks to advisories. |
-| `model_routing.agent_models` | `10 entries` |  |  | Named agent types (lower case) whose own definition sets the model, mapped to that model. A spawn of one without a model argument runs on this model, not on the session's, so the routing rows treat it as an explicit spawn of that model instead of an inherited one (never a blocked 'no explicit model'). The shipped anti-hall agents. |
+| `model_routing.agent_models` | `11 entries` |  |  | Named agent types (lower case) whose own definition sets the model, mapped to that model. A spawn of one without a model argument runs on this model, not on the session's, so the routing rows treat it as an explicit spawn of that model instead of an inherited one (never a blocked 'no explicit model'). The shipped anti-hall agents. |
 | `model_routing.build_exec_re` | `\b(?:flutter\|dart\|cargo\|npm\|pnpm\|yarn\|gradle\|gradlew\|xcodebuild\|pod\|pip3?\|bre...` |  |  | Regex (case-insensitive) of a brief that builds, compiles or installs: a toolchain command (flutter, dart, cargo, npm, pnpm, yarn, gradle, xcodebuild, pod, pip, brew, make, cmake, swift, go, mvn) followed by build, compile, install, get, pub get, run, test, archive or publish, or a build/compile/install verb aimed at an app, project, binary, package, dependencies or a platform. Such a spawn writes files, so the row-6 Explore hint is withheld (an Explore agent cannot write), like exec_report_re. A negated write is removed first (negated_write_re). |
+| `model_routing.cheap_seats` | `explore, ah-reader, anti-hall:ah-reader, ah-verifier, anti-hall:ah-verifier` |  |  | Agent types (lower case) that only find and quote, or run one check and report: always the cheapest model, whatever the start names, because a model named at the start wins over the agent file. |
+| `model_routing.cheap_seats_setting` | `6 entries` |  |  | Where the switch is read from that keeps the reading seats (model_routing.cheap_seats) on the cheapest model (guards.cheapReaders, default on). Off: the caller's model is used. |
 | `model_routing.code_fence_re` | ````[\s\S]*?```` |  |  | Regex for fenced code spans stripped before planning and reasoning regexes. |
 | `model_routing.commit_phrase_re` | `\bgit\s+(?:commit\|push\|worktree\s+add\|checkout\s+-b)\b\|\bcommit(?:s\|ting)?\s+...` |  |  | Regex (case-insensitive) of a brief that tells the agent to commit or open a git worktree: a writing brief however many read-only words it quotes, so it suppresses the row-6 Explore advisory and cannot be overridden by an explicit read-only statement. A negated commit is removed first (negated_commit_re). |
 | `model_routing.complex` | `18 items` |  |  | Complex/planning signal phrases whose presence vetoes rows that steer to haiku. |
 | `model_routing.delete_re` | `(?:^\|[\n\r\u2028\u2029]\|[.;:!?,]\s+\|\b(?:then\|and\|also\|please)\s+)(?:delete\|r...` |  |  | Regex (case-insensitive) of a brief that asks to delete or clean up (#965): delete, remove, purge, wipe, prune, trash, clean up or clear as an instruction with an object (at the start of a line, sentence or clause, or after then/and/also/please), 'by deleting/removing/…', or a build tool's clean verb. Write work an Explore agent cannot do, so it suppresses the row-6 Explore advisory. A verb used as a noun, a list item or a description ('the remove button', '(download, delete, settings)', 'a sweep that deletes') is not an instruction. Negated forms are removed first (negated_delete_re), so 'do not delete anything' or 'delete nothing' in a read-only brief keeps the advisory. |
 | `model_routing.deploy_floor_default` | `sonnet` |  |  | Default deploy/migration/secret model floor. |
-| `model_routing.deploy_floor_exempt_types` | `anti-hall:ah-verifier` |  |  | Role agent types (lower case, as in model_routing.agent_models) that skip the deploy floor on their own model even when it ranks below it: a read-only post-deploy checker (verifier on haiku). Any other own-model role agent is held to the floor like a generic spawn. |
+| `model_routing.deploy_floor_exempt_types` | `anti-hall:ah-verifier, anti-hall:ah-reader` |  |  | Role agent types (lower case, as in model_routing.agent_models) that skip the deploy floor on their own model even when it ranks below it: a read-only post-deploy checker (verifier on haiku). Any other own-model role agent is held to the floor like a generic spawn. |
 | `model_routing.deploy_floor_off` | `off` |  |  | Deploy-floor value that disables the deploy/migration/secret floor. |
 | `model_routing.deploy_floor_setting` | `7 entries` |  |  | Model floor for deploys and secrets. Where the deploy/migration/secret model floor (sonnet, opus, off) is read from (guards.modelRoutingDeployFloor): the environment variable, settings.json, then the plugin option; sonnet when none holds a valid value. |
 | `model_routing.deploy_never_exempt_re` | `\b(rotat\w*\|roll\s*-?\s*back\w*\|terraform\|wrangler\|secrets?\|credentials?)\b` |  |  | Words that keep the deploy floor on a read-only research brief (the research exemption covers only the weak prod/production words): rotate, roll back, rollback, terraform, wrangler, secret(s), credential(s). A credentials audit reads secrets; a find-and-roll-back brief changes production. |
@@ -2813,7 +2815,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.mode_setting` | `7 entries` |  |  | Model-routing mode. Where the model-routing mode (strict, advisory, off) is read from (guards.modelRouting): the environment variable, settings.json, then the plugin option; strict when none holds a valid value. |
 | `model_routing.model_rank` | `4 entries` |  |  | Rank table for the deploy/migration/secret model floor. |
 | `model_routing.msg_codex_roles_digest` | `1 entries` |  |  | The one-line Codex digest of the role agents (#462): names the agents and says the steer rows are Claude-only. A table by host so the Claude digest stays unchanged. |
-| `model_routing.msg_codex_roles_instead` | `spawn AH-investigator (root cause), AH-verifier (run a check), AH-shipper (pu...` |  |  | What a Codex session does instead of waiting for a steer. |
+| `model_routing.msg_codex_roles_instead` | `spawn AH-investigator (root cause), AH-reader (cheap reading), AH-verifier (r...` |  |  | What a Codex session does instead of waiting for a steer. |
 | `model_routing.msg_codex_roles_what` | `pick the role agent yourself: the engine steers spawns on Claude only.` |  |  | Codex-only role-agent note (shown to a Codex session, which has no model-routing check): the codex/agents mirrors exist and the engine role-steer rows are Claude-only. |
 | `model_routing.msg_codex_roles_why` | `The model-routing check and its role-steer rows run only on Claude.` |  |  | Why the Codex role-agent note exists. |
 | `model_routing.msg_deploy_low_extra` | ` It also looks planning-shaped; consider opus or fable for deeper reasoning.` |  |  | Extra row-4 planning note appended to a haiku deploy-floor advisory when applicable. |
@@ -2822,6 +2824,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.msg_deploy_omitted_instead` | `set model:'{floor}' or higher, never haiku.` |  |  | Deploy-floor advisory advice for omitted-model spawns. |
 | `model_routing.msg_deploy_omitted_what` | `deploy/migration/secret-shaped spawn sets no explicit model.` |  |  | Deploy-floor advisory headline for omitted-model spawns. |
 | `model_routing.msg_deploy_why` | `Auth/secret edge cases get mishandled by a cheap model.` |  |  | Deploy-floor advisory reason. |
+| `model_routing.msg_floor_instead` | `start it again without a model, or with model:'{floor}' or better. Owner's ch...` |  |  | Advice for an agent type below its floor. Placeholder: {floor}. |
+| `model_routing.msg_floor_what` | `{agent} does not run on {model}.` |  |  | Headline of a floor block. Placeholders: {agent}, {model}. |
+| `model_routing.msg_floor_why` | `A wrong verdict here costs more than the model saves.` |  |  | Reason of a floor block. |
 | `model_routing.msg_handover_instead` | `invoke the handover skill yourself in the session that holds the memory.` |  |  | Handover-delegation advisory advice. |
 | `model_routing.msg_handover_what` | `this spawn looks like it writes a session handover.` |  |  | Handover-delegation advisory headline. |
 | `model_routing.msg_handover_why` | `A subagent never lived this session, so its reconstruction loses fidelity.` |  |  | Handover-delegation advisory reason. |
@@ -2847,9 +2852,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.msg_row3_what` | `a custom agent uses a flagship model for execution.` |  |  | Row-3 advisory headline. |
 | `model_routing.msg_row4_instead` | `consider opus or fable for deeper reasoning.` |  |  | Row-4 advisory advice. |
 | `model_routing.msg_row4_what` | `planning work was assigned to haiku.` |  |  | Row-4 advisory headline. |
-| `model_routing.msg_row6_instead` | `use an Explore agent for read-only research.` |  |  | Row-6 advisory advice. |
+| `model_routing.msg_row6_instead` | `use an Explore agent with model:'haiku' for read-only search: it finds and qu...` |  |  | Row-6 advisory advice. |
 | `model_routing.msg_row6_what` | `research/read-only-shaped spawn uses subagent_type:'general-purpose'.` |  |  | Row-6 advisory headline. |
 | `model_routing.msg_row6_why` | `general-purpose carries the Agent tool and can recurse; chains waste tokens.` |  |  | Row-6 advisory reason. |
+| `model_routing.msg_seat_inherited` | `your own model: name one` |  |  | How the block names the model of a start that named none. |
+| `model_routing.msg_seat_instead` | `start it again with model:'haiku'. It finds and quotes; AH-reviewer judges, A...` |  |  | Advice for a seat without a model of its own (Explore). |
+| `model_routing.msg_seat_instead_own` | `start it again without a model. It reads and reports; AH-reviewer judges, AH-...` |  |  | Advice for a seat whose agent file sets the model. |
+| `model_routing.msg_seat_what` | `{agent} only reads, so not on {model}.` |  |  | Headline of the cheap-seat block. Placeholders: {agent}, {model}. |
+| `model_routing.msg_seat_why` | `Reading on a dear model costs many times more and is no better.` |  |  | Reason of the cheap-seat block. |
 | `model_routing.msg_steer_instead` | `spawn {agent}: its tools are fenced to the job and it sets its own model.` |  |  | Role-steer advisory advice. Placeholder: {agent}. |
 | `model_routing.msg_steer_what` | `this brief fits the dedicated role agent {agent}, not {from}.` |  |  | Role-steer advisory headline. Placeholders: {agent}, {from}. |
 | `model_routing.msg_steer_why` | `The role agents carry the right tools and model for this work.` |  |  | Role-steer advisory reason. |
@@ -2876,6 +2886,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.review_object_re` | `^\s*(?:re-?)?review\s+(?:of\s+)?(?:(?:the\|a\|an\|this)\s+)?(?:prs?\b\|pull\s+req...` |  |  | Regex (case-insensitive) of a spawn description that names what is reviewed ('Review PR 12', 'Review the commits after abc'): such a spawn is a review whatever its brief says, so the repair-brief exemption of the advisor-mode review rule never applies to it. |
 | `model_routing.role_word_re` | `\b(reviewer\|auditor\|critic\|debate\|deadly[- ]?loop)\b` |  |  | Debate-role exemption regex matched against the description only. |
 | `model_routing.scan_limit` | `131072` |  | utf16-code-units | Maximum JavaScript UTF-16 code units of description plus prompt scanned for routing keywords (String.prototype.slice parity). |
+| `model_routing.seat_floor_setting` | `6 entries` |  |  | Where the switch is read from that holds the model floors (guards.seatFloor, default on): an agent type in model_routing.seat_floors does not start below its model; no title and no brief is read. A reason line (lead_work.reason_re) at the top of the prompt lets one start pass and is logged. Independent of the advisor rules. |
+| `model_routing.seat_floors` | `8 entries` |  |  | The cheapest model (a model_rank key) of an agent type (lower case) whose work is judgement. |
 | `model_routing.session_model_families` | `fable, opus, sonnet, haiku` |  |  | Model families an omitted model can inherit, matched in order as a substring of the session's model id (the payload's parent model, else the newest transcript assistant entry); each must be a model_rank key. An omitted model whose inherited family ranks at or above the deploy floor gets no deploy-floor advisory. |
 | `model_routing.session_model_line_max_bytes` | `1048576` |  | bytes | The longest transcript line parsed when looking for the session's model (longer lines are skipped). |
 | `model_routing.session_model_max_lines` | `400` |  |  | The newest transcript lines examined when looking for the session's model. |
@@ -2982,7 +2994,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `external_work.dir` | `.anti-hall/external-jobs` |  |  | Home-relative root of atomic dispatch records. The next levels are the checkout hash and stable Orca chat ID. |
 | `external_work.failed` | `failed, outcome_unknown, error` |  |  | Start failures and ambiguous outcomes cannot attest to a supervised start. |
 | `external_work.heading` | `## Recent external worker starts` |  |  | The header identifies the entries as start receipts. |
-| `external_work.helpers` | `13 items` |  |  | Exact short read-only helper types, case insensitive. A Workflow cannot claim a helper type. |
+| `external_work.helpers` | `15 items` |  |  | Exact short read-only helper types, case insensitive. A Workflow cannot claim a helper type. |
 | `external_work.id_re` | `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` |  |  | A single safe dispatch identifier for receipt file names and printed instructions. |
 | `external_work.launch` | `9 entries` |  |  | guards.externalWork redirects implementation starts to supervised workers. Warn prints the replacement without denying the tool. |
 | `external_work.manual` | `Check state before restarting any job — orca orchestration worker-list --envi...` |  |  | Manual state check after the list or when the folder cannot be read. |
@@ -3081,8 +3093,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `verify_first_orch.delivery_placeholder` | `<delivery>` |  |  | Placeholder in the compact first line that is replaced by the spawn-delivery phrase, or by nothing. |
 | `verify_first_orch.delivery_prefix` | `orch` |  |  | File-name prefix of an orchestration delivery record. |
 | `verify_first_orch.event` | `SessionStart` |  |  | The only event the hook answers. |
-| `verify_first_orch.full_lines` | `ORCHESTRATION DISCIPLINE (coordinator, not worker; rules: PROTOCOL.md#orchest...` |  |  | Lines of the full orchestration text for a Claude session (header plus 3 rules), joined with a newline. |
-| `verify_first_orch.full_lines_codex` | `ORCHESTRATION DISCIPLINE (coordinator, not worker; rules: PROTOCOL.md#orchest...` |  |  | Lines of the full orchestration text for a Codex session (header plus 3 rules), joined with a newline. |
+| `verify_first_orch.full_lines` | `ORCHESTRATION DISCIPLINE (coordinator, not worker; rules: PROTOCOL.md#orchest...` |  |  | Lines of the full orchestration text for a Claude session (header plus 4 rules), joined with a newline. |
+| `verify_first_orch.full_lines_codex` | `ORCHESTRATION DISCIPLINE (coordinator, not worker; rules: PROTOCOL.md#orchest...` |  |  | Lines of the full orchestration text for a Codex session (header plus 4 rules), joined with a newline. |
 | `verify_first_orch.primary_rule` | `  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD WORKSP...` |  |  | The DevSwarm Primary workspace-tier rule (W), inserted after the header line of the full orchestration text when the session is a Primary. |
 | `verify_first_orch.primary_rule_short` | `  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD WORKSP...` |  |  | The DevSwarm Primary workspace-tier rule (W) in short form, appended to the compact text sent after a compaction or resume. |
 | `verify_first_orch.projects_dir` | `projects` |  |  | Directory of the host's transcripts, relative to the host's config directory. |
@@ -3491,15 +3503,15 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_SubagentStop` | `4 entries` |  |  | The claude SubagentStop hook entries, in dispatch order. |
 | `dispatch.hooks_claude_TaskCompleted` | `4 entries` |  |  | The claude TaskCompleted hook entries, in dispatch order. |
 | `dispatch.hooks_claude_TaskCreated` | `4 entries` |  |  | The claude TaskCreated hook entries, in dispatch order. |
-| `dispatch.hooks_claude_UserPromptSubmit` | `16 items` |  |  | The claude UserPromptSubmit hook entries, in dispatch order. |
+| `dispatch.hooks_claude_UserPromptSubmit` | `17 items` |  |  | The claude UserPromptSubmit hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PostCompact` | `4 entries` |  |  | The codex PostCompact hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PostToolUse` | `9 items` |  |  | The codex PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreCompact` | `4 entries` |  |  | The codex PreCompact hook entries, in dispatch order. |
-| `dispatch.hooks_codex_PreToolUse` | `24 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_codex_PreToolUse` | `25 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SessionStart` | `23 items` |  |  | The codex SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_codex_Stop` | `15 items` |  |  | The codex Stop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SubagentStop` | `4 entries` |  |  | The codex SubagentStop hook entries, in dispatch order. |
-| `dispatch.hooks_codex_UserPromptSubmit` | `16 items` |  |  | The codex UserPromptSubmit hook entries, in dispatch order. |
+| `dispatch.hooks_codex_UserPromptSubmit` | `17 items` |  |  | The codex UserPromptSubmit hook entries, in dispatch order. |
 | `dispatch.in_process` | `0` | `AH_ENGINE_DISPATCH_IN_PROCESS` |  | Run the built-in checks inside the hook client (1) instead of asking the daemon (0, the default). |
 | `dispatch.list_banner` | `# Generated from the dispatch table by `ah-engine gen-hooks`. Event rows are:...` |  |  | The first line of the generated fallback list. |
 | `dispatch.list_comment_mark` | `#` |  |  | The mark that starts a comment line of the generated fallback list. |
@@ -3798,7 +3810,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guard_rules.problem_stale_allow` | `{id}: has an instead text now, remove it from guard_rules.no_step_allow` |  |  | Registry problem: an id in guard_rules.no_step_allow now has an instead text. Placeholder: {id}. |
 | `guard_rules.problem_tier` | `{id}: tier {tier} is not one of {tiers}` |  |  | Registry problem: a tier that is not in guard_rules.tiers. Placeholders: {id}, {tier}, {tiers}. |
 | `guard_rules.problem_unregistered` | `{key}: a block text with no rule row (add it to guard_rules.rules with a tier...` |  |  | Registry problem: a block text has no rule row. Placeholder: {key}. |
-| `guard_rules.rules` | `238 items` |  |  | Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
+| `guard_rules.rules` | `240 items` |  |  | Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
 | `guard_rules.sessions_keep` | `50` |  |  | How many sessions the session list keeps (the newest by start time). |
 | `guard_rules.sessions_key` | `sessions` |  |  | State key of the session list (a JSON array of [session, start_ms]). |
 | `guard_rules.sessions_ns` | `guard-rules` |  |  | State namespace of the session list the banner and the summary keep: each session's first-seen start time, so the previous session is known even when it recorded no block. |
@@ -3806,6 +3818,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guard_rules.skill_head` | `Rules the engine states` |  |  | Heading of the rules section in the engine-guards skill. |
 | `guard_rules.skill_instead` | `Instead: {instead}` |  |  | Label in front of a rule's instead. Placeholder: {instead}. |
 | `guard_rules.skill_intro` | `Essential rules are in the session-start digest. The setting beside a tier sw...` |  |  | Lead-in of the rules section in the engine-guards skill. |
+| `guard_rules.skill_opt_in` | `, off by default` |  |  | Appended after the setting of a rule that ships switched off. |
 | `guard_rules.skill_rule` | `- `{id}` ({tier}{setting}): {what} {why} {instead}` |  |  | One rule in the skill. Placeholders: {id}, {tier}, {setting}, {what}, {why}, {instead}. |
 | `guard_rules.skill_setting` | `, `{setting}`` |  |  | Appended to the tier of a rule that has a setting. Placeholder: {setting}. |
 | `guard_rules.skill_unenforced` | `, instruction only, not enforced` |  |  | Appended to the tier of a rule row with enforced = false (guard_rules.rules): an instruction to agents that no check blocks. |
@@ -4156,7 +4169,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_pause_instead_child` | `this workspace is past its handover point: cut scope to the current step, ref...` |  |  | GH #1356: the pause nag's instructions in a child workspace (it has no user to tell): finish instead of stopping or compacting; {done} is the done command (ctxbudget.ah_child_done_cmd). |
 | `ctxbudget.ah_pause_what` | `good stopping point: context is still ~{pct}% and a handover is already saved.` |  |  | The pause nag's first line; {pct} is the rounded percent. |
 | `ctxbudget.ah_point_host` | `the host's own compaction point` |  |  | What the order names as the source of a point set by the host's own compaction. |
-| `ctxbudget.ah_point_keys` | `3 entries` |  |  | The setting each crossing names (the keys are the values of ctxbudget.ah_via_tokens, ah_via_pct and ah_via_workspace). |
+| `ctxbudget.ah_point_keys` | `4 entries` |  |  | The setting each crossing names (the keys are the values of ctxbudget.ah_via_tokens, ah_via_pct and ah_via_workspace). |
 | `ctxbudget.ah_reset_child` | `write the handover, report DONE to the Primary and end this workspace (a fres...` |  |  | GH #1356: how the texts of a child workspace name the reset (its milestone nag, gate and backstop): the finish, never a compaction or clear. |
 | `ctxbudget.ah_reset_claude` | `type /clear (the work goes on from the handover)` |  |  | How the owner of a Claude session ends its context. |
 | `ctxbudget.ah_reset_codex` | `type /clear (the work goes on from the handover)` |  |  | How the owner of a Codex session ends its context. |
@@ -4364,6 +4377,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.set_ah_pretool` | `8 entries` |  |  | The autoHandover.preToolCheck setting enables a mid-turn check at ctxbudget.fresh_pretool_interval_ms. Orca Codex leads use their rollout. Other sessions use the stored context reading. The prompt, tool and Stop checks share one handover latch. |
 | `ctxbudget.set_ah_pretool_block` | `8 entries` |  |  | The autoHandover.preToolBlock setting (GH #1356 slice 2): after its finish order, a child workspace whose context is past the hard ceiling (autoHandover.preToolBlockPct) has every tool call refused except reading (ctxbudget.fresh_block_read_tools), skills and the task list (ctxbudget.fresh_block_free_tools), writing in its own handovers folder (ctxbudget.fresh_block_write_tools, ctxbudget.fresh_block_path_re), single read or commit-and-push shell commands (ctxbudget.fresh_block_shell_allow) and its done command (ctxbudget.ah_child_done_prefix), so it ends before the auto-compact. Main sessions are never blocked. |
 | `ctxbudget.set_ah_pretool_block_pct` | `10 entries` |  |  | The autoHandover.preToolBlockPct setting (GH #1442): the hard stop of every session, in percent of its context point (a value under 100 counts as 100). From it on autoHandover.preToolBlock refuses every tool but what the handover needs. The room above 100 lets the step in hand land and the handover be written: at a 326500-token point, 112 is about 39000 tokens, and writing one took 30000 to 40000 (real usage peaked 36000 to 55000 past the point, measured 31 Dec). |
+| `ctxbudget.set_ah_worker_max_tokens` | `9 entries` |  |  | The autoHandover.workerMaxTokens setting (T-1256): the context point of a dispatched single-task worker on a large window, in tokens, also when it runs in the repository's main folder. It replaces maxTokens and workspaceMaxTokens for that worker. 0: a worker has the same point as every session. |
 | `ctxbudget.set_ah_ws_max_tokens` | `9 entries` |  |  | The autoHandover.workspaceMaxTokens setting (GH #884, #1427): a lower context point for child workspaces, in tokens. 0 (the default): a child workspace has the same point as every session. |
 | `ctxbudget.set_ca_margin` | `10 entries` |  |  | The guards.compactAdviceMarginPct setting: context points below autoHandover.pct at which a /compact recommendation counts as low-context. |
 | `ctxbudget.set_ca_recent` | `10 entries` |  |  | The guards.compactAdviceRecentTurns setting: a compact boundary within this many turns makes a /compact recommendation a block (0: off). |
@@ -5204,7 +5218,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `afk.msg_needs_owner_head` | `NEEDS OWNER ({n}):` |  |  | Heading of the NEEDS OWNER list printed first by back / progress. Placeholders: {n}. |
 | `afk.msg_no_sessions` | `AFK digest: no session progress file recorded for this AFK period` |  |  | Printed by `back` / `progress` when no session recorded a progress file for this AFK period. |
 | `afk.msg_nostop_escalate` | `Do now: no-stop held this session {n} times in {min} min (now: {subject}). Wo...` |  |  | The reason of the escalated no-stop hold, sent once after afk.nostop_burst_max holds within afk.nostop_burst_window_ms. Placeholders: {n} holds, {min} the window in minutes, {subject} the next open task, {quiet} afk.nostop_quiet_ms in minutes. |
-| `afk.msg_nostop_stop` | `Do now: continue the work plan: {subject}; consult the advisor if unsure. If ...` |  |  | The reason of a Stop held by no-stop; {subject} is the next open task's subject (the in-progress one first). |
+| `afk.msg_nostop_stop` | `Do now: continue the work plan: {subject}; if unsure, take the safer choice t...` |  |  | The reason of a Stop held by no-stop; {subject} is the next open task's subject (the in-progress one first). |
 | `afk.msg_not_on` | `AFK was not on.` |  |  | First line printed by `back` when AFK was not on. |
 | `afk.msg_nudge` | `AFK: your last reply was {chars} chars / {lines} lines (limit {max_chars} / {...` |  |  | Context injected on the session's next prompt or tool call after its first overlong AFK reply. Placeholders: {chars}, {lines}, {max_chars}, {max_lines}. |
 | `afk.msg_off` | `AFK off (was {how}, since {since}).` |  |  | First line printed when AFK ends. Placeholders: {how}, {since}. |
@@ -5236,7 +5250,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `afk.read_max_bytes` | `262144` |  |  | Most bytes of one progress file read for a digest (the tail is read). |
 | `afk.reminder_interval_s` | `600` |  |  | Seconds between two AFK reminders in one session (PostToolUse). |
 | `afk.reminder_max` | `6` |  |  | Most reminders per session per AFK period. |
-| `afk.reminder_text` | `AFK: no narration, no status prose, never ask (plan -> advisor -> park as a N...` |  |  | The short reminder injected during long AFK turns. Placeholders: {max_lines}, {max_chars} (afk.max_reply_lines, afk.max_reply_chars). |
+| `afk.reminder_text` | `AFK: no narration, no status prose, never ask (plan -> the safer choice that ...` |  |  | The short reminder injected during long AFK turns. Placeholders: {max_lines}, {max_chars} (afk.max_reply_lines, afk.max_reply_chars). |
 | `afk.rule_text` | `AFK MODE: the owner is away. Until told otherwise: (1) no narration between t...` |  |  | The AFK rule, injected once per session per AFK period. Placeholders: {progress} (the session's progress file), {max_lines}, {max_chars} (afk.max_reply_lines, afk.max_reply_chars: the limit the end-of-turn reply is held to). |
 | `afk.session_id_unsafe` | `[^A-Za-z0-9_.-]` |  |  | Characters removed from a session id before it becomes part of a file name (regular expression, JavaScript syntax). |
 | `afk.session_prefix` | `afk-sess-` |  |  | Prefix of the per-session AFK state file under the per-user state directory (the sanitised session id and the JSON extension follow). `ah-engine back` reads these to find each session's progress file. |
@@ -5711,7 +5725,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `swarm_guard.re_scratch_negated` | `\b(?:not\|no\|without\|instead\s+of)\s+(?:in\s+\|a\s+\|the\s+\|any\s+)?scratch\b` |  |  | JavaScript regex source (case-insensitive): a negated scratch statement, which cancels the scratch reading. |
 | `swarm_guard.re_scratch_only` | `\b(?:writ(?:e\|es\|ing)\|sav(?:e\|es\|ing)\|put\|puts\|output\|outputs)\b[^\n]{0,80}?\...` |  |  | JavaScript regex source (case-insensitive; {path} is the scratch path): a brief that writes, saves or puts a report, findings, results or output under the scratch location. |
 | `swarm_guard.re_write_order` | `(?:^\s*\|\n\s*(?:[-*]\s+\|\d+[.)]\s+)?\|[.;:!?]\s+(?:\d+[.)]\s+)?\|\b(?:then\|and\|...` |  |  | JavaScript regex source (case-insensitive): an order to change the checkout, at the start of a sentence or list item or after then / and / you. It cancels swarm_guard.re_read_only_brief: a brief that reads one place and fixes another has a writer. |
-| `swarm_guard.read_only_types` | `18 items` |  |  | Agent types that cannot edit files (their definitions exclude the editing tools), lower-case. |
+| `swarm_guard.read_only_types` | `19 items` |  |  | Agent types that cannot edit files (their definitions exclude the editing tools), lower-case. |
 | `swarm_guard.repo_docs` | `CLAUDE.md, AGENTS.md` |  |  | The files read at each directory level when looking for the no-worktrees rule. |
 | `swarm_guard.repo_docs_levels` | `8` |  |  | How many directory levels up from the spawn's working directory the rule search climbs at most. |
 | `swarm_guard.scratch_alternatives` | `\bwork(?:ing)?\s+(?:in\\|inside)\s+(?:a\\|an\\|the\\|your)?\s*scratch\s+(?:clone\...` |  |  | JavaScript regex sources, joined with \| and matched case-insensitively against the spawn's prompt and description: the statements that establish a scratch working location outside the session's git tree. |
@@ -7805,6 +7819,75 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `wide_search.unresolvable_re` | `[*?\[\]{}$`]` |  |  | A path word the guard cannot resolve (a glob or a variable): it is not judged. Regular expression (Rust syntax). |
 | `wide_search.whole_disk` | `/` |  |  | The root a Spotlight search (mdfind) without a scope flag covers. |
 
+### lead_work.toml / lead_role
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `lead_role.brief_head_max` | `3000` |  |  | How many characters of a prompt are read for a brief. |
+| `lead_role.brief_re` | `^\s*You are the SUB-ORCHESTRATOR for this workspace\.\s+You own exactly ONE m...` |  |  | The whole sub-orchestrator assignment template at the start of a prompt: the two opening sentences, a MATTER line and a DONE CONTRACT line. A prompt that only says or asks who leads never matches. |
+| `lead_role.chat_env` | `ORCA_AGENT_SESSION_ID` |  |  | The environment variable that holds the Orca chat id. A clear does not change it. |
+| `lead_role.dir` | `.anti-hall/lead-role` |  |  | Home-relative folder of the role proofs, one small file per Orca chat id ({lead: {via, at}, worker: {via, at}}). |
+| `lead_role.dispatch_re` | `^\s*You are working inside Orca\b[\s\S]{0,200}?You are a dispatched worker\.[...` |  |  | Orca's dispatch brief at the start of a prompt. Group 1 is the coordinator's chat id, group 2 the task, group 3 the id of the chat it is addressed to. |
+| `lead_role.handle_env` | `ORCA_TERMINAL_HANDLE` |  |  | The environment variable that holds a chat's terminal handle. |
+| `lead_role.ttl_ms` | `604800000` |  | ms | How long a proof of leading, or a dispatch, holds after the last one: seven days, as the start receipts do. |
+| `lead_role.worker_handle_re` | `^structworker_` |  |  | The handle Orca gives a supervised worker (worker-start). A chat that starts workers has no such handle. |
+
+### lead_work.toml / lead_work
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `lead_work.agent_script_res` | `(?:^\\|/)(?:ws\\|workspace\\|worker\\|agent\\|lane\\|mesh\\|orca)s?[-_][\w.-]+$, (?:...` |  |  | A project's own scripts that start, ask, message or check agents and workspaces: the lead's job, never stopped. Other scripts can be allowed per project with the same list command-guard reads (guards.projectCommandAllow). |
+| `lead_work.code_path_re` | `(["'])((?:~\|\$\{?\w+\}?\|\.{1,2})?/?[\w@.+-]+(?:/[\w@.+-]+)*\.[A-Za-z]\w{0,7})\1` |  |  | A quoted file path in interpreter code (group 2). |
+| `lead_work.code_paths_max` | `40` |  |  | Most quoted paths of one code text that are looked up. |
+| `lead_work.code_write_res` | `(?:open\\|Path)\(\s*(["'])([^"'\n]+)\1(?:\s*,\s*(?:mode\s*=\s*)?["'][wax]\\|\s*...` |  |  | A file that interpreter code opens to write (group 2), Python and Node: it need not exist yet, its folder must. |
+| `lead_work.count_commands` | `7 items` |  |  | Commands that turn any input into a line or two. |
+| `lead_work.deploy_word_re` | `^(?:deploy\|submit\|publish\|release\|patch\|rollback)$` |  |  | A word that makes a production command a deploy. |
+| `lead_work.doing` | `8 entries` |  |  | What the stopped call would have done, per kind. |
+| `lead_work.free_path_res` | `(?:^\\|/)\.anti-hall(?:/\\|$), (?:^\\|/)\.anti-hall-[\w.-]+$, (?:^\\|/)(?:CLAUDE\...` |  |  | Paths, relative to the nearest checkout, that are the lead's own: notes, handovers, progress and job files, and the instruction files. A checkout inside a notes folder is judged from its own root, so its files are project files. |
+| `lead_work.gh_read` | `2 entries` |  |  | GitHub commands that print a diff or a log, each with the flag they need for it (empty: none). Status, lists and the merge itself stay free. |
+| `lead_work.git_read` | `7 entries` |  |  | Git subcommands that print content: `need` the flag they need for it (empty: none), `free` the flags that leave only names, counts or nothing, `patch` the flags that print content all the same, `blob` a word that names a file in a commit, which is always printed. |
+| `lead_work.git_text_flag_re` | `^(?:-[A-Za-z]*[mF]\|--message\|--file\|--author\|--date)$` |  |  | Flags of those subcommands whose next word is a text, never a flag. |
+| `lead_work.git_write` | `15 entries` |  |  | Git subcommands that change the files, the history or the remote, each with the only flags that make the call change nothing, undo a stuck state or just catch up. Any other flag (`--quiet`, `-s`) leaves it a change. |
+| `lead_work.hand_to` | `2 entries` |  |  | Who gets the work: `read` for reading and queries, `work` for changes and runs. |
+| `lead_work.image_res` | `\.(?:png\\|jpe?g\\|gif\\|webp\\|PNG\\|JPE?G)$` |  |  | Pictures: a lead may look at a screenshot. |
+| `lead_work.interpreters` | `8 entries` |  |  | Script hosts: `code` the flag that carries code, `module` the flag that runs a module, `check` a syntax check only, `test` the flag of the built-in test runner (empty: none). |
+| `lead_work.line_limit_commands` | `4 entries` |  |  | Commands with a line limit, each with the pattern of the limit (group 1). |
+| `lead_work.loop_words` | `for, select` |  |  | Loop openers that set a variable: its value is not known. |
+| `lead_work.mode` | `9 entries` |  |  | guards.leadWork: what happens when a proven lead does hands-on work itself. enforce stops the call, warn only says so, off does nothing. |
+| `lead_work.msg` | `{icon} lead work: this chat leads other agents, so it does not {doing} itself...` |  |  | The whole message. Placeholders: {icon}, {doing}, {hand} (lead_work.hand_to), {shown} (the command or file, secrets masked) and {more} (lead_work.msg_more). |
+| `lead_work.msg_more` | ` This call holds {steps} steps and {reasons} reasons: put each reason directl...` |  |  | Added when a call holds more steps than reasons. Placeholders: {steps}, {reasons}. |
+| `lead_work.msg_worker_read` | `{icon} long read: this file is long and stays in your context for the rest of...` |  |  | The note for a worker. It never stops the read. |
+| `lead_work.output_path_res` | `/tool-results/[^/]+$` |  |  | Saved long command output of the host: reading it back is reading. |
+| `lead_work.own_file_res` | `/\.anti-hall/, /memory/, /\.(?:claude\\|codex)/(?:CLAUDE\\|AGENTS\\|skills\\|plug...` |  |  | Files outside a checkout that are the lead's own at any size. |
+| `lead_work.pass_ms` | `600000` |  | ms | How long a reason given on its own waits for the Read or edit it covers. |
+| `lead_work.pass_prefix` | `lead-work-` |  |  | File name prefix of a reason that waits for its Read or edit, in the guard state folder. |
+| `lead_work.pattern_first` | `11 items` |  |  | Readers whose first word is a pattern or a program text, not a file (unless lead_work.pattern_flag_re gives it by flag). |
+| `lead_work.pattern_flag_re` | `^(?:-[A-Za-z]*[ef]\|--regexp(?:=.*)?\|--file(?:=.*)?\|--expression(?:=.*)?\|--fro...` |  |  | Flags that carry the pattern or program text, so every other word is a file. |
+| `lead_work.production` | `13 items` |  |  | Programs that query or change a live system. Every call of a lead is stopped, a status or a version question too: telling them apart needs each program's own grammar, and the reason line is the way through. |
+| `lead_work.production_code_re` | `\b(?:firestore\.(?:Client\|client)\|firebase_admin\|google\.cloud\|getFirestore\|i...` |  |  | Interpreter code that opens a live database or cloud service, calls the address of its API, or starts one of its programs. |
+| `lead_work.production_url_re` | `^(?:--url=)?(?:https?://)?(?:api\.cloudflare\.com\|[\w.-]*\.(?:googleapis\.com...` |  |  | A web address of a hosted live service, by the domains the cloud providers give them, and the Cloudflare API. |
+| `lead_work.quiet_search_flag_re` | `^(?:-[A-Za-z]*[cqlL][A-Za-z]*\|--count\|--quiet\|--files-with-matches\|--files)$` |  |  | Flags of a search that prints no file content: count, quiet, file names only. |
+| `lead_work.read_max_bytes` | `20000` |  | bytes | Read of a file outside every checkout: from this size on it is a saved output, not a note. |
+| `lead_work.readers` | `24 items` |  |  | Commands that print file content. They count when a word names an existing project file. |
+| `lead_work.reason_max` | `300` |  |  | Most characters of a reason that are logged. |
+| `lead_work.reason_re` | `^lead-work:\s*(\S[\s\S]{9,})$` |  |  | A reason line, read after the shell's `:`. Group 1 is the reason, at least ten characters. |
+| `lead_work.reason_word` | `lead-work:` |  |  | The fixed text a reason line holds. |
+| `lead_work.runner_info_re` | `^(?:--?version\|--?help\|-[hV]\|version\|help\|-list\|-showsdks)$` |  |  | The one argument with which a build or test program only names itself. |
+| `lead_work.runners` | `24 entries` |  |  | Build, test and check programs, each with the first words that count (empty list: every call, also one without an argument, except lead_work.runner_info_re). |
+| `lead_work.script_max_bytes` | `65536` |  | bytes | A script file outside the project is read up to this size to see whether it works on production. A larger one is not judged. |
+| `lead_work.search_commands` | `grep, egrep, fgrep, zgrep, rg` |  |  | Searches whose quiet flags (lead_work.quiet_search_flag_re) make them a yes-or-no or a count. |
+| `lead_work.short_lines` | `5` |  |  | A read that prints at most this many lines is a status read and stays free (`tail -3`, `grep -m1`, Read with limit 5). |
+| `lead_work.test_modules` | `pytest, unittest, tox, build, mypy, ruff` |  |  | Interpreter modules that run tests or builds. |
+| `lead_work.tidy_verbs` | `rm, rmdir, touch, chmod, mkdir` |  |  | Commands that only remove, touch or mark files: clearing up is not editing. The delete rules judge them. |
+| `lead_work.tiny_file_bytes` | `1000` |  | bytes | A shell read of a file up to this size is a look at a pointer or a version, not reading. |
+| `lead_work.to_file_re` | `(?:^\|[^0-9&<>-])(?:1\|&)?>>?\s*(?![&>])` |  |  | Standard output sent to a file (read on the command with its quoted texts blanked). |
+| `lead_work.trip_pass` | `lead-pass` |  |  | Event name in the trips log: a step passed with a reason. |
+| `lead_work.trip_stop` | `lead-stop` |  |  | Event name in the trips log: a step was stopped (or only named, in warn mode). |
+| `lead_work.walking_search` | `4 entries` |  |  | Searches that walk the current folder when no path is named, each with the flag that makes them do so (empty: always). |
+| `lead_work.web_clients` | `curl, wget` |  |  | Programs that fetch a web address: a live system when a word matches lead_work.production_url_re. |
+| `lead_work.worker_note_kind` | `worker-long-read` |  |  | The advisory kind name of that note. |
+| `lead_work.worker_read_bytes` | `20000` |  | bytes | A dispatched worker that opens a file of this size whole is told once per chat that a cheap reader is cheaper. Below it a hand-off costs more than the text read inline. 0: never said. |
+
 ### channel_ratchet.toml / channel_ratchet
 
 | Key | Default | Env override | Unit | What it is |
@@ -7812,7 +7895,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `channel_ratchet.block_events` | `8 items` |  |  | Events where a block reason (exit 2 stderr, decision block, a PreToolUse deny) is shown to the model. |
 | `channel_ratchet.context_events` | `11 items` |  |  | Events whose hookSpecificOutput.additionalContext reaches the model (KB-claude-code-hooks.md table, additionalContext column; Stop per plan v2 F5). |
 | `channel_ratchet.offenders` | `11 items` |  |  | Today's offenders: text a check emits on a channel the model cannot read. One row per check, event and channel. Only ever removed from (the fix is plan v2 C1/C2); a new offender fails the test, so does a row that no longer offends. |
-| `channel_ratchet.unexercised` | `66 items` |  |  | Check and event pairs of the dispatch table that have no recorded advisory in the golden corpus, so the test cannot see them. Only ever removed from, by adding a golden case or a fixture; a pair added here hides a check from the test. The one exception: a check whose result path on that event can only answer allow, with no output (burn-breaker on PostToolUse and PostToolUseFailure), has nothing a case could record, so its pair is listed when the event is registered. |
+| `channel_ratchet.unexercised` | `67 items` |  |  | Check and event pairs of the dispatch table that have no recorded advisory in the golden corpus, so the test cannot see them. Only ever removed from, by adding a golden case or a fixture; a pair added here hides a check from the test. The one exception: a check whose result path on that event can only answer allow, with no output (burn-breaker on PostToolUse and PostToolUseFailure), has nothing a case could record, so its pair is listed when the event is registered. |
 | `channel_ratchet.user_only` | `4 entries` |  |  | Text a check says to the USER by design (a banner), not a model-facing advisory: it is not an offender, but the row must say why and the check must still speak on that channel (otherwise the row is removed). |
 
 ### advisor.toml / advisor
@@ -7911,13 +7994,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `advisor.state_ext` | `.json` |  |  | File-name extension of the per-session retry state. |
 | `advisor.state_prefix` | `advisor-retry` |  |  | File-name prefix of the per-session retry state. |
 | `advisor.summary` | `Require advisor consultation where configured. Advisor sessions only: blocks ...` |  |  | One-line description of the advisor-guard check in the generated reference. |
-| `advisor.sw_plan` | `6 entries` |  |  | Blocks a plan written with no advisor call once. Default on, advisor sessions only. |
+| `advisor.sw_plan` | `6 entries` |  |  | Blocks a plan written with no advisor call once. Default off since T-1256 (no shipped rule asks for an advisor call), advisor sessions only. |
 | `advisor.sw_rank` | `6 entries` |  |  | Skips plan/retry blocks for an equal/higher main. Default off, advisor sessions only. |
-| `advisor.sw_retry` | `6 entries` |  |  | Blocks a re-edit after a failed run with no advisor call once. Default on, advisor sessions only. |
-| `advisor.sw_review` | `6 entries` |  |  | Blocks a non-flagship review agent once. Default on, advisor sessions only. |
-| `advisor.sw_say_do` | `6 entries` |  |  | Blocks a Stop once per turn that promises an advisor call. Default on, advisor sessions only. |
+| `advisor.sw_retry` | `6 entries` |  |  | Blocks a re-edit after a failed run with no advisor call once. Default off since T-1256 (no shipped rule asks for an advisor call), advisor sessions only. |
+| `advisor.sw_review` | `6 entries` |  |  | Blocks a non-flagship review agent once. Default off since T-1256 (no shipped rule asks for an advisor call), advisor sessions only. |
+| `advisor.sw_say_do` | `6 entries` |  |  | Blocks a Stop once per turn that promises an advisor call. Default off since T-1256 (no shipped rule asks for an advisor call), advisor sessions only. |
 | `advisor.sw_scenarios` | `6 entries` |  |  | Advises once per plan (PreToolUse ExitPlanMode, Write of a plan file) when the plan text has no scenarios and error-handling section. Default on; an advisory, never a block. |
-| `advisor.sw_thinking` | `6 entries` |  |  | Nudges, then blocks once, thinking dispatch by a non-flagship main. Default on, advisor sessions only. |
+| `advisor.sw_thinking` | `6 entries` |  |  | Nudges, then blocks once, thinking dispatch by a non-flagship main. Default off since T-1256 (no shipped rule asks for an advisor call), advisor sessions only. |
 | `advisor.tasks_max` | `32` |  |  | Most tasks (owner messages) and issue keys one agent's state keeps (the oldest go first). |
 | `advisor.test_cmd_re` | `\b(?:cargo\s+(?:\+\S+\s+)?(?:test\|nextest\|build\|check\|clippy)\|npm\s+(?:run\s+...` |  |  | Regular expression (Rust syntax) of a Bash command whose failure arms the retry rule: a test, build or lint run. |
 | `advisor.test_file_re` | `(?i)(?:^\|/)(?:tests?\|__tests__\|specs?)/\|[._-](?:test\|spec)\.[A-Za-z0-9]+$\|_te...` |  |  | Regular expression (Rust syntax) of a test file path. An edit of a test file never arms or trips the retry rule (the red step of test-first work edits the test before and after a failing run). |
@@ -7984,7 +8067,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `burn.dogfood_path` | `{home}/{base}/{file}` |  |  | The dogfood inbox ({home}: the home directory, {base}: paths.base_dir, {file}: defect.dogfood_file, the file `defect dogfood` appends to): a write of exactly this file by one of burn.report_tools passes while the breaker holds and never lifts it (counted as burn_breaker_bypass kind=dogfood). An anti-hall report is never paused. |
 | `burn.doubt` | `8 entries` |  |  | Classification doubt (GH #458): while a tool call of one of these classes (agent_tracker.patterns: a build waiting on or holding the build lock, or a test run, which is class `test` and spends minutes in a compile and a suite) is still in flight the agent waits on work, so the tracker withholds the pause marker; the hard flag and its nudge stay. max_ms: a call (or a background build task with no end notice yet) older than this no longer counts, so an interrupted call cannot withhold the pause for ever. Only a call in the foreground is free of a spend limit: a background build or test withholds the pause within burn.wait_hold_max_spend. metric/label/building: the counter, its label and the reason value it is counted under. In the breaker check an error while judging a call allows it (counted as burn_breaker_bypass kind=doubt). |
 | `burn.exempt` | `9 entries` |  |  | The commit/restore exemption (PR #472): a lone `git commit` (burn.commit_re) or restore-class command (burn.restore_bash_res) is never paused, per call and with no credit (the pause marker stays; the tracker clears it once it sees a real outcome). Burn is counted in model tokens, so a wrong exemption costs at most that one call; the raw `$`/`<<`/newline screen (burn.reject_re) does NOT apply here. The command is judged by the engine's quote- and heredoc-aware shell splitter: it must be commands joined only by chain_delims (`&&`, `;`, newline; never `\|\|`, `\|` or `&`), the last ended by one of end_delims, each a commit/restore or a command the usual rules allow on its own (git add/push/status, cd, read-only inspection), at least one a commit or restore, and once its heredoc messages (burn.heredoc) are replaced it holds no command substitution, no expansion that runs its value as shell text (expand_re: zsh `${(..)..}`, bash `${..@P}`), no escape outside quotes (burn.shell_quotes) and no redirect outside quotes in a commit or restore (redirect_re, PR #1533). Its words are then rebuilt, a word after one message_flag_re matches (the same clusters burn.commit_re reads) or any word not matching word_re replaced by placeholder, and the line is judged by burn.commit_re, else burn.restore_bash_res, with burn.deny_res and burn.restore_deny_res disqualifying. Every `git -c` is refused, whatever its key. A commit (never a restore) may carry leading environment assignments (assign_re), none matching assign_deny_re (a variable that names a command or changes what git or the shell runs: GIT_*, EDITOR, PAGER, PATH, the directories git and gpg read their configuration from, loader, shell start-up and interpreter variables; any letter case, since zsh ties `path` to PATH). Regular expressions (Rust syntax). Counted as burn_breaker_bypass kind=commit or kind=restore. |
-| `burn.final_reply_types` | `AH-reviewer, AH-critic, AH-auditor, AH-investigator, AH-verifier` |  |  | Launch types (the part after any plugin prefix, case-insensitive) of the role agents whose tool list holds no message or write tool (Read, Grep, Glob, Bash): their final reply is the report. A paused one is told to end now (burn.msg_instead_final, burn.msg_allowed_final, burn.msg_hard_final), never to send or write. The tracker marks the pause marker with final_reply. |
+| `burn.final_reply_types` | `AH-reviewer, AH-critic, AH-auditor, AH-investigator, AH-verifier, AH-reader` |  |  | Launch types (the part after any plugin prefix, case-insensitive) of the role agents whose tool list holds no message or write tool (Read, Grep, Glob, Bash): their final reply is the report. A paused one is told to end now (burn.msg_instead_final, burn.msg_allowed_final, burn.msg_hard_final), never to send or write. The tracker marks the pause marker with final_reply. |
 | `burn.forbidden_bash_re` | `[&\|`<>#()\n\r]\|\{[^}\s]*(?:,\|\.\.)` |  |  | What makes an otherwise allowed segment a hidden command: a pipe, lone `&` (background), redirect, backtick, `#` (comment), newline, CR, parenthesis (a substitution, and zsh's `=(..)` and glob qualifiers, which run commands too) or brace expansion (it builds words the option rules never saw) outside quoted text. (`&&` and `;` are separators, see burn.separator_re.) Regular expression (Rust syntax), tested on each segment with its quoted strings blanked. |
 | `burn.guard_name` | `burn-breaker` |  |  | The guard id the burn-breaker check answers to in skip.json and in its messages. |
 | `burn.hard_tokens_no_outcome` | `3000000` |  |  | Hard line: tokens spent since the last outcome, within the waste window, at which the subagent's tool calls are blocked (see burn.allowed_tools and burn.allowed_bash_re). 0 = no hard line. |
@@ -8360,7 +8443,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `515 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `516 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -8589,7 +8672,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor.script_re` | `[\w-]+\.js` |  |  | The name pattern of a hook script in the registry. |
 | `doctor.self_plugin_key` | `anti-hall@anti-hall` |  |  | The enabledPlugins key of anti-hall itself, left out of the scan of other plugins. |
 | `doctor.selftest_home_prefix` | `anti-hall-doctor-` |  |  | The name prefix of the throwaway home the live self-tests run against. |
-| `doctor.selftests` | `27 items` |  |  | The live self-tests. Each runs the named built-in check in-process on the payload with the given environment (HOME is always the throwaway home) and expects: block (the guard denies: exit 2), allow (it does not), stop-block (a Stop decision of block), or alert-stale (see version-alert). `ok` and `bad` are the findings; `warn` is used instead of `bad` when set, except that a row naming `needs` (a program) uses `warn` only when that program is not on PATH and `bad` otherwise. |
+| `doctor.selftests` | `33 items` |  |  | The live self-tests. Each runs the named built-in check in-process on the payload with the given environment (HOME is always the throwaway home) and expects: block (the guard denies: exit 2), allow (it does not), stop-block (a Stop decision of block), or alert-stale (see version-alert). `ok` and `bad` are the findings; `warn` is used instead of `bad` when set, except that a row naming `needs` (a program) uses `warn` only when that program is not on PATH and `bad` otherwise. |
 | `doctor.service_exec_re` | `(?m)^ExecStart=(.*)$` |  |  | The command of a systemd unit file. |
 | `doctor.service_ext` | `.service` |  |  | The extension of a systemd unit file. |
 | `doctor.service_quoted_re` | `"((?:[^"\\]\|\\.)*)"` |  |  | A double-quoted word of a systemd command. |
@@ -11036,7 +11119,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `551 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `555 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `27 items` |  |  | The settings sections in display order: key, label, description. |
 
@@ -11746,6 +11829,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_install.agent_block_fmt` | `[agents.{key}]\ndescription = {description}\nconfig_file = {config_file}\n` |  |  | One agent registration in config.toml; description and config_file are already quoted. |
 | `codex_install.agent_file_re` | `^(ah-[a-z0-9-]+)\.toml$` |  |  | A shipped agent file name; its `name` is the Codex agent key. |
 | `codex_install.agent_header_re` | `^# anti-hall agent:` |  |  | The first line of a file anti-hall owns; uninstall removes only files that start with it. |
+| `codex_install.agent_models` | `2 entries` |  |  | Agents that get the model of a category at installation, by agent name. When the catalogue names none, the agent runs on Codex's own default. |
 | `codex_install.agents_begin` | `# >>> anti-hall agents (managed by `ah-engine install-codex`; edits here are ...` |  |  | The line opening the managed agent registrations in config.toml. |
 | `codex_install.agents_dir` | `agents` |  |  | Where Codex reads custom agent files, inside the Codex configuration directory. |
 | `codex_install.agents_end` | `# <<< anti-hall agents <<<` |  |  | The line closing the managed agent registrations in config.toml. |
@@ -11773,6 +11857,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_install.line_config` | `- config: {path} {state}\n` |  |  | Output line. |
 | `codex_install.line_hooks` | `- hooks: {path} {state}\n` |  |  | Output line. |
 | `codex_install.line_uninstall` | `- uninstall: {count} agent file(s) and the agent registrations {state}\n` |  |  | Result line for uninstall. |
+| `codex_install.model_anchor` | `sandbox_mode = ` |  |  | The line of an agent file in front of which the model is written. |
+| `codex_install.model_catalogue` | `models_cache.json` |  |  | The model catalogue Codex keeps in its home directory. |
+| `codex_install.model_categories` | `1 entries` |  |  | Model categories, each with the patterns (case-insensitive) of the catalogue descriptions that mean it. No slug is ever written down here. |
+| `codex_install.model_visible` | `list` |  |  | The visibility of a catalogue model that may be chosen. |
 | `codex_install.notes` | `- note: edit guards run on apply_patch only (Codex >= 0.134); shell writes by...` |  |  | The closing notes, each one output line. |
 | `codex_install.root_token` | `${PLUGIN_ROOT}` |  |  | The placeholder in that file the installer replaces with the plugin directory. |
 | `codex_install.scope_global` | `global` |  |  | Scope word. |
@@ -15703,7 +15791,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.done_outcomes` | `5 entries` |  |  | The outcome words of the done signal metric: recorded (accepted), refused (a check failed), role_mismatch (accepted, the agent's role differs from the engine's record), off (the switch is off), rechecked (the idle recheck asked for a clear from a done record). |
 | `auto_rotate.done_prefix` | `done-` |  |  | File name start of a session's done record (`<prefix><sanitized session id><ext>` under auto_rotate.dir): the handover its owner reported saved, its role and when. |
 | `auto_rotate.done_role_flag` | `--role` |  |  | The flag of the done signal that names the caller's role. |
-| `auto_rotate.done_role_map` | `4 entries` |  |  | The engine's own role record (the caller roles of roles.names, narrowed by roles.declared_env) to the role word of the handover: a main session is the primary, a workspace child a sub-orchestrator, a declared subagent a teammate. The role the agent names with --role is only compared with this one (a mismatch is counted and noted, never followed). |
+| `auto_rotate.done_role_map` | `4 entries` |  |  | The engine's own role record (the caller roles of roles.names, narrowed by roles.declared_env) to the role word of the handover: a main session is the primary, a workspace child a sub-orchestrator, a declared subagent a teammate; a dispatched single-task worker of an Orca chat is a teammate too (leadRole.worker). The role the agent names with --role is only compared with this one (a mismatch is counted and noted, never followed). |
 | `auto_rotate.done_roles` | `primary, sub-orchestrator, teammate` |  |  | The role words a done signal may name with --role (the values of auto_rotate.done_role_map). |
 | `auto_rotate.done_session_env` | `CLAUDE_CODE_SESSION_ID, CLAUDE_SESSION_ID, ANTIHALL_SESSION_ID, CODEX_THREAD_ID` |  |  | The environment variables, in order, that name the session a done signal comes from (the first non-empty one). The signal can only be given for the caller's own session: there is no flag that overrides it. |
 | `auto_rotate.done_transcript_dir` | `projects` |  |  | The folder of the host's transcripts below its configuration directory (environment variable auto_rotate.done_config_env, else `.claude` in the home directory): one folder per project holding `<session id>.jsonl`. |
@@ -19553,6 +19641,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `lane_test_block` | counter | blocks | label, shared_lock | Suite-scale test runs blocked for a subagent by lane-test-guard, by runner label and whether the runner queues behind the shared build lock (#621). |
 | `lane_test_lockfree_allowed` | counter | calls | label | Suite-scale runs of a lock-free runner allowed because lane_test.sw_lock_bound_only is on, by runner label (#621). |
 | `wide_search_depth_bounded` | counter | calls | cmd | Searches under a forbidden root allowed because a depth limit within wide_search.depth_allow_max bounds them (#623), by command. |
+| `lead_work` | counter | calls | kind, outcome | Hands-on steps of proven leads, by kind (read, diff, production, deploy, run, script, git_write, edit) and outcome (enforce: stopped, warn: named, reason: passed with a reason). |
 | `advisor_exempt` | counter | dispatches | reason | Dispatches the advisor guard let through because their description is routine work (advisor.thinking_exempt_re, GH #668: mechanical lanes and submodule pin or gitlink bump helpers), by reason. |
 | `advisor_rank` | counter | verdicts | result | Verdicts of the advisor rank rule (guards.advisorRank, GH #500) at each plan or retry block decision: skipped (main ranks equal or higher: no block), applied (main ranks lower), applied_unknown (main or advisor model unknown), applied_subagent (subagent: never exempted). |
 | `burn_breaker_bypass` | counter | calls | kind | Tool calls the burn-breaker check let through while the breaker held, by kind (commit: a commit or push, per call, never a lift (PR #472); restore: the restore class; lift: a successful commit's PostToolUse result removed the marker (issue #1531); report: a report write, or a report-only agent's report to its lead; send: a mesh send; dogfood: an anti-hall report (burn.dogfood_bash_re, burn.dogfood_path), never a lift; tool: an always-allowed tool; inspect: another allowed command; doubt: an error while judging, allowed) (GH #458). |

@@ -286,21 +286,23 @@ doc = "The Code Mode worker line in short form, appended to the compact text sen
 value = "  D. Big mechanical sweeps: Orca Code Mode worker (`ah-engine agents spawn --code-mode`; orchestration skill)."
 
 [verify_first_orch.full_lines]
-doc = "Lines of the full orchestration text for a Claude session (header plus 3 rules), joined with a newline."
+doc = "Lines of the full orchestration text for a Claude session (header plus 4 rules), joined with a newline."
 value = [
   "ORCHESTRATION DISCIPLINE (coordinator, not worker; rules: PROTOCOL.md#orchestration):",
   "  A. Delegate builds, tests, deploys, noisy commands and broad searches to a subagent returning a tight summary; inline only atomic work. Two or more independent pieces: first write the split (pieces, files each owns, what waits on what), then launch all in ONE message as parallel background agents (cap ~min(16, cores-2)). Shared files or build lock: in sequence; a small job stays whole.",
   "  B. Capture every request as a priority-sorted task; dispatch each unblocked one unasked. A subagent's \"done\" is a claim: re-run the check or use a verifier; never paste raw output.",
-  "  C. Workers do not re-delegate; research -> Explore; parallel spawns = plain Agent calls in one message (Workflow only for a saved script). Model per seat (build: sonnet/haiku, review: flagship (Opus/Fable/Codex), design: opus); never all-Opus.",
+  "  C. Workers do not re-delegate; reading -> anti-hall:AH-reader (haiku), all questions in one brief: as a lead every read, as a worker only text over about 20,000 characters that you will not edit; parallel spawns = plain Agent calls in one message (Workflow only for a saved script). Model per seat (build: sonnet/haiku, review: flagship (Opus/Fable/Codex), design: opus); never all-Opus.",
+  "  E. Agent mail: write to your lead only when done, blocked or in need of a decision, at most 10 lines; no thanks, no receipts. Every mail or reply that wakes a lead makes it read its whole context again. What must wake the lead says so, because `send` alone is a status that wakes nobody: a decision is `orca orchestration ask --question` (worker) or `send --type question` (lane lead), a blocker `--type escalation`, a lane result to act on `--type handoff`, the end of a job `--type worker_done`. Progress stays silent and outside any thread: `task-update --note '<where it stands>'` (worker), `--type status` (lane lead). As a lead, read those notes when you need them, put all you need from one agent into one message, and never ask for status it will report anyway.",
 ]
 
 [verify_first_orch.full_lines_codex]
-doc = "Lines of the full orchestration text for a Codex session (header plus 3 rules), joined with a newline."
+doc = "Lines of the full orchestration text for a Codex session (header plus 4 rules), joined with a newline."
 value = [
   "ORCHESTRATION DISCIPLINE (coordinator, not worker; rules: PROTOCOL.md#orchestration):",
   "  A. Delegate builds, tests, deploys, noisy commands and broad searches to a subagent returning a tight summary; inline only atomic work. Two or more independent pieces: first write the split (pieces, files each owns, what waits on what), then launch all together as parallel sub-agents (spawn_agent) (cap ~min(16, cores-2)). Shared files or build lock: in sequence; a small job stays whole.",
   "  B. Capture every request as a priority-sorted task; dispatch each unblocked one unasked. A subagent's \"done\" is a claim: re-run the check or use a verifier; never paste raw output.",
-  "  C. Workers do not re-delegate; research -> a read-only sub-agent; parallel spawns = one flat spawn_agent fan-out. Model per seat (planning/review: frontier, build: workhorse, mechanical: fast); never all-frontier.",
+  "  C. Workers do not re-delegate; reading -> AH-reader (fast model), all questions in one brief: as a lead every read, as a worker only text over about 20,000 characters that you will not edit; parallel spawns = one flat spawn_agent fan-out. Model per seat (planning/review: frontier, build: workhorse, mechanical: fast); never all-frontier.",
+  "  E. Agent mail: write to your lead only when done, blocked or in need of a decision, at most 10 lines; no thanks, no receipts. Every mail or reply that wakes a lead makes it read its whole context again. What must wake the lead says so, because `send` alone is a status that wakes nobody: a decision is `orca orchestration ask --question` (worker) or `send --type question` (lane lead), a blocker `--type escalation`, a lane result to act on `--type handoff`, the end of a job `--type worker_done`. Progress stays silent and outside any thread: `task-update --note '<where it stands>'` (worker), `--type status` (lane lead). As a lead, read those notes when you need them, put all you need from one agent into one message, and never ask for status it will report anyway.",
 ]
 
 
@@ -319,7 +321,7 @@ value = { section = "context", key = "externalJobs", kind = "enum", values = ["o
 
 [external_work.helpers]
 doc = "Exact short read-only helper types, case insensitive. A Workflow cannot claim a helper type."
-value = ["Explore", "web-fetch", "claude-code-guide", "ah-investigator", "ah-verifier", "ah-reviewer", "ah-auditor", "ah-critic", "anti-hall:ah-investigator", "anti-hall:ah-verifier", "anti-hall:ah-reviewer", "anti-hall:ah-auditor", "anti-hall:ah-critic"]
+value = ["Explore", "web-fetch", "claude-code-guide", "ah-investigator", "ah-verifier", "ah-reader", "ah-reviewer", "ah-auditor", "ah-critic", "anti-hall:ah-investigator", "anti-hall:ah-verifier", "anti-hall:ah-reader", "anti-hall:ah-reviewer", "anti-hall:ah-auditor", "anti-hall:ah-critic"]
 
 [external_work.owner_order]
 doc = "An explicit native launch at the start of the owner's current typed turn. Never match tool arguments, reports, questions or a negation."
@@ -330,7 +332,7 @@ doc = "Copyable alternatives for the lead. HEAD is an explicit base ref for the 
 value = '''A clear can end chat-owned work. Start one Orca worker instead.
 orca orchestration worker-start --environment local --worktree current --agent {agent} --spec-file /absolute/path/job.md --json
 orca orchestration worker-start --environment local --worktree new-child --base-branch HEAD --agent {agent} --spec-file /absolute/path/job.md --json
-Brief — task ID, goal, scope, limits, checks, log and result paths, worker_done report.'''
+Brief — task ID, goal, scope, limits, checks, log and result paths. Ask for one worker_done of at most 10 lines and no other mail unless it is blocked (--type escalation) or needs a decision (orca orchestration ask --question); progress goes into orca orchestration task-update --note.'''
 
 [external_work.program]
 doc = "Local worker CLI name on the calling chat's PATH."

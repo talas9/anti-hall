@@ -208,6 +208,13 @@ impl Rule {
         self.setting.split(defaults::text("guard_rules.setting_sep")).map(str::trim).filter(|s| !s.is_empty()).collect()
     }
 
+    /// Whether the rule ships switched off: it has switches and every one of them defaults to off.
+    pub fn opt_in(&self) -> bool {
+        let off = |k: &'static str| defaults::raw(k).get("default").and_then(V::as_bool) == Some(false);
+        let keys: Vec<&'static str> = self.settings().into_iter().filter_map(setting_entry).collect();
+        !self.inverted && !keys.is_empty() && keys.into_iter().all(off)
+    }
+
     /// The digest gate of the rule: the defaults keys of its switches, comma-joined, each with `guard_rules.digest_gate_not` in
     /// front for an inverted row. Empty when the rule has no switch.
     pub fn gate(&self) -> String {
@@ -486,6 +493,9 @@ pub fn rules_section(host: &str, area: &str) -> String {
     for r in rules().into_iter().filter(|r| r.tier != "off" && r.applies(host) && rule_area(r.id) == area) {
         let (what, why, instead) = rule_parts(r.source);
         let mut setting = if r.setting.is_empty() { String::new() } else { defaults::render("guard_rules.skill_setting", &[("setting", &r.setting)]) };
+        if r.opt_in() {
+            setting.push_str(defaults::text("guard_rules.skill_opt_in"));
+        }
         if !r.enforced {
             setting.push_str(defaults::text("guard_rules.skill_unenforced"));
         }

@@ -43,7 +43,7 @@ next prompt. A manual AFK lasts until `back`.
 - No blocking questions: `AskUserQuestion` is denied EVERY time with the ladder below, and a turn that ends on a plain-text
   question is held at Stop with the ladder (at most `afk.question_max_holds` times).
 - Subagents never get the AFK rule; their question-tool calls are denied too.
-- Question ladder: decide from the plan and context; ask the advisor; only if still unclear AND not implied by the plan AND the
+- Question ladder: decide from the plan and context; if unsure, take the safer choice that can be undone and note it; only if that is not possible AND not implied by the plan AND the
   choice is destructive/irreversible or would wreck the work if made the other way: park that ONE item as
   `- [ ] NEEDS OWNER: <question>` in the progress file and continue the other parts of the plan (very rare).
 - A final reply over `afk.max_reply_chars` / `afk.max_reply_lines` is nudged once, then held at most `afk.max_blocks` times
