@@ -1,0 +1,267 @@
+# ah-engine shipped defaults for "leads only orchestrate" (T-1256): who counts as a lead in an Orca chat (lead_role.*, leadRole in
+# logic/lib/73-state.js) and which calls of a lead are hands-on work (lead_work.*, lwMain in logic/coordinator-work-guard.js).
+# Only proof makes a lead and only a certain hit stops a call: an unknown variable, a path that does not exist, a mail text or an
+# unreadable command never does. Single-task workers, subagents and chats that lead nobody are never stopped. Format: engine.toml.
+
+# ---- who leads, who works ----
+
+[lead_role.dir]
+doc = "Home-relative folder of the role proofs, one small file per Orca chat id ({lead: {via, at}, worker: {via, at}})."
+value = ".anti-hall/lead-role"
+
+[lead_role.handle_env]
+doc = "The environment variable that holds a chat's terminal handle."
+value = "ORCA_TERMINAL_HANDLE"
+
+[lead_role.chat_env]
+doc = "The environment variable that holds the Orca chat id. A clear does not change it."
+value = "ORCA_AGENT_SESSION_ID"
+
+[lead_role.worker_handle_re]
+doc = "The handle Orca gives a supervised worker (worker-start). A chat that starts workers has no such handle."
+value = '^structworker_'
+
+[lead_role.dispatch_re]
+doc = "Orca's dispatch brief at the start of a prompt. Group 1 is the coordinator's chat id, group 2 the task, group 3 the id of the chat it is addressed to."
+value = '''^\s*You are working inside Orca\b[\s\S]{0,200}?You are a dispatched worker\.[\s\S]*?coordinator's Orca session ID is:\s*orca_session_id:([0-9a-fA-F-]{8,})[\s\S]*?Your task ID is:\s*(\S+)[\s\S]*?Your Orca session ID is:\s*orca_session_id:([0-9a-fA-F-]{8,})'''
+
+[lead_role.brief_re]
+doc = "The whole sub-orchestrator assignment template at the start of a prompt: the two opening sentences, a MATTER line and a DONE CONTRACT line. A prompt that only says or asks who leads never matches."
+value = '''^\s*You are the SUB-ORCHESTRATOR for this workspace\.\s+You own exactly ONE matter,?\s+end-to-end\.[\s\S]*?\n[ \t]*MATTER:[ \t]*\S[\s\S]*?\n[ \t]*DONE CONTRACT:[ \t]*\S'''
+
+[lead_role.brief_head_max]
+doc = "How many characters of a prompt are read for a brief."
+value = 3000
+min = 200
+
+[lead_role.ttl_ms]
+doc = "How long a proof of leading, or a dispatch, holds after the last one: seven days, as the start receipts do."
+value = 604800000
+min = 1
+unit = "ms"
+
+# ---- the rule ----
+
+[lead_work.mode]
+doc = "guards.leadWork: what happens when a proven lead does hands-on work itself. enforce stops the call, warn only says so, off does nothing."
+value = { section = "guards", key = "leadWork", kind = "enum", values = ["off", "warn", "enforce"], env = "", aliases = [], option = "", manifest_default = "enforce", default = "enforce" }
+
+[lead_work.short_lines]
+doc = "A read that prints at most this many lines is a status read and stays free (`tail -3`, `grep -m1`, Read with limit 5)."
+value = 5
+min = 0
+
+[lead_work.read_max_bytes]
+doc = "Read of a file outside every checkout: from this size on it is a saved output, not a note."
+value = 20000
+min = 1
+unit = "bytes"
+
+[lead_work.tiny_file_bytes]
+doc = "A shell read of a file up to this size is a look at a pointer or a version, not reading."
+value = 1000
+min = 0
+unit = "bytes"
+
+[lead_work.worker_read_bytes]
+doc = "A dispatched worker that opens a file of this size whole is told once per chat that a cheap reader is cheaper. Below it a hand-off costs more than the text read inline. 0: never said."
+value = 20000
+min = 0
+unit = "bytes"
+
+[lead_work.worker_note_kind]
+doc = "The advisory kind name of that note."
+value = "worker-long-read"
+
+[lead_work.msg_worker_read]
+doc = "The note for a worker. It never stops the read."
+value = '''{icon} long read: this file is long and stays in your context for the rest of the job.
+Do instead: unless you are about to edit it, start one agent (anti-hall:AH-reader, Codex: AH-reader on the fast model) with all your questions, or read only the lines you need.'''
+
+[lead_work.pass_ms]
+doc = "How long a reason given on its own waits for the Read or edit it covers."
+value = 600000
+min = 1
+unit = "ms"
+
+[lead_work.reason_word]
+doc = "The fixed text a reason line holds."
+value = "lead-work:"
+
+[lead_work.reason_re]
+doc = "A reason line, read after the shell's `:`. Group 1 is the reason, at least ten characters."
+value = '^lead-work:\s*(\S[\s\S]{9,})$'
+
+[lead_work.reason_max]
+doc = "Most characters of a reason that are logged."
+value = 300
+min = 10
+
+[lead_work.pass_prefix]
+doc = "File name prefix of a reason that waits for its Read or edit, in the guard state folder."
+value = "lead-work-"
+
+[lead_work.trip_pass]
+doc = "Event name in the trips log: a step passed with a reason."
+value = "lead-pass"
+
+[lead_work.trip_stop]
+doc = "Event name in the trips log: a step was stopped (or only named, in warn mode)."
+value = "lead-stop"
+
+[metric.lead_work]
+doc = "Hands-on steps of proven leads, by kind (read, diff, production, deploy, run, script, git_write, edit) and outcome (enforce: stopped, warn: named, reason: passed with a reason)."
+value = { kind = "counter", unit = "calls", labels = ["kind", "outcome"] }
+
+# ---- what is a project file ----
+
+[lead_work.free_path_res]
+doc = "Paths, relative to the nearest checkout, that are the lead's own: notes, handovers, progress and job files, and the instruction files. A checkout inside a notes folder is judged from its own root, so its files are project files."
+value = ['(?:^|/)\.anti-hall(?:/|$)', '(?:^|/)\.anti-hall-[\w.-]+$', '(?:^|/)(?:CLAUDE|AGENTS|CONTINUE-HERE|HANDOVER)(?:\.local)?\.md$', '(?:^|/)\.(?:claude|codex|orca|agents)/']
+
+[lead_work.own_file_res]
+doc = "Files outside a checkout that are the lead's own at any size."
+value = ['/\.anti-hall/', '/memory/', '/\.(?:claude|codex)/(?:CLAUDE|AGENTS|skills|plugins|agents|settings)', '/SKILL\.md$', '/marketplace/']
+
+[lead_work.output_path_res]
+doc = "Saved long command output of the host: reading it back is reading."
+value = ['/tool-results/[^/]+$']
+
+[lead_work.image_res]
+doc = "Pictures: a lead may look at a screenshot."
+value = ['\.(?:png|jpe?g|gif|webp|PNG|JPE?G)$']
+
+[lead_work.code_path_re]
+doc = "A quoted file path in interpreter code (group 2)."
+value = '''(["'])((?:~|\$\{?\w+\}?|\.{1,2})?/?[\w@.+-]+(?:/[\w@.+-]+)*\.[A-Za-z]\w{0,7})\1'''
+
+[lead_work.code_write_res]
+doc = "A file that interpreter code opens to write (group 2), Python and Node: it need not exist yet, its folder must."
+value = ['''(?:open|Path)\(\s*(["'])([^"'\n]+)\1(?:\s*,\s*(?:mode\s*=\s*)?["'][wax]|\s*\)\s*\.write_)''', '''(?:write|append)File(?:Sync)?\(\s*(["'])([^"'\n]+)\1\s*,''']
+
+[lead_work.code_paths_max]
+doc = "Most quoted paths of one code text that are looked up."
+value = 40
+min = 1
+
+# ---- what is hands-on work ----
+
+[lead_work.readers]
+doc = "Commands that print file content. They count when a word names an existing project file."
+value = ["cat", "bat", "sed", "awk", "gawk", "head", "tail", "less", "more", "nl", "cut", "tac", "strings", "xxd", "hexdump", "diff", "grep", "egrep", "fgrep", "zgrep", "rg", "ag", "jq", "yq"]
+
+[lead_work.pattern_first]
+doc = "Readers whose first word is a pattern or a program text, not a file (unless lead_work.pattern_flag_re gives it by flag)."
+value = ["sed", "awk", "gawk", "grep", "egrep", "fgrep", "zgrep", "rg", "ag", "jq", "yq"]
+
+[lead_work.pattern_flag_re]
+doc = "Flags that carry the pattern or program text, so every other word is a file."
+value = '^(?:-[A-Za-z]*[ef]|--regexp(?:=.*)?|--file(?:=.*)?|--expression(?:=.*)?|--from-file)$'
+
+[lead_work.walking_search]
+doc = "Searches that walk the current folder when no path is named, each with the flag that makes them do so (empty: always)."
+value = { rg = "", ag = "", grep = '^-(?:[A-Za-z]*[rR][A-Za-z]*|-recursive)$', egrep = '^-[A-Za-z]*[rR]' }
+
+[lead_work.search_commands]
+doc = "Searches whose quiet flags (lead_work.quiet_search_flag_re) make them a yes-or-no or a count."
+value = ["grep", "egrep", "fgrep", "zgrep", "rg"]
+
+[lead_work.quiet_search_flag_re]
+doc = "Flags of a search that prints no file content: count, quiet, file names only."
+value = '^(?:-[A-Za-z]*[cqlL][A-Za-z]*|--count|--quiet|--files-with-matches|--files)$'
+
+[lead_work.count_commands]
+doc = "Commands that turn any input into a line or two."
+value = ["wc", "shasum", "sha256sum", "sha1sum", "md5", "md5sum", "cksum"]
+
+[lead_work.line_limit_commands]
+doc = "Commands with a line limit, each with the pattern of the limit (group 1)."
+value = { head = '^-(?:n\s*)?(\d+)$', tail = '^-(?:n\s*)?(\d+)$', grep = '^(?:-m|--max-count=)\s*(\d+)$', rg = '^(?:-m|--max-count=)\s*(\d+)$' }
+
+[lead_work.to_file_re]
+doc = "Standard output sent to a file (read on the command with its quoted texts blanked)."
+value = '(?:^|[^0-9&<>-])(?:1|&)?>>?\s*(?![&>])'
+
+[lead_work.loop_words]
+doc = "Loop openers that set a variable: its value is not known."
+value = ["for", "select"]
+
+[lead_work.git_read]
+doc = "Git subcommands that print content: `need` the flag they need for it (empty: none), `free` the flags that leave only names, counts or nothing, `patch` the flags that print content all the same, `blob` a word that names a file in a commit, which is always printed."
+value = { diff = { need = "", free = '^--(?:stat|shortstat|numstat|dirstat|name-only|name-status|summary|check|quiet|no-patch|output|help)(?:=.*)?$|^-s$', patch = '^(?:-p|-u|--patch.*|-U\d+|--unified.*)$' }, show = { need = "", free = '^--(?:stat|shortstat|numstat|dirstat|name-only|name-status|summary|check|quiet|no-patch|output|help)(?:=.*)?$|^-[sq]$', patch = '^(?:-p|-u|--patch.*|-U\d+|--unified.*)$', blob = '^[^-:\s][^:\s]*:\S' }, blame = { need = "", free = '^--help$', patch = "" }, annotate = { need = "", free = '^--help$', patch = "" }, grep = { need = "", free = '^(?:-[A-Za-z]*[cqlL][A-Za-z]*|--count|--quiet|--files-with-matches|--files-without-match|--name-only|--help)$', patch = "" }, log = { need = '^(?:-p|-u|--patch|-L.*|--cc)$', free = '^(?:--help|-s|--no-patch)$', patch = "" }, cat-file = { need = '^(?:-p|blob)$', free = '^--help$', patch = "" } }
+
+[lead_work.git_write]
+doc = "Git subcommands that change the files, the history or the remote, each with the only flags that make the call change nothing, undo a stuck state or just catch up. Any other flag (`--quiet`, `-s`) leaves it a change."
+value = { commit = '^--(?:dry-run|help)$', add = '^(?:-n|--dry-run|--help)$', push = '^(?:-n|--dry-run|--help)$', merge = '^--(?:abort|quit|ff-only|help)$', rebase = '^--(?:abort|quit|help|show-current-patch)$', cherry-pick = '^--(?:abort|quit|help)$', revert = '^--(?:abort|quit|help)$', apply = '^--(?:check|stat|numstat|summary|help)$', am = '^--(?:abort|quit|help|show-current-patch.*)$', reset = '^--help$', restore = '^--help$', checkout = '^--help$', switch = '^--help$', rm = '^(?:-n|--dry-run|--help)$', mv = '^(?:-n|--dry-run|--help)$' }
+
+[lead_work.git_text_flag_re]
+doc = "Flags of those subcommands whose next word is a text, never a flag."
+value = '^(?:-[A-Za-z]*[mF]|--message|--file|--author|--date)$'
+
+[lead_work.gh_read]
+doc = "GitHub commands that print a diff or a log, each with the flag they need for it (empty: none). Status, lists and the merge itself stay free."
+value = { "pr diff" = "", "run view" = '^--log(?:-failed)?$' }
+
+[lead_work.production]
+doc = "Programs that query or change a live system. Every call of a lead is stopped, a status or a version question too: telling them apart needs each program's own grammar, and the reason line is the way through."
+value = ["gcloud", "bq", "firebase", "gsutil", "aws", "kubectl", "psql", "mysql", "mongosh", "redis-cli", "wrangler", "cf", "shorebird"]
+
+[lead_work.web_clients]
+doc = "Programs that fetch a web address: a live system when a word matches lead_work.production_url_re."
+value = ["curl", "wget"]
+
+[lead_work.production_url_re]
+doc = "A web address of a hosted live service, by the domains the cloud providers give them."
+value = '^(?:--url=)?(?:https?://)?[\w.-]*\.(?:googleapis\.com|cloudfunctions\.net|run\.app|firebaseio\.com|firebasedatabase\.app|amazonaws\.com|azurewebsites\.net|workers\.dev|supabase\.co)(?:[:/?]|$)'
+
+[lead_work.deploy_word_re]
+doc = "A word that makes a production command a deploy."
+value = '^(?:deploy|submit|publish|release|patch|rollback)$'
+
+[lead_work.runner_info_re]
+doc = "The one argument with which a build or test program only names itself."
+value = '^(?:--?version|--?help|-[hV]|version|help|-list|-showsdks)$'
+
+[lead_work.runners]
+doc = "Build, test and check programs, each with the first words that count (empty list: every call, also one without an argument, except lead_work.runner_info_re)."
+value = { pytest = [], tox = [], jest = [], vitest = [], playwright = [], ruff = [], mypy = [], eslint = [], tsc = [], xcodebuild = [], fastlane = [], make = [], gradle = [], gradlew = [], npm = ["test", "t", "run", "ci", "install", "i", "publish"], pnpm = ["test", "run", "install", "i", "build"], yarn = ["test", "run", "install", "build"], npx = [], bunx = [], cargo = ["build", "test", "check", "clippy", "run", "nextest", "publish", "fmt"], go = ["build", "test", "run", "vet"], flutter = ["test", "build", "analyze", "run", "drive", "pub"], dart = ["test", "analyze", "run", "compile", "format", "pub"], swift = ["build", "test", "run"] }
+
+[lead_work.interpreters]
+doc = "Script hosts: `code` the flag that carries code, `module` the flag that runs a module, `check` a syntax check only, `test` the flag of the built-in test runner (empty: none)."
+value = { python = { code = "-c", module = "-m", check = "", test = "" }, python3 = { code = "-c", module = "-m", check = "", test = "" }, node = { code = "-e", module = "", check = "--check", test = "--test" }, ruby = { code = "-e", module = "", check = "-c", test = "" }, perl = { code = "-e", module = "", check = "-c", test = "" }, bash = { code = "", module = "", check = "-n", test = "" }, sh = { code = "", module = "", check = "-n", test = "" }, zsh = { code = "", module = "", check = "-n", test = "" } }
+
+[lead_work.production_code_re]
+doc = "Interpreter code that opens a live database or cloud service."
+value = '\b(?:firestore\.(?:Client|client)|firebase_admin|google\.cloud|getFirestore|initializeApp|boto3|psycopg2?|pymongo|MongoClient)\b'
+
+[lead_work.agent_script_res]
+doc = "A project's own scripts that start, ask, message or check agents and workspaces: the lead's job, never stopped. Other scripts can be allowed per project with the same list command-guard reads (guards.projectCommandAllow)."
+value = ['(?:^|/)(?:ws|workspace|worker|agent|lane|mesh|orca)s?[-_][\w.-]+$', '(?:^|/)[\w-]+[-_](?:workspace|worker|agent|lane)s?(?:\.\w+)?$']
+
+[lead_work.tidy_verbs]
+doc = "Commands that only remove, touch or mark files: clearing up is not editing. The delete rules judge them."
+value = ["rm", "rmdir", "touch", "chmod", "mkdir"]
+
+[lead_work.test_modules]
+doc = "Interpreter modules that run tests or builds."
+value = ["pytest", "unittest", "tox", "build", "mypy", "ruff"]
+
+# ---- the message ----
+
+[lead_work.doing]
+doc = "What the stopped call would have done, per kind."
+value = { read = "read project files or long output", diff = "read a diff or a log", production = "query production", deploy = "deploy", run = "run a build, test or check", script = "run a script on project files", git_write = "commit, push or change the checkout", edit = "edit project files" }
+
+[lead_work.hand_to]
+doc = "Who gets the work: `read` for reading and queries, `work` for changes and runs."
+value = { claude = { read = "start one agent (subagent_type anti-hall:AH-reader) with all your questions at once", work = "start a worker: orca orchestration worker-start --environment local --worktree current --agent {agent} --spec-file /absolute/path/job.md --json" }, codex = { read = "start one AH-reader sub-agent on your fast model with all your questions at once", work = "start a worker: orca orchestration worker-start --environment local --worktree current --agent {agent} --spec-file /absolute/path/job.md --json" } }
+
+[lead_work.msg]
+doc = "The whole message. Placeholders: {icon}, {doing}, {hand} (lead_work.hand_to), {shown} (the command or file, secrets masked) and {more} (lead_work.msg_more)."
+value = '''{icon} lead work: this chat leads other agents, so it does not {doing} itself ({shown}).
+Do instead: {hand}.
+Only if an agent failed at this, none can start, or the owner ordered it from you: put `: "lead-work: <reason>"` in front of the command, or run that line alone before a Read or an edit. One reason covers one step and is logged.{more}'''
+
+[lead_work.msg_more]
+doc = "Added when a call holds more steps than reasons. Placeholders: {steps}, {reasons}."
+value = " This call holds {steps} steps and {reasons} reasons: put each reason directly in front of its step, or make separate calls."

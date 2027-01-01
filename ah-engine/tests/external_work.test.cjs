@@ -179,8 +179,11 @@ test('invalid receipts, failed commands, extra shell segments and unsafe IDs are
   for (const out of ['bad', '{"ok":false}', response('../outside'), response('ctx_X', { stage: 'failed' }),
     { stdout: response('ctx_X'), exit_code: 1 }]) post(state, out);
   for (const cmd of [start + '; echo fake', start + ' $(echo fake)', 'echo ' + start, start.replace(' --json',''), start + ' < /fixture', 'orca orchestration worker-show --json']) post(state, response('ctx_X'), cmd);
-  for (const opts of [{ role: 'child' }, { worker: {} }, { full: true }, { 'external_work.receipts': 'off' }]) assert.equal(post(state, response('ctx_X'), start, opts), 'allow');
+  for (const opts of [{ worker: {} }, { full: true }, { 'external_work.receipts': 'off' }]) assert.equal(post(state, response('ctx_X'), start, opts), 'allow');
   assert.deepEqual(state, {});
+  // a lane lead keeps no receipt either: its start only proves that it leads (T-1256)
+  assert.equal(post(state, response('ctx_X'), start, { role: 'child' }), 'allow');
+  assert.deepEqual(Object.keys(state), [`${config('lead_role.dir')}/${chat}.json`]);
 });
 test('receipt warn records and reports without touching tool output', () => {
   const state = {};

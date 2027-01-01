@@ -337,7 +337,7 @@ value = "Heartbeat: {drop}, THEN stop."
 
 [devswarm_gates.cg_heartbeat]
 doc = "The outbound line that asks for a heartbeat report: {cli}, {id}."
-value = "Heartbeat: before you stop, emit a heartbeat / self-report to your parent orchestrator so you do not silently drop off its radar and later read as stale. Run `{cli} heartbeat {id} --summary \"<status>\"` with a one-line status (e.g. \"done — awaiting next task\", \"blocked on X\", or \"idle — reassign or archive me\"), THEN stop. This keeps the parent's task list honest instead of leaving you unnoticed."
+value = "Heartbeat: before you stop, emit a heartbeat / self-report to your parent orchestrator so you do not silently drop off its radar and later read as stale. Run `{cli} heartbeat {id} --summary \"<status>\"` with a one-line status (e.g. \"done — awaiting next task\", \"blocked on X\", or \"idle — reassign or archive me\"), THEN stop. The heartbeat is a record, not a mail: send your parent no status mail beside it."
 
 [devswarm_gates.cg_inbox_pending]
 doc = "The inbound line for known unread parent mail in the mesh: {cli}, {id}. Also the line for native mail on a harness with no devswarm_gates.cg_native_read row of its own."

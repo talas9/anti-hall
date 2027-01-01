@@ -42,7 +42,7 @@ next prompt. A manual AFK lasts until `back`.
 - The digest (NEEDS OWNER bullets first) is the bullets after the session's AFK marker; the percentage is `[x]` bullets / all checklist bullets.
 - No blocking questions: Codex has no hookable question tool, so the ladder is carried by the AFK rule, and a turn that ends
   on a plain-text question is held at Stop with the ladder (at most `afk.question_max_holds` times).
-- Question ladder: decide from the plan and context; ask the advisor; only if still unclear AND not implied by the plan AND the
+- Question ladder: decide from the plan and context; if unsure, take the safer choice that can be undone and note it; only if that is not possible AND not implied by the plan AND the
   choice is destructive/irreversible or would wreck the work if made the other way: park that ONE item as
   `- [ ] NEEDS OWNER: <question>` in the progress file and continue the other parts of the plan (very rare).
 - Codex: the reply-length hold is not applied (the Stop check reads Claude transcripts only); the question hold, rule,

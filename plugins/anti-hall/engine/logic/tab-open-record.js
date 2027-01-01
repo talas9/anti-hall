@@ -123,8 +123,8 @@ function torWorker(p) {
     if (key === '--environment' && value !== 'local') return null;
     flags[key] = value;
   }
-  var scope = externalJobs.scope(p, externalJobs.lead(p));
-  if (!scope) return null;
+  var scope = externalJobs.scope(p, externalJobs.lead(p)), chat = leadRole.canLead(p);
+  if (!scope && chat === null) return null;
   var r = p.tool_response == null ? p.tool_output : p.tool_response;
   if (!r || p.tool_error || p.is_error || r.is_error || r.interrupted ||
       (r.exit_code != null && r.exit_code !== 0) || (r.exitCode != null && r.exitCode !== 0)) return null;
@@ -136,6 +136,7 @@ function torWorker(p) {
       [result.stage, result.status, result.state].some(function (v) { return failed.indexOf(v) >= 0; })) return null;
   var d = result.dispatch || {}, id = result.dispatchId || d.id;
   if (!externalJobs.valid(id) || (d.id && d.id !== id)) return null;
+  if (!scope) { leadRole.mark(chat, 'lead', 'start'); return null; } // a lane lead keeps no receipts: the start itself proves that it leads
   var rel = scope.dir + '/' + id + '.json';
   if (ah.state.readText(rel) !== null || ah.state.readText(externalJobs.archived(scope, id)) !== null) return null; // a replay cannot refresh or recreate a receipt
   var job = { project: scope.project, chatId: scope.chat, sessionId: p.session_id, dispatchId: id, startedAt: ah.clock.now(),

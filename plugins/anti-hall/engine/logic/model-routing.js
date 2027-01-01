@@ -289,6 +289,32 @@ function mrFirstNotice(p, subagentType, model) {
   return true;
 }
 
+// The reason that lets one start pass the seat rules: the line `lead-work: <reason>` at the top of its own prompt, logged like a lead's. Only
+// such a line counts, never what a chat or a prompt says about models.
+function mrReason(p, prompt, subagentType, model, kind) {
+  var m = new RegExp(ah.cfg('lead_work.reason_re')).exec(prompt.trim().split('\n')[0].trim());
+  if (m === null) return false;
+  ah.state.appendFile(ah.cfg('script.write_root') + '/' + ah.cfg('coordinator_work.trips_file'), JSON.stringify({ ts: new Date(ah.clock.now()).toISOString(), event: ah.cfg('lead_work.trip_pass'),
+    kind: kind, tool: p.tool_name, target: (subagentType + ' ' + model).trim(), reason: m[1].slice(0, ah.cfgNum('lead_work.reason_max')), session: p.session_id }) + '\n');
+  return true;
+}
+
+// The model rules of a start (T-1256), with no advisor needed: the verdict that stops it, or null. The agent type alone decides; its title and its
+// brief are never read, because a repair brief names the review it repairs.
+function mrSeat(p, input, model, omitted, prompt) {
+  var type = input.subagentType, key = jx.asciiLower(type), floors = ah.cfg('model_routing.seat_floors'), haiku = ah.cfg('model_routing.tier_haiku');
+  var stop = function (what, why, instead, cls, tier, outcome) { return mrRouted(mrBlock(mrBlockMsg(what, ah.cfg(why), instead, '')), p, input, cls, tier, outcome); };
+  if (ah.cfg('model_routing.cheap_seats').indexOf(key) >= 0) {
+    if (!ah.settings.bool('model_routing.cheap_seats_setting') || model === haiku || (omitted && mrInheritedTier(p) === haiku) || mrReason(p, prompt, type, model, 'seat')) return null;
+    var own = Object.prototype.hasOwnProperty.call(ah.cfg('model_routing.agent_models'), key);
+    return stop(mrPass('model_routing.msg_seat_what', { agent: type, model: omitted ? ah.cfg('model_routing.msg_seat_inherited') : model }), 'model_routing.msg_seat_why',
+      ah.cfg(own ? 'model_routing.msg_seat_instead_own' : 'model_routing.msg_seat_instead'), 'research', haiku, 'down');
+  }
+  if (!Object.prototype.hasOwnProperty.call(floors, key) || !ah.settings.bool('model_routing.seat_floor_setting')) return null;
+  if (mrRank(model) === null || mrRank(model) >= mrRank(floors[key]) || mrReason(p, prompt, type, model, 'floor')) return null;
+  return stop(mrPass('model_routing.msg_floor_what', { agent: type, model: model }), 'model_routing.msg_floor_why', mrPass('model_routing.msg_floor_instead', { floor: floors[key] }), 'planning', floors[key], 'up');
+}
+
 // The advisor-mode review rule: the block verdict, or null (rule off, no advisor tool, not review-shaped, flagship or unknown model,
 // already blocked once for this spawn, a Stop continuation). Fails open.
 function mrAdvisorReview(p, model, omitted, description, prompt, subagentType, flagship, corpus) {
@@ -354,6 +380,8 @@ function decide(p) {
     return mrRouted(mrBlock(mrBlockMsg(ah.cfg('model_routing.msg_update_what'), ah.cfg('model_routing.msg_update_why'), ah.cfg('model_routing.msg_update_instead'), '')),
       p, input, 'update', tierMain, 'exempt');
   }
+  var seat = mrSeat(p, input, model, omitted, prompt);
+  if (seat !== null) return seat;
   var handover = mrHandover(p, corpus);
   if (handover !== null) return mrRouted(handover, p, input, 'handover', tierMain, 'exempt');
 

@@ -576,6 +576,7 @@ value = [
   { id = "gh-rt-advisory", matcher = "", timeout = 10, check = "gh-rt-advisory" },
   { id = "switch-notice", matcher = "", timeout = 10, check = "switch-notice" },
   { id = "afk-mode", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "coordinator-work-guard:prompt", matcher = "", timeout = 10, check = "coordinator-work-guard" },
   { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
@@ -663,7 +664,7 @@ value = [
   { id = "git-guard", matcher = "Bash", timeout = 10, check = "git" },
   { id = "command-guard", matcher = "Bash", timeout = 10, check = "command" },
   { id = "engine-role-guard", matcher = "Bash", timeout = 10, check = "engine-role-guard" },
-  { id = "coordinator-work-guard", matcher = "Bash", timeout = 10, check = "coordinator-work-guard" },
+  { id = "coordinator-work-guard", matcher = "Read|Grep|Write|Edit|MultiEdit|NotebookEdit|Bash", timeout = 10, check = "coordinator-work-guard" },
   { id = "merge-side-pick", matcher = "Bash", timeout = 10, check = "merge-side-pick" },
   { id = "push-cadence", matcher = "Bash", timeout = 10, check = "push-cadence" },
   { id = "workspace-reuse-guard", matcher = "Bash", timeout = 10, check = "workspace-reuse-guard" },
@@ -753,9 +754,9 @@ value = [
 ]
 
 # ---- codex ----
-# coordinator-work-guard (the main-thread WORK window, Pre + Post on Bash) is Claude-only: it has no Codex rows because the Codex
-# PostToolUse contract and the Codex main-thread (coordinator) detection are unverified (plugins/anti-hall/codex/README.md); the
-# Bash edit parity lives in command-guard, which runs on both hosts.
+# coordinator-work-guard judges a proven lead of an Orca chat on both hosts (lead_work.toml); a Codex lead counts only when the call's
+# rollout is the lead chat's own (cb.ownChat). Its older WORK window (Pre + Post on Bash) stays Claude-only, so Codex has no Post row: the
+# Codex PostToolUse contract is unverified (plugins/anti-hall/codex/README.md); the Bash edit parity lives in command-guard.
 
 [dispatch.hooks_codex_SessionStart]
 doc = "The codex SessionStart hook entries, in dispatch order."
@@ -803,6 +804,7 @@ value = [
   { id = "gh-rt-advisory", matcher = "", timeout = 10, check = "gh-rt-advisory" },
   { id = "switch-notice", matcher = "", timeout = 10, check = "switch-notice" },
   { id = "afk-mode", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "coordinator-work-guard:prompt", matcher = "", timeout = 10, check = "coordinator-work-guard" },
   { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
@@ -812,6 +814,7 @@ value = [
   { id = "git-guard", matcher = "Bash", timeout = 10, check = "git" },
   { id = "command-guard", matcher = "Bash", timeout = 10, check = "command" },
   { id = "engine-role-guard", matcher = "Bash", timeout = 10, check = "engine-role-guard" },
+  { id = "coordinator-work-guard", matcher = "apply_patch|Bash", timeout = 10, check = "coordinator-work-guard" },
   { id = "merge-side-pick", matcher = "Bash", timeout = 10, check = "merge-side-pick" },
   { id = "push-cadence", matcher = "Bash", timeout = 10, check = "push-cadence" },
   { id = "workspace-reuse-guard", matcher = "Bash", timeout = 10, check = "workspace-reuse-guard" },
