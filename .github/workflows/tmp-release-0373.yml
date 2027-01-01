@@ -1,0 +1,117 @@
+name: Release 0.3.73 candidate
+on:
+  push:
+    branches: [tmp/rel-0373]
+permissions:
+  contents: read
+env:
+  TRIPLE: aarch64-apple-darwin
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: git switch --detach HEAD^
+      - working-directory: ah-engine
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - name: Regenerate and verify the release commit
+        working-directory: ah-engine
+        run: |
+          cargo run -q --locked --bin ah-regen
+          cargo run -q --locked --bin ah-regen
+          git diff --binary > "$RUNNER_TEMP/generated.patch"
+          git diff --exit-code
+          cargo run -q --locked --bin ah-regen -- --check
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: failure()
+        with:
+          name: generated-patch
+          path: ${{ runner.temp }}/generated.patch
+          retention-days: 3
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: git switch --detach HEAD^
+      - run: node --test ah-engine/tests/codex_clear_repair.test.cjs
+  affected:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      AH_ENGINE_SCRIPT_TIME_MS: "2000"
+      AH_TEST_TIME_SCALE: "3"
+      AH_TEST_CARGO_PROFILE: ci-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: git switch --detach HEAD^
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/affected-target" >> "$GITHUB_ENV"
+      - working-directory: ah-engine
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
+        with:
+          tool: cargo-nextest@0.9.146
+      - name: Test ah-script
+        working-directory: ah-engine
+        run: cargo test --locked --profile ci-test -p ah-script
+      - name: Test auto-rotate integration
+        working-directory: ah-engine
+        run: cargo nextest run --locked --cargo-profile ci-test --profile ci --test it --no-fail-fast -E 'test(/^auto_rotate_e2e::/)'
+      - name: Clippy for touched crates
+        working-directory: ah-engine
+        run: |
+          rustup component add clippy
+          cargo clippy --locked -p ah-script -p ah-engine -- -D warnings
+  build:
+    needs: [generate, node, affected]
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: git switch --detach HEAD^
+      - name: Build arm64 engine
+        working-directory: ah-engine
+        run: |
+          rustup show active-toolchain || rustup toolchain install --profile minimal
+          rustup target add "$TRIPLE"
+          scripts/build.sh --target "$TRIPLE"
+      - name: Build arm64 hook client
+        working-directory: ah-launcher
+        run: |
+          rustup show active-toolchain || rustup toolchain install --profile minimal
+          rustup target add "$TRIPLE"
+          RUSTFLAGS="--remap-path-prefix=$PWD=. --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" cargo build --release --locked --target "$TRIPLE"
+      - name: Verify and collect binaries
+        run: |
+          head="$(git rev-parse HEAD)"
+          git diff --exit-code
+          mkdir dist
+          cp "ah-engine/target/$TRIPLE/release/ah-engine" "ah-launcher/target/$TRIPLE/release/ah-hook" dist/
+          cd dist
+          shasum -a 256 ah-engine ah-hook | tee SHA256SUMS
+          for bin in ah-engine ah-hook; do test "$(lipo -archs "$bin")" = arm64; done
+          engine="$(./ah-engine version)"
+          test "$engine" = "0.3.73+${head:0:8}"
+          hook="$(strings ah-hook | grep -oE '0\.3\.9\+[0-9a-zA-Z.-]+' | sort -u)"
+          printf '%s\n' "$hook" | grep -Fx "0.3.9+${head:0:8}"
+          printf '%s\n%s\n%s\n' "$engine" "$hook" "$head" | tee VERSIONS
+          if grep -q dirty VERSIONS; then exit 1; fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-binaries
+          path: dist
+          retention-days: 3
+          if-no-files-found: error
