@@ -266,6 +266,9 @@ impl Drop for Env {
     }
 }
 
+/// A shell line that prints the numbers of the HUP, INT and TERM signals blocked in the process running it (empty: none).
+pub const BLOCKED_SIGNALS: &str = "/usr/bin/perl -MPOSIX -e '$o=POSIX::SigSet->new; sigprocmask(SIG_BLOCK,POSIX::SigSet->new,$o); print join(q{,},grep {$o->ismember($_)} (SIGHUP,SIGINT,SIGTERM))'";
+
 pub fn alive(pid: i32) -> bool {
     // SAFETY: signal 0 only probes.
     unsafe { libc::kill(pid, 0) == 0 }

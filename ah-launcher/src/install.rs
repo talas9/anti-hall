@@ -25,7 +25,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// Every `[install.*]` setting, read once. `None` from `load` = the file lacks one: nothing safe to do.
@@ -233,7 +233,7 @@ fn run_limited_output(
     let Some((prog, rest)) = argv.split_first() else {
         return Ran::CannotStart;
     };
-    let mut cmd = Command::new(prog);
+    let mut cmd = crate::launcher::child_command(prog);
     cmd.args(rest).stdin(Stdio::null()).process_group(0);
     if let Some(max) = fsize {
         // SAFETY: the closure only calls setrlimit, which is async-signal-safe.
@@ -1302,7 +1302,7 @@ mod tests {
             "the test-hooks variable redirects the resolver; unset it to run this test"
         );
         // the account's home as the shell resolves `~user` (the user database, independent of `HOME`)
-        let out = Command::new("sh")
+        let out = std::process::Command::new("sh")
             .arg("-c")
             .arg("eval echo \"~$(id -un)\"")
             .env("HOME", "/scratch/not-the-home")

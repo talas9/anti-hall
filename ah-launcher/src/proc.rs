@@ -14,7 +14,7 @@ use std::io::{self, Read};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering as AO};
 use std::sync::mpsc;
@@ -233,7 +233,8 @@ pub fn read_prefix(fd: RawFd, cap: usize, idle: Duration, chunk: usize) -> (Vec<
 /// A forked watcher holding the read end of a pipe whose write end only the launcher has. The launcher tells it the child's
 /// process group and, when it is done with the child, `D`. If the pipe closes WITHOUT the `D` (the launcher was killed), the
 /// watcher kills the group and removes the run directory's files, then exits. Forked BEFORE the child exists so it shares none
-/// of the child's pipes; it runs only async-signal-safe calls (read, kill, unlink, rmdir, _exit).
+/// of the child's pipes; it runs only async-signal-safe calls (read, kill, unlink, rmdir, _exit). It keeps the launcher's blocked
+/// HUP/INT/TERM on purpose: it must outlive the launcher.
 pub struct Reaper {
     wr: RawFd,
 }
@@ -614,7 +615,7 @@ pub fn run_child(o: &Opts) -> Run {
             errno: Some(libc::ENOEXEC),
         };
     }
-    let mut cmd = Command::new(prog);
+    let mut cmd = crate::launcher::child_command(prog);
     cmd.args(rest)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -718,13 +719,16 @@ pub fn run_child(o: &Opts) -> Run {
         ));
     }
     // The answer is already written when the done mark exists: a child that is still not gone at the hard deadline is cut, but
-    // what it printed is delivered (with its exit code when it leaves within the grace, else 0) instead of being dropped.
+    // what it printed is delivered (with its exit code when it leaves within the grace, else 0) instead of being dropped. It gets no
+    // TERM: that would end it before the exit code, and a block (exit 2) would go through as an allow.
     let mut answered_cut = false;
     let status = match status {
         Some(st) => Some(st),
         None => {
             let answered = o.done_file.is_some_and(Path::exists);
-            kill_group(pgid, libc::SIGTERM);
+            if !answered {
+                kill_group(pgid, libc::SIGTERM);
+            }
             let late = wrx.recv_timeout(o.grace);
             if late.is_err() || group_alive(pgid) {
                 kill_group(pgid, libc::SIGKILL);

@@ -26,9 +26,11 @@
 # x86_64 73. The Linux-only set is 8 crates: notify, notify-types, inotify, inotify-sys, mio, walkdir, same-file, xxhash-rust (new
 # with notify 9). Per the formula above, base_crates = macOS + 1 = 66 and approved_headroom = 8, so max_crates = 74. dev had
 # drifted to 72 on Linux (budget 69) unnoticed because the test only counted the host graph; it now also counts the Linux graph.
-base_crates = 66
+# 2027-01-01 (in-range updates): tinyvec 1.13 no longer needs tinyvec_macros, so macOS 65 -> 64 and Linux x86_64 73 -> 72; base_crates
+# 66 -> 65 and max_crates 74 -> 73 follow.
+base_crates = 65
 # Crates approved but not yet in the tree; the headroom covers their own entries only.
 approved = []
 approved_headroom = 8
 # The limit the test enforces: base_crates + approved_headroom.
-max_crates = 74
+max_crates = 73

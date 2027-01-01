@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	187110	5fb78c853555c7c5642baf59cf0e7c9b215f5fe5b0d256f42e76e2cb7c31d943
+engine.toml	187120	8c3670f92f7e136b95aff22e165fb32b45d0c9080cd71b72c207486de6aff388
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -2877,7 +2877,7 @@ doc = "Test-only: environment variable that replaces install.run_s."
 value = "AH_BOOTSTRAP_RUN_S"
 
 [launcher.knob_integrity_park]
-doc = "Test-only: environment variable naming a path prefix; the integrity verbs stop at their race points (`validated`, `before_break`, `after_break`) while the file <prefix>.<point> exists, and create <prefix>.<point>.parked when they arrive. Honoured only when the test flag is set. It makes the install-lock interleavings deterministic."
+doc = "Test-only: environment variable naming a path prefix; the integrity verbs stop at their race points (`validated`, `taking`, `before_break`, `after_break`) while the file <prefix>.<point> exists, and create <prefix>.<point>.parked when they arrive. Honoured only when the test flag is set. It makes the install-lock interleavings deterministic."
 value = "AH_INTEGRITY_PARK"
 
 [launcher.knob_fallback_list]

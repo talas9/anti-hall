@@ -135,6 +135,7 @@ if [ "$1" = update ] && [ "$2" = --from-local ]; then
   while [ ! -f '{go}' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
   {{
     echo "args=$*"
+    echo "blocked=[$({blocked})]"
     [ -d "$stage" ] && [ -f "$stage/ah-engine" ] && echo stage=present || echo stage=missing
     [ -d '{lock}' ] && echo lock=held || echo lock=free
     [ -f '{lock}/holder' ] && echo "holder=$(cat '{lock}/holder')" || echo holder=none
@@ -144,6 +145,7 @@ if [ "$1" = update ] && [ "$2" = --from-local ]; then
 fi
 exit 0
 "#,
+        blocked = common::BLOCKED_SIGNALS,
         go = go.display(),
         lock = lock.display(),
         seen = seen.display()
@@ -174,6 +176,10 @@ fn the_detached_routine_still_has_its_stage_and_the_lock_after_the_updater_exits
     );
     let saw = std::fs::read_to_string(&seen).unwrap();
     assert!(
+        saw.contains("blocked=[]"),
+        "the routine started with signals blocked (T-1230): {saw}"
+    );
+    assert!(
         saw.contains("stage=present"),
         "the routine lost its stage: {saw}\n{out}"
     );
@@ -194,6 +200,178 @@ fn the_detached_routine_still_has_its_stage_and_the_lock_after_the_updater_exits
             && l.split_whitespace().count() == 2
             && l != "holder=none"),
         "the lock carries no holder token: {saw}"
+    );
+}
+
+/// A manual update on a real terminal (a pty that is the client's controlling terminal).
+struct Terminal {
+    child: std::process::Child,
+    keys: std::fs::File,
+    screen: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl Terminal {
+    fn update(e: &Env, before: &str) -> Terminal {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        use std::os::unix::process::CommandExt;
+        let (mut m, mut s) = (-1, -1);
+        // SAFETY: openpty fills the two descriptors; the optional arguments may be null.
+        let rc = unsafe {
+            libc::openpty(
+                &mut m,
+                &mut s,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(rc, 0);
+        // SAFETY: two descriptors openpty just gave this process.
+        let (master, slave) = unsafe { (std::fs::File::from_raw_fd(m), OwnedFd::from_raw_fd(s)) };
+        for fd in [master.as_raw_fd(), slave.as_raw_fd()] {
+            // SAFETY: marks an own descriptor close-on-exec, so no child keeps the terminal open by accident.
+            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
+        let mut c = Command::new("/bin/sh");
+        c.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &e.home)
+            .env("AH_ENGINE_TEST_HOOKS", "1")
+            .env("AH_WRAPPER_TEST", "1")
+            .args(["-c", &format!("{before} exec \"$@\""), "sh"])
+            .arg(env!("CARGO_BIN_EXE_ah-hook"))
+            .arg("--plugin-root")
+            .arg(&e.root)
+            .args(["update", "--channel", "stable", "--no-restart"])
+            .stdin(slave.try_clone().unwrap())
+            .stdout(slave.try_clone().unwrap())
+            .stderr(slave);
+        // SAFETY: only async-signal-safe calls: a new session whose controlling terminal is stdin.
+        unsafe {
+            c.pre_exec(|| {
+                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let child = c.spawn().unwrap();
+        drop(c); // the parent's copies of the terminal side
+        let screen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (mut from, to) = (master.try_clone().unwrap(), screen.clone());
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut b = [0u8; 4096];
+            while let Ok(n @ 1..) = from.read(&mut b) {
+                to.lock().unwrap().extend_from_slice(&b[..n]);
+            }
+        });
+        Terminal {
+            child,
+            keys: master,
+            screen,
+        }
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        String::from_utf8_lossy(&self.screen.lock().unwrap()).contains(text)
+    }
+
+    fn all(&self) -> String {
+        String::from_utf8_lossy(&self.screen.lock().unwrap()).into_owned()
+    }
+}
+
+/// A manual update whose install routine says so on the terminal, waits for the go-file and says so again.
+fn manual_kit(tag: &str) -> (Env, PathBuf, PathBuf, PathBuf) {
+    let e = Env::new(tag);
+    add_handoff_keys(&e);
+    std::fs::write(e.root.join("ah-engine.lock"), r#"{"version":"3.0.0"}"#).unwrap();
+    let bin = e.state.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    exe(
+        &bin.join("ah-engine"),
+        "#!/bin/sh\n[ \"$1\" = version ] && echo 1.0.0\nexit 0\n",
+    );
+    let (go, seen, lock, engine) = routine_engine(&e, r#""install-routine","routine_handoff""#);
+    let engine = engine
+        .replacen("  i=0\n", "  i=0\n  echo ROUTINE-RUNS\n", 1)
+        .replacen(
+            "  exit 0\nfi\nexit 0",
+            "  echo ROUTINE-DONE\n  exit 0\nfi\nexit 0",
+            1,
+        );
+    assert!(engine.contains("RUNS") && engine.contains("DONE"));
+    serve_release(&e, &engine);
+    (e, go, seen, lock)
+}
+
+/// A manual update: the client waits for the routine, whose lines reach the terminal although it runs in its own process group.
+#[test]
+fn a_manual_update_shows_the_routine_and_waits_for_it() {
+    let (e, go, seen, lock) = manual_kit("uh-manual");
+    let mut t = Terminal::update(&e, "");
+    let limit = Duration::from_secs(40);
+    assert!(
+        common::wait_until(limit, || t.shows("ROUTINE-RUNS")),
+        "{}",
+        t.all()
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        t.child.try_wait().unwrap().is_none(),
+        "it waits: {}",
+        t.all()
+    );
+    std::fs::write(&go, "").unwrap();
+    assert!(t.child.wait().unwrap().success(), "{}", t.all());
+    assert!(seen.is_file());
+    assert!(
+        common::wait_until(limit, || t.shows("ROUTINE-DONE")),
+        "{}",
+        t.all()
+    );
+    assert!(!lock.exists(), "the update lock is given back");
+}
+
+/// Ctrl-C ends the client, never the routine in the middle of replacing files.
+#[test]
+fn ctrl_c_does_not_cut_the_install_routine() {
+    use std::io::Write;
+    let (e, go, seen, _lock) = manual_kit("uh-ctrl-c");
+    let mut t = Terminal::update(&e, "");
+    let limit = Duration::from_secs(40);
+    assert!(
+        common::wait_until(limit, || t.shows("ROUTINE-RUNS")),
+        "{}",
+        t.all()
+    );
+    t.keys.write_all(b"\x03").unwrap();
+    assert_eq!(t.child.wait().unwrap().code(), Some(130), "{}", t.all());
+    std::thread::sleep(Duration::from_millis(300));
+    std::fs::write(&go, "").unwrap();
+    assert!(
+        common::wait_until(Duration::from_secs(10), || seen.is_file()),
+        "Ctrl-C killed the install routine: {}",
+        t.all()
+    );
+    let saw = std::fs::read_to_string(&seen).unwrap();
+    assert!(saw.contains("stage=present"), "{saw}");
+}
+
+/// The update lock when its prepared folder cannot be made (a leftover that cannot be cleared): taken the older way, with its holder.
+#[test]
+fn the_update_lock_falls_back_to_the_older_way() {
+    let (e, go, seen, _lock) = manual_kit("uh-lock-fallback");
+    let stray = format!("mkdir -p '{}/update.lock.new.'$$/stray;", e.state.display());
+    let mut t = Terminal::update(&e, &stray);
+    std::fs::write(&go, "").unwrap();
+    assert!(t.child.wait().unwrap().success(), "{}", t.all());
+    let saw = std::fs::read_to_string(&seen).unwrap();
+    assert!(
+        saw.contains("lock=held") && !saw.contains("holder=none"),
+        "{saw}\n{}",
+        t.all()
     );
 }
 

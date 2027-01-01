@@ -34,6 +34,7 @@ fn unguarded(source: &str) -> Vec<String> {
     // Follow file-local helpers, including wrappers around the shared spawn APIs.
     let mut calls: BTreeSet<_> = [
         "Command::new(",
+        "child_command(",
         ".spawn(",
         ".status(",
         ".output(",
@@ -90,6 +91,49 @@ fn unit_tests_guard_child_creation() {
         missed.is_empty(),
         "start with let _guard = crate::spawn_guard(); in {missed:?}"
     );
+}
+
+/// Items outside `#[cfg(test)] mod`s that build a `Command` themselves, so the program they start inherits the launcher's blocked signals.
+fn raw_starts(items: &[syn::Item]) -> usize {
+    items
+        .iter()
+        .map(|item| match item {
+            syn::Item::Mod(m) if m.attrs.iter().any(|a| a.path().is_ident("cfg")) => 0,
+            syn::Item::Mod(m) => m.content.as_ref().map_or(0, |(_, i)| raw_starts(i)),
+            syn::Item::Fn(f) if f.sig.ident == "child_command" => 0,
+            _ => item
+                .to_token_stream()
+                .to_string()
+                .split_whitespace()
+                .collect::<String>()
+                .matches("Command::new(")
+                .count(),
+        })
+        .sum()
+}
+
+/// T-1230: every start goes through `launcher::child_command`.
+#[test]
+fn every_start_uses_the_shared_command() {
+    let mut raw = Vec::new();
+    for entry in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
+        let path = entry.unwrap().path();
+        let file = syn::parse_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        if raw_starts(&file.items) > 0 {
+            raw.push(path);
+        }
+    }
+    assert!(
+        raw.is_empty(),
+        "use crate::launcher::child_command in {raw:?}"
+    );
+    let source = r#"
+        struct S;
+        impl S { fn method(&self) { Command::new("sh"); } }
+        fn free() { std::process::Command::new("sh"); }
+        #[cfg(test)] mod tests { #[test] fn t() { Command::new("sh"); } fn helper() { Command::new("sh"); } }
+    "#;
+    assert_eq!(raw_starts(&syn::parse_file(source).unwrap().items), 2);
 }
 
 #[test]
