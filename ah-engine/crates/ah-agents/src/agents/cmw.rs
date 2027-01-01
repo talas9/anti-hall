@@ -407,7 +407,7 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
             ("env_worker", &defaults::shipped("cm.env_worker").as_str().unwrap_or_default()),
             ("id", &rec.id),
             ("model", &model),
-            ("effort", effort),
+            ("effort", &effort),
             ("uuid", &rec.session_uuid),
             ("name", &name),
             ("mode", &mode),
