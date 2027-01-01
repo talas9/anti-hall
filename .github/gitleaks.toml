@@ -17,6 +17,8 @@ paths = [
 regexes = [
   '''^AKIAABCDEFGHIJKLMNOP$''',
   '''^sk_live_abcdefghij12$''',
+  # Made-up token of the masking test of the lead rule (ah-engine/tests/lead_work.test.cjs), not a credential.
+  '''^abcdefgh12345678$''',
   # Fixture project id of a mesh test (a placeholder, not a credential).
   '''^proj-12345678$''',
   # Made-up workspace id in a mesh identity unit test (meshw/cm.rs), not a credential.
