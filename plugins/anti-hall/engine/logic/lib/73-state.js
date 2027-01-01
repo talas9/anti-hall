@@ -917,6 +917,7 @@ var cb = {
       req.codex = true;
       req.rolloutBytes = proof.size;
       req.helperFiles = proof.files;
+      req.rolloutTurn = proof.turn;
     } else if (cb.ownWorker(p) === id) {
       var done = cb.doneHandover(p);
       if (!done || done.filePath !== file || req.running.length || !p.cm_work_stopped) return false;
@@ -1544,19 +1545,24 @@ var cb = {
     var path = p.transcript_path, size = ah.fs.size(path), c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
     var lines = size && size <= cb.n('script.tail_max_bytes') ? ah.fs.tailLines(path, size, false) : null;
     if (!lines || !lines.length || size !== ah.fs.size(path)) return null;
-    var rows = [];
+    var rows = [], turn = null, close = cb.c('auto_rotate.codex_turn_close');
     try {
       for (var i = 0; i < lines.length; i++) {
         if (!lines[i]) continue;
         var row = JSON.parse(lines[i]);
         if (!row || !row[c.payload] || !row[c.type_key]) return null;
         if (row[c.type_key] === r.event || row[c.type_key] === c.item) rows.push(row);
+        if (row[c.type_key] === r.event) {
+          var event = row[c.payload], kind = event[c.ptype], id = event[close.id];
+          if (kind === close.start) turn = typeof id === 'string' ? id : null;
+          if ((kind === close.complete || kind === close.abort) && id === turn) turn = null;
+        }
       }
     } catch (e) { return null; }
     var helpers = cb.rolloutHelpers(rows, c, r, path);
     if (!helpers.known) return null;
     var cwd = cb.cwdOf(p), fresh = cb.isFresh(lines, mtime, cwd && (ah.fs.realpath(cwd) || cwd));
-    return fresh === null ? null : { fresh: fresh, tasks: helpers.tasks, inactive: helpers.inactive, files: helpers.files, size: size };
+    return fresh === null ? null : { fresh: fresh, tasks: helpers.tasks, inactive: helpers.inactive, files: helpers.files, size: size, turn: turn };
   },
   freshScan: function (lines, mtime, cx) {
     var c = cb.c('agent_nudge.codex_turn'), proto = cb.c('agent_nudge.rollout'), wrappers = Object.create(null), codex = false;
@@ -2812,8 +2818,133 @@ function lcAdopt(p) {
   return true;
 }
 
+// Record the first notice of this type and model in a session. On a state failure, emit the notice.
+function modelRouteFirstNotice(p, subagentType, model) {
+  var sid = p.session_id !== undefined && p.session_id !== null ? String(p.session_id) : '';
+  var home = ah.home();
+  if (!sid || !home) return true;
+  var prefix = ah.cfg('model_routing.notice_state_prefix');
+  var name = prefix + '-' + sid.replace(jx.re('model_routing.session_safe_re', 'g'), '_') + '-' + ah.sha1(JSON.stringify([jx.asciiLower(subagentType), model])) +
+    ah.cfg('model_routing.handover_state_suffix');
+  var rel = ah.cfg('model_routing.state_dir') + '/' + name;
+  if (ah.fs.kind(home + '/' + rel) !== null) return false;
+  if (ah.state.writeAtomic(rel, ah.cfg('model_routing.handover_state_json'))) ah.state.prune(prefix, name);
+  return true;
+}
+
+// Quote-preserving recognition of shell worker starts, shared by the routing and usage guards.
+function workerStarts(cmd) {
+  var route = ah.cfg('model_routing.worker_start'), policy = ah.cfg('model_routing.worker_policy');
+  var lower = cmd.toLowerCase(), orcaExe = ah.env.get(route.orca_env);
+  var orcaAlias = typeof orcaExe === 'string' && shellScan.basename(orcaExe).toLowerCase() === route.orca[0];
+  if (lower.indexOf(route.orca[0]) < 0 && lower.indexOf(route.engine[0]) < 0) return [];
+  var passive = ah.cfg('spawn_usage.weekly_stop_options').passive;
+  var commands = laneWaste.commands(roles.heredocSplit(shellScan.normalize(cmd)).text, 0), starts = [];
+  for (var i = 0; i < commands.length && i < ah.cfgNum('spawn_usage.weekly_stop_max_commands'); i++) {
+    var words = commands[i].words.slice();
+    if (!words.length) continue;
+    words[0] = orcaAlias && route.orca_tokens.indexOf(words[0]) >= 0 ? route.orca[0] : shellScan.basename(words[0]).toLowerCase();
+    var engine = hostGuardPhrase(words, route.engine, route.values);
+    if (!engine && !hostGuardPhrase(words, route.orca, route.values)) continue;
+    if (passive.some(function (flag) { return hostGuardHasFlag(words, flag, route.values); })) continue;
+    var value = function (keys) { return hostGuardValue(words, keys, route.values) || ''; };
+    if (!engine && value([route.terminal])) continue;
+    var prev = i > 0 ? commands[i - 1].words : [];
+    starts.push({ provider: engine ? route.code_provider : value([route.provider]).toLowerCase(), model: value([route.model]), effort: value([route.effort]),
+      title: value([route.title]), name: value([route.name]), brief: value(route.brief), file: value(route.files),
+      followUp: !engine && route.sizing_exempt.some(function (flag) { return hostGuardHasFlag(words, flag, route.values); }),
+      reason: prev[0] === policy.bypass ? prev.slice(1).join(' ') : '' });
+  }
+  return starts;
+}
+
+// Read only a bounded prefix. Never log the auth document or the identifiers used for the comparison.
+function csJsonHead(path, bytes, firstLine) {
+  var raw = ah.fs.readText(path, bytes);
+  if (!raw) return null;
+  try { return JSON.parse(firstLine ? raw.split('\n', 1)[0] : raw); } catch (_) { return null; }
+}
+
+// The newest `n` day folders (<sessions>/<year>/<month>/<day>), newest first.
+function csDayDirs(root, n) {
+  var out = [];
+  var walk = function (dir, depth) {
+    var names = ah.fs.listDir(dir) || [];
+    for (var i = names.length - 1; i >= 0 && out.length < n; i--) {
+      var next = dir + '/' + names[i];
+      if (ah.fs.kind(next) !== 'dir') continue;
+      if (depth === 1) out.push(next); else walk(next, depth - 1);
+    }
+  };
+  walk(root, ah.cfgNum('codex_scripts.rollout_depth'));
+  return out;
+}
+
+// The newest rate_limits record of Codex's own limit in the tail of one rollout file, or null.
+function csRolloutRecord(path) {
+  var tail = ah.transcript.tailLines(path, ah.cfgNum('codex_scripts.rollout_tail_bytes'), ah.cfgNum('codex_scripts.rollout_line_max_bytes'));
+  var lines = tail && tail.lines || [], c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
+  var now = ah.clock.now(), id = ah.cfg('codex_scripts.rollout_limit_id');
+  for (var i = lines.length - 1; i >= 0; i--) {
+    var text = lines[i][1];
+    if (typeof text !== 'string' || text.indexOf(r.limits) < 0) continue;
+    var o;
+    try { o = JSON.parse(text); } catch (e) { continue; }
+    if (!o || o[c.type_key] !== r.event || !o[c.payload] || o[c.payload][c.ptype] !== r.count) continue;
+    var limits = o[c.payload][r.limits];
+    if (!jx.isObj(limits) || limits[r.bucket] !== id) continue;
+    if (typeof o[c.ts] !== 'string') return null;
+    var ts = ah.date.parse(o[c.ts]);
+    if (ts.unsure || !isFinite(ts.ms) || ts.ms > now) return null;
+    var windows = ah.cfg('codex_handover.recovery_windows').filter(function (k) {
+      var w = limits[k], pct = w && w[r.percent];
+      return jx.isObj(w) && typeof pct === 'number' && pct >= 0 && pct <= ah.cfgNum('codex_handover.recovery_limit_percent') &&
+        (typeof w[r.resets] !== 'number' || isFinite(new Date(w[r.resets] * 1000).getTime()));
+    }).map(function (k) { return { name: k, data: limits[k] }; });
+    if (windows.length) return { ts: ts.ms, windows: windows, path: path };
+  }
+  return null;
+}
+
+// Codex usage from the newest rollout belonging to the account in the current auth file.
+function csCodex(home) {
+  var base = ah.env.get(ah.cfg('omc_coexist.omx_home_env'));
+  if (typeof base !== 'string' || base.charAt(0) !== '/') base = home + '/' + ah.cfg('omc_coexist.omx_codex_dir');
+  var keys = ah.cfg('codex_scripts.rollout_account');
+  var auth = csJsonHead(base + '/' + keys.auth, keys.auth_bytes, false);
+  var account = auth && auth[keys.tokens] && auth[keys.tokens][keys.id];
+  if (typeof account !== 'string' || account === '') return null;
+  var prefix = ah.cfg('codex_scripts.rollout_prefix'), ext = ah.cfg('codex_scripts.rollout_ext'), files = [];
+  csDayDirs(base + '/' + ah.cfg('codex_scripts.sessions_dir'), ah.cfgNum('codex_scripts.rollout_day_dirs')).forEach(function (dir) {
+    (ah.fs.listDir(dir) || []).forEach(function (name) {
+      if (name.indexOf(prefix) !== 0 || name.slice(-ext.length) !== ext) return;
+      var m = ah.fs.mtimeMs(dir + '/' + name);
+      if (m !== null) files.push({ path: dir + '/' + name, mtime: m });
+    });
+  });
+  files.sort(function (a, b) { return b.mtime - a.mtime; });
+  var best = null, max = Math.min(files.length, ah.cfgNum('codex_scripts.rollout_files'));
+  for (var i = 0; i < max; i++) {
+    var header = csJsonHead(files[i].path, keys.header_bytes, true);
+    if (!header || header.type !== keys.meta || !header.payload || header.payload[keys.creator] !== account) continue;
+    best = csRolloutRecord(files[i].path);
+    break;
+  }
+  if (!best) return null;
+  var now = ah.clock.now(), age = now - best.ts, old = age > ah.cfgNum('codex_scripts.codex_stale_ms');
+  var windows = best.windows.map(function (entry) {
+    var w = entry.data;
+    var end = typeof w.resets_at === 'number' ? w.resets_at * 1000 : null;
+    return { name: entry.name, usedPercent: w.used_percent, windowMinutes: typeof w.window_minutes === 'number' ? w.window_minutes : null,
+      resetsAt: end === null ? null : new Date(end).toISOString(), stale: old || (end !== null && end <= now) };
+  });
+  // the headline is the fullest window that is still current, else the fullest one (marked stale)
+  var top = windows.reduce(function (a, b) { return (a.stale && !b.stale) || (a.stale === b.stale && b.usedPercent > a.usedPercent) ? b : a; });
+  return { usedPercent: top.usedPercent, windowMinutes: top.windowMinutes, resetsAt: top.resetsAt, ageMs: age, stale: top.stale, source: best.path, windows: windows };
+}
+
 // A Codex chat has its own account windows. A stale or missing sample never borrows Claude's usage.
-function codexBuckets(p) {
+function codexBuckets(p, skipWeekly) {
   var c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
   var path = p.transcript_path && hookProc.open(p, p.transcript_path);
   // Share only the candidate lines. Re-evaluate freshness and resets with each caller's clock.
@@ -2833,6 +2964,7 @@ function codexBuckets(p) {
     var buckets = [];
     ah.cfg('codex_handover.recovery_windows').forEach(function (k) {
       var w = limits[k];
+      if (skipWeekly && w && w.window_minutes === ah.cfgNum('codex_scripts.rollout_weekly_minutes')) return;
       if (!w || typeof w[r.percent] !== 'number' || w[r.percent] < 0 || w[r.percent] > ah.cfgNum('codex_handover.recovery_limit_percent')) return;
       var reset = null;
       if (typeof w[r.resets] === 'number') {

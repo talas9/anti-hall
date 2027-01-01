@@ -49,6 +49,14 @@ doc = "Folder levels under the sessions folder down to a day folder (year, month
 value = 3
 min = 1
 
+[codex_scripts.rollout_account]
+doc = "Bounded reads of the current Codex auth account id and the rollout's session header account id. These ids are compared in memory."
+value = { auth = "auth.json", tokens = "tokens", id = "account_id", creator = "creator_account_id", meta = "session_meta", auth_bytes = 65536, header_bytes = 524288 }
+
+[codex_scripts.rollout_weekly_minutes]
+doc = "Length of the Codex weekly usage window in minutes."
+value = 10080
+
 [codex_scripts.rollout_day_dirs]
 doc = "Newest day folders searched for rollout files (a resumed session keeps writing into the folder of the day it began)."
 value = 7

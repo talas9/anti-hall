@@ -65,6 +65,7 @@ function session(opts = {}) {
     date: { parse: (t) => ({ ms: Date.parse(t) }) },
     state: {
       readText: (r) => read(at(r)), writeAtomic, prune() {}, sweep() {}, lock: () => true, unlock() {}, mkdir: () => true,
+      appendFile: (r, t) => { fs.mkdirSync(path.dirname(at(r)), { recursive: true }); fs.appendFileSync(at(r), t); return true; },
       // a write under the project (`handovers index`) names its root; a state write is relative to the home
       op: (h, o, rel, t) => { if (o === 'after_reply' && opts.undelivered) return true; const f = path.resolve(h === home || !h ? home : h, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); if (t !== undefined) fs.writeFileSync(f, t); return true; },
     },
@@ -78,7 +79,9 @@ function session(opts = {}) {
       readdir: (p) => { try { return fs.readdirSync(p); } catch { return null; } }, tailLines: (p, ...rest) => { reads.push(p); return lines(p, ...rest); },
       readEnd: (p, n) => { const t = read(p); return t === null ? null : t.slice(-n); },
     },
-    transcript: { agents: () => ({ rows: opts.agents || [], unsure: false, truncated: false }), tasks: () => ({ tasks: [] }), toolUseScan: () => null, evidenceWalk: () => null },
+    transcript: { agents: () => ({ rows: opts.agents || [], unsure: false, truncated: false }), tasks: () => ({ tasks: [] }), toolUseScan: () => null, evidenceWalk: () => null,
+      tailLines: (p, bytes) => { const t = read(p); return t === null ? null : { lines: t.slice(-bytes).split('\n').map((l) => [0, l]) }; },
+    },
     repo: { context: () => ({ unsure: false, toplevel: proj, root: proj }) },
     jev: { ask() {}, keyNotice: () => ({}), reviewDue: () => [] },
   };

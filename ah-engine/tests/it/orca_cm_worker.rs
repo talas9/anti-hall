@@ -568,7 +568,7 @@ const SPAWN: [&str; 4] = ["agents", "spawn", "--code-mode", "--json"];
 #[test]
 fn spawn_requires_a_separate_child_heartbeat() {
     let w = World::new("spawn");
-    let (code, out) = w.run(&SPAWN);
+    let (code, out) = w.run(&["agents", "spawn", "--code-mode", "--model", "haiku", "--effort", "low", "--json"]);
     assert_eq!(code, 0, "{out}\n{}", w.calls());
     let r = result(&out);
     assert_eq!((r["result"]["id"].as_str(), r["result"]["acknowledged"].as_bool()), (Some(worker_id().as_str()), Some(false)), "{out}");
@@ -577,9 +577,14 @@ fn spawn_requires_a_separate_child_heartbeat() {
     assert_eq!((rec["state"].as_str(), rec["handle"].as_str()), (Some("spawned"), Some("term_w")));
     let calls = w.calls();
     let session = rec["session_uuid"].as_str().unwrap();
-    for part in
-        ["worktree create --name cm-", "--setup skip", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1", &format!("--session-id {session}"), "--permission-mode auto"]
-    {
+    for part in [
+        "worktree create --name cm-",
+        "--setup skip",
+        "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1",
+        "--model haiku --effort low",
+        &format!("--session-id {session}"),
+        "--permission-mode auto",
+    ] {
         assert!(calls.contains(part), "{part} missing in:\n{calls}");
     }
     assert!(!calls.contains("--activate") && !calls.contains("terminal close"), "{calls}");

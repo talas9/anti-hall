@@ -6,6 +6,14 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.318.0
+
+Engine 0.3.72 ships with hook client 0.3.9.
+
+- Supervised worker launches on Claude Code and Codex ask for a model and effort sized to the job when the provider accepts launch flags. An identical retry within ten minutes passes once and is logged.
+- New Codex workers check the active account's weekly limit. Missing data warns once per session. The existing five-hour check retains its own freshness window.
+- Orca can finish clearing a Codex chat after the current turn appends its closing event. Doctor shows when recent daemon failures occurred and omits expired records.
+
 ## 0.317.0
 
 Engine 0.3.71 ships with the unchanged 0.3.9 hook client.

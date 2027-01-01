@@ -9,7 +9,7 @@ Every command accepts `--json`. Read-only commands never change state.
 | Command | Arguments | Read-only | Status | What it does |
 |---|---|---|---|---|
 | `agent_tick` | `` | no | implemented | The scheduled agent tracker tick (the `agent_tick` job): one tracker tick, the same as `agents tick`; prints its counts with --json. |
-| `agents` | `<status\|tick\|wake-watch\|send\|spawn --code-mode\|stop> [<id>] [--force --reason <text>] [--json]` | no | implemented | The agent tracker (feature 21): `status` lists every tracked agent (main sessions, subagents and background tasks, workspaces) with tokens, progress, last output, state and flags, plus today's reminder and recovery totals; `tick` runs one tracker tick now (the scheduled job `agent_tick` does the same every minute); `wake-watch [--auto]` is the Monitor armed at session start that wakes an idle session when the tracker queues a wake row for it. `send <id> [--progress-request\|--ping\|--stop-request\|--text <message>]` puts a reminder in one agent's queue (and wakes it when a watcher is armed) or reads its heartbeat; it is audited. `spawn --code-mode [--name NAME] [--model MODEL] [--base REF] [--task-file PATH]` starts a worker in a new Orca worktree. `send` delivers worker messages through agent mail. `stop <id>` sends a finish request for an agent caller. Only a verified owner can close the recorded terminal. `stop <orca session id> --force --reason <text>` ends the running turn of a stuck Claude or Codex chat in Orca and leaves it resumable; it is off by default (agents.forceStop); once on, for such a chat without `--force` it only prints the stuck verdict. When to use a worker and the steps from start to merge: the Code Mode workers section of the orchestration skill. |
+| `agents` | `<status\|tick\|wake-watch\|send\|spawn --code-mode\|stop> [<id>] [--force --reason <text>] [--json]` | no | implemented | The agent tracker (feature 21): `status` lists every tracked agent (main sessions, subagents and background tasks, workspaces) with tokens, progress, last output, state and flags, plus today's reminder and recovery totals; `tick` runs one tracker tick now (the scheduled job `agent_tick` does the same every minute); `wake-watch [--auto]` is the Monitor armed at session start that wakes an idle session when the tracker queues a wake row for it. `send <id> [--progress-request\|--ping\|--stop-request\|--text <message>]` puts a reminder in one agent's queue (and wakes it when a watcher is armed) or reads its heartbeat; it is audited. `spawn --code-mode [--name NAME] [--model MODEL --effort LEVEL] [--base REF] [--task-file PATH]` starts a worker in a new Orca worktree. `send` delivers worker messages through agent mail. `stop <id>` sends a finish request for an agent caller. Only a verified owner can close the recorded terminal. `stop <orca session id> --force --reason <text>` ends the running turn of a stuck Claude or Codex chat in Orca and leaves it resumable; it is off by default (agents.forceStop); once on, for such a chat without `--force` it only prints the stuck verdict. When to use a worker and the steps from start to merge: the Code Mode workers section of the orchestration skill. |
 | `audit` | `entry-paths [--json] [--root <dir>] [--home <dir>] [--no-live]` | yes | implemented | The entry-path audit: `audit entry-paths` inventories every js/sh/wrong-entry leftover in four sections (files of the plugin tree, command strings of hooks.json / defaults / skills / docs, files the engine itself generates into launcher directories, and a read-only look at the running machine: processes, LaunchAgents, crontab, installed hooks.json) against the allowlist in entry_audit.toml. Exit 0 = clean, 1 = findings. `--no-live` skips the machine section (the deploy gate), `--root` names the repository or plugin root, `--home` the home directory. |
 | `auto-handover-config` | `<get [--json]\|set <1-99>\|off\|on\|nag on\|off\|nag-step <n>\|nag-quiet <n>\|max-tokens <n>>` | no | implemented | Get or change the auto-handover trigger's settings: `get [--json]` (the resolved values and where the threshold came from), `set <1-99>`, `off`, `on`, `nag on\|off`, `nag-step <n>`, `nag-quiet <n>`, `max-tokens <n>` (0 turns the token ceiling off). It writes through the settings store, one key at a time, like `settings set`. |
 | `backup` | `[--to <dir>]` | no | implemented | Make a consistent online snapshot of hot.db and archive.db with SQLite's backup API, scrubbed of secrets, in backups/<ms> or the given directory; prints its manifest. |
@@ -2912,6 +2912,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.update_setting` | `6 entries` |  |  | Where the update-in-session switch is read from (guards.updateInSession, default on). |
 | `model_routing.update_skill_path_re` | `\bnode\s+["']?\S*skills[\\/]update[\\/]scripts[\\/]update\.js\b` |  |  | Regex for node commands that run anti-hall's update skill script. |
 | `model_routing.update_slash_re` | `\b(?:run\|invoke\|execute)\s+`?/anti-hall:update\b` |  |  | Regex for explicit requests to invoke the anti-hall update skill. |
+| `model_routing.worker_flag_providers` | `13 items` |  |  | Orca providers that accept launch sizing flags. Other providers use their own configuration. |
+| `model_routing.worker_kinds` | `3 entries, 3 entries, 3 entries, 3 entries, 3 entries` |  |  | Leading task cues and their sizes, in precedence order. An unclassified brief receives a middle-size recommendation without a size restriction. |
+| `model_routing.worker_lead_title_re` | `\b(?:lead\|lane\|primary\|(?:sub[- ]?)?orchestrator)\b` |  |  | Coordinator roles in the name, title or first brief line are outside worker sizing. |
+| `model_routing.worker_mixed_re` | `\b(?:implement\w*\|build\w*\|built\|fix\w*\|repair\w*\|refactor\w*\|writ(?:e\|es\|ing...` |  |  | A build, fix or review cue anywhere in the title or first paragraph makes a small opening cue inconclusive. |
+| `model_routing.worker_policy` | `16 entries` |  |  | Fallback for unknown job shapes, plain advice for uncatalogued provider models and for shell starts needing an explicit choice. |
+| `model_routing.worker_sizes` | `4 entries` |  |  | Provider recommendations: small, middle and largest are model/effort pairs. Match largest aliases only when the brief calls for a clearly small task. |
+| `model_routing.worker_small_re` | `^(?:read\|look\s+up\|(?:git\s+)?push)\b` |  |  | Only clearly read, lookup or push jobs can be refused as oversized. |
+| `model_routing.worker_start` | `15 entries` |  |  | Shell worker launch routes, value flags, task signals, provider sizes with effort, and route messages. Starts that reuse a terminal carry its existing model. |
 | `model_routing.write_imperative_re` | `(?:^\|[\n\r\u2028\u2029]\|[.;:!?]\s+\|\b(?:then\|and\|also\|please\|to)\s+)(?:tag\|re...` |  |  | Instruction-position ambiguous write/execute regex that suppresses the row-6 Explore advisory. |
 | `model_routing.write_lead_re` | `^\s*(?:write\|edit\|modify\|commit\|push\|refactor\|implement\|migrate\|apply\|patch\|f...` |  |  | A spawn description that starts with a write verb (JavaScript regex, case-insensitive): the spawn writes, whatever read-only words one of its steps uses (readonly_override_re does not cancel it). |
 | `model_routing.write_phrase_re` | `\bsave\s+(?:[\w-]+\s+){0,4}?(?:to\|into)\s+\S\|\bclone\s+(?:\S+\s+){0,3}?(?:int...` |  |  | Explicit write phrase regex (a save-to, clone, git clone/format-patch/mv/rm, opening a PR, running the generators or tests) that suppresses the row-6 Explore advisory even when read-only override words are present. |
@@ -3495,7 +3503,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_PostToolUse` | `17 items` |  |  | The claude PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PostToolUseFailure` | `4 entries, 4 entries, 4 entries` |  |  | The claude PostToolUseFailure hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PreCompact` | `4 entries` |  |  | The claude PreCompact hook entries, in dispatch order. |
-| `dispatch.hooks_claude_PreToolUse` | `42 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_claude_PreToolUse` | `43 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionEnd` | `4 entries, 4 entries` |  |  | The claude SessionEnd hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionStart` | `23 items` |  |  | The claude SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_claude_Stop` | `19 items` |  |  | The claude Stop hook entries, in dispatch order. |
@@ -3507,7 +3515,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_codex_PostCompact` | `4 entries` |  |  | The codex PostCompact hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PostToolUse` | `9 items` |  |  | The codex PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreCompact` | `4 entries` |  |  | The codex PreCompact hook entries, in dispatch order. |
-| `dispatch.hooks_codex_PreToolUse` | `25 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_codex_PreToolUse` | `27 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SessionStart` | `23 items` |  |  | The codex SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_codex_Stop` | `15 items` |  |  | The codex Stop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SubagentStop` | `4 entries` |  |  | The codex SubagentStop hook entries, in dispatch order. |
@@ -5624,6 +5632,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `spawn_usage.bucket_names` | `5-hour, weekly` |  |  | The name each bucket has in the messages, parallel to bucket_pct. |
 | `spawn_usage.bucket_pct` | `fiveHourPercent, weeklyPercent` |  |  | The usage-cache fields holding each bucket percent (the 5-hour and weekly limits; there is no separate Sonnet pool). |
 | `spawn_usage.bucket_resets` | `fiveHourResetsAt, weeklyResetsAt` |  |  | The usage-cache fields holding each bucket reset time, parallel to bucket_pct. |
+| `spawn_usage.codex_weekly` | `4 entries` |  |  | Codex launches that use the active account's weekly usage and the one-time missing-figure warning. |
 | `spawn_usage.guard_name` | `spawn-usage` |  |  | Guard name in the messages and the skip file. |
 | `spawn_usage.msg_block_digest` | `At the usage cap start no agents: finish running work or wait for reset.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
 | `spawn_usage.msg_block_instead` | `wait for the usage limit to reset.` |  |  | What to do instead of the blocked spawn. |
@@ -15799,6 +15808,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.clear_note_waits` | `The clear is pending: it waits for {n} running agent(s), until {time} at the ...` |  |  | The same while running agents hold the clear. Placeholders: {n} (how many), {time} (when they stop holding it, auto_rotate.clear_note_time). |
 | `auto_rotate.clear_verb` | `clear` |  |  | The word of `ah-engine handovers` that asks for a clear of the caller's own session now. |
 | `auto_rotate.codex_chat` | `3 entries` |  |  | Codex in an Orca chat. The first rollout record must name this thread, this client and this source. The order records the binding under prefix for handovers done when the shell lacks CODEX_THREAD_ID. Orca still proves ownership at the native clear. |
+| `auto_rotate.codex_turn_close` | `4 entries` |  |  | Codex event fields for the one closing event allowed after a clear request. |
 | `auto_rotate.compacts_file` | `auto-compacts.ndjson` |  |  | One line per auto-compact that ran (`{ts}`), for the doctor line. Never deleted. |
 | `auto_rotate.compacts_window_ms` | `86400000` |  | ms | How far back the doctor counts them. |
 | `auto_rotate.declined_file` | `declined.json` |  |  | Why the newest session at its point was not cleared (`{ts, outcome}`), for the doctor line. |
@@ -15969,7 +15979,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.tick_ms` | `5000` | `AH_ENGINE_AUTO_ROTATE_MS` | ms | How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay. |
 | `auto_rotate.turn_fields` | `3 entries` |  |  | The fields of a transcript line read for that: its type, its time (ISO 8601) and the mark of a side chain. |
 | `auto_rotate.turn_queue` | `3 entries` |  |  | The transcript line that also counts as a turn: a queued prompt taken up (its type, field and value). The prompt's own user line can follow it by many seconds. A line that queues or drops a prompt does not count. |
-| `auto_rotate.turn_tail_bytes` | `8388608` |  | bytes | How many bytes of the end of a Claude transcript are read to see whether a turn ran since a request. Read only when the file changed after it. With no turn line in them and no line timed before the request, a turn is assumed. Larger than the longest line measured (4.4 MB). |
+| `auto_rotate.turn_tail_bytes` | `8388608` |  | bytes | Maximum transcript suffix read to check for a new Claude turn or the closing Codex event. Read only when the file changed after the request. Larger than the longest line measured (4.4 MB). |
 | `auto_rotate.turn_types` | `user, assistant` |  |  | The values of the type field (auto_rotate.turn_fields) of a Claude transcript line that only a turn of the session writes. A transcript also grows while only its agents work (untimed bookkeeping lines, a pull request link), so only these lines, not of a side chain, count as a turn. |
 | `auto_rotate.unable_site` | `auto-rotate:unverified` |  |  | The ah.unable site word of a rotation no SessionStart(clear) confirmed. |
 | `auto_rotate.via_socket` | `socket` |  |  | The `via` word of Orca's own clear. |
@@ -16930,6 +16940,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_scripts.err_script` | `{verb}: the plugin script is not available` |  |  | Printed when the plugin script cannot answer (scripts off or missing). |
 | `codex_scripts.err_write` | `codex-activate: cannot write {path}` |  |  | Printed when the activation marker cannot be written. |
 | `codex_scripts.reset_match_ms` | `60000` |  | ms | Two usage readings belong to the same window when their reset times differ by at most this. |
+| `codex_scripts.rollout_account` | `7 entries` |  |  | Bounded reads of the current Codex auth account id and the rollout's session header account id. These ids are compared in memory. |
 | `codex_scripts.rollout_day_dirs` | `7` |  |  | Newest day folders searched for rollout files (a resumed session keeps writing into the folder of the day it began). |
 | `codex_scripts.rollout_depth` | `3` |  |  | Folder levels under the sessions folder down to a day folder (year, month, day). |
 | `codex_scripts.rollout_ext` | `.jsonl` |  |  | File name ending of a Codex rollout file. |
@@ -16939,6 +16950,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_scripts.rollout_marker` | `"rate_limits"` |  |  | Text a rollout line must hold to be parsed for Codex's usage figures. |
 | `codex_scripts.rollout_prefix` | `rollout-` |  |  | File name prefix of a Codex rollout file. |
 | `codex_scripts.rollout_tail_bytes` | `131072` |  | bytes | Bytes read from the end of a rollout file. |
+| `codex_scripts.rollout_weekly_minutes` | `10080` |  |  | Length of the Codex weekly usage window in minutes. |
 | `codex_scripts.script` | `3 entries` |  |  | The plugin script that holds the logic of both verbs (`script::call_fn`): its name and the entry function of each verb. |
 | `codex_scripts.sentinel_rel` | `.anti-hall/codex-activated.json` |  |  | The activation marker, relative to the home directory (under the state directory). |
 | `codex_scripts.sessions_dir` | `sessions` |  |  | Codex's rollout folder under the Codex home (omc_coexist.omx_home_env, else omc_coexist.omx_codex_dir under the home directory), holding <year>/<month>/<day> folders. |
@@ -18632,15 +18644,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.blocked_trust` | `agent-trust-workspace` |  |  | The host's reason when the CLI waits at its folder-trust prompt. |
 | `cm.cap_labels` | `3 entries` |  |  | Capability labels a worker record lists once verified evidence shows them: code_mode (Code Mode is on, from its banner or transcript), mailbox (its mesh mailbox matches its terminal, session and worktree), heartbeat (it wrote a mesh heartbeat since it was created). An empty label is never listed. |
 | `cm.check_summary` | `SessionStart: gives a Code Mode worker its instructions.` |  |  | One-line description of the cm-worker-role check in the generated reference. |
-| `cm.command` | `/bin/bash -p -c 'for key in "${!CLAUDE@}"; do [[ $key == CLAUDE_CONFIG_DIR ]]...` |  |  | The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}. |
+| `cm.command` | `/bin/bash -p -c 'for key in "${!CLAUDE@}"; do [[ $key == CLAUDE_CONFIG_DIR ]]...` |  |  | The command typed into the worker's terminal. {env_worker}, {id}, {model}, {effort}, {uuid}, {name}, {mode}. |
 | `cm.create_args` | `--setup, skip` |  |  | Arguments added to the workspace create call: no repository setup hooks run in a worker checkout. |
 | `cm.create_skew_ms` | `5000` |  |  | Clock slack when checking that a checkout was made by the spawn that records it (milliseconds). |
+| `cm.default_effort` | `medium` |  |  | Effort used when a caller is explicitly allowed to omit it. |
 | `cm.default_model` | `sonnet` |  |  | The model of a worker when --model is not given: the alias that always means the latest. |
 | `cm.engine_timeout_ms` | `60000` |  |  | How long one of the engine's own commands run by spawn or send may take (milliseconds). |
 | `cm.env_worker` | `AH_CM_WORKER` |  |  | Environment variable naming the Code Mode worker id of the current process. A HINT only: it orders which record is preferred, but the record's real clone path must still match the caller's worktree, so it can never raise rank or impersonate another worker. |
 | `cm.error_chars` | `600` |  |  | The most characters of a failure text repeated to the caller. |
 | `cm.flag_base` | `--base` |  |  | Flag naming the git ref the worker's checkout starts from. |
 | `cm.flag_code_mode` | `--code-mode` |  |  | Required flag of `agents spawn`. |
+| `cm.flag_effort` | `--effort` |  |  | Flag choosing the worker's reasoning effort. |
 | `cm.flag_json` | `--json` |  |  | The output flag, already handled by the command line. |
 | `cm.flag_model` | `--model` |  |  | Flag choosing the worker's model. |
 | `cm.flag_name` | `--name` |  |  | Flag naming the worker. |
@@ -18693,7 +18707,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.msg_record_primary` | `{path} is a Primary checkout; a worker record there would turn the Primary in...` |  |  | Refusal of the record writer. {id}, {path}. |
 | `cm.msg_restricted` | `Code Mode workers cannot act as owner or spawn workers; ask the Primary.` |  |  | A marked worker cannot act as owner or spawn another worker, even with owner-force. |
 | `cm.msg_role` | `You are Code Mode worker {id}, started by anti-hall, working only in this che...` |  |  | The worker's SessionStart instructions. {id}, {reply}. |
-| `cm.msg_spawn_usage` | `usage: ah-engine agents spawn --code-mode [--name N] [--model M] [--base REF]...` |  |  | Usage of `agents spawn`. |
+| `cm.msg_spawn_usage` | `usage: ah-engine agents spawn --code-mode [--name N] [--model M --effort LEVE...` |  |  | Usage of `agents spawn`. |
 | `cm.msg_started` | `started and acknowledged` |  |  | A worker that acknowledged. |
 | `cm.msg_startup_prompt` | `the worker is registered and its task is queued, but it waits at a startup pr...` |  |  | The worker is bound and registered but waits at a startup prompt. {handle}, {prompt}. |
 | `cm.msg_stop_busy` | `worker {id} is not idle, so its tab stays open: {why} Do now: wait for its tu...` |  |  | A proven closer's stop (the Primary, or the agent of the workspace that spawned the worker) was refused because the worker is mid-turn or its state could not be read. {id}, {why} (the agent check's own refusal). |

@@ -699,6 +699,44 @@ unit = "characters"
 doc = "Explicit model enum values treated as flagship tiers for row 1 and row 3."
 value = ["opus", "fable"]
 
+[model_routing.worker_start]
+doc = "Shell worker launch routes, value flags, task signals, provider sizes with effort, and route messages. Starts that reuse a terminal carry its existing model."
+value = { orca = ["orca", "orchestration", "worker-start"], engine = ["ah-engine", "agents", "spawn"], provider = "--agent", model = "--model", effort = "--effort", title = "--task-title", name = "--name", orca_env = "ORCA_CLI_COMMAND", orca_tokens = ["$ORCA_CLI_COMMAND", "${ORCA_CLI_COMMAND}"], sizing_exempt = ["--task", "--retry-of"], brief = ["--spec", "--text"], files = ["--spec-file", "--task-file"], terminal = "--terminal", code_provider = "claude", values = ["--agent", "--model", "--effort", "--task-title", "--name", "--spec", "--spec-file", "--text", "--task", "--task-file", "--worktree", "--terminal", "--on", "--repo", "--base", "--base-branch", "--from", "--display-name", "--comment", "--environment", "--pairing-code", "--deps", "--parent", "--setup", "--retry-of", "--timeout-ms", "--run", "--retry-request", "--item", "--for"] }
+
+[model_routing.worker_kinds]
+doc = "Leading task cues and their sizes, in precedence order. An unclassified brief receives a middle-size recommendation without a size restriction."
+value = [
+  { kind = "review", size = "largest", pattern = '^(?:review|audit|critique)\b' },
+  { kind = "investigate", size = "middle", pattern = '^(?:investigate|diagnose|debug|trace|reproduce)\b' },
+  { kind = "build", size = "middle", pattern = '^(?:implement|build|fix|write|edit|refactor|add|change|test)\b' },
+  { kind = "read", size = "small", pattern = '^(?:read|look\s+up|look for|list|find|locate|inventory|summarize|search|inspect)\b' },
+  { kind = "mechanical", size = "small", pattern = '^(?:(?:git\s+)?push|fetch|rename|format|copy|move|mechanical)\b' },
+]
+
+[model_routing.worker_sizes]
+doc = "Provider recommendations: small, middle and largest are model/effort pairs. Match largest aliases only when the brief calls for a clearly small task."
+value = { claude = { small = ["haiku", "low"], middle = ["sonnet", "medium"], largest = ["opus", "high"], largest_re = '^(?:opus|fable|claude-(?:opus|fable)-.*)$' }, claude-agent-teams = { small = ["haiku", "low"], middle = ["sonnet", "medium"], largest = ["opus", "high"], largest_re = '^(?:opus|fable|claude-(?:opus|fable)-.*)$' }, codex = { small = ["gpt-6-luna", "low"], middle = ["gpt-6.2-sol", "medium"], largest = ["gpt-6.3-astra", "high"], largest_re = '^gpt-6(?:\.\d+)?-astra$' }, opencode = { small = ["openai/gpt-5.6-luna", "low"], middle = ["openai/gpt-5.6", "medium"], largest = ["openai/gpt-5.6-pro", "high"], largest_re = '^openai/gpt-5\.6-pro$' } }
+
+[model_routing.worker_policy]
+doc = "Fallback for unknown job shapes, plain advice for uncatalogued provider models and for shell starts needing an explicit choice."
+value = { default_size = "middle", protected_agents = ["anti-hall:ah-worker", "anti-hall:ah-mechanic", "ah-worker", "ah-mechanic"], bypass = ":", kind = "worker-start", what = "name both the model and the effort for this worker.", too_large = "{model} is oversized for this worker.", native_large = "{agent} cannot start on {model}.", why = "Worker models must fit the task.", instead = "use --model {model} --effort {effort}.", native_instead = "use the agent's configured model or give a lead-work reason on the first prompt line.", generic_instead = "use --model and --effort with a {size} model from this provider's catalog.", override = "Retry the same command within ten minutes if intentional.", retry_ms = 600000, retry_prefix = "worker-sizing-retry", retry_lock_group = "advisor", retry_reason = "identical sizing retry" }
+
+[model_routing.worker_flag_providers]
+doc = "Orca providers that accept launch sizing flags. Other providers use their own configuration."
+value = ["claude", "claude-agent-teams", "codex", "copilot", "cursor", "antigravity", "grok", "muse", "omp", "opencode", "opencode2", "pi", "dsh"]
+
+[model_routing.worker_small_re]
+doc = "Only clearly read, lookup or push jobs can be refused as oversized."
+value = '^(?:read|look\s+up|(?:git\s+)?push)\b'
+
+[model_routing.worker_mixed_re]
+doc = "A build, fix or review cue anywhere in the title or first paragraph makes a small opening cue inconclusive."
+value = '\b(?:implement\w*|build\w*|built|fix\w*|repair\w*|refactor\w*|writ(?:e|es|ing|ten)|edit\w*|review\w*|audit\w*|critiqu\w*|investigat\w*|diagnos\w*|debug\w*|test\w*)\b'
+
+[model_routing.worker_lead_title_re]
+doc = "Coordinator roles in the name, title or first brief line are outside worker sizing."
+value = '\b(?:lead|lane|primary|(?:sub[- ]?)?orchestrator)\b'
+
 [model_routing.tier_haiku]
 doc = "The cheap execution model tier recommended by rows 1, 2 and 3."
 value = "haiku"

@@ -822,6 +822,10 @@ value = "weeklyResetsAt"
 doc = "The name the weekly limit has in the weekly stop's messages ({limit})."
 value = "weekly"
 
+[spawn_usage.codex_weekly]
+doc = "Codex launches that use the active account's weekly usage and the one-time missing-figure warning."
+value = { native_re = '^(?:collaboration\.?)?spawn_agent$', name = "Codex weekly", subject = "codex-weekly", warning = "Active Codex account weekly usage is unavailable. The weekly stop could not be checked." }
+
 [spawn_usage.weekly_stop_reader]
 doc = "metric.usage_unjudged_total reader label of the weekly stop."
 value = "weekly-stop"

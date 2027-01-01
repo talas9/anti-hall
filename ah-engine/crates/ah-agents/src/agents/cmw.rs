@@ -251,12 +251,13 @@ pub fn role_at(env: &ident::Env, cwd: &str, home: &Path) -> Option<String> {
 struct Ask {
     name: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
     base: Option<String>,
     task: Option<String>,
 }
 
 fn parse_spawn(rest: &[String]) -> Result<Ask, Failed> {
-    let mut a = Ask { name: None, model: None, base: None, task: None };
+    let mut a = Ask { name: None, model: None, effort: None, base: None, task: None };
     let mut code_mode = false;
     let mut it = rest.iter().skip(1);
     while let Some(flag) = it.next() {
@@ -265,6 +266,7 @@ fn parse_spawn(rest: &[String]) -> Result<Ask, Failed> {
             f if f == defaults::text("cm.flag_code_mode") => code_mode = true,
             f if f == defaults::text("cm.flag_name") => a.name = Some(value(&mut it)?),
             f if f == defaults::text("cm.flag_model") => a.model = Some(value(&mut it)?),
+            f if f == defaults::text("cm.flag_effort") => a.effort = Some(value(&mut it)?),
             f if f == defaults::text("cm.flag_base") => a.base = Some(value(&mut it)?),
             f if f == defaults::text("act.flag_text") => a.task = Some(value(&mut it)?),
             f if f == defaults::text("cm.flag_task_file") => {
@@ -344,6 +346,7 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
     };
     safe_word("name", &name)?;
     let model = safe_word("model", ask.model.as_deref().unwrap_or_else(|| defaults::text("cm.default_model")))?.to_string();
+    let effort = safe_word("effort", ask.effort.as_deref().unwrap_or_else(|| defaults::text("cm.default_effort")))?;
     let mode = permission_mode(ctx);
     spawn_gates(ctx, &name)?;
     // one spawn at a time: the count and the record it leads to are one step
@@ -404,6 +407,7 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
             ("env_worker", &defaults::shipped("cm.env_worker").as_str().unwrap_or_default()),
             ("id", &rec.id),
             ("model", &model),
+            ("effort", &effort),
             ("uuid", &rec.session_uuid),
             ("name", &name),
             ("mode", &mode),

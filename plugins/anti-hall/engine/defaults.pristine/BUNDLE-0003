@@ -946,7 +946,7 @@ doc = "Stable signal for a Codex clear that has reached its compaction fallback.
 value = "codex_clear_stalled"
 |AH-END
 |AH-ENTRY-0
-codex_scripts.toml	4674	ed47e0dab9acf4db7ce2641f810c87c35b3cdddddb8cc1f1c9d181b2284a7164
+codex_scripts.toml	5126	9bbde4ecec3b9550658e7483d42b7bae58275cb8248a2f758e3fac20d3cfb17d
 # ah-engine shipped defaults for the two Codex-only helper scripts as engine verbs (v1.0 lane L16): `codex-limit-status` and `codex-activate`. Format: see
 # the header of engine.toml. The logic is the plugin script `engine/logic/rules/codex-scripts.js`; the bucket fields, the usage
 # snapshot files, the account files and the snapshot-age bound it reads are the ctxbudget.* keys (ctxbudget.toml, omc_coexist.toml).
@@ -997,6 +997,14 @@ value = "codex"
 doc = "Folder levels under the sessions folder down to a day folder (year, month, day)."
 value = 3
 min = 1
+
+[codex_scripts.rollout_account]
+doc = "Bounded reads of the current Codex auth account id and the rollout's session header account id. These ids are compared in memory."
+value = { auth = "auth.json", tokens = "tokens", id = "account_id", creator = "creator_account_id", meta = "session_meta", auth_bytes = 65536, header_bytes = 524288 }
+
+[codex_scripts.rollout_weekly_minutes]
+doc = "Length of the Codex weekly usage window in minutes."
+value = 10080
 
 [codex_scripts.rollout_day_dirs]
 doc = "Newest day folders searched for rollout files (a resumed session keeps writing into the folder of the day it began)."
@@ -2307,7 +2315,7 @@ doc = "Mail sent with a parent chat id would falsely identify a worker as that c
 value = { verbs = ["orchestration send", "orchestration reply", "orchestration dispatch"], what = "This Codex worker inherited an Orca chat sender.", why = "Mail would appear under the launching chat’s identity.", instead = "Return the result to the lead. Launch workers with ORCA_AGENT_SESSION_ID unset and use a separate Orca chat for an independent sender." }
 |AH-END
 |AH-ENTRY-0
-commands.toml	36057	2bc4f18bf12477a76f2008bc3be3d067b6b8a73402963636f2edf620a3b331aa
+commands.toml	36072	60a34e5a866c3a39ae359fa7315398a8cd9981fcac774d2c808e93a576eab884
 # ah-engine shipped command registry data (D50, D53). Format: see the header of engine.toml.
 #
 # Every command the binary understands has an entry here and a handler in code; a test keeps the two in step.
@@ -2397,7 +2405,7 @@ doc = "The scheduled agent tracker tick (the `agent_tick` job): one tracker tick
 value = { args = "", read_only = false, status = "implemented" }
 
 [cmd.agents]
-doc = "The agent tracker (feature 21): `status` lists every tracked agent (main sessions, subagents and background tasks, workspaces) with tokens, progress, last output, state and flags, plus today's reminder and recovery totals; `tick` runs one tracker tick now (the scheduled job `agent_tick` does the same every minute); `wake-watch [--auto]` is the Monitor armed at session start that wakes an idle session when the tracker queues a wake row for it. `send <id> [--progress-request|--ping|--stop-request|--text <message>]` puts a reminder in one agent's queue (and wakes it when a watcher is armed) or reads its heartbeat; it is audited. `spawn --code-mode [--name NAME] [--model MODEL] [--base REF] [--task-file PATH]` starts a worker in a new Orca worktree. `send` delivers worker messages through agent mail. `stop <id>` sends a finish request for an agent caller. Only a verified owner can close the recorded terminal. `stop <orca session id> --force --reason <text>` ends the running turn of a stuck Claude or Codex chat in Orca and leaves it resumable; it is off by default (agents.forceStop); once on, for such a chat without `--force` it only prints the stuck verdict. When to use a worker and the steps from start to merge: the Code Mode workers section of the orchestration skill."
+doc = "The agent tracker (feature 21): `status` lists every tracked agent (main sessions, subagents and background tasks, workspaces) with tokens, progress, last output, state and flags, plus today's reminder and recovery totals; `tick` runs one tracker tick now (the scheduled job `agent_tick` does the same every minute); `wake-watch [--auto]` is the Monitor armed at session start that wakes an idle session when the tracker queues a wake row for it. `send <id> [--progress-request|--ping|--stop-request|--text <message>]` puts a reminder in one agent's queue (and wakes it when a watcher is armed) or reads its heartbeat; it is audited. `spawn --code-mode [--name NAME] [--model MODEL --effort LEVEL] [--base REF] [--task-file PATH]` starts a worker in a new Orca worktree. `send` delivers worker messages through agent mail. `stop <id>` sends a finish request for an agent caller. Only a verified owner can close the recorded terminal. `stop <orca session id> --force --reason <text>` ends the running turn of a stuck Claude or Codex chat in Orca and leaves it resumable; it is off by default (agents.forceStop); once on, for such a chat without `--force` it only prints the stuck verdict. When to use a worker and the steps from start to merge: the Code Mode workers section of the orchestration skill."
 value = { args = "<status|tick|wake-watch|send|spawn --code-mode|stop> [<id>] [--force --reason <text>] [--json]", read_only = false, read_only_args = ["status"], status = "implemented" }
 [cmd.gh]
 doc = "GitHub realtime (feature #20, independent of DevSwarm): `status` prints, from the state file with no network, what is followed (the repos of the working directories of live sessions, their pull request, review, CI and mergeability), the rate-limit budget, the hold in force (backoff, budget, gh missing, logged out or offline) and the measured rate-limit cost of 200 and 304 answers; `segment [--cwd <dir>]` prints the statusline piece for the repo that holds the directory (empty when there is nothing to say); `poll [--force]` runs one tick now."

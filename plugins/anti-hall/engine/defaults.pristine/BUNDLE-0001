@@ -924,7 +924,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	73798	5cdb0250e825f4ecdec97e5d5f3fec1be689e53b62cb9ed7d737dff5348a6996
+auto_rotate.toml	73932	5cbc90d028ad6f918a85d444d7213647fa0f58398cf34b34cb17dc1030982f6f
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -1438,6 +1438,10 @@ min = 0
 doc = "The values of the type field (auto_rotate.turn_fields) of a Claude transcript line that only a turn of the session writes. A transcript also grows while only its agents work (untimed bookkeeping lines, a pull request link), so only these lines, not of a side chain, count as a turn."
 value = ["user", "assistant"]
 
+[auto_rotate.codex_turn_close]
+doc = "Codex event fields for the one closing event allowed after a clear request."
+value = { start = "task_started", complete = "task_complete", abort = "turn_aborted", id = "turn_id" }
+
 [auto_rotate.turn_fields]
 doc = "The fields of a transcript line read for that: its type, its time (ISO 8601) and the mark of a side chain."
 value = { kind = "type", time = "timestamp", side = "isSidechain" }
@@ -1447,7 +1451,7 @@ doc = "The transcript line that also counts as a turn: a queued prompt taken up 
 value = { kind = "queue-operation", field = "operation", value = "dequeue" }
 
 [auto_rotate.turn_tail_bytes]
-doc = "How many bytes of the end of a Claude transcript are read to see whether a turn ran since a request. Read only when the file changed after it. With no turn line in them and no line timed before the request, a turn is assumed. Larger than the longest line measured (4.4 MB)."
+doc = "Maximum transcript suffix read to check for a new Claude turn or the closing Codex event. Read only when the file changed after the request. Larger than the longest line measured (4.4 MB)."
 value = 8388608
 unit = "bytes"
 min = 1024
