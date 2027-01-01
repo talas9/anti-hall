@@ -418,7 +418,7 @@ function pwFolderRefusal(p, cmd, nowS) {
       return { block: text.message('block', ah.cfg('procwatch.guard_name'), {
         what: text.render(ah.cfg('disk_watch.folder_block_what'), { dir: e.dir, size: pwFolderSize(e), limit: ah.settings.num('disk_watch.num_folder_block_gb'), list: pwFolderList(Array.isArray(e.folders) ? e.folders : []) }),
         why: (inside ? text.render(ah.cfg('disk_watch.folder_msg_inside'), { clone: here.root }) + ' ' : '') + ah.cfg('disk_watch.folder_block_why'),
-        instead: text.render(ah.cfg('disk_watch.folder_block_instead'), { root: "'" + full[k].replace(/'/g, "'\\''") + "'" }) }) };
+        instead: text.render(ah.cfg('disk_watch.folder_block_instead'), { root: "'" + full[k].replace(/'/g, "'\\''") + "'" }), details: true }) };
     }
   }
   return null;
